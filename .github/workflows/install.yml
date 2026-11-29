@@ -87,7 +87,7 @@ jobs:
       - name: the journal of the installer
         if: failure()
         run: |
-          for log in "${XDG_STATE_HOME:-$HOME/.local/state}"/aacpanel-install/log/*.log; do
+          for log in "${AACP_ROOT:-$HOME/.aacpanel}"/install/log/*.log "${XDG_STATE_HOME:-$HOME/.local/state}"/aacpanel-install/log/*.log; do
             [ -f "$log" ] || continue
             echo "::group::$log"
             tail -n 200 "$log"
