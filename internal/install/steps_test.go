@@ -283,8 +283,15 @@ func TestHostEnvIsEditedInPlaceOnlyWhereTheAnswersDiffer(t *testing.T) {
 // rootMachine answers the commands of the root part the way a machine where
 // root.sh went through does.
 func (g *rig) rootMachine(lines ...string) []string {
-	staged := filepath.Join(g.home, ".local/state/aacpanel-install/host.env.staged")
-	argv := []string{"sudo", "-n", "bash", filepath.Join(g.clone, "deploy/install/root.sh"), "apply", "--user", "u", "--state", g.state, "--staged", staged}
+	staged := g.in.stagedPath()
+	argv := []string{"sudo", "-n", "bash", filepath.Join(g.clone, "deploy/install/root.sh"), "apply", "--user", "u", "--state", g.state}
+	if g.in.f().Layout == 1 {
+		argv = append(argv, "--state-env")
+	}
+	if g.in.userState() {
+		argv = append(argv, "--user-state")
+	}
+	argv = append(argv, "--staged", staged)
 	for _, p := range g.in.S.Packages() {
 		argv = append(argv, "--package", p)
 	}
@@ -615,7 +622,7 @@ func TestTheEnvFileCheckReadsWhomComposeRunsAs(t *testing.T) {
 // ---- S7 ----
 
 func (g *rig) goBuild(body string) []string {
-	bin := filepath.Join(g.home, "bin", "aacpanel-exec")
+	bin := g.in.execPath()
 	argv := []string{"go", "build", "-trimpath", "-buildvcs=false", "-o", bin + ".new", "./cmd/aacpanel-exec"}
 	g.says(argv, "")
 	g.m.Effects[Command(argv[0], argv[1:]...)] = Writes(bin+".new", body)

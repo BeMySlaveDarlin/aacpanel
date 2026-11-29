@@ -514,7 +514,7 @@ func (g *rig) installed(linger string) (*Removal, string) {
 	}
 	g.write(g.in.execPath(), "binary", 0o755)
 	// The executor's probe of the limits starts claude in a cache of its own.
-	g.write(filepath.Join(g.home, ".cache", "aacpanel", "limits-probe", ".keep"), "", 0o600)
+	g.write(filepath.Join(g.in.paths().Cache(), "limits-probe", ".keep"), "", 0o600)
 	g.write(filepath.Join(g.clone, ".env"), "AACP_SECRET=s\n", 0o600)
 	g.write(filepath.Join(g.state, "host.env"), "AACP_HOST=lab\n", 0o644)
 	cache := filepath.Join(g.root, "cache")
@@ -524,14 +524,14 @@ func (g *rig) installed(linger string) (*Removal, string) {
 	}
 	g.t.Cleanup(func() { _ = os.Chmod(filepath.Join(cache, "gomod", "m@v1"), 0o755) })
 	for _, e := range []Entry{
-		{"hostenv", "file", filepath.Join(g.home, ".local/state/aacpanel-install/host.env.staged"), "created"},
+		{"hostenv", "file", g.in.stagedPath(), "created"},
 		{"root", "dir", g.state, "created"},
 		{"root", "file", filepath.Join(g.state, "host.env"), "created"},
 		{"root", "linger", "u", linger},
 		{"root", "sysunit", collectorUnitPath, "created sha=1"},
 		{"root", "enabled", "system aacpanel-agent@u.service", "by-installer"},
 		{"envfile", "file", filepath.Join(g.clone, ".env"), "created data"},
-		{"exec-build", "dir", filepath.Join(g.home, "bin"), "created"},
+		{"exec-build", "dir", filepath.Dir(g.in.execPath()), "created"},
 		{"exec-build", "dir", cache, "cache"},
 		{"exec-build", "file", g.in.execPath(), "created sha=2"},
 		{"exec-unit", "dir", filepath.Join(g.home, ".config"), "created"},

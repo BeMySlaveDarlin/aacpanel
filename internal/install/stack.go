@@ -202,7 +202,7 @@ func (in *Install) checkCompose(out string) error {
 
 // ---- S7: the executor's binary ----
 
-func (in *Install) execPath() string { return pathsFor(in.M.Env, in.home()).Executor() }
+func (in *Install) execPath() string { return in.paths().Executor() }
 
 func (in *Install) goEnv() []string {
 	env := []string{"GOTOOLCHAIN=local", "CGO_ENABLED=0"}
@@ -305,7 +305,7 @@ func (in *Install) execUnit() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return renderUnit(raw, in.state(), "EnvironmentFile=-%s/host.env"), nil
+	return in.executorUnit(renderUnit(raw, in.state(), "EnvironmentFile=-%s/host.env")), nil
 }
 
 const execService = "aacpanel-exec.service"
@@ -422,7 +422,7 @@ func (in *Install) timerUnits(service, timer string) (map[string][]byte, error) 
 		if err != nil {
 			return nil, err
 		}
-		out[name] = raw
+		out[name] = in.executorUnit(raw)
 	}
 	return out, nil
 }
@@ -1111,4 +1111,11 @@ func (in *Install) agentSince() (int64, bool) {
 		}
 	}
 	return 0, false
+}
+
+func (in *Install) executorUnit(raw []byte) []byte {
+	if in.f().Layout == 1 {
+		return bytes.ReplaceAll(raw, []byte(in.paths().WithLayout(0).WithHome("%h").Executor()), []byte(in.execPath()))
+	}
+	return raw
 }

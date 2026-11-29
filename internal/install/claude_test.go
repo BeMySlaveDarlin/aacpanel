@@ -110,8 +110,11 @@ func (g *rig) claudeMachine() {
 }
 
 func (g *rig) mcpAdd() []string {
-	return []string{"/usr/bin/claude", "mcp", "add", "--scope", "user", "aacpanel", "-e", "AACP_STATE_DIR=" + g.state,
-		"--", filepath.Join(g.home, "bin", "aacpanel-exec"), "-mcp"}
+	args := []string{"/usr/bin/claude", "mcp", "add", "--scope", "user", "aacpanel"}
+	if g.in.state() != g.in.defaultHostState() {
+		args = append(args, "-e", "AACP_STATE_DIR="+g.in.state())
+	}
+	return append(args, "--", g.in.execPath(), "-mcp")
 }
 
 // mcpEntry writes the panel's server into a .claude.json, or takes it out

@@ -13,17 +13,28 @@ const DefaultHostState = "/var/lib/aacpanel"
 
 // Paths takes its environment from the caller so the installer can inspect
 // another account without borrowing paths from its own process.
-type Paths struct{ get func(string) string }
+type Paths struct {
+	get    func(string) string
+	layout *int
+}
 
 func New(get func(string) string) Paths { return Paths{get: get} }
 
+// WithLayout lets an installer plan paths before publishing the marker.
+func (p Paths) WithLayout(layout int) Paths {
+	p.layout = &layout
+	return p
+}
+
 func (p Paths) WithHome(home string) Paths {
-	return New(func(key string) string {
+	get := p.get
+	p.get = func(key string) string {
 		if key == "HOME" {
 			return home
 		}
-		return p.get(key)
-	})
+		return get(key)
+	}
+	return p
 }
 
 func (p Paths) Root() string {
@@ -36,6 +47,9 @@ func (p Paths) Root() string {
 // Layout requires the marker's supported version: an empty directory or an
 // unfinished migration must not redirect a running installation.
 func (p Paths) Layout() int {
+	if p.layout != nil {
+		return *p.layout
+	}
 	raw, err := os.ReadFile(filepath.Join(p.Root(), "layout"))
 	if err == nil && strings.TrimSpace(string(raw)) == "1" {
 		return 1

@@ -171,10 +171,11 @@ func runScript(t *testing.T, repo, cache, downloads string, path string, args ..
 
 func runScriptEnv(t *testing.T, repo, cache, downloads string, path string, env []string, args ...string) scriptRun {
 	t.Helper()
-	cmd := exec.Command("bash", append([]string{filepath.Join(repo, "install.sh")}, args...)...)
+	cmd := exec.Command("bash", append([]string{"-c", `umask 022; exec bash "$@"`, "install-test", filepath.Join(repo, "install.sh")}, args...)...)
 	cmd.Env = []string{
 		"PATH=" + path,
 		"HOME=" + filepath.Dir(cache),
+		"AACP_STATE_DIR=" + filepath.Join(filepath.Dir(cache), "host-state"),
 		"XDG_CACHE_HOME=" + cache,
 		"AACP_GO_DOWNLOADS=" + downloads,
 		"FAKE_GO_LOG=" + filepath.Join(filepath.Dir(cache), "go.log"),
@@ -204,31 +205,34 @@ func needArch(t *testing.T) {
 func TestInstallScriptCacheFollowsTheLayoutAndExplicitOverride(t *testing.T) {
 	needArch(t)
 	for _, c := range []struct {
-		name             string
-		marker, override bool
+		name                     string
+		marker, override, legacy bool
 	}{
-		{"without_marker", false, false},
-		{"with_marker", true, false},
-		{"explicit_override", true, true},
+		{"without_marker", false, false, false},
+		{"with_marker", true, false, false},
+		{"explicit_override", true, true, false},
+		{"legacy_manifest", false, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dev := newGoDev(t, "1.26.0")
 			repo := clonedWith(t, "module aacpanel\n\ngo 1.26.0\n")
 			home := t.TempDir()
 			root := filepath.Join(home, "panel")
-			if err := os.MkdirAll(root, 0o700); err != nil {
-				t.Fatal(err)
-			}
 			if c.marker {
+				if err := os.MkdirAll(root, 0o700); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.WriteFile(filepath.Join(root, "layout"), []byte("1\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			cache := filepath.Join(home, "cache")
-			want := filepath.Join(cache, "aacpanel-install")
+			want := filepath.Join(root, "cache", "install")
 			env := []string{"AACP_ROOT=" + root}
-			if c.marker {
-				want = filepath.Join(root, "cache", "install")
+			if c.legacy {
+				manifest := filepath.Join(home, ".local", "state", "aacpanel-install", ManifestName)
+				write(t, manifest, "", 0o600)
+				want = filepath.Join(cache, "aacpanel-install")
 			}
 			if c.override {
 				want = filepath.Join(home, "explicit-cache")
@@ -241,6 +245,11 @@ func TestInstallScriptCacheFollowsTheLayoutAndExplicitOverride(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(want, "bin", "aacpanel-install")); err != nil {
 				t.Fatal(err)
 			}
+			if !c.legacy && !c.override {
+				if st, err := os.Stat(root); err != nil || st.Mode().Perm() != 0o700 {
+					t.Errorf("bootstrap root is not private: %v, %v", st, err)
+				}
+			}
 		})
 	}
 }
@@ -251,7 +260,7 @@ func TestInstallScriptGetsItsGoOnceAndChecksIt(t *testing.T) {
 	repo := clonedWith(t, "module aacpanel\n\ngo 1.26.0\n")
 	cache := filepath.Join(t.TempDir(), "cache")
 	path := os.Getenv("PATH")
-	root := filepath.Join(cache, "aacpanel-install")
+	root := filepath.Join(filepath.Dir(cache), ".aacpanel", "cache", "install")
 
 	first := runScript(t, repo, cache, dev.srv.URL, path, "plan", "--plain")
 	if first.status != 0 {
@@ -313,7 +322,7 @@ func TestInstallScriptRefusesAnArchiveThatDoesNotMatch(t *testing.T) {
 	if r.status != 1 || !strings.HasSuffix(r.stderr, want) || r.stdout != "" {
 		t.Errorf("status %d, stdout %q, stderr:\n%s", r.status, r.stdout, r.stderr)
 	}
-	root := filepath.Join(cache, "aacpanel-install")
+	root := filepath.Join(filepath.Dir(cache), ".aacpanel", "cache", "install")
 	for _, left := range []string{"go1.26.0", "go1.26.0.part", "download"} {
 		if _, err := os.Stat(filepath.Join(root, left)); !os.IsNotExist(err) {
 			t.Errorf("%s is left after the refusal: %v", left, err)

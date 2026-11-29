@@ -15,7 +15,6 @@ import (
 // database volume whose password is gone, and a machine description that
 // belongs to another clone.
 func (c *checker) previous() {
-	home := c.f.Account.Home
 	stops := len(c.out)
 
 	hostEnv := filepath.Join(c.f.StateDir, "host.env")
@@ -32,8 +31,8 @@ func (c *checker) previous() {
 		c.f.Traces = append(c.f.Traces, dotEnv)
 	}
 	for _, p := range []string{
-		pathsFor(c.m.Env, home).Executor(),
-		filepath.Join(home, ".config", "systemd", "user", "aacpanel-exec.service"),
+		c.f.paths(c.m.Env).Executor(),
+		filepath.Join(c.f.Account.Home, ".config", "systemd", "user", "aacpanel-exec.service"),
 		"/etc/systemd/system/aacpanel-agent@.service",
 	} {
 		if _, err := c.m.Stat(p); err == nil {
@@ -70,6 +69,9 @@ func (c *checker) previous() {
 		c.f.Mode = Adopt
 	default:
 		c.f.Mode = Fresh
+		c.f.Layout = 1
+		c.f.InstallDir = c.f.paths(c.m.Env).Install()
+		c.f.StateDir = c.f.paths(c.m.Env).HostState()
 	}
 	if c.stoppedSince(stops) {
 		return

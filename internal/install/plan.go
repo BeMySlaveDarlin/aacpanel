@@ -31,7 +31,7 @@ const (
 func (s *Survey) Plan() []PlanRow {
 	f := s.Facts
 	u := f.Account.Name
-	state := s.valueOr("state", DefaultStateDir)
+	state := s.StateDir()
 	tag := func(path string) string {
 		if _, err := s.m.Stat(path); err == nil {
 			return TagThere
@@ -47,18 +47,26 @@ func (s *Survey) Plan() []PlanRow {
 	if s.valueOr("pkg:docker", "") == yes {
 		rows = append(rows, row("the docker group for "+u, TagNew))
 	}
+	if !s.userState() {
+		rows = append(rows, row(state+", owner "+u, tag(state)),
+			row(filepath.Join(state, "host.env"), tag(filepath.Join(state, "host.env"))))
+	}
 	rows = append(rows,
-		row(state+", owner "+u, tag(state)),
-		row(filepath.Join(state, "host.env"), tag(filepath.Join(state, "host.env"))),
 		row("aacpanel-agent@.service, enabled for "+u, tag("/etc/systemd/system/aacpanel-agent@.service")),
 		row("linger for "+u, tag("/var/lib/systemd/linger/"+u)),
 		PlanRow{Text: "As you", Head: true},
 	)
+	if f.Layout == 1 {
+		rows = append(rows, row(f.Short(s.paths().Root())+": panel directories and layout marker", tag(filepath.Join(s.paths().Root(), "layout"))))
+		if s.userState() {
+			rows = append(rows, row(f.Short(filepath.Join(state, "host.env")), tag(filepath.Join(state, "host.env"))))
+		}
+	}
 	if s.valueOr("pkg:claude", "") == yes {
 		rows = append(rows, row("claude, with Anthropic's native installer", TagNew))
 	}
 	home := f.Account.Home
-	executor := pathsFor(s.m.Env, home).Executor()
+	executor := s.paths().Executor()
 	rows = append(rows,
 		row(f.Short(executor)+", built with the installer's Go", tag(executor)),
 		row("aacpanel-codex-update.timer, every six hours", tag(filepath.Join(home, ".config", "systemd", "user", "aacpanel-codex-update.timer"))),
@@ -76,7 +84,7 @@ func (s *Survey) Plan() []PlanRow {
 		rows = append(rows, row("aacpanel-docker-gc.timer taken away: the kit leaves it out", ""))
 	}
 	if s.managedTLS() {
-		rows = append(rows, row("LAN certificate: lego DNS-01; "+tlsTimer+", daily renewal with 30 days left", tag(tlsConfigPath(s.m.Env, home))))
+		rows = append(rows, row("LAN certificate: lego DNS-01; "+tlsTimer+", daily renewal with 30 days left", tag(s.tlsConfigPath())))
 	}
 	rows = append(rows, s.mapRows()...)
 

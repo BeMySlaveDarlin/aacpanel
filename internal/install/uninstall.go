@@ -54,6 +54,7 @@ type Removal struct {
 	Host string
 
 	purge []string
+	paths hostpaths.Paths
 }
 
 // NewRemoval reads the manifest into a removal. A thing written more than
@@ -61,7 +62,7 @@ type Removal struct {
 // installer, and for claude's settings by the last, whose sum says whether
 // the file is still as the installer left it.
 func NewRemoval(m Machine, f Facts, entries []Entry, cache string) *Removal {
-	rm := &Removal{M: m, Facts: f, Place: &Place{Clone: f.Clone, User: f.Account.Name}, Cache: cache}
+	rm := &Removal{M: m, Facts: f, Place: &Place{Clone: f.Clone, User: f.Account.Name}, Cache: cache, paths: f.paths(m.Env)}
 	at := map[string]int{}
 	for _, e := range entries {
 		k := e.Kind + "\x00" + e.Target
@@ -144,6 +145,10 @@ func (rm *Removal) DataQuestion() Question {
 	q := Question{ID: "purge", Prompt: "Delete data as well?", Form: Many,
 		Note: "Space checks, Enter takes the list as it stands: nothing checked keeps it all.", Flag: PurgeAll}
 	for _, d := range Data {
+		if rm.Facts.Layout == 1 && ((d.ID == "state" && rm.underRoot(rm.state())) ||
+			(d.ID == "files" && rm.underRoot(rm.filesDir())) || d.ID == "exec") {
+			continue
+		}
 		q.Options = append(q.Options, Option{Value: d.ID, Label: d.Label, Detail: d.Detail + " (" + d.Flag + ")"})
 	}
 	return q
@@ -198,7 +203,7 @@ func (rm *Removal) Plan() []PlanRow {
 	add("Your units", units...)
 	var files []string
 	for _, e := range rm.of(File) {
-		if metaHas(e.Meta, "data") || rm.underState(e.Target) || strings.HasPrefix(e.Target, rm.Facts.InstallDir+"/") {
+		if metaHas(e.Meta, "data") || rm.underState(e.Target) || rm.underRoot(e.Target) || strings.HasPrefix(e.Target, rm.Facts.InstallDir+"/") {
 			continue
 		}
 		files = append(files, rm.short(e.Target))
@@ -228,8 +233,12 @@ func (rm *Removal) Plan() []PlanRow {
 	}
 	add("As root — one sudo", root...)
 	add("Data — stays unless chosen below", rm.kept()...)
-	add("Always", "the installer's cache "+rm.short(rm.Cache)+" (Go, modules, builds)",
-		"the executor's cache "+rm.short(rm.execCache()), "its own directory "+rm.short(rm.Facts.InstallDir)+", last")
+	if rm.Facts.Layout == 1 {
+		add("Always", "the panel directory "+rm.short(rm.paths.Root())+", with its state, files, certificates and installer record, last")
+	} else {
+		add("Always", "the installer's cache "+rm.short(rm.Cache)+" (Go, modules, builds)",
+			"the executor's cache "+rm.short(rm.execCache()), "its own directory "+rm.short(rm.Facts.InstallDir)+", last")
+	}
 	var never []string
 	for _, e := range rm.of(Pkg) {
 		never = append(never, pkgName(e))
@@ -253,15 +262,18 @@ func (rm *Removal) kept() []string {
 	for _, e := range rm.of(Volume) {
 		out = append(out, "the volume "+e.Target)
 	}
-	if rm.stateOwned() {
+	if rm.stateOwned() && !rm.underRoot(rm.state()) {
 		out = append(out, rm.state())
 	}
 	for _, e := range rm.of(File) {
-		if metaHas(e.Meta, "data") && !rm.underState(e.Target) {
+		if metaHas(e.Meta, "data") && !rm.underState(e.Target) && !rm.underRoot(e.Target) {
 			out = append(out, rm.short(e.Target))
 		}
 	}
-	return append(out, rm.short(rm.filesDir()), rm.short(pathsFor(rm.M.Env, rm.home()).State())+" and aacpanel-stream")
+	if rm.Facts.Layout == 0 {
+		out = append(out, rm.short(rm.filesDir()), rm.short(rm.paths.State())+" and aacpanel-stream")
+	}
+	return out
 }
 
 func (rm *Removal) hasSystemEnabled() bool {
@@ -290,7 +302,7 @@ func (rm *Removal) stateOwned() bool {
 }
 
 func (rm *Removal) filesDir() string {
-	p := pathsFor(rm.M.Env, rm.home())
+	p := rm.paths
 	if p.Layout() == 1 || rm.M.Env("AACP_FILES") != "" {
 		return p.Files()
 	}
@@ -300,7 +312,7 @@ func (rm *Removal) filesDir() string {
 // execCache is the executor's cache: the directory its probe of the limits
 // starts claude in.
 func (rm *Removal) execCache() string {
-	return pathsFor(rm.M.Env, rm.home()).Cache()
+	return rm.paths.Cache()
 }
 
 // RootArgs are the arguments of the one call of root.sh remove, and whether
@@ -311,7 +323,7 @@ func (rm *Removal) RootArgs() ([]string, bool) {
 	if rm.lingerOff() {
 		args, any = append(args, "--linger"), true
 	}
-	if rm.Purges("state") && rm.stateOwned() {
+	if rm.Purges("state") && rm.stateOwned() && !rm.underRoot(rm.state()) {
 		args, any = append(args, "--purge-state"), true
 	}
 	return args, any
@@ -333,10 +345,14 @@ func (rm *Removal) Steps() []*Step {
 // LastStep is U9: the installer's own directory, the manifest with it.
 func (rm *Removal) LastStep() *Step {
 	return &Step{ID: "u-last", Title: "The installer's directory", Apply: func(r *Run) error {
-		if err := os.RemoveAll(rm.Facts.InstallDir); err != nil {
+		dir := rm.Facts.InstallDir
+		if rm.Facts.Layout == 1 {
+			dir = rm.paths.Root()
+		}
+		if err := removeCache(dir); err != nil {
 			return err
 		}
-		r.Say(Pass, rm.short(rm.Facts.InstallDir)+" removed: nothing of the install is on record any more")
+		r.Say(Pass, rm.short(dir)+" removed: nothing of the install is on record any more")
 		return nil
 	}}
 }
@@ -387,7 +403,7 @@ func (rm *Removal) unwire(r *Run) error {
 // U3: the user's units, disabled and their files and links removed as
 // files, so they go even with the user's manager away.
 func (rm *Removal) units(r *Run) error {
-	if exec := pathsFor(rm.M.Env, rm.home()).Executor(); fileThere(exec) {
+	if exec := rm.paths.Executor(); fileThere(exec) {
 		out, _ := r.Exec(Cmd{Argv: []string{exec, "-sessions"}, Limit: 30 * time.Second})
 		if live := strings.TrimSpace(out); live != "" {
 			r.Say(Warn, "sessions on the stream end with the executor: "+strings.Join(strings.Fields(live), " "))
@@ -440,7 +456,7 @@ func fileThere(p string) bool { _, err := os.Stat(p); return err == nil }
 // and for the units, each only if nothing else lives in it now.
 func (rm *Removal) files(r *Run) error {
 	for _, e := range rm.of(File) {
-		if metaHas(e.Meta, "data") || rm.underState(e.Target) {
+		if metaHas(e.Meta, "data") || rm.underState(e.Target) || rm.underRoot(e.Target) {
 			continue
 		}
 		if err := undoFile(r, e); err != nil {
@@ -451,7 +467,7 @@ func (rm *Removal) files(r *Run) error {
 	dirs := rm.of(Dir)
 	for i := len(dirs) - 1; i >= 0; i-- {
 		e := dirs[i]
-		if e.Target == rm.Facts.InstallDir || metaHas(e.Meta, "cache") || rm.underState(e.Target) {
+		if e.Target == rm.Facts.InstallDir || metaHas(e.Meta, "cache") || rm.underState(e.Target) || rm.underRoot(e.Target) {
 			continue
 		}
 		if err := undoDir(r, e); err != nil {
@@ -538,7 +554,7 @@ func (rm *Removal) data(r *Run) error {
 	}
 	if rm.Purges("env") {
 		for _, e := range rm.of(File) {
-			if !metaHas(e.Meta, "data") || rm.underState(e.Target) {
+			if !metaHas(e.Meta, "data") || rm.underState(e.Target) || rm.underRoot(e.Target) {
 				continue
 			}
 			if err := purgeFile(e); err != nil {
@@ -554,7 +570,7 @@ func (rm *Removal) data(r *Run) error {
 		r.Say(Pass, rm.short(rm.filesDir())+" deleted")
 	}
 	if rm.Purges("exec") {
-		paths := pathsFor(rm.M.Env, rm.home())
+		paths := rm.paths
 		for _, p := range []string{paths.State(), paths.Stream()} {
 			if err := os.RemoveAll(p); err != nil {
 				return err
@@ -611,17 +627,17 @@ func (rm *Removal) Left() []string {
 			out = append(out, "the volume "+e.Target+": docker volume rm "+e.Target)
 		}
 	}
-	if !rm.Purges("state") && rm.stateOwned() {
+	if !rm.Purges("state") && rm.stateOwned() && !rm.underRoot(rm.state()) {
 		out = append(out, rm.state()+": sudo rm -r "+rm.state())
 	}
 	if !rm.Purges("env") {
 		for _, e := range rm.of(File) {
-			if metaHas(e.Meta, "data") && !rm.underState(e.Target) && fileThere(e.Target) {
+			if metaHas(e.Meta, "data") && !rm.underState(e.Target) && !rm.underRoot(e.Target) && fileThere(e.Target) {
 				out = append(out, rm.short(e.Target)+": rm "+rm.short(e.Target))
 			}
 		}
 	}
-	if !rm.Purges("files") && fileThere(rm.filesDir()) {
+	if !rm.Purges("files") && fileThere(rm.filesDir()) && !rm.underRoot(rm.filesDir()) {
 		out = append(out, rm.short(rm.filesDir())+": rm -r "+rm.short(rm.filesDir()))
 	}
 	for _, e := range rm.of(TestDB) {
@@ -692,4 +708,8 @@ func UserBus(r *Run, uid int) {
 	}
 	r.Env["XDG_RUNTIME_DIR"] = rt
 	r.Env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + rt + "/bus"
+}
+
+func (rm *Removal) underRoot(path string) bool {
+	return rm.Facts.Layout == 1 && withinRoot(rm.paths.Root(), path)
 }

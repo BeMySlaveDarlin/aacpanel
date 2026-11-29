@@ -19,7 +19,6 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 unit_src=$here/../systemd/aacpanel-agent@.service
 unit=/etc/systemd/system/aacpanel-agent@.service
 lingers=/var/lib/systemd/linger
-default_state=/var/lib/aacpanel
 # The packages the installer offers: nothing else is installed as root. curl
 # is for claude's native installer, on a machine with neither curl nor wget.
 known_packages=" tmux curl lego docker.io docker-compose-v2 docker-compose-plugin docker-compose "
@@ -27,18 +26,19 @@ clean_path='^/[A-Za-z0-9._/-]+$'
 
 usage() {
 	cat <<'EOF'
-usage: root.sh apply --user NAME [--state DIR] [--staged FILE] [--package NAME]... [--dry-run]
+usage: root.sh apply --user NAME --state DIR [--state-env] [--user-state] [--staged FILE] [--package NAME]... [--dry-run]
        root.sh restart-agent --user NAME [--dry-run]
        root.sh remove --user NAME [--state DIR] [--linger] [--purge-state] [--dry-run]
 
   apply          installs the packages named, adds NAME to the docker group when
                  docker.io is installed now, creates the state directory for NAME
-                 (default /var/lib/aacpanel), puts the staged host description in
-                 it, enables linger for NAME, installs the collector's unit and
-                 enables aacpanel-agent@NAME.
+                 unless --user-state says the installer made it, puts the staged
+                 host description in it, enables linger for NAME, installs the collector's
+                 unit and enables aacpanel-agent@NAME.
   restart-agent  restarts aacpanel-agent@NAME.
   remove         disables aacpanel-agent@NAME and removes its unit; --linger turns
                  linger off, --purge-state deletes the state directory.
+  --state-env    pins AACP_STATE_DIR in the collector's unit for this layout.
   --dry-run      changes nothing and needs no root: prints what a real run would do.
 EOF
 	exit "$1"
@@ -68,17 +68,23 @@ run() {
 	"$@"
 }
 
-# render writes the collector's unit for the state directory: byte for byte
-# the shipped one at the default place, else with the two lines that name the
-# directory, since systemd expands no variable in either.
+# The system unit cannot resolve the installing account's home on its own;
+# its environment and writable path must name the same absolute directory.
 render() {
-	sed -e "s|^EnvironmentFile=-$default_state/host.env\$|EnvironmentFile=-$state/host.env|" \
-		-e "s|^ReadWritePaths=$default_state\$|ReadWritePaths=$state|" "$unit_src"
+	local explicit=''
+	if [ "$state_env" = 1 ]; then
+		explicit="Environment=AACP_STATE_DIR=$state\\n"
+	fi
+	sed -e "s|^EnvironmentFile=-.*/host.env\$|${explicit}EnvironmentFile=-$state/host.env|" \
+		-e "s|^ReadWritePaths=.*\$|ReadWritePaths=$state|" "$unit_src"
 }
 
 installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 
 apply() {
+	if [ "$user_state" = 1 ] && [ ! -d "$state" ]; then
+		stop "$state must be created by the installer before the root part."
+	fi
 	if [ -e "$state" ] && [ ! -d "$state" ]; then
 		stop "$state is there and is not a directory. Move it away, then run again."
 	fi
@@ -175,13 +181,15 @@ main() {
 	'') bad "a command is missing" ;;
 	*) bad "no command $cmd" ;;
 	esac
-	user='' state=$default_state staged='' dry=0 linger=0 purge=0 packages=()
+	user='' state='' staged='' dry=0 linger=0 purge=0 user_state=0 state_env=0 packages=()
 	local takes=" --user --state "
 	[ "$cmd" = apply ] && takes+="--staged --package "
 	while [ $# -gt 0 ]; do
 		case "$cmd $1" in
 		*" -h" | *" --help") usage 0 ;;
 		*" --dry-run") dry=1 && shift && continue ;;
+		"apply --state-env") state_env=1 && shift && continue ;;
+		"apply --user-state") user_state=1 && shift && continue ;;
 		"remove --linger") linger=1 && shift && continue ;;
 		"remove --purge-state") purge=1 && shift && continue ;;
 		esac
@@ -199,7 +207,7 @@ main() {
 		shift 2
 	done
 	[ -n "$user" ] || bad "$cmd takes --user NAME, the user whose sessions the panel manages"
-	for path in "$state" ${staged:+"$staged"}; do
+	for path in ${state:+"$state"} ${staged:+"$staged"}; do
 		[[ $path =~ $clean_path && $path != *..* && $path != / ]] ||
 			bad "$path is not a plain absolute path: unit files and hook commands cannot carry it"
 	done
@@ -209,6 +217,10 @@ main() {
 	[ "$uid" != 0 ] || stop "the panel runs as a user, not as root: name that user with --user."
 	if [ "$dry" = 0 ] && [ "$(id -u)" != 0 ]; then
 		stop "root.sh $cmd changes the system and runs as root: sudo bash $0 $given, or --dry-run to see what it would do."
+	fi
+
+	if [ "$cmd" = apply ] || [ "$purge" = 1 ]; then
+		[ -n "$state" ] || bad "$cmd takes --state DIR"
 	fi
 
 	case $cmd in

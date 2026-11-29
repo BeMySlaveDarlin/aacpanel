@@ -55,11 +55,18 @@ func (in *Install) Steps() []*Step {
 	if in.Update {
 		steps = append(steps, in.updateStep())
 	}
+	if in.f().Layout == 1 {
+		steps = append(steps, in.layoutStep())
+	}
 	steps = append(steps, in.hostEnvStep(), in.rootStep(), in.userManagerStep())
 	if in.nativeInstalls() {
 		steps = append(steps, in.claudeInstallStep())
 	}
-	steps = append(steps, in.envFileStep(), in.execBuildStep(), in.cctmStep(), in.execUnitStep(), in.codexTimerStep())
+	steps = append(steps, in.envFileStep(), in.execBuildStep())
+	if in.f().Layout == 0 {
+		steps = append(steps, in.cctmStep())
+	}
+	steps = append(steps, in.execUnitStep(), in.codexTimerStep())
 	if in.S.Has("gc") {
 		steps = append(steps, in.gcTimerStep())
 	} else if in.gcThere() {
@@ -67,7 +74,7 @@ func (in *Install) Steps() []*Step {
 	}
 	if in.S.managedTLS() {
 		steps = append(steps, in.tlsStep())
-	} else if _, err := in.M.Stat(tlsConfigPath(in.M.Env, in.home())); err == nil {
+	} else if _, err := in.M.Stat(in.tlsConfigPath()); err == nil {
 		steps = append(steps, in.tlsOffStep())
 	}
 	steps = append(steps, in.stackStep(), in.appRoleStep())
@@ -288,14 +295,18 @@ func (in *Install) hostEnvStep() *Step {
 // ---- S4: the root part ----
 
 // collectorUnit is the collector's unit for the state directory, as root.sh
-// renders it: the shipped file byte for byte at the default place, else
-// with the two lines that name the directory.
+// renders it. The system unit needs an explicit host path because its HOME
+// is not the installing account's.
 func (in *Install) collectorUnit() ([]byte, error) {
 	raw, err := in.M.ReadFile(filepath.Join(in.clone(), "deploy", "systemd", "aacpanel-agent@.service"))
 	if err != nil {
 		return nil, err
 	}
-	return renderUnit(raw, in.state(), "EnvironmentFile=-%s/host.env", "ReadWritePaths=%s"), nil
+	raw = renderUnit(raw, in.state(), "EnvironmentFile=-%s/host.env", "ReadWritePaths=%s")
+	if in.f().Layout == 1 {
+		raw = bytes.Replace(raw, []byte("EnvironmentFile="), []byte("Environment=AACP_STATE_DIR="+in.state()+"\nEnvironmentFile="), 1)
+	}
+	return raw, nil
 }
 
 // renderUnit points the lines of a unit that name the state directory at
@@ -352,8 +363,10 @@ func (in *Install) rootSays() string {
 	if pkgs := in.S.Packages(); len(pkgs) > 0 {
 		parts = append(parts, "Installs "+strings.Join(pkgs, " ")+" with apt")
 	}
-	parts = append(parts, "creates "+in.state()+" for "+in.user(),
-		"installs the collector unit and enables linger. Nothing else runs as root.")
+	if !in.userState() {
+		parts = append(parts, "creates "+in.state()+" for "+in.user())
+	}
+	parts = append(parts, "installs the collector unit and enables linger. Nothing else runs as root.")
 	s := strings.Join(parts, ", ")
 	return strings.ToUpper(s[:1]) + s[1:]
 }
@@ -365,6 +378,12 @@ func (in *Install) rootStep() *Step {
 		Apply: func(r *Run) error {
 			began = r.clock().Now()
 			args := []string{"apply", "--user", in.user(), "--state", in.state()}
+			if in.f().Layout == 1 {
+				args = append(args, "--state-env")
+			}
+			if in.userState() {
+				args = append(args, "--user-state")
+			}
 			if _, err := os.Stat(in.stagedPath()); err == nil {
 				args = append(args, "--staged", in.stagedPath())
 			}

@@ -69,6 +69,7 @@ type Facts struct {
 	Version    string // the commit the clone is on
 	InstallDir string // the installer's own: manifest, journal, backups
 	StateDir   string
+	Layout     int    // the selected layout, including a fresh install before its marker exists
 	OS         string // PRETTY_NAME
 	Arch       string
 	Docker     string
@@ -185,7 +186,14 @@ func (c *checker) account(clone string) {
 		a = Account{Name: c.m.Env("USER"), UID: c.m.Euid(), GID: -1, Home: c.m.Env("HOME")}
 	}
 	c.f.Account = a
-	c.f.InstallDir = StateDir(c.m.Env)
+	p := pathsFor(c.m.Env, a.Home).WithLayout(0)
+	raw, _ := c.m.ReadFile(filepath.Join(p.Root(), "layout"))
+	_, legacy := c.m.Stat(filepath.Join(p.Install(), ManifestName))
+	_, current := c.m.Stat(filepath.Join(p.WithLayout(1).Install(), ManifestName))
+	if strings.TrimSpace(string(raw)) == "1" || (legacy != nil && current == nil) {
+		c.f.Layout = 1
+	}
+	c.f.InstallDir = c.f.paths(c.m.Env).Install()
 	c.f.Clone = clone
 	if real, err := c.m.Real(clone); err == nil {
 		c.f.Clone = real
@@ -193,7 +201,7 @@ func (c *checker) account(clone string) {
 	if out, err := c.m.Run("git", "-C", c.f.Clone, "rev-parse", "--short", "HEAD"); err == nil {
 		c.f.Version = strings.TrimSpace(out)
 	}
-	c.f.StateDir = DefaultStateDir
+	c.f.StateDir = c.f.paths(c.m.Env).HostState()
 	if env, err := c.m.ReadFile(filepath.Join(c.f.Clone, ".env")); err == nil {
 		if dir := hostcfg.Parse(env)[hostcfg.StateDirEnv]; dir != "" {
 			c.f.StateDir = dir

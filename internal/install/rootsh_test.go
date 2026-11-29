@@ -235,3 +235,51 @@ func TestADryRemoveNamesWhatItTakesAway(t *testing.T) {
 		t.Errorf("a dry restart: %q", out)
 	}
 }
+
+func TestRootShUsesTheUserCreatedLayout(t *testing.T) {
+	g := newLayoutRig(t)
+	if err := g.do(g.step("layout")); err != nil {
+		t.Fatal(err)
+	}
+	unit, err := g.in.collectorUnit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := stubs(t)
+	// The script sees the temporary directory as nobody's without changing
+	// ownership on the machine the test runs on.
+	write(t, filepath.Join(path, "stat"), "#!/bin/sh\nid -u nobody\n", 0o755)
+	cmd := exec.Command("bash", rootScript, "apply", "--user", "nobody", "--state", g.state, "--state-env", "--user-state", "--dry-run")
+	cmd.Env = append(os.Environ(), "PATH="+path+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("root script failed: %v\n%s", err, out)
+	}
+	if !bytes.Contains(out, []byte("sha="+sha(unit))) {
+		t.Errorf("root.sh renders another collector unit:\n%s", out)
+	}
+	if bytes.Contains(out, []byte("install -d")) || bytes.Contains(out, []byte("MANIFEST\tdir\t")) {
+		t.Errorf("root creates the user's state directory:\n%s", out)
+	}
+	cmd = exec.Command("bash", rootScript, "apply", "--user", "nobody", "--state", filepath.Join(g.root, "missing"), "--user-state", "--dry-run")
+	out, err = cmd.CombinedOutput()
+	if err == nil || !bytes.Contains(out, []byte("must be created by the installer")) {
+		t.Errorf("missing user directory accepted: %v\n%s", err, out)
+	}
+}
+
+func TestRootShCreatesExternalStateWithExplicitEnvironment(t *testing.T) {
+	g := newLayoutRig(t)
+	g.state = filepath.Join(g.root, "external-state")
+	g.in.S.given["state"] = Given{Value: g.state, Source: "flag"}
+	unit, err := g.in.collectorUnit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := dryRoot(t, "apply", "--user", "nobody", "--state", g.state, "--state-env")
+	for _, want := range []string{"MANIFEST\tdir\t" + g.state + "\tcreated", "would run: install -d", "sha=" + sha(unit)} {
+		if !strings.Contains(out, want) {
+			t.Errorf("root script lacks %q:\n%s", want, out)
+		}
+	}
+}

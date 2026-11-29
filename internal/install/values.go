@@ -12,7 +12,13 @@ import (
 )
 
 // StateDir is the state directory the answers chose.
-func (s *Survey) StateDir() string { return s.valueOr("state", DefaultStateDir) }
+func (s *Survey) StateDir() string {
+	fallback := s.Facts.StateDir
+	if fallback == "" {
+		fallback = s.paths().HostState()
+	}
+	return s.valueOr("state", fallback)
+}
 
 // ExecDir is where the executor keeps its socket: the directory compose
 // mounts into the service.

@@ -294,8 +294,8 @@ func (s *Survey) thisMachine() []Question {
 
 	state := Question{
 		ID: "state", Tab: "State", Prompt: "Where does the panel keep its state?", Form: One,
-		Options: []Option{{Value: DefaultStateDir, Source: "recommended",
-			Detail: "Recommended. The root step creates it for " + f.Account.Name + ", and the collector's unit points there as written."}},
+		Options: []Option{{Value: s.StateDir(), Source: "recommended",
+			Detail: "Recommended. The installer creates it for " + f.Account.Name + ", and the collector's unit points there."}},
 		Own: typeOwn, Flag: "--state-dir", Check: checkPaths,
 		Writes: []Target{{HostEnvFile, hostcfg.StateDirEnv}, {DotEnvFile, hostcfg.StateDirEnv}},
 	}
@@ -766,7 +766,7 @@ func (s *Survey) access() []Question {
 				s.preferValue(&cert, filepath.Join(dir, filepath.Base(c)), "The current certificate.")
 			}
 		}
-		if _, err := s.m.Stat(tlsConfigPath(s.m.Env, f.Account.Home)); err == nil {
+		if _, err := s.m.Stat(s.tlsConfigPath()); err == nil {
 			s.preferValue(&cert, "lego", "Managed by this installer.")
 		}
 		qs = append(qs, addr, cert)

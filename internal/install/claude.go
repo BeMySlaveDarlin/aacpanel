@@ -112,7 +112,7 @@ func (in *Install) claude() string {
 }
 
 func (in *Install) wiring() Wiring {
-	return Wiring{Clone: in.clone(), Exec: in.execPath(), Kit: split(in.S.valueOr("kit", "")), State: in.state()}
+	return Wiring{Clone: in.clone(), Exec: in.execPath(), Kit: split(in.S.valueOr("kit", "")), State: in.state(), DefaultState: in.defaultHostState()}
 }
 
 // mcpFile is where claude keeps the servers of an account: .claude.json in
@@ -155,7 +155,7 @@ func (a mcpServer) same(b mcpServer) bool {
 // state directory when it is not the default.
 func (in *Install) mcpWant() mcpServer {
 	env := map[string]string{}
-	if in.state() != DefaultStateDir {
+	if in.state() != in.defaultHostState() {
 		env["AACP_STATE_DIR"] = in.state()
 	}
 	return mcpServer{Command: in.execPath(), Args: []string{"-mcp"}, Env: env}

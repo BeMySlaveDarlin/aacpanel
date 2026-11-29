@@ -168,13 +168,21 @@ main() {
 	cache=${AACP_INSTALL_CACHE:-}
 	if [ -z "$cache" ]; then
 		local panel_root=${AACP_ROOT:-$HOME/.aacpanel}
+		local legacy_manifest="${XDG_STATE_HOME:-$HOME/.local/state}/aacpanel-install/manifest.tsv"
+		local legacy_cache="${XDG_CACHE_HOME:-$HOME/.cache}/aacpanel-install"
 		if [ -f "$panel_root/layout" ] && [ "$(tr -d '[:space:]' < "$panel_root/layout")" = 1 ]; then
 			cache="$panel_root/cache/install"
+		elif [ -f "$legacy_manifest" ]; then
+			cache="$legacy_cache"
+		elif [ -f "$panel_root/install/manifest.tsv" ]; then
+			cache="$panel_root/cache/install"
+		elif [ -f "$repo/.env" ] || [ -e "$HOME/bin/aacpanel-exec" ] || [ -f "${AACP_STATE_DIR:-/var/lib/aacpanel}/host.env" ]; then
+			cache="$legacy_cache"
 		else
-			cache="${XDG_CACHE_HOME:-$HOME/.cache}/aacpanel-install"
+			cache="$panel_root/cache/install"
 		fi
 	fi
-	mkdir -p "$cache/bin"
+	(umask 077 && mkdir -p "$cache/bin")
 	get_go "$ver" "$arch" "$cache"
 
 	# The build keeps to the cache: its build cache, its modules, and the
