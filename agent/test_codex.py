@@ -155,7 +155,8 @@ class Role(Runtime):
             with open(path, "w", encoding="utf-8") as f:
                 json.dump({"configDir": home, "repo": roles.repo(directory), "name": session,
                            "role": "the db split"}, f)
-            row = live.sessions()["sessions"][0]
+            # The host may run sessions of its own; the thread is found by its name.
+            row = next(r for r in live.sessions()["sessions"] if r.get("session") == name)
             if (home, directory, session) == (self.home, self.root, name):
                 self.assertEqual(row.get("role"), "the db split")
             else:
