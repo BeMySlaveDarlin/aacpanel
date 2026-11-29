@@ -187,6 +187,23 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
+	if input.Result() == "withdraw" {
+		sessions, err := s.claimSessions(ctx)
+		if err != nil {
+			actError(w, err)
+			return
+		}
+		// A recipient that is gone has nobody left to tell: the sender takes
+		// its claim back all the same.
+		if len(sessions) > 0 && !claimPresent(sessions, target) {
+			if err := lease.FinishClaim(ctx, "withdraw", sender.Name); err != nil {
+				actError(w, err)
+				return
+			}
+			writeJSON(w, map[string]any{"ok": true, "detail": "the claim is withdrawn; " + target + " is gone, so no letter went", "claim": lease.Record})
+			return
+		}
+	}
 	delivery := s.deliverClaimLetter(r, target, params, lease.Record.ID, lease.Record.Reply(input.Result(), text), term)
 	if delivery.status != http.StatusOK {
 		copyClaimReply(w, delivery)
@@ -323,6 +340,8 @@ func (s *Server) claimPanelLetter(ctx context.Context, row act.Record, target, t
 func (s *Server) runClaims(ctx context.Context) {
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
+	gone := map[string]time.Time{}
+	var swept time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -331,8 +350,90 @@ func (s *Server) runClaims(ctx context.Context) {
 			if err := s.pollClaims(ctx, now); err != nil {
 				log.Printf("claims: %v", err)
 			}
+			if now.Sub(swept) >= time.Minute {
+				swept = now
+				if err := s.sweepOrphanClaims(ctx, gone, now); err != nil {
+					log.Printf("claims: %v", err)
+				}
+			}
 		}
 	}
+}
+
+// claimGoneAfter is how long a recipient may be neither live nor sleeping
+// before its open claims are declined for it. A restart or a recovery brings a
+// session back under its name in minutes, and the claim stays with it.
+const claimGoneAfter = time.Hour
+
+// sweepOrphanClaims declines the open claims whose recipient has been gone for
+// claimGoneAfter: a closed session answers nothing, and its claims would keep
+// its sender waiting for good. An empty snapshot tells nothing about anyone and
+// is skipped.
+func (s *Server) sweepOrphanClaims(ctx context.Context, gone map[string]time.Time, now time.Time) error {
+	sessions, err := s.claimSessions(ctx)
+	if err != nil || len(sessions) == 0 {
+		return err
+	}
+	rows, err := s.db.AllOpenClaims(ctx)
+	if err != nil {
+		return err
+	}
+	s.declineOrphanClaims(ctx, sessions, rows, gone, now)
+	return nil
+}
+
+// declineOrphanClaims declines those of rows whose recipient is missing from
+// sessions for claimGoneAfter. gone keeps when each claim's recipient was
+// first missed; a recipient back under its name inherits its claims again.
+func (s *Server) declineOrphanClaims(ctx context.Context, sessions []claimSession, rows []act.Record, gone map[string]time.Time, now time.Time) {
+	open := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		open[row.ID] = true
+		if claimPresent(sessions, row.Peer) {
+			delete(gone, row.ID)
+			continue
+		}
+		since, ok := gone[row.ID]
+		if !ok {
+			gone[row.ID] = now
+			continue
+		}
+		if now.Sub(since) < claimGoneAfter {
+			continue
+		}
+		if err := s.declineOrphanClaim(ctx, row.ID); err != nil {
+			log.Printf("claim %s: %v", row.ID, err)
+			continue
+		}
+		delete(gone, row.ID)
+		log.Printf("claim %s: declined, %s is gone", row.ID, row.Peer)
+	}
+	for id := range gone {
+		if !open[id] {
+			delete(gone, id)
+		}
+	}
+}
+
+func (s *Server) declineOrphanClaim(ctx context.Context, id string) error {
+	lease, err := s.db.LockClaim(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer lease.Close(ctx)
+	if !lease.Record.Open() {
+		return nil
+	}
+	return lease.FinishClaim(ctx, "cant", "panel")
+}
+
+func claimPresent(rows []claimSession, name string) bool {
+	for _, row := range rows {
+		if row.MatchesName(name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) pollClaims(ctx context.Context, now time.Time) error {

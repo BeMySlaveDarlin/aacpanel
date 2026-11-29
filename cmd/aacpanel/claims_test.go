@@ -420,3 +420,88 @@ func TestClaimLettersKeepTheOrdinaryLettersReachPG(t *testing.T) {
 		t.Fatalf("a claim reached an independent codex: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// claimState reads a claim's state and who settled it.
+func claimState(t *testing.T, s *Server, id string) (string, string) {
+	t.Helper()
+	lease, err := s.db.LockClaim(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close(t.Context())
+	return lease.Record.State, lease.Record.AnsweredBy
+}
+
+const claimSenderOnly = `{"sessions":[{"sessionId":"` + requestConversation + `","session":"sentinel","cwd":"/srv/claim-sender"}]}`
+
+func TestClaimWithdrawalReachesNoGoneRecipientAndStillClosesPG(t *testing.T) {
+	s, e := newClaimsServer(t)
+	row := sentClaim(t, s, "done", nil)
+	s.host = hostWith(t, claimSenderOnly)
+	w := claimPost(t, s, "", map[string]any{"from": requestConversation, "text": "Taking it back", "re": row.ID, "outcome": "withdraw"})
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "is gone") {
+		t.Fatalf("withdrawal: %d %s", w.Code, w.Body.String())
+	}
+	if len(e.sent()) != 1 {
+		t.Fatalf("a letter went to a gone recipient: %+v", e.sent())
+	}
+	if state, by := claimState(t, s, row.ID); state != "withdrawn" || by != "sentinel" {
+		t.Fatalf("withdrawn claim: %s by %s", state, by)
+	}
+}
+
+func TestClaimsOfARecipientGoneForAnHourAreDeclinedPG(t *testing.T) {
+	s, _ := newClaimsServer(t)
+	dropped, back, kept := sentClaim(t, s, "done", nil), sentClaim(t, s, "reply", nil), sentClaim(t, s, "done", nil)
+	present, err := s.claimSessions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.host = hostWith(t, claimSenderOnly)
+	missing, err := s.claimSessions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	state := func(row act.Record) string {
+		got, _ := claimState(t, s, row.ID)
+		return got
+	}
+
+	gone := map[string]time.Time{}
+	for _, at := range []time.Duration{0, 59 * time.Minute} {
+		s.declineOrphanClaims(t.Context(), missing, []act.Record{dropped}, gone, start.Add(at))
+	}
+	if got := state(dropped); got != "open" {
+		t.Fatalf("closed before the hour: %s", got)
+	}
+	s.declineOrphanClaims(t.Context(), missing, []act.Record{dropped}, gone, start.Add(61*time.Minute))
+	if got, by := claimState(t, s, dropped.ID); got != "declined" || by != "panel" {
+		t.Fatalf("claim of a recipient gone for an hour: %s by %s", got, by)
+	}
+
+	// A recipient back for a while starts the hour over.
+	gone = map[string]time.Time{}
+	for _, step := range []struct {
+		sessions []claimSession
+		at       time.Duration
+	}{{missing, 0}, {present, 30 * time.Minute}, {missing, 40 * time.Minute}, {missing, 61 * time.Minute}} {
+		s.declineOrphanClaims(t.Context(), step.sessions, []act.Record{back}, gone, start.Add(step.at))
+	}
+	if got := state(back); got != "open" {
+		t.Fatalf("claim of a recipient back within the hour: %s", got)
+	}
+	s.declineOrphanClaims(t.Context(), missing, []act.Record{back}, gone, start.Add(101*time.Minute))
+	if got := state(back); got != "declined" {
+		t.Fatalf("claim of a recipient gone an hour after it came back: %s", got)
+	}
+
+	s.host = hostWith(t, `{"sessions":[]}`)
+	gone = map[string]time.Time{kept.ID: start}
+	if err := s.sweepOrphanClaims(t.Context(), gone, start.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(kept); got != "open" {
+		t.Fatalf("an empty snapshot declined a claim: %s", got)
+	}
+}

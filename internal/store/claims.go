@@ -100,6 +100,18 @@ func (s *Store) OpenClaims(ctx context.Context, sessions []string) ([]act.Record
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (act.Record, error) { return readAct(row) })
 }
 
+func (s *Store) AllOpenClaims(ctx context.Context) ([]act.Record, error) {
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `SELECT `+actColumns+` FROM acts WHERE kind='claim' AND state='open' ORDER BY created_at,id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (act.Record, error) { return readAct(row) })
+}
+
 func (s *Store) DueClaims(ctx context.Context, now time.Time) ([]act.Record, error) {
 	pool, err := s.Pool()
 	if err != nil {

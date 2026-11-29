@@ -718,7 +718,12 @@ conversation under the same name inherits incoming claims. The act stores the
 subject and expectation, never the letter's text. The delivered letter carries
 the claim id. Only an explicit `re` from its recipient can answer it; `done`
 settles either expectation, `cant` declines, and `reply` settles a reply claim
-but leaves a work claim open. The sender can withdraw by letter. The person's
+but leaves a work claim open. The sender can withdraw by letter; a recipient
+that is neither live nor sleeping gets no letter, and the claim closes all the
+same. A claim whose recipient stays gone for an hour is declined by the panel:
+a closed session answers nothing, and its claims would keep the sender waiting
+for good. A recipient back under its name within the hour keeps its claims and
+starts the hour over; an empty host snapshot declines nothing. The person's
 `act.withdraw` journals the withdrawal in the service and tells both sides,
 without adding a host action. Reply delivery precedes closure under a row lock,
 so failed delivery leaves the claim open.
