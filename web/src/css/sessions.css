@@ -246,7 +246,7 @@
 .limit-accounts { display: flex; align-items: stretch; }
 .limit-accounts > .limit-anchor { display: flex; flex: 1 1 0; }
 .limit-accounts > .limit-anchor + .limit-anchor { border-left: var(--hair) solid var(--edge); }
-.limit-column { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; min-width: 34px; min-height: calc(36px + var(--i-sm) / 2); padding: calc(var(--i-sm) / 2 + 3px) 3px 2px; overflow: hidden; isolation: isolate; }
+.limit-column { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; min-width: 29px; min-height: calc(36px + var(--i-sm) / 2); padding: calc(var(--i-sm) / 2 + 3px) 2px 2px; overflow: hidden; isolation: isolate; }
 .limit-accounts > .limit-anchor:first-child .limit-column { border-top-left-radius: 9px; border-bottom-left-radius: 9px; }
 .limit-accounts > .limit-anchor:last-child .limit-column { border-top-right-radius: 9px; border-bottom-right-radius: 9px; }
 .limit-column::before, .limit-column.forecast::after { content: ""; position: absolute; left: 0; right: 0; z-index: -1; }
@@ -269,7 +269,7 @@
 .limit-column .limit-old { top: calc(var(--i-sm) / 2 + 1px); right: 1px; width: 14px; height: 14px; }
 .limit-column .limit-old svg { width: var(--i-xs); height: var(--i-xs); }
 .limit-columns.compact { height: auto; padding: 0; box-shadow: var(--gloss), var(--hairline); }
-.limit-mini { min-width: 28px; min-height: 0; gap: 0; padding: calc(var(--i-sm) / 2 + 2px) 3px 2px; }
+.limit-mini { min-width: 24px; min-height: 0; gap: 0; padding: calc(var(--i-sm) / 2 + 2px) 1px 2px; }
 .limit-detail { display: flex; flex-direction: column; gap: .15rem; margin: .2rem 0; }
 .limit-detail-reading { display: flex; align-items: center; gap: .5rem; }
 .limit-detail-reading .limit-window { flex: 0 0 1.6rem; }
