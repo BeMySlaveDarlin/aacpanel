@@ -35,6 +35,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"aacpanel/internal/hostpaths"
 )
 
 // When says what of a command wakes its session. The end of the command
@@ -239,15 +241,7 @@ type Record struct {
 // is mounted into the service's container. The alarms are kept beside it, in
 // alarms/, a file each.
 func Dir() string {
-	base := os.Getenv("XDG_STATE_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = os.TempDir()
-		}
-		base = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(base, "aacpanel", "observers")
+	return filepath.Join(hostpaths.State(), "observers")
 }
 
 // The files of one observer.

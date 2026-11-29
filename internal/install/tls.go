@@ -34,7 +34,9 @@ type lanTLS struct {
 	Zone      string `json:"zone,omitempty"`
 }
 
-func tlsConfigPath(home string) string { return filepath.Join(home, ".config/aacpanel/lan-tls.json") }
+func tlsConfigPath(env func(string) string, home string) string {
+	return filepath.Join(pathsFor(env, home).Config(), "lan-tls.json")
+}
 
 func (s *Survey) managedTLS() bool { return s.Has("lan") && s.valueOr("lancert", "") == "lego" }
 
@@ -50,11 +52,11 @@ func (c lanTLS) cert() string { return filepath.Join(c.State, "certificates", c.
 // and an unfamiliar spelling simply leaves the question unanswered.
 func (s *Survey) tlsBefore() lanTLS {
 	var c lanTLS
-	if raw, err := s.m.ReadFile(tlsConfigPath(s.Facts.Account.Home)); err == nil && json.Unmarshal(raw, &c) == nil {
+	if raw, err := s.m.ReadFile(tlsConfigPath(s.m.Env, s.Facts.Account.Home)); err == nil && json.Unmarshal(raw, &c) == nil {
 		return c
 	}
 	home := s.Facts.Account.Home
-	c.State = filepath.Join(home, ".config/aacpanel/lego")
+	c.State = filepath.Join(pathsFor(s.m.Env, home).Config(), "lego")
 	c.Email = s.Found.Email
 	c.Provider = "exec"
 	if u, err := url.Parse(s.was.env["AACP_LAN_URL"]); err == nil {
@@ -259,7 +261,7 @@ func (in *Install) tlsDone(r *Run) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	raw, err := in.M.ReadFile(tlsConfigPath(in.home()))
+	raw, err := in.M.ReadFile(tlsConfigPath(in.M.Env, in.home()))
 	var have lanTLS
 	if err != nil || json.Unmarshal(raw, &have) != nil || have != c {
 		return false, nil
@@ -324,7 +326,7 @@ func (in *Install) tlsStep() *Step {
 			if !leaf.NotAfter.After(r.clock().Now()) || leaf.NotBefore.After(r.clock().Now()) {
 				return errors.New("the home-network certificate is outside its validity period")
 			}
-			config := tlsConfigPath(in.home())
+			config := tlsConfigPath(in.M.Env, in.home())
 			if err := in.makeDirs(r, filepath.Dir(config)); err != nil {
 				return err
 			}
@@ -407,7 +409,7 @@ func (in *Install) tlsLink(r *Run, env map[string]string) chainLink {
 		return broken("Check the renewal service and renew the certificate.", "Home-network certificate is outside its validity period (expires %s)", leaf.NotAfter.UTC().Format(time.RFC3339))
 	}
 	state := "externally renewed"
-	if raw, err := in.M.ReadFile(tlsConfigPath(in.home())); err == nil {
+	if raw, err := in.M.ReadFile(tlsConfigPath(in.M.Env, in.home())); err == nil {
 		var c lanTLS
 		if json.Unmarshal(raw, &c) != nil {
 			return broken("Run ./install.sh --keep access to repair the TLS settings.", "Home-network TLS settings cannot be read")
@@ -457,7 +459,7 @@ func (in *Install) tlsOffStep() *Step {
 		for _, e := range es {
 			if (e.Kind == string(Enabled) && e.Target == "user "+tlsTimer) ||
 				(e.Kind == string(UserUnit) && (e.Target == filepath.Join(in.userUnitDir(), tlsService) || e.Target == filepath.Join(in.userUnitDir(), tlsTimer))) ||
-				(e.Kind == string(File) && e.Target == tlsConfigPath(in.home())) {
+				(e.Kind == string(File) && e.Target == tlsConfigPath(in.M.Env, in.home())) {
 				out = append(out, e)
 			}
 		}

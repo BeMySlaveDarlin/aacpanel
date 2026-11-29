@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -165,8 +163,7 @@ func (s *Server) startChainStep(ctx context.Context, id string) error {
 
 func (s *Server) peekChainStep(ctx context.Context, row *act.Record) error {
 	out := row.Outputs[*row.Step-1]
-	path := filepath.Join(s.home, ".local", "state", "aacpanel", "acts", row.ID, strconv.Itoa(*row.Step)+".log")
-	resp, err := s.chainExec(ctx, action.Request{Kind: action.TermPeek, Target: out.Term, Log: path}, map[string]any{"act": row.ID, "step": *row.Step})
+	resp, err := s.chainExec(ctx, action.Request{Kind: action.TermPeek, Target: out.Term, Capture: &action.ActLog{Act: row.ID, Step: *row.Step}}, map[string]any{"act": row.ID, "step": *row.Step})
 	if err != nil {
 		if resp.Code == action.TermNotFound {
 			code := -1
@@ -180,7 +177,7 @@ func (s *Server) peekChainStep(ctx context.Context, row *act.Record) error {
 		return errors.New("the executor returned no terminal capture")
 	}
 	peek := resp.TermPeek
-	out.Tail, out.Log = personrequest.Tail(peek.Tail), path
+	out.Tail, out.Log = personrequest.Tail(peek.Tail), peek.Log
 	if peek.Dead {
 		code := peek.Status
 		out.Exit = &code

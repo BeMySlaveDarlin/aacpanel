@@ -94,7 +94,7 @@ func thisMachine(mc machine) *ui.Block {
 		},
 		ui.Question{
 			ID: "state", Tab: "State", Prompt: "Where does the panel keep its state?",
-			Options: []ui.Option{{Label: "/var/lib/aacpanel", Detail: "Recommended. The root step creates it for " + mc.user + ", and the collector's unit points there as written."}},
+			Options: []ui.Option{{Label: install.DefaultStateDir, Detail: "Recommended. The root step creates it for " + mc.user + ", and the collector's unit points there as written."}},
 			Own:     typeOwn, Check: checkPath,
 		},
 	)

@@ -766,7 +766,7 @@ func (s *Survey) access() []Question {
 				s.preferValue(&cert, filepath.Join(dir, filepath.Base(c)), "The current certificate.")
 			}
 		}
-		if _, err := s.m.Stat(tlsConfigPath(f.Account.Home)); err == nil {
+		if _, err := s.m.Stat(tlsConfigPath(s.m.Env, f.Account.Home)); err == nil {
 			s.preferValue(&cert, "lego", "Managed by this installer.")
 		}
 		qs = append(qs, addr, cert)

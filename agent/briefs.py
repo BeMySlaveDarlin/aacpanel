@@ -60,9 +60,8 @@ class Refused(ValueError):
 
 def legacy_guide():
     """Only the panel's first import needs this fixed file, never a caller's path."""
-    config = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     try:
-        with open(os.path.join(config, "aacpanel", "brief-guide.md"), encoding="utf-8") as f:
+        with open(os.path.join(paths.config_dir(), "brief-guide.md"), encoding="utf-8") as f:
             text = f.read(MAX_REQUEST + 1)
         if len(text.encode("utf-8")) > MAX_REQUEST:
             return {"ok": False, "error": "the brief guide is longer than 4 MB"}

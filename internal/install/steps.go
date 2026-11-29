@@ -67,7 +67,7 @@ func (in *Install) Steps() []*Step {
 	}
 	if in.S.managedTLS() {
 		steps = append(steps, in.tlsStep())
-	} else if _, err := in.M.Stat(tlsConfigPath(in.home())); err == nil {
+	} else if _, err := in.M.Stat(tlsConfigPath(in.M.Env, in.home())); err == nil {
 		steps = append(steps, in.tlsOffStep())
 	}
 	steps = append(steps, in.stackStep(), in.appRoleStep())

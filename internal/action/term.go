@@ -119,4 +119,12 @@ type TermPeekResult struct {
 	Status int    `json:"status"`
 	Tail   string `json:"tail"`
 	Lines  int    `json:"lines"`
+	Log    string `json:"log,omitempty"`
+}
+
+// ActLog identifies a stored chain step. Its path is resolved by the host,
+// since the service cannot see the host's layout marker or XDG directories.
+type ActLog struct {
+	Act  string `json:"act"`
+	Step int    `json:"step"`
 }

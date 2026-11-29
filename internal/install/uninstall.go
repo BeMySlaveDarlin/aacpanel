@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aacpanel/internal/hostcfg"
+	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/mcp"
 )
 
@@ -260,7 +261,7 @@ func (rm *Removal) kept() []string {
 			out = append(out, rm.short(e.Target))
 		}
 	}
-	return append(out, rm.short(rm.filesDir()), rm.short(filepath.Join(rm.home(), ".local", "state", "aacpanel"))+" and aacpanel-stream")
+	return append(out, rm.short(rm.filesDir()), rm.short(pathsFor(rm.M.Env, rm.home()).State())+" and aacpanel-stream")
 }
 
 func (rm *Removal) hasSystemEnabled() bool {
@@ -289,19 +290,17 @@ func (rm *Removal) stateOwned() bool {
 }
 
 func (rm *Removal) filesDir() string {
-	if d := rm.M.Env("XDG_DATA_HOME"); d != "" {
-		return filepath.Join(d, "aacpanel-exec")
+	p := pathsFor(rm.M.Env, rm.home())
+	if p.Layout() == 1 || rm.M.Env("AACP_FILES") != "" {
+		return p.Files()
 	}
-	return filepath.Join(rm.home(), ".local", "share", "aacpanel-exec")
+	return filepath.Dir(p.Files())
 }
 
 // execCache is the executor's cache: the directory its probe of the limits
 // starts claude in.
 func (rm *Removal) execCache() string {
-	if d := rm.M.Env("XDG_CACHE_HOME"); d != "" {
-		return filepath.Join(d, "aacpanel")
-	}
-	return filepath.Join(rm.home(), ".cache", "aacpanel")
+	return pathsFor(rm.M.Env, rm.home()).Cache()
 }
 
 // RootArgs are the arguments of the one call of root.sh remove, and whether
@@ -388,7 +387,7 @@ func (rm *Removal) unwire(r *Run) error {
 // U3: the user's units, disabled and their files and links removed as
 // files, so they go even with the user's manager away.
 func (rm *Removal) units(r *Run) error {
-	if exec := filepath.Join(rm.home(), "bin", "aacpanel-exec"); fileThere(exec) {
+	if exec := pathsFor(rm.M.Env, rm.home()).Executor(); fileThere(exec) {
 		out, _ := r.Exec(Cmd{Argv: []string{exec, "-sessions"}, Limit: 30 * time.Second})
 		if live := strings.TrimSpace(out); live != "" {
 			r.Say(Warn, "sessions on the stream end with the executor: "+strings.Join(strings.Fields(live), " "))
@@ -555,8 +554,8 @@ func (rm *Removal) data(r *Run) error {
 		r.Say(Pass, rm.short(rm.filesDir())+" deleted")
 	}
 	if rm.Purges("exec") {
-		for _, name := range []string{"aacpanel", "aacpanel-stream"} {
-			p := filepath.Join(rm.home(), ".local", "state", name)
+		paths := pathsFor(rm.M.Env, rm.home())
+		for _, p := range []string{paths.State(), paths.Stream()} {
 			if err := os.RemoveAll(p); err != nil {
 				return err
 			}
@@ -678,13 +677,7 @@ func NoManifest(f Facts) error {
 
 // CacheDir is the installer's cache, as install.sh names it.
 func CacheDir(env func(string) string) string {
-	if c := env("AACP_INSTALL_CACHE"); c != "" {
-		return c
-	}
-	if base := env("XDG_CACHE_HOME"); base != "" {
-		return filepath.Join(base, "aacpanel-install")
-	}
-	return filepath.Join(env("HOME"), ".cache", "aacpanel-install")
+	return hostpaths.New(env).InstallCache()
 }
 
 // UserBus gives a run the user's manager, as S5 does: an uninstall over ssh

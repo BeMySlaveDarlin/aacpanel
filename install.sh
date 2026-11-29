@@ -165,7 +165,15 @@ main() {
 	*) stop "$(uname -m) is not supported." ;;
 	esac
 	ver=$(go_version "$repo")
-	cache="${XDG_CACHE_HOME:-$HOME/.cache}/aacpanel-install"
+	cache=${AACP_INSTALL_CACHE:-}
+	if [ -z "$cache" ]; then
+		local panel_root=${AACP_ROOT:-$HOME/.aacpanel}
+		if [ -f "$panel_root/layout" ] && [ "$(tr -d '[:space:]' < "$panel_root/layout")" = 1 ]; then
+			cache="$panel_root/cache/install"
+		else
+			cache="${XDG_CACHE_HOME:-$HOME/.cache}/aacpanel-install"
+		fi
+	fi
 	mkdir -p "$cache/bin"
 	get_go "$ver" "$arch" "$cache"
 

@@ -457,7 +457,7 @@ func (m *Model) onPlan(out ui.Outcome) {
 		m.open(len(m.slots)-1, false)
 	case 2:
 		m.say(m.t.Entry(ui.Plain, "Plan saved", []string{
-			"A real run writes it to ~/.local/state/aacpanel-install/plan.txt and stops here; the demo writes no file.",
+			"A real run writes it to " + demoPaths.Install() + "/plan.txt and stops here; the demo writes no file.",
 			"Nothing on this machine was changed.",
 		}, w))
 		m.end(0)
@@ -591,7 +591,7 @@ func (m *Model) onRoot(out ui.Outcome) {
 		m.say(m.t.Entry(ui.Bad, "Stopped before the root part", []string{
 			"An administrator runs, as root:",
 			"sudo bash ~" + m.mc.user + "/aacpanel/deploy/install/root.sh apply --user " + m.mc.user +
-				" --staged ~" + m.mc.user + "/.local/state/aacpanel-install/host.env.staged",
+				" --staged " + strings.Replace(stagedHostEnv, "~", "~"+m.mc.user, 1),
 			"and then ./install.sh goes on from here.",
 		}, w))
 		m.end(1)

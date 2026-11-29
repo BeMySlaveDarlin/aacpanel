@@ -300,7 +300,7 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 	case action.TermStart:
 		return e.termStart(ctx, req.Target, req.Place, req.TermCommand)
 	case action.TermPeek:
-		return e.termPeek(ctx, req.Target, req.Log)
+		return e.termPeek(ctx, req.Target, req.Log, req.Capture)
 	case action.TermClose:
 		return e.termClose(ctx, req.Target)
 	case action.TmuxClose:

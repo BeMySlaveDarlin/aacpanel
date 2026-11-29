@@ -32,7 +32,7 @@ func (c *checker) previous() {
 		c.f.Traces = append(c.f.Traces, dotEnv)
 	}
 	for _, p := range []string{
-		filepath.Join(home, "bin", "aacpanel-exec"),
+		pathsFor(c.m.Env, home).Executor(),
 		filepath.Join(home, ".config", "systemd", "user", "aacpanel-exec.service"),
 		"/etc/systemd/system/aacpanel-agent@.service",
 	} {

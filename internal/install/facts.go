@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"aacpanel/internal/hostcfg"
+	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/release"
 )
 
@@ -49,7 +50,7 @@ const (
 
 // DefaultStateDir is where the panel keeps its state unless the .env of the
 // clone names another place.
-const DefaultStateDir = "/var/lib/aacpanel"
+const DefaultStateDir = hostpaths.DefaultHostState
 
 // Mode is what the run finds of an earlier install.
 type Mode string

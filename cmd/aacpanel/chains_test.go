@@ -38,7 +38,11 @@ func (e *chainExecutor) Execute(_ context.Context, req action.Request) (string, 
 		return "", errors.New("tmux did not answer")
 	}
 	if req.Kind == action.TermPeek {
-		data, err := json.Marshal(e.peek)
+		peek := e.peek
+		if req.Capture != nil {
+			peek.Log = fmt.Sprintf("/host/logs/%s/%d.log", req.Capture.Act, req.Capture.Step)
+		}
+		data, err := json.Marshal(peek)
 		return string(data), err
 	}
 	return "accepted", nil
@@ -225,7 +229,7 @@ func TestChainFailureReopenStopAndCantPG(t *testing.T) {
 	chainPoll(t, s, id)
 	row := chainRecord(t, s, id)
 	sends := exec.captured(action.SessionSend)
-	if row.State != "failed" || row.Closed != nil || row.Outputs[0].Exit == nil || *row.Outputs[0].Exit != 3 || len(sends) != 1 || !strings.Contains(sends[0].Text, "SSO denied") || !strings.Contains(sends[0].Text, "Full log: /home/u/.local/state/aacpanel/acts/"+id+"/1.log") {
+	if row.State != "failed" || row.Closed != nil || row.Outputs[0].Exit == nil || *row.Outputs[0].Exit != 3 || len(sends) != 1 || !strings.Contains(sends[0].Text, "SSO denied") || !strings.Contains(sends[0].Text, "Full log: /host/logs/"+id+"/1.log") {
 		t.Fatalf("failed: %+v %+v", row, sends)
 	}
 	if w := chainPress(t, s, "act.run", id, 1, ""); w.Code != http.StatusConflict {

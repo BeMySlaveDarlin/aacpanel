@@ -18,6 +18,8 @@ import os
 import re
 import stat
 
+import paths
+
 from .disk import MAX_MEDIA
 
 # The pictures every browser draws in an <img>. SVG stays out: it is a page,
@@ -48,16 +50,7 @@ def files_dir():
     for the user's own manager alone: AACP_FILES goes into the host
     description, which both units read.
     """
-    own = os.environ.get("AACP_FILES")
-    if own:
-        return os.path.normpath(own)
-    data = os.environ.get("XDG_DATA_HOME")
-    if data:
-        return os.path.normpath(os.path.join(data, "aacpanel-exec", "files"))
-    home = os.environ.get("HOME")
-    if not home:
-        return os.path.join(os.environ.get("TMPDIR") or "/tmp", f"aacpanel-exec-files-{os.getuid()}")
-    return os.path.normpath(os.path.join(home, ".local", "share", "aacpanel-exec", "files"))
+    return paths.files_dir()
 
 
 def picture(name):

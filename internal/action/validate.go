@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	personrequest "aacpanel/internal/request"
 	"aacpanel/internal/role"
 )
 
@@ -425,6 +426,11 @@ func (r Request) Validate() error {
 	}
 	if r.Log != "" && (r.Kind != TermPeek || !filepath.IsAbs(r.Log)) {
 		return badRequest("only term.peek accepts an absolute log path")
+	}
+	if r.Capture != nil {
+		if r.Kind != TermPeek || !personrequest.ValidID(r.Capture.Act) || r.Capture.Step < 1 || r.Capture.Step > 10 || r.Log != "" {
+			return badRequest("only term.peek accepts an act id and a step from 1 to 10, without a log path")
+		}
 	}
 	if r.Place != "" && r.Kind != TermStart {
 		return badRequest("action %s opens nothing in a place", r.Kind)

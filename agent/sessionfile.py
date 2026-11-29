@@ -11,11 +11,12 @@ import hashlib
 import os
 import posixpath
 
+import paths
+
 
 def state_dir(kind):
     """Returns where the executor keeps the files of one kind: the owner's state."""
-    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
-    return os.path.join(base, "aacpanel", kind)
+    return os.path.join(paths.executor_state_dir(), kind)
 
 
 def clean(path):

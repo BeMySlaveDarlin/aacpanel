@@ -11,6 +11,8 @@ import hashlib
 import json
 import os
 
+import paths
+
 
 def stream_dir():
     """Returns where the holders keep their state files: the owner's runtime directory."""
@@ -170,8 +172,7 @@ def permission_of(data):
 
 def kept_dir():
     """Returns where the holders keep what outlives them: what the transcript does not say."""
-    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
-    return os.path.join(base, "aacpanel-stream")
+    return paths.stream_dir()
 
 
 def kept(path):

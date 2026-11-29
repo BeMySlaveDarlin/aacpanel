@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/rundir"
 )
 
@@ -49,15 +50,7 @@ func Dir() string {
 // keptDir is where the files that outlive a holder lie: what the transcript
 // does not say about a conversation, kept so the archive of it says the same.
 func keptDir() string {
-	base := os.Getenv("XDG_STATE_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = os.TempDir()
-		}
-		base = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(base, dirName)
+	return hostpaths.Stream()
 }
 
 // WithdrawnPath keeps the fingerprints of the messages a person took back from

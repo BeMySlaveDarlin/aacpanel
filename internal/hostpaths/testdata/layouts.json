@@ -1,0 +1,223 @@
+[
+  {
+    "name": "legacy_default",
+    "env": {},
+    "marker": null,
+    "layout": 0,
+    "want": {
+      "root": "${home}/.aacpanel",
+      "host": "/var/lib/aacpanel",
+      "state": "${home}/.local/state/aacpanel",
+      "stream": "${home}/.local/state/aacpanel-stream",
+      "files": "${home}/.local/share/aacpanel-exec/files",
+      "config": "${home}/.config/aacpanel",
+      "cache": "${home}/.cache/aacpanel",
+      "install": "${home}/.local/state/aacpanel-install",
+      "install_cache": "${home}/.cache/aacpanel-install",
+      "executor": "${home}/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "legacy_xdg",
+    "env": {
+      "XDG_STATE_HOME": "${home}/xdg/state",
+      "XDG_DATA_HOME": "${home}/xdg/data",
+      "XDG_CONFIG_HOME": "${home}/xdg/config",
+      "XDG_CACHE_HOME": "${home}/xdg/cache"
+    },
+    "marker": null,
+    "layout": 0,
+    "want": {
+      "root": "${home}/.aacpanel",
+      "host": "/var/lib/aacpanel",
+      "state": "${home}/xdg/state/aacpanel",
+      "stream": "${home}/xdg/state/aacpanel-stream",
+      "files": "${home}/xdg/data/aacpanel-exec/files",
+      "config": "${home}/xdg/config/aacpanel",
+      "cache": "${home}/xdg/cache/aacpanel",
+      "install": "${home}/xdg/state/aacpanel-install",
+      "install_cache": "${home}/xdg/cache/aacpanel-install",
+      "executor": "${home}/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "legacy_root_without_marker",
+    "env": {
+      "XDG_STATE_HOME": "${home}/xdg/state",
+      "XDG_DATA_HOME": "${home}/xdg/data",
+      "XDG_CONFIG_HOME": "${home}/xdg/config",
+      "XDG_CACHE_HOME": "${home}/xdg/cache",
+      "AACP_ROOT": "${home}/panel"
+    },
+    "marker": null,
+    "layout": 0,
+    "want": {
+      "root": "${home}/panel",
+      "host": "/var/lib/aacpanel",
+      "state": "${home}/xdg/state/aacpanel",
+      "stream": "${home}/xdg/state/aacpanel-stream",
+      "files": "${home}/xdg/data/aacpanel-exec/files",
+      "config": "${home}/xdg/config/aacpanel",
+      "cache": "${home}/xdg/cache/aacpanel",
+      "install": "${home}/xdg/state/aacpanel-install",
+      "install_cache": "${home}/xdg/cache/aacpanel-install",
+      "executor": "${home}/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "legacy_explicit_overrides",
+    "env": {
+      "XDG_STATE_HOME": "${home}/xdg/state",
+      "XDG_DATA_HOME": "${home}/xdg/data",
+      "XDG_CONFIG_HOME": "${home}/xdg/config",
+      "XDG_CACHE_HOME": "${home}/xdg/cache",
+      "AACP_ROOT": "${home}/panel",
+      "AACP_STATE_DIR": "${home}/custom/host",
+      "AACP_FILES": "${home}/custom/files",
+      "AACP_INSTALL_CACHE": "${home}/custom/install-cache"
+    },
+    "marker": null,
+    "layout": 0,
+    "want": {
+      "root": "${home}/panel",
+      "host": "${home}/custom/host",
+      "state": "${home}/xdg/state/aacpanel",
+      "stream": "${home}/xdg/state/aacpanel-stream",
+      "files": "${home}/custom/files",
+      "config": "${home}/xdg/config/aacpanel",
+      "cache": "${home}/xdg/cache/aacpanel",
+      "install": "${home}/xdg/state/aacpanel-install",
+      "install_cache": "${home}/custom/install-cache",
+      "executor": "${home}/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "unified_default",
+    "env": {},
+    "marker": "1\n",
+    "layout": 1,
+    "want": {
+      "root": "${home}/.aacpanel",
+      "host": "${home}/.aacpanel/host",
+      "state": "${home}/.aacpanel/state",
+      "stream": "${home}/.aacpanel/stream",
+      "files": "${home}/.aacpanel/files",
+      "config": "${home}/.aacpanel/config",
+      "cache": "${home}/.aacpanel/cache",
+      "install": "${home}/.aacpanel/install",
+      "install_cache": "${home}/.aacpanel/cache/install",
+      "executor": "${home}/.aacpanel/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "unified_custom_root",
+    "env": {
+      "XDG_STATE_HOME": "${home}/xdg/state",
+      "XDG_DATA_HOME": "${home}/xdg/data",
+      "XDG_CONFIG_HOME": "${home}/xdg/config",
+      "XDG_CACHE_HOME": "${home}/xdg/cache",
+      "AACP_ROOT": "${home}/panel"
+    },
+    "marker": "1",
+    "layout": 1,
+    "want": {
+      "root": "${home}/panel",
+      "host": "${home}/panel/host",
+      "state": "${home}/panel/state",
+      "stream": "${home}/panel/stream",
+      "files": "${home}/panel/files",
+      "config": "${home}/panel/config",
+      "cache": "${home}/panel/cache",
+      "install": "${home}/panel/install",
+      "install_cache": "${home}/panel/cache/install",
+      "executor": "${home}/panel/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "unified_explicit_overrides",
+    "env": {
+      "XDG_STATE_HOME": "${home}/xdg/state",
+      "XDG_DATA_HOME": "${home}/xdg/data",
+      "XDG_CONFIG_HOME": "${home}/xdg/config",
+      "XDG_CACHE_HOME": "${home}/xdg/cache",
+      "AACP_ROOT": "${home}/panel",
+      "AACP_STATE_DIR": "${home}/custom/host",
+      "AACP_FILES": "${home}/custom/files",
+      "AACP_INSTALL_CACHE": "${home}/custom/install-cache"
+    },
+    "marker": "1\n",
+    "layout": 1,
+    "want": {
+      "root": "${home}/panel",
+      "host": "${home}/custom/host",
+      "state": "${home}/panel/state",
+      "stream": "${home}/panel/stream",
+      "files": "${home}/custom/files",
+      "config": "${home}/panel/config",
+      "cache": "${home}/panel/cache",
+      "install": "${home}/panel/install",
+      "install_cache": "${home}/custom/install-cache",
+      "executor": "${home}/panel/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "empty_marker",
+    "env": {
+      "AACP_ROOT": "${home}/panel"
+    },
+    "marker": "",
+    "layout": 0,
+    "want": {
+      "root": "${home}/panel",
+      "host": "/var/lib/aacpanel",
+      "state": "${home}/.local/state/aacpanel",
+      "stream": "${home}/.local/state/aacpanel-stream",
+      "files": "${home}/.local/share/aacpanel-exec/files",
+      "config": "${home}/.config/aacpanel",
+      "cache": "${home}/.cache/aacpanel",
+      "install": "${home}/.local/state/aacpanel-install",
+      "install_cache": "${home}/.cache/aacpanel-install",
+      "executor": "${home}/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "unsupported_marker",
+    "env": {
+      "AACP_ROOT": "${home}/panel"
+    },
+    "marker": "2\n",
+    "layout": 0,
+    "want": {
+      "root": "${home}/panel",
+      "host": "/var/lib/aacpanel",
+      "state": "${home}/.local/state/aacpanel",
+      "stream": "${home}/.local/state/aacpanel-stream",
+      "files": "${home}/.local/share/aacpanel-exec/files",
+      "config": "${home}/.config/aacpanel",
+      "cache": "${home}/.cache/aacpanel",
+      "install": "${home}/.local/state/aacpanel-install",
+      "install_cache": "${home}/.cache/aacpanel-install",
+      "executor": "${home}/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "malformed_marker",
+    "env": {
+      "AACP_ROOT": "${home}/panel"
+    },
+    "marker": "broken",
+    "layout": 0,
+    "want": {
+      "root": "${home}/panel",
+      "host": "/var/lib/aacpanel",
+      "state": "${home}/.local/state/aacpanel",
+      "stream": "${home}/.local/state/aacpanel-stream",
+      "files": "${home}/.local/share/aacpanel-exec/files",
+      "config": "${home}/.config/aacpanel",
+      "cache": "${home}/.cache/aacpanel",
+      "install": "${home}/.local/state/aacpanel-install",
+      "install_cache": "${home}/.cache/aacpanel-install",
+      "executor": "${home}/bin/aacpanel-exec"
+    }
+  }
+]

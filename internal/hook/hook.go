@@ -26,7 +26,7 @@ import (
 // stderr, which claude shows in its log and passes over.
 
 // Command is the word of the executor's command line that answers a hook:
-// <home>/bin/aacpanel-exec hook <name>.
+// aacpanel-exec hook <name>.
 const Command = "hook"
 
 // HeldEnv marks a session whose holder answers its stream hooks. PIDEnv

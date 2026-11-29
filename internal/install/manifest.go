@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"aacpanel/internal/hostpaths"
 )
 
 // Kind is what a line of the manifest stands for. Every kind has its undo in
@@ -69,13 +71,9 @@ func (e Entry) line() string {
 const ManifestName = "manifest.tsv"
 
 // StateDir is the installer's own directory: the manifest, the journal, the
-// backups. It is apart from ~/.local/state/aacpanel, which is the executor's:
-// here lies the account of the install, there the data of the panel.
+// backups. The executor's data live separately from the account of the install.
 func StateDir(env func(string) string) string {
-	if base := env("XDG_STATE_HOME"); base != "" {
-		return filepath.Join(base, "aacpanel-install")
-	}
-	return filepath.Join(env("HOME"), ".local", "state", "aacpanel-install")
+	return hostpaths.New(env).Install()
 }
 
 // Manifest is the ledger of what the installer changed on the machine, one

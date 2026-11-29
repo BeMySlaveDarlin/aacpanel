@@ -21,6 +21,8 @@ import json
 import os
 import re
 
+import paths
+
 # The id the executor names the directory of an observer by.
 ID = re.compile(r"[0-9a-f]{16}")
 
@@ -45,7 +47,7 @@ PAUSE_ALARMS = ("pause", "pause-no-end")
 
 
 def _state():
-    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "aacpanel")
+    return paths.executor_state_dir()
 
 
 def observers_dir():

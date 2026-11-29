@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/hostpaths"
 )
 
 // CapDefault is the cap of a place the file names none for, in percent of
@@ -37,15 +38,7 @@ const (
 // Home is the directory the executor keeps what the hooks of the host read
 // in, under the user's state directory.
 func Home() string {
-	base := os.Getenv("XDG_STATE_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = os.TempDir()
-		}
-		base = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(base, "aacpanel")
+	return hostpaths.State()
 }
 
 // Path is the file of the guards. A line a place — the directory, the cap in

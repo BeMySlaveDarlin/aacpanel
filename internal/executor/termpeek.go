@@ -13,12 +13,19 @@ import (
 	"syscall"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/request"
 )
 
-func (e *Executor) termPeek(ctx context.Context, id, logPath string) (string, error) {
+func (e *Executor) termPeek(ctx context.Context, id, logPath string, captureLog *action.ActLog) (string, error) {
 	if !action.TermID(id) {
 		return "", fmt.Errorf("invalid terminal id")
+	}
+	if captureLog != nil {
+		if !request.ValidID(captureLog.Act) || captureLog.Step < 1 || captureLog.Step > 10 || logPath != "" {
+			return "", fmt.Errorf("invalid act log")
+		}
+		logPath = filepath.Join(hostpaths.State(), "acts", captureLog.Act, strconv.Itoa(captureLog.Step)+".log")
 	}
 	target := "=" + id + ":"
 	status, err := panelTmux.run(ctx, "display-message", "-p", "-t", target, "#{pane_dead} #{pane_dead_status}")
@@ -52,6 +59,7 @@ func (e *Executor) termPeek(ctx context.Context, id, logPath string) (string, er
 		if err := saveActLog(logPath, capture+"\n"); err != nil {
 			return "", err
 		}
+		peek.Log = logPath
 	}
 	data, err := json.Marshal(peek)
 	return string(data), err
@@ -79,11 +87,7 @@ func printed(capture string, dead bool) string {
 // Only act logs may be written through the capture action. O_NOFOLLOW keeps
 // a replaced file from turning the executor into a writer elsewhere on the host.
 func saveActLog(path, capture string) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	root := filepath.Join(home, ".local", "state", "aacpanel", "acts")
+	root := filepath.Join(hostpaths.State(), "acts")
 	relative, err := filepath.Rel(root, path)
 	if err != nil {
 		return err

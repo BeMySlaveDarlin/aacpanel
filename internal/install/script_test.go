@@ -166,6 +166,11 @@ type scriptRun struct {
 // session of its own: there is no terminal to reach through /dev/tty.
 func runScript(t *testing.T, repo, cache, downloads string, path string, args ...string) scriptRun {
 	t.Helper()
+	return runScriptEnv(t, repo, cache, downloads, path, nil, args...)
+}
+
+func runScriptEnv(t *testing.T, repo, cache, downloads string, path string, env []string, args ...string) scriptRun {
+	t.Helper()
 	cmd := exec.Command("bash", append([]string{filepath.Join(repo, "install.sh")}, args...)...)
 	cmd.Env = []string{
 		"PATH=" + path,
@@ -174,6 +179,7 @@ func runScript(t *testing.T, repo, cache, downloads string, path string, args ..
 		"AACP_GO_DOWNLOADS=" + downloads,
 		"FAKE_GO_LOG=" + filepath.Join(filepath.Dir(cache), "go.log"),
 	}
+	cmd.Env = append(cmd.Env, env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -192,6 +198,50 @@ func goArchive(v string) string { return "go" + v + ".linux-" + runtime.GOARCH +
 func needArch(t *testing.T) {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		t.Skipf("install.sh knows x86_64 and aarch64, and this is %s", runtime.GOARCH)
+	}
+}
+
+func TestInstallScriptCacheFollowsTheLayoutAndExplicitOverride(t *testing.T) {
+	needArch(t)
+	for _, c := range []struct {
+		name             string
+		marker, override bool
+	}{
+		{"without_marker", false, false},
+		{"with_marker", true, false},
+		{"explicit_override", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dev := newGoDev(t, "1.26.0")
+			repo := clonedWith(t, "module aacpanel\n\ngo 1.26.0\n")
+			home := t.TempDir()
+			root := filepath.Join(home, "panel")
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if c.marker {
+				if err := os.WriteFile(filepath.Join(root, "layout"), []byte("1\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cache := filepath.Join(home, "cache")
+			want := filepath.Join(cache, "aacpanel-install")
+			env := []string{"AACP_ROOT=" + root}
+			if c.marker {
+				want = filepath.Join(root, "cache", "install")
+			}
+			if c.override {
+				want = filepath.Join(home, "explicit-cache")
+				env = append(env, "AACP_INSTALL_CACHE="+want)
+			}
+			r := runScriptEnv(t, repo, cache, dev.srv.URL, os.Getenv("PATH"), env, "plan")
+			if r.status != 0 {
+				t.Fatalf("status %d: %s%s", r.status, r.stdout, r.stderr)
+			}
+			if _, err := os.Stat(filepath.Join(want, "bin", "aacpanel-install")); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

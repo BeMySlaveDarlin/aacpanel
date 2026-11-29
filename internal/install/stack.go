@@ -202,7 +202,7 @@ func (in *Install) checkCompose(out string) error {
 
 // ---- S7: the executor's binary ----
 
-func (in *Install) execPath() string { return filepath.Join(in.home(), "bin", "aacpanel-exec") }
+func (in *Install) execPath() string { return pathsFor(in.M.Env, in.home()).Executor() }
 
 func (in *Install) goEnv() []string {
 	env := []string{"GOTOOLCHAIN=local", "CGO_ENABLED=0"}

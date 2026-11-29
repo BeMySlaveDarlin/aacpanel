@@ -4,6 +4,8 @@ import json
 import os
 import re
 
+import paths
+
 from .limits import _prune, _short
 
 ARTIFACT_PUBLISH = ("", "publish")
@@ -76,8 +78,7 @@ def inside(path_in_repo, cwd):
 
 def secrets_dir():
     """Returns the directory the executor keeps the secrets in, named as the executor names it."""
-    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
-    return os.path.join(base, "aacpanel", "secrets")
+    return os.path.join(paths.executor_state_dir(), "secrets")
 
 
 def opens(path, cwd):

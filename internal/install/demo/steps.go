@@ -80,8 +80,8 @@ func steps(mc machine, a answers, fail string) []*step {
 		},
 		{
 			title: "Build the executor", verb: "Building the executor", task: taskExecutor, took: 40 * time.Second,
-			out: executorBuild(), changed: []string{"~/bin/aacpanel-exec"},
-			done: []string{"✓ ~/bin/aacpanel-exec · 14.1 MB · -list names 41 actions"},
+			out: executorBuild(), changed: []string{demoPaths.Executor()},
+			done: []string{"✓ " + demoPaths.Executor() + " · 14.1 MB · -list names 41 actions"},
 		},
 		{
 			title: "Executor unit", verb: "Starting the executor", task: taskExecutor, took: 3 * time.Second,
@@ -151,8 +151,8 @@ func steps(mc machine, a answers, fail string) []*step {
 	var mcp []string
 	for _, dir := range a.accounts {
 		mcp = append(mcp,
-			"CLAUDE_CONFIG_DIR="+dir+" claude mcp add --scope user aacpanel -- ~/bin/aacpanel-exec -mcp",
-			"Added stdio MCP server aacpanel with command: ~/bin/aacpanel-exec -mcp to user config",
+			"CLAUDE_CONFIG_DIR="+dir+" claude mcp add --scope user aacpanel -- "+demoPaths.Executor()+" -mcp",
+			"Added stdio MCP server aacpanel with command: "+demoPaths.Executor()+" -mcp to user config",
 		)
 	}
 	contours := []string{}
@@ -262,9 +262,9 @@ func executorBuild() []string {
 		out = append(out, "aacpanel/"+p)
 	}
 	return append(out,
-		"CGO_ENABLED=0 go build -trimpath -buildvcs=false -o ~/bin/aacpanel-exec.new ./cmd/aacpanel-exec",
-		"~/bin/aacpanel-exec was not there: mv -f ~/bin/aacpanel-exec.new ~/bin/aacpanel-exec",
-		"~/bin/aacpanel-exec -list: 41 actions",
+		"CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "+demoPaths.Executor()+".new ./cmd/aacpanel-exec",
+		demoPaths.Executor()+" was not there: mv -f "+demoPaths.Executor()+".new "+demoPaths.Executor(),
+		demoPaths.Executor()+" -list: 41 actions",
 	)
 }
 

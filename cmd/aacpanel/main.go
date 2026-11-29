@@ -80,7 +80,7 @@ type Server struct {
 const execTimeout = 2 * time.Minute
 
 func ownerHome() string {
-	return "/home/" + hostcfg.Load().UnixUser
+	return hostcfg.Load().HomeDir
 }
 
 func main() {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/hostpaths"
 )
 
 const (
@@ -150,24 +151,11 @@ func sweepOldFiles(dir string) {
 }
 
 func filesDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = ""
-	}
-	return filesDirIn(os.Getenv, home)
+	return hostpaths.Files()
 }
 
 func filesDirIn(get func(string) string, home string) string {
-	if dir := get(filesEnv); dir != "" {
-		return dir
-	}
-	if dir := get("XDG_DATA_HOME"); dir != "" {
-		return filepath.Join(dir, "aacpanel-exec", "files")
-	}
-	if home == "" {
-		return filepath.Join(os.TempDir(), fmt.Sprintf("aacpanel-exec-files-%d", os.Getuid()))
-	}
-	return filepath.Join(home, ".local", "share", "aacpanel-exec", "files")
+	return hostpaths.New(get).WithHome(home).Files()
 }
 
 func size(n int) string {

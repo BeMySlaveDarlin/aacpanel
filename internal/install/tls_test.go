@@ -143,7 +143,7 @@ func TestLANTLSIssuesOnceAndRenewsWithItsAccount(t *testing.T) {
 			t.Errorf("second run changes the host: %s", cmd)
 		}
 	}
-	for _, want := range []string{"file " + c.State + " data", "file " + tlsConfigPath(g.home) + " created", "userunit " + filepath.Join(g.in.userUnitDir(), tlsService) + " created", "userunit " + filepath.Join(g.in.userUnitDir(), tlsTimer) + " created", "enabled user " + tlsTimer + " by-installer"} {
+	for _, want := range []string{"file " + c.State + " data", "file " + tlsConfigPath(g.m.Env, g.home) + " created", "userunit " + filepath.Join(g.in.userUnitDir(), tlsService) + " created", "userunit " + filepath.Join(g.in.userUnitDir(), tlsTimer) + " created", "enabled user " + tlsTimer + " by-installer"} {
 		if !slices.Contains(g.lines(), want) {
 			t.Errorf("manifest lacks %s", want)
 		}
@@ -216,7 +216,7 @@ func TestLANTLSKeepsItsAnswersAndCanBeTurnedOff(t *testing.T) {
 	if err := g.do(g.in.tlsOffStep()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(tlsConfigPath(g.home)); !os.IsNotExist(err) {
+	if _, err := os.Stat(tlsConfigPath(g.m.Env, g.home)); !os.IsNotExist(err) {
 		t.Fatalf("managed settings left behind: %v", err)
 	}
 	if _, err := os.Stat(g.in.S.tlsAnswers().cert()); err != nil {

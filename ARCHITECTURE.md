@@ -2724,6 +2724,16 @@ has something to list.
 
 ## Data
 
+Persistent host paths are resolved by `internal/hostpaths` and its collector
+mirror, `agent/paths.py`. A `layout` file containing `1` in `$AACP_ROOT`
+(`~/.aacpanel` by default) selects `host/`, `state/`, `stream/`, `files/`,
+`config/`, `cache/`, `install/` and `bin/` there; without that marker the
+system and XDG paths remain in use. Explicit path variables take precedence
+in either layout. Runtime sockets stay under `/run`, and session temporary
+directories and agent homes stay separate. The service sees only the host
+state mount; the executor resolves chain log paths and returns them with
+its captures, so the container needs no access to the owner's home or marker.
+
 **The task registry belongs to mapped projects in Postgres.** Task numbers
 are local to each project and survive import unchanged. Each project has one
 writer: cctm files by default, or the panel. The panel mirrors file projects

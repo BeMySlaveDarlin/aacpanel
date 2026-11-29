@@ -6,6 +6,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+
+	"aacpanel/internal/hostpaths"
 )
 
 // HostEnv and the names next to it are the environment variables the description understands.
@@ -13,6 +15,7 @@ const (
 	HostEnv     = "AACP_HOST"
 	RepoEnv     = "AACP_REPO"
 	UnixUserEnv = "AACP_UNIX_USER"
+	HomeEnv     = "AACP_HOST_HOME"
 	DisplayEnv  = "DISPLAY"
 	// HomeSessionEnv is the name of the main host session, the one living in the home directory.
 	HomeSessionEnv = "AACP_HOME_SESSION"
@@ -30,7 +33,7 @@ const (
 )
 
 const (
-	defaultStateDir = "/var/lib/aacpanel"
+	defaultStateDir = hostpaths.DefaultHostState
 	defaultPath     = defaultStateDir + "/host.env"
 )
 
@@ -49,6 +52,7 @@ type Config struct {
 	Name        string
 	RepoRoot    string
 	UnixUser    string
+	HomeDir     string
 	Display     string
 	HomeSession string
 	Lang        string
@@ -62,10 +66,11 @@ func defaultsFor(host, unixUser string) Config {
 		Name:        host,
 		RepoRoot:    "/opt/aacpanel",
 		UnixUser:    unixUser,
+		HomeDir:     hostpaths.New(os.Getenv).OwnerHome(unixUser),
 		Display:     ":0",
 		HomeSession: strings.ToLower(host),
 		Lang:        DefaultLang,
-		StateDir:    defaultStateDir,
+		StateDir:    hostpaths.HostState(),
 	}
 }
 
@@ -102,10 +107,7 @@ func path() string {
 	if p := os.Getenv(PathEnv); p != "" {
 		return p
 	}
-	if dir := os.Getenv(StateDirEnv); dir != "" {
-		return filepath.Join(dir, "host.env")
-	}
-	return defaultPath
+	return filepath.Join(hostpaths.HostState(), "host.env")
 }
 
 // LoadFrom is the same, but with an explicit path to the file.
@@ -125,6 +127,7 @@ func LoadFrom(filePath string) Config {
 		Name:        get(HostEnv, base.Name),
 		RepoRoot:    get(RepoEnv, base.RepoRoot),
 		UnixUser:    get(UnixUserEnv, base.UnixUser),
+		HomeDir:     hostpaths.New(func(key string) string { return get(key, "") }).OwnerHome(get(UnixUserEnv, base.UnixUser)),
 		Display:     get(DisplayEnv, base.Display),
 		HomeSession: get(HomeSessionEnv, base.HomeSession),
 		Lang:        get(LangEnv, base.Lang),

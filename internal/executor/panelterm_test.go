@@ -870,8 +870,9 @@ func (s tmuxOtherOwner) Sys() any { return s.stat }
 func TestLiveCommandTerminalKeepsExitOutputAndPrivateLog(t *testing.T) {
 	ownPanelTmux(t)
 	place := t.TempDir()
-	// The log writer resolves HOME at the executor, independently of XDG state.
 	t.Setenv("HOME", place)
+	t.Setenv("AACP_ROOT", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", filepath.Join(place, ".local", "state"))
 	for _, code := range []int{0, 3} {
 		id := fmt.Sprintf("t-%08x", code+1)
 		command := fmt.Sprintf("i=1; while [ $i -le 45 ]; do echo line-$i; i=$((i+1)); done; echo failure-detail >&2; exit %d", code)
@@ -882,7 +883,7 @@ func TestLiveCommandTerminalKeepsExitOutputAndPrivateLog(t *testing.T) {
 		var peek action.TermPeekResult
 		deadline := time.Now().Add(3 * time.Second)
 		for {
-			raw, err := (&Executor{}).termPeek(t.Context(), id, path)
+			raw, err := (&Executor{}).termPeek(t.Context(), id, path, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -933,7 +934,7 @@ func TestLiveCommandTerminalGivesItsCommandNoInput(t *testing.T) {
 	var peek action.TermPeekResult
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		raw, err := (&Executor{}).termPeek(t.Context(), id, "")
+		raw, err := (&Executor{}).termPeek(t.Context(), id, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -973,6 +974,8 @@ func TestCommandTerminalPassesItsCommandToTheLauncher(t *testing.T) {
 func TestActLogAppendsCapturesWithoutRepeatingScrollback(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("AACP_ROOT", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	path := filepath.Join(home, ".local", "state", "aacpanel", "acts", strings.Repeat("a", 32), "1.log")
 	for _, capture := range []string{"first\nsecond\n", "second\nthird\n", "second\nthird\n", "fourth\n"} {
 		if err := saveActLog(path, capture); err != nil {
@@ -982,5 +985,53 @@ func TestActLogAppendsCapturesWithoutRepeatingScrollback(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "first\nsecond\nthird\nfourth\n" {
 		t.Fatalf("log: %q %v", data, err)
+	}
+}
+
+func TestCaptureResolvesActLogOnTheHost(t *testing.T) {
+	for _, layout := range []int{0, 1} {
+		t.Run(strconv.Itoa(layout), func(t *testing.T) {
+			for _, item := range os.Environ() {
+				key, _, _ := strings.Cut(item, "=")
+				if strings.HasPrefix(key, "AACP_") {
+					t.Setenv(key, "")
+				}
+			}
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("AACP_ROOT", filepath.Join(home, "panel"))
+			t.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg"))
+			state := filepath.Join(home, "xdg", "aacpanel")
+			if layout == 1 {
+				if err := os.MkdirAll(filepath.Join(home, "panel"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(home, "panel", "layout"), []byte("1\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				state = filepath.Join(home, "panel", "state")
+			}
+			stub := newTmuxStub(t, nil, "the command output")
+			stub.reply("display-message", "1 0")
+			act := strings.Repeat("a", 32)
+			raw, err := (&Executor{}).termPeek(t.Context(), "t-0000beef", "", &action.ActLog{Act: act, Step: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var peek action.TermPeekResult
+			if err := json.Unmarshal([]byte(raw), &peek); err != nil {
+				t.Fatal(err)
+			}
+			want := filepath.Join(state, "acts", act, "2.log")
+			if peek.Log != want {
+				t.Fatalf("capture log = %q, want %q", peek.Log, want)
+			}
+			if body, err := os.ReadFile(want); err != nil || string(body) != "the command output\n" {
+				t.Fatalf("capture log = %q, %v", body, err)
+			}
+			if err := saveActLog(filepath.Join(home, "outside.log"), "output"); err == nil {
+				t.Fatal("a capture outside the act log directory was accepted")
+			}
+		})
 	}
 }

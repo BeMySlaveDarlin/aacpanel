@@ -5,14 +5,22 @@ import (
 	"strings"
 	"time"
 
+	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/install"
 	"aacpanel/internal/install/ui"
 	"aacpanel/internal/toolset"
 )
 
-const (
-	stagedHostEnv = "~/.local/state/aacpanel-install/host.env.staged"
-	installLog    = "~/.local/state/aacpanel-install/log/"
+var demoPaths = hostpaths.New(func(key string) string {
+	if key == "HOME" {
+		return "~"
+	}
+	return ""
+})
+
+var (
+	stagedHostEnv = demoPaths.Install() + "/host.env.staged"
+	installLog    = demoPaths.Install() + "/log/"
 )
 
 func welcome(t ui.Theme, mc machine, width int) string {
@@ -113,7 +121,7 @@ func planFrame(t ui.Theme, mc machine, a answers, width int) string {
 		{Text: "  · aacpanel-agent@.service, enabled for " + mc.user, Tag: "new"},
 		{Text: "  · linger for " + mc.user, Tag: "new"},
 		{Text: "As you", Head: true},
-		{Text: "  · ~/bin/aacpanel-exec, built with the installer's Go", Tag: "new"},
+		{Text: "  · " + demoPaths.Executor() + ", built with the installer's Go", Tag: "new"},
 		{Text: "  · aacpanel-codex-update.timer, every six hours", Tag: "new"},
 		{Text: "  · aacpanel-exec.service, user unit", Tag: "new"},
 		{Text: "  · compose: " + a.services(), Tag: "new"},
@@ -293,7 +301,7 @@ func reportFrame(t ui.Theme, mc machine, a answers, took time.Duration, width in
 		{},
 		{Text: "Changed", Head: true},
 		{Text: "  · " + strings.Join(mc.missing, " ") + " with apt · " + a.state + " · aacpanel-agent@" + mc.user + " · linger"},
-		{Text: "  · ~/aacpanel/.env · ~/bin/aacpanel-exec · aacpanel-exec.service"},
+		{Text: "  · ~/aacpanel/.env · " + demoPaths.Executor() + " · aacpanel-exec.service"},
 		{Text: "  · compose: " + a.services()},
 	}
 	for _, dir := range a.accounts {

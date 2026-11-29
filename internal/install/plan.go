@@ -58,8 +58,9 @@ func (s *Survey) Plan() []PlanRow {
 		rows = append(rows, row("claude, with Anthropic's native installer", TagNew))
 	}
 	home := f.Account.Home
+	executor := pathsFor(s.m.Env, home).Executor()
 	rows = append(rows,
-		row("~/bin/aacpanel-exec, built with the installer's Go", tag(filepath.Join(home, "bin", "aacpanel-exec"))),
+		row(f.Short(executor)+", built with the installer's Go", tag(executor)),
 		row("aacpanel-codex-update.timer, every six hours", tag(filepath.Join(home, ".config", "systemd", "user", "aacpanel-codex-update.timer"))),
 		row("aacpanel-exec.service, user unit", tag(filepath.Join(home, ".config", "systemd", "user", "aacpanel-exec.service"))),
 		row(f.Short(filepath.Join(f.Clone, ".env")), tag(filepath.Join(f.Clone, ".env"))),
@@ -75,7 +76,7 @@ func (s *Survey) Plan() []PlanRow {
 		rows = append(rows, row("aacpanel-docker-gc.timer taken away: the kit leaves it out", ""))
 	}
 	if s.managedTLS() {
-		rows = append(rows, row("LAN certificate: lego DNS-01; "+tlsTimer+", daily renewal with 30 days left", tag(tlsConfigPath(home))))
+		rows = append(rows, row("LAN certificate: lego DNS-01; "+tlsTimer+", daily renewal with 30 days left", tag(tlsConfigPath(s.m.Env, home))))
 	}
 	rows = append(rows, s.mapRows()...)
 

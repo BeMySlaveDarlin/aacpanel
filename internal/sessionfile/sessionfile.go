@@ -12,8 +12,9 @@ package sessionfile
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"os"
 	"path/filepath"
+
+	"aacpanel/internal/hostpaths"
 )
 
 // Name is the name of the file kept of a session: a hash of the config
@@ -33,15 +34,7 @@ func Name(configDir, where, name string) string {
 // Dir is the directory the files of one kind lie in: the owner's state,
 // beside the rest of what the panel keeps on the host.
 func Dir(kind string) string {
-	base := os.Getenv("XDG_STATE_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = os.TempDir()
-		}
-		base = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(base, "aacpanel", kind)
+	return filepath.Join(hostpaths.State(), kind)
 }
 
 // SecretsDir stays outside the state mounted into the panel's container and

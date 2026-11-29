@@ -8,6 +8,7 @@ import (
 	"time"
 
 	registry "aacpanel/internal/contours"
+	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/stream"
 )
 
@@ -82,10 +83,6 @@ func probeDir(prefix string) (string, error) {
 		}
 		return "", fmt.Errorf("the root of the contour %s is not a directory", prefix)
 	}
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(cache, "aacpanel", "limits-probe")
+	dir := filepath.Join(hostpaths.Cache(), "limits-probe")
 	return dir, os.MkdirAll(dir, 0o700)
 }
