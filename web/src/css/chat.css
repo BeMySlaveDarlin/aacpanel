@@ -304,6 +304,7 @@ a.mcprow.toolrow { text-decoration: none; }
 .chatpct .u { font-family: var(--sans); font-size: var(--t-xs); color: var(--ink-faint); margin-left: .1rem; }
 
 .chatfeed {
+    --feedjump-size: 36px;
     display: flex;
     flex-direction: column;
     gap: .5rem;
@@ -351,7 +352,6 @@ a.mcprow.toolrow { text-decoration: none; }
    height with the button and without it; scroll anchoring is told to look
    past it for the same reason. */
 .feedjump {
-    --feedjump-size: 36px;
     position: sticky;
     bottom: var(--feedjump-bottom, .5rem);
     align-self: flex-end;
@@ -377,10 +377,12 @@ a.mcprow.toolrow { text-decoration: none; }
 .feedjump svg { width: var(--i-md); height: var(--i-md); transform: rotate(90deg); }
 .feedjump:active { background: var(--glass-2); color: var(--ink); }
 .feedprevious svg { transform: rotate(-90deg); }
-/* At the end the previous-message button takes its place in flow, leaving
-   the last row and its work badges above it. Away from the end both jump
-   buttons keep giving their height back, so scrolling has the same extent. */
-.feedprevious:not(.feedabove) { margin-top: 0; }
+/* At the end the previous-message button takes its place in flow where it
+   would cover something: work badges at the end of the phone's strip, the
+   right edge of the text at a desk. Elsewhere it floats over the end, and
+   away from the end both jump buttons give their height back, so scrolling
+   has the same extent. */
+.chatfeed:has(> .feedgrid:is(.desk, .endbadge)) > .feedprevious:not(.feedabove) { margin-top: 0; }
 .feedprevious.feedabove {
     bottom: calc(var(--feedjump-bottom, .5rem) + var(--feedjump-size) + .5rem);
 }

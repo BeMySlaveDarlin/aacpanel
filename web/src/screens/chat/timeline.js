@@ -473,6 +473,15 @@ function useKept(rows) {
 // column. A row carries the position of its item and its number among the
 // rows of one role its record gave: the search names a match by them, and
 // finds its row on screen by them.
+// jumpBand is the height the jump buttons take at the end of the feed: their
+// size and the gap above them, as the stylesheet gives them.
+function jumpBand(el) {
+    if (!el) return 0;
+    const size = parseFloat(getComputedStyle(el).getPropertyValue("--feedjump-size")) || 0;
+    const gap = parseFloat(getComputedStyle(document.documentElement).fontSize) / 2;
+    return size + gap;
+}
+
 export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen }) {
     const kept = useKept(rows);
     const { prose, marks } = useMemo(() => book(kept), [kept]);
@@ -490,8 +499,13 @@ export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen }) {
     // lowest stack, so the feed scrolls to it.
     const last = !wide && groups[groups.length - 1];
     const floor = last ? Math.ceil(last.y + last.h) : 0;
+    // The jump to the previous message stands over the end of the strip. Only
+    // a stack reaching into its band asks for room under the feed instead, so
+    // a feed without work at its end keeps no gap above the composer.
+    const end = geo && geo.bottoms.length ? geo.bottoms[geo.bottoms.length - 1] : 0;
+    const endBadge = Boolean(last) && floor > end - jumpBand(col.current);
     return html`
-        <div class=${`feedgrid${wide ? " desk" : ""}`}>
+        <div class=${`feedgrid${wide ? " desk" : ""}${endBadge ? " endbadge" : ""}`}>
             <div class="feedcol" ref=${col}>
                 ${prose.map((item, n) => html`
                     <div class=${`feedrow r-${item.role}`} key=${`${item.pos}-${item.role}-${n}`}

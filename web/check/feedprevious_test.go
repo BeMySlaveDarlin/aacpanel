@@ -26,7 +26,8 @@ func TestFeedWalksPreviousHumanMessages(t *testing.T) {
 				Held, StartHidden, EmptyHidden, Returned bool
 				Manual, Paged                            int
 				Reads, Exhausted, Stalled                []int
-				PreviousClear                            bool
+				PreviousClear, EndRoom, RailRoom         bool
+				EndFloats                                bool
 				Error                                    string
 			}
 			runFixtureOn(t, "feedprevious.html", screen.size, screen.pointer, &got)
@@ -59,6 +60,13 @@ func TestFeedWalksPreviousHumanMessages(t *testing.T) {
 			}
 			if !got.PreviousClear {
 				t.Error("the previous-message button covers the last message's work badge")
+			}
+			// The button takes room under the feed only where it would cover
+			// something: badges at the end of the phone's strip, the text at a
+			// desk. A phone feed without work at its end keeps no gap.
+			if wantEnd := screen.name == "desktop"; got.EndRoom != wantEnd || !got.RailRoom || got.EndFloats == wantEnd {
+				t.Errorf("room under the feed: without badges %v (want %v), with a badge at the end %v (want true); the button adds no scroll %v (want %v)",
+					got.EndRoom, wantEnd, got.RailRoom, got.EndFloats, !wantEnd)
 			}
 		})
 	}

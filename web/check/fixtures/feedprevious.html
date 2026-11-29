@@ -91,6 +91,11 @@ window.preview = { mount, clickTo, manualTo, box, up, down };
         await mount("mixed");
         if (new URLSearchParams(location.search).has("preview")) { window.done = { ready: true }; return; }
         out.end = { up: Boolean(up()), down: Boolean(down()), tip: up()?.dataset.tip, label: up()?.getAttribute("aria-label") };
+        out.endRoom = Boolean(root.querySelector(".feedgrid.endbadge, .feedgrid.desk"));
+        const extent = box().scrollHeight;
+        up().style.display = "none";
+        out.endFloats = box().scrollHeight === extent;
+        up().style.display = "";
         out.walk = [await clickTo(50)];
         out.middle = { up: Boolean(up()), down: Boolean(down()) };
         stream.emit([answer(70)]); await until(() => row(70)); await quiet();
@@ -115,6 +120,7 @@ window.preview = { mount, clickTo, manualTo, box, up, down };
         jump.style.visibility = "hidden";
         const below = document.elementFromPoint(point.x + point.width / 2, point.y + point.height / 2);
         out.previousClear = Boolean(below) && !below.closest(".railbadge, .tlentry");
+        out.railRoom = Boolean(root.querySelector(".feedgrid.endbadge, .feedgrid.desk"));
         jump.style.visibility = "";
     } catch (error) { out.error = String(error.stack || error); }
     window.done = out;
