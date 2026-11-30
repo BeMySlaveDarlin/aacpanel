@@ -107,6 +107,20 @@ window.done = (async () => {
     // The tools are opened once the feed has come: the header binds its
     // buttons after the screen has drawn.
     if (!await until(() => root.querySelector(".chatfeed .msg.ai"))) throw new Error("the feed did not come");
+    // A selection dragged from the head of the conversation down past the
+    // composer holds the feed alone, and the field keeps what is typed in it
+    // selectable.
+    const sel = document.getSelection();
+    const span = document.createRange();
+    span.setStartBefore(root.querySelector(".phead"));
+    span.setEndAfter(root.querySelector(".composerbox"));
+    sel.removeAllRanges();
+    sel.addRange(span);
+    const said = sel.toString();
+    sel.removeAllRanges();
+    const field = getComputedStyle(composer.querySelector("textarea"));
+    out.selected = { feed: said.includes("Asking to run it."), head: ["codex-5afc361b", "/srv/shop", "Codex ·"].filter((word) => said.includes(word)),
+        model: said.includes("gpt-6-astra"), typing: (field.userSelect || field.webkitUserSelect) !== "none" };
     root.querySelector(".phead .pmore").click();
     if (!await until(() => document.querySelector(".tools .toollabel"))) throw new Error("the tools did not open");
     const sheet = document.querySelector(".tools");

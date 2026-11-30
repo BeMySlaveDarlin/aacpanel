@@ -289,7 +289,11 @@ func TestACodexThreadOnAPhoneTakesTextAndAnswersItsPermission(t *testing.T) {
 				Lasting bool   `json:"lasting"`
 			} `json:"options"`
 		} `json:"permit"`
-		ComposerUnder   bool     `json:"composerUnder"`
+		ComposerUnder bool `json:"composerUnder"`
+		Selected      struct {
+			Feed, Model, Typing bool
+			Head                []string
+		} `json:"selected"`
 		BusyPlaceholder string   `json:"busyPlaceholder"`
 		Attach          []string `json:"attach"`
 		PermitSent      []struct {
@@ -301,6 +305,12 @@ func TestACodexThreadOnAPhoneTakesTextAndAnswersItsPermission(t *testing.T) {
 
 	if len(got.HeadExtra) != 0 {
 		t.Errorf("the heading carries %v beside the dot and the name", got.HeadExtra)
+	}
+	// A handle dragged past the edge of the feed takes the feed and nothing
+	// of the head or the composer around it.
+	if !got.Selected.Feed || len(got.Selected.Head) != 0 || got.Selected.Model || !got.Selected.Typing {
+		t.Errorf("a selection from the head past the composer holds the feed %v, the head's %v, the model %v; "+
+			"the field selectable %v", got.Selected.Feed, got.Selected.Head, got.Selected.Model, got.Selected.Typing)
 	}
 	if got.Agent.Text != "Codex" || got.Agent.Agent != "codex" || !strings.HasPrefix(got.Sub, "Codex · gpt-6-astra ·") {
 		t.Errorf("the line under the name reads %q and opens with %+v, expected Codex, painted as codex's, and its model",

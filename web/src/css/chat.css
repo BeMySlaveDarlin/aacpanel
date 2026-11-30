@@ -303,6 +303,13 @@ a.mcprow.toolrow { text-decoration: none; }
 
 .chatpct .u { font-family: var(--sans); font-size: var(--t-xs); color: var(--ink-faint); margin-left: .1rem; }
 
+/* A selection is of the feed. The head of the conversation, the search, the
+   composer with its strips and the tabs stay out of it, so a handle dragged
+   past the edge of the feed does not take them; what is typed stays
+   selectable. */
+:is(.phead.talk, .dkhead, .findbar, .lastreq, .composerbox, nav.tabs) { -webkit-user-select: none; user-select: none; }
+:is(.findbar, .composerbox) :is(input, textarea, [contenteditable]) { -webkit-user-select: text; user-select: text; }
+
 .chatfeed {
     --feedjump-size: 36px;
     display: flex;
