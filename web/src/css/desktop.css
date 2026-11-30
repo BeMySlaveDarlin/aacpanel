@@ -464,14 +464,14 @@
 
     .dkleft .scglyph svg { width: .83em; height: .83em; }
 
-    /* The column is narrow: the account follows the name on its line while
-       it fits, and the session's memory and CPU close the state's line in
-       place of the time. */
+    /* The column is narrow: the account closes the name's line at its right
+       edge, as on a phone, and the session's memory and CPU close the
+       state's line in place of the time. */
     .dkleft .scl1 { min-height: .96rem; flex-wrap: wrap; row-gap: .2rem; }
 
     .dkleft .scname { flex: 0 1 auto; max-width: 100%; font-size: var(--t-sm); line-height: 1.2; }
 
-    .dkleft .scl1 > .scaccount { flex: none; }
+    .dkleft .scl1 > .scaccount { flex: none; margin-left: auto; }
 
     .dkleft .scacts { margin-block: -.17rem; }
 
