@@ -99,23 +99,29 @@ function Name({ full, own, project = "", tag = "", address = full }) {
     `;
 }
 
-function Resources({ res, account }) {
-    if (!res && !account) return null;
-    const mem = res && bytes(res.mem).replace(" ", "").replace(/([KMGT])B$/, "$1");
-    const cpu = res?.cpu === undefined ? "—" : pct(res.cpu);
+function Account({ account }) {
+    return account
+        ? html`<span class="scmeter scaccount" title="Subscription account" aria-label=${`Subscription account: ${account}`}>${Icon.badge()}${account}</span>`
+        : null;
+}
+
+function Meters({ res }) {
+    if (!res) return null;
+    const mem = bytes(res.mem).replace(" ", "").replace(/([KMGT])B$/, "$1");
+    const cpu = res.cpu === undefined ? "—" : pct(res.cpu);
     // The reading leaves out the cache of files the session read and wrote:
     // the kernel drops it first, and counted in it would look like the
     // session's own weight.
-    const memTip = res?.cache ? `Session memory · ${bytes(res.cache)} of file cache besides` : "Session memory";
+    const memTip = res.cache ? `Session memory · ${bytes(res.cache)} of file cache besides` : "Session memory";
     return html`
-        <span class="scres">
-            ${account && html`<span class="scmeter scaccount" title="Subscription account" aria-label=${`Subscription account: ${account}`}>${Icon.badge()}${account}</span>`}
-            ${res && html`
-                <span class="scmeter" title=${memTip} aria-label=${`${memTip}: ${mem}`}>${Icon.memory()}${mem}</span>
-                <span class="scmeter" title="Session CPU · one core" aria-label=${`Session CPU: ${cpu}`}>${Icon.cpu()}${cpu}</span>
-            `}
-        </span>
+        <span class="scmeter" title=${memTip} aria-label=${`${memTip}: ${mem}`}>${Icon.memory()}${mem}</span>
+        <span class="scmeter" title="Session CPU · one core" aria-label=${`Session CPU: ${cpu}`}>${Icon.cpu()}${cpu}</span>
     `;
+}
+
+function Resources({ res, account }) {
+    if (!res && !account) return null;
+    return html`<span class="scres"><${Account} account=${account} /><${Meters} res=${res} /></span>`;
 }
 
 // Line is the state's line: its glyph, the word in the colour of the state, the subject
@@ -123,7 +129,8 @@ function Resources({ res, account }) {
 // runs, the wake the session has ahead, and the note of the collector. A
 // close or restart on its way (busy) stands in place of the state: a spinner
 // is its glyph, one mark on the line, as on the card of a session being raised.
-function Line({ state, runs, alarm = null, notes, busy, time = null, tone = "" }) {
+// At its end the time of the state, or at a desk the session's memory and CPU.
+function Line({ state, runs, alarm = null, notes, busy, time = null, tone = "", res = null }) {
     return html`
         <div class="scl2">
             <span class="scsay">
@@ -143,7 +150,7 @@ function Line({ state, runs, alarm = null, notes, busy, time = null, tone = "" }
             ${runs && runs.watchers > 0 && html`<span class="scrun" title=${`${runs.watchers} observers watching`}>${Icon.eye()}<b>${runs.watchers}</b></span>`}
             ${alarm && html`<span class="scalarm" title=${`${alarm.name} · ${alarmTime(alarm.next, true)}`}>${Icon.clock()}${alarmTime(alarm.next)}</span>`}
             ${notes && notes.length > 0 && html`<span class="sccollector" title=${notes.join("\n")}>${notes.join(" · ")}</span>`}
-            ${time && html`<${When} time=${time} tone=${tone} />`}
+            ${res ? html`<span class="scres"><${Meters} res=${res} /></span>` : time && html`<${When} time=${time} tone=${tone} />`}
         </div>
     `;
 }
@@ -341,9 +348,10 @@ export function SessionCard({ s, limits, wait, exec, profile = null, profiles = 
                     onClick=${() => onOpen && onOpen(s)}></button>
             <div class="scl1">
                 <${Name} full=${name} address=${s.session} own=${nameOf(name, known)} project=${projectName} tag=${from ? `opened by ${from}` : ""} />
-                <${Resources} res=${s.res} account=${account} />
+                ${desk ? html`<${Account} account=${account} />` : html`<${Resources} res=${s.res} account=${account} />`}
             </div>
-            <${Line} state=${state} runs=${sessionRuns(s)} alarm=${wakeOf(s)} notes=${notes} busy=${busy} time=${time} tone=${timeTone} />
+            <${Line} state=${state} runs=${sessionRuns(s)} alarm=${wakeOf(s)} notes=${notes} busy=${busy}
+                     time=${desk ? null : time} tone=${timeTone} res=${desk ? s.res : null} />
             <${Steps} ...${steps} />
             <${Agent} who=${s} model=${modelOf(s.model)} effort=${s.effort ? effortName(s.effort) : ""}
                       queued=${s.queued || 0} compacts=${s.compacts || 0} />

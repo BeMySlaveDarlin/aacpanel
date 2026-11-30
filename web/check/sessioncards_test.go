@@ -16,6 +16,8 @@ type sessionCardSeen struct {
 	Line5     string   `json:"line5"`
 	Name1     string   `json:"name1"`
 	Resources []string `json:"resources"`
+	MeterLine string   `json:"meterLine"`
+	Time      string   `json:"time"`
 	MemoryTip string   `json:"memoryTip"`
 	Controls  []string `json:"controls"`
 	Runs      []string `json:"runs"`
@@ -25,12 +27,14 @@ type sessionCardSeen struct {
 }
 
 type sessionCardsRun struct {
-	Command     bool                        `json:"command"`
-	Desk        bool                        `json:"desk"`
-	Six         map[string]*sessionCardSeen `json:"six"`
-	Accounts    map[string][]string         `json:"accounts"`
-	BareArchive string                      `json:"bareArchive"`
-	Heads       []struct {
+	Command bool `json:"command"`
+	Desk    bool `json:"desk"`
+	// AccountPlaces says, badge by badge, what it is and on which line.
+	AccountPlaces map[string][]string         `json:"accountPlaces"`
+	Six           map[string]*sessionCardSeen `json:"six"`
+	Accounts      map[string][]string         `json:"accounts"`
+	BareArchive   string                      `json:"bareArchive"`
+	Heads         []struct {
 		Name  string   `json:"name"`
 		Group string   `json:"group"`
 		Acts  []string `json:"acts"`
@@ -97,6 +101,20 @@ func checkSessionCards(t *testing.T, got sessionCardsRun) {
 			t.Errorf("%s has account and resource badges %v (present %v), want %v in that order", name, badges, ok, want)
 		}
 	}
+	// A phone keeps every badge on the line of the name; at a desk the
+	// account stays there, and the memory and CPU close the state's line in
+	// place of the time of the state.
+	meterLine := "scl1"
+	if got.Desk {
+		meterLine = "scl2"
+	}
+	for name, places := range got.AccountPlaces {
+		for _, place := range places {
+			if place != "account@scl1" && place != "meter@"+meterLine {
+				t.Errorf("%s stands a badge as %s, want the account on scl1 and the meters on %s", name, place, meterLine)
+			}
+		}
+	}
 	order := []string{"working", "quiet", "unseen", "waiting", "paused", "archived"}
 	resources := map[string][]string{
 		"working": {"512M", "3%"},
@@ -112,6 +130,12 @@ func checkSessionCards(t *testing.T, got sessionCardsRun) {
 		}
 		if !slices.Equal(c.Resources, resources[state]) {
 			t.Errorf("%s (%s) has resource badges %v, want %v", state, c.Name, c.Resources, resources[state])
+		}
+		if len(resources[state]) > 0 && c.MeterLine != meterLine {
+			t.Errorf("%s (%s) stands its memory and CPU on %q, want %s", state, c.Name, c.MeterLine, meterLine)
+		}
+		if got.Desk && c.Time != "" && state != "archived" {
+			t.Errorf("%s (%s) says a time %q at a desk, where its memory and CPU stand instead", state, c.Name, c.Time)
 		}
 		// The memory badge is the session's own weight; the cache of the
 		// files it touched stands only in the badge's tip.
@@ -179,7 +203,9 @@ func checkSessionCards(t *testing.T, got sessionCardsRun) {
 		}
 	}
 	// The status time comes as milliseconds of the epoch, as the collector gives it.
-	if c := got.Six["working"]; c != nil && (!strings.HasSuffix(c.Line2, "34m") || strings.Contains(c.Line4, "34m")) {
+	if c := got.Six["working"]; c != nil && got.Desk && !strings.HasSuffix(c.Line2, "512M3%") {
+		t.Errorf("the working card at a desk reads %q on its state line, want its memory and CPU closing it", c.Line2)
+	} else if c != nil && !got.Desk && (!strings.HasSuffix(c.Line2, "34m") || strings.Contains(c.Line4, "34m")) {
 		t.Errorf("the working card reads %q on its state line and %q on its agent line, want how long it has worked, 34m, closing the state line", c.Line2, c.Line4)
 	}
 	if c := got.Six["unseen"]; c != nil && !strings.HasPrefix(c.Line2, "done · not seen") {

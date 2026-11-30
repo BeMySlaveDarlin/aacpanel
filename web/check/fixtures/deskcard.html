@@ -74,7 +74,7 @@ const first = [
     S({ session: "person", profile: "personal", contour: 3, project: projects[12], status: "waiting", waitingFor: "input needed",
         ask: { count: 2, header: "Palette" }, pct: 63 }),
     S({ session: "aacpanel", profile: "personal", contour: 3, project: projects[11], status: "busy", work: { agents: 2, tasks: 0 },
-        pct: 41.8, remote: "https://claude.ai/code/session_x", compacts: 2 }),
+        pct: 41.8, remote: "https://claude.ai/code/session_x", compacts: 2, res: { mem: 216 * 1024 * 1024, cpu: 0 } }),
     S({ session: "api", profile: "globex", contour: 1, project: projects[23], status: "waiting", waitingFor: "dialog open",
         pct: 37, mode: "plan" }),
     // It called the person three minutes ago, and they have not opened it.
@@ -174,7 +174,8 @@ const lay = () => Array.from(root().querySelectorAll(".dkscroll > section:not(.d
 const say = (name) => text(rowOf(name) && rowOf(name).querySelector(".scsay"));
 const runs = (name) => (rowOf(name) ? Array.from(rowOf(name).querySelectorAll(".scrun")).map((r) => r.title) : []);
 // facts reads the two quiet lines of a card: who runs it on what, and its
-// settings in their places with the share of its context.
+// settings in their places with the share of its context; and where its
+// account and its memory and CPU stand, and whether it says a time.
 const facts = (name) => {
     const row = rowOf(name);
     if (!row) return { line4: "", badges: [], ctx: "" };
@@ -185,15 +186,18 @@ const facts = (name) => {
         more: Array.from(row.querySelectorAll(".scmore")).map(text),
         badges: Array.from(row.querySelectorAll(".scl5 .scb")).map((b) => `${text(b)}${b.classList.contains("scoff") ? " off" : ""}`),
         ctx: text(row.querySelector(".scctx")),
+        account: text(row.querySelector(".scl1 > .scaccount")),
+        readings: Array.from(row.querySelectorAll(".scl2 > .scres > .scmeter")).map(text),
+        time: text(row.querySelector(".sctime")),
     };
 };
 // rows says how many controls every live card carries.
 const rows = () => live().map((row) => ({ name: row.dataset.name, icons: row.querySelectorAll(".scact").length }));
 
 // calls reads the cards that say their session called the person, by name,
-// with what they say and how long ago.
+// with what they say.
 const calls = () => Object.fromEntries(live().filter((row) => row.dataset.kind === "call")
-    .map((row) => [row.dataset.name, `${text(row.querySelector(".scsay"))} · ${text(row.querySelector(".sctime"))}`]));
+    .map((row) => [row.dataset.name, text(row.querySelector(".scsay"))]));
 
 // The contours of the map, each with a closed conversation its shelf holds.
 const TABS = [["personal", "person-e8"], ["Globex Group", "shop-admin"]];

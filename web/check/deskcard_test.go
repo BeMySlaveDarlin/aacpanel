@@ -15,11 +15,14 @@ type deskCardSection struct {
 }
 
 type deskCardFacts struct {
-	Agent  string   `json:"agent"`
-	Line4  string   `json:"line4"`
-	More   []string `json:"more"`
-	Badges []string `json:"badges"`
-	Ctx    string   `json:"ctx"`
+	Agent    string   `json:"agent"`
+	Line4    string   `json:"line4"`
+	More     []string `json:"more"`
+	Badges   []string `json:"badges"`
+	Ctx      string   `json:"ctx"`
+	Account  string   `json:"account"`
+	Readings []string `json:"readings"`
+	Time     string   `json:"time"`
 }
 
 type deskCardRow struct {
@@ -466,19 +469,38 @@ func spokeAgo(when string, clock time.Time, ago time.Duration) bool {
 }
 
 // A session that called the person waits on its card until its conversation
-// has been on screen: the state's word says the call and the corner how long
-// ago, on no other card, and the card is quiet again once the person has been
-// there and come back, before the host says so.
+// has been on screen: the state's word says the call, on no other card, and
+// the card is quiet again once the person has been there and come back,
+// before the host says so.
 func TestDeskRowRingsUntilTheSessionIsOpened(t *testing.T) {
 	got := runDeskCard(t)
 	said, ok := got.Bells["shop"]
 	if len(got.Bells) != 1 || !ok {
 		t.Fatalf("the cards saying a call are %v, wanted the one session that called", got.Bells)
 	}
-	if said != "called you · 3m" {
-		t.Errorf("the card says %q, wanted the call and how long ago it came", said)
+	if said != "called you" {
+		t.Errorf("the card says %q, wanted the call", said)
 	}
 	if len(got.BellsVisited) != 0 {
 		t.Errorf("the conversation of the session was on screen, and the column still says the call: %v", got.BellsVisited)
+	}
+}
+
+// At a desk the account follows the name on its line, and the session's
+// memory and CPU close the state's line where the time of the state stands
+// on a phone: no live card of the column says a time.
+func TestDeskCardStandsTheAccountByTheNameAndTheReadingsAtTheLineEnd(t *testing.T) {
+	got := runDeskCard(t)
+	card := got.Facts["aacpanel"]
+	if card.Account != "personal" {
+		t.Errorf("the account on the line of the name reads %q, wanted personal", card.Account)
+	}
+	if strings.Join(card.Readings, " ") != "216M 0%" {
+		t.Errorf("the end of the state's line reads %q, wanted the memory and CPU of the session", card.Readings)
+	}
+	for name, f := range got.Facts {
+		if f.Time != "" {
+			t.Errorf("the live card of %s says a time %q", name, f.Time)
+		}
 	}
 }

@@ -129,6 +129,8 @@ const SIX = { working: "aacpanel", quiet: "watchdog-review", unseen: "tg-ai-shad
     paused: "llm-ops-nightly", archived: "notes-bot" };
 const LINES = [".scl1", ".scl2", ".scl3", ".scsegs", ".scl4", ".scl5"];
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+// lineOf names the line of the card a badge stands on.
+const lineOf = (el) => (el?.closest(".scl1, .scl2")?.classList[0] || "");
 
 window.done = (async () => {
     await quiet();
@@ -148,8 +150,10 @@ window.done = (async () => {
             line4: text(el.querySelector(".scl4")),
             line5: text(el.querySelector(".scl5")),
             name1: text(el.querySelector(".scname")),
-            resources: [...el.querySelectorAll(".scl1 .scmeter:not(.scaccount)")].map(text),
-            memoryTip: el.querySelector(".scl1 .scmeter:not(.scaccount)")?.getAttribute("title") || "",
+            resources: [...el.querySelectorAll(".scmeter:not(.scaccount)")].map(text),
+            meterLine: lineOf(el.querySelector(".scmeter:not(.scaccount)")),
+            time: text(el.querySelector(".sctime")),
+            memoryTip: el.querySelector(".scmeter:not(.scaccount)")?.getAttribute("title") || "",
             controls: [...el.querySelectorAll(".scacts > button")].map((b) => b.getAttribute("aria-label")),
             runs: runs.map(text),
             alarm: text(el.querySelector(".scl2 .scalarm")),
@@ -241,9 +245,10 @@ window.done = (async () => {
         key: name, s: { ...sessions[0], session: `account-${name}`, ...fields }, profile, profiles: accountMap, desk, exec,
     })))), accountHost);
     await quiet();
-    const accounts = Object.fromEntries(accountCases.map(([name]) => [name,
-        [...accountHost.querySelectorAll(`.sc[data-name="account-${name}"] .scl1 .scres > .scmeter`)].map(text),
-    ]));
+    const badges = (name) => [...accountHost.querySelectorAll(`.sc[data-name="account-${name}"] .scmeter`)];
+    const accounts = Object.fromEntries(accountCases.map(([name]) => [name, badges(name).map(text)]));
+    const accountPlaces = Object.fromEntries(accountCases.map(([name]) => [name,
+        badges(name).map((el) => `${el.classList.contains("scaccount") ? "account" : "meter"}@${lineOf(el)}`)]));
     return {
         command: (() => {
             const el = accountHost.querySelector('.sc[data-name="command-running"]');
@@ -254,6 +259,7 @@ window.done = (async () => {
         restartAll: { asked, restarted, cancelled },
         continued,
         accounts,
+        accountPlaces,
         desk,
         six,
         bareArchive: text(card("old-shelf") && card("old-shelf").querySelector(".scl5")),
