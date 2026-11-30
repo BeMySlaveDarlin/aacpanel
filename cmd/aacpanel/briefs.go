@@ -127,6 +127,11 @@ func (s *Server) apiBrief(w http.ResponseWriter, r *http.Request) {
 			if doc.DecisionForm() && draft.DecisionAnswers == nil {
 				draft.DecisionAnswers = emptyBriefDraft(doc).DecisionAnswers
 			}
+			if doc.DecisionForm() {
+				if kept, err := cleanBriefDecisions(doc, *draft.DecisionAnswers); err == nil {
+					draft.DecisionAnswers = &kept
+				}
+			}
 		}
 	}
 	writeJSON(w, map[string]any{

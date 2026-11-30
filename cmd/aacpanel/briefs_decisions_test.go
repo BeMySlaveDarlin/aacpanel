@@ -36,8 +36,6 @@ func decisionBrief(t *testing.T) *chat.Brief {
 func TestDecisionDraftChecksItsOwnOptions(t *testing.T) {
 	doc := decisionBrief(t)
 	for name, raw := range map[string]store.BriefDecisions{
-		"foreign decision": {Decisions: map[string]store.BriefAnswer{"unknown": {Picks: []string{"A"}}}},
-		"foreign key":      {Decisions: map[string]store.BriefAnswer{"order": {Picks: []string{"Z"}}}},
 		"single choice":    {Decisions: map[string]store.BriefAnswer{"order": {Picks: []string{"A", "B"}}}},
 		"duplicate key":    {Decisions: map[string]store.BriefAnswer{"checks": {Picks: []string{"A", "A"}}}},
 		"skip":             {Decisions: map[string]store.BriefAnswer{"order": {Skip: true}}},
@@ -149,7 +147,7 @@ func TestDecisionBriefRefusalsKeepDraftOpenPG(t *testing.T) {
 	desk, _ := openBriefDesk(t, doc)
 	t.Cleanup(func() { desk.srv.db.DropBriefDraft(t.Context(), doc.ID) })
 	for _, body := range []string{
-		`{"decisions":{"order":{"picks":["Z"]}}}`,
+		`{"decisions":{"checks":{"picks":["A","A"]}}}`,
 		`{"decisions":{"order":{"picks":["A","B"]}}}`,
 	} {
 		if code := desk.save(body); code != http.StatusBadRequest {
@@ -195,6 +193,89 @@ func TestDecisionBriefRefusalsKeepDraftOpenPG(t *testing.T) {
 	if retry.MessageID != got.MessageID {
 		t.Fatal("retry changed message identity")
 	}
+}
+
+func (d *briefDesk) draft(t *testing.T, born string) store.BriefDraft {
+	t.Helper()
+	draft, err := d.srv.db.BriefDraftOf(t.Context(), d.id, born)
+	if err != nil || draft.DecisionAnswers == nil {
+		t.Fatalf("the draft: %+v, %v", draft, err)
+	}
+	return draft
+}
+
+// reissueWithout publishes the brief again under its first publication with
+// the decision "later" and the option B of "checks" taken away.
+func reissueWithout(shelf *shelfAgent, doc *chat.Brief) *chat.Brief {
+	again := *doc
+	again.FirstAt, again.At = doc.Born(), "2026-09-15T16:40:00Z"
+	checks := doc.Decisions[1]
+	checks.Options = checks.Options[:1]
+	again.Decisions = []chat.BriefDecision{doc.Decisions[0], checks}
+	shelf.publish(&again)
+	return &again
+}
+
+func TestDecisionBriefReissueDropsWhatItTookAwayPG(t *testing.T) {
+	author := func(desk *briefDesk, doc *chat.Brief) <-chan action.Request {
+		desk.srv.host = host.NewReader(snapshotWith(t, `{"sessions":[{"session":"author","sessionId":"`+doc.SessionID+`","cwd":"/srv/proj"}]}`))
+		client, fake := startFakeExec(t, action.Response{OK: true})
+		desk.srv.exec = client
+		return fake.got
+	}
+	before := `{"decisions":{"order":{"picks":["B"]},"checks":{"picks":["A","B"]},"later":{"picks":["A"],"note":"Soon"}}}`
+
+	t.Run("a draft saved before the reissue is sent", func(t *testing.T) {
+		doc := decisionBrief(t)
+		doc.ID = "reissued-send"
+		desk, shelf := openBriefDesk(t, doc)
+		t.Cleanup(func() { desk.srv.db.DropBriefDraft(t.Context(), doc.ID) })
+		got := author(desk, doc)
+		if code := desk.save(before); code != http.StatusOK {
+			t.Fatalf("save: %d", code)
+		}
+		again := reissueWithout(shelf, doc)
+		w := desk.request(http.MethodPost, "", desk.srv.apiBriefSend)
+		if w.Code != http.StatusOK {
+			t.Fatalf("send after the reissue: %d %s", w.Code, w.Body.String())
+		}
+		delivered := <-got
+		want := "The person decided brief \"Prepare the rollout\" (reissued-send): 2 of 2 decided.\n" +
+			"1. Rollout order: two steps\n   picked: Code first (changed; recommended: Migration first)\n" +
+			"2. Checks\n   picked: API (recommended)\n"
+		if delivered.Text != want || delivered.Text != briefReply(again, desk.draft(t, doc.Born())) {
+			t.Fatalf("delivered:\n%s", delivered.Text)
+		}
+	})
+
+	t.Run("a screen opened before the reissue saves", func(t *testing.T) {
+		doc := decisionBrief(t)
+		doc.ID = "reissued-save"
+		desk, shelf := openBriefDesk(t, doc)
+		t.Cleanup(func() { desk.srv.db.DropBriefDraft(t.Context(), doc.ID) })
+		if code := desk.save(before); code != http.StatusOK {
+			t.Fatalf("save: %d", code)
+		}
+		reissueWithout(shelf, doc)
+		var read struct {
+			Draft struct {
+				Answers store.BriefDecisions `json:"answers"`
+			} `json:"draft"`
+		}
+		if err := json.Unmarshal(desk.request(http.MethodGet, "", desk.srv.apiBrief).Body.Bytes(), &read); err != nil {
+			t.Fatal(err)
+		}
+		if _, gone := read.Draft.Answers.Decisions["later"]; gone || len(read.Draft.Answers.Decisions["checks"].Picks) != 1 {
+			t.Fatalf("the screen got answers the brief no longer holds: %+v", read.Draft.Answers)
+		}
+		if code := desk.save(`{"decisions":{"order":{"picks":["A"]},"checks":{"picks":["A","B"]},"later":{"picks":["B"]}}}`); code != http.StatusOK {
+			t.Fatalf("a screen from before the reissue could not save: %d", code)
+		}
+		answers := desk.draft(t, doc.Born()).DecisionAnswers.Decisions
+		if len(answers) != 2 || answers["order"].Picks[0] != "A" || len(answers["checks"].Picks) != 1 {
+			t.Fatalf("saved: %+v", answers)
+		}
+	})
 }
 
 func TestDecisionBriefWaitingCountsDecisions(t *testing.T) {

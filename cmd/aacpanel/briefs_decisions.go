@@ -45,9 +45,12 @@ func cleanBriefDecisions(doc *chat.Brief, raw store.BriefDecisions) (store.Brief
 	}
 	out := store.BriefDecisions{Decisions: map[string]store.BriefAnswer{}, Note: strings.TrimSpace(raw.Note)}
 	for id, a := range raw.Decisions {
+		// A reissue keeps the answers but may take decisions and options away;
+		// what the document no longer holds is dropped, or the brief could
+		// never be saved or sent again.
 		d, ok := known[id]
 		if !ok {
-			return raw, fmt.Errorf("%q does not name a decision", id)
+			continue
 		}
 		if a.Skip {
 			return raw, fmt.Errorf("decision %s cannot be skipped; leave it unanswered", id)
@@ -55,20 +58,26 @@ func cleanBriefDecisions(doc *chat.Brief, raw store.BriefDecisions) (store.Brief
 		if len([]rune(a.Note)) > 2000 {
 			return raw, fmt.Errorf("the note under decision %s is longer than 2000 characters", id)
 		}
-		if len(a.Picks) > len(d.Options) || (!d.Multi && len(a.Picks) > 1) {
-			return raw, fmt.Errorf("decision %s carries more picks than it allows", id)
-		}
 		keys := map[string]bool{}
 		for _, o := range d.Options {
 			keys[o.Key] = true
 		}
+		picks := make([]string, 0, len(a.Picks))
 		seen := map[string]bool{}
 		for _, pick := range a.Picks {
-			if !keys[pick] || seen[pick] {
-				return raw, fmt.Errorf("decision %s: %q does not name a distinct option", id, pick)
+			if !keys[pick] {
+				continue
+			}
+			if seen[pick] {
+				return raw, fmt.Errorf("decision %s: %q is picked twice", id, pick)
 			}
 			seen[pick] = true
+			picks = append(picks, pick)
 		}
+		if !d.Multi && len(picks) > 1 {
+			return raw, fmt.Errorf("decision %s carries more picks than it allows", id)
+		}
+		a.Picks = picks
 		a.Note = strings.TrimSpace(a.Note)
 		out.Decisions[id] = a
 	}
