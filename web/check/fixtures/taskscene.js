@@ -322,7 +322,7 @@ async function limitDetailsScene(root, mount) {
                 forecast: text(detail.querySelector(".limit-forecast")), ghost: Boolean(detail.querySelector(".limit-ghost")),
                 tone: detail.className, projection: detail.querySelector(".limit-bar").style.getPropertyValue("--forecast"),
             })),
-            compact: Boolean(document.querySelector('.limit-mini[aria-expanded="true"]')),
+            compact: Boolean(document.querySelector('.pflimits.tucked .limit-reading[aria-expanded="true"]')),
             readings: [...rowBox().querySelectorAll(".limit-reading")].map((button) => ({
                 label: button.getAttribute("aria-label"), tag: button.tagName, type: button.type,
                 popup: button.getAttribute("aria-haspopup"), expanded: button.getAttribute("aria-expanded"), focusable: button.tabIndex >= 0,
@@ -382,11 +382,21 @@ async function limitDetailsScene(root, mount) {
     return out;
 }
 
+// shown reads what a person sees of a part: nothing once it is hidden or
+// faded out.
+const shown = (el) => el && getComputedStyle(el).visibility !== "hidden" && Number(getComputedStyle(el).opacity) > 0 ? text(el) : "";
+
 function readToolbar() {
     const box = rowBox();
+    const page = pageOfRow();
+    const head = page.querySelector(".grouphead");
     return {
         tucked: box.classList.contains("tucked"),
         stuck: box.classList.contains("stuck"),
+        fold: Number(box.style.getPropertyValue("--fold") || 0),
+        // Where the list under the row stands in the list itself: the row
+        // folding moves it no more than the scroll does.
+        listAt: head ? Math.round((head.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop) * 10) / 10 : -1,
         words: text(box.querySelector(".pflimitrow")),
         vendors: [...box.querySelectorAll(".limit-group")].map((group) => group.dataset.agent),
         frames: [...box.querySelectorAll("fieldset.limit-group")].map((frame) => ({ vendor: frame.dataset.agent, accounts: frame.querySelectorAll(".limit-reading").length })),
@@ -394,9 +404,9 @@ function readToolbar() {
             vendor: reading.dataset.agent, percent: text(reading.querySelector(".limit-percent")),
             label: reading.getAttribute("aria-label"), title: reading.title, tone: reading.className,
             old: reading.classList.contains("old"), clock: Boolean(reading.querySelector(".limit-old")),
-            column: reading.classList.contains("limit-column"), mini: reading.classList.contains("limit-mini"), share: reading.style.getPropertyValue("--share"), bar: Boolean(reading.querySelector(".limit-bar")),
+            column: reading.classList.contains("limit-column"), share: reading.style.getPropertyValue("--share"), bar: Boolean(reading.querySelector(".limit-bar")),
             projection: reading.style.getPropertyValue("--forecast"),
-            window: text(reading.querySelector(".limit-window")), cap: text(reading.querySelector(".limit-cap")), ghost: reading.classList.contains("forecast"),
+            window: shown(reading.querySelector(".limit-window")), cap: shown(reading.querySelector(".limit-cap")), ghost: reading.classList.contains("forecast"),
         })),
         actions: [...box.querySelectorAll(".pfaction")].map((button) => ({
             label: button.getAttribute("aria-label"), title: button.title, words: text(button),
@@ -408,8 +418,7 @@ function readToolbar() {
 
 async function moveToolbar(y) {
     pageOfRow().scrollTop = y;
-    // The fold can change scroll anchoring on the next frame. Read only once
-    // the scroll and that correction have both had their turn.
+    // Read once the scroll has had its turn and an end of the fold its render.
     for (let i = 0; i < 6; i += 1) await new Promise(requestAnimationFrame);
     await quiet();
     return readToolbar();
@@ -458,7 +467,7 @@ async function scrollScene(root) {
     await moveToolbar(0);
     const edge = Math.round(rowBox().getBoundingClientRect().bottom - pageOfRow().getBoundingClientRect().top);
     const stops = [];
-    for (const y of [0, edge - 1, edge + 40, 1, 0]) stops.push(await moveToolbar(y));
+    for (const y of [0, Math.round(edge / 2), edge - 1, edge + 40, Math.round(edge / 2), 1, 0]) stops.push(await moveToolbar(y));
     return stops;
 }
 

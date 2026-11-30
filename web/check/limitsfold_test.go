@@ -99,6 +99,7 @@ type limitDetailState struct {
 
 type limitToolbarState struct {
 	Tucked, Stuck bool
+	Fold, ListAt  float64
 	Words         string
 	Vendors       []string
 	Frames        []struct {
@@ -107,7 +108,7 @@ type limitToolbarState struct {
 	}
 	Readings []struct {
 		Vendor, Percent, Label, Title, Tone, Share string
-		Old, Clock, Column, Bar, Mini, Ghost       bool
+		Old, Clock, Column, Bar, Ghost             bool
 		Window, Cap, Projection                    string
 	}
 	Actions []struct {
@@ -221,35 +222,51 @@ func TestLimitDetailsShowStaleAgesReachedAndUnknownResets(t *testing.T) {
 	}
 }
 
+// The row folds with the finger: down the list its share of the fold grows
+// with the scroll and comes back the same way up, a folded column keeps its
+// share alone, and the list under the row moves no more than the scroll does.
 func TestTheLimitsFoldOverTheListScrolledPastThem(t *testing.T) {
 	var got contourTaskScene
 	runFixture(t, "limitsfold.html", &got)
-	if len(got.Folding) != 5 {
+	if len(got.Folding) != 7 {
 		t.Fatalf("scroll stops: %+v", got.Folding)
 	}
-	for i, want := range []bool{false, false, true, true, false} {
+	// The stops: the top, half the row, all but a pixel, past it, half again,
+	// a pixel, the top.
+	for i, want := range []struct {
+		tucked, stuck bool
+		fold          string
+	}{{false, false, "none"}, {false, true, "part"}, {false, true, "part"}, {true, true, "whole"}, {false, true, "part"}, {false, true, "part"}, {false, false, "none"}} {
 		stop := got.Folding[i]
-		if stop.Tucked != want {
-			t.Errorf("scroll stop %d: tucked=%v, want %v", i, stop.Tucked, want)
+		if stop.Tucked != want.tucked || stop.Stuck != want.stuck {
+			t.Errorf("scroll stop %d: tucked=%v stuck=%v, want %v %v", i, stop.Tucked, stop.Stuck, want.tucked, want.stuck)
 		}
-		if stop.Stuck != (i > 0 && i < 4) {
-			t.Errorf("scroll stop %d: stuck=%v", i, stop.Stuck)
+		if share := map[string]bool{"none": stop.Fold == 0, "part": stop.Fold > 0 && stop.Fold < 1, "whole": stop.Fold == 1}[want.fold]; !share {
+			t.Errorf("scroll stop %d: the row has folded by %v, want %s", i, stop.Fold, want.fold)
+		}
+		if stop.ListAt != got.Folding[0].ListAt || stop.ListAt < 0 {
+			t.Errorf("scroll stop %d: the list under the row stands at %v of itself, at the top it stood at %v", i, stop.ListAt, got.Folding[0].ListAt)
 		}
 		if len(stop.Readings) != 3 {
 			t.Fatalf("scroll stop %d lost a window: %+v", i, stop)
 		}
+		// The time to the reset fades out over the first half of the fold.
+		short := stop.Fold >= .5
 		for j, percent := range []string{"99%", "88%", "44%"} {
 			reading := stop.Readings[j]
 			if reading.Percent != percent || reading.Share != []string{"99.5", "88", "44"}[j] || !strings.Contains(reading.Tone, []string{"crit", "crit", "ok"}[j]) {
 				t.Errorf("stop %d window %d: %+v", i, j, reading)
 			}
-			if reading.Bar || !reading.Column || reading.Mini != want || reading.Label == "" || reading.Title != reading.Label || (reading.Window == "") != want {
+			if reading.Bar || !reading.Column || reading.Label == "" || reading.Title != reading.Label || (reading.Window == "") != short {
 				t.Errorf("stop %d lost the reading's form or meaning: %+v", i, reading)
 			}
 		}
-		if want && (strings.Join(stop.Vendors, "|") != "claude|codex" || strings.Contains(strings.ToLower(stop.Words), "claude") || strings.Contains(strings.ToLower(stop.Words), "codex")) {
+		if stop.Tucked && (strings.Join(stop.Vendors, "|") != "claude|codex" || strings.Contains(strings.ToLower(stop.Words), "claude") || strings.Contains(strings.ToLower(stop.Words), "codex")) {
 			t.Errorf("folded row lost its vendor icons or contains vendor words: %+v", stop)
 		}
+	}
+	if half, back := got.Folding[1].Fold, got.Folding[4].Fold; half != back {
+		t.Errorf("half the row down folds it by %v, and half the row back up by %v", half, back)
 	}
 	for _, state := range []limitToolbarState{got.TuckedNew, got.TuckedProfile, got.TuckedTasks} {
 		if !state.Tucked || len(state.Actions) != 3 {
@@ -348,7 +365,7 @@ func TestLimitColumnsShowEveryWindowWithItsForecast(t *testing.T) {
 				if j == 1 {
 					window, capMark = "", ""
 				}
-				if column.Percent != w.pct || column.Window != window || !strings.Contains(column.Tone, w.tone) || !column.Column || column.Bar || column.Mini != (j == 1) {
+				if column.Percent != w.pct || column.Window != window || !strings.Contains(column.Tone, w.tone) || !column.Column || column.Bar {
 					t.Errorf("%s state %d column %d: %+v, want %+v", scene.Name, j, k, column, w)
 				}
 				if column.Cap != capMark || column.Ghost != w.ghost || column.Projection != w.projection {

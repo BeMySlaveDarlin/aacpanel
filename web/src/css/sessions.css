@@ -185,16 +185,44 @@
     padding-bottom: 2.6rem;
 }
 
-/* The full row scrolls away before its compact readings take over. */
-.pflimits { position: relative; z-index: 3; display: flex; flex-direction: column; gap: .3rem; padding: 0 0 .55rem; background: none; }
-.pflimits.stuck {
+/* The row folds with the finger. It keeps its open height in the list and
+   sticks at the list's edge from the start, so nothing under it moves but by
+   the scroll: the list slides under its bar, and --fold, the share of the open
+   height scrolled, takes every size in the bar from open to folded, either
+   way. The room under the readings is the strip between the tabs and the
+   list, so the folded bar stands as far from both edges. Its glass is in place before
+   the list reaches the readings; the row's own box lets touches through to the
+   list below the bar. */
+.pflimits {
+    --fold: 0;
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    height: var(--fold-open, auto);
+    overflow-anchor: none;
+    pointer-events: none;
+}
+.pfbar {
+    pointer-events: auto;
+    position: relative;
+    z-index: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0 0 .55rem;
+}
+.pflimits[data-fold="on"] .pfbar { position: absolute; left: 0; right: 0; top: 0; height: calc(var(--fold-open) - var(--fold) * var(--fold-span)); }
+.pfbar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    opacity: min(1, var(--fold) * 4);
     background: linear-gradient(180deg, color-mix(in srgb, var(--void) 80%, transparent), color-mix(in srgb, var(--void) 60%, transparent));
     backdrop-filter: blur(20px) saturate(140%);
     -webkit-backdrop-filter: blur(20px) saturate(140%);
-    box-shadow: inset 0 calc(-1 * var(--hair)) 0 var(--line);
+    pointer-events: none;
 }
-.pflimits.tucked { position: sticky; top: 0; padding: 4px 0; }
-.pflimits.tucked .limits-note.calm { display: none; }
+.pflimits:not(.stuck) .pfbar::before { display: none; }
 .pflimitrow { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .limit-group { flex: none; min-inline-size: 0; margin: 0; padding: 1px 5px 5px; border: var(--hair) solid var(--edge); border-radius: 10px; background: var(--glass); }
 .limit-group legend { margin-left: 3px; padding: 0 4px; font-size: var(--t-xs); line-height: 1; }
@@ -246,14 +274,17 @@
 .limit-accounts { display: flex; align-items: stretch; }
 .limit-accounts > .limit-anchor { display: flex; flex: 1 1 0; }
 .limit-accounts > .limit-anchor + .limit-anchor { border-left: var(--hair) solid var(--edge); }
-.limit-column { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; min-width: 29px; min-height: calc(36px + var(--i-sm) / 2); padding: calc(var(--i-sm) / 2 + 3px) 2px 2px; overflow: hidden; isolation: isolate; }
+.limit-column { --fold-in: calc(1 - var(--fold, 0)); display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: calc(3px * var(--fold-in)); min-width: calc(24px + 5px * var(--fold-in)); min-height: calc((36px + var(--i-sm) / 2) * var(--fold-in)); padding: calc(var(--i-sm) / 2 + 2px + 1px * var(--fold-in)) calc(1px + 1px * var(--fold-in)) 2px; overflow: hidden; isolation: isolate; }
 .limit-accounts > .limit-anchor:first-child .limit-column { border-top-left-radius: 9px; border-bottom-left-radius: 9px; }
 .limit-accounts > .limit-anchor:last-child .limit-column { border-top-right-radius: 9px; border-bottom-right-radius: 9px; }
 .limit-column::before, .limit-column.forecast::after { content: ""; position: absolute; left: 0; right: 0; z-index: -1; }
 .limit-column::before { bottom: 0; height: calc(var(--share) * 1%); background: color-mix(in srgb, currentColor 42%, transparent); }
 .limit-column.forecast::after { bottom: calc(var(--share) * 1%); height: calc((var(--forecast) - var(--share)) * 1%); background: repeating-linear-gradient(135deg, color-mix(in srgb, currentColor 30%, transparent) 0 1.5px, transparent 1.5px 4px); }
 .limit-column.limit-reading .limit-percent { font-size: var(--t-xs); line-height: 1; color: var(--ink); text-shadow: 0 0 3px var(--deep), 0 0 1px var(--deep); }
-.limit-column .limit-window { font-size: var(--t-xs); line-height: 1; color: var(--ink-dim); text-shadow: 0 0 3px var(--deep); }
+.limit-column .limit-window { max-height: calc(1em * var(--fold-in)); overflow: hidden; font-size: var(--t-xs); line-height: 1; color: var(--ink-dim); text-shadow: 0 0 3px var(--deep); }
+/* What the folded column leaves out fades in the first half of the fold. */
+.limit-column :is(.limit-window, .limit-cap) { opacity: max(0, 1 - 2 * var(--fold, 0)); }
+.pflimits.tucked .limit-column :is(.limit-window, .limit-cap) { visibility: hidden; }
 .limit-column[aria-expanded="true"] { background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent); }
 .limit-column.ok, .limit-detail.ok { color: var(--limit-ok); }
 .limit-column.warn, .limit-detail.warn { color: var(--limit-warn); }
@@ -268,8 +299,6 @@
 .limit-column.old > :not(.limit-old), .limit-column.old::before, .limit-column.old::after { opacity: .45; }
 .limit-column .limit-old { top: calc(var(--i-sm) / 2 + 1px); right: 1px; width: 14px; height: 14px; }
 .limit-column .limit-old svg { width: var(--i-xs); height: var(--i-xs); }
-.limit-columns.compact { height: auto; padding: 0; box-shadow: var(--gloss), var(--hairline); }
-.limit-mini { min-width: 24px; min-height: 0; gap: 0; padding: calc(var(--i-sm) / 2 + 2px) 1px 2px; }
 .limit-detail { display: flex; flex-direction: column; gap: .15rem; margin: .2rem 0; }
 .limit-detail-reading { display: flex; align-items: center; gap: .5rem; }
 .limit-detail-reading .limit-window { flex: 0 0 1.6rem; }
@@ -279,12 +308,9 @@
 /* The actions keep to the right edge and take the height of the vendor frames
    beside them. A frame draws its top line through the middle of its legend,
    so the tiles start half a legend down to meet that line. */
-.pfactions { display: flex; flex: none; align-self: stretch; gap: 4px; margin-left: auto; padding-top: calc(var(--t-xs) / 2); }
-.pflimits.tucked .pfactions { align-self: center; padding-top: 0; }
-.pflimits.tucked .pfaction { width: 36px; min-height: 0; height: 32px; padding: 6px; border-radius: 10px; }
-.pflimits.tucked .pfaction svg { width: var(--i-sm); height: var(--i-sm); }
-.pfaction { display: grid; flex: none; place-items: center; width: 48px; min-height: 44px; padding: 8px; border: var(--hair) solid var(--edge); border-radius: var(--r-card); background: var(--glass); box-shadow: var(--gloss), var(--hairline); color: var(--ink-dim); }
-.pfaction svg { width: var(--i-md); height: var(--i-md); }
+.pfactions { display: flex; flex: none; align-self: stretch; gap: 4px; margin-left: auto; padding-top: calc(var(--t-xs) / 2 * (1 - var(--fold, 0))); }
+.pfaction { --f: var(--fold, 0); display: grid; flex: none; place-items: center; width: calc(48px - 12px * var(--f)); min-height: calc(44px - 12px * var(--f)); padding: calc(8px - 2px * var(--f)); border: var(--hair) solid var(--edge); border-radius: calc(var(--r-card) + (10px - var(--r-card)) * var(--f)); background: var(--glass); box-shadow: var(--gloss), var(--hairline); color: var(--ink-dim); }
+.pfaction svg { width: calc(var(--i-md) - (var(--i-md) - var(--i-sm)) * var(--f)); height: calc(var(--i-md) - (var(--i-md) - var(--i-sm)) * var(--f)); }
 .pfaction:active { background: var(--accent-bg); color: var(--accent); }
 .newgroup { padding: .65rem .2rem .35rem; font-size: var(--t-sm); font-weight: 600; color: var(--ink-faint); }
 .newproject { display: flex; align-items: center; justify-content: space-between; gap: .5rem; width: 100%; min-height: 44px; padding: .65rem .5rem; border: 0; border-top: var(--hair) solid var(--line); background: none; font: inherit; text-align: left; color: var(--ink); }

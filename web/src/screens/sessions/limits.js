@@ -1,6 +1,6 @@
 // The subscription limits on a profile page.
 
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { alarmTime, share } from "../../format.js";
@@ -127,9 +127,10 @@ export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot
     const [newSession, setNewSession] = useState(false);
     const [opened, setOpened] = useState(null);
     const box = useRef(null);
-    const { tucked, stuck } = useTucked(box, profile);
-    // Folding replaces the controls, so a bubble cannot keep its old anchor.
-    useEffect(() => setOpened(null), [tucked, profile]);
+    const bar = useRef(null);
+    const { tucked, stuck } = useFold(box, bar, profile);
+    // Folding moves and shrinks the controls, so a bubble cannot keep its anchor.
+    useEffect(() => setOpened(null), [tucked, stuck, profile]);
     const toggleLimit = (key, event) => {
         const reading = event.currentTarget.getBoundingClientRect();
         const row = event.currentTarget.closest(".pflimitrow").getBoundingClientRect();
@@ -140,21 +141,23 @@ export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot
     const groups = limitGroups(c, stale);
     return html`
         <div class=${`pflimits${tucked ? " tucked" : ""}${stuck ? " stuck" : ""}`} ref=${box}>
-            <div class="pflimitrow" role="group" aria-label="Contour limits and actions">
-                ${groups.map((group) => html`<${LimitGroup} key=${group.agent} group=${group} tucked=${tucked}
-                    opened=${opened} onToggle=${toggleLimit} onClose=${closeLimit} />`)}
-                <div class="pfactions" role="group" aria-label=${`${profile} actions`}>
-                    <button class="pfaction" type="button" aria-label="Tasks" title="Tasks" disabled=${!contour}
-                            onClick=${onTasks}>${Icon.checklist()}</button>
-                    <button class="pfaction" type="button" aria-label="Profile" title="Profile" disabled=${!contour}
-                            onClick=${() => onSettings(contour)}>${Icon.badge()}</button>
-                    <button class="pfaction" type="button" aria-label="New session" title="New session" disabled=${!entry}
-                            onClick=${() => setNewSession(true)}>${Icon.plus()}</button>
+            <div class="pfbar" ref=${bar}>
+                <div class="pflimitrow" role="group" aria-label="Contour limits and actions">
+                    ${groups.map((group) => html`<${LimitGroup} key=${group.agent} group=${group}
+                        opened=${opened} onToggle=${toggleLimit} onClose=${closeLimit} />`)}
+                    <div class="pfactions" role="group" aria-label=${`${profile} actions`}>
+                        <button class="pfaction" type="button" aria-label="Tasks" title="Tasks" disabled=${!contour}
+                                onClick=${onTasks}>${Icon.checklist()}</button>
+                        <button class="pfaction" type="button" aria-label="Profile" title="Profile" disabled=${!contour}
+                                onClick=${() => onSettings(contour)}>${Icon.badge()}</button>
+                        <button class="pfaction" type="button" aria-label="New session" title="New session" disabled=${!entry}
+                                onClick=${() => setNewSession(true)}>${Icon.plus()}</button>
+                    </div>
                 </div>
             </div>
-            ${!c && html`<p class="limits-note calm">nobody has worked in this profile yet</p>`}
-            <${LimitNotes} contour=${c} groups=${groups} stale=${stale} />
         </div>
+        ${!c && html`<p class="limits-note calm">nobody has worked in this profile yet</p>`}
+        <${LimitNotes} contour=${c} groups=${groups} stale=${stale} />
         <${Sheet} open=${newSession} onClose=${() => setNewSession(false)} label="New session">
             <div class="shead"><span class="stitle">A new session in ${profile}</span></div>
             <${NewSessionList} entry=${entry} snapshot=${snapshot} exec=${exec} onClose=${() => setNewSession(false)} />
@@ -202,7 +205,7 @@ function ForecastBar({ data }) {
     </span>`;
 }
 
-export function LimitGroup({ group, tucked, chip, opened, onToggle, onClose }) {
+export function LimitGroup({ group, chip, opened, onToggle, onClose }) {
     const VendorIcon = LIMIT_ICONS.get(group.agent) || Icon.limit;
     if (chip) {
         const windows = group.windows.map((window) => {
@@ -217,12 +220,12 @@ export function LimitGroup({ group, tucked, chip, opened, onToggle, onClose }) {
             ${windows}
         </div>`;
     }
-    return html`<fieldset class=${`limit-group limit-columns${tucked ? " compact" : ""}`} data-agent=${group.agent} aria-label=${`${group.agent} limits`}>
+    return html`<fieldset class="limit-group limit-columns" data-agent=${group.agent} aria-label=${`${group.agent} limits`}>
         <legend><span class="limit-vendor agentword" data-agent=${group.agent} aria-hidden="true"><${VendorIcon} /></span></legend>
         <div class="limit-accounts">
             ${group.windows.map((window, i) => {
                 const key = `${group.agent}:${window.span}`;
-                return html`<${LimitColumn} ...${window} key=${window.span} group=${group} tucked=${tucked}
+                return html`<${LimitColumn} ...${window} key=${window.span} group=${group}
                     clock=${group.old && i === group.windows.length - 1} opened=${opened && opened.key === key ? opened : null}
                     onToggle=${(event) => onToggle(key, event)} onClose=${onClose} />`;
             })}
@@ -235,17 +238,18 @@ export function LimitGroup({ group, tucked, chip, opened, onToggle, onClose }) {
 // the share in words and the time to the reset stand over both, as on a chip
 // at a desk; the span is in its label and in the bubble. Every window stands
 // as a column of its own, so the five hours stay in sight beside the week.
-// Folded over the list, a column keeps its share alone.
-function LimitColumn({ group, full, data, tucked, clock, opened, onToggle, onClose }) {
+// Folded over the list, a column keeps its share alone: the rest stays in
+// place and fades, so the open height of the row never changes.
+function LimitColumn({ group, full, data, clock, opened, onToggle, onClose }) {
     const { whole, style } = limitShares(data);
     const label = [full, share(data.pct), resetText(data.resetsAt), forecastText(data), group.old && "last known numbers"].filter(Boolean).join(", ");
     return html`<span class="limit-anchor" style=${opened ? `--limit-anchor:${opened.x}px` : undefined}>
-        <button class=${`limit-reading limit-column${tucked ? " limit-mini" : ""} ${windowTone(data)}${data.forecast ? " forecast" : ""}${group.old ? " old" : ""}`}
+        <button class=${`limit-reading limit-column ${windowTone(data)}${data.forecast ? " forecast" : ""}${group.old ? " old" : ""}`}
                     data-agent=${group.agent} type="button" aria-label=${label} title=${label} style=${style}
                     aria-expanded=${Boolean(opened)} aria-haspopup="dialog" onClick=${onToggle}>
-            ${!tucked && data.forecast && data.forecast.pct > 100 && html`<span class="limit-cap" aria-hidden="true">▲</span>`}
+            ${data.forecast && data.forecast.pct > 100 && html`<span class="limit-cap" aria-hidden="true">▲</span>`}
             <span class="limit-percent">${whole}<small>%</small></span>
-            ${!tucked && html`<span class="limit-window limit-left">${ringLeft(data.resetsAt)}</span>`}
+            <span class="limit-window limit-left">${ringLeft(data.resetsAt)}</span>
             ${clock && html`<span class="limit-old" aria-hidden="true">${Icon.clock()}</span>`}
         </button>
         <${LimitPopover} group=${group} opened=${opened} onClose=${onClose} />
@@ -284,33 +288,66 @@ function LimitPopover({ group, opened, onClose }) {
     <//>`;
 }
 
-const folded = new Map();
-
-// Hysteresis keeps shrinking the row from opening it again through scroll
-// anchoring. A restored list starts folded as it was left, before its first
-// paint can move the card the person came back to.
-function useTucked(ref, profile) {
-    const [state, setState] = useState(() => ({ tucked: folded.get(profile) || false, stuck: folded.get(profile) || false }));
-    useEffect(() => {
-        const el = ref.current;
-        const list = el && el.closest(".pfpage, .body");
+// useFold folds the row with the finger. The row keeps its open height in
+// the list, so nothing under it moves but by the scroll, and its bar shrinks
+// from the open readings to the folded ones by the share of that height
+// scrolled: the bar folds over the distance the open row would take to leave.
+// The share lives in --fold, written on every scroll and never through a
+// render; tucked and stuck change only at the two ends.
+function useFold(boxRef, barRef, profile) {
+    const [state, setState] = useState({ tucked: false, stuck: false });
+    const shape = useRef(null);
+    const remeasure = useRef(null);
+    useLayoutEffect(() => {
+        const box = boxRef.current;
+        const list = box && box.closest(".pfpage, .body");
         if (!list) return undefined;
-        let now = folded.get(profile) || false;
-        let stuck = now;
-        const onScroll = () => {
-            const scrolled = list.scrollTop > 0;
-            const next = scrolled && (now || el.getBoundingClientRect().bottom <= list.getBoundingClientRect().top);
-            if (next === now && scrolled === stuck) return;
-            now = next;
-            stuck = scrolled;
-            folded.set(profile, next);
-            setState({ tucked: next, stuck: scrolled });
+        let ends = { tucked: false, stuck: false };
+        const fold = () => {
+            const open = shape.current ? shape.current.open : 0;
+            const k = open > 0 ? Math.min(1, Math.max(0, list.scrollTop / open)) : 0;
+            box.style.setProperty("--fold", String(k));
+            const next = { tucked: k >= 1, stuck: k > 0 };
+            if (next.tucked === ends.tucked && next.stuck === ends.stuck) return;
+            ends = next;
+            setState(next);
         };
-        list.addEventListener("scroll", onScroll, { passive: true });
-        onScroll();
-        return () => list.removeEventListener("scroll", onScroll);
+        const measure = () => {
+            shape.current = measureFold(box, barRef.current);
+            fold();
+        };
+        remeasure.current = measure;
+        measure();
+        list.addEventListener("scroll", fold, { passive: true });
+        window.addEventListener("resize", measure);
+        return () => {
+            list.removeEventListener("scroll", fold);
+            window.removeEventListener("resize", measure);
+            remeasure.current = null;
+        };
     }, [profile]);
+    // A new reading can change the height of either end.
+    useLayoutEffect(() => { if (remeasure.current) remeasure.current(); });
     return state;
+}
+
+// measureFold reads the bar at both ends, open and folded, laid in the list
+// for the moment of reading, and holds the open height and the distance
+// between them on the row.
+function measureFold(box, bar) {
+    if (!box || !bar) return null;
+    const was = box.style.getPropertyValue("--fold");
+    box.dataset.fold = "measuring";
+    box.style.setProperty("--fold", "0");
+    const open = bar.getBoundingClientRect().height;
+    box.style.setProperty("--fold", "1");
+    const shut = bar.getBoundingClientRect().height;
+    box.style.setProperty("--fold", was || "0");
+    const span = Math.max(0, open - shut);
+    box.style.setProperty("--fold-open", `${open}px`);
+    box.style.setProperty("--fold-span", `${span}px`);
+    box.dataset.fold = "on";
+    return { open, span };
 }
 
 // What codex has not told, or has run into, in the same words wherever its
