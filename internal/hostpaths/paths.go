@@ -44,13 +44,16 @@ func (p Paths) Root() string {
 	return filepath.Join(p.get("HOME"), ".aacpanel")
 }
 
+// Marker is the file in the root whose version selects the layout.
+func (p Paths) Marker() string { return filepath.Join(p.Root(), "layout") }
+
 // Layout requires the marker's supported version: an empty directory or an
 // unfinished migration must not redirect a running installation.
 func (p Paths) Layout() int {
 	if p.layout != nil {
 		return *p.layout
 	}
-	raw, err := os.ReadFile(filepath.Join(p.Root(), "layout"))
+	raw, err := os.ReadFile(p.Marker())
 	if err == nil && strings.TrimSpace(string(raw)) == "1" {
 		return 1
 	}

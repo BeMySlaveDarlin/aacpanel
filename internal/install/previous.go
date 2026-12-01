@@ -71,7 +71,7 @@ func (c *checker) previous() {
 		c.f.Mode = Fresh
 		c.f.Layout = 1
 	}
-	if c.f.Layout == 1 {
+	if c.f.layout(c.m.Env, c.f.StateDir).Root != "" {
 		if why := c.f.rootUnfit(c.m); why != "" {
 			c.add(Stop, "stop: the panel's configuration cannot go into %s: %s. %s", c.f.paths(c.m.Env).Root(), why, rootFix)
 		}

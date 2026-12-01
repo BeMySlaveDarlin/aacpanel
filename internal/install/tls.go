@@ -52,7 +52,7 @@ func (s *Survey) tlsBefore() lanTLS {
 		return c
 	}
 	home := s.Facts.Account.Home
-	c.State = s.paths().Lego()
+	c.State = s.layout().thing(thingLego).Path
 	c.Email = s.Found.Email
 	c.Provider = "exec"
 	if u, err := url.Parse(s.was.env["AACP_LAN_URL"]); err == nil {
@@ -296,7 +296,7 @@ func (in *Install) tlsStep() *Step {
 			if err := in.makeDirs(r, filepath.Dir(c.State)); err != nil {
 				return err
 			}
-			if err := os.MkdirAll(c.State, 0o700); err != nil {
+			if err := os.MkdirAll(c.State, in.layout().thing(thingLego).Mode); err != nil {
 				return err
 			}
 			leaf, err := in.tlsLeaf(c)
@@ -334,7 +334,7 @@ func (in *Install) tlsStep() *Step {
 			if err != nil {
 				return err
 			}
-			if err := writeFile(config, append(raw, '\n'), 0o600); err != nil {
+			if err := writeFile(config, append(raw, '\n'), in.layout().thing(thingTLS).Mode); err != nil {
 				return err
 			}
 			if err := in.makeDirs(r, in.userUnitDir()); err != nil {

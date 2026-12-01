@@ -312,7 +312,7 @@ func (in *Install) execUnit() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return in.renderUnit(raw), nil
+	return in.renderUnit(raw, execService), nil
 }
 
 const execService = "aacpanel-exec.service"

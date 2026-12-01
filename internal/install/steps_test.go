@@ -456,7 +456,7 @@ func TestTheCollectorUnitOfGoIsTheOneRootShRenders(t *testing.T) {
 	g := newRig(t)
 	g.in.S.given["state"] = Given{Value: DefaultStateDir}
 	shipped := g.read(filepath.Join("..", "..", "deploy/systemd/aacpanel-agent@.service"))
-	if got := string(g.in.renderUnit([]byte(shipped))); got != shipped {
+	if got := string(g.in.renderUnit([]byte(shipped), filepath.Base(collectorUnitPath))); got != shipped {
 		t.Error("the unit at the default place is not the shipped one byte for byte")
 	}
 }

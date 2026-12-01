@@ -19,11 +19,12 @@ func (f Facts) paths(env func(string) string) hostpaths.Paths {
 func (s *Survey) paths() hostpaths.Paths   { return s.Facts.paths(s.m.Env) }
 func (in *Install) paths() hostpaths.Paths { return in.f().paths(in.M.Env) }
 
-// hostEnvPath is where the description of this host lives for a state
-// directory. The installer's own shell names neither: the units point at
-// this file, and a process started by them finds it without either variable.
-func (f Facts) hostEnvPath(env func(string) string, state string) string {
-	return f.paths(func(key string) string {
+// layout is the layout of this install for a state directory. The installer
+// places the description by its own answers: an AACP_HOSTCFG or
+// AACP_STATE_DIR of the installing shell would point the units at a file no
+// process they start looks for.
+func (f Facts) layout(env func(string) string, state string) panelLayout {
+	return layoutOf(f.Layout, pathsFor(func(key string) string {
 		switch key {
 		case hostcfg.PathEnv:
 			return ""
@@ -31,12 +32,19 @@ func (f Facts) hostEnvPath(env func(string) string, state string) string {
 			return state
 		}
 		return env(key)
-	}).HostEnv()
+	}, f.Account.Home))
 }
 
-func (s *Survey) hostEnvPath() string { return s.Facts.hostEnvPath(s.m.Env, s.StateDir()) }
+func (f Facts) hostEnvPath(env func(string) string, state string) string {
+	return f.layout(env, state).thing(thingHost).Path
+}
 
-func (s *Survey) tlsConfigPath() string { return s.paths().TLSAnswers() }
+func (s *Survey) layout() panelLayout   { return s.Facts.layout(s.m.Env, s.StateDir()) }
+func (in *Install) layout() panelLayout { return in.S.layout() }
+
+func (s *Survey) hostEnvPath() string { return s.layout().thing(thingHost).Path }
+
+func (s *Survey) tlsConfigPath() string { return s.layout().thing(thingTLS).Path }
 
 func (in *Install) tlsConfigPath() string { return in.S.tlsConfigPath() }
 

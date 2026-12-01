@@ -231,11 +231,11 @@ func (rm *Removal) Plan() []PlanRow {
 	add("Data — stays unless chosen below", rm.kept()...)
 	always := []string{"the installer's cache " + rm.short(rm.Cache) + " (Go, modules, builds)", "the executor's cache " + rm.short(rm.execCache())}
 	var never []string
-	if rm.Facts.Layout == 1 {
+	if root := rm.layout().Root; root != "" {
 		if why := rm.rootLeft(); why != "" {
-			never = append(never, rm.short(rm.paths.Root())+": "+why)
+			never = append(never, rm.short(root)+": "+why)
 		} else {
-			always = append(always, "the panel's configuration "+rm.short(rm.paths.Root())+" whole: the host description, the TLS answers, lego's account and certificates")
+			always = append(always, "the panel's configuration "+rm.short(root)+" whole: the host description, the TLS answers, lego's account and certificates")
 		}
 	}
 	add("Always", append(always, "its own directory "+rm.short(rm.Facts.InstallDir)+", last")...)
@@ -341,7 +341,7 @@ func (rm *Removal) Steps() []*Step {
 // whole, and the installer's own directory, the manifest with it.
 func (rm *Removal) LastStep() *Step {
 	return &Step{ID: "u-last", Title: "The installer's directory", Apply: func(r *Run) error {
-		if root := rm.paths.Root(); rm.Facts.Layout == 1 && fileThere(root) {
+		if root := rm.layout().Root; root != "" && fileThere(root) {
 			if why := rm.rootLeft(); why != "" {
 				r.Say(Warn, rm.short(root)+" is left: "+why)
 			} else if err := removeCache(root); err != nil {
@@ -366,8 +366,8 @@ func (rm *Removal) rootLeft() string {
 	if why := rm.Facts.rootUnfit(rm.M); why != "" {
 		return why + ", so not removed"
 	}
-	root := rm.paths.Root()
-	if raw, err := rm.M.ReadFile(filepath.Join(root, "layout")); err != nil || strings.TrimSpace(string(raw)) != "1" {
+	l := rm.layout()
+	if raw, err := rm.M.ReadFile(l.Marker); err != nil || strings.TrimSpace(string(raw)) != strconv.Itoa(l.Version) {
 		return "no layout marker in it, so not removed"
 	}
 	return ""
@@ -681,7 +681,7 @@ func (rm *Removal) Left() []string {
 	if slices.ContainsFunc(rm.of(Image), func(e Entry) bool { return metaHas(e.Meta, "local") }) {
 		out = append(out, "docker's build cache, which the build of the image filled: docker builder prune — the cache of every build of this machine")
 	}
-	if root := rm.paths.Root(); rm.Facts.Layout == 1 && fileThere(root) {
+	if root := rm.layout().Root; root != "" && fileThere(root) {
 		if why := rm.rootLeft(); why != "" {
 			out = append(out, rm.short(root)+": "+why)
 		}
@@ -734,5 +734,8 @@ func UserBus(r *Run, uid int) {
 // underRoot tells whether a path goes with the panel's root, taken whole
 // last; a root that stays is walked like any other place.
 func (rm *Removal) underRoot(path string) bool {
-	return rm.Facts.Layout == 1 && withinRoot(rm.paths.Root(), path) && rm.rootLeft() == ""
+	root := rm.layout().Root
+	return root != "" && withinRoot(root, path) && rm.rootLeft() == ""
 }
+
+func (rm *Removal) layout() panelLayout { return rm.Facts.layout(rm.M.Env, rm.state()) }

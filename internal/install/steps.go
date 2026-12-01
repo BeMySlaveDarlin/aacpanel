@@ -55,7 +55,7 @@ func (in *Install) Steps() []*Step {
 	if in.Update {
 		steps = append(steps, in.updateStep())
 	}
-	if in.f().Layout == 1 {
+	if in.layout().Marker != "" {
 		steps = append(steps, in.layoutStep())
 	}
 	steps = append(steps, in.hostEnvStep(), in.rootStep(), in.userManagerStep())
@@ -266,7 +266,7 @@ func (in *Install) hostEnvStep() *Step {
 			if err := in.touch(r, File, in.hostEnvPath(), ""); err != nil {
 				return err
 			}
-			if err := writeFile(in.hostEnvPath(), out, 0o644); err != nil {
+			if err := writeFile(in.hostEnvPath(), out, in.layout().thing(thingHost).Mode); err != nil {
 				return err
 			}
 			if err := removeIfThere(in.stagedPath()); err != nil {
@@ -303,18 +303,18 @@ func (in *Install) collectorUnit() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return in.renderUnit(raw), nil
+	return in.renderUnit(raw, filepath.Base(collectorUnitPath)), nil
 }
 
 // renderUnit points the lines of a unit that name the host description and
 // the state directory at their places. systemd expands no variable in them,
 // and in a system unit %h is root's home, so the path is written whole.
-func (in *Install) renderUnit(raw []byte) []byte {
+func (in *Install) renderUnit(raw []byte, unit string) []byte {
 	lines := strings.Split(string(raw), "\n")
 	for i, l := range lines {
 		switch l {
 		case "EnvironmentFile=-" + filepath.Join(DefaultStateDir, "host.env"):
-			lines[i] = "EnvironmentFile=-" + in.hostEnvPath()
+			lines[i] = "EnvironmentFile=" + in.layout().ref(refDirective, unit, "EnvironmentFile").Value
 		case "ReadWritePaths=" + DefaultStateDir:
 			lines[i] = "ReadWritePaths=" + in.state()
 		}
@@ -375,8 +375,8 @@ func (in *Install) rootStep() *Step {
 		Apply: func(r *Run) error {
 			began = r.clock().Now()
 			args := []string{"apply", "--user", in.user(), "--state", in.state()}
-			if in.f().Layout == 1 {
-				args = append(args, "--host-env", in.hostEnvPath())
+			if h := in.hostEnvPath(); h != filepath.Join(in.state(), "host.env") {
+				args = append(args, "--host-env", h)
 			}
 			if _, err := os.Stat(in.stagedPath()); err == nil {
 				args = append(args, "--staged", in.stagedPath())

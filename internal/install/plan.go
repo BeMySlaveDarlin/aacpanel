@@ -47,9 +47,10 @@ func (s *Survey) Plan() []PlanRow {
 	if s.valueOr("pkg:docker", "") == yes {
 		rows = append(rows, row("the docker group for "+u, TagNew))
 	}
-	hostEnv := s.hostEnvPath()
+	l := s.layout()
+	hostEnv := l.thing(thingHost).Path
 	rows = append(rows, row(state+", owner "+u, tag(state)))
-	if f.Layout == 0 {
+	if !l.makes(filepath.Dir(hostEnv)) {
 		rows = append(rows, row(hostEnv, tag(hostEnv)))
 	}
 	rows = append(rows,
@@ -57,10 +58,11 @@ func (s *Survey) Plan() []PlanRow {
 		row("linger for "+u, tag("/var/lib/systemd/linger/"+u)),
 		PlanRow{Text: "As you", Head: true},
 	)
-	if f.Layout == 1 {
-		root := s.paths().Root()
-		rows = append(rows, row(f.Short(root)+": the panel's configuration and the layout marker", tag(filepath.Join(root, "layout"))),
-			row(f.Short(hostEnv), tag(hostEnv)))
+	if l.Marker != "" {
+		rows = append(rows, row(f.Short(l.Root)+": the panel's configuration and the layout marker", tag(l.Marker)))
+	}
+	if l.makes(filepath.Dir(hostEnv)) {
+		rows = append(rows, row(f.Short(hostEnv), tag(hostEnv)))
 	}
 	if s.valueOr("pkg:claude", "") == yes {
 		rows = append(rows, row("claude, with Anthropic's native installer", TagNew))

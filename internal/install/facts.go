@@ -189,7 +189,7 @@ func (c *checker) account(clone string) {
 	// The marker alone names layout 1 here; a fresh install chooses it later,
 	// once nothing of an earlier one is found.
 	p := pathsFor(c.m.Env, a.Home)
-	if raw, err := c.m.ReadFile(filepath.Join(p.Root(), "layout")); err == nil && strings.TrimSpace(string(raw)) == "1" {
+	if raw, err := c.m.ReadFile(p.Marker()); err == nil && strings.TrimSpace(string(raw)) == "1" {
 		c.f.Layout = 1
 	}
 	c.f.InstallDir = p.Install()
