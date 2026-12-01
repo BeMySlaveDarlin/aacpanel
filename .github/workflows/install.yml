@@ -6,6 +6,21 @@
 name: install
 
 on:
+  # A push to any branch, so a branch is checked before its pull request
+  # exists. Tags stay out: a path filter is not applied to them. The list of
+  # paths is the one of pull_request below; keep the two equal.
+  push:
+    branches: ["**"]
+    paths:
+      - install.sh
+      - cmd/aacpanel-install/**
+      - internal/install/**
+      - deploy/**
+      - docker-compose.yml
+      - Dockerfile
+      - .env.example
+      - cmd/aacpanel-exec/**
+      - .github/workflows/install.yml
   pull_request:
     paths:
       - install.sh
