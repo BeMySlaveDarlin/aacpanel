@@ -382,6 +382,9 @@ func (s *Server) apiRestartPolicy(w http.ResponseWriter, r *http.Request) {
 		Automatic bool `json:"automatic"`
 		Cap       int  `json:"cap,omitempty"`
 	}{}
+	// A stale snapshot or one without the conversation yet is not a no: the
+	// stamp would tell a session the cycle manages to finalize on a lag.
+	known := false
 	if snap.At != 0 && time.Since(time.Unix(snap.At, 0)) <= restartSnapshotAge {
 		for _, row := range snap.Sessions {
 			if row.SessionID == "" || row.SessionID != r.URL.Query().Get("conversation") {
@@ -402,6 +405,7 @@ func (s *Server) apiRestartPolicy(w http.ResponseWriter, r *http.Request) {
 				historyError(w, err)
 				return
 			}
+			known = true
 			policy.Cap = guard.Cap
 			policy.Automatic = ok && guard.Restart && row.Pct != nil && row.Limit > 0 && (row.LimitKnown == nil || *row.LimitKnown)
 			cycles, err := s.db.RestartCycles(r.Context())
@@ -417,6 +421,10 @@ func (s *Server) apiRestartPolicy(w http.ResponseWriter, r *http.Request) {
 			}
 			break
 		}
+	}
+	if !known {
+		http.Error(w, "the restart cycle does not know this conversation yet", http.StatusServiceUnavailable)
+		return
 	}
 	writeJSON(w, policy)
 }

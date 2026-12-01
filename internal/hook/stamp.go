@@ -21,6 +21,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/guards"
 	"aacpanel/internal/hostcfg"
+	"aacpanel/internal/role"
 )
 
 // The prompt stamp: before every prompt the model is told the date, the
@@ -41,9 +42,12 @@ import (
 
 const (
 	stampKeep = 7 * 86400 // seconds a stamp state file stays untouched before it goes
-	staleSec  = 120       // seconds a snapshot is old before the stamp says so
-	diskMin   = 10 << 30  // bytes a disk holds at least to be listed
-	gib       = 1 << 30
+	// policyWait bounds the question to the service: the stamp runs before
+	// every prompt, and a loaded service answers in milliseconds, not in this.
+	policyWait = 500 * time.Millisecond
+	staleSec   = 120      // seconds a snapshot is old before the stamp says so
+	diskMin    = 10 << 30 // bytes a disk holds at least to be listed
+	gib        = 1 << 30
 )
 
 // stampDate is the date line, as time.strftime("[%a %d.%m.%Y %H:%M %z]")
@@ -58,11 +62,12 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 	g := capOf(fields)
 	dir := hostcfg.Load().StateDir
 	state := readState(filepath.Join(dir, "state.json"))
+	unsure := false
 	if g.Restart {
 		g.Restart = false
 		if sessionOf(state, id) != nil {
-			cap, automatic := panelRestartPolicy(id)
-			g.Restart = automatic
+			cap, automatic, answered := panelRestartPolicy(id)
+			g.Restart, unsure = automatic, !answered
 			if cap > 0 {
 				g.Cap = cap
 			}
@@ -72,7 +77,7 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 	if home, codex := codexHome(state, fields); codex {
 		limits = lineCodexLimits(state, home)
 	}
-	lines := stampLines(state, id, limits, g, now)
+	lines := stampLines(state, id, limits, g, unsure, now)
 	// The role belongs to the main conversation. A payload naming a subagent
 	// must not mark it as told: that would keep it from the one it is for.
 	role := ""
@@ -88,31 +93,32 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 
 // Directory guards cannot know a session's transport, map membership or
 // pause. Only the service can confirm its cycle will handle this conversation;
-// an unavailable service leaves a warning, never an instruction to stop work.
-func panelRestartPolicy(id string) (int, bool) {
+// answered is false when it could not say — unreachable, slow, or not knowing
+// the conversation yet — and that is neither a promise nor a no.
+func panelRestartPolicy(id string) (cap int, automatic, answered bool) {
 	if id == "" {
-		return 0, false
+		return 0, false, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), policyWait)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		strings.TrimRight(hostcfg.PanelURL(), "/")+"/api/session/restart-policy?conversation="+url.QueryEscape(id), nil)
 	if err != nil {
-		return 0, false
+		return 0, false, false
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return 0, false
+		return 0, false, false
 	}
 	defer resp.Body.Close()
 	var policy struct {
-		Automatic bool `json:"automatic"`
-		Cap       int  `json:"cap"`
+		Automatic *bool `json:"automatic"`
+		Cap       int   `json:"cap"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&policy) != nil {
-		return 0, false
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&policy) != nil || policy.Automatic == nil {
+		return 0, false, false
 	}
-	return policy.Cap, policy.Automatic
+	return policy.Cap, *policy.Automatic, true
 }
 
 // lineRole is the role of the session, said once a conversation and again
@@ -153,12 +159,55 @@ func lineRole(dir, id string, row map[string]any) string {
 }
 
 // capOf is the guard of the place the session works in, as the panel's map
-// says it, or the default cap with no restart where the map names none.
+// says it, or the default cap with no restart where the map names none. A
+// linked worktree the map does not name takes the guard of its main
+// checkout, as the service's restart cycle does: kept outside the project,
+// it would otherwise fall to the contour's own guard.
 func capOf(payload map[string]any) action.Guard {
-	if g, ok := guards.Of(where(payload)); ok {
+	dir := where(payload)
+	g, ok := guards.Of(dir)
+	if top, main, linked := linkedWorktree(dir); linked && (!ok || !inside(g.Path, top)) {
+		rel, err := filepath.Rel(top, filepath.Clean(dir))
+		if err == nil {
+			if mg, mok := guards.Of(filepath.Join(main, rel)); mok {
+				g, ok = mg, true
+			}
+		}
+	}
+	if ok {
 		return g
 	}
 	return action.Guard{Cap: guards.CapDefault}
+}
+
+// linkedWorktree is the top of the linked git worktree a directory lies in
+// and the main checkout it belongs to, read from git's files as role.Repo
+// reads them; linked is false in a main checkout or outside any.
+func linkedWorktree(dir string) (top, main string, linked bool) {
+	if dir == "" {
+		return "", "", false
+	}
+	for at := filepath.Clean(dir); ; at = filepath.Dir(at) {
+		info, err := os.Stat(filepath.Join(at, ".git"))
+		if err == nil {
+			if info.IsDir() {
+				return "", "", false
+			}
+			common := role.Repo(at)
+			if filepath.Base(common) != ".git" {
+				return "", "", false
+			}
+			return at, filepath.Dir(common), true
+		}
+		if filepath.Dir(at) == at {
+			return "", "", false
+		}
+	}
+}
+
+// inside tells whether path is dir or lies under it.
+func inside(path, dir string) bool {
+	return path == dir || strings.HasPrefix(path, strings.TrimRight(dir, "/")+"/")
 }
 
 // where is the directory a session belongs to: the project directory claude
@@ -206,7 +255,7 @@ func loose(raw json.RawMessage) any {
 }
 
 // stampLines are the lines of the stamp, top to bottom.
-func stampLines(state map[string]any, id, limits string, g action.Guard, now time.Time) []string {
+func stampLines(state map[string]any, id, limits string, g action.Guard, unsure bool, now time.Time) []string {
 	lines := []string{now.Format(stampDate)}
 	if state == nil {
 		lines = append(lines, "The host snapshot is unavailable: the aacpanel collector writes no state")
@@ -214,7 +263,7 @@ func stampLines(state map[string]any, id, limits string, g action.Guard, now tim
 	}
 	at, _ := number(state["at"])
 	age := seconds(now) - at
-	for _, line := range []string{lineContext(state, id, g), limits, lineResources(state),
+	for _, line := range []string{lineContext(state, id, g, unsure), limits, lineResources(state),
 		lineDisks(state), lineAlarms(state, id, g)} {
 		if line != "" {
 			lines = append(lines, line)
@@ -230,7 +279,9 @@ func stampLines(state map[string]any, id, limits string, g action.Guard, now tim
 // A session without automatic restart also sees where to finalize. An
 // automatic restart leaves the cap out: anticipating it can stop work short
 // of the cycle's threshold and leave the session waiting for another prompt.
-func lineContext(state map[string]any, id string, g action.Guard) string {
+// When the panel could not say (unsure), the line names neither: a slow
+// answer must not tell a session the panel manages to wind its work down.
+func lineContext(state map[string]any, id string, g action.Guard, unsure bool) string {
 	s := sessionOf(state, id)
 	if s == nil || s["pct"] == nil || !truthy(s["limit"]) {
 		return ""
@@ -242,7 +293,7 @@ func lineContext(state map[string]any, id string, g action.Guard) string {
 		return ""
 	}
 	line := "Context:  " + whole(tokens/1000) + "k/" + window(limit) + " (" + fixed(pct) + "%)"
-	if !g.Restart {
+	if !g.Restart && !unsure {
 		at := whole(limit * float64(g.Cap) / 100 / 1000)
 		line += " · finalize from " + at + "k"
 	}

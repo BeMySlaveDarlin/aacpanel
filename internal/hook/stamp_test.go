@@ -3,6 +3,7 @@ package hook
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -245,37 +246,44 @@ func TestContextLineLeavesTheAutomaticRestartThresholdOut(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		restart bool
+		unsure  bool
 		known   bool
 		want    string
 	}{
-		{"automatic restart", true, true, "Context:  688k/1M (69%)"},
-		{"manual finalization", false, true, "Context:  688k/1M (69%) · finalize from 700k"},
-		{"automatic restart with an approximate window", true, false, "Context:  688k/1M (69%) · the model window is not exact"},
-		{"manual finalization with an approximate window", false, false, "Context:  688k/1M (69%) · finalize from 700k · the model window is not exact"},
+		{"automatic restart", true, false, true, "Context:  688k/1M (69%)"},
+		{"manual finalization", false, false, true, "Context:  688k/1M (69%) · finalize from 700k"},
+		{"the panel could not say", false, true, true, "Context:  688k/1M (69%)"},
+		{"automatic restart with an approximate window", true, false, false, "Context:  688k/1M (69%) · the model window is not exact"},
+		{"manual finalization with an approximate window", false, false, false, "Context:  688k/1M (69%) · finalize from 700k · the model window is not exact"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := decodeKeeping(t, []byte(`{"sessions":[{"sessionId":"mine","tokens":688000,"limit":1000000,"pct":68.8}]}`)).(map[string]any)
 			sessionOf(state, "mine")["limitKnown"] = tc.known
-			if got := lineContext(state, "mine", action.Guard{Cap: 70, Restart: tc.restart}); got != tc.want {
+			if got := lineContext(state, "mine", action.Guard{Cap: 70, Restart: tc.restart}, tc.unsure); got != tc.want {
 				t.Fatalf("context line %q, want %q", got, tc.want)
 			}
 		})
 	}
 }
 
+// The stamp promises a restart only once the panel confirms it, tells the
+// session to finalize only once the panel says no, and names neither when the
+// panel could not say: a slow or unready service is no reason for a session
+// the panel manages to wind its work down.
 func TestStampPromisesARestartOnlyAfterThePanelConfirmsIt(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
 		status     int
 		want       bool
+		finalize   bool
 		past       bool
 	}{
-		{"confirmed", `{"automatic":true,"cap":80}`, http.StatusOK, true, true},
-		{"changed cap", `{"automatic":true,"cap":90}`, http.StatusOK, true, false},
-		{"excluded", `{"automatic":false}`, http.StatusOK, false, true},
-		{"old service", `{}`, http.StatusOK, false, true},
-		{"unavailable", `{"automatic":true}`, http.StatusServiceUnavailable, false, true},
-		{"malformed", `{`, http.StatusOK, false, true},
+		{"confirmed", `{"automatic":true,"cap":80}`, http.StatusOK, true, false, true},
+		{"changed cap", `{"automatic":true,"cap":90}`, http.StatusOK, true, false, false},
+		{"excluded", `{"automatic":false}`, http.StatusOK, false, true, true},
+		{"old service", `{}`, http.StatusOK, false, false, true},
+		{"unavailable", `{"automatic":true}`, http.StatusServiceUnavailable, false, false, true},
+		{"malformed", `{`, http.StatusOK, false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -295,13 +303,58 @@ func TestStampPromisesARestartOnlyAfterThePanelConfirmsIt(t *testing.T) {
 			writeFile(t, filepath.Join(state, "state.json"), `{"sessions":[{"sessionId":"thread","tokens":850000,"limit":1000000,"pct":85}]}`)
 			stamp := stampPrompt("UserPromptSubmit", []byte(`{"session_id":"thread","cwd":"/srv/proj"}`), time.Now()).Context
 			contextLine := "Context:  850k/1M (85%)"
-			if !tc.want {
+			if tc.finalize {
 				contextLine += " · finalize from 800k"
 			}
 			lines := strings.Split(stamp, "\n")
 			if len(lines) < 2 || lines[1] != contextLine || strings.Contains(stamp, "CONTEXT past the cap") != tc.past ||
 				strings.Contains(stamp, "start no new work") != (tc.want && tc.past) || strings.Contains(stamp, "the panel asks") != (tc.want && tc.past) {
 				t.Fatalf("the stamp promised an unconfirmed restart:\n%s", stamp)
+			}
+		})
+	}
+}
+
+// A linked worktree kept outside its project, under the contour's own tree,
+// takes the guard of its main checkout: the restart cycle of the service
+// resolves it the same way, and the contour's guard would tell the session to
+// finalize for a restart the panel will make. A worktree the map names keeps
+// its own guard.
+func TestAWorktreeOutsideItsProjectTakesTheGuardOfItsMainCheckout(t *testing.T) {
+	for _, tc := range []struct {
+		name, guards, want string
+		asked              bool
+	}{
+		{"unnamed", "%[1]s/contour\t50\t0\n%[1]s/contour/proj\t70\t1\n", "Context:  600k/1M (60%)", true},
+		{"named", "%[1]s/contour\t50\t0\n%[1]s/contour/proj\t70\t1\n%[1]s/contour/worktrees/proj-w\t40\t0\n", "Context:  600k/1M (60%) · finalize from 400k", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			main := filepath.Join(root, "contour", "proj")
+			top := filepath.Join(root, "contour", "worktrees", "proj-w")
+			writeFile(t, filepath.Join(main, ".git", "HEAD"), "ref: refs/heads/main\n")
+			writeFile(t, filepath.Join(main, ".git", "worktrees", "proj-w", "commondir"), "../..\n")
+			writeFile(t, filepath.Join(top, ".git"), "gitdir: "+filepath.Join(main, ".git", "worktrees", "proj-w")+"\n")
+			if err := os.MkdirAll(filepath.Join(top, "sub"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			asked := false
+			panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked = true
+				w.Write([]byte(`{"automatic":true,"cap":70}`))
+			}))
+			t.Cleanup(panel.Close)
+			t.Setenv(hostcfg.PanelEnv, panel.URL)
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			t.Setenv("CLAUDE_PROJECT_DIR", "")
+			state := t.TempDir()
+			t.Setenv(hostcfg.StateDirEnv, state)
+			writeFile(t, filepath.Join(os.Getenv("XDG_STATE_HOME"), "aacpanel", "guards.tsv"), fmt.Sprintf(tc.guards, root))
+			writeFile(t, filepath.Join(state, "state.json"), `{"sessions":[{"sessionId":"thread","tokens":600000,"limit":1000000,"pct":60}]}`)
+			payload, _ := json.Marshal(map[string]any{"session_id": "thread", "cwd": filepath.Join(top, "sub")})
+			stamp := stampPrompt("UserPromptSubmit", payload, time.Now()).Context
+			if lines := strings.Split(stamp, "\n"); len(lines) < 2 || lines[1] != tc.want || asked != tc.asked {
+				t.Fatalf("the worktree's stamp asked the panel %v, want %v:\n%s", asked, tc.asked, stamp)
 			}
 		})
 	}

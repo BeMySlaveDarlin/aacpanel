@@ -212,14 +212,17 @@ func TestCodexContextRestartLeavesIneligibleThreadsAlonePG(t *testing.T) {
 	}
 }
 
+// A stale snapshot is no answer: the stamp neither promises the restart nor
+// tells the session to finalize for one the cycle may still make.
 func TestRestartPolicyLetsTheStampPromiseOnlyManagedRestartsPG(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		want bool
+		name   string
+		want   bool
+		unsure bool
 	}{
-		{"Codex daemon", true}, {"Claude", true}, {"Codex tmux", false}, {"Claude paused", false},
-		{"Codex paused", false}, {"outside the map", false}, {"outside the panel", false},
-		{"disabled", false}, {"stale snapshot", false}, {"unknown window", false}, {"completed cycle", false},
+		{"Codex daemon", true, false}, {"Claude", true, false}, {"Codex tmux", false, false}, {"Claude paused", false, false},
+		{"Codex paused", false, false}, {"outside the map", false, false}, {"outside the panel", false, false},
+		{"disabled", false, false}, {"stale snapshot", false, true}, {"unknown window", false, false}, {"completed cycle", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, fake, row := codexRestartServer(t)
@@ -306,7 +309,7 @@ func TestRestartPolicyLetsTheStampPromiseOnlyManagedRestartsPG(t *testing.T) {
 			}
 			stamp := reply.Hook.Context
 			contextLine := "Context:  850k/1M (85%)"
-			if !tc.want {
+			if !tc.want && !tc.unsure {
 				contextLine += " · finalize from 800k"
 			}
 			lines := strings.Split(stamp, "\n")
