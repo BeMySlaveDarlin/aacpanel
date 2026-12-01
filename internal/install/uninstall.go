@@ -366,8 +366,7 @@ func (rm *Removal) rootLeft() string {
 	if why := rm.Facts.rootUnfit(rm.M); why != "" {
 		return why + ", so not removed"
 	}
-	l := rm.layout()
-	if raw, err := rm.M.ReadFile(l.Marker); err != nil || strings.TrimSpace(string(raw)) != strconv.Itoa(l.Version) {
+	if !rm.layout().marked(rm.M) {
 		return "no layout marker in it, so not removed"
 	}
 	return ""
@@ -471,6 +470,16 @@ func fileThere(p string) bool { _, err := os.Stat(p); return err == nil }
 // U4: the executor's binary and the directories the installer made for it
 // and for the units, each only if nothing else lives in it now.
 func (rm *Removal) files(r *Run) error {
+	// A move of the configuration not finished leaves links at the old
+	// places; the pieces themselves go with the panel's root.
+	for _, e := range rm.of(Relocated) {
+		if old := metaValue(e.Meta, "from"); linked(old, e.Target) {
+			if err := os.Remove(old); err != nil {
+				return err
+			}
+			r.Say(Pass, rm.short(old)+", the link of a move")
+		}
+	}
 	for _, e := range rm.of(File) {
 		if metaHas(e.Meta, "data") || rm.underState(e.Target) || rm.underRoot(e.Target) {
 			continue

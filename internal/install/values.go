@@ -93,6 +93,9 @@ func (s *Survey) HostEnv() []Var {
 	if asked {
 		out = append(out, Var{Key: signInLaterEnv, Value: strings.Join(later, ":")})
 	}
+	if g, ok := s.Value("move"); ok && g.Value == "later" {
+		out = append(out, Var{Key: moveLaterEnv, Value: "later"})
+	}
 	if g, ok := s.tuned("probes"); ok {
 		out = append(out, Var{Key: "AACP_PROBE_PORTS", Value: g.Value})
 	}

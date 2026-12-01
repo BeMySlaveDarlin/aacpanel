@@ -33,6 +33,10 @@ const (
 	CodexMCP Kind = "codexmcp" // the panel's MCP server in config.toml of a codex home, with the approvals of its tools; meta: config=, created or the copy
 	TSNode   Kind = "tsnode"   // the node in the tailnet; the admin console removes it
 	Profile  Kind = "profile"  // an entry of the map; it lives in the database and goes with its volume
+
+	Relocated Kind = "moved"     // a piece of the configuration migrate moved: its new place; meta: from=<old place>, which holds a link until finish
+	Rewrote   Kind = "rewrote"   // a file migrate pointed at a moved piece; meta: orig=<copy kept aside>
+	Migration Kind = "migration" // "finished": migrate finish took the links away, and rollback is closed
 )
 
 // The undos join the map in init: an undo that runs root.sh records what
@@ -44,6 +48,7 @@ func init() {
 		UserUnit: undoUserUnit, Enabled: undoEnabled, Compose: undoCompose, Volume: undoVolume,
 		Image: undoImage, EnvKey: undoNothing, DBRole: undoNothing, TestDB: undoTestDB, Rev: undoNothing,
 		JSON: undoJSON, MCP: undoMCP, Codex: undoCodex, CodexMCP: undoCodexMCP, TSNode: undoTSNode, Profile: undoNothing,
+		Relocated: undoMoved, Rewrote: undoRewrote, Migration: undoNothing,
 	} {
 		undos[k] = undo
 	}

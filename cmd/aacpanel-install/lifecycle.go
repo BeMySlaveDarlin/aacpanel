@@ -249,3 +249,48 @@ func runUninstall(args []string, e env) int {
 	}
 	return view.Uninstall(o)
 }
+
+// migrateDone is the last line of each action of migrate that went through.
+var migrateDone = map[string]string{
+	"plan":     "Nothing was changed. ./install.sh migrate apply makes the move.",
+	"apply":    "",
+	"verify":   "The move holds. ./install.sh migrate finish takes the links of the old places away; rollback is possible until then.",
+	"rollback": "The configuration is back where it was. ./install.sh migrate apply moves it again.",
+	"finish":   "The move is finished: the old places are gone, and there is no rollback.",
+}
+
+func runMigrate(args []string, e env) int {
+	if len(args) == 0 || !slices.Contains(install.MigrateActions, args[0]) {
+		fmt.Fprintf(e.stderr, "aacpanel-install migrate: takes one of %s\n", strings.Join(install.MigrateActions, ", "))
+		return 2
+	}
+	action := args[0]
+	fs := flag.NewFlagSet("aacpanel-install migrate "+action, flag.ContinueOnError)
+	plain := fs.Bool("plain", false, "plain lines, no colour and no questions")
+	if status, ok := parse(fs, args[1:], e); !ok {
+		return status
+	}
+	return view.Check(view.CheckOptions{Lines: lines(e, *plain), Title: "Migrate", Done: migrateDone[action],
+		Begin: func() (*install.Run, []*install.Step, error) {
+			i, r, err := kept(e)
+			if err != nil {
+				return nil, nil, err
+			}
+			dir := i.S.Facts.InstallDir
+			if _, err := os.Stat(filepath.Join(dir, install.ManifestName)); err != nil {
+				return nil, nil, install.NoManifest(i.S.Facts)
+			}
+			steps, err := i.MigrateSteps(action)
+			if err != nil {
+				return nil, nil, err
+			}
+			if r.Manifest, err = install.OpenManifest(dir); err != nil {
+				return nil, nil, err
+			}
+			if r.Journal, err = install.OpenJournal(dir, "migrate", time.Now()); err != nil {
+				return nil, nil, err
+			}
+			r.Again = "./install.sh migrate " + action
+			return r, steps, nil
+		}})
+}

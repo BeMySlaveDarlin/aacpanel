@@ -2953,8 +2953,11 @@ install creates the configuration directories as the user and publishes the
 layout marker after them, before a host process starts; its uninstall walks
 the manifest back as any other and then removes `~/.aacpanel` whole — only with
 the marker in it. An `AACP_ROOT` that names the home or a directory above it
-is refused by the install before anything is made there, and never removed. An install without the marker keeps its configuration where it was
-until the configuration moves.
+is refused by the install before anything is made there, and never removed.
+An install without the marker keeps its configuration where it was until the
+person moves it with `./install.sh migrate`: the move is computed from the
+two layouts, leaves links at the old places, writes the marker last and can
+be rolled back from the manifest until `migrate finish` takes the links away.
 
 ---
 

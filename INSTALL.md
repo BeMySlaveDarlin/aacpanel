@@ -558,6 +558,43 @@ the clone itself is never touched. Without a manifest uninstall refuses and
 lists what the machine holds of the panel: an install by hand goes away as
 "Removing the panel" in part 2 says, or is taken over by the installer first.
 
+## Moving the configuration into ~/.aacpanel
+
+An install made before the panel's configuration directory keeps the machine
+description in the state directory and its TLS files in `~/.config/aacpanel`.
+It works that way for good; the move is yours to make, in this order:
+
+1. `./install.sh migrate plan` — each piece and where it goes, what names it
+   (the units of the collector and the executor, `AACP_HOSTCFG_DIR` and
+   `AACP_TLS_DIR` in the `.env`, the lego unit, the `state` of
+   `lan-tls.json`), what takes root, what restarts, and the files beside them
+   that are not the panel's and stay. It changes nothing.
+2. `./install.sh migrate apply` — makes `~/.aacpanel/config/{host,tls}`,
+   moves each piece by rename (a copy with its modes across file systems,
+   the source removed after the copy is whole), leaves a link at the old
+   place, points everything that names it at the new one, and writes the
+   layout marker last. The collector's unit is a system unit: one sudo, as at
+   install. Then it restarts the executor, the container `aacpanel` — the
+   `.env` mounts the new place — and the collector. Every change is in the
+   manifest first.
+3. `./install.sh migrate verify` — each piece at its new place, a link at the
+   old one, the references, the marker, and what systemd and the container
+   read.
+4. Work with the panel for a while.
+5. `./install.sh migrate finish` — takes the links away. There is no rollback
+   after it.
+
+`./install.sh migrate rollback`, until `finish`, takes the marker away first,
+then gives every rewritten file back byte for byte, the collector's unit with
+one sudo, moves each piece back and restarts the same three: the install is
+the one it was, and `apply` can run again. A move that stopped in the middle
+— a sudo said no to, a full disk — has no marker yet: `apply` again finishes
+it, or `rollback` undoes what it did. A lego directory of your own choosing,
+outside `~/.config/aacpanel`, stays where it is, and nothing that names it
+changes. Uninstall in the middle of a move takes `~/.aacpanel` and the links
+away with the rest. An install that began in `~/.aacpanel` has nothing to
+move.
+
 ## Access from outside
 
 - **Own domain.** A reverse proxy: `https://<domain>` → the address the answer
@@ -748,6 +785,11 @@ answer; or change only how the panel is reached. Its answers come from the
   same without the home directory, which is never walked whole.
 - *Where does the panel keep its state?* — `/var/lib/aacpanel`.
   `AACP_STATE_DIR`, in `host.env` and in `.env`.
+- *Move the panel's configuration into ~/.aacpanel?* — asked once, of an
+  install made before the panel's configuration directory: Not now, kept in
+  `host.env` as `AACP_CONFIG_MOVE=later`, after which each update's report
+  names `./install.sh migrate plan`; Yes runs `migrate apply` after the steps
+  of the run. `--move-config yes|later`.
 
 **Session windows** — the terminal, the start and the display only where there
 is a display; the locale always.

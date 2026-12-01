@@ -27,6 +27,7 @@ const usage = `usage: aacpanel-install [install] [--plain] [--yes] [--adopt] [--
        aacpanel-install update [--to P] [--plain] [--yes] [--adopt] [--skip-vulncheck] [answers as flags]
        aacpanel-install check [--session] [--plain]
        aacpanel-install enroll [--plain]
+       aacpanel-install migrate plan|apply|verify|rollback|finish [--plain]
        aacpanel-install uninstall [--yes] [--purge-db] [--purge-state] [--purge-env] [--purge-files] [--purge-exec] [--purge-data] [--dry-run] [--plain]
        aacpanel-install demo [--speed N] [--fail STEP]
 
@@ -57,6 +58,14 @@ const usage = `usage: aacpanel-install [install] [--plain] [--yes] [--adopt] [--
           test session aacpanel-check through the executor and closes it,
           only it. It changes nothing else.
   enroll  a code for another device, with its countdown; r a new one.
+  migrate moves the configuration of an install made before the panel's
+          root into it: plan says what moves, what names it, what needs
+          root and what restarts, and changes nothing; apply moves each
+          piece, leaves a link at its old place, points the units and the
+          .env at the new one, writes the layout marker last and restarts
+          what reads it; verify checks all of that; rollback puts it back
+          while the links are there; finish takes the links away, after
+          which there is no rollback.
   uninstall takes back what the manifest lists, and nothing else: claude's
           settings first, the units, the executor, the stack, the part as
           root with linger last, the data chosen after typing the host
@@ -252,6 +261,8 @@ func runWith(args []string, e env) int {
 		return runEnroll(args[1:], e)
 	case "uninstall":
 		return runUninstall(args[1:], e)
+	case "migrate":
+		return runMigrate(args[1:], e)
 	case "demo":
 		return runDemo(args[1:], e.stderr, e.terminal)
 	}

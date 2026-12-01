@@ -175,6 +175,9 @@ func (in *Install) updateStep() *Step {
 				}
 			}
 			r.Remind("When claude updates itself and the feed of a session on the stream breaks: make stream-contract names the request that changed.")
+			if line := in.moveReminder(); line != "" {
+				r.Remind(line)
+			}
 			return nil
 		},
 	}

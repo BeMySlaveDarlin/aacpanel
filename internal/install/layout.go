@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"aacpanel/internal/hostpaths"
 )
@@ -105,6 +107,15 @@ func layoutOf(v int, p hostpaths.Paths) panelLayout {
 		}
 	}
 	return l
+}
+
+// marked tells whether the marker in place selects this layout.
+func (l panelLayout) marked(m Machine) bool {
+	if l.Marker == "" {
+		return false
+	}
+	raw, err := m.ReadFile(l.Marker)
+	return err == nil && strings.TrimSpace(string(raw)) == strconv.Itoa(l.Version)
 }
 
 func (l panelLayout) thing(name string) configThing {

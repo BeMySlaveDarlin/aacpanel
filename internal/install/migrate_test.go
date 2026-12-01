@@ -1,0 +1,488 @@
+package install
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"aacpanel/internal/hostcfg"
+)
+
+// moveRig is an install of layout 0 with every piece of its configuration,
+// what names each piece, a file of somebody else's beside them, and a
+// machine that answers the commands of a move.
+type moveRig struct {
+	*rig
+	from, to      panelLayout
+	foreignFile   string
+	collectorWas  string
+	collectorMove string
+}
+
+func newMoveRig(t *testing.T) *moveRig {
+	t.Helper()
+	g := &moveRig{rig: newRig(t, mode(Upgrade))}
+	g.from, g.to = g.in.layoutAt(0), g.in.layoutAt(1)
+	host, tls, lego := g.from.thing(thingHost).Path, g.from.thing(thingTLS).Path, g.from.thing(thingLego).Path
+	g.write(host, "AACP_HOST=lab\nAACP_REPO="+g.clone+"\n", 0o644)
+	answers, _ := json.MarshalIndent(lanTLS{Domain: "panel.example.org", Email: "owner@example.org", State: lego, Provider: "exec", Hook: "/usr/local/bin/dns-hook"}, "", "  ")
+	g.write(tls, string(answers)+"\n", 0o600)
+	g.write(filepath.Join(lego, "certificates", "panel.example.org.crt"), "certificate", 0o600)
+	if err := os.Chmod(lego, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	g.foreignFile = filepath.Join(filepath.Dir(tls), "brief-guide.md")
+	g.write(g.foreignFile, "a guide of the person's own", 0o644)
+	exec, err := g.in.execUnit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.write(g.in.execUnitPath(), string(exec), 0o644)
+	g.write(filepath.Join(g.in.userUnitDir(), tlsService), "[Service]\nExecStart=/usr/bin/lego --accept-tos --email owner@example.org --path "+lego+
+		" --dns exec --domains panel.example.org renew --days 30\n", 0o644)
+	g.write(g.in.dotEnvPath(), "AACP_SECRET=s3cr3t\nAACP_DB_PASSWORD=db-pass\n#AACP_HOSTCFG_DIR=/home/user/.aacpanel/config/host\nAACP_STATE_DIR="+g.state+
+		"\nAACP_TLS_DIR="+lego+"/certificates\nAACP_TLS_CERT=/tls/panel.example.org.crt\n", 0o600)
+	unit, err := g.in.collectorUnit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.collectorWas = string(unit)
+	g.collectorMove = strings.Replace(g.collectorWas, "EnvironmentFile=-"+host, "EnvironmentFile=-"+g.to.thing(thingHost).Path, 1)
+	g.m.Files[collectorUnitPath] = g.collectorWas
+
+	script := filepath.Join(g.clone, "deploy/install/root.sh")
+	apply := []string{"sudo", "-n", "bash", script, "apply", "--user", "u", "--state", g.state, "--host-env", g.to.thing(thingHost).Path}
+	back := []string{"sudo", "-n", "bash", script, "apply", "--user", "u", "--state", g.state}
+	g.says(apply, "MANIFEST\tsysunit\t"+collectorUnitPath+"\treplaced sha=moved\n")
+	g.m.Effects[Command(apply[0], apply[1:]...)] = func(Cmd) error { g.m.Files[collectorUnitPath] = g.collectorMove; return nil }
+	g.says(back, "MANIFEST\tsysunit\t"+collectorUnitPath+"\treplaced sha=back\n")
+	g.m.Effects[Command(back[0], back[1:]...)] = func(Cmd) error { g.m.Files[collectorUnitPath] = g.collectorWas; return nil }
+	g.says([]string{"sudo", "-n", "bash", script, "restart-agent", "--user", "u"}, "")
+	g.says([]string{"systemctl", "--user", "daemon-reload"}, "")
+	g.says([]string{"systemctl", "--user", "restart", execService}, "")
+	g.says([]string{"docker", "inspect", "-f", "{{.Name}} {{.Id}} {{.State.StartedAt}}", "aacpanel", "aacpanel-db", "aacpanel-socket-proxy"},
+		"/aacpanel panel-id earlier\n/aacpanel-db db-id earlier\n/aacpanel-socket-proxy proxy-id earlier\n")
+	g.says([]string{"docker", "compose", "up", "-d"}, "")
+	newHost := g.to.thing(thingHost).Path
+	g.says([]string{"systemctl", "--user", "show", "-p", "EnvironmentFiles", execService}, "EnvironmentFiles="+newHost+" (ignore_errors=yes)\n")
+	g.says([]string{"systemctl", "show", "-p", "EnvironmentFiles", g.in.agent()}, "EnvironmentFiles="+newHost+" (ignore_errors=yes)\n")
+	g.says([]string{"docker", "inspect", "-f", "{{range .Mounts}}{{.Destination}}={{.Source}} {{end}}", "aacpanel"},
+		"/host-state="+g.state+" /host-config="+filepath.Dir(newHost)+" \n")
+	return g
+}
+
+// migrate runs an action the way the command does, and gives what it said.
+func (g *moveRig) migrate(action string) ([]string, error) {
+	g.t.Helper()
+	steps, err := g.in.MigrateSteps(action)
+	if err != nil {
+		return nil, err
+	}
+	lines := g.said()
+	err = Perform(g.r, steps)
+	return *lines, err
+}
+
+// snapshot is every file, link and directory the move may touch, with its
+// mode and its bytes: the home without the installer's own record, the
+// state directory, and the collector's unit.
+func (g *moveRig) snapshot() map[string]string {
+	g.t.Helper()
+	out := map[string]string{collectorUnitPath: g.m.Files[collectorUnitPath]}
+	for _, root := range []string{g.home, g.state} {
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if p == g.in.f().InstallDir {
+				return filepath.SkipDir
+			}
+			info, _ := d.Info()
+			switch {
+			case info.Mode()&fs.ModeSymlink != 0:
+				dest, _ := os.Readlink(p)
+				out[p] = "link " + dest
+			case d.IsDir():
+				out[p] = "dir " + info.Mode().Perm().String()
+			default:
+				raw, _ := os.ReadFile(p)
+				out[p] = info.Mode().Perm().String() + " " + string(raw)
+			}
+			return nil
+		})
+	}
+	return out
+}
+
+func diff(a, b map[string]string) []string {
+	var out []string
+	for k, v := range a {
+		if b[k] != v {
+			out = append(out, k+": "+v+" → "+b[k])
+		}
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			out = append(out, k+": new")
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestMigratePlanChangesNothing(t *testing.T) {
+	g := newMoveRig(t)
+	before := g.snapshot()
+	said, err := g.migrate("plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := diff(before, g.snapshot()); len(d) > 0 {
+		t.Errorf("the plan changed the machine: %v", d)
+	}
+	text := strings.Join(said, "\n")
+	for _, want := range []string{
+		"host: " + g.in.short(g.from.thing(thingHost).Path) + " → " + g.in.short(g.to.thing(thingHost).Path),
+		"tls: ", "lego: ", "aacpanel-agent@.service EnvironmentFile", "as root, one sudo", ".env AACP_HOSTCFG_DIR",
+		"aacpanel-lego.service --path", "tls state", "restarted: ", "stays, not the panel's: " + g.in.short(g.foreignFile),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the plan does not say %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestMigrateApplyMovesTheConfigurationAndMarksLast(t *testing.T) {
+	g := newMoveRig(t)
+	said, err := g.migrate("apply")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	for _, name := range []string{thingHost, thingTLS, thingLego} {
+		from, to := g.from.thing(name), g.to.thing(name)
+		st, err := os.Lstat(to.Path)
+		if err != nil || st.Mode()&fs.ModeSymlink != 0 || st.IsDir() != to.Dir {
+			t.Errorf("%s is not at %s: %v", name, to.Path, err)
+		}
+		if dest, err := os.Readlink(from.Path); err != nil || dest != to.Path {
+			t.Errorf("%s left no link at %s: %q, %v", name, from.Path, dest, err)
+		}
+	}
+	for _, d := range g.to.Dirs {
+		if st, err := os.Stat(d.Path); err != nil || st.Mode().Perm() != d.Mode {
+			t.Errorf("%s: %v, %v", d.Path, st, err)
+		}
+	}
+	newHost, newLego := g.to.thing(thingHost).Path, g.to.thing(thingLego).Path
+	if !strings.Contains(g.read(g.in.execUnitPath()), "\nEnvironmentFile=-"+newHost+"\n") {
+		t.Errorf("the executor's unit:\n%s", g.read(g.in.execUnitPath()))
+	}
+	if !strings.Contains(g.read(filepath.Join(g.in.userUnitDir(), tlsService)), " --path "+newLego+" ") {
+		t.Error("the lego unit names the old directory")
+	}
+	var answers lanTLS
+	if err := json.Unmarshal([]byte(g.read(g.to.thing(thingTLS).Path)), &answers); err != nil || answers.State != newLego {
+		t.Errorf("the TLS answers give lego %q, %v", answers.State, err)
+	}
+	env := hostcfg.Parse([]byte(g.read(g.in.dotEnvPath())))
+	if env[HostCfgDirEnv] != filepath.Dir(newHost) || env["AACP_TLS_DIR"] != newLego+"/certificates" || env["AACP_TLS_CERT"] != "/tls/panel.example.org.crt" {
+		t.Errorf("the .env reads %v", env)
+	}
+	if g.m.Files[collectorUnitPath] != g.collectorMove {
+		t.Errorf("the collector's unit:\n%s", g.m.Files[collectorUnitPath])
+	}
+	if g.read(g.to.Marker) != "1\n" || pathsFor(g.m.Env, g.home).Layout() != 1 {
+		t.Error("the marker does not select layout 1")
+	}
+	if g.read(g.foreignFile) != "a guide of the person's own" || there(filepath.Join(g.to.Root, "config", "tls", "brief-guide.md")) {
+		t.Error("a file that is not the panel's moved")
+	}
+	if !slices.Contains(said, "· stays, not the panel's: "+g.in.short(g.foreignFile)) {
+		t.Errorf("the report does not name the file left:\n%s", strings.Join(said, "\n"))
+	}
+	// The marker follows every change of the move; only restarts come after.
+	es, err := ReadManifest(g.r.Manifest.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	markerAt := slices.IndexFunc(es, func(e Entry) bool { return e.Target == g.to.Marker })
+	if markerAt < 0 {
+		t.Fatal("the marker is not on record")
+	}
+	for _, e := range es[markerAt+1:] {
+		t.Errorf("%s %s recorded after the marker", e.Kind, e.Target)
+	}
+}
+
+func TestMigrateApplyGoesOnAfterAStop(t *testing.T) {
+	g := newMoveRig(t)
+	apply := []string{"sudo", "-n", "bash", filepath.Join(g.clone, "deploy/install/root.sh"), "apply", "--user", "u", "--state", g.state, "--host-env", g.to.thing(thingHost).Path}
+	effect := g.m.Effects[Command(apply[0], apply[1:]...)]
+	delete(g.m.Effects, Command(apply[0], apply[1:]...))
+	g.fails(apply, "sudo: a password is required")
+	if _, err := g.migrate("apply"); err == nil {
+		t.Fatal("a root part that failed went through")
+	}
+	if there(g.to.Marker) || pathsFor(g.m.Env, g.home).Layout() != 0 {
+		t.Fatal("a move that stopped published the marker")
+	}
+	if !linked(g.from.thing(thingHost).Path, g.to.thing(thingHost).Path) {
+		t.Fatal("the pieces moved before the stop are not linked")
+	}
+	g.says(apply, "MANIFEST\tsysunit\t"+collectorUnitPath+"\treplaced sha=moved\n")
+	g.m.Effects[Command(apply[0], apply[1:]...)] = effect
+	if said, err := g.migrate("apply"); err != nil {
+		t.Fatalf("the second apply: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	if said, err := g.migrate("verify"); err != nil {
+		t.Fatalf("the move does not hold: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	if n := len(g.in.migrateRecord().moved); n != 3 {
+		t.Errorf("%d moves on record", n)
+	}
+}
+
+func TestMigrateVerifyFindsAPieceMovedByHand(t *testing.T) {
+	g := newMoveRig(t)
+	if _, err := g.migrate("apply"); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := g.migrate("verify"); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	host := g.to.thing(thingHost).Path
+	if err := os.Rename(host, host+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	said, err := g.migrate("verify")
+	if err == nil {
+		t.Fatal("verify passed a description moved away")
+	}
+	if !slices.Contains(said, "✗ host: "+g.in.short(host)+" is there") {
+		t.Errorf("verify said:\n%s", strings.Join(said, "\n"))
+	}
+}
+
+func TestMigrateRollbackGivesEveryByteBack(t *testing.T) {
+	g := newMoveRig(t)
+	before := g.snapshot()
+	if _, err := g.migrate("apply"); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := g.migrate("rollback"); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if d := diff(before, g.snapshot()); len(d) > 0 {
+		t.Errorf("rollback left the machine changed:\n%s", strings.Join(d, "\n"))
+	}
+	rec := g.in.migrateRecord()
+	if len(rec.moved)+len(rec.rewrote)+len(rec.dirs) != 0 || there(filepath.Join(g.in.f().InstallDir, "backups", migrateBackups)) {
+		t.Errorf("rollback kept the record of the move: %+v", rec)
+	}
+	if _, err := g.migrate("apply"); err != nil {
+		t.Fatalf("apply after a rollback: %v", err)
+	}
+	if pathsFor(g.m.Env, g.home).Layout() != 1 {
+		t.Error("apply after a rollback did not move")
+	}
+}
+
+func TestMigrateFinishClosesTheRollback(t *testing.T) {
+	g := newMoveRig(t)
+	if _, err := g.migrate("finish"); err == nil {
+		t.Error("finish went through before apply")
+	}
+	if _, err := g.migrate("apply"); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := g.migrate("finish"); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	for _, name := range []string{thingHost, thingTLS, thingLego} {
+		if there(g.from.thing(name).Path) {
+			t.Errorf("%s keeps its old place", name)
+		}
+		if !there(g.to.thing(name).Path) {
+			t.Errorf("%s went with the links", name)
+		}
+	}
+	if _, err := g.migrate("rollback"); err == nil || !strings.Contains(err.Error(), "finished") {
+		t.Errorf("rollback after finish: %v", err)
+	}
+	if _, err := g.migrate("finish"); err == nil {
+		t.Error("finish went through twice")
+	}
+	if said, err := g.migrate("apply"); err != nil || !slices.Contains(said, "✓ "+errNothingToMove.Error()) {
+		t.Errorf("apply after finish: %v\n%s", err, strings.Join(said, "\n"))
+	}
+}
+
+func TestMigrateOnAFreshLayoutHasNothingToMove(t *testing.T) {
+	g := newLayoutRig(t)
+	if err := g.do(g.step("layout")); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"plan", "apply"} {
+		steps, err := g.in.MigrateSteps(action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := g.said()
+		if err := Perform(g.r, steps); err != nil || !slices.Contains(*lines, "✓ "+errNothingToMove.Error()) {
+			t.Errorf("%s: %v\n%s", action, err, strings.Join(*lines, "\n"))
+		}
+	}
+	for _, action := range []string{"verify", "rollback", "finish"} {
+		if _, err := g.in.MigrateSteps(action); !errors.Is(err, errNothingToMove) {
+			t.Errorf("%s: %v", action, err)
+		}
+	}
+	g2 := newMoveRig(t)
+	for _, action := range []string{"verify", "rollback", "finish"} {
+		if _, err := g2.in.MigrateSteps(action); err == nil {
+			t.Errorf("%s went through before apply", action)
+		}
+	}
+}
+
+func TestMigrateLeavesALegoOfItsOwn(t *testing.T) {
+	g := newMoveRig(t)
+	own := filepath.Join(g.root, "certs", "lego")
+	g.write(filepath.Join(own, "certificates", "panel.example.org.crt"), "certificate", 0o600)
+	if err := os.RemoveAll(g.from.thing(thingLego).Path); err != nil {
+		t.Fatal(err)
+	}
+	tls := g.from.thing(thingTLS).Path
+	raw := strings.ReplaceAll(g.read(tls), g.from.thing(thingLego).Path, own)
+	g.write(tls, raw, 0o600)
+	unit := filepath.Join(g.in.userUnitDir(), tlsService)
+	g.write(unit, strings.ReplaceAll(g.read(unit), g.from.thing(thingLego).Path, own), 0o644)
+	g.write(g.in.dotEnvPath(), strings.ReplaceAll(g.read(g.in.dotEnvPath()), g.from.thing(thingLego).Path, own), 0o600)
+	before := g.read(unit)
+
+	said, err := g.migrate("plan")
+	if err != nil || !slices.ContainsFunc(said, func(l string) bool { return strings.Contains(l, "lego keeps its own directory") }) {
+		t.Errorf("the plan: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	if said, err := g.migrate("apply"); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if g.read(filepath.Join(own, "certificates", "panel.example.org.crt")) != "certificate" || there(g.to.thing(thingLego).Path+"/certificates") {
+		t.Error("a lego directory of its own moved")
+	}
+	if g.read(unit) != before || hostcfg.Parse([]byte(g.read(g.in.dotEnvPath())))["AACP_TLS_DIR"] != own+"/certificates" {
+		t.Error("what names a lego directory of its own was rewritten")
+	}
+	var answers lanTLS
+	if err := json.Unmarshal([]byte(g.read(g.to.thing(thingTLS).Path)), &answers); err != nil || answers.State != own {
+		t.Errorf("the TLS answers give lego %q, %v", answers.State, err)
+	}
+}
+
+func TestMigrateCopiesAcrossFileSystems(t *testing.T) {
+	g := newMoveRig(t)
+	rename = func(string, string) error { return &os.LinkError{Op: "rename", Err: syscall.EXDEV} }
+	t.Cleanup(func() { rename = os.Rename })
+	if said, err := g.migrate("apply"); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	lego := g.to.thing(thingLego).Path
+	if st, err := os.Stat(lego); err != nil || st.Mode().Perm() != 0o700 {
+		t.Errorf("lego's directory lost its mode: %v, %v", st, err)
+	}
+	if st, err := os.Stat(filepath.Join(lego, "certificates", "panel.example.org.crt")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("the certificate lost its mode: %v, %v", st, err)
+	}
+	if st, err := os.Stat(g.to.thing(thingHost).Path); err != nil || st.Mode().Perm() != 0o644 {
+		t.Errorf("the description: %v, %v", st, err)
+	}
+	if there(lego + ".moving") {
+		t.Error("the copy was left beside its place")
+	}
+}
+
+func TestUninstallInTheMiddleOfAMoveLeavesNothing(t *testing.T) {
+	g := newMoveRig(t)
+	if _, err := g.migrate("apply"); err != nil {
+		t.Fatal(err)
+	}
+	g.in.S.Facts.Layout = 1
+	rm, _ := g.installed("by-installer")
+	if err := rm.Choose(nil, "", false); err != nil {
+		t.Fatal(err)
+	}
+	g.uninstall(rm, "remove", "--user", "u", "--state", g.state, "--linger")
+	if err := g.do(rm.LastStep()); err != nil {
+		t.Fatal(err)
+	}
+	if there(g.to.Root) {
+		t.Error("the panel's root remains")
+	}
+	for _, name := range []string{thingHost, thingTLS, thingLego} {
+		if p := g.from.thing(name).Path; there(p) {
+			t.Errorf("%s remains at %s", name, p)
+		}
+	}
+	if g.read(g.foreignFile) != "a guide of the person's own" {
+		t.Error("a file that is not the panel's went")
+	}
+}
+
+func moveAsked(s *Survey) (Question, bool) {
+	for _, q := range s.questions(BlockA) {
+		if q.ID == "move" {
+			return q, true
+		}
+	}
+	return Question{}, false
+}
+
+// The move is the person's choice, asked once of an install at the places
+// of layout 0: not now is kept, and the report of every run after says how.
+func TestTheMoveIsAskedOnceOverAnOldInstall(t *testing.T) {
+	g := newRig(t, mode(Upgrade))
+	q, ok := moveAsked(g.in.S)
+	if !ok || q.Default != "later" || q.Flag != "--move-config" {
+		t.Fatalf("the question %+v, asked %v", q, ok)
+	}
+	if !slices.Contains(g.in.S.HostEnv(), Var{Key: moveLaterEnv, Value: "later"}) {
+		t.Error("not now is not kept")
+	}
+	if g.in.moveReminder() == "" {
+		t.Error("a run that leaves the configuration says nothing of the move")
+	}
+	if slices.ContainsFunc(g.in.Steps(), func(s *Step) bool { return strings.HasPrefix(s.ID, migrateStep) }) {
+		t.Error("not now moves")
+	}
+
+	g.m.Files[DefaultStateDir+"/host.env"] = moveLaterEnv + "=later\n"
+	if _, ok := moveAsked(NewSurvey(g.m, Inspection{Facts: g.in.f()}, &Run{Yes: true}, now)); ok {
+		t.Error("the question came back after its answer")
+	}
+
+	yesRig := newRig(t, mode(Upgrade))
+	yesRig.in.S.given["move"] = Given{Value: yes}
+	steps := yesRig.in.Steps()
+	if last := steps[len(steps)-1]; !strings.HasPrefix(last.ID, migrateStep) {
+		t.Errorf("yes does not end the run with the move: %s", last.ID)
+	}
+	if yesRig.in.moveReminder() != "" {
+		t.Error("a run that moves says to move")
+	}
+
+	fresh := newRig(t)
+	if _, ok := moveAsked(fresh.in.S); ok {
+		t.Error("a fresh install is asked to move")
+	}
+	marked := newRig(t, mode(Upgrade))
+	marked.in.S.Facts.Layout = 1
+	if _, ok := moveAsked(marked.in.S); ok || marked.in.moveReminder() != "" {
+		t.Error("an install in the panel's root is asked to move")
+	}
+}

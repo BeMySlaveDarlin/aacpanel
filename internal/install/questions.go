@@ -300,7 +300,11 @@ func (s *Survey) thisMachine() []Question {
 		Writes: []Target{{HostEnvFile, hostcfg.StateDirEnv}, {DotEnvFile, hostcfg.StateDirEnv}},
 	}
 	s.prefer(&state, DotEnvFile, hostcfg.StateDirEnv, "The current directory: the panel's state is there.")
-	return []Question{host, home, roots, state}
+	qs := []Question{host, home, roots, state}
+	if q, ok := s.moveQuestion(); ok {
+		qs = append(qs, q)
+	}
+	return qs
 }
 
 // Graphics tells whether there is a display to open windows on. A terminal
@@ -553,6 +557,42 @@ func (s *Survey) SignedIn(dir string) (bool, string) {
 		}
 	}
 	return false, "not signed in"
+}
+
+// moveLaterEnv keeps, in host.env, that the person chose not to move the
+// configuration of an install made before the panel's root: only the
+// installer reads it, so the question is asked once.
+const moveLaterEnv = "AACP_CONFIG_MOVE"
+
+// moveQuestion is asked of an install whose configuration is at the places
+// of layout 0, until it is answered: the move is the person's to choose.
+func (s *Survey) moveQuestion() (Question, bool) {
+	if s.Facts.Mode == Fresh || s.layout().Marker != "" {
+		return Question{}, false
+	}
+	if _, asked := s.before(HostEnvFile, moveLaterEnv); asked {
+		return Question{}, false
+	}
+	return Question{
+		ID: "move", Tab: "Configuration", Prompt: "Move the panel's configuration into ~/.aacpanel?", Form: One,
+		Options: []Option{
+			{Value: "later", Label: "Not now", Source: "default",
+				Detail: "It stays where it is, and every update says how to move it: ./install.sh migrate plan."},
+			{Value: yes, Label: "Yes, after this run",
+				Detail: "./install.sh migrate apply runs after the steps; migrate rollback undoes it until migrate finish."},
+		},
+		Default: "later", DefaultInPlain: true, Flag: "--move-config", Values: []string{yes, "later"},
+		Writes: []Target{{HostEnvFile, moveLaterEnv}},
+	}, true
+}
+
+// moveReminder is the line of the report of a run that leaves the
+// configuration at the places of layout 0.
+func (in *Install) moveReminder() string {
+	if in.layout().Marker != "" || in.S.valueOr("move", "") == yes {
+		return ""
+	}
+	return "The configuration is at its old places: ./install.sh migrate plan shows its move into ~/.aacpanel."
 }
 
 // signInLaterEnv lists, in host.env, the accounts whose sign-in the install

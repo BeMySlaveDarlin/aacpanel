@@ -1,0 +1,747 @@
+package install
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"aacpanel/internal/hostcfg"
+)
+
+// The move of an install's configuration from layout 0 into the panel's
+// root, and back. Each piece goes by rename and leaves a link at its old
+// place, so whatever still reads the old path reads the new file; each file
+// whose reference is rewritten is copied aside first; the marker comes
+// last, once everything it points at is in place. A rollback walks that
+// record back while the links are there, and finish takes the links away
+// and closes the rollback.
+
+// MigrateActions are the actions of ./install.sh migrate, in the order a
+// person takes them.
+var MigrateActions = []string{"plan", "apply", "verify", "rollback", "finish"}
+
+// migrateStep prefixes every step of a move: rollback forgets their lines.
+const migrateStep = "migrate"
+
+// migrateBackups keeps the copies of rewritten files apart from the
+// install's own: a copy there is what the file was before the install.
+const migrateBackups = "migrate"
+
+// rename is a variable so a test can play a rename across file systems.
+var rename = os.Rename
+
+// migrateRecord is what the manifest holds of a move.
+type migrateRecord struct {
+	moved, rewrote, dirs []Entry
+	finished             bool
+}
+
+func (in *Install) migrateRecord() migrateRecord {
+	var rec migrateRecord
+	es, _ := ReadManifest(filepath.Join(in.f().InstallDir, ManifestName))
+	for _, e := range es {
+		switch {
+		case e.Kind == string(Migration) && e.Target == "finished":
+			rec.finished = true
+		case !strings.HasPrefix(e.Step, migrateStep):
+		case e.Kind == string(Relocated):
+			rec.moved = append(rec.moved, e)
+		case e.Kind == string(Rewrote):
+			rec.rewrote = append(rec.rewrote, e)
+		case e.Kind == string(Dir):
+			rec.dirs = append(rec.dirs, e)
+		}
+	}
+	return rec
+}
+
+func (in *Install) layoutAt(v int) panelLayout { return in.f().layoutAt(v, in.M.Env, in.state()) }
+
+// migrateSkip says why a piece stays where it is, or nothing when it moves.
+// Only what lies at the place of layout 0 is the panel's to move: a lego
+// directory of the person's own choosing stays, and so does all that names it.
+func (in *Install) migrateSkip(m layoutMove) string {
+	if m.Thing == thingLego {
+		if own := in.legoState(); own != "" && own != m.From && own != m.To {
+			return "lego keeps its own directory " + in.short(own) + ": it stays, and what names it is left as it is"
+		}
+	}
+	if !there(m.From) && !there(m.To) {
+		return "not on this machine: nothing to move"
+	}
+	return ""
+}
+
+// legoState is the directory the TLS answers give lego, wherever they are.
+func (in *Install) legoState() string {
+	for _, v := range []int{0, 1} {
+		raw, err := in.M.ReadFile(in.layoutAt(v).thing(thingTLS).Path)
+		var c lanTLS
+		if err == nil && json.Unmarshal(raw, &c) == nil {
+			return c.State
+		}
+	}
+	return ""
+}
+
+func there(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+// linked tells whether old is a link to the new place.
+func linked(old, to string) bool {
+	dest, err := os.Readlink(old)
+	return err == nil && dest == to
+}
+
+// refFile is the file a reference lives in.
+func (in *Install) refFile(c refChange, to panelLayout) string {
+	switch c.Kind {
+	case refEnvKey:
+		return in.dotEnvPath()
+	case refField:
+		return to.thing(c.Target).Path
+	}
+	if c.Target == filepath.Base(collectorUnitPath) {
+		return collectorUnitPath
+	}
+	return filepath.Join(in.userUnitDir(), c.Target)
+}
+
+// readRef is the value a reference holds in its file now; an absent key of
+// the .env reads empty, as the layout writes it.
+func readRef(read func(string) ([]byte, error), c refChange, file string) (string, error) {
+	raw, err := read(file)
+	if err != nil {
+		return "", err
+	}
+	switch c.Kind {
+	case refEnvKey:
+		return hostcfg.Parse(raw)[c.Key], nil
+	case refField:
+		var t lanTLS
+		if c.Key != "state" || json.Unmarshal(raw, &t) != nil {
+			return "", fmt.Errorf("%s holds no field %s", file, c.Key)
+		}
+		return t.State, nil
+	case refArg:
+		for _, l := range strings.Split(string(raw), "\n") {
+			if rest, ok := strings.CutPrefix(l, "ExecStart="); ok {
+				words := strings.Fields(rest)
+				if i := slices.Index(words, c.Key); i >= 0 && i+1 < len(words) {
+					return words[i+1], nil
+				}
+			}
+		}
+	default:
+		for _, l := range strings.Split(string(raw), "\n") {
+			if v, ok := strings.CutPrefix(l, c.Key+"="); ok {
+				return v, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s names no %s", file, c.Key)
+}
+
+// writeRef points a reference at its new value and leaves the rest of the
+// file as it was.
+func writeRef(c refChange, file string) error {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	st, err := os.Stat(file)
+	if err != nil {
+		return err
+	}
+	switch c.Kind {
+	case refEnvKey:
+		raw = Edit(raw, []Var{{Key: c.Key, Value: c.To}}, nil, nil)
+	case refField:
+		var t lanTLS
+		if err := json.Unmarshal(raw, &t); err != nil {
+			return err
+		}
+		t.State = c.To
+		out, err := json.MarshalIndent(t, "", "  ")
+		if err != nil {
+			return err
+		}
+		raw = append(out, '\n')
+	case refArg:
+		lines := strings.Split(string(raw), "\n")
+		for i, l := range lines {
+			if strings.HasPrefix(l, "ExecStart=") {
+				lines[i] = strings.Replace(l, " "+c.Key+" "+c.From, " "+c.Key+" "+c.To, 1)
+			}
+		}
+		raw = []byte(strings.Join(lines, "\n"))
+	default:
+		lines := strings.Split(string(raw), "\n")
+		for i, l := range lines {
+			if l == c.Key+"="+c.From {
+				lines[i] = c.Key + "=" + c.To
+			}
+		}
+		raw = []byte(strings.Join(lines, "\n"))
+	}
+	return writeFile(file, raw, st.Mode().Perm())
+}
+
+// movePath moves a file or a directory tree. A rename across file systems
+// fails with EXDEV: then the piece is copied with its modes beside its new
+// place, renamed into it, and the source goes only after the copy is whole.
+func movePath(from, to string) error {
+	err := rename(from, to)
+	if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	tmp := to + ".moving"
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	if err := copyTree(from, tmp); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, to); err != nil {
+		return err
+	}
+	return os.RemoveAll(from)
+}
+
+func copyTree(from, to string) error {
+	return filepath.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(from, p)
+		dst := filepath.Join(to, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, dst)
+		case d.IsDir():
+			if err := os.Mkdir(dst, info.Mode().Perm()); err != nil {
+				return err
+			}
+			return os.Chmod(dst, info.Mode().Perm())
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return writeFile(dst, raw, info.Mode().Perm())
+	})
+}
+
+// migrateBackup copies a file aside before its first rewrite.
+func (in *Install) migrateBackup(path string) (string, error) {
+	dir := filepath.Join(in.f().InstallDir, "backups", migrateBackups)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	to := filepath.Join(dir, strings.ReplaceAll(strings.TrimPrefix(path, "/"), "/", "_")+".orig")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	return to, writeFile(to, raw, st.Mode().Perm())
+}
+
+// foreign are the files in the old directories of the configuration that
+// are not the panel's: they stay where they are. The state directory is
+// left out, since everything there is the collector's.
+func (in *Install) foreign(ms []layoutMove) []string {
+	var dirs []string
+	known := map[string]bool{}
+	for _, m := range ms {
+		known[m.From] = true
+		if d := filepath.Dir(m.From); d != in.state() && !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	var out []string
+	for _, d := range dirs {
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			if p := filepath.Join(d, e.Name()); !known[p] {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// errNothingToMove is a move asked of an install whose configuration has
+// been in the panel's root from the start.
+var errNothingToMove = errors.New("nothing to move: the configuration has been in the panel's root since the install")
+
+// MigrateSteps are the steps of an action of ./install.sh migrate.
+func (in *Install) MigrateSteps(action string) ([]*Step, error) {
+	rec := in.migrateRecord()
+	from, to := in.layoutAt(0), in.layoutAt(1)
+	marked := to.marked(in.M)
+	fresh := marked && len(rec.moved) == 0
+	switch action {
+	case "plan", "apply":
+		if fresh || rec.finished {
+			return []*Step{{ID: migrateStep + "-none", Title: "Configuration", Verify: func(r *Run) error {
+				r.Say(Pass, errNothingToMove.Error())
+				return nil
+			}}}, nil
+		}
+		if action == "plan" {
+			return []*Step{in.migratePlanStep(from, to)}, nil
+		}
+		return in.migrateApplySteps(from, to), nil
+	case "verify":
+		if fresh || rec.finished {
+			return nil, errNothingToMove
+		}
+		if len(rec.moved) == 0 {
+			return nil, errors.New("nothing was moved: ./install.sh migrate apply moves the configuration first")
+		}
+		return []*Step{in.migrateVerifyStep(from, to)}, nil
+	case "rollback":
+		switch {
+		case rec.finished:
+			return nil, errors.New("the move was finished: the old places are gone, and there is nothing to roll back to")
+		case fresh:
+			return nil, errNothingToMove
+		case len(rec.moved) == 0:
+			return nil, errors.New("nothing was moved, so nothing rolls back")
+		}
+		return in.migrateRollbackSteps(rec, to), nil
+	case "finish":
+		switch {
+		case rec.finished:
+			return nil, errors.New("the move is finished already")
+		case fresh:
+			return nil, errNothingToMove
+		case len(rec.moved) == 0 || !marked:
+			return nil, errors.New("the move is not done: ./install.sh migrate apply first, then migrate verify")
+		}
+		return []*Step{in.migrateFinishStep(rec)}, nil
+	}
+	return nil, fmt.Errorf("migrate takes %s, not %q", strings.Join(MigrateActions, ", "), action)
+}
+
+// migrateMoves are the moves of 0 → 1 with why each piece that stays, stays.
+func (in *Install) migrateMoves(from, to panelLayout) (moving []layoutMove, staying map[string]string) {
+	staying = map[string]string{}
+	for _, m := range moves(from, to) {
+		if why := in.migrateSkip(m); why != "" {
+			staying[m.Thing] = why
+			continue
+		}
+		moving = append(moving, m)
+	}
+	return moving, staying
+}
+
+func (in *Install) migratePlanStep(from, to panelLayout) *Step {
+	return &Step{ID: migrateStep + "-plan", Title: "The move", Verify: func(r *Run) error {
+		moving, staying := in.migrateMoves(from, to)
+		r.Say(Note, "directories, as you: "+in.short(to.Root)+" and its configuration, private to you")
+		for _, m := range moves(from, to) {
+			if why, ok := staying[m.Thing]; ok {
+				r.Say(Note, m.Thing+": "+why)
+			}
+		}
+		for _, m := range moving {
+			r.Say(Note, m.Thing+": "+in.short(m.From)+" → "+in.short(m.To)+", a link left at "+in.short(m.From)+" until migrate finish")
+			for _, c := range m.Refs {
+				who := "as you"
+				if c.Target == filepath.Base(collectorUnitPath) {
+					who = "as root, one sudo"
+				}
+				r.Say(Note, "  "+in.refName(c)+" → "+keyValue(c.To)+" ("+who+")")
+			}
+		}
+		r.Say(Note, "the layout marker "+in.short(to.Marker)+", last")
+		r.Say(Note, "restarted: "+execService+", the container aacpanel (the .env mounts the new place), "+in.agent()+" (sudo)")
+		for _, p := range in.foreign(moving) {
+			r.Say(Note, "stays, not the panel's: "+in.short(p))
+		}
+		return nil
+	}}
+}
+
+func (in *Install) refName(c refChange) string {
+	switch c.Kind {
+	case refEnvKey:
+		return ".env " + c.Key
+	case refField:
+		return in.short(c.Target) + " " + c.Key
+	case refArg:
+		return c.Target + " " + c.Key
+	}
+	return c.Target + " " + c.Key
+}
+
+// keyValue is the value a reference is given; empty takes the key away.
+func keyValue(v string) string {
+	if v == "" {
+		return "(no key)"
+	}
+	return v
+}
+
+func (in *Install) migrateApplySteps(from, to panelLayout) []*Step {
+	moving, _ := in.migrateMoves(from, to)
+	// A directory that is itself a piece arrives with the move.
+	var dirs []layoutDir
+	for _, d := range to.Dirs {
+		if !slices.ContainsFunc(moving, func(m layoutMove) bool { return m.To == d.Path }) {
+			dirs = append(dirs, d)
+		}
+	}
+	steps := []*Step{{ID: migrateStep + "-dirs", Title: "Configuration directories", Undo: UndoKind,
+		Done: func(*Run) (bool, error) {
+			for _, d := range dirs {
+				if st, err := os.Stat(d.Path); err != nil || !st.IsDir() || st.Mode().Perm() != d.Mode {
+					return false, nil
+				}
+			}
+			return true, nil
+		},
+		Apply: func(r *Run) error {
+			if why := in.f().rootUnfit(in.M); why != "" {
+				return &Failed{Diagnosis: to.Root + " cannot hold the panel's configuration: " + why, Fix: []string{rootFix}}
+			}
+			for _, d := range dirs {
+				if err := in.makeDirs(r, d.Path); err != nil {
+					return err
+				}
+				if err := os.Chmod(d.Path, d.Mode); err != nil {
+					return err
+				}
+			}
+			return nil
+		}}}
+	for _, m := range moving {
+		steps = append(steps, in.moveStep(m))
+	}
+	var user, root []refChange
+	for _, m := range moving {
+		for _, c := range m.Refs {
+			if c.Target == filepath.Base(collectorUnitPath) {
+				root = append(root, c)
+			} else {
+				user = append(user, c)
+			}
+		}
+	}
+	steps = append(steps, in.refsStep(user, to))
+	for _, c := range root {
+		steps = append(steps, in.collectorRefStep(c))
+	}
+	steps = append(steps, &Step{ID: migrateStep + "-marker", Title: "Layout marker", Undo: UndoKind,
+		Done: func(*Run) (bool, error) { return to.marked(in.M), nil },
+		Apply: func(r *Run) error {
+			if err := in.touch(r, File, to.Marker, ""); err != nil {
+				return err
+			}
+			return writeFile(to.Marker, []byte(fmt.Sprintf("%d\n", to.Version)), 0o600)
+		}})
+	return append(steps, in.migrateRestartStep(), &Step{ID: migrateStep + "-left", Title: "Left in place", Verify: func(r *Run) error {
+		for _, p := range in.foreign(moving) {
+			r.Say(Note, "stays, not the panel's: "+in.short(p))
+		}
+		r.Say(Pass, "./install.sh migrate verify checks the move; migrate finish takes the links away, migrate rollback undoes it until then")
+		return nil
+	}})
+}
+
+// moveStep moves one piece and leaves a link at its old place. A run that
+// died between the rename and the link finds the piece moved and links it.
+func (in *Install) moveStep(m layoutMove) *Step {
+	return &Step{ID: migrateStep + "-" + m.Thing, Title: "Move " + m.Thing, Undo: UndoKind,
+		Done: func(*Run) (bool, error) { return there(m.To) && linked(m.From, m.To), nil },
+		Apply: func(r *Run) error {
+			if err := r.Once(Relocated, m.To, "from="+m.From); err != nil {
+				return err
+			}
+			if !linked(m.From, m.To) && there(m.From) {
+				if there(m.To) {
+					return &Failed{Diagnosis: "both " + m.From + " and " + m.To + " are there",
+						Fix: []string{"Keep the one that is the panel's and move the other away, then ./install.sh migrate apply again."}}
+				}
+				if err := movePath(m.From, m.To); err != nil {
+					return fmt.Errorf("%s did not move to %s: %w", m.From, m.To, err)
+				}
+			}
+			if !linked(m.From, m.To) {
+				if err := os.Symlink(m.To, m.From); err != nil {
+					return err
+				}
+			}
+			r.Say(Pass, in.short(m.From)+" → "+in.short(m.To)+", linked from its old place")
+			return nil
+		}}
+}
+
+// refsStep points what names a moved piece at its new place, the person's
+// files only. A reference that names neither place is somebody else's and
+// stays.
+func (in *Install) refsStep(cs []refChange, to panelLayout) *Step {
+	pending := func() (out []refChange) {
+		for _, c := range cs {
+			if v, err := readRef(in.M.ReadFile, c, in.refFile(c, to)); err == nil && v == c.From {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	return &Step{ID: migrateStep + "-refs", Title: "What names the configuration", Undo: UndoKind,
+		Done: func(*Run) (bool, error) { return len(pending()) == 0, nil },
+		Apply: func(r *Run) error {
+			for _, c := range cs {
+				file := in.refFile(c, to)
+				v, err := readRef(in.M.ReadFile, c, file)
+				switch {
+				case err != nil:
+					r.Say(Note, in.refName(c)+": "+err.Error())
+					continue
+				case v == c.To:
+					continue
+				case v != c.From:
+					r.Say(Note, in.refName(c)+" names "+v+", not the old place: it stays as it is")
+					continue
+				}
+				if !r.Recorded(Rewrote, file) {
+					orig, err := in.migrateBackup(file)
+					if err != nil {
+						return err
+					}
+					if err := r.Record(Rewrote, file, "orig="+orig); err != nil {
+						return err
+					}
+				}
+				if err := writeRef(c, file); err != nil {
+					return err
+				}
+				r.Say(Pass, in.refName(c)+" → "+keyValue(c.To))
+			}
+			return nil
+		}}
+}
+
+// collectorRefStep points the collector's system unit at the moved host
+// description, through root.sh as the install does.
+func (in *Install) collectorRefStep(c refChange) *Step {
+	host := strings.TrimPrefix(c.To, "-")
+	return &Step{ID: migrateStep + "-root", Title: "Root part", Undo: UndoKind,
+		Done: func(*Run) (bool, error) {
+			v, err := readRef(in.M.ReadFile, c, collectorUnitPath)
+			return err == nil && v == c.To, nil
+		},
+		Apply: func(r *Run) error {
+			return r.AsRoot("Root command", "Points the collector's unit at "+host+". Nothing else runs as root.",
+				"apply", "--user", in.user(), "--state", in.state(), "--host-env", host)
+		}}
+}
+
+// migrateRestartStep restarts what reads the configuration, in the order of
+// an update: the executor, the container with its mounts, the collector.
+func (in *Install) migrateRestartStep() *Step {
+	return &Step{ID: migrateStep + "-restart", Title: "Restarts", Undo: UndoKind, Apply: func(r *Run) error {
+		if err := userctl(r, "daemon-reload"); err != nil {
+			return fail("systemctl --user daemon-reload fails", err)
+		}
+		if _, err := r.Exec(Cmd{Argv: []string{"systemctl", "--user", "restart", execService}, Limit: time.Minute}); err != nil {
+			return in.execDiagnosis(r, err)
+		}
+		if err := in.composeUp(r); err != nil {
+			return err
+		}
+		return r.AsRoot("Root command", "Restarts the collector, which reads the host description: "+in.agent()+".",
+			"restart-agent", "--user", in.user())
+	}}
+}
+
+func (in *Install) migrateVerifyStep(from, to panelLayout) *Step {
+	return &Step{ID: migrateStep + "-verify", Title: "The move", Verify: func(r *Run) error {
+		bad := 0
+		say := func(ok bool, text string) {
+			if ok {
+				r.Say(Pass, text)
+			} else {
+				bad++
+				r.Say(Stop, text)
+			}
+		}
+		moving, staying := in.migrateMoves(from, to)
+		for name, why := range staying {
+			r.Say(Note, name+": "+why)
+		}
+		for _, m := range moving {
+			st, err := os.Lstat(m.To)
+			say(err == nil && st.Mode()&fs.ModeSymlink == 0, m.Thing+": "+in.short(m.To)+" is there")
+			say(linked(m.From, m.To), m.Thing+": "+in.short(m.From)+" links to it")
+			for _, c := range m.Refs {
+				v, err := readRef(in.M.ReadFile, c, in.refFile(c, to))
+				switch {
+				case err != nil:
+					r.Say(Note, in.refName(c)+": "+err.Error())
+				case v == c.To:
+					say(true, in.refName(c)+" names the new place")
+				case v == c.From:
+					say(false, in.refName(c)+" still names the old place")
+				default:
+					r.Say(Note, in.refName(c)+" names "+v+": not the panel's, left as it is")
+				}
+			}
+		}
+		say(to.marked(in.M), "the layout marker "+in.short(to.Marker))
+		host := to.thing(thingHost).Path
+		for _, u := range []struct {
+			argv []string
+			name string
+		}{{[]string{"systemctl", "--user", "show", "-p", "EnvironmentFiles", execService}, execService},
+			{[]string{"systemctl", "show", "-p", "EnvironmentFiles", in.agent()}, in.agent()}} {
+			out, err := r.Exec(Cmd{Argv: u.argv, Limit: 30 * time.Second})
+			say(err == nil && strings.Contains(out, host), u.name+" reads "+in.short(host))
+		}
+		out, err := r.Exec(Cmd{Argv: in.docker("inspect", "-f", "{{range .Mounts}}{{.Destination}}={{.Source}} {{end}}", "aacpanel"), Limit: 30 * time.Second})
+		say(err == nil && slices.Contains(strings.Fields(out), "/host-config="+filepath.Dir(host)), "the container aacpanel mounts "+in.short(filepath.Dir(host)))
+		if bad > 0 {
+			return &Failed{Diagnosis: fmt.Sprintf("%d of the move do not hold", bad),
+				Fix: []string{"./install.sh migrate apply finishes a move that stopped; ./install.sh migrate rollback puts everything back."}}
+		}
+		return nil
+	}}
+}
+
+// migrateRollbackSteps undo a move while its links are there: the marker
+// first, so nothing is sent to the root any more, then what names the
+// pieces, the pieces themselves, the directories, and the record.
+func (in *Install) migrateRollbackSteps(rec migrateRecord, to panelLayout) []*Step {
+	host := to.thing(thingHost).Path
+	steps := []*Step{{ID: migrateStep + "-unmark", Title: "Layout marker", Undo: UndoKind,
+		Done:  func(*Run) (bool, error) { return !there(to.Marker), nil },
+		Apply: func(*Run) error { return removeIfThere(to.Marker) }}}
+	c := to.ref(refDirective, filepath.Base(collectorUnitPath), "EnvironmentFile")
+	steps = append(steps, &Step{ID: migrateStep + "-root-back", Title: "Root part", Undo: UndoKind,
+		Done: func(*Run) (bool, error) {
+			v, err := readRef(in.M.ReadFile, refChange{Kind: c.Kind, Target: c.Target, Key: c.Key}, collectorUnitPath)
+			return err != nil || v != c.Value, nil
+		},
+		Apply: func(r *Run) error {
+			return r.AsRoot("Root command", "Points the collector's unit back at the state directory. Nothing else runs as root.",
+				"apply", "--user", in.user(), "--state", in.state())
+		}})
+	steps = append(steps, &Step{ID: migrateStep + "-refs-back", Title: "What names the configuration", Undo: UndoKind,
+		Apply: func(r *Run) error {
+			for i := len(rec.rewrote) - 1; i >= 0; i-- {
+				e := rec.rewrote[i]
+				if err := undoRewrote(r, e); err != nil {
+					return err
+				}
+				r.Say(Pass, in.short(e.Target)+" as it was")
+			}
+			return nil
+		}})
+	for i := len(rec.moved) - 1; i >= 0; i-- {
+		e := rec.moved[i]
+		steps = append(steps, &Step{ID: migrateStep + "-back", Title: "Move back " + in.short(metaValue(e.Meta, "from")), Undo: UndoKind,
+			Apply: func(r *Run) error { return undoMoved(r, e) }})
+	}
+	return append(steps, &Step{ID: migrateStep + "-forget", Title: "The record of the move", Undo: UndoKind,
+		Apply: func(r *Run) error {
+			for i := len(rec.dirs) - 1; i >= 0; i-- {
+				if err := undoDir(r, rec.dirs[i]); err != nil {
+					return err
+				}
+			}
+			if err := r.Manifest.Drop(func(e Entry) bool { return strings.HasPrefix(e.Step, migrateStep) }); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(filepath.Join(in.f().InstallDir, "backups", migrateBackups)); err != nil {
+				return err
+			}
+			r.Say(Pass, "the configuration is where it was, "+in.short(filepath.Dir(host))+" no more")
+			return nil
+		}}, in.migrateRestartStep())
+}
+
+// migrateFinishStep takes the links away and closes the rollback: the
+// copies of the rewritten files and the record of the moves go with them.
+func (in *Install) migrateFinishStep(rec migrateRecord) *Step {
+	return &Step{ID: migrateStep + "-finish", Title: "Links of the old places", Undo: UndoKind, Apply: func(r *Run) error {
+		for _, e := range rec.moved {
+			old := metaValue(e.Meta, "from")
+			if !linked(old, e.Target) {
+				r.Say(Note, in.short(old)+" is not the link the move left: it stays")
+				continue
+			}
+			if err := os.Remove(old); err != nil {
+				return err
+			}
+			r.Say(Pass, in.short(old)+" removed")
+		}
+		if err := r.Manifest.Drop(func(e Entry) bool {
+			return strings.HasPrefix(e.Step, migrateStep) && (e.Kind == string(Relocated) || e.Kind == string(Rewrote))
+		}); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(filepath.Join(in.f().InstallDir, "backups", migrateBackups)); err != nil {
+			return err
+		}
+		return r.Record(Migration, "finished", "")
+	}}
+}
+
+// undoMoved puts a moved piece back at its old place: the link goes, and
+// the piece is moved back unless the old place holds something else.
+func undoMoved(r *Run, e Entry) error {
+	old := metaValue(e.Meta, "from")
+	if linked(old, e.Target) {
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+	}
+	switch {
+	case !there(e.Target):
+		return nil
+	case there(old):
+		r.Say(Warn, old+" is there again: "+e.Target+" stays where it is")
+		return nil
+	}
+	if err := movePath(e.Target, old); err != nil {
+		return fmt.Errorf("%s did not move back to %s: %w", e.Target, old, err)
+	}
+	r.Say(Pass, e.Target+" back at "+old)
+	return nil
+}
+
+// undoRewrote gives a rewritten file back byte for byte.
+func undoRewrote(_ *Run, e Entry) error {
+	orig := metaValue(e.Meta, "orig")
+	raw, err := os.ReadFile(orig)
+	if err != nil {
+		return fmt.Errorf("the copy of %s is gone: %w", e.Target, err)
+	}
+	st, err := os.Stat(orig)
+	if err != nil {
+		return err
+	}
+	return writeFile(e.Target, raw, st.Mode().Perm())
+}

@@ -24,7 +24,12 @@ func (in *Install) paths() hostpaths.Paths { return in.f().paths(in.M.Env) }
 // AACP_STATE_DIR of the installing shell would point the units at a file no
 // process they start looks for.
 func (f Facts) layout(env func(string) string, state string) panelLayout {
-	return layoutOf(f.Layout, pathsFor(func(key string) string {
+	return f.layoutAt(f.Layout, env, state)
+}
+
+// layoutAt is version v of the layout for this install, whatever its marker.
+func (f Facts) layoutAt(v int, env func(string) string, state string) panelLayout {
+	return layoutOf(v, pathsFor(func(key string) string {
 		switch key {
 		case hostcfg.PathEnv:
 			return ""
