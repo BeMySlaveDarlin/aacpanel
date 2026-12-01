@@ -169,9 +169,10 @@ func (in *Install) envFileStep() *Step {
 	}
 }
 
-// checkCompose holds the two things compose must take from the .env: the
-// user the service runs as, who alone may open the executor's socket, and
-// where that socket's directory is.
+// checkCompose holds the three things compose must take from the .env: the
+// user the service runs as, who alone may open the executor's socket, where
+// that socket's directory is, and where the host description is — read from
+// a wrong place, the panel falls back to defaults without a word.
 func (in *Install) checkCompose(out string) error {
 	var cfg struct {
 		Services map[string]struct {
@@ -189,15 +190,21 @@ func (in *Install) checkCompose(out string) error {
 	if want := fmt.Sprintf("%d:%d", in.uid(), in.f().Account.GID); svc.User != want {
 		return &Failed{Diagnosis: fmt.Sprintf("compose runs the panel as %q, not %s: the executor's socket would not open to it", svc.User, want)}
 	}
+	mounts := map[string]string{}
 	for _, v := range svc.Volumes {
-		if v.Target == "/run/aacpanel-exec" {
-			if v.Source != in.f().ExecDir() {
-				return &Failed{Diagnosis: fmt.Sprintf("compose mounts %s as the executor's directory, not %s", v.Source, in.f().ExecDir())}
-			}
-			return nil
-		}
+		mounts[v.Target] = v.Source
 	}
-	return &Failed{Diagnosis: "compose mounts no directory of the executor into the panel"}
+	exec, ok := mounts["/run/aacpanel-exec"]
+	if !ok {
+		return &Failed{Diagnosis: "compose mounts no directory of the executor into the panel"}
+	}
+	if exec != in.f().ExecDir() {
+		return &Failed{Diagnosis: fmt.Sprintf("compose mounts %s as the executor's directory, not %s", exec, in.f().ExecDir())}
+	}
+	if want := filepath.Dir(in.hostEnvPath()); mounts["/host-config"] != want {
+		return &Failed{Diagnosis: fmt.Sprintf("compose mounts %q as the directory of the host description, not %s", mounts["/host-config"], want)}
+	}
+	return nil
 }
 
 // ---- S7: the executor's binary ----
@@ -305,7 +312,7 @@ func (in *Install) execUnit() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return in.executorUnit(renderUnit(raw, in.state(), "EnvironmentFile=-%s/host.env")), nil
+	return in.renderUnit(raw), nil
 }
 
 const execService = "aacpanel-exec.service"
@@ -422,7 +429,7 @@ func (in *Install) timerUnits(service, timer string) (map[string][]byte, error) 
 		if err != nil {
 			return nil, err
 		}
-		out[name] = in.executorUnit(raw)
+		out[name] = raw
 	}
 	return out, nil
 }
@@ -1111,11 +1118,4 @@ func (in *Install) agentSince() (int64, bool) {
 		}
 	}
 	return 0, false
-}
-
-func (in *Install) executorUnit(raw []byte) []byte {
-	if in.f().Layout == 1 {
-		return bytes.ReplaceAll(raw, []byte(in.paths().WithLayout(0).WithHome("%h").Executor()), []byte(in.execPath()))
-	}
-	return raw
 }

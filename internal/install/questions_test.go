@@ -84,7 +84,7 @@ func TestTheQuestionsOfAFreshDesktop(t *testing.T) {
 		{"host", "lab", "hostname"},
 		{"home", "lab", "host name"},
 		{"roots", home + "/code", "found"},
-		{"state", home + "/.aacpanel/host", "recommended"},
+		{"state", DefaultStateDir, "recommended"},
 		{"terminal", "konsole", "found on PATH"},
 		{"auto", yes, "default"},
 		{"display", ":0", "from the user manager"},

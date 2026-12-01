@@ -103,7 +103,7 @@ type env struct {
 	terminal       func() bool
 	inspect        func(clone string) install.Inspection
 	survey         func(in install.Inspection, r *install.Run) *install.Survey
-	save           func(dir, text string) (string, error)
+	save           func(text string) (string, error)
 	// begin opens the run of an approved plan; like is the install the
 	// command line shapes, which the steps are made for.
 	begin func(s *install.Survey, like install.Install) (*install.Run, []*install.Step, error)
@@ -171,7 +171,8 @@ func surveyLocal(in install.Inspection, r *install.Run) *install.Survey {
 
 // savePlan writes the plan into the installer's own directory, the one
 // place a run writes to before the plan is approved, and only when asked.
-func savePlan(dir, text string) (string, error) {
+func savePlan(text string) (string, error) {
+	dir := install.StateDir(os.Getenv)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -311,25 +312,15 @@ func runPlan(command string, args []string, e env) int {
 	if e.survey != nil {
 		survey = func(in install.Inspection) *install.Survey { return e.survey(in, r) }
 	}
-	var installDir string
 	o := view.PlanOptions{
-		Theme: theme,
-		Plain: *plain || !tty,
-		Tty:   e.input(),
-		Out:   e.stdout,
-		Inspect: func() install.Inspection {
-			in := e.inspect(clone)
-			installDir = in.InstallDir
-			return in
-		},
-		Survey: survey,
-		Save: func(text string) (string, error) {
-			if e.save == nil {
-				return "", errors.New("saving the plan is unavailable")
-			}
-			return e.save(installDir, text)
-		},
-		Yes: *yes,
+		Theme:   theme,
+		Plain:   *plain || !tty,
+		Tty:     e.input(),
+		Out:     e.stdout,
+		Inspect: func() install.Inspection { return e.inspect(clone) },
+		Survey:  survey,
+		Save:    e.save,
+		Yes:     *yes,
 	}
 	if command != "plan" {
 		o.Begin = func(s *install.Survey) (*install.Run, []*install.Step, error) {

@@ -34,8 +34,9 @@ func isolate(t *testing.T) string {
 func resolved() map[string]string {
 	return map[string]string{
 		"root": hostpaths.Root(), "host": hostpaths.HostState(),
-		"state": hostpaths.State(), "stream": hostpaths.Stream(),
-		"files": hostpaths.Files(), "config": hostpaths.Config(),
+		"host_env": hostpaths.HostEnv(), "tls_answers": hostpaths.TLSAnswers(),
+		"lego": hostpaths.Lego(), "state": hostpaths.State(),
+		"stream": hostpaths.Stream(), "files": hostpaths.Files(),
 		"cache": hostpaths.Cache(), "install": hostpaths.Install(),
 		"install_cache": hostpaths.InstallCache(), "executor": hostpaths.Executor(),
 	}
@@ -96,7 +97,7 @@ func TestLayouts(t *testing.T) {
 				"guards": want["state"], "roles": filepath.Join(want["state"], "roles"),
 				"observer": filepath.Join(want["state"], "observers"),
 				"stream":   filepath.Join(want["stream"], "named", "thread.json"),
-				"hostcfg":  want["host"], "hostcfg_path": filepath.Join(want["host"], "host.env"),
+				"hostcfg":  want["host"], "hostcfg_path": want["host_env"],
 				"install": want["install"], "install_cache": want["install_cache"],
 			} {
 				if consumers[key] != value {

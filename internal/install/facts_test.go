@@ -55,10 +55,10 @@ func TestAMachineOfTheProfileGoesThrough(t *testing.T) {
 	if got := marked(in); !slices.Equal(got, want) {
 		t.Errorf("the check said:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if in.Mode != Fresh || in.Version != "3f1c2ab" || in.StateDir != home+"/.aacpanel/host" || in.LANPort != PortLAN {
-		t.Errorf("facts: mode %s, version %q, state %s, lan port %d", in.Mode, in.Version, in.StateDir, in.LANPort)
+	if in.Mode != Fresh || in.Layout != 1 || in.Version != "3f1c2ab" || in.StateDir != DefaultStateDir || in.LANPort != PortLAN {
+		t.Errorf("facts: mode %s, layout %d, version %q, state %s, lan port %d", in.Mode, in.Layout, in.Version, in.StateDir, in.LANPort)
 	}
-	if in.InstallDir != home+"/.aacpanel/install" {
+	if in.InstallDir != home+"/.local/state/aacpanel-install" {
 		t.Errorf("the installer's directory is %s", in.InstallDir)
 	}
 }

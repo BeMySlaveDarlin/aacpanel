@@ -17,7 +17,7 @@ import (
 func (c *checker) previous() {
 	stops := len(c.out)
 
-	hostEnv := filepath.Join(c.f.StateDir, "host.env")
+	hostEnv := c.f.hostEnvPath(c.m.Env, c.f.StateDir)
 	if raw, err := c.m.ReadFile(hostEnv); err == nil {
 		c.f.Traces = append(c.f.Traces, hostEnv)
 		if repo := hostcfg.Parse(raw)[hostcfg.RepoEnv]; repo != "" && !c.same(repo, c.f.Clone) {
@@ -70,8 +70,11 @@ func (c *checker) previous() {
 	default:
 		c.f.Mode = Fresh
 		c.f.Layout = 1
-		c.f.InstallDir = c.f.paths(c.m.Env).Install()
-		c.f.StateDir = c.f.paths(c.m.Env).HostState()
+	}
+	if c.f.Layout == 1 {
+		if why := c.f.rootUnfit(c.m); why != "" {
+			c.add(Stop, "stop: the panel's configuration cannot go into %s: %s. %s", c.f.paths(c.m.Env).Root(), why, rootFix)
+		}
 	}
 	if c.stoppedSince(stops) {
 		return

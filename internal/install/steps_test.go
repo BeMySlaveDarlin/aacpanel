@@ -283,15 +283,14 @@ func TestHostEnvIsEditedInPlaceOnlyWhereTheAnswersDiffer(t *testing.T) {
 // rootMachine answers the commands of the root part the way a machine where
 // root.sh went through does.
 func (g *rig) rootMachine(lines ...string) []string {
-	staged := g.in.stagedPath()
+	staged := filepath.Join(g.home, ".local/state/aacpanel-install/host.env.staged")
 	argv := []string{"sudo", "-n", "bash", filepath.Join(g.clone, "deploy/install/root.sh"), "apply", "--user", "u", "--state", g.state}
+	// Layout 1 writes the description itself, among the person's configuration.
 	if g.in.f().Layout == 1 {
-		argv = append(argv, "--state-env")
+		argv = append(argv, "--host-env", g.in.hostEnvPath())
+	} else {
+		argv = append(argv, "--staged", staged)
 	}
-	if g.in.userState() {
-		argv = append(argv, "--user-state")
-	}
-	argv = append(argv, "--staged", staged)
 	for _, p := range g.in.S.Packages() {
 		argv = append(argv, "--package", p)
 	}
@@ -305,11 +304,13 @@ func (g *rig) rootMachine(lines ...string) []string {
 		if err := os.MkdirAll(g.state, 0o755); err != nil {
 			return err
 		}
-		raw, err := os.ReadFile(staged)
-		if err != nil {
-			return err
+		if g.in.f().Layout == 0 {
+			raw, err := os.ReadFile(staged)
+			if err != nil {
+				return err
+			}
+			g.write(filepath.Join(g.state, "host.env"), string(raw), 0o644)
 		}
-		g.write(filepath.Join(g.state, "host.env"), string(raw), 0o644)
 		unit, _ := g.in.collectorUnit()
 		g.m.Files[collectorUnitPath] = string(unit)
 		g.m.Stats["/var/lib/systemd/linger/u"] = Stat{}
@@ -430,23 +431,33 @@ func TestAStopOfRootShIsTheDiagnosis(t *testing.T) {
 }
 
 func TestTheCollectorUnitOfGoIsTheOneRootShRenders(t *testing.T) {
+	for _, layout := range []int{0, 1} {
+		t.Run("layout "+strconv.Itoa(layout), func(t *testing.T) {
+			g := newRig(t)
+			g.in.S.Facts.Layout = layout
+			unit, err := g.in.collectorUnit()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"EnvironmentFile=-" + g.in.hostEnvPath() + "\n", "ReadWritePaths=" + g.state + "\n"} {
+				if !strings.Contains(string(unit), want) {
+					t.Errorf("the unit for %s has no %q", g.state, want)
+				}
+			}
+			args := []string{"apply", "--user", "nobody", "--state", g.state}
+			if layout == 1 {
+				args = append(args, "--host-env", g.in.hostEnvPath())
+			}
+			if out := dryRoot(t, args...); !strings.Contains(out, "sha="+sha(unit)) {
+				t.Errorf("root.sh renders another unit than Go does:\n%s", out)
+			}
+		})
+	}
 	g := newRig(t)
-	unit, err := g.in.collectorUnit()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"EnvironmentFile=-" + g.state + "/host.env\n", "ReadWritePaths=" + g.state + "\n"} {
-		if !strings.Contains(string(unit), want) {
-			t.Errorf("the unit for %s has no %q", g.state, want)
-		}
-	}
+	g.in.S.given["state"] = Given{Value: DefaultStateDir}
 	shipped := g.read(filepath.Join("..", "..", "deploy/systemd/aacpanel-agent@.service"))
-	if got := string(renderUnit([]byte(shipped), DefaultStateDir, "EnvironmentFile=-%s/host.env", "ReadWritePaths=%s")); got != shipped {
+	if got := string(g.in.renderUnit([]byte(shipped))); got != shipped {
 		t.Error("the unit at the default place is not the shipped one byte for byte")
-	}
-	out := dryRoot(t, "apply", "--user", "nobody", "--state", g.state)
-	if !strings.Contains(out, "sha="+sha(unit)) {
-		t.Errorf("root.sh renders another unit than Go does:\n%s", out)
 	}
 }
 
@@ -524,6 +535,7 @@ func (g *rig) composeConfig(uid, gid int, execDir string) {
 	g.says([]string{"docker", "compose", "config", "--format", "json"},
 		`{"services":{"aacpanel":{"user":"`+strconv.Itoa(uid)+":"+strconv.Itoa(gid)+`","volumes":[`+
 			`{"type":"bind","source":"/var/lib/aacpanel","target":"/host-state"},`+
+			`{"type":"bind","source":"`+filepath.Dir(g.in.hostEnvPath())+`","target":"/host-config"},`+
 			`{"type":"bind","source":"`+execDir+`","target":"/run/aacpanel-exec"}]}}}`)
 }
 
@@ -622,7 +634,7 @@ func TestTheEnvFileCheckReadsWhomComposeRunsAs(t *testing.T) {
 // ---- S7 ----
 
 func (g *rig) goBuild(body string) []string {
-	bin := g.in.execPath()
+	bin := filepath.Join(g.home, "bin", "aacpanel-exec")
 	argv := []string{"go", "build", "-trimpath", "-buildvcs=false", "-o", bin + ".new", "./cmd/aacpanel-exec"}
 	g.says(argv, "")
 	g.m.Effects[Command(argv[0], argv[1:]...)] = Writes(bin+".new", body)

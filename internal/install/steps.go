@@ -62,11 +62,7 @@ func (in *Install) Steps() []*Step {
 	if in.nativeInstalls() {
 		steps = append(steps, in.claudeInstallStep())
 	}
-	steps = append(steps, in.envFileStep(), in.execBuildStep())
-	if in.f().Layout == 0 {
-		steps = append(steps, in.cctmStep())
-	}
-	steps = append(steps, in.execUnitStep(), in.codexTimerStep())
+	steps = append(steps, in.envFileStep(), in.execBuildStep(), in.cctmStep(), in.execUnitStep(), in.codexTimerStep())
 	if in.S.Has("gc") {
 		steps = append(steps, in.gcTimerStep())
 	} else if in.gcThere() {
@@ -108,7 +104,7 @@ func (in *Install) short(p string) string {
 // Place is what the undos of this install need to know.
 func (in *Install) Place() *Place { return &Place{Clone: in.clone(), User: in.user()} }
 
-func (in *Install) hostEnvPath() string { return filepath.Join(in.state(), "host.env") }
+func (in *Install) hostEnvPath() string { return in.S.hostEnvPath() }
 func (in *Install) stagedPath() string  { return filepath.Join(in.f().InstallDir, "host.env.staged") }
 func (in *Install) dotEnvPath() string  { return filepath.Join(in.clone(), ".env") }
 
@@ -219,9 +215,8 @@ func sha(raw []byte) string {
 
 // ---- S3: host.env ----
 
-// hostEnvHolds tells whether host.env in the state directory holds every
-// key of the answers with its value. A key there but empty is an answer; a
-// key missing is none.
+// hostEnvHolds tells whether host.env holds every key of the answers with
+// its value. A key there but empty is an answer; a key missing is none.
 func (in *Install) hostEnvHolds() bool {
 	raw, err := in.M.ReadFile(in.hostEnvPath())
 	if err != nil {
@@ -230,10 +225,17 @@ func (in *Install) hostEnvHolds() bool {
 	return len(changed(hostcfg.Parse(raw), in.S.HostEnv())) == 0
 }
 
-// stateIsMine tells whether the state directory is there and the person's:
-// then host.env is edited in place, without root.
-func (in *Install) stateIsMine() bool {
-	st, err := in.M.Stat(in.state())
+// stateIsMine tells whether the state directory is there and the person's.
+func (in *Install) stateIsMine() bool { return in.isMine(in.state()) }
+
+// hostEnvIsMine tells whether the directory of host.env is there and the
+// person's: then host.env is edited in place, without root. Layout 1 keeps
+// it among the person's configuration; before it, in the state directory
+// the root part makes.
+func (in *Install) hostEnvIsMine() bool { return in.isMine(filepath.Dir(in.hostEnvPath())) }
+
+func (in *Install) isMine(dir string) bool {
+	st, err := in.M.Stat(dir)
 	return err == nil && st.Mode.IsDir() && st.UID == in.uid()
 }
 
@@ -250,7 +252,7 @@ func (in *Install) hostEnvStep() *Step {
 				}
 			}
 			out := Edit(raw, changed(hostcfg.Parse(raw), vars), nil, nil)
-			if !in.stateIsMine() {
+			if !in.hostEnvIsMine() {
 				// The root part makes the directory and puts the file in it.
 				if err := r.Once(File, in.stagedPath(), "created"); err != nil {
 					return err
@@ -276,7 +278,7 @@ func (in *Install) hostEnvStep() *Step {
 		},
 		Verify: func(r *Run) error {
 			path := in.hostEnvPath()
-			if !in.stateIsMine() {
+			if !in.hostEnvIsMine() {
 				path = in.stagedPath()
 			}
 			raw, err := in.M.ReadFile(path)
@@ -294,30 +296,27 @@ func (in *Install) hostEnvStep() *Step {
 
 // ---- S4: the root part ----
 
-// collectorUnit is the collector's unit for the state directory, as root.sh
-// renders it. The system unit needs an explicit host path because its HOME
-// is not the installing account's.
+// collectorUnit is the collector's unit, as root.sh renders it: the
+// shipped file byte for byte at the default places.
 func (in *Install) collectorUnit() ([]byte, error) {
 	raw, err := in.M.ReadFile(filepath.Join(in.clone(), "deploy", "systemd", "aacpanel-agent@.service"))
 	if err != nil {
 		return nil, err
 	}
-	raw = renderUnit(raw, in.state(), "EnvironmentFile=-%s/host.env", "ReadWritePaths=%s")
-	if in.f().Layout == 1 {
-		raw = bytes.Replace(raw, []byte("EnvironmentFile="), []byte("Environment=AACP_STATE_DIR="+in.state()+"\nEnvironmentFile="), 1)
-	}
-	return raw, nil
+	return in.renderUnit(raw), nil
 }
 
-// renderUnit points the lines of a unit that name the state directory at
-// dir; systemd expands no variable in them.
-func renderUnit(raw []byte, dir string, forms ...string) []byte {
+// renderUnit points the lines of a unit that name the host description and
+// the state directory at their places. systemd expands no variable in them,
+// and in a system unit %h is root's home, so the path is written whole.
+func (in *Install) renderUnit(raw []byte) []byte {
 	lines := strings.Split(string(raw), "\n")
 	for i, l := range lines {
-		for _, form := range forms {
-			if l == fmt.Sprintf(form, DefaultStateDir) {
-				lines[i] = fmt.Sprintf(form, dir)
-			}
+		switch l {
+		case "EnvironmentFile=-" + filepath.Join(DefaultStateDir, "host.env"):
+			lines[i] = "EnvironmentFile=-" + in.hostEnvPath()
+		case "ReadWritePaths=" + DefaultStateDir:
+			lines[i] = "ReadWritePaths=" + in.state()
 		}
 	}
 	return []byte(strings.Join(lines, "\n"))
@@ -363,10 +362,8 @@ func (in *Install) rootSays() string {
 	if pkgs := in.S.Packages(); len(pkgs) > 0 {
 		parts = append(parts, "Installs "+strings.Join(pkgs, " ")+" with apt")
 	}
-	if !in.userState() {
-		parts = append(parts, "creates "+in.state()+" for "+in.user())
-	}
-	parts = append(parts, "installs the collector unit and enables linger. Nothing else runs as root.")
+	parts = append(parts, "creates "+in.state()+" for "+in.user(),
+		"installs the collector unit and enables linger. Nothing else runs as root.")
 	s := strings.Join(parts, ", ")
 	return strings.ToUpper(s[:1]) + s[1:]
 }
@@ -379,10 +376,7 @@ func (in *Install) rootStep() *Step {
 			began = r.clock().Now()
 			args := []string{"apply", "--user", in.user(), "--state", in.state()}
 			if in.f().Layout == 1 {
-				args = append(args, "--state-env")
-			}
-			if in.userState() {
-				args = append(args, "--user-state")
+				args = append(args, "--host-env", in.hostEnvPath())
 			}
 			if _, err := os.Stat(in.stagedPath()); err == nil {
 				args = append(args, "--staged", in.stagedPath())

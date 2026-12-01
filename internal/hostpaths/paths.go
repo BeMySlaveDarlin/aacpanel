@@ -80,32 +80,55 @@ func (p Paths) HostState() string {
 	if dir := p.get("AACP_STATE_DIR"); dir != "" {
 		return dir
 	}
-	if p.Layout() == 1 {
-		return filepath.Join(p.Root(), "host")
-	}
 	return DefaultHostState
 }
 
-func (p Paths) State() string {
-	if p.Layout() == 1 {
-		return filepath.Join(p.Root(), "state")
+// HostEnv is the host description. AACP_HOSTCFG names the file itself: the
+// container reads it from a mount of its own.
+func (p Paths) HostEnv() string {
+	if path := p.get("AACP_HOSTCFG"); path != "" {
+		return path
 	}
-	return p.persistentState("aacpanel")
+	if p.Layout() == 1 {
+		return filepath.Join(p.config("host"), "host.env")
+	}
+	return filepath.Join(p.HostState(), "host.env")
 }
 
-func (p Paths) Stream() string {
+// TLSAnswers are the installer's answers about the home-network certificate.
+func (p Paths) TLSAnswers() string {
 	if p.Layout() == 1 {
-		return filepath.Join(p.Root(), "stream")
+		return filepath.Join(p.config("tls"), "lan-tls.json")
 	}
-	return p.persistentState("aacpanel-stream")
+	return filepath.Join(p.legacyConfig(), "lan-tls.json")
 }
+
+// Lego is the ACME account and the certificates lego keeps for the home network.
+func (p Paths) Lego() string {
+	if p.Layout() == 1 {
+		return p.config("lego")
+	}
+	return filepath.Join(p.legacyConfig(), "lego")
+}
+
+// config is a directory of one consumer in the root. Only configuration
+// moves there: the container mounts the host description alone, and the
+// TLS answers and the ACME account never reach it.
+func (p Paths) config(consumer string) string {
+	return filepath.Join(p.Root(), "config", consumer)
+}
+
+func (p Paths) legacyConfig() string {
+	return filepath.Join(p.xdg("XDG_CONFIG_HOME", ".config"), "aacpanel")
+}
+
+func (p Paths) State() string { return p.persistentState("aacpanel") }
+
+func (p Paths) Stream() string { return p.persistentState("aacpanel-stream") }
 
 func (p Paths) Files() string {
 	if dir := p.get("AACP_FILES"); dir != "" {
 		return dir
-	}
-	if p.Layout() == 1 {
-		return filepath.Join(p.Root(), "files")
 	}
 	if base := p.get("XDG_DATA_HOME"); base != "" {
 		return filepath.Join(base, "aacpanel-exec", "files")
@@ -116,24 +139,11 @@ func (p Paths) Files() string {
 	return filepath.Join(p.xdg("XDG_DATA_HOME", ".local", "share"), "aacpanel-exec", "files")
 }
 
-func (p Paths) Config() string {
-	if p.Layout() == 1 {
-		return filepath.Join(p.Root(), "config")
-	}
-	return filepath.Join(p.xdg("XDG_CONFIG_HOME", ".config"), "aacpanel")
-}
-
 func (p Paths) Cache() string {
-	if p.Layout() == 1 {
-		return filepath.Join(p.Root(), "cache")
-	}
 	return filepath.Join(p.xdg("XDG_CACHE_HOME", ".cache"), "aacpanel")
 }
 
 func (p Paths) Install() string {
-	if p.Layout() == 1 {
-		return filepath.Join(p.Root(), "install")
-	}
 	return filepath.Join(p.xdg("XDG_STATE_HOME", ".local", "state"), "aacpanel-install")
 }
 
@@ -141,16 +151,10 @@ func (p Paths) InstallCache() string {
 	if dir := p.get("AACP_INSTALL_CACHE"); dir != "" {
 		return dir
 	}
-	if p.Layout() == 1 {
-		return filepath.Join(p.Root(), "cache", "install")
-	}
 	return filepath.Join(p.xdg("XDG_CACHE_HOME", ".cache"), "aacpanel-install")
 }
 
 func (p Paths) Executor() string {
-	if p.Layout() == 1 {
-		return filepath.Join(p.Root(), "bin", "aacpanel-exec")
-	}
 	return filepath.Join(p.get("HOME"), "bin", "aacpanel-exec")
 }
 
@@ -170,7 +174,9 @@ func HostState() string    { return New(os.Getenv).HostState() }
 func State() string        { return New(os.Getenv).State() }
 func Stream() string       { return New(os.Getenv).Stream() }
 func Files() string        { return New(os.Getenv).Files() }
-func Config() string       { return New(os.Getenv).Config() }
+func HostEnv() string      { return New(os.Getenv).HostEnv() }
+func TLSAnswers() string   { return New(os.Getenv).TLSAnswers() }
+func Lego() string         { return New(os.Getenv).Lego() }
 func Cache() string        { return New(os.Getenv).Cache() }
 func Install() string      { return New(os.Getenv).Install() }
 func InstallCache() string { return New(os.Getenv).InstallCache() }

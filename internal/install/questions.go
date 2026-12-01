@@ -294,8 +294,8 @@ func (s *Survey) thisMachine() []Question {
 
 	state := Question{
 		ID: "state", Tab: "State", Prompt: "Where does the panel keep its state?", Form: One,
-		Options: []Option{{Value: s.StateDir(), Source: "recommended",
-			Detail: "Recommended. The installer creates it for " + f.Account.Name + ", and the collector's unit points there."}},
+		Options: []Option{{Value: DefaultStateDir, Source: "recommended",
+			Detail: "Recommended. The root step creates it for " + f.Account.Name + ", and the collector's unit points there as written."}},
 		Own: typeOwn, Flag: "--state-dir", Check: checkPaths,
 		Writes: []Target{{HostEnvFile, hostcfg.StateDirEnv}, {DotEnvFile, hostcfg.StateDirEnv}},
 	}

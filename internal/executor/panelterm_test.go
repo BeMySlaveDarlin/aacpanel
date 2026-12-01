@@ -1001,6 +1001,8 @@ func TestCaptureResolvesActLogOnTheHost(t *testing.T) {
 			t.Setenv("HOME", home)
 			t.Setenv("AACP_ROOT", filepath.Join(home, "panel"))
 			t.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg"))
+			// The panel's root holds configuration only: the act logs stay
+			// with the executor's state in either layout.
 			state := filepath.Join(home, "xdg", "aacpanel")
 			if layout == 1 {
 				if err := os.MkdirAll(filepath.Join(home, "panel"), 0o700); err != nil {
@@ -1009,7 +1011,6 @@ func TestCaptureResolvesActLogOnTheHost(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(home, "panel", "layout"), []byte("1\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				state = filepath.Join(home, "panel", "state")
 			}
 			stub := newTmuxStub(t, nil, "the command output")
 			stub.reply("display-message", "1 0")

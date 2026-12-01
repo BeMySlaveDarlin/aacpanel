@@ -7,10 +7,12 @@
     "want": {
       "root": "${home}/.aacpanel",
       "host": "/var/lib/aacpanel",
+      "host_env": "/var/lib/aacpanel/host.env",
+      "tls_answers": "${home}/.config/aacpanel/lan-tls.json",
+      "lego": "${home}/.config/aacpanel/lego",
       "state": "${home}/.local/state/aacpanel",
       "stream": "${home}/.local/state/aacpanel-stream",
       "files": "${home}/.local/share/aacpanel-exec/files",
-      "config": "${home}/.config/aacpanel",
       "cache": "${home}/.cache/aacpanel",
       "install": "${home}/.local/state/aacpanel-install",
       "install_cache": "${home}/.cache/aacpanel-install",
@@ -30,10 +32,12 @@
     "want": {
       "root": "${home}/.aacpanel",
       "host": "/var/lib/aacpanel",
+      "host_env": "/var/lib/aacpanel/host.env",
+      "tls_answers": "${home}/xdg/config/aacpanel/lan-tls.json",
+      "lego": "${home}/xdg/config/aacpanel/lego",
       "state": "${home}/xdg/state/aacpanel",
       "stream": "${home}/xdg/state/aacpanel-stream",
       "files": "${home}/xdg/data/aacpanel-exec/files",
-      "config": "${home}/xdg/config/aacpanel",
       "cache": "${home}/xdg/cache/aacpanel",
       "install": "${home}/xdg/state/aacpanel-install",
       "install_cache": "${home}/xdg/cache/aacpanel-install",
@@ -54,10 +58,12 @@
     "want": {
       "root": "${home}/panel",
       "host": "/var/lib/aacpanel",
+      "host_env": "/var/lib/aacpanel/host.env",
+      "tls_answers": "${home}/xdg/config/aacpanel/lan-tls.json",
+      "lego": "${home}/xdg/config/aacpanel/lego",
       "state": "${home}/xdg/state/aacpanel",
       "stream": "${home}/xdg/state/aacpanel-stream",
       "files": "${home}/xdg/data/aacpanel-exec/files",
-      "config": "${home}/xdg/config/aacpanel",
       "cache": "${home}/xdg/cache/aacpanel",
       "install": "${home}/xdg/state/aacpanel-install",
       "install_cache": "${home}/xdg/cache/aacpanel-install",
@@ -81,13 +87,37 @@
     "want": {
       "root": "${home}/panel",
       "host": "${home}/custom/host",
+      "host_env": "${home}/custom/host/host.env",
+      "tls_answers": "${home}/xdg/config/aacpanel/lan-tls.json",
+      "lego": "${home}/xdg/config/aacpanel/lego",
       "state": "${home}/xdg/state/aacpanel",
       "stream": "${home}/xdg/state/aacpanel-stream",
       "files": "${home}/custom/files",
-      "config": "${home}/xdg/config/aacpanel",
       "cache": "${home}/xdg/cache/aacpanel",
       "install": "${home}/xdg/state/aacpanel-install",
       "install_cache": "${home}/custom/install-cache",
+      "executor": "${home}/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "legacy_explicit_description",
+    "env": {
+      "AACP_HOSTCFG": "${home}/custom/description/host.env"
+    },
+    "marker": null,
+    "layout": 0,
+    "want": {
+      "root": "${home}/.aacpanel",
+      "host": "/var/lib/aacpanel",
+      "host_env": "${home}/custom/description/host.env",
+      "tls_answers": "${home}/.config/aacpanel/lan-tls.json",
+      "lego": "${home}/.config/aacpanel/lego",
+      "state": "${home}/.local/state/aacpanel",
+      "stream": "${home}/.local/state/aacpanel-stream",
+      "files": "${home}/.local/share/aacpanel-exec/files",
+      "cache": "${home}/.cache/aacpanel",
+      "install": "${home}/.local/state/aacpanel-install",
+      "install_cache": "${home}/.cache/aacpanel-install",
       "executor": "${home}/bin/aacpanel-exec"
     }
   },
@@ -98,15 +128,17 @@
     "layout": 1,
     "want": {
       "root": "${home}/.aacpanel",
-      "host": "${home}/.aacpanel/host",
-      "state": "${home}/.aacpanel/state",
-      "stream": "${home}/.aacpanel/stream",
-      "files": "${home}/.aacpanel/files",
-      "config": "${home}/.aacpanel/config",
-      "cache": "${home}/.aacpanel/cache",
-      "install": "${home}/.aacpanel/install",
-      "install_cache": "${home}/.aacpanel/cache/install",
-      "executor": "${home}/.aacpanel/bin/aacpanel-exec"
+      "host": "/var/lib/aacpanel",
+      "host_env": "${home}/.aacpanel/config/host/host.env",
+      "tls_answers": "${home}/.aacpanel/config/tls/lan-tls.json",
+      "lego": "${home}/.aacpanel/config/lego",
+      "state": "${home}/.local/state/aacpanel",
+      "stream": "${home}/.local/state/aacpanel-stream",
+      "files": "${home}/.local/share/aacpanel-exec/files",
+      "cache": "${home}/.cache/aacpanel",
+      "install": "${home}/.local/state/aacpanel-install",
+      "install_cache": "${home}/.cache/aacpanel-install",
+      "executor": "${home}/bin/aacpanel-exec"
     }
   },
   {
@@ -122,15 +154,17 @@
     "layout": 1,
     "want": {
       "root": "${home}/panel",
-      "host": "${home}/panel/host",
-      "state": "${home}/panel/state",
-      "stream": "${home}/panel/stream",
-      "files": "${home}/panel/files",
-      "config": "${home}/panel/config",
-      "cache": "${home}/panel/cache",
-      "install": "${home}/panel/install",
-      "install_cache": "${home}/panel/cache/install",
-      "executor": "${home}/panel/bin/aacpanel-exec"
+      "host": "/var/lib/aacpanel",
+      "host_env": "${home}/panel/config/host/host.env",
+      "tls_answers": "${home}/panel/config/tls/lan-tls.json",
+      "lego": "${home}/panel/config/lego",
+      "state": "${home}/xdg/state/aacpanel",
+      "stream": "${home}/xdg/state/aacpanel-stream",
+      "files": "${home}/xdg/data/aacpanel-exec/files",
+      "cache": "${home}/xdg/cache/aacpanel",
+      "install": "${home}/xdg/state/aacpanel-install",
+      "install_cache": "${home}/xdg/cache/aacpanel-install",
+      "executor": "${home}/bin/aacpanel-exec"
     }
   },
   {
@@ -150,14 +184,38 @@
     "want": {
       "root": "${home}/panel",
       "host": "${home}/custom/host",
-      "state": "${home}/panel/state",
-      "stream": "${home}/panel/stream",
+      "host_env": "${home}/panel/config/host/host.env",
+      "tls_answers": "${home}/panel/config/tls/lan-tls.json",
+      "lego": "${home}/panel/config/lego",
+      "state": "${home}/xdg/state/aacpanel",
+      "stream": "${home}/xdg/state/aacpanel-stream",
       "files": "${home}/custom/files",
-      "config": "${home}/panel/config",
-      "cache": "${home}/panel/cache",
-      "install": "${home}/panel/install",
+      "cache": "${home}/xdg/cache/aacpanel",
+      "install": "${home}/xdg/state/aacpanel-install",
       "install_cache": "${home}/custom/install-cache",
-      "executor": "${home}/panel/bin/aacpanel-exec"
+      "executor": "${home}/bin/aacpanel-exec"
+    }
+  },
+  {
+    "name": "unified_explicit_description",
+    "env": {
+      "AACP_HOSTCFG": "${home}/custom/description/host.env"
+    },
+    "marker": "1\n",
+    "layout": 1,
+    "want": {
+      "root": "${home}/.aacpanel",
+      "host": "/var/lib/aacpanel",
+      "host_env": "${home}/custom/description/host.env",
+      "tls_answers": "${home}/.aacpanel/config/tls/lan-tls.json",
+      "lego": "${home}/.aacpanel/config/lego",
+      "state": "${home}/.local/state/aacpanel",
+      "stream": "${home}/.local/state/aacpanel-stream",
+      "files": "${home}/.local/share/aacpanel-exec/files",
+      "cache": "${home}/.cache/aacpanel",
+      "install": "${home}/.local/state/aacpanel-install",
+      "install_cache": "${home}/.cache/aacpanel-install",
+      "executor": "${home}/bin/aacpanel-exec"
     }
   },
   {
@@ -170,10 +228,12 @@
     "want": {
       "root": "${home}/panel",
       "host": "/var/lib/aacpanel",
+      "host_env": "/var/lib/aacpanel/host.env",
+      "tls_answers": "${home}/.config/aacpanel/lan-tls.json",
+      "lego": "${home}/.config/aacpanel/lego",
       "state": "${home}/.local/state/aacpanel",
       "stream": "${home}/.local/state/aacpanel-stream",
       "files": "${home}/.local/share/aacpanel-exec/files",
-      "config": "${home}/.config/aacpanel",
       "cache": "${home}/.cache/aacpanel",
       "install": "${home}/.local/state/aacpanel-install",
       "install_cache": "${home}/.cache/aacpanel-install",
@@ -190,10 +250,12 @@
     "want": {
       "root": "${home}/panel",
       "host": "/var/lib/aacpanel",
+      "host_env": "/var/lib/aacpanel/host.env",
+      "tls_answers": "${home}/.config/aacpanel/lan-tls.json",
+      "lego": "${home}/.config/aacpanel/lego",
       "state": "${home}/.local/state/aacpanel",
       "stream": "${home}/.local/state/aacpanel-stream",
       "files": "${home}/.local/share/aacpanel-exec/files",
-      "config": "${home}/.config/aacpanel",
       "cache": "${home}/.cache/aacpanel",
       "install": "${home}/.local/state/aacpanel-install",
       "install_cache": "${home}/.cache/aacpanel-install",
@@ -210,10 +272,12 @@
     "want": {
       "root": "${home}/panel",
       "host": "/var/lib/aacpanel",
+      "host_env": "/var/lib/aacpanel/host.env",
+      "tls_answers": "${home}/.config/aacpanel/lan-tls.json",
+      "lego": "${home}/.config/aacpanel/lego",
       "state": "${home}/.local/state/aacpanel",
       "stream": "${home}/.local/state/aacpanel-stream",
       "files": "${home}/.local/share/aacpanel-exec/files",
-      "config": "${home}/.config/aacpanel",
       "cache": "${home}/.cache/aacpanel",
       "install": "${home}/.local/state/aacpanel-install",
       "install_cache": "${home}/.cache/aacpanel-install",

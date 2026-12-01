@@ -60,8 +60,9 @@ class Layouts(PathEnvironment):
                         pathlib.Path(paths.root(), "layout").write_text(case["marker"], encoding="utf-8")
                     self.assertEqual(paths.layout(), case["layout"])
                     got = {"root": paths.root(), "host": paths.state_dir(),
-                           "state": paths.executor_state_dir(), "stream": paths.stream_dir(),
-                           "files": paths.files_dir(), "config": paths.config_dir(),
+                           "host_env": paths.host_env(), "tls_answers": paths.tls_answers(),
+                           "lego": paths.lego_dir(), "state": paths.executor_state_dir(),
+                           "stream": paths.stream_dir(), "files": paths.files_dir(),
                            "cache": paths.cache_dir(), "install": paths.install_dir(),
                            "install_cache": paths.install_cache_dir(), "executor": paths.executor()}
                     want = {k: expand(v) for k, v in case["want"].items()}
@@ -77,6 +78,14 @@ class Layouts(PathEnvironment):
                     self.assertEqual(artifacts.secrets_dir(), os.path.join(want["state"], "secrets"))
                     self.assertEqual(uploads.files_dir(), want["files"])
 
+    def test_brief_guide_stays_outside_the_root(self):
+        legacy = paths.brief_guide()
+        os.makedirs(paths.root())
+        pathlib.Path(paths.root(), "layout").write_text("1\n", encoding="utf-8")
+        self.assertEqual(paths.layout(), 1)
+        self.assertEqual(paths.brief_guide(), legacy)
+        self.assertEqual(legacy, os.path.join(self.home, ".config", "aacpanel", "brief-guide.md"))
+
     def test_directory_is_not_a_marker(self):
         os.makedirs(os.path.join(paths.root(), "layout"))
         self.assertEqual(paths.layout(), 0)
@@ -86,7 +95,10 @@ class Layouts(PathEnvironment):
         paths.executor_state_dir()
         paths.stream_dir()
         paths.files_dir()
-        paths.config_dir()
+        paths.host_env()
+        paths.tls_answers()
+        paths.lego_dir()
+        paths.brief_guide()
         paths.cache_dir()
         paths.install_dir()
         paths.install_cache_dir()

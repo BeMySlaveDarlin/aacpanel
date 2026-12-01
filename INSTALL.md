@@ -18,9 +18,12 @@ machine where the installer stopped or does not run at all.
 
 The notation below: `<clone>` is where the repository is cloned, `<user>` is
 your unix user (`id -un`), `<home>` is the home directory, `<uid>`/`<gid>` are
-`id -u` and `id -g`, `<state>` is the state directory, `<home>/.aacpanel/host` by
-default, and `<install>` is the installer's own directory,
-`<home>/.aacpanel/install`.
+`id -u` and `id -g`, `<state>` is the state directory, `/var/lib/aacpanel` by
+default, `<hostenv>` is the machine description,
+`<home>/.aacpanel/config/host/host.env` on a fresh install and
+`<state>/host.env` on one without the panel's configuration directory, and
+`<install>` is the installer's own directory,
+`${XDG_STATE_HOME:-~/.local/state}/aacpanel-install`.
 
 ---
 
@@ -34,9 +37,9 @@ default, and `<install>` is the installer's own directory,
 | `aacpanel-db` | container, Postgres | the service will not come up |
 | `aacpanel-socket-proxy` | container | the container tree is empty |
 | `aacpanel-agent` | systemd system unit, python from the working tree | every screen is empty |
-| `aacpanel-exec` | systemd user unit, the Go binary `<home>/.aacpanel/bin/aacpanel-exec` | the panel only shows, not a single button |
+| `aacpanel-exec` | systemd user unit, the Go binary `<home>/bin/aacpanel-exec` | the panel only shows, not a single button |
 
-Smaller traces: the machine description `<state>/host.env`, the secrets in the
+Smaller traces: the machine description `<hostenv>`, the secrets in the
 clone's `.env`, the question hook, the status line, the parts of the kit you
 choose and `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` in the `settings.json` of
 every claude account, the panel's MCP server in every account, the hooks codex
@@ -44,7 +47,8 @@ runs as well in the `hooks.json` of every codex home, their trust and the
 panel's MCP server with the approvals of its tools in its `config.toml`, the
 user units `aacpanel-codex-update.timer` and `aacpanel-codex-update.service`,
 which update the standalone codex every six hours, linger for your user, the
-executor's state in `<home>/.aacpanel/state` and `<home>/.aacpanel/stream`.
+executor's state in `<home>/.local/state/aacpanel` and
+`<home>/.local/state/aacpanel-stream`.
 
 On request, with the kit: the weekly cleanup of docker, the user units
 `aacpanel-docker-gc.timer` and `aacpanel-docker-gc.service`. Where the machine
@@ -53,32 +57,32 @@ has no claude and you agree: claude itself, by Anthropic's native installer, in
 
 The installer's own: the manifest, the journals and the copies of the files it
 changed in `<install>`, and the Go it builds itself and the executor with in
-`~/.aacpanel/cache/install`.
+`${XDG_CACHE_HOME:-~/.cache}/aacpanel-install`.
 
-Persistent panel files stay under `~/.aacpanel`:
+The panel's configuration lives in `<home>/.aacpanel` (`AACP_ROOT` names
+another place), private to you, a directory to each consumer:
 
-| Directory | Contents |
-|---|---|
-| `bin/` | the executor binary |
-| `host/` | `host.env`, the collector's snapshots and sockets |
-| `state/`, `stream/` | executor and session state |
-| `files/` | uploads and files sent through the panel |
-| `config/` | `lan-tls.json` and lego account files and certificates |
-| `cache/` | disposable probe and installer build files |
-| `install/` | manifest, journals and backups |
+| Directory | Holds | In the container |
+|---|---|---|
+| `config/host/` | `host.env`, the machine description | alone, read-only |
+| `config/tls/` | `lan-tls.json`, the answers about the home-network certificate | never |
+| `config/lego/` | lego's ACME account and certificates | the certificates only, through `AACP_TLS_DIR` |
 
-The installer creates these directories as you and then writes `layout` with
-version `1`, before starting either host process. Runtime sockets stay in
-`/run/user/<uid>`; the container mounts only `host/`, the executor's runtime
-directory and the certificate directory, never the whole panel directory.
-Installations with the legacy layout keep their paths until migrated.
+The installer makes these directories and then writes `layout` with `1` beside
+them, before the collector or the executor starts: a process finds the
+configuration by that marker. Nothing else goes there — the state directory,
+the executor's state, the files from the phone, the caches, `<install>` and
+the binary stay where they are above. An install made before the panel's
+configuration directory has no marker and keeps the machine description in
+`<state>` and its TLS files in `~/.config/aacpanel` until its configuration
+moves.
 
 ## Before you run it
 
 **The clone stays where it is, for good.** The collector runs straight from the
 tree, and its path is written into the machine description: moving the
 directory is a reinstall. The hooks of claude and codex do not run from it:
-each runs `<home>/.aacpanel/bin/aacpanel-exec hook <name>`, the executor the install
+each runs `<home>/bin/aacpanel-exec hook <name>`, the executor the install
 builds from the tree. The clone has to belong to you, lie on a disk and not on
 tmpfs, and its path takes no spaces or quotes — unit files cannot carry them.
 
@@ -86,8 +90,7 @@ tmpfs, and its path takes no spaces or quotes — unit files cannot carry them.
 executor refuses to run as root, and the panel's container runs under your uid.
 
 **One step runs as root**, in one sudo: the apt packages the machine lacks, the
-collector's unit and linger. State inside `~/.aacpanel` is created as you before
-that step; a custom state directory outside the root is created by the root step. The installer shows the
+state directory, the collector's unit and linger. The installer shows the
 command and what it does before asking, and the whole of it is one file to read,
 `deploy/install/root.sh`. sudo asks for its password at the terminal. Without
 sudo rights of your own, answer No at the root command: the run stops with the
@@ -241,12 +244,13 @@ plan into `<install>/plan.txt` and quits:
 ╭─ Install plan ───────────────────────────────────────────────────────────────╮
 │ As root — one sudo                                                           │
 │   · apt install tmux                                                     new │
+│   · /var/lib/aacpanel, owner dev                                         new │
 │   · aacpanel-agent@.service, enabled for dev                             new │
 │   · linger for dev                                                       new │
 │ As you                                                                       │
-│   · ~/.aacpanel: panel directories and layout marker                     new │
-│   · ~/.aacpanel/host/host.env                                            new │
-│   · ~/.aacpanel/bin/aacpanel-exec, built with the installer's Go         new │
+│   · ~/.aacpanel: the panel's configuration and the layout marker         new │
+│   · ~/.aacpanel/config/host/host.env                                     new │
+│   · ~/bin/aacpanel-exec, built with the installer's Go                   new │
 │   · aacpanel-codex-update.timer, every six hours                         new │
 │   · aacpanel-exec.service, user unit                                     new │
 │   · ~/aacpanel/.env                                                      new │
@@ -262,7 +266,7 @@ plan into `<install>/plan.txt` and quits:
 │   · 4 hooks, trusted · 19 tools approved                                     │
 │ Values                                                                       │
 │   host lab (hostname) · home session lab (host name)                         │
-│   state ~/.aacpanel/host (recommended) · projects under ~/code (found)       │
+│   state /var/lib/aacpanel (recommended) · projects under ~/code (found)      │
 │   …                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
@@ -278,11 +282,12 @@ back:
 
 ```
 ╭─ Root command ───────────────────────────────────────────────────────────────╮
-│ sudo bash /home/dev/aacpanel/deploy/install/root.sh apply --user dev         │
-│ --state /home/dev/.aacpanel/host --state-env --user-state --package tmux     │
+│ sudo bash /home/dev/aacpanel/deploy/install/root.sh apply --user dev --state │
+│ /var/lib/aacpanel --host-env /home/dev/.aacpanel/config/host/host.env        │
+│ --package tmux                                                               │
 │                                                                              │
-│ Installs tmux with apt, installs the collector unit and enables linger.      │
-│ Nothing else runs as root.                                                   │
+│ Installs tmux with apt, creates /var/lib/aacpanel for dev, installs the      │
+│ collector unit and enables linger. Nothing else runs as root.                │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
  Do you want to run it?
@@ -320,7 +325,7 @@ it, the last lines of the command and the journal of the run:
        120 s: docker compose logs aacpanel
      A wrong AACP_BIND in .env keeps the address from answering.
      …
-     the full output is in ~/.aacpanel/install/log/20260102-140211-install.log
+     the full output is in ~/.local/state/aacpanel-install/log/20260102-140211-install.log
 
 ⏺ Stopped
   ⎿  Fix it and run ./install.sh again — finished steps are skipped.
@@ -489,7 +494,7 @@ uninstall takes out with it.
 
 A run started with `--ignore-user-config` reads no `config.toml` and gets the
 server only from its own command line:
-`-c 'mcp_servers.aacpanel.command="<home>/.aacpanel/bin/aacpanel-exec"' -c 'mcp_servers.aacpanel.args=["-mcp"]'`.
+`-c 'mcp_servers.aacpanel.command="<home>/bin/aacpanel-exec"' -c 'mcp_servers.aacpanel.args=["-mcp"]'`.
 
 **`./install.sh check [--session]`** walks the chain the panel works through, a
 line a link: `/healthz` on the panel's address and on the local listener, the
@@ -523,21 +528,24 @@ claude and codex first, while the executor their hooks run is there; your
 units; the executor;
 the stack with its images; the part as root in one sudo, with linger last of
 what goes through systemd — and only when the installer turned it on; the data
-you chose, the caches; and `~/.aacpanel` with the installer's manifest last of
-all. A
+you chose, the caches; and last of all the panel's configuration
+`<home>/.aacpanel`, whole, and the installer's own directory. The configuration
+goes with the machine description, the TLS answers and lego's account and
+certificates in it, and only when it holds the `layout` marker and is neither
+the home nor above it — an `AACP_ROOT` pointed at the home is left with a line
+of the report, and walked back like any other place. A
 `settings.json` the installer wrote and
 nobody touched since goes back byte for byte; one changed since loses the
-panel's lines and keeps the rest. The entire `~/.aacpanel` directory is removed, including snapshots, session
-state, uploaded files and managed certificates. Docker volumes and the clone's
-`.env` stay unless chosen; those deletions require the host name:
+panel's lines and keeps the rest. The data stays unless you choose it, and data
+goes only after you type the host name:
 
 | Flag | Data |
 |---|---|
 | `--purge-db` | the database volume: the map, the journal, the enrolled devices; the tailnet node's keys with it |
-| `--purge-state` | for the legacy layout or a custom path, the state directory: the collector's snapshot, the questions of sessions, the index of conversations |
+| `--purge-state` | the state directory: the collector's snapshot, the questions of sessions, the index of conversations |
 | `--purge-env` | the clone's `.env`: the secrets — without it a volume kept does not open |
-| `--purge-files` | files outside `~/.aacpanel` that a phone sent to sessions |
-| `--purge-exec` | for the legacy layout, the executor's and the stream's state: the guards of the map, the checklists, the answers to permissions |
+| `--purge-files` | the files a phone sent to sessions |
+| `--purge-exec` | the executor's and the stream's state: the guards of the map, the checklists, the answers to permissions |
 | `--purge-data` | all of the above |
 
 `--yes` removes without the question, and with it the `--purge` flags need no
@@ -621,7 +629,7 @@ whatever a command echoes back of one is cut out.
 | the panel does not open | `docker compose logs aacpanel`, `docker compose ps` |
 | the screens are empty, "the collector is not writing" | `journalctl -u "aacpanel-agent@$USER" -f`; most often a wrong `AACP_REPO` |
 | "the executor is unavailable" | `journalctl --user -u aacpanel-exec -f`; linger; the socket must belong to the uid from `AACP_UID` |
-| the panel is down and a session on the stream is needed | `~/.aacpanel/bin/aacpanel-exec -sessions` names the sessions on the stream, `~/.aacpanel/bin/aacpanel-exec -console <name>` moves one into tmux under the same account, then `tmux attach -t <name>`; the holders outlive a restart of the executor |
+| the panel is down and a session on the stream is needed | `~/bin/aacpanel-exec -sessions` names the sessions on the stream, `~/bin/aacpanel-exec -console <name>` moves one into tmux under the same account, then `tmux attach -t <name>`; the holders outlive a restart of the executor |
 | the token is accepted, but the sign-in screen comes back empty | a cookie with `Secure` was dropped over http: an address without a certificate needs `AACP_SECURE=0` |
 | the "cookie without Secure" chip in the header | the panel is opened over https while `AACP_SECURE=0` stayed: remove the line and recreate the container |
 | a session opens without a window | an empty `AACP_TERMINAL` or a machine without `DISPLAY`; the button in the conversation header opens a window where there are graphics |
@@ -667,7 +675,7 @@ know — `created`, `adopted`, `by-installer`, `data`, `sha=<sha256>`,
 `orig=<copy>`. The first line is the directory itself:
 
 ```
-manifest	dir	/home/dev/.aacpanel/install	created
+manifest	dir	/home/dev/.local/state/aacpanel-install	created
 ```
 
 A file that was there before is copied into `<install>/backups/` first, named
@@ -709,13 +717,13 @@ up on: there docker and its compose plugin come from `download.docker.com`.
 default `GOTOOLCHAIN=auto` the first build downloads the toolchain it needs;
 with `GOTOOLCHAIN=local` it fails complaining about the version. `./install.sh
 plan` downloads that very Go into
-`~/.aacpanel/cache/install/go<version>/bin/go` and changes
+`${XDG_CACHE_HOME:-~/.cache}/aacpanel-install/go<version>/bin/go` and changes
 nothing else, on any machine where it runs.
 
 ## S2. The answers
 
 Every answer lands in one of three places: the machine description
-`<state>/host.env`, the clone's `.env`, or claude's settings. The installer
+`<hostenv>`, the clone's `.env`, or claude's settings. The installer
 takes the first option of each question unless told otherwise; where that
 option comes from is what to do by hand as well. A key that is there with an
 empty value and a key that is not there are different answers: `AACP_TERMINAL=`
@@ -738,7 +746,7 @@ answer; or change only how the panel is reached. Its answers come from the
   fullest checked; with none of them, the home directory itself.
   `AACP_PROJECT_ROOTS`, the roots joined by `:`, and `AACP_PROJECT_SCAN`, the
   same without the home directory, which is never walked whole.
-- *Where does the panel keep its state?* — `~/.aacpanel/host`.
+- *Where does the panel keep its state?* — `/var/lib/aacpanel`.
   `AACP_STATE_DIR`, in `host.env` and in `.env`.
 
 **Session windows** — the terminal, the start and the display only where there
@@ -864,39 +872,46 @@ hooks on one event give two stamps in every message.
 - *Which projects go into the group?* — the projects under the roots, those
   claude opened in the last two weeks checked.
 
-## Panel directories
+## S2a. `layout` — Panel configuration
 
-For a fresh install, create the directories as the installing user, then
-publish the layout marker before S3 or any process start. The root stays 0700
-even when the home directory is public:
+A fresh install only; an install made before it keeps its configuration where
+it is. An `AACP_ROOT` that names the home or a directory above it, symlinks
+resolved, is refused — by the check of the machine and again by the step,
+before anything is made there: unset it, or point it at a directory of its own.
 
-```bash
-install -d -m 0700 ~/.aacpanel
-mkdir -p ~/.aacpanel/{bin,host,state,stream,files,config,cache,install}
-printf '1\n' > ~/.aacpanel/layout
-chmod 600 ~/.aacpanel/layout
-```
+- **Done when** `<home>/.aacpanel` and its `config/host`, `config/tls` and
+  `config/lego` are directories of yours with mode 0700, and `layout` there
+  reads `1`.
+- **Do.** As you, the directories first and the marker last — the marker sends
+  every process to them:
 
-The installer records created directories and the marker in its manifest. A
-custom state directory outside this root is created in S4, with its host
-description staged in S3.
+  ```bash
+  install -d -m 0700 ~/.aacpanel ~/.aacpanel/config/host ~/.aacpanel/config/tls ~/.aacpanel/config/lego
+  printf '1\n' > ~/.aacpanel/layout && chmod 600 ~/.aacpanel/layout
+  ```
+
+- **Check.** `stat -c '%a %U' ~/.aacpanel ~/.aacpanel/config/*` says `700` and
+  you for each.
+- **Manifest.** `layout	dir	<dir>	created` for each directory made, then
+  `layout	file	<home>/.aacpanel/layout	created`.
 
 ## S3. `hostenv` — Host description
 
 The one file all three processes read at startup: the service in its container,
 the collector and the executor.
 
-- **Done when** `<state>/host.env` holds every key of the answers with its value.
+- **Done when** `<hostenv>` holds every key of the answers with its value.
 - **Do.** Start from the commented template `deploy/host.env.example` and fill
   in the answers of S2, plus two keys the machine gives: `AACP_REPO=<clone>` —
   the collector starts from there — and `AACP_UNIX_USER=<user>`. A key is set
   on its own line, the live one or where the template has it commented out;
-  never two lines for one key. Where the state directory is yours already, write
-  the file in place. Where it is not there yet, keep it aside for S4:
+  never two lines for one key. Where the directory of `<hostenv>` is yours
+  already — `config/host` of S2a, or a state directory of an earlier install —
+  write the file in place. Where it is not there yet, keep it aside for S4:
   the installer writes it to `<install>/host.env.staged`.
 - **Check.** Every key of the answers is in the file, and `AACP_TERMINAL` is
   there even when empty.
-- **Manifest.** `hostenv	file	<state>/host.env	created`, or `orig=<copy>` for
+- **Manifest.** `hostenv	file	<hostenv>	created`, or `orig=<copy>` for
   a file that was there; for a staged file,
   `hostenv	file	<install>/host.env.staged	created`.
 
@@ -974,27 +989,24 @@ whole. By the script, which prints a manifest line before every change:
 
 ```bash
 sudo bash <clone>/deploy/install/root.sh apply --user <user> --state <state> \
-  --state-env --user-state --package tmux
-bash <clone>/deploy/install/root.sh apply --user <user> --state <state> --state-env --user-state --dry-run   # what it would do, without root
+  --host-env <hostenv> --package tmux
+bash <clone>/deploy/install/root.sh apply --user <user> --dry-run   # what it would do, without root
 ```
 
 `--package` takes only `tmux`, `curl`, `docker.io`, `docker-compose-v2`,
 `docker-compose-plugin` and `docker-compose` — curl for claude's native
-installer on a machine with neither curl nor wget. `--user-state` requires the
-state directory created as you inside the panel root. For a custom state
-outside the root, omit `--user-state` and pass `--staged <install>/host.env.staged`.
-`--state-env` pins the absolute state directory in the collector's environment
-for layout 1, whether inside or outside the root. The legacy layout omits both
-flags and uses `--staged` when S3 staged the file. Or the same by hand, as root:
+installer on a machine with neither curl nor wget; `--host-env` only when the
+description is not `<state>/host.env`; `--staged <install>/host.env.staged`
+only when S3 staged the file. Or the same by hand, as root:
 
 | | Done when | Do | Check | Manifest |
 |---|---|---|---|---|
 | a. packages | `dpkg-query -W -f='${Status}' <pkg>` says `install ok installed` | `apt-get install -y --no-install-recommends <pkg>…`; on "Unable to locate", `apt-get update` first | `command -v <name>` | `root	pkg	<pkg>	by-installer` |
 | b. the docker group | `id -nG <user>` holds `docker` | only when docker was installed now: `usermod -aG docker <user>`; the rest of the work reaches docker as `sg docker -c '…'` until the next login | `id -nG <user>` | `root	group	docker <user>	by-installer` |
-| c. the state directory | it is there and belongs to `<uid>` | `--user-state` checks the directory already created as you. For external state and the legacy layout, root creates it with `install -d -m 0755 -o <uid> -g <gid> <state>`. A directory that belongs to another user is left as it is — it is another install's: `chown -R` it only with the person's word | a file can be written into it as `<user>` | `root	dir	<state>	created` |
-| d. the machine description | `<state>/host.env` is the file of S3 | `install -m 0644 -o <uid> -g <gid> <install>/host.env.staged <state>/host.env` | the keys are there | `root	file	<state>/host.env	created`, or `replaced` |
+| c. the state directory | it is there and belongs to `<uid>` | typed as you, so that the ids are yours: `sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" <state>`. A directory that belongs to another user is left as it is — it is another install's: `chown -R` it only with the person's word | a file can be written into it as `<user>` | `root	dir	<state>	created` |
+| d. the machine description | `<hostenv>` is the file of S3 | only when S3 staged it: `install -m 0644 -o <uid> -g <gid> <install>/host.env.staged <hostenv>` | the keys are there | `root	file	<hostenv>	created`, or `replaced` |
 | e. linger | `/var/lib/systemd/linger/<user>` exists | `loginctl enable-linger <user>` | the file is there | `root	linger	<user>	by-installer` — only when it was not on |
-| f. the collector's unit | `/etc/systemd/system/aacpanel-agent@.service` is the shipped one | `install -m 0644 deploy/systemd/aacpanel-agent@.service /etc/systemd/system/`, then `systemctl daemon-reload`. Render `EnvironmentFile=-<state>/host.env` and `ReadWritePaths=<state>` with absolute paths, plus `Environment=AACP_STATE_DIR=<state>` for the new layout; system units cannot resolve the installing user's home from `%h` | `systemctl cat aacpanel-agent@<user>` | `root	sysunit	/etc/systemd/system/aacpanel-agent@.service	created sha=<sha256 of the file>` |
+| f. the collector's unit | `/etc/systemd/system/aacpanel-agent@.service` is the shipped one | `install -m 0644 deploy/systemd/aacpanel-agent@.service /etc/systemd/system/`, then `systemctl daemon-reload`. For a description or a state directory other than the default, change two lines of the installed file and nothing else: `EnvironmentFile=-<hostenv>` and `ReadWritePaths=<state>`, both whole — systemd expands no variable in them, and `%h` of a system unit is root's home | `systemctl cat aacpanel-agent@<user>` | `root	sysunit	/etc/systemd/system/aacpanel-agent@.service	created sha=<sha256 of the file>` |
 | g. the collector | `systemctl is-enabled` and `is-active` | `systemctl enable --now aacpanel-agent@<user>.service` | `is-active`, and `<state>/state.json` fresh within 30 seconds | `root	enabled	system aacpanel-agent@<user>.service	by-installer` |
 
 Linger comes before the first `systemctl --user` of the next step: it is what
@@ -1063,6 +1075,7 @@ and under sudo it would land in root's.
   | `AACP_UID`, `AACP_GID` | `<uid>` and `<gid>`: the service runs under them, and they must match the owner of the executor's socket |
   | `AACP_EXEC_DIR` | `/run/user/<uid>/aacpanel-exec` |
   | `AACP_STATE_DIR` | `<state>`: compose does not read the machine description |
+  | `AACP_HOSTCFG_DIR` | only on a fresh install: `<home>/.aacpanel/config/host`, the directory compose mounts the description from; without it, `<state>` |
   | `AACP_RP_ID`, `AACP_RP_ORIGINS` | the home of the passkeys: `localhost` and `http://localhost:8776`; with a domain, `<domain>` and `https://<domain>`; with Tailscale and no domain, set in S11 |
   | `AACP_LAN_PORT` | only when 8443 is taken: a free port of 18443–18499 |
 
@@ -1080,9 +1093,9 @@ and under sudo it would land in root's.
   A way in that is turned off takes its keys back to the template: the line
   returns to its commented form.
 - **Check.** `stat -c %a .env` says `600`; `docker compose config --format json`
-  runs the service as `<uid>:<gid>` and mounts `/run/user/<uid>/aacpanel-exec`
-  as `/run/aacpanel-exec`. Its output carries the secrets: read the two fields,
-  keep nothing of it.
+  runs the service as `<uid>:<gid>`, mounts `/run/user/<uid>/aacpanel-exec`
+  as `/run/aacpanel-exec` and the directory of `<hostenv>` as `/host-config`.
+  Its output carries the secrets: read those fields, keep nothing of it.
 - **Manifest.** `envfile	file	<clone>/.env	created data`, then a line a
   secret made: `envfile	envkey	AACP_SECRET	generated`,
   `envfile	envkey	AACP_DB_PASSWORD	generated`, and `AACP_TOKEN` when it was.
@@ -1167,27 +1180,31 @@ The service travels as an image, the executor as a binary built on the machine.
 Built from another tree than the image, it answers the panel with "unknown
 action" while the button is alive.
 
-- **Done when** a build of this tree comes out the same as `<home>/.aacpanel/bin/aacpanel-exec`:
+- **Done when** a build of this tree comes out the same as `<home>/bin/aacpanel-exec`:
   with the same Go, `-trimpath` and `-buildvcs=false` the build is the same file.
 - **Do.** Built beside itself and renamed into place:
 
   ```bash
-  mkdir -p ~/.aacpanel/bin
-  GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -buildvcs=false -o ~/.aacpanel/bin/aacpanel-exec.new ./cmd/aacpanel-exec
-  mv ~/.aacpanel/bin/aacpanel-exec.new ~/.aacpanel/bin/aacpanel-exec
+  mkdir -p ~/bin
+  GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -buildvcs=false -o ~/bin/aacpanel-exec.new ./cmd/aacpanel-exec
+  mv ~/bin/aacpanel-exec.new ~/bin/aacpanel-exec
   ```
 
   Never over the file: the holders of sessions on the stream run from it, a
   build over a running file answers "text file busy", and a rename leaves the
   running holders on the old copy until their sessions end.
-- **Check.** `~/.aacpanel/bin/aacpanel-exec -list` names the actions of this machine, and
+- **Check.** `~/bin/aacpanel-exec -list` names the actions of this machine, and
   every one of them is in `internal/action/action.go`. Without tmux the actions
   over sessions and windows are not in the list.
-- **Manifest.** `layout	dir	<home>/.aacpanel/bin	created` when it was made, and
-  `exec-build	file	<home>/.aacpanel/bin/aacpanel-exec	created sha=<sha256>`.
+- **Manifest.** `exec-build	dir	<home>/bin	created` when it was made, and
+  `exec-build	file	<home>/bin/aacpanel-exec	created sha=<sha256>`.
 
-The `cctm` symlink is installed only with the legacy layout; a fresh
-installation creates no `~/bin/cctm`.
+The following `cctm` step adds `<home>/bin/cctm` as a symlink to `aacpanel-exec`
+when cc-task-manager is enabled in any Claude account. It guards panel-written
+task registries and passes file projects to the plugin's own command. Its check
+accepts an existing executor link; an unrelated file or link stays in place with
+a warning. The manifest records the created link as `cctm\tfile\t<home>/bin/cctm\tcreated`,
+so uninstall removes it. Put `<home>/bin` before the plugin's directory on PATH.
 
 ## S8. `exec-unit` — Executor unit
 
@@ -1204,10 +1221,9 @@ installation creates no `~/bin/cctm`.
   systemctl --user restart aacpanel-exec.service
   ```
 
-  Render `ExecStart=<home>/.aacpanel/bin/aacpanel-exec` and
-  `EnvironmentFile=-<state>/host.env` with absolute paths. The Codex update
-  service uses that same executor path with `-update-codex`. The executor starts
-  before the stack on purpose: it makes the directory of its socket itself, and a directory
+  For a description other than `/var/lib/aacpanel/host.env`, change its
+  `EnvironmentFile=` line to `-<hostenv>`, whole. The executor starts before the
+  stack on purpose: it makes the directory of its socket itself, and a directory
   compose makes first belongs to root.
 - **Check.** `/run/user/<uid>/aacpanel-exec/sock` is a socket, the directory is
   `0700`, both belong to `<uid>`: `stat -c '%u %a %F' …`. No socket —
@@ -1429,11 +1445,11 @@ first in the chain and passes the payload on to the command that was there:
   "hooks": {
     "PreToolUse": [
       {"matcher": "AskUserQuestion",
-       "hooks": [{"type": "command", "command": "<home>/.aacpanel/bin/aacpanel-exec hook ask-hook", "timeout": 5}]}
+       "hooks": [{"type": "command", "command": "<home>/bin/aacpanel-exec hook ask-hook", "timeout": 5}]}
     ]
   },
   "statusLine": {"type": "command",
-    "command": "AACP_STATUSLINE_NEXT='<the command that was there>' <home>/.aacpanel/bin/aacpanel-exec statusline"},
+    "command": "AACP_STATUSLINE_NEXT='<the command that was there>' <home>/bin/aacpanel-exec statusline"},
   "permissions": {"allow": [
     "mcp__aacpanel__checklist", "mcp__aacpanel__role",
     "mcp__aacpanel__brief_publish",
@@ -1447,7 +1463,7 @@ first in the chain and passes the payload on to the command that was there:
 ```
 
 Without a status line of your own it is simply
-`"<home>/.aacpanel/bin/aacpanel-exec statusline"`. The close lets a session done with
+`"<home>/bin/aacpanel-exec statusline"`. The close lets a session done with
 the job it was opened for close itself with nobody at the screen; it closes
 only the session that calls it, and its agents and background commands hold it
 off. The last allow rule is Self-restart:
@@ -1456,15 +1472,15 @@ while its agents and background commands still hold the restart off.
 
 The hooks of the kit, each an entry in a group of its own under its event, with
 the matcher where there is one. Every hook the kit writes runs
-`<home>/.aacpanel/bin/aacpanel-exec hook <name>`:
+`<home>/bin/aacpanel-exec hook <name>`:
 
 | Part | Event | Matcher | Command | Timeout |
 |---|---|---|---|---|
-| Page copies | `PostToolUse` | `Artifact` | `<home>/.aacpanel/bin/aacpanel-exec hook artifact-copy` | 10 |
-| Checklist nudge | `Stop` | — | `<home>/.aacpanel/bin/aacpanel-exec hook checklist-reminder` | 20 |
-| Prompt stamp | `UserPromptSubmit` | — | `<home>/.aacpanel/bin/aacpanel-exec hook prompt-stamp` | 5 |
-| Background work | `Stop` | — | `<home>/.aacpanel/bin/aacpanel-exec hook background-reminder` | 5 |
-| Heavy-run queue | `PreToolUse` | `Bash` | `<home>/.aacpanel/bin/aacpanel-exec hook heavy-gate` | 5 |
+| Page copies | `PostToolUse` | `Artifact` | `<home>/bin/aacpanel-exec hook artifact-copy` | 10 |
+| Checklist nudge | `Stop` | — | `<home>/bin/aacpanel-exec hook checklist-reminder` | 20 |
+| Prompt stamp | `UserPromptSubmit` | — | `<home>/bin/aacpanel-exec hook prompt-stamp` | 5 |
+| Background work | `Stop` | — | `<home>/bin/aacpanel-exec hook background-reminder` | 5 |
+| Heavy-run queue | `PreToolUse` | `Bash` | `<home>/bin/aacpanel-exec hook heavy-gate` | 5 |
 
 On the stream the holder serves the prompt stamp, checklist nudge and
 background reminder through callbacks; their settings entries stay for tmux
@@ -1508,7 +1524,7 @@ and uninstall restores it. The executor needs neither jq nor python: it
 keeps `rate-limits.json` and `session-models/<session id>.json` in the account
 directory and then runs the person's line with the payload on stdin.
 
-For a state directory other than the path the layout resolves, the commands of the
+For a state directory other than `/var/lib/aacpanel`, the commands of the
 prompt stamp and the background reminder set
 `AACP_STATE_DIR='<state>'` before the executor: both read the
 collector's snapshot there, the stamp keeps there what it last said between
@@ -1518,8 +1534,8 @@ prompts and the reminder when it first saw each task.
 `.claude.json` all the time, so the file is never edited by hand:
 
 ```bash
-claude mcp add --scope user aacpanel -- <home>/.aacpanel/bin/aacpanel-exec -mcp                                  # ~/.claude
-CLAUDE_CONFIG_DIR=<account> claude mcp add --scope user aacpanel -- <home>/.aacpanel/bin/aacpanel-exec -mcp     # every other account
+claude mcp add --scope user aacpanel -- <home>/bin/aacpanel-exec -mcp                                  # ~/.claude
+CLAUDE_CONFIG_DIR=<account> claude mcp add --scope user aacpanel -- <home>/bin/aacpanel-exec -mcp     # every other account
 ```
 
 The name is `aacpanel` and no other: claude calls the tools
@@ -1564,7 +1580,7 @@ it is signed in.
   jq '.statusLine.command | contains("aacpanel-exec statusline")' ~/.claude/settings.json                                     # true
   jq -r '.env.CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH' ~/.claude/settings.json                                              # 6912 or more
   claude mcp get aacpanel                                                                                                  # Scope: User config
-  <home>/.aacpanel/bin/aacpanel-exec statusline </dev/null                                                                           # exits 0
+  <home>/bin/aacpanel-exec statusline </dev/null                                                                           # exits 0
   ```
 
 - **Manifest.** `claude	json	<account>/settings.json	orig=<copy> sha=<sha256 of the file as written>`,
@@ -1588,12 +1604,12 @@ out, the rest of the file as it was:
 
 | Part | Event | Matcher | Command | Timeout |
 |---|---|---|---|---|
-| Question relay | `PreToolUse` | `AskUserQuestion` | `<home>/.aacpanel/bin/aacpanel-exec hook ask-hook` | 5 |
-| Checklist nudge | `Stop` | — | `<home>/.aacpanel/bin/aacpanel-exec hook checklist-reminder` | 20 |
-| Prompt stamp | `UserPromptSubmit` | — | `<home>/.aacpanel/bin/aacpanel-exec hook prompt-stamp` | 5 |
-| Background work | `Stop` | — | `<home>/.aacpanel/bin/aacpanel-exec hook background-reminder` | 5 |
-| Heavy-run queue | `PreToolUse` | `Bash` | `<home>/.aacpanel/bin/aacpanel-exec hook heavy-gate` | 5 |
-| Task context | `SessionStart` | — | `<home>/.aacpanel/bin/aacpanel-exec hook task-context` | 3 |
+| Question relay | `PreToolUse` | `AskUserQuestion` | `<home>/bin/aacpanel-exec hook ask-hook` | 5 |
+| Checklist nudge | `Stop` | — | `<home>/bin/aacpanel-exec hook checklist-reminder` | 20 |
+| Prompt stamp | `UserPromptSubmit` | — | `<home>/bin/aacpanel-exec hook prompt-stamp` | 5 |
+| Background work | `Stop` | — | `<home>/bin/aacpanel-exec hook background-reminder` | 5 |
+| Heavy-run queue | `PreToolUse` | `Bash` | `<home>/bin/aacpanel-exec hook heavy-gate` | 5 |
+| Task context | `SessionStart` | — | `<home>/bin/aacpanel-exec hook task-context` | 3 |
 
 **The trust.** codex runs a hook of the person's own only once it is trusted,
 and passes over a hook new or changed since without a word. The trust lives in
@@ -1623,7 +1639,7 @@ approves the tools a thread the panel starts calls without asking:
 
 ```toml
 [mcp_servers.aacpanel]
-command = "<home>/.aacpanel/bin/aacpanel-exec"
+command = "<home>/bin/aacpanel-exec"
 args = ["-mcp"]
 env = { AACP_STATE_DIR = "<state>" }   # only for a state directory other than the default
 
@@ -1731,8 +1747,8 @@ Every link, and a different thing fixes each:
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8776/healthz   # the service: 200
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8777/healthz   # the local listener: 200
-echo $(( $(date +%s) - $(stat -c %Y ~/.aacpanel/host/state.json) ))      # the collector writes: seconds < 60
-~/.aacpanel/bin/aacpanel-exec -list | head -3                                      # the binary knows the actions
+echo $(( $(date +%s) - $(stat -c %Y /var/lib/aacpanel/state.json) ))      # the collector writes: seconds < 60
+~/bin/aacpanel-exec -list | head -3                                      # the binary knows the actions
 stat -c '%u %F' "/run/user/$(id -u)/aacpanel-exec/sock"                  # the socket: <uid>, "socket"
 curl -s http://127.0.0.1:8777/api/exec                                   # "available": true
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8777/api/profiles                 # the database: 200
@@ -1793,8 +1809,8 @@ git pull
 BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose build aacpanel
 docker compose pull socket-proxy aacpanel-db     # and tailscale where the node runs
 docker compose up -d
-go build -trimpath -buildvcs=false -o ~/.aacpanel/bin/aacpanel-exec.new ./cmd/aacpanel-exec
-mv ~/.aacpanel/bin/aacpanel-exec.new ~/.aacpanel/bin/aacpanel-exec
+go build -trimpath -buildvcs=false -o ~/bin/aacpanel-exec.new ./cmd/aacpanel-exec
+mv ~/bin/aacpanel-exec.new ~/bin/aacpanel-exec
 systemctl --user restart aacpanel-exec.service
 sudo systemctl restart "aacpanel-agent@$USER.service"   # the collector runs from the tree
 ```
@@ -1810,15 +1826,10 @@ diff <(grep -oE '^#?[A-Z_]+=' .env.example | tr -d '#') <(grep -oE '^[A-Z_]+=' .
 ```
 
 The units are installed again when the shipped ones changed their directives,
-with the same edits for a state directory of your own. Then the checks of S14.
+with the same edits for a description or a state directory of your own. Then
+the checks of S14.
 
 ## Removing the panel
-
-With an installer manifest, run `./install.sh uninstall`. It restores account
-settings and removes the recorded units and host wiring, then removes
-`~/.aacpanel` entirely, with its manifest last. Database volumes and the clone's
-`.env` have their own deletion choices; keep the `.env` while keeping a database
-whose password it holds.
 
 For an install by hand, without the installer's manifest. The order keeps the
 machine working to the end: claude's wiring goes first, while its commands are
@@ -1843,7 +1854,7 @@ missing MCP server fails to connect at every session start.
 
    ```bash
    systemctl --user disable --now aacpanel-exec.service aacpanel-codex-update.timer aacpanel-docker-gc.timer
-   rm -f ~/.config/systemd/user/aacpanel-*.{service,timer} ~/.aacpanel/bin/aacpanel-exec
+   rm -f ~/.config/systemd/user/aacpanel-*.{service,timer} ~/bin/aacpanel-exec
    systemctl --user daemon-reload
    ```
 
@@ -1862,9 +1873,13 @@ The rest is data, one thing at a time and with the person's word:
 - `docker volume rm aacpanel_aacpanel-ts-state` — the tailnet node's keys;
 - `<state>` — the snapshot, the session questions, the conversation index;
 - `.env` of the clone — the secrets, without which a volume kept does not open;
-- `<home>/.aacpanel` — host snapshots, executor and stream state, uploads,
-  managed TLS files, caches and the installer record; delete it after the
-  account wiring, units and host processes are removed;
+- `<home>/.aacpanel` — the machine description, the TLS answers, lego's account
+  and certificates: after the units, since they read the description there;
+- `<home>/.local/state/aacpanel` and `<home>/.local/state/aacpanel-stream` —
+  the guards of the map, the checklists of sessions, the answers to permissions
+  kept for the feed; `<home>/.local/share/aacpanel-exec` — the files a phone
+  sent; `<home>/.cache/aacpanel` — where the executor's probe of the limits
+  starts claude;
 - `docker rm -f -v aacpanel-test-db` — the test database;
 - `sudo loginctl disable-linger "$USER"`, unless something else of yours needs
   user units without a login;

@@ -52,7 +52,7 @@ func (s *Survey) tlsBefore() lanTLS {
 		return c
 	}
 	home := s.Facts.Account.Home
-	c.State = filepath.Join(s.paths().Config(), "lego")
+	c.State = s.paths().Lego()
 	c.Email = s.Found.Email
 	c.Provider = "exec"
 	if u, err := url.Parse(s.was.env["AACP_LAN_URL"]); err == nil {
@@ -287,8 +287,9 @@ func (in *Install) tlsStep() *Step {
 			if err != nil {
 				return err
 			}
-			// Recording before lego starts covers its generated files; legacy
-			// installations keep their certificate data at uninstall.
+			// Account keys and certificates outlive uninstall, like the database,
+			// unless layout 1 keeps them in the panel's root, which goes whole.
+			// Recording the directory before lego starts covers its generated files.
 			if err := r.Once(File, c.State, "data"); err != nil {
 				return err
 			}

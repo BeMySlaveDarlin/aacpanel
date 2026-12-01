@@ -2725,14 +2725,22 @@ has something to list.
 ## Data
 
 Persistent host paths are resolved by `internal/hostpaths` and its collector
-mirror, `agent/paths.py`. A `layout` file containing `1` in `$AACP_ROOT`
-(`~/.aacpanel` by default) selects `host/`, `state/`, `stream/`, `files/`,
-`config/`, `cache/`, `install/` and `bin/` there; without that marker the
-system and XDG paths remain in use. Explicit path variables take precedence
-in either layout. Runtime sockets stay under `/run`, and session temporary
-directories and agent homes stay separate. The service sees only the host
-state mount; the executor resolves chain log paths and returns them with
-its captures, so the container needs no access to the owner's home or marker.
+mirror, `agent/paths.py`. `$AACP_ROOT` (`~/.aacpanel` by default) holds the
+panel's configuration and nothing else. A `layout` file containing `1` there
+puts the host description in `config/host/host.env`, the TLS answers in
+`config/tls/lan-tls.json` and lego's account and certificates in
+`config/lego/`; without the marker they stay in the host state directory and
+`$XDG_CONFIG_HOME/aacpanel`. A directory per consumer: the container mounts
+`config/host` alone, read-only, and the TLS answers and the ACME account never
+enter it. Everything else has one place in either layout: the host state
+(`/var/lib/aacpanel`), the executor's and the stream's state under
+`$XDG_STATE_HOME`, the files from the phone, the caches, the installer's record
+and `~/bin/aacpanel-exec`. Explicit path variables (`AACP_STATE_DIR`,
+`AACP_HOSTCFG`, `AACP_FILES`, `AACP_INSTALL_CACHE`) take precedence in either
+layout. Runtime sockets stay under `/run`, and session temporary directories
+and agent homes stay separate. The executor resolves chain log paths and
+returns them with its captures, so the container needs no access to the
+owner's home or marker.
 
 **The task registry belongs to mapped projects in Postgres.** Task numbers
 are local to each project and survive import unchanged. Each project has one
@@ -2938,11 +2946,15 @@ Only the service writes to the database. The executor does not reach it at all.
 **The install keeps its own account, apart from the panel's data.** The
 installer's manifest — a line a change to the machine, written before the
 change — the journals of its runs and the copies of the files it changed lie in
-`~/.aacpanel/install`. Fresh installations create the panel directories as the
-user and publish the layout marker before starting host processes. Uninstall
-restores the manifest's external changes before removing `~/.aacpanel` whole,
-with its manifest last. Legacy installations retain their system and XDG paths
-and their existing removal choices.
+`${XDG_STATE_HOME:-~/.local/state}/aacpanel-install`, and uninstall takes back
+what the manifest lists and nothing else. The executor's state beside it, in
+`~/.local/state/aacpanel`, is the panel's and none of the installer's. A fresh
+install creates the configuration directories as the user and publishes the
+layout marker after them, before a host process starts; its uninstall walks
+the manifest back as any other and then removes `~/.aacpanel` whole — only with
+the marker in it. An `AACP_ROOT` that names the home or a directory above it
+is refused by the install before anything is made there, and never removed. An install without the marker keeps its configuration where it was
+until the configuration moves.
 
 ---
 
@@ -3839,10 +3851,11 @@ read-only as `/tls`. The token and ACME account never enter the container.
 The installer writes `aacpanel-lego.service` and `aacpanel-lego.timer` as
 user units. Renewal runs daily with `renew --days 30` and the same `--email`
 as issuance: leaving out the email looks up a different account. The settings
-live in the resolved config directory (`~/.aacpanel/config/lan-tls.json` for a
-fresh install), without the token itself. Uninstall takes back the units;
-certificate and account data inside the panel root go with it, while external
-certificate directories stay; selecting
+live in `lan-tls.json` among the panel's configuration
+(`~/.aacpanel/config/tls/` on a fresh install), without the token itself.
+Uninstall takes back the units and keeps the certificate and account data,
+unless they lie in the panel's configuration directory, which goes whole;
+selecting
 external renewal removes the installer's renewal units. `install.sh check`
 reports the certificate expiry and whether the delivered timer is ready.
 

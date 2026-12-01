@@ -186,14 +186,13 @@ func (c *checker) account(clone string) {
 		a = Account{Name: c.m.Env("USER"), UID: c.m.Euid(), GID: -1, Home: c.m.Env("HOME")}
 	}
 	c.f.Account = a
-	p := pathsFor(c.m.Env, a.Home).WithLayout(0)
-	raw, _ := c.m.ReadFile(filepath.Join(p.Root(), "layout"))
-	_, legacy := c.m.Stat(filepath.Join(p.Install(), ManifestName))
-	_, current := c.m.Stat(filepath.Join(p.WithLayout(1).Install(), ManifestName))
-	if strings.TrimSpace(string(raw)) == "1" || (legacy != nil && current == nil) {
+	// The marker alone names layout 1 here; a fresh install chooses it later,
+	// once nothing of an earlier one is found.
+	p := pathsFor(c.m.Env, a.Home)
+	if raw, err := c.m.ReadFile(filepath.Join(p.Root(), "layout")); err == nil && strings.TrimSpace(string(raw)) == "1" {
 		c.f.Layout = 1
 	}
-	c.f.InstallDir = c.f.paths(c.m.Env).Install()
+	c.f.InstallDir = p.Install()
 	c.f.Clone = clone
 	if real, err := c.m.Real(clone); err == nil {
 		c.f.Clone = real
@@ -201,7 +200,7 @@ func (c *checker) account(clone string) {
 	if out, err := c.m.Run("git", "-C", c.f.Clone, "rev-parse", "--short", "HEAD"); err == nil {
 		c.f.Version = strings.TrimSpace(out)
 	}
-	c.f.StateDir = c.f.paths(c.m.Env).HostState()
+	c.f.StateDir = DefaultStateDir
 	if env, err := c.m.ReadFile(filepath.Join(c.f.Clone, ".env")); err == nil {
 		if dir := hostcfg.Parse(env)[hostcfg.StateDirEnv]; dir != "" {
 			c.f.StateDir = dir
@@ -787,7 +786,7 @@ func (c *checker) sudo() {
 // then needs root only for what changed since, which the root step itself
 // finds out.
 func (c *checker) rootDone() bool {
-	for _, p := range []string{filepath.Join(c.f.InstallDir, ManifestName), filepath.Join(c.f.StateDir, "host.env"), collectorUnitPath} {
+	for _, p := range []string{filepath.Join(c.f.InstallDir, ManifestName), c.f.hostEnvPath(c.m.Env, c.f.StateDir), collectorUnitPath} {
 		if _, err := c.m.Stat(p); err != nil {
 			return false
 		}

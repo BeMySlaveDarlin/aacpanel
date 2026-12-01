@@ -95,7 +95,7 @@ services:
       AACP_STATE: "/host-state/state.json"
       # The host description: the same file the agent and the executor read on the
       # host, visible through the mount below, so only the in-container path.
-      AACP_HOSTCFG: "/host-state/host.env"
+      AACP_HOSTCFG: "/host-config/host.env"
       # Working connection: the application role when it exists. It has neither
       # DDL nor TRUNCATE, so the action journal cannot be wiped through it.
       # Without AACP_APP_PASSWORD everything runs as the owner.
@@ -175,6 +175,11 @@ services:
       # The path is a variable because the state directory is chosen at install
       # time, and compose does not read the host description.
       - ${AACP_STATE_DIR:-/var/lib/aacpanel}:/host-state:ro
+      # The host description, read-only, from a directory of its own: the rest
+      # of the panel's configuration beside it never enters the container.
+      # Without the key it is the state directory, which holds the description
+      # on an install without the panel's root.
+      - ${AACP_HOSTCFG_DIR:-${AACP_STATE_DIR:-/var/lib/aacpanel}}:/host-config:ro
       # The directory of the executor socket, not the socket itself: a bind-mount
       # of a file holds the inode, and restarting aacpanel-exec recreates the
       # socket. No executor means an empty directory here and buttons that go dark

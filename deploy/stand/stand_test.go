@@ -159,6 +159,7 @@ func machine(t *testing.T) (root, clone string) {
 	put(t, root, "/var/lib/aacpanel/host.env", "AACP_REPO=/home/dev/aacpanel\n", 0o644)
 	put(t, root, home+"/.local/state/aacpanel-install/manifest.tsv", "S4\tlinger\tdev\tby-installer\n", 0o600)
 	put(t, root, home+"/.cache/aacpanel/limits-probe/.keep", "", 0o600)
+	put(t, root, home+"/.aacpanel/config/host/host.env", "AACP_HOST=lab\n", 0o600)
 	put(t, root, clone+"/.env", "AACP_SECRET=0\n", 0o600)
 	put(t, root, "/var/lib/dpkg/status", `Package: tmux
 Status: install ok installed
@@ -219,6 +220,7 @@ func TestTracesListAMachineUnderARoot(t *testing.T) {
 		"docker-container\taacpanel\taacpanel-aacpanel c974",
 		"docker-volume\taacpanel_aacpanel-db\tlocal",
 		"userdata\t/home/dev/.cache/aacpanel/limits-probe/.keep\tfile 600 " + me.Username + " " + sum(""),
+		"userdata\t/home/dev/.aacpanel/config/host/host.env\tfile 600 " + me.Username + " " + sum("AACP_HOST=lab\n"),
 		"docker-network\tbridge\tbridge",
 		"docker-image\tpostgres:18-alpine\tsha256:abc",
 		"pkg\ttmux\t3.4-1",

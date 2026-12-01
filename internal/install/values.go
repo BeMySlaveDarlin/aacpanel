@@ -12,13 +12,11 @@ import (
 )
 
 // StateDir is the state directory the answers chose.
-func (s *Survey) StateDir() string {
-	fallback := s.Facts.StateDir
-	if fallback == "" {
-		fallback = s.paths().HostState()
-	}
-	return s.valueOr("state", fallback)
-}
+func (s *Survey) StateDir() string { return s.valueOr("state", DefaultStateDir) }
+
+// HostCfgDirEnv is the key of the .env that names the directory compose
+// mounts the host description from.
+const HostCfgDirEnv = "AACP_HOSTCFG_DIR"
 
 // ExecDir is where the executor keeps its socket: the directory compose
 // mounts into the service.
@@ -137,6 +135,11 @@ func (s *Survey) DotEnv() (set []Var, drop []string) {
 		{Key: "AACP_GID", Value: strconv.Itoa(f.Account.GID)},
 		{Key: "AACP_EXEC_DIR", Value: f.ExecDir()},
 		{Key: hostcfg.StateDirEnv, Value: s.StateDir()},
+	}
+	// Layout 1 keeps the description apart from the state; without the key
+	// compose mounts the state directory in its place, as installs before.
+	if f.Layout == 1 {
+		set = append(set, Var{Key: HostCfgDirEnv, Value: filepath.Dir(s.hostEnvPath())})
 	}
 	if f.LANPort != 0 && f.LANPort != PortLAN {
 		set = append(set, Var{Key: "AACP_LAN_PORT", Value: strconv.Itoa(f.LANPort)})

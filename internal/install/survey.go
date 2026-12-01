@@ -79,7 +79,7 @@ func NewSurvey(m Machine, in Inspection, r *Run, now time.Time) *Survey {
 
 func readEarlier(m Machine, f Facts) earlier {
 	var e earlier
-	if raw, err := m.ReadFile(filepath.Join(f.StateDir, "host.env")); err == nil {
+	if raw, err := m.ReadFile(f.hostEnvPath(m.Env, f.StateDir)); err == nil {
 		e.host = hostcfg.Parse(raw)
 	}
 	if raw, err := m.ReadFile(filepath.Join(f.Clone, ".env")); err == nil {

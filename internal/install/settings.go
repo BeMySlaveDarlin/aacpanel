@@ -326,11 +326,10 @@ func Hooks(has func(part string) bool) int {
 // kit, the clone their scripts run from, the executor their hooks run, the
 // state directory.
 type Wiring struct {
-	Clone        string
-	Exec         string
-	Kit          []string
-	State        string
-	DefaultState string
+	Clone string
+	Exec  string
+	Kit   []string
+	State string
 }
 
 func (w Wiring) has(part string) bool { return slices.Contains(w.Kit, part) }
@@ -340,11 +339,7 @@ func (w Wiring) has(part string) bool { return slices.Contains(w.Kit, part) }
 // itself exits 0 on anything it meets.
 func (w Wiring) command(h kitHook) string {
 	state := ""
-	fallback := w.DefaultState
-	if fallback == "" {
-		fallback = DefaultStateDir
-	}
-	if h.State && w.State != "" && w.State != fallback {
+	if h.State && w.State != "" && w.State != DefaultStateDir {
 		state = "AACP_STATE_DIR=" + shellQuote(w.State) + " "
 	}
 	args := ""

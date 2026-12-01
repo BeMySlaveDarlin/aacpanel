@@ -47,9 +47,10 @@ func (s *Survey) Plan() []PlanRow {
 	if s.valueOr("pkg:docker", "") == yes {
 		rows = append(rows, row("the docker group for "+u, TagNew))
 	}
-	if !s.userState() {
-		rows = append(rows, row(state+", owner "+u, tag(state)),
-			row(filepath.Join(state, "host.env"), tag(filepath.Join(state, "host.env"))))
+	hostEnv := s.hostEnvPath()
+	rows = append(rows, row(state+", owner "+u, tag(state)))
+	if f.Layout == 0 {
+		rows = append(rows, row(hostEnv, tag(hostEnv)))
 	}
 	rows = append(rows,
 		row("aacpanel-agent@.service, enabled for "+u, tag("/etc/systemd/system/aacpanel-agent@.service")),
@@ -57,10 +58,9 @@ func (s *Survey) Plan() []PlanRow {
 		PlanRow{Text: "As you", Head: true},
 	)
 	if f.Layout == 1 {
-		rows = append(rows, row(f.Short(s.paths().Root())+": panel directories and layout marker", tag(filepath.Join(s.paths().Root(), "layout"))))
-		if s.userState() {
-			rows = append(rows, row(f.Short(filepath.Join(state, "host.env")), tag(filepath.Join(state, "host.env"))))
-		}
+		root := s.paths().Root()
+		rows = append(rows, row(f.Short(root)+": the panel's configuration and the layout marker", tag(filepath.Join(root, "layout"))),
+			row(f.Short(hostEnv), tag(hostEnv)))
 	}
 	if s.valueOr("pkg:claude", "") == yes {
 		rows = append(rows, row("claude, with Anthropic's native installer", TagNew))

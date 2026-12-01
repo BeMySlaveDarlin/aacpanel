@@ -171,11 +171,10 @@ func runScript(t *testing.T, repo, cache, downloads string, path string, args ..
 
 func runScriptEnv(t *testing.T, repo, cache, downloads string, path string, env []string, args ...string) scriptRun {
 	t.Helper()
-	cmd := exec.Command("bash", append([]string{"-c", `umask 022; exec bash "$@"`, "install-test", filepath.Join(repo, "install.sh")}, args...)...)
+	cmd := exec.Command("bash", append([]string{filepath.Join(repo, "install.sh")}, args...)...)
 	cmd.Env = []string{
 		"PATH=" + path,
 		"HOME=" + filepath.Dir(cache),
-		"AACP_STATE_DIR=" + filepath.Join(filepath.Dir(cache), "host-state"),
 		"XDG_CACHE_HOME=" + cache,
 		"AACP_GO_DOWNLOADS=" + downloads,
 		"FAKE_GO_LOG=" + filepath.Join(filepath.Dir(cache), "go.log"),
@@ -202,16 +201,17 @@ func needArch(t *testing.T) {
 	}
 }
 
-func TestInstallScriptCacheFollowsTheLayoutAndExplicitOverride(t *testing.T) {
+// The installer's cache stays where every install keeps it: the panel's
+// root holds configuration only, and AACP_INSTALL_CACHE names another place.
+func TestInstallScriptCacheIgnoresTheLayoutAndTakesAnOverride(t *testing.T) {
 	needArch(t)
 	for _, c := range []struct {
-		name                     string
-		marker, override, legacy bool
+		name             string
+		marker, override bool
 	}{
-		{"without_marker", false, false, false},
-		{"with_marker", true, false, false},
-		{"explicit_override", true, true, false},
-		{"legacy_manifest", false, false, true},
+		{"without_marker", false, false},
+		{"with_marker", true, false},
+		{"explicit_override", true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dev := newGoDev(t, "1.26.0")
@@ -219,21 +219,11 @@ func TestInstallScriptCacheFollowsTheLayoutAndExplicitOverride(t *testing.T) {
 			home := t.TempDir()
 			root := filepath.Join(home, "panel")
 			if c.marker {
-				if err := os.MkdirAll(root, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(root, "layout"), []byte("1\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				write(t, filepath.Join(root, "layout"), "1\n", 0o600)
 			}
 			cache := filepath.Join(home, "cache")
-			want := filepath.Join(root, "cache", "install")
+			want := filepath.Join(cache, "aacpanel-install")
 			env := []string{"AACP_ROOT=" + root}
-			if c.legacy {
-				manifest := filepath.Join(home, ".local", "state", "aacpanel-install", ManifestName)
-				write(t, manifest, "", 0o600)
-				want = filepath.Join(cache, "aacpanel-install")
-			}
 			if c.override {
 				want = filepath.Join(home, "explicit-cache")
 				env = append(env, "AACP_INSTALL_CACHE="+want)
@@ -245,10 +235,8 @@ func TestInstallScriptCacheFollowsTheLayoutAndExplicitOverride(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(want, "bin", "aacpanel-install")); err != nil {
 				t.Fatal(err)
 			}
-			if !c.legacy && !c.override {
-				if st, err := os.Stat(root); err != nil || st.Mode().Perm() != 0o700 {
-					t.Errorf("bootstrap root is not private: %v, %v", st, err)
-				}
+			if _, err := os.Stat(filepath.Join(root, "cache")); !os.IsNotExist(err) {
+				t.Errorf("the cache went into the panel's root: %v", err)
 			}
 		})
 	}
@@ -260,7 +248,7 @@ func TestInstallScriptGetsItsGoOnceAndChecksIt(t *testing.T) {
 	repo := clonedWith(t, "module aacpanel\n\ngo 1.26.0\n")
 	cache := filepath.Join(t.TempDir(), "cache")
 	path := os.Getenv("PATH")
-	root := filepath.Join(filepath.Dir(cache), ".aacpanel", "cache", "install")
+	root := filepath.Join(cache, "aacpanel-install")
 
 	first := runScript(t, repo, cache, dev.srv.URL, path, "plan", "--plain")
 	if first.status != 0 {
@@ -322,7 +310,7 @@ func TestInstallScriptRefusesAnArchiveThatDoesNotMatch(t *testing.T) {
 	if r.status != 1 || !strings.HasSuffix(r.stderr, want) || r.stdout != "" {
 		t.Errorf("status %d, stdout %q, stderr:\n%s", r.status, r.stdout, r.stderr)
 	}
-	root := filepath.Join(filepath.Dir(cache), ".aacpanel", "cache", "install")
+	root := filepath.Join(cache, "aacpanel-install")
 	for _, left := range []string{"go1.26.0", "go1.26.0.part", "download"} {
 		if _, err := os.Stat(filepath.Join(root, left)); !os.IsNotExist(err) {
 			t.Errorf("%s is left after the refusal: %v", left, err)

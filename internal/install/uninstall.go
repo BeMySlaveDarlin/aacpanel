@@ -75,7 +75,7 @@ func NewRemoval(m Machine, f Facts, entries []Entry, cache string) *Removal {
 			rm.Entries[i] = e
 		}
 	}
-	raw, _ := m.ReadFile(filepath.Join(f.StateDir, "host.env"))
+	raw, _ := m.ReadFile(f.hostEnvPath(m.Env, f.StateDir))
 	rm.Host = hostcfg.Parse(raw)[hostcfg.HostEnv]
 	if rm.Host == "" {
 		rm.Host = shortHost(m)
@@ -145,10 +145,6 @@ func (rm *Removal) DataQuestion() Question {
 	q := Question{ID: "purge", Prompt: "Delete data as well?", Form: Many,
 		Note: "Space checks, Enter takes the list as it stands: nothing checked keeps it all.", Flag: PurgeAll}
 	for _, d := range Data {
-		if rm.Facts.Layout == 1 && ((d.ID == "state" && rm.underRoot(rm.state())) ||
-			(d.ID == "files" && rm.underRoot(rm.filesDir())) || d.ID == "exec") {
-			continue
-		}
 		q.Options = append(q.Options, Option{Value: d.ID, Label: d.Label, Detail: d.Detail + " (" + d.Flag + ")"})
 	}
 	return q
@@ -233,13 +229,16 @@ func (rm *Removal) Plan() []PlanRow {
 	}
 	add("As root — one sudo", root...)
 	add("Data — stays unless chosen below", rm.kept()...)
-	if rm.Facts.Layout == 1 {
-		add("Always", "the panel directory "+rm.short(rm.paths.Root())+", with its state, files, certificates and installer record, last")
-	} else {
-		add("Always", "the installer's cache "+rm.short(rm.Cache)+" (Go, modules, builds)",
-			"the executor's cache "+rm.short(rm.execCache()), "its own directory "+rm.short(rm.Facts.InstallDir)+", last")
-	}
+	always := []string{"the installer's cache " + rm.short(rm.Cache) + " (Go, modules, builds)", "the executor's cache " + rm.short(rm.execCache())}
 	var never []string
+	if rm.Facts.Layout == 1 {
+		if why := rm.rootLeft(); why != "" {
+			never = append(never, rm.short(rm.paths.Root())+": "+why)
+		} else {
+			always = append(always, "the panel's configuration "+rm.short(rm.paths.Root())+" whole: the host description, the TLS answers, lego's account and certificates")
+		}
+	}
+	add("Always", append(always, "its own directory "+rm.short(rm.Facts.InstallDir)+", last")...)
 	for _, e := range rm.of(Pkg) {
 		never = append(never, pkgName(e))
 	}
@@ -262,7 +261,7 @@ func (rm *Removal) kept() []string {
 	for _, e := range rm.of(Volume) {
 		out = append(out, "the volume "+e.Target)
 	}
-	if rm.stateOwned() && !rm.underRoot(rm.state()) {
+	if rm.stateOwned() {
 		out = append(out, rm.state())
 	}
 	for _, e := range rm.of(File) {
@@ -270,10 +269,7 @@ func (rm *Removal) kept() []string {
 			out = append(out, rm.short(e.Target))
 		}
 	}
-	if rm.Facts.Layout == 0 {
-		out = append(out, rm.short(rm.filesDir()), rm.short(rm.paths.State())+" and aacpanel-stream")
-	}
-	return out
+	return append(out, rm.short(rm.filesDir()), rm.short(rm.paths.State())+" and aacpanel-stream")
 }
 
 func (rm *Removal) hasSystemEnabled() bool {
@@ -302,11 +298,10 @@ func (rm *Removal) stateOwned() bool {
 }
 
 func (rm *Removal) filesDir() string {
-	p := rm.paths
-	if p.Layout() == 1 || rm.M.Env("AACP_FILES") != "" {
-		return p.Files()
+	if rm.M.Env("AACP_FILES") != "" {
+		return rm.paths.Files()
 	}
-	return filepath.Dir(p.Files())
+	return filepath.Dir(rm.paths.Files())
 }
 
 // execCache is the executor's cache: the directory its probe of the limits
@@ -323,7 +318,7 @@ func (rm *Removal) RootArgs() ([]string, bool) {
 	if rm.lingerOff() {
 		args, any = append(args, "--linger"), true
 	}
-	if rm.Purges("state") && rm.stateOwned() && !rm.underRoot(rm.state()) {
+	if rm.Purges("state") && rm.stateOwned() {
 		args, any = append(args, "--purge-state"), true
 	}
 	return args, any
@@ -342,19 +337,40 @@ func (rm *Removal) Steps() []*Step {
 	}
 }
 
-// LastStep is U9: the installer's own directory, the manifest with it.
+// LastStep is U9: the panel's configuration in layout 1, whose root goes
+// whole, and the installer's own directory, the manifest with it.
 func (rm *Removal) LastStep() *Step {
 	return &Step{ID: "u-last", Title: "The installer's directory", Apply: func(r *Run) error {
-		dir := rm.Facts.InstallDir
-		if rm.Facts.Layout == 1 {
-			dir = rm.paths.Root()
+		if root := rm.paths.Root(); rm.Facts.Layout == 1 && fileThere(root) {
+			if why := rm.rootLeft(); why != "" {
+				r.Say(Warn, rm.short(root)+" is left: "+why)
+			} else if err := removeCache(root); err != nil {
+				return err
+			} else {
+				r.Say(Pass, rm.short(root)+" removed, the panel's configuration with it")
+			}
 		}
-		if err := removeCache(dir); err != nil {
+		if err := removeCache(rm.Facts.InstallDir); err != nil {
 			return err
 		}
-		r.Say(Pass, rm.short(dir)+" removed: nothing of the install is on record any more")
+		r.Say(Pass, rm.short(rm.Facts.InstallDir)+" removed: nothing of the install is on record any more")
 		return nil
 	}}
+}
+
+// rootLeft says why the panel's root stays, or nothing when it may go
+// whole: only with the marker the installer wrote in it, and never when it
+// is the home or above it — AACP_ROOT pointed at the home would otherwise
+// take the home along.
+func (rm *Removal) rootLeft() string {
+	if why := rm.Facts.rootUnfit(rm.M); why != "" {
+		return why + ", so not removed"
+	}
+	root := rm.paths.Root()
+	if raw, err := rm.M.ReadFile(filepath.Join(root, "layout")); err != nil || strings.TrimSpace(string(raw)) != "1" {
+		return "no layout marker in it, so not removed"
+	}
+	return ""
 }
 
 // U2: claude's wiring, first, while the executor the hooks run is there.
@@ -627,7 +643,7 @@ func (rm *Removal) Left() []string {
 			out = append(out, "the volume "+e.Target+": docker volume rm "+e.Target)
 		}
 	}
-	if !rm.Purges("state") && rm.stateOwned() && !rm.underRoot(rm.state()) {
+	if !rm.Purges("state") && rm.stateOwned() {
 		out = append(out, rm.state()+": sudo rm -r "+rm.state())
 	}
 	if !rm.Purges("env") {
@@ -637,7 +653,7 @@ func (rm *Removal) Left() []string {
 			}
 		}
 	}
-	if !rm.Purges("files") && fileThere(rm.filesDir()) && !rm.underRoot(rm.filesDir()) {
+	if !rm.Purges("files") && fileThere(rm.filesDir()) {
 		out = append(out, rm.short(rm.filesDir())+": rm -r "+rm.short(rm.filesDir()))
 	}
 	for _, e := range rm.of(TestDB) {
@@ -664,6 +680,11 @@ func (rm *Removal) Left() []string {
 	// and docker keeps no mark of which build a piece of it came from.
 	if slices.ContainsFunc(rm.of(Image), func(e Entry) bool { return metaHas(e.Meta, "local") }) {
 		out = append(out, "docker's build cache, which the build of the image filled: docker builder prune — the cache of every build of this machine")
+	}
+	if root := rm.paths.Root(); rm.Facts.Layout == 1 && fileThere(root) {
+		if why := rm.rootLeft(); why != "" {
+			out = append(out, rm.short(root)+": "+why)
+		}
 	}
 	return append(out, "never touched: ~/.cache/claude-tmp, trust marks in .claude.json, the clone "+rm.short(rm.Place.Clone))
 }
@@ -710,6 +731,8 @@ func UserBus(r *Run, uid int) {
 	r.Env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + rt + "/bus"
 }
 
+// underRoot tells whether a path goes with the panel's root, taken whole
+// last; a root that stays is walked like any other place.
 func (rm *Removal) underRoot(path string) bool {
-	return rm.Facts.Layout == 1 && withinRoot(rm.paths.Root(), path)
+	return rm.Facts.Layout == 1 && withinRoot(rm.paths.Root(), path) && rm.rootLeft() == ""
 }

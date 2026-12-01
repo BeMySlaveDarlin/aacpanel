@@ -6,21 +6,23 @@ import (
 	"path/filepath"
 )
 
+// layoutDirs are the directories of the configuration, one a consumer: the
+// container mounts the host description's alone, and the TLS answers and
+// the ACME account never reach it. Everything else of the panel stays where
+// every installation keeps it.
 func (in *Install) layoutDirs() []string {
-	p := in.paths()
-	dirs := []string{filepath.Dir(p.Executor()), filepath.Join(p.Root(), "host"), p.State(), p.Stream(), p.Files(), p.Config(), p.Cache(), p.Install()}
-	if in.userState() {
-		dirs = append(dirs, in.state())
-	}
-	return dirs
+	return []string{filepath.Dir(in.hostEnvPath()), filepath.Dir(in.tlsConfigPath()), in.paths().Lego()}
 }
 
 // The marker redirects every process, so publish it only after all of its
 // directories exist and before the root step starts the collector.
 func (in *Install) layoutStep() *Step {
 	marker := filepath.Join(in.paths().Root(), "layout")
-	return &Step{ID: "layout", Title: "Panel directories",
+	return &Step{ID: "layout", Title: "Panel configuration",
 		Done: func(*Run) (bool, error) {
+			if in.f().rootUnfit(in.M) != "" {
+				return false, nil
+			}
 			if st, err := in.M.Stat(in.paths().Root()); err != nil || st.Mode.Perm() != 0o700 {
 				return false, nil
 			}
@@ -28,7 +30,7 @@ func (in *Install) layoutStep() *Step {
 				return false, nil
 			}
 			for _, dir := range in.layoutDirs() {
-				if st, err := in.M.Stat(dir); err != nil || !st.Mode.IsDir() {
+				if st, err := in.M.Stat(dir); err != nil || !st.Mode.IsDir() || st.Mode.Perm() != 0o700 {
 					return false, nil
 				}
 			}
@@ -36,11 +38,15 @@ func (in *Install) layoutStep() *Step {
 		},
 		Apply: func(r *Run) error {
 			root := in.paths().Root()
+			// Refused before anything is made: the home is not the panel's.
+			if why := in.f().rootUnfit(in.M); why != "" {
+				return &Failed{Diagnosis: root + " cannot hold the panel's configuration: " + why, Fix: []string{rootFix}}
+			}
 			if err := in.makeDirs(r, root); err != nil {
 				return err
 			}
-			// The bootstrap may have made the root before this run; its mode
-			// must protect every private file regardless of the home's mode.
+			// A root made before this run may be open to others; its mode must
+			// protect the configuration regardless of the home's mode.
 			if err := os.Chmod(root, 0o700); err != nil {
 				return err
 			}
@@ -50,6 +56,9 @@ func (in *Install) layoutStep() *Step {
 				}
 				if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 					return fmt.Errorf("%s is not a directory", dir)
+				}
+				if err := os.Chmod(dir, 0o700); err != nil {
+					return err
 				}
 			}
 			if err := in.touch(r, File, marker, ""); err != nil {

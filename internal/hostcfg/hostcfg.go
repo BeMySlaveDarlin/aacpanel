@@ -4,7 +4,6 @@ package hostcfg
 import (
 	"os"
 	"os/user"
-	"path/filepath"
 	"strings"
 
 	"aacpanel/internal/hostpaths"
@@ -103,12 +102,7 @@ func ParseFile(filePath string) map[string]string { return parseEnvFile(filePath
 // of a clone, which is written the same way.
 func Parse(raw []byte) map[string]string { return parseEnv(raw) }
 
-func path() string {
-	if p := os.Getenv(PathEnv); p != "" {
-		return p
-	}
-	return filepath.Join(hostpaths.HostState(), "host.env")
-}
+func path() string { return hostpaths.HostEnv() }
 
 // LoadFrom is the same, but with an explicit path to the file.
 func LoadFrom(filePath string) Config {
