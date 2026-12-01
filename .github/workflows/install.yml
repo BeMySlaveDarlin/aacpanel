@@ -1,6 +1,9 @@
-# The installer from scratch on a clean machine and back: install, check,
-# a second run that changes nothing, uninstall with the data, and the
-# traces of the machine compared with what they were before. A GitHub runner
+# The installer on a clean machine and back, two ways. fresh: install,
+# check, a second run that changes nothing. upgrade: the previous release
+# installed, the update to this commit, the move of its configuration into
+# the panel's root, the rollback that gives every byte back, the move again
+# and its finish. Both end with uninstall with the data and the traces of the
+# machine compared with what they were before. A GitHub runner
 # is a whole virtual machine — systemd as PID 1, docker, sudo without a
 # password — which is what the installer needs and a container is not.
 name: install
@@ -46,9 +49,13 @@ permissions:
 
 jobs:
   install:
-    name: install and uninstall
+    name: install and uninstall (${{ matrix.path }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [fresh, upgrade]
 
     # bash with pipefail: curl that fails into a pipe fails the step.
     defaults:
@@ -56,7 +63,10 @@ jobs:
         shell: bash
 
     steps:
+      # The upgrade needs the tags to find the previous release.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ matrix.path == 'upgrade' && '0' || '1' }}
 
       # claude is installed and never signed in: the installer only needs
       # claude mcp, which works without an account.
@@ -75,19 +85,76 @@ jobs:
           wc -l < "$TRACES/before"
 
       - name: install
+        if: matrix.path == 'fresh'
         run: ./install.sh install --yes --plain
 
       - name: check
+        if: matrix.path == 'fresh'
         run: ./install.sh check
 
       # A second run finds everything in place: no unit and no container
       # starts again.
       - name: a second run changes nothing
+        if: matrix.path == 'fresh'
         run: |
           deploy/stand/traces.sh starts > "$TRACES/starts-before"
           ./install.sh install --yes --plain
           deploy/stand/traces.sh starts > "$TRACES/starts-after"
           diff -u "$TRACES/starts-before" "$TRACES/starts-after"
+
+      # The newest release before this commit, installed by its own
+      # installer: its configuration lies at the places of layout 0.
+      - name: the previous release
+        if: matrix.path == 'upgrade'
+        run: |
+          head=$(git rev-parse HEAD)
+          prev=$(git describe --tags --abbrev=0 --match 'v*' HEAD^)
+          echo "HEAD_SHA=$head" >> "$GITHUB_ENV"
+          echo "installing $prev under $head"
+          git checkout -q "$prev"
+          ./install.sh install --yes --plain
+
+      # The clone goes back to this commit on a branch that tracks itself, so
+      # the update pulls nothing and carries on with the installer of this
+      # tree. Not now: the update moves nothing by itself.
+      - name: the update to this commit
+        if: matrix.path == 'upgrade'
+        run: |
+          git checkout -q -B ci-head "$HEAD_SHA"
+          git config branch.ci-head.remote .
+          git config branch.ci-head.merge refs/heads/ci-head
+          ./install.sh update --yes --plain --move-config later
+          ./install.sh check
+          test ! -e "$HOME/.aacpanel"
+
+      - name: the move, and its rollback byte for byte
+        if: matrix.path == 'upgrade'
+        run: |
+          moved=(/var/lib/aacpanel/host.env .env "$HOME/.config/systemd/user/aacpanel-exec.service" /etc/systemd/system/aacpanel-agent@.service)
+          sha256sum "${moved[@]}" > "$RUNNER_TEMP/before-move"
+          ./install.sh migrate plan --plain
+          ./install.sh migrate apply --plain
+          ./install.sh migrate verify --plain
+          test -L /var/lib/aacpanel/host.env
+          ./install.sh check
+          ./install.sh migrate rollback --plain
+          test ! -e "$HOME/.aacpanel"
+          test ! -L /var/lib/aacpanel/host.env
+          sha256sum "${moved[@]}" | diff -u "$RUNNER_TEMP/before-move" -
+          ./install.sh check
+
+      - name: the move again, finished
+        if: matrix.path == 'upgrade'
+        run: |
+          ./install.sh migrate apply --plain
+          ./install.sh migrate finish --plain
+          test ! -e /var/lib/aacpanel/host.env
+          if ./install.sh migrate rollback --plain; then
+            echo "a rollback after finish went through"
+            exit 1
+          fi
+          ./install.sh check
+          ./install.sh update --yes --plain
 
       - name: uninstall with the data
         run: ./install.sh uninstall --yes --purge-data
