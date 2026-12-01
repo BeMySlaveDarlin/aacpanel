@@ -418,6 +418,9 @@ func TestUninstallInTheMiddleOfAMoveLeavesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.uninstall(rm, "remove", "--user", "u", "--state", g.state, "--linger")
+	// The .env outlives the removal with the keys the move gave it.
+	g.write(g.in.dotEnvPath(), "AACP_SECRET=s\n"+HostCfgDirEnv+"="+filepath.Dir(g.to.thing(thingHost).Path)+
+		"\nAACP_TLS_DIR="+g.to.thing(thingLego).Path+"/certificates\nAACP_TLS_CERT=/tls/panel.example.org.crt\n", 0o600)
 	if err := g.do(rm.LastStep()); err != nil {
 		t.Fatal(err)
 	}
@@ -431,6 +434,17 @@ func TestUninstallInTheMiddleOfAMoveLeavesNothing(t *testing.T) {
 	}
 	if g.read(g.foreignFile) != "a guide of the person's own" {
 		t.Error("a file that is not the panel's went")
+	}
+	// A key naming the root that went would have compose mount a directory
+	// docker makes again as root.
+	env := hostcfg.Parse([]byte(g.read(g.in.dotEnvPath())))
+	for _, k := range []string{HostCfgDirEnv, "AACP_TLS_DIR"} {
+		if v, ok := env[k]; ok {
+			t.Errorf("the kept .env names %s=%s", k, v)
+		}
+	}
+	if env["AACP_TLS_CERT"] != "/tls/panel.example.org.crt" || env["AACP_SECRET"] != "s" {
+		t.Errorf("a key that does not name the root went: %v", env)
 	}
 }
 

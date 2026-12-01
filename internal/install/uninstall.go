@@ -348,6 +348,9 @@ func (rm *Removal) LastStep() *Step {
 				return err
 			} else {
 				r.Say(Pass, rm.short(root)+" removed, the panel's configuration with it")
+				if err := rm.forgetRoot(r, root); err != nil {
+					return err
+				}
 			}
 		}
 		if err := removeCache(rm.Facts.InstallDir); err != nil {
@@ -356,6 +359,37 @@ func (rm *Removal) LastStep() *Step {
 		r.Say(Pass, rm.short(rm.Facts.InstallDir)+" removed: nothing of the install is on record any more")
 		return nil
 	}}
+}
+
+// forgetRoot takes out of the .env that outlives the removal the keys that
+// name the removed root. An install over that .env keeps keys it does not
+// write, and compose would mount a directory that is gone: docker makes it
+// again as root, and the panel reads an empty description.
+func (rm *Removal) forgetRoot(r *Run, root string) error {
+	path := filepath.Join(rm.Facts.Clone, ".env")
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var drop []string
+	for k, v := range hostcfg.Parse(raw) {
+		if withinRoot(root, v) {
+			drop = append(drop, k)
+		}
+	}
+	if len(drop) == 0 {
+		return nil
+	}
+	slices.Sort(drop)
+	template, _ := os.ReadFile(filepath.Join(rm.Facts.Clone, ".env.example"))
+	if err := writeFile(path, Edit(raw, nil, drop, template), 0o600); err != nil {
+		return err
+	}
+	r.Say(Pass, rm.short(path)+": "+strings.Join(drop, ", ")+" named "+rm.short(root)+", taken out")
+	return nil
 }
 
 // rootLeft says why the panel's root stays, or nothing when it may go
