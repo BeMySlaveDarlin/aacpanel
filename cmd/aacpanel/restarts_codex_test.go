@@ -223,6 +223,7 @@ func TestRestartPolicyLetsTheStampPromiseOnlyManagedRestartsPG(t *testing.T) {
 		{"Codex daemon", true, false}, {"Claude", true, false}, {"Codex tmux", false, false}, {"Claude paused", false, false},
 		{"Codex paused", false, false}, {"outside the map", false, false}, {"outside the panel", false, false},
 		{"disabled", false, false}, {"stale snapshot", false, true}, {"unknown window", false, false}, {"completed cycle", false, false},
+		{"resumed after its cycle", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, fake, row := codexRestartServer(t)
@@ -258,9 +259,15 @@ func TestRestartPolicyLetsTheStampPromiseOnlyManagedRestartsPG(t *testing.T) {
 			if tc.name == "Claude paused" {
 				keepRestartPause(t, srv, row, now)
 			}
-			if tc.name == "completed cycle" {
+			// A cycle that has just finished leaves the conversation alone; one
+			// the conversation has outlived means a resume brought it back.
+			if tc.name == "completed cycle" || tc.name == "resumed after its cycle" {
+				at := now
+				if tc.name == "resumed after its cycle" {
+					at = now.Add(-time.Hour)
+				}
 				if err := srv.db.KeepRestartCycle(t.Context(), store.RestartCycle{Conversation: row.SessionID,
-					Session: row.Name, CommandAt: now, Commanded: true, Done: true}); err != nil {
+					Session: row.Name, CommandAt: at, ReadyAt: &at, Commanded: true, Done: true}); err != nil {
 					t.Fatal(err)
 				}
 			}

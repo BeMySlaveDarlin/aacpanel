@@ -77,8 +77,8 @@ func (s *Store) KeepRestartCycle(ctx context.Context, c RestartCycle) error {
 	return err
 }
 
-// Keep live conversations even when old: resuming the same conversation
-// must not begin another cycle. Absent conversations outlive transient gaps
+// Keep live conversations even when old: their finished cycle tells a
+// resumed conversation from one on its way out. Absent conversations outlive transient gaps
 // in the collector and are eventually pruned, their finalization marks too:
 // a closed conversation never starts the turn that would clear its mark.
 func (s *Store) PruneRestartCycles(ctx context.Context, live []string, before time.Time) error {

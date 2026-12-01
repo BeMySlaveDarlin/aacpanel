@@ -23,6 +23,10 @@ const (
 	restartKeep        = 7 * 24 * time.Hour
 	restartSnapshotAge = 30 * time.Second
 	restartAttempts    = 3
+	// restartResumed is how long a conversation must outlive its finished
+	// cycle to count as resumed: right after a restart the snapshot may still
+	// list the old conversation on its way out.
+	restartResumed = 2 * restartGrace
 )
 
 const savePreparation = "Start no new work, background included. Update the task registry, save a handoff using the project's finalize skill if it has one, " +
@@ -275,6 +279,9 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 			continue
 		}
 		c, exists := byID[row.SessionID]
+		if exists && resumedAfter(c, now) {
+			c, exists = store.RestartCycle{}, false
+		}
 		if c.Done && c.Finish == store.PrepareFinalize {
 			if _, saved := marks[row.SessionID]; saved {
 				continue
@@ -414,7 +421,7 @@ func (s *Server) apiRestartPolicy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, cycle := range cycles {
-				if cycle.Conversation == row.SessionID && cycle.Done {
+				if cycle.Conversation == row.SessionID && cycle.Done && !resumedAfter(cycle, time.Now()) {
 					policy.Automatic = false
 					break
 				}
@@ -427,6 +434,22 @@ func (s *Server) apiRestartPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, policy)
+}
+
+// resumedAfter tells whether a conversation the snapshot still holds came back
+// after its cycle finished: a resume brought back what the cycle replaced or
+// closed. It enters the cycle again like any other conversation, rather than
+// running to its window and asking the person for a restart. A finalized
+// conversation keeps its own rule.
+func resumedAfter(c store.RestartCycle, now time.Time) bool {
+	if !c.Done || c.Finish == store.PrepareFinalize {
+		return false
+	}
+	last := c.CommandAt
+	if c.ReadyAt != nil && c.ReadyAt.After(last) {
+		last = *c.ReadyAt
+	}
+	return now.Sub(last) > restartResumed
 }
 
 // The cycle uses the same executor protocol and append-only action journal
