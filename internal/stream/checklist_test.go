@@ -42,7 +42,7 @@ print(json.dumps({"result": os.environ["CHECKLIST_VERDICT"], "is_error": os.envi
 	t.Setenv("CLAUDE_CONFIG_DIR", "/wrong/account")
 	t.Setenv("CHECKLIST_VERDICT", `{"current":true,"confidence":0.7}`)
 	input := action.ChecklistInput{Checklist: action.ChecklistState{Items: []checklist.Item{{Text: "Fix the hook", Status: checklist.Active}}}, Log: "CALL Edit: main.go"}
-	got, err := ClassifyChecklist(t.Context(), bin, dir, input)
+	got, err := ClassifyChecklist(t.Context(), Probe{Bin: bin, Dir: dir}, input)
 	if err != nil || !got.Current || got.Confidence != 0.7 {
 		t.Fatalf("verdict: %+v %v", got, err)
 	}
@@ -69,18 +69,18 @@ print(json.dumps({"result": os.environ["CHECKLIST_VERDICT"], "is_error": os.envi
 	}
 	for _, bad := range []string{"no verdict", `{"current":true}`, `{"current":true,"confidence":2}`} {
 		t.Setenv("CHECKLIST_VERDICT", bad)
-		if _, err := ClassifyChecklist(t.Context(), bin, dir, input); err == nil {
+		if _, err := ClassifyChecklist(t.Context(), Probe{Bin: bin, Dir: dir}, input); err == nil {
 			t.Fatalf("an unreadable verdict was accepted: %s", bad)
 		}
 	}
 	t.Setenv("CHECKLIST_VERDICT", `{"current":true,"confidence":0.9}`)
 	t.Setenv("CHECKLIST_ERROR", "1")
-	if _, err := ClassifyChecklist(t.Context(), bin, dir, input); err == nil {
+	if _, err := ClassifyChecklist(t.Context(), Probe{Bin: bin, Dir: dir}, input); err == nil {
 		t.Fatal("a failed result became a verdict")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := ClassifyChecklist(ctx, bin, dir, input); err == nil {
+	if _, err := ClassifyChecklist(ctx, Probe{Bin: bin, Dir: dir}, input); err == nil {
 		t.Fatal("cancellation did not stop the classifier")
 	}
 }

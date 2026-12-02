@@ -125,14 +125,14 @@ func Keep(path string, body []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// CodexReleasePath keeps the release of codex the daemon of one contour ran
+// CodexReleasePath keeps the release of codex the daemon of one home ran
 // when the executor last shook hands with it. It outlives the executor and a
 // restart of the machine: a daemon that is down, or not dialled yet after a
 // boot, last ran what the file says, and a file gone with the runtime
 // directory would have the panel say the same release again once the daemon
 // is back. It holds two numbers of releases and nothing else.
-func CodexReleasePath(contour string) string {
-	return filepath.Join(keptDir(), "codex-release", contour+".json")
+func CodexReleasePath(home string) string {
+	return filepath.Join(keptDir(), "codex-release", home+".json")
 }
 
 // ProgramPath holds an installed agent version and the last update verdict.

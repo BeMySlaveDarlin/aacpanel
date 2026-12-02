@@ -344,6 +344,13 @@ type thread struct {
 type Link struct {
 	home    string
 	contour string
+	// account is the account of a working contour whose home this is, empty
+	// for a home the host lists; name is the home's name, its contour and
+	// account. What the link keeps on the disk goes by the name: the daemons
+	// of the accounts of a contour hold threads of their own, and each takes
+	// back only its own after a restart.
+	account string
+	name    string
 	socket  string
 	holder  int
 
@@ -415,14 +422,20 @@ type Link struct {
 	reportWake    chan struct{}
 }
 
-// NewLink makes the link to the daemon of a codex home; Run keeps it.
+// NewLink makes the link to the daemon of a codex home the host lists; Run
+// keeps it.
 func NewLink(home, contour string) *Link {
+	return newLink(contours.CodexHome{Dir: home, Contour: contour})
+}
+
+func newLink(h contours.CodexHome) *Link {
+	name := h.Name()
 	return &Link{
-		home: home, contour: contour, socket: SocketPath(home), holder: os.Getpid(),
+		home: h.Dir, contour: h.Contour, account: h.Account, name: name, socket: SocketPath(h.Dir), holder: os.Getpid(),
 		threads: map[string]*thread{}, pending: map[string][]Request{},
 		held: map[string]bool{}, closed: map[string]string{}, moving: map[string]bool{}, wake: make(chan struct{}, 1),
 		recovering: map[string]int{},
-		boxes:      loadOutboxes(contour), usage: map[string]Context{}, kick: make(chan struct{}, 1),
+		boxes:      loadOutboxes(name), usage: map[string]Context{}, kick: make(chan struct{}, 1),
 		reported: map[string]bool{}, reportWake: make(chan struct{}, 1),
 	}
 }
@@ -434,44 +447,92 @@ type Terminals func(ctx context.Context, ids []string) (map[string]string, error
 
 // Links are the links of every codex home of the host.
 type Links struct {
+	mu   sync.Mutex
 	list []*Link
 	runs sync.WaitGroup
+	// ctx, terminals and report are what a link made after the start runs
+	// with; ended is set once Wait began, and no link is added after it.
+	ctx       context.Context
+	terminals Terminals
+	report    func(context.Context, TurnReport) error
+	ended     bool
 }
 
 // Start removes the state files a stopped executor left behind and keeps a
 // link to the daemon of every home until ctx ends; terminals, where given,
-// tells which threads codex runs in a terminal of the panel.
+// tells which threads codex runs in a terminal of the panel. A link only
+// dials a daemon that runs: none is started here.
 func Start(ctx context.Context, homes []contours.CodexHome, terminals Terminals, report ...func(context.Context, TurnReport) error) *Links {
 	Sweep()
-	ls := &Links{}
+	ls := &Links{ctx: ctx, terminals: terminals}
+	if len(report) > 0 {
+		ls.report = report[0]
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
 	for _, h := range homes {
-		l := NewLink(h.Dir, h.Contour)
-		l.terminals = terminals
-		if len(report) > 0 {
-			l.deliverReport = report[0]
-		}
-		ls.list = append(ls.list, l)
-		ls.runs.Go(func() { l.Run(ctx) })
+		ls.add(h)
 	}
 	return ls
 }
 
+// add makes the link of a home and keeps it running. Called with mu held.
+func (ls *Links) add(h contours.CodexHome) *Link {
+	l := newLink(h)
+	l.terminals, l.deliverReport = ls.terminals, ls.report
+	ls.list = append(ls.list, l)
+	ls.runs.Go(func() { l.Run(ls.ctx) })
+	return l
+}
+
 // Wait returns once every link has ended, its state files gone with it.
 func (ls *Links) Wait() {
+	ls.mu.Lock()
+	ls.ended = true
+	ls.mu.Unlock()
 	ls.runs.Wait()
+}
+
+// links are the links as they stand: a home of an account made after the
+// start gets its link when a session first needs it.
+func (ls *Links) links() []*Link {
+	if ls == nil {
+		return nil
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	return slices.Clone(ls.list)
 }
 
 // Home is the link of a codex home, nil when the executor keeps none to it.
 func (ls *Links) Home(dir string) *Link {
-	if ls == nil {
-		return nil
-	}
-	for _, l := range ls.list {
+	for _, l := range ls.links() {
 		if l.home == dir {
 			return l
 		}
 	}
 	return nil
+}
+
+// Ensure is the link of a codex home, made and kept running when the
+// executor keeps none to it yet: the home of an account made after the start
+// is linked when a session starts on it, and its daemon is started by the
+// start alone. Nil when the links have ended or were never started.
+func (ls *Links) Ensure(h contours.CodexHome) *Link {
+	if ls == nil {
+		return nil
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	for _, l := range ls.list {
+		if l.home == h.Dir {
+			return l
+		}
+	}
+	if ls.ended || ls.ctx == nil {
+		return nil
+	}
+	return ls.add(h)
 }
 
 // Thread is a thread of a daemon, as the panel names it.
@@ -483,11 +544,8 @@ type Thread struct {
 
 // Find returns the threads the panel calls by the name.
 func (ls *Links) Find(name string) []Thread {
-	if ls == nil {
-		return nil
-	}
 	var out []Thread
-	for _, l := range ls.list {
+	for _, l := range ls.links() {
 		l.mu.Lock()
 		for id, t := range l.threads {
 			if SessionName(id) == name || (t.info.Name != nil && t.given != "" &&
@@ -601,7 +659,7 @@ func (l *Link) serve(ctx context.Context) error {
 	l.mu.Lock()
 	l.conn = c
 	l.release = release
-	l.held = heldMarks(l.contour)
+	l.held = heldMarks(l.name)
 	// The daemon may have updated itself since the last connection: what the
 	// old one did not know, the new one is asked again.
 	l.noGoals, l.noProcesses = false, false
@@ -1229,7 +1287,7 @@ func (ls *Links) Holds(threadID string) (held, known bool) {
 		return false, true
 	}
 	known = true
-	for _, l := range ls.list {
+	for _, l := range ls.links() {
 		l.mu.Lock()
 		_, closed := l.closed[threadID]
 		has := l.threads[threadID] != nil && !closed
@@ -1379,7 +1437,7 @@ type Model struct {
 // picker stay out of this list too: model/list leaves them out unless it is
 // asked for them.
 func (ls *Links) Models(ctx context.Context, contour string) ([]Model, error) {
-	if ls == nil || len(ls.list) == 0 {
+	if len(ls.links()) == 0 {
 		return nil, errors.New("the executor knows no codex home")
 	}
 	if contour != "" {
@@ -1390,7 +1448,7 @@ func (ls *Links) Models(ctx context.Context, contour string) ([]Model, error) {
 		return l.models(ctx)
 	}
 	var last error
-	for _, l := range ls.list {
+	for _, l := range ls.links() {
 		out, err := l.models(ctx)
 		if err == nil {
 			return out, nil
@@ -1400,14 +1458,12 @@ func (ls *Links) Models(ctx context.Context, contour string) ([]Model, error) {
 	return nil, last
 }
 
-// Contour is the link of the codex home of a contour, nil when the executor
-// keeps none.
+// Contour is the link of the codex home the host lists for a contour, nil
+// when the executor keeps none: the homes of the accounts of a working
+// contour are reached by the account's names alone.
 func (ls *Links) Contour(name string) *Link {
-	if ls == nil {
-		return nil
-	}
-	for _, l := range ls.list {
-		if l.contour == name {
+	for _, l := range ls.links() {
+		if l.account == "" && l.contour == name {
 			return l
 		}
 	}

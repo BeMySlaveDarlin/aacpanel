@@ -67,7 +67,7 @@ func (l *Link) RestartSettings(id string) (Begin, error) {
 // name, not the home or the native parentThreadId of a Codex subagent.
 func (ls *Links) Children(parent string) []Thread {
 	var out []Thread
-	for _, l := range ls.list {
+	for _, l := range ls.links() {
 		l.mu.Lock()
 		for id, t := range l.threads {
 			if t.parent == parent {
@@ -80,7 +80,7 @@ func (ls *Links) Children(parent string) []Thread {
 }
 
 func (l *Link) closingPath(id string) string {
-	return filepath.Join(stream.Dir(), "codex-closing", l.contour, id)
+	return filepath.Join(stream.Dir(), "codex-closing", l.name, id)
 }
 
 // CloseAfterTurn leaves the calling turn alive to receive the tool's reply.

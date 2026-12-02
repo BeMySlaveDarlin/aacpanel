@@ -382,3 +382,63 @@ func TestTheAccountsOfAContourShareWhatIsKeptOfASession(t *testing.T) {
 		t.Errorf("an account of another contour reads the checklist %+v", c)
 	}
 }
+
+// claude -p the executor runs for a session — the review of its checklist,
+// the reading of its question — runs on the account the session spends. A
+// session on the home of an account, found through the directory of live
+// sessions the accounts of its contour share, runs it on the home its own
+// environment names, as its config directory: no route of the registry
+// knows that home, and a wrapper picking the account by the directory is not
+// asked.
+func TestClaudePOfASessionOnAnAccountRunsOnItsHome(t *testing.T) {
+	root, _ := panelRoot(t, "1")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv(registry.HomeEnv, "")
+	t.Setenv(registry.RegistryEnv, "")
+	t.Setenv(sessionsEnv, "")
+	agent := filepath.Join(root, "contours", "work", "claude")
+	if err := os.MkdirAll(filepath.Join(agent, "shared", "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := &Executor{}
+	for _, name := range []string{"one", "two"} {
+		mustExecute(t, e, accountRequest(action.AccountMake, "work", "claude", name))
+	}
+	two := filepath.Join(agent, "accounts", "two")
+	procFS(t, fakeProc{pid: 4242, comm: "claude", start: "77", env: []string{"HOME=/home/u", "CLAUDE_CONFIG_DIR=" + two}})
+	sessionFilesIn(t, filepath.Join(agent, "shared", "sessions"), fakeSession{pid: 4242, name: "site", start: "77", sid: senderSID})
+	ran := filepath.Join(t.TempDir(), "ran")
+	bin := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\ncat > /dev/null\nprintf '%s\\n%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$PWD\" > "+ran+
+		"\nprintf '%s' \"$VERDICT\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(probeClaudeEnv, bin)
+	away, err := probeDir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ranOn := func(what string) {
+		t.Helper()
+		raw, err := os.ReadFile(ran)
+		if want := two + "\n" + away + "\n"; err != nil || string(raw) != want {
+			t.Errorf("claude -p of %s ran as %q, want on %s in %s (%v)", what, raw, two, away, err)
+		}
+		_ = os.Remove(ran)
+	}
+
+	t.Setenv("VERDICT", `{"result":"{\"current\":true,\"confidence\":0.9}"}`)
+	input := action.ChecklistInput{Checklist: action.ChecklistState{Items: []checklist.Item{{Text: "Fix the hook", Status: checklist.Active}}}, Log: "CALL Edit: main.go"}
+	if verdict, err := e.ChecklistCurrent(t.Context(), "site", senderSID, input); err != nil || !verdict.Current {
+		t.Fatalf("the review of the checklist gave %+v, %v", verdict, err)
+	}
+	ranOn("the checklist")
+
+	t.Setenv("VERDICT", `{"result":"{\"questions\":[],\"what\":\"\",\"action\":\"\"}"}`)
+	if _, err := e.Question(t.Context(), "site", senderSID, "Publish?", nil); err != nil {
+		t.Fatalf("the reading of the question gave %v", err)
+	}
+	ranOn("the question")
+}

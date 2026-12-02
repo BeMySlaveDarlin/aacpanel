@@ -223,15 +223,14 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		req.Agent = action.ResumeCodex
 		req.Resume, _ = body.Params["session"].(string)
 		req.Contour, _ = body.Params["contour"].(string)
-		var err error
-		var name string
-		req.ResumeAt, name, err = s.codexResumeProject(r.Context(), req.Resume)
+		found, err := s.codexResumeProject(r.Context(), req.Resume, req.Contour)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		if name != "" {
-			req.Target = name
+		req.ResumeAt, req.Account = found.at, found.account
+		if found.name != "" {
+			req.Target = found.name
 		}
 		parent, why, err := s.archivedParent(r.Context(), req.Resume)
 		if err != nil {
@@ -271,6 +270,9 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		params = map[string]any{"agent": req.Agent, "contour": req.Contour, "session": req.Resume}
 		if req.Parent != "" {
 			params["parent"] = req.Parent
+		}
+		if req.Account != nil {
+			params["account"] = req.Account.Name
 		}
 	}
 	if req.Kind == action.SessionAnswer {
@@ -620,6 +622,9 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			req.ResumeAt = found.resumeDirectory()
 			if err == nil && want == nil && dir == "" && recorded > 0 {
 				want, found, req.ResumeAt, err = s.recordedProject(r.Context(), recorded, cwd)
+			}
+			if err == nil && want != nil {
+				err = s.asClaude(r.Context(), want, found)
 			}
 		case dir != "":
 			want, found, err = s.projectIn(r.Context(), dir)
@@ -1387,6 +1392,9 @@ func (s *Server) switchPlan(ctx context.Context, name string) (switchWay, error)
 		return switchWay{}, fmt.Errorf("session %q runs in %s, which is not a project from the map: "+
 			"the panel does not know how to start it again", name, live.CWD)
 	}
+	if err := s.asClaude(ctx, want, found); err != nil {
+		return switchWay{}, err
+	}
 	want.Session, want.Parent = name, live.OpenedBy()
 	if live.Transport == action.SwitchStream {
 		return switchWay{To: action.SwitchConsole, Project: want, ProjectID: found.project.ID}, nil
@@ -1514,8 +1522,10 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 		if err := restartsClaude(found.project.Name, want.Launch); err != nil {
 			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
 		}
-	} else if err := s.startOn(ctx, want, found, way.Agent); err != nil {
-		return restartWay{}, err
+	} else {
+		// A codex thread is replaced in the daemon that holds it, whatever
+		// the account its project is bound to now: no home is picked.
+		want.Account, want.ConfigDir = nil, found.profile.ConfigDir
 	}
 	want.Session, want.Parent = way.Name, live.OpenedBy()
 	launch, err := restartLaunch(want.Launch)
@@ -1585,6 +1595,21 @@ func restartLaunch(raw json.RawMessage) (json.RawMessage, error) {
 	intent, _ := launch["restartIntent"].(string)
 	launch["intent"] = intent
 	return json.Marshal(launch)
+}
+
+// asClaude puts a session that is claude's whatever its project starts now —
+// a conversation a resume goes on, a live session moved between tmux and the
+// stream — on claude's home: the account claude is bound to, not codex's.
+func (s *Server) asClaude(ctx context.Context, want *action.Project, found mapProject) error {
+	if action.LaunchAgent(want.Launch) == schema.AgentClaude {
+		return nil
+	}
+	launch, err := withAgent(want.Launch, schema.AgentClaude)
+	if err != nil {
+		return err
+	}
+	want.Launch = launch
+	return s.startOn(ctx, want, found, schema.AgentClaude)
 }
 
 // withAgent lays the agent a New asked for over the effective launch of its

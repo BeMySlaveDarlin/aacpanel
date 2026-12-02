@@ -18,6 +18,10 @@ type layoutCase struct {
 	Links     map[string]string `json:"links"`
 	Homes     []string          `json:"homes"`
 	ContourOf map[string]string `json:"contourOf"`
+	// CodexHomes are the homes of codex's accounts as contour, account and
+	// path; CodexContourOf the contour of a codex home by its path.
+	CodexHomes     [][3]string       `json:"codexHomes"`
+	CodexContourOf map[string]string `json:"codexContourOf"`
 }
 
 // laidOut puts the tree of a case under a root of the panel's and points the
@@ -85,6 +89,70 @@ func TestTheHomesOfAccountsAreConfigDirectories(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The home of every codex account of a working contour is a codex home of the
+// host, after the homes it lists, by contour and account, under the contour
+// its path lies in; shared/ and detached/, claude's accounts and what is no
+// plain directory are not. Without the marker of the root nothing changes.
+func TestTheHomesOfCodexAccountsAreCodexHomes(t *testing.T) {
+	raw, err := os.ReadFile("testdata/accounts.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []layoutCase
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			home, root := laidOut(t, c)
+			t.Setenv(CodexHomesEnv, "")
+			listed := []CodexHome{{Dir: filepath.Join(home, ".codex"), Contour: Personal}}
+			want := slices.Clone(listed)
+			for _, h := range c.CodexHomes {
+				want = append(want, CodexHome{Contour: h[0], Account: h[1], Dir: filepath.Join(root, h[2])})
+			}
+			if got := CodexHomes(); !slices.Equal(got, want) {
+				t.Errorf("the codex homes:\n got %+v\n want %+v", got, want)
+			}
+			if got := listedCodexHomes(); !slices.Equal(got, listed) {
+				t.Errorf("the listed homes took the homes of accounts in: %+v", got)
+			}
+			for rel, contour := range c.CodexContourOf {
+				if got := CodexContour(filepath.Join(root, rel)); got != contour {
+					t.Errorf("the contour of %s is %q, want %q", rel, got, contour)
+				}
+			}
+		})
+	}
+}
+
+// The home of an account is said by its contour and its account, a home the
+// host lists by its contour alone.
+func TestACodexHomeIsNamedByItsContourAndAccount(t *testing.T) {
+	if got := (CodexHome{Contour: "work", Account: "one"}).Name(); got != "work/one" {
+		t.Errorf("the home of an account is named %q", got)
+	}
+	if got := (CodexHome{Contour: "work"}).Name(); got != "work" {
+		t.Errorf("a listed home is named %q", got)
+	}
+}
+
+// A contour with codex accounts and no codex home the host lists has none for
+// a project bound to no account: the home of an account is not picked for it.
+func TestAContourHasNoCodexHomeOfItsAccounts(t *testing.T) {
+	marker := "1"
+	home, _ := laidOut(t, layoutCase{Marker: &marker, Dirs: []string{"contours/work/codex/accounts/one"}})
+	work := filepath.Join(home, ".claude-work")
+	accountsOf(t, home, "work | /srv/work/ | "+work+" | -\n", filepath.Join(home, ".claude"))
+	t.Setenv(CodexHomesEnv, filepath.Join(home, ".codex"))
+	if ContourOf(work) != "work" || len(CodexHomes()) != 2 {
+		t.Fatalf("the scene is not contour work with an account: %q, %+v", ContourOf(work), CodexHomes())
+	}
+	if got, ok := CodexHomeOf(work); ok {
+		t.Errorf("contour work starts codex in %+v", got)
 	}
 }
 

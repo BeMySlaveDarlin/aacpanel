@@ -118,70 +118,8 @@ func TestCodexUpdateInstallsChecksAndRestarts(t *testing.T) {
 	schemaPath := filepath.Join(t.TempDir(), "schema.json")
 	putUpdateFile(t, schemaPath, string(schema), 0o600)
 	logPath := filepath.Join(t.TempDir(), "calls")
-	var installs atomic.Int32
-	var source *httptest.Server
-	var latest atomic.Value
-	latest.Store("9.9.9")
-	source = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		version := latest.Load().(string)
-		switch r.URL.Path {
-		case "/channel":
-			fmt.Fprintf(w, `{"tag_name":"rust-v%s"}`, version)
-		case "/restart":
-			daemon := daemons[r.URL.Query().Get("home")]
-			if daemon == nil {
-				http.Error(w, "unknown home", http.StatusBadRequest)
-				return
-			}
-			daemon.Close()
-			daemon.Agent("codex/" + version)
-			daemon.Start(t)
-		case "/installer":
-			installs.Add(1)
-			// A bad environment exits before it can switch the installation.
-			fmt.Fprintf(w, `set -eu
-[ "$CODEX_NON_INTERACTIVE" = 1 ]
-[ -z "${CODEX_INSTALL_DEFER_SELECTION:-}" ]
-[ "$CODEX_INSTALL_DIR" = %q ]
-case ":$PATH:" in *":$CODEX_INSTALL_DIR:"*) ;; *) exit 13;; esac
-[ "$1" = --release ] && [ "$2" = %q ]
-root=%q
-if [ "${CODEX_INSTALL_DAEMON_ONLY:-}" = 1 ]; then
- root="$CODEX_HOME/packages/app-server-daemon"
-else
- [ -z "${CODEX_HOME:-}" ]
-fi
-mkdir -p "$root"
-root=$(cd "$root" && pwd)
-mkdir -p "$root/releases/$2/bin"
-cat > "$root/releases/$2/bin/codex" <<'PROGRAM'
-#!/bin/sh
-set -eu
-if [ "$1" = --version ]; then echo 'codex-cli %s'; exit; fi
-printf '%%s\n' "$*" >> %q
-if [ "$1 $2" = 'app-server --stdio' ]; then
- exec %q "$@"
-elif [ "$1 $2 $3" = 'app-server generate-json-schema --experimental' ]; then
- cp %q "$5/codex_app_server_protocol.schemas.json"
-elif [ "$1 $2 $3" = 'app-server daemon restart' ]; then
- "$CODEX_HOME/packages/app-server-daemon/current/bin/codex" --version > "$CODEX_HOME/running-version"
- sed -i 's/codex-cli //' "$CODEX_HOME/running-version"
- curl -fsS %q --get --data-urlencode "home=$CODEX_HOME" >/dev/null
-else exit 17
-fi
-PROGRAM
-chmod +x "$root/releases/$2/bin/codex"
-ln -s "$root/releases/$2" "$root/next"
-mv -Tf "$root/next" "$root/current"
-`, filepath.Join(root, "bin"), version, root, version, logPath, hooksProgram, schemaPath, source.URL+"/restart")
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer source.Close()
-	was := codexSource
-	codexSource.channel, codexSource.installer = source.URL+"/channel", source.URL+"/installer"
-	t.Cleanup(func() { codexSource = was })
+	channel := serveFakeChannel(t, root, logPath, hooksProgram, schemaPath, daemons)
+	installs, latest := &channel.fetched, &channel.latest
 	checkStopped := func(detail string, checks int) {
 		t.Helper()
 		state := readProgram("codex")
@@ -337,6 +275,89 @@ mv -Tf "$root/next" "$root/current"
 	if state.Version != "9.9.10" || state.CheckedVersion != "9.9.11" || state.Verdict != "failed" {
 		t.Fatalf("broken update: %+v", state)
 	}
+}
+
+// fakeChannel serves the release channel and the installer of codex as
+// fixtures; fetched counts the runs that took the installer. The installer
+// puts a program of the release into the selected package directory — the
+// shared CLI's, or with CODEX_INSTALL_DAEMON_ONLY the daemon's of
+// CODEX_HOME — and logs that CODEX_HOME to homes, "-" for the CLI's. The
+// program logs its calls; its daemon restart restarts the fake daemon of its
+// home, and its app-server on stdio is hooksProgram.
+type fakeChannel struct {
+	fetched atomic.Int32
+	latest  atomic.Value
+	homes   string
+}
+
+func serveFakeChannel(t *testing.T, root, logPath, hooksProgram, schemaPath string, daemons map[string]*codextest.Server) *fakeChannel {
+	t.Helper()
+	ch := &fakeChannel{homes: filepath.Join(t.TempDir(), "homes")}
+	ch.latest.Store("9.9.9")
+	var source *httptest.Server
+	source = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		version := ch.latest.Load().(string)
+		switch r.URL.Path {
+		case "/channel":
+			fmt.Fprintf(w, `{"tag_name":"rust-v%s"}`, version)
+		case "/restart":
+			daemon := daemons[r.URL.Query().Get("home")]
+			if daemon == nil {
+				http.Error(w, "unknown home", http.StatusBadRequest)
+				return
+			}
+			daemon.Close()
+			daemon.Agent("codex/" + version)
+			daemon.Start(t)
+		case "/installer":
+			ch.fetched.Add(1)
+			// A bad environment exits before it can switch the installation.
+			fmt.Fprintf(w, `set -eu
+[ "$CODEX_NON_INTERACTIVE" = 1 ]
+[ -z "${CODEX_INSTALL_DEFER_SELECTION:-}" ]
+[ "$CODEX_INSTALL_DIR" = %q ]
+case ":$PATH:" in *":$CODEX_INSTALL_DIR:"*) ;; *) exit 13;; esac
+[ "$1" = --release ] && [ "$2" = %q ]
+root=%q
+if [ "${CODEX_INSTALL_DAEMON_ONLY:-}" = 1 ]; then
+ root="$CODEX_HOME/packages/app-server-daemon"
+ printf '%%s\n' "$CODEX_HOME" >> %q
+else
+ [ -z "${CODEX_HOME:-}" ]
+ printf -- '-\n' >> %q
+fi
+mkdir -p "$root"
+root=$(cd "$root" && pwd)
+mkdir -p "$root/releases/$2/bin"
+cat > "$root/releases/$2/bin/codex" <<'PROGRAM'
+#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 'codex-cli %s'; exit; fi
+printf '%%s\n' "$*" >> %q
+if [ "$1 $2" = 'app-server --stdio' ]; then
+ exec %q "$@"
+elif [ "$1 $2 $3" = 'app-server generate-json-schema --experimental' ]; then
+ cp %q "$5/codex_app_server_protocol.schemas.json"
+elif [ "$1 $2 $3" = 'app-server daemon restart' ]; then
+ "$CODEX_HOME/packages/app-server-daemon/current/bin/codex" --version > "$CODEX_HOME/running-version"
+ sed -i 's/codex-cli //' "$CODEX_HOME/running-version"
+ curl -fsS %q --get --data-urlencode "home=$CODEX_HOME" >/dev/null
+else exit 17
+fi
+PROGRAM
+chmod +x "$root/releases/$2/bin/codex"
+ln -s "$root/releases/$2" "$root/next"
+mv -Tf "$root/next" "$root/current"
+`, filepath.Join(root, "bin"), version, root, ch.homes, ch.homes, version, logPath, hooksProgram, schemaPath, source.URL+"/restart")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(source.Close)
+	was := codexSource
+	codexSource.channel, codexSource.installer = source.URL+"/channel", source.URL+"/installer"
+	t.Cleanup(func() { codexSource = was })
+	return ch
 }
 
 func TestClaudeUpdateUsesTheNativeProgramAndRefreshesItsVersion(t *testing.T) {

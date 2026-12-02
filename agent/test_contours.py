@@ -681,6 +681,28 @@ class AccountHomes(unittest.TestCase):
                 for rel, name in case["contourOf"].items():
                     self.assertEqual(contours.contour_of(os.path.join(self.panel, rel)), name, rel)
 
+    def test_the_codex_homes_follow_the_table_the_executor_reads(self):
+        fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "internal", "contours",
+                               "testdata", "accounts.json")
+        with open(fixture, encoding="utf-8") as f:
+            cases = json.load(f)
+        personal = os.path.join(self.root, ".codex")
+        environment = patch.dict(os.environ, {contours.CODEX_ENV: personal})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for case in cases:
+            with self.subTest(case["name"]):
+                shutil.rmtree(self.panel, True)
+                os.makedirs(self.panel)
+                self.lay_out(case)
+                self.assertEqual(contours.codex_homes(),
+                                 [("personal", personal)] + [(c, os.path.join(self.panel, rel))
+                                                             for c, _, rel in case["codexHomes"]])
+                self.assertEqual(contours.listed_codex_homes(), [("personal", personal)],
+                                 "the homes of accounts are no homes the host lists")
+                for rel, name in case["codexContourOf"].items():
+                    self.assertEqual(contours.codex_contour(os.path.join(self.panel, rel)), name, rel)
+
     def accounts(self, *names):
         """Lays out contour work with accounts sharing their conversations and sessions through links."""
         os.makedirs(self.panel)

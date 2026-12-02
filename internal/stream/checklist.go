@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"time"
 
 	"aacpanel/internal/action"
@@ -17,14 +15,13 @@ import (
 //go:embed prompt-idle-v2.txt
 var checklistPrompt string
 
-func ClassifyChecklist(ctx context.Context, bin, dir string, input action.ChecklistInput) (action.ChecklistVerdict, error) {
+func ClassifyChecklist(ctx context.Context, probe Probe, input action.ChecklistInput) (action.ChecklistVerdict, error) {
 	ctx, cancel := context.WithTimeout(ctx, 14*time.Second)
 	defer cancel()
 	args := []string{"-p", "--output-format", "json", "--model", "haiku", "--no-session-persistence",
 		"--strict-mcp-config", "--setting-sources", "project", "--max-turns", "1", "--tools", "",
 		"--system-prompt", checklistPrompt}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir, cmd.Env = dir, probeEnv(os.Environ())
+	cmd := probe.command(ctx, args...)
 	body, err := json.Marshal(input)
 	if err != nil {
 		return action.ChecklistVerdict{}, err

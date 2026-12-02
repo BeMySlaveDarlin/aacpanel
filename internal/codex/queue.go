@@ -64,7 +64,7 @@ func (e startRefused) Unwrap() error { return e.error }
 // outbox is what the panel holds for a thread until a turn takes it: the
 // messages no turn has taken yet, and a model and an effort
 // that go with the next turn/start where the daemon would not change them
-// sooner. It is kept on the disk by the contour of the home, so an executor
+// sooner. It is kept on the disk by the name of the home, so an executor
 // started again delivers what waited; it goes with the thread when the panel
 // closes it or the daemon unloads it. The queue is the person's own words on
 // their way to the thread, and the file is the owner's alone.
@@ -78,17 +78,17 @@ func (b *outbox) empty() bool {
 	return b == nil || (len(b.Queue) == 0 && b.Model == "" && b.Effort == "")
 }
 
-func outboxDir(contour string) string {
-	return filepath.Join(stream.Dir(), "codex-outbox", contour)
+func outboxDir(home string) string {
+	return filepath.Join(stream.Dir(), "codex-outbox", home)
 }
 
-func outboxPath(contour, id string) string { return filepath.Join(outboxDir(contour), id+".json") }
+func outboxPath(home, id string) string { return filepath.Join(outboxDir(home), id+".json") }
 
 // loadOutboxes reads what an executor that stopped left for the threads of a
-// contour.
-func loadOutboxes(contour string) map[string]*outbox {
+// home, by its name.
+func loadOutboxes(home string) map[string]*outbox {
 	out := map[string]*outbox{}
-	entries, err := os.ReadDir(outboxDir(contour))
+	entries, err := os.ReadDir(outboxDir(home))
 	if err != nil {
 		return out
 	}
@@ -97,7 +97,7 @@ func loadOutboxes(contour string) map[string]*outbox {
 		if !ok || e.IsDir() || strings.HasPrefix(id, ".") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(outboxDir(contour), e.Name()))
+		raw, err := os.ReadFile(filepath.Join(outboxDir(home), e.Name()))
 		if err != nil {
 			continue
 		}
@@ -130,7 +130,7 @@ func (l *Link) queued(id string) int {
 // keepOutbox writes the outbox of a thread to the disk, and removes it there
 // once nothing waits. Called with mu held.
 func (l *Link) keepOutbox(id string) {
-	path := outboxPath(l.contour, id)
+	path := outboxPath(l.name, id)
 	b := l.boxes[id]
 	if b.empty() {
 		delete(l.boxes, id)

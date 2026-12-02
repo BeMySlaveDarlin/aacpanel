@@ -238,6 +238,21 @@ func exited(pid int) bool {
 	return len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X")
 }
 
+// environOf is a variable of the environment a process started with, empty
+// when it has none or the environment cannot be read.
+func environOf(pid int, key string) string {
+	raw, err := os.ReadFile(filepath.Join(procDir(), strconv.Itoa(pid), "environ"))
+	if err != nil {
+		return ""
+	}
+	for _, kv := range strings.Split(string(raw), "\x00") {
+		if value, ok := strings.CutPrefix(kv, key+"="); ok {
+			return value
+		}
+	}
+	return ""
+}
+
 func procDir() string {
 	if p := os.Getenv(procEnv); p != "" {
 		return p

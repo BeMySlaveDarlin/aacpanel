@@ -989,6 +989,8 @@ type fakeProc struct {
 	start string
 	// state is the state letter of the stat line: S unless given.
 	state string
+	// env is the environment the process started with, as KEY=value.
+	env []string
 }
 
 func procFS(t *testing.T, procs ...fakeProc) {
@@ -1025,6 +1027,9 @@ func procFS(t *testing.T, procs ...fakeProc) {
 			if err := os.Symlink(p.cwd, filepath.Join(dir, "cwd")); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if p.env != nil {
+			write("environ", strings.Join(p.env, "\x00")+"\x00")
 		}
 	}
 	t.Setenv(procEnv, root)

@@ -39,7 +39,21 @@ CODEX_HOME = "~/.codex"
 
 
 def codex_homes():
-    """Returns the codex homes as pairs of contour name and directory, in the order named.
+    """Returns every codex home of the host as pairs of contour name and directory.
+
+    The homes of the contours the host lists come first, in the order named,
+    then the home of every codex account of a working contour, by contour and
+    account, under the contour it lies in; shared/ of a working contour is
+    none of them, no daemon runs on it. The executor lists them by the same
+    rule.
+    """
+    out = listed_codex_homes()
+    listed = {d for _, d in out}
+    return out + [(c, d) for c, d in account_homes("codex") if d not in listed]
+
+
+def listed_codex_homes():
+    """Returns the codex homes of the contours the host lists, as pairs of contour name and directory, in the order named.
 
     A home is named the way a claude config directory is: ~/.codex is the
     personal one, any other by its last part without the leading dot. It pairs
@@ -102,10 +116,14 @@ def _paired(names):
 
 
 def codex_contour(home):
-    """Returns the contour a codex home belongs to: the one it is listed under,
-    else the name a listed home of that directory would have."""
+    """Returns the contour a codex home belongs to: the working contour it lies
+    in, else the one it is listed under, else the name a listed home of that
+    directory would have."""
     home = os.path.normpath(home)
-    for contour, listed in codex_homes():
+    working = working_contour(home)
+    if working:
+        return working
+    for contour, listed in listed_codex_homes():
         if os.path.normpath(listed) == home:
             return contour
     return _name_of(home, ".codex")
@@ -166,17 +184,17 @@ def config_dirs():
     on it. The executor lists them by the same rule.
     """
     out = [d for _, d in profiles()]
-    return out + [d for _, d in account_homes() if d not in out]
+    return out + [d for _, d in account_homes("claude") if d not in out]
 
 
 # The directory of the working contours in the panel's root.
 CONTOURS = "contours"
 
 
-def account_homes():
-    """Returns the homes of claude's accounts in the working contours, as pairs of contour and directory.
+def account_homes(agent="claude"):
+    """Returns the homes of the agent's accounts in the working contours, as pairs of contour and directory.
 
-    They lie in contours/<contour>/claude/accounts/<account> of the panel's
+    They lie in contours/<contour>/<agent>/accounts/<account> of the panel's
     root, by contour and account, as the disk has them: the host does not
     read the map. A host whose panel has no root of its own yet has none.
     """
@@ -185,7 +203,7 @@ def account_homes():
     base = os.path.join(paths.root(), CONTOURS)
     out = []
     for contour in _entries_of(base):
-        accounts = os.path.join(base, contour, "claude", "accounts")
+        accounts = os.path.join(base, contour, agent, "accounts")
         out.extend((contour, os.path.join(accounts, account)) for account in _entries_of(accounts))
     return out
 
@@ -255,7 +273,7 @@ def walked(name):
     directory leading to it keeps it.
     """
     out, seen = [], set()
-    for contour, d in profiles() + account_homes():
+    for contour, d in profiles() + account_homes("claude"):
         path = os.path.join(d, name)
         real = os.path.realpath(path)
         if real in seen:
@@ -369,9 +387,10 @@ def _hooks_state(base, config_dir):
 
 
 def _codex_home_of(name):
-    """Returns the codex home that pairs with a contour, as the executor pairs it,
-    or None where none does or its directory is not there."""
-    for contour, d in codex_homes():
+    """Returns the codex home the host lists that pairs with a contour, as the
+    executor pairs it, or None where none does or its directory is not there:
+    the home of an account is started on by the account's names alone."""
+    for contour, d in listed_codex_homes():
         if contour == name:
             return d if os.path.isdir(d) else None
     return None

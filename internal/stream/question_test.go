@@ -31,12 +31,12 @@ print(json.dumps({"result": os.environ["QUESTION_VERDICT"], "is_error": os.envir
 	t.Setenv("CLAUDECODE", "beside")
 	t.Setenv("CLAUDE_CONFIG_DIR", "/wrong/account")
 	t.Setenv("QUESTION_VERDICT", `{"questions":[{"question":"Publish?","header":"Release","options":[{"label":"Publish","description":""},{"label":"Wait","description":""}],"multi":false}],"action":"","what":"Publish?"}`)
-	verdict, err := ClassifyQuestion(t.Context(), bin, dir, "Shall I publish? The checks passed.", nil)
+	verdict, err := ClassifyQuestion(t.Context(), Probe{Bin: bin, Dir: dir}, "Shall I publish? The checks passed.", nil)
 	if err != nil || verdict.What != "Publish?" || len(verdict.Questions) != 1 || len(verdict.Questions[0].Options) != 2 {
 		t.Fatalf("verdict: %+v %v", verdict, err)
 	}
 	for _, asked := range [][]string{nil, {}, {"Restart it?", "Which region?"}} {
-		if _, err := ClassifyQuestion(t.Context(), bin, dir, "Publish?", asked); err != nil {
+		if _, err := ClassifyQuestion(t.Context(), Probe{Bin: bin, Dir: dir}, "Publish?", asked); err != nil {
 			t.Fatal(err)
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, "input.json"))
@@ -58,12 +58,12 @@ print(json.dumps({"result": os.environ["QUESTION_VERDICT"], "is_error": os.envir
 		}
 	}
 	t.Setenv("QUESTION_ERROR", "1")
-	if _, err := ClassifyQuestion(t.Context(), bin, dir, "Publish?", nil); err == nil {
+	if _, err := ClassifyQuestion(t.Context(), Probe{Bin: bin, Dir: dir}, "Publish?", nil); err == nil {
 		t.Fatal("a failed result became a verdict")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := ClassifyQuestion(ctx, bin, dir, "Publish?", nil); err == nil {
+	if _, err := ClassifyQuestion(ctx, Probe{Bin: bin, Dir: dir}, "Publish?", nil); err == nil {
 		t.Fatal("cancellation did not stop the classifier")
 	}
 	args, err := os.ReadFile(filepath.Join(dir, "args.json"))

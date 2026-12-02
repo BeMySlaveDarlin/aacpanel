@@ -68,12 +68,12 @@ func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexPar
 	if owner.Conversation != "" {
 		c.Transport, c.Intent = launcher.CodexInDaemon, ""
 	}
-	home, ok := registry.CodexHomeOf(p.ConfigDir)
+	home, ok := codexHomeOf(p)
 	if !ok {
 		return "", "", fmt.Errorf("contour %s has no codex home — %s names none for it — so codex has no daemon "+
 			"to start a session of %s in", home.Contour, registry.CodexHomesEnv, p.Path)
 	}
-	link := e.codex.Home(home.Dir)
+	link := e.codex.Ensure(home)
 	if link == nil {
 		return "", "", fmt.Errorf("the executor keeps no link to the codex home %s", home.Dir)
 	}
@@ -124,15 +124,15 @@ func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexPar
 		}
 	}
 
-	detail := fmt.Sprintf("session %s started in the codex daemon of contour %s", name, home.Contour)
+	detail := fmt.Sprintf("session %s started in the codex daemon of %s", name, homeSaid(home))
 	if tmux {
 		rep, err := e.runCodexTerminal(ctx, p, home.Dir, id)
 		if err != nil {
 			return "", name, fmt.Errorf("thread %s started, and codex did not come up in tmux: %w — the daemon "+
 				"unloads the thread once nobody joins it", name, err)
 		}
-		detail = fmt.Sprintf("session %s started: codex in tmux session %s, on the daemon of contour %s",
-			name, rep.Session, home.Contour)
+		detail = fmt.Sprintf("session %s started: codex in tmux session %s, on the daemon of %s",
+			name, rep.Session, homeSaid(home))
 		warns = append(warns, rep.Warnings...)
 	}
 	if c.Intent != "" {
@@ -147,20 +147,71 @@ func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexPar
 	return detail, name, nil
 }
 
+// codexHomeOf is the codex home a project starts its thread in: the home of
+// the account it starts on, which StartHome guarded and named by the
+// account's names, and else the home the host lists for its contour.
+func codexHomeOf(p project) (registry.CodexHome, bool) {
+	if a := p.Account; a != nil {
+		return registry.CodexHome{Dir: p.ConfigDir, Contour: a.Contour, Account: a.Name}, true
+	}
+	return registry.CodexHomeOf(p.ConfigDir)
+}
+
+// homeSaid names a codex home in what the executor answers: the contour, and
+// the account of a working contour's home.
+func homeSaid(h registry.CodexHome) string {
+	if h.Account == "" {
+		return "contour " + h.Contour
+	}
+	return fmt.Sprintf("account %s of contour %s", h.Account, h.Contour)
+}
+
+// resumeLink is the link of the daemon a thread of the archive goes on in:
+// the home of the account a resume names — the project's binding, whichever
+// account of the contour the thread began on, since the accounts share their
+// rollouts — and else the home the host lists for the thread's contour.
+func (e *Executor) resumeLink(req action.Request) (*codex.Link, registry.CodexHome, error) {
+	if a := req.Account; a != nil {
+		agent, err := agentOf(a.Contour, a.Agent)
+		if err != nil {
+			return nil, registry.CodexHome{}, err
+		}
+		home := registry.CodexHome{Dir: agent.Account(a.Name), Contour: a.Contour, Account: a.Name}
+		// A daemon started on a home that is not there would make one: the
+		// map makes the home with the account.
+		if info, err := os.Stat(home.Dir); err != nil || !info.IsDir() {
+			return nil, home, fmt.Errorf("the home of account %q of contour %s is not found: create the account again",
+				a.Name, a.Contour)
+		}
+		link := e.codex.Ensure(home)
+		if link == nil {
+			return nil, home, fmt.Errorf("the executor keeps no link to the codex home %s", home.Dir)
+		}
+		return link, home, nil
+	}
+	home := registry.CodexHome{Contour: req.Contour}
+	link := e.codex.Contour(req.Contour)
+	if link == nil {
+		return nil, home, fmt.Errorf("contour %s has no codex home — %s names none for it — so the panel has no "+
+			"daemon to resume thread %s in", req.Contour, registry.CodexHomesEnv, req.Resume)
+	}
+	return link, home, nil
+}
+
 // codexResume goes on with a thread of codex from the archive: the panel joins
-// it in the daemon of its contour's home and holds it, as a thread it started,
-// and gives it a free title. Its address stays tied to the tail of its id.
-func (e *Executor) codexResume(ctx context.Context, contour, threadID, base string, at *action.ResumeDirectory) (string, string, error) {
+// it in the daemon of its home and holds it, as a thread it started, and gives
+// it a free title. Its address stays tied to the tail of its id.
+func (e *Executor) codexResume(ctx context.Context, req action.Request) (string, string, error) {
+	threadID, base := req.Resume, req.Target
 	e.projectMoves.Lock()
 	defer e.projectMoves.Unlock()
-	dir, err := resumeDirectory(at)
+	dir, err := resumeDirectory(req.ResumeAt)
 	if err != nil {
 		return "", "", err
 	}
-	link := e.codex.Contour(contour)
-	if link == nil {
-		return "", "", fmt.Errorf("contour %s has no codex home — %s names none for it — so the panel has no "+
-			"daemon to resume thread %s in", contour, registry.CodexHomesEnv, threadID)
+	link, home, err := e.resumeLink(req)
+	if err != nil {
+		return "", "", err
 	}
 	// A daemon that is down — after a host reboot none is up — is started as
 	// an open starts it: the thread goes on only through its home's daemon.
@@ -185,15 +236,15 @@ func (e *Executor) codexResume(ctx context.Context, contour, threadID, base stri
 	}
 	cwd, err := link.ResumeIn(ctx, threadID, dir)
 	if err != nil {
-		return "", "", fmt.Errorf("thread %s was not resumed in the codex daemon of contour %s: %w", name, contour, err)
+		return "", "", fmt.Errorf("thread %s was not resumed in the codex daemon of %s: %w", name, homeSaid(home), err)
 	}
 	if title != "" {
 		if err := link.Rename(ctx, threadID, title); err != nil {
 			return "", name, fmt.Errorf("session %s resumed, but its name was not set: %w", name, err)
 		}
 	}
-	return fmt.Sprintf("session %s resumed in the codex daemon of contour %s, in %s: the panel holds the thread "+
-		"until it closes it", name, contour, cwd), name, nil
+	return fmt.Sprintf("session %s resumed in the codex daemon of %s, in %s: the panel holds the thread "+
+		"until it closes it", name, homeSaid(home), cwd), name, nil
 }
 
 // runCodexTerminal starts codex in tmux on a thread, through the launcher in

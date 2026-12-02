@@ -400,7 +400,7 @@ def _filled(found):
     return out
 
 
-def _account(contour):
+def _account(contour, home=None):
     """Returns the config directory of the claude account of a codex contour, or None.
 
     The map knows a contour by the config directory of its claude account,
@@ -408,7 +408,11 @@ def _account(contour):
     carries that directory, and the service puts it on the contour the
     claude sessions of the same name are on. A home no claude account is
     named like has none, and lands where a session of no known contour does.
+    The home of an account of a working contour is said by its own path, as
+    a claude session on an account is: the service reads the contour off it.
     """
+    if home and contours.working_contour(home):
+        return os.path.normpath(home)
     return dict(contours.profiles()).get(contour) if contour else None
 
 
@@ -469,7 +473,7 @@ def codex_row(data, waits=None):
     queued = data.get("queue")
     if isinstance(queued, int) and not isinstance(queued, bool) and queued > 0:
         row["queued"] = queued
-    config_dir = _account(contour)
+    config_dir = _account(contour, row["codexHome"])
     if config_dir:
         row["configDir"] = config_dir
     role = roles.of(data.get("codexHome"), row["cwd"], name)
@@ -1077,7 +1081,7 @@ def codex_own_row(proc):
     title = _run_name(proc) if _driven(proc) else _given_name(proc["home"], thread)
     if title:
         row["title"] = title
-    config_dir = _account(proc["contour"])
+    config_dir = _account(proc["contour"], proc["home"])
     if config_dir:
         row["configDir"] = config_dir
     return _with_codex_account(_with_crew(_with_checklist(row), proc["rollout"], asks=not _driven(proc)))

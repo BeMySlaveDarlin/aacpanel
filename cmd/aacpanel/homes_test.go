@@ -12,6 +12,7 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/auth"
+	"aacpanel/internal/chat"
 	"aacpanel/internal/notify"
 	"aacpanel/internal/store"
 )
@@ -26,6 +27,7 @@ type boundScene struct {
 	fake               *fakeExec
 	conf, dir          string
 	contour, project   int
+	group              int
 	account            store.Account
 	snapshotWithAgents func(agent string)
 }
@@ -59,7 +61,7 @@ func newBoundScene(t *testing.T) boundScene {
 	if _, err := srv.db.Bind(t.Context(), store.BindProject, p.ID, "claude", sc.account.ID); err != nil {
 		t.Fatal(err)
 	}
-	sc.contour, sc.project = profile.ID, p.ID
+	sc.contour, sc.project, sc.group = profile.ID, p.ID, g.ID
 	client, fake := startFakeExec(t, action.Response{OK: true, Detail: "started"})
 	srv.exec, srv.auth, sc.fake = client, &auth.Service{}, fake
 	return sc
@@ -130,6 +132,101 @@ func TestEveryStartOfAProjectPicksItsHomeAtOnePointPG(t *testing.T) {
 	}
 }
 
+// A codex thread of a project starts on the account of codex the map binds
+// in the project — its own binding, its group's or its contour's — by the
+// account's names and with no path, and without one on the contour's
+// directory as before. A thread of the project resumed from the archive in
+// its contour goes on in the daemon of that account, one of another contour
+// in its own; a codex thread is restarted in the daemon that holds it, with
+// no account picked. A conversation of claude resumed in a project whose
+// agent is codex goes on on claude's account, not codex's.
+func TestACodexProjectStartsOnItsAccountPG(t *testing.T) {
+	sc := newBoundScene(t)
+	ctx := t.Context()
+	agent, cx := "codex", "cx"
+	account, _, err := sc.srv.db.CreateAccount(ctx, sc.contour, store.AccountEdit{Agent: &agent, Name: &cx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	onCx := func(p *action.Project) bool {
+		return p != nil && p.Account != nil && *p.Account == (action.AccountRef{Contour: "work", Agent: "codex", Name: "cx"}) &&
+			p.ConfigDir == ""
+	}
+	onContour := func(p *action.Project) bool { return p != nil && p.Account == nil && p.ConfigDir == sc.conf }
+	open := func() *action.Project {
+		t.Helper()
+		w := post(t, sc.srv, `{"kind":"session.open","target":"aacpanel","params":{"project":`+strconv.Itoa(sc.project)+`,"agent":"codex"}}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("new codex: status %d, %s", w.Code, w.Body.String())
+		}
+		return asked(t, sc.fake, action.SessionOpen).Project
+	}
+	for _, level := range []struct {
+		kind string
+		id   int
+	}{{store.BindContour, sc.contour}, {store.BindGroup, sc.group}, {store.BindProject, sc.project}} {
+		if _, err := sc.srv.db.Bind(ctx, level.kind, level.id, agent, account.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := open(); !onCx(got) {
+			t.Errorf("a codex of a project bound on its %s went as %+v", level.kind, got)
+		}
+		if err := sc.srv.db.Unbind(ctx, level.kind, level.id, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := open(); !onContour(got) {
+		t.Errorf("a codex of a project bound to no codex account went as %+v", got)
+	}
+
+	if _, err := sc.srv.db.Bind(ctx, store.BindProject, sc.project, agent, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	const thread, conversation = "019a2000-0000-7000-8000-00000000a1b2", "88888888-8888-4888-8888-888888888888"
+	archive := startAgent(t, map[string]any{"ok": true, "archive": chat.ArchivePage{Rows: []chat.ArchiveRow{
+		{SessionID: thread, Agent: "codex", CWD: sc.dir, Name: "aacpanel"},
+		{SessionID: conversation, CWD: sc.dir, Name: "aacpanel"},
+	}}})
+	sc.srv.chat = chat.New(archive.path)
+	resume := func(contour string) action.Request {
+		t.Helper()
+		w := post(t, sc.srv, `{"kind":"session.resume","target":"aacpanel","params":{"agent":"codex","contour":"`+
+			contour+`","session":"`+thread+`"}}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("resume of codex: status %d, %s", w.Code, w.Body.String())
+		}
+		return asked(t, sc.fake, action.SessionResume)
+	}
+	if got := resume("work"); got.Account == nil || *got.Account != (action.AccountRef{Contour: "work", Agent: "codex", Name: "cx"}) {
+		t.Errorf("a thread of the project resumed as %+v", got.Account)
+	}
+	if got := resume("acme"); got.Account != nil {
+		t.Errorf("a thread of another contour resumed on %+v", got.Account)
+	}
+
+	sc.snapshotWithAgents("codex")
+	if way, err := sc.srv.restartPlan(ctx, "aacpanel", nil); err != nil || !onContour(way.Project) {
+		t.Errorf("a restart of a codex thread goes as %+v, %v", way.Project, err)
+	}
+
+	if _, err := sc.srv.db.UpdateProject(ctx, sc.project, store.ProjectEdit{LaunchSet: map[string]any{"agent": "codex"}}); err != nil {
+		t.Fatal(err)
+	}
+	if want, _, err := sc.srv.resumeProject(ctx, nil, sc.dir, "aacpanel", ""); err != nil || !onCx(want) {
+		t.Fatalf("the scene's project does not start codex on its account: %+v, %v", want, err)
+	}
+	w := post(t, sc.srv, `{"kind":"session.resume","target":"aacpanel","params":{"session":"`+conversation+`"}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("resume of claude: status %d, %s", w.Code, w.Body.String())
+	}
+	if got := asked(t, sc.fake, action.SessionResume); !onAccount(got.Project) || action.LaunchAgent(got.Project.Launch) != "claude" {
+		t.Errorf("a conversation of claude in a codex project went as %+v", got.Project)
+	}
+	if way, err := sc.srv.switchPlan(ctx, "aacpanel"); err != nil || !onAccount(way.Project) {
+		t.Errorf("a move of a claude session of a codex project goes as %+v, %v", way.Project, err)
+	}
+}
+
 // A conversation put to sleep wakes on the home it ran on, by the names of
 // its account, and else on the directory it ran with; a session of the
 // contour is kept under the home of the account it runs on.
@@ -170,19 +267,15 @@ func guardsJournaled(t *testing.T, srv *Server) []store.Action {
 	return out
 }
 
-// The service has the home of every claude account of the map guarded: a
-// home that drifted apart is a line of the journal naming what came back and
-// where a copy is kept, and a push of its own kind; a home in line is
-// nothing; a home that is not there is a line and no push, once until it is
-// back and once more after a start of the service; a kind the person turned
-// off does not push. codex's accounts are not claude's guard's.
+// The service has the home of every account of the map guarded: a home that
+// drifted apart is a line of the journal naming what came back and where a
+// copy is kept, and a push of its own kind; a home in line is nothing; a home
+// that is not there is a line and no push, once until it is back and once
+// more after a start of the service; a kind the person turned off does not
+// push.
 func TestTheServiceGuardsTheHomesOfTheAccountsPG(t *testing.T) {
 	sc := newBoundScene(t)
 	srv, fake := sc.srv, sc.fake
-	agent, cx := "codex", "cx"
-	if _, _, err := srv.db.CreateAccount(t.Context(), sc.contour, store.AccountEdit{Agent: &agent, Name: &cx}); err != nil {
-		t.Fatal(err)
-	}
 	queue := &pushStore{taken: make(chan time.Time, 16)}
 	srv.push = notify.New(queue, "")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -260,6 +353,40 @@ func TestTheServiceGuardsTheHomesOfTheAccountsPG(t *testing.T) {
 	}
 }
 
+// The guard of the service takes codex's accounts too: codex makes plugins/
+// a directory of its own in the home of an account, and the drift the guard
+// brings back is said like claude's.
+func TestTheServiceGuardsTheHomesOfCodexAccountsPG(t *testing.T) {
+	sc := newBoundScene(t)
+	if err := sc.srv.db.Unbind(t.Context(), store.BindProject, sc.project, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := sc.srv.db.DeleteAccount(t.Context(), sc.account.ID); err != nil {
+		t.Fatal(err)
+	}
+	agent, cx := "codex", "cx"
+	if _, _, err := sc.srv.db.CreateAccount(t.Context(), sc.contour, store.AccountEdit{Agent: &agent, Name: &cx}); err != nil {
+		t.Fatal(err)
+	}
+	sc.fake.resp = action.Response{OK: true, Account: &action.AccountHome{Dir: "/home/u/.aacpanel/contours/work/codex/accounts/cx",
+		Linked: []string{"plugins"}, Returned: []string{"plugins/cache/fresh"}}}
+	sc.srv.guardHomes(t.Context(), "")
+	req := asked(t, sc.fake, action.AccountGuard)
+	if req.Target != "cx" || req.Account == nil || *req.Account != (action.AccountRef{Contour: "work", Agent: "codex"}) {
+		t.Errorf("the executor was asked to guard %+v", req)
+	}
+	var got []store.Action
+	for _, row := range guardsJournaled(t, sc.srv) {
+		if row.Target == "cx" {
+			got = append(got, row)
+		}
+	}
+	if len(got) != 1 || got[0].Params["agent"] != "codex" ||
+		!slices.Equal(stringsOf(got[0].Params["returned"]), []string{"plugins/cache/fresh"}) {
+		t.Errorf("the drift of a codex home was journaled as %+v", got)
+	}
+}
+
 func stringsOf(v any) []string {
 	raw, _ := json.Marshal(v)
 	var out []string
@@ -273,8 +400,10 @@ func stringsOf(v any) []string {
 func TestASessionOnAnAccountIsOfItsContour(t *testing.T) {
 	list := []store.Profile{{ID: 7, Name: "work", ConfigDir: "/home/u/.claude-work"}, {ID: 8, Name: "acme", ConfigDir: "/home/u/.claude-acme"}}
 	home := "/home/u/.aacpanel/contours/work/claude/accounts/one"
+	codex := "/home/u/.aacpanel/contours/work/codex/accounts/cx"
 	out := sessionsByContour([]byte(`{"sessions":[{"session":"a","configDir":"`+home+`"},`+
-		`{"session":"b","configDir":"/home/u/.claude-acme"},{"session":"c","configDir":"/srv/elsewhere"}]}`), list)
+		`{"session":"b","configDir":"/home/u/.claude-acme"},{"session":"c","configDir":"/srv/elsewhere"},`+
+		`{"session":"codex-0000a1b2","agent":"codex","configDir":"`+codex+`"}]}`), list)
 	var snap struct {
 		Sessions []map[string]any `json:"sessions"`
 	}
@@ -285,8 +414,11 @@ func TestASessionOnAnAccountIsOfItsContour(t *testing.T) {
 	for _, row := range snap.Sessions {
 		got = append(got, row["contour"])
 	}
-	if !slices.Equal(got, []any{float64(7), float64(8), nil}) {
+	if !slices.Equal(got, []any{float64(7), float64(8), nil, float64(7)}) {
 		t.Errorf("the rows are of contours %v", got)
+	}
+	if !ofContour(list[0], codex) || ofContour(list[1], codex) {
+		t.Error("a codex thread on an account is not told by its contour")
 	}
 	places := &mapPlaces{list: list}
 	if key := places.contourKey(home); key != "/home/u/.claude-work" {

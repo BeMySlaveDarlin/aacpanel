@@ -287,6 +287,18 @@ class Rows(Runtime):
         self.follow(contour="elsewhere")
         self.assertNotIn("configDir", ctx.codex_sessions()[0], "a home named like no account has none")
 
+    def test_a_thread_on_the_home_of_an_account_carries_that_home(self):
+        panel = os.path.join(self.root, "panel")
+        os.makedirs(panel)
+        with open(os.path.join(panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+        put_env(self, "AACP_ROOT", panel)
+        home = os.path.join(panel, "contours", "work", "codex", "accounts", "one")
+        os.makedirs(home)
+        self.follow(codexHome=home)
+        self.assertEqual(ctx.codex_sessions()[0].get("configDir"), home,
+                         "the service cannot tell the contour of a thread on an account")
+
     def test_a_thread_started_for_a_session_names_it_as_its_parent(self):
         self.follow(parent="lead")
         self.assertEqual(ctx.codex_sessions()[0].get("parent"), {"session": "lead"})

@@ -53,7 +53,9 @@ type Request struct {
 	Project *Project         `json:"project,omitempty"`
 	Move    *ProjectMoveSpec `json:"move,omitempty"`
 	// Account names the contour and the agent of the account an
-	// account.make, an account.look or an account.guard is about.
+	// account.make, an account.look or an account.guard is about, and the
+	// account of codex a resume of a codex thread goes on in, by all three
+	// names: the account the project of the thread is bound to.
 	Account *AccountRef `json:"account,omitempty"`
 
 	Permit *Permit `json:"permit,omitempty"`
@@ -193,8 +195,8 @@ type ProjectMoveSpec struct {
 type AccountRef struct {
 	Contour string `json:"contour"`
 	Agent   string `json:"agent"`
-	// Name is the account a session starts on; an action on the home of an
-	// account names it in its target instead.
+	// Name is the account a session starts or resumes on; an action on the
+	// home of an account names it in its target instead.
 	Name string `json:"name,omitempty"`
 }
 

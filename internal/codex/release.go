@@ -60,7 +60,7 @@ func (l *Link) released(release string) {
 	body, err := json.Marshal(Release{At: time.Now().Unix(), Contour: l.contour, CodexHome: l.home,
 		Release: release, Reference: referenceRelease()})
 	if err == nil {
-		err = write(stream.CodexReleasePath(l.contour), body)
+		err = write(stream.CodexReleasePath(l.name), body)
 	}
 	if err != nil {
 		log.Printf("codex %s: the release its daemon runs was not written: %v", l.home, err)

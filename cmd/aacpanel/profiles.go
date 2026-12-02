@@ -823,7 +823,8 @@ func sessionsByContour(payload []byte, list []store.Profile) []byte {
 }
 
 // contourIDs names the contour of the map a config directory is of: the
-// contour's own directory, or the home of an account of a working contour.
+// contour's own directory, or the home of an account of a working contour,
+// claude's or codex's.
 type contourIDs struct {
 	byDir, byName map[string]int
 }
@@ -844,7 +845,7 @@ func (ids contourIDs) of(dir string) int {
 	if id := ids.byDir[dir]; id != 0 {
 		return id
 	}
-	if contour, agent, _, ok := contourhome.Parse(dir); ok && agent == schema.AgentClaude {
+	if contour, _, _, ok := contourhome.Parse(dir); ok {
 		return ids.byName[contour]
 	}
 	return 0

@@ -3,11 +3,9 @@ package executor
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 
 	"aacpanel/internal/action"
-	registry "aacpanel/internal/contours"
 	"aacpanel/internal/stream"
 )
 
@@ -22,21 +20,11 @@ func (e *Executor) ChecklistCurrent(ctx context.Context, target, conversation st
 	if s.SessionID != conversation {
 		return action.ChecklistVerdict{}, errors.New("the session runs another conversation")
 	}
-	for _, c := range registry.Load() {
-		if c.Config != s.Config {
-			continue
-		}
-		dir, err := probeDir(c.Prefix)
-		if err != nil {
-			return action.ChecklistVerdict{}, err
-		}
-		bin := os.Getenv(probeClaudeEnv)
-		if bin == "" {
-			bin = "claude"
-		}
-		return stream.ClassifyChecklist(ctx, bin, dir, input)
+	probe, err := probeOf(s)
+	if err != nil {
+		return action.ChecklistVerdict{}, err
 	}
-	return action.ChecklistVerdict{}, errors.New("the session's contour is not registered")
+	return stream.ClassifyChecklist(ctx, probe, input)
 }
 
 func (e *Executor) Children(ctx context.Context, target, conversation string) ([]action.ChildSession, error) {

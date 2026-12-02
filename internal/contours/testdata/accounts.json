@@ -1,6 +1,6 @@
 [
   {
-    "name": "a root of its own lists the homes of claude accounts after the listed contours",
+    "name": "a root of its own lists the homes of accounts after the listed contours and homes",
     "marker": "1",
     "dirs": [
       "contours/work/claude/accounts/one",
@@ -11,10 +11,18 @@
       "contours/acme/claude/accounts/main",
       "contours/acme/claude/accounts/.half",
       "contours/.hidden/claude/accounts/x",
-      "contours/plain"
+      "contours/plain",
+      "contours/work/codex/accounts/c2",
+      "contours/work/codex/shared/sessions",
+      "contours/work/codex/detached/c1",
+      "contours/acme/codex/accounts/main",
+      "contours/.hidden/codex/accounts/x"
     ],
-    "files": ["contours/acme/claude/accounts/stray", "contours/loose"],
-    "links": {"contours/acme/claude/accounts/linked": "contours/work/claude/accounts/one"},
+    "files": ["contours/acme/claude/accounts/stray", "contours/loose", "contours/work/codex/accounts/stray"],
+    "links": {
+      "contours/acme/claude/accounts/linked": "contours/work/claude/accounts/one",
+      "contours/acme/codex/accounts/linked": "contours/work/codex/accounts/c1"
+    },
     "homes": [
       "contours/acme/claude/accounts/main",
       "contours/work/claude/accounts/one",
@@ -27,18 +35,40 @@
       "contours/acme/claude/accounts/main": "acme",
       "contours/.hidden/claude/accounts/x": "x",
       "elsewhere/claude-lab": "claude-lab"
+    },
+    "codexHomes": [
+      ["acme", "main", "contours/acme/codex/accounts/main"],
+      ["work", "c1", "contours/work/codex/accounts/c1"],
+      ["work", "c2", "contours/work/codex/accounts/c2"]
+    ],
+    "codexContourOf": {
+      "contours/work/codex/accounts/c2": "work",
+      "contours/work/codex/shared": "work",
+      "contours/acme/codex/accounts/main": "acme",
+      "contours/.hidden/codex/accounts/x": "x",
+      "elsewhere/codex-lab": "codex-lab"
     }
   },
   {
     "name": "without the marker the panel has no root of its own, and no homes",
     "marker": null,
-    "dirs": ["contours/work/claude/accounts/one", "contours/work/claude/shared"],
+    "dirs": [
+      "contours/work/claude/accounts/one",
+      "contours/work/claude/shared",
+      "contours/work/codex/accounts/c1",
+      "contours/work/codex/shared"
+    ],
     "files": [],
     "links": {},
     "homes": [],
     "contourOf": {
       "contours/work/claude/accounts/one": "one",
       "contours/work/claude/shared": "shared"
+    },
+    "codexHomes": [],
+    "codexContourOf": {
+      "contours/work/codex/accounts/c1": "c1",
+      "contours/work/codex/shared": "shared"
     }
   }
 ]

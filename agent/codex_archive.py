@@ -108,11 +108,15 @@ def threads(wanted=None, under=None, skip=()):
     """
     under = (under or "").rstrip("/")
     skip = set(skip or ())
-    out = []
+    out, seen = [], set()
     for contour, home in homes(wanted):
         path = os.path.join(home, STATE_DB)
-        if not os.path.isfile(path):
+        # The accounts of a working contour share one database through
+        # links: read through each, a thread would be a row an account.
+        real = os.path.realpath(path)
+        if real in seen or not os.path.isfile(path):
             continue
+        seen.add(real)
         try:
             db = connect(path)
             try:
@@ -288,7 +292,7 @@ def runs(calls, contour, until=0):
     """
     home = None
     if contour:
-        home = dict(contours.codex_homes()).get(contour) or os.path.expanduser(contours.CODEX_HOME)
+        home = dict(contours.listed_codex_homes()).get(contour) or os.path.expanduser(contours.CODEX_HOME)
     starts = sorted((c for c in calls if c.get("at") and not c.get("resume")), key=lambda c: c["at"])
     if not home or not starts:
         return []

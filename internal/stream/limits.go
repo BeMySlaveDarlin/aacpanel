@@ -125,6 +125,23 @@ func ProbeLimits(ctx context.Context, bin, dir string, now time.Time) ([]byte, e
 	return nil, errors.New("the probe ended before it answered")
 }
 
+// Probe is how a claude -p of the panel runs beside a session: the program,
+// the directory it starts in, and the config directory it runs with — the
+// home of the account the session runs on, over any wrapper — or none, for
+// the wrapper of the contours to pick the account by the directory.
+type Probe struct {
+	Bin, Dir, ConfigDir string
+}
+
+func (p Probe) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, p.Bin, args...)
+	cmd.Dir, cmd.Env = p.Dir, probeEnv(os.Environ())
+	if p.ConfigDir != "" {
+		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+p.ConfigDir)
+	}
+	return cmd
+}
+
 // probeEnv is the environment of the probe: the wrapper of the contours picks
 // the account and the directory by where it starts, so nothing of the session
 // the executor runs beside is passed on.

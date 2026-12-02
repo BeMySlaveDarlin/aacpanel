@@ -289,29 +289,28 @@ func (e *Executor) updateCodex(ctx context.Context) (string, error) {
 	}
 	// A daemon outlives the executor. Restart it through the same transient unit
 	// used for its first start, or it would inherit the executor's restrictions.
+	// The accounts of a working contour share one directory of packages: it
+	// is installed once, by its real path, and the daemon of every account
+	// restarts on it.
 	var failures []error
 	var stopped []string
 	state.RestartPending = map[string]string{}
+	packages := map[string]error{}
+	var roots []string
+	kept := map[string]bool{}
 	for _, home := range registry.CodexHomes() {
-		packageRoot := filepath.Dir(filepath.Dir(filepath.Dir(daemonProgram(home.Dir))))
-		previous, err := selectedRelease(packageRoot)
+		name := home.Name()
+		packageRoot := daemonPackages(home.Dir)
+		err, done := packages[packageRoot]
+		if !done {
+			err = installDaemon(ctx, script, latest, home.Dir, packageRoot)
+			packages[packageRoot] = err
+			roots = append(roots, packageRoot)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("codex package of %s: %w", name, err))
+			}
+		}
 		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		// Lifecycle commands use the selected package of CODEX_HOME, regardless
-		// of the invoking CLI. Installing only the shared CLI leaves these old.
-		if err := installCodex(ctx, script, latest, home.Dir); err != nil {
-			failures = append(failures, fmt.Errorf("codex package of %s: %w", home.Contour, err))
-			continue
-		}
-		installed, err := programVersion(ctx, daemonProgram(home.Dir))
-		if err != nil || installed != latest {
-			failures = append(failures, fmt.Errorf("codex package of %s reports %q, expected %s: %v", home.Contour, installed, latest, err))
-			continue
-		}
-		if err := rememberRelease(packageRoot, previous); err != nil {
-			failures = append(failures, err)
 			continue
 		}
 		busy, running, err := e.restartCodex(ctx, program, home.Dir)
@@ -319,39 +318,50 @@ func (e *Executor) updateCodex(ctx context.Context) (string, error) {
 			detail := fmt.Sprintf("restart pending: %d turns running", busy)
 			if err != nil {
 				detail = err.Error()
-				failures = append(failures, fmt.Errorf("codex daemon %s: %w", home.Contour, err))
+				failures = append(failures, fmt.Errorf("codex daemon %s: %w", name, err))
 			}
-			state.RestartPending[home.Contour] = detail
+			state.RestartPending[name] = detail
+			kept[packageRoot] = true
 			continue
 		}
 		if !running {
-			stopped = append(stopped, home.Contour)
+			stopped = append(stopped, name)
 		} else if link := e.codex.Home(home.Dir); link != nil {
 			wait, cancel := context.WithTimeout(ctx, daemonWait)
 			err := link.ReadyVersion(wait, latest)
 			cancel()
 			if err != nil {
 				failures = append(failures, err)
+				kept[packageRoot] = true
 				continue
 			}
+		}
+		// The installer wires the panel's hooks into the homes the host
+		// lists; a home of an account has none of its wiring to check.
+		if home.Account != "" {
+			continue
 		}
 		hooks, err := os.ReadFile(filepath.Join(home.Dir, "hooks.json"))
 		if err == nil {
 			_, err = install.CheckCodexHooks(ctx, program, home.Dir, hooks)
 		}
-		finding := contract.Finding{Place: "hooks/list " + home.Contour, Detail: "the installed panel hooks are present, trusted and enabled"}
+		finding := contract.Finding{Place: "hooks/list " + name, Detail: "the installed panel hooks are present, trusted and enabled"}
 		if err != nil {
 			finding.Red, finding.Detail = true, err.Error()
-			failures = append(failures, fmt.Errorf("codex hooks of %s: %w", home.Contour, err))
+			failures = append(failures, fmt.Errorf("codex hooks of %s: %w", name, err))
+			kept[packageRoot] = true
 		}
 		report.Hooks = append(report.Hooks, finding)
-		if err == nil {
-			failures = append(failures, pruneReleases(packageRoot))
+	}
+	// Old releases go once no daemon of the directory may still need them.
+	for _, root := range roots {
+		if packages[root] == nil && !kept[root] {
+			failures = append(failures, pruneReleases(root))
 		}
 	}
 	state.Detail = report.Text()
-	for _, contour := range stopped {
-		state.Detail += "\n" + contour + ": daemon not running; no restart needed"
+	for _, name := range stopped {
+		state.Detail += "\n" + name + ": daemon not running; no restart needed"
 	}
 	if report.Red() {
 		state.Verdict = "failed"
@@ -364,8 +374,8 @@ func (e *Executor) updateCodex(ctx context.Context) (string, error) {
 		return "", err
 	}
 	detail := "Codex " + latest + " updated; idle daemons restarted.\n" + state.Detail
-	for contour, pending := range state.RestartPending {
-		detail += "\n" + contour + ": " + pending
+	for name, pending := range state.RestartPending {
+		detail += "\n" + name + ": " + pending
 	}
 	return detail, nil
 }
@@ -399,6 +409,39 @@ func (e *Executor) restartCodex(ctx context.Context, program, home string) (busy
 // latest-channel selection, leaving automatic updates to the delivery timer.
 func daemonProgram(home string) string {
 	return filepath.Join(home, "packages", "app-server-daemon", "current", "bin", "codex")
+}
+
+// daemonPackages is the directory of the daemon's packages of a home, where
+// it really lies: the home of an account reaches the one of its contour's
+// shared/ through a link.
+func daemonPackages(home string) string {
+	dir := filepath.Join(home, "packages", "app-server-daemon")
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		return real
+	}
+	if real, err := filepath.EvalSymlinks(filepath.Dir(dir)); err == nil {
+		return filepath.Join(real, filepath.Base(dir))
+	}
+	return dir
+}
+
+// installDaemon installs the release into the daemon's packages through a
+// home of theirs, and keeps the release they had as the previous one.
+// Lifecycle commands use the selected package of CODEX_HOME, regardless of the
+// invoking CLI: installing only the shared CLI leaves these old.
+func installDaemon(ctx context.Context, script, version, home, packageRoot string) error {
+	previous, err := selectedRelease(packageRoot)
+	if err != nil {
+		return err
+	}
+	if err := installCodex(ctx, script, version, home); err != nil {
+		return err
+	}
+	installed, err := programVersion(ctx, daemonProgram(home))
+	if err != nil || installed != version {
+		return fmt.Errorf("reports %q, expected %s: %v", installed, version, err)
+	}
+	return rememberRelease(packageRoot, previous)
 }
 
 func daemonPackagesCurrent(ctx context.Context, version string) bool {

@@ -17,7 +17,7 @@ import (
 var limitsEvery = 5 * time.Minute
 
 // Limits are the rate limits of the account a codex home is signed in with,
-// as its daemon last told them. The link keeps them by contour beside the
+// as its daemon last told them. The link keeps them by the name of the home beside the
 // state files of the threads, and the collector puts them next to the limits
 // of claude. A window is the daemon's own: codex names no five hours or week,
 // only how long each of its windows lasts.
@@ -52,9 +52,11 @@ type limitsWire struct {
 	Reached *string      `json:"rateLimitReachedType"`
 }
 
-// LimitsPath is where the link keeps the limits of a contour.
-func LimitsPath(contour string) string {
-	return filepath.Join(stream.Dir(), "codex-limits", contour+".json")
+// LimitsPath is where the link keeps the limits of a home, by its name: the
+// contour's for a home the host lists, and beneath it for the home of an
+// account, whose limits are not the contour's to show.
+func LimitsPath(home string) string {
+	return filepath.Join(stream.Dir(), "codex-limits", home+".json")
 }
 
 // readLimits asks the daemon for the limits of its account. The detail of the
@@ -106,7 +108,7 @@ func (l *Link) mergeLimits(w limitsWire) {
 	lim.At = time.Now().Unix()
 	body, err := json.Marshal(lim)
 	if err == nil {
-		err = write(LimitsPath(l.contour), body)
+		err = write(LimitsPath(l.name), body)
 	}
 	if err != nil {
 		log.Printf("codex %s: the limits of the account were not written: %v", l.home, err)

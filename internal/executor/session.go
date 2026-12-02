@@ -35,7 +35,10 @@ type project struct {
 	ClaudeBin      string
 	ConfigDir      string
 	ConfigOverride bool
-	FromMap        bool
+	// Account is the account of a working contour the session starts on,
+	// whose home ConfigDir is: claude's config directory or codex's home.
+	Account *action.AccountRef
+	FromMap bool
 	// Parent is the session that had this one opened, by its name; see
 	// action.Project.
 	Parent   string
@@ -56,7 +59,7 @@ type project struct {
 // thread under the tail of its id.
 func (e *Executor) Open(ctx context.Context, req action.Request) (string, string, error) {
 	if req.Kind == action.SessionResume && req.Agent == action.ResumeCodex {
-		detail, name, err := e.codexResume(ctx, req.Contour, req.Resume, req.Target, req.ResumeAt)
+		detail, name, err := e.codexResume(ctx, req)
 		if err != nil || req.Parent == "" {
 			return detail, name, err
 		}
@@ -182,8 +185,8 @@ func chooseProject(target string, want *action.Project) (project, error) {
 			Launch: want.Launch, ClaudeBin: want.ClaudeBin, ConfigDir: want.ConfigDir,
 			// The home of an account is picked by its directory alone: a
 			// wrapper of the contour's would route the session by its own rule.
-			ConfigOverride: onAccount,
-			FromMap:        true, Parent: want.Parent, OpenedBy: want.OpenedBy, Codex: want.Codex, Role: want.Role,
+			ConfigOverride: onAccount, Account: want.Account,
+			FromMap: true, Parent: want.Parent, OpenedBy: want.OpenedBy, Codex: want.Codex, Role: want.Role,
 		}, nil
 	}
 	list, err := projects()

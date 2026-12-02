@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -32,11 +30,10 @@ Leave questions and action empty when nothing is asked of the human: a report or
 
 // ClassifyQuestion asks haiku about one message, without logging its text or
 // the model's output. An unreadable verdict is an error, never an implicit no.
-func ClassifyQuestion(ctx context.Context, bin, dir, text string, alreadyAsked []string) (question.Verdict, error) {
+func ClassifyQuestion(ctx context.Context, probe Probe, text string, alreadyAsked []string) (question.Verdict, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, QuestionArgs...)
-	cmd.Dir, cmd.Env = dir, probeEnv(os.Environ())
+	cmd := probe.command(ctx, QuestionArgs...)
 	body, err := json.Marshal(struct {
 		Message      string   `json:"assistant_message"`
 		AlreadyAsked []string `json:"already_asked,omitempty"`

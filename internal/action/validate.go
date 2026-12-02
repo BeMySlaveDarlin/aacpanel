@@ -640,9 +640,14 @@ func (r Request) Validate() error {
 	} else if r.Secret != nil {
 		return badRequest("action %s saves no secret", r.Kind)
 	}
-	if (r.Account != nil) != AccountKind(r.Kind) {
-		return badRequest("only account.make, account.look and account.guard name the contour and the agent of an account, " +
-			"and all of them do")
+	codexResume := r.Kind == SessionResume && r.Agent == ResumeCodex
+	if r.Account != nil && codexResume {
+		if err := resumedOn(r); err != nil {
+			return err
+		}
+	} else if (r.Account != nil) != AccountKind(r.Kind) {
+		return badRequest("only account.make, account.look, account.guard and a resume of a codex thread name the " +
+			"contour and the agent of an account, and the first three always do")
 	}
 	if r.Kind == SecretDrop {
 		return nil
@@ -664,7 +669,7 @@ func (r Request) Validate() error {
 		}
 		return nil
 	}
-	if r.Account != nil {
+	if r.Account != nil && !codexResume {
 		if r.Account.Name != "" {
 			return badRequest("action %s names the account in its target", r.Kind)
 		}
@@ -811,8 +816,8 @@ func (p Project) validate() error {
 		if p.ConfigDir != "" {
 			return badRequest("a session starts on an account or on a config directory, not on both")
 		}
-		if p.Account.Agent != "claude" {
-			return badRequest("a session starts on an account of claude, not of %q", p.Account.Agent)
+		if agent := LaunchAgent(p.Launch); p.Account.Agent != agent {
+			return badRequest("a session of %s starts on an account of %s, not of %q", agent, agent, p.Account.Agent)
 		}
 		if err := validAccount(*p.Account); err != nil {
 			return err
@@ -834,6 +839,29 @@ func (p Project) validate() error {
 
 // validAccount checks the names of an account: an agent with homes of
 // accounts, and a contour and an account each one plain entry of a directory.
+// resumedOn checks the account a resume of a codex thread goes on in: one of
+// codex, of the contour the resume names, by all three names.
+func resumedOn(r Request) error {
+	if r.Account.Agent != ResumeCodex || r.Account.Contour != r.Contour {
+		return badRequest("a codex thread of contour %s resumes on an account of codex of the same contour, not %+v",
+			r.Contour, *r.Account)
+	}
+	return validAccount(*r.Account)
+}
+
+// LaunchAgent is the agent a launch starts: codex where it says so, and
+// claude for anything else.
+func LaunchAgent(launch []byte) string {
+	var l struct {
+		Agent string `json:"agent"`
+	}
+	_ = json.Unmarshal(launch, &l)
+	if l.Agent == ResumeCodex {
+		return ResumeCodex
+	}
+	return "claude"
+}
+
 func validAccount(a AccountRef) error {
 	if !contourhome.Known(a.Agent) {
 		return badRequest("agent %q has no accounts of working contours", a.Agent)

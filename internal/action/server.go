@@ -505,6 +505,10 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 	var err error
 	if req.Project != nil {
 		guard, err = s.startHome(req.Project)
+	} else if req.Account != nil && req.Kind == SessionResume {
+		// A codex thread resumes in the daemon of its account's home, which
+		// is guarded first as a start guards it.
+		guard, err = s.startHome(&Project{Account: req.Account})
 	}
 	if err == nil {
 		detail, session, ownership, err = s.run(runCtx, req)

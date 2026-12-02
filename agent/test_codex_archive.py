@@ -199,6 +199,23 @@ class Threads(Homes):
         self.assertEqual(([r["sessionId"] for r in page["rows"]], page["total"]),
                          ([tid(3), "22222222-2222-4222-8222-222222222222"], 4))
 
+    def test_a_thread_of_the_accounts_of_a_contour_is_one_row(self):
+        panel = os.path.join(self.root, "panel")
+        put_env(self, "AACP_ROOT", panel)
+        os.makedirs(panel)
+        with open(os.path.join(panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+        agent = os.path.join(panel, "contours", "lab", "codex")
+        shared = os.path.join(agent, "shared")
+        self.database(shared, [self.thread(1, home=shared)]).close()
+        for account in ("one", "two"):
+            home = os.path.join(agent, "accounts", account)
+            os.makedirs(home)
+            os.symlink(os.path.join(shared, codex_archive.STATE_DB), os.path.join(home, codex_archive.STATE_DB))
+        self.assertEqual([r["sessionId"] for r in self.page()], [tid(1)],
+                         "a thread of a database the accounts share is a row an account")
+        self.assertEqual([r["sessionId"] for r in self.page(profile="lab")], [tid(1)])
+
     def test_a_contour_pages_its_own_threads(self):
         self.database(self.work, [self.thread(1)]).close()
         self.database(self.personal, [self.thread(2, home=self.personal)]).close()

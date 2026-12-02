@@ -1308,6 +1308,21 @@ that wait for a person. The executor keeps one connection per home, WebSocket
 over the daemon's control socket, and dials again ten seconds after the socket
 appears or the connection drops — at once when an action waits for it.
 
+**The home of a codex account runs a daemon of its own.** Each account of a
+working contour has its sign-in and the daemon's control socket in its home,
+and two daemons on one socket would take each other's clients, so the homes
+of the accounts are homes like the listed ones (`CodexHomes`, see Collection).
+The executor links every home it finds as it starts, so it takes back the
+threads a daemon of an account holds, and links the home of an account made
+later when a thread first starts on it; it starts no daemon as it comes up,
+only when a thread needs one. What a link keeps on the disk — the marks of the
+threads it holds, the messages queued for them, the limits and the release its
+daemon told — goes by the home's name, its contour and its account after it
+(`work/one`): a daemon takes back only its own threads after a restart, since
+two daemons on one thread would write one rollout. The accounts of a contour
+share the rollouts and the database through `shared/`, so a thread begun on
+one account goes on in the daemon of another.
+
 **Run on a code block uses the thread's shell through `thread/shellCommand`.**
 The existing `session.shell` gate confirms the exact command before the daemon
 runs it with full host access, independently of the model's sandbox. Shell
@@ -1700,8 +1715,13 @@ answering round alone through `stop_hook_active`.
   switch the link at once — the timer file alone does not stop an updater that
   started before it was installed; a lock already held refuses the panel's
   update. Each package root keeps its current
-  release and the previous selection for rollback. Older releases are removed
-  after a successful restart; a pending restart keeps its packages intact.
+  release and the previous selection for rollback. The accounts of a working
+  contour share one package root through `shared/`: it is installed once a run,
+  by its real path, and the daemon of every account restarts on it; a restart
+  pending is said by the home's name, contour and account, since a contour holds
+  several daemons. Older releases are removed after every daemon of the root
+  restarted; a pending restart keeps its packages intact. The hooks are checked
+  in the homes the host lists, where the installer wires them.
   The installed binary runs the same protocol checker as `cmd/codex-contract`.
   A failed protocol check restores the previous link and leaves daemons alone.
   A compatible release is also installed in each contour's native
@@ -2120,18 +2140,30 @@ records accounts and bindings beside the contours, groups and projects.
 **A session starts on its account by the account's names.** Every start of a
 session of a project — New, a resume, a restart, a move between tmux and the
 stream, a summary of tasks, the recovery of a restart cycle — picks its home at
-one point of the service (`startOn`): for claude it asks `AccountFor`, and a
-binding sends the contour, the agent and the account in `Project.Account` with
-no path; with none the contour's configuration directory goes as before. A
-codex thread starts on the contour's directory and its codex home whatever the
-binding. A conversation put to sleep wakes on the home it ran on: the census of
+one point of the service (`startOn`): it asks `AccountFor` of the agent the
+start runs, claude or codex, and a binding sends the contour, the agent and the
+account in `Project.Account` with no path; with none the contour's
+configuration directory goes as before, and a codex thread goes to the codex
+home the host lists for the contour. A thread of codex resumed from the archive
+names the account of codex its project is bound to in the thread's contour, and
+goes on in the daemon of that account's home; a codex thread restarted stays in
+the daemon that holds it. A conversation of claude resumed, or a session moved
+between tmux and the stream, goes on claude's account whatever agent its
+project starts. A conversation put to sleep wakes on the home it ran on: the census of
 sessions keeps the home of the account a session runs on, and the wake sends
 the names read off that path. The executor builds the path under its own root,
 refuses on a host with no root of its own (`no_layout`) and on an account with
 no home, which it does not make, and guards the home before the start; the
 answer carries what the guard did (`account`), and claude starts with the home
 as `CLAUDE_CONFIG_DIR` over any wrapper of the contour, so the trust of the
-project goes into the account's `.claude.json`. A request naming an account and
+project goes into the account's `.claude.json`; a codex thread starts and
+resumes in the daemon of the home, started with it as `CODEX_HOME` where none
+runs. The `claude -p` the executor runs for a session — the review of its
+checklist, the reading of its question — runs on the home of the account the
+session runs on, as its `CLAUDE_CONFIG_DIR`, and for any other session in the
+root of the contour the registry lists for it. The account and the agent of a
+start agree with the launch, and a resume of codex names an account of its own
+contour. A request naming an account and
 a configuration directory at once, or a directory inside a working contour, is
 refused: the path of a home is the executor's to build. A Claude history moves
 only between the directories of the contours the host lists.
@@ -2854,7 +2886,7 @@ notification are its caller's.
 
 **The service has the homes guarded.** A start on an account guards its home;
 an account nobody starts on would keep its drift, so the service asks the
-executor to guard the home of every claude account of the map
+executor to guard the home of every account of the map, claude's and codex's
 (`account.guard`) as it starts and every 15 minutes after — the executor never
 writes to the service. A guard that brought entries back into `shared/` or kept
 a copy aside is a line of the journal of actions, by `panel guard`, naming the
@@ -3102,19 +3134,24 @@ the badge absent.
 **The host finds the homes of accounts on disk.** On a root of the panel's own,
 every `contours/<contour>/claude/accounts/<account>` is a configuration
 directory of contour `<contour>`, after those of the contours the host lists, by
-contour and account; anything under `contours/<contour>/` is that contour's
-before the registry is asked (`internal/contours`, `agent/contours.py`, one
-table of cases for both). `shared/` is none: no session starts on it. The host
-does not read the map. The pairing of codex homes and the check of a start
-outside a router's route count the listed contours alone. The accounts of a
-contour share `projects/` and `sessions/` through links: the collector, the
+contour and account, and every `contours/<contour>/codex/accounts/<account>` a
+codex home of contour `<contour>`, after the homes the host lists; anything under
+`contours/<contour>/` is that contour's before the registry is asked
+(`internal/contours`, `agent/contours.py`, one table of cases for both).
+`shared/` is none: no session starts on it, and no daemon runs on it. The host
+does not read the map. The pairing of codex homes, the codex home of a project
+bound to no account and the check of a start outside a router's route count the
+listed contours and homes alone. The accounts of a contour share `projects/`
+and `sessions/` through links, and codex's their database: the collector, the
 archive, the usage scan and the executor's list of live sessions take each
-directory once, by its real path, under the first configuration directory
-leading to it, and the collector gives a live session there to the account its
-own `CLAUDE_CONFIG_DIR` names, as the panel's server places it. The service
-tells the contour of a session on an account by the names in the path of its
-home: the sessions of a contour, the key that quiets its pushes, the launch
-values of a revival and of a parent's question. The contours the collector
+directory and database once, by its real path, under the first configuration
+directory leading to it, and the collector and the executor give a live session
+there to the account its own `CLAUDE_CONFIG_DIR` names, as the panel's server
+places it. A codex thread on the home of an account carries that home as its
+configuration directory. The service tells the contour of a session on an
+account by the names in the path of its home: the sessions of a contour, the
+key that quiets its pushes, the launch values of a revival and of a parent's
+question. The contours the collector
 describes are the listed ones, so the map takes no new contour from a home.
 
 **A session is recognised by its process, not by the freshness of a file**:

@@ -27,7 +27,7 @@ func (l *Link) unloaded(ctx context.Context, c *conn, ids []string) []string {
 		if _, closed := l.closed[id]; closed {
 			delete(l.held, id)
 			delete(l.recovering, id)
-			_ = os.Remove(heldPath(l.contour, id))
+			_ = os.Remove(heldPath(l.name, id))
 		} else if !slices.Contains(ids, id) {
 			missing = append(missing, id)
 		} else {
@@ -54,7 +54,7 @@ func (l *Link) unloaded(ctx context.Context, c *conn, ids []string) []string {
 			if l.recovering[id] >= resumeAttempts {
 				delete(l.held, id)
 				delete(l.recovering, id)
-				_ = os.Remove(heldPath(l.contour, id))
+				_ = os.Remove(heldPath(l.name, id))
 				log.Printf("codex %s: held thread %s could not be resumed after %d attempts and is released: %v",
 					l.home, id, resumeAttempts, err)
 			}
@@ -99,7 +99,7 @@ func (l *Link) recover(ctx context.Context, c *conn, id string) error {
 }
 
 func (l *Link) resumeParams(id string) (map[string]any, error) {
-	raw, err := os.ReadFile(heldPath(l.contour, id))
+	raw, err := os.ReadFile(heldPath(l.name, id))
 	if err != nil {
 		return nil, fmt.Errorf("the held settings were not read: %w", err)
 	}
@@ -117,18 +117,20 @@ func (l *Link) resumeParams(id string) (map[string]any, error) {
 	return params, nil
 }
 
-// heldDir keeps a mark per thread the panel holds, by the contour of its
-// home: the threads outlive an executor, and the next executor needs their
-// launch settings because the daemon does not persist sandbox overrides.
-func heldDir(contour string) string {
-	return filepath.Join(stream.Dir(), "codex-held", contour)
+// heldDir keeps a mark per thread the panel holds, by the name of its home:
+// the threads outlive an executor, and the next executor needs their launch
+// settings because the daemon does not persist sandbox overrides. A mark of
+// one account's daemon is no other's to take back: two daemons on one
+// thread would write one rollout.
+func heldDir(home string) string {
+	return filepath.Join(stream.Dir(), "codex-held", home)
 }
 
-func heldPath(contour, id string) string { return filepath.Join(heldDir(contour), id) }
+func heldPath(home, id string) string { return filepath.Join(heldDir(home), id) }
 
-func heldMarks(contour string) map[string]bool {
+func heldMarks(home string) map[string]bool {
 	out := map[string]bool{}
-	entries, err := os.ReadDir(heldDir(contour))
+	entries, err := os.ReadDir(heldDir(home))
 	if err != nil {
 		return out
 	}
@@ -153,7 +155,7 @@ func (l *Link) hold(id string, params map[string]any) {
 		raw, err = json.Marshal(params)
 	}
 	if err == nil {
-		err = write(heldPath(l.contour, id), raw)
+		err = write(heldPath(l.name, id), raw)
 	}
 	if err != nil {
 		log.Printf("codex %s: thread %s is held, and its mark was not written: %v", l.home, id, err)
@@ -164,7 +166,7 @@ func (l *Link) hold(id string, params map[string]any) {
 // a daemon restart cannot restore tools that an update removed or omit new
 // approvals. A mark without launch settings stays without them.
 func (l *Link) keepHeldTools(id, tools string, allowed []string) error {
-	path := heldPath(l.contour, id)
+	path := heldPath(l.name, id)
 	raw, err := os.ReadFile(path)
 	if err != nil || len(raw) == 0 {
 		return err
@@ -214,5 +216,5 @@ func (l *Link) unhold(id string) {
 	delete(l.held, id)
 	delete(l.recovering, id)
 	l.mu.Unlock()
-	_ = os.Remove(heldPath(l.contour, id))
+	_ = os.Remove(heldPath(l.name, id))
 }

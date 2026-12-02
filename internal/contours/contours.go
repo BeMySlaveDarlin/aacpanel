@@ -104,9 +104,9 @@ func ParseRegistry(raw []byte, home string) []Contour {
 // of a working contour is none of them: no session starts on it.
 func ConfigDirs() []string {
 	out := ContourDirs()
-	for _, dir := range accountHomes() {
-		if !slices.Contains(out, dir) {
-			out = append(out, dir)
+	for _, h := range accountHomes("claude") {
+		if !slices.Contains(out, h.dir) {
+			out = append(out, h.dir)
 		}
 	}
 	return out
@@ -137,10 +137,16 @@ func ContourDirs() []string {
 	return out
 }
 
-// accountHomes are the homes of claude's accounts in the working contours of
-// the panel's root, as the disk has them: the host does not read the map. A
-// host whose panel has no root of its own yet has none.
-func accountHomes() []string {
+// accountHome is the home of an account of a working contour.
+type accountHome struct {
+	contour, account, dir string
+}
+
+// accountHomes are the homes of the agent's accounts in the working contours
+// of the panel's root, by contour and account, as the disk has them: the host
+// does not read the map. A host whose panel has no root of its own yet has
+// none.
+func accountHomes(agent string) []accountHome {
 	paths := hostpaths.New(os.Getenv)
 	if paths.Layout() != 1 {
 		return nil
@@ -149,22 +155,22 @@ func accountHomes() []string {
 	if err != nil {
 		return nil
 	}
-	var out []string
+	var out []accountHome
 	for _, c := range held {
 		if !c.IsDir() || contourhome.Name(c.Name()) != nil {
 			continue
 		}
-		agent, err := contourhome.Of(paths.Root(), c.Name(), "claude")
+		of, err := contourhome.Of(paths.Root(), c.Name(), agent)
 		if err != nil {
 			continue
 		}
-		accounts, err := os.ReadDir(filepath.Join(agent.Dir, "accounts"))
+		accounts, err := os.ReadDir(filepath.Join(of.Dir, "accounts"))
 		if err != nil {
 			continue
 		}
 		for _, a := range accounts {
 			if a.IsDir() && contourhome.Name(a.Name()) == nil {
-				out = append(out, agent.Account(a.Name()))
+				out = append(out, accountHome{contour: c.Name(), account: a.Name(), dir: of.Account(a.Name())})
 			}
 		}
 	}
@@ -209,10 +215,37 @@ const CodexHomesEnv = "AACP_CODEX_HOMES"
 type CodexHome struct {
 	Dir     string
 	Contour string
+	// Account is the account of a working contour whose home this is; empty
+	// for a home the host lists.
+	Account string
 }
 
-// CodexHomes returns the codex homes of the contours, ~/.codex when none is
-// named, each under the contour it pairs with.
+// Name is how the panel tells a home from the others: its contour, and for
+// the home of an account of a working contour the account after it — a
+// contour holds several of those, and a daemon runs in each.
+func (h CodexHome) Name() string {
+	if h.Account == "" {
+		return h.Contour
+	}
+	return h.Contour + "/" + h.Account
+}
+
+// CodexHomes returns every codex home of the host: the homes of the contours
+// it lists, then the home of every codex account of a working contour, by
+// contour and account, under the contour it lies in. shared/ of a working
+// contour is none of them: no daemon runs on it.
+func CodexHomes() []CodexHome {
+	out := listedCodexHomes()
+	for _, h := range accountHomes("codex") {
+		if !slices.ContainsFunc(out, func(l CodexHome) bool { return l.Dir == h.dir }) {
+			out = append(out, CodexHome{Dir: h.dir, Contour: h.contour, Account: h.account})
+		}
+	}
+	return out
+}
+
+// listedCodexHomes returns the codex homes of the contours, ~/.codex when
+// none is named, each under the contour it pairs with.
 //
 // A home is named the way a claude config directory is — ~/.codex is the
 // personal one, any other its directory's name without the leading dot — and
@@ -229,7 +262,7 @@ type CodexHome struct {
 // left over, like one that claims no contour, stands as a contour of its own
 // name, paired with no account. The host does not read the map: a contour
 // renamed there after the install pairs only by its account's name.
-func CodexHomes() []CodexHome {
+func listedCodexHomes() []CodexHome {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = ""
@@ -320,12 +353,15 @@ func NameOfAgyHome(dir, home string) string {
 	return strings.TrimLeft(filepath.Base(dir), ".")
 }
 
-// CodexContour names the contour of a codex home: the one it pairs with where
-// it is listed, and its own name otherwise — the contour a home of that
-// directory would stand as on its own.
+// CodexContour names the contour of a codex home: the working contour it lies
+// in, else the one it pairs with where it is listed, and its own name
+// otherwise — the contour a home of that directory would stand as on its own.
 func CodexContour(dir string) string {
 	dir = filepath.Clean(dir)
-	for _, h := range CodexHomes() {
+	if contour, ok := WorkingContour(dir); ok {
+		return contour
+	}
+	for _, h := range listedCodexHomes() {
 		if h.Dir == dir {
 			return h.Contour
 		}
@@ -374,11 +410,12 @@ func ContourOf(configDir string) string {
 }
 
 // CodexHomeOf is the codex home of the contour a claude config directory
-// stands for: the home that pairs with it, by the rule of CodexHomes. A
-// contour without one has no codex daemon for its projects.
+// stands for: the home the host lists that pairs with it, by the rule of
+// CodexHomes. A contour without one has no codex daemon for its projects; the
+// home of an account is started on by the account's names alone.
 func CodexHomeOf(configDir string) (CodexHome, bool) {
 	contour := ContourOf(configDir)
-	for _, h := range CodexHomes() {
+	for _, h := range listedCodexHomes() {
 		if h.Contour == contour {
 			return h, true
 		}

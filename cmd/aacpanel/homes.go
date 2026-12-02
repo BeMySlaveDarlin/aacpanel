@@ -10,21 +10,21 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/notify"
-	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
 )
 
 // homesEvery is how often the service has the homes of the accounts guarded.
-// claude rewrites a file of shared/ by rename now and then, and the account
-// it ran on keeps the copy apart until a guard brings it back: a start on the
-// account guards its home, an account nobody starts on waits for this.
+// claude rewrites a file of shared/ by rename now and then, and codex makes
+// plugins/ a directory of its own; the account it ran on keeps the copy apart
+// until a guard brings it back: a start on the account guards its home, an
+// account nobody starts on waits for this.
 const homesEvery = 15 * time.Minute
 
 // homesDevice is who the journal says guarded the homes.
 const homesDevice = "panel guard"
 
-// runHomes has the executor guard the home of every claude account of the
-// map as the service starts and every homesEvery after. The executor never
+// runHomes has the executor guard the home of every account of the map, of
+// claude and of codex, as the service starts and every homesEvery after. The executor never
 // writes to the service, so the service asks.
 func (s *Server) runHomes(ctx context.Context) {
 	tick := time.NewTicker(homesEvery)
@@ -40,8 +40,8 @@ func (s *Server) runHomes(ctx context.Context) {
 	}
 }
 
-// guardHomes guards the home of every claude account of the map once. A
-// failure is said once, and again only when it changes.
+// guardHomes guards the home of every account of the map once. A failure is
+// said once, and again only when it changes.
 func (s *Server) guardHomes(ctx context.Context, failed string) string {
 	if s.db == nil || s.exec == nil {
 		return failed
@@ -53,9 +53,6 @@ func (s *Server) guardHomes(ctx context.Context, failed string) string {
 	}
 	for _, p := range list {
 		for _, a := range p.Accounts {
-			if a.Agent != schema.AgentClaude {
-				continue
-			}
 			if err := s.guardHome(ctx, p.Name, a); err != nil {
 				errs = append(errs, err.Error())
 			}

@@ -323,6 +323,6 @@ func readSessionFile(dir string, pid int) (liveSession, bool) {
 		PID: pid, Name: file.Name, Socket: file.Socket, Kind: file.Kind, JobID: file.JobID,
 		Status: file.Status, CWD: file.CWD, SessionID: file.SessionID,
 		Started: time.UnixMilli(file.StartedAt), Version: file.Version,
-		Config: filepath.Dir(dir), Bridge: file.Bridge,
+		Config: ownConfig(dir, pid), Bridge: file.Bridge,
 	}, true
 }

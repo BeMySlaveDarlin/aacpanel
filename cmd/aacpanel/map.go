@@ -442,7 +442,7 @@ func (s *Server) launchOf(ctx context.Context, found mapProject) (*action.Projec
 		Launch:    launch,
 		ClaudeBin: found.profile.ClaudeBin,
 	}
-	if err := s.startOn(ctx, want, found, launchAgent(launch)); err != nil {
+	if err := s.startOn(ctx, want, found, action.LaunchAgent(launch)); err != nil {
 		return nil, err
 	}
 	return want, nil
@@ -451,15 +451,12 @@ func (s *Server) launchOf(ctx context.Context, found mapProject) (*action.Projec
 // startOn picks the home a session of a project of the map starts on, every
 // start the panel makes of one coming here: the account of a working contour
 // the map binds the agent to in the project, named and never a path — the
-// executor builds the path of its home — and else the config directory of
-// the project's contour. Only claude starts on an account; a codex thread
-// goes on in the daemon of the contour's home. A conversation put to sleep
-// wakes where it ran instead, by wokenOn.
+// executor builds the path of its home, claude's config directory or codex's
+// home with its daemon — and else the config directory of the project's
+// contour, by which the executor finds the codex home the host lists for it.
+// A conversation put to sleep wakes where it ran instead, by wokenOn.
 func (s *Server) startOn(ctx context.Context, want *action.Project, found mapProject, agent string) error {
 	want.Account, want.ConfigDir = nil, found.profile.ConfigDir
-	if agent != schema.AgentClaude {
-		return nil
-	}
 	a, ok, err := s.db.AccountFor(ctx, found.project.ID, agent)
 	if err != nil {
 		return fmt.Errorf("project %q cannot be opened: its account is not known: %w", found.project.Name, err)
@@ -493,7 +490,7 @@ func keptOn(ranOn string, profile store.Profile) string {
 
 // ofContour tells whether a session that ran with a config directory is of a
 // contour of the map: on the contour's own directory, or on the home of one
-// of its accounts.
+// of its accounts, claude's or codex's.
 func ofContour(profile store.Profile, ranOn string) bool {
 	dir := cleanDir(ranOn)
 	if dir == "" {
@@ -502,21 +499,8 @@ func ofContour(profile store.Profile, ranOn string) bool {
 	if cleanDir(profile.ConfigDir) == dir {
 		return true
 	}
-	contour, agent, _, ok := contourhome.Parse(dir)
-	return ok && agent == schema.AgentClaude && contour == profile.Name
-}
-
-// launchAgent is the agent a launch starts: codex where it says so, and claude
-// for anything else, as the executor reads it.
-func launchAgent(launch json.RawMessage) string {
-	var l struct {
-		Agent string `json:"agent"`
-	}
-	_ = json.Unmarshal(launch, &l)
-	if l.Agent == schema.AgentCodex {
-		return schema.AgentCodex
-	}
-	return schema.AgentClaude
+	contour, _, _, ok := contourhome.Parse(dir)
+	return ok && contour == profile.Name
 }
 
 // restartsClaude refuses a restart of a claude session of a project whose
@@ -525,7 +509,7 @@ func launchAgent(launch json.RawMessage) string {
 // conversation resumed from the archive is not asked: it is claude's whatever
 // the project says now.
 func restartsClaude(project string, launch json.RawMessage) error {
-	if launchAgent(launch) != schema.AgentCodex {
+	if action.LaunchAgent(launch) != schema.AgentCodex {
 		return nil
 	}
 	return fmt.Errorf("the agent of project %q is codex, and a codex thread does not take the place of a claude "+
@@ -690,19 +674,30 @@ func (m mapProject) resumeDirectory() *action.ResumeDirectory {
 	return &action.ResumeDirectory{Path: path.Clean(m.project.Path + suffix), Root: m.project.Path}
 }
 
-func (s *Server) codexResumeProject(ctx context.Context, conversation string) (*action.ResumeDirectory, string, error) {
+// codexResume is what a resume of a codex thread takes from the map: the
+// directory of the project it ran in, the session name of that project, and
+// the account of codex the project is bound to in the thread's contour — the
+// thread goes on in the daemon of that account's home, whichever account of
+// the contour it began on, as the accounts share their rollouts.
+type codexResume struct {
+	at      *action.ResumeDirectory
+	name    string
+	account *action.AccountRef
+}
+
+func (s *Server) codexResumeProject(ctx context.Context, conversation, contour string) (codexResume, error) {
 	if s.db == nil {
-		return nil, "", nil
+		return codexResume{}, nil
 	}
 	list, err := s.db.Profiles(ctx)
 	if err != nil {
-		return nil, "", err
+		return codexResume{}, err
 	}
 	var cwd string
 	if s.chat.Available() {
 		page, err := s.chat.Archive(ctx, chat.ArchiveReq{Conversations: []string{conversation}, Limit: 1})
 		if err != nil {
-			return nil, "", err
+			return codexResume{}, err
 		}
 		for _, row := range page.Rows {
 			if row.SessionID == conversation && row.Agent == schema.AgentCodex {
@@ -712,17 +707,26 @@ func (s *Server) codexResumeProject(ctx context.Context, conversation string) (*
 	} else {
 		hostID, err := s.db.HostID(ctx, s.hostName)
 		if err != nil {
-			return nil, "", err
+			return codexResume{}, err
 		}
 		cwd, _, err = s.db.SessionResumeAt(ctx, hostID, conversation)
 		if err != nil {
-			return nil, "", err
+			return codexResume{}, err
 		}
 	}
-	if found, ok := projectAt(list, cwd, s.worktrees(), s.db.ProjectRoots()); ok {
-		return found.resumeDirectory(), sessionNameOf(found.project), nil
+	found, ok := projectAt(list, cwd, s.worktrees(), s.db.ProjectRoots())
+	if !ok {
+		return codexResume{}, nil
 	}
-	return nil, "", nil
+	out := codexResume{at: found.resumeDirectory(), name: sessionNameOf(found.project)}
+	a, bound, err := s.db.AccountFor(ctx, found.project.ID, schema.AgentCodex)
+	if err != nil {
+		return codexResume{}, fmt.Errorf("the account of project %q is not known: %w", found.project.Name, err)
+	}
+	if bound && found.profile.Name == contour {
+		out.account = &action.AccountRef{Contour: contour, Agent: a.Agent, Name: a.Name}
+	}
+	return out, nil
 }
 
 // ref is the entry of the map a session row carries: which project it ran in

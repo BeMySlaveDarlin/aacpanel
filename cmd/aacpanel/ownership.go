@@ -13,11 +13,11 @@ import (
 // read its old opener after PassOwners has changed the host's opening record.
 func (s *Server) doAction(ctx context.Context, req action.Request) (action.Response, error) {
 	resp, err := s.exec.Do(ctx, req)
-	if err == nil && resp.Account != nil && req.Project != nil && req.Project.Account != nil && s.db != nil {
+	if on := startedOn(req); err == nil && resp.Account != nil && on != nil && s.db != nil {
 		// A start on an account guards its home first: a home that drifted
 		// apart is said the way the service's own guard says it.
 		said, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		s.homeGuarded(said, *req.Project.Account, *resp.Account)
+		s.homeGuarded(said, *on, *resp.Account)
 		cancel()
 	}
 	if err != nil || resp.Ownership == nil {
@@ -51,4 +51,16 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 		}
 	}
 	return resp, err
+}
+
+// startedOn is the account a request starts a session on, or resumes a codex
+// thread on: its home is guarded before the start.
+func startedOn(req action.Request) *action.AccountRef {
+	if req.Project != nil {
+		return req.Project.Account
+	}
+	if req.Kind == action.SessionResume {
+		return req.Account
+	}
+	return nil
 }
