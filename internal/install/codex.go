@@ -1102,7 +1102,7 @@ func (s *Survey) codex() []Question {
 	q := Question{
 		ID: "codex", Tab: "codex", Prompt: "What starts codex?", Form: One,
 		Note: "The installer and the executor use this program even when it is not on their PATH.",
-		Own:  typePath, Flag: "--codex", Check: checkPaths, Writes: []Target{{HostEnvFile, "AACP_CODEX"}},
+		Own:  typePath, Flag: "--codex", Check: checkPaths,
 	}
 	if cmd.Value != "" {
 		cmd.Label = s.Facts.Short(cmd.Value)
@@ -1120,7 +1120,6 @@ func (s *Survey) codexHomesQuestion() Question {
 		ID: "codexhomes", Tab: "Homes", Prompt: "Which codex homes does the panel watch?", Form: Many,
 		Note: "A home is a CODEX_HOME: its threads show under the contour it pairs with, and it gets the panel's hooks and tools.",
 		Own:  typePath, Flag: "--codex-home", Check: checkPaths,
-		Writes: []Target{{HostEnvFile, contours.CodexHomesEnv}, {File: "codex settings"}},
 	}
 	personal := filepath.Join(f.Account.Home, ".codex")
 	q.Options = []Option{{Value: personal, Label: f.Short(personal), On: true, Source: "codex's own"}}

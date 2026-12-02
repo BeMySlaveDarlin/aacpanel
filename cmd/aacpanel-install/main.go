@@ -81,10 +81,12 @@ const usage = `usage: aacpanel-install [install] [--plain] [--yes] [--adopt] [--
           shows the plan it makes of the answers, with where every value
           came from. It changes nothing. Every question has a flag, and
           --yes takes the suggested answer of the rest.
-  demo    the whole install on a made-up machine: the check, the questions,
-          the plan, the root command, the steps, the first device and the
-          report. Nothing on this machine is changed and nothing is sent;
-          the password asked for at the root command is read and dropped.
+  demo    the whole install on a made-up machine, on the installer's own
+          screen: the check, the questions, the plan, the steps and the
+          report, made by the installer from what that machine holds. The
+          steps only take their time and pass, or stop the run at the one
+          --fail names. Nothing on this machine is read, changed, run or
+          sent.
 
 Without a terminal, or with --plain, the same lines go out plain: no live
 part and no colour, and a question that no flag answers stops the run with
@@ -359,8 +361,9 @@ func runPlan(command string, args []string, e env) int {
 func runDemo(args []string, stderr io.Writer, terminal func() bool) int {
 	fs := flag.NewFlagSet("aacpanel-install demo", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	speed := fs.Float64("speed", 1, "divide every wait of the made-up steps by N (3 turns a build of a minute and a half into thirty seconds)")
-	fail := fs.String("fail", "", "end the run with a failure at STEP: "+strings.Join(demo.Failures, ", "))
+	failures := demo.Failures()
+	speed := fs.Float64("speed", 1, "divide the time every step takes by N")
+	fail := fs.String("fail", "", "end the run with a failure at STEP: "+strings.Join(failures, ", "))
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -374,8 +377,8 @@ func runDemo(args []string, stderr io.Writer, terminal func() bool) int {
 	case *speed <= 0:
 		fmt.Fprintln(stderr, "aacpanel-install demo: --speed takes a number above zero")
 		return 2
-	case *fail != "" && !slices.Contains(demo.Failures, *fail):
-		fmt.Fprintf(stderr, "aacpanel-install demo: --fail takes %s, not %q\n", strings.Join(demo.Failures, ", "), *fail)
+	case *fail != "" && !slices.Contains(failures, *fail):
+		fmt.Fprintf(stderr, "aacpanel-install demo: --fail takes a step of the demo — %s — not %q\n", strings.Join(failures, ", "), *fail)
 		return 2
 	case !terminal():
 		fmt.Fprintln(stderr, "aacpanel-install demo: needs a terminal: it draws the installer's screen and reads keys")
@@ -386,6 +389,9 @@ func runDemo(args []string, stderr io.Writer, terminal func() bool) int {
 		fmt.Fprintln(stderr, "aacpanel-install demo:", err)
 		return 1
 	}
+	// The screen is the installer's, and so is its last word: this line
+	// says whose machine that was.
+	fmt.Fprintln(stderr, "This was the demo: a made-up machine. Nothing on this one was read, changed, run or sent.")
 	return status
 }
 

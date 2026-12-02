@@ -2,292 +2,201 @@ package demo
 
 import (
 	"bytes"
-	"os/exec"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
-	tea "charm.land/bubbletea/v2"
-
+	"aacpanel/internal/install"
 	"aacpanel/internal/install/ui"
+	"aacpanel/internal/install/view"
 )
 
-// run drives the demo without a terminal: keys and ticks go straight into
-// Update, the feed is collected instead of printed, and every view drawn on
-// the way is kept, so a test can say what the screen ever showed.
-type run struct {
-	t     *testing.T
-	m     *Model
-	feed  []string
-	views []string
+var now = time.Date(2026, 9, 29, 12, 0, 0, 0, time.UTC)
+
+// installers is the installer's own survey of the made-up machine: what an
+// install there would ask, built without the demo.
+func installers() *install.Survey {
+	m := helios(now)
+	return install.NewSurvey(m, install.Offered(install.Inspect(m, clone)), &install.Run{}, now)
 }
 
-func start(t *testing.T, opt Options) *run {
+// asked walks the blocks in their order and takes the suggested answer of
+// every question left open, the way Enter takes it on the screen, and gives
+// the questions each block left open, with their prompts and options.
+func asked(t *testing.T, s *install.Survey) []string {
 	t.Helper()
-	if opt.Speed == 0 {
-		opt.Speed = 10
-	}
-	opt.Theme = ui.NewTheme(false)
-	r := &run{t: t, m: New(opt)}
-	r.m.out = func(text string, after ...tea.Cmd) tea.Cmd {
-		if text != "" {
-			r.feed = append(r.feed, ui.Strip(text))
+	var out []string
+	for _, b := range install.Blocks {
+		open, err := s.Settle(b)
+		if err != nil {
+			t.Fatalf("block %s: %v", b, err)
 		}
-		return nil
-	}
-	r.send(tea.WindowSizeMsg{Width: 100, Height: 34})
-	return r
-}
-
-func (r *run) send(msg tea.Msg) {
-	r.m.Update(msg)
-	r.views = append(r.views, ui.Strip(r.m.View().Content))
-}
-
-func press(s string) tea.KeyPressMsg {
-	switch s {
-	case "enter":
-		return tea.KeyPressMsg{Code: tea.KeyEnter}
-	case "esc":
-		return tea.KeyPressMsg{Code: tea.KeyEscape}
-	case "space":
-		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
-	case "down":
-		return tea.KeyPressMsg{Code: tea.KeyDown}
-	case "ctrl+o":
-		return tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl}
-	case "ctrl+c":
-		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
-	}
-	return tea.KeyPressMsg{Code: []rune(s)[0], Text: s}
-}
-
-func (r *run) keys(keys ...string) {
-	for _, k := range keys {
-		r.send(press(k))
-	}
-}
-
-func (r *run) typed(s string) {
-	for _, c := range s {
-		r.send(press(string(c)))
-	}
-}
-
-// until ticks the clock until the demo reaches the stage.
-func (r *run) until(want stage) {
-	r.t.Helper()
-	for i := 0; i < 5000 && r.m.stage != want; i++ {
-		r.send(tickMsg{})
-	}
-	if r.m.stage != want {
-		r.t.Fatalf("the demo stands at stage %d, not %d; the screen:\n%s", r.m.stage, want, r.views[len(r.views)-1])
-	}
-}
-
-// answer takes every block of questions with Enter and counts the keys.
-func (r *run) answer() int {
-	n := 0
-	for r.m.stage == stAsk {
-		r.keys("enter")
-		n++
-	}
-	return n
-}
-
-// install goes from the plan to the report with the defaults.
-func (r *run) install() {
-	r.t.Helper()
-	r.until(stPlan)
-	r.keys("enter")
-	r.until(stRoot)
-	r.keys("enter")
-	if r.m.stage != stSudo {
-		r.t.Fatalf("Yes at the root command did not hand the terminal over: stage %d", r.m.stage)
-	}
-	r.send(sudoMsg{})
-	r.until(stSession)
-	r.keys("enter")
-	r.until(stEnroll)
-	r.keys("q")
-}
-
-func (r *run) said(s string) bool {
-	return strings.Contains(strings.Join(r.feed, "\n"), s)
-}
-
-func TestEnterEverywhereInstalls(t *testing.T) {
-	r := start(t, Options{})
-	r.until(stAsk)
-	// Seventeen questions on the path of Enter — one package, four of this
-	// machine, four of windows, three of claude, the kit, the offer of more
-	// settings, three of the map — and a Submit for each of the four blocks
-	// of several. A change here is a change of the plan's list of questions.
-	if n := r.answer(); n != 17+4 {
-		t.Errorf("the defaults took %d keys, want 21", n)
-	}
-	r.install()
-	if r.m.Status() != 0 || r.m.stage != stDone {
-		t.Fatalf("the run ended with %d at stage %d", r.m.Status(), r.m.stage)
-	}
-	for _, want := range []string{"Check the machine", "Install plan", "Root command", "Build the executor",
-		"Panel stack", "Claude settings", "the map has 1 contour", "Test session", "Installed in",
-		"nothing on this machine was changed"} {
-		if !r.said(want) {
-			t.Errorf("the feed never said %q", want)
+		for _, q := range open {
+			var opts []string
+			for _, o := range q.Options {
+				opts = append(opts, o.Value+"="+o.Name())
+			}
+			out = append(out, fmt.Sprintf("%s %s %q %q", b, q.ID, q.Prompt, opts))
+			s.Set(q, q.Default, s.Source(q, q.Default))
 		}
 	}
-	if r.said("Tailscale") {
-		t.Error("a way in nobody checked reached the feed")
+	if err := s.Refused(); err != nil {
+		t.Fatalf("the suggested answers stop the install: %v", err)
 	}
+	return out
 }
 
-func TestTheTailscaleKeyNeverShows(t *testing.T) {
-	const secret = "tskey-auth-kD3mo7Q9zSECRET"
-	r := start(t, Options{})
-	r.until(stAsk)
-	for r.m.slots[r.m.cur].name != "K" {
-		r.keys("enter")
+// TestTheDemoAsksTheInstallersQuestions: the screen of the demo asks what
+// the survey of the made-up machine leaves open, block by block in the
+// order of the install, and the machine is the one the demo promises — the
+// agents claude, codex and agy found, one claude account, the home of codex
+// and agy's own profile.
+func TestTheDemoAsksTheInstallersQuestions(t *testing.T) {
+	o := screen(Options{}, now)
+	s := o.Survey(install.Offered(o.Inspect()))
+	got, want := asked(t, s), asked(t, installers())
+	if !slices.Equal(got, want) {
+		t.Fatalf("the demo asks\n%s\nthe installer asks\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	for i := 0; i < 7; i++ { // from Page copies down to Tailscale
-		r.keys("down")
-	}
-	r.keys("space", "enter")
-	if got := r.m.slots[r.m.cur].name; got != "D" {
-		t.Fatalf("with Tailscale checked the next block is %s, not Access", got)
-	}
-	r.typed(secret)
-	r.keys("enter")
-	r.answer()
-	r.install()
-
-	for i, v := range r.views {
-		if strings.Contains(v, "kD3mo7") {
-			t.Fatalf("view %d shows the key:\n%s", i, v)
+	for id, v := range map[string]string{
+		"agents":     "claude,codex,agy",
+		"accounts":   home + "/.claude",
+		"codexhomes": home + "/.codex",
+		"agyhomes":   home,
+		"pkg:tmux":   "yes",
+	} {
+		if g, ok := s.Value(id); !ok || g.Value != v {
+			t.Errorf("%s is %+v, want %q", id, g, v)
 		}
 	}
-	if r.said("kD3mo7") {
-		t.Fatal("the feed carries the key")
-	}
-	if !r.said(ui.SecretShown) {
-		t.Error("the feed does not say the key was set")
-	}
-	if !r.said("aacpanel.tail3c9a1.ts.net") {
-		t.Error("the Tailscale step never reached the feed")
-	}
 }
 
-func TestAFailureStopsAtThePanelStack(t *testing.T) {
-	r := start(t, Options{Fail: "compose"})
-	r.until(stAsk)
-	r.answer()
-	r.until(stPlan)
-	r.keys("enter")
-	r.until(stRoot)
-	r.keys("enter")
-	r.send(sudoMsg{})
-	r.until(stDone)
-	if r.m.Status() != 1 {
-		t.Fatalf("a failed run ended with %d", r.m.Status())
-	}
-	for _, want := range []string{"/healthz did not answer", "connection refused", "install.log",
-		`Stopped at "Panel stack"`, "Changed in this run:", "~/bin/aacpanel-exec"} {
-		if !r.said(want) {
-			t.Errorf("the failure never said %q", want)
-		}
-	}
-	if r.said("role monitor_app") {
-		t.Error("a step after the failure ran")
-	}
-}
-
-func TestEscOnTheFirstTabGoesToTheBlockBefore(t *testing.T) {
-	r := start(t, Options{})
-	r.until(stAsk)
-	for keys := 0; r.m.slots[r.m.cur].name != "B" && keys < 20; keys++ {
-		r.keys("enter")
-	}
-	r.keys("esc")
-	if got := r.m.slots[r.m.cur].name; got != "A" || !r.m.ask.OnSubmit() {
-		t.Fatalf("Esc on the first tab of a block went to %s, not to the Submit of the one before", got)
-	}
-}
-
-func TestNoToAPackageStopsBeforeAnyChange(t *testing.T) {
-	r := start(t, Options{})
-	r.until(stAsk)
-	r.keys("2", "enter", "enter")
-	if r.m.stage != stDone || r.m.Status() != 1 {
-		t.Fatalf("No to tmux left the run at stage %d with %d", r.m.stage, r.m.Status())
-	}
-	if !r.said("stop: tmux is needed") || !r.said("Nothing on this machine was changed") {
-		t.Fatalf("the refusal is not in the feed:\n%s", strings.Join(r.feed, "\n"))
-	}
-}
-
-func TestCtrlOShowsWhatTheFeedFolded(t *testing.T) {
-	r := start(t, Options{})
-	r.until(stAsk)
-	r.keys("ctrl+o")
-	if r.m.pager == nil || !r.m.View().AltScreen {
-		t.Fatal("ctrl+o opened no full view")
-	}
-	if v := r.views[len(r.views)-1]; !strings.Contains(v, "no trace of the panel") {
-		t.Fatalf("the full view lacks the folded checks:\n%s", v)
-	}
-	r.keys("esc")
-	if r.m.pager != nil || r.m.View().AltScreen {
-		t.Fatal("Esc did not close the full view")
-	}
-}
-
-func TestCtrlCDuringAStepStopsAfterIt(t *testing.T) {
-	r := start(t, Options{})
-	r.until(stAsk)
-	r.answer()
-	r.until(stPlan)
-	r.keys("enter")
-	r.until(stRoot)
-	r.keys("enter")
-	r.send(sudoMsg{})
-	for r.m.steps[r.m.at].title != "Build the executor" {
-		r.send(tickMsg{})
-	}
-	r.keys("ctrl+c")
-	if r.m.stage != stRun {
-		t.Fatal("the first Ctrl+C cut the step off")
-	}
-	r.until(stDone)
-	if r.m.Status() != 130 || !r.said(`Interrupted during "Build the executor"`) || !r.said("~/bin/aacpanel-exec") {
-		t.Fatalf("the interrupted run ended with %d:\n%s", r.m.Status(), strings.Join(r.feed, "\n"))
-	}
-}
-
-// The shell that has the terminal at the root command asks the way sudo
-// does, keeps the password off the screen and forgets it.
-func TestTheRootShellNeverPrintsThePassword(t *testing.T) {
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("no bash here")
-	}
-	shell := func(stdin string) (string, error) {
-		cmd := exec.Command("bash", "-c", rootScript, "root.sh", rootCommand(helios), "demo", "/var/lib/aacpanel", "tmux")
-		cmd.Stdin = strings.NewReader(stdin)
-		var out bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &out, &out
-		err := cmd.Run()
-		return out.String(), err
-	}
-	out, err := shell("hunter2\n")
+// TestTheDemoRunsTheStepsOfItsAnswers: the steps of the demo are the steps
+// the answers make, by ID and title in their order, and they pass without
+// running a command, writing a line of a manifest or changing a thing.
+func TestTheDemoRunsTheStepsOfItsAnswers(t *testing.T) {
+	m := helios(now)
+	o := screen(Options{Speed: 1000}, now)
+	s := o.Survey(install.Offered(o.Inspect()))
+	asked(t, s)
+	r, steps, err := o.Begin(s)
 	if err != nil {
-		t.Fatalf("the shell failed: %v\n%s", err, out)
+		t.Fatal(err)
 	}
-	if !strings.Contains(out, "[sudo] password for demo: ") || !strings.Contains(out, "root.sh: done") {
-		t.Fatalf("the shell does not ask and go on:\n%s", out)
+	real := (&install.Install{S: s, M: m}).Steps()
+	if len(steps) != len(real) {
+		t.Fatalf("the demo has %d steps, the answers make %d", len(steps), len(real))
 	}
-	if strings.Contains(out, "hunter2") {
-		t.Fatalf("the shell printed the password:\n%s", out)
+	for i := range real {
+		if steps[i].ID != real[i].ID || steps[i].Title != real[i].Title {
+			t.Errorf("step %d is %s %q, the answers make %s %q", i, steps[i].ID, steps[i].Title, real[i].ID, real[i].Title)
+		}
 	}
-	out, err = shell("\n\n\n")
-	if err == nil || !strings.Contains(out, "3 incorrect password attempts") {
-		t.Fatalf("three empty passwords went through: %v\n%s", err, out)
+	var closed []string
+	r.Sink = func(e install.Event) {
+		switch e.Type {
+		case install.Closed:
+			if e.Err != nil {
+				t.Errorf("%s failed: %v", e.Title, e.Err)
+			}
+			closed = append(closed, e.Title)
+		case install.Said, install.Output, install.Changed:
+			t.Errorf("%s did something: %+v", e.Title, e)
+		}
+	}
+	if err := install.Perform(r, steps); err != nil {
+		t.Fatal(err)
+	}
+	if len(closed) != len(real) {
+		t.Errorf("%d steps closed of %d", len(closed), len(real))
+	}
+	if r.Manifest != nil || r.Journal != nil || r.Shell != nil || len(r.Changes()) > 0 || len(m.Ran) > 0 {
+		t.Errorf("the run of the demo can touch the machine: %+v", r)
+	}
+}
+
+// TestFailStopsTheStepItNames: every step --fail takes stops the run at
+// itself with the failure the screen draws for a step that failed, after
+// the steps before it passed; and --fail takes the steps the suggested
+// answers make, no other name.
+func TestFailStopsTheStepItNames(t *testing.T) {
+	s := installers()
+	asked(t, s)
+	var ids []string
+	for _, st := range (&install.Install{S: s, M: helios(now)}).Steps() {
+		ids = append(ids, st.ID)
+	}
+	if got := Failures(); !slices.Equal(got, ids) {
+		t.Fatalf("--fail takes %q, the steps are %q", got, ids)
+	}
+	for at, id := range ids {
+		o := screen(Options{Speed: 1000, Fail: id}, now)
+		s := o.Survey(install.Offered(o.Inspect()))
+		asked(t, s)
+		r, steps, _ := o.Begin(s)
+		opened := 0
+		r.Sink = func(e install.Event) {
+			if e.Type == install.Opened {
+				opened++
+			}
+		}
+		err := install.Perform(r, steps)
+		var f *install.Failed
+		if !errors.As(err, &f) || !strings.Contains(f.Diagnosis, "--fail "+id) {
+			t.Errorf("--fail %s ended the run with %v", id, err)
+		}
+		if opened != at+1 {
+			t.Errorf("--fail %s opened %d steps, want %d", id, opened, at+1)
+		}
+	}
+}
+
+// TestTheSecondCtrlCEndsTheStepAtWork: a step of the demo waits on the run's
+// context, as a command does, so the second Ctrl+C does not wait it out.
+func TestTheSecondCtrlCEndsTheStepAtWork(t *testing.T) {
+	steps := standIns([]*install.Step{{ID: "slow", Title: "Slow"}}, Options{Speed: 0.0001})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	began := time.Now()
+	err := (&install.Run{Ctx: ctx}).Do(steps[0])
+	if !errors.Is(err, context.Canceled) || time.Since(began) > time.Second {
+		t.Fatalf("a cancelled step ended with %v after %s", err, time.Since(began))
+	}
+}
+
+// TestTheDemoRunsToTheReport goes the whole way through the installer's own
+// view, in its plain form, which needs no terminal and asks nothing: the
+// check of the made-up machine, the answers, the plan, the steps of the demo
+// and the report. --yes stands in for the person, as it does for a run
+// without a terminal.
+func TestTheDemoRunsToTheReport(t *testing.T) {
+	yes := func(in install.Inspection) *install.Survey {
+		return install.NewSurvey(helios(now), in, &install.Run{Yes: true}, now)
+	}
+	want := yes(install.Offered(install.Inspect(helios(now), clone)))
+	asked(t, want)
+	o := screen(Options{Speed: 1000}, now)
+	var out bytes.Buffer
+	o.Survey, o.Plain, o.Yes, o.Out, o.Theme = yes, true, true, &out, ui.NewTheme(false)
+	status, err := view.Plan(o)
+	feed := out.String()
+	if err != nil || status != 0 {
+		t.Fatalf("the demo ended with %d, %v:\n%s", status, err, feed)
+	}
+	lines := []string{"Check the machine", "Install plan", "Installed in"}
+	for _, st := range (&install.Install{S: want, M: helios(now)}).Steps() {
+		lines = append(lines, st.Title)
+	}
+	for _, l := range lines {
+		if !strings.Contains(feed, l) {
+			t.Errorf("the demo never says %q", l)
+		}
+	}
+	if t.Failed() {
+		t.Logf("the feed:\n%s", feed)
 	}
 }

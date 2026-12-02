@@ -32,14 +32,13 @@ func (domainPart) questions(s *Survey) []Question {
 		ID: "domain", Tab: "Domain", Prompt: "Domain of the panel?", Form: One,
 		Note: "The reverse proxy, the DNS record and the certificate stay yours; the panel only needs its address.",
 		Own:  "Type the domain, like panel.example.org.", Flag: "--domain", Check: checkHost,
-		Writes: []Target{{DotEnvFile, "AACP_PUBLIC_URL"}, {DotEnvFile, "AACP_RP_ID"}, {DotEnvFile, "AACP_RP_ORIGINS"}},
 	}
 	if d := s.domainWas(); d != "" {
 		s.preferValue(&domain, d, "The current domain.")
 	}
 	bind := Question{
 		ID: "bind", Tab: "Proxy", Prompt: "Where does your reverse proxy reach the panel?", Form: One,
-		Own: typeOwn, Flag: "--bind", Writes: []Target{{DotEnvFile, "AACP_BIND"}},
+		Own: typeOwn, Flag: "--bind",
 	}
 	for _, p := range s.Found.Proxies {
 		bind.Options = append(bind.Options, Option{Value: p.Value, Detail: p.Source + ".", Source: p.Source})

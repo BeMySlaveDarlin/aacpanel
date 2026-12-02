@@ -1,6 +1,10 @@
 package install
 
-import "io/fs"
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+)
 
 // fake is the machine of the tests: a Table the tests fill in.
 type fake = Table
@@ -9,6 +13,16 @@ func ok(out string) Reply       { return Says(out) }
 func fails(stderr string) Reply { return FailsWith(stderr) }
 func key(name string, args ...string) string {
 	return Command(name, args...)
+}
+
+// writes makes a command of the table write a file, as the command would.
+func writes(path, body string) func(Cmd) error {
+	return func(Cmd) error {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte(body), 0o755)
+	}
 }
 
 const (

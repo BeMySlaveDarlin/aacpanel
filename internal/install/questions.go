@@ -112,9 +112,6 @@ func kitLines() []Part {
 	}, partKit()...)
 }
 
-// hookParts are the parts that wire a hook into claude, besides the relay.
-var hookParts = []string{"copies", "nudge", "stamp", "background", "heavy", "tools"}
-
 const (
 	typeOwn  = "Type something."
 	typePath = "Type a path."
@@ -250,7 +247,7 @@ func prerequisite(m Missing, prompt, note, yesLabel string) Question {
 			{Value: no, Label: "No — show me the command", Detail: "The run stops here with the command that installs it by hand."},
 		},
 		Flag: "--install-" + strings.ReplaceAll(strings.TrimPrefix(m.Name, "docker "), " ", "-"), Values: []string{yes, no},
-		Default: yes, Writes: []Target{{File: "root step", Key: m.Name}},
+		Default: yes,
 	}
 }
 
@@ -259,7 +256,6 @@ func (s *Survey) thisMachine() []Question {
 	host := Question{
 		ID: "host", Tab: "Host", Prompt: "What does the panel call this machine?", Form: One,
 		Own: typeOwn, Flag: "--host", Check: checkHost,
-		Writes: []Target{{HostEnvFile, hostcfg.HostEnv}},
 	}
 	if s.Found.Host != "" {
 		host.Options = []Option{{Value: s.Found.Host, Source: "hostname",
@@ -271,7 +267,6 @@ func (s *Survey) thisMachine() []Question {
 	home := Question{
 		ID: "home", Tab: "Session", Prompt: "Name of the home session (the machine's own agent session)?", Form: One,
 		Own: typeOwn, Flag: "--home-session", Check: checkName,
-		Writes: []Target{{HostEnvFile, hostcfg.HomeSessionEnv}},
 	}
 	if name := strings.ToLower(s.valueOr("host", host.Default)); name != "" {
 		home.Options = []Option{{Value: name, Source: "host name", Detail: "The host name in lower case."}}
@@ -282,7 +277,6 @@ func (s *Survey) thisMachine() []Question {
 		ID: "roots", Tab: "Projects", Prompt: "Where do your projects live?", Form: Many,
 		Note: "The panel opens sessions under these and looks for projects three levels down; the home directory is never walked whole.",
 		Own:  typePath, Flag: "--projects-root", Check: checkPaths,
-		Writes: []Target{{HostEnvFile, hostcfg.ProjectRootsEnv}, {HostEnvFile, "AACP_PROJECT_SCAN"}},
 	}
 	for i, r := range s.Found.Roots {
 		detail := count(r.Projects, "project")
@@ -304,7 +298,6 @@ func (s *Survey) thisMachine() []Question {
 		Options: []Option{{Value: DefaultStateDir, Source: "recommended",
 			Detail: "Recommended. The root step creates it for " + f.Account.Name + ", and the collector's unit points there as written."}},
 		Own: typeOwn, Flag: "--state-dir", Check: checkPaths,
-		Writes: []Target{{HostEnvFile, hostcfg.StateDirEnv}, {DotEnvFile, hostcfg.StateDirEnv}},
 	}
 	s.prefer(&state, DotEnvFile, hostcfg.StateDirEnv, "The current directory: the panel's state is there.")
 	qs := []Question{host, home, roots, state}
@@ -322,7 +315,7 @@ func (s *Survey) windows() []Question {
 	locale := Question{
 		ID: "locale", Tab: "Locale", Prompt: "Which locale do sessions run in?", Form: One,
 		Note: "Sessions start in a clean environment: without a UTF-8 locale non-ASCII text turns into question marks.",
-		Flag: "--locale", Own: typeOwn, Writes: []Target{{HostEnvFile, hostcfg.LangEnv}},
+		Flag: "--locale", Own: typeOwn,
 	}
 	for _, l := range s.Found.Locales {
 		locale.Options = append(locale.Options, Option{Value: l.Value, Detail: l.Source, Source: l.Source})
@@ -339,7 +332,7 @@ func (s *Survey) windows() []Question {
 	terminal := Question{
 		ID: "terminal", Tab: "Terminal", Prompt: "How should the panel open a window to a session?", Form: One,
 		Note: "A template of your own takes %s where tmux attach goes.",
-		Own:  "Type a template.", Flag: "--terminal", Writes: []Target{{HostEnvFile, "AACP_TERMINAL"}},
+		Own:  "Type a template.", Flag: "--terminal",
 	}
 	for _, t := range s.Found.Terminals {
 		terminal.Options = append(terminal.Options, Option{Value: t.Value, Detail: t.Source, Source: "found on PATH"})
@@ -360,7 +353,7 @@ func (s *Survey) windows() []Question {
 			{Value: yes, Label: "Yes", Source: "default", Detail: "A window opens on the display the moment a session starts."},
 			{Value: no, Label: "No, only on request", Detail: "A window opens when you ask for one on the panel."},
 		},
-		Flag: "--window-on-start", Values: []string{yes, no}, Writes: []Target{{HostEnvFile, "AACP_TERMINAL_AUTO"}},
+		Flag: "--window-on-start", Values: []string{yes, no},
 		Moot: none,
 	}
 	if v, ok := s.before(HostEnvFile, "AACP_TERMINAL_AUTO"); ok {
@@ -374,7 +367,7 @@ func (s *Survey) windows() []Question {
 
 	display := Question{
 		ID: "display", Tab: "Display", Prompt: "Which display do the windows open on?", Form: One,
-		Own: typeOwn, Flag: "--display", Writes: []Target{{HostEnvFile, hostcfg.DisplayEnv}},
+		Own: typeOwn, Flag: "--display",
 		Moot: none,
 	}
 	for _, d := range s.Found.Displays {
@@ -407,7 +400,6 @@ func (s *Survey) moveQuestion() (Question, bool) {
 				Detail: "./install.sh migrate apply runs after the steps; migrate rollback undoes it until migrate finish."},
 		},
 		Default: "later", DefaultInPlain: true, Flag: "--move-config", Values: []string{yes, "later"},
-		Writes: []Target{{HostEnvFile, moveLaterEnv}},
 	}, true
 }
 
@@ -424,7 +416,7 @@ func (s *Survey) kit() []Question {
 	q := Question{
 		ID: "kit", Tab: "Kit", Prompt: "What goes into this install?", Form: Many,
 		Note: "Space checks a part, Enter takes the list as it stands.",
-		Flag: "--kit", Writes: []Target{{File: "kit"}},
+		Flag: "--kit",
 	}
 	for _, p := range Kit {
 		q.Options = append(q.Options, Option{Value: p.ID, Label: p.Label, Detail: p.Detail, Group: p.Group,
@@ -545,7 +537,7 @@ func (s *Survey) access() []Question {
 			ID: "passkey", Tab: "Passkeys", Form: Line, Required: true, Moot: !moves,
 			Prompt: "Changing the passkey domain from " + from + " to " + to + " voids every enrolled passkey; devices enroll again with a code. Type " + to + " to go on.",
 			Note:   "Esc goes back: leaving the kit as it was keeps the passkeys.",
-			Flag:   "--passkey-home", Writes: []Target{{DotEnvFile, "AACP_RP_ID"}, {DotEnvFile, "AACP_RP_ORIGINS"}},
+			Flag:   "--passkey-home",
 			Check: func(v string) error {
 				if v != to {
 					return fmt.Errorf("type %s to move the passkeys there", to)
@@ -564,7 +556,7 @@ func (s *Survey) access() []Question {
 				{Value: no, Label: "No token — only this machine signs in",
 					Detail: "A phone reaches the address and stops at the sign-in until a domain or Tailscale is added."},
 			},
-			Flag: "--lan-token", Values: []string{yes, no}, Default: yes, Writes: []Target{{DotEnvFile, "AACP_TOKEN"}},
+			Flag: "--lan-token", Values: []string{yes, no}, Default: yes,
 		}
 		if v, ok := s.before(DotEnvFile, "AACP_TOKEN"); ok {
 			was := no
@@ -583,7 +575,7 @@ func (s *Survey) access() []Question {
 			{Value: yes, Label: "Yes — behind a passkey",
 				Detail: "Raw input into a live session, past the confirmation gate: whoever holds a passkey of the panel gets a shell as " + f.Account.Name + " here, from wherever the panel is reachable. The journal keeps the connection, not the keys typed."},
 		},
-		Flag: "--term-public", Values: []string{yes, no}, Writes: []Target{{DotEnvFile, "AACP_TERM_PUBLIC"}},
+		Flag: "--term-public", Values: []string{yes, no},
 	}
 	term.Default = no
 	if v, ok := s.before(DotEnvFile, "AACP_TERM_PUBLIC"); ok {
@@ -625,7 +617,6 @@ func (s *Survey) cores() Question {
 		ID: "cores", Tab: "Cores", Prompt: "Which cores should sessions run on?", Form: One,
 		Options: []Option{{Value: "", Label: "No binding — the system picks the cores", Source: "default"}},
 		Own:     "Type the cores.", Flag: "--cores", DefaultInPlain: true,
-		Writes: []Target{{HostEnvFile, hostcfg.CoresEnv}},
 		Check: func(v string) error {
 			_, err := hostcfg.ValidateCores(v, s.Found.PresentCores)
 			return err
@@ -652,7 +643,6 @@ func (s *Survey) more() []Question {
 		ID: "probes", Tab: "Probes", Prompt: "Which local services should the Machine screen probe?", Form: Many,
 		Note: "Listening ports found with ss; the panel's own are left out.",
 		Own:  "Type name=host:port.", Flag: "--probe", Check: checkProbes,
-		Writes: []Target{{HostEnvFile, "AACP_PROBE_PORTS"}},
 	}
 	for _, p := range s.Found.Ports {
 		probes.Options = append(probes.Options, Option{Value: p.Value, Detail: p.Source, Source: "found with ss"})
@@ -662,7 +652,7 @@ func (s *Survey) more() []Question {
 
 	push := Question{
 		ID: "push", Tab: "Push contact", Prompt: "Contact for push services?", Form: One,
-		Own: typeOwn, Flag: "--push-contact", Writes: []Target{{DotEnvFile, "AACP_PUSH_CONTACT"}},
+		Own: typeOwn, Flag: "--push-contact",
 	}
 	if s.Found.Email != "" {
 		push.Options = append(push.Options, Option{Value: "mailto:" + s.Found.Email, Source: "git config user.email",
@@ -680,7 +670,6 @@ func (s *Survey) more() []Question {
 			{Value: "30m/12h", Label: "30m idle · 12h at most", Detail: "For a panel reached from outside the home."},
 		},
 		Own: "Type idle/max, like 1h/24h.", Flag: "--login-life", Check: checkLife,
-		Writes: []Target{{DotEnvFile, "AACP_SESSION_IDLE"}, {DotEnvFile, "AACP_SESSION_MAX"}},
 	}
 	idle, iok := s.before(DotEnvFile, "AACP_SESSION_IDLE")
 	max, mok := s.before(DotEnvFile, "AACP_SESSION_MAX")
@@ -711,7 +700,7 @@ func (s *Survey) mapQuestions() []Question {
 			ID: "contour:" + dir, Tab: tab, Prompt: "Name of the contour for " + s.Facts.Short(dir) + "?", Form: One, For: dir,
 			Options: []Option{{Value: contourName(dir, s.Facts.Account.Home), Source: "the account's directory",
 				Detail: "A contour gathers the sessions of one account on the Profiles screen."}},
-			Own: typeOwn, Flag: "--contour", Check: checkName, Writes: []Target{{File: "map", Key: "contour"}},
+			Own: typeOwn, Flag: "--contour", Check: checkName,
 		})
 	}
 	group := Question{
@@ -720,7 +709,7 @@ func (s *Survey) mapQuestions() []Question {
 			{Value: "Projects", Source: "suggested", Detail: "The first group of the contour; more come on the Profiles screen."},
 			{Value: "", Label: "Skip", Detail: "No group now, and no projects in it."},
 		},
-		Own: typeOwn, Flag: "--group", Writes: []Target{{File: "map", Key: "group"}},
+		Own: typeOwn, Flag: "--group",
 	}
 	group.Default = "Projects"
 	qs = append(qs, group)
@@ -728,8 +717,7 @@ func (s *Survey) mapQuestions() []Question {
 	projects := Question{
 		ID: "projects", Tab: "Projects", Prompt: fmt.Sprintf("Which projects go into the group %q?", name), Form: Many,
 		Own: typePath, Skip: "Skip — add projects on the Profiles screen later", Flag: "--project", Check: checkPaths,
-		Writes: []Target{{File: "map", Key: "projects"}},
-		Moot:   name == "",
+		Moot: name == "",
 	}
 	for _, p := range s.projects() {
 		projects.Options = append(projects.Options, Option{Value: p.Path, Label: s.Facts.Short(p.Path),

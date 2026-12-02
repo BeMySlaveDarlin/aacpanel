@@ -129,7 +129,7 @@ func (m *planModel) startRun() {
 		q.push(enrollMsg{e: e, reply: reply})
 		return <-reply
 	}
-	m.run, m.steps, m.queue, m.cancel = r, steps, q, cancel
+	m.run, m.queue, m.cancel = r, q, cancel
 	m.tasks = make([]ui.Task, len(steps))
 	for i, s := range steps {
 		m.tasks[i] = ui.Task{Title: s.Title}

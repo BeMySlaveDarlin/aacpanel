@@ -46,7 +46,7 @@ func (lanPart) questions(s *Survey) []Question {
 	}
 	addr := Question{
 		ID: "lanaddr", Tab: "LAN address", Prompt: "Which address should the panel listen on in the home network?", Form: One,
-		Own: typeOwn, Flag: "--lan-addr", Writes: []Target{{DotEnvFile, "AACP_LAN_BIND"}},
+		Own: typeOwn, Flag: "--lan-addr",
 	}
 	for _, a := range s.Found.LAN {
 		addr.Options = append(addr.Options, Option{Value: a.Value, Detail: a.Source + "; docker and loopback addresses are left out.", Source: a.Source})
@@ -56,8 +56,6 @@ func (lanPart) questions(s *Survey) []Question {
 		ID: "lancert", Tab: "Certificate", Prompt: "Certificate and key of the home-network address?", Form: One,
 		Note: "The panel serves TLS on this address itself; choose a certificate of your own or let lego issue and renew it.",
 		Own:  "Type the path of the .crt; its .key lies beside it.", Flag: "--lan-cert", Check: checkPaths,
-		Writes: []Target{{DotEnvFile, "AACP_TLS_DIR"}, {DotEnvFile, "AACP_TLS_CERT"}, {DotEnvFile, "AACP_TLS_KEY"},
-			{DotEnvFile, "AACP_LAN_ADDR"}, {DotEnvFile, "AACP_LAN_PORT"}, {DotEnvFile, "AACP_LAN_URL"}},
 	}
 	for _, c := range s.Found.Certs {
 		cert.Options = append(cert.Options, Option{Value: c.Cert, Label: s.Facts.Short(c.Cert), Source: "found",
@@ -303,7 +301,7 @@ func (s *Survey) tlsQuestions() []Question {
 	c := s.tlsBefore()
 	question := func(id, tab, prompt, flag, value string, check func(string) error) Question {
 		q := Question{ID: id, Tab: tab, Prompt: prompt, Form: One, Own: typeOwn, Flag: flag, Required: value == "",
-			Check: check, Writes: []Target{{File: "LAN TLS settings", Key: id}}}
+			Check: check}
 		if value != "" {
 			q.Options = []Option{{Value: value, Source: "this machine"}}
 		}
@@ -315,7 +313,7 @@ func (s *Survey) tlsQuestions() []Question {
 		question("tlsstate", "ACME files", "Where does lego keep its account and certificates?", "--tls-state", c.State, checkTLSPath),
 		{ID: "tlsprovider", Tab: "DNS provider", Prompt: "Who answers the DNS-01 challenge?", Form: One,
 			Options: []Option{{Value: "exec", Label: "Your exec hook", Source: "default"}, {Value: "hetzner", Label: "Hetzner Cloud DNS — shipped hook"}},
-			Default: c.Provider, Flag: "--tls-provider", Values: []string{"exec", "hetzner"}, Writes: []Target{{File: "LAN TLS settings", Key: "provider"}}},
+			Default: c.Provider, Flag: "--tls-provider", Values: []string{"exec", "hetzner"}},
 	}
 	qs = append(qs,
 		question("tlszone", "DNS zone", "Hetzner Cloud DNS zone name?", "--tls-zone", c.Zone, checkTLSDomain),

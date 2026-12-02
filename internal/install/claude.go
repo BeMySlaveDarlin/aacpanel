@@ -851,7 +851,7 @@ func (s *Survey) claude() []Question {
 	f := s.Facts
 	cmd := Question{
 		ID: "claude", Tab: "claude", Prompt: "What starts claude?", Form: One,
-		Own: typeOwn, Flag: "--claude", Check: checkPaths, Writes: []Target{{HostEnvFile, "AACP_CLAUDE"}},
+		Own: typeOwn, Flag: "--claude", Check: checkPaths,
 	}
 	switch {
 	case f.ClaudeOffPath:
@@ -871,7 +871,6 @@ func (s *Survey) claude() []Question {
 		ID: "accounts", Tab: "Accounts", Prompt: "Which claude accounts does the panel serve?", Form: Many,
 		Note: "Each account gets the panel's hooks and tools and becomes a contour on the map.",
 		Own:  typePath, Flag: "--account", Check: checkPaths,
-		Writes: []Target{{HostEnvFile, contours.HomeEnv}, {File: "claude settings"}},
 	}
 	personal := contours.DefaultConfig(f.Account.Home)
 	for i, a := range s.Found.Accounts {
@@ -903,7 +902,7 @@ func (s *Survey) claude() []Question {
 			{Value: "tmux", Label: "In tmux",
 				Detail: "claude runs in a terminal and the panel types the keys; tmux attach reaches a session whatever happens to the panel."},
 		},
-		Flag: "--transport", Values: []string{"stream", "tmux"}, Writes: []Target{{File: "map", Key: "launch.transport of the first contour"}},
+		Flag: "--transport", Values: []string{"stream", "tmux"},
 	}
 	transport.Default = transport.Options[0].Value
 	return []Question{cmd, accounts, transport}
@@ -985,7 +984,7 @@ func (s *Survey) signIn() []Question {
 				{Value: "later", Label: "Later", Source: "no terminal to sign in at",
 					Detail: "The account's sessions start once you sign in: " + s.signInLine(dir)},
 			},
-			Flag: "--claude-login", Values: []string{"now", "later"}, Writes: []Target{{File: "claude settings", Key: dir}},
+			Flag: "--claude-login", Values: []string{"now", "later"},
 		}
 		q.Default = "later"
 		if s.m.Terminal() {

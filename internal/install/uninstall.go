@@ -92,7 +92,6 @@ func (rm *Removal) of(kinds ...Kind) []Entry {
 	return out
 }
 
-func (rm *Removal) home() string          { return rm.Facts.Account.Home }
 func (rm *Removal) state() string         { return rm.Facts.StateDir }
 func (rm *Removal) short(p string) string { return rm.Facts.Short(p) }
 

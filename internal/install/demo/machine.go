@@ -1,127 +1,98 @@
 package demo
 
-// machine is the made-up machine the demo installs on. Nothing of it is read
-// from the machine the demo runs on: the demo shows the installer, not this
-// computer, and a screenshot of it gives nothing of the owner away.
-type machine struct {
-	host, user string
-	uid        int
-	clone      string
-	version    string
+import (
+	"io/fs"
+	"time"
 
-	osName, arch, systemd string
-	docker, compose       string
-	claude, claudePath    string
-	python                string
-	missing               []string // packages the root step installs, asked in block P
+	"aacpanel/internal/install"
+)
 
-	terminals []found
-	displays  []found
-	locales   []found
-	roots     []found
-	accounts  []found
-	projects  []project
-	ports     []found
-	lan       []found
-	certs     []found
-	proxies   []found
-	email     string
-	tailnet   string
-}
+const (
+	home  = "/home/demo"
+	clone = home + "/aacpanel"
+	gb    = 1 << 30
+)
 
-// found is a value found on the machine and where it was found.
-type found struct{ value, where string }
+// pythonVersion is how the check asks python3 for its version: a table
+// answers a command spelled the way the check spells it.
+const pythonVersion = `import sys; print("%d.%d.%d" % sys.version_info[:3])`
 
-type project struct {
-	root, path, detail string
-	on                 bool
-}
-
-var helios = machine{
-	host:    "helios",
-	user:    "demo",
-	uid:     1000,
-	clone:   "~/aacpanel",
-	version: "v0.9.0 · 3f1c2ab",
-
-	osName:     "Ubuntu 24.04.3 LTS",
-	arch:       "x86_64",
-	systemd:    "255",
-	docker:     "27.5.1",
-	compose:    "2.33.1",
-	claude:     "2.1.283",
-	claudePath: "~/.local/bin/claude",
-	python:     "3.12.3",
-	missing:    []string{"tmux"},
-
-	terminals: []found{
-		{"konsole", "Found on this machine."},
-		{"gnome-terminal --", "Found on this machine."},
-	},
-	displays: []found{
-		{":0", "From the user manager (systemctl --user show-environment)."},
-		{":1", "Found in /tmp/.X11-unix."},
-	},
-	locales: []found{
-		{"en_US.UTF-8", "$LANG, and present in locale -a."},
-		{"C.UTF-8", "Always there: English messages, UTF-8 text."},
-		{"de_DE.UTF-8", "Found in locale -a."},
-	},
-	roots: []found{
-		{"~/code", "4 git repositories · claude opened 2 of them"},
-		{"~/src", "1 git repository"},
-		{"~", "only the home directory itself, not walked deeper"},
-	},
-	accounts: []found{
-		{"~/.claude", "signed in"},
-		{"~/.claude-work", "signed in"},
-	},
-	projects: []project{
-		{"~/code", "~/code/shop", "git · claude opened it 3 days ago", true},
-		{"~/code", "~/code/landing", "git · claude opened it yesterday", true},
-		{"~/code", "~/code/infra", "git", false},
-		{"~/code", "~/code/dotfiles", "git", false},
-		{"~/src", "~/src/tools", "git", false},
-		{"~", "~/notes", "claude opened it last week", false},
-	},
-	ports: []found{
-		{":5432", "postgres, in a container of its own"},
-		{":6379", "redis-server"},
-		{":9090", "prometheus"},
-	},
-	lan: []found{
-		{"192.168.1.20", "Found on enp3s0; docker and loopback addresses are left out."},
-	},
-	certs: []found{
-		{"~/certs/helios.lan.crt", "With helios.lan.key beside it, found in ~/certs."},
-	},
-	proxies: []found{
-		{"127.0.0.1", "The proxy runs on this machine."},
-		{"172.17.0.1", "The address of docker0: the proxy runs in a container."},
-		{"10.8.0.2", "wg0: the proxy is on another machine behind WireGuard."},
-	},
-	email:   "demo@helios.example",
-	tailnet: "tail3c9a1.ts.net",
-}
-
-// inspection is what the check of the machine finds: the lines the feed shows
-// and the ones it folds away until ctrl+o.
-func (mc machine) inspection() (shown, folded []string) {
-	shown = []string{
-		"✓ " + mc.osName + " · " + mc.arch + " · systemd " + mc.systemd,
-		"✓ docker " + mc.docker + " · compose " + mc.compose + " · system daemon",
-		"✓ claude " + mc.claude + " · native · signed in",
-		"⚠ tmux is missing — the root step installs it with apt",
-		"✓ ports 8776, 8777, 8443 are free",
+// helios is the made-up machine the demo installs on, as a person would
+// bring it: a desktop with docker, claude signed in to one account, codex
+// with its home and agy with its own profile, two repositories under ~/code,
+// and no tmux yet, which the root step offers to install. Nothing of it is
+// read from the computer the demo runs on, so a screenshot of the demo gives
+// nothing of the owner away; and a table writes nowhere.
+func helios(now time.Time) *install.Table {
+	cmd := install.Command
+	says := install.Says
+	return &install.Table{
+		EUID:  1000,
+		Acct:  install.Account{Name: "demo", UID: 1000, GID: 1000, Home: home},
+		Uname: "x86_64",
+		Vars:  map[string]string{"HOME": home, "LANG": "en_US.UTF-8"},
+		Files: map[string]string{
+			"/etc/os-release":                   "PRETTY_NAME=\"Ubuntu 24.04.3 LTS\"\nNAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n",
+			"/proc/sys/kernel/osrelease":        "6.8.0-45-generic\n",
+			"/proc/sys/kernel/hostname":         "helios\n",
+			"/proc/1/comm":                      "systemd\n",
+			"/proc/meminfo":                     "MemTotal:       32603412 kB\nMemFree:         9000000 kB\n",
+			"/proc/net/tcp":                     "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n",
+			"/proc/net/tcp6":                    "  sl  local_address                         remote_address                        st\n",
+			"/etc/passwd":                       "root:x:0:0:root:/root:/bin/bash\ndemo:x:1000:1000::/home/demo:/bin/bash\n",
+			clone + "/install.sh":               "#!/usr/bin/env bash\n",
+			clone + "/docker-compose.yml":       "name: aacpanel\n",
+			home + "/.local/bin/claude":         "\x7fELF\x02\x01\x01",
+			home + "/.claude/.credentials.json": "{}",
+			home + "/.claude.json":              `{"hasCompletedOnboarding":true}`,
+			home + "/code/shop/.git/HEAD":       "ref: refs/heads/main\n",
+			home + "/code/landing/.git/HEAD":    "ref: refs/heads/main\n",
+		},
+		Stats: map[string]install.Stat{
+			clone:                  {Mode: fs.ModeDir | 0o755, UID: 1000},
+			"/var/run/docker.sock": {Mode: fs.ModeSocket | 0o660},
+			"/var/lib":             {Mode: fs.ModeDir | 0o755},
+			"/tmp/.X11-unix/X0":    {Mode: fs.ModeSocket | 0o777},
+			home + "/.claude/projects/-home-demo-code-shop": {Mode: fs.ModeDir | 0o700, Mod: now.Add(-50 * time.Hour)},
+			home + "/.codex":  {Mode: fs.ModeDir | 0o700, UID: 1000},
+			home + "/.gemini": {Mode: fs.ModeDir | 0o700, UID: 1000},
+		},
+		Path: map[string]string{
+			"apt-get": "/usr/bin/apt-get", "dpkg": "/usr/bin/dpkg", "docker": "/usr/bin/docker",
+			"python3": "/usr/bin/python3", "sudo": "/usr/bin/sudo", "curl": "/usr/bin/curl",
+			"konsole": "/usr/bin/konsole",
+			"claude":  home + "/.local/bin/claude",
+			"codex":   "/usr/local/bin/codex",
+			"agy":     home + "/.local/bin/agy",
+		},
+		Cmds: map[string]install.Reply{
+			cmd("git", "-C", clone, "rev-parse", "--short", "HEAD"):                                    says("3f1c2ab\n"),
+			cmd("git", "-C", clone, "config", "user.email"):                                            says("demo@helios.example\n"),
+			cmd("systemctl", "--version"):                                                              says("systemd 255 (255.4-1ubuntu8)\n+PAM +AUDIT\n"),
+			cmd("systemctl", "--user", "show-environment"):                                             says("DISPLAY=:0\nLANG=en_US.UTF-8\n"),
+			cmd("docker", "version", "--format", "{{.Server.Version}}"):                                says("27.5.1\n"),
+			cmd("docker", "info", "--format", "{{json .}}"):                                            says(`{"SecurityOptions":["name=apparmor","name=seccomp,profile=builtin"],"OperatingSystem":"Ubuntu 24.04.3 LTS","DockerRootDir":"/var/lib/docker"}`),
+			cmd("docker", "compose", "version", "--short"):                                             says("2.33.1\n"),
+			cmd("docker", "volume", "ls", "--format", "{{.Name}}"):                                     says(""),
+			cmd(home+"/.local/bin/claude", "--version"):                                                says("2.1.283 (Claude Code)\n"),
+			cmd("python3", "-c", pythonVersion):                                                        says("3.12.3\n"),
+			cmd("sudo", "-n", "true"):                                                                  install.FailsWith("sudo: a password is required"),
+			cmd("ss", "-Hltnp"):                                                                        says(""),
+			cmd("apt-cache", "policy", "docker-compose-v2", "docker-compose-plugin", "docker-compose"): says(""),
+			cmd("locale", "-a"):                                                                        says("C\nC.utf8\nen_US.utf8\nPOSIX\n"),
+			cmd("ip", "-4", "-o", "addr"): says("1: lo    inet 127.0.0.1/8 scope host lo\n" +
+				"2: enp3s0    inet 192.168.1.20/24 brd 192.168.1.255 scope global enp3s0\n" +
+				"3: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\n"),
+		},
+		Spaces: map[string]install.Space{
+			clone:             {Free: 180 * gb},
+			"/var/lib/docker": {Free: 212 * gb},
+			"/var/lib":        {Free: 212 * gb},
+		},
+		Web: map[string]int{
+			"https://registry-1.docker.io/v2/": 401,
+			"https://proxy.golang.org/":        302,
+		},
+		Tty: true,
 	}
-	folded = []string{
-		"✓ python3 " + mc.python + " for the collector",
-		"✓ sudo asks for a password: the root step runs one sudo",
-		"✓ the clone " + mc.clone + " belongs to " + mc.user + " and is not on tmpfs",
-		"✓ no container is named aacpanel, aacpanel-db or aacpanel-socket-proxy",
-		"✓ 212 GB free under /var/lib/docker · 31 GB of memory",
-		"✓ registry-1.docker.io and proxy.golang.org answer",
-		"✓ no trace of the panel: a fresh install",
-	}
-	return shown, folded
 }

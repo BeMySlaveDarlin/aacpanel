@@ -1,7 +1,5 @@
 package ui
 
-import "strings"
-
 // TaskState is where a task of the list stands.
 type TaskState int
 
@@ -36,9 +34,4 @@ func (t Theme) Tasks(items []Task, width int) string {
 		}
 	}
 	return t.Output(lines, width)
-}
-
-// TaskList is the list as an entry of the feed, under a heading of its own.
-func (t Theme) TaskList(title string, items []Task, width int) string {
-	return strings.Join([]string{"", t.Step(Plain, title, width), t.Tasks(items, width)}, "\n")
 }

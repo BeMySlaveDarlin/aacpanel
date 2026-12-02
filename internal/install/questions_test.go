@@ -378,7 +378,7 @@ func TestEveryQuestionHasAFlag(t *testing.T) {
 			t.Errorf("%s (%q) has no flag: a run without a terminal cannot answer it", q.ID, q.Prompt)
 			return
 		}
-		if _, ok := FlagNamed(q.Flag); !ok {
+		if !slices.ContainsFunc(Flags, func(f Flag) bool { return f.Name == q.Flag }) {
 			t.Errorf("%s answers to %s, which the command line does not know", q.ID, q.Flag)
 		}
 		used[q.Flag] = true

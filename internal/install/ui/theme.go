@@ -2,8 +2,7 @@
 // of steps that stays in the scrollback of the terminal, and a live part at
 // the bottom — a block of questions, a frame to confirm, a spinner with the
 // list of steps. Nothing here knows what the installer asks or does:
-// questions arrive as data and output as lines, so the demo and the real
-// installer share every piece of the screen.
+// questions arrive as data and output as lines.
 //
 // Everything renders to a string for a given width. The feed is printed once
 // and left to the terminal; the live part is drawn again on every change.

@@ -171,16 +171,9 @@ func (p Paths) OwnerHome(unixUser string) string {
 	return filepath.Join("/home", unixUser)
 }
 
-func Root() string         { return New(os.Getenv).Root() }
-func Layout() int          { return New(os.Getenv).Layout() }
-func HostState() string    { return New(os.Getenv).HostState() }
-func State() string        { return New(os.Getenv).State() }
-func Stream() string       { return New(os.Getenv).Stream() }
-func Files() string        { return New(os.Getenv).Files() }
-func HostEnv() string      { return New(os.Getenv).HostEnv() }
-func TLSAnswers() string   { return New(os.Getenv).TLSAnswers() }
-func Lego() string         { return New(os.Getenv).Lego() }
-func Cache() string        { return New(os.Getenv).Cache() }
-func Install() string      { return New(os.Getenv).Install() }
-func InstallCache() string { return New(os.Getenv).InstallCache() }
-func Executor() string     { return New(os.Getenv).Executor() }
+func HostState() string { return New(os.Getenv).HostState() }
+func State() string     { return New(os.Getenv).State() }
+func Stream() string    { return New(os.Getenv).Stream() }
+func Files() string     { return New(os.Getenv).Files() }
+func HostEnv() string   { return New(os.Getenv).HostEnv() }
+func Cache() string     { return New(os.Getenv).Cache() }

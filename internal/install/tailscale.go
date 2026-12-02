@@ -50,7 +50,7 @@ func (tailscalePart) questions(s *Survey) []Question {
 			ID: "tskey", Tab: "Tailscale key", Form: Secret, Required: true,
 			Prompt: "Tailscale auth key (one-time, admin console → Settings → Keys)",
 			Note:   "Turn on MagicDNS and HTTPS Certificates in the tailnet's DNS page first. The key is used once and wiped after the node signs in.",
-			Flag:   "--ts-authkey-file", Writes: []Target{{DotEnvFile, "TS_AUTHKEY"}},
+			Flag:   "--ts-authkey-file",
 			Check: func(v string) error {
 				if !strings.HasPrefix(v, "tskey-") {
 					return errors.New("a Tailscale auth key starts with tskey-")
@@ -63,7 +63,7 @@ func (tailscalePart) questions(s *Survey) []Question {
 		ID: "tsname", Tab: "Node", Prompt: "Node name in the tailnet?", Form: One,
 		Options: []Option{{Value: "aacpanel", Source: "the compose file",
 			Detail: "The phone opens https://<name>.<your tailnet>.ts.net."}},
-		Own: typeOwn, Flag: "--ts-hostname", Check: checkHost, Writes: []Target{{DotEnvFile, "AACP_TS_HOSTNAME"}},
+		Own: typeOwn, Flag: "--ts-hostname", Check: checkHost,
 	}
 	s.prefer(&name, DotEnvFile, "AACP_TS_HOSTNAME", "The current node name.")
 	return append(qs, name)

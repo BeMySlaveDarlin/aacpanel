@@ -82,13 +82,3 @@ var Switches = []Switch{
 	{Name: "--lan-plain", For: "--lan-cert", Value: "plain", Help: "the home network over plain http, the session cookie without Secure"},
 	{Name: "--no-group", For: "--group", Value: "", Help: "no group of projects on the map now"},
 }
-
-// FlagNamed is the flag of a name, and whether there is one.
-func FlagNamed(name string) (Flag, bool) {
-	for _, f := range Flags {
-		if f.Name == name {
-			return f, true
-		}
-	}
-	return Flag{}, false
-}

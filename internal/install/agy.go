@@ -810,8 +810,8 @@ func (in *Install) agyProfile(r *Run, profile string) error {
 func (in *Install) wireAgy(r *Run, profile string) error {
 	type edit struct {
 		agyFile
-		was, out []byte
-		there    bool
+		out   []byte
+		there bool
 	}
 	var edits []edit
 	for _, f := range in.agyFiles(profile) {
@@ -829,7 +829,7 @@ func (in *Install) wireAgy(r *Run, profile string) error {
 			r.Say(Pass, in.short(f.path)+" · in place already")
 			continue
 		}
-		edits = append(edits, edit{f, raw, out, there})
+		edits = append(edits, edit{f, out, there})
 	}
 	for _, e := range edits {
 		if err := in.makeDirs(r, filepath.Dir(e.path)); err != nil {
@@ -915,7 +915,7 @@ func (s *Survey) agy() []Question {
 	q := Question{
 		ID: "agy", Tab: "agy", Prompt: "What starts agy?", Form: One,
 		Note: "The installer uses this program even when it is not on its PATH.",
-		Own:  typePath, Flag: "--agy", Check: checkPaths, Writes: []Target{{HostEnvFile, agyEnv}},
+		Own:  typePath, Flag: "--agy", Check: checkPaths,
 	}
 	if cmd.Value != "" {
 		cmd.Label = s.Facts.Short(cmd.Value)
@@ -935,7 +935,6 @@ func (s *Survey) agyHomesQuestion() Question {
 		Note: "A profile is the HOME agy runs with: ~ is your own, any other a shadow of it — links to everything in your home, a .gemini of its own. " +
 			"Its conversations show under the contour of its name, and it gets the panel's hooks and tools.",
 		Own: typePath, Flag: "--agy-home", Check: checkPaths,
-		Writes: []Target{{HostEnvFile, contours.AgyHomesEnv}, {File: "agy settings"}},
 	}
 	q.Options = []Option{{Value: home, Label: f.Short(home), On: true, Source: "your own"}}
 	for _, p := range s.agyProfilesThere() {

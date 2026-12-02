@@ -637,7 +637,7 @@ func (g *rig) goBuild(body string) []string {
 	bin := filepath.Join(g.home, "bin", "aacpanel-exec")
 	argv := []string{"go", "build", "-trimpath", "-buildvcs=false", "-o", bin + ".new", "./cmd/aacpanel-exec"}
 	g.says(argv, "")
-	g.m.Effects[Command(argv[0], argv[1:]...)] = Writes(bin+".new", body)
+	g.m.Effects[Command(argv[0], argv[1:]...)] = writes(bin+".new", body)
 	g.says([]string{bin, "-list"}, "container.start\nsession.open\n")
 	return argv
 }

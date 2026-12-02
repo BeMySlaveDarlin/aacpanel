@@ -31,14 +31,17 @@ func isolate(t *testing.T) string {
 	return home
 }
 
+// here is the resolver of the process environment, as the installer takes it.
+func here() hostpaths.Paths { return hostpaths.New(os.Getenv) }
+
 func resolved() map[string]string {
 	return map[string]string{
-		"root": hostpaths.Root(), "host": hostpaths.HostState(),
-		"host_env": hostpaths.HostEnv(), "tls_answers": hostpaths.TLSAnswers(),
-		"lego": hostpaths.Lego(), "state": hostpaths.State(),
+		"root": here().Root(), "host": hostpaths.HostState(),
+		"host_env": hostpaths.HostEnv(), "tls_answers": here().TLSAnswers(),
+		"lego": here().Lego(), "state": hostpaths.State(),
 		"stream": hostpaths.Stream(), "files": hostpaths.Files(),
-		"cache": hostpaths.Cache(), "install": hostpaths.Install(),
-		"install_cache": hostpaths.InstallCache(), "executor": hostpaths.Executor(),
+		"cache": hostpaths.Cache(), "install": here().Install(),
+		"install_cache": here().InstallCache(), "executor": here().Executor(),
 	}
 }
 
@@ -65,10 +68,10 @@ func TestLayouts(t *testing.T) {
 				t.Setenv(key, expand(value))
 			}
 			if c.Marker != nil {
-				if err := os.MkdirAll(hostpaths.Root(), 0o700); err != nil {
+				if err := os.MkdirAll(here().Root(), 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(hostpaths.Root(), "layout"), []byte(*c.Marker), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(here().Root(), "layout"), []byte(*c.Marker), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -76,7 +79,7 @@ func TestLayouts(t *testing.T) {
 			for key, value := range c.Want {
 				want[key] = expand(value)
 			}
-			if got := hostpaths.Layout(); got != c.Layout {
+			if got := here().Layout(); got != c.Layout {
 				t.Errorf("layout = %d, want %d", got, c.Layout)
 			}
 			if got := resolved(); !reflect.DeepEqual(got, want) {
@@ -110,10 +113,10 @@ func TestLayouts(t *testing.T) {
 
 func TestMarkerMustBeAReadableFile(t *testing.T) {
 	isolate(t)
-	if err := os.MkdirAll(filepath.Join(hostpaths.Root(), "layout"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(here().Root(), "layout"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got := hostpaths.Layout(); got != 0 {
+	if got := here().Layout(); got != 0 {
 		t.Fatalf("a directory selected layout %d", got)
 	}
 }

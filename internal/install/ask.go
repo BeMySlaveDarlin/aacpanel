@@ -41,14 +41,6 @@ func (o Option) Name() string {
 	return o.Value
 }
 
-// Target is a place an answer is written to: a key of host.env or of the
-// .env of the clone, or a part of the install that is not a file of keys —
-// the kit, the claude settings, the map.
-type Target struct {
-	File string // HostEnvFile, DotEnvFile, "kit", "claude settings", "map"
-	Key  string
-}
-
 // The files the answers go into.
 const (
 	HostEnvFile = "host.env"
@@ -57,8 +49,8 @@ const (
 
 // Question is a question of the run the way the engine sees it: what it
 // asks, the options the machine gives, the flag that answers it without
-// asking, the answer it suggests and where the answer is written. How it is
-// drawn is the screen's business.
+// asking and the answer it suggests. How it is drawn is the screen's
+// business.
 type Question struct {
 	ID     string
 	Block  BlockID
@@ -87,8 +79,7 @@ type Question struct {
 	// DefaultInPlain takes the suggestion when there is no interactive view.
 	DefaultInPlain bool
 
-	Writes []Target
-	Check  func(string) error // refuses a value of one's own
+	Check func(string) error // refuses a value of one's own
 
 	// Moot is a question an earlier answer of its own block made pointless:
 	// no windows, no display. It stays in the block, hidden, so that

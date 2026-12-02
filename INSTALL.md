@@ -499,8 +499,10 @@ taken over only with `--adopt` next to `--yes`.
 
 `./install.sh plan` asks the same questions, takes the same flags and shows the
 plan with the source of every value, and changes nothing.
-`./install.sh demo` walks the whole install on a made-up machine and changes
-nothing either. `./install.sh <command> -h` lists the flags of a command.
+`./install.sh demo` shows the whole install on a made-up machine — the
+installer's own check, questions, plan and steps — and touches nothing on this
+one; `--fail STEP` stops it at a step, to show how a failure reads.
+`./install.sh <command> -h` lists the flags of a command.
 
 ## After the install
 

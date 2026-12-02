@@ -212,8 +212,15 @@ While working on it, the same installer runs from the clone with the Go on your
 
 ```bash
 go run ./cmd/aacpanel-install plan    # the check, the questions and the plan; changes nothing
-go run ./cmd/aacpanel-install demo    # the whole install on a made-up machine; changes nothing
+go run ./cmd/aacpanel-install demo    # the whole install on a made-up machine; touches nothing here
 ```
+
+The demo is the installer itself on the machine of
+`internal/install/demo/machine.go`: its check, its questions, its plan and the
+steps the answers make, on its own screen. Only the steps are stood in for —
+each takes its time and passes, and `--fail STEP` stops the run at one of them —
+so a question, a line of the plan or a step changed in the installer is in the
+demo with nothing to change there.
 
 `install`, `update` and `uninstall` change the machine they run on: they run on
 the stand.

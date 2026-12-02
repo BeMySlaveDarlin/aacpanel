@@ -233,9 +233,9 @@ func toolRules() []string {
 
 // AllowRules is how many allow rules the kit puts into the permissions of an
 // account with the parts has says are checked: the panel's tools with Panel
-// tools, the restart with Self-restart. The plan, the line of a wired account
-// and the demo count by it, so a tool added to the list is counted on every
-// screen that names the number.
+// tools, the restart with Self-restart. The plan and the line of a wired
+// account count by it, so a tool added to the list is counted on every screen
+// that names the number.
 func AllowRules(has func(part string) bool) int {
 	n := 0
 	if has("tools") {
@@ -249,7 +249,7 @@ func AllowRules(has func(part string) bool) int {
 
 // Hooks is how many hooks the kit wires into claude for an account with the
 // parts has says are checked: the question relay and every hook part. The
-// plan and the demo count by it.
+// plan counts by it.
 func Hooks(has func(part string) bool) int {
 	n := 0
 	for _, h := range kitHooks {

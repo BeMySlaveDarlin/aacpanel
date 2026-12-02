@@ -6,17 +6,13 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// wrap breaks text into lines of at most width cells, at spaces only, and
-// inside a word only when the word alone is wider. Not at hyphens, as the
-// wrapping of the ansi package does: most of what the installer prints is
-// paths and unit names, and aacpanel-agent@ split in two reads as two
-// things. A width under one leaves the text whole: there is nothing to fit
-// it into.
-func wrap(s string, width int) []string { return hang(s, width, width) }
-
-// hang wraps as wrap does, into first cells on the first line and rest
-// cells on every line after it: the lines under a bullet hang further in
-// than the bullet itself.
+// hang breaks text into lines of at most first cells on the first line and
+// rest cells on every line after it — the lines under a bullet hang further
+// in than the bullet itself — at spaces only, and inside a word only when the
+// word alone is wider. Not at hyphens, as the wrapping of the ansi package
+// does: most of what the installer prints is paths and unit names, and
+// aacpanel-agent@ split in two reads as two things. A width under one leaves
+// the text whole: there is nothing to fit it into.
 func hang(s string, first, rest int) []string {
 	if first < 1 || rest < 1 {
 		return strings.Split(s, "\n")

@@ -36,7 +36,8 @@ func TestTheCommandLine(t *testing.T) {
 		{[]string{"plan", "extra"}, never, 2, `unexpected "extra"`},
 		{[]string{"demo", "-h"}, never, 0, "-speed"},
 		{[]string{"demo", "--speed", "0"}, never, 2, "--speed takes a number above zero"},
-		{[]string{"demo", "--fail", "tailscale"}, never, 2, `--fail takes compose, not "tailscale"`},
+		{[]string{"demo", "--fail", "tailscale"}, never, 2, `--fail takes a step of the demo — layout, hostenv, root,`},
+		{[]string{"demo", "--fail", "made-up"}, never, 2, `not "made-up"`},
 		{[]string{"demo", "extra"}, never, 2, `unexpected "extra"`},
 		{[]string{"demo", "--speed", "3", "--fail", "compose"}, noTerminal, 1, "needs a terminal"},
 	} {

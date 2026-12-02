@@ -234,7 +234,6 @@ type planModel struct {
 
 	// The run of the approved plan.
 	run       *install.Run
-	steps     []*install.Step
 	queue     *feedQueue
 	cancel    context.CancelFunc
 	tasks     []ui.Task

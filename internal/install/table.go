@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +15,8 @@ import (
 // Table is a machine made of tables: the files it has, the programs on its
 // PATH and what each command answers. Anything not in a table is not there,
 // so whatever reads it past the tables finds nothing rather than the machine
-// it runs on. Tests hand it to the check, the survey and the screen.
+// it runs on. Tests and the demo hand it to the check, the survey and the
+// screen.
 type Table struct {
 	EUID   int
 	Acct   Account
@@ -215,16 +215,6 @@ func (t *Table) Exec(_ context.Context, c Cmd, line func(string)) (string, error
 		return r.Out, &Failure{Code: r.Code, Stderr: r.Fail}
 	}
 	return r.Out, nil
-}
-
-// Writes makes a command of the table write a file, as the command would.
-func Writes(path, body string) func(Cmd) error {
-	return func(Cmd) error {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(path, []byte(body), 0o755)
-	}
 }
 
 func (t *Table) Space(path string) (Space, error) {

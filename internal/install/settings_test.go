@@ -489,18 +489,15 @@ func TestTheHeavyGateIsWiredOnBash(t *testing.T) {
 	}
 }
 
-// TestThePlanCountsEveryHookPart: the parts the plan counts as hooks are the
-// parts with a hook in the wiring, the question relay aside; a part wired but
-// not counted would put in a hook the plan never mentioned.
-func TestThePlanCountsEveryHookPart(t *testing.T) {
+// TestAHookPartIsToldByItsHook: an install by hand is told to have a part
+// with a hook by the script of that hook; a trace no hook of the part runs
+// would never be found.
+func TestAHookPartIsToldByItsHook(t *testing.T) {
 	var wired []string
 	for _, h := range kitHooks {
 		if h.Part != "relay" && !slices.Contains(wired, h.Part) {
 			wired = append(wired, h.Part)
 		}
-	}
-	if !slices.Equal(wired, hookParts) {
-		t.Errorf("the wiring hooks %v, the plan counts %v", wired, hookParts)
 	}
 	for _, p := range Kit {
 		if !slices.Contains(wired, p.ID) {
