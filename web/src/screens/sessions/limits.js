@@ -3,9 +3,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
-import { alarmTime, share } from "../../format.js";
+import { alarmTime, plural, share } from "../../format.js";
 import { pageNames, pickedPage } from "./pages.js";
 import { contourOf } from "../../contour.js";
+import {
+    ACCOUNT_AGENTS, accountsOn, agentLabel, contourAccounts, markOf, sessionsOf, soonestWindow, windowsOf,
+} from "../../accounts.js";
 import { Icon } from "../../ui/icons.js";
 import { Popover } from "../../ui/popover.js";
 import { Sheet } from "../../ui/sheet.js";
@@ -101,6 +104,32 @@ export function limitGroups(contour, stale = false) {
     })).filter((group) => group.windows.length > 0);
 }
 
+// accountGroups are the limits of a contour with accounts in the shape of
+// limitGroups: a group an agent, and a reading an account — the window of it
+// that runs out first (see soonestWindow), under the account's mark where the
+// agent has several in the contour. An account nothing was read from yet has
+// no reading. The bubble of a reading is the account's: both its windows, the
+// sessions on its home and the way to its card.
+export function accountGroups(accounts, sessions, stale = false) {
+    return ACCOUNT_AGENTS.map(({ id: agent, label }) => {
+        const own = accounts.filter((it) => it.account.agent === agent);
+        const peers = own.map((it) => it.account);
+        const windows = own.map(({ account, limits }) => {
+            const win = soonestWindow(limits);
+            return win && {
+                key: `account:${account.id}`, span: win.span, full: `${label} · ${account.name}, ${win.name}`, data: win.data,
+                mark: own.length > 1 ? markOf(account, peers) : "", account, limits,
+                live: sessionsOf(account, sessions).map((s) => s.session),
+            };
+        }).filter(Boolean);
+        const rows = windows.map((w) => w.limits);
+        return {
+            agent, windows, old: stale || (rows.length > 0 && rows.every((row) => staleLimits(row))),
+            ageSec: Math.max(...rows.map((row) => (typeof row.ageSec === "number" ? row.ageSec : 0))),
+        };
+    }).filter((group) => group.windows.length > 0);
+}
+
 export function LimitNotes({ contour, groups, stale, compact }) {
     const codex = contour && contour.codex;
     const ages = codex && !codex.sevenDay && !groups.some((group) => group.agent === "codex")
@@ -122,8 +151,10 @@ export function LimitNotes({ contour, groups, stale, compact }) {
 
 // Full groups carry their vendor on the frame. Past the row, the compact
 // readings keep that meaning in their accessible labels and leave the actions
-// available without taking the list's room for the full columns.
-export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot, exec, onTasks, onSettings }) {
+// available without taking the list's room for the full columns. A contour
+// with accounts reads them in place of its own windows, a column an account
+// (see accountGroups); onAccount opens one in the page of the accounts.
+export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot, exec, onTasks, onSettings, onAccount }) {
     const [newSession, setNewSession] = useState(false);
     const [opened, setOpened] = useState(null);
     const box = useRef(null);
@@ -137,14 +168,15 @@ export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot
         setOpened((current) => current && current.key === key ? null : { key, x: reading.left + reading.width / 2 - row.left });
     };
     const closeLimit = () => setOpened(null);
-    const c = contourOf(limits, profile, contour);
-    const groups = limitGroups(c, stale);
+    const accounts = accountsOn(snapshot) ? contourAccounts(entry, limits) : [];
+    const c = accounts.length > 0 ? null : contourOf(limits, profile, contour);
+    const groups = accounts.length > 0 ? accountGroups(accounts, snapshot && snapshot.sessions, stale) : limitGroups(c, stale);
     return html`
         <div class=${`pflimits${tucked ? " tucked" : ""}${stuck ? " stuck" : ""}`} ref=${box}>
             <div class="pfbar" ref=${bar}>
                 <div class="pflimitrow" role="group" aria-label="Contour limits and actions">
                     ${groups.map((group) => html`<${LimitGroup} key=${group.agent} group=${group}
-                        opened=${opened} onToggle=${toggleLimit} onClose=${closeLimit} />`)}
+                        opened=${opened} onToggle=${toggleLimit} onClose=${closeLimit} onAccount=${onAccount} />`)}
                     <div class="pfactions" role="group" aria-label=${`${profile} actions`}>
                         <button class="pfaction" type="button" aria-label="Tasks" title="Tasks" disabled=${!contour}
                                 onClick=${onTasks}>${Icon.checklist()}</button>
@@ -156,7 +188,7 @@ export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot
                 </div>
             </div>
         </div>
-        ${!c && html`<p class="limits-note calm">nobody has worked in this profile yet</p>`}
+        ${!c && accounts.length === 0 && html`<p class="limits-note calm">nobody has worked in this profile yet</p>`}
         <${LimitNotes} contour=${c} groups=${groups} stale=${stale} />
         <${Sheet} open=${newSession} onClose=${() => setNewSession(false)} label="New session">
             <div class="shead"><span class="stitle">A new session in ${profile}</span></div>
@@ -205,14 +237,17 @@ function ForecastBar({ data }) {
     </span>`;
 }
 
-export function LimitGroup({ group, chip, opened, onToggle, onClose }) {
+// LimitGroup draws a group of limitGroups or of accountGroups alike: a
+// reading of an account carries its key, its mark and the account, and
+// onAccount opens the account in the screens of the accounts.
+export function LimitGroup({ group, chip, opened, onToggle, onClose, onAccount = null }) {
     const VendorIcon = LIMIT_ICONS.get(group.agent) || Icon.limit;
     if (chip) {
         const windows = group.windows.map((window) => {
-            const key = `${group.agent}:${window.span}`;
-            return html`<${LimitWindow} ...${window} key=${window.span} group=${group}
+            const key = `${group.agent}:${window.key || window.span}`;
+            return html`<${LimitWindow} ...${window} key=${window.key || window.span} group=${group}
                 opened=${opened && opened.key === key ? opened : null}
-                onToggle=${(event) => onToggle(key, event)} onClose=${onClose} />`;
+                onToggle=${(event) => onToggle(key, event)} onClose=${onClose} onAccount=${onAccount} />`;
         });
         return html`<div class=${`limit-group limit-chip-group${group.old ? " old" : ""}`} data-agent=${group.agent}
                         role="group" aria-label=${`${group.agent} limits`} style=${`--limit-windows:${group.windows.length}`}>
@@ -224,10 +259,10 @@ export function LimitGroup({ group, chip, opened, onToggle, onClose }) {
         <legend><span class="limit-vendor agentword" data-agent=${group.agent} aria-hidden="true"><${VendorIcon} /></span></legend>
         <div class="limit-accounts">
             ${group.windows.map((window, i) => {
-                const key = `${group.agent}:${window.span}`;
-                return html`<${LimitColumn} ...${window} key=${window.span} group=${group}
+                const key = `${group.agent}:${window.key || window.span}`;
+                return html`<${LimitColumn} ...${window} key=${window.key || window.span} group=${group}
                     clock=${group.old && i === group.windows.length - 1} opened=${opened && opened.key === key ? opened : null}
-                    onToggle=${(event) => onToggle(key, event)} onClose=${onClose} />`;
+                    onToggle=${(event) => onToggle(key, event)} onClose=${onClose} onAccount=${onAccount} />`;
             })}
         </div>
     </fieldset>`;
@@ -237,10 +272,12 @@ export function LimitGroup({ group, chip, opened, onToggle, onClose }) {
 // from the bottom, the forecast to the reset is hatched over the share, and
 // the share in words and the time to the reset stand over both, as on a chip
 // at a desk; the span is in its label and in the bubble. Every window stands
-// as a column of its own, so the five hours stay in sight beside the week.
+// as a column of its own, so the five hours stay in sight beside the week. A
+// column of an account says the account's mark in place of the time where
+// its agent has several in the contour: the columns are told apart by it.
 // Folded over the list, a column keeps its share alone: the rest stays in
 // place and fades, so the open height of the row never changes.
-function LimitColumn({ group, full, data, clock, opened, onToggle, onClose }) {
+function LimitColumn({ group, full, data, clock, mark = "", account = null, limits = null, live = [], opened, onToggle, onClose, onAccount }) {
     const { whole, style } = limitShares(data);
     const label = [full, share(data.pct), resetText(data.resetsAt), forecastText(data), group.old && "last known numbers"].filter(Boolean).join(", ");
     return html`<span class="limit-anchor" style=${opened ? `--limit-anchor:${opened.x}px` : undefined}>
@@ -249,42 +286,60 @@ function LimitColumn({ group, full, data, clock, opened, onToggle, onClose }) {
                     aria-expanded=${Boolean(opened)} aria-haspopup="dialog" onClick=${onToggle}>
             ${data.forecast && data.forecast.pct > 100 && html`<span class="limit-cap" aria-hidden="true">▲</span>`}
             <span class="limit-percent">${whole}<small>%</small></span>
-            <span class="limit-window limit-left">${ringLeft(data.resetsAt)}</span>
+            <span class="limit-window limit-left">${mark || ringLeft(data.resetsAt)}</span>
             ${clock && html`<span class="limit-old" aria-hidden="true">${Icon.clock()}</span>`}
         </button>
-        <${LimitPopover} group=${group} opened=${opened} onClose=${onClose} />
+        <${LimitPopover} group=${group} opened=${opened} onClose=${onClose} account=${account} limits=${limits} live=${live}
+            onAccount=${onAccount} />
     </span>`;
 }
 
-function LimitWindow({ group, span, full, data, opened, onToggle, onClose }) {
+// A chip of an account opens the account where onAccount is given, its
+// bubble otherwise.
+function LimitWindow({ group, full, data, mark = "", account = null, limits = null, live = [], opened, onToggle, onClose, onAccount }) {
     const { whole } = limitShares(data);
     const pct = Math.min(100, Math.max(0, Number(data.pct) || 0));
     const label = [full, share(data.pct), resetText(data.resetsAt), group.old && "last known numbers"].filter(Boolean).join(", ");
     return html`<span class="limit-anchor" style=${opened ? `--limit-anchor:${opened.x}px` : undefined}>
         <button class=${`limit-reading limit-chip ${windowTone(data)}`}
                     data-agent=${group.agent} type="button" aria-label=${label} title=${label} style=${`--share:${pct}`}
-                    aria-expanded=${Boolean(opened)} aria-haspopup="dialog" onClick=${onToggle}>
+                    aria-expanded=${Boolean(opened)} aria-haspopup="dialog"
+                    onClick=${account && onAccount ? () => onAccount(account.id) : onToggle}>
+            ${mark && html`<span class="limit-window">${mark}</span>`}
             <span class="limit-percent">${whole}<small>%</small></span>
             <span class="limit-window limit-left">${ringLeft(data.resetsAt)}</span>
         </button>
-        <${LimitPopover} group=${group} opened=${opened} onClose=${onClose} />
+        <${LimitPopover} group=${group} opened=${opened} onClose=${onClose} account=${account} limits=${limits} live=${live}
+            onAccount=${onAccount} />
     </span>`;
 }
 
-function LimitPopover({ group, opened, onClose }) {
-    const name = `${group.agent[0].toUpperCase() + group.agent.slice(1)} limits`;
+// LimitPopover is the bubble of a group, or of one account of it: then both
+// windows of the account, the sessions on its home (live) and the way to its
+// card (onAccount).
+function LimitPopover({ group, opened, onClose, account = null, limits = null, live = [], onAccount = null }) {
+    const name = account ? `${agentLabel(account.agent)} · ${account.name}` : `${group.agent[0].toUpperCase() + group.agent.slice(1)} limits`;
+    const windows = account
+        ? windowsOf(limits).map((w) => ({ span: w.span, full: `${agentLabel(account.agent)}, ${w.name}`, data: w.data }))
+        : group.windows;
     return html`<${Popover} open=${Boolean(opened)} onClose=${onClose} label=${name} className="limit-popover">
         <strong>${name}</strong>
-        ${group.windows.map(({ span, full, data }) => html`<div class=${`limit-detail ${windowTone(data)}`} key=${span}>
+        ${windows.map(({ span, full, data }) => html`<div class=${`limit-detail ${windowTone(data)}`} key=${span}>
             <div class="limit-detail-reading" aria-label=${full}>
                 <span class="limit-window">${span}</span><${ForecastBar} data=${data} /><span class="limit-detail-percent">${share(data.pct)} used</span>
             </div>
             ${data.forecast && html`<span class="limit-forecast">${forecastText(data)}</span>`}
             ${Boolean(data.resetsAt) && html`<span class="limit-reset"><time dateTime=${new Date(data.resetsAt * 1000).toISOString()}>${alarmTime(data.resetsAt * 1000, true)}</time> · ${resetText(data.resetsAt)}</span>`}
         </div>`)}
-        <span>Updated ${agoText(group.ageSec)}</span>
+        ${account && html`<span>${live.length > 0
+            ? `${live.length} ${plural(live.length, "session", "sessions")} now: ${live.join(", ")}`
+            : "no sessions now"}</span>`}
+        <span>Updated ${agoText(account ? limits.ageSec : group.ageSec)}</span>
         ${group.old && html`<span>last known numbers</span>`}
         ${group.agent === "codex" && group.reached && html`<span>${CODEX_REACHED}</span>`}
+        ${account && onAccount && html`
+            <button class="btn" type="button" onClick=${() => { onClose(); onAccount(account.id); }}>Open in Accounts</button>
+        `}
     <//>`;
 }
 

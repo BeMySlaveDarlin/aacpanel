@@ -7,7 +7,7 @@ import { Journal } from "./panels/journal.js";
 import { Logs } from "./panels/logs.js";
 import { Procs } from "./panels/procs.js";
 
-export function RightPanel({ tab, title, profiles, names, archPicks, setArchPicks, container, exec, onOpen, onClose, onTerm, snapshot }) {
+export function RightPanel({ tab, title, profiles, names, archPicks, setArchPicks, container, exec, onOpen, onClose, onTerm, snapshot, accountAt }) {
     return html`
         <aside class="dkright">
             <div class="dkpanelhead">
@@ -26,7 +26,7 @@ export function RightPanel({ tab, title, profiles, names, archPicks, setArchPick
             ${tab === "journal" && html`<${Journal} />`}
             ${tab === "logs" && html`<${Logs} container=${container} />`}
             ${tab === "procs" && html`<${Procs} />`}
-            ${tab === "accounts" && html`<${AccountsPanel} snapshot=${snapshot} onTerm=${onTerm} />`}
+            ${tab === "accounts" && html`<${AccountsPanel} snapshot=${snapshot} onTerm=${onTerm} at=${accountAt} />`}
         </aside>
     `;
 }

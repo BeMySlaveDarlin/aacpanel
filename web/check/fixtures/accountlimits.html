@@ -1,0 +1,268 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<div id="root"></div>
+<script type="module">
+// The limits of the accounts of a working contour where the sessions are, in
+// the whole shell, drawn by the plate the contours have. On a phone the page
+// of a contour with accounts has a column an account in place of the
+// contour's own windows, the window of it that runs out first, with ▲ where
+// its forecast goes past the top; a tap opens the bubble of the account and
+// the bubble the page of the accounts on its card. At a desk the status line,
+// there with no alert as well, has a chip an account, and a chip opens the
+// account in the panel of the accounts, from any section. Either plate wears
+// no class the plate of a contour without accounts does not. A session on an
+// account's home names the account with the dot of its forecast. A contour
+// with no accounts, and every contour on a root not laid out for accounts,
+// reads as it would with no account anywhere.
+import { h, render } from "preact";
+import { MobileShell } from "/src/mobile/shell.js";
+import { DesktopShell } from "/src/desktop/shell.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { WIDE } from "/src/ui/wide.js";
+import { setLayout } from "/src/accounts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const desk = window.matchMedia(WIDE).matches;
+const now = Math.floor(Date.now() / 1000);
+const win = (pct, left, forecast) => ({ pct, resetsAt: now + left, ...(forecast ? { forecast } : {}) });
+const row = (accountId, agent, account, fiveHour, sevenDay) => ({ accountId, contour: 7, profile: "Evirma", agent, account,
+    at: now - 60, ageSec: 60, fiveHour, sevenDay });
+
+// evirma-1 runs out in its five hours; evirma-2's five hours come first but
+// last, and its week is the one nearly full by its reset; evirma-3 told
+// nothing yet. The contour's own row says other numbers than any account.
+const accountRows = [
+    row(21, "claude", "evirma-1", win(60, 3 * 3600 + 600, { pace: 18, pct: 117, runsOutAt: now + 2 * 3600 + 15 * 60, tone: "out" }),
+        win(71, 2 * 86400, { pace: 0.35, pct: 88, tone: "fine" })),
+    row(22, "claude", "evirma-2", win(20, 3 * 3600 + 600, { pace: 2, pct: 30, tone: "fine" }),
+        win(80, 5 * 86400 + 3600, { pace: 0.2, pct: 96, tone: "tight" })),
+    row(23, "codex", "evirma", win(41, 2 * 3600 + 600, { pace: 6, pct: 53, tone: "fine" }),
+        win(35, 6 * 86400 + 3600, { pace: 0.4, pct: 92, tone: "fine" })),
+];
+const mapAccounts = [
+    { id: 22, agent: "claude", name: "evirma-2", sort: 1 },
+    { id: 23, agent: "codex", name: "evirma", sort: 0 },
+    { id: 21, agent: "claude", name: "evirma-1", sort: 0 },
+    { id: 24, agent: "claude", name: "evirma-3", sort: 2 },
+];
+const project = (id, name) => ({ id, name, path: `/srv/${name}`, session: name, agent: "claude" });
+const profileMap = [
+    { id: 3, profile: "personal", default: true, groups: [{ name: "home", projects: [project(31, "notes")] }] },
+    { id: 7, profile: "Evirma", groups: [{ name: "parsers", projects: [project(41, "wb-parser"), project(42, "ozon"), project(43, "infra")] }],
+        accounts: mapAccounts },
+];
+const at = new Date(Date.now() - 4 * 60000).toISOString();
+const session = (name, sessionId, contour, profile, projectId, accountId) => ({
+    session: name, sessionId, contour, profile, status: "idle", cwd: `/srv/${name}`, startedAt: at, lastRequestAt: at,
+    model: "claude-opus-5-5", pct: 30, project: { id: projectId, name, path: `/srv/${name}` }, ...(accountId ? { accountId } : {}),
+});
+const host = (layout) => ({ home: "/home/u", layout, cpuPct: 12, cpus: 8, load: [0.4, 0.3, 0.2], uptime: 86400,
+    mem: { pct: 30, used: 5 << 30, total: 16 << 30 }, disks: [], net: [] });
+const contourRows = [
+    { profile: "personal", contour: 3, at: now - 30, ageSec: 30,
+        fiveHour: win(52, 2 * 3600, { pace: 30, pct: 140, runsOutAt: now + 3600, tone: "out" }), sevenDay: win(64, 4 * 86400) },
+    { profile: "Evirma", contour: 7, at: now - 30, ageSec: 30, fiveHour: win(10, 3600), sevenDay: win(5, 86400) },
+];
+const sessions = [
+    session("wb-parser", "s1", 7, "Evirma", 41, 21),
+    session("ozon", "s2", 7, "Evirma", 42, 22),
+    session("infra", "s3", 7, "Evirma", 43, 22),
+    session("parser-tests", "s4", 7, "Evirma", 41, 0),
+    session("notes", "s5", 3, "personal", 31, 0),
+];
+// scene is the snapshot on a root of the layout given; bare is the same
+// host with no account anywhere — the map, the rows and the sessions.
+const scene = (layout, bare = false) => ({
+    at: now, hostName: "helios", host: host(layout),
+    profileMap: bare ? profileMap.map(({ accounts, ...rest }) => rest) : profileMap,
+    limits: { ...contourRows[0], contours: contourRows, ...(bare ? {} : { accounts: accountRows }) },
+    sessions: bare ? sessions.map(({ accountId, ...rest }) => rest) : sessions,
+});
+
+// The map's answer, read by the page and the panel of the accounts.
+const mapAnswer = [
+    { id: 3, name: "personal", configDir: "/home/u/.claude", accounts: [], bindings: {}, groups: [] },
+    { id: 7, name: "Evirma", configDir: "/home/u/.claude-profiles/evirma", bindings: {}, groups: [],
+        accounts: mapAccounts.map((a) => ({ ...a, profileId: 7, pool: "", signedIn: true,
+            limits: accountRows.find((r) => r.accountId === a.id) || undefined })) },
+];
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+window.fetch = counted(async (url) => {
+    const u = String(url);
+    if (u === "/api/profiles") return json({ profiles: mapAnswer, models: null, disk: null, accounts: [] });
+    if (u.startsWith("/api/sessions/archive")) return json({ rows: [], total: 0, limit: 20, offset: 0 });
+    if (u.startsWith("/api/usage/")) return json({ error: "usage is not collected here" }, 503);
+    if (u.startsWith("/api/term")) return new Response("404 page not found", { status: 404 });
+    if (u === "/api/probes") return json({ probes: [] });
+    if (u.startsWith("/api/briefs")) return json({ briefs: [] });
+    if (u.startsWith("/api/actions")) return json({ actions: [] });
+    return json({});
+});
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+const until = async (fn, ms = 4000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        const got = fn();
+        if (got) return got;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return fn();
+};
+const root = document.getElementById("root");
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, scope = document) => Array.from(scope.querySelectorAll(sel));
+// press on what is not there does nothing: the answer then says what was
+// missed, where a throw would only say the fixture broke.
+const press = async (el) => {
+    if (!el) return;
+    el.click();
+    await quiet();
+};
+const props = (snapshot) => ({
+    snapshot, tree: { stacks: [], running: 0, total: 0 }, treeError: null, hostError: null, ageSec: 1, history: [], faults: [],
+    alerts: { kind: "ready", alerts: [], older: [], reload: () => {} }, openAlerts: 0, exec: { available: true, kinds: [] },
+    onRefresh: () => {}, wait: { opening: () => [], of: () => null }, conn: { kind: "live" }, theme: "space", onTheme: () => {},
+    updateReady: false, updating: false, onApplyUpdate: () => {}, installable: false, onInstall: () => {},
+    route: { here: "", via: "", why: "", onRecheck: () => {}, onOpen: () => {} }, jump: null, onJumped: () => {},
+});
+// mount starts the shell anew on a snapshot, standing on the contour given.
+const mount = async (snapshot, contour) => {
+    localStorage.setItem("aacpanel.tab", "sessions");
+    localStorage.setItem("aacpanel.sessions.profile", contour);
+    localStorage.setItem("aacpanel.desktop.place", JSON.stringify({ section: "sessions", from: "", chat: null }));
+    render(null, root);
+    setLayout(snapshot);
+    render(h(ToastHost, null, h(GateHost, null, h(desk ? DesktopShell : MobileShell, props(snapshot)))), root);
+    await until(() => document.querySelector(".sc"));
+    await quiet();
+};
+// labels are what the cards in scope say of whose subscription they spend:
+// an account with the dot of its forecast, or the pill of a contour.
+const labels = (scope) => all(".sc", scope).map((card) => {
+    const pill = card.querySelector(".scaccount");
+    const dot = pill && pill.querySelector(".acdot");
+    return { session: card.dataset.name, account: dot ? text(pill) : "", tone: dot ? dot.dataset.tone || "" : "",
+        pill: dot ? "" : text(pill) };
+});
+// The tones of a reading change with its numbers; every other class is the
+// plate's own build.
+const TONES = new Set(["ok", "warn", "crit", "forecast", "old"]);
+const classesOf = (els) => [...new Set(els.flatMap((el) => [el, ...el.querySelectorAll("*")])
+    .flatMap((el) => [...el.classList]))].filter((c) => !TONES.has(c)).sort();
+const toneOf = (el) => ["ok", "warn", "crit"].find((t) => el.classList.contains(t)) || "";
+const nameOf = (el) => (el.getAttribute("aria-label") || "").split(",")[0];
+
+async function phone(out) {
+    // pages are the pages of the pager in the order of the map: personal, Evirma.
+    const page = (i) => all(".pfpage")[i];
+    const columns = (scope) => all(".limit-columns", scope).map((group) => ({
+        agent: group.dataset.agent,
+        cols: all(".limit-column", group).map((c) => ({
+            name: nameOf(c), pct: text(c.querySelector(".limit-percent")), cap: text(c.querySelector(".limit-cap")),
+            label: text(c.querySelector(".limit-left")), tone: toneOf(c), share: c.style.getPropertyValue("--share"),
+        })),
+    }));
+    // plate is what the row of limits of a page says, the reader's words of
+    // every reading in it with them: it must not tell a page without accounts
+    // from one drawn before them.
+    const plate = (scope) => all(".pflimitrow", scope).map((r) => [text(r),
+        ...all("[aria-label]", r).map((el) => el.getAttribute("aria-label"))].join(" | ")).join(" / ")
+        + all(".limits-note", scope).map(text).join(" / ");
+    const build = (scope) => classesOf(all(".pflimitrow > :not(.pfactions)", scope));
+
+    await mount(scene(1), "Evirma");
+    out.columns = columns(page(1));
+    out.labels = labels(page(1));
+    out.personalColumns = columns(page(0));
+    out.personal1 = plate(page(0));
+    out.build = build(page(1));
+    out.buildContour = build(page(0));
+
+    await press(all(".limit-column", page(1)).find((c) => nameOf(c) === "Claude · evirma-1"));
+    const bubble = await until(() => page(1).querySelector(".limit-popover"));
+    out.bubble = {
+        head: text(bubble.querySelector("strong")),
+        pct: all(".limit-detail-percent", bubble).map(text),
+        notes: all(".limit-forecast", bubble).map(text),
+        lines: all(":scope > span", bubble).map(text),
+    };
+    await press(bubble.querySelector(".btn"));
+    const card = await until(() => document.querySelector('.sheet.on[aria-label="account"] .accard'));
+    out.opened = text(card && card.querySelector(".acname"));
+
+    await mount(scene(1, true), "Evirma");
+    out.personalBare = plate(all(".pfpage")[0]);
+    out.evirmaBare = plate(all(".pfpage")[1]);
+    out.labelsBare = labels(all(".pfpage")[1]);
+    await mount(scene(0), "Evirma");
+    out.evirma0 = plate(all(".pfpage")[1]);
+    out.labels0 = labels(all(".pfpage")[1]);
+}
+
+async function wide(out) {
+    const footer = () => document.querySelector("footer.dkstatus");
+    const chips = () => all(".dkstatus .limit-chip-group").map((group) => ({
+        agent: group.dataset.agent,
+        chips: all(".limit-chip", group).map((c) => ({
+            name: nameOf(c), mark: text(c.querySelector(".limit-window:not(.limit-left)")), pct: text(c.querySelector(".limit-percent")),
+            left: text(c.querySelector(".limit-left")), tone: toneOf(c),
+        })),
+    }));
+    const opened = () => text(document.querySelector(".dkright .acpanel .accard .acname"));
+    const chip = (name) => all(".dkstatus .limit-chip").find((c) => nameOf(c) === name);
+    const foot = () => (footer() ? [text(footer().querySelector(".dkstatuscontour")),
+        ...all(".dklimitrow [aria-label]", footer()).map((el) => el.getAttribute("aria-label")), text(footer())].join(" | ") : "");
+    const build = () => classesOf(all(".dkstatus .dklimitrow"));
+
+    await mount(scene(1), "Evirma");
+    out.footer = Boolean(footer() && footer().checkVisibility()) && all(".dkalert", footer()).length === 0;
+    out.footContour = text(footer() && footer().querySelector(".dkstatuscontour"));
+    out.chips = chips();
+    out.build = build();
+    out.labels = labels(document.querySelector(".dkcolumn"));
+
+    await press(chip("Claude · evirma-2"));
+    out.chipOpened = await until(opened);
+    await press(chip("Claude · evirma-1"));
+    out.chipSwitched = await until(() => opened() === "Claude · evirma-1" && opened()) || opened();
+
+    await press(document.querySelector(".dkpanelhead .dkclose"));
+    out.closed = !document.querySelector(".dkright");
+    await press(all(".dksections button").find((b) => b.getAttribute("aria-label") === "Containers"));
+    out.awaySection = all(".dksections button").filter((b) => b.classList.contains("on")).map((b) => b.getAttribute("aria-label"));
+    await press(chip("Codex · evirma"));
+    out.fromAway = {
+        section: all(".dksections button").filter((b) => b.classList.contains("on")).map((b) => b.getAttribute("aria-label")),
+        opened: await until(opened) || opened(),
+    };
+
+    await press(all(".dkpickbtn").find((b) => text(b.querySelector(".dkpickname")) === "personal"));
+    out.personal1 = foot();
+    out.buildContour = build();
+
+    await mount(scene(1, true), "personal");
+    out.personalBare = foot();
+    await mount(scene(1, true), "Evirma");
+    out.evirmaBare = foot();
+    out.labelsBare = labels(document.querySelector(".dkcolumn"));
+    await mount(scene(0), "Evirma");
+    out.evirma0 = foot();
+    out.labels0 = labels(document.querySelector(".dkcolumn"));
+}
+
+window.done = (async () => {
+    const out = {};
+    if (desk) await wide(out);
+    else await phone(out);
+    return out;
+})();
+</script>

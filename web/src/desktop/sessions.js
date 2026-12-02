@@ -17,7 +17,7 @@ import { Icon } from "../ui/icons.js";
 import { knows } from "../exec.js";
 import { useAction } from "../actions/gate.js";
 import { liveOf, settled } from "../catchup.js";
-import { contourOf, limitGroups, LimitGroup, windowTone, CODEX_NO_WEEK, CODEX_REACHED } from "../screens/sessions/limits.js";
+import { accountGroups, contourOf, limitGroups, LimitGroup, windowTone, CODEX_NO_WEEK, CODEX_REACHED } from "../screens/sessions/limits.js";
 import { contourName } from "../contour.js";
 import { pageNames, useProfilePage } from "../screens/sessions/pages.js";
 import { contourOfLive } from "../screens/sessions/map.js";
@@ -112,8 +112,10 @@ export function orderOf(sessions, map, wait = null) {
 }
 
 // The desktop groups a subscription's windows while sharing the phone's
-// details, so adding a provider needs no separate layout.
-export function ContourLimits({ limits, name, profiles }) {
+// details, so adding a provider needs no separate layout. A contour with
+// accounts has a chip an account (see accountGroups), and a chip opens its
+// account in the panel of the accounts (onAccount).
+export function ContourLimits({ limits, name, profiles, accounts = [], sessions, onAccount }) {
     const [opened, setOpened] = useState(null);
     const close = useCallback(() => setOpened(null), []);
     const toggle = (key, event) => {
@@ -122,19 +124,19 @@ export function ContourLimits({ limits, name, profiles }) {
         setOpened((current) => current && current.key === key ? null : { key, x: reading.left + reading.width / 2 - row.left });
     };
     const id = ((profiles || []).find((p) => p.profile === name) || {}).id || 0;
-    const c = contourOf(limits, name, id);
+    const c = accounts.length > 0 ? null : contourOf(limits, name, id);
     const rank = { ok: 0, warn: 1, crit: 2 };
     const worst = (group) => Math.max(...group.windows.map((window) => rank[windowTone(window.data)]));
-    const groups = limitGroups(c).sort((a, b) => worst(b) - worst(a));
+    const groups = (accounts.length > 0 ? accountGroups(accounts, sessions) : limitGroups(c)).sort((a, b) => worst(b) - worst(a));
     const missing = [c?.codex && !c.codex.sevenDay && CODEX_NO_WEEK,
         c?.codex?.reached && CODEX_REACHED].filter(Boolean).join(" · ");
     return html`
         <div class="dklimitsummary">
             <div class="dklimitrow" role="group" aria-label=${`the limits of contour ${name}`}>
                 ${groups.map((group) => html`<${LimitGroup} key=${group.agent} group=${group} chip
-                    opened=${opened} onToggle=${toggle} onClose=${close} />`)}
+                    opened=${opened} onToggle=${toggle} onClose=${close} onAccount=${onAccount} />`)}
                 ${groups.length === 0 && html`<span class="dklimitnone" title=${missing || undefined}>no numbers yet</span>`}
-                ${groups.length > 0 && c.codex && !c.codex.sevenDay && html`<span class="dklimitnone">${CODEX_NO_WEEK}</span>`}
+                ${groups.length > 0 && c && c.codex && !c.codex.sevenDay && html`<span class="dklimitnone">${CODEX_NO_WEEK}</span>`}
             </div>
         </div>
     `;

@@ -24,7 +24,7 @@ import { MachineCats, MachineCenter } from "./machine.js";
 import { routeChip } from "../ui/route.js";
 import { useToastHide } from "../ui/toasts.js";
 import { Home } from "./home.js";
-import { accountsOn } from "../accounts.js";
+import { accountsOn, contourAccounts } from "../accounts.js";
 import { JOURNAL, PANELS, RightPanel } from "./panels.js";
 import { MapSettings } from "./settings.js";
 import { MenuHost } from "./menu.js";
@@ -258,6 +258,17 @@ export function DesktopShell({
     }, []);
     const goBack = useCallback(() => goSection(from || "home"), [goSection, from]);
 
+    // A chip of the status line opens its account in the panel of the
+    // accounts, from the section of the sessions where the open section has
+    // no such panel; a panel opened otherwise opens on no account.
+    const [accountAt, setAccountAt] = useState(null);
+    useEffect(() => { if (panel !== "accounts") setAccountAt(null); }, [panel]);
+    const openAccount = useCallback((id) => {
+        if (!(PANELS[section] || []).some((p) => p.id === "accounts")) goSection("sessions");
+        setPanel("accounts");
+        setAccountAt({ id });
+    }, [section, goSection]);
+
     useEffect(() => {
         const onKey = (e) => {
             if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -427,6 +438,11 @@ export function DesktopShell({
     const hostName = (snapshot && snapshot.hostName) || "host";
     const connectionWhy = hostError || (ageSec > 120 ? `the agent snapshot is ${Math.round(ageSec / 60)} min old` : "");
     const panels = (PANELS[section] || []).filter((p) => !p.accounts || accountsOn(snapshot));
+    // The status line names the contour of the column and its limits: the
+    // chips of its accounts where it has them, its own windows otherwise.
+    const footAccounts = accountsOn(snapshot)
+        ? contourAccounts(((snapshot && snapshot.profileMap) || []).find((p) => p.profile === shown), snapshot && snapshot.limits)
+        : [];
     const panelTitle = ([...panels, JOURNAL].find((p) => p.id === panel) || {}).label || "";
     const wide = section === "home" || section === "devices" || section === "alerts" || section === "terminals";
 
@@ -487,6 +503,7 @@ export function DesktopShell({
                             onOpen=${openChat}
                             onClose=${() => setPanel(null)}
                             onTerm=${term.route ? openTerm : null}
+                            accountAt=${accountAt}
                         />
                     `}
                 </div>
@@ -510,7 +527,8 @@ export function DesktopShell({
                     ${shown && html`
                         <span class="dkstatuscontour" title=${shown}>${shown}</span>
                         <${ContourLimits} key=${shown} limits=${snapshot && snapshot.limits} name=${shown}
-                            profiles=${snapshot && snapshot.profileMap} />
+                            profiles=${snapshot && snapshot.profileMap} accounts=${footAccounts}
+                            sessions=${snapshot && snapshot.sessions} onAccount=${openAccount} />
                     `}
                     <div class="dkstatusalerts">
                         ${snapshot && snapshot.cookieInsecure && html`

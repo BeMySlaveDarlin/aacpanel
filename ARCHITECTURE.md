@@ -2173,6 +2173,18 @@ stays in from the answer. The page of a contour adds an account, checking the
 name by the host's rule before it goes and showing a refusal in the host's own
 words; every page picks, by agent, the account its sessions start on or lets
 them inherit, saying what they inherit and from which level.
+Where the sessions are, the accounts are read off the snapshot alone: its map
+carries every contour's accounts (`accounts`: id, agent, name, place), and a
+row of `limits.accounts` names its account by `accountId` as a session does.
+The plate of a contour's windows — the columns on the phone, the chips of the
+status line of the desktop, there with no alert too — draws a contour with
+accounts by the same components, a reading an account in place of a window
+(`accountGroups`): the window of the account that runs out first, under the
+account's mark where its agent has several in the contour. The bubble of a
+column holds both windows of the account, the sessions on its home and the way
+to its card; a chip opens the account in the panel. A session on an account's
+home names the account with the dot of its forecast. A contour with no
+accounts keeps its own windows and the pill of its contour.
 
 **A session starts on its account by the account's names.** Every start of a
 session of a project — New, a resume, a restart, a move between tmux and the

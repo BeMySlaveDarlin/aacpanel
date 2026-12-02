@@ -1,5 +1,6 @@
 // The accounts of the working contours on the phone: a page like Usage, the
-// card of an account in a sheet over it.
+// card of an account in a sheet over it; at opens the page on one account's
+// card.
 import { useState } from "preact/hooks";
 
 import { html } from "../html.js";
@@ -9,9 +10,9 @@ import { Sheet } from "../ui/sheet.js";
 import { AccountCard, AccountList, GoneNote } from "./accounts/parts.js";
 import { useAccountMap } from "./profiles/state.js";
 
-export function Accounts({ snapshot, onBack, onTerm }) {
+export function Accounts({ snapshot, at = 0, onBack, onTerm }) {
     const map = useAccountMap(snapshot);
-    const [chosen, setChosen] = useState(0);
+    const [chosen, setChosen] = useState(at);
     const [gone, setGone] = useState(null);
     const rows = map.rows || [];
     const row = rows.find((r) => r.account.id === chosen) || null;

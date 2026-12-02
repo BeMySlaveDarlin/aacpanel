@@ -420,6 +420,42 @@ func TestASessionOnAnAccountNamesItsAccount(t *testing.T) {
 	}
 }
 
+// The row of the limits of an account's home names the account of the map as
+// a session on the home does, and the snapshot's map lists the accounts of a
+// contour with their agent, name and place: the screens draw an account's
+// limits and name the account of a session by these alone.
+func TestTheSnapshotNamesTheAccountsOfALimitRow(t *testing.T) {
+	list := []store.Profile{{ID: 7, Name: "work", ConfigDir: "/home/u/.claude-work",
+		Groups:   []store.ProfileGroup{{ID: 1, Name: "g", Projects: []store.ProfileProject{{ID: 2, GroupID: 1, Name: "p", Path: "/srv/p"}}}},
+		Accounts: []store.Account{{ID: 21, Agent: "claude", Name: "one", Sort: 1}, {ID: 22, Agent: "codex", Name: "cx"}}}}
+	root := "/home/u/.aacpanel/contours/"
+	out := limitsByContour([]byte(`{"limits":{"contours":[],"accounts":[`+
+		`{"profile":"work","agent":"claude","account":"one","configDir":"`+root+`work/claude/accounts/one","fiveHour":{"pct":5}},`+
+		`{"profile":"work","agent":"codex","account":"cx","configDir":"`+root+`work/codex/accounts/cx","codexHome":"`+root+`work/codex/accounts/cx"},`+
+		`{"profile":"work","agent":"claude","account":"gone","configDir":"`+root+`work/claude/accounts/gone"}]}}`), list)
+	var snap struct {
+		Limits struct {
+			Accounts []map[string]any `json:"accounts"`
+		} `json:"limits"`
+	}
+	if err := json.Unmarshal(out, &snap); err != nil {
+		t.Fatal(err)
+	}
+	var got []any
+	for _, row := range snap.Limits.Accounts {
+		got = append(got, row["accountId"])
+	}
+	if !slices.Equal(got, []any{float64(21), float64(22), nil}) {
+		t.Errorf("the rows of the limits name the accounts %v", got)
+	}
+
+	tree := profileMap(list, "/home/u")
+	want := []accountNode{{ID: 21, Agent: "claude", Name: "one", Sort: 1}, {ID: 22, Agent: "codex", Name: "cx"}}
+	if len(tree) != 1 || !slices.Equal(tree[0].Accounts, want) {
+		t.Errorf("the snapshot's map lists the accounts %+v", tree)
+	}
+}
+
 func stringsOf(v any) []string {
 	raw, _ := json.Marshal(v)
 	var out []string

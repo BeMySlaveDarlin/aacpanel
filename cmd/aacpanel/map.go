@@ -50,12 +50,24 @@ type groupNode struct {
 // CodexHome is the codex home of the contour where the host has one: without
 // it codex has no daemon for the contour's projects, and the sheet of New
 // offers it switched off rather than let the press be refused.
+//
+// Accounts are the accounts of a working contour, in the order of the map:
+// the screens draw the limits of each from its row in limits.accounts, found
+// by the id, and name the account of a session by its accountId.
 type profileNode struct {
-	ID        int         `json:"id"`
-	Profile   string      `json:"profile"`
-	Default   bool        `json:"default,omitempty"`
-	CodexHome string      `json:"codexHome,omitempty"`
-	Groups    []groupNode `json:"groups"`
+	ID        int           `json:"id"`
+	Profile   string        `json:"profile"`
+	Default   bool          `json:"default,omitempty"`
+	CodexHome string        `json:"codexHome,omitempty"`
+	Groups    []groupNode   `json:"groups"`
+	Accounts  []accountNode `json:"accounts,omitempty"`
+}
+
+type accountNode struct {
+	ID    int    `json:"id"`
+	Agent string `json:"agent"`
+	Name  string `json:"name"`
+	Sort  int    `json:"sort"`
 }
 
 func (s *Server) hostSnapshot(ctx context.Context) ([]byte, error) {
@@ -261,8 +273,13 @@ func profileMap(list []store.Profile, home string) []profileNode {
 		if len(groups) == 0 {
 			continue
 		}
+		var accounts []accountNode
+		for _, a := range profile.Accounts {
+			accounts = append(accounts, accountNode{ID: a.ID, Agent: a.Agent, Name: a.Name, Sort: a.Sort})
+		}
 		out = append(out, profileNode{ID: profile.ID, Profile: profile.Name,
-			Default: contours.IsDefaultConfig(profile.ConfigDir, home), CodexHome: profile.CodexHome, Groups: groups})
+			Default: contours.IsDefaultConfig(profile.ConfigDir, home), CodexHome: profile.CodexHome, Groups: groups,
+			Accounts: accounts})
 	}
 	return out
 }

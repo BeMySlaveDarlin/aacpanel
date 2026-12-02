@@ -48,6 +48,14 @@ export function MobileShell({
 
     const [page, setPage] = useState(null);
     const [openBrief, setOpenBrief] = useState(null);
+    // The account the page of the accounts opens on, from the bubble of its
+    // column; any other way to the page opens it on none.
+    const [accountAt, setAccountAt] = useState(0);
+    useEffect(() => { if (page !== "accounts") setAccountAt(0); }, [page]);
+    const openAccount = useCallback((id) => {
+        setAccountAt(id);
+        setPage("accounts");
+    }, []);
     const [menu, setMenu] = useState(false);
 
     const [logs, setLogs] = useState(null);
@@ -151,7 +159,7 @@ export function MobileShell({
                     : page === "usage"
                     ? html`<${Usage} snapshot=${snapshot} exec=${exec} onBack=${() => setPage(null)} onChat=${setChatOpen} />`
                     : page === "accounts"
-                    ? html`<${Accounts} snapshot=${snapshot} onBack=${() => setPage(null)} onTerm=${term.route ? goTerm : null} />`
+                    ? html`<${Accounts} snapshot=${snapshot} at=${accountAt} onBack=${() => setPage(null)} onTerm=${term.route ? goTerm : null} />`
                     : page === "settings"
                     ? html`<${Settings} onClose=${() => setPage(null)} exec=${exec} />`
                     : page === "profiles"
@@ -190,7 +198,7 @@ export function MobileShell({
                     onWantedTerm=${() => setWantTerm(null)}
                     onSession=${(target) => goHome(target.name, target.id)}
                     onTerm=${term.route ? goTerm : null}
-                onUsage=${() => setPage("usage")} />`}
+                onUsage=${() => setPage("usage")} onAccount=${openAccount} />`}
             </main>
 
             <${HostMenu}
@@ -251,12 +259,12 @@ export function MobileShell({
 
 function Screen({
     tab, tree, snapshot, filter, onFilter, open, onToggle, onLogs, onDone, wait, exec, treeError, hostError, ageSec,
-    history, faults, onLayer, onChat, want, onWanted, onUsage, terms, wantTerm, onWantedTerm, onTerm, onSession,
+    history, faults, onLayer, onChat, want, onWanted, onUsage, terms, wantTerm, onWantedTerm, onTerm, onSession, onAccount,
 }) {
     if (tab === "sessions") {
         return html`<${Sessions} snapshot=${snapshot} error=${hostError} ageSec=${ageSec} filter=${filter}
             exec=${exec} wait=${wait} faults=${faults} onLayer=${onLayer} onChat=${onChat}
-            want=${want} onWanted=${onWanted} onUsage=${onUsage} onTerm=${onTerm} />`;
+            want=${want} onWanted=${onWanted} onUsage=${onUsage} onTerm=${onTerm} onAccount=${onAccount} />`;
     }
     if (tab === "terminals" && terms) {
         return html`<${Terminals} snapshot=${snapshot} exec=${exec} onLayer=${onLayer}

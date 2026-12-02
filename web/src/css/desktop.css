@@ -748,6 +748,10 @@
 
     .dklimitrow .limit-anchor { flex: 1 1 4.8rem; width: 4.8rem; min-width: 0; }
 
+    /* A chip that names its reading — the mark of an account — takes the room
+       of the name besides: at 4.8rem the time to the reset would be cut. */
+    .dklimitrow .limit-anchor:has(.limit-window:not(.limit-left)) { flex-basis: 6.5rem; width: 6.5rem; }
+
     .dklimitrow .limit-chip-group > .limit-anchor { border-left: var(--hair) solid var(--line); }
 
     .dklimitrow .limit-chip { flex: 1; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 0 .3rem; min-height: 1.75rem; padding: .1rem .3rem; overflow: hidden; border-radius: 0; }

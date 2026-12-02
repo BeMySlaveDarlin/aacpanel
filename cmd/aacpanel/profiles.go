@@ -859,12 +859,13 @@ func limitsByContour(payload []byte, list []store.Profile) []byte {
 			head["contours"] = raw
 		}
 	}
-	// The row of an account's home is of its contour, as a session on the home
-	// is, and leaves the home's address on the host behind, as a contour's row
-	// leaves its own.
+	// The row of an account's home is of its contour and names the account of
+	// the map, as a session on the home does, and leaves the home's address on
+	// the host behind, as a contour's row leaves its own.
 	var accounts []map[string]json.RawMessage
 	if err := json.Unmarshal(head["accounts"], &accounts); err == nil {
 		for _, row := range accounts {
+			putAccount(row, ids)
 			putContour(row, ids)
 			delete(row, "codexHome")
 		}
@@ -952,9 +953,10 @@ func (ids contourIDs) of(dir string) int {
 	return 0
 }
 
-// putAccount names the account of the map whose home a session runs on, by
-// the names the home's path carries: the screens count the sessions of an
-// account by it, and the path itself leaves with the contour's.
+// putAccount names the account of the map whose home a row is of — a session
+// running on it, the limits read from it — by the names the home's path
+// carries: the screens count the sessions of an account and find its limits
+// by it, and the path itself leaves with the contour's.
 func putAccount(row map[string]json.RawMessage, ids contourIDs) {
 	var dir string
 	if json.Unmarshal(row["configDir"], &dir) != nil {

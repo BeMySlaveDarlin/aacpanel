@@ -91,6 +91,65 @@ export function accountTone(limits) {
     return WORST.find((t) => tones.includes(t)) || "";
 }
 
+// soonestWindow is the window of an account that runs out first: of those
+// forecast to run out before their reset the one that does it soonest, else
+// the one that gets furthest by its reset at its pace; null where the account
+// has no window. The column of an account and its chip show this one.
+export function soonestWindow(limits) {
+    const wins = windowsOf(limits);
+    const outAt = (data) => (data.pct >= 100 ? 0 : data.forecast.runsOutAt || data.resetsAt || Infinity);
+    const outs = wins.filter((w) => toneOf(w.data) === "out").sort((a, b) => outAt(a.data) - outAt(b.data));
+    if (outs.length > 0) return outs[0];
+    let best = null;
+    for (const w of wins) {
+        if (!best || ghostOf(w.data) > ghostOf(best.data)
+            || (ghostOf(w.data) === ghostOf(best.data) && w.data.pct > best.data.pct)) best = w;
+    }
+    return best;
+}
+
+// contourAccounts are the accounts of a contour of the snapshot's map, by
+// agent and in their place, each with the row of the limits the snapshot
+// carries for its home, null where none was read.
+export function contourAccounts(entry, limits) {
+    const rows = (limits && limits.accounts) || [];
+    const agent = (a) => {
+        const i = ACCOUNT_AGENTS.findIndex((it) => it.id === a.agent);
+        return i < 0 ? ACCOUNT_AGENTS.length : i;
+    };
+    return [...((entry && entry.accounts) || [])]
+        .sort((a, b) => agent(a) - agent(b) || a.sort - b.sort || a.id - b.id)
+        .map((account) => ({ account, limits: rows.find((r) => r.accountId === account.id) || null }));
+}
+
+// sessionAccount is the account of the snapshot's map a session runs on, with
+// its row of the limits, null for a session on no account's home.
+export function sessionAccount(s, profiles, limits) {
+    if (!s || !s.accountId) return null;
+    for (const entry of profiles || []) {
+        const account = (entry.accounts || []).find((a) => a.id === s.accountId);
+        if (account) {
+            const rows = (limits && limits.accounts) || [];
+            return { account, limits: rows.find((r) => r.accountId === account.id) || null };
+        }
+    }
+    return null;
+}
+
+// markOf is the short name of an account where its agent has several in the
+// contour, narrow enough for the label of a column: two characters of the
+// first word of its name, then each further word by its number or its first
+// letter — "ev1" for evirma-1, "evl" for evirma-lab — or its last three
+// characters where that would not tell it from another of peers.
+export function markOf(account, peers) {
+    const short = (name) => name.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+        .map((word, i) => (i === 0 ? [...word].slice(0, 2).join("") : /^\p{N}+$/u.test(word) ? word : [...word][0]))
+        .join("");
+    const mark = short(account.name);
+    const twin = peers.some((p) => p.id !== account.id && short(p.name) === mark);
+    return twin || !mark ? [...account.name].slice(-3).join("") : mark;
+}
+
 // inTime says how long until a moment, in the two largest units that matter:
 // "in 2 d 3 h", "in 3 h 10 min", "in 20 min".
 function inTime(at) {

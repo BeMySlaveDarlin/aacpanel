@@ -40,7 +40,7 @@ export function Sessions(props) {
     `;
 }
 
-function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer, onChat, want, onWanted, pick, onUsage, onTerm }) {
+function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer, onChat, want, onWanted, pick, onUsage, onTerm, onAccount }) {
     const [project, setProject] = useState(null);
     useAnswers();
 
@@ -198,6 +198,7 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
                     onPast=${() => setPast(true)}
                     onSettings=${setSettings}
                     onTasks=${setTasks}
+                    onAccount=${onAccount}
                 />
             `}
         />
@@ -247,7 +248,7 @@ function useKeptScroll(name) {
     return ref;
 }
 
-function Page({ name, profile, limits, stale, sessions, everyone, snapshot, opening, recent, notes, blind, exec, wait, onProject, onChat, onPast, onSettings, onTasks }) {
+function Page({ name, profile, limits, stale, sessions, everyone, snapshot, opening, recent, notes, blind, exec, wait, onProject, onChat, onPast, onSettings, onTasks, onAccount }) {
     const keep = useKeptScroll(name);
     const blocks = blocksOf({ profile, sessions, recent, opening, wait, limits });
     const toProject = (project, group) => onProject({ ...project, profile: name, contour: profile ? profile.id : 0, group });
@@ -255,7 +256,8 @@ function Page({ name, profile, limits, stale, sessions, everyone, snapshot, open
     const [projectFolds, toggleProject] = useFolds("aacpanel.project-folds");
     return html`
         <${ProfileLimits} limits=${limits} profile=${name} contour=${profile ? profile.id : 0} stale=${stale}
-                          entry=${profile} snapshot=${snapshot} exec=${exec} onTasks=${() => onTasks(profile)} onSettings=${onSettings} />
+                          entry=${profile} snapshot=${snapshot} exec=${exec} onTasks=${() => onTasks(profile)} onSettings=${onSettings}
+                          onAccount=${onAccount} />
         ${blocks.length === 0
             ? !blind && html`<p class="empty">There are no live sessions.</p>`
             : SECTIONS.map((section) => {

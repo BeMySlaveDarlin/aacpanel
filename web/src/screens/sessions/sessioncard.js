@@ -26,6 +26,7 @@ import { alarmTime, bytes, fill, pct, tokens } from "../../format.js";
 import { useAction } from "../../actions/gate.js";
 import { knows, whyNot } from "../../exec.js";
 import { CODEX_NOTE, agentKey, agentName, codexRestartWhy, codexResume, isCodex, shownName } from "../../agent.js";
+import { accountTone, sessionAccount, useAccountsOn } from "../../accounts.js";
 import { checklistOf } from "../chat/checklist.js";
 import { modelTitle } from "../chat/head.js";
 import { effortName } from "../chat/picker.js";
@@ -99,7 +100,16 @@ function Name({ full, own, project = "", tag = "", address = full }) {
     `;
 }
 
-function Account({ account }) {
+// Account is whose subscription the session spends: the account of a working
+// contour it runs on (on), with the dot of where that account's windows are
+// headed, or else the contour of the subscription.
+function Account({ account, on = null }) {
+    if (on) {
+        const tone = accountTone(on.limits);
+        return html`<span class="scmeter scaccount" title="Account" aria-label=${`Account: ${on.account.name}`}>
+            <i class="acdot" data-tone=${tone || undefined}></i>${on.account.name}
+        </span>`;
+    }
     return account
         ? html`<span class="scmeter scaccount" title="Subscription account" aria-label=${`Subscription account: ${account}`}>${Icon.badge()}${account}</span>`
         : null;
@@ -119,9 +129,9 @@ function Meters({ res }) {
     `;
 }
 
-function Resources({ res, account }) {
-    if (!res && !account) return null;
-    return html`<span class="scres"><${Account} account=${account} /><${Meters} res=${res} /></span>`;
+function Resources({ res, account, on }) {
+    if (!res && !account && !on) return null;
+    return html`<span class="scres"><${Account} account=${account} on=${on} /><${Meters} res=${res} /></span>`;
 }
 
 // Line is the state's line: its glyph, the word in the colour of the state, the subject
@@ -327,6 +337,7 @@ export function SessionCard({ s, limits, wait, exec, profile = null, profiles = 
     const claudeOwner = s.account?.contour && profiles.find((p) => p.id === s.account.contour);
     const account = isCodex(s) ? owner?.profile || s.account?.profile || ""
         : claudeOwner?.profile || s.account?.profile || (s.contour && profile?.id === s.contour && profile.profile) || s.profile || "";
+    const on = useAccountsOn() ? sessionAccount(s, profiles, limits) : null;
     const time = timeOf(state);
     const timeTone = state.tone === "wait" ? "wait" : state.unseen ? "unseen" : ["idle", "paused"].includes(state.tone) ? "quiet" : "";
     // The controls are the card's pie: on a phone a long press on the card
@@ -348,7 +359,7 @@ export function SessionCard({ s, limits, wait, exec, profile = null, profiles = 
                     onClick=${() => onOpen && onOpen(s)}></button>
             <div class="scl1">
                 <${Name} full=${name} address=${s.session} own=${nameOf(name, known)} project=${projectName} tag=${from ? `opened by ${from}` : ""} />
-                ${desk ? html`<${Account} account=${account} />` : html`<${Resources} res=${s.res} account=${account} />`}
+                ${desk ? html`<${Account} account=${account} on=${on} />` : html`<${Resources} res=${s.res} account=${account} on=${on} />`}
             </div>
             <${Line} state=${state} runs=${sessionRuns(s)} alarm=${wakeOf(s)} notes=${notes} busy=${busy}
                      time=${desk ? null : time} tone=${timeTone} res=${desk ? s.res : null} />
