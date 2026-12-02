@@ -12,6 +12,7 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/notify"
+	"aacpanel/internal/question"
 )
 
 type turnVerdict struct {
@@ -22,7 +23,12 @@ type turnVerdict struct {
 
 func turnRequest(t *testing.T, s *Server, message, text string) turnVerdict {
 	t.Helper()
-	raw, err := json.Marshal(map[string]string{"conversation": requestConversation, "session": "sentinel", "message": message, "text": text})
+	return postTurn(t, s, map[string]any{"conversation": requestConversation, "session": "sentinel", "message": message, "text": text})
+}
+
+func postTurn(t *testing.T, s *Server, body map[string]any) turnVerdict {
+	t.Helper()
+	raw, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +149,63 @@ func TestTurnClaimsOneVerdictAndRequiresStructuredQuestionsOrManualWorkPG(t *tes
 		})
 	}
 
+}
+
+// The questions the hook read from the conversation's forms reach the
+// classifier, bounded in number and length; a hook that sends none is
+// answered as before.
+func TestTurnPassesTheQuestionsAlreadyAskedToTheClassifierPG(t *testing.T) {
+	p := newPollProbe(t, t.Context(), "turn-asked-phone")
+	pool, _ := p.db.Pool()
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM text_questions WHERE conversation=$1", requestConversation)
+	})
+	q := &questionExecutor{yes: true}
+	path := socketPath(t, "turn-asked.sock")
+	executor := action.NewServer(path, q, time.Second)
+	ln, err := executor.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); executor.Run(ctx, ln) }()
+	t.Cleanup(func() { cancel(); <-done })
+	p.srv.exec = action.NewClient(path, time.Second)
+	long := strings.Repeat("Ship the second layout? ", 12)
+	var many, kept []string
+	for i := range question.AskedMax + 3 {
+		many = append(many, fmt.Sprintf("Question %d?", i+1))
+	}
+	kept = append(kept, many[:question.AskedMax-2]...)
+	for i, tc := range []struct {
+		name  string
+		asked any
+		want  []string
+	}{
+		{name: "a hook without the field"},
+		{name: "forms", asked: []string{"Merge 2.6b into main? — answer: Later", "Which executor?"}, want: []string{"Merge 2.6b into main? — answer: Later", "Which executor?"}},
+		{name: "bounded", asked: append([]string{" ", "  Spaced \n out?  ", long}, many...),
+			want: append([]string{"Spaced out?", question.Line(long, question.AskedLine)}, kept...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q.alreadyAsked = tc.want
+			body := map[string]any{"conversation": requestConversation, "session": "sentinel", "message": fmt.Sprintf("12345678-1234-1234-1234-%012d", i+500), "text": "Publish? The checks passed."}
+			if tc.asked != nil {
+				body["asked"] = tc.asked
+			}
+			before := q.calls.Load()
+			if got := postTurn(t, p.srv, body); !got.Block || got.Question != "Publish?" {
+				t.Fatalf("verdict: %+v", got)
+			}
+			if q.calls.Load()-before != 1 {
+				t.Fatalf("classifier calls: %d", q.calls.Load()-before)
+			}
+		})
+	}
+	if n := len([]rune(question.Line(long, question.AskedLine))); n != question.AskedLine {
+		t.Fatalf("the long line was not cut to the limit: %d", n)
+	}
 }
 
 func TestTurnEndpointBelongsOnlyToTheLocalListener(t *testing.T) {

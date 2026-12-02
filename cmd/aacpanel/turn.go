@@ -15,10 +15,11 @@ import (
 
 func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Conversation string `json:"conversation"`
-		Session      string `json:"session"`
-		Message      string `json:"message"`
-		Text         string `json:"text"`
+		Conversation string   `json:"conversation"`
+		Session      string   `json:"session"`
+		Message      string   `json:"message"`
+		Text         string   `json:"text"`
+		Asked        []string `json:"asked"`
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
 	d.DisallowUnknownFields()
@@ -52,8 +53,19 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 	if claimed {
 		verdict := "error"
 		form := question.Verdict{Questions: []question.Question{}}
+		// The questions the conversation already asked through a form come
+		// newest first; a hook that sends none leaves the classifier as before.
+		var asked []string
+		for _, line := range body.Asked {
+			if len(asked) == question.AskedMax {
+				break
+			}
+			if line = question.Line(line, question.AskedLine); line != "" {
+				asked = append(asked, line)
+			}
+		}
 		if s.exec != nil {
-			if got, err := s.exec.Question(ctx, live.Name, live.SessionID, body.Text, nil); err == nil {
+			if got, err := s.exec.Question(ctx, live.Name, live.SessionID, body.Text, asked); err == nil {
 				form, verdict = got, "no"
 				if len(got.Questions) > 0 {
 					verdict = "yes"

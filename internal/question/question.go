@@ -27,6 +27,14 @@ type Verdict struct {
 	What      string     `json:"what"`
 }
 
+// AskedMax and AskedLine bound the questions a conversation already put to
+// the person through a form that travel with a candidate to the classifier,
+// within what the executor accepts.
+const (
+	AskedMax  = 8
+	AskedLine = 200
+)
+
 func Line(s string, limit int) string {
 	r := []rune(strings.Join(strings.Fields(s), " "))
 	return strings.TrimSpace(string(r[:min(len(r), limit)]))
