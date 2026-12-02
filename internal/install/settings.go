@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aacpanel/internal/mcp"
 	"aacpanel/internal/toolset"
 )
 
@@ -219,19 +220,16 @@ const statusScript = "agent/rate-snapshot.sh"
 // the command itself, set by the shell claude runs it with.
 const StatusNextEnv = "AACP_STATUSLINE_NEXT"
 
-// The allow rules of the panel's tools — the close of a session by itself
-// among them, which closes only the session calling it and waits out its work,
-// and the list, the log and the stop of its observers, which touch only what it
-// started, its alarms, which run nothing, and the state of the sessions it
-// opened, which it only reads — and the one of the restart,
-// which lets a session restart itself with nobody at the screen.
-var (
-	toolRules = []string{"mcp__aacpanel__checklist", "mcp__aacpanel__role", "mcp__aacpanel__brief_publish", "mcp__aacpanel__brief_delete",
-		"mcp__aacpanel__notify", "mcp__aacpanel__file_send", "mcp__aacpanel__secret_ask", "mcp__aacpanel__request", "mcp__aacpanel__session_close", "mcp__aacpanel__session_ready",
-		"mcp__aacpanel__observer_list", "mcp__aacpanel__observer_stop", "mcp__aacpanel__observer_tail",
-		"mcp__aacpanel__alarm_set", "mcp__aacpanel__alarm_list", "mcp__aacpanel__alarm_cancel", "mcp__aacpanel__crew_status", "mcp__aacpanel__session_answer"}
-	restartRule = "mcp__aacpanel__session_restart"
-)
+// restartRule is the allow rule of the restart, which lets a session restart
+// itself with nobody at the screen: the part Self-restart.
+var restartRule = mcp.Qualified(toolset.Restart)
+
+// toolRules are the allow rules of the panel's tools the server allows, in
+// its order, but the restart's: the part Panel tools. A rule goes after the
+// ones a file holds already, so the order of a file wired before stays.
+func toolRules() []string {
+	return slices.DeleteFunc(toolset.Allowed(), func(r string) bool { return r == restartRule })
+}
 
 // AllowRules is how many allow rules the kit puts into the permissions of an
 // account with the parts has says are checked: the panel's tools with Panel
@@ -241,7 +239,7 @@ var (
 func AllowRules(has func(part string) bool) int {
 	n := 0
 	if has("tools") {
-		n += len(toolRules)
+		n += len(toolRules())
 	}
 	if has("restart") {
 		n++
@@ -293,9 +291,9 @@ func Wire(raw []byte, w Wiring) ([]byte, bool, error) {
 	}
 	var want, gone []string
 	if w.has("tools") {
-		want = append(want, toolRules...)
+		want = append(want, toolRules()...)
 	} else {
-		gone = append(gone, toolRules...)
+		gone = append(gone, toolRules()...)
 	}
 	if w.has("restart") {
 		want = append(want, restartRule)
@@ -328,7 +326,7 @@ func Unwire(raw []byte) ([]byte, bool, error) {
 		changed = dropHook(o, h) || changed
 	}
 	changed = unchainStatus(o) || changed
-	changed = disallow(o, append(append([]string{}, toolRules...), restartRule)) || changed
+	changed = disallow(o, append(toolRules(), restartRule)) || changed
 	changed = dropWord(o) || changed
 	if !changed {
 		return raw, false, nil

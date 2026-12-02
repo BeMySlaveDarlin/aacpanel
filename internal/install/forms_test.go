@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"aacpanel/internal/hook"
 )
@@ -253,17 +252,6 @@ func TestTurnWiringIsClaudeOnlyAndHasNoScriptAlias(t *testing.T) {
 		return
 	}
 	t.Fatal("turn hook is not installed")
-}
-
-func TestEveryTimeoutOfTheKitCoversTheHooksWait(t *testing.T) {
-	for _, h := range kitHooks {
-		if h.Hook == "" {
-			continue
-		}
-		if timeout := time.Duration(h.Timeout) * time.Second; timeout < hook.Wait(h.Hook)+time.Second {
-			t.Errorf("%s on %s: a timeout of %v for a hook that may take %v", h.Hook, h.Event, timeout, hook.Wait(h.Hook))
-		}
-	}
 }
 
 // Every hook of the kit that runs the executor names a hook the executor

@@ -135,6 +135,11 @@ func CodexServer(caller func(meta json.RawMessage) (mcp.Binding, error), directo
 	return srv
 }
 
+// Restart is the tool a session restarts itself with. The kit allows it apart
+// from the other tools, as Self-restart: a restart with nobody at the screen
+// is the person's to permit.
+const Restart = session.RestartName
+
 // CodexAllowed are the tools a thread of codex the panel starts calls without
 // asking, by their names on the server: the ones a claude session is allowed.
 func CodexAllowed() []string {
@@ -148,7 +153,11 @@ func CodexAllowed() []string {
 }
 
 // Allowed are the tools the launcher allows a session, by the names claude
-// gives them.
+// gives them, and the installer allows in claude's settings: the close of a
+// session by itself among them, which closes only the session calling it and
+// waits out its work, the list, the log and the stop of its observers, which
+// touch only what it started, its alarms, which run nothing, and the state of
+// the sessions it opened, which it only reads.
 func Allowed() []string {
 	return Server(nil).Allowed()
 }

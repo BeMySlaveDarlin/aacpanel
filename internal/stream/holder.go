@@ -55,10 +55,21 @@ const (
 // once, at the greeting: claude keeps what the first client declared.
 var handshakeFields = map[string]any{
 	"perTaskStopAffordance": true,
-	"hooks": map[string][]hookMatcher{
-		"UserPromptSubmit": {{CallbackIDs: []string{"prompt-stamp"}}},
-		"Stop":             {{CallbackIDs: []string{"checklist-reminder", "background-reminder", "turn"}}},
-	},
+	"hooks":                 heldHooks(),
+}
+
+// heldHooks are the hooks the holder answers as callbacks, under their
+// events: one matcher of every call an event.
+func heldHooks() map[string][]hookMatcher {
+	out := map[string][]hookMatcher{}
+	for _, name := range hook.Held() {
+		event := hook.HeldEvent(name)
+		if len(out[event]) == 0 {
+			out[event] = []hookMatcher{{}}
+		}
+		out[event][0].CallbackIDs = append(out[event][0].CallbackIDs, name)
+	}
+	return out
 }
 
 // Holder keeps one claude session on the stream protocol.

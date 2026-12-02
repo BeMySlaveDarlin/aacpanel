@@ -100,7 +100,7 @@ var Kit = []Part{
 	{"tools", "Panel tools", "checklist, role, briefs, secrets, a phone call, its own close, its observers, alarms", GroupAlways, ""},
 	{"copies", "Page copies", "a published page opens on the phone under any account", GroupQuiet, "deploy/claude/artifact-copy.py"},
 	{"nudge", "Checklist nudge", "reminds a session that forgot its checklist", GroupQuiet, "deploy/claude/checklist-reminder.py"},
-	{"restart", "Self-restart", "a session may restart itself without asking you", GroupQuiet, "mcp__aacpanel__session_restart"},
+	{"restart", "Self-restart", "a session may restart itself without asking you", GroupQuiet, restartRule},
 	{"stamp", "Prompt stamp", "time, context, limits, load; the role after a restart", GroupQuiet, "deploy/claude/prompt-stamp.py"},
 	{"background", "Background work", "reminds a session of work left running over an hour", GroupAsk, "deploy/claude/background-reminder.py"},
 	{"heavy", "Heavy-run queue", "tests and builds of sessions wait their turn", GroupAsk, ""},

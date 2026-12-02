@@ -54,6 +54,25 @@ var agyEvents = map[string]string{
 	"Stop":          "Stop",
 }
 
+// AgyEvent is agy's event that stands for claude's, none where agy has none.
+func AgyEvent(event string) string {
+	for agy, claude := range agyEvents {
+		if claude == event {
+			return agy
+		}
+	}
+	return ""
+}
+
+// AgyTool is agy's tool that stands for claude's a hook matches, none where
+// agy has none.
+func AgyTool(tool string) string {
+	if tool == gateTool {
+		return AgyShell
+	}
+	return ""
+}
+
 // fromAgy tells whether agy runs the hook.
 func fromAgy() bool { return os.Getenv(AgyEnv) == "1" }
 

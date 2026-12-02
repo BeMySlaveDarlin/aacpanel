@@ -556,15 +556,12 @@ func sameJSON(a, b []byte) bool {
 // agyGroup is the name of the panel's group of hooks.
 const agyGroup = mcp.ServerName
 
-// agyMatchers are agy's tools by the tool of claude's a kit hook matches.
-var agyMatchers = map[string]string{"Bash": hook.AgyShell}
-
 // agyHooks are the hooks of the kit agy runs, of the parts has says are
 // checked.
 func agyHooks(has func(string) bool) []kitHook {
 	var out []kitHook
 	for _, h := range kitHooks {
-		if h.Agy != "" && has(h.Part) {
+		if h.Agy && has(h.Part) {
 			out = append(out, h)
 		}
 	}
@@ -582,13 +579,14 @@ func agyGroupOf(w Wiring) *object {
 		var entry any = handler
 		if h.Matcher != "" {
 			matched := &object{}
-			matched.set("matcher", agyMatchers[h.Matcher])
+			matched.set("matcher", hook.AgyTool(h.Matcher))
 			matched.set("hooks", []any{handler})
 			entry = matched
 		}
-		list, _ := group.get(h.Agy)
+		event := hook.AgyEvent(h.Event)
+		list, _ := group.get(event)
 		entries, _ := list.([]any)
-		group.set(h.Agy, append(entries, entry))
+		group.set(event, append(entries, entry))
 	}
 	return group
 }

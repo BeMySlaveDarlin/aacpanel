@@ -39,16 +39,20 @@ const (
 	CodexHomeEnv = "AACP_HOOK_CODEX_HOME"
 )
 
+// held are the hooks the holder of claude's stream answers as callbacks, in
+// the order it registers them with claude at its greeting.
+var held = []string{"prompt-stamp", "checklist-reminder", "background-reminder", "turn"}
+
+// Held are the hooks the holder answers, in the order it registers them.
+func Held() []string { return slices.Clone(held) }
+
 // HeldEvent is the event the holder serves for a hook, empty for hooks that
 // still belong to settings. The same list keeps settings calls silent.
 func HeldEvent(name string) string {
-	switch name {
-	case "prompt-stamp":
-		return "UserPromptSubmit"
-	case "checklist-reminder", "background-reminder", "turn":
-		return "Stop"
+	if !slices.Contains(held, name) {
+		return ""
 	}
-	return ""
+	return handlers[name].Event
 }
 
 // Reply is what a hook answers: nothing, the event held with a reason, a
@@ -65,17 +69,38 @@ type Reply struct {
 	Context string
 }
 
-// handler is a hook of the executor: the event it answers and the answer to
-// a payload at a moment.
-type handler struct {
-	// Event is the event the hook answers, and Also the others it answers
-	// as well. The word after the hook's name says which, as it did to the
+// Spec is a hook as the agents run it: the events it answers, the tool it
+// stands under, the time it is given and what its command needs. The
+// executor answers by it, and the installer wires claude, codex and agy by
+// it: the installer adds only the part of the kit a hook belongs to.
+type Spec struct {
+	// Event is claude's event the hook answers, and Also the others it
+	// answers as well. The word after the hook's name says which, as it did to the
 	// script whose work the hook does; without one the hook answers Event.
 	Event string
 	Also  []string
+	// Matcher is claude's tool the hook stands under, none for every one.
+	Matcher string
+	// Timeout is the seconds the kit gives the hook, none for claude's own:
+	// longer than its Wait, since claude kills a hook at its timeout and the
+	// answer of a hook killed mid-wait is lost.
+	Timeout int
+	// State is a hook that reads the collector's snapshot or keeps files of
+	// its own in the state directory: a state directory other than the
+	// default is named in its command.
+	State bool
+	// Codex is a hook codex runs as well, from the hooks.json of its home,
+	// and Agy one agy runs as well, on agy's event that stands for Event
+	// (AgyEvent).
+	Codex, Agy bool
+}
+
+// handler is a hook of the executor: what it is, and the answer to a payload
+// at a moment.
+type handler struct {
+	Spec
 	// Wait is the longest the hook may take to answer, nothing for one that
-	// answers at once. The kit's timeout for the hook is longer: claude kills
-	// a hook at its timeout, and the answer of a hook killed mid-wait is lost.
+	// answers at once.
 	Wait   time.Duration
 	Answer func(event string, payload []byte, now time.Time) Reply
 }
@@ -84,15 +109,21 @@ type handler struct {
 // hook gives: the base name of the script of the panel's tree whose work it
 // does.
 var handlers = map[string]handler{
-	"task-context":        {Event: "SessionStart", Answer: taskContext},
-	"turn":                {Event: "Stop", Wait: turnWait, Answer: turn},
-	"artifact-copy":       {Event: "PostToolUse", Wait: copyWait, Answer: copyPage},
-	"ask-hook":            {Event: "PreToolUse", Wait: relayWait, Answer: relayQuestion},
-	"background-reminder": {Event: "Stop", Answer: remindBackground},
-	"checklist-reminder":  {Event: "Stop", Wait: checklistWait, Answer: remindChecklist},
-	"context-guard":       {Event: "Stop", Answer: guardContext},
-	"heavy-gate":          {Event: "PreToolUse", Answer: gateHeavy},
-	"prompt-stamp":        {Event: "UserPromptSubmit", Answer: stampPrompt},
+	"task-context":        {Spec: Spec{Event: "SessionStart", Timeout: 3, Codex: true, Agy: true}, Answer: taskContext},
+	"turn":                {Spec: Spec{Event: "Stop", Timeout: 20}, Wait: turnWait, Answer: turn},
+	"artifact-copy":       {Spec: Spec{Event: "PostToolUse", Matcher: copyTool, Timeout: 10}, Wait: copyWait, Answer: copyPage},
+	"ask-hook":            {Spec: Spec{Event: "PreToolUse", Matcher: relayTool, Timeout: 5, Codex: true}, Wait: relayWait, Answer: relayQuestion},
+	"background-reminder": {Spec: Spec{Event: "Stop", Timeout: 5, State: true, Codex: true, Agy: true}, Answer: remindBackground},
+	"checklist-reminder":  {Spec: Spec{Event: "Stop", Timeout: 20, Codex: true}, Wait: checklistWait, Answer: remindChecklist},
+	"context-guard":       {Spec: Spec{Event: "Stop"}, Answer: guardContext},
+	"heavy-gate":          {Spec: Spec{Event: "PreToolUse", Matcher: gateTool, Timeout: 5, Codex: true, Agy: true}, Answer: gateHeavy},
+	"prompt-stamp":        {Spec: Spec{Event: "UserPromptSubmit", Timeout: 5, State: true, Codex: true, Agy: true}, Answer: stampPrompt},
+}
+
+// Of is the hook of the name, and whether the executor serves one.
+func Of(name string) (Spec, bool) {
+	h, ok := handlers[name]
+	return h.Spec, ok
 }
 
 // Wait is the longest the hook of the name may take to answer.

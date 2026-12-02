@@ -25,7 +25,7 @@ func run(t *testing.T, args []string, payload string) (code int, out, errs strin
 // A Stop is held by the answer, never by the exit: an exit of 2 would not let
 // the session stop and would be asked again at the next stop.
 func TestAStopIsHeldByItsAnswerNeverByItsExit(t *testing.T) {
-	with(t, "holds", handler{Event: "Stop", Answer: func(string, []byte, time.Time) Reply {
+	with(t, "holds", handler{Spec: Spec{Event: "Stop"}, Answer: func(string, []byte, time.Time) Reply {
 		return Reply{Block: "the checklist waits"}
 	}})
 	code, out, _ := run(t, []string{"holds"}, `{"hook_event_name": "Stop"}`)
@@ -41,8 +41,8 @@ func TestAStopIsHeldByItsAnswerNeverByItsExit(t *testing.T) {
 // Whatever befalls a hook, its exit is 0: a hook that panics would exit 2 on
 // its own, which holds a Stop in a loop and refuses a tool call.
 func TestNothingAHookMeetsHoldsTheSession(t *testing.T) {
-	with(t, "panics", handler{Event: "Stop", Answer: func(string, []byte, time.Time) Reply { panic("a nil map") }})
-	with(t, "says", handler{Event: "PreToolUse", Answer: func(string, []byte, time.Time) Reply {
+	with(t, "panics", handler{Spec: Spec{Event: "Stop"}, Answer: func(string, []byte, time.Time) Reply { panic("a nil map") }})
+	with(t, "says", handler{Spec: Spec{Event: "PreToolUse"}, Answer: func(string, []byte, time.Time) Reply {
 		return Reply{Context: "a word <&> for the model"}
 	}})
 	for _, c := range []struct {
@@ -67,6 +67,21 @@ func TestEveryHookNamesItsEvent(t *testing.T) {
 	for _, name := range Names() {
 		if handlers[name].Event == "" || handlers[name].Answer == nil {
 			t.Errorf("%s answers no event", name)
+		}
+	}
+}
+
+// The kit gives every hook it wires more time than the hook may take to
+// answer: claude kills a hook at its timeout, and the answer of a hook killed
+// mid-wait is lost.
+func TestEveryTimeoutCoversTheHooksWait(t *testing.T) {
+	for _, name := range Names() {
+		h := handlers[name]
+		if h.Timeout == 0 {
+			continue
+		}
+		if timeout := time.Duration(h.Timeout) * time.Second; timeout < h.Wait+time.Second {
+			t.Errorf("%s: a timeout of %v for a hook that may take %v", name, timeout, h.Wait)
 		}
 	}
 }

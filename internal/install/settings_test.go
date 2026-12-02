@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"aacpanel/internal/hook"
 	"aacpanel/internal/toolset"
 )
 
@@ -49,7 +50,7 @@ func keysOf(t *testing.T, raw string) []string {
 // as a hook of its own.
 func hooked(t *testing.T, raw, event, script string) int {
 	t.Helper()
-	h := kitHook{Event: event, Script: script}
+	h := kitHook{Script: script, Spec: hook.Spec{Event: event}}
 	for _, k := range slices.Concat(kitHooks, retiredHooks) {
 		if k.Event == event && k.Script == script {
 			h = k
@@ -101,18 +102,46 @@ func TestWiringANewOrEmptyFile(t *testing.T) {
 	}
 }
 
-// The installer allows the panel's tools by a list of its own, since the
-// kit splits them into two parts: the restart is a part apart. A tool the
-// server allows and the list does not would ask for permission on every
-// call in a session started by hand, and one the list allows and the server
-// does not have is a rule for nothing.
+// The kit splits the rules of the server into two parts: the restart is a
+// part apart. A restart the server does not allow would be a rule for
+// nothing, and the restart would ask on every call in a session started by
+// hand.
 func TestTheToolRulesAreWhatTheServerAllows(t *testing.T) {
-	got := append(append([]string{}, toolRules...), restartRule)
 	want := toolset.Allowed()
-	slices.Sort(got)
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
+	if !slices.Contains(want, restartRule) || slices.Contains(toolRules(), restartRule) {
+		t.Errorf("the restart's rule %s is not one the server allows apart: %v", restartRule, want)
+	}
+	if got := append(toolRules(), restartRule); !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
 		t.Errorf("the installer allows %v, the server allows %v", got, want)
+	}
+}
+
+// A settings.json an earlier install wired holds the panel's rules in the
+// order of the list the installer kept then; the wiring that takes them from
+// the server adds nothing and moves nothing there, and gives the file back
+// byte for byte.
+func TestAFileWiredBeforeKeepsTheOrderOfItsRules(t *testing.T) {
+	earlier := []string{"mcp__aacpanel__checklist", "mcp__aacpanel__role", "mcp__aacpanel__brief_publish", "mcp__aacpanel__brief_delete",
+		"mcp__aacpanel__notify", "mcp__aacpanel__file_send", "mcp__aacpanel__secret_ask", "mcp__aacpanel__request", "mcp__aacpanel__session_close", "mcp__aacpanel__session_ready",
+		"mcp__aacpanel__observer_list", "mcp__aacpanel__observer_stop", "mcp__aacpanel__observer_tail",
+		"mcp__aacpanel__alarm_set", "mcp__aacpanel__alarm_list", "mcp__aacpanel__alarm_cancel", "mcp__aacpanel__crew_status", "mcp__aacpanel__session_answer",
+		"mcp__aacpanel__session_restart"}
+	if slices.Equal(earlier, append(toolRules(), restartRule)) {
+		t.Fatal("the earlier order is the server's: the test tells nothing")
+	}
+	fresh, _ := wire(t, "", fullKit)
+	o, err := parseSettings([]byte(fresh))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var allow []any
+	for _, r := range earlier {
+		allow = append(allow, r)
+	}
+	o.child("permissions").set("allow", allow)
+	was := string(encodeSettings(o))
+	if out, changed := wire(t, was, fullKit); changed || out != was {
+		t.Errorf("a file wired before changed:\n%s\nwas\n%s", out, was)
 	}
 }
 

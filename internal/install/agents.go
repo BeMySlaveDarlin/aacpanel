@@ -363,12 +363,11 @@ func (in *Install) agentOffSteps() []*Step {
 
 // ---- the kit's hooks, for every agent ----
 
-// kitHook is a hook of the kit: the event and the matcher it stands under,
-// and the executor's hook it runs, with the script forms an update replaces.
+// kitHook is a hook of the kit: the part it belongs to, the executor's hook
+// it runs, with the script forms an update replaces, and what that hook is —
+// the events, the matcher, the timeout — as the executor's table has it.
 type kitHook struct {
-	Part    string
-	Event   string
-	Matcher string
+	Part string
 	// Hook is the executor's hook the entry runs, aacpanel-exec hook <Hook>;
 	// empty only for a retired hook, whose entry is removed.
 	Hook string
@@ -377,41 +376,43 @@ type kitHook struct {
 	// python3 <clone>/<script>,
 	// with the state directory before python3 or without, and the bare
 	// python3 <clone>/<script> of a hand — from any clone.
-	Script  string
-	Args    string // after the script or the hook's name
-	Timeout int    // zero writes none: claude's own applies
-	// State is a hook that reads the collector's snapshot or keeps files of
-	// its own in the state directory: a state directory other than the
-	// default is named in its command.
-	State bool
-	// Codex is a hook codex runs as well, from the hooks.json of its home.
-	Codex bool
-	// Agy is the event of agy's a hook agy runs as well stands under, in the
-	// hooks.json of its home; none for a hook agy does not run.
-	Agy string
+	Script string
+	hook.Spec
 }
 
+// kitHooks are the hooks of the kit, in the order the wiring writes them.
 var kitHooks = []kitHook{
-	{Part: "relay", Event: "PreToolUse", Matcher: "AskUserQuestion", Hook: "ask-hook", Script: "agent/ask-hook.py", Timeout: 5, Codex: true},
-	{Part: "relay", Event: "Stop", Hook: "turn", Timeout: 20},
-	{Part: "copies", Event: "PostToolUse", Matcher: "Artifact", Hook: "artifact-copy", Script: "deploy/claude/artifact-copy.py", Timeout: 10},
-	{Part: "nudge", Event: "Stop", Hook: "checklist-reminder", Script: "deploy/claude/checklist-reminder.py", Timeout: 20, Codex: true},
-	{Part: "stamp", Event: "UserPromptSubmit", Hook: "prompt-stamp", Script: "deploy/claude/prompt-stamp.py", Timeout: 5, State: true, Codex: true, Agy: "PreInvocation"},
-	{Part: "background", Event: "Stop", Hook: "background-reminder", Script: "deploy/claude/background-reminder.py", Timeout: 5, State: true, Codex: true, Agy: "Stop"},
-	{Part: "heavy", Event: "PreToolUse", Matcher: "Bash", Hook: "heavy-gate", Timeout: 5, Codex: true, Agy: "PreToolUse"},
-	{Part: "tools", Event: "SessionStart", Hook: "task-context", Timeout: 3, Codex: true, Agy: "SessionStart"},
+	kitOf("relay", "ask-hook", "agent/ask-hook.py"),
+	kitOf("relay", "turn", ""),
+	kitOf("copies", "artifact-copy", "deploy/claude/artifact-copy.py"),
+	kitOf("nudge", "checklist-reminder", "deploy/claude/checklist-reminder.py"),
+	kitOf("stamp", "prompt-stamp", "deploy/claude/prompt-stamp.py"),
+	kitOf("background", "background-reminder", "deploy/claude/background-reminder.py"),
+	kitOf("heavy", "heavy-gate", ""),
+	kitOf("tools", "task-context", ""),
+}
+
+// kitOf is the executor's hook of the name in a part of the kit. A name the
+// executor does not serve stops the installer at its start: the entry would
+// run nothing and exit 0.
+func kitOf(part, name, script string) kitHook {
+	spec, ok := hook.Of(name)
+	if !ok {
+		panic("the kit runs a hook the executor does not serve: " + name)
+	}
+	return kitHook{Part: part, Hook: name, Script: script, Spec: spec}
 }
 
 // retiredHooks are the hooks the kit must not wire. No part of the kit puts
 // them in, and the wiring takes their entries out of every file it wires,
-// whatever the kit. Each is removed only from its event: the same hook can
-// still serve another event.
+// whatever the kit. Each is removed only from the event it stood under then:
+// the same hook can still serve another event.
 var retiredHooks = []kitHook{
-	{Event: "PostToolBatch", Hook: "prompt-stamp", Script: "deploy/claude/prompt-stamp.py"},
-	{Event: "Stop", Hook: "context-guard", Script: "deploy/claude/context-guard.py"},
-	{Event: "SessionStart", Script: "deploy/claude/brief-waiting.py"},
-	{Event: "Stop", Script: "deploy/claude/cost-snapshot.py"},
-	{Event: "SubagentStop", Script: "deploy/claude/cost-snapshot.py"},
+	{Hook: "prompt-stamp", Script: "deploy/claude/prompt-stamp.py", Spec: hook.Spec{Event: "PostToolBatch"}},
+	{Hook: "context-guard", Script: "deploy/claude/context-guard.py", Spec: hook.Spec{Event: "Stop"}},
+	{Script: "deploy/claude/brief-waiting.py", Spec: hook.Spec{Event: "SessionStart"}},
+	{Script: "deploy/claude/cost-snapshot.py", Spec: hook.Spec{Event: "Stop"}},
+	{Script: "deploy/claude/cost-snapshot.py", Spec: hook.Spec{Event: "SubagentStop"}},
 }
 
 // owns tells whether the command of an entry is the hook's: it runs the
@@ -445,11 +446,7 @@ func (w Wiring) command(h kitHook) string {
 	if h.State && w.State != "" && w.State != DefaultStateDir {
 		state = "AACP_STATE_DIR=" + shellQuote(w.State) + " "
 	}
-	args := ""
-	if h.Args != "" {
-		args = " " + h.Args
-	}
-	return state + w.Exec + " " + hook.Command + " " + h.Hook + args
+	return state + w.Exec + " " + hook.Command + " " + h.Hook
 }
 
 // runs tells whether a command runs the script: a word of it is the
