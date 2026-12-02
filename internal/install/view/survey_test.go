@@ -271,7 +271,7 @@ func TestPlainStopsAtAQuestionNoFlagAnswers(t *testing.T) {
 	var out bytes.Buffer
 	status := planPlain(PlanOptions{Theme: ui.NewTheme(false), Out: &out, Inspect: fresh, Survey: surveyOn(desktop(), &install.Run{})})
 	said := strings.Join(strings.Fields(out.String()), " ")
-	if status != 1 || !strings.Contains(said, `stop: no terminal to ask "Which agents do you use?"; pass --agents claude|codex or --yes`) {
+	if status != 1 || !strings.Contains(said, `stop: no terminal to ask "Which agents do you use?"; pass --agents claude|codex|agy or --yes`) {
 		t.Errorf("status %d:\n%s", status, out.String())
 	}
 }
@@ -486,7 +486,7 @@ func TestTheAgentsAreAtLeastOne(t *testing.T) {
 		Survey: surveyOn(desktop(), &install.Run{Yes: true}), Yes: true,
 		Begin: func(*install.Survey) (*install.Run, []*install.Step, error) { began = true; return nil, nil, nil }})
 	said := strings.Join(strings.Fields(out.String()), " ")
-	if status != 1 || began || !strings.Contains(said, "pass --agents claude, --agents codex or --agents claude,codex") {
+	if status != 1 || began || !strings.Contains(said, "pass --agents claude, --agents codex, --agents agy or --agents claude,codex,agy") {
 		t.Errorf("status %d, began %v:\n%s", status, began, out.String())
 	}
 }

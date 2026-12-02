@@ -108,7 +108,7 @@ func TestNoAgentNoRun(t *testing.T) {
 	if err != nil || len(open) != 1 || open[0].ID != "agents" {
 		t.Fatalf("a run without an agent settles %v, %v", ids(open), err)
 	}
-	const says = `stop: nothing on this machine answers "Which agents do you use?", and there is no terminal to ask; pass --agents claude, --agents codex or --agents claude,codex`
+	const says = `stop: nothing on this machine answers "Which agents do you use?", and there is no terminal to ask; pass --agents claude, --agents codex, --agents agy or --agents claude,codex,agy`
 	if err := Unasked(open[0]); err.Error() != says {
 		t.Errorf("a run without an agent says %v", err)
 	}

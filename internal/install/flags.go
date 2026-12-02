@@ -24,11 +24,12 @@ type Switch struct {
 // Flags are the flags of the questions, block by block.
 var Flags = []Flag{
 	{Name: "--keep", Takes: "yes|review|access", Help: "over an earlier install: keep its answers, review them, or change only how the panel is reached"},
-	{Name: "--agents", Takes: "AGENTS", Help: "the agents the panel runs: claude, codex, or both, joined by commas; again for more", Many: true},
+	{Name: "--agents", Takes: "AGENTS", Help: "the agents the panel runs, joined by commas: claude, codex, agy; again for more", Many: true},
 	{Name: "--install-docker", Takes: "yes|no", Help: "install docker with apt when it is missing"},
 	{Name: "--install-compose", Takes: "yes|no", Help: "install docker compose v2 with apt when it is missing"},
 	{Name: "--install-claude", Takes: "yes|no", Help: "install claude with Anthropic's native installer when it is chosen and missing"},
 	{Name: "--install-codex", Takes: "yes|no", Help: "install codex with OpenAI's install script when it is chosen and missing"},
+	{Name: "--install-agy", Takes: "yes|no", Help: "install agy with Google's install script when it is chosen and missing"},
 	{Name: "--install-tmux", Takes: "yes|no", Help: "install tmux with apt when it is missing"},
 	{Name: "--host", Takes: "NAME", Help: "what the panel calls this machine"},
 	{Name: "--home-session", Takes: "NAME", Help: "the name of the machine's own agent session"},
@@ -45,6 +46,7 @@ var Flags = []Flag{
 	{Name: "--claude-login", Takes: "[DIR=]now|later", Help: "sign in to an account that is not signed in, now or later", PerAccount: true},
 	{Name: "--codex", Takes: "PATH", Help: "what starts codex"},
 	{Name: "--codex-home", Takes: "DIR", Help: "a codex home the panel watches (CODEX_HOME); again for more", Many: true},
+	{Name: "--agy", Takes: "PATH", Help: "what starts agy"},
 	{Name: "--kit", Takes: "PARTS|+PART,-PART", Help: "the kit: a list is the whole kit, +part and -part change the suggested one"},
 	{Name: "--ts-authkey-file", Takes: "FILE", Help: "a file holding the one-time Tailscale auth key; the key never goes on the command line"},
 	{Name: "--ts-hostname", Takes: "NAME", Help: "the node's name in the tailnet"},

@@ -42,16 +42,18 @@ default, `<hostenv>` is the machine description,
 Smaller traces: the machine description `<hostenv>`, the secrets in the
 clone's `.env`, linger for your user, the executor's state in
 `<home>/.local/state/aacpanel` and `<home>/.local/state/aacpanel-stream`. Then
-what each agent you choose gets — claude, codex, or both; at least one. With
-claude: the question hook, the status line, the parts of the kit you choose
+what each agent you choose gets — claude, codex, agy, or several; at least one.
+With claude: the question hook, the status line, the parts of the kit you choose
 and `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` in the `settings.json` of every
 claude account, and the panel's MCP server in every account. With codex: the
 hooks codex runs as well in the `hooks.json` of every codex home, their trust
 and the panel's MCP server with the approvals of its tools in its
 `config.toml`, and the user units `aacpanel-codex-update.timer` and
 `aacpanel-codex-update.service`, which update the standalone codex every six
-hours. An agent no longer chosen on a later run is taken off the same way
-uninstall takes it.
+hours. With agy: the panel's MCP server in `~/.gemini/config/mcp_config.json`
+and the allow rules of its tools in `~/.gemini/antigravity-cli/settings.json`.
+An agent no longer chosen on a later run is taken off the same way uninstall
+takes it.
 
 On request, with the kit: the weekly cleanup of docker, the user units
 `aacpanel-docker-gc.timer` and `aacpanel-docker-gc.service`. Where an agent you
@@ -59,7 +61,8 @@ choose is not on the machine and you agree: the agent itself, by its vendor's
 installer, as you — claude by Anthropic's native installer, in
 `<home>/.local/bin/claude` and `<home>/.local/share/claude`; codex by OpenAI's
 install script, in `<home>/.codex/packages/standalone` with its link in
-`<home>/.local/bin/codex`.
+`<home>/.local/bin/codex`; agy by Google's install script, in
+`<home>/.local/bin/agy`.
 
 The installer's own: the manifest, the journals and the copies of the files it
 changed in `<install>`, and the Go it builds itself and the executor with in
@@ -103,9 +106,10 @@ sudo rights of your own, answer No at the root command: the run stops with the
 command for an administrator, and `./install.sh` goes on from there once it
 has run.
 
-**The agents.** The panel runs claude, codex, or both, and needs at least one.
-The first question is which: the ones found on the machine are checked, and over
-an earlier install the ones it wired; `--agents claude,codex` answers it.
+**The agents.** The panel runs claude, codex, agy, or several, and needs at
+least one. The first question is which: the ones found on the machine are
+checked, and over an earlier install the ones it wired; `--agents claude,codex`
+answers it.
 With nothing found and no terminal to ask, the run stops before it changes
 anything and names the flag. An agent left out has no questions, steps or
 checks of its own.
@@ -136,13 +140,33 @@ block it marks. It downloads with curl or wget: on a machine with neither, the
 root step installs curl with apt. `~/.codex`, which it makes, is wired in the
 same run.
 
+**agy**, Google's Antigravity CLI, is found where `AACP_AGY` of an earlier
+install names it, on `PATH`, or where Google's install script puts it,
+`~/.local/bin/agy`. On a machine without it, once agy is chosen, the installer
+offers to install it with that script, as the documentation of Antigravity
+gives it, as you and without root: it downloads
+`https://antigravity.google/cli/install.sh` itself and runs it with bash. The
+script downloads the build of the machine's platform, checks it against the
+SHA-512 sum the release names and puts it into `~/.local/bin/agy`; then it
+runs `agy install`, which puts `~/.local/bin` on `PATH` in `~/.bashrc` and
+`~/.profile` and takes an alias named `agy` out of them. The script takes no
+flag that turns that off. It downloads with curl or
+wget: on a machine with neither, the root step installs curl with apt. agy
+updates itself after. agy keeps its home in `~/.gemini`, one for the user, and
+it stands for the personal contour of the map. Its sign-in lives in the
+system's keyring, and nothing tells the installer whether agy has signed in
+short of a request to its model: the plan says that agy signs in on its first
+start.
+
 **The network.** The installer downloads the Go that `go.mod` names from
 `go.dev` (checked against the checksum `go.dev` publishes), the modules of the
 executor from `proxy.golang.org`, the images from Docker Hub, the packages
 with apt, and — where it installs claude — the native installer from
 `claude.ai`, which downloads claude from `downloads.claude.ai`; where it
 installs codex, the install script from `chatgpt.com`, which downloads codex
-from `releases.openai.com` or GitHub. Behind a proxy, the downloads of Go, of
+from `releases.openai.com` or GitHub; where it installs agy, the install script
+from `antigravity.google`, which downloads agy from Google's release server and
+`storage.googleapis.com`. Behind a proxy, the downloads of Go, of
 its modules and of the agents go through `HTTPS_PROXY`.
 
 **Decide where the panel is opened from.** This machine is always a way in.
@@ -407,7 +431,7 @@ A question with nothing to suggest — a domain, the Tailscale key, the agents
 on a machine with none — takes its flag even with `--yes`:
 
 ```
-stop: nothing on this machine answers "Which agents do you use?", and there is no terminal to ask; pass --agents claude, --agents codex or --agents claude,codex
+stop: nothing on this machine answers "Which agents do you use?", and there is no terminal to ask; pass --agents claude, --agents codex, --agents agy or --agents claude,codex,agy
 ```
  The plain view asks nothing of its own, and with a
 terminal at the input `--plain` still gives it to sudo, which asks for its
@@ -429,6 +453,7 @@ taken over only with `--adopt` next to `--yes`.
 | `--install-docker`, `--install-compose`, `--install-tmux` `yes\|no` | whether the root step installs what is missing with apt |
 | `--install-claude yes\|no` | claude is chosen and not installed: install it with Anthropic's native installer? |
 | `--install-codex yes\|no` | codex is chosen and not installed: install it with OpenAI's install script? |
+| `--install-agy yes\|no` | agy is chosen and not installed: install it with Google's install script? |
 | `--host NAME` | What does the panel call this machine? |
 | `--home-session NAME` | Name of the home session? |
 | `--projects-root DIR` | Where do your projects live? Again for more |
@@ -440,6 +465,7 @@ taken over only with `--adopt` next to `--yes`.
 | `--claude PATH` | What starts claude? |
 | `--codex PATH` | What starts codex, when its home or program is found? |
 | `--codex-home DIR` | Which codex homes does the panel watch? Again for more |
+| `--agy PATH` | What starts agy? |
 | `--account DIR` | Which claude accounts does the panel serve? Again for more |
 | `--transport stream\|tmux` | How are sessions kept? |
 | `--claude-login [DIR=]now\|later` | Sign in to an account now? |
@@ -531,13 +557,21 @@ A run started with `--ignore-user-config` reads no `config.toml` and gets the
 server only from its own command line:
 `-c 'mcp_servers.aacpanel.command="<home>/bin/aacpanel-exec"' -c 'mcp_servers.aacpanel.args=["-mcp"]'`.
 
+**agy.** agy reads the panel's server from `~/.gemini/config/mcp_config.json`
+and asks the person before every call of a tool of a server unless an allow
+rule of `~/.gemini/antigravity-cli/settings.json` lets it run. The installer
+puts the server there and the rules `mcp(aacpanel/<tool>)` of the tools codex
+approves (S12b). `/mcp` in agy shows the server as agy reads it, and
+`/permissions` the rules. The installer gives agy no hooks, and the panel does
+not start agy sessions.
+
 **`./install.sh check [--session]`** walks the chain the panel works through, a
 line a link: `/healthz` on the panel's address and on the local listener, the
 age of the collector's snapshot, `aacpanel-exec -list`, the executor's socket and
 whether the panel reaches it, the database under the application role, the
 containers, both units and linger, the socket of the questions, the wiring of
 every chosen agent — claude in every account, the hooks and the server of
-every codex home — the
+every codex home, the server and the allow rules in agy's home — the
 contours on the map, the tailnet node when there
 is one, and the timer of the docker cleanup when the kit holds it — a warning,
 not a break, when it is off. `--session` opens the test session
@@ -561,7 +595,7 @@ collector is restarted on the new tree. The report names the keys
 
 **`./install.sh uninstall`** takes back what the manifest lists, and nothing
 else, in the order that keeps the machine working to the end: the settings of
-the agents first, claude's and codex's, while the executor their hooks run is
+the agents first, claude's, codex's and agy's, while the executor their hooks run is
 there; your
 units; the executor;
 the stack with its images; the part as root in one sudo, with linger last of
@@ -590,7 +624,7 @@ goes only after you type the host name:
 host name typed. `--dry-run` shows the plan and what `root.sh` would run, and
 changes nothing. The installer's cache and the executor's go every time. What
 stays is named at the end with the command that removes it: the data you kept,
-apt packages, claude and codex from their vendors' installers, the docker group, linger that
+apt packages, claude, codex and agy from their vendors' installers, the docker group, linger that
 was on before, the tailnet node in its admin console, docker's build cache; and
 the clone itself is never touched. Without a manifest uninstall refuses and
 lists what the machine holds of the panel: an install by hand goes away as
@@ -689,6 +723,9 @@ move.
 | Claude settings | a `settings.json` does not parse; nothing was written to it | `python3 -m json.tool <file>` shows where |
 | Claude settings | `claude mcp add` failed | `claude --version`, and the lines above it |
 | Codex hooks and tools | `config.toml` names the hooks' trust or the server `aacpanel` in a line the installer does not edit; nothing was written | write the server as the tables `[mcp_servers.aacpanel]` and `[mcp_servers.aacpanel.tools.<tool>]`, or take it out, then `./install.sh` |
+| Install agy | `https://antigravity.google/cli/install.sh` did not download, or gave no installer script | the network or `HTTPS_PROXY` |
+| Install agy | Google's install script did not install agy | the lines above are its own: `curl -fsSL https://antigravity.google/cli/install.sh \| bash` runs it by hand, then `./install.sh` goes on |
+| Antigravity tools | `mcp_config.json` or `settings.json` of agy does not parse, or holds `mcpServers`, the server `aacpanel`, `permissions` or `permissions.allow` in another shape; neither file was written | `python3 -m json.tool <file>` shows where; fix it, then `./install.sh` |
 | Map | a contour of that name stands for another account | `--contour <dir>=<name>`, or rename it on the Profiles screen |
 | Check | a link of the chain is broken | the line under it says where to look |
 
@@ -774,7 +811,7 @@ uninstall removes only where it knows it for the panel's beyond doubt; and
 | python3 3.9 or newer | `python3 -V` | the collector will not start, the panel is blind |
 | Go of the version `go.mod` names | `go version` | the executor cannot be built |
 | git, openssl | `git --version`, `openssl version` | the secrets below are drawn by `openssl` |
-| an agent: claude or codex, at least one | `claude --version`, `codex --version` | there is nothing to show; S5a installs claude, S5b codex |
+| an agent: claude, codex or agy, at least one | `claude --version`, `codex --version`, `agy --version` | there is nothing to show; S5a installs claude, S5b codex, S5c agy |
 | a terminal | `command -v konsole` (or your own) | no windows onto sessions — the normal mode for a machine without graphics |
 
 On Debian and Ubuntu:
@@ -810,12 +847,13 @@ answer; or change only how the panel is reached. Its answers come from the
 `host.env`, the `.env` and the settings already there.
 
 **Agents** — asked first.
-- *Which agents do you use?* — claude, codex, or both, and at least one: the
-  ones found on the machine checked, and over an earlier install the ones it
-  wired, the settings of a claude account carrying the panel's hooks or a
-  codex home of `host.env` carrying its hooks or its server. A flag of an
-  agent's own questions — `--claude`, `--account`, `--codex`, `--codex-home`
-  and the like — checks it too. `--agents claude,codex`. An agent left out has
+- *Which agents do you use?* — claude, codex, agy, or several, and at least
+  one: the ones found on the machine checked, and over an earlier install the
+  ones it wired, the settings of a claude account carrying the panel's hooks, a
+  codex home of `host.env` carrying its hooks or its server, or agy's home
+  carrying its server or its rules. A flag of an agent's own questions —
+  `--claude`, `--account`, `--codex`, `--codex-home`, `--agy` and the like —
+  checks it too. `--agents claude,codex`. An agent left out has
   no questions, steps or checks; one an earlier install wired is taken off,
   its settings given back as uninstall gives them and the update timer of
   codex removed.
@@ -885,15 +923,20 @@ is a display; the locale always.
   watched all the same and gets them from the run after codex's first start in
   it — the plan and the report say so.
 
+- *What starts agy?* — the program `AACP_AGY` of an earlier install names, on
+  `PATH`, or `~/.local/bin/agy`. `AACP_AGY` in `host.env`, which only the
+  installer reads: the run after keeps a wrapper of your own.
+
 **Prerequisites** — asked only for what the check found missing, yes each:
 *docker is not installed. Install it with apt as part of the root step?*,
 *docker compose v2 is missing…*, *tmux is missing. Install it?* — the packages
 of S4; and for an agent chosen and missing, *claude is not installed. Install
 it with Anthropic's native installer?* — S5a — and *codex is not installed.
-Install it with OpenAI's install script?* — S5b — each with curl among the
+Install it with OpenAI's install script?* — S5b — and *agy is not installed.
+Install it with Google's install script?* — S5c — each with curl among the
 packages of S4 on a machine with neither curl nor wget, and then *What starts
-claude?* suggests `~/.local/bin/claude` and *What starts codex?*
-`~/.local/bin/codex`. A no stops the run with the command that installs it by
+claude?* suggests `~/.local/bin/claude`, *What starts codex?*
+`~/.local/bin/codex` and *What starts agy?* `~/.local/bin/agy`. A no stops the run with the command that installs it by
 hand.
 
 **Kit** — *What goes into this install?* The parts and what each puts where:
@@ -902,7 +945,7 @@ hand.
 |---|---|---|
 | Question relay | always | the `PreToolUse` hook on `AskUserQuestion`, `aacpanel-exec hook ask-hook` |
 | Limits snapshot | always | the status line, `aacpanel-exec statusline`, before yours |
-| Panel tools | always | the MCP server `aacpanel` with allow rules for the checklist, the role, publishing and deleting a brief, the call to the person, the notepad of secrets, requests, readiness and the session's own close, the list, the stop and the log of its observers, and its alarms — a letter, opening a session and starting an observer still ask, and so does the restart without Self-restart; `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` in the `env` of the settings, so that a session started by hand keeps the server's word whole; in every codex home, the server and the approval of the same tools (S12a); answered briefs of the directory are named at the handshake |
+| Panel tools | always | the MCP server `aacpanel` with allow rules for the checklist, the role, publishing and deleting a brief, the call to the person, the notepad of secrets, requests, readiness and the session's own close, the list, the stop and the log of its observers, and its alarms — a letter, opening a session and starting an observer still ask, and so does the restart without Self-restart; `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` in the `env` of the settings, so that a session started by hand keeps the server's word whole; in every codex home, the server and the approval of the same tools (S12a); in agy's home, the server and the allow rules of the same tools (S12b); answered briefs of the directory are named at the handshake |
 | Page copies | yes | the `PostToolUse` hook on `Artifact`, `aacpanel-exec hook artifact-copy` |
 | Context cap | on the project map | the service coordinates saving and restarting; no hook is installed |
 | Checklist nudge | yes | the `Stop` hook, `aacpanel-exec hook checklist-reminder` |
@@ -1176,6 +1219,34 @@ yes. As the user, never as root, and without npm.
   removes what the script put there — OpenAI documents no removal of its own —
   and the block the script marks `# >>> Codex installer >>>` in the profile of
   your shell, where it added `~/.local/bin` to `PATH`, is yours to take out.
+
+## S5c. `agy-install` — Install agy
+
+Only on a machine without agy, with agy chosen, and only with the person's
+yes. As the user, never as root.
+
+- **Done when** `<agy> --version` answers, `<agy>` being the answer to
+  *What starts agy?* — `~/.local/bin/agy` for the install script.
+- **Do.** Google's install script, as the documentation of Antigravity gives
+  it:
+
+  ```bash
+  curl -fsSL https://antigravity.google/cli/install.sh | bash
+  ```
+
+  The installer fetches the same script with its own HTTP client and runs
+  `bash <install>/agy-install.sh`, then deletes the file. The script downloads
+  the build of the machine's platform, checks it against the SHA-512 sum the
+  release names, puts it into `~/.local/bin/agy` and runs `agy install`, which
+  puts `~/.local/bin` on `PATH` in the profile of your shell; the script takes
+  no flag that turns that off. It needs curl or wget: on a machine with
+  neither, S4 installs curl first. agy updates itself after.
+- **Check.** `~/.local/bin/agy --version` prints a version.
+- **Manifest.** `agy-install	pkg	agy	by-installer native`, before the
+  script runs. Uninstall names it and leaves it: `rm -f ~/.local/bin/agy`
+  removes what the script put there — Google documents no removal of its own
+  — and what `agy install` wrote into the profile of your shell is yours to
+  take out.
 
 ## S6. `envfile` — Panel settings
 
@@ -1823,6 +1894,60 @@ line — with the line named.
   there since; a `hooks.json` or a `config.toml` the installer made and that
   holds nothing else goes.
 
+## S12b. `agy` — Antigravity tools
+
+Only with agy chosen. agy keeps its home in `~/.gemini`, one for the user, and
+nothing moves it. It reads the MCP servers of every project from
+`~/.gemini/config/mcp_config.json` — a file it makes empty, with no command to
+add a server — and asks the person before every call of a tool of a server
+unless an allow rule of `~/.gemini/antigravity-cli/settings.json` lets it run.
+The installer puts the panel's server into the first:
+
+```json
+{
+  "mcpServers": {
+    "aacpanel": {
+      "command": "<home>/bin/aacpanel-exec",
+      "args": ["-mcp"],
+      "env": {"AACP_STATE_DIR": "<state>"}
+    }
+  }
+}
+```
+
+— `env` only for a state directory other than `/var/lib/aacpanel` — and into
+`permissions.allow` of the second the rule `mcp(aacpanel/<tool>)` of every tool
+codex approves in S12a, after the rules of your own. A server of the name
+already there is the panel's: its `command`, `args` and `env` are put in place
+where they stand, its other keys stay. Both files are edited as JSON keeping
+the order of their keys, a file that needs nothing is not rewritten, an empty
+or absent file is an empty object, and `settings.json` stays readable only by
+you (`0600`), as agy writes it. A file that does not parse, or holds
+`mcpServers`, the server, `permissions` or `permissions.allow` in another shape,
+stops the step, and neither file is written. The directories of the home the
+step makes are its own.
+
+- **Done when** `mcp_config.json` holds the server and `settings.json` the
+  rules, as above.
+- **Check.** Verify and `./install.sh check` read both files. Signing in cannot
+  be checked: agy keeps its sign-in in the system's keyring, and only a request
+  to its model tells — the plan says that agy signs in on its first start.
+
+  ```bash
+  jq '.mcpServers.aacpanel' ~/.gemini/config/mcp_config.json
+  jq '[.permissions.allow[] | select(startswith("mcp(aacpanel/"))] | length' ~/.gemini/antigravity-cli/settings.json
+  ./install.sh check
+  ```
+
+- **Manifest.** `agy	agymcp	<home>/.gemini/config/mcp_config.json	orig=<copy>`
+  and `agy	agyallow	<home>/.gemini/antigravity-cli/settings.json	orig=<copy>`,
+  `created` for a file that was not there, and `agy	dir	<dir>	created` for a
+  directory of the home the step made. Uninstall, and a run that leaves agy out,
+  take the server and the rules out, whatever agy wrote there since; a file
+  that, without them, reads as it read before the installer gets the copy kept
+  aside back byte for byte, a file the installer made that holds nothing else
+  goes, and so does a directory it made once nothing else lives in it.
+
 ## S13. `map` — Map
 
 The first contours, a group and its projects, through the panel's local
@@ -1972,7 +2097,10 @@ missing MCP server fails to connect at every session start.
    same hooks of `hooks.json`, their `[hooks.state."…/hooks.json:…"]` tables in
    `config.toml` — the trust of a hook of yours that moves up in `hooks.json`
    goes with it to its new place — and `[mcp_servers.aacpanel]` with every
-   `[mcp_servers.aacpanel.…]` table under it.
+   `[mcp_servers.aacpanel.…]` table under it. In agy's home: the server
+   `aacpanel` of `~/.gemini/config/mcp_config.json` and the rules
+   `mcp(aacpanel/…)` of `permissions.allow` in
+   `~/.gemini/antigravity-cli/settings.json`.
    Then `claude mcp remove aacpanel -s user` in every account that has the
    server, or each session there starts with a server that fails to connect.
 2. The units and the executor:
@@ -2009,6 +2137,7 @@ The rest is data, one thing at a time and with the person's word:
 - `sudo loginctl disable-linger "$USER"`, unless something else of yours needs
   user units without a login;
 - claude, where the native installer put it for the panel and nothing else of
-  yours uses it: `rm -f ~/.local/bin/claude && rm -rf ~/.local/share/claude`.
+  yours uses it: `rm -f ~/.local/bin/claude && rm -rf ~/.local/share/claude`;
+  agy, where Google's install script put it: `rm -f ~/.local/bin/agy`.
 
 Delete the clone only after step 1.

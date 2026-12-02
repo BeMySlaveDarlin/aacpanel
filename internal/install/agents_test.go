@@ -95,7 +95,7 @@ func TestAnAgentJoinsTheQuestionsStepsAndPlan(t *testing.T) {
 	if at < 0 || at+1 >= len(findings) || findings[at+1].Text != "stub here" {
 		t.Errorf("the check of the machine does not find the agent after claude: %v", findings)
 	}
-	if got := runBlocks(); !slices.Equal(got, []BlockID{BlockG, BlockP, BlockA, BlockB, BlockC, BlockL, BlockX, "S", BlockK, BlockD, BlockT, BlockF, BlockM}) {
+	if got := runBlocks(); !slices.Equal(got, []BlockID{BlockG, BlockP, BlockA, BlockB, BlockC, BlockL, BlockX, BlockY, "S", BlockK, BlockD, BlockT, BlockF, BlockM}) {
 		t.Errorf("the blocks of a run are %q", got)
 	}
 	if BlockID("S").Title() != "Stub" || blockOf("stub") != "S" {
@@ -199,7 +199,8 @@ func TestAnAgentJoinsTheCheckAdoptionAndUninstall(t *testing.T) {
 	if err := g.do(rm.Steps()[0]); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"· the manifest holds no claude settings", "· the manifest holds no codex settings", "✓ stub unwired"}; !slices.Equal(*lines, want) {
+	if want := []string{"· the manifest holds no claude settings", "· the manifest holds no codex settings",
+		"· the manifest holds no agy settings", "✓ stub unwired"}; !slices.Equal(*lines, want) {
 		t.Errorf("uninstall said %q, want %q", *lines, want)
 	}
 }

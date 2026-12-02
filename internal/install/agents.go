@@ -16,8 +16,8 @@ import (
 // agent is a program whose sessions the panel runs, as the installer knows
 // it: where the check finds it, what a run asks of it, the steps that put
 // it and the panel into its homes, and what the plan, the check and the
-// removal say of it. claude and codex are two of them; another is one more
-// value in agents, and the code that walks agents names none of them.
+// removal say of it. claude, codex and agy are three of them; another is one
+// more value in agents, and the code that walks agents names none of them.
 //
 // A run serves the agents the person chose and no other: an agent left out
 // has no questions, steps or lines of its own, and its wiring of an earlier
@@ -72,7 +72,7 @@ type agent interface {
 
 // agents are the agents the installer serves, in the order of their steps
 // and of their lines everywhere.
-var agents = []agent{claudeAgent{}, codexAgent{}}
+var agents = []agent{claudeAgent{}, codexAgent{}, agyAgent{}}
 
 // stage is where the steps of the agents, and their lines in the plan,
 // stand among the run's own.

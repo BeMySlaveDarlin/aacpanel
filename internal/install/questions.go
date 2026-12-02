@@ -23,6 +23,7 @@ const (
 	BlockC BlockID = "C" // claude
 	BlockL BlockID = "L" // signing in to the accounts that are not
 	BlockX BlockID = "X" // codex, when installed
+	BlockY BlockID = "Y" // agy, when installed
 	BlockK BlockID = "K" // the kit
 	BlockD BlockID = "D" // the ways in the kit checked
 	BlockT BlockID = "T" // whether to tune the rare settings

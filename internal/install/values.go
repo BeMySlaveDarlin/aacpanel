@@ -58,6 +58,9 @@ func (s *Survey) HostEnv() []Var {
 	if c := s.valueOr("codex", ""); c != "" {
 		out = append(out, Var{Key: "AACP_CODEX", Value: c})
 	}
+	if c := s.valueOr("agy", ""); c != "" {
+		out = append(out, Var{Key: agyEnv, Value: c})
+	}
 	if g, ok := s.Value("codexhomes"); ok {
 		out = append(out, Var{Key: contours.CodexHomesEnv, Value: strings.Join(split(g.Value), ":")})
 	}

@@ -368,7 +368,7 @@ func TestEveryQuestionHasAFlag(t *testing.T) {
 	m.Files[clone+"/.env"] = "AACP_RP_ID=old.example.org\nAACP_DB_PASSWORD=x\n"
 	r := &Run{Answers: map[string]string{
 		"--kit": "+tailscale,+lan,+domain", "--more": yes, "--domain": "panel.example.org",
-		"--account": home + "/.claude," + home + "/.claude-work", "--agents": "claude,codex",
+		"--account": home + "/.claude," + home + "/.claude-work", "--agents": "claude,codex,agy",
 	}}
 	s := survey(m, r)
 	s.Keep(Given{Value: "review"})
@@ -394,7 +394,7 @@ func TestEveryQuestionHasAFlag(t *testing.T) {
 			s.Set(q, q.Default, "test")
 		}
 	}
-	for _, id := range []string{"agents", "pkg:tmux", "pkg:claude", "pkg:codex", "pkg:docker", "login:" + home + "/.claude-work",
+	for _, id := range []string{"agents", "pkg:tmux", "pkg:claude", "pkg:codex", "pkg:agy", "agy", "pkg:docker", "login:" + home + "/.claude-work",
 		"codexhomes", "tskey", "lancert", "domain", "bind", "passkey", "term", "probes", "contour:" + home + "/.claude-work", "projects"} {
 		if _, ok := s.given[id]; !ok {
 			t.Errorf("the walk never met %s: the test no longer covers every question", id)
