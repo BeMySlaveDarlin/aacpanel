@@ -241,6 +241,21 @@ func TestAnEarlierInstallSetsTheMode(t *testing.T) {
 	}
 }
 
+// An install of another clone has its .env in that clone: the volume of its
+// database without a password here is the same finding, and the check says
+// it once, as the other clone.
+func TestAnotherClonesInstallStopsOnce(t *testing.T) {
+	volumes := key("docker", "volume", "ls", "--format", "{{.Name}}")
+	m := healthy()
+	m.Files["/var/lib/aacpanel/host.env"] = "AACP_REPO=/srv/aacpanel\n"
+	m.Cmds[volumes] = ok("aacpanel_aacpanel-db\n")
+	in := Inspect(m, clone)
+	want := "stop: /var/lib/aacpanel/host.env names another clone (/srv/aacpanel): run the installer from there or change AACP_REPO."
+	if stops := stopsOf(in); len(stops) != 1 || stops[0] != want {
+		t.Errorf("the check stopped with %q, want only %q", stops, want)
+	}
+}
+
 func TestVersionsCompareByTheirNumbers(t *testing.T) {
 	for _, c := range []struct {
 		a, b  string

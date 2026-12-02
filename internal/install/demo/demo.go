@@ -10,7 +10,6 @@ package demo
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"aacpanel/internal/install"
@@ -32,8 +31,8 @@ type Options struct {
 // took is how long a step of the demo takes before --speed.
 const took = 1500 * time.Millisecond
 
-// errNoFile is the answer to "Save the plan to a file".
-var errNoFile = errors.New("the demo writes no file; a real run saves the plan into the installer's directory")
+// noFile is the answer to "Save the plan to a file".
+const noFile view.Unsaved = "the demo writes no file; a real run saves the plan into the installer's directory"
 
 // Run plays the demo in the terminal and returns its exit status.
 func Run(opt Options) (int, error) {
@@ -50,7 +49,7 @@ func screen(opt Options, now time.Time) view.PlanOptions {
 		Survey: func(in install.Inspection) *install.Survey {
 			return install.NewSurvey(m, in, &install.Run{}, now)
 		},
-		Save: func(string) (string, error) { return "", errNoFile },
+		Save: func(string) (string, error) { return "", noFile },
 		Begin: func(s *install.Survey) (*install.Run, []*install.Step, error) {
 			return &install.Run{}, standIns((&install.Install{S: s, M: m}).Steps(), opt), nil
 		},

@@ -168,6 +168,16 @@ func TestTheSecondCtrlCEndsTheStepAtWork(t *testing.T) {
 	}
 }
 
+// TestTheDemoSavesNoPlan: the save of the demo is a run that writes no file
+// by design, which the screen says without the mark of a failure.
+func TestTheDemoSavesNoPlan(t *testing.T) {
+	where, err := screen(Options{}, now).Save("plan")
+	var unsaved view.Unsaved
+	if where != "" || !errors.As(err, &unsaved) {
+		t.Errorf("the demo saved into %q with %v", where, err)
+	}
+}
+
 // TestTheDemoRunsToTheReport goes the whole way through the installer's own
 // view, in its plain form, which needs no terminal and asks nothing: the
 // check of the made-up machine, the answers, the plan, the steps of the demo

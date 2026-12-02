@@ -358,30 +358,41 @@ func (in *Install) migrateMoves(from, to panelLayout) (moving []layoutMove, stay
 
 func (in *Install) migratePlanStep(from, to panelLayout) *Step {
 	return &Step{ID: migrateStep + "-plan", Title: "The move", Verify: func(r *Run) error {
-		moving, staying := in.migrateMoves(from, to)
-		r.Say(Note, "directories, as you: "+in.short(to.Root)+" and its configuration, private to you")
-		for _, m := range moves(from, to) {
-			if why, ok := staying[m.Thing]; ok {
-				r.Say(Note, m.Thing+": "+why)
-			}
-		}
-		for _, m := range moving {
-			r.Say(Note, m.Thing+": "+in.short(m.From)+" → "+in.short(m.To)+", a link left at "+in.short(m.From)+" until migrate finish")
-			for _, c := range m.Refs {
-				who := "as you"
-				if c.Target == filepath.Base(collectorUnitPath) {
-					who = "as root, one sudo"
-				}
-				r.Say(Note, "  "+in.refName(c)+" → "+keyValue(c.To)+" ("+who+")")
-			}
-		}
-		r.Say(Note, "the layout marker "+in.short(to.Marker)+", last")
-		r.Say(Note, "restarted: "+execService+", the container aacpanel (the .env mounts the new place), "+in.agent()+" (sudo)")
-		for _, p := range in.foreign(moving) {
-			r.Say(Note, "stays, not the panel's: "+in.short(p))
+		for _, line := range in.migratePlan(from, to) {
+			r.Say(Note, line)
 		}
 		return nil
 	}}
+}
+
+// migratePlan is what a move does, a line a piece: migrate plan says it,
+// and so does the plan of a run that moves after its steps. A line that
+// starts with two spaces is a reference the piece above it rewrites.
+func (in *Install) migratePlan(from, to panelLayout) []string {
+	moving, staying := in.migrateMoves(from, to)
+	out := []string{"directories, as you: " + in.short(to.Root) + " and its configuration, private to you"}
+	for _, m := range moves(from, to) {
+		if why, ok := staying[m.Thing]; ok {
+			out = append(out, m.Thing+": "+why)
+		}
+	}
+	for _, m := range moving {
+		out = append(out, m.Thing+": "+in.short(m.From)+" → "+in.short(m.To)+", a link left at "+in.short(m.From)+" until migrate finish")
+		for _, c := range m.Refs {
+			who := "as you"
+			if c.Target == filepath.Base(collectorUnitPath) {
+				who = "as root, one sudo"
+			}
+			out = append(out, "  "+in.refName(c)+" → "+keyValue(c.To)+" ("+who+")")
+		}
+	}
+	out = append(out,
+		"the layout marker "+in.short(to.Marker)+", last",
+		"restarted: "+execService+", the container aacpanel (the .env mounts the new place), "+in.agent()+" (sudo)")
+	for _, p := range in.foreign(moving) {
+		out = append(out, "stays, not the panel's: "+in.short(p))
+	}
+	return out
 }
 
 func (in *Install) refName(c refChange) string {

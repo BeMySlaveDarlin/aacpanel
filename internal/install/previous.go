@@ -12,15 +12,18 @@ import (
 // previous finds what an earlier install left and so the mode of the run: the
 // manifest makes it an upgrade, traces without one an install by hand to
 // adopt, nothing a fresh install. Two traces stop the run instead: a
-// database volume whose password is gone, and a machine description that
-// belongs to another clone.
+// machine description that belongs to another clone, and a database volume
+// whose password is gone — said only of an install of this clone, since
+// the .env of another clone's install is in that clone.
 func (c *checker) previous() {
 	stops := len(c.out)
 
 	hostEnv := c.f.hostEnvPath(c.m.Env, c.f.StateDir)
+	foreign := false
 	if raw, err := c.m.ReadFile(hostEnv); err == nil {
 		c.f.Traces = append(c.f.Traces, hostEnv)
 		if repo := hostcfg.Parse(raw)[hostcfg.RepoEnv]; repo != "" && !c.same(repo, c.f.Clone) {
+			foreign = true
 			c.add(Stop, "stop: %s names another clone (%s): run the installer from there or change AACP_REPO.",
 				hostEnv, repo)
 		}
@@ -52,7 +55,7 @@ func (c *checker) previous() {
 		if out, err := c.dockerRun("volume", "ls", "--format", "{{.Name}}"); err == nil &&
 			slices.Contains(strings.Fields(out), DBVolume) {
 			c.f.Traces = append(c.f.Traces, "volume "+DBVolume)
-			if envErr != nil || hostcfg.Parse(env)["AACP_DB_PASSWORD"] == "" {
+			if !foreign && (envErr != nil || hostcfg.Parse(env)["AACP_DB_PASSWORD"] == "") {
 				c.add(Stop, "stop: the database volume %s exists, but the .env with its password is missing. "+
 					"Put back the .env of that install, or delete the volume with everything in it "+
 					"(docker volume rm %s: the map, the journal, the enrolled devices) and run again.",

@@ -36,7 +36,8 @@ type PlanOptions struct {
 	// check.
 	Survey func(install.Inspection) *install.Survey
 	// Save writes the plan to a file when the person asks for it, and says
-	// where it went.
+	// where it went. An Unsaved error is a run that writes no file by
+	// design: the screen says why, and the run ends well.
 	Save func(text string) (string, error)
 	// Begin opens the run of the plan once it is approved: install has
 	// one, plan stops at the plan. Yes is --yes, which approves it without
@@ -570,6 +571,12 @@ func (m *planModel) onProceed(out ui.Outcome) {
 	}
 }
 
+// Unsaved is the answer of a Save that writes no file by design, as the
+// demo's: not a failure, so it carries no mark.
+type Unsaved string
+
+func (u Unsaved) Error() string { return string(u) }
+
 func (m *planModel) save() {
 	w := m.width()
 	if m.o.Save == nil {
@@ -577,6 +584,12 @@ func (m *planModel) save() {
 		return
 	}
 	where, err := m.o.Save(ui.Strip(planFrame(m.t, m.s, PlainWidth)) + "\n")
+	var unsaved Unsaved
+	if errors.As(err, &unsaved) {
+		m.say(m.t.Entry(ui.Plain, "Plan not saved", []string{string(unsaved)}, w))
+		m.end(0)
+		return
+	}
 	if err != nil {
 		m.say(m.t.Entry(ui.Bad, "Plan not saved", []string{m.t.Result(ui.Fail, err.Error())}, w))
 		m.end(1)

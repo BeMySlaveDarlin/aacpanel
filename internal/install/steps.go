@@ -73,7 +73,7 @@ func (in *Install) Steps() []*Step {
 	steps = append(steps, in.collectorStep(), in.CheckStep(), in.SessionStep(), in.EnrollStep())
 	// The move the person chose comes after the run's own steps, on an
 	// install that works.
-	if in.S.valueOr("move", "") == yes && in.layout().Marker == "" {
+	if in.S.movesAfter() {
 		steps = append(steps, in.migrateApplySteps(in.layoutAt(0), in.layoutAt(1))...)
 	}
 	return steps

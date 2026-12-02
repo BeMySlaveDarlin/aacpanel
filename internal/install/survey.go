@@ -434,7 +434,7 @@ func blockOf(id string) BlockID {
 	switch name {
 	case "pkg":
 		return BlockP
-	case "host", "home", "roots", "state":
+	case "host", "home", "roots", "state", "move":
 		return BlockA
 	case "terminal", "auto", "display", "locale":
 		return BlockB

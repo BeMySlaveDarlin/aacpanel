@@ -403,6 +403,32 @@ func (s *Survey) moveQuestion() (Question, bool) {
 	}, true
 }
 
+// movesAfter tells whether the run moves the configuration after its
+// steps: the person said yes to the move of an install at the places of
+// layout 0.
+func (s *Survey) movesAfter() bool {
+	return s.valueOr("move", "") == yes && s.layout().Marker == ""
+}
+
+// movePlan is the move a run makes after its steps, in the plan the way
+// migrate plan says it.
+func (s *Survey) movePlan() []PlanRow {
+	if !s.movesAfter() {
+		return nil
+	}
+	in := &Install{S: s, M: s.m}
+	from, to := in.layoutAt(0), in.layoutAt(1)
+	rows := []PlanRow{{Text: "After the steps — the move into " + s.Facts.Short(to.Root), Head: true}}
+	for _, line := range in.migratePlan(from, to) {
+		if ref, ok := strings.CutPrefix(line, "  "); ok {
+			rows = append(rows, PlanRow{Text: "      " + ref})
+			continue
+		}
+		rows = append(rows, planLine(line, ""))
+	}
+	return rows
+}
+
 // moveReminder is the line of the report of a run that leaves the
 // configuration at the places of layout 0.
 func (in *Install) moveReminder() string {

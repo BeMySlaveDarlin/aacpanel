@@ -219,7 +219,7 @@ run before the first change, with the command that fixes it.
 | container names `aacpanel`, `aacpanel-db`, `aacpanel-socket-proxy`, `aacpanel-tailscale` | `docker ps -a` and their compose project | taken by another project: stop |
 | room | free space under docker's root and the state directory, `MemTotal` | under 3 GB for docker, under 1 GB for the state, under 2 GB of memory: stop; under 5 GB and 4 GB: a warning |
 | the network | `registry-1.docker.io`, `proxy.golang.org` | a warning only |
-| an earlier install | the manifest, the machine description, the `.env`, the units, the containers, the database volume | a manifest makes the run an update, traces without one an install by hand to take over. The database volume without the `.env` that holds its password: stop. A `host.env` that names another clone: stop |
+| an earlier install | the manifest, the machine description, the `.env`, the units, the containers, the database volume | a manifest makes the run an update, traces without one an install by hand to take over. A `host.env` that names another clone: stop. The database volume without the `.env` that holds its password: stop — said of an install of this clone only, since another clone's `.env` is in that clone |
 
 ## How it looks
 
@@ -889,7 +889,8 @@ answer; or change only how the panel is reached. Its answers come from the
   install made before the panel's configuration directory: Not now, kept in
   `host.env` as `AACP_CONFIG_MOVE=later`, after which each update's report
   names `./install.sh migrate plan`; Yes runs `migrate apply` after the steps
-  of the run. `--move-config yes|later`.
+  of the run, and the plan lists the move last, in the lines of
+  `migrate plan`. `--move-config yes|later`.
 
 **Session windows** — the terminal, the start and the display only where there
 is a display; the locale always.

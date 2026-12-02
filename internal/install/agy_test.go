@@ -406,6 +406,55 @@ func TestAgyHooksFollowTheKit(t *testing.T) {
 	}
 }
 
+// rowsUnder are the texts of the plan under the heading that starts with
+// head, up to the next heading.
+func rowsUnder(rows []PlanRow, head string) (heading string, under []string) {
+	for i, r := range rows {
+		if !r.Head || !strings.HasPrefix(r.Text, head) {
+			continue
+		}
+		for _, u := range rows[i+1:] {
+			if u.Head {
+				break
+			}
+			under = append(under, u.Text)
+		}
+		return r.Text, under
+	}
+	return "", nil
+}
+
+// TestThePlanNamesAgysOwnDirectory: the plan names agy's settings by agy's
+// own directory of each profile, and the answer of the profiles reads agy's
+// own as its .gemini rather than the whole home; the panel's tools agy runs
+// without asking are said in the words codex's are.
+func TestThePlanNamesAgysOwnDirectory(t *testing.T) {
+	g := agyRig(t, answer("--agents", "codex,agy"), homeFile(".codex/config.toml", ""))
+	rows := g.in.S.Plan()
+	approved := count(len(toolset.CodexAllowed()), "tool") + " approved"
+	heading, agy := rowsUnder(rows, "In agy settings")
+	if heading != "In agy settings — ~/.gemini" {
+		t.Errorf("the heading of agy's settings is %q", heading)
+	}
+	_, codex := rowsUnder(rows, "In codex settings")
+	for name, under := range map[string][]string{"agy": agy, "codex": codex} {
+		if text := strings.Join(under, "\n"); !strings.Contains(text, approved) || strings.Contains(text, "allow rule") {
+			t.Errorf("the plan of %s does not say %q:\n%s", name, approved, text)
+		}
+	}
+	if values := planText(g.in.S); !strings.Contains(values, "profiles ~/.gemini (") {
+		t.Errorf("the values do not name agy's own profile by its .gemini:\n%s", values)
+	}
+
+	two := agyRig(t, answer("--agents", "agy"), answer("--agy-home", "~,~/.gemini-profiles/work"))
+	if heading, _ := rowsUnder(two.in.S.Plan(), "In agy settings"); heading != "In agy settings — ~/.gemini, ~/.gemini-profiles/work/.gemini" {
+		t.Errorf("the heading of two profiles is %q", heading)
+	}
+	if values := planText(two.in.S); !strings.Contains(values, "profiles ~/.gemini, ~/.gemini-profiles/work (") {
+		t.Errorf("the values do not name a profile by its directory:\n%s", values)
+	}
+}
+
 // TestAgyProfilesAreAskedAndWritten: the profiles of agy are asked with agy
 // — the home itself and every profile ~/.gemini-profiles holds, or the ones
 // host.env lists — and the answer goes into host.env, joined by colons.

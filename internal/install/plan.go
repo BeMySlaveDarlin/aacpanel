@@ -72,6 +72,7 @@ func (s *Survey) Plan() []PlanRow {
 	}
 	rows = append(rows, s.mapRows()...)
 	rows = append(rows, s.agentPlan(stageWire)...)
+	rows = append(rows, s.movePlan()...)
 
 	rows = append(rows, PlanRow{Text: "Values", Head: true})
 	for _, line := range s.values() {
@@ -201,6 +202,7 @@ func (s *Survey) values() []string {
 	}
 	add(s.shown("host", "host "), s.shown("home", "home session "))
 	add(s.shown("state", "state "), s.shown("roots", "projects under "))
+	add(s.shown("move", "move into "+f.Short(f.layoutAt(1, s.m.Env, s.StateDir()).Root)+": "))
 	if g, ok := s.Value("terminal"); ok && g.Value != "" {
 		line := "windows " + g.Value + s.src(g) + " on " + s.shown("display", "")
 		if s.valueOr("auto", yes) == yes {

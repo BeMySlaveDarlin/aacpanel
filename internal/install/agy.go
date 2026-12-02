@@ -124,22 +124,43 @@ func (agyAgent) plan(s *Survey, at stage) []PlanRow {
 	case at != stageWire:
 		return nil
 	}
-	var files []string
+	var dirs []string
 	var made []PlanRow
 	for _, p := range s.agyHomes() {
-		files = append(files, s.Facts.Short(agyMCPFile(p)), s.Facts.Short(agySettingsFile(p)), s.Facts.Short(agyHooksFile(p)))
+		dirs = append(dirs, s.Facts.Short(agyHome(p)))
 		if _, err := s.m.Stat(p); err != nil {
 			made = append(made, planLine("the profile "+s.Facts.Short(p)+", a shadow of your home", TagNew))
 		}
 	}
+	// The heading names agy's directory in each profile, the lines under it
+	// the files there: three full paths a profile do not fit a line.
+	rel := func(file func(string) string) string {
+		r, _ := filepath.Rel(agyHome(""), file(""))
+		return r
+	}
 	return append([]PlanRow{
-		{Text: "In agy settings — " + strings.Join(files, ", "), Head: true},
-		{Text: "  · MCP server · " + count(len(agyRules()), "allow rule") + " · " + count(len(agyHooks(s.Has)), "hook")},
+		{Text: "In agy settings — " + strings.Join(dirs, ", "), Head: true},
+		{Text: "  · MCP server in " + rel(agyMCPFile)},
+		{Text: "  · " + count(len(agyRules()), "tool") + " approved in " + rel(agySettingsFile)},
+		{Text: "  · " + count(len(agyHooks(s.Has)), "hook") + " in " + rel(agyHooksFile)},
 	}, made...)
 }
 
+// values name agy's own profile by its .gemini: the profile is the home, and
+// "~" reads as the whole of it.
 func (agyAgent) values(s *Survey) [][]string {
-	return [][]string{{s.shown("agy", "agy "), s.shown("agyhomes", "profiles ")}}
+	profiles := ""
+	if g, ok := s.Value("agyhomes"); ok {
+		var dirs []string
+		for _, p := range s.agyHomes() {
+			if p == s.Facts.Account.Home {
+				p = agyHome(p)
+			}
+			dirs = append(dirs, s.Facts.Short(p))
+		}
+		profiles = "profiles " + strings.Join(dirs, ", ") + s.src(g)
+	}
+	return [][]string{{s.shown("agy", "agy "), profiles}}
 }
 
 // mind says how agy signs in: nothing on the machine tells whether it has,

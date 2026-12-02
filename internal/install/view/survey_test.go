@@ -349,6 +349,18 @@ func TestTheProceedQuestion(t *testing.T) {
 	}
 }
 
+// TestASaveThatWritesNoFileIsNoFailure: a run that writes no file by design
+// says why under the save, without the mark of a failure, and ends well.
+func TestASaveThatWritesNoFileIsNoFailure(t *testing.T) {
+	s := asked(desktop(), &install.Run{Yes: true}, fresh(), 80)
+	s.m.o.Save = func(string) (string, error) { return "", Unsaved("this run writes no file") }
+	s.send(press("3"))
+	last := ui.Strip(s.feed[len(s.feed)-1])
+	if !s.quit || s.m.status != 0 || !strings.Contains(last, "this run writes no file") || strings.Contains(last, string(ui.Fail)) {
+		t.Errorf("save: quit %v, status %d, said:\n%s", s.quit, s.m.status, last)
+	}
+}
+
 func TestCoresOnTheScreen(t *testing.T) {
 	for _, width := range []int{80, 60} {
 		for _, atom := range []string{"", "4-7"} {

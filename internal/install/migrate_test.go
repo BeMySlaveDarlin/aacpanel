@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -455,6 +456,72 @@ func moveAsked(s *Survey) (Question, bool) {
 		}
 	}
 	return Question{}, false
+}
+
+// TestThePlanSaysTheMove: the answer to the move is among the values of the
+// plan, with where it came from; yes puts the move into the plan after
+// everything the steps do, in the lines migrate plan says, and not now puts
+// none. An install in the panel's root has neither, whatever the flag says.
+func TestThePlanSaysTheMove(t *testing.T) {
+	g := newMoveRig(t)
+	s := g.in.S
+	root := g.in.short(g.to.Root)
+	if plan := planText(s); !strings.Contains(plan, "move into "+root+": Not now (") || strings.Contains(plan, "After the steps") {
+		t.Errorf("the plan of not now:\n%s", plan)
+	}
+
+	q, _ := moveAsked(s)
+	s.Set(q, yes, s.Source(q, yes))
+	rows := s.Plan()
+	plan := planText(s)
+	if !strings.Contains(plan, "move into "+root+": Yes, after this run") {
+		t.Errorf("the values do not say yes to the move:\n%s", plan)
+	}
+	heading, under := rowsUnder(rows, "After the steps — the move into "+root)
+	if heading == "" {
+		t.Fatalf("the plan of yes has no move:\n%s", plan)
+	}
+	settings, move, values := -1, -1, -1
+	for i, r := range rows {
+		switch {
+		case !r.Head:
+		case strings.HasPrefix(r.Text, "In "):
+			settings = i
+		case r.Text == heading:
+			move = i
+		case r.Text == "Values":
+			values = i
+		}
+	}
+	if settings < 0 || move < settings || values < move {
+		t.Errorf("the move is not after what the steps do and before the values:\n%s", plan)
+	}
+	said := g.in.migratePlan(g.from, g.to)
+	text := strings.Join(under, "\n")
+	for _, line := range said {
+		if !strings.Contains(text, strings.TrimSpace(line)) {
+			t.Errorf("the plan leaves out %q of migrate plan:\n%s", line, text)
+		}
+	}
+	for _, want := range []string{
+		"host: " + g.in.short(g.from.thing(thingHost).Path) + " → " + g.in.short(g.to.thing(thingHost).Path),
+		"as root, one sudo", "restarted: ",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the move in the plan does not say %q:\n%s", want, text)
+		}
+	}
+
+	marked := newRig(t, mode(Upgrade))
+	f := marked.in.f()
+	f.Layout = 1
+	answers := maps.Clone(marked.in.S.run.Answers)
+	answers["--move-config"] = yes
+	m := NewSurvey(marked.m, Inspection{Facts: f}, &Run{Yes: true, Answers: answers}, now)
+	answerAll(t, m)
+	if plan := planText(m); strings.Contains(plan, "move into") || strings.Contains(plan, "After the steps") {
+		t.Errorf("the plan of an install in the panel's root speaks of the move:\n%s", plan)
+	}
 }
 
 // The move is the person's choice, asked once of an install at the places
