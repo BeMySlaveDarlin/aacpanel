@@ -50,6 +50,31 @@ func TestRestartCycleWaitsForTheTurnAndThenForReadiness(t *testing.T) {
 	}
 }
 
+func TestRestartCycleDoesNotWaitForASessionRefusedByItsLimit(t *testing.T) {
+	now := time.Unix(2000, 0)
+	c := store.RestartCycle{Commanded: true, CommandAt: now.Add(-time.Minute), Intent: "Read the handoff"}
+	row := restartSession{Status: "idle", StatusAt: now.UnixMilli()}
+	row.LimitHit = &struct {
+		At string `json:"at"`
+	}{At: c.CommandAt.Add(-time.Second).UTC().Format(time.RFC3339Nano)}
+	if step := nextRestart(c, row, now, now); step.Kind != action.SessionSend || step.Text != restartMessage(restartReminder) {
+		t.Fatalf("a limit from before the command skipped saving: %+v", step)
+	}
+	row.LimitHit.At = c.CommandAt.Add(time.Second).UTC().Format("2006-01-02T15:04:05.000Z")
+	step := nextRestart(c, row, now, now)
+	if step.Kind != action.SessionRestart || !step.Anyway || step.Text != c.Intent {
+		t.Fatalf("restart waited for a refused session: %+v", step)
+	}
+	c.Finish = store.PrepareClose
+	if step := nextRestart(c, row, now, now); step.Kind != action.SessionClose || !step.Anyway {
+		t.Fatalf("close waited for a refused session: %+v", step)
+	}
+	c.Finish = store.PrepareFinalize
+	if step := nextRestart(c, row, now, now); step.Kind != action.SessionSend {
+		t.Fatalf("wrap up ended a refused session: %+v", step)
+	}
+}
+
 func TestRestartCycleSeesAStreamTurnOverBesideItsAgents(t *testing.T) {
 	now := time.Unix(2000, 0)
 	c := store.RestartCycle{CommandAt: now.Add(-time.Minute), Commanded: true}

@@ -239,7 +239,10 @@ The opening message travels in a `panel-message` tag and the feed draws it as a 
 A turn ending without readiness gets one reminder. Readiness followed by idle
 with running work gets one reminder naming that work. Five minutes after the
 reminder, an unmet condition permits a forced fresh restart, including stopping
-an unfinished turn and its background work. A failed action is logged and
+an unfinished turn and its background work. A session whose answer after the
+command is the subscription's limit cannot save until its window starts over,
+so a restart or close goes ahead at once, without the reminder and the five
+minutes; a wrap-up keeps waiting. A failed action is logged and
 journaled and is retried no sooner than five minutes later, with at most three
 restart or recovery attempts. If the old conversation disappeared during an
 attempt, the cycle opens its project again and sends the saved readiness intent.
