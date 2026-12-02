@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"aacpanel/internal/contourhome"
+	"aacpanel/internal/hostpaths"
 )
 
 // RegistryEnv is the variable holding the path to the wrapper registry.
@@ -95,8 +98,24 @@ func ParseRegistry(raw []byte, home string) []Contour {
 	return out
 }
 
-// ConfigDirs returns the config directories of all contours, the personal one first.
+// ConfigDirs returns every config directory claude runs with on this host:
+// those of the contours it lists, the personal one first, then the home of
+// every claude account of a working contour, by contour and account. shared/
+// of a working contour is none of them: no session starts on it.
 func ConfigDirs() []string {
+	out := ContourDirs()
+	for _, dir := range accountHomes() {
+		if !slices.Contains(out, dir) {
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+// ContourDirs returns the config directories of the contours the host lists
+// — its environment and the wrapper's registry — the personal one first,
+// without the homes of accounts.
+func ContourDirs() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = ""
@@ -116,6 +135,58 @@ func ConfigDirs() []string {
 		add(c.Config)
 	}
 	return out
+}
+
+// accountHomes are the homes of claude's accounts in the working contours of
+// the panel's root, as the disk has them: the host does not read the map. A
+// host whose panel has no root of its own yet has none.
+func accountHomes() []string {
+	paths := hostpaths.New(os.Getenv)
+	if paths.Layout() != 1 {
+		return nil
+	}
+	held, err := os.ReadDir(filepath.Join(paths.Root(), contourhome.Dir))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, c := range held {
+		if !c.IsDir() || contourhome.Name(c.Name()) != nil {
+			continue
+		}
+		agent, err := contourhome.Of(paths.Root(), c.Name(), "claude")
+		if err != nil {
+			continue
+		}
+		accounts, err := os.ReadDir(filepath.Join(agent.Dir, "accounts"))
+		if err != nil {
+			continue
+		}
+		for _, a := range accounts {
+			if a.IsDir() && contourhome.Name(a.Name()) == nil {
+				out = append(out, agent.Account(a.Name()))
+			}
+		}
+	}
+	return out
+}
+
+// WorkingContour names the working contour a path lies in: anything under
+// contours/<contour>/ of the panel's root is that contour's.
+func WorkingContour(dir string) (string, bool) {
+	paths := hostpaths.New(os.Getenv)
+	if paths.Layout() != 1 || !filepath.IsAbs(dir) {
+		return "", false
+	}
+	rel, err := filepath.Rel(filepath.Join(paths.Root(), contourhome.Dir), filepath.Clean(dir))
+	if err != nil {
+		return "", false
+	}
+	name, _, _ := strings.Cut(rel, string(filepath.Separator))
+	if contourhome.Name(name) != nil {
+		return "", false
+	}
+	return name, true
 }
 
 func envDirs(home string) []string {
@@ -189,7 +260,10 @@ func CodexHomes() []CodexHome {
 // the list, then the homes named after the map.
 func paired(dirs []string, home string) []CodexHome {
 	var accounts, suggested []string
-	for _, dir := range ConfigDirs() {
+	// A home of a working contour's account is named by the contour: taken
+	// for an account of the host, it would pair a codex home of that name
+	// away from the contour of the registry it pairs with.
+	for _, dir := range ContourDirs() {
 		accounts = append(accounts, ContourOf(dir))
 		suggested = append(suggested, SuggestedName(dir, home))
 	}
@@ -271,10 +345,11 @@ func SuggestedName(dir, home string) string {
 	return strings.ToLower(strings.TrimPrefix(name, "."))
 }
 
-// ContourOf names the contour of a claude config directory: as the registry
-// names it, and otherwise after the directory, the way a codex home is named —
-// the default one is the personal contour, any other is its name without the
-// leading dot. No directory is the default one.
+// ContourOf names the contour of a claude config directory: the working
+// contour it lies in, else as the registry names it, and otherwise after the
+// directory, the way a codex home is named — the default one is the personal
+// contour, any other is its name without the leading dot. No directory is the
+// default one.
 func ContourOf(configDir string) string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -284,6 +359,9 @@ func ContourOf(configDir string) string {
 		return Personal
 	}
 	dir := filepath.Clean(expand(strings.TrimSpace(configDir), home))
+	if contour, ok := WorkingContour(dir); ok {
+		return contour
+	}
 	for _, c := range fromRegistry(home) {
 		if filepath.Clean(c.Config) == dir {
 			return c.Profile

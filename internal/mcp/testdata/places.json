@@ -1,0 +1,74 @@
+[
+  {
+    "name": "the home of a claude account is its contour's shared/",
+    "configDir": "/home/u/.aacpanel/contours/work/claude/accounts/one",
+    "key": "/home/u/.aacpanel/contours/work/claude/shared",
+    "file": "c732cd1a27ac8c29fec6c183719dd5d9.json"
+  },
+  {
+    "name": "every account of the agent is the one shared/",
+    "configDir": "/home/u/.aacpanel/contours/work/claude/accounts/two/",
+    "key": "/home/u/.aacpanel/contours/work/claude/shared",
+    "file": "c732cd1a27ac8c29fec6c183719dd5d9.json"
+  },
+  {
+    "name": "an account of codex, under another root",
+    "configDir": "/srv/root/contours/acme/codex/accounts/c1",
+    "key": "/srv/root/contours/acme/codex/shared",
+    "file": "386a36ec74e8932a447db87059d69516.json"
+  },
+  {
+    "name": "a contour and an account named with letters beyond ASCII",
+    "configDir": "/home/u/.aacpanel/contours/wörk/claude/accounts/über",
+    "key": "/home/u/.aacpanel/contours/wörk/claude/shared",
+    "file": "39f77172655c5d19e5415a03907c9aef.json"
+  },
+  {
+    "name": "shared/ itself stays",
+    "configDir": "/home/u/.aacpanel/contours/work/claude/shared",
+    "key": "/home/u/.aacpanel/contours/work/claude/shared",
+    "file": "c732cd1a27ac8c29fec6c183719dd5d9.json"
+  },
+  {
+    "name": "detached/ is no home",
+    "configDir": "/home/u/.aacpanel/contours/work/claude/detached/one",
+    "key": "/home/u/.aacpanel/contours/work/claude/detached/one",
+    "file": "d5bb87601c6e22a43dc7485006f4c027.json"
+  },
+  {
+    "name": "an agent with no homes of accounts",
+    "configDir": "/home/u/.aacpanel/contours/work/agy/accounts/one",
+    "key": "/home/u/.aacpanel/contours/work/agy/accounts/one",
+    "file": "6dc8f5f551c30901a75c5734c37bba81.json"
+  },
+  {
+    "name": "a hidden contour",
+    "configDir": "/home/u/.aacpanel/contours/.work/claude/accounts/one",
+    "key": "/home/u/.aacpanel/contours/.work/claude/accounts/one",
+    "file": "5921f58b2b368d9380a84f33ecb620a7.json"
+  },
+  {
+    "name": "a hidden account",
+    "configDir": "/home/u/.aacpanel/contours/work/claude/accounts/.one",
+    "key": "/home/u/.aacpanel/contours/work/claude/accounts/.one",
+    "file": "619feda7cfd4a4f3441365d34ff62214.json"
+  },
+  {
+    "name": "a directory beside contours/",
+    "configDir": "/home/u/.aacpanel/boxes/work/claude/accounts/one",
+    "key": "/home/u/.aacpanel/boxes/work/claude/accounts/one",
+    "file": "6a6c82fe8af13750e57ba2c59528d919.json"
+  },
+  {
+    "name": "the personal account",
+    "configDir": "/home/u/.claude",
+    "key": "/home/u/.claude",
+    "file": "f2900a46ab4ce2058c8557ca06ae0808.json"
+  },
+  {
+    "name": "an account of the registry, written loosely",
+    "configDir": "//home/u/.claude-work/",
+    "key": "/home/u/.claude-work",
+    "file": "d059a9c2f14db4fb4e40d968e4a6f9b9.json"
+  }
+]

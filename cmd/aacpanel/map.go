@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"path"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/chat"
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/contours"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
@@ -332,7 +334,7 @@ func (s *Server) launchProject(ctx context.Context, params map[string]any, cwd, 
 	if found == nil {
 		return nil, mapProject{}, nil
 	}
-	want, err := s.launchOf(*found)
+	want, err := s.launchOf(ctx, *found)
 	if err != nil {
 		return nil, mapProject{}, err
 	}
@@ -363,7 +365,7 @@ func (s *Server) projectIn(ctx context.Context, dir string) (*action.Project, ma
 		return nil, mapProject{}, fmt.Errorf("no project of the map holds %s: the panel knows neither the account "+
 			"to open a session there in nor its launch parameters — add the directory to the map first", clean)
 	}
-	want, err := s.launchOf(found)
+	want, err := s.launchOf(ctx, found)
 	if err != nil {
 		return nil, mapProject{}, err
 	}
@@ -404,7 +406,7 @@ func (s *Server) recordedProject(ctx context.Context, id int, cwd string) (*acti
 	if !ok {
 		return nil, mapProject{}, nil, nil
 	}
-	want, err := s.launchOf(found)
+	want, err := s.launchOf(ctx, found)
 	if err != nil {
 		return nil, mapProject{}, nil, err
 	}
@@ -417,8 +419,8 @@ func (s *Server) recordedProject(ctx context.Context, id int, cwd string) (*acti
 
 // launchOf is what the executor is handed to start a session of a project
 // found on the map: where it runs, under the project's session name, with the
-// launch parameters of its account and its own.
-func (s *Server) launchOf(found mapProject) (*action.Project, error) {
+// launch parameters of its account and its own, on the home startOn picks.
+func (s *Server) launchOf(ctx context.Context, found mapProject) (*action.Project, error) {
 	at := found.project.Path
 	if found.at != "" {
 		at = found.at
@@ -434,13 +436,87 @@ func (s *Server) launchOf(found mapProject) (*action.Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("project %q cannot be opened: %w", found.project.Name, err)
 	}
-	return &action.Project{
+	want := &action.Project{
 		Path:      dir,
 		Session:   sessionNameOf(found.project),
 		Launch:    launch,
 		ClaudeBin: found.profile.ClaudeBin,
-		ConfigDir: found.profile.ConfigDir,
-	}, nil
+	}
+	if err := s.startOn(ctx, want, found, launchAgent(launch)); err != nil {
+		return nil, err
+	}
+	return want, nil
+}
+
+// startOn picks the home a session of a project of the map starts on, every
+// start the panel makes of one coming here: the account of a working contour
+// the map binds the agent to in the project, named and never a path — the
+// executor builds the path of its home — and else the config directory of
+// the project's contour. Only claude starts on an account; a codex thread
+// goes on in the daemon of the contour's home. A conversation put to sleep
+// wakes where it ran instead, by wokenOn.
+func (s *Server) startOn(ctx context.Context, want *action.Project, found mapProject, agent string) error {
+	want.Account, want.ConfigDir = nil, found.profile.ConfigDir
+	if agent != schema.AgentClaude {
+		return nil
+	}
+	a, ok, err := s.db.AccountFor(ctx, found.project.ID, agent)
+	if err != nil {
+		return fmt.Errorf("project %q cannot be opened: its account is not known: %w", found.project.Name, err)
+	}
+	if ok {
+		want.Account, want.ConfigDir = &action.AccountRef{Contour: found.profile.Name, Agent: a.Agent, Name: a.Name}, ""
+	}
+	return nil
+}
+
+// wokenOn puts a conversation the panel put to sleep back on the home it ran
+// on: the account of a working contour whose home that is, by its names, and
+// else the config directory it ran with.
+func wokenOn(want *action.Project, ranOn string) {
+	if contour, agent, name, ok := contourhome.Parse(ranOn); ok && agent == schema.AgentClaude {
+		want.Account, want.ConfigDir = &action.AccountRef{Contour: contour, Agent: agent, Name: name}, ""
+		return
+	}
+	want.Account, want.ConfigDir = nil, ranOn
+}
+
+// keptOn is the config directory the panel keeps a live or sleeping session
+// of a contour of the map under: the home of the contour's account it runs
+// on — its conversation goes on there — and else the contour's own.
+func keptOn(ranOn string, profile store.Profile) string {
+	if contour, agent, _, ok := contourhome.Parse(ranOn); ok && agent == schema.AgentClaude && contour == profile.Name {
+		return filepath.Clean(ranOn)
+	}
+	return profile.ConfigDir
+}
+
+// ofContour tells whether a session that ran with a config directory is of a
+// contour of the map: on the contour's own directory, or on the home of one
+// of its accounts.
+func ofContour(profile store.Profile, ranOn string) bool {
+	dir := cleanDir(ranOn)
+	if dir == "" {
+		return false
+	}
+	if cleanDir(profile.ConfigDir) == dir {
+		return true
+	}
+	contour, agent, _, ok := contourhome.Parse(dir)
+	return ok && agent == schema.AgentClaude && contour == profile.Name
+}
+
+// launchAgent is the agent a launch starts: codex where it says so, and claude
+// for anything else, as the executor reads it.
+func launchAgent(launch json.RawMessage) string {
+	var l struct {
+		Agent string `json:"agent"`
+	}
+	_ = json.Unmarshal(launch, &l)
+	if l.Agent == schema.AgentCodex {
+		return schema.AgentCodex
+	}
+	return schema.AgentClaude
 }
 
 // restartsClaude refuses a restart of a claude session of a project whose
@@ -449,11 +525,7 @@ func (s *Server) launchOf(found mapProject) (*action.Project, error) {
 // conversation resumed from the archive is not asked: it is claude's whatever
 // the project says now.
 func restartsClaude(project string, launch json.RawMessage) error {
-	var l struct {
-		Agent string `json:"agent"`
-	}
-	_ = json.Unmarshal(launch, &l)
-	if l.Agent != schema.AgentCodex {
+	if launchAgent(launch) != schema.AgentCodex {
 		return nil
 	}
 	return fmt.Errorf("the agent of project %q is codex, and a codex thread does not take the place of a claude "+

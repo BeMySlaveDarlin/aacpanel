@@ -521,3 +521,27 @@ func TestNamesAreEntries(t *testing.T) {
 		t.Errorf("a look at an account not made says %v", err)
 	}
 }
+
+// Parse reads the names off the path of a home alone: shared/, detached/, an
+// agent with no homes, a hidden name, a directory beside contours/ or a
+// relative path name no home.
+func TestParseReadsTheNamesOfAHome(t *testing.T) {
+	contour, agent, account, ok := Parse("/srv/root/contours/work/claude/accounts/one/")
+	if !ok || contour != "work" || agent != "claude" || account != "one" {
+		t.Errorf("the home reads as %q %q %q (%v)", contour, agent, account, ok)
+	}
+	for _, dir := range []string{
+		"/srv/root/contours/work/claude/shared",
+		"/srv/root/contours/work/claude/detached/one",
+		"/srv/root/contours/work/agy/accounts/one",
+		"/srv/root/contours/.work/claude/accounts/one",
+		"/srv/root/contours/work/claude/accounts/.one",
+		"/srv/root/boxes/work/claude/accounts/one",
+		"srv/contours/work/claude/accounts/one",
+		"/home/u/.claude",
+	} {
+		if c, a, n, ok := Parse(dir); ok {
+			t.Errorf("%s reads as the home of %q %q %q", dir, c, a, n)
+		}
+	}
+}

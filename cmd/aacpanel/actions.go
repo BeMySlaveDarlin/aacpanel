@@ -140,8 +140,8 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	}
 	// A home of an account goes with its entry of the map, which a press here
 	// would not make.
-	if req.Kind == action.AccountMake || req.Kind == action.AccountLook {
-		http.Error(w, "only the map makes and reads the homes of accounts", http.StatusForbidden)
+	if action.AccountKind(req.Kind) {
+		http.Error(w, "only the map makes, reads and guards the homes of accounts", http.StatusForbidden)
 		return
 	}
 	if req.Kind == action.ActRun || req.Kind == action.ActStop {
@@ -668,6 +668,10 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 				}
 				want.Launch = launch
 				params["agent"] = agent
+				if err := s.startOn(r.Context(), want, found, agent); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
 			}
 			if err := helperStart(want, body.Params); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -757,7 +761,9 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			http.Error(w, "the background session needs a project from the map before moving to the panel", http.StatusBadRequest)
 			return
 		}
-		want.Session = live.Name
+		// The session goes on on the home it runs on, which the executor
+		// reads off it.
+		want.Session, want.Account = live.Name, nil
 		req.Project = want
 		params = map[string]any{"project": found.project.ID, "path": want.Path}
 	}
@@ -815,7 +821,8 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			return
 		}
 		req.Project.Launch = raw
-		req.Project.Path, req.Project.ConfigDir = saved.CWD, saved.ConfigDir
+		req.Project.Path = saved.CWD
+		wokenOn(req.Project, saved.ConfigDir)
 		req.Project.OpenedBy = saved.OpenedBy
 		if saved.OpenedBy != "" {
 			params["openedBy"] = saved.OpenedBy
@@ -1507,6 +1514,8 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 		if err := restartsClaude(found.project.Name, want.Launch); err != nil {
 			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
 		}
+	} else if err := s.startOn(ctx, want, found, way.Agent); err != nil {
+		return restartWay{}, err
 	}
 	want.Session, want.Parent = way.Name, live.OpenedBy()
 	launch, err := restartLaunch(want.Launch)

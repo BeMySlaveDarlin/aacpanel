@@ -2117,6 +2117,25 @@ and `/api/projects/{id}`, set and take off a binding. Neither `account.make`
 nor `account.look` is taken from a screen through `/api/actions`. The journal
 records accounts and bindings beside the contours, groups and projects.
 
+**A session starts on its account by the account's names.** Every start of a
+session of a project — New, a resume, a restart, a move between tmux and the
+stream, a summary of tasks, the recovery of a restart cycle — picks its home at
+one point of the service (`startOn`): for claude it asks `AccountFor`, and a
+binding sends the contour, the agent and the account in `Project.Account` with
+no path; with none the contour's configuration directory goes as before. A
+codex thread starts on the contour's directory and its codex home whatever the
+binding. A conversation put to sleep wakes on the home it ran on: the census of
+sessions keeps the home of the account a session runs on, and the wake sends
+the names read off that path. The executor builds the path under its own root,
+refuses on a host with no root of its own (`no_layout`) and on an account with
+no home, which it does not make, and guards the home before the start; the
+answer carries what the guard did (`account`), and claude starts with the home
+as `CLAUDE_CONFIG_DIR` over any wrapper of the contour, so the trust of the
+project goes into the account's `.claude.json`. A request naming an account and
+a configuration directory at once, or a directory inside a working contour, is
+refused: the path of a home is the executor's to build. A Claude history moves
+only between the directories of the contours the host lists.
+
 **A project moves to another contour with its Claude history** (`project.move`).
 The service locks the project, its groups and their accounts, prepares the map
 change and its journal in one transaction, then asks the executor to move the
@@ -2833,6 +2852,18 @@ a guard run again does nothing. It returns what it linked, took back into
 `shared/`, sent to the backup and left alone; the journal line and the
 notification are its caller's.
 
+**The service has the homes guarded.** A start on an account guards its home;
+an account nobody starts on would keep its drift, so the service asks the
+executor to guard the home of every claude account of the map
+(`account.guard`) as it starts and every 15 minutes after — the executor never
+writes to the service. A guard that brought entries back into `shared/` or kept
+a copy aside is a line of the journal of actions, by `panel guard`, naming the
+entries and the directory the copies lie in, and a push of its own kind
+(`account`), which the person may turn off; a start that found its home drifted
+says it the same way. A home that is not there is a line and no push, and the
+guard makes none; it is said once until the home is back, and once more
+after the service starts again. A home in line says nothing.
+
 **The task registry belongs to mapped projects in Postgres.** Task numbers
 are local to each project and survive import unchanged. Each project has one
 writer: cctm files by default, or the panel. The panel mirrors file projects
@@ -3067,6 +3098,24 @@ the thread runs in another contour. A missing file or a broken link leaves
 the badge absent.
 
 **A Claude card can name the token owner recorded by a wrapper.** With `AACP_TOKEN_OWNERS_DIR` set, the collector reads `<pid>.json` (`pid`, `procStart`, `profile`, `owner`), checks the pid and its start against `/proc/<pid>/stat`, and maps the owner through the contour registry; absent, invalid or stale marks leave the config directory's badge, and an empty parameter disables the lookup.
+
+**The host finds the homes of accounts on disk.** On a root of the panel's own,
+every `contours/<contour>/claude/accounts/<account>` is a configuration
+directory of contour `<contour>`, after those of the contours the host lists, by
+contour and account; anything under `contours/<contour>/` is that contour's
+before the registry is asked (`internal/contours`, `agent/contours.py`, one
+table of cases for both). `shared/` is none: no session starts on it. The host
+does not read the map. The pairing of codex homes and the check of a start
+outside a router's route count the listed contours alone. The accounts of a
+contour share `projects/` and `sessions/` through links: the collector, the
+archive, the usage scan and the executor's list of live sessions take each
+directory once, by its real path, under the first configuration directory
+leading to it, and the collector gives a live session there to the account its
+own `CLAUDE_CONFIG_DIR` names, as the panel's server places it. The service
+tells the contour of a session on an account by the names in the path of its
+home: the sessions of a contour, the key that quiets its pushes, the launch
+values of a revival and of a parent's question. The contours the collector
+describes are the listed ones, so the map takes no new contour from a home.
 
 **A session is recognised by its process, not by the freshness of a file**:
 session names are reused between runs, and yesterday's conversation under the
@@ -3522,7 +3571,13 @@ session its role at every handshake, so it reaches the model before its first
 word, with who set it and that the other sessions of the directory may have
 roles of their own. A role is one file a session under `aacpanel/roles/` in
 the owner's state, named by a hash of the config directory of the account, the
-repository and the session's name. The repository is the common git directory
+repository and the session's name. The home of an account of a working
+contour stands there as the `shared/` of its agent (`mcp.Place.Clean`, and
+`agent/sessionfile.py` by the same cases): what is kept of a session by its
+place — its role, its checklist, its messages, its pin — is the contour's, so
+the sessions of its accounts in one directory read one another's, and a
+session moved to another account keeps them. The key is never opened; what
+claude reads of its account stays in the home. The repository is the common git directory
 of the checkout the session works in, read from the `.git` the walk up from
 its directory finds — a worktree's gitdir and that one's `commondir`, a
 directory with a `HEAD` for a main checkout — or the directory itself where no

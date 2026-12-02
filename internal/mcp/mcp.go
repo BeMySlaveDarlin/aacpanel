@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+
+	"aacpanel/internal/contourhome"
 )
 
 // The server as a session sees it: the model calls a tool of it as
@@ -36,12 +38,22 @@ type Place struct {
 }
 
 // Clean puts a place in the one form every reader names it by: both paths
-// absolute and cleaned, or no place at all.
+// absolute and cleaned, or no place at all. What is kept of a session by its
+// place — its role, its checklist, its messages, its pin — is the contour's,
+// not the account's: the home of an account of a working contour is named by
+// the shared/ of its agent, so the sessions of the accounts of a contour in
+// one directory see one another's, and a session moved to another account
+// keeps them. The form is a key and is not opened: what claude reads of its
+// account lies in the home. agent/sessionfile.py names places by the same rule.
 func (p Place) Clean() (Place, bool) {
 	if !filepath.IsAbs(p.ConfigDir) || !filepath.IsAbs(p.Dir) {
 		return Place{}, false
 	}
-	return Place{ConfigDir: filepath.Clean(p.ConfigDir), Dir: filepath.Clean(p.Dir)}, true
+	config := filepath.Clean(p.ConfigDir)
+	if _, _, _, ok := contourhome.Parse(config); ok {
+		config = filepath.Join(filepath.Dir(filepath.Dir(config)), "shared")
+	}
+	return Place{ConfigDir: config, Dir: filepath.Clean(p.Dir)}, true
 }
 
 // Binding is what the server learns of the claude it serves: where it

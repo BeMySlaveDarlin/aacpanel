@@ -9,11 +9,15 @@ import (
 	registry "aacpanel/internal/contours"
 )
 
+// sessionsDirs are the directories of live sessions, each once. The accounts
+// of a working contour share theirs through a link: read through every
+// account, one session would be two of the same name, and a name found twice
+// is refused as ambiguous. A directory is told by its real path.
 func sessionsDirs() []string {
 	if p := os.Getenv(sessionsEnv); p != "" {
 		return []string{p}
 	}
-	var out []string
+	var out, real []string
 	for i, conf := range registry.ConfigDirs() {
 		dir := filepath.Join(conf, "sessions")
 		if i > 0 {
@@ -21,9 +25,14 @@ func sessionsDirs() []string {
 				continue
 			}
 		}
-		if !slices.Contains(out, dir) {
-			out = append(out, dir)
+		at := dir
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			at = resolved
 		}
+		if slices.Contains(out, dir) || slices.Contains(real, at) {
+			continue
+		}
+		out, real = append(out, dir), append(real, at)
 	}
 	return out
 }

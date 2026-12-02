@@ -701,6 +701,13 @@ CODEX_EXEC = "codex exec"
 CODEX_MCP_RUN = "codex mcp-server"
 
 
+def claude_config_dir(pid):
+    """Returns the CLAUDE_CONFIG_DIR a process runs with, or None where it names none or cannot be read."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return None
+    return _environ(pid, ("CLAUDE_CONFIG_DIR",)).get("CLAUDE_CONFIG_DIR") or None
+
+
 def _environ(pid, names):
     """Returns the variables of a process among names, none when they cannot be read."""
     try:

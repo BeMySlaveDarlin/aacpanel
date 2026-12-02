@@ -340,6 +340,7 @@ var askedOffScreen = map[string]string{
 	"term.peek":      "the service while a step of a request chain runs",
 	"account.make":   "the service when the map gains an account",
 	"account.look":   "the service when the map lets an account go",
+	"account.guard":  "the service, over the homes of the accounts of the map",
 	"session.letter": "a session, with the send_to_session tool",
 	"session.ready":  "a session replying to the panel's request to save",
 	"observer.start": "a session after its private observer start",

@@ -128,3 +128,19 @@ func TestMovedProjectTrustUsesItsDestinationAccount(t *testing.T) {
 		t.Fatal("source account was changed", err)
 	}
 }
+
+// The history of a project moves between the directories of contours the
+// host lists, never into the home of an account: that path is the
+// executor's to build from the account's names.
+func TestProjectMoveRefusesTheHomeOfAnAccount(t *testing.T) {
+	r, path := moveFixture(t)
+	root, _ := panelRoot(t, "1")
+	mustExecute(t, &Executor{}, accountRequest(action.AccountMake, "work", "claude", "one"))
+	r.Move.To = filepath.Join(root, "contours", "work", "claude", "accounts", "one")
+	if _, err := (&Executor{}).Execute(t.Context(), r); err == nil || !strings.Contains(err.Error(), "not a known contour") {
+		t.Fatalf("a move into the home of an account gave %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("the refusal moved the source", err)
+	}
+}

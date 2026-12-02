@@ -20,7 +20,7 @@ def profile_dirs():
     """Returns pairs of profile and conversation directory, the personal one first."""
     if PROJECTS:
         return [("", PROJECTS)]
-    return [(name, os.path.join(d, "projects")) for name, d in contours.profiles()]
+    return [(name, path) for name, _, path in contours.walked("projects")]
 
 
 def resolve_profiles(profiles):

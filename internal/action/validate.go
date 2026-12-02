@@ -640,8 +640,9 @@ func (r Request) Validate() error {
 	} else if r.Secret != nil {
 		return badRequest("action %s saves no secret", r.Kind)
 	}
-	if (r.Account != nil) != (r.Kind == AccountMake || r.Kind == AccountLook) {
-		return badRequest("only account.make and account.look name the contour and the agent of an account, and both do")
+	if (r.Account != nil) != AccountKind(r.Kind) {
+		return badRequest("only account.make, account.look and account.guard name the contour and the agent of an account, " +
+			"and all of them do")
 	}
 	if r.Kind == SecretDrop {
 		return nil
@@ -664,15 +665,10 @@ func (r Request) Validate() error {
 		return nil
 	}
 	if r.Account != nil {
-		if !contourhome.Known(r.Account.Agent) {
-			return badRequest("agent %q has no accounts of working contours", r.Account.Agent)
+		if r.Account.Name != "" {
+			return badRequest("action %s names the account in its target", r.Kind)
 		}
-		for _, name := range []string{r.Account.Contour, r.Target} {
-			if err := contourhome.Name(name); err != nil {
-				return badRequest("%v", err)
-			}
-		}
-		return nil
+		return validAccount(AccountRef{Contour: r.Account.Contour, Agent: r.Account.Agent, Name: r.Target})
 	}
 	if r.Kind == ProjectCreate {
 		if !strings.HasPrefix(r.Target, "/") {
@@ -811,6 +807,17 @@ func (p Project) validate() error {
 			return err
 		}
 	}
+	if p.Account != nil {
+		if p.ConfigDir != "" {
+			return badRequest("a session starts on an account or on a config directory, not on both")
+		}
+		if p.Account.Agent != "claude" {
+			return badRequest("a session starts on an account of claude, not of %q", p.Account.Agent)
+		}
+		if err := validAccount(*p.Account); err != nil {
+			return err
+		}
+	}
 	if p.ConfigDir != "" {
 		if len(p.ConfigDir) > pathMax {
 			return badRequest("the profile config directory is longer than %d characters", pathMax)
@@ -820,6 +827,20 @@ func (p Project) validate() error {
 		}
 		if err := safePath(p.ConfigDir); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// validAccount checks the names of an account: an agent with homes of
+// accounts, and a contour and an account each one plain entry of a directory.
+func validAccount(a AccountRef) error {
+	if !contourhome.Known(a.Agent) {
+		return badRequest("agent %q has no accounts of working contours", a.Agent)
+	}
+	for _, name := range []string{a.Contour, a.Name} {
+		if err := contourhome.Name(name); err != nil {
+			return badRequest("%v", err)
 		}
 	}
 	return nil

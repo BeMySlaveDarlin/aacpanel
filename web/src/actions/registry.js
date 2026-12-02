@@ -1216,9 +1216,11 @@ const NAMES = {
     "session.thaw": "Wake session",
     "term.peek": "Read a chain step's terminal",
     // No screen makes the home of an account: the map asks for it when it
-    // gains the account, and reads it when it lets the account go.
+    // gains the account, and reads it when it lets the account go; the
+    // service guards the homes on its own.
     "account.make": "Make the home of an account",
     "account.look": "Look at the home of an account",
+    "account.guard": "Guard the home of an account",
     "project.pause": "Pause sessions",
     "observer.start": "Start an observer",
     "alarm.set": "Set an alarm",

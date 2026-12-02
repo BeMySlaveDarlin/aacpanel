@@ -31,7 +31,8 @@ func (e *Executor) taskSummary(ctx context.Context, req action.Request) (string,
 	ctx, cancel := context.WithTimeout(ctx, launcher.SummaryTimeout)
 	defer cancel()
 	err = e.runUnit(ctx, bin, summaryFlag, "summarizing tasks", e.memory.Session,
-		launcher.SummarySpec{Dir: p.Path, ClaudeBin: p.ClaudeBin, ConfigDir: p.ConfigDir, Prompt: req.Text, Model: model}, &report)
+		launcher.SummarySpec{Dir: p.Path, ClaudeBin: p.ClaudeBin, ConfigDir: p.ConfigDir, ConfigOverride: p.ConfigOverride,
+			Prompt: req.Text, Model: model}, &report)
 	if err != nil {
 		return "", err
 	}

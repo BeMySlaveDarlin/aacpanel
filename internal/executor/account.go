@@ -3,38 +3,97 @@ package executor
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/contourhome"
+	registry "aacpanel/internal/contours"
 	"aacpanel/internal/hostpaths"
 )
 
-// accountHome makes the home of an account of a working contour, or looks
-// at it, under the panel's root of this host: the path is the host's to
-// build, from the names the request carries. The homes come with that root,
-// and a host whose panel has none yet has nowhere to put them.
-func accountHome(req action.Request) (string, error) {
+// agentOf is the directory of an agent of a working contour under the
+// panel's root of this host: the path is the host's to build, from the names
+// a request carries. The homes come with that root, and a host whose panel
+// has none yet has nowhere to put them.
+func agentOf(contour, agent string) (contourhome.Agent, error) {
 	paths := hostpaths.New(os.Getenv)
 	if paths.Layout() != 1 {
-		return "", action.ErrNoLayout
+		return contourhome.Agent{}, action.ErrNoLayout
 	}
-	agent, err := contourhome.Of(paths.Root(), req.Account.Contour, req.Account.Agent)
+	return contourhome.Of(paths.Root(), contour, agent)
+}
+
+// accountHome makes the home of an account of a working contour, looks at
+// it or guards it. A look or a guard makes no home that is not there: it
+// says the home is missing.
+func accountHome(req action.Request) (string, error) {
+	agent, err := agentOf(req.Account.Contour, req.Account.Agent)
 	if err != nil {
 		return "", err
 	}
-	home := action.AccountHome{Dir: agent.Account(req.Target)}
 	var r contourhome.Result
-	if req.Kind == action.AccountMake {
+	missing := false
+	switch req.Kind {
+	case action.AccountMake:
 		r, err = agent.Make(req.Target)
-	} else if r, err = agent.Look(req.Target); errors.Is(err, fs.ErrNotExist) {
-		home.Missing, err = true, nil
+	case action.AccountGuard:
+		r, err = agent.Guard(req.Target)
+	default:
+		r, err = agent.Look(req.Target)
+	}
+	if errors.Is(err, fs.ErrNotExist) && req.Kind != action.AccountMake {
+		missing, err = true, nil
 	}
 	if err != nil {
 		return "", err
 	}
-	home.Linked, home.Unlinked, home.Returned, home.Detached, home.Foreign = r.Linked, r.Unlinked, r.Returned, r.Detached, r.Foreign
+	home := guarded(agent, req.Target, r)
+	home.Missing = missing
 	raw, err := json.Marshal(home)
 	return string(raw), err
+}
+
+// guarded is the home of an account and what a guard did, or would do, in it.
+func guarded(agent contourhome.Agent, account string, r contourhome.Result) action.AccountHome {
+	home := action.AccountHome{Dir: agent.Account(account), Linked: r.Linked, Unlinked: r.Unlinked,
+		Returned: r.Returned, Detached: r.Detached, Foreign: r.Foreign}
+	if len(r.Detached) > 0 {
+		home.Kept = agent.Detached(account)
+	}
+	return home
+}
+
+// StartHome guards the home of the account a session starts on and points
+// the project at it, before the start: what the agent wrote over a link of
+// the home goes back into shared/ first. A home that is not there is not
+// made here — the map makes it with the account. A project on a config
+// directory starts as before, unless the directory lies in a working
+// contour: the home of an account is built here from its names, never taken
+// as a path.
+func (e *Executor) StartHome(p *action.Project) (*action.AccountHome, error) {
+	if p.Account == nil {
+		if contour, ok := registry.WorkingContour(p.ConfigDir); ok {
+			return nil, fmt.Errorf("config directory %s lies in working contour %s: a session starts on an "+
+				"account by its name, not on the path of a home", p.ConfigDir, contour)
+		}
+		return nil, nil
+	}
+	a := p.Account
+	agent, err := agentOf(a.Contour, a.Agent)
+	if err != nil {
+		return nil, err
+	}
+	r, err := agent.Guard(a.Name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("the home of account %q of contour %s is not found: create the account again",
+			a.Name, a.Contour)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the home of account %q of contour %s was not guarded: %w", a.Name, a.Contour, err)
+	}
+	home := guarded(agent, a.Name, r)
+	p.ConfigDir = home.Dir
+	return &home, nil
 }

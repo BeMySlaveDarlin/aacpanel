@@ -161,6 +161,46 @@ class RoleOnTheCard(Layout):
                            "at": "2026-01-01T01:02:03.000000004Z", **over}, f)
             self.assertIsNone(pins.of(CONFIG, self.at("lab"), "lead"))
 
+    def test_the_accounts_of_a_contour_share_what_is_kept_of_a_session(self):
+        """The executor keys the place of an account by the shared/ of its contour: a role, a checklist and
+        a pin kept for a session on one account are those of the session on another account of the
+        contour, and of none of another contour."""
+        import checklists
+        import pins
+        base = "/srv/root/contours"
+        one, two, other = (base + "/work/claude/accounts/one", base + "/work/claude/accounts/two",
+                           base + "/acme/claude/accounts/one")
+        kept = {"configDir": base + "/work/claude/shared", "repo": roles.repo(self.at("lab")), "dir": self.at("lab"),
+                "name": "lead", "at": "2026-01-01T01:02:03.000000004Z"}
+        for kind, extra in (("roles", {"role": "the lead of the db split", "by": "person"}),
+                            ("checklists", {"items": [{"text": "ship", "status": "active"}]}), ("pins", {})):
+            path = os.path.join(sessionfile.state_dir(kind), roles.file_name(one, self.at("lab"), "lead"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({**kept, **extra}, f)
+
+        self.places = {SESSION: (two, self.at("lab"), "lead")}
+        row = self.only()
+        self.assertEqual((row.get("role"), row.get("pinnedAt")), ("the lead of the db split", kept["at"]))
+        self.assertEqual(checklists.of(two, self.at("lab"), "lead")["items"], [{"text": "ship", "status": "active"}])
+        self.assertEqual(pins.of(one, self.at("lab"), "lead"), kept["at"])
+
+        self.places = {SESSION: (other, self.at("lab"), "lead")}
+        row = self.only()
+        self.assertEqual((row.get("role"), row.get("pinnedAt")), (None, None))
+        self.assertIsNone(checklists.of(other, self.at("lab"), "lead"))
+
+
+class Places(unittest.TestCase):
+    def test_a_place_is_keyed_as_the_executor_keys_it(self):
+        with open(os.path.join(HERE, "..", "internal", "mcp", "testdata", "places.json"), encoding="utf-8") as f:
+            cases = json.load(f)
+        self.assertTrue(cases, "the shared cases are empty: the test checks nothing")
+        for case in cases:
+            self.assertEqual(sessionfile.config_key(case["configDir"]), case["key"], case["name"])
+            self.assertEqual(sessionfile.file_name(case["configDir"], "/srv/proj/lab", "lead"), case["file"],
+                             case["name"])
+
 
 if __name__ == "__main__":
     unittest.main()

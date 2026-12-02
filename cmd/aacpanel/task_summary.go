@@ -13,6 +13,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/launcher"
+	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
 	"aacpanel/internal/taskreg"
 )
@@ -146,8 +147,12 @@ func (s *Server) summaryProject(ctx context.Context, contour int) (*action.Proje
 		}
 		for _, group := range profile.Groups {
 			for _, project := range group.Projects {
-				return &action.Project{Path: project.Path, Session: sessionNameOf(project),
-					ClaudeBin: profile.ClaudeBin, ConfigDir: profile.ConfigDir}, nil
+				want := &action.Project{Path: project.Path, Session: sessionNameOf(project), ClaudeBin: profile.ClaudeBin}
+				found := mapProject{profile: profile, group: group.Name, project: project}
+				if err := s.startOn(ctx, want, found, schema.AgentClaude); err != nil {
+					return nil, err
+				}
+				return want, nil
 			}
 		}
 		return nil, store.ErrNotFound

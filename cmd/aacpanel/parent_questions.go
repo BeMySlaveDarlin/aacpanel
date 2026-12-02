@@ -32,7 +32,7 @@ func (s *Server) sessionPolicy(ctx context.Context, child notify.Session) ([]sch
 		project, _ = launchOf(found.project.Launch)
 	} else {
 		for _, profile := range list {
-			if profile.ConfigDir == child.ConfigDir {
+			if ofContour(profile, child.ConfigDir) {
 				contour, _ = launchOf(profile.Launch)
 				break
 			}

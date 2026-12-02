@@ -18,8 +18,10 @@ type SummarySpec struct {
 	Dir       string `json:"dir"`
 	ClaudeBin string `json:"claudeBin"`
 	ConfigDir string `json:"configDir"`
-	Prompt    string `json:"prompt"`
-	Model     string `json:"model"`
+	// ConfigOverride gives ConfigDir over the route of ClaudeBin, as Spec's.
+	ConfigOverride bool   `json:"configOverride,omitempty"`
+	Prompt         string `json:"prompt"`
+	Model          string `json:"model"`
 }
 
 type Summary struct {
@@ -37,12 +39,16 @@ func Summarize(ctx context.Context, spec SummarySpec) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	if choice.OffRoute {
-		return Summary{}, fmt.Errorf("the summary cannot select its contour: %s", choice.Warn)
+	configBin := spec.ClaudeBin
+	if spec.ConfigOverride {
+		configBin = ""
 	}
-	config, err := contourConfig(spec.ClaudeBin, spec.ConfigDir)
+	config, err := contourConfig(configBin, spec.ConfigDir)
 	if err != nil {
 		return Summary{}, err
+	}
+	if choice = choice.named(spec.ConfigOverride, config); choice.OffRoute {
+		return Summary{}, fmt.Errorf("the summary cannot select its contour: %s", choice.Warn)
 	}
 	host := hostcfg.Load()
 	env, _ := childEnv(os.Environ(), Params{Env: map[string]string{"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "4096"}}, host.Display, host.Lang, config)

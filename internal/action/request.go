@@ -53,7 +53,7 @@ type Request struct {
 	Project *Project         `json:"project,omitempty"`
 	Move    *ProjectMoveSpec `json:"move,omitempty"`
 	// Account names the contour and the agent of the account an
-	// account.make or an account.look is about.
+	// account.make, an account.look or an account.guard is about.
 	Account *AccountRef `json:"account,omitempty"`
 
 	Permit *Permit `json:"permit,omitempty"`
@@ -193,6 +193,9 @@ type ProjectMoveSpec struct {
 type AccountRef struct {
 	Contour string `json:"contour"`
 	Agent   string `json:"agent"`
+	// Name is the account a session starts on; an action on the home of an
+	// account names it in its target instead.
+	Name string `json:"name,omitempty"`
 }
 
 // CodexSender is where the codex thread a letter comes from runs: the home of
@@ -237,6 +240,10 @@ type Project struct {
 	ClaudeBin string `json:"claudeBin,omitempty"`
 
 	ConfigDir string `json:"configDir,omitempty"`
+	// Account is the account of a working contour the session starts on, in
+	// place of ConfigDir: the executor makes the path of its home from the
+	// names and guards the home before the start.
+	Account *AccountRef `json:"account,omitempty"`
 }
 
 // OpenRole is the role a session is opened with, and the session that opened

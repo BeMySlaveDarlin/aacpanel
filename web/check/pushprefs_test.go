@@ -68,6 +68,7 @@ type prefsShot struct {
 	CodexKind   []string `json:"codexKind"`
 	ReleaseKind []string `json:"releaseKind"`
 	RebootKind  []string `json:"rebootKind"`
+	AccountKind []string `json:"accountKind"`
 	IdleAfter   []string `json:"idleAfter"`
 
 	Rules         []prefsRow `json:"rules"`
@@ -178,6 +179,7 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 		{Title: "Codex updated itself", Sub: "past the release its protocol was checked against", Role: "switch", On: "true"},
 		{Title: "A new release of the panel", Sub: "once a release, from GitHub", Role: "switch", On: "true"},
 		{Title: "Sessions after a host reboot", Sub: "one report after automatic recovery", Role: "switch", On: "true"},
+		{Title: "The home of an account drifted apart", Sub: "what came back into shared, and a copy kept aside", Role: "switch", On: "true"},
 		{Title: "The panel went blind", Sub: "otherwise a failure passes in silence", Role: "switch", On: "true", Disabled: true, Lock: "always"},
 	}
 	if !got.ClaimKind || !got.ClaimBack {
@@ -261,6 +263,9 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 	}
 	if !slices.Contains(got.RebootKind, "reboot") {
 		t.Errorf("turning reboot reports off sent off %v", got.RebootKind)
+	}
+	if !slices.Contains(got.AccountKind, "account") {
+		t.Errorf("turning the drift of the homes of accounts off sent off %v", got.AccountKind)
 	}
 
 	if !got.ScrimCovers {

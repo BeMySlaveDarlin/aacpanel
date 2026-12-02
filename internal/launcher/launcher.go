@@ -104,10 +104,6 @@ func Run(ctx context.Context, spec Spec) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	if choice.Warn != "" {
-		warns = append(warns, choice.Warn)
-	}
-
 	configBin := spec.ClaudeBin
 	if spec.ConfigOverride {
 		configBin = ""
@@ -115,6 +111,10 @@ func Run(ctx context.Context, spec Spec) (Report, error) {
 	configDir, err := contourConfig(configBin, spec.ConfigDir)
 	if err != nil {
 		return Report{}, err
+	}
+	choice = choice.named(spec.ConfigOverride, configDir)
+	if choice.Warn != "" {
+		warns = append(warns, choice.Warn)
 	}
 
 	modeWarn, err := checkPermissionMode(ctx, spec.Dir, choice.Path, params.PermissionMode)
@@ -385,6 +385,15 @@ type claudeChoice struct {
 	OffRoute bool
 }
 
+// named is the choice for a session whose config directory is given over any
+// route: the directory names the account, and no route is left to miss.
+func (c claudeChoice) named(override bool, configDir string) claudeChoice {
+	if override && configDir != "" {
+		c.Warn, c.OffRoute = "", false
+	}
+	return c
+}
+
 func claudeBin(fromMap string) (claudeChoice, error) {
 	if fromMap != "" {
 		if err := executable(fromMap); err != nil {
@@ -415,7 +424,7 @@ func claudeBin(fromMap string) (claudeChoice, error) {
 				"from your shell — put the path into %s of the machine description",
 			claudeEnv, os.Getenv("PATH"), err, claudeEnv)
 	}
-	if len(registry.ConfigDirs()) < 2 {
+	if len(registry.ContourDirs()) < 2 {
 		return claudeChoice{Path: path}, nil
 	}
 	return claudeChoice{

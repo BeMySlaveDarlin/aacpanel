@@ -7,10 +7,18 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/checklist"
+	registry "aacpanel/internal/contours"
+	"aacpanel/internal/mcp"
+	"aacpanel/internal/role"
+	"aacpanel/internal/sessionintent"
+	"aacpanel/internal/sessionpin"
 )
 
 // panelRoot is a root of the panel for the executor, with the layout marker
@@ -159,4 +167,218 @@ func mustExecute(t *testing.T, e *Executor, req action.Request) string {
 		t.Fatal(err)
 	}
 	return detail
+}
+
+// onAccount is a project of a temporary project root that starts on account
+// name of contour work.
+func onAccount(t *testing.T, name string) *action.Project {
+	t.Helper()
+	projects := t.TempDir()
+	t.Setenv(projectRootsEnv, projects)
+	return &action.Project{Path: projects, Session: "site",
+		Account: &action.AccountRef{Contour: "work", Agent: "claude", Name: name}}
+}
+
+// A session starts on an account by its names alone: the executor guards the
+// home first — a file the agent wrote over a link goes back into shared/,
+// and the shared copy it replaced is kept in detached/ — names the home and
+// what the guard did, and starts claude with the home as its config
+// directory, picked by the directory over any wrapper of the contour.
+func TestASessionStartsOnTheGuardedHomeOfItsAccount(t *testing.T) {
+	root, _ := panelRoot(t, "1")
+	e := &Executor{}
+	agent := filepath.Join(root, "contours", "work", "claude")
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "claude", "one"))
+	shared, home := filepath.Join(agent, "shared", "settings.json"), filepath.Join(agent, "accounts", "one", "settings.json")
+	if err := os.WriteFile(shared, []byte(`{"was":"shared"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(shared, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(home, []byte(`{"wrote":"one"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	p := onAccount(t, "one")
+	got, err := e.StartHome(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(agent, "accounts", "one")
+	if got == nil || got.Dir != want || p.ConfigDir != want {
+		t.Fatalf("the session starts on %+v, the project on %q; want %s", got, p.ConfigDir, want)
+	}
+	if !slices.Equal(got.Returned, []string{"settings.json"}) || !slices.Equal(got.Detached, []string{"settings.json"}) {
+		t.Errorf("the guard said %+v", got)
+	}
+	if raw, err := os.ReadFile(shared); err != nil || string(raw) != `{"wrote":"one"}` {
+		t.Errorf("shared/ holds %q, %v — the account's newer write did not come back", raw, err)
+	}
+	if to, err := os.Readlink(home); err != nil || to != shared {
+		t.Errorf("the account's entry is %q, %v — not a link to shared/ again", to, err)
+	}
+	kept, _ := filepath.Glob(filepath.Join(agent, "detached", "one", "settings.json.*"))
+	if len(kept) != 1 {
+		t.Fatalf("detached/ keeps %v", kept)
+	}
+	if raw, _ := os.ReadFile(kept[0]); string(raw) != `{"was":"shared"}` {
+		t.Errorf("the copy kept aside is %q", raw)
+	}
+
+	chosen, err := chooseProject("site", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chosen.ConfigDir != want || !chosen.ConfigOverride {
+		t.Errorf("claude starts on %q, picked by the directory: %v", chosen.ConfigDir, chosen.ConfigOverride)
+	}
+}
+
+// A start on an account the executor cannot place is refused before
+// anything is written: a host without the panel's root, a home that is not
+// there — the executor makes none — and the path of a home named as a config
+// directory; a request naming an account and a config directory at once is
+// refused by its form.
+func TestASessionOnAnAccountWithoutItsHomeIsRefused(t *testing.T) {
+	root, _ := panelRoot(t, "")
+	e := &Executor{}
+	if _, err := e.StartHome(onAccount(t, "one")); !errors.Is(err, action.ErrNoLayout) {
+		t.Errorf("a host without the root gave %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "layout"), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, root)
+	p := onAccount(t, "one")
+	if home, err := e.StartHome(p); err == nil || !strings.Contains(err.Error(), "not found") || home != nil || p.ConfigDir != "" {
+		t.Errorf("an account without its home gave %+v, %v", home, err)
+	}
+	if after := snapshot(t, root); !maps.Equal(before, after) {
+		t.Errorf("a refused start wrote in the root:\nbefore %v\nafter  %v", before, after)
+	}
+
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "claude", "one"))
+	named := onAccount(t, "one")
+	named.Account, named.ConfigDir = nil, filepath.Join(root, "contours", "work", "claude", "accounts", "one")
+	if _, err := e.StartHome(named); err == nil || !strings.Contains(err.Error(), "by its name") {
+		t.Errorf("the path of a home as a config directory gave %v", err)
+	}
+
+	both := onAccount(t, "one")
+	both.ConfigDir = "/home/u/.claude-work"
+	req := action.Request{ID: "a1", Kind: action.SessionOpen, Target: "site", Project: both}
+	if err := req.Validate(); err == nil || !strings.Contains(err.Error(), "not on both") {
+		t.Errorf("an account and a config directory at once gave %v", err)
+	}
+}
+
+// The guard of the service brings a home back in line, and says a home that
+// is not there is missing without making it.
+func TestAGuardOfAnAccountMakesNoHome(t *testing.T) {
+	root, _ := panelRoot(t, "1")
+	e := &Executor{}
+	before := snapshot(t, root)
+	none := homeOf(t, mustExecute(t, e, accountRequest(action.AccountGuard, "work", "claude", "one")))
+	if !none.Missing || none.Dir != filepath.Join(root, "contours", "work", "claude", "accounts", "one") {
+		t.Errorf("a guard of an account with no home says %+v", none)
+	}
+	if after := snapshot(t, root); !maps.Equal(before, after) {
+		t.Errorf("a guard of a missing home wrote:\nbefore %v\nafter  %v", before, after)
+	}
+
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "claude", "one"))
+	agent := filepath.Join(root, "contours", "work", "claude")
+	if err := os.WriteFile(filepath.Join(agent, "accounts", "one", "history.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := homeOf(t, mustExecute(t, e, accountRequest(action.AccountGuard, "work", "claude", "one")))
+	if got.Missing || !slices.Equal(got.Returned, []string{"history.jsonl"}) {
+		t.Errorf("the guard said %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(agent, "shared", "history.jsonl")); err != nil {
+		t.Errorf("the entry did not come back into shared/: %v", err)
+	}
+}
+
+// The accounts of a working contour share their live sessions through a
+// link: read through every account, a session is still one, and its name
+// finds it without a word of ambiguity.
+func TestALiveSessionOfAccountsIsOneSession(t *testing.T) {
+	root, _ := panelRoot(t, "1")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(registry.HomeEnv, "")
+	t.Setenv(registry.RegistryEnv, "")
+	t.Setenv(sessionsEnv, "")
+	shared := filepath.Join(root, "contours", "work", "claude", "shared", "sessions")
+	if err := os.MkdirAll(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := &Executor{}
+	for _, name := range []string{"one", "two"} {
+		mustExecute(t, e, accountRequest(action.AccountMake, "work", "claude", name))
+	}
+	procFS(t, fakeProc{pid: 4242, comm: "claude", start: "77"})
+	sessionFilesIn(t, shared, fakeSession{pid: 4242, name: "site", start: "77"})
+
+	if found, _, err := liveSessionsByName("site"); err != nil || len(found) != 1 {
+		t.Fatalf("the session is found %d times (%v)", len(found), err)
+	}
+	if s, err := findOneLiveSession("site"); err != nil || s.PID != 4242 {
+		t.Errorf("the session by its name is %+v, %v", s, err)
+	}
+}
+
+// What is kept of a session by its place is its contour's: a role, a
+// checklist, the messages and a pin a session on one account keeps, a
+// session of the same name and directory on another account of the contour
+// reads — the same session after its binding moved to another account keeps
+// them. An account of another contour reads none of them.
+func TestTheAccountsOfAContourShareWhatIsKeptOfASession(t *testing.T) {
+	agent := filepath.Join(t.TempDir(), "root", "contours", "work", "claude")
+	project := t.TempDir()
+	on := func(contour, account string) mcp.Place {
+		return mcp.Place{ConfigDir: filepath.Join(filepath.Dir(filepath.Dir(agent)), contour, "claude", "accounts", account), Dir: project}
+	}
+	one, two, other := on("work", "one"), on("work", "two"), on("acme", "one")
+	dirs := t.TempDir()
+	roles, lists, intents, pins := filepath.Join(dirs, "roles"), filepath.Join(dirs, "checklists"),
+		filepath.Join(dirs, "intents"), filepath.Join(dirs, "pins")
+	now := time.Now()
+
+	if _, err := role.Keep(roles, one, "site", "the lead of the site", role.ByPerson, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checklist.Keep(lists, mcp.Binding{Place: one, Name: "site", SessionID: "s-1", PID: 42},
+		[]checklist.Item{{Text: "ship", Status: "active"}}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionintent.Keep(intents, one, "site", sessionintent.Values{sessionintent.Restart: "go on"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionpin.Keep(pins, one, "site", true, now); err != nil {
+		t.Fatal(err)
+	}
+
+	if r := role.Read(roles, two, "site"); r == nil || r.Role != "the lead of the site" {
+		t.Errorf("the other account reads the role %+v", r)
+	}
+	if c := checklist.Read(lists, two, "site"); c == nil || len(c.Items) != 1 || c.Items[0].Text != "ship" {
+		t.Errorf("the other account reads the checklist %+v", c)
+	}
+	if v, err := sessionintent.Read(intents, two, "site"); err != nil || v[sessionintent.Restart] != "go on" {
+		t.Errorf("the other account reads the messages %v, %v", v, err)
+	}
+	if p, err := sessionpin.Read(pins, two, "site"); err != nil || p == nil {
+		t.Errorf("the other account reads the pin %+v, %v", p, err)
+	}
+
+	if r := role.Read(roles, other, "site"); r != nil {
+		t.Errorf("an account of another contour reads the role %+v", r)
+	}
+	if c := checklist.Read(lists, other, "site"); c != nil {
+		t.Errorf("an account of another contour reads the checklist %+v", c)
+	}
 }

@@ -16,7 +16,7 @@ def profile_dirs():
     """Returns pairs of profile and conversation directory, personal one first."""
     if chat.PROJECTS_DIR:
         return [("", chat.PROJECTS_DIR)]
-    return [(name, os.path.join(d, "projects")) for name, d in contours.profiles()]
+    return [(name, path) for name, _, path in contours.walked("projects")]
 
 
 def transcript_contour(path):

@@ -52,6 +52,7 @@ type Server struct {
 	paint        *repo.Cache
 	usage        *usage.Scanner
 	push         *notify.Sender
+	missingHomes missingHomes
 	watch        *watcher
 	writer       *store.Writer
 	tmpl         *template.Template
@@ -364,6 +365,7 @@ func run() error {
 		go srv.runSessionLast(ctx)
 		go srv.runChains(ctx)
 		go srv.runClaims(ctx)
+		go srv.runHomes(ctx)
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

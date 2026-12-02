@@ -89,7 +89,7 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 		}
 		if found, ok := projectAt(profiles, row.CWD, s.worktrees(), s.db.ProjectRoots()); ok {
 			item.ProjectID, item.Project = found.project.ID, found.project.Name
-			item.ConfigDir = found.profile.ConfigDir
+			item.ConfigDir = keptOn(row.ConfigDir, found.profile)
 			// A thread of codex keeps the contour its codex home is named by:
 			// the executor finds the daemon that resumes it by that name.
 			if item.Agent != schema.AgentCodex {

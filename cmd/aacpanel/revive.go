@@ -188,7 +188,7 @@ func (r *reviver) candidates(ctx context.Context, rows []store.LivingSession) ([
 		}
 		var contour, project map[string]any
 		for _, profile := range list {
-			if (row.ConfigDir != "" && row.ConfigDir == profile.ConfigDir) || (row.ConfigDir == "" && row.Contour != "" && row.Contour == profile.Name) {
+			if ofContour(profile, row.ConfigDir) || (row.ConfigDir == "" && row.Contour != "" && row.Contour == profile.Name) {
 				if err := json.Unmarshal(profile.Launch, &contour); err != nil {
 					return nil, err
 				}

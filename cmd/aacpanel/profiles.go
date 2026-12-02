@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/contours"
 	"aacpanel/internal/host"
 	"aacpanel/internal/launcher"
@@ -766,22 +767,17 @@ func limitsByContour(payload []byte, list []store.Profile) []byte {
 	if err := json.Unmarshal(snapshot["limits"], &head); err != nil {
 		return payload
 	}
-	byDir := make(map[string]int, len(list))
-	for _, p := range list {
-		if dir := cleanDir(p.ConfigDir); dir != "" {
-			byDir[dir] = p.ID
-		}
-	}
+	ids := contourIDsOf(list)
 	var rows []map[string]json.RawMessage
 	if err := json.Unmarshal(head["contours"], &rows); err == nil {
 		for _, row := range rows {
-			putContour(row, byDir)
+			putContour(row, ids)
 		}
 		if raw, err := json.Marshal(rows); err == nil {
 			head["contours"] = raw
 		}
 	}
-	putContour(head, byDir)
+	putContour(head, ids)
 	raw, err := json.Marshal(head)
 	if err != nil {
 		return payload
@@ -803,17 +799,12 @@ func sessionsByContour(payload []byte, list []store.Profile) []byte {
 	if err := json.Unmarshal(snapshot["sessions"], &rows); err != nil {
 		return payload
 	}
-	byDir := make(map[string]int, len(list))
-	for _, p := range list {
-		if dir := cleanDir(p.ConfigDir); dir != "" {
-			byDir[dir] = p.ID
-		}
-	}
+	ids := contourIDsOf(list)
 	for _, row := range rows {
-		putContour(row, byDir)
+		putContour(row, ids)
 		var account map[string]json.RawMessage
 		if json.Unmarshal(row["account"], &account) == nil && account != nil {
-			putContour(account, byDir)
+			putContour(account, ids)
 			if raw, err := json.Marshal(account); err == nil {
 				row["account"] = raw
 			}
@@ -831,7 +822,35 @@ func sessionsByContour(payload []byte, list []store.Profile) []byte {
 	return out
 }
 
-func putContour(row map[string]json.RawMessage, byDir map[string]int) {
+// contourIDs names the contour of the map a config directory is of: the
+// contour's own directory, or the home of an account of a working contour.
+type contourIDs struct {
+	byDir, byName map[string]int
+}
+
+func contourIDsOf(list []store.Profile) contourIDs {
+	ids := contourIDs{byDir: make(map[string]int, len(list)), byName: make(map[string]int, len(list))}
+	for _, p := range list {
+		if dir := cleanDir(p.ConfigDir); dir != "" {
+			ids.byDir[dir] = p.ID
+		}
+		ids.byName[p.Name] = p.ID
+	}
+	return ids
+}
+
+func (ids contourIDs) of(dir string) int {
+	dir = cleanDir(dir)
+	if id := ids.byDir[dir]; id != 0 {
+		return id
+	}
+	if contour, agent, _, ok := contourhome.Parse(dir); ok && agent == schema.AgentClaude {
+		return ids.byName[contour]
+	}
+	return 0
+}
+
+func putContour(row map[string]json.RawMessage, ids contourIDs) {
 	raw, ok := row["configDir"]
 	delete(row, "configDir")
 	if !ok {
@@ -841,7 +860,7 @@ func putContour(row map[string]json.RawMessage, byDir map[string]int) {
 	if err := json.Unmarshal(raw, &dir); err != nil {
 		return
 	}
-	if id := byDir[cleanDir(dir)]; id != 0 {
+	if id := ids.of(dir); id != 0 {
 		row["contour"] = json.RawMessage(strconv.Itoa(id))
 	}
 }

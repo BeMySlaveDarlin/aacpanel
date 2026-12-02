@@ -26,7 +26,9 @@ func (e *Executor) projectMove(ctx context.Context, req action.Request) (string,
 	e.projectMoves.Lock()
 	defer e.projectMoves.Unlock()
 	m := req.Move
-	configs := registry.ConfigDirs()
+	// The home of an account is named by the executor from the account's
+	// names, never taken as a path: it is no contour a history moves to.
+	configs := registry.ContourDirs()
 	for _, config := range []string{m.From, m.To} {
 		if !slices.Contains(configs, config) {
 			return "", fmt.Errorf("config directory %s is not a known contour", config)

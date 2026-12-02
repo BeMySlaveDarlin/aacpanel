@@ -173,10 +173,17 @@ func chooseProject(target string, want *action.Project) (project, error) {
 		if err != nil {
 			return project{}, err
 		}
+		if want.Account != nil && want.ConfigDir == "" {
+			return project{}, fmt.Errorf("the home of account %q was not named before the start", want.Account.Name)
+		}
+		_, onAccount := registry.WorkingContour(want.ConfigDir)
 		return project{
 			Name: want.Session, Path: path, Session: want.Session, RC: want.Session,
 			Launch: want.Launch, ClaudeBin: want.ClaudeBin, ConfigDir: want.ConfigDir,
-			FromMap: true, Parent: want.Parent, OpenedBy: want.OpenedBy, Codex: want.Codex, Role: want.Role,
+			// The home of an account is picked by its directory alone: a
+			// wrapper of the contour's would route the session by its own rule.
+			ConfigOverride: onAccount,
+			FromMap:        true, Parent: want.Parent, OpenedBy: want.OpenedBy, Codex: want.Codex, Role: want.Role,
 		}, nil
 	}
 	list, err := projects()

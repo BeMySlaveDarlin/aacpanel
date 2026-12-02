@@ -63,8 +63,7 @@ def roots():
     """Returns the transcript roots as a pair of contour and directory per contour."""
     global _roots_memo
     if _roots_memo is None:
-        _roots_memo = [(name, os.path.join(config_dir, "projects"))
-                       for name, config_dir in contours.profiles()]
+        _roots_memo = [(name, path) for name, _, path in contours.walked("projects")]
     return _roots_memo
 
 

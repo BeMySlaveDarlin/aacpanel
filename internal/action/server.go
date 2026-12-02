@@ -68,6 +68,15 @@ type Opener interface {
 	Open(ctx context.Context, req Request) (detail, session string, err error)
 }
 
+// Homes is an executor that starts sessions on the accounts of working
+// contours. StartHome guards the home of the account a project starts on and
+// points the project at it, or returns nil for a project on a config
+// directory; it refuses a project naming the home of an account by its path,
+// which the executor builds from the account's names alone.
+type Homes interface {
+	StartHome(p *Project) (*AccountHome, error)
+}
+
 // Capable is an executor that does not do everything listed in Kinds.
 type Capable interface {
 	Kinds() []Kind
@@ -492,13 +501,13 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 	runCtx, cancel := context.WithTimeout(ctx, Timeout(req.Kind, s.timeout))
 	var detail, session string
 	var ownership *OwnerTransfer
+	var guard *AccountHome
 	var err error
-	if restarter, ok := s.exec.(Restarter); ok && req.Kind == SessionRestart {
-		detail, ownership, err = restarter.Restart(runCtx, req)
-	} else if opener, ok := s.exec.(Opener); ok && (req.Kind == SessionOpen || req.Kind == SessionResume && req.Agent == ResumeCodex) {
-		detail, session, err = opener.Open(runCtx, req)
-	} else {
-		detail, err = s.exec.Execute(runCtx, req)
+	if req.Project != nil {
+		guard, err = s.startHome(req.Project)
+	}
+	if err == nil {
+		detail, session, ownership, err = s.run(runCtx, req)
 	}
 	cancel()
 	took := time.Since(started)
@@ -509,7 +518,7 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 	} else {
 		cur.resp = Done(req.ID, detail, took)
 		cur.resp.Session = session
-		if req.Kind == AccountMake || req.Kind == AccountLook {
+		if AccountKind(req.Kind) {
 			var home AccountHome
 			if err := json.Unmarshal([]byte(detail), &home); err != nil {
 				cur.resp = Failed(req.ID, fmt.Errorf("the home of the account was not parsed: %w", err), took)
@@ -530,8 +539,36 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		log.Printf("aacpanel-exec: %s %s done in %s", req.Kind, req.Target, took.Round(time.Millisecond))
 	}
 	cur.resp.Ownership = ownership
+	if guard != nil {
+		// The guard ran before the start, whatever came of the start.
+		cur.resp.Account = guard
+	}
 	close(cur.done)
 	return cur.resp
+}
+
+// startHome is the home of the account a project starts on, guarded.
+func (s *Server) startHome(p *Project) (*AccountHome, error) {
+	homes, ok := s.exec.(Homes)
+	if !ok {
+		if p.Account != nil {
+			return nil, errors.New("this executor starts no session on an account")
+		}
+		return nil, nil
+	}
+	return homes.StartHome(p)
+}
+
+// run hands the request to the executor by what it is.
+func (s *Server) run(ctx context.Context, req Request) (detail, session string, ownership *OwnerTransfer, err error) {
+	if restarter, ok := s.exec.(Restarter); ok && req.Kind == SessionRestart {
+		detail, ownership, err = restarter.Restart(ctx, req)
+	} else if opener, ok := s.exec.(Opener); ok && (req.Kind == SessionOpen || req.Kind == SessionResume && req.Agent == ResumeCodex) {
+		detail, session, err = opener.Open(ctx, req)
+	} else {
+		detail, err = s.exec.Execute(ctx, req)
+	}
+	return detail, session, ownership, err
 }
 
 // readIdle is how long the executor waits for the next bytes of a request.

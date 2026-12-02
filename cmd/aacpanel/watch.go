@@ -12,6 +12,7 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/chat"
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/notify"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
@@ -352,6 +353,12 @@ func (w *watcher) readSnapshot(ctx context.Context, cur *notify.World) {
 			ID: s.ID, Name: s.Name, Profile: s.Profile, ConfigDir: s.ConfigDir, CWD: s.CWD,
 			Status: s.Status, StatusAt: s.StatusAt, WaitingFor: s.Waiting, Transport: s.Transport,
 		}
+		if _, agent, _, ok := contourhome.Parse(s.ConfigDir); ok && agent == schema.AgentClaude {
+			if places == nil {
+				places = w.mapPlaces(ctx)
+			}
+			item.ConfigDir = places.contourKey(s.ConfigDir)
+		}
 		if s.Agent == schema.AgentCodex {
 			item.Shown = s.Title
 			if item.Shown == "" {
@@ -427,6 +434,18 @@ func (w *watcher) mapPlaces(ctx context.Context) *mapPlaces {
 		return &mapPlaces{}
 	}
 	return &mapPlaces{list: list, worktreeOf: w.srv.worktrees(), roots: w.srv.db.ProjectRoots()}
+}
+
+// contourKey is the key the person's choice of pushes names the contour of a
+// session by: the contour's config directory, for a session on the home of
+// one of its accounts too.
+func (p *mapPlaces) contourKey(ranOn string) string {
+	for _, profile := range p.list {
+		if ofContour(profile, ranOn) {
+			return profile.ConfigDir
+		}
+	}
+	return ranOn
 }
 
 // session is the session name of the project a session runs in, found as

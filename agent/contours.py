@@ -3,6 +3,9 @@
 
 import json
 import os
+import unicodedata
+
+import paths
 
 REGISTRY = os.environ.get("AACP_CLAUDE_REGISTRY", "")
 HOME_ENV = "AACP_CLAUDE_HOME"
@@ -155,8 +158,111 @@ def claude_account(pid, start):
 
 
 def config_dirs():
-    """Returns the config directories of every contour, the personal one first."""
-    return [d for _, d in profiles()]
+    """Returns every config directory claude runs with on this host.
+
+    Those of the contours the host lists come first, the personal one first,
+    then the home of every claude account of a working contour, by contour and
+    account; shared/ of a working contour is none of them, no session starts
+    on it. The executor lists them by the same rule.
+    """
+    out = [d for _, d in profiles()]
+    return out + [d for _, d in account_homes() if d not in out]
+
+
+# The directory of the working contours in the panel's root.
+CONTOURS = "contours"
+
+
+def account_homes():
+    """Returns the homes of claude's accounts in the working contours, as pairs of contour and directory.
+
+    They lie in contours/<contour>/claude/accounts/<account> of the panel's
+    root, by contour and account, as the disk has them: the host does not
+    read the map. A host whose panel has no root of its own yet has none.
+    """
+    if paths.layout() != 1:
+        return []
+    base = os.path.join(paths.root(), CONTOURS)
+    out = []
+    for contour in _entries_of(base):
+        accounts = os.path.join(base, contour, "claude", "accounts")
+        out.extend((contour, os.path.join(accounts, account)) for account in _entries_of(accounts))
+    return out
+
+
+def _entries_of(d):
+    """Returns the directories in d a contour or an account may be named by, in order of name."""
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return []
+    return [n for n in names if plain(n) and not os.path.islink(os.path.join(d, n))
+            and os.path.isdir(os.path.join(d, n))]
+
+
+# The agents whose accounts have homes in a working contour.
+ACCOUNT_AGENTS = ("claude", "codex")
+
+
+def plain(name):
+    """Says whether a name is one plain entry of a directory, as a contour and an account are named:
+    letters, digits, spaces, dashes, underscores and dots, no dot first, no two in a row, no space at either end."""
+    if not name or len(name.encode("utf-8", "surrogatepass")) > 255 or name.startswith(".") or ".." in name:
+        return False
+    if name.strip() != name:
+        return False
+    for ch in name:
+        kind = unicodedata.category(ch)
+        if kind[0] not in "LM" and kind != "Nd" and ch not in " -_.":
+            return False
+    return True
+
+
+def working_contour(path):
+    """Returns the working contour a path lies in, or None: anything under contours/<contour>/ of the panel's root is its."""
+    if paths.layout() != 1 or not os.path.isabs(path or ""):
+        return None
+    rel = os.path.relpath(os.path.normpath(path), os.path.join(paths.root(), CONTOURS))
+    name = rel.split(os.sep)[0]
+    return name if plain(name) else None
+
+
+def contour_of(config_dir):
+    """Returns the contour of a claude config directory, as the executor names it.
+
+    The working contour it lies in, else the name the host lists it under,
+    else its own name; no directory is the personal one.
+    """
+    if not config_dir or not config_dir.strip():
+        return PERSONAL
+    d = os.path.normpath(os.path.expanduser(config_dir.strip()))
+    working = working_contour(d)
+    if working:
+        return working
+    for name, listed, _ in _rows():
+        if os.path.normpath(listed) == d:
+            return name
+    return _name_of(d)
+
+
+def walked(name):
+    """Returns the named directory of every config directory as triples of contour, config directory and path, each directory once.
+
+    The accounts of a working contour share their conversations and their
+    live sessions through links to one directory: walked through each
+    account, one conversation would be seen once an account, under as many
+    paths. A directory is told by its real path, and the first config
+    directory leading to it keeps it.
+    """
+    out, seen = [], set()
+    for contour, d in profiles() + account_homes():
+        path = os.path.join(d, name)
+        real = os.path.realpath(path)
+        if real in seen:
+            continue
+        seen.add(real)
+        out.append((contour, d, path))
+    return out
 
 
 def _rows():
@@ -303,14 +409,18 @@ def described():
 
 
 def dirs(name, only=None):
-    """Returns the named directory of every contour."""
+    """Returns the named directory of every config directory, each directory once."""
     if only:
         return [only]
-    return [os.path.join(d, name) for d in config_dirs()]
+    return [path for _, _, path in walked(name)]
 
 
 def files(name, only=None):
-    """Returns the named file in every contour, the personal one first."""
+    """Returns the named file in every contour the host lists, the personal one first.
+
+    An account of a working contour keeps such a file of its own, and is not
+    a contour of its own.
+    """
     if only:
         return [only]
-    return [os.path.join(d, name) for d in config_dirs()]
+    return [os.path.join(d, name) for _, d in profiles()]

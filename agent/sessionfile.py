@@ -11,6 +11,7 @@ import hashlib
 import os
 import posixpath
 
+import contours
 import paths
 
 
@@ -31,6 +32,26 @@ def clean(path):
     return "/" + path.lstrip("/") if path.startswith("//") else path
 
 
+def config_key(config_dir):
+    """Returns the config directory a session is keyed by, or None when it is not absolute.
+
+    What is kept of a session by its place is the contour's, not the
+    account's: the home of an account of a working contour,
+    <...>/contours/<contour>/<agent>/accounts/<account>, is named by the
+    shared/ of its agent, so the sessions of the accounts of a contour in one
+    directory see one another's. The form is a key and is not opened. The
+    executor names places by the same rule (mcp.Place.Clean).
+    """
+    config_dir = clean(config_dir)
+    if config_dir is None:
+        return None
+    parts = config_dir.split("/")
+    if (len(parts) >= 6 and parts[-2] == "accounts" and parts[-5] == contours.CONTOURS
+            and parts[-3] in contours.ACCOUNT_AGENTS and contours.plain(parts[-4]) and contours.plain(parts[-1])):
+        return "/".join(parts[:-2] + ["shared"])
+    return config_dir
+
+
 def name(value):
     """Returns the name of a session, empty for one without a name."""
     return value if isinstance(value, str) and value else ""
@@ -38,7 +59,7 @@ def name(value):
 
 def file_name(config_dir, where, session=None):
     """Returns the name of the file kept of a session, or None for a place that is not one."""
-    config_dir, where = clean(config_dir), clean(where)
+    config_dir, where = config_key(config_dir), clean(where)
     if config_dir is None or where is None:
         return None
     key = os.fsencode(config_dir) + b"\0" + os.fsencode(where)

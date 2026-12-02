@@ -99,7 +99,7 @@ def _read(config_dir, cwd, name):
         if file is None:
             return None
         data = _load(os.path.join(checklists_dir(), file))
-        if (data is not None and data.get("configDir") == _clean(config_dir) and data.get(field) == where
+        if (data is not None and data.get("configDir") == sessionfile.config_key(config_dir) and data.get(field) == where
                 and _name(data.get("name")) == _name(name)):
             return data
     return None
@@ -140,7 +140,7 @@ def of_conversation(config_dir, cwd, sid):
         if not file.endswith(".json"):
             continue
         data = _load(os.path.join(root, file))
-        if data is None or data.get("configDir") != _clean(config_dir) or data.get("sessionId") != sid:
+        if data is None or data.get("configDir") != sessionfile.config_key(config_dir) or data.get("sessionId") != sid:
             continue
         if not any(file == kept and data.get(field) == where
                    for kept, field, where in _keys(config_dir, cwd, data.get("name"))):

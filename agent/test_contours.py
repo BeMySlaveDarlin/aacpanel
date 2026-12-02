@@ -641,5 +641,92 @@ class Contours(unittest.TestCase):
         self.assertEqual(sesstate.team_names(path), {"team-lead", "reviewer"})
 
 
+class AccountHomes(unittest.TestCase):
+    """The homes of claude's accounts in the working contours of the panel's root."""
+
+    transcript = Contours.transcript
+
+    def setUp(self):
+        Contours.setUp(self)
+        self.panel = os.path.join(self.root, "panel")
+        environment = patch.dict(os.environ, {"AACP_ROOT": self.panel})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def lay_out(self, case):
+        for d in case["dirs"]:
+            os.makedirs(os.path.join(self.panel, d))
+        for f in case["files"]:
+            open(os.path.join(self.panel, f), "w").close()
+        for link, to in case["links"].items():
+            os.symlink(os.path.join(self.panel, to), os.path.join(self.panel, link))
+        if case["marker"] is not None:
+            with open(os.path.join(self.panel, "layout"), "w", encoding="utf-8") as f:
+                f.write(case["marker"])
+
+    def test_the_homes_follow_the_table_the_executor_reads(self):
+        fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "internal", "contours",
+                               "testdata", "accounts.json")
+        with open(fixture, encoding="utf-8") as f:
+            cases = json.load(f)
+        for case in cases:
+            with self.subTest(case["name"]):
+                shutil.rmtree(self.panel, True)
+                os.makedirs(self.panel)
+                self.lay_out(case)
+                self.assertEqual(contours.config_dirs(),
+                                 [self.home] + [os.path.join(self.panel, h) for h in case["homes"]])
+                self.assertEqual([d for _, d in contours.profiles()], [self.home],
+                                 "the homes of accounts are no contours the host lists")
+                for rel, name in case["contourOf"].items():
+                    self.assertEqual(contours.contour_of(os.path.join(self.panel, rel)), name, rel)
+
+    def accounts(self, *names):
+        """Lays out contour work with accounts sharing their conversations and sessions through links."""
+        os.makedirs(self.panel)
+        with open(os.path.join(self.panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+        agent_dir = os.path.join(self.panel, "contours", "work", "claude")
+        shared = os.path.join(agent_dir, "shared")
+        for part in ("projects", "sessions"):
+            os.makedirs(os.path.join(shared, part))
+        homes = []
+        for name in names:
+            home = os.path.join(agent_dir, "accounts", name)
+            os.makedirs(home)
+            for part in ("projects", "sessions"):
+                os.symlink(os.path.join(shared, part), os.path.join(home, part))
+            homes.append(home)
+        return shared, homes
+
+    def test_a_conversation_of_accounts_is_seen_once_under_their_contour(self):
+        shared, (one, two) = self.accounts("one", "two")
+        self.transcript(shared, "-srv-proj-Labs-site", UUID_B)
+        self.transcript(self.home, "-home-u", UUID_A)
+
+        self.assertEqual([name for name, _ in archive.profile_dirs()], ["personal", "work"])
+        index = archive.Index(os.path.join(self.root, "index.json"))
+        rows = index.page(limit=10)["rows"]
+        self.assertEqual(sorted(row["sessionId"] for row in rows), [UUID_A, UUID_B])
+        work = index.page(limit=10, profile="work")["rows"]
+        self.assertEqual([row["sessionId"] for row in work], [UUID_B])
+        self.assertEqual(chat.transcript_path(UUID_B),
+                         os.path.join(one, "projects", "-srv-proj-Labs-site", UUID_B + ".jsonl"))
+
+    def test_a_live_session_on_an_account_is_one_session_of_its_own_account(self):
+        shared, (one, two) = self.accounts("one", "two")
+        self.addCleanup(setattr, agent.ctx, "PROC", agent.ctx.PROC)
+        agent.ctx.PROC = os.path.join(self.root, "proc")
+        os.makedirs(os.path.join(agent.ctx.PROC, "4248"))
+        with open(os.path.join(agent.ctx.PROC, "4248", "environ"), "wb") as f:
+            f.write(b"HOME=/home/u\0CLAUDE_CONFIG_DIR=" + two.encode() + b"\0")
+        with open(os.path.join(shared, "sessions", "4248.json"), "w", encoding="utf-8") as f:
+            json.dump({"pid": 4248, "sessionId": UUID_B, "name": "site", "cwd": "/srv/proj/Labs/site"}, f)
+
+        files = [(p, d) for p, d, data in agent.session_files() if data["sessionId"] == UUID_B]
+        self.assertEqual(files, [("work", two)])
+        self.assertEqual(agent.session_profiles().get(UUID_B), ("work", two))
+
+
 if __name__ == "__main__":
     unittest.main()

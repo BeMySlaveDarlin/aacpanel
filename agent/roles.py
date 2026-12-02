@@ -103,7 +103,7 @@ def of(config_dir, cwd, name=None):
         return None
     if not isinstance(data, dict):
         return None
-    if (data.get("configDir") != sessionfile.clean(config_dir) or data.get("repo") != repo(cwd)
+    if (data.get("configDir") != sessionfile.config_key(config_dir) or data.get("repo") != repo(cwd)
             or sessionfile.name(data.get("name")) != sessionfile.name(name)):
         return None
     text = data.get("role")

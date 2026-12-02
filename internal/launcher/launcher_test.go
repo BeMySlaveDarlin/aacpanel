@@ -1385,3 +1385,64 @@ func TestHookOwnershipIsNotInheritedByANewSession(t *testing.T) {
 		t.Errorf("the holder's hook flag was counted as a leak: %v", got)
 	}
 }
+
+// pathWarned tells whether a report scolds a start from PATH.
+func pathWarned(rep Report) bool {
+	for _, w := range rep.Warnings {
+		if strings.Contains(w, "personal account") {
+			return true
+		}
+	}
+	return false
+}
+
+// A session on the home of an account names its account by the directory,
+// over any route: a claude from PATH is no start outside the route there,
+// and its opening message goes as it would.
+func TestRunOnTheHomeOfAnAccountIsOnItsRoute(t *testing.T) {
+	proc := fakeProc(t,
+		fproc{pid: 10, comm: "plasmashell", env: []string{"DISPLAY=:10", "KDE_FULL_SESSION=true"}},
+	)
+	fakeTmuxLauncher(t, proc, "aacpanel", 200, 4242)
+	fakeWindow(t)
+	t.Setenv("DISPLAY", ":10")
+	pathClaude(t)
+	contourDirs(t, t.TempDir(), t.TempDir())
+
+	home := t.TempDir()
+	rep, err := Run(context.Background(), Spec{Dir: t.TempDir(), Session: "aacpanel", ConfigDir: home, ConfigOverride: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pathWarned(rep) {
+		t.Errorf("a start on the home of an account is scolded as one outside its route: %v", rep.Warnings)
+	}
+}
+
+// The homes of accounts are no contours of their own: beside one listed
+// contour they leave a start from PATH unscolded.
+func TestRunBesideTheHomesOfAccountsStaysSilentAboutPATH(t *testing.T) {
+	proc := fakeProc(t,
+		fproc{pid: 10, comm: "plasmashell", env: []string{"DISPLAY=:10", "KDE_FULL_SESSION=true"}},
+	)
+	fakeTmuxLauncher(t, proc, "aacpanel", 200, 4242)
+	fakeWindow(t)
+	t.Setenv("DISPLAY", ":10")
+	pathClaude(t)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "contours", "work", "claude", "accounts", "one"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "layout"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AACP_ROOT", root)
+	contourDirs(t, t.TempDir())
+	rep, err := Run(context.Background(), Spec{Dir: t.TempDir(), Session: "aacpanel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pathWarned(rep) {
+		t.Errorf("the home of an account counted as a second contour: %v", rep.Warnings)
+	}
+}

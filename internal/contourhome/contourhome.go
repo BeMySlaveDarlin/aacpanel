@@ -67,6 +67,26 @@ func Of(root, contour, agent string) (Agent, error) {
 	return Agent{Dir: filepath.Join(root, Dir, contour, agent), Name: agent}, nil
 }
 
+// Parse reads the contour, the agent and the account off the path of a home
+// alone. The service sees the paths of the host without its root, and tells
+// a session on an account by them; the host builds a path from the names
+// under its own root and never takes one read this way.
+func Parse(dir string) (contour, agent, account string, ok bool) {
+	if !filepath.IsAbs(dir) {
+		return "", "", "", false
+	}
+	dir = filepath.Clean(dir)
+	accounts := filepath.Dir(dir)
+	of := filepath.Dir(accounts)
+	in := filepath.Dir(of)
+	contour, agent, account = filepath.Base(in), filepath.Base(of), filepath.Base(dir)
+	if filepath.Base(accounts) != "accounts" || filepath.Base(filepath.Dir(in)) != Dir || !Known(agent) ||
+		Name(contour) != nil || Name(account) != nil {
+		return "", "", "", false
+	}
+	return contour, agent, account, true
+}
+
 // Shared is what the accounts of the agent share.
 func (a Agent) Shared() string { return filepath.Join(a.Dir, "shared") }
 

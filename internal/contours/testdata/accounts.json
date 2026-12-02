@@ -1,0 +1,44 @@
+[
+  {
+    "name": "a root of its own lists the homes of claude accounts after the listed contours",
+    "marker": "1",
+    "dirs": [
+      "contours/work/claude/accounts/one",
+      "contours/work/claude/accounts/two",
+      "contours/work/claude/shared/projects",
+      "contours/work/claude/detached/one",
+      "contours/work/codex/accounts/c1",
+      "contours/acme/claude/accounts/main",
+      "contours/acme/claude/accounts/.half",
+      "contours/.hidden/claude/accounts/x",
+      "contours/plain"
+    ],
+    "files": ["contours/acme/claude/accounts/stray", "contours/loose"],
+    "links": {"contours/acme/claude/accounts/linked": "contours/work/claude/accounts/one"},
+    "homes": [
+      "contours/acme/claude/accounts/main",
+      "contours/work/claude/accounts/one",
+      "contours/work/claude/accounts/two"
+    ],
+    "contourOf": {
+      "contours/work/claude/accounts/two": "work",
+      "contours/work/claude/shared": "work",
+      "contours/work/claude/detached/one": "work",
+      "contours/acme/claude/accounts/main": "acme",
+      "contours/.hidden/claude/accounts/x": "x",
+      "elsewhere/claude-lab": "claude-lab"
+    }
+  },
+  {
+    "name": "without the marker the panel has no root of its own, and no homes",
+    "marker": null,
+    "dirs": ["contours/work/claude/accounts/one", "contours/work/claude/shared"],
+    "files": [],
+    "links": {},
+    "homes": [],
+    "contourOf": {
+      "contours/work/claude/accounts/one": "one",
+      "contours/work/claude/shared": "shared"
+    }
+  }
+]

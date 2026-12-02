@@ -292,6 +292,8 @@ function Choice({ prefs, sources, change }) {
                                  on=${heard("release")} onFlip=${kind("release")} />
                         <${Kind} title="Sessions after a host reboot" sub="one report after automatic recovery"
                                  on=${heard("reboot")} onFlip=${kind("reboot")} />
+                        <${Kind} title="The home of an account drifted apart" sub="what came back into shared, and a copy kept aside"
+                                 on=${heard("account")} onFlip=${kind("account")} />
                         <${Always} title="The panel went blind" sub="otherwise a failure passes in silence" />
                     </section>
                 </div>

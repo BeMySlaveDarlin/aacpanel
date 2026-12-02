@@ -18,7 +18,7 @@ def of(config_dir, cwd, name):
         return None
     if not isinstance(data, dict):
         return None
-    if (data.get("configDir") != sessionfile.clean(config_dir) or data.get("repo") != roles.repo(cwd)
+    if (data.get("configDir") != sessionfile.config_key(config_dir) or data.get("repo") != roles.repo(cwd)
             or data.get("name") != name):
         return None
     at = data.get("at")

@@ -50,7 +50,7 @@ func (s *Server) rememberPause(ctx context.Context, row pauseSession, until, com
 		Contour: row.Profile, ConfigDir: row.ConfigDir, Transport: row.Transport, Agent: schema.AgentClaude}
 	if found, ok := projectAt(profiles, row.CWD, s.worktrees(), s.db.ProjectRoots()); ok {
 		saved.ProjectID, saved.Project = found.project.ID, found.project.Name
-		saved.Contour, saved.ConfigDir = found.profile.Name, found.profile.ConfigDir
+		saved.Contour, saved.ConfigDir = found.profile.Name, keptOn(row.ConfigDir, found.profile)
 	}
 	saved.Parent, saved.ParentConversation, err = s.pauseParent(ctx, row.LiveSession)
 	if err != nil {

@@ -118,8 +118,10 @@ func Done(id, detail string, took time.Duration) Response {
 // look found in it, as the guard of the homes names it; Missing where there
 // is no home of the account.
 type AccountHome struct {
-	Dir      string   `json:"dir"`
-	Missing  bool     `json:"missing,omitempty"`
+	Dir     string `json:"dir"`
+	Missing bool   `json:"missing,omitempty"`
+	// Kept is where the copies the guard took aside lie, when it took any.
+	Kept     string   `json:"kept,omitempty"`
 	Linked   []string `json:"linked,omitempty"`
 	Unlinked []string `json:"unlinked,omitempty"`
 	Returned []string `json:"returned,omitempty"`
