@@ -67,17 +67,8 @@ func (s *Survey) Plan() []PlanRow {
 		row(f.Short(filepath.Join(f.Clone, ".env")), tag(filepath.Join(f.Clone, ".env"))),
 		row("compose: "+s.services(), s.composeTag()),
 	)
-	if s.Has("testdb") {
-		rows = append(rows, row("a test database for make check", TagNew))
-	}
-	gc := filepath.Join(home, ".config", "systemd", "user", "aacpanel-docker-gc.timer")
-	if s.Has("gc") {
-		rows = append(rows, row("aacpanel-docker-gc.timer, weekly", tag(gc)))
-	} else if tag(gc) == TagThere {
-		rows = append(rows, row("aacpanel-docker-gc.timer taken away: the kit leaves it out", ""))
-	}
-	if s.managedTLS() {
-		rows = append(rows, row("LAN certificate: lego DNS-01; "+tlsTimer+", daily renewal with 30 days left", tag(s.tlsConfigPath())))
+	for _, p := range partsIn(planOrder) {
+		rows = append(rows, p.plan(s)...)
 	}
 	rows = append(rows, s.mapRows()...)
 	rows = append(rows, s.agentPlan(stageWire)...)
@@ -127,19 +118,14 @@ func (s *Survey) packages() []string {
 			}
 		}
 	}
-	if s.managedTLS() {
-		if _, err := s.m.LookPath("lego"); err != nil {
-			out = append(out, "lego")
-		}
+	for _, p := range parts {
+		out = append(out, p.packages(s)...)
 	}
 	return out
 }
 
 func (s *Survey) services() string {
-	out := []string{"aacpanel", "aacpanel-db", "socket-proxy"}
-	if s.Has("tailscale") {
-		out = append(out, "tailscale")
-	}
+	out := append([]string{"aacpanel", "aacpanel-db", "socket-proxy"}, s.partServices()...)
 	return strings.Join(out, ", ")
 }
 
@@ -238,23 +224,10 @@ func (s *Survey) values() []string {
 	}
 	host, why := s.PasskeyHome()
 	add("passkeys " + host + " (" + why + ")")
-	if s.Has("tailscale") {
-		key := ""
-		if _, ok := s.Value("tskey"); ok {
-			key = "auth key " + SecretShown
+	for _, p := range parts {
+		for _, line := range p.values(s) {
+			add(line...)
 		}
-		add(s.shown("tsname", "tailscale node "), key)
-	}
-	if s.Has("lan") {
-		cert := s.valueOr("lancert", "")
-		if cert == "plain" {
-			add(s.shown("lanaddr", "home network "), "plain http, cookie without Secure")
-		} else {
-			add(s.shown("lanaddr", "home network "), fmt.Sprintf("port %d", f.LANPort), s.shown("lancert", "certificate "))
-		}
-	}
-	if s.Has("domain") {
-		add(s.shown("domain", "domain "), s.shown("bind", "the proxy reaches "))
 	}
 	if len(s.legs()) > 0 {
 		add(s.shown("token", "phone sign-in "), s.shown("term", "terminal from other devices "))
@@ -266,16 +239,6 @@ func (s *Survey) values() []string {
 	add(s.shown("push", "push contact "), s.shown("life", "sign-in "))
 	add("repo "+f.Short(f.Clone)+" (the clone)", fmt.Sprintf("uid %d gid %d (id)", f.Account.UID, f.Account.GID))
 	add("secrets: made once on this machine, never shown")
-	return out
-}
-
-func (s *Survey) legs() []string {
-	var out []string
-	for _, l := range Legs {
-		if s.Has(l) {
-			out = append(out, l)
-		}
-	}
 	return out
 }
 

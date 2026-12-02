@@ -134,10 +134,7 @@ func NewKeys(r *Run, clone, from string, env map[string]string) []string {
 func (in *Install) updateStep() *Step {
 	return &Step{ID: "update", Title: "Pull the images",
 		Apply: func(r *Run) error {
-			services := []string{"socket-proxy", "aacpanel-db"}
-			if in.S.Has("tailscale") {
-				services = append(services, "tailscale")
-			}
+			services := append([]string{"socket-proxy", "aacpanel-db"}, in.S.partServices()...)
 			refs, err := r.Exec(Cmd{Argv: in.docker(append([]string{"compose", "config", "--images"}, services...)...), Dir: in.clone(), Limit: time.Minute})
 			if err != nil {
 				return fail("docker compose config --images fails", err)

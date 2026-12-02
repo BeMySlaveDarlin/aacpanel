@@ -115,12 +115,9 @@ func (in *Install) chain(r *Run) []chainLink {
 	for _, a := range in.S.inRun() {
 		out = append(out, a.links(in, r)...)
 	}
-	out = append(out, in.mapLink(local), in.tlsLink(r, env))
-	if env["AACP_TAILSCALE"] == "1" {
-		out = append(out, in.tailnetLink(r))
-	}
-	if in.S.Has("gc") {
-		out = append(out, in.gcLink(r))
+	out = append(out, in.mapLink(local))
+	for _, p := range partsIn(checkOrder) {
+		out = append(out, p.links(in, r, env)...)
 	}
 	return out
 }
@@ -229,12 +226,12 @@ func (in *Install) databaseLink(r *Run, local bool) chainLink {
 	return pass("database: /api/profiles 200 · authentication failed: 0")
 }
 
-// stackContainers are the containers of the stack, the tailnet's when it
-// is on.
+// stackContainers are the containers of the stack, and those of the parts
+// of the kit the .env turns on.
 func stackContainers(env map[string]string) []string {
 	out := []string{"aacpanel", "aacpanel-db", "aacpanel-socket-proxy"}
-	if env["AACP_TAILSCALE"] == "1" {
-		out = append(out, tsContainer)
+	for _, p := range parts {
+		out = append(out, p.containers(env)...)
 	}
 	return out
 }
@@ -350,30 +347,6 @@ func (in *Install) mapLink(local bool) chainLink {
 		return chainLink{mark: Warn, text: "the map has no contour: the projects screen stays empty until one is taken on the Profiles screen"}
 	}
 	return pass("the map has %s", count(len(v.Profiles), "contour"))
-}
-
-// gcLink is the weekly cleanup of docker, when the kit holds it. The panel
-// works without it, so a timer that is off is a warning.
-func (in *Install) gcLink(r *Run) chainLink {
-	active, enabled := in.unitState(r, true, gcTimer)
-	if active != "active" || enabled != "enabled" {
-		return chainLink{mark: Warn, text: fmt.Sprintf("%s is %s and %s: docker's build cache grows until it runs; "+
-			"systemctl --user enable --now %s", gcTimer, orNone(active), orNone(enabled), gcTimer)}
-	}
-	return pass("%s active and enabled", gcTimer)
-}
-
-func (in *Install) tailnetLink(r *Run) chainLink {
-	st, ok := in.tsStatus(r)
-	const fix = "docker logs aacpanel-tailscale; MagicDNS and HTTPS Certificates on in the tailnet's DNS page."
-	if !ok || st.BackendState != "Running" {
-		return broken(fix, "tailscale: the node is %s", orNone(st.BackendState))
-	}
-	serve, err := r.Exec(Cmd{Argv: in.docker("exec", tsContainer, "tailscale", "serve", "status"), Limit: 30 * time.Second})
-	if err != nil || !strings.Contains(serve, in.tsTarget()) {
-		return broken(fix, "tailscale: %s running, and serve does not point at the panel", st.dns())
-	}
-	return pass("tailscale: %s running, serve points at the panel", st.dns())
 }
 
 // ---- the test session ----

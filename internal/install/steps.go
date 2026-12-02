@@ -62,23 +62,9 @@ func (in *Install) Steps() []*Step {
 	steps = append(steps, in.agentSteps(stageInstall)...)
 	steps = append(steps, in.envFileStep(), in.execBuildStep(), in.cctmStep(), in.execUnitStep())
 	steps = append(steps, in.agentSteps(stageUnits)...)
-	if in.S.Has("gc") {
-		steps = append(steps, in.gcTimerStep())
-	} else if in.gcThere() {
-		steps = append(steps, in.gcOffStep())
-	}
-	if in.S.managedTLS() {
-		steps = append(steps, in.tlsStep())
-	} else if _, err := in.M.Stat(in.tlsConfigPath()); err == nil {
-		steps = append(steps, in.tlsOffStep())
-	}
+	steps = append(steps, in.partSteps(stageUnits)...)
 	steps = append(steps, in.stackStep(), in.appRoleStep())
-	if in.S.Has("testdb") {
-		steps = append(steps, in.testDBStep())
-	}
-	if in.S.Has("tailscale") {
-		steps = append(steps, in.tailscaleStep())
-	}
+	steps = append(steps, in.partSteps(stageStack)...)
 	steps = append(steps, in.agentSteps(stageWire)...)
 	steps = append(steps, in.agentOffSteps()...)
 	if in.mapAnswered() {

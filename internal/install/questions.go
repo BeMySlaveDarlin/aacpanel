@@ -3,8 +3,8 @@ package install
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -94,26 +94,23 @@ const (
 )
 
 // Kit is every part, in the order of the screen.
-var Kit = []Part{
-	{"relay", "Question relay", "a session's questions reach your phone", GroupAlways, "agent/ask-hook.py"},
-	{"limits", "Limits snapshot", "5-hour and weekly limits, before your status line", GroupAlways, "aacpanel-exec statusline"},
-	{"tools", "Panel tools", "checklist, role, briefs, secrets, a phone call, its own close, its observers, alarms", GroupAlways, ""},
-	{"copies", "Page copies", "a published page opens on the phone under any account", GroupQuiet, "deploy/claude/artifact-copy.py"},
-	{"nudge", "Checklist nudge", "reminds a session that forgot its checklist", GroupQuiet, "deploy/claude/checklist-reminder.py"},
-	{"restart", "Self-restart", "a session may restart itself without asking you", GroupQuiet, restartRule},
-	{"stamp", "Prompt stamp", "time, context, limits, load; the role after a restart", GroupQuiet, "deploy/claude/prompt-stamp.py"},
-	{"background", "Background work", "reminds a session of work left running over an hour", GroupAsk, "deploy/claude/background-reminder.py"},
-	{"heavy", "Heavy-run queue", "tests and builds of sessions wait their turn", GroupAsk, ""},
-	{"gc", "Docker cleanup", "weekly prune of unused images — of the whole machine", GroupAsk, ""},
-	{"tailscale", "Tailscale", "your phone from anywhere, through your tailnet", GroupLegs, ""},
-	{"lan", "Home network, TLS", "straight at home, with a TLS certificate", GroupLegs, ""},
-	{"domain", "Own domain", "behind your reverse proxy", GroupLegs, ""},
-	{"testdb", "Test database", "for make check: forty tests skip without it", GroupDev, ""},
-}
+var Kit = kitLines()
 
-// Legs are the parts of the kit that are ways in, in the order block D asks
-// them. This machine is always a way in and is not a part.
-var Legs = []string{"tailscale", "lan", "domain"}
+// kitLines are the parts that wire a hook into the agents, then the parts
+// with a household of their own.
+func kitLines() []Part {
+	return append([]Part{
+		{"relay", "Question relay", "a session's questions reach your phone", GroupAlways, "agent/ask-hook.py"},
+		{"limits", "Limits snapshot", "5-hour and weekly limits, before your status line", GroupAlways, "aacpanel-exec statusline"},
+		{"tools", "Panel tools", "checklist, role, briefs, secrets, a phone call, its own close, its observers, alarms", GroupAlways, ""},
+		{"copies", "Page copies", "a published page opens on the phone under any account", GroupQuiet, "deploy/claude/artifact-copy.py"},
+		{"nudge", "Checklist nudge", "reminds a session that forgot its checklist", GroupQuiet, "deploy/claude/checklist-reminder.py"},
+		{"restart", "Self-restart", "a session may restart itself without asking you", GroupQuiet, restartRule},
+		{"stamp", "Prompt stamp", "time, context, limits, load; the role after a restart", GroupQuiet, "deploy/claude/prompt-stamp.py"},
+		{"background", "Background work", "reminds a session of work left running over an hour", GroupAsk, "deploy/claude/background-reminder.py"},
+		{"heavy", "Heavy-run queue", "tests and builds of sessions wait their turn", GroupAsk, ""},
+	}, partKit()...)
+}
 
 // hookParts are the parts that wire a hook into claude, besides the relay.
 var hookParts = []string{"copies", "nudge", "stamp", "background", "heavy", "tools"}
@@ -492,21 +489,20 @@ func (s *Survey) Has(part string) bool {
 
 // PasskeyHome is where passkeys live: the address of the main listener. The
 // other ways in have listeners of their own that hand the sign-in over to
-// it, so there is one passkey address, and the kit decides it: a domain
-// always reaches the main listener through its proxy; without one, a tailnet
-// node proxies to it; with neither, it is this machine.
+// it, so there is one passkey address, and the kit decides it: the way in
+// that holds the passkeys, or this machine when none does.
 func (s *Survey) PasskeyHome() (host, why string) {
-	switch {
-	case s.Has("domain"):
-		d := s.valueOr("domain", s.domainWas())
-		if d == "" {
-			d = "your domain"
+	for _, p := range parts {
+		if host, why, ok := p.passkeys(s); ok {
+			return host, why
 		}
-		return d, "the domain reaches the main listener"
-	case s.Has("tailscale"):
-		return s.valueOr("tsname", "aacpanel") + ".<tailnet>.ts.net", "the tailnet node proxies to the main listener"
 	}
 	return "localhost", "only this machine signs in with a passkey"
+}
+
+// passkeysHeld tells whether a way in of the kit holds the passkeys.
+func (s *Survey) passkeysHeld() bool {
+	return slices.ContainsFunc(parts, func(p part) bool { _, _, ok := p.passkeys(s); return ok })
 }
 
 // passkeyWas is the passkey address an earlier install set, and whether it
@@ -535,93 +531,8 @@ func (s *Survey) passkeyMoves() (from, to string, moves bool) {
 func (s *Survey) access() []Question {
 	f := s.Facts
 	var qs []Question
-	if s.Has("tailscale") {
-		// The key is asked for until the node signs in: the installer's step
-		// wipes it from .env then, so a key it left there is one that did not
-		// take. An install by hand keeps its key after the node is in.
-		v, _ := s.before(DotEnvFile, "AACP_TAILSCALE")
-		left, _ := s.before(DotEnvFile, "TS_AUTHKEY")
-		if v != "1" || (s.Facts.Mode == Upgrade && strings.TrimSpace(left) != "") {
-			qs = append(qs, Question{
-				ID: "tskey", Tab: "Tailscale key", Form: Secret, Required: true,
-				Prompt: "Tailscale auth key (one-time, admin console → Settings → Keys)",
-				Note:   "Turn on MagicDNS and HTTPS Certificates in the tailnet's DNS page first. The key is used once and wiped after the node signs in.",
-				Flag:   "--ts-authkey-file", Writes: []Target{{DotEnvFile, "TS_AUTHKEY"}},
-				Check: func(v string) error {
-					if !strings.HasPrefix(v, "tskey-") {
-						return errors.New("a Tailscale auth key starts with tskey-")
-					}
-					return nil
-				},
-			})
-		}
-		name := Question{
-			ID: "tsname", Tab: "Node", Prompt: "Node name in the tailnet?", Form: One,
-			Options: []Option{{Value: "aacpanel", Source: "the compose file",
-				Detail: "The phone opens https://<name>.<your tailnet>.ts.net."}},
-			Own: typeOwn, Flag: "--ts-hostname", Check: checkHost, Writes: []Target{{DotEnvFile, "AACP_TS_HOSTNAME"}},
-		}
-		s.prefer(&name, DotEnvFile, "AACP_TS_HOSTNAME", "The current node name.")
-		qs = append(qs, name)
-	}
-	if s.Has("lan") {
-		addr := Question{
-			ID: "lanaddr", Tab: "LAN address", Prompt: "Which address should the panel listen on in the home network?", Form: One,
-			Own: typeOwn, Flag: "--lan-addr", Writes: []Target{{DotEnvFile, "AACP_LAN_BIND"}},
-		}
-		for _, a := range s.Found.LAN {
-			addr.Options = append(addr.Options, Option{Value: a.Value, Detail: a.Source + "; docker and loopback addresses are left out.", Source: a.Source})
-		}
-		s.prefer(&addr, DotEnvFile, "AACP_LAN_BIND", "The current address.")
-		cert := Question{
-			ID: "lancert", Tab: "Certificate", Prompt: "Certificate and key of the home-network address?", Form: One,
-			Note: "The panel serves TLS on this address itself; choose a certificate of your own or let lego issue and renew it.",
-			Own:  "Type the path of the .crt; its .key lies beside it.", Flag: "--lan-cert", Check: checkPaths,
-			Writes: []Target{{DotEnvFile, "AACP_TLS_DIR"}, {DotEnvFile, "AACP_TLS_CERT"}, {DotEnvFile, "AACP_TLS_KEY"},
-				{DotEnvFile, "AACP_LAN_ADDR"}, {DotEnvFile, "AACP_LAN_PORT"}, {DotEnvFile, "AACP_LAN_URL"}},
-		}
-		for _, c := range s.Found.Certs {
-			cert.Options = append(cert.Options, Option{Value: c.Cert, Label: f.Short(c.Cert), Source: "found",
-				Detail: "For " + c.Name + ", with " + filepath.Base(c.Key) + " beside it."})
-		}
-		// Plain http needs the main listener on the home address, and a
-		// domain's proxy needs that listener where the proxy reaches it:
-		// the two do not go together.
-		if !s.Has("domain") {
-			cert.Options = append(cert.Options, Option{Value: "plain", Label: "No TLS — plain http",
-				Detail: "The main listener goes on the home address and the session cookie goes without Secure: whoever sees the traffic sees the cookie, and a passkey does not work there."})
-		}
-		cert.Options = append(cert.Options, Option{Value: "lego", Label: "Issue and renew with lego (DNS-01)", Detail: "A daily user timer renews the certificate with 30 days left."})
-		if dir, ok := s.before(DotEnvFile, "AACP_TLS_DIR"); ok && dir != "" {
-			if c, ok := s.before(DotEnvFile, "AACP_TLS_CERT"); ok && c != "" {
-				s.preferValue(&cert, filepath.Join(dir, filepath.Base(c)), "The current certificate.")
-			}
-		}
-		if _, err := s.m.Stat(s.tlsConfigPath()); err == nil {
-			s.preferValue(&cert, "lego", "Managed by this installer.")
-		}
-		qs = append(qs, addr, cert)
-		qs = append(qs, s.tlsQuestions()...)
-	}
-	if s.Has("domain") {
-		domain := Question{
-			ID: "domain", Tab: "Domain", Prompt: "Domain of the panel?", Form: One,
-			Note: "The reverse proxy, the DNS record and the certificate stay yours; the panel only needs its address.",
-			Own:  "Type the domain, like panel.example.org.", Flag: "--domain", Check: checkHost,
-			Writes: []Target{{DotEnvFile, "AACP_PUBLIC_URL"}, {DotEnvFile, "AACP_RP_ID"}, {DotEnvFile, "AACP_RP_ORIGINS"}},
-		}
-		if d := s.domainWas(); d != "" {
-			s.preferValue(&domain, d, "The current domain.")
-		}
-		bind := Question{
-			ID: "bind", Tab: "Proxy", Prompt: "Where does your reverse proxy reach the panel?", Form: One,
-			Own: typeOwn, Flag: "--bind", Writes: []Target{{DotEnvFile, "AACP_BIND"}},
-		}
-		for _, p := range s.Found.Proxies {
-			bind.Options = append(bind.Options, Option{Value: p.Value, Detail: p.Source + ".", Source: p.Source})
-		}
-		s.prefer(&bind, DotEnvFile, "AACP_BIND", "The current address.")
-		qs = append(qs, domain, bind)
+	for _, p := range parts {
+		qs = append(qs, p.questions(s)...)
 	}
 	if len(qs) == 0 {
 		return nil
@@ -685,27 +596,12 @@ func (s *Survey) access() []Question {
 	return append(qs, term)
 }
 
-// LANOnly tells whether the home network is the one way in besides this
-// machine: its listener then hands a sign-in over to localhost, where the
-// passkeys live, and a phone has no way to sign in but a token.
+// LANOnly tells whether the kit has ways in besides this machine and none
+// of them holds the passkeys — the home network alone: its listener then
+// hands a sign-in over to localhost, where the passkeys live, and a phone
+// has no way to sign in but a token.
 func (s *Survey) LANOnly() bool {
-	return s.Has("lan") && !s.Has("tailscale") && !s.Has("domain")
-}
-
-// domainWas is the domain an earlier install serves the panel on: its
-// public address, or else a passkey domain that is not this machine's and
-// not a tailnet's.
-func (s *Survey) domainWas() string {
-	if u, ok := s.before(DotEnvFile, "AACP_PUBLIC_URL"); ok && u != "" {
-		host := strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
-		host, _, _ = strings.Cut(host, "/")
-		host, _, _ = strings.Cut(host, ":")
-		return host
-	}
-	if rp, ok := s.passkeyWas(); ok && rp != "localhost" && !strings.HasSuffix(rp, ".ts.net") {
-		return rp
-	}
-	return ""
+	return len(s.legs()) > 0 && !s.passkeysHeld()
 }
 
 func (s *Survey) tune() []Question {

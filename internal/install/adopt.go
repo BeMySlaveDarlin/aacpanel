@@ -47,40 +47,28 @@ func (in *Install) traces(r *Run) []trace {
 	if there(in.execPath()) {
 		out = append(out, trace{File, in.execPath(), ""})
 	}
-	for _, unit := range userUnits {
-		path := filepath.Join(in.userUnitDir(), unit)
-		if there(path) {
-			out = append(out, trace{UserUnit, path, ""})
-		}
-		if !strings.HasSuffix(unit, ".service") || unit == execService {
-			if in.ask(r, "systemctl", "--user", "is-enabled", unit) == "enabled" {
-				out = append(out, trace{Enabled, "user " + unit, ""})
-			}
-		}
+	if unit := filepath.Join(in.userUnitDir(), execService); there(unit) {
+		out = append(out, trace{UserUnit, unit, ""})
 	}
+	if in.ask(r, "systemctl", "--user", "is-enabled", execService) == "enabled" {
+		out = append(out, trace{Enabled, "user " + execService, ""})
+	}
+	out = append(out, in.partTraces(r, stageUnits)...)
 	if there(in.dotEnvPath()) {
 		out = append(out, trace{File, in.dotEnvPath(), "data"})
 	}
 	if in.ask(r, in.docker("ps", "-aq", "--filter", "label=com.docker.compose.project="+Project)...) != "" {
 		out = append(out, trace{Compose, Project, "project"})
 	}
-	for _, v := range []string{DBVolume, TSVolume} {
-		if _, err := r.Exec(Cmd{Argv: in.docker("volume", "inspect", v), Quiet: true, Limit: time.Minute}); err == nil {
-			out = append(out, trace{Volume, v, "data"})
-		}
+	if _, err := r.Exec(Cmd{Argv: in.docker("volume", "inspect", DBVolume), Quiet: true, Limit: time.Minute}); err == nil {
+		out = append(out, trace{Volume, DBVolume, "data"})
 	}
-	if _, err := r.Exec(Cmd{Argv: in.docker("inspect", testDBName), Quiet: true, Limit: time.Minute}); err == nil {
-		out = append(out, trace{TestDB, testDBName, ""})
-	}
+	out = append(out, in.partTraces(r, stageStack)...)
 	for _, a := range in.S.inRun() {
 		out = append(out, a.traces(in)...)
 	}
 	return out
 }
-
-// userUnits are the panel's units of the user: the executor, and the weekly
-// prune of docker with its timer.
-var userUnits = []string{execService, gcService, gcTimer}
 
 func (in *Install) userUnitDir() string {
 	return filepath.Join(in.home(), ".config", "systemd", "user")

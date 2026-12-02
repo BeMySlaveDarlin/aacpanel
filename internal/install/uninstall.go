@@ -195,10 +195,8 @@ func (rm *Removal) Plan() []PlanRow {
 	if len(rm.of(Compose)) > 0 {
 		docker = append(docker, "docker compose down --rmi local: the containers, their network, the image built here")
 	}
-	for _, e := range rm.of(TestDB) {
-		if !metaHas(e.Meta, Adopted) {
-			docker = append(docker, "the test database "+e.Target)
-		}
+	for _, p := range parts {
+		docker = append(docker, p.removal(rm)...)
 	}
 	for _, e := range rm.of(Image) {
 		if metaHas(e.Meta, "pulled") {
@@ -493,7 +491,8 @@ func (rm *Removal) files(r *Run) error {
 	return nil
 }
 
-// U5: the stack, its test database and the images the install brought.
+// U5: the stack, what the parts of the kit keep beside it, and the images
+// the install brought.
 func (rm *Removal) docker(r *Run) error {
 	for _, e := range rm.of(Compose) {
 		if err := undoCompose(r, e); err != nil {
@@ -501,9 +500,9 @@ func (rm *Removal) docker(r *Run) error {
 		}
 		r.Say(Pass, "compose project "+e.Target+" down, its local image removed")
 	}
-	for _, e := range rm.of(TestDB) {
-		if err := undoTestDB(r, e); err != nil {
-			return fail("the test database was not removed", err)
+	for _, p := range parts {
+		if err := p.remove(rm, r); err != nil {
+			return err
 		}
 	}
 	for _, e := range rm.of(Image) {
@@ -656,10 +655,8 @@ func (rm *Removal) Left() []string {
 	if !rm.Purges("files") && fileThere(rm.filesDir()) {
 		out = append(out, rm.short(rm.filesDir())+": rm -r "+rm.short(rm.filesDir()))
 	}
-	for _, e := range rm.of(TestDB) {
-		if metaHas(e.Meta, Adopted) {
-			out = append(out, "the test database "+e.Target+": docker rm -f -v "+e.Target)
-		}
+	for _, p := range parts {
+		out = append(out, p.left(rm)...)
 	}
 	for _, e := range rm.of(Pkg) {
 		out = append(out, pkgName(e)+": "+pkgRemove(e))
@@ -676,8 +673,8 @@ func (rm *Removal) Left() []string {
 			out = append(out, "linger for "+e.Target+", on before the installer: sudo loginctl disable-linger "+e.Target)
 		}
 	}
-	for _, e := range rm.of(TSNode) {
-		out = append(out, "the node "+e.Target+" in the tailnet: the admin console, Machines")
+	for _, p := range parts {
+		out = append(out, p.beyond(rm)...)
 	}
 	// The build of the image fills docker's build cache, a gigabyte or so,
 	// and docker keeps no mark of which build a piece of it came from.

@@ -98,8 +98,9 @@ func readEarlier(m Machine, f Facts) earlier {
 
 // wiredKit is the kit an install by hand put in: a hook part is in when its
 // hook is in the claude settings of an account, in the form of the executor
-// or a former one, a way in when the .env turns it on. Nothing wired — no kit
-// to keep.
+// or a former one, another part when what it left says so — a way in when
+// the .env turns it on. Nothing wired — neither the relay nor a way in — no
+// kit to keep.
 func wiredKit(m Machine, f Facts, e earlier) []string {
 	home := f.Account.Home
 	dirs := []string{contours.DefaultConfig(home)}
@@ -132,18 +133,12 @@ func wiredKit(m Machine, f Facts, e earlier) []string {
 			on[p.ID] = true
 		}
 	}
-	if _, err := m.Stat(filepath.Join(home, ".config", "systemd", "user", "aacpanel-docker-gc.timer")); err == nil {
-		on["gc"] = true
+	for _, p := range parts {
+		if p.wired(m, f, e) {
+			on[p.kit().ID] = true
+		}
 	}
-	on["tailscale"] = e.env["AACP_TAILSCALE"] == "1"
-	on["lan"] = e.env["AACP_LAN_ADDR"] != ""
-	on["testdb"] = e.env["AACP_TEST_DSN"] != ""
-	if u := e.env["AACP_PUBLIC_URL"]; u != "" {
-		on["domain"] = true
-	} else if rp := e.env["AACP_RP_ID"]; rp != "" && rp != "localhost" && !strings.HasSuffix(rp, ".ts.net") {
-		on["domain"] = true
-	}
-	if !on["relay"] && !on["tailscale"] && !on["lan"] && !on["domain"] {
+	if !on["relay"] && !slices.ContainsFunc(parts, func(p part) bool { return p.kit().Group == GroupLegs && on[p.kit().ID] }) {
 		return nil
 	}
 	// A session the panel starts is allowed the panel's tools, the restart
@@ -447,7 +442,7 @@ func blockOf(id string) BlockID {
 		return BlockG
 	case "kit":
 		return BlockK
-	case "tlsdomain", "tlsemail", "tlsstate", "tlsprovider", "tlshook", "tlszone", "tlstoken", "tskey", "tsname", "lanaddr", "lancert", "domain", "bind", "passkey", "token", "term":
+	case "passkey", "token", "term":
 		return BlockD
 	case "tune":
 		return BlockT
@@ -455,6 +450,9 @@ func blockOf(id string) BlockID {
 		return BlockF
 	case "contour", "group", "projects":
 		return BlockM
+	}
+	if partAsking(name) {
+		return BlockD
 	}
 	b, _ := agentAsking(name)
 	return b

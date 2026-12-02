@@ -46,8 +46,8 @@ func NewReport(s *Survey, r *Run, took time.Duration) Report {
 		if g, ok := s.Value("term"); ok && g.Value == yes {
 			rep.Warnings = append(rep.Warnings, "the live terminal answers any device with a passkey of the panel")
 		}
-		if s.Has("tailscale") {
-			rep.Warnings = append(rep.Warnings, "the tailnet auth key is spent: a node made again needs a new key")
+		for _, p := range parts {
+			rep.Warnings = append(rep.Warnings, p.warnings(s)...)
 		}
 		rep.Remind = append(rep.Remind, s.Closing()...)
 	}

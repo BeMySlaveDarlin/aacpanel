@@ -26,9 +26,7 @@ const (
 	Image    Kind = "image"    // an image built on this machine
 	EnvKey   Kind = "envkey"   // a key of the .env the installer set; it goes with the .env
 	DBRole   Kind = "dbrole"   // a role in the database; it goes with the volume
-	TestDB   Kind = "testdb"   // the container of the test database
 	Rev      Kind = "rev"      // the commit a run installed
-	TSNode   Kind = "tsnode"   // the node in the tailnet; the admin console removes it
 	Profile  Kind = "profile"  // an entry of the map; it lives in the database and goes with its volume
 
 	Relocated Kind = "moved"     // a piece of the configuration migrate moved: its new place; meta: from=<old place>, which holds a link until finish
@@ -39,19 +37,21 @@ const (
 // The undos join the map in init: an undo that runs root.sh records what
 // root.sh prints, Record looks the kind up in undos, and a map literal
 // that led back to itself would not compile. Each agent brings the undos of
-// the kinds its wiring records.
+// the kinds its wiring records, and each part of the kit those of its own.
 func init() {
 	for k, undo := range map[Kind]func(*Run, Entry) error{
 		File: undoFile, Pkg: undoPkg, Group: undoGroup, Linger: undoRoot, SysUnit: undoRoot,
 		UserUnit: undoUserUnit, Enabled: undoEnabled, Compose: undoCompose, Volume: undoVolume,
-		Image: undoImage, EnvKey: undoNothing, DBRole: undoNothing, TestDB: undoTestDB, Rev: undoNothing,
-		TSNode: undoTSNode, Profile: undoNothing,
+		Image: undoImage, EnvKey: undoNothing, DBRole: undoNothing, Rev: undoNothing, Profile: undoNothing,
 		Relocated: undoMoved, Rewrote: undoRewrote, Migration: undoNothing,
 	} {
 		undos[k] = undo
 	}
 	for _, a := range agents {
 		maps.Copy(undos, a.undos())
+	}
+	for _, p := range parts {
+		maps.Copy(undos, p.undos())
 	}
 }
 
@@ -195,23 +195,6 @@ func undoImage(r *Run, e Entry) error {
 		return nil
 	case gone(err, "conflict", "being used", "is using"):
 		r.Say(Note, "the image "+e.Target+" is left: a container of something else uses it")
-		return nil
-	}
-	return err
-}
-
-func undoTSNode(r *Run, e Entry) error {
-	r.Say(Note, "the node "+e.Target+" stays in the tailnet: remove it in the admin console, Machines")
-	return nil
-}
-
-func undoTestDB(r *Run, e Entry) error {
-	if metaHas(e.Meta, Adopted) {
-		r.Say(Note, "the test database "+e.Target+" is left: it was made by hand; docker rm -f -v "+e.Target+" deletes it")
-		return nil
-	}
-	_, err := r.Exec(Cmd{Argv: []string{"docker", "rm", "-f", "-v", e.Target}})
-	if err != nil && gone(err, "no such container") {
 		return nil
 	}
 	return err

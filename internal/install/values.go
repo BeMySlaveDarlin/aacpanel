@@ -120,23 +120,10 @@ func (s *Survey) tuned(id string) (Given, bool) {
 	return s.Value(id)
 }
 
-// The keys of each way in: what turning it off takes back to the template.
-// The tailnet's are written by its own step; turning it off still takes
-// them back here.
-var legKeys = map[string][]string{
-	"tailscale": {"AACP_TAILSCALE", "AACP_TS_HOSTNAME", "AACP_TS_SERVE", "AACP_TS_ADDR", "AACP_TS_URL", "TS_AUTHKEY"},
-	"lan":       {"AACP_LAN_BIND", "AACP_LAN_ADDR", "AACP_LAN_URL", "AACP_LAN_PORT", "AACP_TLS_DIR", "AACP_TLS_CERT", "AACP_TLS_KEY"},
-	"domain":    {"AACP_PUBLIC_URL", "AACP_BIND"},
-}
-
-// tlsKeys are the keys of the home-network listener with its certificate:
-// plain http has no such listener.
-var tlsKeys = []string{"AACP_LAN_ADDR", "AACP_LAN_URL", "AACP_TLS_DIR", "AACP_TLS_CERT", "AACP_TLS_KEY"}
-
 // DotEnv is what the answers write into the .env of the clone, besides the
-// secrets, and what they take back: the keys of a way in the earlier
-// install had and this kit does not. An install whose kit is unknown — by
-// hand, with nothing wired — loses no key.
+// secrets, and what they take back: the keys of a part of the kit the
+// earlier install had and this kit does not. An install whose kit is
+// unknown — by hand, with nothing wired — loses no key.
 func (s *Survey) DotEnv() (set []Var, drop []string) {
 	f := s.Facts
 	set = []Var{
@@ -154,28 +141,10 @@ func (s *Survey) DotEnv() (set []Var, drop []string) {
 	}
 	set = append(set, s.passkeyVars()...)
 
-	if s.Has("domain") {
-		d := s.valueOr("domain", "")
-		set = append(set, Var{Key: "AACP_PUBLIC_URL", Value: "https://" + d})
-		if b, ok := s.Value("bind"); ok {
-			set = append(set, Var{Key: "AACP_BIND", Value: b.Value})
-		}
-	}
-	plainBefore := s.was.env["AACP_SECURE"] == "0" && slices.Contains(s.was.kit, "lan")
-	if s.Has("lan") {
-		addr := s.valueOr("lanaddr", "")
-		set = append(set, Var{Key: "AACP_LAN_BIND", Value: addr})
-		if cert := s.valueOr("lancert", ""); cert == "plain" {
-			// The main listener goes on the home address, and the cookie
-			// travels without Secure.
-			set = append(set, Var{Key: "AACP_BIND", Value: addr}, Var{Key: "AACP_SECURE", Value: "0"})
-			drop = append(drop, tlsKeys...)
-		} else if cert != "" {
-			set = append(set, s.tlsVars(cert)...)
-			if plainBefore {
-				drop = append(drop, "AACP_SECURE", "AACP_BIND")
-			}
-		}
+	for _, p := range partsIn(envOrder) {
+		on, off := p.dotEnv(s)
+		set = append(set, on...)
+		drop = append(drop, off...)
 	}
 	if len(s.legs()) > 0 {
 		if g, ok := s.Value("term"); ok {
@@ -197,12 +166,9 @@ func (s *Survey) DotEnv() (set []Var, drop []string) {
 	if want, asked := s.Token(); asked && !want {
 		drop = append(drop, "AACP_TOKEN")
 	}
-	for _, leg := range Legs {
-		if slices.Contains(s.was.kit, leg) && !s.Has(leg) {
-			drop = append(drop, legKeys[leg]...)
-			if leg == "lan" && plainBefore {
-				drop = append(drop, "AACP_SECURE")
-			}
+	for _, p := range parts {
+		if id := p.kit().ID; slices.Contains(s.was.kit, id) && !s.Has(id) {
+			drop = append(drop, p.envKeys(s)...)
 		}
 	}
 	var kept []string
@@ -234,6 +200,9 @@ func (s *Survey) Mind() []string {
 	var out []string
 	if want, asked := s.Token(); asked && !want {
 		out = append(out, "A phone cannot sign in over the home network: without a domain or Tailscale the passkeys live at localhost, and there is no token.")
+	}
+	for _, p := range parts {
+		out = append(out, p.mind(s)...)
 	}
 	for _, a := range s.inRun() {
 		out = append(out, a.mind(s)...)
@@ -272,39 +241,6 @@ func (s *Survey) passkeyVars() []Var {
 		origin = fmt.Sprintf("http://localhost:%d", PortPanel)
 	}
 	return []Var{{Key: "AACP_RP_ID", Value: to}, {Key: "AACP_RP_ORIGINS", Value: origin}}
-}
-
-// tlsVars are the keys of the home-network listener for a certificate: the
-// directory is mounted as /tls, the key lies beside the certificate, and
-// the address the phone opens is the certificate's name at the port on the
-// host.
-func (s *Survey) tlsVars(cert string) []Var {
-	if cert == "lego" {
-		cert = s.tlsAnswers().cert()
-	}
-	key := strings.TrimSuffix(cert, filepath.Ext(cert)) + ".key"
-	name := strings.TrimSuffix(filepath.Base(cert), filepath.Ext(cert))
-	for _, c := range s.Found.Certs {
-		if c.Cert == cert {
-			key, name = c.Key, c.Name
-		}
-	}
-	port := s.Facts.LANPort
-	if port == 0 {
-		port = PortLAN
-	}
-	url := "https://" + name
-	if port != 443 {
-		url += ":" + strconv.Itoa(port)
-	}
-	return []Var{
-		{Key: "AACP_TLS_DIR", Value: filepath.Dir(cert)},
-		{Key: "AACP_TLS_CERT", Value: "/tls/" + filepath.Base(cert)},
-		{Key: "AACP_TLS_KEY", Value: "/tls/" + filepath.Base(key)},
-		{Key: "AACP_LAN_ADDR", Value: fmt.Sprintf(":%d", PortLAN)},
-		{Key: "AACP_LAN_PORT", Value: strconv.Itoa(port)},
-		{Key: "AACP_LAN_URL", Value: url},
-	}
 }
 
 // Packages are the apt packages the root step installs: what the person

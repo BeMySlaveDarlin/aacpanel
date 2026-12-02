@@ -13,14 +13,205 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// ---- the home network, a part of the kit ----
 
 const (
 	tlsService = "aacpanel-lego.service"
 	tlsTimer   = "aacpanel-lego.timer"
 )
+
+// lanPart is the home network: a listener of the panel on an address of the
+// home network, with a certificate of the person's, one lego issues and a
+// timer of the user renews, or plain http.
+type lanPart struct{}
+
+func (lanPart) kit() Part {
+	return Part{"lan", "Home network, TLS", "straight at home, with a TLS certificate", GroupLegs, ""}
+}
+
+func (lanPart) wired(_ Machine, _ Facts, e earlier) bool { return e.env["AACP_LAN_ADDR"] != "" }
+
+func (lanPart) asks() []string {
+	return []string{"lanaddr", "lancert", "tlsdomain", "tlsemail", "tlsstate", "tlsprovider", "tlshook", "tlszone", "tlstoken"}
+}
+
+func (lanPart) questions(s *Survey) []Question {
+	if !s.Has("lan") {
+		return nil
+	}
+	addr := Question{
+		ID: "lanaddr", Tab: "LAN address", Prompt: "Which address should the panel listen on in the home network?", Form: One,
+		Own: typeOwn, Flag: "--lan-addr", Writes: []Target{{DotEnvFile, "AACP_LAN_BIND"}},
+	}
+	for _, a := range s.Found.LAN {
+		addr.Options = append(addr.Options, Option{Value: a.Value, Detail: a.Source + "; docker and loopback addresses are left out.", Source: a.Source})
+	}
+	s.prefer(&addr, DotEnvFile, "AACP_LAN_BIND", "The current address.")
+	cert := Question{
+		ID: "lancert", Tab: "Certificate", Prompt: "Certificate and key of the home-network address?", Form: One,
+		Note: "The panel serves TLS on this address itself; choose a certificate of your own or let lego issue and renew it.",
+		Own:  "Type the path of the .crt; its .key lies beside it.", Flag: "--lan-cert", Check: checkPaths,
+		Writes: []Target{{DotEnvFile, "AACP_TLS_DIR"}, {DotEnvFile, "AACP_TLS_CERT"}, {DotEnvFile, "AACP_TLS_KEY"},
+			{DotEnvFile, "AACP_LAN_ADDR"}, {DotEnvFile, "AACP_LAN_PORT"}, {DotEnvFile, "AACP_LAN_URL"}},
+	}
+	for _, c := range s.Found.Certs {
+		cert.Options = append(cert.Options, Option{Value: c.Cert, Label: s.Facts.Short(c.Cert), Source: "found",
+			Detail: "For " + c.Name + ", with " + filepath.Base(c.Key) + " beside it."})
+	}
+	// Plain http needs the main listener on the home address, and a
+	// domain's proxy needs that listener where the proxy reaches it:
+	// the two do not go together.
+	if !s.Has("domain") {
+		cert.Options = append(cert.Options, Option{Value: "plain", Label: "No TLS — plain http",
+			Detail: "The main listener goes on the home address and the session cookie goes without Secure: whoever sees the traffic sees the cookie, and a passkey does not work there."})
+	}
+	cert.Options = append(cert.Options, Option{Value: "lego", Label: "Issue and renew with lego (DNS-01)", Detail: "A daily user timer renews the certificate with 30 days left."})
+	if dir, ok := s.before(DotEnvFile, "AACP_TLS_DIR"); ok && dir != "" {
+		if c, ok := s.before(DotEnvFile, "AACP_TLS_CERT"); ok && c != "" {
+			s.preferValue(&cert, filepath.Join(dir, filepath.Base(c)), "The current certificate.")
+		}
+	}
+	if _, err := s.m.Stat(s.tlsConfigPath()); err == nil {
+		s.preferValue(&cert, "lego", "Managed by this installer.")
+	}
+	return append([]Question{addr, cert}, s.tlsQuestions()...)
+}
+
+// steps are the renewal while lego manages the certificate, and its removal
+// once it does not.
+func (lanPart) steps(in *Install, at stage) []*Step {
+	if at != stageUnits {
+		return nil
+	}
+	if in.S.managedTLS() {
+		return []*Step{in.tlsStep()}
+	}
+	if _, err := in.M.Stat(in.tlsConfigPath()); err == nil {
+		return []*Step{in.tlsOffStep()}
+	}
+	return nil
+}
+
+func (lanPart) plan(s *Survey) []PlanRow {
+	if !s.managedTLS() {
+		return nil
+	}
+	return []PlanRow{planLine("LAN certificate: lego DNS-01; "+tlsTimer+", daily renewal with 30 days left", s.tagOf(s.tlsConfigPath()))}
+}
+
+func (lanPart) values(s *Survey) [][]string {
+	if !s.Has("lan") {
+		return nil
+	}
+	if s.valueOr("lancert", "") == "plain" {
+		return [][]string{{s.shown("lanaddr", "home network "), "plain http, cookie without Secure"}}
+	}
+	return [][]string{{s.shown("lanaddr", "home network "), fmt.Sprintf("port %d", s.Facts.LANPort), s.shown("lancert", "certificate ")}}
+}
+
+// dotEnv is the listener on the home address: with plain http the main
+// listener itself, and the cookie travels without Secure.
+func (lanPart) dotEnv(s *Survey) (set []Var, drop []string) {
+	if !s.Has("lan") {
+		return nil, nil
+	}
+	addr := s.valueOr("lanaddr", "")
+	set = append(set, Var{Key: "AACP_LAN_BIND", Value: addr})
+	if cert := s.valueOr("lancert", ""); cert == "plain" {
+		set = append(set, Var{Key: "AACP_BIND", Value: addr}, Var{Key: "AACP_SECURE", Value: "0"})
+		drop = append(drop, tlsKeys...)
+	} else if cert != "" {
+		set = append(set, s.tlsVars(cert)...)
+		if s.plainBefore() {
+			drop = append(drop, "AACP_SECURE", "AACP_BIND")
+		}
+	}
+	return set, drop
+}
+
+func (lanPart) envKeys(s *Survey) []string {
+	keys := []string{"AACP_LAN_BIND", "AACP_LAN_ADDR", "AACP_LAN_URL", "AACP_LAN_PORT", "AACP_TLS_DIR", "AACP_TLS_CERT", "AACP_TLS_KEY"}
+	if s.plainBefore() {
+		keys = append(keys, "AACP_SECURE")
+	}
+	return keys
+}
+
+// plainBefore tells whether the earlier install served the home network in
+// plain http: the main listener and the cookie it set go back.
+func (s *Survey) plainBefore() bool {
+	return s.was.env["AACP_SECURE"] == "0" && slices.Contains(s.was.kit, "lan")
+}
+
+func (lanPart) packages(s *Survey) []string {
+	if !s.managedTLS() {
+		return nil
+	}
+	if _, err := s.m.LookPath("lego"); err != nil {
+		return []string{"lego"}
+	}
+	return nil
+}
+
+// links are the listener's certificate, said whether the kit holds the part
+// or not: a listener the .env names is checked all the same.
+func (lanPart) links(in *Install, r *Run, env map[string]string) []chainLink {
+	return []chainLink{in.tlsLink(r, env)}
+}
+
+func (lanPart) mind(*Survey) []string                   { return nil }
+func (lanPart) warnings(*Survey) []string               { return nil }
+func (lanPart) services(*Survey) []string               { return nil }
+func (lanPart) containers(map[string]string) []string   { return nil }
+func (lanPart) passkeys(*Survey) (string, string, bool) { return "", "", false }
+func (lanPart) traces(*Install, *Run, stage) []trace    { return nil }
+func (lanPart) undos() map[Kind]func(*Run, Entry) error { return nil }
+func (lanPart) removal(*Removal) []string               { return nil }
+func (lanPart) remove(*Removal, *Run) error             { return nil }
+func (lanPart) left(*Removal) []string                  { return nil }
+func (lanPart) beyond(*Removal) []string                { return nil }
+
+// tlsKeys are the keys of the home-network listener with its certificate:
+// plain http has no such listener.
+var tlsKeys = []string{"AACP_LAN_ADDR", "AACP_LAN_URL", "AACP_TLS_DIR", "AACP_TLS_CERT", "AACP_TLS_KEY"}
+
+// tlsVars are the keys of the home-network listener for a certificate: the
+// directory is mounted as /tls, the key lies beside the certificate, and
+// the address the phone opens is the certificate's name at the port on the
+// host.
+func (s *Survey) tlsVars(cert string) []Var {
+	if cert == "lego" {
+		cert = s.tlsAnswers().cert()
+	}
+	key := strings.TrimSuffix(cert, filepath.Ext(cert)) + ".key"
+	name := strings.TrimSuffix(filepath.Base(cert), filepath.Ext(cert))
+	for _, c := range s.Found.Certs {
+		if c.Cert == cert {
+			key, name = c.Key, c.Name
+		}
+	}
+	port := s.Facts.LANPort
+	if port == 0 {
+		port = PortLAN
+	}
+	url := "https://" + name
+	if port != 443 {
+		url += ":" + strconv.Itoa(port)
+	}
+	return []Var{
+		{Key: "AACP_TLS_DIR", Value: filepath.Dir(cert)},
+		{Key: "AACP_TLS_CERT", Value: "/tls/" + filepath.Base(cert)},
+		{Key: "AACP_TLS_KEY", Value: "/tls/" + filepath.Base(key)},
+		{Key: "AACP_LAN_ADDR", Value: fmt.Sprintf(":%d", PortLAN)},
+		{Key: "AACP_LAN_PORT", Value: strconv.Itoa(port)},
+		{Key: "AACP_LAN_URL", Value: url},
+	}
+}
 
 // Only paths to credentials travel through the installer. The hook reads the
 // token itself, so neither the plan nor the journal can carry its value.

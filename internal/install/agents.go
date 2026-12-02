@@ -76,8 +76,8 @@ type agent interface {
 // and of their lines everywhere.
 var agents = []agent{claudeAgent{}, codexAgent{}, agyAgent{}}
 
-// stage is where the steps of the agents, and their lines in the plan,
-// stand among the run's own.
+// stage is where the steps of the agents and of the parts of the kit, and
+// the agents' lines in the plan, stand among the run's own.
 type stage int
 
 const (
@@ -86,6 +86,10 @@ const (
 	stageInstall stage = iota
 	// stageUnits are units of an agent's own, after the executor's unit.
 	stageUnits
+	// stageStack stands beside the stack once it is up and its role made,
+	// before the agents are wired: what a part of the kit needs it up for.
+	// No agent has steps there.
+	stageStack
 	// stageWire puts the panel into the homes of an agent: after the stack
 	// is up, before the map is made.
 	stageWire

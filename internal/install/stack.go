@@ -410,16 +410,7 @@ func (in *Install) recordEnable(r *Run, unit, wantedBy string) error {
 	return nil
 }
 
-// ---- S8a: the weekly cleanup of docker, a part of the kit ----
-
-// The cleanup is two units of the user: the service that prunes docker's
-// build cache and its untagged images, and the timer that starts it once a
-// week. The service reaches docker through the docker group, as the person
-// does, so it needs no root.
-const (
-	gcService = "aacpanel-docker-gc.service"
-	gcTimer   = "aacpanel-docker-gc.timer"
-)
+// ---- S8a: timers of the delivery, a service and its timer of the user ----
 
 // timerUnits reads a fixed delivery timer and its service from the tree.
 func (in *Install) timerUnits(service, timer string) (map[string][]byte, error) {
@@ -503,91 +494,6 @@ func (in *Install) timerStep(id, title, service, timer, detail string) *Step {
 					Fix: []string{"systemctl --user status " + timer + " says why."}}
 			}
 			r.Say(Pass, timer+" active and enabled · "+detail)
-			return nil
-		},
-		Undo: UndoKind,
-	}
-}
-
-func (in *Install) gcTimerStep() *Step {
-	return in.timerStep("gc-timer", "Docker cleanup timer", gcService, gcTimer, "weekly: docker builder prune, docker image prune")
-}
-
-// gcThere tells whether a unit of the cleanup is among the user's.
-func (in *Install) gcThere() bool {
-	for _, name := range []string{gcService, gcTimer} {
-		if _, err := in.M.Stat(filepath.Join(in.userUnitDir(), name)); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-// gcLines are the lines of the manifest that stand for the cleanup: the
-// timer enabled, its two units, and the directory enable made for the link
-// of the timer.
-func (in *Install) gcLines(r *Run) (enabled, units, dirs []Entry) {
-	if r.Manifest == nil {
-		return nil, nil, nil
-	}
-	es, _ := ReadManifest(r.Manifest.Path)
-	dir := in.userUnitDir()
-	for _, e := range es {
-		switch {
-		case e.Kind == string(Enabled) && e.Target == "user "+gcTimer:
-			enabled = append(enabled, e)
-		case e.Kind == string(UserUnit) && (e.Target == filepath.Join(dir, gcService) || e.Target == filepath.Join(dir, gcTimer)):
-			units = append(units, e)
-		case e.Kind == string(Dir) && e.Target == filepath.Join(dir, "timers.target.wants"):
-			dirs = append(dirs, e)
-		}
-	}
-	return enabled, units, dirs
-}
-
-// gcOffStep takes the cleanup away when the kit leaves it out, as hooks of
-// parts left out go from claude's settings: by the undo uninstall takes it
-// away with, and its lines then leave the manifest. Units of the cleanup the
-// manifest does not hold are not the installer's, and stay.
-func (in *Install) gcOffStep() *Step {
-	return &Step{ID: "gc-timer-off", Title: "Remove the docker cleanup timer",
-		Done: func(r *Run) (bool, error) {
-			enabled, units, dirs := in.gcLines(r)
-			return len(enabled)+len(units)+len(dirs) == 0, nil
-		},
-		Apply: func(r *Run) error {
-			enabled, units, dirs := in.gcLines(r)
-			if err := takeUnits(r, enabled, units); err != nil {
-				return err
-			}
-			for _, e := range dirs {
-				if err := undoDir(r, e); err != nil {
-					return err
-				}
-			}
-			// A directory with something else in it stays, and so does its
-			// line; the rest is gone from the machine and leaves the record.
-			err := r.Manifest.Drop(func(e Entry) bool {
-				if slices.Contains(dirs, e) {
-					_, err := os.Stat(e.Target)
-					return errors.Is(err, fs.ErrNotExist)
-				}
-				return slices.Contains(enabled, e) || slices.Contains(units, e)
-			})
-			if err != nil {
-				return err
-			}
-			r.TookAway(gcTimer)
-			return nil
-		},
-		Verify: func(r *Run) error {
-			for _, name := range []string{gcService, gcTimer} {
-				path := filepath.Join(in.userUnitDir(), name)
-				if r.Recorded(UserUnit, path) {
-					return &Failed{Diagnosis: path + " is still on record after the cleanup was taken away"}
-				}
-			}
-			r.Say(Pass, "the kit leaves the docker cleanup out: "+gcTimer+" and its service are gone")
 			return nil
 		},
 		Undo: UndoKind,
@@ -890,101 +796,6 @@ func (in *Install) appRoleStep() *Step {
 				}
 			}
 			r.Say(Pass, "role "+role(env)+" · the panel works under it · authentication failed: 0")
-			return nil
-		},
-		Undo: UndoKind,
-	}
-}
-
-// ---- S10a: the test database ----
-
-const (
-	testDBName  = "aacpanel-test-db"
-	testDBPort  = 55432
-	testDBImage = "postgres:18-alpine"
-)
-
-func (in *Install) testDBUp(r *Run) bool {
-	return in.ask(r, in.docker("inspect", "-f", "{{.State.Running}}", testDBName)...) == "true" && in.pgReady(r)
-}
-
-func (in *Install) pgReady(r *Run) bool {
-	_, err := r.Exec(Cmd{Argv: in.docker("exec", testDBName, "pg_isready", "-q"), Limit: 30 * time.Second})
-	return err == nil
-}
-
-func (in *Install) testDBStep() *Step {
-	return &Step{ID: "testdb", Title: "Test database",
-		Done: func(r *Run) (bool, error) {
-			_, env, err := in.readEnv(r)
-			return err == nil && env["AACP_TEST_DSN"] != "" && in.testDBUp(r), nil
-		},
-		Apply: func(r *Run) error {
-			raw, _, err := in.readEnv(r)
-			if err != nil {
-				return err
-			}
-			user, db, pw := "aacpanel", "aacpanel", ""
-			if _, err := r.Exec(Cmd{Argv: in.docker("inspect", testDBName), Quiet: true, Limit: time.Minute}); err == nil {
-				// A test database made by hand: its password is in its
-				// environment, and the DSN is written from it.
-				out, err := r.Exec(Cmd{Argv: in.docker("inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", testDBName), Quiet: true, Limit: time.Minute})
-				if err != nil {
-					return fail("the environment of "+testDBName+" did not read", err)
-				}
-				cenv := hostcfg.Parse([]byte(out))
-				user, db, pw = orDefault(cenv, "POSTGRES_USER", "postgres"), orDefault(cenv, "POSTGRES_DB", "postgres"), cenv["POSTGRES_PASSWORD"]
-				r.Hide(pw)
-				if in.ask(r, in.docker("inspect", "-f", "{{.State.Running}}", testDBName)...) != "true" {
-					if _, err := r.Exec(Cmd{Argv: in.docker("start", testDBName), Limit: time.Minute}); err != nil {
-						return fail(testDBName+" did not start", err)
-					}
-				}
-			} else {
-				if holder, taken := in.listening(testDBPort); taken {
-					return &Failed{Diagnosis: fmt.Sprintf("127.0.0.1:%d is taken by %s: the test database publishes there", testDBPort, holder)}
-				}
-				if pw, err = NewSecret(24); err != nil {
-					return err
-				}
-				r.Hide(pw)
-				if err := in.recordPull(r, testDBImage); err != nil {
-					return err
-				}
-				if err := r.Record(TestDB, testDBName, "created"); err != nil {
-					return err
-				}
-				// Restarts with docker: a test database that is gone after a
-				// reboot turns make check green without its forty tests.
-				_, err := r.Exec(Cmd{Argv: in.docker("run", "-d", "--restart", "unless-stopped", "--name", testDBName,
-					"-p", fmt.Sprintf("127.0.0.1:%d:5432", testDBPort),
-					"-e", "POSTGRES_USER="+user, "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB="+db, testDBImage),
-					Env: []string{"POSTGRES_PASSWORD=" + pw}})
-				if err != nil {
-					return fail(testDBName+" did not start", err)
-				}
-			}
-			ready, err := r.Until(60*time.Second, time.Second, func() (bool, error) { return in.pgReady(r), nil })
-			if err != nil {
-				return err
-			}
-			if !ready {
-				return &Failed{Diagnosis: testDBName + " does not take connections after 60 s: docker logs " + testDBName}
-			}
-			dsn := fmt.Sprintf("postgres://%s:%s@127.0.0.1:%d/%s?sslmode=disable", user, pw, testDBPort, db)
-			if err := r.Once(EnvKey, "AACP_TEST_DSN", "generated"); err != nil {
-				return err
-			}
-			out := Edit(raw, []Var{{Key: "AACP_TEST_DSN", Value: dsn,
-				Comment: "Where the tests with a database make theirs (internal/testdb): make check reads it from here.\n" +
-					"Without it forty tests are skipped, silently."}}, nil, nil)
-			return writeFile(in.dotEnvPath(), out, 0o600)
-		},
-		Verify: func(r *Run) error {
-			if !in.pgReady(r) {
-				return &Failed{Diagnosis: testDBName + " does not take connections: docker logs " + testDBName}
-			}
-			r.Say(Pass, fmt.Sprintf("%s on 127.0.0.1:%d · make check finds it in .env", testDBName, testDBPort))
 			return nil
 		},
 		Undo: UndoKind,
