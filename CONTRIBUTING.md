@@ -223,13 +223,22 @@ is written to the contract in `internal/install/step.go`: `Done` looks at the
 machine itself, `Apply` records every piece in the manifest before it makes it,
 `Verify` checks the machine after, and the undo takes a line of the manifest
 back and is idempotent. A new kind of line gets its undo in
-`internal/install/undo.go`; `Record` refuses a kind without one, and
-`TestEveryKindHasAnUndo` holds it. A thing put on the machine with no line in
-the manifest is a thing uninstall leaves behind.
+`internal/install/undo.go`, or from the agent whose wiring records it;
+`Record` refuses a kind without one, and `TestEveryKindHasAnUndo` holds it. A
+thing put on the machine with no line in the manifest is a thing uninstall
+leaves behind.
 
-**A new question is data.** It goes into `internal/install/questions.go` — its
-options from what the machine gives, the source of each, where the answer is
-written — with its flag in `internal/install/flags.go`. `TestEveryQuestionHasAFlag`
+**An agent is one value.** claude and codex each implement `agent` of
+`internal/install/agents.go`, each in its own file: how the check finds it,
+its questions, its steps, its lines of the plan and the check, and its part of
+uninstall. Another agent is one more file and one more value in `agents`;
+the steps, the plan, the check and uninstall walk the list and name none of
+them, which the tests `TestAnAgentJoins*` hold with an agent only they know.
+
+**A new question is data.** It goes into `internal/install/questions.go`, or
+into the file of its agent — its options from what the machine gives, the
+source of each, where the answer is written — with its flag in
+`internal/install/flags.go`. `TestEveryQuestionHasAFlag`
 and `TestYesAsksNothing` hold that a run with nobody at a terminal answers it
 too. A question changes a screen, and the screen has a golden file.
 

@@ -229,9 +229,13 @@ func (s *Survey) Mind() []string {
 	if want, asked := s.Token(); asked && !want {
 		out = append(out, "A phone cannot sign in over the home network: without a domain or Tailscale the passkeys live at localhost, and there is no token.")
 	}
-	out = append(out, s.signInMind()...)
-	out = append(out, s.codexMind()...)
-	return append(out, s.onboardingMind()...)
+	for _, a := range agents {
+		out = append(out, a.mind(s)...)
+	}
+	for _, a := range agents {
+		out = append(out, a.warnings(s)...)
+	}
+	return out
 }
 
 // Closing is what the end of an install says of the answers: where the

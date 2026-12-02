@@ -2,7 +2,6 @@ package install
 
 import (
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"net/netip"
 	"path/filepath"
@@ -10,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"aacpanel/internal/contours"
 )
 
 // Choice is a value found on the machine and where it was found, for a
@@ -248,77 +245,6 @@ func Expand(path, home string) string {
 		return filepath.Join(home, rest)
 	}
 	return path
-}
-
-// ClaudeHome is a claude configuration directory: an account, with its own
-// login, conversations and limits.
-type ClaudeHome struct {
-	Dir      string
-	SignedIn bool // a login is stored there
-}
-
-// claudeConfigFile is beside the default home, but inside an explicit
-// CLAUDE_CONFIG_DIR. Reading the other file mistakes a working account for new.
-func claudeConfigFile(dir, home string) string {
-	if contours.IsDefaultConfig(dir, home) {
-		return filepath.Join(home, ".claude.json")
-	}
-	return filepath.Join(dir, ".claude.json")
-}
-
-func needsOnboarding(m Machine, dir, home string) bool {
-	if !exists(m, filepath.Join(dir, ".credentials.json")) {
-		return false
-	}
-	raw, err := m.ReadFile(claudeConfigFile(dir, home))
-	var config struct {
-		Completed bool `json:"hasCompletedOnboarding"`
-	}
-	return err != nil || json.Unmarshal(raw, &config) != nil || !config.Completed
-}
-
-// accountMarkers are what claude puts into its configuration directory
-// itself; any one is enough. settings.json is a name many programs use, so
-// only the name of the directory (.claude or .claude-*) keeps
-// ~/.config/settings.json from making ~/.config an account.
-var accountMarkers = []string{".credentials.json", "settings.json", "projects", "sessions", "statsig"}
-
-// ClaudeHomes are the claude accounts in the home directory, ~/.claude first:
-// the panel takes the hooks and limits of the first as the reference. Only
-// the direct children are looked at; an empty directory made for a future
-// account is not offered, since there is nothing in it to manage yet.
-func ClaudeHomes(m Machine, home string) []ClaudeHome {
-	if home == "" {
-		return nil
-	}
-	entries, err := m.List(home)
-	if err != nil {
-		return nil
-	}
-	var out []ClaudeHome
-	for _, e := range entries {
-		// A link is taken here, unlike in the walk: it is one name looked
-		// up, not a way into other trees, and ~/.claude is often a link to
-		// a bigger disk.
-		if !(e.Dir || e.Link) || (e.Name != ".claude" && !strings.HasPrefix(e.Name, ".claude-")) {
-			continue
-		}
-		dir := filepath.Join(home, e.Name)
-		if !slices.ContainsFunc(accountMarkers, func(mk string) bool { return exists(m, filepath.Join(dir, mk)) }) {
-			continue
-		}
-		out = append(out, ClaudeHome{Dir: dir, SignedIn: exists(m, filepath.Join(dir, ".credentials.json"))})
-	}
-	slices.SortFunc(out, func(a, b ClaudeHome) int {
-		if pa, pb := filepath.Base(a.Dir) == ".claude", filepath.Base(b.Dir) == ".claude"; pa != pb {
-			if pa {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.Dir, b.Dir)
-	})
-	return out
 }
 
 func exists(m Machine, path string) bool {

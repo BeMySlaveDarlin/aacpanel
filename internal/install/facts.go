@@ -136,7 +136,9 @@ func Inspect(m Machine, clone string) Inspection {
 	c.account(clone)
 	c.system()
 	c.docker()
-	c.claude()
+	for _, a := range agents {
+		a.inspect(c)
+	}
 	c.tools()
 	c.ports()
 	c.python()
@@ -448,59 +450,6 @@ func (c *checker) composePackage() (string, bool) {
 // unitPath is the PATH a user unit runs with: systemd's own, not the one of
 // the person's shell.
 var unitPath = []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"}
-
-// NativeClaude is where Anthropic's native installer puts the launcher of
-// claude under a home directory.
-func NativeClaude(home string) string { return filepath.Join(home, ".local", "bin", "claude") }
-
-func (c *checker) claude() {
-	path, err := c.m.LookPath("claude")
-	if err != nil {
-		// A native install is found off PATH too: ~/.local/bin reaches PATH
-		// only with the next login, and the run after the install comes
-		// sooner.
-		native := NativeClaude(c.f.Account.Home)
-		if st, err := c.m.Stat(native); err == nil && st.Mode.IsRegular() {
-			path, c.f.ClaudeOffPath = native, true
-		}
-	}
-	if path == "" {
-		m := Missing{Name: "claude", Why: "the panel starts and watches claude sessions", Command: nativeCommand}
-		_, curl := c.m.LookPath("curl")
-		_, wget := c.m.LookPath("wget")
-		if curl != nil && wget != nil {
-			// The native installer downloads claude with one of them.
-			m.Needs = []string{"curl"}
-			m.Command = "sudo apt install curl && " + nativeCommand
-		}
-		c.missing(m)
-		return
-	}
-	c.f.Claude = path
-	if head, err := c.m.Head(path, 256); err == nil && strings.HasPrefix(string(head), "#!") {
-		f := strings.Fields(strings.TrimPrefix(firstLine(string(head)), "#!"))
-		if len(f) >= 2 && filepath.Base(f[0]) == "env" && f[len(f)-1] == "node" && !c.onUnitPath("node") {
-			where := "a directory of your shell's PATH"
-			if node, err := c.m.LookPath("node"); err == nil {
-				where = filepath.Dir(node)
-			}
-			c.add(Stop, "stop: claude runs on node from %s, which the executor's unit does not see: "+
-				"panel sessions would not start. Install claude natively.", c.short(where))
-			return
-		}
-	}
-	line := "claude"
-	if out, err := c.m.Run(path, "--version"); err == nil {
-		if f := strings.Fields(out); len(f) > 0 {
-			line += " " + f[0]
-		}
-	}
-	if c.f.ClaudeOffPath {
-		c.add(Pass, "%s · %s, where the native installer puts it: not on PATH", line, c.short(path))
-		return
-	}
-	c.add(Pass, "%s · %s", line, c.short(path))
-}
 
 func (c *checker) onUnitPath(name string) bool {
 	for _, dir := range unitPath {

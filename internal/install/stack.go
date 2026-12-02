@@ -513,10 +513,6 @@ func (in *Install) gcTimerStep() *Step {
 	return in.timerStep("gc-timer", "Docker cleanup timer", gcService, gcTimer, "weekly: docker builder prune, docker image prune")
 }
 
-func (in *Install) codexTimerStep() *Step {
-	return in.timerStep("codex-timer", "Codex update timer", "aacpanel-codex-update.service", "aacpanel-codex-update.timer", "every six hours: update and check the protocol")
-}
-
 // gcThere tells whether a unit of the cleanup is among the user's.
 func (in *Install) gcThere() bool {
 	for _, name := range []string{gcService, gcTimer} {

@@ -112,17 +112,8 @@ func (in *Install) chain(r *Run) []chainLink {
 	out := []chainLink{in.healthLink(env, local), in.stateLink(r), in.listLink(r), in.socketLink(local)}
 	out = append(out, in.databaseLink(r, local), in.containersLink(r, env), in.collectorLink(r), in.executorLink(r),
 		in.askLink())
-	out = append(out, in.wiringLink()...)
-	for _, warning := range in.S.onboardingMind() {
-		out = append(out, chainLink{mark: Warn, text: warning})
-	}
-	for _, home := range in.codexHomes() {
-		if source, err := in.verifyCodex(r, home); err != nil {
-			out = append(out, broken("Inspect /hooks in codex; make codex-contract checks hook trust against codex.",
-				"codex hooks in %s: %s", in.short(home), err))
-		} else {
-			out = append(out, pass("codex hooks in %s: %s; present, trusted and enabled", in.short(home), source))
-		}
+	for _, a := range agents {
+		out = append(out, a.links(in, r)...)
 	}
 	out = append(out, in.mapLink(local), in.tlsLink(r, env))
 	if env["AACP_TAILSCALE"] == "1" {
@@ -344,40 +335,6 @@ func (in *Install) askLink() chainLink {
 			"%s is not there: a session's question does not reach the phone", askSocket)
 	}
 	return pass("ask.sock in place")
-}
-
-// wiringLink is claude's wiring in every account: the question hook once and
-// the limits in the status line hold the chain. The panel's server in the
-// account serves sessions started by hand — the panel gives its own
-// sessions the server at their start — so one missing is a warning.
-func (in *Install) wiringLink() []chainLink {
-	var bad, dirs, bare []string
-	for _, dir := range in.accounts() {
-		dirs = append(dirs, in.short(dir))
-		raw, err := in.M.ReadFile(in.settingsPath(dir))
-		if err != nil {
-			bad = append(bad, in.short(dir)+" has no settings.json")
-			continue
-		}
-		if n, err := wiredHooks(raw, askHook); err != nil || n != 1 {
-			bad = append(bad, fmt.Sprintf("%s runs the question hook %d times", in.short(dir), n))
-		}
-		if !ownsStatus(statusLineOf(raw)) {
-			bad = append(bad, in.short(dir)+" has no limits snapshot in its status line")
-		}
-		if have, ok := in.mcpHas(dir); !ok || !have.same(in.mcpWant()) {
-			bare = append(bare, in.short(dir))
-		}
-	}
-	if len(bad) > 0 {
-		return []chainLink{broken("./install.sh wires the accounts again.", "claude wiring: %s", strings.Join(bad, "; "))}
-	}
-	if len(bare) > 0 {
-		return []chainLink{pass("claude wiring in %s: hook once, status line chained", strings.Join(dirs, ", ")),
-			{mark: Warn, text: "no aacpanel server of this install in " + strings.Join(bare, ", ") +
-				": the sessions the panel starts get it at their start, a session started by hand has none of the panel's tools"}}
-	}
-	return []chainLink{pass("claude wiring in %s: hook once, status line chained, MCP server listed", strings.Join(dirs, ", "))}
 }
 
 func (in *Install) mapLink(local bool) chainLink {

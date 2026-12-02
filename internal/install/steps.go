@@ -59,10 +59,9 @@ func (in *Install) Steps() []*Step {
 		steps = append(steps, in.layoutStep())
 	}
 	steps = append(steps, in.hostEnvStep(), in.rootStep(), in.userManagerStep())
-	if in.nativeInstalls() {
-		steps = append(steps, in.claudeInstallStep())
-	}
-	steps = append(steps, in.envFileStep(), in.execBuildStep(), in.cctmStep(), in.execUnitStep(), in.codexTimerStep())
+	steps = append(steps, in.agentSteps(stageInstall)...)
+	steps = append(steps, in.envFileStep(), in.execBuildStep(), in.cctmStep(), in.execUnitStep())
+	steps = append(steps, in.agentSteps(stageUnits)...)
 	if in.S.Has("gc") {
 		steps = append(steps, in.gcTimerStep())
 	} else if in.gcThere() {
@@ -80,10 +79,7 @@ func (in *Install) Steps() []*Step {
 	if in.S.Has("tailscale") {
 		steps = append(steps, in.tailscaleStep())
 	}
-	steps = append(steps, in.claudeStep())
-	if len(in.codexHomes()) > 0 {
-		steps = append(steps, in.codexStep())
-	}
+	steps = append(steps, in.agentSteps(stageWire)...)
 	if in.mapAnswered() {
 		steps = append(steps, in.mapStep())
 	}

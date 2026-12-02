@@ -434,12 +434,6 @@ func blockOf(id string) BlockID {
 		return BlockA
 	case "terminal", "auto", "display", "locale":
 		return BlockB
-	case "claude", "accounts", "transport":
-		return BlockC
-	case "login":
-		return BlockL
-	case "codex", "codexhomes":
-		return BlockX
 	case "kit":
 		return BlockK
 	case "tlsdomain", "tlsemail", "tlsstate", "tlsprovider", "tlshook", "tlszone", "tlstoken", "tskey", "tsname", "lanaddr", "lancert", "domain", "bind", "passkey", "token", "term":
@@ -451,7 +445,8 @@ func blockOf(id string) BlockID {
 	case "contour", "group", "projects":
 		return BlockM
 	}
-	return ""
+	b, _ := agentAsking(name)
+	return b
 }
 
 // Refused is the stop of a run whose person declined a program the panel

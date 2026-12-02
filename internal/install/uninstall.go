@@ -13,7 +13,6 @@ import (
 
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/hostpaths"
-	"aacpanel/internal/mcp"
 )
 
 // ---- uninstall ----
@@ -38,8 +37,8 @@ const PurgeAll = "--purge-data"
 
 // Removal is uninstall: the lines of the manifest, a line a thing, taken
 // back part by part in the order that keeps the machine working until the
-// end — claude's wiring first, while the executor its hooks run is
-// there; the user's units; the executor's binary; the stack; the part as
+// end — the wiring of the agents first, while the executor its hooks run
+// is there; the user's units; the executor's binary; the stack; the part as
 // root, linger last of all that goes through systemd; the data chosen; the
 // installer's cache; and its own directory last of everything.
 type Removal struct {
@@ -174,24 +173,11 @@ func (rm *Removal) Plan() []PlanRow {
 			rows = append(rows, row(l))
 		}
 	}
-	var claude []string
-	for _, e := range rm.of(JSON) {
-		how := "the panel taken out, the rest as you left it"
-		if !metaHas(e.Meta, Adopted) && metaValue(e.Meta, "sha") != "" {
-			how = "back as it was, if untouched since"
-		}
-		claude = append(claude, rm.short(e.Target)+": "+how)
+	var wired []string
+	for _, a := range agents {
+		wired = append(wired, a.removal(rm)...)
 	}
-	for _, e := range rm.of(MCP) {
-		claude = append(claude, "claude mcp remove aacpanel in "+rm.short(e.Target))
-	}
-	for _, e := range rm.of(Codex) {
-		claude = append(claude, rm.short(codexHooksFile(e.Target))+": the panel's hooks taken out, and their trust in config.toml")
-	}
-	for _, e := range rm.of(CodexMCP) {
-		claude = append(claude, rm.short(codexConfigFile(e.Target))+": the server "+mcp.ServerName+" taken out, with the tables under it")
-	}
-	add("Claude settings — first, while the executor of their hooks is there", claude...)
+	add("Claude settings — first, while the executor of their hooks is there", wired...)
 	var units []string
 	for _, e := range rm.of(UserUnit) {
 		units = append(units, filepath.Base(e.Target)+": disabled and its file removed")
@@ -406,45 +392,18 @@ func (rm *Removal) rootLeft() string {
 	return ""
 }
 
-// U2: claude's wiring, first, while the executor the hooks run is there.
+// U2: the wiring of every agent, first, while the executor the hooks run
+// is there.
 func (rm *Removal) unwire(r *Run) error {
-	var dirs []string
-	for _, e := range rm.of(JSON) {
-		if err := undoJSON(r, e); err != nil {
+	for _, a := range agents {
+		if err := a.unwire(rm, r); err != nil {
 			return err
 		}
-		dirs = append(dirs, filepath.Dir(e.Target))
-		r.Say(Pass, rm.short(e.Target))
 	}
-	for _, e := range rm.of(MCP) {
-		if err := undoMCP(r, e); err != nil {
-			return fail("claude mcp remove aacpanel failed in "+rm.short(e.Target), err)
-		}
-		dirs = append(dirs, e.Target)
-		r.Say(Pass, "no aacpanel server in "+rm.short(e.Target))
-	}
-	for _, e := range rm.of(Codex) {
-		if err := undoCodex(r, e); err != nil {
+	for _, a := range agents {
+		if err := a.tidy(rm, r); err != nil {
 			return err
 		}
-		r.Say(Pass, rm.short(codexHooksFile(e.Target)))
-	}
-	for _, e := range rm.of(CodexMCP) {
-		if err := undoCodexMCP(r, e); err != nil {
-			return err
-		}
-		r.Say(Pass, "no "+mcp.ServerName+" server in "+rm.short(codexConfigFile(e.Target)))
-	}
-	// What the status line and the executor wrote into an account.
-	for _, dir := range dirs {
-		for _, p := range []string{filepath.Join(dir, "rate-limits.json"), filepath.Join(dir, "session-models")} {
-			if err := os.RemoveAll(p); err != nil {
-				return err
-			}
-		}
-	}
-	if len(dirs) == 0 {
-		r.Say(Note, "the manifest holds no claude settings")
 	}
 	return nil
 }

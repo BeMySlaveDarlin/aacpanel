@@ -19,6 +19,308 @@ import (
 	"aacpanel/internal/toolset"
 )
 
+// ---- claude, as one of the agents ----
+
+// claudeAgent is claude: the program the check finds or Anthropic's native
+// installer puts in place, the accounts a run chooses, and the panel's
+// hooks, status line, rules and server in each of them.
+type claudeAgent struct{}
+
+// The kinds of the lines claude's wiring records.
+const (
+	JSON Kind = "json" // claude's settings.json of an account; meta: created or orig=, sha= of the write, and CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH= what its env held before the installer raised it
+	MCP  Kind = "mcp"  // the panel's MCP server of an account; meta: claude=, file=
+)
+
+func (claudeAgent) inspect(c *checker) { c.claude() }
+
+func (claudeAgent) prerequisite(s *Survey, m Missing) (Question, bool) {
+	if m.Name != "claude" {
+		return Question{}, false
+	}
+	note := "The panel starts and watches claude sessions. Anthropic's native installer puts claude into ~/.local/bin as you, without root; signing in is asked with the accounts."
+	label := "Yes — as you, no root needed"
+	if len(m.Needs) > 0 {
+		label = "Yes — as you; " + strings.Join(m.Needs, " ") + " with apt, in the root step"
+		note += " Its installer downloads claude with curl or wget, and the machine has neither: the root step installs curl."
+	}
+	return prerequisite(m, "claude is not installed. Install it with Anthropic's native installer?", note, label), true
+}
+
+func (claudeAgent) blocks() []agentBlock {
+	return []agentBlock{
+		{ID: BlockC, Title: "Claude", Asks: []string{"claude", "accounts", "transport"}},
+		{ID: BlockL, Title: "Sign in", Asks: []string{"login"}},
+	}
+}
+
+func (claudeAgent) questions(s *Survey, b BlockID) []Question {
+	if b == BlockL {
+		return s.signIn()
+	}
+	return s.claude()
+}
+
+func (claudeAgent) steps(in *Install, at stage) []*Step {
+	switch {
+	case at == stageInstall && in.nativeInstalls():
+		return []*Step{in.claudeInstallStep()}
+	case at == stageWire:
+		return []*Step{in.claudeStep()}
+	}
+	return nil
+}
+
+func (claudeAgent) plan(s *Survey, at stage) []PlanRow {
+	f := s.Facts
+	switch at {
+	case stageInstall:
+		if s.valueOr("pkg:claude", "") == yes {
+			return []PlanRow{planLine("claude, with Anthropic's native installer", TagNew)}
+		}
+		return nil
+	case stageWire:
+	default:
+		return nil
+	}
+	var settings []string
+	for _, dir := range split(s.valueOr("accounts", "")) {
+		settings = append(settings, f.Short(filepath.Join(dir, "settings.json")))
+	}
+	rows := []PlanRow{
+		{Text: "In claude settings — " + strings.Join(settings, ", "), Head: true},
+		{Text: "  · question hook · status line before yours · MCP server"},
+		{Text: fmt.Sprintf("  · %s · %s", count(s.allows(), "allow rule"), count(s.hooks(), "hook"))},
+	}
+	if s.Has("tools") {
+		rows = append(rows, PlanRow{Text: fmt.Sprintf("  · env %s raised to %d", toolset.WordEnv, toolset.WordMax)})
+	}
+	for _, dir := range split(s.valueOr("accounts", "")) {
+		if s.valueOr("login:"+dir, "") == "now" {
+			rows = append(rows, PlanRow{Text: "  · sign in to " + f.Short(dir) + ": claude opens here"})
+		}
+	}
+	return rows
+}
+
+func (claudeAgent) values(s *Survey) [][]string {
+	sessions := ""
+	if g, ok := s.Value("transport"); ok {
+		sessions = map[string]string{"stream": "sessions on the stream", "tmux": "sessions in tmux"}[g.Value] + s.src(g)
+	}
+	return [][]string{{s.shown("claude", "claude "), sessions}, {s.shown("accounts", "accounts ")}}
+}
+
+func (claudeAgent) mind(s *Survey) []string     { return s.signInMind() }
+func (claudeAgent) warnings(s *Survey) []string { return s.onboardingMind() }
+
+func (claudeAgent) links(in *Install, _ *Run) []chainLink {
+	out := in.wiringLink()
+	for _, warning := range in.S.onboardingMind() {
+		out = append(out, chainLink{mark: Warn, text: warning})
+	}
+	return out
+}
+
+func (claudeAgent) traces(in *Install) []trace {
+	var out []trace
+	for _, dir := range in.accounts() {
+		path := in.settingsPath(dir)
+		if raw, err := in.M.ReadFile(path); err == nil {
+			if _, wired, err := Unwire(raw); err == nil && wired {
+				out = append(out, trace{JSON, path, ""})
+			}
+		}
+		if _, ok := in.mcpHas(dir); ok {
+			out = append(out, trace{MCP, dir, "claude=" + in.claude() + " file=" + in.mcpFile(dir)})
+		}
+	}
+	return out
+}
+
+func (claudeAgent) undos() map[Kind]func(*Run, Entry) error {
+	return map[Kind]func(*Run, Entry) error{JSON: undoJSON, MCP: undoMCP}
+}
+
+func (claudeAgent) removal(rm *Removal) []string {
+	var out []string
+	for _, e := range rm.of(JSON) {
+		how := "the panel taken out, the rest as you left it"
+		if !metaHas(e.Meta, Adopted) && metaValue(e.Meta, "sha") != "" {
+			how = "back as it was, if untouched since"
+		}
+		out = append(out, rm.short(e.Target)+": "+how)
+	}
+	for _, e := range rm.of(MCP) {
+		out = append(out, "claude mcp remove aacpanel in "+rm.short(e.Target))
+	}
+	return out
+}
+
+func (claudeAgent) unwire(rm *Removal, r *Run) error {
+	for _, e := range rm.of(JSON) {
+		if err := undoJSON(r, e); err != nil {
+			return err
+		}
+		r.Say(Pass, rm.short(e.Target))
+	}
+	for _, e := range rm.of(MCP) {
+		if err := undoMCP(r, e); err != nil {
+			return fail("claude mcp remove aacpanel failed in "+rm.short(e.Target), err)
+		}
+		r.Say(Pass, "no aacpanel server in "+rm.short(e.Target))
+	}
+	return nil
+}
+
+// tidy takes away what the status line and the executor wrote into an
+// account, once the wiring of every agent is out.
+func (claudeAgent) tidy(rm *Removal, r *Run) error {
+	var dirs []string
+	for _, e := range rm.of(JSON) {
+		dirs = append(dirs, filepath.Dir(e.Target))
+	}
+	for _, e := range rm.of(MCP) {
+		dirs = append(dirs, e.Target)
+	}
+	for _, dir := range dirs {
+		for _, p := range []string{filepath.Join(dir, "rate-limits.json"), filepath.Join(dir, "session-models")} {
+			if err := os.RemoveAll(p); err != nil {
+				return err
+			}
+		}
+	}
+	if len(dirs) == 0 {
+		r.Say(Note, "the manifest holds no claude settings")
+	}
+	return nil
+}
+
+// ---- finding claude ----
+// NativeClaude is where Anthropic's native installer puts the launcher of
+// claude under a home directory.
+func NativeClaude(home string) string { return filepath.Join(home, ".local", "bin", "claude") }
+
+func (c *checker) claude() {
+	path, err := c.m.LookPath("claude")
+	if err != nil {
+		// A native install is found off PATH too: ~/.local/bin reaches PATH
+		// only with the next login, and the run after the install comes
+		// sooner.
+		native := NativeClaude(c.f.Account.Home)
+		if st, err := c.m.Stat(native); err == nil && st.Mode.IsRegular() {
+			path, c.f.ClaudeOffPath = native, true
+		}
+	}
+	if path == "" {
+		m := Missing{Name: "claude", Why: "the panel starts and watches claude sessions", Command: nativeCommand}
+		_, curl := c.m.LookPath("curl")
+		_, wget := c.m.LookPath("wget")
+		if curl != nil && wget != nil {
+			// The native installer downloads claude with one of them.
+			m.Needs = []string{"curl"}
+			m.Command = "sudo apt install curl && " + nativeCommand
+		}
+		c.missing(m)
+		return
+	}
+	c.f.Claude = path
+	if head, err := c.m.Head(path, 256); err == nil && strings.HasPrefix(string(head), "#!") {
+		f := strings.Fields(strings.TrimPrefix(firstLine(string(head)), "#!"))
+		if len(f) >= 2 && filepath.Base(f[0]) == "env" && f[len(f)-1] == "node" && !c.onUnitPath("node") {
+			where := "a directory of your shell's PATH"
+			if node, err := c.m.LookPath("node"); err == nil {
+				where = filepath.Dir(node)
+			}
+			c.add(Stop, "stop: claude runs on node from %s, which the executor's unit does not see: "+
+				"panel sessions would not start. Install claude natively.", c.short(where))
+			return
+		}
+	}
+	line := "claude"
+	if out, err := c.m.Run(path, "--version"); err == nil {
+		if f := strings.Fields(out); len(f) > 0 {
+			line += " " + f[0]
+		}
+	}
+	if c.f.ClaudeOffPath {
+		c.add(Pass, "%s · %s, where the native installer puts it: not on PATH", line, c.short(path))
+		return
+	}
+	c.add(Pass, "%s · %s", line, c.short(path))
+}
+
+// ClaudeHome is a claude configuration directory: an account, with its own
+// login, conversations and limits.
+type ClaudeHome struct {
+	Dir      string
+	SignedIn bool // a login is stored there
+}
+
+// claudeConfigFile is beside the default home, but inside an explicit
+// CLAUDE_CONFIG_DIR. Reading the other file mistakes a working account for new.
+func claudeConfigFile(dir, home string) string {
+	if contours.IsDefaultConfig(dir, home) {
+		return filepath.Join(home, ".claude.json")
+	}
+	return filepath.Join(dir, ".claude.json")
+}
+
+func needsOnboarding(m Machine, dir, home string) bool {
+	if !exists(m, filepath.Join(dir, ".credentials.json")) {
+		return false
+	}
+	raw, err := m.ReadFile(claudeConfigFile(dir, home))
+	var config struct {
+		Completed bool `json:"hasCompletedOnboarding"`
+	}
+	return err != nil || json.Unmarshal(raw, &config) != nil || !config.Completed
+}
+
+// accountMarkers are what claude puts into its configuration directory
+// itself; any one is enough. settings.json is a name many programs use, so
+// only the name of the directory (.claude or .claude-*) keeps
+// ~/.config/settings.json from making ~/.config an account.
+var accountMarkers = []string{".credentials.json", "settings.json", "projects", "sessions", "statsig"}
+
+// ClaudeHomes are the claude accounts in the home directory, ~/.claude first:
+// the panel takes the hooks and limits of the first as the reference. Only
+// the direct children are looked at; an empty directory made for a future
+// account is not offered, since there is nothing in it to manage yet.
+func ClaudeHomes(m Machine, home string) []ClaudeHome {
+	if home == "" {
+		return nil
+	}
+	entries, err := m.List(home)
+	if err != nil {
+		return nil
+	}
+	var out []ClaudeHome
+	for _, e := range entries {
+		// A link is taken here, unlike in the walk: it is one name looked
+		// up, not a way into other trees, and ~/.claude is often a link to
+		// a bigger disk.
+		if !(e.Dir || e.Link) || (e.Name != ".claude" && !strings.HasPrefix(e.Name, ".claude-")) {
+			continue
+		}
+		dir := filepath.Join(home, e.Name)
+		if !slices.ContainsFunc(accountMarkers, func(mk string) bool { return exists(m, filepath.Join(dir, mk)) }) {
+			continue
+		}
+		out = append(out, ClaudeHome{Dir: dir, SignedIn: exists(m, filepath.Join(dir, ".credentials.json"))})
+	}
+	slices.SortFunc(out, func(a, b ClaudeHome) int {
+		if pa, pb := filepath.Base(a.Dir) == ".claude", filepath.Base(b.Dir) == ".claude"; pa != pb {
+			if pa {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Dir, b.Dir)
+	})
+	return out
+}
+
 // ---- claude itself, when the machine has none ----
 
 // NativeInstaller is Anthropic's installer of claude. The script downloads
@@ -111,10 +413,6 @@ func (in *Install) claude() string {
 	return "claude"
 }
 
-func (in *Install) wiring() Wiring {
-	return Wiring{Clone: in.clone(), Exec: in.execPath(), Kit: split(in.S.valueOr("kit", "")), State: in.state()}
-}
-
 // mcpFile is where claude keeps the servers of an account: .claude.json in
 // its directory, and next to the directory for ~/.claude, which claude
 // reads without CLAUDE_CONFIG_DIR — naming ~/.claude there would make
@@ -138,27 +436,6 @@ func (in *Install) signInLine(dir string) string {
 		return in.claude()
 	}
 	return "CLAUDE_CONFIG_DIR=" + in.short(dir) + " " + in.claude()
-}
-
-// mcpServer is the entry of a server as claude keeps it.
-type mcpServer struct {
-	Command string            `json:"command"`
-	Args    []string          `json:"args"`
-	Env     map[string]string `json:"env"`
-}
-
-func (a mcpServer) same(b mcpServer) bool {
-	return a.Command == b.Command && slices.Equal(a.Args, b.Args) && maps.Equal(a.Env, b.Env)
-}
-
-// mcpWant is the panel's server: the executor in its MCP mode, told the
-// state directory when it is not the default.
-func (in *Install) mcpWant() mcpServer {
-	env := map[string]string{}
-	if in.state() != DefaultStateDir {
-		env["AACP_STATE_DIR"] = in.state()
-	}
-	return mcpServer{Command: in.execPath(), Args: []string{"-mcp"}, Env: env}
 }
 
 // mcpHas is the panel's server as the account has it. The installer only
@@ -518,4 +795,206 @@ func (s *Survey) signInLine(dir string) string {
 		line = "CLAUDE_CONFIG_DIR=" + s.Facts.Short(dir) + " " + line
 	}
 	return line
+}
+
+// ---- the questions of claude ----
+
+func (s *Survey) claude() []Question {
+	f := s.Facts
+	cmd := Question{
+		ID: "claude", Tab: "claude", Prompt: "What starts claude?", Form: One,
+		Own: typeOwn, Flag: "--claude", Check: checkPaths, Writes: []Target{{HostEnvFile, "AACP_CLAUDE"}},
+	}
+	switch {
+	case f.ClaudeOffPath:
+		cmd.Options = []Option{{Value: f.Claude, Label: f.Short(f.Claude), Source: "the native installer",
+			Detail: "Where Anthropic's native installer puts it; not on PATH until your next login."}}
+	case f.Claude != "":
+		cmd.Options = []Option{{Value: f.Claude, Label: f.Short(f.Claude), Source: "command -v claude",
+			Detail: "Found with command -v claude. The link is kept as it is, so an update of claude reaches the panel."}}
+	case s.valueOr("pkg:claude", "") == yes:
+		native := NativeClaude(f.Account.Home)
+		cmd.Options = []Option{{Value: native, Label: f.Short(native), Source: "the native installer",
+			Detail: "Where Anthropic's native installer puts it."}}
+	}
+	s.prefer(&cmd, HostEnvFile, "AACP_CLAUDE", "The current command: a wrapper of your own stays.")
+
+	accounts := Question{
+		ID: "accounts", Tab: "Accounts", Prompt: "Which claude accounts does the panel serve?", Form: Many,
+		Note: "Each account gets the panel's hooks and tools and becomes a contour on the map.",
+		Own:  typePath, Flag: "--account", Check: checkPaths,
+		Writes: []Target{{HostEnvFile, contours.HomeEnv}, {File: "claude settings"}},
+	}
+	personal := contours.DefaultConfig(f.Account.Home)
+	for i, a := range s.Found.Accounts {
+		accounts.Options = append(accounts.Options, Option{Value: a.Dir, Label: f.Short(a.Dir),
+			Source: "found", On: a.Dir == personal || i == 0})
+	}
+	accounts.source = "found"
+	if len(accounts.Options) == 0 {
+		accounts.Options = []Option{{Value: personal, Label: f.Short(personal), On: true, Source: "claude's own",
+			Detail: "not there yet: claude makes it on its first start"}}
+		accounts.source = "claude's own"
+	}
+	if _, ok := s.before(HostEnvFile, contours.HomeEnv); ok {
+		s.preferList(&accounts, HostEnvFile, contours.HomeEnv, ":")
+	} else if dirs := s.registered(); len(dirs) > 0 {
+		s.preferParts(&accounts, dirs)
+	}
+	for i, o := range accounts.Options {
+		if o.Source != "claude's own" {
+			_, accounts.Options[i].Detail = s.SignedIn(o.Value)
+		}
+	}
+
+	transport := Question{
+		ID: "transport", Tab: "Sessions", Prompt: "How are sessions kept?", Form: One,
+		Options: []Option{
+			{Value: "stream", Label: "On the stream", Source: "recommended",
+				Detail: "The panel speaks claude's own protocol: the feed, questions and permissions as in the native client. tmux stays as the way back."},
+			{Value: "tmux", Label: "In tmux",
+				Detail: "claude runs in a terminal and the panel types the keys; tmux attach reaches a session whatever happens to the panel."},
+		},
+		Flag: "--transport", Values: []string{"stream", "tmux"}, Writes: []Target{{File: "map", Key: "launch.transport of the first contour"}},
+	}
+	transport.Default = transport.Options[0].Value
+	return []Question{cmd, accounts, transport}
+}
+
+// registered are the accounts of the wrapper registry an earlier install
+// names instead of a list of accounts.
+func (s *Survey) registered() []string {
+	var out []string
+	for _, c := range s.registry() {
+		if c.Config != "" && !slices.Contains(out, c.Config) {
+			out = append(out, c.Config)
+		}
+	}
+	return out
+}
+
+// registry is the wrapper registry an earlier install names in host.env.
+func (s *Survey) registry() []contours.Contour {
+	reg, ok := s.before(HostEnvFile, contours.RegistryEnv)
+	if !ok || reg == "" {
+		return nil
+	}
+	home := s.Facts.Account.Home
+	raw, err := s.m.ReadFile(Expand(reg, home))
+	if err != nil {
+		return nil
+	}
+	return contours.ParseRegistry(raw, home)
+}
+
+// SignedIn tells whether claude can work under an account, and how that is
+// known. claude keeps its own sign-in in .credentials.json; an account the
+// wrapper of the registry signs in with a token of its file, or whose
+// settings hand claude a key, has none there and is signed in all the same.
+func (s *Survey) SignedIn(dir string) (bool, string) {
+	dir = Expand(dir, s.Facts.Account.Home)
+	if exists(s.m, filepath.Join(dir, ".credentials.json")) {
+		return true, "signed in"
+	}
+	for _, c := range s.registry() {
+		if filepath.Clean(c.Config) == filepath.Clean(dir) && c.Token != "" && exists(s.m, c.Token) {
+			return true, "signed in by the wrapper, with " + s.Facts.Short(c.Token)
+		}
+	}
+	if raw, err := s.m.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
+		var set struct {
+			APIKeyHelper string            `json:"apiKeyHelper"`
+			Env          map[string]string `json:"env"`
+		}
+		if json.Unmarshal(raw, &set) == nil &&
+			(set.APIKeyHelper != "" || set.Env["CLAUDE_CODE_OAUTH_TOKEN"] != "" || set.Env["ANTHROPIC_API_KEY"] != "") {
+			return true, "signed in by its settings"
+		}
+	}
+	return false, "not signed in"
+}
+
+// signInLaterEnv lists, in host.env, the accounts whose sign-in the install
+// left for later. Only the installer reads it: a run that keeps the settings
+// keeps that answer rather than hand the terminal to claude again.
+const signInLaterEnv = "AACP_SIGN_IN_LATER"
+
+// signIn asks, for every chosen account claude is not signed in to, whether
+// to sign in now. The sign-in itself hands the terminal to claude.
+func (s *Survey) signIn() []Question {
+	var qs []Question
+	later, _ := s.before(HostEnvFile, signInLaterEnv)
+	left := split(s.expandAll(strings.ReplaceAll(later, ":", ",")))
+	for _, dir := range split(s.valueOr("accounts", "")) {
+		if in, _ := s.SignedIn(dir); in {
+			continue
+		}
+		short := s.Facts.Short(dir)
+		q := Question{
+			ID: "login:" + dir, Tab: short, Prompt: "Sign in to " + short + " now?", Form: One, For: dir,
+			Options: []Option{
+				{Value: "now", Label: "Yes — claude opens here, /exit brings you back", Source: "a person at the terminal"},
+				{Value: "later", Label: "Later", Source: "no terminal to sign in at",
+					Detail: "The account's sessions start once you sign in: " + s.signInLine(dir)},
+			},
+			Flag: "--claude-login", Values: []string{"now", "later"}, Writes: []Target{{File: "claude settings", Key: dir}},
+		}
+		q.Default = "later"
+		if s.m.Terminal() {
+			q.Default = "now"
+		}
+		if slices.Contains(left, dir) {
+			s.preferValue(&q, "later", "")
+		}
+		qs = append(qs, q)
+	}
+	return qs
+}
+
+// ---- the plan and the check ----
+
+// hooks is how many hooks the kit wires into claude: the question relay and
+// every hook part that is checked.
+func (s *Survey) hooks() int {
+	return Hooks(s.Has)
+}
+
+// allows is how many allow rules go into permissions: the panel's tools, and
+// the restart with Self-restart.
+func (s *Survey) allows() int {
+	return AllowRules(s.Has)
+}
+
+// wiringLink is claude's wiring in every account: the question hook once and
+// the limits in the status line hold the chain. The panel's server in the
+// account serves sessions started by hand — the panel gives its own
+// sessions the server at their start — so one missing is a warning.
+func (in *Install) wiringLink() []chainLink {
+	var bad, dirs, bare []string
+	for _, dir := range in.accounts() {
+		dirs = append(dirs, in.short(dir))
+		raw, err := in.M.ReadFile(in.settingsPath(dir))
+		if err != nil {
+			bad = append(bad, in.short(dir)+" has no settings.json")
+			continue
+		}
+		if n, err := wiredHooks(raw, askHook); err != nil || n != 1 {
+			bad = append(bad, fmt.Sprintf("%s runs the question hook %d times", in.short(dir), n))
+		}
+		if !ownsStatus(statusLineOf(raw)) {
+			bad = append(bad, in.short(dir)+" has no limits snapshot in its status line")
+		}
+		if have, ok := in.mcpHas(dir); !ok || !have.same(in.mcpWant()) {
+			bare = append(bare, in.short(dir))
+		}
+	}
+	if len(bad) > 0 {
+		return []chainLink{broken("./install.sh wires the accounts again.", "claude wiring: %s", strings.Join(bad, "; "))}
+	}
+	if len(bare) > 0 {
+		return []chainLink{pass("claude wiring in %s: hook once, status line chained", strings.Join(dirs, ", ")),
+			{mark: Warn, text: "no aacpanel server of this install in " + strings.Join(bare, ", ") +
+				": the sessions the panel starts get it at their start, a session started by hand has none of the panel's tools"}}
+	}
+	return []chainLink{pass("claude wiring in %s: hook once, status line chained, MCP server listed", strings.Join(dirs, ", "))}
 }

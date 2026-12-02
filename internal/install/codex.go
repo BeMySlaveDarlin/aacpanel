@@ -25,6 +25,131 @@ import (
 	"aacpanel/internal/toolset"
 )
 
+// ---- codex, as one of the agents ----
+
+// codexAgent is codex: the program a run names, the homes it chooses, the
+// panel's hooks with their trust and its server in each of them, and the
+// timer that keeps codex updated.
+type codexAgent struct{}
+
+// The kinds of the lines codex's wiring records.
+const (
+	Codex    Kind = "codex"    // hooks.json of a codex home and their trust in its config.toml; meta: hooks= and config=, created or the copy
+	CodexMCP Kind = "codexmcp" // the panel's MCP server in config.toml of a codex home, with the approvals of its tools; meta: config=, created or the copy
+)
+
+// The check finds codex by the answer to its question, not by a line of
+// its own.
+func (codexAgent) inspect(*checker) {}
+
+func (codexAgent) prerequisite(*Survey, Missing) (Question, bool) { return Question{}, false }
+
+func (codexAgent) blocks() []agentBlock {
+	return []agentBlock{{ID: BlockX, Title: "Codex", Asks: []string{"codex", "codexhomes"}}}
+}
+
+func (codexAgent) questions(s *Survey, _ BlockID) []Question { return s.codex() }
+
+func (codexAgent) steps(in *Install, at stage) []*Step {
+	switch {
+	case at == stageUnits:
+		// The update timer goes on every machine, whether a home is wired
+		// or not.
+		return []*Step{in.codexTimerStep()}
+	case at == stageWire && len(in.codexHomes()) > 0:
+		return []*Step{in.codexStep()}
+	}
+	return nil
+}
+
+func (codexAgent) plan(s *Survey, at stage) []PlanRow {
+	f := s.Facts
+	switch at {
+	case stageUnits:
+		return []PlanRow{planLine("aacpanel-codex-update.timer, every six hours",
+			s.tagOf(filepath.Join(f.Account.Home, ".config", "systemd", "user", "aacpanel-codex-update.timer")))}
+	case stageWire:
+	default:
+		return nil
+	}
+	homes := s.codexHomes()
+	if len(homes) == 0 {
+		return nil
+	}
+	var files []string
+	for _, h := range homes {
+		files = append(files, f.Short(codexHooksFile(h)), f.Short(codexConfigFile(h)))
+	}
+	return []PlanRow{
+		{Text: "In codex settings — " + strings.Join(files, ", "), Head: true},
+		{Text: "  · question hook · MCP server"},
+		{Text: fmt.Sprintf("  · %s, trusted · %s approved", count(s.codexHooks(), "hook"), count(len(toolset.CodexAllowed()), "tool"))},
+	}
+}
+
+func (codexAgent) values(s *Survey) [][]string {
+	return [][]string{{s.shown("codex", "codex "), s.shown("codexhomes", "homes ")}}
+}
+
+func (codexAgent) mind(s *Survey) []string   { return s.codexMind() }
+func (codexAgent) warnings(*Survey) []string { return nil }
+
+func (codexAgent) links(in *Install, r *Run) []chainLink {
+	var out []chainLink
+	for _, home := range in.codexHomes() {
+		if source, err := in.verifyCodex(r, home); err != nil {
+			out = append(out, broken("Inspect /hooks in codex; make codex-contract checks hook trust against codex.",
+				"codex hooks in %s: %s", in.short(home), err))
+		} else {
+			out = append(out, pass("codex hooks in %s: %s; present, trusted and enabled", in.short(home), source))
+		}
+	}
+	return out
+}
+
+func (codexAgent) traces(in *Install) []trace {
+	var out []trace
+	for _, home := range in.codexHomes() {
+		if config, err := in.M.ReadFile(codexConfigFile(home)); err == nil && codexHasServer(config) {
+			out = append(out, trace{CodexMCP, home, ""})
+		}
+	}
+	return out
+}
+
+func (codexAgent) undos() map[Kind]func(*Run, Entry) error {
+	return map[Kind]func(*Run, Entry) error{Codex: undoCodex, CodexMCP: undoCodexMCP}
+}
+
+func (codexAgent) removal(rm *Removal) []string {
+	var out []string
+	for _, e := range rm.of(Codex) {
+		out = append(out, rm.short(codexHooksFile(e.Target))+": the panel's hooks taken out, and their trust in config.toml")
+	}
+	for _, e := range rm.of(CodexMCP) {
+		out = append(out, rm.short(codexConfigFile(e.Target))+": the server "+mcp.ServerName+" taken out, with the tables under it")
+	}
+	return out
+}
+
+func (codexAgent) unwire(rm *Removal, r *Run) error {
+	for _, e := range rm.of(Codex) {
+		if err := undoCodex(r, e); err != nil {
+			return err
+		}
+		r.Say(Pass, rm.short(codexHooksFile(e.Target)))
+	}
+	for _, e := range rm.of(CodexMCP) {
+		if err := undoCodexMCP(r, e); err != nil {
+			return err
+		}
+		r.Say(Pass, "no "+mcp.ServerName+" server in "+rm.short(codexConfigFile(e.Target)))
+	}
+	return nil
+}
+
+func (codexAgent) tidy(*Removal, *Run) error { return nil }
+
 // ---- the hooks of codex ----
 
 // codex runs hooks of the person's own from hooks.json in its home, in the
@@ -874,6 +999,75 @@ func tomlKey(parts []string) string {
 	return strings.Join(out, ".")
 }
 
+// ---- the questions of codex ----
+
+func (s *Survey) codex() []Question {
+	cmd := s.codexCommand()
+	if cmd.Value == "" && len(s.codexHomesThere(s.codexHomesNamed())) == 0 {
+		return nil
+	}
+	q := Question{
+		ID: "codex", Tab: "codex", Prompt: "What starts codex?", Form: One,
+		Note: "The installer and the executor use this program even when it is not on their PATH.",
+		Own:  typePath, Flag: "--codex", Check: checkPaths, Writes: []Target{{HostEnvFile, "AACP_CODEX"}},
+	}
+	if cmd.Value != "" {
+		cmd.Label = s.Facts.Short(cmd.Value)
+		q.Options = []Option{cmd}
+	}
+	return []Question{q, s.codexHomesQuestion()}
+}
+
+// codexHomesQuestion asks which homes of codex the panel watches: the ones
+// host.env lists, or codex's own ~/.codex. A home codex has not made yet is
+// watched all the same, and wired once codex makes it.
+func (s *Survey) codexHomesQuestion() Question {
+	f := s.Facts
+	q := Question{
+		ID: "codexhomes", Tab: "Homes", Prompt: "Which codex homes does the panel watch?", Form: Many,
+		Note: "A home is a CODEX_HOME: its threads show under the contour it pairs with, and it gets the panel's hooks and tools.",
+		Own:  typePath, Flag: "--codex-home", Check: checkPaths,
+		Writes: []Target{{HostEnvFile, contours.CodexHomesEnv}, {File: "codex settings"}},
+	}
+	personal := filepath.Join(f.Account.Home, ".codex")
+	q.Options = []Option{{Value: personal, Label: f.Short(personal), On: true, Source: "codex's own"}}
+	q.source = "codex's own"
+	if v, ok := s.before(HostEnvFile, contours.CodexHomesEnv); ok && strings.TrimSpace(v) != "" {
+		s.preferParts(&q, s.codexHomesNamed())
+	}
+	for i, o := range q.Options {
+		q.Options[i].Detail = ""
+		if len(s.codexHomesThere([]string{o.Value})) == 0 {
+			q.Options[i].Detail = "not there yet: codex makes it on its first start"
+		}
+	}
+	return q
+}
+
+// codexCommand keeps the configured launcher ahead of discovery. The links
+// stay unresolved so an update reaches both the check and the executor;
+// neither can rely on the PATH of the person's next login.
+func (s *Survey) codexCommand() Option {
+	if v, ok := s.before(HostEnvFile, "AACP_CODEX"); ok && strings.TrimSpace(v) != "" {
+		return Option{Value: v, Source: "current setting", Detail: "The current command: a wrapper of your own stays."}
+	}
+	if v := strings.TrimSpace(s.m.Env("AACP_CODEX")); v != "" {
+		return Option{Value: v, Source: "$AACP_CODEX"}
+	}
+	if path, err := s.m.LookPath("codex"); err == nil {
+		return Option{Value: path, Source: "command -v codex"}
+	}
+	for _, path := range []string{
+		filepath.Join(s.Facts.Account.Home, ".codex", "packages", "standalone", "current", "bin", "codex"),
+		filepath.Join(s.Facts.Account.Home, ".local", "bin", "codex"),
+	} {
+		if st, err := s.m.Stat(path); err == nil && st.Mode.IsRegular() && st.Mode&0o111 != 0 {
+			return Option{Value: path, Source: "the native installer", Detail: "Found outside PATH; the link is kept so codex updates reach the panel."}
+		}
+	}
+	return Option{}
+}
+
 // ---- the step ----
 
 // codexHomes are the homes of codex the install wires: those the answers
@@ -1232,4 +1426,20 @@ func undoCodex(r *Run, e Entry) error {
 		return nil
 	}
 	return writeKeeping(path, hooksOut)
+}
+
+func (in *Install) codexTimerStep() *Step {
+	return in.timerStep("codex-timer", "Codex update timer", "aacpanel-codex-update.service", "aacpanel-codex-update.timer", "every six hours: update and check the protocol")
+}
+
+// codexHooks is how many hooks the kit wires into codex: the question relay
+// and the checked parts codex runs as well.
+func (s *Survey) codexHooks() int {
+	n := 0
+	for _, h := range kitHooks {
+		if h.Codex && s.Has(h.Part) {
+			n++
+		}
+	}
+	return n
 }

@@ -1,12 +1,10 @@
 package install
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -31,11 +29,25 @@ const (
 	BlockM BlockID = "M" // the map
 )
 
-// Blocks is the order of the run.
-var Blocks = []BlockID{BlockP, BlockA, BlockB, BlockC, BlockL, BlockX, BlockK, BlockD, BlockT, BlockF, BlockM}
+// Blocks is the order of the run. The blocks of the agents stand after the
+// windows and before the kit, in the order of agents.
+var Blocks = runBlocks()
+
+func runBlocks() []BlockID {
+	out := []BlockID{BlockP, BlockA, BlockB}
+	for _, a := range agents {
+		for _, b := range a.blocks() {
+			out = append(out, b.ID)
+		}
+	}
+	return append(out, BlockK, BlockD, BlockT, BlockF, BlockM)
+}
 
 // Title heads the answers of the block in the feed.
 func (b BlockID) Title() string {
+	if _, ab, ok := agentBlockOf(b); ok {
+		return ab.Title
+	}
 	switch b {
 	case BlockP:
 		return "Prerequisites"
@@ -43,12 +55,6 @@ func (b BlockID) Title() string {
 		return "This machine"
 	case BlockB:
 		return "Session windows"
-	case BlockC:
-		return "Claude"
-	case BlockL:
-		return "Sign in"
-	case BlockX:
-		return "Codex"
 	case BlockK:
 		return "Kit"
 	case BlockD:
@@ -185,12 +191,6 @@ func (s *Survey) questions(b BlockID) []Question {
 		qs = s.thisMachine()
 	case BlockB:
 		qs = s.windows()
-	case BlockC:
-		qs = s.claude()
-	case BlockL:
-		qs = s.signIn()
-	case BlockX:
-		qs = s.codex()
 	case BlockK:
 		qs = s.kit()
 	case BlockD:
@@ -201,6 +201,10 @@ func (s *Survey) questions(b BlockID) []Question {
 		qs = s.more()
 	case BlockM:
 		qs = s.mapQuestions()
+	default:
+		if a, _, ok := agentBlockOf(b); ok {
+			qs = a.questions(s, b)
+		}
 	}
 	for i := range qs {
 		qs[i].Block = b
@@ -214,37 +218,36 @@ func (s *Survey) prerequisites() []Question {
 	why := map[string]string{
 		"docker":         "The panel, its database and the socket proxy run as containers. The root step installs docker with apt and adds you to its group; the rest of the run reaches docker through that group without logging out.",
 		"docker compose": "The panel is a stack of compose services, and this docker has no compose v2. The root step installs it with apt.",
-		"claude":         "The panel starts and watches claude sessions. Anthropic's native installer puts claude into ~/.local/bin as you, without root; signing in is asked with the accounts.",
 		"tmux":           "Sessions without the stream live in tmux, and a session on the stream moves into it when the panel is down (tmux attach). Windows to a session and the panel's live terminal go through it too. Without tmux the executor turns off every action on sessions: their buttons go grey. Choosing the stream still keeps tmux as the way back.",
 	}
 	prompt := map[string]string{
 		"docker":         "docker is not installed. Install it with apt as part of the root step?",
 		"docker compose": "docker compose v2 is missing. Install it with apt as part of the root step?",
-		"claude":         "claude is not installed. Install it with Anthropic's native installer?",
 		"tmux":           "tmux is missing. Install it?",
 	}
 	var qs []Question
 	for _, m := range s.missing {
-		yesLabel := "Yes — with apt, in the root step"
-		note := why[m.Name]
-		if m.Name == "claude" {
-			yesLabel = "Yes — as you, no root needed"
-			if len(m.Needs) > 0 {
-				yesLabel = "Yes — as you; " + strings.Join(m.Needs, " ") + " with apt, in the root step"
-				note += " Its installer downloads claude with curl or wget, and the machine has neither: the root step installs curl."
-			}
+		if q, ok := s.agentPrerequisite(m); ok {
+			qs = append(qs, q)
+			continue
 		}
-		qs = append(qs, Question{
-			ID: "pkg:" + m.Name, Tab: m.Name, Prompt: prompt[m.Name], Note: note, Form: One,
-			Options: []Option{
-				{Value: yes, Label: yesLabel, Source: "recommended"},
-				{Value: no, Label: "No — show me the command", Detail: "The run stops here with the command that installs it by hand."},
-			},
-			Flag: "--install-" + strings.ReplaceAll(strings.TrimPrefix(m.Name, "docker "), " ", "-"), Values: []string{yes, no},
-			Default: yes, Writes: []Target{{File: "root step", Key: m.Name}},
-		})
+		qs = append(qs, prerequisite(m, prompt[m.Name], why[m.Name], "Yes — with apt, in the root step"))
 	}
 	return qs
+}
+
+// prerequisite is the question of a program the check found missing:
+// install it, or stop with the command that does.
+func prerequisite(m Missing, prompt, note, yesLabel string) Question {
+	return Question{
+		ID: "pkg:" + m.Name, Tab: m.Name, Prompt: prompt, Note: note, Form: One,
+		Options: []Option{
+			{Value: yes, Label: yesLabel, Source: "recommended"},
+			{Value: no, Label: "No — show me the command", Detail: "The run stops here with the command that installs it by hand."},
+		},
+		Flag: "--install-" + strings.ReplaceAll(strings.TrimPrefix(m.Name, "docker "), " ", "-"), Values: []string{yes, no},
+		Default: yes, Writes: []Target{{File: "root step", Key: m.Name}},
+	}
 }
 
 func (s *Survey) thisMachine() []Question {
@@ -377,188 +380,6 @@ func (s *Survey) windows() []Question {
 	return []Question{terminal, auto, display, locale}
 }
 
-func (s *Survey) codex() []Question {
-	cmd := s.codexCommand()
-	if cmd.Value == "" && len(s.codexHomesThere(s.codexHomesNamed())) == 0 {
-		return nil
-	}
-	q := Question{
-		ID: "codex", Tab: "codex", Prompt: "What starts codex?", Form: One,
-		Note: "The installer and the executor use this program even when it is not on their PATH.",
-		Own:  typePath, Flag: "--codex", Check: checkPaths, Writes: []Target{{HostEnvFile, "AACP_CODEX"}},
-	}
-	if cmd.Value != "" {
-		cmd.Label = s.Facts.Short(cmd.Value)
-		q.Options = []Option{cmd}
-	}
-	return []Question{q, s.codexHomesQuestion()}
-}
-
-// codexHomesQuestion asks which homes of codex the panel watches: the ones
-// host.env lists, or codex's own ~/.codex. A home codex has not made yet is
-// watched all the same, and wired once codex makes it.
-func (s *Survey) codexHomesQuestion() Question {
-	f := s.Facts
-	q := Question{
-		ID: "codexhomes", Tab: "Homes", Prompt: "Which codex homes does the panel watch?", Form: Many,
-		Note: "A home is a CODEX_HOME: its threads show under the contour it pairs with, and it gets the panel's hooks and tools.",
-		Own:  typePath, Flag: "--codex-home", Check: checkPaths,
-		Writes: []Target{{HostEnvFile, contours.CodexHomesEnv}, {File: "codex settings"}},
-	}
-	personal := filepath.Join(f.Account.Home, ".codex")
-	q.Options = []Option{{Value: personal, Label: f.Short(personal), On: true, Source: "codex's own"}}
-	q.source = "codex's own"
-	if v, ok := s.before(HostEnvFile, contours.CodexHomesEnv); ok && strings.TrimSpace(v) != "" {
-		s.preferParts(&q, s.codexHomesNamed())
-	}
-	for i, o := range q.Options {
-		q.Options[i].Detail = ""
-		if len(s.codexHomesThere([]string{o.Value})) == 0 {
-			q.Options[i].Detail = "not there yet: codex makes it on its first start"
-		}
-	}
-	return q
-}
-
-// codexCommand keeps the configured launcher ahead of discovery. The links
-// stay unresolved so an update reaches both the check and the executor;
-// neither can rely on the PATH of the person's next login.
-func (s *Survey) codexCommand() Option {
-	if v, ok := s.before(HostEnvFile, "AACP_CODEX"); ok && strings.TrimSpace(v) != "" {
-		return Option{Value: v, Source: "current setting", Detail: "The current command: a wrapper of your own stays."}
-	}
-	if v := strings.TrimSpace(s.m.Env("AACP_CODEX")); v != "" {
-		return Option{Value: v, Source: "$AACP_CODEX"}
-	}
-	if path, err := s.m.LookPath("codex"); err == nil {
-		return Option{Value: path, Source: "command -v codex"}
-	}
-	for _, path := range []string{
-		filepath.Join(s.Facts.Account.Home, ".codex", "packages", "standalone", "current", "bin", "codex"),
-		filepath.Join(s.Facts.Account.Home, ".local", "bin", "codex"),
-	} {
-		if st, err := s.m.Stat(path); err == nil && st.Mode.IsRegular() && st.Mode&0o111 != 0 {
-			return Option{Value: path, Source: "the native installer", Detail: "Found outside PATH; the link is kept so codex updates reach the panel."}
-		}
-	}
-	return Option{}
-}
-
-func (s *Survey) claude() []Question {
-	f := s.Facts
-	cmd := Question{
-		ID: "claude", Tab: "claude", Prompt: "What starts claude?", Form: One,
-		Own: typeOwn, Flag: "--claude", Check: checkPaths, Writes: []Target{{HostEnvFile, "AACP_CLAUDE"}},
-	}
-	switch {
-	case f.ClaudeOffPath:
-		cmd.Options = []Option{{Value: f.Claude, Label: f.Short(f.Claude), Source: "the native installer",
-			Detail: "Where Anthropic's native installer puts it; not on PATH until your next login."}}
-	case f.Claude != "":
-		cmd.Options = []Option{{Value: f.Claude, Label: f.Short(f.Claude), Source: "command -v claude",
-			Detail: "Found with command -v claude. The link is kept as it is, so an update of claude reaches the panel."}}
-	case s.valueOr("pkg:claude", "") == yes:
-		native := NativeClaude(f.Account.Home)
-		cmd.Options = []Option{{Value: native, Label: f.Short(native), Source: "the native installer",
-			Detail: "Where Anthropic's native installer puts it."}}
-	}
-	s.prefer(&cmd, HostEnvFile, "AACP_CLAUDE", "The current command: a wrapper of your own stays.")
-
-	accounts := Question{
-		ID: "accounts", Tab: "Accounts", Prompt: "Which claude accounts does the panel serve?", Form: Many,
-		Note: "Each account gets the panel's hooks and tools and becomes a contour on the map.",
-		Own:  typePath, Flag: "--account", Check: checkPaths,
-		Writes: []Target{{HostEnvFile, contours.HomeEnv}, {File: "claude settings"}},
-	}
-	personal := contours.DefaultConfig(f.Account.Home)
-	for i, a := range s.Found.Accounts {
-		accounts.Options = append(accounts.Options, Option{Value: a.Dir, Label: f.Short(a.Dir),
-			Source: "found", On: a.Dir == personal || i == 0})
-	}
-	accounts.source = "found"
-	if len(accounts.Options) == 0 {
-		accounts.Options = []Option{{Value: personal, Label: f.Short(personal), On: true, Source: "claude's own",
-			Detail: "not there yet: claude makes it on its first start"}}
-		accounts.source = "claude's own"
-	}
-	if _, ok := s.before(HostEnvFile, contours.HomeEnv); ok {
-		s.preferList(&accounts, HostEnvFile, contours.HomeEnv, ":")
-	} else if dirs := s.registered(); len(dirs) > 0 {
-		s.preferParts(&accounts, dirs)
-	}
-	for i, o := range accounts.Options {
-		if o.Source != "claude's own" {
-			_, accounts.Options[i].Detail = s.SignedIn(o.Value)
-		}
-	}
-
-	transport := Question{
-		ID: "transport", Tab: "Sessions", Prompt: "How are sessions kept?", Form: One,
-		Options: []Option{
-			{Value: "stream", Label: "On the stream", Source: "recommended",
-				Detail: "The panel speaks claude's own protocol: the feed, questions and permissions as in the native client. tmux stays as the way back."},
-			{Value: "tmux", Label: "In tmux",
-				Detail: "claude runs in a terminal and the panel types the keys; tmux attach reaches a session whatever happens to the panel."},
-		},
-		Flag: "--transport", Values: []string{"stream", "tmux"}, Writes: []Target{{File: "map", Key: "launch.transport of the first contour"}},
-	}
-	transport.Default = transport.Options[0].Value
-	return []Question{cmd, accounts, transport}
-}
-
-// registered are the accounts of the wrapper registry an earlier install
-// names instead of a list of accounts.
-func (s *Survey) registered() []string {
-	var out []string
-	for _, c := range s.registry() {
-		if c.Config != "" && !slices.Contains(out, c.Config) {
-			out = append(out, c.Config)
-		}
-	}
-	return out
-}
-
-// registry is the wrapper registry an earlier install names in host.env.
-func (s *Survey) registry() []contours.Contour {
-	reg, ok := s.before(HostEnvFile, contours.RegistryEnv)
-	if !ok || reg == "" {
-		return nil
-	}
-	home := s.Facts.Account.Home
-	raw, err := s.m.ReadFile(Expand(reg, home))
-	if err != nil {
-		return nil
-	}
-	return contours.ParseRegistry(raw, home)
-}
-
-// SignedIn tells whether claude can work under an account, and how that is
-// known. claude keeps its own sign-in in .credentials.json; an account the
-// wrapper of the registry signs in with a token of its file, or whose
-// settings hand claude a key, has none there and is signed in all the same.
-func (s *Survey) SignedIn(dir string) (bool, string) {
-	dir = Expand(dir, s.Facts.Account.Home)
-	if exists(s.m, filepath.Join(dir, ".credentials.json")) {
-		return true, "signed in"
-	}
-	for _, c := range s.registry() {
-		if filepath.Clean(c.Config) == filepath.Clean(dir) && c.Token != "" && exists(s.m, c.Token) {
-			return true, "signed in by the wrapper, with " + s.Facts.Short(c.Token)
-		}
-	}
-	if raw, err := s.m.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
-		var set struct {
-			APIKeyHelper string            `json:"apiKeyHelper"`
-			Env          map[string]string `json:"env"`
-		}
-		if json.Unmarshal(raw, &set) == nil &&
-			(set.APIKeyHelper != "" || set.Env["CLAUDE_CODE_OAUTH_TOKEN"] != "" || set.Env["ANTHROPIC_API_KEY"] != "") {
-			return true, "signed in by its settings"
-		}
-	}
-	return false, "not signed in"
-}
-
 // moveLaterEnv keeps, in host.env, that the person chose not to move the
 // configuration of an install made before the panel's root: only the
 // installer reads it, so the question is asked once.
@@ -593,43 +414,6 @@ func (in *Install) moveReminder() string {
 		return ""
 	}
 	return "The configuration is at its old places: ./install.sh migrate plan shows its move into ~/.aacpanel."
-}
-
-// signInLaterEnv lists, in host.env, the accounts whose sign-in the install
-// left for later. Only the installer reads it: a run that keeps the settings
-// keeps that answer rather than hand the terminal to claude again.
-const signInLaterEnv = "AACP_SIGN_IN_LATER"
-
-// signIn asks, for every chosen account claude is not signed in to, whether
-// to sign in now. The sign-in itself hands the terminal to claude.
-func (s *Survey) signIn() []Question {
-	var qs []Question
-	later, _ := s.before(HostEnvFile, signInLaterEnv)
-	left := split(s.expandAll(strings.ReplaceAll(later, ":", ",")))
-	for _, dir := range split(s.valueOr("accounts", "")) {
-		if in, _ := s.SignedIn(dir); in {
-			continue
-		}
-		short := s.Facts.Short(dir)
-		q := Question{
-			ID: "login:" + dir, Tab: short, Prompt: "Sign in to " + short + " now?", Form: One, For: dir,
-			Options: []Option{
-				{Value: "now", Label: "Yes — claude opens here, /exit brings you back", Source: "a person at the terminal"},
-				{Value: "later", Label: "Later", Source: "no terminal to sign in at",
-					Detail: "The account's sessions start once you sign in: " + s.signInLine(dir)},
-			},
-			Flag: "--claude-login", Values: []string{"now", "later"}, Writes: []Target{{File: "claude settings", Key: dir}},
-		}
-		q.Default = "later"
-		if s.m.Terminal() {
-			q.Default = "now"
-		}
-		if slices.Contains(left, dir) {
-			s.preferValue(&q, "later", "")
-		}
-		qs = append(qs, q)
-	}
-	return qs
 }
 
 func (s *Survey) kit() []Question {

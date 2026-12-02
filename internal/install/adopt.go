@@ -72,21 +72,8 @@ func (in *Install) traces(r *Run) []trace {
 	if _, err := r.Exec(Cmd{Argv: in.docker("inspect", testDBName), Quiet: true, Limit: time.Minute}); err == nil {
 		out = append(out, trace{TestDB, testDBName, ""})
 	}
-	for _, dir := range in.accounts() {
-		path := in.settingsPath(dir)
-		if raw, err := in.M.ReadFile(path); err == nil {
-			if _, wired, err := Unwire(raw); err == nil && wired {
-				out = append(out, trace{JSON, path, ""})
-			}
-		}
-		if _, ok := in.mcpHas(dir); ok {
-			out = append(out, trace{MCP, dir, "claude=" + in.claude() + " file=" + in.mcpFile(dir)})
-		}
-	}
-	for _, home := range in.codexHomes() {
-		if config, err := in.M.ReadFile(codexConfigFile(home)); err == nil && codexHasServer(config) {
-			out = append(out, trace{CodexMCP, home, ""})
-		}
+	for _, a := range agents {
+		out = append(out, a.traces(in)...)
 	}
 	return out
 }

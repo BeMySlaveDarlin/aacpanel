@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-
-	"aacpanel/internal/toolset"
 )
 
 // SecretShown is what stands for a secret anywhere an answer is shown.
@@ -32,13 +30,7 @@ func (s *Survey) Plan() []PlanRow {
 	f := s.Facts
 	u := f.Account.Name
 	state := s.StateDir()
-	tag := func(path string) string {
-		if _, err := s.m.Stat(path); err == nil {
-			return TagThere
-		}
-		return TagNew
-	}
-	row := func(text, t string) PlanRow { return PlanRow{Text: "  · " + text, Tag: t} }
+	tag, row := s.tagOf, planLine
 
 	rows := []PlanRow{{Text: "As root — one sudo", Head: true}}
 	if pkgs := s.packages(); len(pkgs) > 0 {
@@ -64,14 +56,12 @@ func (s *Survey) Plan() []PlanRow {
 	if l.makes(filepath.Dir(hostEnv)) {
 		rows = append(rows, row(f.Short(hostEnv), tag(hostEnv)))
 	}
-	if s.valueOr("pkg:claude", "") == yes {
-		rows = append(rows, row("claude, with Anthropic's native installer", TagNew))
-	}
+	rows = append(rows, s.agentPlan(stageInstall)...)
 	home := f.Account.Home
 	executor := s.paths().Executor()
+	rows = append(rows, row(f.Short(executor)+", built with the installer's Go", tag(executor)))
+	rows = append(rows, s.agentPlan(stageUnits)...)
 	rows = append(rows,
-		row(f.Short(executor)+", built with the installer's Go", tag(executor)),
-		row("aacpanel-codex-update.timer, every six hours", tag(filepath.Join(home, ".config", "systemd", "user", "aacpanel-codex-update.timer"))),
 		row("aacpanel-exec.service, user unit", tag(filepath.Join(home, ".config", "systemd", "user", "aacpanel-exec.service"))),
 		row(f.Short(filepath.Join(f.Clone, ".env")), tag(filepath.Join(f.Clone, ".env"))),
 		row("compose: "+s.services(), s.composeTag()),
@@ -89,35 +79,7 @@ func (s *Survey) Plan() []PlanRow {
 		rows = append(rows, row("LAN certificate: lego DNS-01; "+tlsTimer+", daily renewal with 30 days left", tag(s.tlsConfigPath())))
 	}
 	rows = append(rows, s.mapRows()...)
-
-	var settings []string
-	for _, dir := range split(s.valueOr("accounts", "")) {
-		settings = append(settings, f.Short(filepath.Join(dir, "settings.json")))
-	}
-	rows = append(rows,
-		PlanRow{Text: "In claude settings — " + strings.Join(settings, ", "), Head: true},
-		PlanRow{Text: "  · question hook · status line before yours · MCP server"},
-		PlanRow{Text: fmt.Sprintf("  · %s · %s", count(s.allows(), "allow rule"), count(s.hooks(), "hook"))},
-	)
-	if s.Has("tools") {
-		rows = append(rows, PlanRow{Text: fmt.Sprintf("  · env %s raised to %d", toolset.WordEnv, toolset.WordMax)})
-	}
-	for _, dir := range split(s.valueOr("accounts", "")) {
-		if s.valueOr("login:"+dir, "") == "now" {
-			rows = append(rows, PlanRow{Text: "  · sign in to " + f.Short(dir) + ": claude opens here"})
-		}
-	}
-	if homes := s.codexHomes(); len(homes) > 0 {
-		var files []string
-		for _, h := range homes {
-			files = append(files, f.Short(codexHooksFile(h)), f.Short(codexConfigFile(h)))
-		}
-		rows = append(rows,
-			PlanRow{Text: "In codex settings — " + strings.Join(files, ", "), Head: true},
-			PlanRow{Text: "  · question hook · MCP server"},
-			PlanRow{Text: fmt.Sprintf("  · %s, trusted · %s approved", count(s.codexHooks(), "hook"), count(len(toolset.CodexAllowed()), "tool"))},
-		)
-	}
+	rows = append(rows, s.agentPlan(stageWire)...)
 
 	rows = append(rows, PlanRow{Text: "Values", Head: true})
 	for _, line := range s.values() {
@@ -132,6 +94,18 @@ func (s *Survey) Plan() []PlanRow {
 	return rows
 }
 
+// planLine is a line of the plan under its heading: a thing the install
+// does, tagged.
+func planLine(text, tag string) PlanRow { return PlanRow{Text: "  · " + text, Tag: tag} }
+
+// tagOf tags a thing of the plan by its path: there already, or new.
+func (s *Survey) tagOf(path string) string {
+	if _, err := s.m.Stat(path); err == nil {
+		return TagThere
+	}
+	return TagNew
+}
+
 // packages are what apt installs in the root step.
 func (s *Survey) packages() []string {
 	var out []string
@@ -139,9 +113,9 @@ func (s *Survey) packages() []string {
 		if s.valueOr("pkg:"+m.Name, "") != yes {
 			continue
 		}
-		// claude installs as the person; what its installer lacks comes
-		// with apt all the same.
-		if m.Name != "claude" {
+		// An agent installs as the person, with its own installer; what
+		// that installer lacks comes with apt all the same.
+		if _, agent := s.agentPrerequisite(m); !agent {
 			out = append(out, strings.Fields(strings.TrimPrefix(m.Command, "sudo apt install "))...)
 		}
 		out = append(out, m.Needs...)
@@ -216,30 +190,6 @@ func (s *Survey) mapNow() (mapView, bool) {
 	return mapNow(s.m, fmt.Sprintf("http://127.0.0.1:%d", PortLocal))
 }
 
-// hooks is how many hooks the kit wires into claude: the question relay and
-// every hook part that is checked.
-func (s *Survey) hooks() int {
-	return Hooks(s.Has)
-}
-
-// codexHooks is how many hooks the kit wires into codex: the question relay
-// and the checked parts codex runs as well.
-func (s *Survey) codexHooks() int {
-	n := 0
-	for _, h := range kitHooks {
-		if h.Codex && s.Has(h.Part) {
-			n++
-		}
-	}
-	return n
-}
-
-// allows is how many allow rules go into permissions: the panel's tools, and
-// the restart with Self-restart.
-func (s *Survey) allows() int {
-	return AllowRules(s.Has)
-}
-
 // values are the answers as the plan reads them back, each with where it
 // came from, and after them what the install derives without asking.
 func (s *Survey) values() []string {
@@ -273,13 +223,11 @@ func (s *Survey) values() []string {
 		}
 		add("no windows: sessions live in tmux only ("+why+")", s.shown("locale", "locale "))
 	}
-	sessions := ""
-	if g, ok := s.Value("transport"); ok {
-		sessions = map[string]string{"stream": "sessions on the stream", "tmux": "sessions in tmux"}[g.Value] + s.src(g)
+	for _, a := range agents {
+		for _, parts := range a.values(s) {
+			add(parts...)
+		}
 	}
-	add(s.shown("claude", "claude "), sessions)
-	add(s.shown("accounts", "accounts "))
-	add(s.shown("codex", "codex "), s.shown("codexhomes", "homes "))
 	host, why := s.PasskeyHome()
 	add("passkeys " + host + " (" + why + ")")
 	if s.Has("tailscale") {
