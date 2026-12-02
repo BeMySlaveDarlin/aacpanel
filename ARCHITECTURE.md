@@ -2151,6 +2151,29 @@ signed in (`who`) where the agent keeps that beside the sign-in, as the
 collector last read the home (`signIns` of the snapshot, by the names of the
 home); an account the collector read nothing for says neither.
 
+**The screens offer the accounts on a root laid out for them.** The collector
+puts the layout of the panel's root in the host block of the snapshot
+(`host.layout`), and the screens read it there: on 1 the host menu of the phone
+opens the page of the accounts, the sections of the sessions and of home on the
+desktop have the panel of them, and the pages of a contour, a group and a
+project have their accounts; on any other layout none of it is drawn and the
+doors of the accounts stay shut. The page and the panel (`screens/accounts`)
+read the map's answer — every account of a working contour with its row of the
+limits, `signedIn` and `who` — and read it again as the snapshot passes into
+another minute;
+they list the accounts by agent, each with where its windows are headed by its
+own forecast, the tones of which (`--forecast-*`) stand apart from the colours
+of the state of a session. The sessions of an account are counted in the
+snapshot: the service puts on a session that runs on the home of an account of
+the map the id of the account (`accountId`), read off the home's path, and
+leaves the path behind. The card of an account signs it in through the login
+route and opens the terminal its answer names, saves its pool and its place,
+says where the map binds it, and deletes it, naming the directory its home
+stays in from the answer. The page of a contour adds an account, checking the
+name by the host's rule before it goes and showing a refusal in the host's own
+words; every page picks, by agent, the account its sessions start on or lets
+them inherit, saying what they inherit and from which level.
+
 **A session starts on its account by the account's names.** Every start of a
 session of a project — New, a resume, a restart, a move between tmux and the
 stream, a summary of tasks, the recovery of a restart cycle — picks its home at
@@ -3968,7 +3991,7 @@ later is heard. A contour is named by its configuration directory, as it
 stands, and a contour with none by `contour:<id>`, its id on the map: no rename
 changes it, and no path of the host can be it, since the key of a contour is
 also a prefix of the places the choice quiets. The choice offers every contour
-with its key (`key`). A call and a blind panel are never held back: one was asked for
+with its key (`key`), and the screen of the choice names a contour by it alone. A call and a blind panel are never held back: one was asked for
 by name, the other is a failure that would pass in silence. The choice is read
 before every push, and a choice that cannot be read holds nothing back.
 

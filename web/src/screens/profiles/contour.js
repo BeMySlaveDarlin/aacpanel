@@ -19,6 +19,8 @@ import { paramOf, useSchema } from "./schema.js";
 import { authState } from "./pick.js";
 import { hooksWarning } from "./page.js";
 import { effortOffer, pickList, useCodexModels } from "./codex.js";
+import { Bindings, ContourAccounts } from "./accounts.js";
+import { useAccountsOn } from "../../accounts.js";
 import {
     AgentTabs, Bar, CODEX_LAUNCH, DragRows, LaunchRow, Layer, LeaveSheet, Where, keysOf, launchAsk, modelHolds,
     problemOf, useAgentTab, useDraft, usePreview,
@@ -217,6 +219,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
     const { draft, setDraft, leaving, setLeaving, leave, hold, topRef } = useDraft(onClose, picking !== "", onDirty);
     topRef.current = useBackClose(true, onClose, hold).isTop;
     const wide = useWide();
+    const accountsOn = useAccountsOn();
     const preview = usePreview("contour", contour.id, JSON.stringify(contour.launch || {}), launchAsk(draft));
     const changes = count(draft);
     // Nothing below a contour names an agent: what it says is what it starts.
@@ -403,6 +406,15 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
 
         <div class="pfsub">account and files</div>
         <${Files} contour=${contour} draft=${draft} catalog=${catalog} setField=${setField} />
+
+        ${accountsOn && html`
+            <div class="pfsub">accounts</div>
+            <${ContourAccounts} contour=${contour} onDone=${onDone} />
+            ${(contour.accounts || []).length > 0 && html`
+                <div class="pfsub">sessions start on</div>
+                <${Bindings} level="contour" owner=${contour} contour=${contour} onDone=${onDone} />
+            `}
+        `}
 
         ${order && html`
             <div class="pfsub">place among the contours</div>

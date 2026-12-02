@@ -18,6 +18,7 @@ import { Terminals } from "../screens/terms.js";
 import { useTermAvailable } from "../screens/chat/term.js";
 import { Devices } from "../screens/devices.js";
 import { Usage } from "../screens/usage.js";
+import { Accounts } from "../screens/accounts.js";
 import { Profiles } from "../screens/profiles.js";
 import { Journal } from "../screens/journal.js";
 import { Briefs } from "../screens/briefs.js";
@@ -149,6 +150,8 @@ export function MobileShell({
                     ? html`<${Devices} onBack=${() => setPage(null)} />`
                     : page === "usage"
                     ? html`<${Usage} snapshot=${snapshot} exec=${exec} onBack=${() => setPage(null)} onChat=${setChatOpen} />`
+                    : page === "accounts"
+                    ? html`<${Accounts} snapshot=${snapshot} onBack=${() => setPage(null)} onTerm=${term.route ? goTerm : null} />`
                     : page === "settings"
                     ? html`<${Settings} onClose=${() => setPage(null)} exec=${exec} />`
                     : page === "profiles"

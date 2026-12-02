@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { html } from "./html.js";
 import { loadHost, loadTree } from "./data.js";
 import { setHostName, setLiveSessions, setProfileMap } from "./actions/registry.js";
+import { setLayout } from "./accounts.js";
 import { useCatchUp } from "./catchup.js";
 import { useFaults } from "./faults.js";
 import { useExec, useTreeStream } from "./exec.js";
@@ -147,6 +148,7 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
             setHostName(fresh.hostName);
             setProfileMap(fresh.profileMap);
             setLiveSessions(fresh.sessions);
+            setLayout(fresh);
             if (fresh.hostName) document.title = fresh.hostName;
         } else {
             setAgeSec(null);

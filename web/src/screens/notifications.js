@@ -283,7 +283,7 @@ function Choice({ prefs, sources, change }) {
                             word="from"
                             what="limits"
                             idle=${!heard("limit")}
-                            chips=${contours.map((c) => ({ key: c.configDir, name: c.name, on: !prefs.limits.includes(c.configDir) }))}
+                            chips=${contours.map((c) => ({ key: c.key, name: c.name, on: !prefs.limits.includes(c.key) }))}
                             onFlip=${listed("limits")}
                         />
                         <${Kind} title="Codex updated itself" sub="past the release its protocol was checked against"
@@ -315,11 +315,11 @@ function Choice({ prefs, sources, change }) {
 // map, heard or not, and every directory that is not heard — a project picked
 // here, or a place a push was quieted from.
 function sessionChips(off, contours) {
-    const dirs = new Map(contours.map((c) => [c.configDir, c.name]));
+    const keys = new Map(contours.map((c) => [c.key, c.name]));
     const projects = new Map(contours.flatMap((c) => (c.projects || []).map((p) => [p.path, p.name])));
     return [
-        ...contours.map((c) => ({ key: c.configDir, name: c.name, on: !off.includes(c.configDir) })),
-        ...off.filter((key) => !dirs.has(key)).map((key) => ({ key, name: projects.get(key) || tail(key), on: false })),
+        ...contours.map((c) => ({ key: c.key, name: c.name, on: !off.includes(c.key) })),
+        ...off.filter((key) => !keys.has(key)).map((key) => ({ key, name: projects.get(key) || tail(key), on: false })),
     ];
 }
 
@@ -438,9 +438,9 @@ function ProjectSheet({ open, contours, off, onPick, onClose }) {
                 ${contours.map((c) => {
                     const left = (c.projects || []).filter((p) => !off.includes(p.path));
                     if (left.length === 0) return null;
-                    const quiet = off.includes(c.configDir);
+                    const quiet = off.includes(c.key);
                     return html`
-                        <div class="grouphead" key=${c.configDir}>${c.name}</div>
+                        <div class="grouphead" key=${c.key}>${c.name}</div>
                         ${left.map((p) => html`
                             <button key=${p.path} class="item" type="button" disabled=${quiet} onClick=${() => onPick(p.path)}>
                                 <span>${p.name}</span>

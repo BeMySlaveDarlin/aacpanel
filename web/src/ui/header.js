@@ -2,6 +2,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { html } from "../html.js";
+import { accountsOn } from "../accounts.js";
 import { logout } from "../auth.js";
 import { shelf, waiting } from "../data/briefs.js";
 import { openLimits } from "../screens/sessions/limits.js";
@@ -62,9 +63,11 @@ export function Header({ hostName = "host", snapshot, ageSec, conn, route, alert
 // doing — the load, the limits of the contour, the briefs waiting — each a
 // door to its page, then the install or the update while one waits, the pages
 // that have no tab of their own, the theme and the way out. Above those pages
-// stand the accounts of Claude and Codex and the balancer between them, doors
-// that do not open yet. A value the app does not have leaves its line out;
-// the menu says less rather than a zero.
+// stand the accounts and the balancer between them: on a root laid out for
+// accounts their door opens the page of them, elsewhere the doors of the
+// accounts of Claude and Codex, like the balancer's, do not open yet. A value
+// the app does not have leaves its line out; the menu says less rather than a
+// zero.
 export function HostMenu({
     open, onClose, onPage, hostName = "host", snapshot, conn, ageSec, route,
     installable = false, onInstall, updateReady = false, updating = false, onApplyUpdate, theme, onTheme,
@@ -124,14 +127,23 @@ export function HostMenu({
                     </button>
                 `}
             <div class="hm-quiet hm-accounts">
-                <button class="hm-q" type="button" disabled>
-                    <span class="t">${Icon.robot()}Claude</span>
-                    <small>accounts · soon</small>
-                </button>
-                <button class="hm-q" type="button" disabled>
-                    <span class="t">${Icon.braces()}Codex</span>
-                    <small>accounts · soon</small>
-                </button>
+                ${accountsOn(snapshot)
+                    ? html`
+                        <button class="hm-q" type="button" onClick=${() => onPage("accounts")}>
+                            <span class="t">${Icon.key()}Accounts</span>
+                            <small>sign-ins and limits</small>
+                        </button>
+                    `
+                    : html`
+                        <button class="hm-q" type="button" disabled>
+                            <span class="t">${Icon.robot()}Claude</span>
+                            <small>accounts · soon</small>
+                        </button>
+                        <button class="hm-q" type="button" disabled>
+                            <span class="t">${Icon.braces()}Codex</span>
+                            <small>accounts · soon</small>
+                        </button>
+                    `}
                 <button class="hm-q" type="button" disabled>
                     <span class="t">${Icon.flow()}Balancer</span>
                     <small>settings · soon</small>

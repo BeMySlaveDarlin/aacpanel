@@ -61,6 +61,7 @@ class SnapshotWake(unittest.TestCase):
             "disks": lambda: [],
             "limits": lambda: {},
             "contours": SimpleNamespace(described=lambda: [], sign_ins=lambda: []),
+            "paths": SimpleNamespace(layout=lambda: 1),
             "models_snapshot": lambda *args: None,
             "probes_snapshot": lambda *args: {},
             "held": SimpleNamespace(codex_releases=lambda: [], programs=lambda: []),
@@ -74,3 +75,4 @@ class SnapshotWake(unittest.TestCase):
         self.assertEqual([s["host"]["net"][0]["rxRate"] for s in states], [200, 50])
         self.assertEqual(states[0]["sessions"], [{"session": "lab", "pinnedAt": "stamp"}])
         self.assertEqual([s["bootId"] for s in states], ["host-boot", "host-boot"])
+        self.assertEqual([s["host"]["layout"] for s in states], [1, 1], "the screens would not know the layout of the root")

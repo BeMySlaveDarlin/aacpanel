@@ -246,6 +246,14 @@ var instantActions = map[string]bool{
 	"tmux.close":   true,
 	"term.rename":  true,
 	"term.console": true,
+	// The pool and the place of an account are saved with its card's own
+	// button. A binding is picked on its own choice, and the same choice
+	// puts it back. A sign-in opens a terminal where the agent asks the
+	// person, and nothing is signed in until they finish it there.
+	"account.save":   true,
+	"account.bind":   true,
+	"account.unbind": true,
+	"account.signin": true,
 }
 
 var instantExecActions = map[string]bool{
@@ -725,20 +733,21 @@ func TestFieldConflictActionsMatchFormsScreen(t *testing.T) {
 	if len(hasForm) == 0 {
 		t.Fatal("not a single form (TITLES) found in forms.js — the test guards the wrong place")
 	}
-	// The settings pages of a contour and of a project, and the choice of a
-	// new contour, are forms of their own: a refusal on the name comes back
-	// into the page, where it was pressed.
+	// The settings pages of a contour and of a project, the choice of a new
+	// contour and the form of a new account are forms of their own: a refusal
+	// on the name comes back into the page, where it was pressed.
 	for _, file := range []string{
 		"src/screens/profiles/settings.js",
 		"src/screens/profiles/contour.js",
 		"src/screens/profiles/newcontour.js",
 		"src/screens/profiles/shelf.js",
+		"src/screens/profiles/accounts.js",
 	} {
 		page := withoutComments(srcFiles(t)[file])
 		if !strings.Contains(page, "status === 409") {
 			t.Errorf("%s does not take a 409 back into the page — a refusal on the name has nowhere to show", file)
 		}
-		for _, m := range regexp.MustCompile(`"((?:project|profile|group)\.(?:save|edit|add))"`).FindAllStringSubmatch(page, -1) {
+		for _, m := range regexp.MustCompile(`"((?:project|profile|group)\.(?:save|edit|add)|account\.add)"`).FindAllStringSubmatch(page, -1) {
 			hasForm[m[1]] = true
 		}
 	}

@@ -153,6 +153,13 @@
 
     /* What fills the context window, one hue per part: the same in the card of
        /context, its legend and its sheet. */
+    /* Where a window of an account is headed at its pace, apart from the
+       colours of the state of a session: the blue of working, the yellow of
+       waiting and the violet of a failure stay theirs. */
+    --forecast-out: #ec7462;
+    --forecast-tight: var(--cat-memory);
+    --forecast-fine: #6b9c83;
+
     --cat-messages: #63a8ff;
     --cat-memory: #f0a36b;
     --cat-skills: #e8cf6a;
@@ -271,6 +278,10 @@
     --ctx-2: #c99a4b;
     --ctx-3: #d97757;
     --ctx-4: #7161e0;
+
+    --forecast-out: #c2412c;
+    --forecast-tight: var(--cat-memory);
+    --forecast-fine: #307113;
 
     --cat-messages: #d97757;
     --cat-memory: #c2853a;

@@ -24,6 +24,7 @@ import { MachineCats, MachineCenter } from "./machine.js";
 import { routeChip } from "../ui/route.js";
 import { useToastHide } from "../ui/toasts.js";
 import { Home } from "./home.js";
+import { accountsOn } from "../accounts.js";
 import { JOURNAL, PANELS, RightPanel } from "./panels.js";
 import { MapSettings } from "./settings.js";
 import { MenuHost } from "./menu.js";
@@ -425,7 +426,7 @@ export function DesktopShell({
     const chip = routeChip(route);
     const hostName = (snapshot && snapshot.hostName) || "host";
     const connectionWhy = hostError || (ageSec > 120 ? `the agent snapshot is ${Math.round(ageSec / 60)} min old` : "");
-    const panels = PANELS[section] || [];
+    const panels = (PANELS[section] || []).filter((p) => !p.accounts || accountsOn(snapshot));
     const panelTitle = ([...panels, JOURNAL].find((p) => p.id === panel) || {}).label || "";
     const wide = section === "home" || section === "devices" || section === "alerts" || section === "terminals";
 
@@ -485,6 +486,7 @@ export function DesktopShell({
                             exec=${exec}
                             onOpen=${openChat}
                             onClose=${() => setPanel(null)}
+                            onTerm=${term.route ? openTerm : null}
                         />
                     `}
                 </div>

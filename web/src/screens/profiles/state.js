@@ -1,7 +1,8 @@
 // The state of the profile map: the map itself, what is open on it and what is
 // being edited.
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
+import { accountRows } from "../../accounts.js";
 import { useAction } from "../../actions/gate.js";
 import { useToast } from "../../ui/toasts.js";
 import { useProfilePage } from "../sessions/pages.js";
@@ -104,8 +105,25 @@ export function useProfileMap() {
         open, toggle,
         form, setForm,
         loose, setLoose,
-        apply, remove, reorder,
+        apply, remove, reorder, load,
     };
+}
+
+// useAccountMap is the map as the screens of the accounts read it, with their
+// rows. The limits and the sign-in of an account are the host's, and the map
+// carries them as the collector last read them: it is read again each time
+// the snapshot passes into another minute, with no timer of its own.
+export function useAccountMap(snapshot) {
+    const map = useProfileMap();
+    const { load } = map;
+    const minute = Math.floor(((snapshot && snapshot.at) || 0) / 60);
+    const seen = useRef(minute);
+    useEffect(() => {
+        if (minute === seen.current) return;
+        seen.current = minute;
+        load();
+    }, [minute, load]);
+    return { ...map, rows: map.profiles ? accountRows(map.profiles) : null };
 }
 
 // orderOf returns where a row stands among its neighbours and how to move it.

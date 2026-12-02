@@ -1,0 +1,234 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<div id="frame"></div>
+<div id="aside"></div>
+<script type="module">
+// The accounts of the working contours, as the person reaches them. On a phone
+// the host menu offers them on a root laid out for accounts and only there;
+// the page lists them by agent, each with where its windows are headed by its
+// own limits and how many sessions run on its home, and the card of one signs
+// it in through the terminal the service names, saves its pool and its place
+// and deletes it, saying where its home stays. On a desk the panel of the
+// sessions and of home offers them on such a root alone, and the card opens in
+// the list.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Accounts } from "/src/screens/accounts.js";
+import { HostMenu } from "/src/ui/header.js";
+import { RightPanel } from "/src/desktop/panels.js";
+import { DesktopShell } from "/src/desktop/shell.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { WIDE } from "/src/ui/wide.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const desk = window.matchMedia(WIDE).matches;
+document.getElementById("frame").outerHTML = desk
+    ? `<div class="deskshell" style="height:100vh"><div class="dkbody withpanel"><section class="dkcenter"></section><div id="root" style="display:contents"></div></div></div>`
+    : `<div class="shell no-nav"><main class="body" id="root"></main></div>`;
+
+const now = Math.floor(Date.now() / 1000);
+const win = (pct, left, forecast) => ({ pct, resetsAt: now + left, ...(forecast ? { forecast } : {}) });
+const limitsOf = (agent, name, fiveHour, sevenDay) => ({ at: now - 30, ageSec: 30, profile: "Evirma", agent, account: name, fiveHour, sevenDay });
+
+// evirma-2's five hours are past the share that colours a contour's limit,
+// and its forecast says they last: the tone is the forecast's.
+const accounts = {
+    one: { id: 21, profileId: 7, agent: "claude", name: "evirma-1", pool: "", sort: 0, signedIn: true, who: "ops@evirma.example",
+        limits: limitsOf("claude", "evirma-1",
+            win(60, 3 * 3600 + 600, { pace: 18, pct: 117, runsOutAt: now + 2 * 3600 + 15 * 60, tone: "out" }),
+            win(71, 2 * 86400, { pace: 0.35, pct: 88, tone: "fine" })) },
+    two: { id: 22, profileId: 7, agent: "claude", name: "evirma-2", pool: "office", sort: 1, signedIn: true,
+        limits: limitsOf("claude", "evirma-2", win(85, 20 * 60, { pace: 9, pct: 88, tone: "fine" }), win(48, 5 * 86400)) },
+    cx: { id: 23, profileId: 7, agent: "codex", name: "evirma", pool: "", sort: 0, signedIn: true,
+        limits: limitsOf("codex", "evirma", win(64, 2 * 3600, { pace: 16, pct: 96, tone: "tight" }), win(30, 5 * 86400)) },
+    algo: { id: 31, profileId: 9, agent: "claude", name: "algo", pool: "", sort: 0, signedIn: false },
+};
+const evirma = (list) => ({
+    id: 7, name: "Evirma", configDir: "/home/u/.claude-profiles/evirma", accounts: list, bindings: { claude: 21 },
+    groups: [{ id: 4, profileId: 7, name: "parsers", bindings: { claude: 22 }, projects: [
+        { id: 41, groupId: 4, name: "wb-parser", path: "/srv/wb-parser", bindings: {} },
+        { id: 42, groupId: 4, name: "ozon", path: "/srv/ozon", bindings: { codex: 23 } },
+    ] }],
+});
+let profiles = [
+    { id: 3, name: "personal", configDir: "/home/u/.claude", accounts: [], bindings: {}, groups: [] },
+    evirma([accounts.one, accounts.two, accounts.cx]),
+    { id: 9, name: "Algo", configDir: "/home/u/.claude-profiles/algo", accounts: [accounts.algo], bindings: {}, groups: [] },
+];
+const home = "/home/u/.aacpanel/contours/Evirma/claude/accounts/evirma-1";
+
+// The contour's own row of limits says other numbers: a screen reading it
+// instead of the account's would show them.
+const host = { home: "/home/u", layout: 1, cpuPct: 12, cpus: 8, load: [0.4, 0.3, 0.2], uptime: 86400,
+    mem: { pct: 30, used: 5 << 30, total: 16 << 30 }, disks: [], net: [] };
+const snapshot = {
+    at: now, hostName: "helios", host, profileMap: [],
+    limits: { contours: [{ profile: "Evirma", contour: 7, fiveHour: { pct: 10, resetsAt: now + 3600 }, sevenDay: { pct: 5, resetsAt: now + 86400 } }] },
+    sessions: [
+        { session: "wb-parser", sessionId: "s1", accountId: 21, contour: 7, status: "busy", cwd: "/srv/wb-parser" },
+        { session: "infra", sessionId: "s2", accountId: 22, contour: 7, status: "idle", cwd: "/srv/infra" },
+        { session: "harness", sessionId: "s3", accountId: 22, contour: 7, status: "idle", cwd: "/srv/harness" },
+        { session: "own-dir", sessionId: "s4", contour: 7, status: "idle", cwd: "/srv/own" },
+    ],
+};
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const sent = [];
+window.fetch = counted(async (url, init) => {
+    const u = String(url);
+    const method = (init && init.method) || "GET";
+    const body = init && init.body ? JSON.parse(init.body) : null;
+    if (method !== "GET") sent.push({ method, url: u, body });
+    if (u === "/api/profiles" && method === "GET") return json({ profiles, models: null, disk: null, accounts: [] });
+    const login = u.match(/^\/api\/accounts\/(\d+)\/login$/);
+    if (login && method === "POST") return json({ ok: true, id: `term-${login[1]}`, detail: "a terminal of the panel" });
+    const one = u.match(/^\/api\/accounts\/(\d+)$/);
+    if (one && method === "PATCH") return json({ profiles, account: { id: Number(one[1]), ...body } });
+    if (one && method === "DELETE") {
+        profiles = profiles.map((p) => (p.id === 7 ? evirma([accounts.two, accounts.cx]) : p));
+        return json({ profiles, account: accounts.one, home: { dir: home, signedIn: true } });
+    }
+    if (u.startsWith("/api/sessions/archive")) return json({ rows: [], total: 0, limit: 20, offset: 0 });
+    if (u.startsWith("/api/usage/")) return json({ error: "usage is not collected here" }, 503);
+    if (u.startsWith("/api/term")) return new Response("404 page not found", { status: 404 });
+    return json({});
+});
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+const until = async (fn, ms = 4000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        const got = fn();
+        if (got) return got;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return fn();
+};
+const root = document.getElementById("root");
+const aside = document.getElementById("aside");
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, scope = document) => Array.from(scope.querySelectorAll(sel));
+const sheet = (label) => document.querySelector(`.sheet.on[aria-label="${label}"]`);
+const wrap = (node) => h(ToastHost, null, h(GateHost, null, node));
+const press = async (el) => {
+    el.click();
+    await quiet();
+};
+const rowOf = (r) => ({
+    name: text(r.querySelector(".acname")),
+    live: text(r.querySelector(".aclive")),
+    tone: r.getAttribute("data-tone") || "",
+    binds: text(r.querySelector(".acbinds")),
+    pct: all(".acpct", r).map(text),
+    notes: all(".acnote", r).map(text),
+    none: text(r.querySelector(".acnone")),
+});
+const terms = [];
+const onTerm = (target) => terms.push(target);
+
+// The card of evirma-1: its facts, the sign-in, the pool, the place, the
+// deletion confirmed on the gate's sheet.
+async function card(scope, out) {
+    const c = await until(() => scope().querySelector(".accard"));
+    out.card = {
+        title: text(c.querySelector(".acname")),
+        binds: text(c.querySelector(".acbinds")),
+        signed: text(c.querySelector(".acsigned")),
+        bound: text(c.querySelector(".acbound")),
+        pace: text(c.querySelector(".acpace")),
+        notes: all(".acnote", c).map(text),
+        order: text(c.querySelector(".acorder .pfhelp")),
+    };
+    await press(c.querySelector(".acsignin"));
+    out.signin = { sent: sent.filter((s) => s.url.endsWith("/login")), terms: terms.slice(), sheet: Boolean(sheet("action confirmation")) };
+
+    const input = scope().querySelector(".acpoolrow input");
+    input.value = "  lab  ";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await quiet();
+    const before = sent.length;
+    await press(scope().querySelector(".acpoolrow .btn"));
+    out.pool = sent.slice(before);
+
+    const down = all(".acorder .btn", scope()).find((b) => text(b) === "Down");
+    const moved = sent.length;
+    await press(down);
+    out.order = sent.slice(moved);
+
+    await press(scope().querySelector(".acdelete"));
+    const gate = await until(() => sheet("action confirmation"));
+    out.deleteSheet = { title: text(gate.querySelector(".stitle")), effect: text(gate.querySelector(".warnline")) };
+    const deleting = sent.length;
+    await press(gate.querySelector(".btn.danger"));
+    out.deleted = sent.slice(deleting);
+    out.gone = text(await until(() => document.querySelector(".acgone")));
+    out.after = all(".acrow .acname").map(text);
+}
+
+window.done = (async () => {
+    const out = {};
+    if (!desk) {
+        // The host menu, on a root of either layout.
+        const pages = [];
+        const menu = (layout) => html`<${HostMenu} open=${true} onClose=${() => {}} onPage=${(id) => pages.push(id)}
+            hostName="helios" snapshot=${{ ...snapshot, host: { ...host, layout } }} conn=${{ kind: "live" }} ageSec=${1} />`;
+        render(wrap(menu(0)), aside);
+        const flat = await until(() => document.querySelector(".hm-accounts"));
+        out.menu0 = all(".hm-accounts .hm-q", flat.parentNode).map((b) => `${text(b)}${b.disabled ? " [disabled]" : ""}`);
+        render(wrap(menu(1)), aside);
+        await until(() => all(".hm-accounts .hm-q").some((b) => text(b).startsWith("Accounts")));
+        out.menu1 = all(".hm-accounts .hm-q").map((b) => `${text(b)}${b.disabled ? " [disabled]" : ""}`);
+        await press(all(".hm-accounts .hm-q").find((b) => text(b).startsWith("Accounts")));
+        out.menuPages = pages;
+        render(null, aside);
+
+        render(wrap(html`<${Accounts} snapshot=${snapshot} onBack=${() => {}} onTerm=${onTerm} />`), root);
+        await until(() => all(".acrow", root).length === 4);
+        out.head = text(root.querySelector(".phead"));
+        out.summary = all(".acsumi", root).map(text);
+        out.groups = all(".acgroup", root).map(text);
+        out.rows = all(".acrow", root).map(rowOf);
+        await press(root.querySelector(".acrow"));
+        await card(() => sheet("account"), out);
+        out.sheetAfter = Boolean(sheet("account"));
+        return out;
+    }
+
+    // The panels of the desktop, on a root of either layout.
+    localStorage.setItem("aacpanel.desktop.place", JSON.stringify({ section: "sessions", from: "", chat: null }));
+    const shared = (layout) => ({
+        snapshot: { ...snapshot, host: { ...host, layout } }, tree: { stacks: [], running: 0, total: 0 }, treeError: null,
+        hostError: null, ageSec: 1, history: [], faults: [], alerts: { kind: "ready", alerts: [], older: [], reload: () => {} },
+        openAlerts: 0, exec: { available: true, kinds: [] }, onRefresh: () => {}, wait: { opening: () => [], of: () => null },
+        conn: { kind: "live" }, theme: "space", onTheme: () => {}, updateReady: false, updating: false, onApplyUpdate: () => {},
+        route: { here: "", via: "", why: "", onRecheck: () => {}, onOpen: () => {} }, jump: null, onJumped: () => {},
+    });
+    const stripe = () => all(".dkstripe .dksectionpanels button", aside).map((b) => b.getAttribute("aria-label"));
+    render(wrap(h(DesktopShell, shared(1))), aside);
+    out.sessions1 = await until(() => stripe().length > 0 && stripe());
+    await press(all(".dksections button", aside).find((b) => b.getAttribute("aria-label") === "Home"));
+    out.home1 = await until(() => stripe().includes("Accounts") && stripe()) || stripe();
+    render(wrap(h(DesktopShell, shared(0))), aside);
+    await quiet();
+    out.home0 = stripe();
+    await press(all(".dksections button", aside).find((b) => b.getAttribute("aria-label") === "Sessions"));
+    out.sessions0 = await until(() => stripe().length > 0 && stripe());
+    render(null, aside);
+
+    render(wrap(html`<${RightPanel} tab="accounts" title="Accounts" snapshot=${snapshot} onTerm=${onTerm} onClose=${() => {}} />`), root);
+    await until(() => all(".acrow", root).length === 4);
+    out.rows = all(".acrow", root).map(rowOf);
+    await press(root.querySelector(".acrow"));
+    out.inline = Boolean(root.querySelector(".acpanel .aclist .accard")) && !sheet("account");
+    await card(() => root, out);
+    return out;
+})();
+</script>

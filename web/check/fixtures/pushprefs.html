@@ -35,17 +35,19 @@ Object.defineProperty(navigator.serviceWorker, "ready", {
     configurable: true,
 });
 
+// A contour is named by its key: its config directory where it has one, and
+// acme, a contour of accounts alone, by its id on the map.
 const home = "/home/u/.claude";
 const work = "/home/u/.claude-profiles/work";
-const acme = "/home/u/.claude-profiles/acme";
+const acme = "contour:3";
 const sources = {
     contours: [
-        { name: "personal", configDir: home, projects: [
+        { name: "personal", key: home, configDir: home, projects: [
             { name: "panel", path: "/srv/proj/panel" },
             { name: "person", path: "/srv/proj/person" },
         ] },
-        { name: "work", configDir: work, projects: [{ name: "shop", path: "/srv/proj/work/shop" }] },
-        { name: "acme", configDir: acme, projects: [
+        { name: "work", key: work, configDir: work, projects: [{ name: "shop", path: "/srv/proj/work/shop" }] },
+        { name: "acme", key: acme, configDir: "", projects: [
             { name: "billing", path: "/srv/proj/acme/billing" },
             { name: "infra", path: "/srv/proj/acme/infra" },
         ] },
@@ -223,7 +225,7 @@ window.done = (async () => {
     out.stackChipsPicked = chips("stacks");
 
     // Limits by contour.
-    out.limitOff = (await press(chip("limits", "personal"))).limits;
+    out.limitOff = (await press(chip("limits", "acme"))).limits;
     out.limitChips = chips("limits");
     out.limitKind = (await press(row("A claude limit past 80%"))).off;
     out.codexKind = (await press(row("Codex updated itself"))).off;

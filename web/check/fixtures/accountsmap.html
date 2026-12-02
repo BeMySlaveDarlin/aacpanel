@@ -1,0 +1,218 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<div class="shell no-nav"><main class="body" id="root"></main></div>
+<script type="module">
+// The accounts on the pages of the map. On a root laid out for accounts the
+// page of a contour lists its accounts and adds one — a name the host would
+// refuse is told before it goes, a refusal of the host comes back in its own
+// words — and the pages of a contour, a group and a project bind each agent's
+// sessions to an account or let them inherit, saying what they inherit and
+// from where. On any other root the pages read as they would without a single
+// account.
+import { h, render } from "preact";
+import { useState } from "preact/hooks";
+import { html } from "/src/html.js";
+import { EditLayer } from "/src/screens/profiles/forms.js";
+import { setLayout } from "/src/accounts.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const real = window.fetch.bind(window);
+
+const base = [
+    ["transport", null, "claude"], ["model", "opus[1m]", "account"], ["effort", "xhigh", "account"],
+    ["permissionMode", "auto", "account"], ["contextCap", 80, "panel"], ["autoRestart", false, "panel"],
+].map(([key, value, layer]) => ({ key, value, layer }));
+const project = (id, name, bindings) => ({
+    id, groupId: 4, name, path: `/srv/${name}`, session: name, base: "", sort: id, launch: {}, effective: base,
+    line: { words: [{ text: "claude" }, { text: "-n" }, { text: name }] }, bindings,
+});
+const fresh = (bare = false) => {
+    const accounts = bare ? [] : [
+        { id: 21, profileId: 7, agent: "claude", name: "evirma-1", pool: "", sort: 0, signedIn: true, who: "ops@evirma.example" },
+        { id: 22, profileId: 7, agent: "claude", name: "evirma-2", pool: "office", sort: 1, signedIn: false },
+        { id: 23, profileId: 7, agent: "codex", name: "evirma", pool: "", sort: 0, signedIn: true },
+    ];
+    const bind = (b) => (bare ? {} : b);
+    return [
+        { id: 3, name: "personal", configDir: "/home/u/.claude", prefix: "", auth: "builtin", launch: {}, effective: base,
+            accounts: [], bindings: {}, groups: [] },
+        { id: 7, name: "Evirma", configDir: "/home/u/.claude-profiles/evirma", prefix: "", auth: "token", launch: {},
+            effective: base, accounts, bindings: bind({ claude: 21 }),
+            groups: [{ id: 4, profileId: 7, name: "parsers", sort: 0, bindings: bind({ claude: 22 }), projects: [
+                project(41, "wb-parser", {}), project(42, "ozon", bind({ codex: 23 })),
+            ] }] },
+    ];
+};
+let profiles = fresh();
+const evirma = () => profiles.find((p) => p.id === 7);
+const owners = () => {
+    const c = evirma();
+    return { profiles: c, groups: c.groups[0], projects: c.groups[0].projects.find((p) => p.id === owners.project) };
+};
+
+const refusal = "the root of the panel on this host is not laid out for accounts: the installer lays it out";
+let refuse = true;
+const sent = [];
+window.fetch = counted(async (url, init) => {
+    const u = String(url);
+    const method = (init && init.method) || "GET";
+    if (u === "/api/profiles/schema") return real(u);
+    const body = init && init.body ? JSON.parse(init.body) : null;
+    if (u.endsWith("/preview")) return json({ effective: base, line: { words: [{ text: "claude" }] }, problems: [] });
+    if (method !== "GET") sent.push({ method, url: u, body });
+    if (u === "/api/profiles/7/accounts" && method === "POST") {
+        if (refuse) {
+            refuse = false;
+            return new Response(refusal, { status: 409 });
+        }
+        const account = { id: 24, profileId: 7, sort: 1, ...body };
+        evirma().accounts = [...evirma().accounts, account];
+        return json({ profiles, account, home: { dir: "/home/u/.aacpanel/contours/Evirma/codex/accounts/lab-1" } });
+    }
+    const bound = u.match(/^\/api\/(profiles|groups|projects)\/(\d+)\/bindings\/(\w+)$/);
+    if (bound) {
+        owners.project = Number(bound[2]);
+        const owner = owners()[bound[1]];
+        owner.bindings = { ...owner.bindings };
+        if (method === "PUT") owner.bindings[bound[3]] = body.account;
+        else delete owner.bindings[bound[3]];
+        return json({ profiles });
+    }
+    return json({ profiles });
+});
+
+const until = async (fn, ms = 4000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        const got = fn();
+        if (got) return got;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return fn();
+};
+const root = document.getElementById("root");
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, scope = root) => Array.from(scope.querySelectorAll(sel));
+const sheet = () => document.querySelector('.sheet.on[aria-label="action confirmation"]');
+const press = async (el) => {
+    el.click();
+    await quiet();
+};
+const type = async (el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    await quiet();
+};
+const binds = () => all(".acbind").map((b) => ({
+    agent: b.getAttribute("data-agent"),
+    options: all(".pzopt", b).map(text),
+    pressed: text(b.querySelector('.pzopt[aria-pressed="true"]')),
+    help: text(b.querySelector(".acinherit")),
+}));
+const option = (agent, name) => all(`.acbind[data-agent="${agent}"] .pzopt`).find((b) => text(b) === name);
+const newer = (from) => sent.slice(from).map((s) => `${s.method} ${s.url}${s.body ? ` ${JSON.stringify(s.body)}` : ""}`);
+
+function Harness({ form }) {
+    const [list, setList] = useState(profiles);
+    const contour = list.find((p) => p.id === 7);
+    const group = contour.groups[0];
+    const forms = {
+        contour: { kind: "profile", mode: "edit", profile: contour },
+        group: { kind: "group", mode: "edit", profile: contour, group },
+        project: { kind: "project", mode: "edit", profile: contour, group, project: group.projects[0] },
+    };
+    return html`<${EditLayer}
+        form=${forms[form]}
+        profiles=${list}
+        catalog=${null}
+        disk=${null}
+        accounts=${[]}
+        order=${null}
+        onClose=${() => {}}
+        onDone=${(data) => { if (data && data.profiles) setList(data.profiles.map((p) => ({ ...p }))); }}
+        onRemove=${async () => ({ ok: false })}
+    />`;
+}
+let shown = 0;
+const show = async (form, ready) => {
+    shown += 1;
+    render(h(ToastHost, null, h(GateHost, null, h(Harness, { form, key: shown }))), root);
+    await until(ready);
+    await quiet();
+};
+
+window.done = (async () => {
+    const out = {};
+    setLayout({ host: { layout: 1 } });
+
+    // The page of a contour: its accounts, its bindings, a new account.
+    await show("contour", () => root.querySelector(".acadd"));
+    out.accounts = all(".acmine .kv").map((kv) => `${text(kv.querySelector(".k"))} = ${text(kv.querySelector(".v"))}`);
+    out.contourBinds = binds();
+    let from = sent.length;
+    await press(option("codex", "evirma"));
+    await press(option("claude", "inherit"));
+    out.contourSent = newer(from);
+    out.contourSheet = Boolean(sheet());
+    out.contourAfter = binds();
+
+    await press(root.querySelector(".acadd"));
+    from = sent.length;
+    await type(root.querySelector(".acnamein"), "bad/name");
+    await press(root.querySelector(".acaddgo"));
+    out.badName = { help: text(root.querySelector(".acnamein").parentNode.querySelector(".pfhelp")), sent: newer(from), sheet: Boolean(sheet()) };
+    await press(all(".acform .pzopt").find((b) => text(b) === "Codex"));
+    await type(root.querySelector(".acnamein"), "lab-1");
+    await type(root.querySelector(".acpoolin"), " lab ");
+    await press(root.querySelector(".acaddgo"));
+    const gate = await until(sheet);
+    out.addSheet = text(gate && gate.querySelector(".stitle"));
+    await press(gate.querySelector(".btn.primary"));
+    out.refused = text(await until(() => root.querySelector(".acrefused")));
+    await press(root.querySelector(".acaddgo"));
+    await press((await until(sheet)).querySelector(".btn.primary"));
+    await until(() => !root.querySelector(".acform"));
+    out.added = newer(from);
+    out.accountsAfter = all(".acmine .kv .k").map(text);
+
+    // The page of a group: its own binding over the contour's, then inherited.
+    profiles = fresh();
+    await show("group", () => root.querySelector(".acbind"));
+    out.groupBinds = binds();
+    from = sent.length;
+    await press(option("claude", "inherit"));
+    out.groupSent = newer(from);
+    out.groupAfter = binds();
+
+    // The page of a project: inherited from its group, then its own.
+    profiles = fresh();
+    await show("project", () => root.querySelector(".acbind"));
+    out.projectBinds = binds();
+    from = sent.length;
+    await press(option("claude", "evirma-1"));
+    out.projectSent = newer(from);
+    out.projectAfter = binds();
+
+    // On a root of another layout the pages read as they would with no account.
+    setLayout({ host: { layout: 0 } });
+    const read = async (form, bare) => {
+        profiles = fresh(bare);
+        await show(form, () => root.querySelector(".phead"));
+        await until(() => !root.querySelector(".empty"));
+        return text(root);
+    };
+    out.flat = {};
+    for (const form of ["contour", "group", "project"]) {
+        const withAccounts = await read(form, false);
+        const without = await read(form, true);
+        out.flat[form] = { same: withAccounts === without, binds: all(".acbind").length, add: Boolean(root.querySelector(".acadd")), length: withAccounts.length };
+    }
+    return out;
+})();
+</script>

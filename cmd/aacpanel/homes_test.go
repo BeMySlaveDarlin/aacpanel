@@ -387,6 +387,39 @@ func TestTheServiceGuardsTheHomesOfCodexAccountsPG(t *testing.T) {
 	}
 }
 
+// A session on the home of an account names the account of the map, by the
+// contour, the agent and the name its home's path carries, and the path stays
+// behind: an account of another agent of the same name is not it, and a home
+// the map has no account for names none.
+func TestASessionOnAnAccountNamesItsAccount(t *testing.T) {
+	list := []store.Profile{{ID: 7, Name: "work", ConfigDir: "/home/u/.claude-work", Accounts: []store.Account{
+		{ID: 21, Agent: "claude", Name: "one"}, {ID: 22, Agent: "codex", Name: "cx"}, {ID: 23, Agent: "claude", Name: "cx"},
+	}}, {ID: 8, Name: "acme", Accounts: []store.Account{{ID: 31, Agent: "claude", Name: "one"}}}}
+	root := "/home/u/.aacpanel/contours/"
+	out := sessionsByContour([]byte(`{"sessions":[`+
+		`{"session":"a","configDir":"`+root+`work/claude/accounts/one"},`+
+		`{"session":"b","agent":"codex","configDir":"`+root+`work/codex/accounts/cx"},`+
+		`{"session":"c","configDir":"`+root+`acme/claude/accounts/one"},`+
+		`{"session":"d","configDir":"`+root+`work/claude/accounts/gone"},`+
+		`{"session":"e","configDir":"/home/u/.claude-work"},{"session":"f"}]}`), list)
+	var snap struct {
+		Sessions []map[string]any `json:"sessions"`
+	}
+	if err := json.Unmarshal(out, &snap); err != nil {
+		t.Fatal(err)
+	}
+	var got []any
+	for _, row := range snap.Sessions {
+		got = append(got, row["accountId"])
+		if _, ok := row["configDir"]; ok {
+			t.Errorf("session %v carries the address of its home", row["session"])
+		}
+	}
+	if !slices.Equal(got, []any{float64(21), float64(22), float64(31), nil, nil, nil}) {
+		t.Errorf("the sessions name the accounts %v", got)
+	}
+}
+
 func stringsOf(v any) []string {
 	raw, _ := json.Marshal(v)
 	var out []string

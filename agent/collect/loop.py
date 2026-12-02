@@ -12,6 +12,7 @@ import chat
 import contours
 import held
 import notes
+import paths
 import projects
 import reviews
 import seen
@@ -128,6 +129,9 @@ def main():
                 "cpuPct": cpu_pct,
                 "cpus": os.cpu_count() or 1,
                 "home": os.path.expanduser("~"),
+                # The layout of the panel's root: on 1 the working contours
+                # hold accounts, and the screens offer them; on 0 they do not.
+                "layout": paths.layout(),
                 "load": [float(load1), float(load5), float(load15)],
                 "uptime": int(float(read("/proc/uptime").split()[0])),
                 **temperatures(),

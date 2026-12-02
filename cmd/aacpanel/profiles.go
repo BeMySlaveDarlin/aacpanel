@@ -896,6 +896,7 @@ func sessionsByContour(payload []byte, list []store.Profile) []byte {
 	}
 	ids := contourIDsOf(list)
 	for _, row := range rows {
+		putAccount(row, ids)
 		putContour(row, ids)
 		var account map[string]json.RawMessage
 		if json.Unmarshal(row["account"], &account) == nil && account != nil {
@@ -919,18 +920,23 @@ func sessionsByContour(payload []byte, list []store.Profile) []byte {
 
 // contourIDs names the contour of the map a config directory is of: the
 // contour's own directory, or the home of an account of a working contour,
-// claude's or codex's.
+// claude's or codex's. byAccount names the account of the map a home is of.
 type contourIDs struct {
 	byDir, byName map[string]int
+	byAccount     map[accountName]int
 }
 
 func contourIDsOf(list []store.Profile) contourIDs {
-	ids := contourIDs{byDir: make(map[string]int, len(list)), byName: make(map[string]int, len(list))}
+	ids := contourIDs{byDir: make(map[string]int, len(list)), byName: make(map[string]int, len(list)),
+		byAccount: map[accountName]int{}}
 	for _, p := range list {
 		if dir := cleanDir(p.ConfigDir); dir != "" {
 			ids.byDir[dir] = p.ID
 		}
 		ids.byName[p.Name] = p.ID
+		for _, a := range p.Accounts {
+			ids.byAccount[accountName{p.Name, a.Agent, a.Name}] = a.ID
+		}
 	}
 	return ids
 }
@@ -944,6 +950,23 @@ func (ids contourIDs) of(dir string) int {
 		return ids.byName[contour]
 	}
 	return 0
+}
+
+// putAccount names the account of the map whose home a session runs on, by
+// the names the home's path carries: the screens count the sessions of an
+// account by it, and the path itself leaves with the contour's.
+func putAccount(row map[string]json.RawMessage, ids contourIDs) {
+	var dir string
+	if json.Unmarshal(row["configDir"], &dir) != nil {
+		return
+	}
+	contour, agent, name, ok := contourhome.Parse(dir)
+	if !ok {
+		return
+	}
+	if id := ids.byAccount[accountName{contour, agent, name}]; id != 0 {
+		row["accountId"] = json.RawMessage(strconv.Itoa(id))
+	}
 }
 
 func putContour(row map[string]json.RawMessage, ids contourIDs) {

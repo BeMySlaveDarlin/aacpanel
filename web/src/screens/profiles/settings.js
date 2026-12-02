@@ -21,6 +21,8 @@ import { ProjectTransfer } from "./transfer.js";
 import { sessionsOf } from "../sessions/of.js";
 import { isCodex } from "../../agent.js";
 import { paramOf, useSchema } from "./schema.js";
+import { Bindings } from "./accounts.js";
+import { useAccountsOn } from "../../accounts.js";
 import { effortOffer, pickList, useCodexModels } from "./codex.js";
 import {
     AgentTabs, Bar, CODEX_LAUNCH, LaunchRow, Layer, LeaveSheet, Where, keysOf, launchAsk, modelHolds, problemOf,
@@ -58,6 +60,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
     const { draft, setDraft, leaving, setLeaving, leave, hold, topRef } = useDraft(onClose, picking !== "", onDirty);
     topRef.current = useBackClose(true, onClose, hold).isTop;
     const wide = useWide();
+    const accountsOn = useAccountsOn();
     const preview = usePreview("project", project.id,
         `${JSON.stringify(project.launch || {})}:${project.session}:${project.path}`,
         launchAsk(draft, ["session", "path"]));
@@ -258,6 +261,11 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
                    onInput=${(e) => setField("base", e.target.value)} />
             <span class="pfhelp">what a review of this branch is measured against</span>
         </label>
+
+        ${accountsOn && html`
+            <div class="pfsub">sessions start on</div>
+            <${Bindings} level="project" owner=${project} contour=${contour} group=${group} onDone=${onDone} />
+        `}
 
         ${hints.length > 0 && html`
             <div class="pfsub">hints</div>

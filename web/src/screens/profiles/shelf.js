@@ -19,6 +19,8 @@ import { modelRows } from "./controls.js";
 import { useSchema } from "./schema.js";
 import { marks } from "./disk.js";
 import { Bar, DragRows, Layer, LeaveSheet, useDraft } from "./kit.js";
+import { Bindings } from "./accounts.js";
+import { useAccountsOn } from "../../accounts.js";
 
 // The button says what the confirmation sheet will say: group.remove.
 const DELETE = "Delete group";
@@ -118,6 +120,7 @@ function ForAll({ open, schema, catalog, projects, onClose, onSay, within }) {
 
 export function GroupSettings({ group, contour, profiles, disk, catalog, onClose, onDone, onRemove, onForm, onDirty }) {
     const { schema, error } = useSchema();
+    const accountsOn = useAccountsOn();
     const run = useAction();
     const [busy, setBusy] = useState(false);
     const [conflict, setConflict] = useState("");
@@ -241,6 +244,11 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
                     ? "the directory picks the account on this machine: the group stays where its projects' directories put it"
                     : "the group moves to another contour whole, with its projects"}</span>
             </div>
+        `}
+
+        ${accountsOn && html`
+            <div class="pfsub">sessions start on</div>
+            <${Bindings} level="group" owner=${group} contour=${contour} onDone=${onDone} />
         `}
 
         <div class="pfsub">projects</div>

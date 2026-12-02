@@ -249,8 +249,9 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 		t.Errorf("quieting home-assistant sent stacks %v, the chips read %v", got.StackPicked, got.StackChipsPicked)
 	}
 
-	if !sameSet(got.LimitOff, []string{"/home/u/.claude"}) || strings.Join(got.LimitChips, "|") != "personal (off)|work|acme" {
-		t.Errorf("quieting the limits of personal sent limits %v, the chips read %v", got.LimitOff, got.LimitChips)
+	// acme has no config directory: the choice names it by its key.
+	if !sameSet(got.LimitOff, []string{"contour:3"}) || strings.Join(got.LimitChips, "|") != "personal|work|acme (off)" {
+		t.Errorf("quieting the limits of acme sent limits %v, the chips read %v", got.LimitOff, got.LimitChips)
 	}
 	if !slices.Contains(got.LimitKind, "limit") {
 		t.Errorf("turning the limits off sent off %v", got.LimitKind)

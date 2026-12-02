@@ -1164,7 +1164,92 @@ export const ACTIONS = {
             body: (target, params) => ({ ids: params.ids }),
         },
     },
+    // The accounts of a working contour. The host makes the home of one as
+    // the map gains it, and keeps it when the map lets it go.
+    "account.add": {
+        title: (target, params) => `Add ${params.agentLabel} account "${target}" to ${params.contour}?`,
+        effect: (params) => `The host makes the home of the account under contour ${params.contour}: its own sign-in, `
+            + `and everything else ${params.agentLabel} keeps shared with the other accounts of the contour. `
+            + "It starts signed out: Sign in on its card signs it in.",
+        done: (target) => `Account "${target}" added`,
+        ok: "Add",
+        journaled: false,
+        fieldConflict: true,
+        send: {
+            verb: "POST",
+            path: (target, params) => `/api/profiles/${params.profileId}/accounts`,
+            body: (target, params) => params.fields,
+        },
+    },
+    "account.save": {
+        title: (target) => `Save account "${target}"?`,
+        effect: "The pool and the place of the account change on the map; its home and its sessions stay as they are.",
+        done: (target) => `Account "${target}" saved`,
+        ok: "Save",
+        instant: true,
+        journaled: false,
+        send: {
+            verb: "PATCH",
+            path: (target, params) => `/api/accounts/${params.id}`,
+            body: (target, params) => params.fields,
+        },
+    },
+    "account.signin": {
+        title: (target) => `Sign account "${target}" in?`,
+        effect: (params) => `A terminal of the panel opens in the home of the account and runs `
+            + `${params.agent === "codex" ? "codex login --device-auth" : "claude auth login"}: the sign-in is finished there.`,
+        done: (target) => `The sign-in of "${target}" is open`,
+        ok: "Sign in",
+        instant: true,
+        journaled: false,
+        send: {
+            verb: "POST",
+            path: (target, params) => `/api/accounts/${params.id}/login`,
+        },
+    },
+    "account.remove": {
+        title: (target) => `Delete account "${target}"?`,
+        effect: (params) => "The account leaves the map"
+            + (params.bound.length > 0 ? ` with its bindings — ${params.bound.join(", ")}` : "")
+            + ". Its home stays on the host: the sign-in, the settings and what its sessions left; the note after names the directory.",
+        done: (target) => `Account "${target}" deleted`,
+        ok: "Delete",
+        danger: true,
+        journaled: false,
+        send: {
+            verb: "DELETE",
+            path: (target, params) => `/api/accounts/${params.id}`,
+        },
+    },
+    "account.bind": {
+        title: (target, params) => `Start the ${params.agentLabel} sessions of ${target} on account "${params.name}"?`,
+        effect: "New sessions start on the account; live ones keep the home they started on.",
+        done: (target) => `${target} bound`,
+        ok: "Bind",
+        instant: true,
+        journaled: false,
+        send: {
+            verb: "PUT",
+            path: (target, params) => `/api/${BIND_PATHS[params.level]}/${params.id}/bindings/${params.agent}`,
+            body: (target, params) => ({ account: params.account }),
+        },
+    },
+    "account.unbind": {
+        title: (target, params) => `Let the ${params.agentLabel} sessions of ${target} inherit their account?`,
+        effect: "New sessions start on the account bound above, or on the contour's own directory where nothing is; live ones keep theirs.",
+        done: (target) => `${target} inherits`,
+        ok: "Inherit",
+        instant: true,
+        journaled: false,
+        send: {
+            verb: "DELETE",
+            path: (target, params) => `/api/${BIND_PATHS[params.level]}/${params.id}/bindings/${params.agent}`,
+        },
+    },
 };
+
+// The entry of the map a binding is on, by its level, in the paths of the service.
+const BIND_PATHS = { contour: "profiles", group: "groups", project: "projects" };
 
 // known reports whether the identifier is a registered action.
 export function known(id) {
