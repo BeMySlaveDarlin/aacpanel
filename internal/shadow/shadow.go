@@ -55,6 +55,9 @@ func LookAgy(home, dir string) (Result, error) { return Look(home, dir, AgyOwn, 
 // lies in, gets a link where the shadow has nothing of the name; a link of
 // the tidy's whose entry left the home goes; a file, a directory or a link
 // of the shadow's own stays and is named. A tidy run again does nothing.
+//
+// A name kept is a pattern of filepath.Match: a program that writes a file
+// of its own through a temporary one beside it keeps the temporary too.
 func Tidy(home, dir string, keep ...string) (Result, error) { return tidy(home, dir, keep, true) }
 
 // Look is what Tidy would do, changing nothing. A shadow that is not there is
@@ -72,10 +75,16 @@ func tidy(home, dir string, keep []string, apply bool) (Result, error) {
 	if within(dir, home) {
 		return r, fmt.Errorf("the shadow %s holds the home %s", dir, home)
 	}
-	skip := slices.Clone(keep)
+	for _, p := range keep {
+		if _, err := filepath.Match(p, ""); err != nil {
+			return r, fmt.Errorf("a name kept %q: %w", p, err)
+		}
+	}
+	// The entry the shadow lies in is a name, not a pattern.
+	var in string
 	if within(home, dir) {
 		rel, _ := filepath.Rel(home, dir)
-		skip = append(skip, strings.Split(rel, string(filepath.Separator))[0])
+		in = strings.Split(rel, string(filepath.Separator))[0]
 	}
 	// The shadow is made before the home is read: the directory it lies in
 	// is then an entry of the home on the first tidy as on every one after.
@@ -94,7 +103,7 @@ func tidy(home, dir string, keep []string, apply bool) (Result, error) {
 	}
 	for _, e := range have {
 		name := e.Name()
-		if slices.Contains(keep, name) {
+		if kept(keep, name) {
 			continue
 		}
 		at := filepath.Join(dir, name)
@@ -126,7 +135,7 @@ func tidy(home, dir string, keep []string, apply bool) (Result, error) {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if slices.Contains(skip, name) {
+		if name == in || kept(keep, name) {
 			continue
 		}
 		at := filepath.Join(dir, name)
@@ -145,6 +154,15 @@ func tidy(home, dir string, keep []string, apply bool) (Result, error) {
 		r.Linked = append(r.Linked, name)
 	}
 	return r, nil
+}
+
+// kept tells whether a pattern of keep matches the name; the patterns are
+// checked when a tidy starts.
+func kept(keep []string, name string) bool {
+	return slices.ContainsFunc(keep, func(p string) bool {
+		ok, _ := filepath.Match(p, name)
+		return ok
+	})
 }
 
 // within tells whether path lies under dir, dir itself among them.

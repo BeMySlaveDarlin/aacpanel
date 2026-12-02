@@ -1,0 +1,352 @@
+// Package contourhome lays out the homes of an agent in a working contour:
+// several accounts of one provider sharing everything but their sign-in. The
+// agent's directory of the contour holds shared/, what all its accounts
+// share — projects, sessions, plugins, settings, history — and
+// accounts/<account>/, each account's home: the entries the agent keeps for
+// an account of its own, and a link to every other entry of shared/. An
+// account's home is a shadow of shared/ (package shadow).
+//
+// claude and codex write some files through a temporary one and a rename, and
+// a link written over that way turns into a file of the account's: the
+// account drifts apart from the rest without a word. The guard finds such
+// entries and brings them back into shared/, the newer copy winning and the
+// other kept in detached/<account>/, so nothing an agent wrote is lost.
+package contourhome
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"aacpanel/internal/shadow"
+)
+
+// Dir is the directory of the working contours in the panel's root.
+const Dir = "contours"
+
+// own is what an agent keeps for each account of its own, by the agent: its
+// sign-in, and the files it writes about the account. A file written through
+// a temporary and a rename is a pattern taking the temporary too, else a
+// guard in the middle of the write would carry the temporary into shared/.
+var own = map[string][]string{
+	// The policies of the account claude fetches (remote settings, policy
+	// limits, each with its signature and stamp) and the limits the status
+	// line writes are the account's; .claude.json is rewritten by rename.
+	"claude": {".credentials.json*", ".claude.json*", "remote-settings.json*", "policy-limits.json*", "rate-limits.json*", "backups"},
+	// Two daemons on one control socket would take each other's clients.
+	"codex": {"auth.json*", "auth.lock", "app-server-*", "ipc"},
+}
+
+// Agent is the directory of one agent in a working contour.
+type Agent struct {
+	Dir, Name string
+}
+
+// Of is the directory of the agent in the contour of the panel's root.
+func Of(root, contour, agent string) (Agent, error) {
+	if _, ok := own[agent]; !ok {
+		return Agent{}, fmt.Errorf("no layout of a working contour for the agent %q", agent)
+	}
+	if err := element(contour); err != nil {
+		return Agent{}, fmt.Errorf("a contour %w", err)
+	}
+	if !filepath.IsAbs(root) {
+		return Agent{}, fmt.Errorf("the panel's root is an absolute path: %s", root)
+	}
+	return Agent{Dir: filepath.Join(root, Dir, contour, agent), Name: agent}, nil
+}
+
+// Shared is what the accounts of the agent share.
+func (a Agent) Shared() string { return filepath.Join(a.Dir, "shared") }
+
+// Account is the home of the account.
+func (a Agent) Account(name string) string { return filepath.Join(a.Dir, "accounts", name) }
+
+// Detached keeps the copies the guard took out of the way for the account.
+func (a Agent) Detached(name string) string { return filepath.Join(a.Dir, "detached", name) }
+
+// Result is what a guard did, or would do. Linked are the names given a link
+// to shared/, a missing one or one the agent wrote over; Unlinked are links
+// taken out because their entry left shared/. Returned are the paths, in the
+// account's home, whose copy became the shared one — new to shared/ or newer
+// than its copy; Detached are the paths one copy of which went to the
+// backup: the shared one when the path is Returned too, else the account's.
+// Foreign are entries the guard leaves alone: a link leading anywhere but
+// shared/<name>.
+type Result struct {
+	Linked, Unlinked, Returned, Detached, Foreign []string
+}
+
+// Clean tells whether a guard has nothing to do.
+func (r Result) Clean() bool {
+	return len(r.Linked) == 0 && len(r.Unlinked) == 0 && len(r.Returned) == 0 && len(r.Detached) == 0
+}
+
+// Make makes the home of the account, and shared/ when the agent has none
+// yet, for the user alone: a link to every entry of shared/ but those the
+// agent keeps for the account, which the agent itself makes. An account
+// already there is guarded.
+func (a Agent) Make(account string) (Result, error) {
+	if err := os.MkdirAll(a.Shared(), 0o700); err != nil {
+		return Result{}, err
+	}
+	return a.guard(account, true, true)
+}
+
+// Guard brings the home of the account in line with shared/: a link to
+// every entry of shared/ but the account's own; a link whose entry left
+// shared/ goes; a file or a directory the agent wrote over a link comes back
+// into shared/. A copy equal to the shared one is dropped; of two that
+// differ the newer one is shared and the other goes to Detached, a
+// directory merged entry by entry the same way. A name the agent writes
+// again while the guard works keeps the write, for the next guard to settle.
+// A link leading elsewhere stays. The guard writes in the agent's directory of the contour alone, and
+// a guard run again does nothing. A home that is not there is an error of
+// fs.ErrNotExist.
+func (a Agent) Guard(account string) (Result, error) { return a.guard(account, true, false) }
+
+// Look is what Guard would do, changing nothing.
+func (a Agent) Look(account string) (Result, error) { return a.guard(account, false, false) }
+
+func (a Agent) guard(account string, apply, create bool) (Result, error) {
+	var r Result
+	if err := element(account); err != nil {
+		return r, fmt.Errorf("an account %w", err)
+	}
+	dir := a.Account(account)
+	if !create {
+		if _, err := os.Lstat(dir); err != nil {
+			return r, err
+		}
+	}
+	if apply {
+		// Accounts of the agent share shared/: two guards settling one
+		// entry at once could each back up a copy the other replaces.
+		unlock, err := a.lock()
+		if err != nil {
+			return r, err
+		}
+		defer unlock()
+	}
+	keep := own[a.Name]
+	tidy := shadow.Look
+	if apply {
+		tidy = shadow.Tidy
+	}
+	sr, err := tidy(a.Shared(), dir, keep...)
+	if err != nil {
+		return r, err
+	}
+	r.Linked, r.Unlinked = sr.Linked, sr.Unlinked
+	s := settler{
+		shared: a.Shared(), detached: a.Detached(account),
+		stamp: time.Now().UTC().Format("20060102T150405.000000000Z"), apply: apply, r: &r,
+	}
+	for _, name := range sr.Apart {
+		at := filepath.Join(dir, name)
+		info, err := os.Lstat(at)
+		if err != nil {
+			return r, err
+		}
+		// A link of the shadow's leads to shared/<name>; shadow named
+		// every other one apart.
+		if info.Mode()&fs.ModeSymlink != 0 {
+			r.Foreign = append(r.Foreign, name)
+			continue
+		}
+		mine := at
+		if apply {
+			// The agent may write the name again while the guard compares:
+			// the copy compared leaves the name first, so a write meanwhile
+			// lands on a free name and stays. Taken aside into detached/,
+			// a copy a guard stopped on is kept, not mistaken for a new
+			// entry of the agent's.
+			mine = filepath.Join(s.detached, name) + "." + s.stamp + ".settling"
+			if err := os.MkdirAll(s.detached, 0o700); err != nil {
+				return r, err
+			}
+			if err := move(at, mine); err != nil {
+				return r, err
+			}
+		}
+		if err := s.settle(mine, name); err != nil {
+			return r, err
+		}
+		if apply {
+			// A name the agent wrote again is the next guard's to settle.
+			if err := os.Symlink(filepath.Join(a.Shared(), name), at); errors.Is(err, fs.ErrExist) {
+				continue
+			} else if err != nil {
+				return r, err
+			}
+		}
+		r.Linked = append(r.Linked, name)
+	}
+	slices.Sort(r.Linked)
+	return r, nil
+}
+
+// lock holds the agent's directory of the contour for one guard at a time.
+func (a Agent) lock() (func(), error) {
+	f, err := os.OpenFile(filepath.Join(a.Dir, ".guard.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
+// settler moves what an account holds at a path into shared/, losing
+// nothing: it removes only a copy equal to the shared one, and moves never
+// replace anything but a shared copy kept in the backup a moment before.
+type settler struct {
+	shared, detached, stamp string
+	apply                   bool
+	r                       *Result
+}
+
+// settle settles the copy at mine of the path rel of the account's home.
+func (s settler) settle(mine, rel string) error {
+	common := filepath.Join(s.shared, rel)
+	mi, err := os.Lstat(mine)
+	if err != nil {
+		return err
+	}
+	ci, err := os.Lstat(common)
+	if errors.Is(err, fs.ErrNotExist) {
+		s.r.Returned = append(s.r.Returned, rel)
+		return s.do(func() error { return move(mine, common) })
+	} else if err != nil {
+		return err
+	}
+	if mi.IsDir() && ci.IsDir() {
+		es, err := os.ReadDir(mine)
+		if err != nil {
+			return err
+		}
+		for _, e := range es {
+			if err := s.settle(filepath.Join(mine, e.Name()), filepath.Join(rel, e.Name())); err != nil {
+				return err
+			}
+		}
+		return s.do(func() error { return os.Remove(mine) })
+	}
+	if same, err := compare(mine, mi, common, ci); err != nil {
+		return err
+	} else if same {
+		return s.do(func() error { return os.Remove(mine) })
+	}
+	backup := filepath.Join(s.detached, rel) + "." + s.stamp
+	s.r.Detached = append(s.r.Detached, rel)
+	if !mi.IsDir() && !ci.IsDir() && mi.ModTime().After(ci.ModTime()) {
+		s.r.Returned = append(s.r.Returned, rel)
+		// The shared copy stays in place under a second name until the
+		// account's replaces it: the other accounts never find it missing.
+		return s.do(func() error {
+			if err := os.MkdirAll(filepath.Dir(backup), 0o700); err != nil {
+				return err
+			}
+			if err := os.Link(common, backup); err != nil {
+				return err
+			}
+			return os.Rename(mine, common)
+		})
+	}
+	return s.do(func() error {
+		if err := os.MkdirAll(filepath.Dir(backup), 0o700); err != nil {
+			return err
+		}
+		return move(mine, backup)
+	})
+}
+
+func (s settler) do(f func() error) error {
+	if !s.apply {
+		return nil
+	}
+	return f()
+}
+
+// move renames, refusing to replace what is there.
+func move(from, to string) error {
+	if err := unix.Renameat2(unix.AT_FDCWD, from, unix.AT_FDCWD, to, unix.RENAME_NOREPLACE); err != nil {
+		return &os.LinkError{Op: "move", Old: from, New: to, Err: err}
+	}
+	return nil
+}
+
+// compare is equal; a test puts a write of the agent's in its middle.
+var compare = equal
+
+// equal tells whether two entries are the same: files of the same bytes, or
+// links to the same target. Nothing else is opened — a pipe would block.
+func equal(a string, ai fs.FileInfo, b string, bi fs.FileInfo) (bool, error) {
+	if ai.Mode().Type() != bi.Mode().Type() {
+		return false, nil
+	}
+	switch {
+	case ai.Mode()&fs.ModeSymlink != 0:
+		at, err := os.Readlink(a)
+		if err != nil {
+			return false, err
+		}
+		bt, err := os.Readlink(b)
+		return at == bt, err
+	case ai.Mode().IsRegular():
+		if ai.Size() != bi.Size() {
+			return false, nil
+		}
+		return sameBytes(a, b)
+	}
+	return false, nil
+}
+
+func sameBytes(a, b string) (bool, error) {
+	fa, err := os.Open(a)
+	if err != nil {
+		return false, err
+	}
+	defer fa.Close()
+	fb, err := os.Open(b)
+	if err != nil {
+		return false, err
+	}
+	defer fb.Close()
+	ba, bb := make([]byte, 64<<10), make([]byte, 64<<10)
+	for {
+		na, ea := io.ReadFull(fa, ba)
+		nb, eb := io.ReadFull(fb, bb)
+		if !bytes.Equal(ba[:na], bb[:nb]) {
+			return false, nil
+		}
+		for _, err := range []error{ea, eb} {
+			if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+				return false, err
+			}
+		}
+		// Equal reads end together: a short read ends both files.
+		if ea != nil {
+			return true, nil
+		}
+	}
+}
+
+// element refuses a name that is not one entry of a directory.
+func element(name string) error {
+	if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
+		return fmt.Errorf("name is one entry of a directory: %q", name)
+	}
+	return nil
+}

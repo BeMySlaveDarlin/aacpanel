@@ -2750,8 +2750,9 @@ has something to list.
 
 Persistent host paths are resolved by `internal/hostpaths` and its collector
 mirror, `agent/paths.py`. `$AACP_ROOT` (`~/.aacpanel` by default) holds the
-panel's configuration and nothing else. A `layout` file containing `1` there
-puts the host description in `config/host/host.env`, the TLS answers in
+panel's configuration and the homes of the working contours, nothing else. A
+`layout` file containing `1` there puts the host description in
+`config/host/host.env`, the TLS answers in
 `config/tls/lan-tls.json` and lego's account and certificates in
 `config/lego/`; without the marker they stay in the host state directory and
 `$XDG_CONFIG_HOME/aacpanel`. A directory per consumer: the container mounts
@@ -2765,6 +2766,41 @@ layout. Runtime sockets stay under `/run`, and session temporary directories
 and agent homes stay separate. The executor resolves chain log paths and
 returns them with its captures, so the container needs no access to the
 owner's home or marker.
+
+**A working contour keeps a home per account and shares all but the sign-in**
+(`internal/contourhome`). The accounts of one agent in a contour lie in
+`contours/<contour>/<agent>/` of the root: `shared/` holds what they share —
+projects, sessions, plugins, skills, `settings.json`, `CLAUDE.md`, history —
+and `accounts/<account>/` is an account's home, made for the user alone: what
+the agent keeps for an account of its own, and a link to every other entry of
+`shared/` (a shadow of it, as agy's profiles are of the home). One table names
+the own entries by agent. For claude: the sign-in `.credentials.json`,
+`.claude.json`, the policies of the account it fetches — `remote-settings.json`
+and `policy-limits.json` with their signatures and stamps — the
+`rate-limits.json` of the status line and `backups/`. For codex: `auth.json`,
+`auth.lock`, the daemon's `app-server-*` and `ipc/`, since two daemons on one
+control socket take each other's clients. A file written through a temporary
+and a rename is a pattern that takes the temporary too, else a guard in the
+middle of the write would carry the temporary off. The personal contour —
+`~/.claude`, `~/.codex` — is not laid out this way.
+
+**The guard brings a drifted account back.** A file an agent writes through a
+temporary and a rename replaces the link with a file of the account's, and
+codex makes `plugins/` a directory of the account's: the account drifts apart
+without a word. The guard links what `shared/` gained, takes out a link whose
+entry left it, and settles what the agent wrote over a link: a copy equal to
+the shared one goes, one `shared/` lacks moves there, and of two that differ the
+newer by modification time becomes the shared one and the other is kept in
+`detached/<account>/<path>.<stamp>`; a directory merges entry by entry the same
+way, then becomes a link. A link leading anywhere else stays and is named.
+Nothing is removed unless an equal copy is in `shared/` or the backup, a move
+never replaces anything but a shared copy already kept, the account's copy
+leaves its name for `detached/` before it is compared, so a write of the agent
+meanwhile stays where it lies for the next guard, guards of one agent take
+turns, the guard writes in the agent's directory of the contour alone, and
+a guard run again does nothing. It returns what it linked, took back into
+`shared/`, sent to the backup and left alone; the journal line and the
+notification are its caller's.
 
 **The task registry belongs to mapped projects in Postgres.** Task numbers
 are local to each project and survive import unchanged. Each project has one

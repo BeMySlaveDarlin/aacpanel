@@ -1,0 +1,523 @@
+package contourhome
+
+import (
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+var (
+	older = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	newer = older.Add(time.Hour)
+)
+
+func write(t *testing.T, path, body string, at time.Time) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// tree is every path under root with what it is: a link by its target, a
+// file by its content, a directory by its mode.
+func tree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			to, err := os.Readlink(path)
+			out[path] = "-> " + to
+			return err
+		case info.IsDir():
+			out[path] = info.Mode().String()
+		default:
+			raw, err := os.ReadFile(path)
+			out[path] = string(raw)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func names(t *testing.T, dir string) []string {
+	t.Helper()
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range es {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// linked tells whether the account's entry of the name is the guard's link.
+func linked(t *testing.T, a Agent, account, name string) bool {
+	t.Helper()
+	to, err := os.Readlink(filepath.Join(a.Account(account), name))
+	return err == nil && to == filepath.Join(a.Shared(), name)
+}
+
+// contour is the agent's directory of a contour in a panel's root, with
+// shared/ holding what the accounts of the agent share — and beside it the
+// same agent in another contour, another agent in this one and the panel's
+// configuration, which no guard of this one may touch.
+func contour(t *testing.T, agent string) (string, Agent) {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "root")
+	a, err := Of(root, "work", agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel, body := range map[string]string{
+		"settings.json":               `{"model":"opus"}`,
+		"CLAUDE.md":                   "# rules\n",
+		"history.jsonl":               "{}\n",
+		"projects/-src-app/c1.jsonl":  "{}\n",
+		"plugins/store/known.json":    "{}",
+		"plugins/cache/a/plugin.json": `{"v":1}`,
+		"plugins/cache/b/plugin.json": `{"v":1}`,
+	} {
+		write(t, filepath.Join(a.Shared(), rel), body, older)
+	}
+	other := map[string]string{"claude": "codex", "codex": "claude"}[agent]
+	for _, rel := range []string{"contours/side/" + agent + "/shared/x", "contours/work/" + other + "/shared/x", "config/host/host.env"} {
+		write(t, filepath.Join(root, rel), "not this contour's", older)
+	}
+	return root, a
+}
+
+var stamped = regexp.MustCompile(`\.\d{8}T\d{6}\.\d{9}Z$`)
+
+// backups is what the guard kept for the account, by the path in its home.
+func backups(t *testing.T, a Agent, account string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for path, body := range tree(t, a.Detached(account)) {
+		rel, _ := filepath.Rel(a.Detached(account), path)
+		if strings.HasSuffix(rel, ".settling") {
+			t.Errorf("the guard left %s aside", rel)
+		}
+		if st, err := os.Lstat(path); err != nil || st.IsDir() {
+			continue
+		}
+		if !stamped.MatchString(rel) {
+			t.Errorf("a backup %s has no stamp", rel)
+		}
+		out[stamped.ReplaceAllString(rel, "")] = body
+	}
+	return out
+}
+
+// TestANewAccountLinksAllShared: a new account is made for the user alone
+// with a link to every entry of shared/ and nothing of what the agent keeps
+// for an account of its own, a stray copy of which in shared/ it does not
+// link either.
+func TestANewAccountLinksAllShared(t *testing.T) {
+	_, a := contour(t, "claude")
+	write(t, filepath.Join(a.Shared(), ".claude.json"), "{}", older)
+
+	r, err := a.Make("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"CLAUDE.md", "history.jsonl", "plugins", "projects", "settings.json"}
+	if !slices.Equal(r.Linked, want) || len(r.Unlinked)+len(r.Returned)+len(r.Detached)+len(r.Foreign) > 0 {
+		t.Errorf("making the account did %+v, want %q linked", r, want)
+	}
+	if got := names(t, a.Account("one")); !slices.Equal(got, want) {
+		t.Errorf("the account holds %q, want %q", got, want)
+	}
+	for _, name := range want {
+		if !linked(t, a, "one", name) {
+			t.Errorf("%s is not a link to shared/", name)
+		}
+	}
+	if st, err := os.Stat(a.Account("one")); err != nil || st.Mode().Perm() != 0o700 {
+		t.Errorf("the account is %v, %v: made for the user alone", st.Mode(), err)
+	}
+	if got := read(t, filepath.Join(a.Account("one"), "plugins", "cache", "a", "plugin.json")); got != `{"v":1}` {
+		t.Errorf("the account reads %q through its link", got)
+	}
+}
+
+// TestADetachedFileComesBack: a file claude wrote over a link by rename —
+// the same as the shared one, newer, older, or new to shared/ — becomes a
+// link again, and each copy that differs is either shared or in the backup.
+func TestADetachedFileComesBack(t *testing.T) {
+	_, a := contour(t, "claude")
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	acc := a.Account("one")
+	detach := func(name, body string, at time.Time) {
+		if err := os.Remove(filepath.Join(acc, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(acc, name), body, at)
+	}
+	detach("history.jsonl", "{}\n", newer)
+	detach("settings.json", `{"model":"fable"}`, newer)
+	detach("CLAUDE.md", "# stale\n", older.Add(-time.Hour))
+	detach("keybindings.json", "[]", newer)
+
+	r, err := a.Guard("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"CLAUDE.md", "history.jsonl", "keybindings.json", "settings.json"}; !slices.Equal(r.Linked, want) {
+		t.Errorf("linked %q, want %q", r.Linked, want)
+	}
+	if want := []string{"keybindings.json", "settings.json"}; !slices.Equal(slices.Sorted(slices.Values(r.Returned)), want) {
+		t.Errorf("returned %q, want %q", r.Returned, want)
+	}
+	if want := []string{"CLAUDE.md", "settings.json"}; !slices.Equal(slices.Sorted(slices.Values(r.Detached)), want) {
+		t.Errorf("detached %q, want %q", r.Detached, want)
+	}
+	for _, name := range []string{"CLAUDE.md", "history.jsonl", "keybindings.json", "settings.json"} {
+		if !linked(t, a, "one", name) {
+			t.Errorf("%s is not a link to shared/ again", name)
+		}
+	}
+	for name, want := range map[string]string{
+		"history.jsonl": "{}\n", "settings.json": `{"model":"fable"}`, "CLAUDE.md": "# rules\n", "keybindings.json": "[]",
+	} {
+		if got := read(t, filepath.Join(a.Shared(), name)); got != want {
+			t.Errorf("shared %s is %q, want %q", name, got, want)
+		}
+	}
+	if got, want := backups(t, a, "one"), map[string]string{"settings.json": `{"model":"opus"}`, "CLAUDE.md": "# stale\n"}; !maps.Equal(got, want) {
+		t.Errorf("the backup holds %v, want %v", got, want)
+	}
+}
+
+// TestCodexPluginsMergeIntoShared: the plugins/ codex makes as a directory
+// of the account's merges into shared/ — new entries move, equal ones go,
+// a conflict keeps both copies — and becomes a link; what codex keeps for
+// the account of its own stays as it is.
+func TestCodexPluginsMergeIntoShared(t *testing.T) {
+	_, a := contour(t, "codex")
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	acc := a.Account("one")
+	if err := os.Remove(filepath.Join(acc, "plugins")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(acc, "plugins", "store", "known.json"), "{}", newer)
+	write(t, filepath.Join(acc, "plugins", "store", "new.json"), `{"n":1}`, newer)
+	write(t, filepath.Join(acc, "plugins", "cache", "a", "plugin.json"), `{"v":2}`, newer)
+	write(t, filepath.Join(acc, "plugins", "cache", "b", "plugin.json"), `{"v":0}`, older.Add(-time.Hour))
+	write(t, filepath.Join(acc, "plugins", "cache", "c", "plugin.json"), `{"v":1}`, newer)
+	own := map[string]string{"auth.json": `{"token":"one"}`, "auth.json.tmp-1": "{", "app-server-x": "daemon", "ipc/s": "socket"}
+	for rel, body := range own {
+		write(t, filepath.Join(acc, rel), body, newer)
+	}
+
+	r, err := a.Guard("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Linked, []string{"plugins"}) || len(r.Foreign) > 0 || len(r.Unlinked) > 0 {
+		t.Errorf("the guard did %+v", r)
+	}
+	if want := []string{"plugins/cache/a/plugin.json", "plugins/cache/c", "plugins/store/new.json"}; !slices.Equal(slices.Sorted(slices.Values(r.Returned)), want) {
+		t.Errorf("returned %q, want %q", r.Returned, want)
+	}
+	if want := []string{"plugins/cache/a/plugin.json", "plugins/cache/b/plugin.json"}; !slices.Equal(slices.Sorted(slices.Values(r.Detached)), want) {
+		t.Errorf("detached %q, want %q", r.Detached, want)
+	}
+	if !linked(t, a, "one", "plugins") {
+		t.Error("plugins/ of the account is not a link to shared/")
+	}
+	for rel, want := range map[string]string{
+		"plugins/store/known.json":    "{}",
+		"plugins/store/new.json":      `{"n":1}`,
+		"plugins/cache/a/plugin.json": `{"v":2}`,
+		"plugins/cache/b/plugin.json": `{"v":1}`,
+		"plugins/cache/c/plugin.json": `{"v":1}`,
+	} {
+		if got := read(t, filepath.Join(a.Shared(), rel)); got != want {
+			t.Errorf("shared %s is %q, want %q", rel, got, want)
+		}
+	}
+	if got, want := backups(t, a, "one"), map[string]string{"plugins/cache/a/plugin.json": `{"v":1}`, "plugins/cache/b/plugin.json": `{"v":0}`}; !maps.Equal(got, want) {
+		t.Errorf("the backup holds %v, want %v", got, want)
+	}
+	for rel, want := range own {
+		at := filepath.Join(acc, rel)
+		if st, err := os.Lstat(at); err != nil || st.Mode()&fs.ModeSymlink != 0 || read(t, at) != want {
+			t.Errorf("codex's own %s was touched: %v", rel, err)
+		}
+	}
+}
+
+// TestClaudesOwnStays: what claude keeps for the account — its sign-in, its
+// .claude.json and the temporary it writes it through — is neither linked nor
+// carried into shared/; a link leading elsewhere stays and is named; a link
+// whose entry left shared/ goes.
+func TestClaudesOwnStays(t *testing.T) {
+	_, a := contour(t, "claude")
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	acc := a.Account("one")
+	own := map[string]string{".credentials.json": "one", ".claude.json": `{"a":1}`, ".claude.json.tmp.7.1": `{"a":`, "backups/.claude.json.1": "{}"}
+	for rel, body := range own {
+		write(t, filepath.Join(acc, rel), body, newer)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "disk")
+	if err := os.Symlink(elsewhere, filepath.Join(acc, "scratch")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(a.Shared(), "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := a.Guard("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Unlinked, []string{"CLAUDE.md"}) || !slices.Equal(r.Foreign, []string{"scratch"}) ||
+		len(r.Linked)+len(r.Returned)+len(r.Detached) > 0 {
+		t.Errorf("the guard did %+v", r)
+	}
+	for rel, want := range own {
+		at := filepath.Join(acc, rel)
+		if st, err := os.Lstat(at); err != nil || st.Mode()&fs.ModeSymlink != 0 || read(t, at) != want {
+			t.Errorf("claude's own %s was touched: %v", rel, err)
+		}
+		if _, err := os.Lstat(filepath.Join(a.Shared(), rel)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("claude's own %s went into shared/: %v", rel, err)
+		}
+	}
+	if to, err := os.Readlink(filepath.Join(acc, "scratch")); err != nil || to != elsewhere {
+		t.Errorf("the link leading elsewhere is %q (%v)", to, err)
+	}
+}
+
+// TestAGuardKeepsToItsContour: a look tells what the guard then does and
+// changes nothing; the guard writes in the agent's directory of the contour
+// alone; a guard run again does nothing.
+func TestAGuardKeepsToItsContour(t *testing.T) {
+	root, a := contour(t, "claude")
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	acc := a.Account("one")
+	for _, name := range []string{"settings.json", "history.jsonl"} {
+		if err := os.Remove(filepath.Join(acc, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(acc, "settings.json"), `{"model":"fable"}`, newer)
+	write(t, filepath.Join(acc, "history.jsonl"), "{}\n{}\n", older.Add(-time.Hour))
+	write(t, filepath.Join(acc, "todo.md"), "new", newer)
+	write(t, filepath.Join(a.Shared(), "agents", "x.md"), "agent", newer)
+
+	outside := func() map[string]string {
+		all := tree(t, filepath.Dir(root))
+		maps.DeleteFunc(all, func(path, _ string) bool { return path == a.Dir || strings.HasPrefix(path, a.Dir+"/") })
+		return all
+	}
+	before, inside := outside(), tree(t, a.Dir)
+	look, err := a.Look("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := tree(t, a.Dir); !maps.Equal(inside, after) {
+		t.Errorf("a look changed the contour:\nbefore %v\nafter  %v", inside, after)
+	}
+	r, err := a.Guard("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Clean() || !slices.Equal(look.Linked, r.Linked) || !slices.Equal(look.Unlinked, r.Unlinked) || !slices.Equal(look.Returned, r.Returned) ||
+		!slices.Equal(look.Detached, r.Detached) || !slices.Equal(look.Foreign, r.Foreign) {
+		t.Errorf("a look says %+v, the guard did %+v", look, r)
+	}
+	if after := outside(); !maps.Equal(before, after) {
+		t.Errorf("the guard wrote outside the agent's directory of the contour:\nbefore %v\nafter  %v", before, after)
+	}
+
+	again := tree(t, a.Dir)
+	if r, err := a.Guard("one"); err != nil || !r.Clean() {
+		t.Errorf("a guard run again did %+v (%v)", r, err)
+	}
+	if after := tree(t, a.Dir); !maps.Equal(again, after) {
+		t.Errorf("a guard run again changed the contour:\nbefore %v\nafter  %v", again, after)
+	}
+}
+
+// TestAWriteDuringTheGuardStays: the agent writes a name again while the
+// guard compares what it wrote there before — a file, or a file in the
+// directory codex makes — and the new write stays where it lies, with no link
+// over it, until the next guard settles it.
+func TestAWriteDuringTheGuardStays(t *testing.T) {
+	for _, c := range []struct{ agent, name, rel string }{
+		{"claude", "settings.json", "settings.json"},
+		{"codex", "plugins", "plugins/store/known.json"},
+	} {
+		t.Run(c.agent, func(t *testing.T) {
+			_, a := contour(t, c.agent)
+			if _, err := a.Make("one"); err != nil {
+				t.Fatal(err)
+			}
+			acc := a.Account("one")
+			if err := os.Remove(filepath.Join(acc, c.name)); err != nil {
+				t.Fatal(err)
+			}
+			// A copy equal to the shared one: the guard drops it after
+			// comparing.
+			write(t, filepath.Join(acc, c.rel), read(t, filepath.Join(a.Shared(), c.rel)), newer)
+			again := filepath.Join(acc, c.rel)
+			wrote := false
+			compare = func(a string, ai fs.FileInfo, b string, bi fs.FileInfo) (bool, error) {
+				same, err := equal(a, ai, b, bi)
+				if !wrote {
+					wrote = true
+					write(t, again, `{"written":"meanwhile"}`, newer.Add(time.Hour))
+				}
+				return same, err
+			}
+			t.Cleanup(func() { compare = equal })
+
+			r, err := a.Guard("one")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !wrote {
+				t.Fatal("the guard compared nothing")
+			}
+			if slices.Contains(r.Linked, c.name) {
+				t.Errorf("the guard says it linked %s over the write", c.name)
+			}
+			if st, err := os.Lstat(filepath.Join(acc, c.name)); err != nil || st.Mode()&fs.ModeSymlink != 0 {
+				t.Errorf("a link went over the write: %v", err)
+			}
+			if got := read(t, again); got != `{"written":"meanwhile"}` {
+				t.Errorf("the write is %q", got)
+			}
+
+			compare = equal
+			if _, err := a.Guard("one"); err != nil {
+				t.Fatal(err)
+			}
+			if !linked(t, a, "one", c.name) {
+				t.Errorf("the next guard did not link %s", c.name)
+			}
+			if got := read(t, filepath.Join(a.Shared(), c.rel)); got != `{"written":"meanwhile"}` {
+				t.Errorf("the next guard left shared %s %q", c.rel, got)
+			}
+			if r, err := a.Guard("one"); err != nil || !r.Clean() {
+				t.Errorf("a third guard did %+v (%v)", r, err)
+			}
+		})
+	}
+}
+
+// TestGuardsOfAnAgentTakeTurns: accounts of an agent share shared/, so a
+// guard waits while another guard of the agent holds its directory.
+func TestGuardsOfAnAgentTakeTurns(t *testing.T) {
+	_, a := contour(t, "claude")
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(a.Account("one"), "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(a.Account("one"), "settings.json"), `{"model":"fable"}`, newer)
+	held, err := os.OpenFile(filepath.Join(a.Dir, ".guard.lock"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.Guard("one")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("a guard ran while another held the agent's directory (%v)", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	held.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !linked(t, a, "one", "settings.json") {
+		t.Error("the guard did not finish after the other let go")
+	}
+}
+
+// TestNamesAreEntries: a contour, an account or an agent that is not one
+// entry of a directory is refused, and a guard of an account not made says
+// so.
+func TestNamesAreEntries(t *testing.T) {
+	root := t.TempDir()
+	for _, c := range []struct{ contour, agent string }{{"..", "claude"}, {"a/b", "claude"}, {"", "claude"}, {"work", "agy"}, {"work", "../claude"}} {
+		if _, err := Of(root, c.contour, c.agent); err == nil {
+			t.Errorf("a contour %q of %q is not refused", c.contour, c.agent)
+		}
+	}
+	if _, err := Of("root", "work", "claude"); err == nil {
+		t.Error("a relative root is not refused")
+	}
+	a, err := Of(root, "work", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range []string{"..", "x/y", ""} {
+		if _, err := a.Make(account); err == nil {
+			t.Errorf("an account %q is not refused", account)
+		}
+	}
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Guard("two"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a guard of an account not made says %v", err)
+	}
+	if _, err := a.Look("two"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a look at an account not made says %v", err)
+	}
+}
