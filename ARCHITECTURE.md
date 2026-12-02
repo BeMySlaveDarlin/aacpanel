@@ -466,6 +466,28 @@ The report names the server used, and neither path starts or stops the shared
 daemon. Recomputing the
 installer's hash alone would miss a change to codex's trust formula.
 
+agy runs hooks of its own protocol from `~/.gemini/config/hooks.json`: a
+payload in camelCase — `conversationId`, `cwd`, `lastUserInput`, `toolCall`
+with `run_command`'s `CommandLine` — and answers of its own words. The
+installer puts the hooks agy runs as well into a group of the panel's,
+`aacpanel`, each command marked with `AACP_HOOK_AGY=1` (INSTALL.md, S12b), and
+the dispatcher reads such a payload into claude's shape and says the reply in
+agy's: a refusal is `{"decision": "deny"}`, any other answer of `PreToolUse`
+is `{"decision": "allow"}` — agy's word that delegates to the next hook and the
+person's rules, never `auto_approve`, which would pass agy's question by; a
+held `Stop` is `{"decision": "continue"}` for one round, and the round after it
+comes with `continuationActive`, read as `stop_hook_active`; words for the
+model are a system message of `injectSteps`. `PreInvocation` comes before
+every call of the model and stands for `UserPromptSubmit` only at the first
+call after a new input of the person — the executor marks the last input of a
+conversation in the state directory — since agy keeps every injected step in
+the conversation. The stamp names the date, the load, the disks and the
+alarms: the snapshot keeps no context or limits of agy's. The background
+reminder goes by `fullyIdle`, background work present at successive stops,
+and the checklist nudge is not wired, for it finds a session's checklist and
+work by the files of claude's or codex's sessions. A holder of the stream
+serves no agy, so an agy hook answers wherever agy runs.
+
 **The heavy gate.** On a machine of many sessions their tests at once take
 more memory than it has, and the ceilings of memory kill a run without putting
 runs in order; the host's queue, `aacpanel-exec -heavy`, does. The kit's part
@@ -484,7 +506,9 @@ the input: `updatedInput` comes with an allow, which would pass the question
 of permission by, while a refusal reads the same to every version of claude.
 codex calls the hook before a command of its shell with the same payload —
 `tool_name` `Bash`, the command a string, `turn_id` besides — and takes the
-same `permissionDecision: deny`, so the part goes into codex homes as well.
+same `permissionDecision: deny`, so the part goes into codex homes as well;
+agy calls it before `run_command` and takes `{"decision": "deny"}`. Neither
+has `run_in_background`, and their refusal does not point at it.
 What the gate does not see — a heavy command inside a script of its own such as
 `./run.sh`, a build under `npm run build`, a run nested deeper than one shell —
 goes past the queue on purpose and is held by the ceilings of memory alone.

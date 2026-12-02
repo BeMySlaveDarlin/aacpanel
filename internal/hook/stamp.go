@@ -77,6 +77,10 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 	if home, codex := codexHome(state, fields); codex {
 		limits = lineCodexLimits(state, home)
 	}
+	// The snapshot keeps no limits of agy's account, and claude's are not its.
+	if fromAgy() {
+		limits = ""
+	}
 	lines := stampLines(state, id, limits, g, unsure, now)
 	// The role belongs to the main conversation. A payload naming a subagent
 	// must not mark it as told: that would keep it from the one it is for.

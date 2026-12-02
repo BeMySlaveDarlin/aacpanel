@@ -381,6 +381,9 @@ type kitHook struct {
 	State bool
 	// Codex is a hook codex runs as well, from the hooks.json of its home.
 	Codex bool
+	// Agy is the event of agy's a hook agy runs as well stands under, in the
+	// hooks.json of its home; none for a hook agy does not run.
+	Agy string
 }
 
 var kitHooks = []kitHook{
@@ -388,10 +391,10 @@ var kitHooks = []kitHook{
 	{Part: "relay", Event: "Stop", Hook: "turn", Timeout: 20},
 	{Part: "copies", Event: "PostToolUse", Matcher: "Artifact", Hook: "artifact-copy", Script: "deploy/claude/artifact-copy.py", Timeout: 10},
 	{Part: "nudge", Event: "Stop", Hook: "checklist-reminder", Script: "deploy/claude/checklist-reminder.py", Timeout: 20, Codex: true},
-	{Part: "stamp", Event: "UserPromptSubmit", Hook: "prompt-stamp", Script: "deploy/claude/prompt-stamp.py", Timeout: 5, State: true, Codex: true},
-	{Part: "background", Event: "Stop", Hook: "background-reminder", Script: "deploy/claude/background-reminder.py", Timeout: 5, State: true, Codex: true},
-	{Part: "heavy", Event: "PreToolUse", Matcher: "Bash", Hook: "heavy-gate", Timeout: 5, Codex: true},
-	{Part: "tools", Event: "SessionStart", Hook: "task-context", Timeout: 3, Codex: true},
+	{Part: "stamp", Event: "UserPromptSubmit", Hook: "prompt-stamp", Script: "deploy/claude/prompt-stamp.py", Timeout: 5, State: true, Codex: true, Agy: "PreInvocation"},
+	{Part: "background", Event: "Stop", Hook: "background-reminder", Script: "deploy/claude/background-reminder.py", Timeout: 5, State: true, Codex: true, Agy: "Stop"},
+	{Part: "heavy", Event: "PreToolUse", Matcher: "Bash", Hook: "heavy-gate", Timeout: 5, Codex: true, Agy: "PreToolUse"},
+	{Part: "tools", Event: "SessionStart", Hook: "task-context", Timeout: 3, Codex: true, Agy: "SessionStart"},
 }
 
 // retiredHooks are the hooks the kit must not wire. No part of the kit puts

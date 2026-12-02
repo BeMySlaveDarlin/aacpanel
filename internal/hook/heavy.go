@@ -65,8 +65,9 @@ func gateHeavy(_ string, payload []byte, _ time.Time) Reply {
 	why := "`" + name + "` is a heavy run, and heavy runs on this machine wait their turn in the host's queue. " +
 		"Run the same line through it; its output, exit code, directory and environment stay its own:\n\n" +
 		wrapped + "\n\nThe queue may hold it a while before it starts"
-	// turn_id is codex's: codex has no run_in_background to point at.
-	if p.Turn == "" {
+	// turn_id is codex's: codex has no run_in_background to point at, and
+	// neither has agy.
+	if p.Turn == "" && !fromAgy() {
 		why += "; give a long or waiting run run_in_background"
 	}
 	return Reply{Deny: why + "."}

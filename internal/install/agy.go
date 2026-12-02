@@ -2,6 +2,7 @@ package install
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"aacpanel/internal/contours"
+	"aacpanel/internal/hook"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/toolset"
 )
@@ -20,8 +23,8 @@ import (
 // ---- agy, as one of the agents ----
 
 // agyAgent is agy, Google's Antigravity CLI: the program its install script
-// puts in place, and in its home the panel's server and the allow rules of
-// the panel's tools. agy keeps its home in ~/.gemini and nothing moves it,
+// puts in place, and in its home the panel's server, the allow rules of the
+// panel's tools and the hooks of the kit agy runs. agy keeps its home in ~/.gemini and nothing moves it,
 // so a user has one home of agy, and it stands for the personal contour.
 type agyAgent struct{}
 
@@ -29,6 +32,7 @@ type agyAgent struct{}
 const (
 	AgyMCP   Kind = "agymcp"   // the panel's MCP server in agy's mcp_config.json; meta: created or orig=<copy>
 	AgyAllow Kind = "agyallow" // the allow rules of the panel's tools in agy's settings.json; meta: created or orig=<copy>
+	AgyHooks Kind = "agyhooks" // the panel's group of hooks in agy's hooks.json; meta: created or orig=<copy>
 )
 
 // agyStepID is the step that wires agy's home: the directories of the home
@@ -87,6 +91,9 @@ func (agyAgent) wired(s *Survey) bool {
 	if raw, err := s.m.ReadFile(agyMCPFile(home)); err == nil && agyHasServer(raw) {
 		return true
 	}
+	if raw, err := s.m.ReadFile(agyHooksFile(home)); err == nil && agyHasHooks(raw) {
+		return true
+	}
 	raw, err := s.m.ReadFile(agySettingsFile(home))
 	return err == nil && agyHasRules(raw)
 }
@@ -116,8 +123,9 @@ func (agyAgent) plan(s *Survey, at stage) []PlanRow {
 		return []PlanRow{planLine("agy, with Google's install script", TagNew)}
 	case at == stageWire:
 		return []PlanRow{
-			{Text: "In agy settings — " + s.Facts.Short(agyMCPFile(home)) + ", " + s.Facts.Short(agySettingsFile(home)), Head: true},
-			{Text: "  · MCP server · " + count(len(agyRules()), "allow rule")},
+			{Text: "In agy settings — " + s.Facts.Short(agyMCPFile(home)) + ", " + s.Facts.Short(agySettingsFile(home)) +
+				", " + s.Facts.Short(agyHooksFile(home)), Head: true},
+			{Text: "  · MCP server · " + count(len(agyRules()), "allow rule") + " · " + count(len(agyHooks(s.Has)), "hook")},
 		}
 	}
 	return nil
@@ -134,11 +142,18 @@ func (agyAgent) mind(s *Survey) []string {
 func (agyAgent) warnings(*Survey) []string { return nil }
 
 func (agyAgent) links(in *Install, _ *Run) []chainLink {
-	if miss := in.agyMiss(); miss != "" {
-		return []chainLink{broken("./install.sh wires agy again.", "agy tools: %s", miss)}
-	}
-	return []chainLink{pass("agy tools in %s: the server %s listed, %s allowed", in.short(agyHome(in.home())),
+	out := []chainLink{pass("agy tools in %s: the server %s listed, %s allowed", in.short(agyHome(in.home())),
 		mcp.ServerName, count(len(agyRules()), "tool"))}
+	if miss := in.agyMiss(AgyMCP, AgyAllow); miss != "" {
+		out[0] = broken("./install.sh wires agy again.", "agy tools: %s", miss)
+	}
+	switch hooks := len(agyHooks(in.wiring().has)); {
+	case in.agyMiss(AgyHooks) != "":
+		out = append(out, broken("./install.sh wires agy again.", "agy hooks: %s", in.agyMiss(AgyHooks)))
+	case hooks > 0:
+		out = append(out, pass("agy hooks in %s: %s of the kit", in.short(agyHooksFile(in.home())), count(hooks, "hook")))
+	}
+	return out
 }
 
 func (agyAgent) traces(in *Install) []trace {
@@ -150,6 +165,9 @@ func (agyAgent) traces(in *Install) []trace {
 	if raw, err := in.M.ReadFile(agySettingsFile(home)); err == nil && agyHasRules(raw) {
 		out = append(out, trace{AgyAllow, agySettingsFile(home), ""})
 	}
+	if raw, err := in.M.ReadFile(agyHooksFile(home)); err == nil && agyHasHooks(raw) {
+		out = append(out, trace{AgyHooks, agyHooksFile(home), ""})
+	}
 	return out
 }
 
@@ -160,14 +178,14 @@ func (agyAgent) contours(s *Survey) []contour {
 }
 
 func (agyAgent) undos() map[Kind]func(*Run, Entry) error {
-	return map[Kind]func(*Run, Entry) error{AgyMCP: undoAgyMCP, AgyAllow: undoAgyAllow}
+	return map[Kind]func(*Run, Entry) error{AgyMCP: undoAgyMCP, AgyAllow: undoAgyAllow, AgyHooks: undoAgyHooks}
 }
 
 // owns tells whether a line is of the wiring of agy's home, the directories
 // of the home the wiring made among them.
 func (agyAgent) owns(e Entry) bool {
 	switch Kind(e.Kind) {
-	case AgyMCP, AgyAllow:
+	case AgyMCP, AgyAllow, AgyHooks:
 		return true
 	case Dir:
 		return e.Step == agyStepID
@@ -183,14 +201,17 @@ func (agyAgent) removal(rm *Removal) []string {
 	for _, e := range rm.of(AgyAllow) {
 		out = append(out, rm.short(e.Target)+": the allow rules of the panel's tools taken out")
 	}
+	for _, e := range rm.of(AgyHooks) {
+		out = append(out, rm.short(e.Target)+": the hooks "+agyGroup+" taken out")
+	}
 	return out
 }
 
-// unwire takes the panel's server and rules out of agy's home, and then the
+// unwire takes the panel's server, rules and hooks out of agy's home, and then the
 // directories of the home the wiring made, the deepest first, once nothing
 // else lives in them: one agy has filled since is agy's.
 func (agyAgent) unwire(rm *Removal, r *Run) error {
-	if len(rm.of(AgyMCP, AgyAllow)) == 0 {
+	if len(rm.of(AgyMCP, AgyAllow, AgyHooks)) == 0 {
 		r.Say(Note, "the manifest holds no agy settings")
 		return nil
 	}
@@ -205,6 +226,12 @@ func (agyAgent) unwire(rm *Removal, r *Run) error {
 			return err
 		}
 		r.Say(Pass, "no allow rules of the panel's tools in "+rm.short(e.Target))
+	}
+	for _, e := range rm.of(AgyHooks) {
+		if err := undoAgyHooks(r, e); err != nil {
+			return err
+		}
+		r.Say(Pass, "no hooks "+agyGroup+" in "+rm.short(e.Target))
 	}
 	dirs := rm.of(Dir)
 	for i := len(dirs) - 1; i >= 0; i-- {
@@ -242,6 +269,8 @@ func agyMCPFile(home string) string { return filepath.Join(agyHome(home), "confi
 func agySettingsFile(home string) string {
 	return filepath.Join(agyHome(home), "antigravity-cli", "settings.json")
 }
+
+func agyHooksFile(home string) string { return filepath.Join(agyHome(home), "config", "hooks.json") }
 
 // agyRules are the allow rules of the panel's tools in agy's settings.
 func agyRules() []string {
@@ -443,6 +472,138 @@ func sameJSON(a, b []byte) bool {
 	return err == nil && bytes.Equal(encodeSettings(oa), encodeSettings(ob))
 }
 
+// ---- the hooks of agy ----
+
+// agy runs the hooks of config/hooks.json of its home: groups by their name,
+// each of events, an event a list of handlers {"type": "command", "command",
+// "timeout"} — and for PreToolUse a list of {"matcher": <a pattern of tool
+// names>, "hooks": [handlers]}. The wiring puts the hooks of the kit agy runs
+// into a group of the panel's own, aacpanel: its events are the panel's, put
+// in place as the kit has them, and the other keys of the group — enabled,
+// which the person may set false — and every other group stay as they are.
+// Each command carries hook.AgyEnv, which has the executor read agy's
+// protocol. The checklist nudge is not among them: it finds the checklist of
+// a session and the work since by the files of claude's or codex's sessions,
+// and agy keeps neither.
+
+// agyGroup is the name of the panel's group of hooks.
+const agyGroup = mcp.ServerName
+
+// agyMatchers are agy's tools by the tool of claude's a kit hook matches.
+var agyMatchers = map[string]string{"Bash": hook.AgyShell}
+
+// agyHooks are the hooks of the kit agy runs, of the parts has says are
+// checked.
+func agyHooks(has func(string) bool) []kitHook {
+	var out []kitHook
+	for _, h := range kitHooks {
+		if h.Agy != "" && has(h.Part) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// agyGroupOf is the panel's group as the wiring writes it.
+func agyGroupOf(w Wiring) *object {
+	group := &object{}
+	for _, h := range agyHooks(w.has) {
+		handler := &object{}
+		handler.set("type", "command")
+		handler.set("command", hook.AgyEnv+"=1 "+w.command(h))
+		handler.set("timeout", json.Number(strconv.Itoa(h.Timeout)))
+		var entry any = handler
+		if h.Matcher != "" {
+			matched := &object{}
+			matched.set("matcher", agyMatchers[h.Matcher])
+			matched.set("hooks", []any{handler})
+			entry = matched
+		}
+		list, _ := group.get(h.Agy)
+		entries, _ := list.([]any)
+		group.set(h.Agy, append(entries, entry))
+	}
+	return group
+}
+
+// agyHookEvents are agy's events the panel's group may hold.
+var agyHookEvents = []string{"SessionStart", "PreToolUse", "PreInvocation", "PostToolUse", "PostInvocation", "Stop"}
+
+// WireAgyHooks puts the panel's group of hooks into agy's hooks.json: the
+// events of the kit's hooks in, the events of none out, a group of nothing
+// out with them. A file that needs nothing comes back as it was; one that
+// does not parse, or holds the panel's group in another shape than an
+// object, is an error.
+func WireAgyHooks(raw []byte, w Wiring) ([]byte, bool, error) {
+	o, err := parseSettings(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	v, there := o.get(agyGroup)
+	group, ok := v.(*object)
+	if there && !ok {
+		return nil, false, fmt.Errorf("the hooks %s are not an object", agyGroup)
+	}
+	want := agyGroupOf(w)
+	changed := false
+	switch {
+	case !there && len(want.members) == 0:
+	case !there:
+		o.set(agyGroup, want)
+		changed = true
+	default:
+		for _, event := range agyHookEvents {
+			have, has := group.get(event)
+			wanted, wants := want.get(event)
+			switch {
+			case wants && (!has || !sameJSONValue(have, wanted)):
+				group.set(event, wanted)
+				changed = true
+			case !wants && has:
+				group.del(event)
+				changed = true
+			}
+		}
+		// A group left with nothing but whether it is enabled goes.
+		if !slices.ContainsFunc(group.members, func(m member) bool { return m.Key != "enabled" }) {
+			o.del(agyGroup)
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	return encodeSettings(o), true, nil
+}
+
+// UnwireAgyHooks takes the panel's group out of agy's hooks.json.
+func UnwireAgyHooks(raw []byte) ([]byte, bool, error) {
+	o, err := parseSettings(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	if _, there := o.get(agyGroup); !there {
+		return raw, false, nil
+	}
+	o.del(agyGroup)
+	return encodeSettings(o), true, nil
+}
+
+// agyHasHooks tells whether agy's hooks.json holds the panel's group.
+func agyHasHooks(raw []byte) bool {
+	o, err := parseSettings(raw)
+	if err != nil {
+		return false
+	}
+	_, there := o.get(agyGroup)
+	return there
+}
+
+// sameJSONValue tells whether two values of JSON read the same.
+func sameJSONValue(a, b any) bool {
+	return bytes.Equal(encodeSettings(&object{members: []member{{"v", a}}}), encodeSettings(&object{members: []member{{"v", b}}}))
+}
+
 // ---- the step ----
 
 // agyFile is a file of agy's home the wiring edits: the kind of its line,
@@ -455,24 +616,33 @@ type agyFile struct {
 }
 
 func (in *Install) agyFiles() []agyFile {
-	home, want := in.home(), in.mcpWant()
+	home, want, w := in.home(), in.mcpWant(), in.wiring()
 	return []agyFile{
 		{AgyMCP, agyMCPFile(home), "the server " + mcp.ServerName, func(raw []byte) ([]byte, bool, error) { return WireAgyServer(raw, want) }},
 		{AgyAllow, agySettingsFile(home), "the allow rules of the panel's tools", func(raw []byte) ([]byte, bool, error) { return WireAgyRules(raw, agyRules()) }},
+		{AgyHooks, agyHooksFile(home), "the hooks " + agyGroup, func(raw []byte) ([]byte, bool, error) { return WireAgyHooks(raw, w) }},
 	}
 }
 
-// agyMiss says what agy's home lacks of the wiring of this install, nothing
-// when it holds it all.
-func (in *Install) agyMiss() string {
+// agyMiss says what the files of agy's home of the kinds — all of them for
+// none — lack of the wiring of this install, nothing when they hold it all.
+// A file not there lacks nothing when the wiring puts nothing in it.
+func (in *Install) agyMiss(kinds ...Kind) string {
 	for _, f := range in.agyFiles() {
-		raw, err := in.M.ReadFile(f.path)
-		if err != nil {
-			return in.short(f.path) + " is not there"
+		if len(kinds) > 0 && !slices.Contains(kinds, f.kind) {
+			continue
 		}
-		if _, changed, err := f.wire(raw); err != nil {
+		raw, err := in.M.ReadFile(f.path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return in.short(f.path) + ": " + err.Error()
-		} else if changed {
+		}
+		_, changed, err := f.wire(raw)
+		switch {
+		case err != nil:
+			return in.short(f.path) + ": " + err.Error()
+		case changed && raw == nil:
+			return in.short(f.path) + " is not there"
+		case changed:
 			return in.short(f.path) + " holds no " + f.what + " of this install"
 		}
 	}
@@ -487,7 +657,8 @@ func (in *Install) agyStep() *Step {
 			if miss := in.agyMiss(); miss != "" {
 				return &Failed{Diagnosis: miss + " after the wiring", Fix: []string{"./install.sh wires agy again."}}
 			}
-			r.Say(Pass, fmt.Sprintf("%s · the server %s, %s allowed", in.short(agyHome(in.home())), mcp.ServerName, count(len(agyRules()), "tool")))
+			r.Say(Pass, fmt.Sprintf("%s · the server %s, %s allowed, %s", in.short(agyHome(in.home())), mcp.ServerName,
+				count(len(agyRules()), "tool"), count(len(agyHooks(in.wiring().has)), "hook")))
 			return nil
 		},
 		Undo: UndoKind,
@@ -551,6 +722,11 @@ func (in *Install) wireAgy(r *Run) error {
 // undoAgyMCP takes the panel's server out of agy's mcp_config.json.
 func undoAgyMCP(r *Run, e Entry) error {
 	return undoAgyFile(r, e, UnwireAgyServer, "the server "+mcp.ServerName)
+}
+
+// undoAgyHooks takes the panel's group of hooks out of agy's hooks.json.
+func undoAgyHooks(r *Run, e Entry) error {
+	return undoAgyFile(r, e, UnwireAgyHooks, "the hooks "+agyGroup)
 }
 
 // undoAgyAllow takes the allow rules of the panel's tools out of agy's

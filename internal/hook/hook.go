@@ -126,7 +126,9 @@ func RunWithGuide(args []string, in io.Reader, out, errs io.Writer, guide func(b
 		return 0
 	}
 	name := args[0]
-	if HeldEvent(name) != "" && os.Getenv(HeldEnv) == "1" && os.Getenv(PIDEnv) == "" {
+	// No holder serves agy: its hooks are answered here, wherever it runs.
+	agy := fromAgy()
+	if !agy && HeldEvent(name) != "" && os.Getenv(HeldEnv) == "1" && os.Getenv(PIDEnv) == "" {
 		return 0
 	}
 	h, ok := handlers[name]
@@ -140,7 +142,7 @@ func RunWithGuide(args []string, in io.Reader, out, errs io.Writer, guide func(b
 		}
 	}
 	event := h.Event
-	if len(args) > 1 {
+	if len(args) > 1 && !agy {
 		if args[1] != h.Event && !slices.Contains(h.Also, args[1]) {
 			fmt.Fprintf(errs, "aacpanel-exec hook %s: it does not answer %s\n", name, args[1])
 			return 0
@@ -155,6 +157,10 @@ func RunWithGuide(args []string, in io.Reader, out, errs io.Writer, guide func(b
 	payload, err := io.ReadAll(in)
 	if err != nil {
 		fmt.Fprintf(errs, "aacpanel-exec hook %s: the payload: %v\n", name, err)
+		return 0
+	}
+	if agy {
+		runAgy(name, h, payload, out, errs, time.Now())
 		return 0
 	}
 	if err := answer(out, event, h.Answer(event, payload, time.Now())); err != nil {

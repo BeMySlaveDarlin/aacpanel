@@ -116,12 +116,13 @@ func TestAgyGetsTheServerAndTheRules(t *testing.T) {
 		t.Errorf("settings.json is %v, %v: agy keeps it for its user alone", st.Mode(), err)
 	}
 	backup := filepath.Join(g.in.f().InstallDir, "backups", strings.ReplaceAll(strings.TrimPrefix(mcpFile, "/"), "/", "_")+".orig")
-	if want := []string{"agymcp " + mcpFile + " orig=" + backup, "dir " + filepath.Dir(settings) + " created", "agyallow " + settings + " created"}; !slices.Equal(g.lines(), want) {
+	if want := []string{"agymcp " + mcpFile + " orig=" + backup, "dir " + filepath.Dir(settings) + " created", "agyallow " + settings + " created",
+		"agyhooks " + agyHooksFile(g.home) + " created"}; !slices.Equal(g.lines(), want) {
 		t.Errorf("the manifest holds %q, want %q", g.lines(), want)
 	}
 
 	wired := []string{g.read(mcpFile), g.read(settings)}
-	if !g.already(g.step("agy")) || len(g.lines()) != 3 || g.read(mcpFile) != wired[0] || g.read(settings) != wired[1] {
+	if !g.already(g.step("agy")) || len(g.lines()) != 4 || g.read(mcpFile) != wired[0] || g.read(settings) != wired[1] {
 		t.Errorf("a second run changed the wiring: %q", g.lines())
 	}
 
@@ -135,8 +136,10 @@ func TestAgyGetsTheServerAndTheRules(t *testing.T) {
 	if raw, err := os.ReadFile(mcpFile); err != nil || len(raw) != 0 {
 		t.Errorf("mcp_config.json is %q, %v after uninstall, want empty as agy made it", raw, err)
 	}
-	if _, err := os.Stat(filepath.Dir(settings)); !os.IsNotExist(err) {
-		t.Errorf("what the installer made stays: %v", err)
+	for _, made := range []string{filepath.Dir(settings), agyHooksFile(g.home)} {
+		if _, err := os.Stat(made); !os.IsNotExist(err) {
+			t.Errorf("what the installer made stays: %v", err)
+		}
 	}
 }
 
@@ -274,15 +277,17 @@ func TestAgyIsThePersonalContourAndALinkOfTheCheck(t *testing.T) {
 		t.Errorf("with agy on PATH the plan minds %q", mind)
 	}
 
-	if links := (agyAgent{}).links(g.in, g.r); len(links) != 1 || links[0].mark != Stop {
+	if links := (agyAgent{}).links(g.in, g.r); len(links) != 2 || links[0].mark != Stop || links[1].mark != Stop {
 		t.Errorf("an unwired home holds the check: %+v", links)
 	}
 	if err := g.do(g.step("agy")); err != nil {
 		t.Fatal(err)
 	}
 	links := (agyAgent{}).links(g.in, g.r)
-	if want := "agy tools in ~/.gemini: the server aacpanel listed, " + count(len(toolset.CodexAllowed()), "tool") + " allowed"; len(links) != 1 || links[0].mark != Pass || links[0].text != want {
-		t.Errorf("the check says %+v, want %q", links, want)
+	want := []chainLink{pass("agy tools in ~/.gemini: the server aacpanel listed, %s allowed", count(len(toolset.CodexAllowed()), "tool")),
+		pass("agy hooks in ~/.gemini/config/hooks.json: %s of the kit", count(len(agyHooks(g.in.wiring().has)), "hook"))}
+	if len(agyHooks(g.in.wiring().has)) == 0 || !reflect.DeepEqual(links, want) {
+		t.Errorf("the check says %+v, want %+v", links, want)
 	}
 	if traces := g.in.traces(g.r); !slices.Contains(traces, trace{AgyMCP, agyMCPFile(g.home), ""}) || !slices.Contains(traces, trace{AgyAllow, agySettingsFile(g.home), ""}) {
 		t.Errorf("an install by hand of agy is not taken over: %v", traces)
@@ -315,5 +320,88 @@ func TestAWrapperOfAgyStays(t *testing.T) {
 	q := find(t, g.in.S, BlockY, "agy")
 	if len(q.Options) != 1 || q.Options[0].Value != "/opt/bin/agy-wrapper" || q.Options[0].Source != "current setting" {
 		t.Errorf("what starts agy is offered as %+v", q.Options)
+	}
+}
+
+// The person's hooks of agy, in agy's documented layout.
+const theirHooks = "{\n    \"my-linter-hook\": {\n        \"PostToolUse\": [{\"matcher\": \"run_command\", \"hooks\": [{\"type\": \"command\", \"command\": \"./scripts/lint.sh\", \"timeout\": 10}]}]\n    }\n}"
+
+// TestAgyHooksGoIntoTheirOwnGroup: the hooks of the kit agy runs go into the
+// panel's group of hooks.json, each on agy's event — the stamp before every
+// call of the model, the gate on run_command — and its command marked for
+// the executor to read agy's protocol; the checklist nudge, which agy cannot
+// serve, is not among them. The person's group stays as it was, a second run
+// changes nothing, and taking agy off gives the file back byte for byte.
+func TestAgyHooksGoIntoTheirOwnGroup(t *testing.T) {
+	g := agyRig(t, answer("--agents", "claude,agy"), answer("--kit", "+stamp,+background,+heavy,+nudge"),
+		homeFile(".gemini/config/hooks.json", theirHooks))
+	file := agyHooksFile(g.home)
+	if err := g.do(g.step("agy")); err != nil {
+		t.Fatal(err)
+	}
+	all := jsonOf(t, g.read(file))
+	if theirs := jsonOf(t, theirHooks)["my-linter-hook"]; !reflect.DeepEqual(all["my-linter-hook"], theirs) || len(all) != 2 {
+		t.Errorf("the groups are %v: the person's is not as it was", all)
+	}
+	group := all["aacpanel"].(map[string]any)
+	command := func(event string, matched bool) string {
+		entry := group[event].([]any)[0].(map[string]any)
+		if matched {
+			if entry["matcher"] != "run_command" {
+				t.Errorf("%s matches %v", event, entry["matcher"])
+			}
+			entry = entry["hooks"].([]any)[0].(map[string]any)
+		}
+		c, _ := entry["command"].(string)
+		return c
+	}
+	for event, h := range map[string]string{"PreInvocation": "prompt-stamp", "Stop": "background-reminder", "PreToolUse": "heavy-gate", "SessionStart": "task-context"} {
+		c := command(event, event == "PreToolUse")
+		if !strings.HasPrefix(c, "AACP_HOOK_AGY=1 ") || !strings.HasSuffix(c, g.in.execPath()+" hook "+h) {
+			t.Errorf("%s runs %q, want %s marked for agy", event, c, h)
+		}
+	}
+	if len(group) != 4 || strings.Contains(g.read(file), "checklist-reminder") {
+		t.Errorf("the panel's group is %v", group)
+	}
+	wired := g.read(file)
+	if !g.already(g.step("agy")) || g.read(file) != wired {
+		t.Error("a second run changed the hooks")
+	}
+
+	g.in.S.Set(find(t, g.in.S, BlockG, "agents"), "claude", "you")
+	if err := g.do(g.step("agy-off")); err != nil {
+		t.Fatal(err)
+	}
+	if g.read(file) != theirHooks {
+		t.Errorf("taken off, hooks.json is\n%s", g.read(file))
+	}
+}
+
+// TestAgyHooksFollowTheKit: a part of the kit left out takes its hook out of
+// the panel's group, the person's word on whether the group is enabled
+// stays, and a kit of no hook agy runs takes the group out.
+func TestAgyHooksFollowTheKit(t *testing.T) {
+	w := Wiring{Exec: "/home/u/bin/aacpanel-exec", Kit: []string{"tools", "stamp", "heavy", "background"}}
+	full, changed, err := WireAgyHooks(nil, w)
+	if err != nil || !changed {
+		t.Fatalf("%v, changed %v", err, changed)
+	}
+	o, _ := parseSettings(full)
+	o.child(agyGroup).set("enabled", false)
+	off := encodeSettings(o)
+
+	w.Kit = []string{"tools"}
+	out, changed, err := WireAgyHooks(off, w)
+	group := jsonOf(t, string(out))["aacpanel"].(map[string]any)
+	if err != nil || !changed || len(group) != 2 || group["enabled"] != false || group["SessionStart"] == nil {
+		t.Errorf("the group of tools alone is %v (%v)", group, err)
+	}
+	w.Kit = nil
+	if out, changed, err := WireAgyHooks(out, w); err != nil || !changed || strings.TrimSpace(string(out)) != "{}" {
+		t.Errorf("a kit of no hook agy runs leaves %q (%v)", out, err)
+	}
+	if out, changed, err := WireAgyHooks([]byte(`{"aacpanel": []}`), w); err == nil || changed || out != nil {
+		t.Error("a group of another shape is edited")
 	}
 }

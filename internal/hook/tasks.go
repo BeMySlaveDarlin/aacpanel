@@ -34,7 +34,9 @@ func taskContextWithGuide(payload []byte, guide func(bool) string) Reply {
 	if registry {
 		parts = append(parts, taskRegistryContext(out))
 	}
-	if _, codex := codexHome(nil, p); !codex && guide != nil {
+	// The guide speaks of claude's tools; codex and agy are told of the
+	// panel's tools by its server.
+	if _, codex := codexHome(nil, p); !codex && !fromAgy() && guide != nil {
 		parts = append(parts, "## Panel tools\n\n"+guide(registry))
 	}
 	return Reply{Context: strings.Join(parts, "\n\n")}

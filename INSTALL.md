@@ -50,8 +50,10 @@ hooks codex runs as well in the `hooks.json` of every codex home, their trust
 and the panel's MCP server with the approvals of its tools in its
 `config.toml`, and the user units `aacpanel-codex-update.timer` and
 `aacpanel-codex-update.service`, which update the standalone codex every six
-hours. With agy: the panel's MCP server in `~/.gemini/config/mcp_config.json`
-and the allow rules of its tools in `~/.gemini/antigravity-cli/settings.json`.
+hours. With agy: the panel's MCP server in `~/.gemini/config/mcp_config.json`,
+the allow rules of its tools in `~/.gemini/antigravity-cli/settings.json`, and
+the hooks agy runs as well in a group of the panel's in
+`~/.gemini/config/hooks.json`.
 An agent no longer chosen on a later run is taken off the same way uninstall
 takes it.
 
@@ -562,8 +564,10 @@ and asks the person before every call of a tool of a server unless an allow
 rule of `~/.gemini/antigravity-cli/settings.json` lets it run. The installer
 puts the server there and the rules `mcp(aacpanel/<tool>)` of the tools codex
 approves (S12b). `/mcp` in agy shows the server as agy reads it, and
-`/permissions` the rules. The installer gives agy no hooks, and the panel does
-not start agy sessions.
+`/permissions` the rules. The hooks of the kit agy runs as well — the task
+context, the prompt stamp, the background reminder and the heavy gate — go
+into the group `aacpanel` of `~/.gemini/config/hooks.json`, and `/hooks` in agy
+lists them. The panel does not start agy sessions.
 
 **`./install.sh check [--session]`** walks the chain the panel works through, a
 line a link: `/healthz` on the panel's address and on the local listener, the
@@ -571,7 +575,7 @@ age of the collector's snapshot, `aacpanel-exec -list`, the executor's socket an
 whether the panel reaches it, the database under the application role, the
 containers, both units and linger, the socket of the questions, the wiring of
 every chosen agent — claude in every account, the hooks and the server of
-every codex home, the server and the allow rules in agy's home — the
+every codex home, the server, the allow rules and the hooks in agy's home — the
 contours on the map, the tailnet node when there
 is one, and the timer of the docker cleanup when the kit holds it — a warning,
 not a break, when it is off. `--session` opens the test session
@@ -948,11 +952,11 @@ hand.
 | Panel tools | always | the MCP server `aacpanel` with allow rules for the checklist, the role, publishing and deleting a brief, the call to the person, the notepad of secrets, requests, readiness and the session's own close, the list, the stop and the log of its observers, and its alarms — a letter, opening a session and starting an observer still ask, and so does the restart without Self-restart; `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` in the `env` of the settings, so that a session started by hand keeps the server's word whole; in every codex home, the server and the approval of the same tools (S12a); in agy's home, the server and the allow rules of the same tools (S12b); answered briefs of the directory are named at the handshake |
 | Page copies | yes | the `PostToolUse` hook on `Artifact`, `aacpanel-exec hook artifact-copy` |
 | Context cap | on the project map | the service coordinates saving and restarting; no hook is installed |
-| Checklist nudge | yes | the `Stop` hook, `aacpanel-exec hook checklist-reminder` |
+| Checklist nudge | yes | the `Stop` hook, `aacpanel-exec hook checklist-reminder`; not in agy's home, whose sessions it cannot read (S12b) |
 | Self-restart | yes | the allow rule `mcp__aacpanel__session_restart` |
-| Prompt stamp | yes | the `UserPromptSubmit` hook, `aacpanel-exec hook prompt-stamp`, and the marks of the role it told `<state>/role-*.state`, swept on each prompt once untouched for seven days. After a restart, a resume or a reopen the session's role reaches the model only through the stamp: claude keeps the word of the server a conversation started with |
-| Background work | no | the `Stop` hook, `aacpanel-exec hook background-reminder`, and its marks in `<state>/background-reminder/` |
-| Heavy-run queue | no | the `PreToolUse` hook on `Bash`, `aacpanel-exec hook heavy-gate`: a test or a build run outside the host's queue is refused, with the same line through `aacpanel-exec -heavy` to run instead; in every codex home as well (S12a) |
+| Prompt stamp | yes | the `UserPromptSubmit` hook, `aacpanel-exec hook prompt-stamp`, and the marks of the role it told `<state>/role-*.state`, swept on each prompt once untouched for seven days. After a restart, a resume or a reopen the session's role reaches the model only through the stamp: claude keeps the word of the server a conversation started with; in agy's home on `PreInvocation`, once a new input (S12b) |
+| Background work | no | the `Stop` hook, `aacpanel-exec hook background-reminder`, and its marks in `<state>/background-reminder/`; in agy's home as well (S12b) |
+| Heavy-run queue | no | the `PreToolUse` hook on `Bash`, `aacpanel-exec hook heavy-gate`: a test or a build run outside the host's queue is refused, with the same line through `aacpanel-exec -heavy` to run instead; in every codex home as well (S12a), and in agy's home on `run_command` (S12b) |
 | Docker cleanup | no | the weekly timer `aacpanel-docker-gc.timer` and its service, user units: S8a; left out over an install that has them, they go |
 | Tailscale, Home network TLS, Own domain | no | the ways in, with the questions of the next block |
 | Test database | no | S10a |
@@ -1894,7 +1898,7 @@ line — with the line named.
   there since; a `hooks.json` or a `config.toml` the installer made and that
   holds nothing else goes.
 
-## S12b. `agy` — Antigravity tools
+## S12b. `agy` — Antigravity tools and hooks
 
 Only with agy chosen. agy keeps its home in `~/.gemini`, one for the user, and
 nothing moves it. It reads the MCP servers of every project from
@@ -1927,23 +1931,58 @@ you (`0600`), as agy writes it. A file that does not parse, or holds
 stops the step, and neither file is written. The directories of the home the
 step makes are its own.
 
-- **Done when** `mcp_config.json` holds the server and `settings.json` the
-  rules, as above.
-- **Check.** Verify and `./install.sh check` read both files. Signing in cannot
+agy runs hooks from `~/.gemini/config/hooks.json`: groups by their name, each
+of events, with a protocol of agy's own. The installer puts the hooks of the
+kit agy runs as well into a group of the panel's, `aacpanel`, in the same form
+— `SessionStart`, `PreInvocation` and `Stop` a list of handlers, `PreToolUse` a
+list of `{"matcher", "hooks"}`:
+
+| Part | Event | Matcher | Command | Timeout |
+|---|---|---|---|---|
+| Prompt stamp | `PreInvocation` | — | `AACP_HOOK_AGY=1 <home>/bin/aacpanel-exec hook prompt-stamp` | 5 |
+| Background work | `Stop` | — | `AACP_HOOK_AGY=1 <home>/bin/aacpanel-exec hook background-reminder` | 5 |
+| Heavy-run queue | `PreToolUse` | `run_command` | `AACP_HOOK_AGY=1 <home>/bin/aacpanel-exec hook heavy-gate` | 5 |
+| Task context | `SessionStart` | — | `AACP_HOOK_AGY=1 <home>/bin/aacpanel-exec hook task-context` | 3 |
+
+each for its part of the kit, with `AACP_STATE_DIR=<state>` after the mark for
+the stamp and the reminder where the state directory is not the default.
+`AACP_HOOK_AGY=1` has the executor read agy's payload and answer in agy's
+words: the gate refuses with `{"decision": "deny"}` and otherwise answers
+`{"decision": "allow"}`, which agy documents as delegating to the next hook or
+its default policy, so your rules and agy's own questions stand; a `Stop` held
+is `{"decision": "continue"}` for one round; words for the model go as a system
+message of `injectSteps`. `PreInvocation` comes before every call of the model,
+and the stamp is said once a new input: the last input of a conversation is
+marked in `<state>/stamp-input-<conversation>.state`, swept with the stamp's
+files. The stamp names the date, the load, the disks and the alarms — the
+snapshot keeps no context or limits of agy's. The background reminder goes by
+agy's `fullyIdle`: background work present at successive stops for an hour is
+named once in two hours, by no task, with `manage_task` to review it. The
+checklist nudge is not there: it finds the checklist of a session and the work
+since by the files of claude's or codex's sessions, and agy keeps neither. The
+question relay and page copies hook tools of claude's. The rest of the group
+— `enabled`, which you may set to `false` — and every other group stay as they
+are; a group of no hook goes.
+
+- **Done when** `mcp_config.json` holds the server, `settings.json` the rules
+  and `hooks.json` the group, as above.
+- **Check.** Verify and `./install.sh check` read the three files. Signing in cannot
   be checked: agy keeps its sign-in in the system's keyring, and only a request
   to its model tells — the plan says that agy signs in on its first start.
 
   ```bash
   jq '.mcpServers.aacpanel' ~/.gemini/config/mcp_config.json
   jq '[.permissions.allow[] | select(startswith("mcp(aacpanel/"))] | length' ~/.gemini/antigravity-cli/settings.json
+  jq '.aacpanel | keys' ~/.gemini/config/hooks.json
   ./install.sh check
   ```
 
-- **Manifest.** `agy	agymcp	<home>/.gemini/config/mcp_config.json	orig=<copy>`
-  and `agy	agyallow	<home>/.gemini/antigravity-cli/settings.json	orig=<copy>`,
-  `created` for a file that was not there, and `agy	dir	<dir>	created` for a
-  directory of the home the step made. Uninstall, and a run that leaves agy out,
-  take the server and the rules out, whatever agy wrote there since; a file
+- **Manifest.** `agy	agymcp	<home>/.gemini/config/mcp_config.json	orig=<copy>`,
+  `agy	agyallow	<home>/.gemini/antigravity-cli/settings.json	orig=<copy>`
+  and `agy	agyhooks	<home>/.gemini/config/hooks.json	orig=<copy>`, `created`
+  for a file that was not there, and `agy	dir	<dir>	created` for a directory
+  of the home the step made. Uninstall, and a run that leaves agy out, take the
+  server, the rules and the group out, whatever agy wrote there since; a file
   that, without them, reads as it read before the installer gets the copy kept
   aside back byte for byte, a file the installer made that holds nothing else
   goes, and so does a directory it made once nothing else lives in it.
@@ -2100,7 +2139,8 @@ missing MCP server fails to connect at every session start.
    `[mcp_servers.aacpanel.…]` table under it. In agy's home: the server
    `aacpanel` of `~/.gemini/config/mcp_config.json` and the rules
    `mcp(aacpanel/…)` of `permissions.allow` in
-   `~/.gemini/antigravity-cli/settings.json`.
+   `~/.gemini/antigravity-cli/settings.json`, and the group `aacpanel` of
+   `~/.gemini/config/hooks.json`.
    Then `claude mcp remove aacpanel -s user` in every account that has the
    server, or each session there starts with a server that fails to connect.
 2. The units and the executor:

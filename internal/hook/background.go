@@ -80,6 +80,9 @@ func remindBackground(_ string, payload []byte, now time.Time) Reply {
 		if _, codex := codexHome(nil, fields); codex {
 			return remindCodexBackground(fields, now)
 		}
+		if fromAgy() {
+			return remindAgyBackground(fields, now)
+		}
 	}
 	return Reply{Context: remind(p, now, marksDir())}
 }
