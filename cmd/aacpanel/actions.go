@@ -663,7 +663,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 				want.Launch = launch
 				params["agent"] = agent
 			}
-			if err := helperStart(want, body.Params); err != nil {
+			if err := helperStart(want, body.Params, params); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}

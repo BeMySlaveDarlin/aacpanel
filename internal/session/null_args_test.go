@@ -118,7 +118,7 @@ func TestMCPOpenNullOptionsKeepClaudeAndRoleSemantics(t *testing.T) {
 				t.Errorf("an empty role did not clear the role: %v", asked[2])
 			}
 			said, failed = callThroughMCP(t, tool, []byte(`{"dir":"/srv/proj/lab","agent":"claude","model":null,"effort":null,"sandbox":null,"writableRoots":[]}`))
-			if !failed || !strings.Contains(said, "model, effort, sandbox and writableRoots are Codex options") || len(p.calls()) != 3 {
+			if !failed || !strings.Contains(said, "sandbox and writableRoots are Codex options") || len(p.calls()) != 3 {
 				t.Fatalf("explicit empty roots were not refused: %q (error %v), panel calls %v", said, failed, p.calls())
 			}
 		})

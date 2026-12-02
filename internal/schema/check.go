@@ -43,6 +43,32 @@ func Check(level Level, launch map[string]any) []Problem {
 	return out
 }
 
+// CheckClaudeStart says why claude would not take what a call gives it for
+// one start. The model and the effort lie over the project's launch for that
+// start alone, so they are held to what the map holds a project's own values
+// to; the sandbox and the writable roots are codex's, and claude has neither.
+func CheckClaudeStart(start action.CodexLaunch) error {
+	if start.Sandbox != "" || start.WritableRoots != nil {
+		return fmt.Errorf("sandbox and writableRoots are Codex options: claude takes only model and effort")
+	}
+	launch := map[string]any{}
+	if start.Model != "" {
+		launch["model"] = start.Model
+	}
+	if start.Effort != "" {
+		launch["effort"] = start.Effort
+	}
+	problems := Check(LevelProject, launch)
+	if len(problems) == 0 {
+		return nil
+	}
+	why := "for claude, " + problems[0].Key + " " + problems[0].Why
+	if p, _ := Find(problems[0].Key); p.Help != "" {
+		why += " (" + p.Help + ")"
+	}
+	return fmt.Errorf("%s", why)
+}
+
 func checkOne(level Level, key string, value any) string {
 	if why, ok := Retire(key); ok {
 		return "retired: " + why

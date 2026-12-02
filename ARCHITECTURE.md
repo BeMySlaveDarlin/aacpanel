@@ -3580,8 +3580,12 @@ under the project's session name unless one is given; a live session of that nam
 project holds is refused rather than looked up by the name, since the panel
 would know neither the account to open it in nor its launch parameters, and
 the answer names the contour, so the session can tell its person which account
-the new one spends. The calling session names itself, and the new one is shown
-as its child while the caller is a live or sleeping session. With
+the new one spends. A model and an effort the call gives lie over the launch
+for that start alone, read for the agent it names or else the map's: claude's
+are held to what the map holds its own values to, the sandbox and the writable
+roots are codex's alone, and a restart brings claude back with the map's. The
+calling session names itself, and the new one is shown as its child while the
+caller is a live or sleeping session. With
 `resume` it asks for `session.resume` of a closed claude conversation instead:
 the conversation goes on where it ran, with the launch of the map, under the name it ran under
 unless one is given and under the caller by the same rule — so a session that
