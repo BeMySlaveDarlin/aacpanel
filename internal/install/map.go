@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -152,6 +153,9 @@ func (v mapView) holds(path string) bool {
 // mapAnswered tells whether the answers say anything of the map: a run that
 // kept the settings leaves the map as it is.
 func (in *Install) mapAnswered() bool {
+	if _, ok := in.S.Value("group"); ok {
+		return true
+	}
 	for _, dir := range in.accounts() {
 		if _, ok := in.S.Value("contour:" + dir); ok {
 			return true
@@ -160,7 +164,21 @@ func (in *Install) mapAnswered() bool {
 	return false
 }
 
-func (in *Install) contourName(dir string) string { return in.S.valueOr("contour:"+dir, "") }
+// mapContours are the contours the answers put on the map: one for each
+// home of every agent the run serves, and one for the homes of one name —
+// a codex home and the claude account it pairs with.
+func (s *Survey) mapContours() []contour {
+	var out []contour
+	for _, a := range s.inRun() {
+		for _, c := range a.contours(s) {
+			if c.Name == "" || slices.ContainsFunc(out, func(o contour) bool { return o.Name == c.Name }) {
+				continue
+			}
+			out = append(out, c)
+		}
+	}
+	return out
+}
 
 // localOff tells whether .env turns the local listener off: an empty value
 // does, a missing key keeps the default.
@@ -182,18 +200,17 @@ func (in *Install) mapMissing(v mapView) []string {
 // mapMissing is what the answers want on the map and it does not hold: the
 // contours, and the group with its projects.
 func (s *Survey) mapMissing(v mapView) (contours, group []string) {
-	accounts := split(s.valueOr("accounts", ""))
-	name := func(dir string) string { return s.valueOr("contour:"+dir, "") }
-	for _, dir := range accounts {
-		if v.contourOf(dir, name(dir)) == nil {
-			contours = append(contours, "contour "+name(dir))
+	all := s.mapContours()
+	for _, c := range all {
+		if v.contourOf(c.ConfigDir, c.Name) == nil {
+			contours = append(contours, "contour "+c.Name)
 		}
 	}
 	g := s.valueOr("group", "")
-	if g == "" || len(accounts) == 0 {
+	if g == "" || len(all) == 0 {
 		return contours, nil
 	}
-	first := v.contourOf(accounts[0], name(accounts[0]))
+	first := v.contourOf(all[0].ConfigDir, all[0].Name)
 	if first == nil || first.group(g) == nil {
 		group = append(group, "group "+g)
 	}
@@ -242,36 +259,39 @@ func (in *Install) mapStep() *Step {
 			if err != nil {
 				return err
 			}
-			accounts := in.accounts()
-			ids := make([]int, len(accounts))
-			for i, dir := range accounts {
-				name := in.contourName(dir)
-				if c := v.contourOf(dir, name); c != nil {
+			all := in.S.mapContours()
+			ids := make([]int, len(all))
+			for i, ct := range all {
+				if c := v.contourOf(ct.ConfigDir, ct.Name); c != nil {
 					ids[i] = c.ID
 					r.Say(Pass, fmt.Sprintf("contour %s · on the map already", c.Name))
 					continue
 				}
-				if err := r.Record(Profile, "contour "+name, "created"); err != nil {
+				if err := r.Record(Profile, "contour "+ct.Name, "created"); err != nil {
 					return err
 				}
 				var made struct {
 					Profile mapContour `json:"profile"`
 				}
-				body := map[string]any{"name": name, "configDir": dir,
-					"launch": map[string]any{"transport": in.S.valueOr("transport", "stream")}}
+				body := map[string]any{"name": ct.Name, "configDir": ct.ConfigDir}
+				said := fmt.Sprintf("contour %s · %s", ct.Name, in.short(ct.Dir))
+				if ct.Transport != "" {
+					body["launch"] = map[string]any{"transport": ct.Transport}
+					said += " · sessions " + ct.Transport
+				}
 				if err := in.call(r, http.MethodPost, "/api/profiles", body, &made); err != nil {
-					return mapFailed("the contour "+name+" of "+in.short(dir)+" was not made", err,
-						"A contour of that name stands for another account: pass --contour "+in.short(dir)+"=<name>, or rename it on the Profiles screen.")
+					return mapFailed("the contour "+ct.Name+" of "+in.short(ct.Dir)+" was not made", err,
+						"A contour of that name stands for another account: pass --contour "+in.short(ct.Dir)+"=<name>, or rename it on the Profiles screen.")
 				}
 				ids[i] = made.Profile.ID
-				r.Say(Pass, fmt.Sprintf("contour %s · %s · sessions %s", name, in.short(dir), in.S.valueOr("transport", "stream")))
+				r.Say(Pass, said)
 			}
 			group := in.S.valueOr("group", "")
-			if group == "" || len(accounts) == 0 {
+			if group == "" || len(all) == 0 {
 				return nil
 			}
 			var gid int
-			first := v.contourOf(accounts[0], in.contourName(accounts[0]))
+			first := v.contourOf(all[0].ConfigDir, all[0].Name)
 			if first != nil && first.group(group) != nil {
 				gid = first.group(group).ID
 			} else {

@@ -2,6 +2,7 @@ package install
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -69,6 +70,7 @@ type Question struct {
 	Options []Option
 	Own     string // the label of the line for a value of one's own; empty — none
 	Skip    string // Many: a row that answers with the locked options alone
+	Least   string // Many: the refusal of an answer that picks nothing; empty — nothing is an answer
 
 	// Flag answers the question on the command line. For is the account a
 	// question of several alike is about: the flag then takes dir=value, or
@@ -134,8 +136,35 @@ func (r *Run) Flagged(q Question) (string, bool) {
 	return "", false
 }
 
-// Unasked is the stop of a question with nobody to ask it.
+// answers tells whether the command line answers any of the flags, for
+// one account or for all.
+func (r *Run) answers(flags ...string) bool {
+	for k := range r.Answers {
+		name, _, _ := strings.Cut(k, " ")
+		if slices.Contains(flags, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// Unasked is the stop of a question with nobody to ask it. A choice of
+// several with nothing to take for granted names each flag that answers it.
 func Unasked(q Question) error {
+	if q.Form == Many && q.Required && len(q.Values) > 0 {
+		ready := make([]string, len(q.Values))
+		for i, v := range q.Values {
+			ready[i] = q.Flag + " " + v
+		}
+		if len(q.Values) > 1 {
+			ready = append(ready, q.Flag+" "+strings.Join(q.Values, ","))
+		}
+		pass := ready[0]
+		if n := len(ready); n > 1 {
+			pass = strings.Join(ready[:n-1], ", ") + " or " + ready[n-1]
+		}
+		return fmt.Errorf("stop: nothing on this machine answers %q, and there is no terminal to ask; pass %s", q.Prompt, pass)
+	}
 	takes := "<value>"
 	if len(q.Values) > 0 {
 		takes = strings.Join(q.Values, "|")

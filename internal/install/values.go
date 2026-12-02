@@ -229,10 +229,10 @@ func (s *Survey) Mind() []string {
 	if want, asked := s.Token(); asked && !want {
 		out = append(out, "A phone cannot sign in over the home network: without a domain or Tailscale the passkeys live at localhost, and there is no token.")
 	}
-	for _, a := range agents {
+	for _, a := range s.inRun() {
 		out = append(out, a.mind(s)...)
 	}
-	for _, a := range agents {
+	for _, a := range s.inRun() {
 		out = append(out, a.warnings(s)...)
 	}
 	return out

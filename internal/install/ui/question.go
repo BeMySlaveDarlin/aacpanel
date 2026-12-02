@@ -41,6 +41,9 @@ type Question struct {
 	Own string
 	// Skip is a Multi row that answers with nothing but the locked options.
 	Skip string
+	// Least refuses a Multi answer that picks nothing, with its words; empty
+	// takes nothing as an answer.
+	Least string
 
 	Placeholder string             // Text, Secret: what an empty field shows
 	Check       func(string) error // Text, Secret and the own line: refuses a value

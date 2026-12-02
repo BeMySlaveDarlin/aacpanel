@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -256,6 +257,10 @@ func (b *Block) pick(i int) Outcome {
 			for j := range a.Picks {
 				a.Picks[j] = q.Options[j].Locked
 			}
+		}
+		if q.Least != "" && !slices.Contains(a.Picks, true) {
+			b.err[i] = q.Least
+			return Open
 		}
 	case Text, Secret:
 		if !b.accept(i, typed) {

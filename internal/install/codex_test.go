@@ -358,7 +358,7 @@ func TestATrustWrittenInAnotherFormIsLeftAlone(t *testing.T) {
 func TestTheCodexStepWiresEveryHomeAndTheUndoTakesItOut(t *testing.T) {
 	srv := codextest.New(t)
 	t.Setenv("TMPDIR", srv.Home)
-	g := newRig(t)
+	g := newRig(t, answer("--codex-home", srv.Home))
 	g.m.Disk = srv.Home
 	g.in.S.was.host = map[string]string{contours.CodexHomesEnv: srv.Home}
 	home := srv.Home
@@ -409,7 +409,7 @@ func TestTheCodexStepWiresEveryHomeAndTheUndoTakesItOut(t *testing.T) {
 func TestTheCodexCheckAsksTheDaemonAboutTrust(t *testing.T) {
 	srv := codextest.New(t)
 	t.Setenv("TMPDIR", srv.Home)
-	g := newRig(t, answer("--kit", "+stamp"))
+	g := newRig(t, answer("--kit", "+stamp"), answer("--codex-home", srv.Home))
 	g.m.Disk = srv.Home
 	g.in.S.was.host = map[string]string{contours.CodexHomesEnv: srv.Home}
 	g.chainUp()
@@ -475,7 +475,7 @@ func codexHookListing(home, executor, state, trust string, enabled, stamp bool, 
 }
 
 func TestTheCodexCheckStartsAProgramWithoutADaemon(t *testing.T) {
-	g := newRig(t, answer("--kit", "+stamp"))
+	g := newRig(t, answer("--kit", "+stamp"), answer("--agents", "claude,codex"))
 	home := filepath.Join(g.home, ".codex")
 	program := filepath.Join(home, "packages", "standalone", "current", "bin", "codex")
 	if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
@@ -776,7 +776,7 @@ func TestAServerInAnotherFormIsLeftAlone(t *testing.T) {
 func codexStepRig(t *testing.T) (*rig, string) {
 	srv := codextest.New(t)
 	t.Setenv("TMPDIR", srv.Home)
-	g := newRig(t)
+	g := newRig(t, answer("--codex-home", srv.Home))
 	g.m.Disk = srv.Home
 	g.in.S.was.host = map[string]string{contours.CodexHomesEnv: srv.Home}
 	srv.Hooks(codexHookListing(srv.Home, g.in.execPath(), g.in.state(), "trusted", true, g.in.S.Has("stamp")))

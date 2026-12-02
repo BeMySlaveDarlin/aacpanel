@@ -94,6 +94,9 @@ type Finding struct {
 	// itself. The check leaves the decision to the run: now it stops with
 	// the command, and a run that asks turns it into a question.
 	Missing *Missing
+	// Agent is the agent a line is about. Its program missing, or a stop of
+	// its own, matters only to a run that chooses the agent.
+	Agent string
 }
 
 // Missing is a program the panel needs and the machine lacks.
@@ -209,7 +212,7 @@ func (c *checker) account(clone string) {
 		}
 	}
 	if c.m.Euid() == 0 {
-		c.add(Stop, "stop: run the installer as the user whose claude sessions the panel will manage, not as root: "+
+		c.add(Stop, "stop: run the installer as the user whose agent sessions the panel will manage, not as root: "+
 			"the executor refuses to run as root. As that user: ./install.sh")
 	}
 }

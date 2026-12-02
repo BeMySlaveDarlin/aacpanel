@@ -600,7 +600,7 @@ func TestUninstallTakesBackTheManifestInItsOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := g.uninstall(rm, "remove", "--user", "u", "--state", g.state, "--linger")
-	if want := []string{"Claude settings", "Your units", "The executor", "The stack", "Root part", "Data and the installer's cache"}; !slices.Equal(began, want) {
+	if want := []string{"Agent settings", "Your units", "The executor", "The stack", "Root part", "Data and the installer's cache"}; !slices.Equal(began, want) {
 		t.Errorf("the parts began %q, want %q", began, want)
 	}
 	ran := g.m.Ran

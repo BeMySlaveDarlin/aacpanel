@@ -24,6 +24,7 @@
 │   state /var/lib/aacpanel (recommended) · projects under ~/code (found)      │
 │   windows konsole (found on PATH) on :0 (from the user manager), opened on   │
 │   start · locale en_US.UTF-8 ($LANG, and in locale -a)                       │
+│   agents claude, codex (found on this machine)                               │
 │   claude ~/.local/bin/claude (command -v claude) · sessions on the stream    │
 │   (recommended)                                                              │
 │   accounts ~/.claude (found)                                                 │

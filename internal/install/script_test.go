@@ -337,7 +337,7 @@ func TestInstallScriptRefusesRoot(t *testing.T) {
 	}
 	repo := clonedWith(t, "module aacpanel\n\ngo 1.26.0\n")
 	r := runScript(t, repo, filepath.Join(t.TempDir(), "cache"), "http://127.0.0.1:1", bin+":"+os.Getenv("PATH"), "plan")
-	want := "stop: run the installer as the user whose claude sessions the panel will manage, not as root: the executor refuses to run as root. As that user: ./install.sh\n"
+	want := "stop: run the installer as the user whose agent sessions the panel will manage, not as root: the executor refuses to run as root. As that user: ./install.sh\n"
 	if r.status != 1 || r.stderr != want {
 		t.Errorf("status %d, stderr:\n%s", r.status, r.stderr)
 	}

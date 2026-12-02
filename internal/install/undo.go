@@ -15,7 +15,7 @@ import (
 // deleting it is the person's choice at uninstall.
 const (
 	File     Kind = "file"     // a file; meta: created, orig=<backup>, replaced, data, sha=
-	Pkg      Kind = "pkg"      // an apt package, or claude by its native installer (meta native); never removed, only named
+	Pkg      Kind = "pkg"      // an apt package, or an agent by its vendor's installer (meta native); never removed, only named
 	Group    Kind = "group"    // "docker <user>"; never taken back, only named
 	Linger   Kind = "linger"   // linger of the user, turned on by the installer
 	SysUnit  Kind = "sysunit"  // the collector's unit in /etc/systemd/system
@@ -97,18 +97,20 @@ func undoPkg(r *Run, e Entry) error {
 }
 
 // pkgHow is how the installer put a program on the machine, and pkgRemove
-// the command that takes it away: apt's, or what Anthropic's documentation
-// gives for its native installer.
+// the command that takes it away: apt's, or the vendor's installer of an
+// agent, as the agent knows it.
 func pkgHow(e Entry) string {
-	if metaHas(e.Meta, "native") {
-		return "with Anthropic's native installer"
+	if a, ok := agentNamed(e.Target); ok && metaHas(e.Meta, "native") {
+		how, _ := a.native()
+		return how
 	}
 	return "with apt"
 }
 
 func pkgRemove(e Entry) string {
-	if metaHas(e.Meta, "native") {
-		return "rm -f ~/.local/bin/claude && rm -rf ~/.local/share/claude"
+	if a, ok := agentNamed(e.Target); ok && metaHas(e.Meta, "native") {
+		_, remove := a.native()
+		return remove
 	}
 	return "sudo apt remove " + e.Target
 }

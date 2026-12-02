@@ -52,7 +52,7 @@ func newAsking(s *install.Survey, b install.BlockID, title string, qs []install.
 // screen reads an empty value as none.
 func toUI(q install.Question) ui.Question {
 	u := ui.Question{ID: q.ID, Tab: q.Tab, Prompt: q.Prompt, Note: q.Note, Own: q.Own, Skip: q.Skip,
-		Check: q.Check, Hidden: q.Moot}
+		Least: q.Least, Check: q.Check, Hidden: q.Moot}
 	switch q.Form {
 	case install.Many:
 		u.Kind = ui.Multi

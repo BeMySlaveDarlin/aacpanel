@@ -72,7 +72,7 @@ func (in *Install) traces(r *Run) []trace {
 	if _, err := r.Exec(Cmd{Argv: in.docker("inspect", testDBName), Quiet: true, Limit: time.Minute}); err == nil {
 		out = append(out, trace{TestDB, testDBName, ""})
 	}
-	for _, a := range agents {
+	for _, a := range in.S.inRun() {
 		out = append(out, a.traces(in)...)
 	}
 	return out

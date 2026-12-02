@@ -177,7 +177,7 @@ func (rm *Removal) Plan() []PlanRow {
 	for _, a := range agents {
 		wired = append(wired, a.removal(rm)...)
 	}
-	add("Claude settings — first, while the executor of their hooks is there", wired...)
+	add("Agent settings — first, while the executor of their hooks is there", wired...)
 	var units []string
 	for _, e := range rm.of(UserUnit) {
 		units = append(units, filepath.Base(e.Target)+": disabled and its file removed")
@@ -314,7 +314,7 @@ func (rm *Removal) RootArgs() ([]string, bool) {
 // after them, and the installer's directory last of all.
 func (rm *Removal) Steps() []*Step {
 	return []*Step{
-		{ID: "u-claude", Title: "Claude settings", Apply: rm.unwire},
+		{ID: "u-agents", Title: "Agent settings", Apply: rm.unwire},
 		{ID: "u-units", Title: "Your units", Apply: rm.units},
 		{ID: "u-files", Title: "The executor", Apply: rm.files},
 		{ID: "u-docker", Title: "The stack", Apply: rm.docker},
@@ -397,11 +397,6 @@ func (rm *Removal) rootLeft() string {
 func (rm *Removal) unwire(r *Run) error {
 	for _, a := range agents {
 		if err := a.unwire(rm, r); err != nil {
-			return err
-		}
-	}
-	for _, a := range agents {
-		if err := a.tidy(rm, r); err != nil {
 			return err
 		}
 	}

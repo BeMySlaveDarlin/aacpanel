@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"aacpanel/internal/codex"
@@ -38,11 +39,69 @@ const (
 	CodexMCP Kind = "codexmcp" // the panel's MCP server in config.toml of a codex home, with the approvals of its tools; meta: config=, created or the copy
 )
 
+func (codexAgent) name() string { return "codex" }
+
 // The check finds codex by the answer to its question, not by a line of
 // its own.
 func (codexAgent) inspect(*checker) {}
 
-func (codexAgent) prerequisite(*Survey, Missing) (Question, bool) { return Question{}, false }
+func (codexAgent) program(s *Survey) string { return s.codexCommand().Value }
+
+// native takes away what OpenAI's install script puts in place: its links
+// in ~/.local/bin and the releases under ~/.codex. OpenAI documents no
+// removal; the script's own layout is what this follows.
+func (codexAgent) native() (how, remove string) {
+	return "with OpenAI's install script",
+		"rm -f ~/.local/bin/codex ~/.local/bin/codex-code-mode-host && rm -rf ~/.codex/packages/standalone"
+}
+
+// missing is codex where neither the earlier install, the environment,
+// PATH nor OpenAI's install script names a program.
+func (codexAgent) missing(s *Survey) (Missing, bool) {
+	if s.codexCommand().Value != "" {
+		return Missing{}, false
+	}
+	m := Missing{Name: "codex", Why: "the panel starts and watches codex sessions", Command: codexNativeCommand}
+	_, curl := s.m.LookPath("curl")
+	_, wget := s.m.LookPath("wget")
+	if curl != nil && wget != nil {
+		// The install script downloads codex with one of them.
+		m.Needs = []string{"curl"}
+		m.Command = "sudo apt install curl && " + codexNativeCommand
+	}
+	return m, true
+}
+
+func (codexAgent) prerequisite(s *Survey, m Missing) Question {
+	note := "The panel starts and watches codex sessions. OpenAI's install script puts codex into ~/.codex and links it from ~/.local/bin as you, without root, and checks the download against its published sums."
+	label := "Yes — as you, no root needed"
+	if len(m.Needs) > 0 {
+		label = "Yes — as you; " + strings.Join(m.Needs, " ") + " with apt, in the root step"
+		note += " It downloads codex with curl or wget, and the machine has neither: the root step installs curl."
+	}
+	return prerequisite(m, "codex is not installed. Install it with OpenAI's install script?", note, label)
+}
+
+// wired tells whether a home the earlier install named carries the
+// panel's hooks or its server.
+func (codexAgent) wired(s *Survey) bool {
+	for _, home := range s.codexHomesThere(s.codexHomesNamed()) {
+		if config, err := s.m.ReadFile(codexConfigFile(home)); err == nil && codexHasServer(config) {
+			return true
+		}
+		if hooks, err := s.m.ReadFile(codexHooksFile(home)); err == nil {
+			if o, err := parseSettings(hooks); err == nil &&
+				slices.ContainsFunc(codexPlaces(o, codexHooksFile(home)), func(p codexPlace) bool { return p.Ours }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (codexAgent) flagged(r *Run) bool {
+	return r.answers("--codex", "--codex-home", "--install-codex")
+}
 
 func (codexAgent) blocks() []agentBlock {
 	return []agentBlock{{ID: BlockX, Title: "Codex", Asks: []string{"codex", "codexhomes"}}}
@@ -52,9 +111,10 @@ func (codexAgent) questions(s *Survey, _ BlockID) []Question { return s.codex() 
 
 func (codexAgent) steps(in *Install, at stage) []*Step {
 	switch {
+	case at == stageInstall && in.S.installsCodex():
+		return []*Step{in.codexInstallStep()}
 	case at == stageUnits:
-		// The update timer goes on every machine, whether a home is wired
-		// or not.
+		// The update timer goes with codex, whether a home is wired or not.
 		return []*Step{in.codexTimerStep()}
 	case at == stageWire && len(in.codexHomes()) > 0:
 		return []*Step{in.codexStep()}
@@ -65,6 +125,11 @@ func (codexAgent) steps(in *Install, at stage) []*Step {
 func (codexAgent) plan(s *Survey, at stage) []PlanRow {
 	f := s.Facts
 	switch at {
+	case stageInstall:
+		if s.installsCodex() {
+			return []PlanRow{planLine("codex, with OpenAI's install script", TagNew)}
+		}
+		return nil
 	case stageUnits:
 		return []PlanRow{planLine("aacpanel-codex-update.timer, every six hours",
 			s.tagOf(filepath.Join(f.Account.Home, ".config", "systemd", "user", "aacpanel-codex-update.timer")))}
@@ -117,8 +182,31 @@ func (codexAgent) traces(in *Install) []trace {
 	return out
 }
 
+// contours are the homes, each the contour of its own name: a home and a
+// claude account of one name are one contour.
+func (codexAgent) contours(s *Survey) []contour {
+	var out []contour
+	for _, home := range s.codexHomesChosen() {
+		out = append(out, contour{Dir: home, Name: contours.NameOfCodexHome(home)})
+	}
+	return out
+}
+
 func (codexAgent) undos() map[Kind]func(*Run, Entry) error {
 	return map[Kind]func(*Run, Entry) error{Codex: undoCodex, CodexMCP: undoCodexMCP}
+}
+
+// owns tells whether a line is of the homes' wiring or of the update timer.
+func (codexAgent) owns(e Entry) bool {
+	switch Kind(e.Kind) {
+	case Codex, CodexMCP:
+		return true
+	case Enabled:
+		return e.Target == "user "+codexTimer
+	case UserUnit:
+		return filepath.Base(e.Target) == codexService || filepath.Base(e.Target) == codexTimer
+	}
+	return false
 }
 
 func (codexAgent) removal(rm *Removal) []string {
@@ -133,6 +221,10 @@ func (codexAgent) removal(rm *Removal) []string {
 }
 
 func (codexAgent) unwire(rm *Removal, r *Run) error {
+	if len(rm.of(Codex, CodexMCP)) == 0 {
+		r.Say(Note, "the manifest holds no codex settings")
+		return nil
+	}
 	for _, e := range rm.of(Codex) {
 		if err := undoCodex(r, e); err != nil {
 			return err
@@ -147,8 +239,6 @@ func (codexAgent) unwire(rm *Removal, r *Run) error {
 	}
 	return nil
 }
-
-func (codexAgent) tidy(*Removal, *Run) error { return nil }
 
 // ---- the hooks of codex ----
 
@@ -1003,8 +1093,9 @@ func tomlKey(parts []string) string {
 
 func (s *Survey) codex() []Question {
 	cmd := s.codexCommand()
-	if cmd.Value == "" && len(s.codexHomesThere(s.codexHomesNamed())) == 0 {
-		return nil
+	if cmd.Value == "" && s.installsCodex() {
+		native := NativeCodex(s.Facts.Account.Home)
+		cmd = Option{Value: native, Source: "the install script", Detail: "Where OpenAI's install script links it."}
 	}
 	q := Question{
 		ID: "codex", Tab: "codex", Prompt: "What starts codex?", Form: One,
@@ -1039,6 +1130,9 @@ func (s *Survey) codexHomesQuestion() Question {
 		q.Options[i].Detail = ""
 		if len(s.codexHomesThere([]string{o.Value})) == 0 {
 			q.Options[i].Detail = "not there yet: codex makes it on its first start"
+			if s.installsCodex() && o.Value == personal {
+				q.Options[i].Detail = "not there yet: the install of codex makes it"
+			}
 		}
 	}
 	return q
@@ -1078,7 +1172,26 @@ func (in *Install) codexHomes() []string {
 }
 
 func (s *Survey) codexHomes() []string {
-	return s.codexHomesThere(s.codexHomesChosen())
+	there := s.codexHomesThere(s.codexHomesChosen())
+	if !s.installsCodex() {
+		return there
+	}
+	// The install script makes ~/.codex, codex's own home, and the run that
+	// installs codex wires it after.
+	personal := filepath.Join(s.Facts.Account.Home, ".codex")
+	var out []string
+	for _, d := range s.codexHomesChosen() {
+		if slices.Contains(there, d) || d == personal {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// installsCodex tells whether the run installs codex: chosen, missing, and
+// the answer is to install it.
+func (s *Survey) installsCodex() bool {
+	return s.uses(codexAgent{}) && s.valueOr("pkg:codex", "") == yes && s.codexCommand().Value == ""
 }
 
 // codexHomesNamed are the homes host.env lists, or ~/.codex, codex's own,
@@ -1428,8 +1541,99 @@ func undoCodex(r *Run, e Entry) error {
 	return writeKeeping(path, hooksOut)
 }
 
+// The units that keep codex updated.
+const (
+	codexService = "aacpanel-codex-update.service"
+	codexTimer   = "aacpanel-codex-update.timer"
+)
+
 func (in *Install) codexTimerStep() *Step {
-	return in.timerStep("codex-timer", "Codex update timer", "aacpanel-codex-update.service", "aacpanel-codex-update.timer", "every six hours: update and check the protocol")
+	return in.timerStep("codex-timer", "Codex update timer", codexService, codexTimer, "every six hours: update and check the protocol")
+}
+
+// ---- codex itself, when the machine has none ----
+
+// CodexInstaller is OpenAI's install script of codex, as the README of
+// openai/codex gives it. It downloads the release of this machine's platform,
+// checks it against the sums the release publishes and sets it up as the
+// user, never as root: the releases under $CODEX_HOME/packages/standalone,
+// ~/.codex without it, and the command linked from ~/.local/bin. Where
+// ~/.local/bin is not on PATH, it adds it there in the profile of the shell.
+const CodexInstaller = "https://chatgpt.com/codex/install.sh"
+
+// codexNativeCommand is the install as a person types it.
+const codexNativeCommand = "curl -fsSL " + CodexInstaller + " | sh"
+
+// NativeCodex is where OpenAI's install script links codex under a home
+// directory.
+func NativeCodex(home string) string { return filepath.Join(home, ".local", "bin", "codex") }
+
+// codex is what starts codex: the answer, or where the install script
+// links it.
+func (in *Install) codex() string {
+	return in.S.valueOr("codex", NativeCodex(in.home()))
+}
+
+// codexVersion is what codex answers to --version where the install
+// expects it, and whether it answered.
+func (in *Install) codexVersion(r *Run) (string, bool) {
+	out, err := r.Exec(Cmd{Argv: []string{in.codex(), "--version"}, Limit: 30 * time.Second})
+	if err != nil {
+		return "", false
+	}
+	if f := strings.Fields(out); len(f) > 0 {
+		return f[len(f)-1], true
+	}
+	return "", true
+}
+
+func (in *Install) codexInstallStep() *Step {
+	return &Step{ID: "codex-install", Title: "Install codex",
+		Done: func(r *Run) (bool, error) {
+			_, ok := in.codexVersion(r)
+			return ok, nil
+		},
+		Apply: func(r *Run) error {
+			status, body, err := in.M.Fetch(CodexInstaller)
+			switch {
+			case err != nil:
+				return &Failed{Diagnosis: CodexInstaller + " did not download: " + firstLine(err.Error()),
+					Fix: []string{"Check the network or a proxy (HTTPS_PROXY) and run ./install.sh again."}}
+			case status != 200 || !bytes.HasPrefix(body, []byte("#!")):
+				return &Failed{Diagnosis: fmt.Sprintf("%s gave no installer script (status %d)", CodexInstaller, status),
+					Fix: []string{codexNativeCommand + " by hand says more."}}
+			}
+			// A program the installer puts on the machine is recorded as the
+			// packages of apt are: uninstall names it and leaves it.
+			if err := r.Once(Pkg, "codex", "by-installer native"); err != nil {
+				return err
+			}
+			script := filepath.Join(in.f().InstallDir, "codex-install.sh")
+			if err := writeFile(script, body, 0o600); err != nil {
+				return err
+			}
+			defer os.Remove(script)
+			// The script asks before it starts codex and before it takes away
+			// a codex of npm; nobody answers it here. CODEX_HOME of the
+			// installer's own would put the releases in another home.
+			if _, err := r.Exec(Cmd{Argv: []string{"sh", script}, Env: []string{"CODEX_NON_INTERACTIVE=1"},
+				Unset: []string{"CODEX_HOME"}, Limit: 15 * time.Minute}); err != nil {
+				return fail("OpenAI's install script did not install codex", err,
+					"The lines above are its own; "+codexNativeCommand+" runs it by hand, and ./install.sh goes on after it.")
+			}
+			return nil
+		},
+		Verify: func(r *Run) error {
+			v, ok := in.codexVersion(r)
+			if !ok {
+				return &Failed{Diagnosis: in.short(in.codex()) + " --version does not answer after the install script",
+					Fix: []string{"The install script links codex from ~/.local/bin; the answer to \"What starts codex?\" names " + in.short(in.codex()) + "."}}
+			}
+			r.Say(Pass, "codex "+v+" · "+in.short(in.codex()))
+			return nil
+		},
+		Undo: UndoKind,
+	}
 }
 
 // codexHooks is how many hooks the kit wires into codex: the question relay

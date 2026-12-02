@@ -66,7 +66,7 @@ func TestAMachineOfTheProfileGoesThrough(t *testing.T) {
 func TestRootIsRefused(t *testing.T) {
 	m := healthy()
 	m.EUID = 0
-	says(t, Inspect(m, clone), "✗ stop: run the installer as the user whose claude sessions the panel will manage, "+
+	says(t, Inspect(m, clone), "✗ stop: run the installer as the user whose agent sessions the panel will manage, "+
 		"not as root: the executor refuses to run as root. As that user: ./install.sh")
 }
 

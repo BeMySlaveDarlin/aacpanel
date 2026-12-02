@@ -169,53 +169,53 @@ func TestCodexCommandComesFromTheMachineAndKeepsTheSavedChoice(t *testing.T) {
 	}
 }
 
-func TestCodexIsAskedOnlyWithAHomeOrAProgram(t *testing.T) {
+// TestCodexIsAskedOnlyWhenChosen: a machine without a program of codex does
+// not suggest it, whatever homes it has, and asks nothing of it; chosen,
+// codex is installed where OpenAI's script links it, and its homes are
+// asked.
+func TestCodexIsAskedOnlyWhenChosen(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		set   func(*fake)
-		ask   bool
 		homes string
 	}{
-		{"absent", func(*fake) {}, false, ""},
-		{"not executable", func(m *fake) { m.Stats[home+"/.local/bin/codex"] = Stat{Mode: 0o644} }, false, ""},
-		{"directory", func(m *fake) { m.Stats[home+"/.local/bin/codex"] = Stat{Mode: fs.ModeDir | 0o755} }, false, ""},
-		{"personal home", func(m *fake) { m.Stats[home+"/.codex"] = Stat{Mode: fs.ModeDir | 0o700} }, true, home + "/.codex"},
+		{"absent", func(*fake) {}, home + "/.codex"},
+		{"not executable", func(m *fake) { m.Stats[home+"/.local/bin/codex"] = Stat{Mode: 0o644} }, home + "/.codex"},
+		{"directory", func(m *fake) { m.Stats[home+"/.local/bin/codex"] = Stat{Mode: fs.ModeDir | 0o755} }, home + "/.codex"},
+		{"personal home", func(m *fake) { m.Stats[home+"/.codex"] = Stat{Mode: fs.ModeDir | 0o700} }, home + "/.codex"},
 		{"configured home", func(m *fake) {
 			m.Files[DefaultStateDir+"/host.env"] = contours.CodexHomesEnv + "=/srv/codex-work\n"
 			m.Stats["/srv/codex-work"] = Stat{Mode: fs.ModeDir | 0o700}
-		}, true, "/srv/codex-work"},
+		}, "/srv/codex-work"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := desktop()
 			c.set(m)
 			s := survey(m, &Run{Yes: true})
+			answerAll(t, s)
+			if got := ids(s.Questions(BlockX)); len(got) > 0 {
+				t.Fatalf("codex not chosen asks %v", got)
+			}
+			if _, ok := s.Value("codex"); ok || strings.Contains(planText(s), "codex ") {
+				t.Fatal("a machine without codex answered its question")
+			}
+			for _, v := range s.HostEnv() {
+				if v.Key == "AACP_CODEX" {
+					t.Fatal("a machine without codex writes its command")
+				}
+			}
+
+			s = survey(m, &Run{Yes: true, Answers: map[string]string{"--agents": "claude,codex"}})
+			answerAll(t, s)
+			if g, _ := s.Value("pkg:codex"); g.Value != yes {
+				t.Fatalf("codex chosen and missing is not installed: %+v", g)
+			}
 			qs := s.Questions(BlockX)
-			if got := ids(qs); c.ask != slices.Equal(got, []string{"codex", "codexhomes"}) || !c.ask && len(qs) > 0 {
-				t.Fatalf("codex questions: %v, want them: %v", got, c.ask)
+			if got := ids(qs); !slices.Equal(got, []string{"codex", "codexhomes"}) {
+				t.Fatalf("codex chosen asks %v", got)
 			}
-			if c.ask && qs[1].Default != c.homes {
-				t.Fatalf("the homes suggested are %q, want %q", qs[1].Default, c.homes)
-			}
-			if c.ask {
-				if !qs[0].Required || qs[0].Default != "" {
-					t.Fatalf("a home without a program invented an answer: %+v", qs[0])
-				}
-				if open, err := s.Settle(BlockX); err != nil || len(open) != 1 {
-					t.Fatalf("a missing program did not leave a question: %v, %v", ids(open), err)
-				}
-				if _, err := s.Answer(qs[0]); err == nil || !strings.Contains(err.Error(), "--codex") {
-					t.Fatalf("a missing program was not explained to a plain run: %v", err)
-				}
-			} else {
-				answerAll(t, s)
-				if _, ok := s.Value("codex"); ok || strings.Contains(planText(s), "codex ") {
-					t.Fatal("a machine without codex answered its question")
-				}
-				for _, v := range s.HostEnv() {
-					if v.Key == "AACP_CODEX" {
-						t.Fatal("a machine without codex writes its command")
-					}
-				}
+			if qs[0].Default != NativeCodex(home) || qs[1].Default != c.homes {
+				t.Fatalf("codex chosen suggests %q in %q", qs[0].Default, qs[1].Default)
 			}
 		})
 	}
@@ -359,7 +359,6 @@ func TestTheCursorStandsOnTheEarlierAnswerOnlyWhenItsKeyIsThere(t *testing.T) {
 // flag stands for a question that is gone.
 func TestEveryQuestionHasAFlag(t *testing.T) {
 	m := desktop()
-	m.Path["codex"] = "/usr/bin/codex"
 	noClaude(m)
 	for _, name := range []string{"tmux", "docker"} {
 		delete(m.Path, name)
@@ -369,7 +368,7 @@ func TestEveryQuestionHasAFlag(t *testing.T) {
 	m.Files[clone+"/.env"] = "AACP_RP_ID=old.example.org\nAACP_DB_PASSWORD=x\n"
 	r := &Run{Answers: map[string]string{
 		"--kit": "+tailscale,+lan,+domain", "--more": yes, "--domain": "panel.example.org",
-		"--account": home + "/.claude," + home + "/.claude-work",
+		"--account": home + "/.claude," + home + "/.claude-work", "--agents": "claude,codex",
 	}}
 	s := survey(m, r)
 	s.Keep(Given{Value: "review"})
@@ -395,7 +394,7 @@ func TestEveryQuestionHasAFlag(t *testing.T) {
 			s.Set(q, q.Default, "test")
 		}
 	}
-	for _, id := range []string{"pkg:tmux", "pkg:claude", "pkg:docker", "login:" + home + "/.claude-work",
+	for _, id := range []string{"agents", "pkg:tmux", "pkg:claude", "pkg:codex", "pkg:docker", "login:" + home + "/.claude-work",
 		"codexhomes", "tskey", "lancert", "domain", "bind", "passkey", "term", "probes", "contour:" + home + "/.claude-work", "projects"} {
 		if _, ok := s.given[id]; !ok {
 			t.Errorf("the walk never met %s: the test no longer covers every question", id)

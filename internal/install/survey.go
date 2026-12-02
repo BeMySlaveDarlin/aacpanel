@@ -29,7 +29,10 @@ type Survey struct {
 
 	keep  string // the answer to "Keep the current settings?"; empty on a fresh install
 	given map[string]Given
-	found map[string][]ProjectDir // the projects under a list of roots, by the list
+	// blocked are the stops the check found of an agent's own, by its name:
+	// they stop a run that chooses it.
+	blocked map[string]string
+	found   map[string][]ProjectDir // the projects under a list of roots, by the list
 }
 
 // Given is an answer and where it came from: the flag, the person, the
@@ -58,10 +61,14 @@ func NewSurvey(m Machine, in Inspection, r *Run, now time.Time) *Survey {
 	if r == nil {
 		r = &Run{}
 	}
-	s := &Survey{Facts: in.Facts, m: m, run: r, now: now, given: map[string]Given{}, found: map[string][]ProjectDir{}}
+	s := &Survey{Facts: in.Facts, m: m, run: r, now: now, given: map[string]Given{}, found: map[string][]ProjectDir{},
+		blocked: map[string]string{}}
 	for _, f := range in.Findings {
-		if f.Missing != nil {
+		switch {
+		case f.Missing != nil:
 			s.missing = append(s.missing, *f.Missing)
+		case f.Agent != "" && (f.Mark == Stop || f.Mark == Warn):
+			s.blocked[f.Agent] = f.Text
 		}
 	}
 	s.was = readEarlier(m, in.Facts)
@@ -354,6 +361,8 @@ func (s *Survey) fromFlag(q Question, raw string) (string, error) {
 	switch {
 	case q.ID == "kit":
 		return kitFlag(raw, q.Default)
+	case q.ID == "agents":
+		return agentsFlag(raw)
 	case q.Form == Secret:
 		key, err := s.m.ReadFile(Expand(raw, s.Facts.Account.Home))
 		if err != nil {
@@ -434,6 +443,8 @@ func blockOf(id string) BlockID {
 		return BlockA
 	case "terminal", "auto", "display", "locale":
 		return BlockB
+	case "agents":
+		return BlockG
 	case "kit":
 		return BlockK
 	case "tlsdomain", "tlsemail", "tlsstate", "tlsprovider", "tlshook", "tlszone", "tlstoken", "tskey", "tsname", "lanaddr", "lancert", "domain", "bind", "passkey", "token", "term":
@@ -450,14 +461,34 @@ func blockOf(id string) BlockID {
 }
 
 // Refused is the stop of a run whose person declined a program the panel
-// cannot do without: the command that installs it by hand.
+// cannot do without: the command that installs it by hand. A run with no
+// agent, or with one the check found cannot run, stops as well.
 func (s *Survey) Refused() error {
-	for _, m := range s.missing {
+	for _, m := range s.lacking() {
 		if s.valueOr("pkg:"+m.Name, yes) == no {
 			return fmt.Errorf("%s", m.Stop())
 		}
 	}
-	return nil
+	return s.agentRefused()
+}
+
+// lacking are the programs the run needs and the machine lacks: what the
+// check found missing, an agent's program only when the run serves the
+// agent, and after them the program of an agent the check does not look
+// for.
+func (s *Survey) lacking() []Missing {
+	var out []Missing
+	for _, m := range s.missing {
+		if a, agent := agentNamed(m.Name); !agent || s.uses(a) {
+			out = append(out, m)
+		}
+	}
+	for _, a := range s.inRun() {
+		if m, ok := a.missing(s); ok && !slices.ContainsFunc(out, func(o Missing) bool { return o.Name == m.Name }) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // Value is the answer to the question id, and whether it has one.
@@ -538,14 +569,22 @@ func (s *Survey) projects() []ProjectDir {
 }
 
 // Offered is the check as a run that asks sees it: a program the installer
-// can put on the machine is no stop there but a question of block P.
+// can put on the machine is no stop there but a question of block P, and
+// an agent missing or unfit stops nothing until it is chosen.
 func Offered(in Inspection) Inspection {
 	out := in
 	out.Findings = make([]Finding, len(in.Findings))
 	for i, f := range in.Findings {
-		if f.Missing != nil {
+		switch {
+		case f.Missing != nil && f.Agent != "":
+			f.Mark = Note
+			f.Text = fmt.Sprintf("%s is not on this machine: the installer puts it in place if it is among the agents you choose.", f.Agent)
+		case f.Missing != nil:
 			f.Mark = Warn
 			f.Text = fmt.Sprintf("%s is missing: %s. The installer offers to install it.", f.Missing.Name, f.Missing.Why)
+		case f.Agent != "" && f.Mark == Stop:
+			// It stops the run only once the agent is chosen.
+			f.Mark = Warn
 		}
 		out.Findings[i] = f
 	}

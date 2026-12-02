@@ -3,6 +3,7 @@ package install
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -109,16 +110,22 @@ func (s *Survey) tagOf(path string) string {
 // packages are what apt installs in the root step.
 func (s *Survey) packages() []string {
 	var out []string
-	for _, m := range s.missing {
+	for _, m := range s.lacking() {
 		if s.valueOr("pkg:"+m.Name, "") != yes {
 			continue
 		}
 		// An agent installs as the person, with its own installer; what
-		// that installer lacks comes with apt all the same.
-		if _, agent := s.agentPrerequisite(m); !agent {
-			out = append(out, strings.Fields(strings.TrimPrefix(m.Command, "sudo apt install "))...)
+		// that installer lacks comes with apt all the same, once for
+		// every agent that lacks it.
+		var pkgs []string
+		if _, agent := agentNamed(m.Name); !agent {
+			pkgs = strings.Fields(strings.TrimPrefix(m.Command, "sudo apt install "))
 		}
-		out = append(out, m.Needs...)
+		for _, p := range append(pkgs, m.Needs...) {
+			if !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
 	}
 	if s.managedTLS() {
 		if _, err := s.m.LookPath("lego"); err != nil {
@@ -154,8 +161,8 @@ func (s *Survey) mapRows() []PlanRow {
 		return []PlanRow{{Text: "  · map: left as it is"}}
 	}
 	var names []string
-	for _, dir := range split(s.valueOr("accounts", "")) {
-		names = append(names, s.valueOr("contour:"+dir, "")+" ("+s.Facts.Short(dir)+")")
+	for _, c := range s.mapContours() {
+		names = append(names, c.Name+" ("+s.Facts.Short(c.Dir)+")")
 	}
 	line := "map: contour " + strings.Join(names, ", ")
 	if len(names) > 1 {
@@ -223,7 +230,8 @@ func (s *Survey) values() []string {
 		}
 		add("no windows: sessions live in tmux only ("+why+")", s.shown("locale", "locale "))
 	}
-	for _, a := range agents {
+	add(s.shown("agents", "agents "))
+	for _, a := range s.inRun() {
 		for _, parts := range a.values(s) {
 			add(parts...)
 		}

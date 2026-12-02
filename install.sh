@@ -150,7 +150,7 @@ download() {
 
 main() {
 	if [ "$(id -u)" = 0 ]; then
-		stop "run the installer as the user whose claude sessions the panel will manage, not as root: the executor refuses to run as root. As that user: ./install.sh"
+		stop "run the installer as the user whose agent sessions the panel will manage, not as root: the executor refuses to run as root. As that user: ./install.sh"
 	fi
 	# Read from a pipe, the script has no file of its own; saved by itself,
 	# it has no clone around it. Either way the clone comes first.

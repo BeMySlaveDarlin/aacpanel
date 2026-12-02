@@ -88,9 +88,10 @@ func (s *screen) collect(text string, after ...tea.Cmd) tea.Cmd {
 // TestEnterAllTheWay counts the keys of the default path of a fresh machine
 // with graphics and one account: Enter on every question, on the Submit of
 // every block of more than one question, and on the plan. The blocks are
-// This machine (4 and Submit), Session windows (4 and Submit), Claude (3 and
-// Submit), the kit, More settings, the Map (3 and Submit) and the plan: 21.
-// The plan of the installer counts 19 for the same path with the root step
+// the Agents, This machine (4 and Submit), Session windows (4 and Submit),
+// Claude (3 and Submit), the kit, More settings, the Map (3 and Submit) and
+// the plan: 22.
+// The plan of the installer counts 20 for the same path with the root step
 // and the test session, which plan does not reach, and without the four
 // Submits. A change of the number changes the plan with it.
 func TestEnterAllTheWay(t *testing.T) {
@@ -100,8 +101,8 @@ func TestEnterAllTheWay(t *testing.T) {
 		s.send(press("enter"))
 		keys++
 	}
-	if keys != 21 || s.m.status != 0 {
-		t.Errorf("the default path took %d keys and ended with %d, want 21 and 0; the feed:\n%s", keys, s.m.status, ui.Strip(strings.Join(s.feed, "\n")))
+	if keys != 22 || s.m.status != 0 {
+		t.Errorf("the default path took %d keys and ended with %d, want 22 and 0; the feed:\n%s", keys, s.m.status, ui.Strip(strings.Join(s.feed, "\n")))
 	}
 	feed := ui.Strip(strings.Join(s.feed, "\n"))
 	for _, want := range []string{"What does the panel call this machine? → lab", "Which display do the windows open on? → :0",
@@ -270,7 +271,7 @@ func TestPlainStopsAtAQuestionNoFlagAnswers(t *testing.T) {
 	var out bytes.Buffer
 	status := planPlain(PlanOptions{Theme: ui.NewTheme(false), Out: &out, Inspect: fresh, Survey: surveyOn(desktop(), &install.Run{})})
 	said := strings.Join(strings.Fields(out.String()), " ")
-	if status != 1 || !strings.Contains(said, `stop: no terminal to ask "What does the panel call this machine?"; pass --host <value> or --yes`) {
+	if status != 1 || !strings.Contains(said, `stop: no terminal to ask "Which agents do you use?"; pass --agents claude|codex or --yes`) {
 		t.Errorf("status %d:\n%s", status, out.String())
 	}
 }
@@ -312,8 +313,12 @@ func TestReviewStandsOnTheEarlierAnswers(t *testing.T) {
 	m, in := earlier()
 	s := asked(m, &install.Run{}, in, 80)
 	s.send(press("2"))
-	if s.m.ask == nil || s.m.ask.block != install.BlockA {
+	if s.m.ask == nil || s.m.ask.block != install.BlockG {
 		t.Fatalf("review did not open the first block")
+	}
+	s.send(press("enter"))
+	if s.m.ask == nil || s.m.ask.block != install.BlockA {
+		t.Fatalf("the agents did not lead to this machine")
 	}
 	if v := ui.Strip(s.m.ask.ui.View(s.m.t, 80, 0)); !strings.Contains(v, "❯ 1. LAB") {
 		t.Errorf("the cursor of the host is not on the earlier answer:\n%s", v)
@@ -449,5 +454,39 @@ func TestPlainDefaultsCoresWithoutYes(t *testing.T) {
 	status := planPlain(PlanOptions{Theme: ui.NewTheme(false), Out: &out, Inspect: fresh, Survey: surveyOn(m, r)})
 	if status != 0 || !strings.Contains(out.String(), "No binding") {
 		t.Errorf("plain view did not default cores: status %d: %s", status, out.String())
+	}
+}
+
+// TestTheAgentsAreAtLeastOne: on a machine with no agent none is checked.
+// Enter with none checked keeps the question with its refusal, one checked
+// goes on; with nobody to ask, the run stops before its first step and names
+// the flags that answer it.
+func TestTheAgentsAreAtLeastOne(t *testing.T) {
+	in := fresh()
+	in.Claude = ""
+	in.Findings = append(in.Findings, install.Finding{Mark: install.Stop, Agent: "claude",
+		Missing: &install.Missing{Name: "claude", Why: "the panel starts and watches claude sessions", Command: "curl -fsSL https://claude.ai/install.sh | bash"}})
+	s := asked(desktop(), &install.Run{}, in, 80)
+	if s.m.ask == nil || s.m.ask.block != install.BlockG {
+		t.Fatal("the run does not open with the agents")
+	}
+	s.send(press("enter"))
+	if s.m.ask.block != install.BlockG || !strings.Contains(ui.Strip(s.m.ask.ui.View(s.m.t, 80, 0)), "Choose at least one agent.") {
+		t.Fatalf("no agent was taken:\n%s", ui.Strip(s.m.ask.ui.View(s.m.t, 80, 0)))
+	}
+	s.send(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	s.send(press("enter"))
+	if s.m.ask == nil || s.m.ask.block != install.BlockP {
+		t.Fatalf("claude chosen did not lead to its install")
+	}
+
+	var out bytes.Buffer
+	began := false
+	status := planPlain(PlanOptions{Theme: ui.NewTheme(false), Out: &out, Inspect: func() install.Inspection { return in },
+		Survey: surveyOn(desktop(), &install.Run{Yes: true}), Yes: true,
+		Begin: func(*install.Survey) (*install.Run, []*install.Step, error) { began = true; return nil, nil, nil }})
+	said := strings.Join(strings.Fields(out.String()), " ")
+	if status != 1 || began || !strings.Contains(said, "pass --agents claude, --agents codex or --agents claude,codex") {
+		t.Errorf("status %d, began %v:\n%s", status, began, out.String())
 	}
 }

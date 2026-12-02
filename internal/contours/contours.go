@@ -215,6 +215,11 @@ func paired(dirs []string, home string) []CodexHome {
 	return out
 }
 
+// NameOfCodexHome is the name of a codex home the way a claude contour is
+// named by its config directory: the default one is the personal contour,
+// any other its directory's name without the leading dot.
+func NameOfCodexHome(dir string) string { return codexName(dir) }
+
 // codexName is the name of a codex home the way a claude contour is named by
 // its config directory: the default one is the personal contour, any other is
 // its directory's name without the leading dot.

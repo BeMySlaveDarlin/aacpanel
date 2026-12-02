@@ -32,19 +32,60 @@ const (
 	MCP  Kind = "mcp"  // the panel's MCP server of an account; meta: claude=, file=
 )
 
+func (claudeAgent) name() string { return "claude" }
+
 func (claudeAgent) inspect(c *checker) { c.claude() }
 
-func (claudeAgent) prerequisite(s *Survey, m Missing) (Question, bool) {
-	if m.Name != "claude" {
-		return Question{}, false
+func (claudeAgent) program(s *Survey) string { return s.Facts.Claude }
+
+// native is what Anthropic's documentation gives for its native installer.
+func (claudeAgent) native() (how, remove string) {
+	return "with Anthropic's native installer", "rm -f ~/.local/bin/claude && rm -rf ~/.local/share/claude"
+}
+
+// missing is claude as the check found it missing.
+func (claudeAgent) missing(s *Survey) (Missing, bool) {
+	for _, m := range s.missing {
+		if m.Name == "claude" {
+			return m, true
+		}
 	}
+	return Missing{}, false
+}
+
+func (claudeAgent) prerequisite(s *Survey, m Missing) Question {
 	note := "The panel starts and watches claude sessions. Anthropic's native installer puts claude into ~/.local/bin as you, without root; signing in is asked with the accounts."
 	label := "Yes — as you, no root needed"
 	if len(m.Needs) > 0 {
 		label = "Yes — as you; " + strings.Join(m.Needs, " ") + " with apt, in the root step"
 		note += " Its installer downloads claude with curl or wget, and the machine has neither: the root step installs curl."
 	}
-	return prerequisite(m, "claude is not installed. Install it with Anthropic's native installer?", note, label), true
+	return prerequisite(m, "claude is not installed. Install it with Anthropic's native installer?", note, label)
+}
+
+// wired tells whether the settings of an account the earlier install
+// served carry anything of the panel's.
+func (claudeAgent) wired(s *Survey) bool {
+	home := s.Facts.Account.Home
+	dirs := []string{contours.DefaultConfig(home)}
+	if list, ok := s.before(HostEnvFile, contours.HomeEnv); ok && list != "" {
+		dirs = nil
+		for _, d := range strings.Split(list, ":") {
+			dirs = append(dirs, Expand(d, home))
+		}
+	}
+	for _, d := range dirs {
+		if raw, err := s.m.ReadFile(filepath.Join(d, "settings.json")); err == nil {
+			if _, wired, err := Unwire(raw); err == nil && wired {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (claudeAgent) flagged(r *Run) bool {
+	return r.answers("--claude", "--account", "--transport", "--claude-login", "--install-claude")
 }
 
 func (claudeAgent) blocks() []agentBlock {
@@ -138,9 +179,21 @@ func (claudeAgent) traces(in *Install) []trace {
 	return out
 }
 
+// contours are the accounts, each a contour of the name its answer gives.
+func (claudeAgent) contours(s *Survey) []contour {
+	var out []contour
+	for _, dir := range split(s.valueOr("accounts", "")) {
+		out = append(out, contour{Dir: dir, Name: s.valueOr("contour:"+dir, ""), ConfigDir: dir,
+			Transport: s.valueOr("transport", "stream")})
+	}
+	return out
+}
+
 func (claudeAgent) undos() map[Kind]func(*Run, Entry) error {
 	return map[Kind]func(*Run, Entry) error{JSON: undoJSON, MCP: undoMCP}
 }
+
+func (claudeAgent) owns(e Entry) bool { return Kind(e.Kind) == JSON || Kind(e.Kind) == MCP }
 
 func (claudeAgent) removal(rm *Removal) []string {
 	var out []string
@@ -157,31 +210,23 @@ func (claudeAgent) removal(rm *Removal) []string {
 	return out
 }
 
+// unwire takes the panel out of every account, and then what the status
+// line and the executor wrote into it.
 func (claudeAgent) unwire(rm *Removal, r *Run) error {
+	var dirs []string
 	for _, e := range rm.of(JSON) {
 		if err := undoJSON(r, e); err != nil {
 			return err
 		}
+		dirs = append(dirs, filepath.Dir(e.Target))
 		r.Say(Pass, rm.short(e.Target))
 	}
 	for _, e := range rm.of(MCP) {
 		if err := undoMCP(r, e); err != nil {
 			return fail("claude mcp remove aacpanel failed in "+rm.short(e.Target), err)
 		}
-		r.Say(Pass, "no aacpanel server in "+rm.short(e.Target))
-	}
-	return nil
-}
-
-// tidy takes away what the status line and the executor wrote into an
-// account, once the wiring of every agent is out.
-func (claudeAgent) tidy(rm *Removal, r *Run) error {
-	var dirs []string
-	for _, e := range rm.of(JSON) {
-		dirs = append(dirs, filepath.Dir(e.Target))
-	}
-	for _, e := range rm.of(MCP) {
 		dirs = append(dirs, e.Target)
+		r.Say(Pass, "no aacpanel server in "+rm.short(e.Target))
 	}
 	for _, dir := range dirs {
 		for _, p := range []string{filepath.Join(dir, "rate-limits.json"), filepath.Join(dir, "session-models")} {
@@ -222,6 +267,7 @@ func (c *checker) claude() {
 			m.Command = "sudo apt install curl && " + nativeCommand
 		}
 		c.missing(m)
+		c.out[len(c.out)-1].Agent = "claude"
 		return
 	}
 	c.f.Claude = path
@@ -232,8 +278,8 @@ func (c *checker) claude() {
 			if node, err := c.m.LookPath("node"); err == nil {
 				where = filepath.Dir(node)
 			}
-			c.add(Stop, "stop: claude runs on node from %s, which the executor's unit does not see: "+
-				"panel sessions would not start. Install claude natively.", c.short(where))
+			c.out = append(c.out, Finding{Mark: Stop, Agent: "claude", Text: fmt.Sprintf("stop: claude runs on node from %s, which the executor's unit does not see: "+
+				"panel sessions would not start. Install claude natively.", c.short(where))})
 			return
 		}
 	}

@@ -135,7 +135,7 @@ func TestNoCommandInstalls(t *testing.T) {
 		says   string
 		begins bool
 	}{
-		{nil, 1, "pass --host <value>", false},
+		{nil, 1, `"Which agents do you use?"; pass --agents`, false},
 		{[]string{"--plain", "--host", "lab", "--locale", "C.UTF-8"}, 1, "or --yes", false},
 		{[]string{"--plain", "--host", "lab", "--locale", "C.UTF-8", "--yes"}, 0, "Would you like to proceed? → Yes (--yes)", true},
 	} {

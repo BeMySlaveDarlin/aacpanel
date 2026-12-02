@@ -112,7 +112,7 @@ func (in *Install) chain(r *Run) []chainLink {
 	out := []chainLink{in.healthLink(env, local), in.stateLink(r), in.listLink(r), in.socketLink(local)}
 	out = append(out, in.databaseLink(r, local), in.containersLink(r, env), in.collectorLink(r), in.executorLink(r),
 		in.askLink())
-	for _, a := range agents {
+	for _, a := range in.S.inRun() {
 		out = append(out, a.links(in, r)...)
 	}
 	out = append(out, in.mapLink(local), in.tlsLink(r, env))
@@ -406,6 +406,12 @@ func (in *Install) SessionQuestion() Question {
 func (in *Install) SessionStep() *Step {
 	return &Step{ID: "check-session", Title: "Test session",
 		Apply: func(r *Run) error {
+			// The executor opens a claude session: without claude there is
+			// none to open.
+			if claude, _ := agentNamed("claude"); !in.S.uses(claude) {
+				r.Say(Note, "skipped: the test session is a claude session, and claude is not among the agents of this install")
+				return nil
+			}
 			v, err := r.Answer(in.SessionQuestion())
 			if err != nil {
 				return err

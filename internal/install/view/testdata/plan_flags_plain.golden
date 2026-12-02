@@ -10,9 +10,12 @@
 ⏺ Check the machine
   ⎿  ✓ Ubuntu 24.04.3 LTS · x86_64 · systemd 255
 
+⏺ Agents
+  ⎿  · Which agents do you use? → claude (found on this machine)
+
 ⏺ This machine
   ⎿  · What does the panel call this machine? → studio (flag)
-     · Name of the home session (the machine's own claude session)? → studio
+     · Name of the home session (the machine's own agent session)? → studio
      (host name)
      · Where do your projects live? → ~/code (found)
      · Where does the panel keep its state? → /var/lib/aacpanel (recommended)
@@ -54,7 +57,6 @@
 │   · linger for u                                                         new │
 │ As you                                                                       │
 │   · ~/bin/aacpanel-exec, built with the installer's Go                   new │
-│   · aacpanel-codex-update.timer, every six hours                         new │
 │   · aacpanel-exec.service, user unit                                     new │
 │   · ~/aacpanel/.env                                                      new │
 │   · compose: aacpanel, aacpanel-db, socket-proxy                         new │
@@ -69,6 +71,7 @@
 │   state /var/lib/aacpanel (recommended) · projects under ~/code (found)      │
 │   no windows: sessions live in tmux only (flag) · locale en_US.UTF-8 ($LANG, │
 │   and in locale -a)                                                          │
+│   agents claude (found on this machine)                                      │
 │   claude ~/.local/bin/claude (command -v claude) · sessions in tmux (flag)   │
 │   accounts ~/.claude (found)                                                 │
 │   passkeys localhost (only this machine signs in with a passkey)             │

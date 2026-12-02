@@ -80,6 +80,7 @@ func (in *Install) Steps() []*Step {
 		steps = append(steps, in.tailscaleStep())
 	}
 	steps = append(steps, in.agentSteps(stageWire)...)
+	steps = append(steps, in.agentOffSteps()...)
 	if in.mapAnswered() {
 		steps = append(steps, in.mapStep())
 	}

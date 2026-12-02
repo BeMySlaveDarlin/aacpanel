@@ -24,12 +24,14 @@ type Switch struct {
 // Flags are the flags of the questions, block by block.
 var Flags = []Flag{
 	{Name: "--keep", Takes: "yes|review|access", Help: "over an earlier install: keep its answers, review them, or change only how the panel is reached"},
+	{Name: "--agents", Takes: "AGENTS", Help: "the agents the panel runs: claude, codex, or both, joined by commas; again for more", Many: true},
 	{Name: "--install-docker", Takes: "yes|no", Help: "install docker with apt when it is missing"},
 	{Name: "--install-compose", Takes: "yes|no", Help: "install docker compose v2 with apt when it is missing"},
-	{Name: "--install-claude", Takes: "yes|no", Help: "install claude with Anthropic's native installer when it is missing"},
+	{Name: "--install-claude", Takes: "yes|no", Help: "install claude with Anthropic's native installer when it is chosen and missing"},
+	{Name: "--install-codex", Takes: "yes|no", Help: "install codex with OpenAI's install script when it is chosen and missing"},
 	{Name: "--install-tmux", Takes: "yes|no", Help: "install tmux with apt when it is missing"},
 	{Name: "--host", Takes: "NAME", Help: "what the panel calls this machine"},
-	{Name: "--home-session", Takes: "NAME", Help: "the name of the machine's own claude session"},
+	{Name: "--home-session", Takes: "NAME", Help: "the name of the machine's own agent session"},
 	{Name: "--projects-root", Takes: "DIR", Help: "where projects live; again for more", Many: true},
 	{Name: "--state-dir", Takes: "DIR", Help: "where the panel keeps its state"},
 	{Name: "--move-config", Takes: "yes|later", Help: "over an install made before ~/.aacpanel: move its configuration there after the run, or not now"},

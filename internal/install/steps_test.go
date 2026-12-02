@@ -849,7 +849,7 @@ func TestTheDockerCleanupIsATimerOfTheUser(t *testing.T) {
 }
 
 func TestTheCodexTimerOwnsUpdatesUntilUninstalled(t *testing.T) {
-	g := newRig(t)
+	g := newRig(t, answer("--agents", "claude,codex"))
 	if !slices.ContainsFunc(g.in.Steps(), func(s *Step) bool { return s.ID == "codex-timer" }) {
 		t.Fatal("the delivery has no Codex update timer")
 	}

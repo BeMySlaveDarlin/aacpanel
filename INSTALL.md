@@ -40,20 +40,26 @@ default, `<hostenv>` is the machine description,
 | `aacpanel-exec` | systemd user unit, the Go binary `<home>/bin/aacpanel-exec` | the panel only shows, not a single button |
 
 Smaller traces: the machine description `<hostenv>`, the secrets in the
-clone's `.env`, the question hook, the status line, the parts of the kit you
-choose and `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` in the `settings.json` of
-every claude account, the panel's MCP server in every account, the hooks codex
-runs as well in the `hooks.json` of every codex home, their trust and the
-panel's MCP server with the approvals of its tools in its `config.toml`, the
-user units `aacpanel-codex-update.timer` and `aacpanel-codex-update.service`,
-which update the standalone codex every six hours, linger for your user, the
-executor's state in `<home>/.local/state/aacpanel` and
-`<home>/.local/state/aacpanel-stream`.
+clone's `.env`, linger for your user, the executor's state in
+`<home>/.local/state/aacpanel` and `<home>/.local/state/aacpanel-stream`. Then
+what each agent you choose gets — claude, codex, or both; at least one. With
+claude: the question hook, the status line, the parts of the kit you choose
+and `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` in the `settings.json` of every
+claude account, and the panel's MCP server in every account. With codex: the
+hooks codex runs as well in the `hooks.json` of every codex home, their trust
+and the panel's MCP server with the approvals of its tools in its
+`config.toml`, and the user units `aacpanel-codex-update.timer` and
+`aacpanel-codex-update.service`, which update the standalone codex every six
+hours. An agent no longer chosen on a later run is taken off the same way
+uninstall takes it.
 
 On request, with the kit: the weekly cleanup of docker, the user units
-`aacpanel-docker-gc.timer` and `aacpanel-docker-gc.service`. Where the machine
-has no claude and you agree: claude itself, by Anthropic's native installer, in
-`<home>/.local/bin/claude` and `<home>/.local/share/claude`.
+`aacpanel-docker-gc.timer` and `aacpanel-docker-gc.service`. Where an agent you
+choose is not on the machine and you agree: the agent itself, by its vendor's
+installer, as you — claude by Anthropic's native installer, in
+`<home>/.local/bin/claude` and `<home>/.local/share/claude`; codex by OpenAI's
+install script, in `<home>/.codex/packages/standalone` with its link in
+`<home>/.local/bin/codex`.
 
 The installer's own: the manifest, the journals and the copies of the files it
 changed in `<install>`, and the Go it builds itself and the executor with in
@@ -86,7 +92,7 @@ each runs `<home>/bin/aacpanel-exec hook <name>`, the executor the install
 builds from the tree. The clone has to belong to you, lie on a disk and not on
 tmpfs, and its path takes no spaces or quotes — unit files cannot carry them.
 
-**Run it as the user whose claude sessions the panel manages**, not as root: the
+**Run it as the user whose agent sessions the panel manages**, not as root: the
 executor refuses to run as root, and the panel's container runs under your uid.
 
 **One step runs as root**, in one sudo: the apt packages the machine lacks, the
@@ -97,25 +103,47 @@ sudo rights of your own, answer No at the root command: the run stops with the
 command for an administrator, and `./install.sh` goes on from there once it
 has run.
 
+**The agents.** The panel runs claude, codex, or both, and needs at least one.
+The first question is which: the ones found on the machine are checked, and over
+an earlier install the ones it wired; `--agents claude,codex` answers it.
+With nothing found and no terminal to ask, the run stops before it changes
+anything and names the flag. An agent left out has no questions, steps or
+checks of its own.
+
 **claude** is found with `command -v claude`, or where Anthropic's native
 installer puts it, `~/.local/bin/claude`, when that is not on `PATH` yet. On a
-machine without it the installer offers to install it with the native
-installer, as you and without root: it downloads the script
+machine without it, once claude is chosen, the installer offers to install it
+with the native installer, as you and without root: it downloads the script
 `https://claude.ai/install.sh` itself and runs it with bash, before the
 settings of claude are wired. The script puts the launcher into
 `~/.local/bin/claude` and the versions into `~/.local/share/claude`, and
 downloads claude with curl or wget: on a machine with neither, the root step
 installs curl with apt, with the other packages. A claude that runs on a node
 of your shell's `PATH` is refused: the executor's unit does not see that node,
-and no panel session would start. Signing in can wait — the installer offers to
-hand you the terminal for it.
+and no panel session would start — when claude is chosen. Signing in can wait
+— the installer offers to hand you the terminal for it.
+
+**codex** is found where `AACP_CODEX` of an earlier install names it, on
+`PATH`, or where OpenAI's install script puts it. On a machine without it, once
+codex is chosen, the installer offers to install it with that script, as the
+README of `openai/codex` gives it, as you and without root and without npm: it
+downloads `https://chatgpt.com/codex/install.sh` itself and runs it with sh,
+before the homes of codex are wired. The script downloads the release of the
+machine's platform, checks it against the sums the release publishes, puts it
+under `~/.codex/packages/standalone` and links `~/.local/bin/codex`; where
+`~/.local/bin` is not on `PATH`, it adds it in the profile of your shell, in a
+block it marks. It downloads with curl or wget: on a machine with neither, the
+root step installs curl with apt. `~/.codex`, which it makes, is wired in the
+same run.
 
 **The network.** The installer downloads the Go that `go.mod` names from
 `go.dev` (checked against the checksum `go.dev` publishes), the modules of the
 executor from `proxy.golang.org`, the images from Docker Hub, the packages
 with apt, and — where it installs claude — the native installer from
-`claude.ai`, which downloads claude from `downloads.claude.ai`. Behind a proxy,
-the downloads of Go, of its modules and of claude go through `HTTPS_PROXY`.
+`claude.ai`, which downloads claude from `downloads.claude.ai`; where it
+installs codex, the install script from `chatgpt.com`, which downloads codex
+from `releases.openai.com` or GitHub. Behind a proxy, the downloads of Go, of
+its modules and of the agents go through `HTTPS_PROXY`.
 
 **Decide where the panel is opened from.** This machine is always a way in.
 The others are parts of the kit, and each asks its own questions:
@@ -152,7 +180,7 @@ run before the first change, with the command that fixes it.
 | `x86_64` | `uname -m` | `aarch64` goes with a warning, anything else stops |
 | docker, the system daemon, answering you | `docker version`, `docker info`, `/var/run/docker.sock` | missing: offered with apt; `permission denied`: `sudo usermod -aG docker <user>` and a new login; rootless docker, Docker Desktop, docker from snap: stop |
 | docker compose v2, 2.18.0 or newer | `docker compose version --short` | missing: offered with apt, when apt has one that new; otherwise stop. The `docker-compose` package of Debian 12 is compose v1: there docker comes from `download.docker.com` |
-| claude | `command -v claude`, else `~/.local/bin/claude`; and what its first line runs | missing: offered with Anthropic's native installer, as you, and curl with apt where the machine has neither curl nor wget for it. One that runs on a node the executor's unit does not see: stop |
+| claude | `command -v claude`, else `~/.local/bin/claude`; and what its first line runs | missing: offered with Anthropic's native installer, as you, once claude is chosen, and curl with apt where the machine has neither curl nor wget for it. One that runs on a node the executor's unit does not see: stop, once claude is chosen |
 | tmux | `PATH` | offered with apt |
 | python3 3.9 or newer | `python3 -c …` | stop |
 | sudo | `sudo -n true`, `sudo -n -l` | a password is asked at the terminal; without a terminal the run stops, unless the root part of an earlier install is in place |
@@ -375,8 +403,13 @@ with the flag's name:
 stop: no terminal to ask "Where does the panel keep its state?"; pass --state-dir <value> or --yes
 ```
 
-A question with nothing to suggest — a domain, the Tailscale key — takes its
-flag even with `--yes`. The plain view asks nothing of its own, and with a
+A question with nothing to suggest — a domain, the Tailscale key, the agents
+on a machine with none — takes its flag even with `--yes`:
+
+```
+stop: nothing on this machine answers "Which agents do you use?", and there is no terminal to ask; pass --agents claude, --agents codex or --agents claude,codex
+```
+ The plain view asks nothing of its own, and with a
 terminal at the input `--plain` still gives it to sudo, which asks for its
 password there, and to claude for a sign-in the answers agreed to. Without a
 terminal at the input sudo has to go through without asking (`sudo -n`), or
@@ -392,8 +425,10 @@ taken over only with `--adopt` next to `--yes`.
 | Flag | Answers |
 |---|---|
 | `--keep yes\|review\|access` | Keep the current settings? — over an earlier install |
+| `--agents claude,codex` | Which agents do you use? At least one; again for more |
 | `--install-docker`, `--install-compose`, `--install-tmux` `yes\|no` | whether the root step installs what is missing with apt |
-| `--install-claude yes\|no` | claude is not installed: install it with Anthropic's native installer? |
+| `--install-claude yes\|no` | claude is chosen and not installed: install it with Anthropic's native installer? |
+| `--install-codex yes\|no` | codex is chosen and not installed: install it with OpenAI's install script? |
 | `--host NAME` | What does the panel call this machine? |
 | `--home-session NAME` | Name of the home session? |
 | `--projects-root DIR` | Where do your projects live? Again for more |
@@ -501,12 +536,14 @@ line a link: `/healthz` on the panel's address and on the local listener, the
 age of the collector's snapshot, `aacpanel-exec -list`, the executor's socket and
 whether the panel reaches it, the database under the application role, the
 containers, both units and linger, the socket of the questions, the wiring of
-claude in every account, the hooks and the server of every codex home, the
+every chosen agent — claude in every account, the hooks and the server of
+every codex home — the
 contours on the map, the tailnet node when there
 is one, and the timer of the docker cleanup when the kit holds it — a warning,
 not a break, when it is off. `--session` opens the test session
 `aacpanel-check` through the executor, waits for the collector to see it and
-closes it — only it. The check changes nothing else.
+closes it — only it; it is a claude session, and without claude among the
+agents the check says so and skips it. The check changes nothing else.
 
 **`./install.sh enroll`** gives a code for another device, with its countdown.
 
@@ -524,7 +561,8 @@ collector is restarted on the new tree. The report names the keys
 
 **`./install.sh uninstall`** takes back what the manifest lists, and nothing
 else, in the order that keeps the machine working to the end: the settings of
-claude and codex first, while the executor their hooks run is there; your
+the agents first, claude's and codex's, while the executor their hooks run is
+there; your
 units; the executor;
 the stack with its images; the part as root in one sudo, with linger last of
 what goes through systemd — and only when the installer turned it on; the data
@@ -552,7 +590,7 @@ goes only after you type the host name:
 host name typed. `--dry-run` shows the plan and what `root.sh` would run, and
 changes nothing. The installer's cache and the executor's go every time. What
 stays is named at the end with the command that removes it: the data you kept,
-apt packages, claude from the native installer, the docker group, linger that
+apt packages, claude and codex from their vendors' installers, the docker group, linger that
 was on before, the tailnet node in its admin console, docker's build cache; and
 the clone itself is never touched. Without a manifest uninstall refuses and
 lists what the machine holds of the panel: an install by hand goes away as
@@ -736,7 +774,7 @@ uninstall removes only where it knows it for the panel's beyond doubt; and
 | python3 3.9 or newer | `python3 -V` | the collector will not start, the panel is blind |
 | Go of the version `go.mod` names | `go version` | the executor cannot be built |
 | git, openssl | `git --version`, `openssl version` | the secrets below are drawn by `openssl` |
-| claude, installed natively | `claude --version` | there is nothing to show; S5a installs it |
+| an agent: claude or codex, at least one | `claude --version`, `codex --version` | there is nothing to show; S5a installs claude, S5b codex |
 | a terminal | `command -v konsole` (or your own) | no windows onto sessions — the normal mode for a machine without graphics |
 
 On Debian and Ubuntu:
@@ -760,7 +798,7 @@ nothing else, on any machine where it runs.
 ## S2. The answers
 
 Every answer lands in one of three places: the machine description
-`<hostenv>`, the clone's `.env`, or claude's settings. The installer
+`<hostenv>`, the clone's `.env`, or the settings of the agents. The installer
 takes the first option of each question unless told otherwise; where that
 option comes from is what to do by hand as well. A key that is there with an
 empty value and a key that is not there are different answers: `AACP_TERMINAL=`
@@ -771,11 +809,22 @@ yes, every answer as it was written; or review them, the cursor on each current
 answer; or change only how the panel is reached. Its answers come from the
 `host.env`, the `.env` and the settings already there.
 
+**Agents** — asked first.
+- *Which agents do you use?* — claude, codex, or both, and at least one: the
+  ones found on the machine checked, and over an earlier install the ones it
+  wired, the settings of a claude account carrying the panel's hooks or a
+  codex home of `host.env` carrying its hooks or its server. A flag of an
+  agent's own questions — `--claude`, `--account`, `--codex`, `--codex-home`
+  and the like — checks it too. `--agents claude,codex`. An agent left out has
+  no questions, steps or checks; one an earlier install wired is taken off,
+  its settings given back as uninstall gives them and the update timer of
+  codex removed.
+
 **This machine**
 - *What does the panel call this machine?* — the kernel's host name up to the
   first dot (`/proc/sys/kernel/hostname`). `AACP_HOST`. Metrics history is keyed
   by it: a new name starts a new history.
-- *Name of the home session (the machine's own claude session)?* — the host name
+- *Name of the home session (the machine's own agent session)?* — the host name
   in lower case. `AACP_HOME_SESSION`.
 - *Where do your projects live?* — the children of the home directory, `/srv`
   and `/opt` that hold a project three levels down or less — a directory with
@@ -827,8 +876,9 @@ is a display; the locale always.
   `AACP_SIGN_IN_LATER`, joined by `:`, so that a run keeping the settings does
   not open claude for them again.
 
-**Codex** — only where a codex program or a codex home is found.
-- *What starts codex?* — see `AACP_CODEX` in S3.
+**Codex** — when codex is chosen.
+- *What starts codex?* — see `AACP_CODEX` in S3; where the run installs codex,
+  `~/.local/bin/codex`, where OpenAI's install script links it.
 - *Which codex homes does the panel watch?* — the homes `host.env` lists, or
   `~/.codex`, codex's own. `AACP_CODEX_HOMES`, joined by `:`. Each home that is
   there gets the hooks and the server of S12a; a home codex has not made yet is
@@ -838,10 +888,13 @@ is a display; the locale always.
 **Prerequisites** — asked only for what the check found missing, yes each:
 *docker is not installed. Install it with apt as part of the root step?*,
 *docker compose v2 is missing…*, *tmux is missing. Install it?* — the packages
-of S4; *claude is not installed. Install it with Anthropic's native
-installer?* — S5a, with curl among the packages of S4 on a machine with neither
-curl nor wget, and then *What starts claude?* suggests `~/.local/bin/claude`.
-A no stops the run with the command that installs it by hand.
+of S4; and for an agent chosen and missing, *claude is not installed. Install
+it with Anthropic's native installer?* — S5a — and *codex is not installed.
+Install it with OpenAI's install script?* — S5b — each with curl among the
+packages of S4 on a machine with neither curl nor wget, and then *What starts
+claude?* suggests `~/.local/bin/claude` and *What starts codex?*
+`~/.local/bin/codex`. A no stops the run with the command that installs it by
+hand.
 
 **Kit** — *What goes into this install?* The parts and what each puts where:
 
@@ -1072,7 +1125,8 @@ often `AACP_REPO` names a place the clone is not.
 
 ## S5a. `claude-install` — Install claude
 
-Only on a machine without claude, and only with the person's yes. As the user,
+Only on a machine without claude, with claude chosen, and only with the
+person's yes. As the user,
 never as root: the native installer puts everything under the home directory,
 and under sudo it would land in root's.
 
@@ -1094,6 +1148,34 @@ and under sudo it would land in root's.
 - **Manifest.** `claude-install	pkg	claude	by-installer native`, before the
   script runs. Uninstall names it and leaves it, as it leaves the packages of
   apt: `rm -f ~/.local/bin/claude && rm -rf ~/.local/share/claude` removes it.
+
+## S5b. `codex-install` — Install codex
+
+Only on a machine without codex, with codex chosen, and only with the person's
+yes. As the user, never as root, and without npm.
+
+- **Done when** `<codex> --version` answers, `<codex>` being the answer to
+  *What starts codex?* — `~/.local/bin/codex` for the install script.
+- **Do.** OpenAI's install script, as the README of `openai/codex` gives it:
+
+  ```bash
+  curl -fsSL https://chatgpt.com/codex/install.sh | sh
+  ```
+
+  The installer fetches the same script with its own HTTP client and runs
+  `sh <install>/codex-install.sh` with `CODEX_NON_INTERACTIVE=1`, so that the
+  script asks nothing — neither to start codex nor to take away a codex of
+  npm — and without `CODEX_HOME`, so that the releases go under `~/.codex`;
+  then it deletes the file. The script checks the download against the sums
+  the release publishes, and needs `tar` and curl or wget: on a machine with
+  neither of the two, S4 installs curl first.
+- **Check.** `~/.local/bin/codex --version` prints a version.
+- **Manifest.** `codex-install	pkg	codex	by-installer native`, before the
+  script runs. Uninstall names it and leaves it: `rm -f ~/.local/bin/codex
+  ~/.local/bin/codex-code-mode-host && rm -rf ~/.codex/packages/standalone`
+  removes what the script put there — OpenAI documents no removal of its own —
+  and the block the script marks `# >>> Codex installer >>>` in the profile of
+  your shell, where it added `~/.local/bin` to `PATH`, is yours to take out.
 
 ## S6. `envfile` — Panel settings
 
@@ -1321,7 +1403,8 @@ manifest does not hold are not the installer's and stay.
 
 ## S8b. `codex-timer` — Codex update timer
 
-On every install. Every six hours the timer asks the executor to update the
+With codex chosen; a run that leaves codex out takes the timer away. Every six
+hours the timer asks the executor to update the
 standalone codex in `~/.codex/packages/standalone` and to check its protocol;
 the service passes by a machine without that codex. Its installed file is how
 another updater of codex on the machine knows that the panel owns the updates.

@@ -1,6 +1,8 @@
 package install
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -16,12 +18,28 @@ import (
 // it and the panel into its homes, and what the plan, the check and the
 // removal say of it. claude and codex are two of them; another is one more
 // value in agents, and the code that walks agents names none of them.
+//
+// A run serves the agents the person chose and no other: an agent left out
+// has no questions, steps or lines of its own, and its wiring of an earlier
+// install is taken off.
 type agent interface {
+	// name is the agent's program, as the answers and the flags name it.
+	name() string
 	// inspect looks for the agent's program in the check of the machine.
 	inspect(c *checker)
-	// prerequisite is the question of a program the check found missing,
-	// when that program is the agent itself.
-	prerequisite(s *Survey, m Missing) (Question, bool)
+	// program is where the agent's program is, and missing what puts it
+	// there when the machine has none; prerequisite asks whether to.
+	program(s *Survey) string
+	missing(s *Survey) (Missing, bool)
+	prerequisite(s *Survey, m Missing) Question
+	// native is how the vendor's installer put the program on the machine,
+	// and the command that takes it away: uninstall leaves it and names it.
+	native() (how, remove string)
+	// wired tells whether an earlier install put the panel into its homes.
+	wired(s *Survey) bool
+	// flagged tells whether the command line answers a question of its own:
+	// the flags of a run made before the agents were chosen choose it.
+	flagged(r *Run) bool
 	// blocks are the blocks of questions the agent asks, in their order.
 	blocks() []agentBlock
 	// questions are the questions of one of its blocks.
@@ -39,13 +57,17 @@ type agent interface {
 	links(in *Install, r *Run) []chainLink
 	// traces are what an install by hand left in its homes.
 	traces(in *Install) []trace
-	// undos are the undos of the kinds of the lines its steps record.
+	// contours are the contours of the map its homes stand for.
+	contours(s *Survey) []contour
+	// undos are the undos of the kinds of the lines its steps record, and
+	// owns tells whether a line is of its wiring or of its units: what
+	// taking the agent off takes back. Its program stays either way.
 	undos() map[Kind]func(*Run, Entry) error
+	owns(e Entry) bool
 	// removal names, for the plan of uninstall, what unwire takes out of
-	// its homes; tidy runs after every agent's unwire.
+	// its homes.
 	removal(rm *Removal) []string
 	unwire(rm *Removal, r *Run) error
-	tidy(rm *Removal, r *Run) error
 }
 
 // agents are the agents the installer serves, in the order of their steps
@@ -75,20 +97,152 @@ type agentBlock struct {
 	Asks  []string
 }
 
-// agentSteps are the steps of every agent at a stage.
+// contour is a contour of the map an agent's home stands for: the name, the
+// directory a claude account is, none for another agent's, and how its
+// sessions are kept.
+type contour struct {
+	Dir, Name, ConfigDir, Transport string
+}
+
+// agentNamed is the agent of the name.
+func agentNamed(name string) (agent, bool) {
+	for _, a := range agents {
+		if a.name() == name {
+			return a, true
+		}
+	}
+	return nil, false
+}
+
+// ---- the agents a run serves ----
+
+// agentsQuestion asks which agents the panel runs. The suggestion is what
+// an earlier install wired, else what the machine has, and an agent a flag
+// of its own names; nothing suggested leaves the question to a person. An
+// agent the manifest holds lines of counts as wired whatever its files say
+// now: leaving it out takes it off, and only the person does that.
+func (s *Survey) agentsQuestion() Question {
+	var names []string
+	for _, a := range agents {
+		names = append(names, a.name())
+	}
+	q := Question{
+		ID: "agents", Tab: "Agents", Prompt: "Which agents do you use?", Form: Many,
+		Note:  "Each one chosen gets its questions, the panel's hooks and tools in its homes, and its contours on the map.",
+		Least: "Choose at least one agent.", Flag: "--agents", Values: names,
+	}
+	var wired []string
+	if s.Earlier() {
+		recorded := s.recorded()
+		for _, a := range agents {
+			if a.wired(s) || slices.ContainsFunc(recorded, a.owns) {
+				wired = append(wired, a.name())
+			}
+		}
+	}
+	q.source = "found on this machine"
+	if len(wired) > 0 {
+		q.source = "the earlier install"
+	}
+	for _, a := range agents {
+		o := Option{Value: a.name(), Source: "found on this machine"}
+		_, gone := a.missing(s)
+		switch {
+		case gone:
+			o.Detail = "not on this machine: the installer puts it in place, as you"
+		case a.program(s) != "":
+			o.Detail = s.Facts.Short(a.program(s))
+		}
+		o.On = !gone
+		if len(wired) > 0 {
+			o.On, o.Source = slices.Contains(wired, a.name()), "the earlier install"
+		}
+		if a.flagged(s.run) {
+			o.On, o.Source = true, "flag"
+		}
+		q.Options = append(q.Options, o)
+	}
+	q.Default = picked(q)
+	q.Required = q.Default == ""
+	return q
+}
+
+// agentsFlag reads --agents: names of agents, in any order, at least one.
+func agentsFlag(raw string) (string, error) {
+	var names []string
+	for _, a := range agents {
+		names = append(names, a.name())
+	}
+	given := split(raw)
+	for _, n := range given {
+		if !slices.Contains(names, n) {
+			return "", fmt.Errorf("--agents knows %s, not %q", strings.Join(names, ", "), n)
+		}
+	}
+	var out []string
+	for _, n := range names {
+		if slices.Contains(given, n) {
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return "", fmt.Errorf("--agents takes at least one of %s", strings.Join(names, ", "))
+	}
+	return strings.Join(out, ","), nil
+}
+
+// inRun are the agents the run serves, in the order of agents: the answer,
+// or before it is given the suggestion.
+func (s *Survey) inRun() []agent {
+	chosen := split(s.valueOr("agents", s.agentsQuestion().Default))
+	var out []agent
+	for _, a := range agents {
+		if slices.Contains(chosen, a.name()) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// uses tells whether the run serves the agent.
+func (s *Survey) uses(a agent) bool {
+	return slices.ContainsFunc(s.inRun(), func(b agent) bool { return b.name() == a.name() })
+}
+
+// agentRefused is the stop of a run whose answers leave it without an agent,
+// or choose one the check found that cannot run.
+func (s *Survey) agentRefused() error {
+	if g, ok := s.Value("agents"); ok && g.Value == "" {
+		return errors.New("stop: no agent is chosen, and the panel runs none: pass --agents with at least one")
+	}
+	for _, a := range s.inRun() {
+		if why, ok := s.blocked[a.name()]; ok {
+			return errors.New(why)
+		}
+	}
+	return nil
+}
+
+// agentSteps are the steps at a stage of every agent the run serves.
 func (in *Install) agentSteps(at stage) []*Step {
 	var out []*Step
-	for _, a := range agents {
+	for _, a := range in.S.inRun() {
 		out = append(out, a.steps(in, at)...)
 	}
 	return out
 }
 
-// agentPlan are the lines of the plan of every agent at a stage.
+// agentPlan are the lines of the plan at a stage of every agent the run
+// serves; the agents it takes off say so with the wiring.
 func (s *Survey) agentPlan(at stage) []PlanRow {
 	var out []PlanRow
-	for _, a := range agents {
+	for _, a := range s.inRun() {
 		out = append(out, a.plan(s, at)...)
+	}
+	if at == stageWire {
+		for _, a := range s.agentsOff() {
+			out = append(out, planLine(a.name()+": the panel taken out of its homes, as uninstall takes it — not among the agents now", ""))
+		}
 	}
 	return out
 }
@@ -117,14 +271,89 @@ func agentAsking(name string) (BlockID, bool) {
 	return "", false
 }
 
-// agentPrerequisite is the question of a missing program that is an agent.
-func (s *Survey) agentPrerequisite(m Missing) (Question, bool) {
+// ---- an agent taken off ----
+
+// agentsOff are the agents the run does not serve whose wiring or units the
+// manifest holds: an earlier install put them in, and they go.
+func (s *Survey) agentsOff() []agent {
+	recorded := s.recorded()
+	var out []agent
 	for _, a := range agents {
-		if q, ok := a.prerequisite(s, m); ok {
-			return q, true
+		if !s.uses(a) && slices.ContainsFunc(recorded, a.owns) {
+			out = append(out, a)
 		}
 	}
-	return Question{}, false
+	return out
+}
+
+// recorded are the lines of the manifest of the install on the machine,
+// none where there is no manifest.
+func (s *Survey) recorded() []Entry {
+	es, _ := ReadManifest(filepath.Join(s.Facts.InstallDir, ManifestName))
+	return es
+}
+
+// offStep takes an agent left out of the run off, as uninstall takes it:
+// its wiring by its own undo, its units disabled and removed, and its lines
+// then leave the manifest. Its program stays.
+func (in *Install) offStep(a agent) *Step {
+	owned := func(r *Run) []Entry {
+		if r.Manifest == nil {
+			return nil
+		}
+		es, _ := ReadManifest(r.Manifest.Path)
+		var out []Entry
+		for _, e := range es {
+			if a.owns(e) {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	return &Step{ID: a.name() + "-off", Title: "Take " + a.name() + " off", Undo: UndoKind,
+		Done: func(r *Run) (bool, error) { return len(owned(r)) == 0, nil },
+		Apply: func(r *Run) error {
+			es := owned(r)
+			var enabled, units []Entry
+			for _, e := range es {
+				switch Kind(e.Kind) {
+				case Enabled:
+					enabled = append(enabled, e)
+				case UserUnit:
+					units = append(units, e)
+				}
+			}
+			rm := NewRemoval(in.M, in.f(), es, "")
+			if err := a.unwire(rm, r); err != nil {
+				return err
+			}
+			if err := takeUnits(r, enabled, units); err != nil {
+				return err
+			}
+			if err := r.Manifest.Drop(func(e Entry) bool { return slices.Contains(es, e) }); err != nil {
+				return err
+			}
+			r.TookAway(a.name() + "'s wiring")
+			return nil
+		},
+		Verify: func(r *Run) error {
+			if len(owned(r)) != 0 {
+				return &Failed{Diagnosis: "the wiring of " + a.name() + " is still on record after it was taken off"}
+			}
+			r.Say(Pass, a.name()+" is not among the agents: the panel is out of its homes")
+			return nil
+		},
+	}
+}
+
+// agentOffSteps take off every agent the run leaves out and an earlier
+// install wired.
+func (in *Install) agentOffSteps() []*Step {
+	var out []*Step
+	for _, a := range in.S.agentsOff() {
+		out = append(out, in.offStep(a))
+	}
+	return out
 }
 
 // ---- the kit's hooks, for every agent ----

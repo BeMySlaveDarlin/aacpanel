@@ -14,13 +14,26 @@ type stubAgent struct{}
 
 var stubAt = map[stage]string{stageInstall: "stub-install", stageUnits: "stub-units", stageWire: "stub-wire"}
 
-func (stubAgent) inspect(c *checker) { c.add(Pass, "stub here") }
+func (stubAgent) name() string               { return "stub" }
+func (stubAgent) inspect(c *checker)         { c.add(Pass, "stub here") }
+func (stubAgent) program(*Survey) string     { return "" }
+func (stubAgent) native() (string, string)   { return "with its own installer", "rm /stub" }
+func (stubAgent) wired(*Survey) bool         { return false }
+func (stubAgent) flagged(r *Run) bool        { return r.answers("--stub") }
+func (stubAgent) owns(e Entry) bool          { return e.Target == "/stub" }
+func (stubAgent) contours(*Survey) []contour { return []contour{{Dir: "/stub", Name: "stub"}} }
 
-func (stubAgent) prerequisite(_ *Survey, m Missing) (Question, bool) {
-	if m.Name != "stub" {
-		return Question{}, false
+func (stubAgent) missing(s *Survey) (Missing, bool) {
+	for _, m := range s.missing {
+		if m.Name == "stub" {
+			return m, true
+		}
 	}
-	return prerequisite(m, "stub is not installed. Install it?", "", "Yes — as you"), true
+	return Missing{}, false
+}
+
+func (stubAgent) prerequisite(_ *Survey, m Missing) Question {
+	return prerequisite(m, "stub is not installed. Install it?", "", "Yes — as you")
 }
 
 func (stubAgent) blocks() []agentBlock {
@@ -44,10 +57,6 @@ func (stubAgent) undos() map[Kind]func(*Run, Entry) error {
 func (stubAgent) removal(*Removal) []string { return []string{"stub taken out"} }
 func (stubAgent) unwire(_ *Removal, r *Run) error {
 	r.Say(Pass, "stub unwired")
-	return nil
-}
-func (stubAgent) tidy(_ *Removal, r *Run) error {
-	r.Say(Note, "stub tidied")
 	return nil
 }
 
@@ -74,9 +83,10 @@ func planTexts(rows []PlanRow) []string {
 }
 
 // TestAnAgentJoinsTheQuestionsStepsAndPlan: an agent added to the list
-// alone has its line in the check of the machine, its block of questions,
-// its program asked about and left out of apt, a step at every stage and
-// the plan's line of each, each after those of codex.
+// alone is offered among the agents, and once chosen has its line in the
+// check of the machine, its block of questions, its program asked about and
+// left out of apt, a step at every stage, the plan's line of each and its
+// contour, each after those of codex. Left out, it has none of them.
 func TestAnAgentJoinsTheQuestionsStepsAndPlan(t *testing.T) {
 	withStub(t)
 
@@ -85,17 +95,20 @@ func TestAnAgentJoinsTheQuestionsStepsAndPlan(t *testing.T) {
 	if at < 0 || at+1 >= len(findings) || findings[at+1].Text != "stub here" {
 		t.Errorf("the check of the machine does not find the agent after claude: %v", findings)
 	}
-	if got := runBlocks(); !slices.Equal(got, []BlockID{BlockP, BlockA, BlockB, BlockC, BlockL, BlockX, "S", BlockK, BlockD, BlockT, BlockF, BlockM}) {
+	if got := runBlocks(); !slices.Equal(got, []BlockID{BlockG, BlockP, BlockA, BlockB, BlockC, BlockL, BlockX, "S", BlockK, BlockD, BlockT, BlockF, BlockM}) {
 		t.Errorf("the blocks of a run are %q", got)
 	}
 	if BlockID("S").Title() != "Stub" || blockOf("stub") != "S" {
 		t.Errorf("the block of the agent is titled %q, and its question is of block %q", BlockID("S").Title(), blockOf("stub"))
 	}
 
-	g := newRig(t, lacking(missingClaude), answer("--install-claude", "yes"),
+	g := newRig(t, answer("--agents", "claude,codex,stub"), lacking(missingClaude), answer("--install-claude", "yes"),
 		lacking(Missing{Name: "stub", Command: "sudo apt install stub"}),
 		homeFile(".codex/config.toml", ""), answer("--codex", "/usr/bin/codex"),
 		homeFile(".claude/.credentials.json", "{}"))
+	if q := find(t, g.in.S, BlockG, "agents"); !slices.ContainsFunc(q.Options, func(o Option) bool { return o.Value == "stub" }) {
+		t.Errorf("the agent is not offered: %v", q.Options)
+	}
 	if qs := g.in.S.Questions("S"); len(qs) != 1 || qs[0].ID != "stub" || qs[0].Block != "S" {
 		t.Errorf("the block of the agent asks %v", ids(qs))
 	}
@@ -107,7 +120,7 @@ func TestAnAgentJoinsTheQuestionsStepsAndPlan(t *testing.T) {
 	}
 
 	steps := stepIDs(g.in)
-	for prev, next := range map[string]string{"claude-install": "stub-install", "stub-install": "envfile",
+	for prev, next := range map[string]string{"codex-install": "stub-install", "stub-install": "envfile",
 		"codex-timer": "stub-units", "codex": "stub-wire"} {
 		if !after(steps, prev, next) {
 			t.Errorf("the steps are %q: %s does not come right after %s", steps, next, prev)
@@ -116,7 +129,7 @@ func TestAnAgentJoinsTheQuestionsStepsAndPlan(t *testing.T) {
 
 	plan := planTexts(g.in.S.Plan())
 	codexValues := slices.IndexFunc(plan, func(l string) bool { return strings.HasPrefix(l, "  codex /usr/bin/codex") })
-	for prev, next := range map[string]string{"  · claude, with Anthropic's native installer": "  · stub-install",
+	for prev, next := range map[string]string{"  · codex, with OpenAI's install script": "  · stub-install",
 		"  · aacpanel-codex-update.timer, every six hours": "  · stub-units", "  · stub-wire": "Values"} {
 		if !after(plan, prev, next) {
 			t.Errorf("the plan does not say %q right after %q:\n%s", next, prev, strings.Join(plan, "\n"))
@@ -128,21 +141,42 @@ func TestAnAgentJoinsTheQuestionsStepsAndPlan(t *testing.T) {
 	if codexValues < 0 || plan[codexValues+1] != "  stub value" {
 		t.Errorf("the values of the agent do not come after codex's:\n%s", strings.Join(plan, "\n"))
 	}
+	// ~/.codex and ~/.claude are one contour, personal; the agent's home is
+	// one of its own.
+	if !slices.Contains(plan, "  · map: contours personal (~/.claude), stub (/stub)") {
+		t.Errorf("the map of the plan:\n%s", strings.Join(plan, "\n"))
+	}
 	// What the answers leave undone first, every agent's; then what only
 	// the person completes on the machine.
 	mind := g.in.S.Mind()
 	if len(mind) != 3 || mind[0] != "stub mind" || !strings.HasPrefix(mind[1], "claude onboarding is incomplete in ~/.claude") || mind[2] != "stub warning" {
 		t.Errorf("the plan minds %q", mind)
 	}
+
+	left := newRig(t, answer("--agents", "claude"), lacking(Missing{Name: "stub", Command: "sudo apt install stub"}))
+	if qs := left.in.S.Questions("S"); len(qs) != 0 {
+		t.Errorf("an agent left out asks %v", ids(qs))
+	}
+	if slices.ContainsFunc(left.in.S.Questions(BlockP), func(q Question) bool { return q.ID == "pkg:stub" }) {
+		t.Error("an agent left out is offered to be installed")
+	}
+	if slices.ContainsFunc(stepIDs(left.in), func(id string) bool { return strings.HasPrefix(id, "stub") }) {
+		t.Errorf("an agent left out has steps: %q", stepIDs(left.in))
+	}
+	if text := strings.Join(planTexts(left.in.S.Plan()), "\n"); strings.Contains(text, "stub") {
+		t.Errorf("an agent left out is in the plan:\n%s", text)
+	}
+	if slices.Contains(left.in.S.Mind(), "stub mind") {
+		t.Error("an agent left out is minded")
+	}
 }
 
 // TestAnAgentJoinsTheCheckAdoptionAndUninstall: the agent's link stands in
 // the check's chain after claude's, its traces are taken over with the
-// rest, and uninstall names its part, takes it out with the others' and
-// tidies after every agent's wiring is out.
+// rest, and uninstall names its part and takes it out after the others'.
 func TestAnAgentJoinsTheCheckAdoptionAndUninstall(t *testing.T) {
 	withStub(t)
-	g := newRig(t)
+	g := newRig(t, answer("--agents", "claude,stub"))
 	g.chainUp()
 	lines := g.said()
 	if err := g.do(g.in.CheckStep()); err != nil {
@@ -158,14 +192,41 @@ func TestAnAgentJoinsTheCheckAdoptionAndUninstall(t *testing.T) {
 
 	rm := NewRemoval(g.m, g.in.f(), nil, filepath.Join(g.root, "cache"))
 	plan := planTexts(rm.Plan())
-	if !after(plan, "Claude settings — first, while the executor of their hooks is there", "  · stub taken out") {
+	if !after(plan, "Agent settings — first, while the executor of their hooks is there", "  · stub taken out") {
 		t.Errorf("the plan of uninstall is\n%s", strings.Join(plan, "\n"))
 	}
 	*lines = nil
 	if err := g.do(rm.Steps()[0]); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"✓ stub unwired", "· the manifest holds no claude settings", "· stub tidied"}; !slices.Equal(*lines, want) {
+	if want := []string{"· the manifest holds no claude settings", "· the manifest holds no codex settings", "✓ stub unwired"}; !slices.Equal(*lines, want) {
 		t.Errorf("uninstall said %q, want %q", *lines, want)
+	}
+}
+
+// TestAnAgentLeftOutIsTakenOff: the lines of an agent the run no longer
+// serves go by its own unwire, in a step after the wiring of the others,
+// which the plan names; once they are gone there is no such step.
+func TestAnAgentLeftOutIsTakenOff(t *testing.T) {
+	withStub(t)
+	g := newRig(t, answer("--agents", "claude"))
+	if err := g.r.Manifest.Append(Entry{Step: "stub-wire", Kind: string(File), Target: "/stub", Meta: "created"}); err != nil {
+		t.Fatal(err)
+	}
+	if steps := stepIDs(g.in); !after(steps, "claude", "stub-off") {
+		t.Fatalf("the steps are %q", steps)
+	}
+	if plan := planTexts(g.in.S.Plan()); !slices.Contains(plan, "  · stub: the panel taken out of its homes, as uninstall takes it — not among the agents now") {
+		t.Errorf("the plan does not name the agent taken off:\n%s", strings.Join(plan, "\n"))
+	}
+	lines := g.said()
+	if err := g.do(g.step("stub-off")); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(*lines, "✓ stub unwired") || slices.Contains(g.lines(), "file /stub created") {
+		t.Errorf("the step said %q, and the manifest holds %q", *lines, g.lines())
+	}
+	if slices.ContainsFunc(stepIDs(g.in), func(id string) bool { return id == "stub-off" }) {
+		t.Error("an agent taken off is taken off again")
 	}
 }

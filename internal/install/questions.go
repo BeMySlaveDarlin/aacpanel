@@ -16,6 +16,7 @@ import (
 // not apply to the machine or to the answers so far has no questions and is
 // passed by.
 const (
+	BlockG BlockID = "G" // the agents the panel runs
 	BlockP BlockID = "P" // prerequisites the machine lacks
 	BlockA BlockID = "A" // this machine
 	BlockB BlockID = "B" // session windows and the locale
@@ -29,12 +30,13 @@ const (
 	BlockM BlockID = "M" // the map
 )
 
-// Blocks is the order of the run. The blocks of the agents stand after the
-// windows and before the kit, in the order of agents.
+// Blocks is the order of the run. The agents are chosen first: what the
+// machine lacks is asked of them too. The blocks of the agents stand after
+// the windows and before the kit, in the order of agents.
 var Blocks = runBlocks()
 
 func runBlocks() []BlockID {
-	out := []BlockID{BlockP, BlockA, BlockB}
+	out := []BlockID{BlockG, BlockP, BlockA, BlockB}
 	for _, a := range agents {
 		for _, b := range a.blocks() {
 			out = append(out, b.ID)
@@ -49,6 +51,8 @@ func (b BlockID) Title() string {
 		return ab.Title
 	}
 	switch b {
+	case BlockG:
+		return "Agents"
 	case BlockP:
 		return "Prerequisites"
 	case BlockA:
@@ -185,6 +189,8 @@ func (s *Survey) questions(b BlockID) []Question {
 		if s.Earlier() {
 			qs = []Question{s.KeepQuestion()}
 		}
+	case BlockG:
+		qs = []Question{s.agentsQuestion()}
 	case BlockP:
 		qs = s.prerequisites()
 	case BlockA:
@@ -202,7 +208,7 @@ func (s *Survey) questions(b BlockID) []Question {
 	case BlockM:
 		qs = s.mapQuestions()
 	default:
-		if a, _, ok := agentBlockOf(b); ok {
+		if a, _, ok := agentBlockOf(b); ok && s.uses(a) {
 			qs = a.questions(s, b)
 		}
 	}
@@ -226,9 +232,9 @@ func (s *Survey) prerequisites() []Question {
 		"tmux":           "tmux is missing. Install it?",
 	}
 	var qs []Question
-	for _, m := range s.missing {
-		if q, ok := s.agentPrerequisite(m); ok {
-			qs = append(qs, q)
+	for _, m := range s.lacking() {
+		if a, ok := agentNamed(m.Name); ok {
+			qs = append(qs, a.prerequisite(s, m))
 			continue
 		}
 		qs = append(qs, prerequisite(m, prompt[m.Name], why[m.Name], "Yes — with apt, in the root step"))
@@ -265,7 +271,7 @@ func (s *Survey) thisMachine() []Question {
 	settleDefault(&host)
 
 	home := Question{
-		ID: "home", Tab: "Session", Prompt: "Name of the home session (the machine's own claude session)?", Form: One,
+		ID: "home", Tab: "Session", Prompt: "Name of the home session (the machine's own agent session)?", Form: One,
 		Own: typeOwn, Flag: "--home-session", Check: checkName,
 		Writes: []Target{{HostEnvFile, hostcfg.HomeSessionEnv}},
 	}
