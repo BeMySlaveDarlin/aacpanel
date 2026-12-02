@@ -103,7 +103,7 @@ func TestAgyGateDeniesOrDelegates(t *testing.T) {
 	v := agyAnswer(t, "heavy-gate", fmt.Sprintf(agyPreToolUse, "go test ./..."), time.Now())
 	why, _ := v["reason"].(string)
 	if len(v) != 2 || v["decision"] != "deny" || !strings.Contains(why, "/home/u/bin/aacpanel-exec -heavy -- bash -c 'go test ./...'") ||
-		strings.Contains(why, "run_in_background") {
+		strings.Contains(why, "run_in_background") || !strings.Contains(why, "outside agy's terminal sandbox") {
 		t.Errorf("a heavy line is answered %v", v)
 	}
 	if v := agyAnswer(t, "heavy-gate", fmt.Sprintf(agyPreToolUse, "ls -la"), time.Now()); !reflect.DeepEqual(v, map[string]any{"decision": "allow"}) {

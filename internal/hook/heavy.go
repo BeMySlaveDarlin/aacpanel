@@ -70,6 +70,12 @@ func gateHeavy(_ string, payload []byte, _ time.Time) Reply {
 	if p.Turn == "" && !fromAgy() {
 		why += "; give a long or waiting run run_in_background"
 	}
+	// The queue runs the line from the executor, outside agy's terminal
+	// sandbox, which cannot reach the executor at all: with the sandbox on,
+	// the call runs only once the person approves it outside.
+	if fromAgy() {
+		why += ". It runs outside agy's terminal sandbox: with the sandbox on, call it outside the sandbox and the person approves it first"
+	}
 	return Reply{Deny: why + "."}
 }
 
