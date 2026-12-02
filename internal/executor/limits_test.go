@@ -6,9 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"aacpanel/internal/action"
+	registry "aacpanel/internal/contours"
 )
 
 // A contour whose snapshot is fresh — a terminal's status line keeps it so —
@@ -38,6 +42,7 @@ func TestLimitsAreProbedOnlyWhereTheSnapshotHasAged(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AACP_CLAUDE_REGISTRY", reg)
+	t.Setenv("AACP_ROOT", home)
 	t.Setenv(probeClaudeEnv, filepath.Join(home, "no-claude-here"))
 
 	failed := RenewLimits(context.Background(), time.Now(), 10*time.Minute)
@@ -68,10 +73,91 @@ func TestASnapshotAgingPastItsIntervalByTheNextLookIsRenewedNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AACP_CLAUDE_REGISTRY", reg)
+	t.Setenv("AACP_ROOT", home)
 	t.Setenv(probeClaudeEnv, filepath.Join(home, "no-claude-here"))
 
 	if failed := RenewLimits(context.Background(), time.Now(), time.Minute); len(failed) != 1 {
 		t.Errorf("a snapshot 50 s old under an interval of a minute is not probed (%q): it renews at every second look", failed)
+	}
+}
+
+// The home of a claude account of a working contour is probed beside the
+// contours: as its config directory, over any wrapper, from a directory of the
+// executor's own, and the snapshot goes into the home. An account a live
+// session runs on is kept to the interval of the contours, one nobody runs on
+// to a quarter of an hour, and an account whose home is not on the disk is
+// not probed at all.
+func TestTheLimitsOfAnAccountAreProbedOnItsHome(t *testing.T) {
+	root, _ := panelRoot(t, "1")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv(registry.HomeEnv, "")
+	t.Setenv(registry.RegistryEnv, "")
+	t.Setenv(sessionsEnv, "")
+	agent := filepath.Join(root, "contours", "work", "claude")
+	if err := os.MkdirAll(filepath.Join(agent, "shared", "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := &Executor{}
+	for _, name := range []string{"live", "idle", "stale", "gone"} {
+		mustExecute(t, e, accountRequest(action.AccountMake, "work", "claude", name))
+	}
+	at := func(name string) string { return filepath.Join(agent, "accounts", name) }
+	if err := os.RemoveAll(at("gone")); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	snapshot := func(config string, age time.Duration) {
+		t.Helper()
+		if err := os.MkdirAll(config, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(config, "rate-limits.json")
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot(filepath.Join(home, ".claude"), 0)
+	snapshot(at("live"), 2*time.Minute)
+	snapshot(at("idle"), 2*time.Minute)
+	snapshot(at("stale"), 20*time.Minute)
+	procFS(t, fakeProc{pid: 4242, comm: "claude", start: "77", env: []string{"HOME=" + home, "CLAUDE_CONFIG_DIR=" + at("live")}})
+	sessionFilesIn(t, filepath.Join(agent, "shared", "sessions"), fakeSession{pid: 4242, name: "site", start: "77", sid: senderSID})
+	ran := filepath.Join(t.TempDir(), "ran")
+	bin := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s %s\\n' \"$CLAUDE_CONFIG_DIR\" \"$PWD\" >> "+ran+"\nread -r line\n"+
+		`printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.25,"resetsAt":1790527800}}}}' '{"type":"result"}'`+
+		"\ncat > /dev/null\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(probeClaudeEnv, bin)
+	away, err := probeDir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if failed := RenewLimits(context.Background(), now, time.Minute); len(failed) != 0 {
+		t.Fatalf("the renewal failed: %q", failed)
+	}
+	raw, _ := os.ReadFile(ran)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	slices.Sort(lines)
+	if want := []string{at("live") + " " + away, at("stale") + " " + away}; !slices.Equal(lines, want) {
+		t.Errorf("the probes ran as\n%s\nwant the live account and the stale one, on their homes in %s", raw, away)
+	}
+	if snap, err := os.ReadFile(filepath.Join(at("live"), "rate-limits.json")); err != nil || !strings.Contains(string(snap), `"pct":25`) {
+		t.Errorf("the home of the live account holds %s (%v)", snap, err)
+	}
+	if snap, _ := os.ReadFile(filepath.Join(at("idle"), "rate-limits.json")); string(snap) != "{}" {
+		t.Errorf("the idle account was probed within its quarter of an hour: %s", snap)
+	}
+	if _, err := os.Stat(at("gone")); !os.IsNotExist(err) {
+		t.Errorf("the home that is not on the disk was made by the probe: %v", err)
 	}
 }
 

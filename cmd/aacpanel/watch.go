@@ -319,6 +319,13 @@ type snapshot struct {
 type limitsBlock struct {
 	limitRow
 	Contours []limitRow `json:"contours"`
+	// Accounts are the rows of the homes of accounts: ConfigDir is the home,
+	// Profile its contour.
+	Accounts []struct {
+		limitRow
+		Agent   string `json:"agent"`
+		Account string `json:"account"`
+	} `json:"accounts"`
 }
 
 type limitRow struct {
@@ -398,19 +405,37 @@ func (w *watcher) readSnapshot(ctx context.Context, cur *notify.World) {
 		rows = append(rows, snap.Limits.limitRow)
 	}
 	for _, row := range rows {
-		if row.FiveHour != nil {
-			cur.Limits = append(cur.Limits, notify.Limit{
-				Contour: row.Profile, ConfigDir: row.ConfigDir, Window: "5h",
-				Pct: pctInt(row.FiveHour.Pct), ResetsAt: row.FiveHour.ResetsAt,
-			})
+		cur.Limits = append(cur.Limits, row.windows(notify.Limit{Contour: row.Profile, ConfigDir: row.ConfigDir})...)
+	}
+	// The windows of claude's accounts push as the contour's do; the choice of
+	// pushes knows an account by its contour's key, and the contour quieted
+	// quiets them.
+	for _, row := range snap.Limits.Accounts {
+		if row.Agent != schema.AgentClaude || row.Account == "" {
+			continue
 		}
-		if row.SevenDay != nil {
-			cur.Limits = append(cur.Limits, notify.Limit{
-				Contour: row.Profile, ConfigDir: row.ConfigDir, Window: "7d",
-				Pct: pctInt(row.SevenDay.Pct), ResetsAt: row.SevenDay.ResetsAt,
-			})
+		if places == nil {
+			places = w.mapPlaces(ctx)
+		}
+		of := notify.Limit{Contour: row.Profile, Account: row.Account, ConfigDir: places.contourKey(row.ConfigDir)}
+		cur.Limits = append(cur.Limits, row.windows(of)...)
+	}
+}
+
+// windows are the limits a row tells, each of them of the owner given.
+func (row limitRow) windows(of notify.Limit) []notify.Limit {
+	var out []notify.Limit
+	for _, w := range []struct {
+		name string
+		at   *limitWindow
+	}{{"5h", row.FiveHour}, {"7d", row.SevenDay}} {
+		if w.at != nil {
+			l := of
+			l.Window, l.Pct, l.ResetsAt = w.name, pctInt(w.at.Pct), w.at.ResetsAt
+			out = append(out, l)
 		}
 	}
+	return out
 }
 
 func pctInt(v float64) int { return int(math.Round(v)) }

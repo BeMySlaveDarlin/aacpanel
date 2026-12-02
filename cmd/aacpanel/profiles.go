@@ -397,6 +397,7 @@ func (s *Server) writeProfiles(w http.ResponseWriter, r *http.Request, extra map
 // runs.
 func (s *Server) fillMap(list []store.Profile) {
 	states := s.contourStates()
+	limits := s.accountLimits()
 	for i := range list {
 		st := states.of(list[i])
 		list[i].Auth, list[i].Hooks = st.Auth, st.Hooks
@@ -404,6 +405,10 @@ func (s *Server) fillMap(list []store.Profile) {
 		list[i].CodexHome = st.CodexHome
 		if st.Routed {
 			list[i].Route = &store.ProfileRoute{Prefix: st.Prefix}
+		}
+		for a := range list[i].Accounts {
+			account := &list[i].Accounts[a]
+			account.Limits = limits[accountName{list[i].Name, account.Agent, account.Name}]
 		}
 	}
 	store.FillEffective(list)
@@ -758,6 +763,46 @@ func cleanDir(dir string) string {
 	return filepath.Clean(dir)
 }
 
+// accountName is an account as the host names its home: the contour, the
+// agent and the account.
+type accountName struct {
+	contour, agent, account string
+}
+
+// accountLimits are the rows of the limits the collector read in the homes of
+// accounts, by the names of each home and without its address on the host.
+func (s *Server) accountLimits() map[accountName]json.RawMessage {
+	if s.host == nil {
+		return nil
+	}
+	payload, err := s.host.JSON()
+	if err != nil {
+		return nil
+	}
+	var snapshot struct {
+		Limits struct {
+			Accounts []map[string]json.RawMessage `json:"accounts"`
+		} `json:"limits"`
+	}
+	if json.Unmarshal(payload, &snapshot) != nil {
+		return nil
+	}
+	out := make(map[accountName]json.RawMessage, len(snapshot.Limits.Accounts))
+	for _, row := range snapshot.Limits.Accounts {
+		var name accountName
+		if json.Unmarshal(row["profile"], &name.contour) != nil || json.Unmarshal(row["agent"], &name.agent) != nil ||
+			json.Unmarshal(row["account"], &name.account) != nil {
+			continue
+		}
+		delete(row, "configDir")
+		delete(row, "codexHome")
+		if raw, err := json.Marshal(row); err == nil {
+			out[name] = raw
+		}
+	}
+	return out
+}
+
 func limitsByContour(payload []byte, list []store.Profile) []byte {
 	var snapshot map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &snapshot); err != nil {
@@ -775,6 +820,19 @@ func limitsByContour(payload []byte, list []store.Profile) []byte {
 		}
 		if raw, err := json.Marshal(rows); err == nil {
 			head["contours"] = raw
+		}
+	}
+	// The row of an account's home is of its contour, as a session on the home
+	// is, and leaves the home's address on the host behind, as a contour's row
+	// leaves its own.
+	var accounts []map[string]json.RawMessage
+	if err := json.Unmarshal(head["accounts"], &accounts); err == nil {
+		for _, row := range accounts {
+			putContour(row, ids)
+			delete(row, "codexHome")
+		}
+		if raw, err := json.Marshal(accounts); err == nil {
+			head["accounts"] = raw
 		}
 	}
 	putContour(head, ids)

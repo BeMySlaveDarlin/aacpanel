@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/host"
 )
 
 const homeOnHost = "/home/u/.aacpanel/contours/work/claude/accounts/one"
@@ -171,5 +172,50 @@ func TestAccountHomesAreNoBrowserAction(t *testing.T) {
 		if w.Code != http.StatusForbidden {
 			t.Errorf("%s from a screen gave %d %s", kind, w.Code, w.Body.String())
 		}
+	}
+}
+
+// An account of the map carries its row of the limits, found by the contour,
+// the agent and the account as the collector names its home; an account the
+// collector read nothing for has none, and neither the map nor the snapshot
+// of the host carries the address of a home.
+func TestAnAccountOfTheMapCarriesItsLimitsPG(t *testing.T) {
+	srv, root := profilesServer(t)
+	srv.exec, _ = startFakeExec(t, action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}})
+	mux := profilesMux(srv)
+	contour := idOf(t, profilePost(t, mux, "/api/profiles", `{"name":"work","configDir":"`+root+`"}`), "profile")
+	for _, made := range []string{`{"agent":"claude","name":"one"}`, `{"agent":"codex","name":"one"}`, `{"agent":"claude","name":"two"}`} {
+		profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/accounts", made)
+	}
+	codexHome := "/home/u/.aacpanel/contours/work/codex/accounts/one"
+	srv.host = host.NewReader(snapshotWith(t, `{"at":1,"limits":{"contours":[],"accounts":[
+		{"profile":"work","agent":"claude","account":"one","configDir":"`+homeOnHost+`","at":5,"fiveHour":{"pct":61,"resetsAt":9}},
+		{"profile":"work","agent":"codex","account":"one","configDir":"`+codexHome+`","codexHome":"`+codexHome+`","windows":[{"pct":44,"windowMins":10080}]},
+		{"profile":"acme","agent":"claude","account":"two","configDir":"/home/u/.aacpanel/contours/acme/claude/accounts/two","fiveHour":{"pct":3}}
+	]}}`))
+
+	limits := map[string]any{}
+	for _, a := range contourOf(t, profileGet(t, mux, "/api/profiles"))["accounts"].([]any) {
+		account := a.(map[string]any)
+		limits[account["agent"].(string)+"/"+account["name"].(string)] = account["limits"]
+	}
+	claude, _ := limits["claude/one"].(map[string]any)
+	if claude == nil || claude["fiveHour"].(map[string]any)["pct"] != float64(61) || claude["at"] != float64(5) {
+		t.Errorf("claude's account one carries %v", limits["claude/one"])
+	}
+	codex, _ := limits["codex/one"].(map[string]any)
+	if windows, _ := codex["windows"].([]any); len(windows) != 1 || windows[0].(map[string]any)["pct"] != float64(44) {
+		t.Errorf("codex's account one carries %v: the limits of claude's account of its name, or none", limits["codex/one"])
+	}
+	if got, has := limits["claude/two"]; !has || got != nil {
+		t.Errorf("an account the collector read nothing for carries %v — the limits of another contour's of its name", got)
+	}
+
+	rows, _ := hostLimits(t, srv)["accounts"].([]any)
+	if len(rows) != 3 || rows[0].(map[string]any)["contour"] != float64(contour) {
+		t.Errorf("the rows of the accounts in the snapshot are %v, the first of contour %d", rows, contour)
+	}
+	if body := hostBody(t, srv) + fmt.Sprint(limits); strings.Contains(body, "/home/u/.aacpanel") {
+		t.Errorf("the address of a home on the host reaches the screens: %s", body)
 	}
 }

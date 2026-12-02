@@ -443,6 +443,42 @@ func TestLimitWindowRollClearsTheWarning(t *testing.T) {
 	}
 }
 
+// The window of an account of a working contour is a reason of its own beside
+// its contour's, named by the account after the contour, and the person's
+// choice knows it by the contour's key: the contour quieted quiets it.
+func TestTheLimitOfAnAccountIsAReasonOfItsOwnQuietedWithItsContour(t *testing.T) {
+	reset := when.Add(time.Hour).Unix()
+	const work = "/home/u/.claude-work"
+	r := Look(World{Now: when}, World{Now: when, LimitsSeen: true, Limits: []Limit{
+		{Contour: "work", ConfigDir: work, Window: "5h", Pct: 90, ResetsAt: reset},
+		{Contour: "work", Account: "one", ConfigDir: work, Window: "5h", Pct: 85, ResetsAt: reset},
+	}})
+	contour, ok := find(r, "limit:5h:work:"+itoa(reset))
+	if !ok {
+		t.Fatalf("the contour's own window raised nothing: %v", keys(r.Raise))
+	}
+	account, ok := find(r, "limit:5h:work/one:"+itoa(reset))
+	if !ok {
+		t.Fatalf("the account's window is not a reason of its own: %v", keys(r.Raise))
+	}
+	if account.Domain != "limit:5h:work/one" || !has(r.Seen, "limit:5h:work/one") || contour.Domain != "limit:5h:work" {
+		t.Errorf("the windows are watched as %q and %q", account.Domain, contour.Domain)
+	}
+	if !strings.Contains(account.Title, "work/one") || !strings.Contains(account.GoneTitle, "work/one") {
+		t.Errorf("the push of the account does not name it: %q / %q", account.Title, account.GoneTitle)
+	}
+	quiet := Prefs{Limits: []string{work}}
+	if quiet.Allows(account.raised()) || quiet.Allows(account.gone()) {
+		t.Error("the contour quieted, its account still pushes")
+	}
+	if q := quietOf(KindLimit, account.Source); q == nil || q.Key != work || q.Label != "Quiet: work" {
+		t.Errorf("the button of the account's push quiets %+v, not its contour", q)
+	}
+	if !(Prefs{Limits: []string{"/home/u/.claude-acme"}}).Allows(account.raised()) {
+		t.Error("another contour quieted holds the account back")
+	}
+}
+
 func TestLostContourIsNotAReset(t *testing.T) {
 	r := Look(World{Now: when}, World{Now: when, LimitsSeen: true})
 	if has(r.Seen, "limit:5h:personal") {

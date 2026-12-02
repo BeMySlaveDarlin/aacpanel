@@ -318,30 +318,27 @@ func window(tokens float64) string {
 }
 
 // lineLimits is the subscription limits of the account the session runs
-// under: the contour whose profile the account's directory ends with, or the
-// first.
+// under: the row whose config directory is the session's own, a contour's or
+// the home of an account of a working contour, and the first row for a
+// session that names none, which runs on the default one. A directory no row
+// is of has no line: the limits of another account are not the session's.
 func lineLimits(state map[string]any, configDir string) string {
 	limits := object(state["limits"])
-	want := ""
-	if configDir != "" {
-		dir := strings.TrimRight(configDir, "/")
-		want = dir[strings.LastIndex(dir, "/")+1:]
-	}
 	rows := []any{limits}
 	if list, ok := limits["contours"].([]any); ok && len(list) > 0 {
 		rows = list
 	}
 	var row map[string]any
-	for _, c := range rows {
-		candidate, _ := c.(map[string]any)
-		profile, _ := candidate["profile"].(string)
-		if want != "" && profile != "" && strings.HasSuffix(want, profile) {
-			row = candidate
-			break
-		}
-	}
-	if row == nil {
+	if configDir == "" {
 		row, _ = rows[0].(map[string]any)
+	} else {
+		want := filepath.Clean(configDir)
+		for _, candidate := range slices.Concat(rows, accountRows(limits, "claude")) {
+			if dir, _ := object(candidate)["configDir"].(string); dir != "" && filepath.Clean(dir) == want {
+				row = object(candidate)
+				break
+			}
+		}
 	}
 	parts := claudeWindows(row)
 	if len(parts) == 0 {
@@ -352,6 +349,18 @@ func lineLimits(state map[string]any, configDir string) string {
 		said += " (the snapshot is " + whole(age/60) + " min old)"
 	}
 	return said
+}
+
+// accountRows are the rows of the limits of the agent's accounts of the
+// working contours.
+func accountRows(limits map[string]any, agent string) []any {
+	var out []any
+	for _, row := range list(limits["accounts"]) {
+		if object(row)["agent"] == agent {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 // codexHome first trusts the thread's row, then the installed hook's home.
@@ -391,14 +400,21 @@ func claudeWindows(row map[string]any) []string {
 	return parts
 }
 
+// lineCodexLimits is the limits of the codex home a thread runs in: the codex
+// block of a contour's row, or the row of an account of a working contour,
+// which carries codex's windows itself.
 func lineCodexLimits(state map[string]any, home string) string {
 	limits := object(state["limits"])
 	rows := []any{limits}
 	if contours, ok := limits["contours"].([]any); ok && len(contours) > 0 {
 		rows = contours
 	}
+	var blocks []any
 	for _, value := range rows {
-		row := object(object(value)["codex"])
+		blocks = append(blocks, object(value)["codex"])
+	}
+	for _, value := range append(blocks, accountRows(limits, "codex")...) {
+		row := object(value)
 		got, _ := row["codexHome"].(string)
 		if got == "" || filepath.Clean(got) != home {
 			continue

@@ -216,15 +216,29 @@ type Probe struct {
 	Streak  int
 }
 
-// Limit is the subscription window usage of one contour.
+// Limit is the subscription window usage of one contour, or of one account
+// of a working contour.
 type Limit struct {
 	Contour string
+	// Account is the account of a working contour whose home the window is
+	// of, empty for the contour's own.
+	Account string
 	// ConfigDir is the contour's configuration directory, the key the
-	// person's choice names a contour by.
+	// person's choice names a contour by — an account's too: a contour quieted
+	// quiets its accounts.
 	ConfigDir string
 	Window    string
 	Pct       int
 	ResetsAt  int64
+}
+
+// name is how a push names the window's owner: the contour, and the account
+// after it.
+func (l Limit) name() string {
+	if l.Account == "" {
+		return l.Contour
+	}
+	return l.Contour + "/" + l.Account
 }
 
 // Codex is the release of codex the daemon of a contour's home runs, and the
@@ -847,7 +861,7 @@ func limits(r *Report, cur World) {
 		if l.Window == "" || l.Contour == "" {
 			continue
 		}
-		watch := domainLimit + ":" + l.Window + ":" + l.Contour
+		watch := domainLimit + ":" + l.Window + ":" + l.name()
 		r.Seen = append(r.Seen, watch)
 
 		key := watch + ":" + strconv.FormatInt(l.ResetsAt, 10)
@@ -869,10 +883,10 @@ func burning(now time.Time, l Limit, watch, key string) Event {
 	return Event{
 		Key:          key,
 		Domain:       watch,
-		Title:        upperFirst(windowText(l.Window)) + " limit · " + l.Contour,
+		Title:        upperFirst(windowText(l.Window)) + " limit · " + l.name(),
 		Body:         body + ".",
 		Severity:     Warning,
-		GoneTitle:    "Limit reset · " + l.Contour,
+		GoneTitle:    "Limit reset · " + l.name(),
 		GoneBody:     "The " + windowText(l.Window) + " window has started over.",
 		GoneSeverity: Info,
 		Source:       Source{Contour: l.ConfigDir, Name: l.Contour},

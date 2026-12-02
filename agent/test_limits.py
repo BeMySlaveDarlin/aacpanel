@@ -201,5 +201,126 @@ class Forecast(unittest.TestCase):
                 self.assertNotIn("forecast", window)
 
 
+class AccountLimits(unittest.TestCase):
+    """The limits of the homes of accounts in the working contours of the panel's root."""
+
+    claude = Forecast.claude
+    collect = Forecast.collect
+
+    def setUp(self):
+        Forecast.setUp(self)
+        self.panel = os.path.join(self.root, "panel")
+        os.makedirs(self.panel)
+        self.layout("1")
+        self.enterContext(patch.dict(os.environ, {"AACP_ROOT": self.panel}))
+        self.homes = {}
+        for agent_name in ("claude", "codex"):
+            for account in ("one", "two"):
+                home = os.path.join(self.panel, "contours", "work", agent_name, "accounts", account)
+                os.makedirs(home)
+                self.homes[agent_name, account] = home
+        os.makedirs(os.path.join(self.codex_dir, "work"))
+
+    def layout(self, marker):
+        with open(os.path.join(self.panel, "layout"), "w", encoding="utf-8") as f:
+            f.write(marker)
+
+    def codex(self, at, five, seven, name, reset=NOW + 3600):
+        with open(os.path.join(self.codex_dir, name + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"at": at, "contour": name.split("/")[0], "codexHome": "/elsewhere/" + name,
+                       "primary": {"usedPercent": five, "windowDurationMins": 300, "resetsAt": reset},
+                       "secondary": {"usedPercent": seven, "windowDurationMins": 10080, "resetsAt": reset}}, f)
+
+    def accounts(self, got):
+        return {(row["agent"], row["account"]): row for row in got["accounts"]}
+
+    def test_the_homes_of_accounts_give_rows_of_their_own_with_forecasts(self):
+        for i, at in enumerate((NOW - 1200, NOW - 600, NOW)):
+            self.claude(at, 10 + i * 10, seven=20 + i, home=self.homes["claude", "one"])
+            self.claude(at, 30 + i, seven=40 + i * 2, home=self.homes["claude", "two"])
+            self.codex(at, 50 + i * 5, 60 + i, "work/one")
+            self.codex(at, 5 + i * 2, 70 + i * 3, "work/two")
+            got = self.collect(at)
+        by = self.accounts(got)
+        self.assertEqual(sorted(by), [("claude", "one"), ("claude", "two"), ("codex", "one"), ("codex", "two")])
+        for (agent_name, account), paces in ((("claude", "one"), (60, 6)), (("claude", "two"), (6, 12)),
+                                             (("codex", "one"), (30, 6)), (("codex", "two"), (12, 18))):
+            row = by[agent_name, account]
+            self.assertEqual((row["profile"], row["configDir"]), ("work", self.homes[agent_name, account]))
+            self.assertEqual(row["at"], NOW)
+            for key, pace in zip(("fiveHour", "sevenDay"), paces):
+                self.assertEqual(row[key]["forecast"]["pace"], pace, (agent_name, account, key))
+        self.assertEqual(by["codex", "one"]["windows"][0]["pct"], 60)
+        self.assertEqual(by["codex", "one"]["windows"][0]["forecast"]["pace"], 30)
+        self.assertEqual(got["contours"], [], "the homes of accounts are no contours")
+
+    def test_the_codex_accounts_of_one_contour_stay_apart(self):
+        self.codex(NOW, 10, 20, "work")
+        self.codex(NOW, 30, 40, "work/one")
+        self.codex(NOW, 50, 60, "work/two")
+        got = self.collect()
+        by = self.accounts(got)
+        self.assertEqual(by["codex", "one"]["fiveHour"]["pct"], 30)
+        self.assertEqual(by["codex", "two"]["fiveHour"]["pct"], 50)
+        self.assertEqual([row["codex"]["fiveHour"]["pct"] for row in got["contours"]], [10],
+                         "the accounts are merged into the row of their contour")
+
+    def test_an_account_whose_home_has_told_nothing_has_no_row(self):
+        self.claude(NOW, 10, home=self.homes["claude", "one"])
+        self.assertEqual([(row["agent"], row["account"]) for row in self.collect()["accounts"]], [("claude", "one")])
+
+    def test_the_snapshot_of_a_host_without_a_root_of_its_own_is_as_it_was(self):
+        self.claude(NOW, 10, seven=20)
+        self.claude(NOW, 30, home=self.work)
+        self.codex(NOW, 40, 50, "personal")
+        self.claude(NOW, 70, home=self.homes["claude", "one"])
+        self.codex(NOW, 80, 90, "work/one")
+        self.layout("0")
+        got = json.dumps(self.collect())
+        self.assertEqual(got, json.dumps({
+            "at": NOW, "fiveHour": {"pct": 10, "resetsAt": NOW + 3600}, "sevenDay": {"pct": 20, "resetsAt": NOW + 3600},
+            "ageSec": 0, "profile": "personal", "configDir": self.home,
+            "codex": {"at": NOW, "ageSec": 0, "codexHome": "/elsewhere/personal", "plan": "",
+                      "windows": [{"pct": 40, "resetsAt": NOW + 3600, "windowMins": 300},
+                                  {"pct": 50, "resetsAt": NOW + 3600, "windowMins": 10080}],
+                      "fiveHour": {"pct": 40, "resetsAt": NOW + 3600},
+                      "sevenDay": {"pct": 50, "resetsAt": NOW + 3600}},
+            "contours": [
+                {"at": NOW, "fiveHour": {"pct": 10, "resetsAt": NOW + 3600},
+                 "sevenDay": {"pct": 20, "resetsAt": NOW + 3600}, "ageSec": 0, "profile": "personal",
+                 "configDir": self.home,
+                 "codex": {"at": NOW, "ageSec": 0, "codexHome": "/elsewhere/personal", "plan": "",
+                           "windows": [{"pct": 40, "resetsAt": NOW + 3600, "windowMins": 300},
+                                       {"pct": 50, "resetsAt": NOW + 3600, "windowMins": 10080}],
+                           "fiveHour": {"pct": 40, "resetsAt": NOW + 3600},
+                           "sevenDay": {"pct": 50, "resetsAt": NOW + 3600}}},
+                {"at": NOW, "fiveHour": {"pct": 30, "resetsAt": NOW + 3600}, "ageSec": 0, "profile": "work",
+                 "configDir": self.work}]}))
+        self.layout("1")
+        laid_out = self.collect()
+        self.assertEqual(json.dumps(laid_out["contours"]), json.dumps(json.loads(got)["contours"]),
+                         "the rows of the contours change on a root of the panel's own")
+        self.assertEqual([(row["agent"], row["account"]) for row in laid_out["accounts"]],
+                         [("claude", "one"), ("codex", "one")])
+
+    def test_the_history_of_a_contour_outlives_the_accounts(self):
+        os.makedirs(self.state)
+        with open(self.history, "w", encoding="utf-8") as f:
+            json.dump([{"key": ["work", "claude", "fiveHour"], "resetsAt": NOW + 3600,
+                        "samples": [[NOW - 1200, 10], [NOW - 600, 20]]}], f)
+        self.claude(NOW, 30, home=self.work)
+        self.claude(NOW - 1200, 50, home=self.homes["claude", "one"])
+        self.collect()
+        self.claude(NOW, 51, home=self.homes["claude", "one"])
+        got = self.collect()
+        self.assertEqual(got["contours"][0]["fiveHour"]["forecast"]["pace"], 60,
+                         "the history the contour had before the accounts is lost")
+        self.assertNotIn("forecast", self.accounts(got)["claude", "one"]["fiveHour"],
+                         "an account forecasts from the samples of its contour")
+        with open(self.history, encoding="utf-8") as f:
+            keys = sorted(tuple(row["key"]) for row in json.load(f))
+        self.assertEqual(keys, [("work", "claude", "fiveHour"), ("work", "claude", "one", "fiveHour")])
+
+
 if __name__ == "__main__":
     unittest.main()

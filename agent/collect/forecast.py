@@ -34,7 +34,8 @@ class History:
             if not isinstance(row, dict):
                 continue
             key, reset, samples = row.get("key"), row.get("resetsAt"), row.get("samples")
-            if (not isinstance(key, list) or len(key) != 3 or not all(isinstance(k, str) for k in key)
+            # A contour's window is keyed by three names, an account's by four.
+            if (not isinstance(key, list) or len(key) not in (3, 4) or not all(isinstance(k, str) for k in key)
                     or not _number(reset) or reset <= now or not isinstance(samples, list)):
                 continue
             kept = []

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -66,6 +67,37 @@ func TestWatcherReadsWhatTheAgentWrote(t *testing.T) {
 		if got[key] != pct {
 			t.Errorf("window %s: %d%%, expected %d%%", key, got[key], pct)
 		}
+	}
+}
+
+// The windows of claude's accounts are read beside the contours', each with
+// its account, and keyed for the person's choice by the contour's key, so a
+// contour quieted quiets its accounts; codex's are not pushed, as a contour's
+// are not, and an account of a contour off the map keeps its home for a key.
+func TestWatcherReadsTheLimitsOfAccountsUnderTheirContourPG(t *testing.T) {
+	srv, root := profilesServer(t)
+	work := filepath.Join(root, "work")
+	profilePost(t, profilesMux(srv), "/api/profiles", `{"name":"work","configDir":"`+work+`"}`)
+	home := "/home/u/.aacpanel/contours/work/claude/accounts/one"
+	acme := "/home/u/.aacpanel/contours/acme/claude/accounts/two"
+	srv.host = host.NewReader(snapshotWith(t, `{"at": 1788814000, "sessionsAt": 1788814000,
+		"limits": {"contours": [], "accounts": [
+			{"profile": "work", "agent": "claude", "account": "one", "configDir": "`+home+`",
+			 "fiveHour": {"pct": 85, "resetsAt": 1788815400}, "sevenDay": {"pct": 40.4, "resetsAt": 1789059600}},
+			{"profile": "work", "agent": "codex", "account": "cx", "configDir": "/home/u/.aacpanel/contours/work/codex/accounts/cx",
+			 "fiveHour": {"pct": 95, "resetsAt": 1788815400}},
+			{"profile": "acme", "agent": "claude", "account": "two", "configDir": "`+acme+`",
+			 "sevenDay": {"pct": 12, "resetsAt": 1789059600}}
+		]}}`))
+	var cur notify.World
+	newWatcher(srv, nil).readSnapshot(t.Context(), &cur)
+	want := []notify.Limit{
+		{Contour: "work", Account: "one", ConfigDir: work, Window: "5h", Pct: 85, ResetsAt: 1788815400},
+		{Contour: "work", Account: "one", ConfigDir: work, Window: "7d", Pct: 40, ResetsAt: 1789059600},
+		{Contour: "acme", Account: "two", ConfigDir: acme, Window: "7d", Pct: 12, ResetsAt: 1789059600},
+	}
+	if !cur.LimitsSeen || !slices.Equal(cur.Limits, want) {
+		t.Errorf("the limits read are\n%+v\nwant\n%+v", cur.Limits, want)
 	}
 }
 

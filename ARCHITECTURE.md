@@ -1500,8 +1500,9 @@ stands as a contour of its own name, paired with no account, and so does a home
 named after neither. The host does not read the map, so a contour renamed there
 after the install pairs only by its account's name.
 
-The prompt stamp takes a Codex thread's limits from the contour whose Codex
-home matches the session row, and names only the windows that account reports.
+The prompt stamp takes a Codex thread's limits from the row — a contour's, or
+an account's of a working contour — whose Codex home matches the session row,
+and names only the windows that account reports.
 The installed hook command carries `AACP_HOOK_CODEX_HOME` for a thread not yet
 in the snapshot. Codex Stop reminders read the thread's checklist and the
 tool calls since it was last sent from its rollout; background reminders track the
@@ -1931,8 +1932,9 @@ answering round alone through `stop_hook_active`.
   every request, and the state file carries it; the rollout says it when the
   panel heard nothing newer. The limits are read when the link connects and
   every five minutes — the daemon sends them after a turn only to the clients
-  of the thread that ran it — and kept by contour beside the state files; the
-  snapshot puts them on the contour's row of limits next to claude's, with the
+  of the thread that ran it — and kept by contour beside the state files, an
+  account's beneath its contour; the snapshot puts them on the contour's row
+  of limits next to claude's, an account's on a row of its own, with the
   week codex counts, its window of 10080 minutes, as the seven days.
 - **The feed is the rollout, read by the collector.** Codex writes every thread
   to a file of its own under the home's `sessions`, and the collector reads it
@@ -3830,6 +3832,39 @@ percentages.
 The collector forecasts each Claude and Codex window from distinct snapshots
 over the last 30 minutes, keeping an atomic one-hour history in its state directory.
 
+**An account of a working contour has limits of its own.** Its home keeps
+them as a contour's directory does: claude's in `rate-limits.json` of the home,
+written by the status line of a session on it and by the probe, and codex's in
+the file the link of the home's daemon keeps beneath the contour's
+(`codex-limits/<contour>/<account>.json`). On a root of the panel's own the
+collector reads the homes the host finds on disk, not the map, into
+`limits.accounts` beside `limits.contours`: a row a home that told its limits,
+naming the contour, the agent, the account and the home, with claude's five
+hours and week, or codex's windows as a contour's row carries them under
+`codex`. The rows of the contours stay as they were, and on a host without a
+root of its own the snapshot has no `accounts` at all. A window of an account
+is forecast like a contour's, keyed by the contour, the agent, the account and
+the window, where a contour's key has no account: two accounts of a contour do
+not mix their samples, and the history a contour has outlives the accounts.
+The executor probes the home of every claude account beside the contours, with
+the home as `CLAUDE_CONFIG_DIR` over any wrapper, from a directory of its own:
+no route of the registry knows the home. An account a live session of the
+executor runs on — by the session's own `CLAUDE_CONFIG_DIR` — keeps to the
+interval of the contours, a minute by default; one nobody runs on is renewed at
+fifteen minutes, since only the probe spends it; a home not on the disk is not
+probed. A window of a claude account past 80% pushes as a contour's does, a
+reason of its own named `limit:<window>:<contour>/<account>`, and the person's
+choice knows it by its contour's key: a contour quieted quiets its accounts.
+codex's windows push for no account, as they push for no contour. The prompt
+stamp gives a session the row whose directory is its own `CLAUDE_CONFIG_DIR`,
+a contour's or a home's, and the first row to a session that names none; a
+directory of no row gets no line, so a session on an account whose limits are
+not known yet is told none rather than another account's. A codex thread gets
+the row, a contour's or an account's, whose codex home is its own. An account
+of the map carries its row of the limits in the map's answer, found by the
+contour, the agent and the account; the rows reach the screens of a contour by
+its id, and neither carries the address of a home.
+
 **The snapshot is parsed block by block, and a failed block is visible.** One
 field handed over as a fraction where an integer is expected does not bring down
 the writing of all the metrics: blocks are parsed apart from each other, a
@@ -3866,7 +3901,7 @@ down pushes nothing: the stack pushes the same fall itself, sooner.
 (`push_prefs`). A kind of news can be turned off; so can the long turns and the
 closings of the sessions of a contour or under a directory, the falls of a
 stack, the recoveries of containers apart from their falls, a rule, and the
-limits of a contour. Each list names what is off, so a kind the panel learns
+limits of a contour, its accounts' with them. Each list names what is off, so a kind the panel learns
 later is heard. A call and a blind panel are never held back: one was asked for
 by name, the other is a failure that would pass in silence. The choice is read
 before every push, and a choice that cannot be read holds nothing back.

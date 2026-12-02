@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,6 +27,11 @@ type Account struct {
 	Pool      string `json:"pool"`
 	Sort      int    `json:"sort"`
 	CreatedAt int64  `json:"createdAt"`
+
+	// Limits is the account's row of the subscription limits as the collector
+	// last read them in its home on the host, absent where it read none; the
+	// map does not keep it.
+	Limits json.RawMessage `json:"limits,omitempty"`
 }
 
 // AccountEdit holds the fields of an account that can be set: all of them

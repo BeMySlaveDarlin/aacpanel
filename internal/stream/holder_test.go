@@ -1501,7 +1501,7 @@ func TestAProbeTellsTheLimitsOfTheAccount(t *testing.T) {
 	t.Setenv("FAKE_LIMITS", "1")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "the-token-of-the-session-beside")
 	now := time.Unix(1790000000, 0)
-	snap, err := ProbeLimits(context.Background(), os.Args[0], t.TempDir(), now)
+	snap, err := ProbeLimits(context.Background(), Probe{Bin: os.Args[0], Dir: t.TempDir()}, now)
 	if err != nil {
 		t.Fatalf("the probe failed: %v", err)
 	}
@@ -1528,7 +1528,7 @@ func TestAProbeTellsTheWeekWithoutFiveHours(t *testing.T) {
 	t.Setenv("STREAM_FAKE_CLAUDE", "1")
 	t.Setenv("FAKE_LOG", filepath.Join(t.TempDir(), "claude.log"))
 	t.Setenv("FAKE_LIMITS", "week")
-	snap, err := ProbeLimits(context.Background(), os.Args[0], t.TempDir(), time.Unix(1790000000, 0))
+	snap, err := ProbeLimits(context.Background(), Probe{Bin: os.Args[0], Dir: t.TempDir()}, time.Unix(1790000000, 0))
 	if err != nil {
 		t.Fatalf("the probe failed: %v", err)
 	}
@@ -1541,7 +1541,7 @@ func TestAProbeWithoutTheLimitsSaysSo(t *testing.T) {
 	t.Setenv("STREAM_FAKE_CLAUDE", "1")
 	t.Setenv("FAKE_LOG", filepath.Join(t.TempDir(), "claude.log"))
 	t.Setenv("FAKE_LIMITS", "")
-	if _, err := ProbeLimits(context.Background(), os.Args[0], t.TempDir(), time.Now()); err == nil ||
+	if _, err := ProbeLimits(context.Background(), Probe{Bin: os.Args[0], Dir: t.TempDir()}, time.Now()); err == nil ||
 		!strings.Contains(err.Error(), "said nothing of the limits") {
 		t.Errorf("an answer without the limits reads %v", err)
 	}

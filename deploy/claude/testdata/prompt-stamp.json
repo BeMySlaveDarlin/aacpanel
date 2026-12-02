@@ -53,6 +53,7 @@
         "contours": [
           {
             "profile": "personal",
+            "configDir": "/home/u/.claude",
             "fiveHour": {
               "pct": 16
             },
@@ -63,12 +64,42 @@
           },
           {
             "profile": "work",
+            "configDir": "/home/u/.claude-work",
             "fiveHour": {
               "pct": 80
             },
             "sevenDay": {
               "pct": 90
             },
+            "ageSec": 5
+          }
+        ],
+        "accounts": [
+          {
+            "profile": "work",
+            "agent": "claude",
+            "account": "one",
+            "configDir": "/home/u/.aacpanel/contours/work/claude/accounts/one",
+            "fiveHour": {
+              "pct": 61
+            },
+            "sevenDay": {
+              "pct": 70
+            },
+            "ageSec": 5
+          },
+          {
+            "profile": "work",
+            "agent": "codex",
+            "account": "one",
+            "configDir": "/home/u/.aacpanel/contours/work/codex/accounts/one",
+            "codexHome": "/home/u/.aacpanel/contours/work/codex/accounts/one",
+            "windows": [
+              {
+                "pct": 44,
+                "windowMins": 10080
+              }
+            ],
             "ageSec": 5
           }
         ]
@@ -83,6 +114,18 @@
     {"what": "the limits are those of the account the session runs under", "env": {"CLAUDE_CONFIG_DIR": "/home/u/.claude-work/"},
       "steps": [
         {"state": "base", "payload": {"session_id": "mine", "cwd": "/srv/elsewhere"}, "says": ["[Mon 21.09.2026 21:13 +0700]", "Context:  500k/1M (50%) · finalize from 800k", "Limits:   5h 80% · week 90%", "Load:     CPU 7% (44°C) · RAM 21%", "          Disks / 200G/900G"]}
+      ]},
+    {"what": "a session on the home of an account of a working contour sees the limits of its account", "env": {"CLAUDE_CONFIG_DIR": "/home/u/.aacpanel/contours/work/claude/accounts/one"},
+      "steps": [
+        {"state": "base", "payload": {"session_id": "mine", "cwd": "/srv/elsewhere"}, "says": ["[Mon 21.09.2026 21:13 +0700]", "Context:  500k/1M (50%) · finalize from 800k", "Limits:   5h 61% · week 70%", "Load:     CPU 7% (44°C) · RAM 21%", "          Disks / 200G/900G"]}
+      ]},
+    {"what": "a session on an account whose limits are not known yet is told none, not those of another account", "env": {"CLAUDE_CONFIG_DIR": "/home/u/.aacpanel/contours/work/claude/accounts/two"},
+      "steps": [
+        {"state": "base", "payload": {"session_id": "mine", "cwd": "/srv/elsewhere"}, "says": ["[Mon 21.09.2026 21:13 +0700]", "Context:  500k/1M (50%) · finalize from 800k", "Load:     CPU 7% (44°C) · RAM 21%", "          Disks / 200G/900G"]}
+      ]},
+    {"what": "a directory whose name ends with the name of a contour is not that contour's", "env": {"CLAUDE_CONFIG_DIR": "/home/u/.claude-network"},
+      "steps": [
+        {"state": "base", "payload": {"session_id": "mine", "cwd": "/srv/elsewhere"}, "says": ["[Mon 21.09.2026 21:13 +0700]", "Context:  500k/1M (50%) · finalize from 800k", "Load:     CPU 7% (44°C) · RAM 21%", "          Disks / 200G/900G"]}
       ]},
     {"what": "where no account is named, codex among them, the limits are those of the first",
       "steps": [

@@ -39,14 +39,12 @@ type limitWindow struct {
 
 func (w *limitWindow) told() bool { return w != nil && w.Utilization != nil }
 
-// ProbeLimits starts a probe in dir with bin and returns the snapshot of the
-// contour's limits in the form the status line writes.
-func ProbeLimits(ctx context.Context, bin, dir string, now time.Time) ([]byte, error) {
+// ProbeLimits starts a probe as p says and returns the snapshot of the
+// limits of the account it runs on, in the form the status line writes.
+func ProbeLimits(ctx context.Context, p Probe, now time.Time) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeWait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, ProbeArgs...)
-	cmd.Dir = dir
-	cmd.Env = probeEnv(os.Environ())
+	cmd := p.command(ctx, ProbeArgs...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -125,10 +123,11 @@ func ProbeLimits(ctx context.Context, bin, dir string, now time.Time) ([]byte, e
 	return nil, errors.New("the probe ended before it answered")
 }
 
-// Probe is how a claude -p of the panel runs beside a session: the program,
-// the directory it starts in, and the config directory it runs with — the
-// home of the account the session runs on, over any wrapper — or none, for
-// the wrapper of the contours to pick the account by the directory.
+// Probe is how a claude -p of the panel runs: the program, the directory it
+// starts in, and the config directory it runs with — the home of an account,
+// the one a session beside runs on or the one whose limits are read, over any
+// wrapper — or none, for the wrapper of the contours to pick the account by
+// the directory.
 type Probe struct {
 	Bin, Dir, ConfigDir string
 }

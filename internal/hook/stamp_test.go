@@ -207,6 +207,8 @@ func TestCodexStampUsesTheThreadsAccount(t *testing.T) {
 		{"old default hook needs no home variable", "", "", "", "t", "Limits:   week 45%"},
 		{"unknown home borrows no limits", "", "/home/u/.missing", "", "t", ""},
 		{"claude keeps its contour despite inherited codex home", `{"agent":"claude"}`, "", "/home/u/.codex-work", "", "Limits:   5h 12% · week 10%"},
+		{"thread on the home of an account", `{"agent":"codex","codexHome":"/home/u/.aacpanel/contours/work/codex/accounts/cx"}`, "", "/home/u/.codex", "", "Limits:   week 55%"},
+		{"hook of an account's home", "", "/home/u/.aacpanel/contours/work/codex/accounts/cx", "", "t", "Limits:   week 55%"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := t.TempDir()
@@ -223,8 +225,11 @@ func TestCodexStampUsesTheThreadsAccount(t *testing.T) {
 				rows = append(rows, row)
 			}
 			limits := decodeKeeping(t, []byte(`{"contours":[
-				{"profile":"personal","fiveHour":{"pct":2},"sevenDay":{"pct":93},"codex":{"codexHome":"/home/u/.codex","windows":[{"pct":45,"windowMins":10080}]}},
-				{"profile":"work","fiveHour":{"pct":12},"sevenDay":{"pct":10},"codex":{"codexHome":"/home/u/.codex-work","windows":[{"pct":32,"windowMins":10080}]}}
+				{"profile":"personal","configDir":"/home/u/.claude","fiveHour":{"pct":2},"sevenDay":{"pct":93},"codex":{"codexHome":"/home/u/.codex","windows":[{"pct":45,"windowMins":10080}]}},
+				{"profile":"work","configDir":"/home/u/.claude-work","fiveHour":{"pct":12},"sevenDay":{"pct":10},"codex":{"codexHome":"/home/u/.codex-work","windows":[{"pct":32,"windowMins":10080}]}}
+			],"accounts":[
+				{"profile":"work","agent":"codex","account":"cx","configDir":"/home/u/.aacpanel/contours/work/codex/accounts/cx",
+				 "codexHome":"/home/u/.aacpanel/contours/work/codex/accounts/cx","windows":[{"pct":55,"windowMins":10080}]}
 			]}`))
 			now := time.Unix(1700000000, 0)
 			writeJSON(t, filepath.Join(state, "state.json"), map[string]any{"at": now.Unix(), "sessions": rows, "limits": limits})
@@ -366,7 +371,7 @@ func TestClaudeStampNamesOnlyKnownWindows(t *testing.T) {
 		{`"sevenDay":{"pct":10},"ageSec":1200`, "Limits:   week 10% (the snapshot is 20 min old)"},
 		{`"ageSec":180`, ""},
 	} {
-		state := decodeKeeping(t, []byte(`{"limits":{"contours":[{"profile":"personal",`+tc.body+`}]}}`)).(map[string]any)
+		state := decodeKeeping(t, []byte(`{"limits":{"contours":[{"profile":"personal","configDir":"/home/u/.claude",`+tc.body+`}]}}`)).(map[string]any)
 		if got := lineLimits(state, "/home/u/.claude"); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.body, got, tc.want)
 		}

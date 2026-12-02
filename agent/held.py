@@ -96,6 +96,21 @@ def codex_limits():
     return by_contour(os.path.join(stream_dir(), "codex-limits"))
 
 
+def codex_account_limits(contour, account):
+    """Returns the rate limits of the codex account of a working contour, as live executors last heard them, or None.
+
+    The link of the account's home keeps them beneath the contour's
+    directory, by the account's name: they are the account's, not the
+    contour's, and by_contour does not see them.
+    """
+    try:
+        with open(os.path.join(stream_dir(), "codex-limits", contour, account + ".json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def codex_releases():
     """Returns the release of codex the daemon of each contour ran at its last handshake with an executor.
 

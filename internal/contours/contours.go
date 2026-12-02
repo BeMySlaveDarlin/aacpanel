@@ -104,9 +104,9 @@ func ParseRegistry(raw []byte, home string) []Contour {
 // of a working contour is none of them: no session starts on it.
 func ConfigDirs() []string {
 	out := ContourDirs()
-	for _, h := range accountHomes("claude") {
-		if !slices.Contains(out, h.dir) {
-			out = append(out, h.dir)
+	for _, h := range AccountHomes("claude") {
+		if !slices.Contains(out, h.Dir) {
+			out = append(out, h.Dir)
 		}
 	}
 	return out
@@ -137,16 +137,16 @@ func ContourDirs() []string {
 	return out
 }
 
-// accountHome is the home of an account of a working contour.
-type accountHome struct {
-	contour, account, dir string
+// AccountHome is the home of an account of a working contour.
+type AccountHome struct {
+	Contour, Account, Dir string
 }
 
-// accountHomes are the homes of the agent's accounts in the working contours
+// AccountHomes are the homes of the agent's accounts in the working contours
 // of the panel's root, by contour and account, as the disk has them: the host
 // does not read the map. A host whose panel has no root of its own yet has
 // none.
-func accountHomes(agent string) []accountHome {
+func AccountHomes(agent string) []AccountHome {
 	paths := hostpaths.New(os.Getenv)
 	if paths.Layout() != 1 {
 		return nil
@@ -155,7 +155,7 @@ func accountHomes(agent string) []accountHome {
 	if err != nil {
 		return nil
 	}
-	var out []accountHome
+	var out []AccountHome
 	for _, c := range held {
 		if !c.IsDir() || contourhome.Name(c.Name()) != nil {
 			continue
@@ -170,7 +170,7 @@ func accountHomes(agent string) []accountHome {
 		}
 		for _, a := range accounts {
 			if a.IsDir() && contourhome.Name(a.Name()) == nil {
-				out = append(out, accountHome{contour: c.Name(), account: a.Name(), dir: of.Account(a.Name())})
+				out = append(out, AccountHome{Contour: c.Name(), Account: a.Name(), Dir: of.Account(a.Name())})
 			}
 		}
 	}
@@ -236,9 +236,9 @@ func (h CodexHome) Name() string {
 // contour is none of them: no daemon runs on it.
 func CodexHomes() []CodexHome {
 	out := listedCodexHomes()
-	for _, h := range accountHomes("codex") {
-		if !slices.ContainsFunc(out, func(l CodexHome) bool { return l.Dir == h.dir }) {
-			out = append(out, CodexHome{Dir: h.dir, Contour: h.contour, Account: h.account})
+	for _, h := range AccountHomes("codex") {
+		if !slices.ContainsFunc(out, func(l CodexHome) bool { return l.Dir == h.Dir }) {
+			out = append(out, CodexHome{Dir: h.Dir, Contour: h.Contour, Account: h.Account})
 		}
 	}
 	return out
