@@ -294,7 +294,11 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		if !ok {
 			return Failed(req.ID, errors.New("this executor does not know the models of codex"), 0)
 		}
-		models, err := asker.CodexModels(ctx, req.Contour)
+		account := ""
+		if req.Account != nil {
+			account = req.Account.Name
+		}
+		models, err := asker.CodexModels(ctx, req.Contour, account)
 		if err != nil {
 			return Failed(req.ID, err, 0)
 		}
@@ -522,7 +526,7 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 	} else {
 		cur.resp = Done(req.ID, detail, took)
 		cur.resp.Session = session
-		if AccountKind(req.Kind) {
+		if AccountKind(req.Kind) && req.Kind != AccountLogin {
 			var home AccountHome
 			if err := json.Unmarshal([]byte(detail), &home); err != nil {
 				cur.resp = Failed(req.ID, fmt.Errorf("the home of the account was not parsed: %w", err), took)

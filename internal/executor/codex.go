@@ -113,10 +113,11 @@ func (e *Executor) codexSession(target string) (*codex.Thread, error) {
 }
 
 // CodexModels lists the models codex offers, as the daemon of the contour's
-// home lists them, or the first daemon that answers when no contour is named:
-// the screens pick a codex model from it before any session runs.
-func (e *Executor) CodexModels(ctx context.Context, contour string) ([]action.CodexModel, error) {
-	list, err := e.codex.Models(ctx, contour)
+// home lists them — of the account of a working contour with no home of its
+// own — or the first daemon that answers when no contour is named: the
+// screens pick a codex model from it before any session runs.
+func (e *Executor) CodexModels(ctx context.Context, contour, account string) ([]action.CodexModel, error) {
+	list, err := e.codex.Models(ctx, contour, account)
 	if err != nil {
 		return nil, err
 	}

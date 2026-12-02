@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"aacpanel/internal/codex/codextest"
+	"aacpanel/internal/contours"
 	"aacpanel/internal/stream"
 )
 
@@ -529,14 +530,21 @@ func TestOpeningTheServersOfAThreadStartsNone(t *testing.T) {
 	}
 }
 
-// The models of a contour come from the daemon of its home; a contour with no
-// home is refused rather than answered by another one.
+// The models of a contour come from the daemon of its home; a working
+// contour with no home the host lists is answered by the daemon of the
+// account it is bound to, else of the first of its accounts that answers; a
+// contour with neither is refused rather than answered by another one.
 func TestTheModelsOfAContourComeFromItsDaemon(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	one, two := codextest.New(t), codextest.New(t)
+	one, two, x, y := codextest.New(t), codextest.New(t), codextest.New(t), codextest.New(t)
 	one.Catalogue(codextest.Model{ID: "a", Model: "gpt-a", Name: "A", Efforts: []string{"low"}, Default: "low"})
 	two.Catalogue(codextest.Model{ID: "b", Model: "gpt-b", Name: "B", Efforts: []string{"high"}, Default: "high"})
-	ls := &Links{list: []*Link{NewLink(one.Home, "personal"), NewLink(two.Home, "acme")}}
+	x.Catalogue(codextest.Model{ID: "x", Model: "gpt-x", Name: "X", Efforts: []string{"low"}, Default: "low"})
+	y.Catalogue(codextest.Model{ID: "y", Model: "gpt-y", Name: "Y", Efforts: []string{"low"}, Default: "low"})
+	down := newLink(contours.CodexHome{Dir: t.TempDir(), Contour: "lab", Account: "asleep"})
+	ls := &Links{list: []*Link{NewLink(one.Home, "personal"), NewLink(two.Home, "acme"), down,
+		newLink(contours.CodexHome{Dir: x.Home, Contour: "lab", Account: "x"}),
+		newLink(contours.CodexHome{Dir: y.Home, Contour: "lab", Account: "y"})}}
 	ctx, cancel := context.WithCancel(context.Background())
 	for _, l := range ls.list {
 		ls.runs.Go(func() { l.Run(ctx) })
@@ -546,16 +554,24 @@ func TestTheModelsOfAContourComeFromItsDaemon(t *testing.T) {
 		ls.Wait()
 	})
 	for _, l := range ls.list {
-		until(t, "the links to connect", func() bool { _, err := l.client(); return err == nil })
+		if l != down {
+			until(t, "the links to connect", func() bool { _, err := l.client(); return err == nil })
+		}
 	}
-	got, err := ls.Models(context.Background(), "acme")
+	got, err := ls.Models(context.Background(), "acme", "")
 	if err != nil || len(got) != 1 || got[0].Model != "gpt-b" {
 		t.Errorf("the models of acme are %+v, %v", got, err)
 	}
-	if got, err := ls.Models(context.Background(), ""); err != nil || got[0].Model != "gpt-a" {
+	if got, err := ls.Models(context.Background(), "", ""); err != nil || got[0].Model != "gpt-a" {
 		t.Errorf("the models of no contour are %+v, %v", got, err)
 	}
-	if _, err := ls.Models(context.Background(), "nowhere"); err == nil || !strings.Contains(err.Error(), "no codex home") {
+	if got, err := ls.Models(context.Background(), "lab", "y"); err != nil || got[0].Model != "gpt-y" {
+		t.Errorf("the models of a contour bound to its account y are %+v, %v", got, err)
+	}
+	if got, err := ls.Models(context.Background(), "lab", ""); err != nil || got[0].Model != "gpt-x" {
+		t.Errorf("the models of a contour of accounts bound to none are %+v, %v", got, err)
+	}
+	if _, err := ls.Models(context.Background(), "nowhere", "x"); err == nil || !strings.Contains(err.Error(), "no codex home") {
 		t.Errorf("a contour with no home: %v", err)
 	}
 }

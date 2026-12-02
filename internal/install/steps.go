@@ -66,6 +66,9 @@ func (in *Install) Steps() []*Step {
 	steps = append(steps, in.stackStep(), in.appRoleStep())
 	steps = append(steps, in.partSteps(stageStack)...)
 	steps = append(steps, in.agentSteps(stageWire)...)
+	if in.contoursHeld() {
+		steps = append(steps, in.contoursStep())
+	}
 	steps = append(steps, in.agentOffSteps()...)
 	if in.mapAnswered() {
 		steps = append(steps, in.mapStep())

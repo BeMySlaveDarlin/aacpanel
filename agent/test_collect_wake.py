@@ -60,7 +60,7 @@ class SnapshotWake(unittest.TestCase):
             "mem_info": lambda: {},
             "disks": lambda: [],
             "limits": lambda: {},
-            "contours": SimpleNamespace(described=lambda: []),
+            "contours": SimpleNamespace(described=lambda: [], sign_ins=lambda: []),
             "models_snapshot": lambda *args: None,
             "probes_snapshot": lambda *args: {},
             "held": SimpleNamespace(codex_releases=lambda: [], programs=lambda: []),

@@ -128,6 +128,59 @@ func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	s.writeProfiles(w, r, extra)
 }
 
+// apiLoginAccount opens a terminal of the panel where the agent of an
+// account signs it in, on its home: the executor builds the home and the
+// command from the names, and the answer names the terminal for the screen
+// to open. A home the host does not have is refused, never made here.
+func (s *Server) apiLoginAccount(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.profileID(w, r, "account")
+	if !ok {
+		return
+	}
+	a, contour, err := s.accountOf(r.Context(), id)
+	if err != nil {
+		profilesError(w, err)
+		return
+	}
+	if s.exec == nil {
+		http.Error(w, "the executor is not configured: account "+a.Name+" has nobody to sign it in", http.StatusServiceUnavailable)
+		return
+	}
+	term := newTermID()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), execTimeout)
+	defer cancel()
+	resp, err := s.exec.Do(ctx, action.Request{
+		ID: requestID(0), Kind: action.AccountLogin, Target: a.Name, Terminal: term,
+		Account: &action.AccountRef{Contour: contour, Agent: a.Agent},
+	})
+	switch {
+	case err != nil:
+		http.Error(w, fmt.Sprintf("the sign-in of account %q: %v", a.Name, err), http.StatusServiceUnavailable)
+	case resp.Code == action.NoLayout:
+		http.Error(w, resp.Error, http.StatusConflict)
+	case !resp.OK:
+		http.Error(w, fmt.Sprintf("the sign-in of account %q: %s", a.Name, resp.Error), http.StatusConflict)
+	default:
+		writeJSON(w, map[string]any{"ok": true, "id": term, "detail": resp.Detail})
+	}
+}
+
+// accountOf is an account of the map and the name of its contour.
+func (s *Server) accountOf(ctx context.Context, id int) (store.Account, string, error) {
+	list, err := s.db.Profiles(ctx)
+	if err != nil {
+		return store.Account{}, "", err
+	}
+	for _, p := range list {
+		for _, a := range p.Accounts {
+			if a.ID == id {
+				return a, p.Name, nil
+			}
+		}
+	}
+	return store.Account{}, "", fmt.Errorf("%w: there is no account %d", store.ErrNotFound, id)
+}
+
 type bindBody struct {
 	Account int `json:"account"`
 }

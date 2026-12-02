@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/hostcfg"
 )
 
@@ -421,6 +422,9 @@ func TestUninstallOfLayoutRemovesItsRootLast(t *testing.T) {
 	if !slices.ContainsFunc(plan, func(l string) bool { return strings.Contains(l, "the panel's configuration "+short+" whole") }) {
 		t.Errorf("the plan does not name the root:\n%s", strings.Join(plan, "\n"))
 	}
+	if rm.AsksContours() {
+		t.Error("a root without contours asks about them")
+	}
 	for _, l := range append(rm.kept(), rm.Left()...) {
 		if strings.Contains(l, root) || strings.Contains(l, short) {
 			t.Errorf("the root is named as kept: %s", l)
@@ -545,13 +549,21 @@ func TestUninstallLeavesARootWithoutItsMarker(t *testing.T) {
 	}
 	rm, _ := g.layoutInstalled()
 	root := g.in.paths().Root()
+	held := g.contoursIn(root)
 	if err := os.Remove(filepath.Join(root, "layout")); err != nil {
 		t.Fatal(err)
 	}
 	if err := rm.Choose(nil, "", false); err != nil {
 		t.Fatal(err)
 	}
+	// The root stays whole, so its contours are no question of their own.
+	if rm.AsksContours() {
+		t.Error("the contours of a root that stays anyway are asked about")
+	}
 	g.uninstall(rm, "remove", "--user", "u", "--state", g.state, "--linger")
+	if left := strings.Join(rm.Left(), "\n"); strings.Contains(left, strings.ToLower(Contours.Label)) {
+		t.Errorf("the report names the contours of a root that stays anyway:\n%s", left)
+	}
 	lines := g.said()
 	if err := g.do(rm.LastStep()); err != nil {
 		t.Fatal(err)
@@ -561,5 +573,115 @@ func TestUninstallLeavesARootWithoutItsMarker(t *testing.T) {
 	}
 	if !slices.Contains(*lines, "⚠ "+g.in.f().Short(root)+" is left: no layout marker in it, so not removed") {
 		t.Errorf("the last step said:\n%s", strings.Join(*lines, "\n"))
+	}
+	for _, p := range held {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s of a root that stays went: %v", p, err)
+		}
+	}
+}
+
+// contoursIn puts a working contour in the panel's root: the sign-in of an
+// account, and a transcript its accounts share.
+func (g *rig) contoursIn(root string) []string {
+	g.t.Helper()
+	of := filepath.Join(root, contourhome.Dir, "work", "claude")
+	held := []string{filepath.Join(of, "accounts", "a", ".credentials.json"), filepath.Join(of, "shared", "projects", "p", "s.jsonl")}
+	for _, p := range held {
+		g.write(p, "{}", 0o600)
+	}
+	return held
+}
+
+// TestUninstallKeepsTheContoursOfAccounts: the contours in the panel's root
+// are a question of their own, which Enter answers by keeping them; the rest
+// of the root goes, the panel goes out of the contours kept, and the report
+// names what stayed and where.
+func TestUninstallKeepsTheContoursOfAccounts(t *testing.T) {
+	g := newLayoutRig(t)
+	if err := g.do(g.step("layout")); err != nil {
+		t.Fatal(err)
+	}
+	rm, _ := g.layoutInstalled()
+	root := g.in.paths().Root()
+	short := g.in.f().Short(root)
+	held := g.contoursIn(root)
+	claude, codex := g.workingContour(root, g.in.wiring())
+	if !rm.AsksContours() {
+		t.Fatal("the contours of accounts are not asked about")
+	}
+	if q := rm.ContoursQuestion(); q.Default != no || q.Flag != "--purge-contours" {
+		t.Errorf("the question about the contours takes %q by Enter and %q on a command line", q.Default, q.Flag)
+	}
+	if err := rm.Choose(nil, "", false); err != nil {
+		t.Fatal(err)
+	}
+	var plan []string
+	for _, row := range rm.Plan() {
+		plan = append(plan, row.Text)
+	}
+	for _, w := range []string{"the panel's configuration " + short + ", all but contours/:", short + "/contours: the contours of accounts — sign-ins, transcripts, memory"} {
+		if !slices.ContainsFunc(plan, func(l string) bool { return strings.Contains(l, w) }) {
+			t.Errorf("the plan does not say %q:\n%s", w, strings.Join(plan, "\n"))
+		}
+	}
+	if slices.ContainsFunc(plan, func(l string) bool { return strings.Contains(l, short+" whole") }) {
+		t.Errorf("the plan takes the root whole:\n%s", strings.Join(plan, "\n"))
+	}
+	g.uninstall(rm, "remove", "--user", "u", "--state", g.state, "--linger")
+	g.unwired(claude, codex)
+	left := strings.Join(rm.Left(), "\n")
+	if w := short + "/contours, the contours of accounts (sign-ins, transcripts, memory), all that is left of " + short + ": rm -r " + short; !strings.Contains(left, w) {
+		t.Errorf("the report of what is left does not say %q:\n%s", w, left)
+	}
+	lines := g.said()
+	if err := g.do(rm.LastStep()); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range held {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s went without being chosen: %v", p, err)
+		}
+	}
+	if names, err := os.ReadDir(root); err != nil || len(names) != 1 || names[0].Name() != contourhome.Dir {
+		t.Errorf("the root holds %v besides the contours: %v", names, err)
+	}
+	if !slices.Contains(*lines, "✓ "+short+": the panel's configuration removed, "+short+"/contours kept") {
+		t.Errorf("the last step said:\n%s", strings.Join(*lines, "\n"))
+	}
+	if _, err := os.Stat(g.in.f().InstallDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the installer's directory remains: %v", err)
+	}
+}
+
+// TestUninstallDeletesTheContoursChosen: the contours chosen go with the
+// root, only with the host name typed as for any data, and the report has
+// nothing left to name of them.
+func TestUninstallDeletesTheContoursChosen(t *testing.T) {
+	g := newLayoutRig(t)
+	if err := g.do(g.step("layout")); err != nil {
+		t.Fatal(err)
+	}
+	rm, _ := g.layoutInstalled()
+	root := g.in.paths().Root()
+	g.contoursIn(root)
+	for _, c := range []struct {
+		typed string
+		yes   bool
+		err   error
+	}{{"", false, ErrNotTyped}, {"helios", false, ErrNotTyped}, {"", true, nil}, {"lab", false, nil}} {
+		if err := rm.Choose([]string{Contours.ID}, c.typed, c.yes); !errors.Is(err, c.err) {
+			t.Errorf("typed %q, yes %v: %v", c.typed, c.yes, err)
+		}
+	}
+	g.uninstall(rm, "remove", "--user", "u", "--state", g.state, "--linger")
+	if left := strings.Join(rm.Left(), "\n"); strings.Contains(left, g.in.f().Short(root)+"/"+contourhome.Dir) {
+		t.Errorf("the report names the contours deleted:\n%s", left)
+	}
+	if err := g.do(rm.LastStep()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the root remains with the contours chosen: %v", err)
 	}
 }

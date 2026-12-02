@@ -483,7 +483,7 @@ func TestCodexModelsAreTheDaemonsCatalogue(t *testing.T) {
 			codextest.Model{ID: "gpt-5.5-mini", Model: "gpt-5.5-mini", Name: "GPT-5.5 mini", Efforts: []string{"medium"}, Default: "medium"},
 		)
 	})
-	got, err := e.CodexModels(context.Background(), "")
+	got, err := e.CodexModels(context.Background(), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

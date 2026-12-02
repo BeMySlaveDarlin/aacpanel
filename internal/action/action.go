@@ -141,11 +141,13 @@ const (
 	// AccountMake makes the home of an account of a working contour under
 	// the panel's root, and AccountLook says what the home holds, changing
 	// nothing. AccountGuard brings a home that drifted apart back in line
-	// with what the accounts share, and makes none. The service asks them for
-	// the map; the target is the account.
+	// with what the accounts share, and makes none. AccountLogin opens a
+	// terminal of the panel where the agent signs the account in, on its home.
+	// The service asks them for the map; the target is the account.
 	AccountMake  Kind = "account.make"
 	AccountLook  Kind = "account.look"
 	AccountGuard Kind = "account.guard"
+	AccountLogin Kind = "account.login"
 
 	// TermStart starts a terminal of the panel: the user's own shell in a
 	// tmux session on the panel's socket, in a place from the map. The
@@ -193,13 +195,13 @@ var Kinds = []Kind{
 	SessionOpen, SessionResume, SessionBGAttach, SessionBGStop, SessionBGAdopt, SessionClose, SessionFreeze, SessionThaw, SessionRestart, SessionKill, SessionSend, SessionLetter,
 	SessionAnswer, SessionDismiss, SessionStop, SessionBackground, SessionEscape, SessionFile, SessionCommand, SessionShell,
 	SessionPermit, SessionSwitch, SessionUnqueue, SessionSet, SessionMcp, SessionRename, SessionRemote, SessionRole, SessionParent, SessionDetach, TaskStop, AgentStop, ObserverStop, AlarmCancel, WindowOpen,
-	WindowClose, ProjectCreate, ProjectMove, AccountMake, AccountLook, AccountGuard, TermStart, TermPeek, TermClose, TermRename, TermConsole, TmuxClose, SecretPut, SecretDrop, SessionIntent, SessionPin, TaskSummary,
+	WindowClose, ProjectCreate, ProjectMove, AccountMake, AccountLook, AccountGuard, AccountLogin, TermStart, TermPeek, TermClose, TermRename, TermConsole, TmuxClose, SecretPut, SecretDrop, SessionIntent, SessionPin, TaskSummary,
 }
 
 // AccountKind reports whether an action is about the home of an account of
 // a working contour: the service asks it for the map, never a screen.
 func AccountKind(k Kind) bool {
-	return k == AccountMake || k == AccountLook || k == AccountGuard
+	return k == AccountMake || k == AccountLook || k == AccountGuard || k == AccountLogin
 }
 
 // Valid reports whether the executor knows this kind of action.

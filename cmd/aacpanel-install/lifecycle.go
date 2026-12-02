@@ -207,20 +207,11 @@ func runUninstall(args []string, e env) int {
 	plain := fs.Bool("plain", false, "plain lines, no colour and no questions")
 	yes := fs.Bool("yes", false, "remove without the question; the data the --purge flags name goes without the host name typed")
 	dry := fs.Bool("dry-run", false, "show the plan and what root.sh would run, and change nothing")
-	chosen := map[string]*bool{}
-	for _, d := range install.Data {
-		chosen[d.ID] = fs.Bool(strings.TrimPrefix(d.Flag, "--"), false, "delete "+strings.ToLower(d.Label[:1])+d.Label[1:]+": "+d.Detail)
-	}
-	all := fs.Bool(strings.TrimPrefix(install.PurgeAll, "--"), false, "delete every kind of data above")
+	chosen := purgeFlags(fs)
 	if status, ok := parse(fs, args, e); !ok {
 		return status
 	}
-	var purge []string
-	for _, d := range install.Data {
-		if *all || *chosen[d.ID] {
-			purge = append(purge, d.ID)
-		}
-	}
+	purge := chosen()
 	clone, err := cloneDir()
 	if err != nil {
 		fmt.Fprintln(e.stderr, "aacpanel-install uninstall:", err)
@@ -248,6 +239,29 @@ func runUninstall(args []string, e env) int {
 		return string(out), err
 	}
 	return view.Uninstall(o)
+}
+
+// purgeFlags declares the flags of the data uninstall deletes, and gives
+// what they chose once the command line is parsed.
+func purgeFlags(fs *flag.FlagSet) func() []string {
+	chosen := map[string]*bool{}
+	for _, d := range append(slices.Clone(install.Data), install.Contours) {
+		chosen[d.ID] = fs.Bool(strings.TrimPrefix(d.Flag, "--"), false, "delete "+strings.ToLower(d.Label[:1])+d.Label[1:]+": "+d.Detail)
+	}
+	all := fs.Bool(strings.TrimPrefix(install.PurgeAll, "--"), false,
+		"delete every kind of data above but "+strings.ToLower(install.Contours.Label)+", which only "+install.Contours.Flag+" deletes")
+	return func() []string {
+		var purge []string
+		for _, d := range install.Data {
+			if *all || *chosen[d.ID] {
+				purge = append(purge, d.ID)
+			}
+		}
+		if *chosen[install.Contours.ID] {
+			purge = append(purge, install.Contours.ID)
+		}
+		return purge
+	}
 }
 
 // migrateDone is the last line of each action of migrate that went through.

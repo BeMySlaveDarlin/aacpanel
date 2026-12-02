@@ -703,6 +703,63 @@ class AccountHomes(unittest.TestCase):
                 for rel, name in case["codexContourOf"].items():
                     self.assertEqual(contours.codex_contour(os.path.join(self.panel, rel)), name, rel)
 
+    def test_a_contour_with_no_codex_home_of_its_own_carries_its_first_account(self):
+        work = Contours.contour(self)
+        Contours.registry(self, ("work", work, "-"), ("acme", Contours.contour(self, "acme"), "-"))
+        Contours.codex_homes(self, os.path.join(self.root, ".codex-none"))
+        os.makedirs(self.panel)
+        with open(os.path.join(self.panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+        accounts = os.path.join(self.panel, "contours", "work", "codex", "accounts")
+        for name in ("b-two", "a-one"):
+            os.makedirs(os.path.join(accounts, name))
+        os.makedirs(os.path.join(self.panel, "contours", "work", "codex", "shared"))
+        by = {p["name"]: p for p in contours.described()}
+        self.assertEqual(by["work"].get("codexHome"), os.path.join(accounts, "a-one"))
+        self.assertNotIn("codexHome", by["acme"], "a contour of no account of codex has no daemon to run codex in")
+        listed = os.path.join(self.root, ".codex-profiles", "work")
+        os.makedirs(listed)
+        Contours.codex_homes(self, listed)
+        by = {p["name"]: p for p in contours.described()}
+        self.assertEqual(by["work"].get("codexHome"), listed, "the home the host lists for the contour comes first")
+
+    def test_a_sign_in_follows_the_table_the_executor_reads(self):
+        fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "internal", "contourhome",
+                               "testdata", "signin.json")
+        with open(fixture, encoding="utf-8") as f:
+            cases = json.load(f)
+        for case in cases:
+            with self.subTest(case["name"]):
+                home = os.path.join(self.root, "home-" + str(cases.index(case)))
+                os.makedirs(home)
+                for name, body in case["files"].items():
+                    with open(os.path.join(home, name), "w", encoding="utf-8") as f:
+                        f.write(body)
+                self.assertEqual(contours.sign_in(case["agent"], home), (case["signedIn"], case["who"]))
+
+    def test_the_snapshot_says_the_sign_in_of_every_home_by_its_names(self):
+        os.makedirs(self.panel)
+        with open(os.path.join(self.panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+        accounts = os.path.join(self.panel, "contours", "work")
+        for rel in ("claude/accounts/one", "claude/accounts/two", "codex/accounts/c1"):
+            os.makedirs(os.path.join(accounts, rel))
+        with open(os.path.join(accounts, "claude/accounts/one/.credentials.json"), "w", encoding="utf-8") as f:
+            json.dump({"claudeAiOauth": {"accessToken": "sk-ant-oat-secret"}}, f)
+        with open(os.path.join(accounts, "claude/accounts/one/.claude.json"), "w", encoding="utf-8") as f:
+            json.dump({"oauthAccount": {"emailAddress": "someone@example.invalid"}}, f)
+        with open(os.path.join(accounts, "codex/accounts/c1/auth.json"), "w", encoding="utf-8") as f:
+            json.dump({"tokens": {"access_token": "codex-secret"}}, f)
+        rows = contours.sign_ins()
+        self.assertEqual(rows, [
+            {"profile": "work", "agent": "claude", "account": "one", "signedIn": True, "who": "someone@example.invalid"},
+            {"profile": "work", "agent": "claude", "account": "two", "signedIn": False, "who": ""},
+            {"profile": "work", "agent": "codex", "account": "c1", "signedIn": True, "who": ""},
+        ])
+        said = json.dumps(rows)
+        for secret in ("sk-ant-oat-secret", "codex-secret", self.panel):
+            self.assertNotIn(secret, said)
+
     def accounts(self, *names):
         """Lays out contour work with accounts sharing their conversations and sessions through links."""
         os.makedirs(self.panel)

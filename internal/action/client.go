@@ -95,10 +95,15 @@ func (c *Client) Terms(ctx context.Context) ([]Term, error) {
 }
 
 // CodexModels asks for the models codex offers, through the daemon of the
-// contour when one is named. The list crosses the socket with omitempty, so an
+// contour when one is named, and of the account of codex its contour is bound
+// to when it names one. The list crosses the socket with omitempty, so an
 // empty catalogue arrives as nil.
-func (c *Client) CodexModels(ctx context.Context, contour string) ([]CodexModel, error) {
-	resp, err := c.Do(ctx, Request{Ask: AskCodexModels, Contour: contour})
+func (c *Client) CodexModels(ctx context.Context, contour, account string) ([]CodexModel, error) {
+	req := Request{Ask: AskCodexModels, Contour: contour}
+	if account != "" {
+		req.Account = &AccountRef{Contour: contour, Agent: ResumeCodex, Name: account}
+	}
+	resp, err := c.Do(ctx, req)
 	if err != nil {
 		return nil, err
 	}

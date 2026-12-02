@@ -493,6 +493,11 @@ func (in *Install) mcpHas(dir string) (mcpServer, bool) {
 	if err != nil {
 		return mcpServer{}, false
 	}
+	return serverIn(raw)
+}
+
+// serverIn is the panel's server a .claude.json holds.
+func serverIn(raw []byte) (mcpServer, bool) {
 	var cfg struct {
 		Servers map[string]mcpServer `json:"mcpServers"`
 	}
@@ -502,6 +507,36 @@ func (in *Install) mcpHas(dir string) (mcpServer, bool) {
 	s, ok := cfg.Servers["aacpanel"]
 	return s, ok
 }
+
+// HasServer tells whether a .claude.json holds a server of the panel, and
+// whether it is the one of the wiring.
+func HasServer(raw []byte, w Wiring) (there, same bool) {
+	have, there := serverIn(raw)
+	return there, there && have.same(PanelServer(w))
+}
+
+// MCPAdd is the command that gives a claude account the panel's server of
+// the wiring, run with the account's CLAUDE_CONFIG_DIR: claude rewrites
+// .claude.json all the time, so claude mcp writes it.
+func MCPAdd(claude string, w Wiring) []string {
+	want := PanelServer(w)
+	argv := []string{claude, "mcp", "add", "--scope", "user", "aacpanel"}
+	for _, k := range slices.Sorted(maps.Keys(want.Env)) {
+		argv = append(argv, "-e", k+"="+want.Env[k])
+	}
+	return append(append(argv, "--", want.Command), want.Args...)
+}
+
+// MCPRemove is the command that takes the panel's server out of a claude
+// account: claude refuses a second server of a name, so one of another path
+// goes before the server of the wiring is added.
+func MCPRemove(claude string) []string {
+	return []string{claude, "mcp", "remove", "aacpanel", "-s", "user"}
+}
+
+// MCPGone is what claude mcp remove says of a server that is not there: a
+// removal that found nothing to take out is no failure.
+const MCPGone = "no mcp server named"
 
 func (in *Install) settingsPath(dir string) string { return filepath.Join(dir, "settings.json") }
 
@@ -694,18 +729,19 @@ func (in *Install) wireMCP(r *Run, dir string) error {
 		return err
 	}
 	env, unset := accountEnv(dir, file)
+	return in.addMCP(r, dir, file, there, env, unset)
+}
+
+// addMCP gives the account the panel's server of this install by claude mcp
+// add, a server of another path taken out first.
+func (in *Install) addMCP(r *Run, dir, file string, there bool, env, unset []string) error {
 	if there {
-		_, err := r.Exec(Cmd{Argv: []string{in.claude(), "mcp", "remove", "aacpanel", "-s", "user"}, Env: env, Unset: unset, Limit: time.Minute})
-		if err != nil && !gone(err, "no mcp server named") {
+		_, err := r.Exec(Cmd{Argv: MCPRemove(in.claude()), Env: env, Unset: unset, Limit: time.Minute})
+		if err != nil && !gone(err, MCPGone) {
 			return fail("claude mcp remove failed for "+in.short(dir)+": "+in.claude()+" --version and the lines above say more", err)
 		}
 	}
-	argv := []string{in.claude(), "mcp", "add", "--scope", "user", "aacpanel"}
-	for _, k := range slices.Sorted(maps.Keys(want.Env)) {
-		argv = append(argv, "-e", k+"="+want.Env[k])
-	}
-	argv = append(append(argv, "--", want.Command), want.Args...)
-	if _, err := r.Exec(Cmd{Argv: argv, Env: env, Unset: unset, Limit: time.Minute}); err != nil {
+	if _, err := r.Exec(Cmd{Argv: MCPAdd(in.claude(), in.wiring()), Env: env, Unset: unset, Limit: time.Minute}); err != nil {
 		return fail("claude mcp add failed for "+in.short(dir)+": "+in.claude()+" --version and the lines above say more", err)
 	}
 	r.Say(Pass, in.short(file)+" · the panel's tools, by claude mcp add")

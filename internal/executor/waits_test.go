@@ -4,6 +4,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	registry "aacpanel/internal/contours"
 )
 
 // The fakes the tests drive answer at once or never, so a tenth of every wait
@@ -27,6 +29,12 @@ func TestMain(m *testing.M) {
 		&upPoll, &windowPoll, &freezeWait,
 	} {
 		*wait /= 10
+	}
+	// The contours a test does not list are none: a session of the host
+	// lists its own, and a make of an account wires the panel the way their
+	// settings say.
+	for _, name := range []string{registry.HomeEnv, registry.RegistryEnv, registry.CodexHomesEnv} {
+		os.Unsetenv(name)
 	}
 	os.Exit(m.Run())
 }

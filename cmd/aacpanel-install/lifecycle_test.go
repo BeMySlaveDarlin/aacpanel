@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -49,6 +50,30 @@ func TestUninstallWithoutAManifestRefuses(t *testing.T) {
 		}
 		if _, err := os.Stat(f.InstallDir); !os.IsNotExist(err) {
 			t.Errorf("%q made the installer's directory", args)
+		}
+	}
+}
+
+// TestThePurgeFlagsChooseTheData: --purge-data chooses every kind of data
+// but the contours of accounts, which only --purge-contours chooses.
+func TestThePurgeFlagsChooseTheData(t *testing.T) {
+	var data []string
+	for _, d := range install.Data {
+		data = append(data, d.ID)
+	}
+	for _, c := range []struct{ args, want []string }{
+		{nil, nil},
+		{[]string{"--purge-data"}, data},
+		{[]string{"--purge-contours"}, []string{install.Contours.ID}},
+		{[]string{"--purge-data", "--purge-contours"}, append(slices.Clone(data), install.Contours.ID)},
+	} {
+		fs := flag.NewFlagSet("aacpanel-install uninstall", flag.ContinueOnError)
+		chosen := purgeFlags(fs)
+		if err := fs.Parse(c.args); err != nil {
+			t.Fatal(err)
+		}
+		if got := chosen(); !slices.Equal(got, c.want) {
+			t.Errorf("%q chose %q, want %q", c.args, got, c.want)
 		}
 	}
 }

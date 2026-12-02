@@ -1221,6 +1221,7 @@ const NAMES = {
     "account.make": "Make the home of an account",
     "account.look": "Look at the home of an account",
     "account.guard": "Guard the home of an account",
+    "account.login": "Sign an account in",
     "project.pause": "Pause sessions",
     "observer.start": "Start an observer",
     "alarm.set": "Set an alarm",

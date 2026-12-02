@@ -141,7 +141,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	// A home of an account goes with its entry of the map, which a press here
 	// would not make.
 	if action.AccountKind(req.Kind) {
-		http.Error(w, "only the map makes, reads and guards the homes of accounts", http.StatusForbidden)
+		http.Error(w, "only the map makes, reads, guards and signs in the homes of accounts", http.StatusForbidden)
 		return
 	}
 	if req.Kind == action.ActRun || req.Kind == action.ActStop {
@@ -1092,13 +1092,16 @@ func (s *Server) apiSessionModels(w http.ResponseWriter, r *http.Request) {
 // a launch parameter is picked before any session runs — and may name the
 // contour whose daemon to ask (?contour=): a daemon lists the catalogue of its
 // own release, and contours update theirs apart. Without it the first daemon
-// that answers is asked.
+// that answers is asked. A working contour with no codex home of its own is
+// asked through the account of codex it is bound to, which the map knows and
+// the host does not.
 func (s *Server) apiCodexModels(w http.ResponseWriter, r *http.Request) {
 	if s.exec == nil {
 		writeJSON(w, map[string]any{"state": "unknown", "reason": "the executor is not configured"})
 		return
 	}
-	models, err := s.exec.CodexModels(r.Context(), r.URL.Query().Get("contour"))
+	contour := r.URL.Query().Get("contour")
+	models, err := s.exec.CodexModels(r.Context(), contour, s.boundCodex(r.Context(), contour))
 	if err != nil {
 		writeJSON(w, map[string]any{"state": "unknown", "reason": err.Error()})
 		return
@@ -1115,6 +1118,29 @@ func (s *Server) apiCodexModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"state": "ok", "models": models})
+}
+
+// boundCodex is the account of codex a contour of the map is bound to, by
+// name; empty with none, or with no map to ask.
+func (s *Server) boundCodex(ctx context.Context, contour string) string {
+	if contour == "" || s.db == nil {
+		return ""
+	}
+	list, err := s.db.Profiles(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, p := range list {
+		if p.Name != contour {
+			continue
+		}
+		for _, a := range p.Accounts {
+			if a.ID == p.Bindings[schema.AgentCodex] && a.Agent == schema.AgentCodex {
+				return a.Name
+			}
+		}
+	}
+	return ""
 }
 
 // apiSessionProcesses says which background terminals the turns of a codex

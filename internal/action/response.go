@@ -116,10 +116,14 @@ func Done(id, detail string, took time.Duration) Response {
 
 // AccountHome is the home of an account on the host and what a make or a
 // look found in it, as the guard of the homes names it; Missing where there
-// is no home of the account.
+// is no home of the account. SignedIn says the home holds a sign-in of its
+// agent, and Who names the account where the agent keeps that beside the
+// sign-in; nothing of the sign-in itself is here.
 type AccountHome struct {
-	Dir     string `json:"dir"`
-	Missing bool   `json:"missing,omitempty"`
+	Dir      string `json:"dir"`
+	Missing  bool   `json:"missing,omitempty"`
+	SignedIn bool   `json:"signedIn"`
+	Who      string `json:"who,omitempty"`
 	// Kept is where the copies the guard took aside lie, when it took any.
 	Kept     string   `json:"kept,omitempty"`
 	Linked   []string `json:"linked,omitempty"`

@@ -17,8 +17,8 @@ type UninstallOptions struct {
 	Refusal error
 	Traces  []string
 	// Yes removes without the question and deletes the data Purge names
-	// without the host name typed. DryRun shows the plan and the part as
-	// root, and changes nothing.
+	// without the host name typed; a Purge given asks about no data. DryRun
+	// shows the plan and the part as root, and changes nothing.
 	Yes, DryRun bool
 	Purge       []string
 	// Begin opens the run: the journal, the shell, the clone and the user.
@@ -84,6 +84,15 @@ func Uninstall(o UninstallOptions) int {
 		}
 		if ok && vals[0] != "" {
 			purge = strings.Split(vals[0], ",")
+		}
+		if rm.AsksContours() {
+			vals, ok, err := askOnce(t, o.Out, "Data", []install.Question{rm.ContoursQuestion()}, true)
+			if err != nil {
+				return stop(err)
+			}
+			if ok && vals[0] == "yes" {
+				purge = append(purge, install.Contours.ID)
+			}
 		}
 	}
 	if len(purge) > 0 && !o.Yes {

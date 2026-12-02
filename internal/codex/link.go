@@ -1433,22 +1433,27 @@ type Model struct {
 // Models lists the models codex offers, through the daemon of the contour's
 // home, or of the first home that answers when no contour is named: the
 // catalogue is codex's, and model/list asks no account, but a daemon serves
-// the catalogue of its own release. The models codex keeps out of its own
-// picker stay out of this list too: model/list leaves them out unless it is
-// asked for them.
-func (ls *Links) Models(ctx context.Context, contour string) ([]Model, error) {
+// the catalogue of its own release. A working contour with no home the host
+// lists for it is asked through the daemon of the account it is bound to,
+// else of the first of its accounts that answers. The models codex keeps out
+// of its own picker stay out of this list too: model/list leaves them out
+// unless it is asked for them.
+func (ls *Links) Models(ctx context.Context, contour, account string) ([]Model, error) {
 	if len(ls.links()) == 0 {
 		return nil, errors.New("the executor knows no codex home")
 	}
+	asked := ls.links()
 	if contour != "" {
-		l := ls.Contour(contour)
-		if l == nil {
+		if l := ls.Contour(contour); l != nil {
+			return l.models(ctx)
+		}
+		asked = ls.Accounts(contour, account)
+		if len(asked) == 0 {
 			return nil, fmt.Errorf("contour %s has no codex home the executor keeps a link to", contour)
 		}
-		return l.models(ctx)
 	}
 	var last error
-	for _, l := range ls.links() {
+	for _, l := range asked {
 		out, err := l.models(ctx)
 		if err == nil {
 			return out, nil
@@ -1456,6 +1461,22 @@ func (ls *Links) Models(ctx context.Context, contour string) ([]Model, error) {
 		last = err
 	}
 	return nil, last
+}
+
+// Accounts are the links of the homes of the accounts of a working contour,
+// the account named first.
+func (ls *Links) Accounts(contour, first string) []*Link {
+	var named, rest []*Link
+	for _, l := range ls.links() {
+		switch {
+		case l.account == "" || l.contour != contour:
+		case l.account == first:
+			named = append(named, l)
+		default:
+			rest = append(rest, l)
+		}
+	}
+	return append(named, rest...)
 }
 
 // Contour is the link of the codex home the host lists for a contour, nil

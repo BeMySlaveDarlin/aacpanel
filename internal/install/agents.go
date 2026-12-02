@@ -497,12 +497,17 @@ func (a mcpServer) same(b mcpServer) bool {
 	return a.Command == b.Command && slices.Equal(a.Args, b.Args) && maps.Equal(a.Env, b.Env)
 }
 
-// mcpWant is the panel's server: the executor in its MCP mode, told the
-// state directory when it is not the default.
-func (in *Install) mcpWant() mcpServer {
+// mcpWant is the panel's server of this install.
+func (in *Install) mcpWant() mcpServer { return PanelServer(in.wiring()) }
+
+// PanelServer is the panel's server as the wiring names it: the executor in
+// its MCP mode, told the state directory when it is not the default. The
+// executor wires the homes of the accounts of working contours with it, so
+// they carry the server the installer gives the accounts it wires.
+func PanelServer(w Wiring) mcpServer {
 	env := map[string]string{}
-	if in.state() != DefaultStateDir {
-		env["AACP_STATE_DIR"] = in.state()
+	if w.State != "" && w.State != DefaultStateDir {
+		env["AACP_STATE_DIR"] = w.State
 	}
-	return mcpServer{Command: in.execPath(), Args: []string{"-mcp"}, Env: env}
+	return mcpServer{Command: w.Exec, Args: []string{"-mcp"}, Env: env}
 }

@@ -142,6 +142,7 @@ def main():
             "procs": procs,
             "limits": limits(),
             "profiles": contours.described(),
+            "signIns": contours.sign_ins(),
             "models": models_snapshot(catalog, catalog_lock),
             "probes": probes_snapshot(probes, probes_lock),
             "codexReleases": held.codex_releases(),

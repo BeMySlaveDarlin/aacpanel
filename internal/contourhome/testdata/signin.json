@@ -1,0 +1,90 @@
+[
+  {
+    "name": "a claude home with no sign-in",
+    "agent": "claude",
+    "files": {},
+    "signedIn": false,
+    "who": ""
+  },
+  {
+    "name": "claude signed in to claude.ai names the e-mail of its account",
+    "agent": "claude",
+    "files": {
+      ".credentials.json": "{\"claudeAiOauth\": {\"accessToken\": \"sk-ant-oat-not-a-real-token\", \"refreshToken\": \"sk-ant-ort-not-a-real-token\", \"expiresAt\": 1}}",
+      ".claude.json": "{\"oauthAccount\": {\"emailAddress\": \"someone@example.invalid\", \"accountUuid\": \"0000\"}, \"hasCompletedOnboarding\": true}"
+    },
+    "signedIn": true,
+    "who": "someone@example.invalid"
+  },
+  {
+    "name": "claude signed in with no .claude.json names nobody",
+    "agent": "claude",
+    "files": {
+      ".credentials.json": "{\"claudeAiOauth\": {\"accessToken\": \"sk-ant-oat-not-a-real-token\"}}"
+    },
+    "signedIn": true,
+    "who": ""
+  },
+  {
+    "name": "the sign-ins of MCP servers alone are no sign-in of claude",
+    "agent": "claude",
+    "files": {
+      ".credentials.json": "{\"mcpOAuth\": {\"server\": {\"accessToken\": \"not-a-real-token\"}}}",
+      ".claude.json": "{\"oauthAccount\": {\"emailAddress\": \"someone@example.invalid\"}}"
+    },
+    "signedIn": false,
+    "who": ""
+  },
+  {
+    "name": "a sign-in with no token is none",
+    "agent": "claude",
+    "files": {
+      ".credentials.json": "{\"claudeAiOauth\": {\"accessToken\": \"\"}}"
+    },
+    "signedIn": false,
+    "who": ""
+  },
+  {
+    "name": "a .credentials.json that does not parse is no sign-in",
+    "agent": "claude",
+    "files": {
+      ".credentials.json": "{\"claudeAiOauth\": "
+    },
+    "signedIn": false,
+    "who": ""
+  },
+  {
+    "name": "an e-mail left in .claude.json without a sign-in names nobody",
+    "agent": "claude",
+    "files": {
+      ".claude.json": "{\"oauthAccount\": {\"emailAddress\": \"someone@example.invalid\"}}"
+    },
+    "signedIn": false,
+    "who": ""
+  },
+  {
+    "name": "a codex home with no auth.json",
+    "agent": "codex",
+    "files": {},
+    "signedIn": false,
+    "who": ""
+  },
+  {
+    "name": "codex signed in names nobody: the e-mail is inside its tokens",
+    "agent": "codex",
+    "files": {
+      "auth.json": "{\"OPENAI_API_KEY\": null, \"tokens\": {\"id_token\": \"eyJub3QiOiJyZWFsIn0.eyJlbWFpbCI6InNvbWVvbmVAZXhhbXBsZS5pbnZhbGlkIn0.x\", \"access_token\": \"not-a-real-token\", \"refresh_token\": \"not-a-real-token\"}}"
+    },
+    "signedIn": true,
+    "who": ""
+  },
+  {
+    "name": "an empty auth.json is no sign-in",
+    "agent": "codex",
+    "files": {
+      "auth.json": ""
+    },
+    "signedIn": false,
+    "who": ""
+  }
+]

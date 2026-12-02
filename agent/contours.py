@@ -3,6 +3,7 @@
 
 import json
 import os
+import stat
 import unicodedata
 
 import paths
@@ -208,6 +209,56 @@ def account_homes(agent="claude"):
     return out
 
 
+def sign_in(agent, home):
+    """Says whether the home of an account holds a sign-in of its agent, and who it is where the agent names them.
+
+    claude's sign-in is the claude.ai one of .credentials.json, and who signed
+    in is the e-mail .claude.json keeps of the account; codex's is its
+    auth.json, and codex names nobody without reading the tokens. Nothing of a
+    token leaves here. The executor reads the same rule
+    (internal/contourhome/testdata/signin.json).
+    """
+    if agent == "claude":
+        creds = _json_of(os.path.join(home, ".credentials.json"))
+        oauth = creds.get("claudeAiOauth") if isinstance(creds, dict) else None
+        if not isinstance(oauth, dict) or not isinstance(oauth.get("accessToken"), str) or not oauth["accessToken"]:
+            return False, ""
+        config = _json_of(os.path.join(home, ".claude.json"))
+        account = config.get("oauthAccount") if isinstance(config, dict) else None
+        who = account.get("emailAddress") if isinstance(account, dict) else None
+        return True, who if isinstance(who, str) else ""
+    if agent == "codex":
+        try:
+            st = os.stat(os.path.join(home, "auth.json"))
+        except OSError:
+            return False, ""
+        return stat.S_ISREG(st.st_mode) and st.st_size > 0, ""
+    return False, ""
+
+
+def _json_of(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def sign_ins():
+    """Returns whether the home of every account of a working contour is signed in, a row a home.
+
+    A row names the contour, the agent and the account, never the home: the
+    map's answer carries it to the screens.
+    """
+    rows = []
+    for agent in ACCOUNT_AGENTS:
+        for contour, home in account_homes(agent):
+            signed, who = sign_in(agent, home)
+            rows.append({"profile": contour, "agent": agent, "account": os.path.basename(home),
+                         "signedIn": signed, "who": who})
+    return rows
+
+
 def _entries_of(d):
     """Returns the directories in d a contour or an account may be named by, in order of name."""
     try:
@@ -387,12 +438,18 @@ def _hooks_state(base, config_dir):
 
 
 def _codex_home_of(name):
-    """Returns the codex home the host lists that pairs with a contour, as the
-    executor pairs it, or None where none does or its directory is not there:
-    the home of an account is started on by the account's names alone."""
+    """Returns the codex home of a contour: the one the host lists that pairs
+    with it, as the executor pairs it, or None where its directory is not
+    there; a contour none pairs with has the home of the first of its accounts
+    of codex, as the executor asks the models of such a contour, and None with
+    no account either. The host does not read the map, so the account the
+    contour is bound to is the service's to know."""
     for contour, d in listed_codex_homes():
         if contour == name:
             return d if os.path.isdir(d) else None
+    for contour, d in account_homes("codex"):
+        if contour == name:
+            return d
     return None
 
 

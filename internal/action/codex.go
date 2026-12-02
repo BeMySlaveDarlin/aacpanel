@@ -28,9 +28,12 @@ type CodexModel struct {
 const ResumeCodex = "codex"
 
 // CodexModelsAsker is an executor that knows the models codex offers. A
-// contour names the daemon to ask; empty asks the first that answers.
+// contour names the daemon to ask; empty asks the first that answers. A
+// contour with no codex home of its own is asked through the daemon of an
+// account of codex in it: the account named, the one its contour is bound to,
+// else the first that answers.
 type CodexModelsAsker interface {
-	CodexModels(ctx context.Context, contour string) ([]CodexModel, error)
+	CodexModels(ctx context.Context, contour, account string) ([]CodexModel, error)
 }
 
 // CodexCommands are the commands of codex's own terminal client a codex

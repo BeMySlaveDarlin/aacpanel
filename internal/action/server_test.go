@@ -600,8 +600,8 @@ func TestAQuestionAsideCrossesTheSocketWithItsHistory(t *testing.T) {
 type codexExec struct{}
 
 func (codexExec) Execute(context.Context, Request) (string, error) { return "", nil }
-func (codexExec) CodexModels(_ context.Context, contour string) ([]CodexModel, error) {
-	return []CodexModel{{Model: "gpt-5.5", Name: "GPT-5.5 of " + contour, Efforts: []string{"low", "high"}, Effort: "low"}}, nil
+func (codexExec) CodexModels(_ context.Context, contour, account string) ([]CodexModel, error) {
+	return []CodexModel{{Model: "gpt-5.5", Name: "GPT-5.5 of " + contour + "/" + account, Efforts: []string{"low", "high"}, Effort: "low"}}, nil
 }
 func (codexExec) Processes(_ context.Context, target string) ([]Process, error) {
 	pid := int64(4242)
@@ -609,15 +609,32 @@ func (codexExec) Processes(_ context.Context, target string) ([]Process, error) 
 }
 
 // The models of codex are a question of no session: it crosses the socket to
-// an executor that knows them, with the contour whose daemon to ask, and one
-// that does not know them says so.
+// an executor that knows them, with the contour whose daemon to ask and the
+// account of codex the contour is bound to, and one that does not know them
+// says so. The account is one of codex of the contour asked.
 func TestTheModelsOfCodexCrossTheSocket(t *testing.T) {
-	got, err := serve(t, codexExec{}).CodexModels(context.Background(), "acme")
+	got, err := serve(t, codexExec{}).CodexModels(context.Background(), "acme", "")
 	if err != nil || len(got) != 1 || got[0].Model != "gpt-5.5" || strings.Join(got[0].Efforts, " ") != "low high" ||
-		got[0].Effort != "low" || got[0].Name != "GPT-5.5 of acme" {
+		got[0].Effort != "low" || got[0].Name != "GPT-5.5 of acme/" {
 		t.Errorf("the models came back as %+v (%v)", got, err)
 	}
-	if _, err := serve(t, okExecutor("done")).CodexModels(context.Background(), ""); err == nil ||
+	if got, err := serve(t, codexExec{}).CodexModels(context.Background(), "acme", "one"); err != nil ||
+		len(got) != 1 || got[0].Name != "GPT-5.5 of acme/one" {
+		t.Errorf("the models of an account came back as %+v (%v)", got, err)
+	}
+	for name, a := range map[string]*AccountRef{
+		"of another contour": {Contour: "work", Agent: ResumeCodex, Name: "one"},
+		"of claude":          {Contour: "acme", Agent: "claude", Name: "one"},
+		"up":                 {Contour: "acme", Agent: ResumeCodex, Name: ".."},
+	} {
+		if err := (Request{Ask: AskCodexModels, Contour: "acme", Account: a}).Validate(); err == nil {
+			t.Errorf("the models of codex were asked of an account %s", name)
+		}
+	}
+	if err := (Request{Ask: AskTerms, Account: &AccountRef{Contour: "acme", Agent: ResumeCodex, Name: "one"}}).Validate(); err == nil {
+		t.Error("a question of the terminals named an account")
+	}
+	if _, err := serve(t, okExecutor("done")).CodexModels(context.Background(), "", ""); err == nil ||
 		!strings.Contains(err.Error(), "models of codex") {
 		t.Errorf("an executor without codex answered %v", err)
 	}

@@ -398,6 +398,7 @@ func (s *Server) writeProfiles(w http.ResponseWriter, r *http.Request, extra map
 func (s *Server) fillMap(list []store.Profile) {
 	states := s.contourStates()
 	limits := s.accountLimits()
+	signIns := s.accountSignIns()
 	for i := range list {
 		st := states.of(list[i])
 		list[i].Auth, list[i].Hooks = st.Auth, st.Hooks
@@ -408,7 +409,11 @@ func (s *Server) fillMap(list []store.Profile) {
 		}
 		for a := range list[i].Accounts {
 			account := &list[i].Accounts[a]
-			account.Limits = limits[accountName{list[i].Name, account.Agent, account.Name}]
+			name := accountName{list[i].Name, account.Agent, account.Name}
+			account.Limits = limits[name]
+			if in, ok := signIns[name]; ok {
+				account.SignedIn, account.Who = &in.SignedIn, in.Who
+			}
 		}
 	}
 	store.FillEffective(list)
@@ -799,6 +804,38 @@ func (s *Server) accountLimits() map[accountName]json.RawMessage {
 		if raw, err := json.Marshal(row); err == nil {
 			out[name] = raw
 		}
+	}
+	return out
+}
+
+// signIn is what the collector read of the sign-in in the home of an account.
+type signIn struct {
+	Contour  string `json:"profile"`
+	Agent    string `json:"agent"`
+	Account  string `json:"account"`
+	SignedIn bool   `json:"signedIn"`
+	Who      string `json:"who"`
+}
+
+// accountSignIns are whether the homes of accounts are signed in, as the
+// collector read them, by the names of each home.
+func (s *Server) accountSignIns() map[accountName]signIn {
+	if s.host == nil {
+		return nil
+	}
+	payload, err := s.host.JSON()
+	if err != nil {
+		return nil
+	}
+	var snapshot struct {
+		SignIns []signIn `json:"signIns"`
+	}
+	if json.Unmarshal(payload, &snapshot) != nil {
+		return nil
+	}
+	out := make(map[accountName]signIn, len(snapshot.SignIns))
+	for _, in := range snapshot.SignIns {
+		out[accountName{in.Contour, in.Agent, in.Account}] = in
 	}
 	return out
 }

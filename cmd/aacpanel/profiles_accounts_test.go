@@ -161,11 +161,11 @@ func TestAnAccountGoesWithoutTheExecutorPG(t *testing.T) {
 	}
 }
 
-// The homes of accounts go with the map: no press of a screen makes or reads
-// one past it.
+// The homes of accounts go with the map: no press of a screen makes, reads,
+// guards or signs in one past it.
 func TestAccountHomesAreNoBrowserAction(t *testing.T) {
 	srv := &Server{}
-	for _, kind := range []action.Kind{action.AccountMake, action.AccountLook} {
+	for _, kind := range []action.Kind{action.AccountMake, action.AccountLook, action.AccountGuard, action.AccountLogin} {
 		w := httptest.NewRecorder()
 		srv.runAction(w, httptest.NewRequest(http.MethodPost, "/api/actions",
 			strings.NewReader(`{"kind":"`+string(kind)+`","target":"one"}`)), false)

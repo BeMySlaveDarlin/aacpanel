@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,9 +27,11 @@ func agentOf(contour, agent string) (contourhome.Agent, error) {
 }
 
 // accountHome makes the home of an account of a working contour, looks at
-// it or guards it. A look or a guard makes no home that is not there: it
-// says the home is missing.
-func accountHome(req action.Request) (string, error) {
+// it or guards it, and says whether it is signed in. A look or a guard makes
+// no home that is not there: it says the home is missing. A make wires the
+// panel into shared/ first, as the installer wires the contours the host
+// lists, and gives a claude home the panel's server.
+func accountHome(ctx context.Context, req action.Request) (string, error) {
 	agent, err := agentOf(req.Account.Contour, req.Account.Agent)
 	if err != nil {
 		return "", err
@@ -37,7 +40,13 @@ func accountHome(req action.Request) (string, error) {
 	missing := false
 	switch req.Kind {
 	case action.AccountMake:
-		r, err = agent.Make(req.Target)
+		w := panelWiring()
+		if err = supplyShared(agent, req.Target, w); err != nil {
+			return "", err
+		}
+		if r, err = agent.Make(req.Target); err == nil && agent.Name == "claude" {
+			err = supplyServer(ctx, agent.Account(req.Target), w)
+		}
 	case action.AccountGuard:
 		r, err = agent.Guard(req.Target)
 	default:
@@ -51,6 +60,9 @@ func accountHome(req action.Request) (string, error) {
 	}
 	home := guarded(agent, req.Target, r)
 	home.Missing = missing
+	if !missing {
+		home.SignedIn, home.Who = contourhome.SignIn(agent.Name, home.Dir)
+	}
 	raw, err := json.Marshal(home)
 	return string(raw), err
 }

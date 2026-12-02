@@ -110,14 +110,38 @@ func wiredKit(m Machine, f Facts, e earlier) []string {
 			dirs = append(dirs, Expand(d, home))
 		}
 	}
-	var settings strings.Builder
-	on := map[string]bool{}
+	var settings [][]byte
 	for _, d := range dirs {
-		raw, err := m.ReadFile(filepath.Join(d, "settings.json"))
-		if err != nil || !json.Valid(raw) {
+		if raw, err := m.ReadFile(filepath.Join(d, "settings.json")); err == nil {
+			settings = append(settings, raw)
+		}
+	}
+	var wired []string
+	for _, p := range parts {
+		if p.wired(m, f, e) {
+			wired = append(wired, p.kit().ID)
+		}
+	}
+	return settingsKit(settings, wired)
+}
+
+// WiredKit is the kit the claude settings of the accounts carry, read as an
+// update of the install reads it, the ways in besides this machine aside:
+// nil where no question relay is wired. The executor wires the shared
+// settings of a working contour with it, so a contour's accounts carry the
+// kit the installer wired into the accounts it lists.
+func WiredKit(settings [][]byte) []string { return settingsKit(settings, nil) }
+
+// settingsKit is the kit the settings carry, with the parts wired is said to
+// hold by what they left on the machine.
+func settingsKit(settings [][]byte, wired []string) []string {
+	var text strings.Builder
+	on := map[string]bool{}
+	for _, raw := range settings {
+		if !json.Valid(raw) {
 			continue
 		}
-		settings.Write(raw)
+		text.Write(raw)
 		if ownsStatus(statusLineOf(raw)) {
 			on["limits"] = true
 		}
@@ -127,16 +151,13 @@ func wiredKit(m Machine, f Facts, e earlier) []string {
 			}
 		}
 	}
-	text := settings.String()
 	for _, p := range Kit {
-		if p.Trace != "" && strings.Contains(text, p.Trace) {
+		if p.Trace != "" && strings.Contains(text.String(), p.Trace) {
 			on[p.ID] = true
 		}
 	}
-	for _, p := range parts {
-		if p.wired(m, f, e) {
-			on[p.kit().ID] = true
-		}
+	for _, id := range wired {
+		on[id] = true
 	}
 	if !on["relay"] && !slices.ContainsFunc(parts, func(p part) bool { return p.kit().Group == GroupLegs && on[p.kit().ID] }) {
 		return nil
@@ -145,8 +166,8 @@ func wiredKit(m Machine, f Facts, e earlier) []string {
 	// among them, by its launch: settings with no rule of those tools leave
 	// the restart to the launch, and a rule of the whole server allows it as
 	// the restart's own rule would.
-	if !strings.Contains(text, "mcp__aacpanel__") || strings.Contains(text, `"mcp__aacpanel"`) ||
-		strings.Contains(text, `"mcp__aacpanel__*"`) {
+	if all := text.String(); !strings.Contains(all, "mcp__aacpanel__") || strings.Contains(all, `"mcp__aacpanel"`) ||
+		strings.Contains(all, `"mcp__aacpanel__*"`) {
 		on["restart"] = true
 	}
 	var out []string

@@ -32,6 +32,12 @@ type Account struct {
 	// last read them in its home on the host, absent where it read none; the
 	// map does not keep it.
 	Limits json.RawMessage `json:"limits,omitempty"`
+	// SignedIn says whether the home of the account holds a sign-in of its
+	// agent, and Who names who signed in where the agent keeps that beside
+	// the sign-in, as the collector last read the home; absent where it read
+	// none. The map does not keep them.
+	SignedIn *bool  `json:"signedIn,omitempty"`
+	Who      string `json:"who,omitempty"`
 }
 
 // AccountEdit holds the fields of an account that can be set: all of them

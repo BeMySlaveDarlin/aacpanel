@@ -613,11 +613,23 @@ units; the executor;
 the stack with its images; the part as root in one sudo, with linger last of
 what goes through systemd — and only when the installer turned it on; the data
 you chose, the caches; and last of all the panel's configuration
-`<home>/.aacpanel`, whole, and the installer's own directory. The configuration
+`<home>/.aacpanel`, whole but for its `contours/`, and the installer's own
+directory. The configuration
 goes with the machine description, the TLS answers and lego's account and
 certificates in it, and only when it holds the `layout` marker and is neither
 the home nor above it — an `AACP_ROOT` pointed at the home is left with a line
-of the report, and walked back like any other place. A
+of the report, and walked back like any other place. The `contours/` of a
+configuration that goes — the homes of the accounts of the working contours,
+with their sign-ins, transcripts and memory — is a question of its own after
+the data, "Delete the contours of accounts: sign-ins, transcripts, memory?",
+and Enter keeps it: it stays in place, the only thing left in `<home>/.aacpanel`,
+and the report names it. A root without `contours/`, or one that stays anyway,
+asks nothing about it. A `contours/` that stays loses the panel with the
+wiring of the agents: its hooks, status line and rules out of
+`shared/settings.json`, its hooks, their trust and its server out of codex's
+`shared/hooks.json` and `config.toml`, and `claude mcp remove aacpanel` in every
+home of claude, the rest of each file as you left it — a session of a contour
+left would otherwise run the hooks of an executor that is gone. A
 `settings.json` the installer wrote and
 nobody touched since goes back byte for byte; one changed since loses the
 panel's lines and keeps the rest. The data stays unless you choose it, and data
@@ -631,9 +643,11 @@ goes only after you type the host name:
 | `--purge-files` | the files a phone sent to sessions |
 | `--purge-exec` | the executor's and the stream's state: the guards of the map, the checklists, the answers to permissions |
 | `--purge-data` | all of the above |
+| `--purge-contours` | `contours/` of the panel's configuration: the sign-ins, transcripts and memory of the accounts of the working contours; `--purge-data` leaves it |
 
 `--yes` removes without the question, and with it the `--purge` flags need no
-host name typed. `--dry-run` shows the plan and what `root.sh` would run, and
+host name typed. A `--purge` flag on the command line answers the questions
+about data: the ones it does not name stay. `--dry-run` shows the plan and what `root.sh` would run, and
 changes nothing. The installer's cache and the executor's go every time. What
 stays is named at the end with the command that removes it: the data you kept,
 apt packages, claude, codex and agy from their vendors' installers, the agy
@@ -2036,6 +2050,31 @@ are; a group of no hook goes.
   its `.gemini`. It stays whole, links and `.gemini`, and uninstall names it at
   the end with `rm -r <profile>`, which takes the links and not what they lead
   to; a run that leaves agy out names it the same way.
+
+## S12c. `contours` — Working contours
+
+Only on a panel's root that holds working contours, `<home>/.aacpanel/contours`.
+The accounts of an agent in a contour share all but their sign-in through
+`shared/`, and the panel is wired into `shared/` once for them all, with the
+kit of this run and by the code of S12 and S12a: claude's
+`shared/settings.json` gets the hooks, the status line and the rules; codex's
+`shared/hooks.json` the hooks, and `shared/config.toml` the panel's server and
+the trust of the hooks at the path of every home of the contour — codex keys
+the trust by the path it reads `hooks.json` at, and every home reads it
+through a link of its own. Every home of claude keeps a `.claude.json` of its
+own, and gets the panel's server there as S12 gives it, with the home as
+`CLAUDE_CONFIG_DIR`. The executor wires a contour the same way when the map
+makes an account in it; this step carries a kit changed since to every
+contour at once. The person's own entries stay, and a contour wired already
+is left as it is.
+
+- **Done when** every `shared/` holds what the wiring of this run puts there,
+  and every home of claude the panel's server of this install.
+- **Check.** By hand: `<contour>/claude/shared/settings.json` runs
+  `<home>/bin/aacpanel-exec hook ask-hook`, and `CLAUDE_CONFIG_DIR=<home> claude
+  mcp get aacpanel` names the executor.
+- **Manifest.** None: uninstall finds the contours on the disk and takes the
+  panel out of the ones it leaves (Removing the panel).
 
 ## S13. `map` — Map
 

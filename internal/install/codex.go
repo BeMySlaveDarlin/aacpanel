@@ -414,6 +414,17 @@ func WireCodex(hooks, config []byte, path string, w Wiring) (hooksOut, configOut
 	})
 }
 
+// TrustCodexHooks puts into config.toml the trust of the panel's hooks a
+// hooks.json holds as codex reads it at path, changing no hook. codex keys
+// the trust of a hook by the path it reads the hooks.json at, links and all:
+// the homes of the accounts of a working contour read one hooks.json of
+// shared/ through a link each, and each home's path needs a trust of its own
+// in the config.toml they share.
+func TrustCodexHooks(hooks, config []byte, path string) (configOut []byte, changed bool, err error) {
+	_, configOut, changed, err = rewireCodex(hooks, config, path, func(*object) bool { return false })
+	return configOut, changed, err
+}
+
 // UnwireCodex takes the panel's hooks out of the hooks.json of a codex home
 // and their trust out of config.toml; the person's hooks keep theirs, where
 // they stand after.
@@ -774,8 +785,12 @@ type codexServer struct {
 
 // codexServerWant is the server of claude's accounts, with the tools a thread
 // the panel starts is allowed.
-func (in *Install) codexServerWant() codexServer {
-	want := in.mcpWant()
+func (in *Install) codexServerWant() codexServer { return CodexServer(in.wiring()) }
+
+// CodexServer is the panel's server of the wiring as a codex home names it,
+// with the tools a thread the panel starts is allowed.
+func CodexServer(w Wiring) codexServer {
+	want := PanelServer(w)
 	return codexServer{Command: want.Command, Args: want.Args, Env: want.Env, Approve: toolset.CodexAllowed()}
 }
 

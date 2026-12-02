@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/hostpaths"
 )
@@ -32,8 +33,14 @@ var Data = []Datum{
 	{"exec", "The executor's and the stream's state", "the guards of the map, the checklists, the answers to permissions", "--purge-exec"},
 }
 
-// PurgeAll is the flag that chooses every datum.
+// PurgeAll is the flag that chooses every datum of Data.
 const PurgeAll = "--purge-data"
+
+// Contours are the homes of the accounts of the working contours, in the
+// panel's root. They are the person's work rather than the panel's data:
+// asked about on a screen of their own, kept by Enter, and left out of
+// PurgeAll, so that no command line written before them deletes them.
+var Contours = Datum{"contours", "The contours of accounts", "sign-ins, transcripts, memory", "--purge-contours"}
 
 // Removal is uninstall: the lines of the manifest, a line a thing, taken
 // back part by part in the order that keeps the machine working until the
@@ -116,7 +123,7 @@ func (rm *Removal) Choose(ids []string, typed string, yes bool) error {
 		if id == "" {
 			continue
 		}
-		if !slices.ContainsFunc(Data, func(d Datum) bool { return d.ID == id }) {
+		if id != Contours.ID && !slices.ContainsFunc(Data, func(d Datum) bool { return d.ID == id }) {
 			return fmt.Errorf("no data is called %q", id)
 		}
 		chosen = append(chosen, id)
@@ -148,6 +155,21 @@ func (rm *Removal) DataQuestion() Question {
 	return q
 }
 
+// AsksContours tells whether the contours of accounts are a question: the
+// panel's root goes, and holds them.
+func (rm *Removal) AsksContours() bool { return rm.contours() != "" }
+
+// ContoursQuestion is whether the contours of accounts go with the panel's
+// root; Enter keeps them.
+func (rm *Removal) ContoursQuestion() Question {
+	return Question{ID: Contours.ID, Prompt: "Delete the contours of accounts: " + Contours.Detail + "?", Form: One,
+		Options: []Option{
+			{Value: no, Label: "Keep", Detail: rm.short(rm.contours()) + " stays where it is, and the report names it."},
+			{Value: yes, Label: "Delete", Detail: "With the panel's root, once the host name is typed: nothing takes it back."},
+		},
+		Flag: Contours.Flag, Default: no}
+}
+
 // HostQuestion asks for the host name before data goes.
 func (rm *Removal) HostQuestion() Question {
 	return Question{ID: "typed", Prompt: "Type the host name (" + rm.Host + ") to delete the data", Form: Line, Required: true,
@@ -175,6 +197,10 @@ func (rm *Removal) Plan() []PlanRow {
 	var wired []string
 	for _, a := range agents {
 		wired = append(wired, a.removal(rm)...)
+	}
+	if root := rm.layout().Root; root != "" && fileThere(filepath.Join(root, contourhome.Dir)) {
+		wired = append(wired, rm.short(filepath.Join(root, contourhome.Dir))+
+			", if it stays: the panel taken out of what the accounts share, and claude mcp remove aacpanel in every home of claude")
 	}
 	add("Agent settings — first, while the executor of their hooks is there", wired...)
 	var units []string
@@ -218,7 +244,11 @@ func (rm *Removal) Plan() []PlanRow {
 		if why := rm.rootLeft(); why != "" {
 			never = append(never, rm.short(root)+": "+why)
 		} else {
-			always = append(always, "the panel's configuration "+rm.short(root)+" whole: the host description, the TLS answers, lego's account and certificates")
+			whole := " whole"
+			if rm.AsksContours() {
+				whole = ", all but " + contourhome.Dir + "/"
+			}
+			always = append(always, "the panel's configuration "+rm.short(root)+whole+": the host description, the TLS answers, lego's account and certificates")
 		}
 	}
 	add("Always", append(always, "its own directory "+rm.short(rm.Facts.InstallDir)+", last")...)
@@ -255,7 +285,31 @@ func (rm *Removal) kept() []string {
 			out = append(out, rm.short(e.Target))
 		}
 	}
+	if rm.AsksContours() {
+		out = append(out, rm.short(rm.contours())+": "+strings.ToLower(Contours.Label)+" — "+Contours.Detail)
+	}
 	return append(out, rm.short(rm.filesDir()), rm.short(rm.paths.State())+" and aacpanel-stream")
+}
+
+// contours is the directory of the working contours in a root that goes, or
+// nothing: no root, a root that stays anyway, or no contours in it.
+func (rm *Removal) contours() string {
+	root := rm.layout().Root
+	if root == "" || rm.rootLeft() != "" {
+		return ""
+	}
+	if dir := filepath.Join(root, contourhome.Dir); fileThere(dir) {
+		return dir
+	}
+	return ""
+}
+
+// keptContours is the directory of the contours the root goes without.
+func (rm *Removal) keptContours() string {
+	if rm.Purges(Contours.ID) {
+		return ""
+	}
+	return rm.contours()
 }
 
 func (rm *Removal) hasSystemEnabled() bool {
@@ -324,16 +378,29 @@ func (rm *Removal) Steps() []*Step {
 }
 
 // LastStep is U9: the panel's configuration in layout 1, whose root goes
-// whole, and the installer's own directory, the manifest with it.
+// whole but for the contours of accounts kept, and the installer's own
+// directory, the manifest with it.
 func (rm *Removal) LastStep() *Step {
 	return &Step{ID: "u-last", Title: "The installer's directory", Apply: func(r *Run) error {
 		if root := rm.layout().Root; root != "" && fileThere(root) {
-			if why := rm.rootLeft(); why != "" {
+			// Read before anything goes: the marker that lets the root go
+			// goes with it.
+			why, kept := rm.rootLeft(), rm.keptContours()
+			switch {
+			case why != "":
 				r.Say(Warn, rm.short(root)+" is left: "+why)
-			} else if err := removeCache(root); err != nil {
-				return err
-			} else {
+			case kept != "":
+				if err := removeAllBut(root, kept); err != nil {
+					return err
+				}
+				r.Say(Pass, rm.short(root)+": the panel's configuration removed, "+rm.short(kept)+" kept")
+			default:
+				if err := removeCache(root); err != nil {
+					return err
+				}
 				r.Say(Pass, rm.short(root)+" removed, the panel's configuration with it")
+			}
+			if why == "" {
 				if err := rm.forgetRoot(r, root); err != nil {
 					return err
 				}
@@ -393,14 +460,76 @@ func (rm *Removal) rootLeft() string {
 }
 
 // U2: the wiring of every agent, first, while the executor the hooks run
-// is there.
+// is there, and then the panel's out of the working contours it leaves.
 func (rm *Removal) unwire(r *Run) error {
 	for _, a := range agents {
 		if err := a.unwire(rm, r); err != nil {
 			return err
 		}
 	}
+	return rm.unwireContours(r)
+}
+
+// contoursLeft is the directory of the working contours the removal leaves
+// on the machine: kept when the root goes, or in a root that stays anyway.
+func (rm *Removal) contoursLeft() string {
+	root := rm.layout().Root
+	if root == "" {
+		return ""
+	}
+	dir := filepath.Join(root, contourhome.Dir)
+	if !fileThere(dir) || (rm.rootLeft() == "" && rm.Purges(Contours.ID)) {
+		return ""
+	}
+	return dir
+}
+
+// unwireContours takes the panel out of the working contours the removal
+// leaves: out of what the accounts of each agent share, and the panel's
+// server out of every home of claude, by claude mcp remove on the home as it
+// goes from the accounts the install wired. Every session of a contour left
+// would otherwise run the hooks of an executor that is gone. A file that
+// does not parse keeps the panel and is named.
+func (rm *Removal) unwireContours(r *Run) error {
+	dir := rm.contoursLeft()
+	if dir == "" {
+		return nil
+	}
+	for _, a := range contourAgents(filepath.Dir(dir)) {
+		changed, err := unwireShared(a.Agent, a.Homes)
+		switch {
+		case err != nil:
+			r.Say(Warn, err.Error())
+		case changed:
+			r.Say(Pass, rm.short(a.Shared())+": the panel taken out, the rest as you left it")
+		}
+		if a.Name != "claude" {
+			continue
+		}
+		for _, home := range a.Homes {
+			raw, _ := os.ReadFile(filepath.Join(home, ".claude.json"))
+			if there, _ := HasServer(raw, Wiring{}); !there {
+				continue
+			}
+			_, err := r.Exec(Cmd{Argv: MCPRemove(rm.claude()), Env: []string{"CLAUDE_CONFIG_DIR=" + home}, Limit: time.Minute})
+			if err != nil && !gone(err, MCPGone) {
+				return fail("claude mcp remove aacpanel failed in "+rm.short(home), err)
+			}
+			r.Say(Pass, "no aacpanel server in "+rm.short(home))
+		}
+	}
 	return nil
+}
+
+// claude is the claude uninstall runs: the one the install gave the
+// accounts the panel's server with, else claude from PATH.
+func (rm *Removal) claude() string {
+	for _, e := range rm.of(MCP) {
+		if c := metaValue(e.Meta, "claude"); c != "" {
+			return c
+		}
+	}
+	return "claude"
 }
 
 // U3: the user's units, disabled and their files and links removed as
@@ -632,6 +761,22 @@ func removeCache(dir string) error {
 	return os.RemoveAll(dir)
 }
 
+// removeAllBut takes a directory away but for the one entry kept in it.
+func removeAllBut(dir, keep string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if p := filepath.Join(dir, e.Name()); p != keep {
+			if err := removeCache(p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Left is U8: what uninstall leaves on the machine, with the command that
 // deletes each, and what it never touches.
 func (rm *Removal) Left() []string {
@@ -683,6 +828,8 @@ func (rm *Removal) Left() []string {
 	if root := rm.layout().Root; root != "" && fileThere(root) {
 		if why := rm.rootLeft(); why != "" {
 			out = append(out, rm.short(root)+": "+why)
+		} else if kept := rm.keptContours(); kept != "" {
+			out = append(out, rm.short(kept)+", "+strings.ToLower(Contours.Label)+" ("+Contours.Detail+"), all that is left of "+rm.short(root)+": rm -r "+rm.short(root))
 		}
 	}
 	return append(out, "never touched: ~/.cache/claude-tmp, trust marks in .claude.json, the clone "+rm.short(rm.Place.Clone))

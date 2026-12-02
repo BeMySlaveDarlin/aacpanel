@@ -1,0 +1,307 @@
+package install
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"aacpanel/internal/contourhome"
+)
+
+// ---- the working contours of the panel's root ----
+
+// The accounts of an agent in a working contour share all but their sign-in
+// through shared/ (package contourhome), so the panel is wired into shared/
+// once for them all: the executor wires it as it makes an account, an update
+// wires it again with the kit of the run, and uninstall takes it out of the
+// contours it leaves on the machine. The homes keep .claude.json of their
+// own, and the panel's server with it, which claude mcp writes in each.
+
+// contourAgent is the directory of an agent in a working contour, with the
+// homes of its accounts.
+type contourAgent struct {
+	contourhome.Agent
+	Homes []string
+}
+
+// contourAgents are the agents of the working contours under contours/ of
+// the panel's root, by contour and agent, as the disk has them.
+func contourAgents(root string) []contourAgent {
+	held, err := os.ReadDir(filepath.Join(root, contourhome.Dir))
+	if err != nil {
+		return nil
+	}
+	var out []contourAgent
+	for _, c := range held {
+		if !c.IsDir() || contourhome.Name(c.Name()) != nil {
+			continue
+		}
+		for _, name := range []string{"claude", "codex"} {
+			a, err := contourhome.Of(root, c.Name(), name)
+			if err != nil {
+				continue
+			}
+			if st, err := os.Lstat(a.Dir); err != nil || !st.IsDir() {
+				continue
+			}
+			homes, err := AccountHomes(a, "")
+			if err != nil {
+				continue
+			}
+			out = append(out, contourAgent{Agent: a, Homes: homes})
+		}
+	}
+	return out
+}
+
+// AccountHomes are the homes of the accounts of the agent, and of account
+// when one is about to be made, in the order of their names.
+func AccountHomes(a contourhome.Agent, account string) ([]string, error) {
+	var names []string
+	if account != "" {
+		names = append(names, account)
+	}
+	entries, err := os.ReadDir(filepath.Join(a.Dir, "accounts"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.IsDir() && contourhome.Name(e.Name()) == nil && !slices.Contains(names, e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	slices.Sort(names)
+	homes := make([]string, len(names))
+	for i, name := range names {
+		homes[i] = a.Account(name)
+	}
+	return homes, nil
+}
+
+// WireShared wires the panel of the wiring into what the accounts of the
+// agent share, as the installer wires the homes it lists: claude's
+// settings.json, codex's hooks.json and the panel's server in config.toml,
+// with the trust of the hooks at the path every home reads them by — codex
+// keys the trust of a hook by that path, links and all, so a hook trusted at
+// shared/ is untrusted in every home. A file that needs nothing is not
+// written, and the person's own entries stay. It says whether it wrote.
+func WireShared(a contourhome.Agent, homes []string, w Wiring) (bool, error) {
+	if err := os.MkdirAll(a.Shared(), 0o700); err != nil {
+		return false, err
+	}
+	return wireShared(a, homes, w, true)
+}
+
+// sharedWired tells whether what the accounts of the agent share holds the
+// panel of the wiring as WireShared puts it, changing nothing.
+func sharedWired(a contourhome.Agent, homes []string, w Wiring) (bool, error) {
+	changed, err := wireShared(a, homes, w, false)
+	return !changed, err
+}
+
+func wireShared(a contourhome.Agent, homes []string, w Wiring, write bool) (bool, error) {
+	switch a.Name {
+	case "claude":
+		return rewriteShared(a, "settings.json", write, func(raw []byte) ([]byte, error) {
+			out, _, err := Wire(raw, w)
+			return out, err
+		})
+	case "codex":
+		return rewireSharedCodex(a, write, func(hooks, config []byte) ([]byte, []byte, error) {
+			hooksOut, configOut, _, err := WireCodex(hooks, config, codexHooksFile(a.Shared()), w)
+			if err != nil {
+				return nil, nil, err
+			}
+			if configOut, _, err = WireCodexServer(configOut, CodexServer(w)); err != nil {
+				return nil, nil, err
+			}
+			for _, home := range homes {
+				if configOut, _, err = TrustCodexHooks(hooksOut, configOut, codexHooksFile(home)); err != nil {
+					return nil, nil, err
+				}
+			}
+			return hooksOut, configOut, nil
+		})
+	}
+	return false, fmt.Errorf("no wiring of the agent %q", a.Name)
+}
+
+// unwireShared takes the panel out of what the accounts of the agent share:
+// its hooks, status line and rules out of claude's settings.json; its hooks,
+// their trust at shared/ and at every home, and its server out of codex's
+// hooks.json and config.toml. The person's own entries stay. It says whether
+// it wrote.
+func unwireShared(a contourhome.Agent, homes []string) (bool, error) {
+	switch a.Name {
+	case "claude":
+		return rewriteShared(a, "settings.json", true, func(raw []byte) ([]byte, error) {
+			out, _, err := Unwire(raw)
+			return out, err
+		})
+	case "codex":
+		return rewireSharedCodex(a, true, func(hooks, config []byte) ([]byte, []byte, error) {
+			hooksOut, configOut, _, err := UnwireCodex(hooks, config, codexHooksFile(a.Shared()))
+			if err != nil {
+				return nil, nil, err
+			}
+			// The trust of a home goes by the hooks as the home read them:
+			// the file before the panel left it.
+			for _, home := range homes {
+				if _, configOut, _, err = UnwireCodex(hooks, configOut, codexHooksFile(home)); err != nil {
+					return nil, nil, err
+				}
+			}
+			configOut, _, err = UnwireCodexServer(configOut)
+			return hooksOut, configOut, err
+		})
+	}
+	return false, fmt.Errorf("no wiring of the agent %q", a.Name)
+}
+
+// rewriteShared edits a file of shared/, and writes it when the edit changed
+// it and write says so; a file not there is edited from nothing.
+func rewriteShared(a contourhome.Agent, name string, write bool, edit func([]byte) ([]byte, error)) (bool, error) {
+	path := filepath.Join(a.Shared(), name)
+	raw, err := readIfThere(path)
+	if err != nil {
+		return false, err
+	}
+	out, err := edit(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s is left as it is: %w", path, err)
+	}
+	if bytes.Equal(raw, out) || !write {
+		return !bytes.Equal(raw, out), nil
+	}
+	return true, writeShared(a, path, out)
+}
+
+// rewireSharedCodex edits hooks.json and config.toml of codex's shared/ as
+// one, as rewriteShared edits a file.
+func rewireSharedCodex(a contourhome.Agent, write bool, edit func(hooks, config []byte) ([]byte, []byte, error)) (bool, error) {
+	hooksPath, configPath := codexHooksFile(a.Shared()), codexConfigFile(a.Shared())
+	hooks, err := readIfThere(hooksPath)
+	if err != nil {
+		return false, err
+	}
+	config, err := readIfThere(configPath)
+	if err != nil {
+		return false, err
+	}
+	hooksOut, configOut, err := edit(hooks, config)
+	if err != nil {
+		return false, fmt.Errorf("the hooks and the server of codex in %s are left as they are: %w", a.Shared(), err)
+	}
+	changed := false
+	for _, f := range []struct {
+		path      string
+		was, will []byte
+	}{{hooksPath, hooks, hooksOut}, {configPath, config, configOut}} {
+		if bytes.Equal(f.was, f.will) {
+			continue
+		}
+		if !write {
+			changed = true
+			continue
+		}
+		if err := writeShared(a, f.path, f.will); err != nil {
+			return changed, err
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
+func readIfThere(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return raw, err
+}
+
+// writeShared replaces a file of shared/ through a temporary beside shared/,
+// not in it: a guard of an account at work links every entry of shared/ it
+// finds, a temporary too.
+func writeShared(a contourhome.Agent, path string, raw []byte) error {
+	tmp, err := os.CreateTemp(a.Dir, ".supply-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// contoursHeld tells whether the panel's root holds working contours.
+func (in *Install) contoursHeld() bool {
+	root := in.layout().Root
+	return root != "" && len(contourAgents(root)) > 0
+}
+
+// contoursStep wires the panel into the working contours of the panel's
+// root again, with the kit of this run, as the executor wires a contour when
+// it makes an account: a kit changed reaches every contour now, not with its
+// next account. Nothing of it is on record in the manifest: uninstall finds
+// the contours on the disk.
+func (in *Install) contoursStep() *Step {
+	root := in.layout().Root
+	return &Step{ID: "contours", Title: "Working contours",
+		Done: func(*Run) (bool, error) {
+			w := in.wiring()
+			for _, a := range contourAgents(root) {
+				if wired, err := sharedWired(a.Agent, a.Homes, w); err != nil || !wired {
+					return false, nil
+				}
+				for _, home := range a.Homes {
+					raw, _ := readIfThere(filepath.Join(home, ".claude.json"))
+					if _, same := HasServer(raw, w); a.Name == "claude" && !same {
+						return false, nil
+					}
+				}
+			}
+			return true, nil
+		},
+		Apply: func(r *Run) error {
+			w := in.wiring()
+			for _, a := range contourAgents(root) {
+				changed, err := WireShared(a.Agent, a.Homes, w)
+				switch {
+				case err != nil:
+					return &Failed{Diagnosis: err.Error(), Fix: []string{"Fix the file and run ./install.sh again."}}
+				case changed:
+					r.Say(Pass, in.short(a.Shared())+" · the panel of this install")
+				default:
+					r.Say(Pass, in.short(a.Shared())+" · in place already")
+				}
+				if a.Name != "claude" {
+					continue
+				}
+				for _, home := range a.Homes {
+					raw, err := readIfThere(filepath.Join(home, ".claude.json"))
+					if err != nil {
+						return err
+					}
+					there, same := HasServer(raw, w)
+					if same {
+						continue
+					}
+					if err := in.addMCP(r, home, filepath.Join(home, ".claude.json"), there, []string{"CLAUDE_CONFIG_DIR=" + home}, nil); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		},
+	}
+}

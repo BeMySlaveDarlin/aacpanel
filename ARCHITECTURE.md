@@ -1842,7 +1842,12 @@ answering round alone through `stop_hook_active`.
   and the skills of a codex session are codex's own lists, answered in the
   shapes of claude's — the models of the daemon of the session's contour, which
   lists the catalogue of its own release, with no catalogue of claude's account
-  beside them; `/api/codex/models` takes the contour too. The MCP servers
+  beside them; `/api/codex/models` takes the contour too. A working contour with
+  no codex home the host lists is asked through the daemon of the account of
+  codex it is bound to — the service names it, the host does not read the map —
+  else of the first of its accounts that answers; the collector gives such a
+  contour the home of its first account of codex as its `codexHome`, so New
+  offers codex in it. The MCP servers
   are asked of the thread one by one, which starts none of them: a list of
   them all has codex start every stdio server anew to discover it — a process
   on the host, or a container, at every opening of the screen — while a list
@@ -2135,9 +2140,16 @@ has no root of its own yet refuses: working contours with accounts come after
 leaves its home on the host, sign-in and all; the answer names the home
 (`account.look`) or says why the executor could not. `PUT` and `DELETE` on
 `/api/profiles/{id}/bindings/{agent}`, and the same under `/api/groups/{id}`
-and `/api/projects/{id}`, set and take off a binding. Neither `account.make`
-nor `account.look` is taken from a screen through `/api/actions`. The journal
-records accounts and bindings beside the contours, groups and projects.
+and `/api/projects/{id}`, set and take off a binding. `POST
+/api/accounts/{id}/login` signs an account in (`account.login`): the service
+names a terminal of the panel and sends the account by its names, and the
+answer gives the terminal back for the screen to open. No action on the home
+of an account is taken from a screen through `/api/actions`. The journal
+records accounts and bindings beside the contours, groups and projects. Every
+account of the map says whether its home is signed in (`signedIn`) and who
+signed in (`who`) where the agent keeps that beside the sign-in, as the
+collector last read the home (`signIns` of the snapshot, by the names of the
+home); an account the collector read nothing for says neither.
 
 **A session starts on its account by the account's names.** Every start of a
 session of a project — New, a resume, a restart, a move between tmux and the
@@ -2885,6 +2897,56 @@ turns, the guard writes in the agent's directory of the contour alone, and
 a guard run again does nothing. It returns what it linked, took back into
 `shared/`, sent to the backup and left alone; the journal line and the
 notification are its caller's.
+
+**The panel is wired into `shared/` as the installer wires the contours.** A
+make of an account (`account.make`) wires the panel into what the accounts of
+its agent share before the home is made, so the home links it at once, with the
+installer's own functions and the wiring the install put into the contours the
+host lists: the kit their claude settings carry, read as an update of the
+install reads it (`install.WiredKit`), the executor of the host and its state
+directory. claude's `shared/settings.json` gets the hooks, the status line and
+the rules (`install.Wire`); codex's `shared/hooks.json` and `config.toml` the
+hooks and the panel's server (`install.WireCodex`, `install.WireCodexServer`),
+and the trust of the hooks at the path of every home of the agent
+(`install.TrustCodexHooks`): codex keys the trust of a hook by the path it
+reads the `hooks.json` at, links and all, so one trusted at `shared/` is
+untrusted in every home. A file is written through a temporary beside
+`shared/`, never in it, since a guard of another account links whatever it
+finds there. `.claude.json` is an account's own, so a claude home gets the
+panel's server by `claude mcp add` of the real claude with the home as
+`CLAUDE_CONFIG_DIR`, as the installer gives it to the accounts it wires; a
+server of another path is taken out first. A file or a home that holds what
+the wiring wants is left alone, the person's own entries stay, and a guard
+after has nothing to do. A host whose contours carry no question relay gets
+nothing wired in a working contour either. The `hooks.json` of `shared/` names
+`shared/` as the home that installed it; a hook that finds no row of its
+thread falls back to that, not to the thread's own `CODEX_HOME`. The wiring of
+`shared/` is the installer's code (`install.WireShared`), so an update of the
+install wires every working contour again with the kit of the run, and the
+server in every home of claude by its own `claude mcp add`; a kit changed
+reaches the contours at once, not with their next account. Uninstall that
+leaves `contours/` takes the panel out of every `shared/` — hooks, status line,
+rules, the trust at every home, the server — and the server out of every home
+of claude by `claude mcp remove`, the person's entries
+staying: a session of a contour left would otherwise run the hooks of an
+executor that is gone. Nothing of the contours is in the manifest; both find
+them on the disk.
+
+**An account is signed in from a terminal of the panel** (`account.login`). The
+executor opens a terminal of the panel in the home of the account — one there,
+under its own root and no link out of it; a sign-in makes none — running the
+real program of the agent with the home as its configuration directory, never
+a wrapper from PATH, which may pick another account: `claude auth login` with
+`CLAUDE_CONFIG_DIR`, `codex login --device-auth` with `CODEX_HOME`, whose code
+from another device suits a phone. The terminal reads the person's keys, where
+a command of a step reads nothing: claude waits for the code its page gives.
+Whether a home is signed in is read off it without the tokens
+(`contourhome.SignIn`, and the collector's python by the same table of cases):
+claude's is the claude.ai sign-in of `.credentials.json`, and who signed in the
+e-mail `.claude.json` keeps of the account; codex's is its `auth.json`, and
+codex names nobody without reading the tokens — `codex login status` says only
+how. `account.look`, `account.guard` and `account.make` say it (`signedIn`,
+`who`), and nothing of a token is in their answer.
 
 **The service has the homes guarded.** A start on an account guards its home;
 an account nobody starts on would keep its drift, so the service asks the
@@ -3902,7 +3964,11 @@ down pushes nothing: the stack pushes the same fall itself, sooner.
 closings of the sessions of a contour or under a directory, the falls of a
 stack, the recoveries of containers apart from their falls, a rule, and the
 limits of a contour, its accounts' with them. Each list names what is off, so a kind the panel learns
-later is heard. A call and a blind panel are never held back: one was asked for
+later is heard. A contour is named by its configuration directory, as it
+stands, and a contour with none by `contour:<id>`, its id on the map: no rename
+changes it, and no path of the host can be it, since the key of a contour is
+also a prefix of the places the choice quiets. The choice offers every contour
+with its key (`key`). A call and a blind panel are never held back: one was asked for
 by name, the other is a failure that would pass in silence. The choice is read
 before every push, and a choice that cannot be read holds nothing back.
 

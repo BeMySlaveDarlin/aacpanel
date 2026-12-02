@@ -131,7 +131,8 @@ func (e *Executor) Kinds() []action.Kind {
 		case !sessions && (k == action.TaskStop || k == action.AgentStop || k == action.ObserverStop ||
 			k == action.AlarmCancel):
 			continue
-		case !sessions && action.TermKind(k):
+		case !sessions && (action.TermKind(k) || k == action.AccountLogin):
+			// A sign-in of an account opens a terminal of the panel.
 			continue
 		case !sessions && k == action.SecretPut:
 			// The secret is saved for a session and told to it: with no
@@ -298,7 +299,9 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 	case action.ProjectMove:
 		return e.projectMove(ctx, req)
 	case action.AccountMake, action.AccountLook, action.AccountGuard:
-		return accountHome(req)
+		return accountHome(ctx, req)
+	case action.AccountLogin:
+		return e.accountLogin(ctx, req)
 	case action.TermStart:
 		return e.termStart(ctx, req.Target, req.Place, req.TermCommand)
 	case action.TermPeek:

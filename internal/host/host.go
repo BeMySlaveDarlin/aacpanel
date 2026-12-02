@@ -21,7 +21,10 @@ type state struct {
 	SessionsAt   int64           `json:"sessionsAt"`
 	Probes       json.RawMessage `json:"probes"`
 	Profiles     json.RawMessage `json:"profiles"`
-	Models       json.RawMessage `json:"models"`
+	// SignIns say whether the home of every account of a working contour is
+	// signed in, by the names of the home.
+	SignIns json.RawMessage `json:"signIns"`
+	Models  json.RawMessage `json:"models"`
 	// CodexReleases are the releases of codex the daemons of the homes run,
 	// for the push that says one moved past the release its protocol was
 	// checked against.
@@ -100,6 +103,7 @@ func (h *Reader) JSON() ([]byte, error) {
 		"sessionsAgeSec": ageOrZero(st.SessionsAt),
 		"probes":         st.Probes,
 		"profiles":       st.Profiles,
+		"signIns":        st.SignIns,
 		"models":         st.Models,
 		"codexReleases":  st.CodexReleases,
 		"programs":       st.Programs,

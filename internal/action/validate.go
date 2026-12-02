@@ -116,6 +116,14 @@ func (r Request) Validate() error {
 		if r.Kind != "" || r.Resume != "" || r.Secret != nil || r.Agent != "" || r.Intents != nil {
 			return badRequest("question %q performs no actions", r.Ask)
 		}
+		if r.Account != nil {
+			if r.Ask != AskCodexModels || r.Account.Agent != ResumeCodex || r.Account.Contour != r.Contour {
+				return badRequest("only the question of the codex models names an account: one of codex of the contour it asks")
+			}
+			if err := validAccount(*r.Account); err != nil {
+				return err
+			}
+		}
 		switch r.Ask {
 		case AskKinds, AskTerms, AskSecrets, AskCodexModels, AskHeavy, AskHeadroom, AskSleepingAlarms:
 			if r.Target != "" {
@@ -523,11 +531,12 @@ func (r Request) Validate() error {
 	case r.Work != nil:
 		return badRequest("action %s stops no background work", r.Kind)
 	}
-	if r.Kind == SessionBGAttach {
-		if !TermID(r.Terminal) {
-			return badRequest("a background attachment needs a panel terminal id")
-		}
-	} else if r.Terminal != "" {
+	switch {
+	case r.Kind == SessionBGAttach && !TermID(r.Terminal):
+		return badRequest("a background attachment needs a panel terminal id")
+	case r.Kind == AccountLogin && !TermID(r.Terminal):
+		return badRequest("a sign-in of an account needs a panel terminal id")
+	case r.Kind != SessionBGAttach && r.Kind != AccountLogin && r.Terminal != "":
 		return badRequest("action %s creates no attachment terminal", r.Kind)
 	}
 	if r.Kind == SessionBGAdopt && r.Project == nil {
@@ -646,8 +655,8 @@ func (r Request) Validate() error {
 			return err
 		}
 	} else if (r.Account != nil) != AccountKind(r.Kind) {
-		return badRequest("only account.make, account.look, account.guard and a resume of a codex thread name the " +
-			"contour and the agent of an account, and the first three always do")
+		return badRequest("only account.make, account.look, account.guard, account.login and a resume of a codex " +
+			"thread name the contour and the agent of an account, and the first four always do")
 	}
 	if r.Kind == SecretDrop {
 		return nil

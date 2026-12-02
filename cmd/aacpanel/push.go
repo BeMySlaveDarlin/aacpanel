@@ -74,8 +74,11 @@ type pushSources struct {
 	Probes   []pushProbe      `json:"probes"`
 }
 
+// pushContour is a contour the choice can name, by Key: the key its pushes
+// carry (quietKey).
 type pushContour struct {
 	Name      string        `json:"name"`
+	Key       string        `json:"key"`
 	ConfigDir string        `json:"configDir"`
 	Projects  []pushProject `json:"projects"`
 }
@@ -99,7 +102,7 @@ func (s *Server) apiPushPrefs(w http.ResponseWriter, r *http.Request) {
 	src := pushSources{Contours: []pushContour{}, Stacks: []string{}, Probes: []pushProbe{}}
 	if profiles, err := s.db.Profiles(ctx); err == nil {
 		for _, p := range profiles {
-			c := pushContour{Name: p.Name, ConfigDir: p.ConfigDir, Projects: []pushProject{}}
+			c := pushContour{Name: p.Name, Key: quietKey(p), ConfigDir: p.ConfigDir, Projects: []pushProject{}}
 			for _, g := range p.Groups {
 				for _, pr := range g.Projects {
 					c.Projects = append(c.Projects, pushProject{Name: pr.Name, Path: pr.Path})

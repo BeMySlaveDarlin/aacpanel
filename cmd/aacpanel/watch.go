@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -462,15 +463,26 @@ func (w *watcher) mapPlaces(ctx context.Context) *mapPlaces {
 }
 
 // contourKey is the key the person's choice of pushes names the contour of a
-// session by: the contour's config directory, for a session on the home of
-// one of its accounts too.
+// session by, for a session on the home of one of its accounts too.
 func (p *mapPlaces) contourKey(ranOn string) string {
 	for _, profile := range p.list {
 		if ofContour(profile, ranOn) {
-			return profile.ConfigDir
+			return quietKey(profile)
 		}
 	}
 	return ranOn
+}
+
+// quietKey is the key the person's choice of pushes names a contour by: its
+// configuration directory, as every choice made so far names it, and for a
+// contour with none — one of accounts alone — its id on the map, which no
+// rename changes and no path of the host can be: the key of a contour is also
+// a prefix of the places the choice quiets.
+func quietKey(p store.Profile) string {
+	if p.ConfigDir != "" {
+		return p.ConfigDir
+	}
+	return "contour:" + strconv.Itoa(p.ID)
 }
 
 // session is the session name of the project a session runs in, found as
