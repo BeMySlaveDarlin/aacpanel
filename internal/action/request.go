@@ -52,6 +52,9 @@ type Request struct {
 
 	Project *Project         `json:"project,omitempty"`
 	Move    *ProjectMoveSpec `json:"move,omitempty"`
+	// Account names the contour and the agent of the account an
+	// account.make or an account.look is about.
+	Account *AccountRef `json:"account,omitempty"`
 
 	Permit *Permit `json:"permit,omitempty"`
 
@@ -182,6 +185,14 @@ type ProjectMoveSpec struct {
 	From   string `json:"from"`
 	To     string `json:"to"`
 	Finish string `json:"finish,omitempty"`
+}
+
+// AccountRef is where the home of an account lies in the layout of working
+// contours: the executor builds the path from them under the host's own root,
+// and the service never names a path of the host.
+type AccountRef struct {
+	Contour string `json:"contour"`
+	Agent   string `json:"agent"`
 }
 
 // CodexSender is where the codex thread a letter comes from runs: the home of

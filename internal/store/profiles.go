@@ -56,6 +56,11 @@ type Profile struct {
 	// Effective is what the contour's projects start with where they say
 	// nothing themselves, parameter by parameter, with the layer of each.
 	Effective []schema.Value `json:"effective"`
+	// Accounts are the sign-ins of the contour's agents; the accounts of the
+	// response beside the map are the host's, which no contour stands for.
+	Accounts []Account `json:"accounts"`
+	// Bindings is the account each agent's sessions start on, by agent.
+	Bindings map[string]int `json:"bindings"`
 }
 
 // ProfileRoute is what the router's registry says of an account: the
@@ -71,6 +76,7 @@ type ProfileGroup struct {
 	Name      string           `json:"name"`
 	Sort      int              `json:"sort"`
 	Projects  []ProfileProject `json:"projects"`
+	Bindings  map[string]int   `json:"bindings"`
 }
 
 // ProfileProject is a project: the thing that can be opened.
@@ -88,7 +94,8 @@ type ProfileProject struct {
 	// with the layer of each.
 	Effective []schema.Value `json:"effective"`
 	// Line is the command its next launch runs, word by word.
-	Line *schema.Line `json:"line,omitempty"`
+	Line     *schema.Line   `json:"line,omitempty"`
+	Bindings map[string]int `json:"bindings"`
 }
 
 // ProfileEdit holds the profile's fields that can be set.
@@ -197,6 +204,9 @@ func (s *Store) Profiles(ctx context.Context) (out []Profile, err error) {
 		g.Projects = append(g.Projects, p)
 	}
 
+	if err := fillAccounts(ctx, pool, profiles); err != nil {
+		return nil, err
+	}
 	if profiles == nil {
 		profiles = []Profile{}
 	}

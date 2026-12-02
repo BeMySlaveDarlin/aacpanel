@@ -138,6 +138,12 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		http.Error(w, "only the panel captures chain terminals", http.StatusForbidden)
 		return
 	}
+	// A home of an account goes with its entry of the map, which a press here
+	// would not make.
+	if req.Kind == action.AccountMake || req.Kind == action.AccountLook {
+		http.Error(w, "only the map makes and reads the homes of accounts", http.StatusForbidden)
+		return
+	}
 	if req.Kind == action.ActRun || req.Kind == action.ActStop {
 		s.runChainAction(w, r, req.Kind, req.Target, body.Params, term)
 		return

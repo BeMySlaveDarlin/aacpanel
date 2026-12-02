@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"aacpanel/internal/contourhome"
 	personrequest "aacpanel/internal/request"
 	"aacpanel/internal/role"
 )
@@ -639,6 +640,9 @@ func (r Request) Validate() error {
 	} else if r.Secret != nil {
 		return badRequest("action %s saves no secret", r.Kind)
 	}
+	if (r.Account != nil) != (r.Kind == AccountMake || r.Kind == AccountLook) {
+		return badRequest("only account.make and account.look name the contour and the agent of an account, and both do")
+	}
 	if r.Kind == SecretDrop {
 		return nil
 	}
@@ -656,6 +660,17 @@ func (r Request) Validate() error {
 		}
 		if r.Move.Finish != "" && r.Move.Finish != "commit" && r.Move.Finish != "rollback" {
 			return badRequest("unknown project move finish %q", r.Move.Finish)
+		}
+		return nil
+	}
+	if r.Account != nil {
+		if !contourhome.Known(r.Account.Agent) {
+			return badRequest("agent %q has no accounts of working contours", r.Account.Agent)
+		}
+		for _, name := range []string{r.Account.Contour, r.Target} {
+			if err := contourhome.Name(name); err != nil {
+				return badRequest("%v", err)
+			}
 		}
 		return nil
 	}

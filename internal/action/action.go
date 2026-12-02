@@ -138,6 +138,12 @@ const (
 	// ProjectPause coordinates messages in the service, with no new host action.
 	ProjectPause Kind = "project.pause"
 
+	// AccountMake makes the home of an account of a working contour under
+	// the panel's root, and AccountLook says what the home holds, changing
+	// nothing. The service asks them for the map; the target is the account.
+	AccountMake Kind = "account.make"
+	AccountLook Kind = "account.look"
+
 	// TermStart starts a terminal of the panel: the user's own shell in a
 	// tmux session on the panel's socket, in a place from the map. The
 	// target is the id the service gives it.
@@ -184,7 +190,7 @@ var Kinds = []Kind{
 	SessionOpen, SessionResume, SessionBGAttach, SessionBGStop, SessionBGAdopt, SessionClose, SessionFreeze, SessionThaw, SessionRestart, SessionKill, SessionSend, SessionLetter,
 	SessionAnswer, SessionDismiss, SessionStop, SessionBackground, SessionEscape, SessionFile, SessionCommand, SessionShell,
 	SessionPermit, SessionSwitch, SessionUnqueue, SessionSet, SessionMcp, SessionRename, SessionRemote, SessionRole, SessionParent, SessionDetach, TaskStop, AgentStop, ObserverStop, AlarmCancel, WindowOpen,
-	WindowClose, ProjectCreate, ProjectMove, TermStart, TermPeek, TermClose, TermRename, TermConsole, TmuxClose, SecretPut, SecretDrop, SessionIntent, SessionPin, TaskSummary,
+	WindowClose, ProjectCreate, ProjectMove, AccountMake, AccountLook, TermStart, TermPeek, TermClose, TermRename, TermConsole, TmuxClose, SecretPut, SecretDrop, SessionIntent, SessionPin, TaskSummary,
 }
 
 // Valid reports whether the executor knows this kind of action.

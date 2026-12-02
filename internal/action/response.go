@@ -10,12 +10,16 @@ import (
 )
 
 var (
+	// ErrNoLayout refuses the homes of accounts on a host whose panel has no
+	// root of its own yet.
+	ErrNoLayout         = errors.New("working contours with accounts come after ./install.sh migrate: the panel's configuration has no root of its own on this host yet")
 	ErrTermNotFound     = errors.New("there is no panel terminal")
 	ErrSessionNotFound  = errors.New("there is no live session")
 	ErrSessionAmbiguous = errors.New("the session name is ambiguous")
 )
 
 const (
+	NoLayout         = "no_layout"
 	TermNotFound     = "term_not_found"
 	SessionNotFound  = "session_not_found"
 	SessionAmbiguous = "session_ambiguous"
@@ -72,6 +76,8 @@ type Response struct {
 
 	TermPeek *TermPeekResult `json:"termPeek,omitempty"`
 
+	Account *AccountHome `json:"account,omitempty"`
+
 	Terms []Term `json:"terms,omitempty"`
 
 	Secrets *Secrets `json:"secrets,omitempty"`
@@ -91,6 +97,8 @@ func Failed(id string, err error, took time.Duration) Response {
 		resp.SecretPath = saved.Path
 	}
 	switch {
+	case errors.Is(err, ErrNoLayout):
+		resp.Code = NoLayout
 	case errors.Is(err, ErrTermNotFound):
 		resp.Code = TermNotFound
 	case errors.Is(err, ErrSessionNotFound):
@@ -104,4 +112,17 @@ func Failed(id string, err error, took time.Duration) Response {
 // Done builds a success response.
 func Done(id, detail string, took time.Duration) Response {
 	return Response{ID: id, OK: true, Detail: detail, DurationMs: took.Milliseconds()}
+}
+
+// AccountHome is the home of an account on the host and what a make or a
+// look found in it, as the guard of the homes names it; Missing where there
+// is no home of the account.
+type AccountHome struct {
+	Dir      string   `json:"dir"`
+	Missing  bool     `json:"missing,omitempty"`
+	Linked   []string `json:"linked,omitempty"`
+	Unlinked []string `json:"unlinked,omitempty"`
+	Returned []string `json:"returned,omitempty"`
+	Detached []string `json:"detached,omitempty"`
+	Foreign  []string `json:"foreign,omitempty"`
 }

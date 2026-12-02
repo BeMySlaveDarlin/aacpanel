@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"aacpanel/internal/auth"
+	"aacpanel/internal/store"
 )
 
 type gate struct {
@@ -158,6 +159,15 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("PATCH /api/projects/{id}", g.page(s.mapActor(s.apiUpdateProject)))
 	mux.Handle("POST /api/projects/{id}/preview", g.page(s.apiPreviewProject))
 	mux.Handle("DELETE /api/projects/{id}", g.page(s.mapActor(s.apiDeleteProject)))
+	mux.Handle("POST /api/profiles/{id}/accounts", g.page(s.mapActor(s.apiCreateAccount)))
+	mux.Handle("PATCH /api/accounts/{id}", g.page(s.mapActor(s.apiUpdateAccount)))
+	mux.Handle("DELETE /api/accounts/{id}", g.page(s.mapActor(s.apiDeleteAccount)))
+	mux.Handle("PUT /api/profiles/{id}/bindings/{agent}", g.page(s.mapActor(s.apiBind(store.BindContour))))
+	mux.Handle("DELETE /api/profiles/{id}/bindings/{agent}", g.page(s.mapActor(s.apiUnbind(store.BindContour))))
+	mux.Handle("PUT /api/groups/{id}/bindings/{agent}", g.page(s.mapActor(s.apiBind(store.BindGroup))))
+	mux.Handle("DELETE /api/groups/{id}/bindings/{agent}", g.page(s.mapActor(s.apiUnbind(store.BindGroup))))
+	mux.Handle("PUT /api/projects/{id}/bindings/{agent}", g.page(s.mapActor(s.apiBind(store.BindProject))))
+	mux.Handle("DELETE /api/projects/{id}/bindings/{agent}", g.page(s.mapActor(s.apiUnbind(store.BindProject))))
 	mux.Handle("POST /api/disk/hidden", g.page(s.apiHideDir))
 	mux.Handle("DELETE /api/disk/hidden", g.page(s.apiShowDir))
 	mux.Handle("GET /api/probes", g.page(s.apiProbes))

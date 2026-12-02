@@ -2086,6 +2086,37 @@ account with the directory prefix that routes a session into it; a new contour
 is taken from the accounts the map has none for, and a routed contour's paths
 are the host's, shown and not edited.
 
+**A working contour holds accounts, and a binding picks one.** An account
+(`accounts`) is a sign-in of claude or codex in a contour. Its name is the name
+of its home, `contours/<contour>/<agent>/accounts/<name>` under the panel's root
+(see Data), so it is one plain entry of a directory, and neither it nor the
+contour's name changes while the account is there: live sessions hold the path.
+A pool labels the office the account belongs to. A binding (`account_bindings`)
+says which account an agent's sessions start on; it is set on the contour, a
+group or a project, and names an account of its own agent and contour. A
+project takes its own binding, else its group's, else its contour's
+(`AccountFor`); with none it starts as before, on the contour's configuration
+directory and the codex home named after it. A group or a project moved to
+another contour drops the bindings naming the old contour's accounts, and
+deleting a project, a group, a contour or an account takes the bindings that
+name it. The personal contour has no accounts. The map carries each contour's
+`accounts` and every entry's `bindings` by agent; the `accounts` beside the map
+are the host's, which no contour stands for.
+
+`POST /api/profiles/{id}/accounts` adds an account and asks the executor for
+its home (`account.make`). The executor builds the path under its own root from
+the names alone and makes the home a shadow of `shared/`. A host whose panel
+has no root of its own yet refuses: working contours with accounts come after
+`./install.sh migrate`, and the account goes back out of the map with a 409.
+`PATCH /api/accounts/{id}` changes the pool and the place only. `DELETE
+/api/accounts/{id}` takes the account and its bindings out of the map and
+leaves its home on the host, sign-in and all; the answer names the home
+(`account.look`) or says why the executor could not. `PUT` and `DELETE` on
+`/api/profiles/{id}/bindings/{agent}`, and the same under `/api/groups/{id}`
+and `/api/projects/{id}`, set and take off a binding. Neither `account.make`
+nor `account.look` is taken from a screen through `/api/actions`. The journal
+records accounts and bindings beside the contours, groups and projects.
+
 **A project moves to another contour with its Claude history** (`project.move`).
 The service locks the project, its groups and their accounts, prepares the map
 change and its journal in one transaction, then asks the executor to move the

@@ -17,6 +17,8 @@ const (
 	journalContour = "contour"
 	journalGroup   = "group"
 	journalProject = "project"
+	journalAccount = "account"
+	journalBinding = "binding"
 )
 
 // The ops a journal entry records.

@@ -22,8 +22,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"golang.org/x/sys/unix"
 
@@ -53,11 +55,11 @@ type Agent struct {
 
 // Of is the directory of the agent in the contour of the panel's root.
 func Of(root, contour, agent string) (Agent, error) {
-	if _, ok := own[agent]; !ok {
+	if !Known(agent) {
 		return Agent{}, fmt.Errorf("no layout of a working contour for the agent %q", agent)
 	}
-	if err := element(contour); err != nil {
-		return Agent{}, fmt.Errorf("a contour %w", err)
+	if err := Name(contour); err != nil {
+		return Agent{}, err
 	}
 	if !filepath.IsAbs(root) {
 		return Agent{}, fmt.Errorf("the panel's root is an absolute path: %s", root)
@@ -96,6 +98,9 @@ func (r Result) Clean() bool {
 // agent keeps for the account, which the agent itself makes. An account
 // already there is guarded.
 func (a Agent) Make(account string) (Result, error) {
+	if err := Name(account); err != nil {
+		return Result{}, err
+	}
 	if err := os.MkdirAll(a.Shared(), 0o700); err != nil {
 		return Result{}, err
 	}
@@ -119,8 +124,8 @@ func (a Agent) Look(account string) (Result, error) { return a.guard(account, fa
 
 func (a Agent) guard(account string, apply, create bool) (Result, error) {
 	var r Result
-	if err := element(account); err != nil {
-		return r, fmt.Errorf("an account %w", err)
+	if err := Name(account); err != nil {
+		return r, err
 	}
 	dir := a.Account(account)
 	if !create {
@@ -343,10 +348,34 @@ func sameBytes(a, b string) (bool, error) {
 	}
 }
 
-// element refuses a name that is not one entry of a directory.
-func element(name string) error {
-	if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
-		return fmt.Errorf("name is one entry of a directory: %q", name)
+// nameMax is the longest name of a file most file systems take, in bytes.
+const nameMax = 255
+
+// Name refuses a name of a contour or an account that is not a plain entry
+// of a directory: letters, digits, spaces, dashes, underscores and dots, no
+// dot first — no hidden entry, no way up — and no space at either end.
+func Name(name string) error {
+	switch {
+	case name == "":
+		return errors.New("a name of a contour or an account is empty")
+	case len(name) > nameMax:
+		return fmt.Errorf("the name %q is longer than %d bytes a directory takes", name, nameMax)
+	case strings.HasPrefix(name, ".") || strings.Contains(name, ".."):
+		return fmt.Errorf("the name %q starts with a dot or holds two: a hidden entry or a way up, not a directory", name)
+	case strings.TrimSpace(name) != name:
+		return fmt.Errorf("the name %q starts or ends with a space", name)
+	}
+	for _, r := range name {
+		if !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" -_.", r) {
+			return fmt.Errorf("the name %q holds %q: a directory of a contour or an account takes letters, digits, "+
+				"spaces, dashes, underscores and dots", name, r)
+		}
 	}
 	return nil
+}
+
+// Known tells whether the table knows the agent: only its accounts have homes.
+func Known(agent string) bool {
+	_, ok := own[agent]
+	return ok
 }

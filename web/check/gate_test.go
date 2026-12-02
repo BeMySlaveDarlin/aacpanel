@@ -338,6 +338,8 @@ var askedOffScreen = map[string]string{
 	"session.freeze": "the panel after a paused session finishes its work",
 	"session.thaw":   "the panel when a sleeping session wakes",
 	"term.peek":      "the service while a step of a request chain runs",
+	"account.make":   "the service when the map gains an account",
+	"account.look":   "the service when the map lets an account go",
 	"session.letter": "a session, with the send_to_session tool",
 	"session.ready":  "a session replying to the panel's request to save",
 	"observer.start": "a session after its private observer start",

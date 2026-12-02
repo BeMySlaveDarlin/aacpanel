@@ -124,6 +124,18 @@ func (s *Store) UpdateProfile(ctx context.Context, id int, e ProfileEdit) (p Pro
 	if err != nil {
 		return p, missing(err, "there is no profile %d", id)
 	}
+	if name != nil && *name != before.Name {
+		var accounts int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE profile_id = $1`, id).Scan(&accounts); err != nil {
+			return p, err
+		}
+		// The homes of the accounts lie on the host under the contour's
+		// name, held by their live sessions.
+		if accounts > 0 {
+			return p, fmt.Errorf("%w: contour %q holds %d accounts whose homes lie on the host under its name — "+
+				"it keeps the name while they are there", ErrConflict, before.Name, accounts)
+		}
+	}
 	if ops {
 		launch, err = launchChange(ctx, tx, "profiles", id, e.LaunchSet, e.LaunchUnset, schema.LevelContour)
 		if err != nil {

@@ -1,0 +1,175 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"aacpanel/internal/action"
+)
+
+const homeOnHost = "/home/u/.aacpanel/contours/work/claude/accounts/one"
+
+// accountMux is the map's routes with an executor that answers every request
+// with resp, and a working contour with a group and a project in it.
+func accountMux(t *testing.T, resp action.Response) (mux *http.ServeMux, fake *fakeExec, contour, group, project int) {
+	t.Helper()
+	srv, root := profilesServer(t)
+	srv.exec, fake = startFakeExec(t, resp)
+	mux = profilesMux(srv)
+	contour = idOf(t, profilePost(t, mux, "/api/profiles", `{"name":"work","configDir":"`+root+`"}`), "profile")
+	group = idOf(t, profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/groups", `{"name":"Services"}`), "group")
+	project = idOf(t, profilePost(t, mux, "/api/groups/"+strconv.Itoa(group)+"/projects",
+		`{"name":"aacpanel","path":"`+root+`/aacpanel"}`), "project")
+	return mux, fake, contour, group, project
+}
+
+// asked is the next request of the kind the executor was asked.
+func asked(t *testing.T, fake *fakeExec, kind action.Kind) action.Request {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case req := <-fake.got:
+			if req.Kind == kind {
+				return req
+			}
+		case <-deadline:
+			t.Fatalf("the executor was never asked %s", kind)
+		}
+	}
+}
+
+func notAsked(t *testing.T, fake *fakeExec, kind action.Kind) {
+	t.Helper()
+	for {
+		select {
+		case req := <-fake.got:
+			if req.Kind == kind {
+				t.Errorf("the executor was asked %s %+v", kind, req)
+			}
+		default:
+			return
+		}
+	}
+}
+
+func contourOf(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	return treeOf(t, body)[0].(map[string]any)
+}
+
+// The routes of the accounts: an account is made with its home, which the
+// executor makes from the names alone; it changes its pool and place but not
+// its name; it is bound and unbound on the contour, the group and the
+// project; and deleting it leaves its home on the host and names it.
+func TestAccountRoutesPG(t *testing.T) {
+	mux, fake, contour, group, project := accountMux(t, action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}})
+
+	made := profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/accounts", `{"agent":"claude","name":"one","pool":"office"}`)
+	account := idOf(t, made, "account")
+	if req := asked(t, fake, action.AccountMake); req.Target != "one" || req.Account == nil ||
+		*req.Account != (action.AccountRef{Contour: "work", Agent: "claude"}) {
+		t.Errorf("the executor was asked to make %+v", req)
+	}
+	if dir := made["home"].(map[string]any)["dir"]; dir != homeOnHost {
+		t.Errorf("the answer names the home %v", dir)
+	}
+	accounts := contourOf(t, made)["accounts"].([]any)
+	if len(accounts) != 1 || accounts[0].(map[string]any)["pool"] != "office" {
+		t.Errorf("the map holds the accounts %v", accounts)
+	}
+
+	path := "/api/accounts/" + strconv.Itoa(account)
+	if got := profilePatch(t, mux, path, `{"pool":"lab","sort":3}`)["account"].(map[string]any); got["pool"] != "lab" || got["sort"] != float64(3) {
+		t.Errorf("the account became %v", got)
+	}
+	if code, body := profileCode(t, mux, http.MethodPatch, path, `{"name":"uno"}`); code != http.StatusBadRequest || !strings.Contains(body, "not changed") {
+		t.Errorf("a rename gave %d %s", code, body)
+	}
+
+	bind := fmt.Sprintf(`{"account":%d}`, account)
+	for _, at := range []string{"/api/profiles/" + strconv.Itoa(contour), "/api/groups/" + strconv.Itoa(group), "/api/projects/" + strconv.Itoa(project)} {
+		profilePut(t, mux, at+"/bindings/claude", bind)
+	}
+	tree := contourOf(t, profileGet(t, mux, "/api/profiles"))
+	g := tree["groups"].([]any)[0].(map[string]any)
+	p := g["projects"].([]any)[0].(map[string]any)
+	for name, bindings := range map[string]any{"contour": tree["bindings"], "group": g["bindings"], "project": p["bindings"]} {
+		if bindings.(map[string]any)["claude"] != float64(account) {
+			t.Errorf("the %s reads bindings %v", name, bindings)
+		}
+	}
+	if code, body := profileCode(t, mux, http.MethodPut, "/api/projects/"+strconv.Itoa(project)+"/bindings/codex", bind); code != http.StatusBadRequest {
+		t.Errorf("binding codex to an account of claude gave %d %s", code, body)
+	}
+	if code, _ := profileCode(t, mux, http.MethodDelete, "/api/projects/"+strconv.Itoa(project)+"/bindings/claude", ""); code != http.StatusOK {
+		t.Errorf("unbinding the project gave %d", code)
+	}
+	p = contourOf(t, profileGet(t, mux, "/api/profiles"))["groups"].([]any)[0].(map[string]any)["projects"].([]any)[0].(map[string]any)
+	if len(p["bindings"].(map[string]any)) != 0 {
+		t.Errorf("the unbound project reads %v", p["bindings"])
+	}
+
+	code, body := profileCode(t, mux, http.MethodDelete, path, "")
+	if code != http.StatusOK || !strings.Contains(body, homeOnHost) {
+		t.Fatalf("deleting the account gave %d %s, which does not name its home", code, body)
+	}
+	if req := asked(t, fake, action.AccountLook); req.Target != "one" {
+		t.Errorf("the executor was asked to look at %+v", req)
+	}
+	notAsked(t, fake, action.AccountMake)
+	tree = contourOf(t, profileGet(t, mux, "/api/profiles"))
+	if len(tree["accounts"].([]any)) != 0 || len(tree["bindings"].(map[string]any)) != 0 {
+		t.Errorf("the deleted account stays in the map: %v %v", tree["accounts"], tree["bindings"])
+	}
+	if code, _ := profileCode(t, mux, http.MethodDelete, path, ""); code != http.StatusNotFound {
+		t.Errorf("deleting it again gave %d", code)
+	}
+}
+
+// A host whose panel has no root of its own refuses the home, and the account
+// does not stay in the map: the answer says what to run.
+func TestAnAccountNeedsThePanelRootPG(t *testing.T) {
+	mux, fake, contour, _, _ := accountMux(t, action.Response{OK: true})
+	fake.resp = action.Failed("", action.ErrNoLayout, 0)
+
+	code, body := profileCode(t, mux, http.MethodPost, "/api/profiles/"+strconv.Itoa(contour)+"/accounts", `{"agent":"claude","name":"one"}`)
+	if code != http.StatusConflict || !strings.Contains(body, "./install.sh migrate") {
+		t.Errorf("an account on a host without the root gave %d %s", code, body)
+	}
+	if accounts := contourOf(t, profileGet(t, mux, "/api/profiles"))["accounts"].([]any); len(accounts) != 0 {
+		t.Errorf("the refused account stays in the map: %v", accounts)
+	}
+}
+
+// An account the executor cannot say the home of is deleted all the same,
+// and the answer says why it names no home.
+func TestAnAccountGoesWithoutTheExecutorPG(t *testing.T) {
+	mux, fake, contour, _, _ := accountMux(t, action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}})
+	account := idOf(t, profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/accounts", `{"agent":"codex","name":"one"}`), "account")
+	fake.failures = map[action.Kind]string{action.AccountLook: "the executor is restarting"}
+
+	code, body := profileCode(t, mux, http.MethodDelete, "/api/accounts/"+strconv.Itoa(account), "")
+	if code != http.StatusOK || !strings.Contains(body, "homeError") || !strings.Contains(body, "restarting") {
+		t.Errorf("deleting without the executor gave %d %s", code, body)
+	}
+}
+
+// The homes of accounts go with the map: no press of a screen makes or reads
+// one past it.
+func TestAccountHomesAreNoBrowserAction(t *testing.T) {
+	srv := &Server{}
+	for _, kind := range []action.Kind{action.AccountMake, action.AccountLook} {
+		w := httptest.NewRecorder()
+		srv.runAction(w, httptest.NewRequest(http.MethodPost, "/api/actions",
+			strings.NewReader(`{"kind":"`+string(kind)+`","target":"one"}`)), false)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s from a screen gave %d %s", kind, w.Code, w.Body.String())
+		}
+	}
+}
