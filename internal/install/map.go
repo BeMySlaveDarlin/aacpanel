@@ -98,11 +98,19 @@ type (
 		Name     string       `json:"name"`
 		Projects []mapProject `json:"projects"`
 	}
+	mapAccount struct {
+		ID    int    `json:"id"`
+		Agent string `json:"agent"`
+		Name  string `json:"name"`
+	}
 	mapContour struct {
-		ID        int        `json:"id"`
-		Name      string     `json:"name"`
-		ConfigDir string     `json:"configDir"`
-		Groups    []mapGroup `json:"groups"`
+		ID        int          `json:"id"`
+		Name      string       `json:"name"`
+		ConfigDir string       `json:"configDir"`
+		Groups    []mapGroup   `json:"groups"`
+		Accounts  []mapAccount `json:"accounts"`
+		// Bindings is the account each agent's sessions start on, by agent.
+		Bindings map[string]int `json:"bindings"`
 	}
 	mapView struct {
 		Profiles []mapContour `json:"profiles"`
@@ -121,6 +129,26 @@ func (v mapView) contourOf(dir, name string) *mapContour {
 	for i, c := range v.Profiles {
 		if c.ConfigDir == "" && c.Name == name {
 			return &v.Profiles[i]
+		}
+	}
+	return nil
+}
+
+// named is the contour of the name.
+func (v mapView) named(name string) *mapContour {
+	for i, c := range v.Profiles {
+		if c.Name == name {
+			return &v.Profiles[i]
+		}
+	}
+	return nil
+}
+
+// account is the contour's account of the agent and the name.
+func (c *mapContour) account(agent, name string) *mapAccount {
+	for i, a := range c.Accounts {
+		if a.Agent == agent && a.Name == name {
+			return &c.Accounts[i]
 		}
 	}
 	return nil

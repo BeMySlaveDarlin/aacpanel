@@ -607,6 +607,7 @@ func TestUninstallKeepsTheContoursOfAccounts(t *testing.T) {
 	short := g.in.f().Short(root)
 	held := g.contoursIn(root)
 	claude, codex := g.workingContour(root, g.in.wiring())
+	g.says(MCPRemove(g.nativeClaude()), "")
 	if !rm.AsksContours() {
 		t.Fatal("the contours of accounts are not asked about")
 	}

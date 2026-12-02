@@ -245,7 +245,11 @@ func (claudeAgent) unwire(rm *Removal, r *Run) error {
 
 // ---- finding claude ----
 // NativeClaude is where Anthropic's native installer puts the launcher of
-// claude under a home directory.
+// claude under a home directory. The homes of the accounts of working
+// contours get the panel's server through it and through nothing else: a
+// wrapper of PATH may drop CLAUDE_CONFIG_DIR, and the server would go into
+// the personal ~/.claude.json without a word. The executor starts and signs
+// in an account with it too.
 func NativeClaude(home string) string { return filepath.Join(home, ".local", "bin", "claude") }
 
 func (c *checker) claude() {
@@ -729,20 +733,20 @@ func (in *Install) wireMCP(r *Run, dir string) error {
 		return err
 	}
 	env, unset := accountEnv(dir, file)
-	return in.addMCP(r, dir, file, there, env, unset)
+	return in.addMCP(r, in.claude(), dir, file, there, env, unset)
 }
 
 // addMCP gives the account the panel's server of this install by claude mcp
-// add, a server of another path taken out first.
-func (in *Install) addMCP(r *Run, dir, file string, there bool, env, unset []string) error {
+// add of the claude named, a server of another path taken out first.
+func (in *Install) addMCP(r *Run, claude, dir, file string, there bool, env, unset []string) error {
 	if there {
-		_, err := r.Exec(Cmd{Argv: MCPRemove(in.claude()), Env: env, Unset: unset, Limit: time.Minute})
+		_, err := r.Exec(Cmd{Argv: MCPRemove(claude), Env: env, Unset: unset, Limit: time.Minute})
 		if err != nil && !gone(err, MCPGone) {
-			return fail("claude mcp remove failed for "+in.short(dir)+": "+in.claude()+" --version and the lines above say more", err)
+			return fail("claude mcp remove failed for "+in.short(dir)+": "+claude+" --version and the lines above say more", err)
 		}
 	}
-	if _, err := r.Exec(Cmd{Argv: MCPAdd(in.claude(), in.wiring()), Env: env, Unset: unset, Limit: time.Minute}); err != nil {
-		return fail("claude mcp add failed for "+in.short(dir)+": "+in.claude()+" --version and the lines above say more", err)
+	if _, err := r.Exec(Cmd{Argv: MCPAdd(claude, in.wiring()), Env: env, Unset: unset, Limit: time.Minute}); err != nil {
+		return fail("claude mcp add failed for "+in.short(dir)+": "+claude+" --version and the lines above say more", err)
 	}
 	r.Say(Pass, in.short(file)+" · the panel's tools, by claude mcp add")
 	return nil

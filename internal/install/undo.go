@@ -32,6 +32,12 @@ const (
 	Relocated Kind = "moved"     // a piece of the configuration migrate moved: its new place; meta: from=<old place>, which holds a link until finish
 	Rewrote   Kind = "rewrote"   // a file migrate pointed at a moved piece; meta: orig=<copy kept aside>
 	Migration Kind = "migration" // "finished": migrate finish took the links away, and rollback is closed
+
+	// The old place of a home contour moved into the panel's root, a link to
+	// the home of its first account since; meta: agent=, contour=, account=,
+	// the names escaped. The contour is the person's data, left by its own
+	// question at uninstall: contour rollback is what moves it back.
+	ContourMoved Kind = "contour"
 )
 
 // The undos join the map in init: an undo that runs root.sh records what
@@ -43,7 +49,7 @@ func init() {
 		File: undoFile, Pkg: undoPkg, Group: undoGroup, Linger: undoRoot, SysUnit: undoRoot,
 		UserUnit: undoUserUnit, Enabled: undoEnabled, Compose: undoCompose, Volume: undoVolume,
 		Image: undoImage, EnvKey: undoNothing, DBRole: undoNothing, Rev: undoNothing, Profile: undoNothing,
-		Relocated: undoMoved, Rewrote: undoRewrote, Migration: undoNothing,
+		Relocated: undoMoved, Rewrote: undoRewrote, Migration: undoNothing, ContourMoved: undoNothing,
 	} {
 		undos[k] = undo
 	}

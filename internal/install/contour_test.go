@@ -1,0 +1,733 @@
+package install
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+
+	"aacpanel/internal/contourhome"
+)
+
+// mapPanel is the panel's local listener as the move of a contour speaks to
+// it: the map with its accounts and bindings, and every request that changes
+// it, by method, path and body.
+type mapPanel struct {
+	mu       sync.Mutex
+	view     mapView
+	next     int
+	down     bool
+	requests []string
+}
+
+func (p *mapPanel) handler() http.Handler {
+	mux := http.NewServeMux()
+	profile := func(r *http.Request) *mapContour {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		for i := range p.view.Profiles {
+			if p.view.Profiles[i].ID == id {
+				return &p.view.Profiles[i]
+			}
+		}
+		return nil
+	}
+	mux.HandleFunc("GET /api/profiles", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(p.view)
+	})
+	mux.HandleFunc("POST /api/profiles/{id}/accounts", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Agent, Name string }
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &body)
+		p.next++
+		a := mapAccount{ID: 100 + p.next, Agent: body.Agent, Name: body.Name}
+		c := profile(r)
+		c.Accounts = append(c.Accounts, a)
+		_ = json.NewEncoder(w).Encode(map[string]any{"account": a})
+	})
+	mux.HandleFunc("PUT /api/profiles/{id}/bindings/{agent}", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Account int }
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &body)
+		c := profile(r)
+		if c.Bindings == nil {
+			c.Bindings = map[string]int{}
+		}
+		c.Bindings[r.PathValue("agent")] = body.Account
+		_, _ = w.Write([]byte("{}"))
+	})
+	mux.HandleFunc("DELETE /api/accounts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		for i := range p.view.Profiles {
+			c := &p.view.Profiles[i]
+			c.Accounts = slices.DeleteFunc(c.Accounts, func(a mapAccount) bool { return a.ID == id })
+			for agent, bound := range c.Bindings {
+				if bound == id {
+					delete(c.Bindings, agent)
+				}
+			}
+		}
+		_, _ = w.Write([]byte("{}"))
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.down {
+			http.Error(w, "starting", http.StatusBadGateway)
+			return
+		}
+		if r.Method != http.MethodGet {
+			raw, _ := io.ReadAll(r.Body)
+			p.requests = append(p.requests, r.Method+" "+r.URL.Path+" "+strings.TrimSpace(string(raw)))
+			r.Body = io.NopCloser(strings.NewReader(string(raw)))
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (p *mapPanel) changes() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.requests)
+}
+
+// contourRig is an install on a root of the panel's own whose host lists two
+// homes of a working contour, besides the personal ones: claude's
+// ~/.claude-work, which the wrapper's registry names too, and codex's
+// ~/.codex-profiles/work, whose sign-in the home ~/.codex-profiles/other
+// shares by a link. The install wired both, the panel's map has contour work
+// of ~/.claude-work, and nothing runs on the machine.
+type contourRig struct {
+	*rig
+	root, hostEnv, registry string
+	claude, codex, other    string
+	hostWas, registryWas    string
+	transcript              string
+	panel                   *mapPanel
+}
+
+func newContourRig(t *testing.T) *contourRig {
+	t.Helper()
+	g := &contourRig{rig: newLayoutRig(t)}
+	g.root = g.in.paths().Root()
+	g.write(filepath.Join(g.root, "layout"), "1\n", 0o600)
+	g.hostEnv = g.in.hostEnvPath()
+	w := g.in.wiring()
+
+	g.claude = filepath.Join(g.home, ".claude-work")
+	settings, _, err := Wire([]byte(sharedSettings), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"aacpanel": PanelServer(w)}, "numStartups": 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.transcript = filepath.Join("projects", "-home-u-site", "5e1f0c2a-0000-4000-8000-000000000001.jsonl")
+	for rel, body := range map[string]string{
+		".credentials.json":          `{"claudeAiOauth":{"accessToken":"sk-ant-oat-test"}}`,
+		".claude.json":               string(server),
+		"settings.json":              string(settings),
+		"policy-limits.json":         `{"limits":[]}`,
+		"backups/.claude.json.1":     "{}",
+		"history.jsonl":              `{"display":"hi"}` + "\n",
+		g.transcript:                 `{"type":"user","message":"before the move"}` + "\n",
+		"plugins/installed.json":     `{"plugins":{}}`,
+		"projects/-home-u-site/x.md": "memory",
+	} {
+		g.write(filepath.Join(g.claude, rel), body, 0o600)
+	}
+	if err := os.Symlink(filepath.Join(g.home, ".claude", "skills"), filepath.Join(g.claude, "skills")); err != nil {
+		t.Fatal(err)
+	}
+
+	g.codex = filepath.Join(g.home, ".codex-profiles", "work")
+	g.other = filepath.Join(g.home, ".codex-profiles", "other")
+	hooks, config, _, err := WireCodex(nil, []byte(sharedConfig), codexHooksFile(g.codex), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config, _, err = WireCodexServer(config, CodexServer(w)); err != nil {
+		t.Fatal(err)
+	}
+	for rel, body := range map[string]string{
+		"auth.json":                   `{"tokens":{"access_token":"codex-test"}}`,
+		"hooks.json":                  string(hooks),
+		"config.toml":                 string(config),
+		"sessions/2026/12/02/r.jsonl": `{"type":"session_meta"}` + "\n",
+		"state_5.sqlite":              "sqlite",
+	} {
+		g.write(filepath.Join(g.codex, rel), body, 0o600)
+	}
+	g.write(filepath.Join(g.other, "config.toml"), sharedConfig, 0o600)
+	if err := os.Symlink(filepath.Join(g.codex, "auth.json"), filepath.Join(g.other, "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	g.registry = filepath.Join(g.home, ".claude-profiles", "registry")
+	g.registryWas = "# profile|prefix|config|token\nwork|/home/u/work|~/.claude-work|-\n"
+	g.write(g.registry, g.registryWas, 0o644)
+	g.hostWas = "AACP_HOST=lab\n" +
+		"AACP_CLAUDE_HOME=~/.claude:~/.claude-work\n" +
+		"# the homes of codex, one daemon each\n" +
+		"AACP_CODEX_HOMES=" + filepath.Join(g.home, ".codex") + ":" + g.codex + ":" + g.other + "\n" +
+		"AACP_CLAUDE_REGISTRY=~/.claude-profiles/registry\n"
+	g.write(g.hostEnv, g.hostWas, 0o644)
+
+	g.panel = &mapPanel{view: mapView{Profiles: []mapContour{
+		{ID: 1, Name: "personal", ConfigDir: filepath.Join(g.home, ".claude")},
+		{ID: 2, Name: "work", ConfigDir: g.claude},
+	}}}
+	srv := httptest.NewServer(g.panel.handler())
+	t.Cleanup(srv.Close)
+	g.in.Local = srv.URL
+
+	proc := t.TempDir()
+	procRoot = proc
+	t.Cleanup(func() { procRoot = "/proc" })
+	g.says([]string{"systemctl", "--user", "restart", execService}, "")
+	g.says([]string{"sudo", "-n", "bash", filepath.Join(g.clone, "deploy/install/root.sh"), "restart-agent", "--user", "u"}, "")
+	return g
+}
+
+// contour runs an action of contour the way the command does, and gives what
+// it said.
+func (g *contourRig) contour(action, dir string) ([]string, error) {
+	g.t.Helper()
+	steps, err := g.in.ContourSteps(action, dir)
+	if err != nil {
+		return nil, err
+	}
+	lines := g.said()
+	err = Perform(g.r, steps)
+	return *lines, err
+}
+
+// tree is every entry under dir by its path under it: a link by its target,
+// a directory by its mode, a file by its mode and bytes.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			to, err := os.Readlink(p)
+			out[rel] = "link " + to
+			return err
+		case info.IsDir():
+			out[rel] = "dir " + info.Mode().Perm().String()
+		default:
+			raw, err := os.ReadFile(p)
+			out[rel] = info.Mode().Perm().String() + " " + string(raw)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// machine is the home as the move may touch it, without the installer's own
+// record of the run.
+func (g *contourRig) machine() map[string]string {
+	g.t.Helper()
+	out := tree(g.t, g.home)
+	own, _ := filepath.Rel(g.home, g.in.f().InstallDir)
+	for p := range out {
+		if p == own || strings.HasPrefix(p, own+"/") {
+			delete(out, p)
+		}
+	}
+	return out
+}
+
+func (g *contourRig) agent(name string) contourhome.Agent {
+	g.t.Helper()
+	a, err := contourhome.Of(g.root, "work", name)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return a
+}
+
+// contourLines are the lines of the manifest a move of a contour left.
+func (g *contourRig) contourLines() []string {
+	var out []string
+	for _, l := range g.lines() {
+		if strings.Contains(l, "/.claude-work") || strings.Contains(l, "codex-profiles") || strings.Contains(l, "/contours") ||
+			strings.HasPrefix(l, "profile account") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// The plan says where the home goes, what the account keeps, what lists it
+// and what the move leaves to the registry's owner, and changes nothing.
+func TestContourPlanChangesNothing(t *testing.T) {
+	g := newContourRig(t)
+	before := g.machine()
+	said, err := g.contour("plan", "~/.claude-work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := diff(before, g.machine()); len(d) > 0 {
+		t.Errorf("the plan changed the machine: %v", d)
+	}
+	text := strings.Join(said, "\n")
+	for _, want := range []string{
+		"claude of contour work (the map)",
+		"~/.claude-work → ~/.aacpanel/contours/work/claude/shared, renamed on its file system",
+		".claude.json, .credentials.json, backups, policy-limits.json — goes to ~/.aacpanel/contours/work/claude/accounts/work",
+		"host.env AACP_CLAUDE_HOME: ~/.claude-work taken out",
+		"⚠ the wrapper's registry ~/.claude-profiles/registry names ~/.claude-work",
+		"restarted: " + execService,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the plan does not say %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "apply stops") {
+		t.Errorf("the plan sees a reason to stop:\n%s", text)
+	}
+	if got := g.panel.changes(); len(got) > 0 {
+		t.Errorf("the plan changed the map: %v", got)
+	}
+}
+
+// apply moves claude's home of the contour into shared/ by rename: the
+// account keeps its own — the sign-in, .claude.json, the policies, the
+// backups — every other entry is a link to shared/, and the old place is a
+// link to the account's home, so a transcript of before the move resumes
+// through the account's home at the path it had. host.env lists the home no
+// more and the registry is left to its owner; the executor and the collector
+// restart, and the map gets the account bound at the contour once, however
+// often the move runs. verify holds after it.
+func TestContourApplyMovesClaudesHome(t *testing.T) {
+	g := newContourRig(t)
+	transcript := g.read(filepath.Join(g.claude, g.transcript))
+	g.r.Answers = map[string]string{"--account": "main"}
+	said, err := g.contour("apply", "~/.claude-work")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	a := g.agent("claude")
+	home := a.Account("main")
+	if to, err := os.Readlink(g.claude); err != nil || to != home {
+		t.Fatalf("~/.claude-work is %q, %v; want a link to %s", to, err, home)
+	}
+	for _, name := range []string{".credentials.json", ".claude.json", "policy-limits.json", "backups"} {
+		if st, err := os.Lstat(filepath.Join(home, name)); err != nil || st.Mode()&fs.ModeSymlink != 0 {
+			t.Errorf("the account's own %s is %v, %v in its home", name, st, err)
+		}
+		if there(filepath.Join(a.Shared(), name)) {
+			t.Errorf("the account's own %s stayed in shared/", name)
+		}
+	}
+	for _, name := range []string{"settings.json", "history.jsonl", "projects", "plugins", "skills"} {
+		if to, err := os.Readlink(filepath.Join(home, name)); err != nil || to != filepath.Join(a.Shared(), name) {
+			t.Errorf("%s of the account's home is %q, %v; want a link to shared/", name, to, err)
+		}
+	}
+	if st, err := os.Lstat(filepath.Join(a.Shared(), g.transcript)); err != nil || !st.Mode().IsRegular() {
+		t.Errorf("the transcript is %v, %v in shared/", st, err)
+	}
+	if got := g.read(filepath.Join(home, g.transcript)); got != transcript {
+		t.Errorf("the transcript reads %q through the account's home", got)
+	}
+	if got := g.read(filepath.Join(g.claude, ".credentials.json")); !strings.Contains(got, "sk-ant-oat-test") {
+		t.Errorf("the sign-in reads %q at the old place", got)
+	}
+	host := g.read(g.hostEnv)
+	if want := strings.Replace(g.hostWas, "AACP_CLAUDE_HOME=~/.claude:~/.claude-work", "AACP_CLAUDE_HOME=~/.claude", 1); host != want {
+		t.Errorf("host.env is\n%s\nwant\n%s", host, want)
+	}
+	if got := g.read(g.registry); got != g.registryWas {
+		t.Errorf("the registry was changed:\n%s", got)
+	}
+	text := strings.Join(said, "\n")
+	if !strings.Contains(text, "the wrapper's registry ~/.claude-profiles/registry still names ~/.claude-work") {
+		t.Errorf("apply does not say what the registry's owner does:\n%s", text)
+	}
+	for _, c := range []string{"systemctl --user restart " + execService, "restart-agent --user u"} {
+		if !slices.ContainsFunc(g.m.Ran, func(r string) bool { return strings.Contains(r, c) }) {
+			t.Errorf("%q did not run: %v", c, g.m.Ran)
+		}
+	}
+	want := []string{`POST /api/profiles/2/accounts {"agent":"claude","name":"main"}`, `PUT /api/profiles/2/bindings/claude {"account":101}`}
+	if got := g.panel.changes(); !slices.Equal(got, want) {
+		t.Errorf("the map was asked %q, want %q", got, want)
+	}
+
+	if said, err := g.contour("apply", "~/.claude-work"); err != nil {
+		t.Fatalf("apply again: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	if said, err := g.contour("verify", g.claude); err != nil {
+		t.Fatalf("verify: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	if got := g.panel.changes(); !slices.Equal(got, want) {
+		t.Errorf("a move run again asked the map %q, want only %q", got, want)
+	}
+}
+
+// apply moves codex's home the same way, the account named after the contour
+// unless named otherwise: auth.json is the account's own, sessions/ a link
+// to shared/, and another home whose sign-in is a link to the moved one reads
+// it as before. The map gets the account of codex in the same contour.
+func TestContourApplyMovesCodexsHome(t *testing.T) {
+	g := newContourRig(t)
+	auth := g.read(filepath.Join(g.codex, "auth.json"))
+	g.r.Yes = true
+	if said, err := g.contour("apply", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	a := g.agent("codex")
+	home := a.Account("work")
+	if to, err := os.Readlink(g.codex); err != nil || to != home {
+		t.Fatalf("the codex home is %q, %v; want a link to %s", to, err, home)
+	}
+	if st, err := os.Lstat(filepath.Join(home, "auth.json")); err != nil || !st.Mode().IsRegular() {
+		t.Errorf("auth.json of the account is %v, %v", st, err)
+	}
+	if to, err := os.Readlink(filepath.Join(home, "sessions")); err != nil || to != filepath.Join(a.Shared(), "sessions") {
+		t.Errorf("sessions/ of the account's home is %q, %v", to, err)
+	}
+	if got := g.read(filepath.Join(g.other, "auth.json")); got != auth {
+		t.Errorf("the home sharing the sign-in reads %q", got)
+	}
+	if host := g.read(g.hostEnv); !strings.Contains(host, "AACP_CODEX_HOMES="+filepath.Join(g.home, ".codex")+":"+g.other+"\n") {
+		t.Errorf("host.env is\n%s", host)
+	}
+	config := g.read(codexConfigFile(a.Shared()))
+	for _, trusted := range []string{codexHooksFile(a.Shared()), codexHooksFile(home)} {
+		if !strings.Contains(config, trusted) {
+			t.Errorf("config.toml trusts no hooks at %s:\n%s", trusted, config)
+		}
+	}
+	want := []string{`POST /api/profiles/2/accounts {"agent":"codex","name":"work"}`, `PUT /api/profiles/2/bindings/codex {"account":101}`}
+	if got := g.panel.changes(); !slices.Equal(got, want) {
+		t.Errorf("the map was asked %q, want %q", got, want)
+	}
+}
+
+// rollback walks both moves back: the homes, host.env and the files the
+// wiring rewrote are as they were, byte for byte, the account goes off the
+// map, the directories the moves made go and the record with them. A
+// contour that has another account of the agent since does not roll back:
+// that account's sign-in would go with its home.
+func TestContourRollbackGivesTheHomesBack(t *testing.T) {
+	g := newContourRig(t)
+	claudeWas, codexWas := tree(t, g.claude), tree(t, g.codex)
+	g.r.Yes = true
+	for _, dir := range []string{g.claude, g.codex} {
+		if said, err := g.contour("apply", dir); err != nil {
+			t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+		}
+	}
+	if _, err := g.agent("codex").Make("second"); err != nil {
+		t.Fatal(err)
+	}
+	moved := tree(t, g.root)
+	if _, err := g.in.ContourSteps("rollback", g.codex); err == nil || !strings.Contains(err.Error(), "second") {
+		t.Errorf("a rollback of a contour with another account gave %v", err)
+	}
+	if d := diff(moved, tree(t, g.root)); len(d) > 0 {
+		t.Errorf("a refused rollback changed the root: %v", d)
+	}
+	if err := os.RemoveAll(g.agent("codex").Account("second")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, dir := range []string{g.codex, g.claude} {
+		if said, err := g.contour("rollback", dir); err != nil {
+			t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+		}
+	}
+	for dir, was := range map[string]map[string]string{g.claude: claudeWas, g.codex: codexWas} {
+		if d := diff(was, tree(t, dir)); len(d) > 0 {
+			t.Errorf("%s is not as it was: %v", dir, d)
+		}
+	}
+	if got := g.read(g.hostEnv); got != g.hostWas {
+		t.Errorf("host.env is\n%s\nwant\n%s", got, g.hostWas)
+	}
+	if there(filepath.Join(g.root, contourhome.Dir)) {
+		t.Errorf("the root keeps %v", tree(t, filepath.Join(g.root, contourhome.Dir)))
+	}
+	if lines := g.contourLines(); len(lines) > 0 {
+		t.Errorf("the manifest keeps %v", lines)
+	}
+	if got := g.panel.changes(); !slices.Contains(got, "DELETE /api/accounts/101 ") || !slices.Contains(got, "DELETE /api/accounts/102 ") {
+		t.Errorf("the accounts did not go off the map: %v", got)
+	}
+}
+
+// A host description changed since the move keeps the change: the home goes
+// back into its list at its place, and the rest stays as it is now.
+func TestContourRollbackKeepsALaterChangeOfHostEnv(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	if said, err := g.contour("apply", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	changed := strings.Replace(g.read(g.hostEnv), "AACP_HOST=lab", "AACP_HOST=lab2", 1)
+	g.write(g.hostEnv, changed, 0o644)
+	if said, err := g.contour("rollback", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if got, want := g.read(g.hostEnv), strings.Replace(g.hostWas, "AACP_HOST=lab", "AACP_HOST=lab2", 1); got != want {
+		t.Errorf("host.env is\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A home does not move while a process works on it — its configuration in
+// the environment, or a file of it open — nor across file systems, and the
+// refusal changes nothing: no directory in the root, no line of the move.
+func TestContourApplyRefusesWhatWouldBreak(t *testing.T) {
+	for name, set := range map[string]func(g *contourRig){
+		"a session on the home": func(g *contourRig) {
+			g.write(filepath.Join(procRoot, "4242", "environ"), "HOME="+g.home+"\x00CLAUDE_CONFIG_DIR="+g.claude+"\x00", 0o600)
+			g.write(filepath.Join(procRoot, "4242", "comm"), "claude\n", 0o600)
+		},
+		"a file of the home open": func(g *contourRig) {
+			g.write(filepath.Join(procRoot, "77", "environ"), "HOME="+g.home+"\x00", 0o600)
+			if err := os.MkdirAll(filepath.Join(procRoot, "77", "fd"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(g.claude, "history.jsonl"), filepath.Join(procRoot, "77", "fd", "3")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another file system": func(g *contourRig) {
+			rename = func(string, string) error { return &os.LinkError{Op: "rename", Err: syscall.EXDEV} }
+			t.Cleanup(func() { rename = os.Rename })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newContourRig(t)
+			set(g)
+			before := g.machine()
+			g.r.Yes = true
+			said, err := g.contour("apply", g.claude)
+			var f *Failed
+			if !errors.As(err, &f) {
+				t.Fatalf("apply gave %v\n%s", err, strings.Join(said, "\n"))
+			}
+			if d := diff(before, g.machine()); len(d) > 0 {
+				t.Errorf("a refused move changed the home: %v", d)
+			}
+			if there(filepath.Join(g.root, contourhome.Dir)) {
+				t.Errorf("a refused move left %v", tree(t, filepath.Join(g.root, contourhome.Dir)))
+			}
+			if lines := g.contourLines(); len(lines) > 0 {
+				t.Errorf("a refused move left the lines %v", lines)
+			}
+			if got := g.panel.changes(); len(got) > 0 {
+				t.Errorf("a refused move asked the map %v", got)
+			}
+		})
+	}
+}
+
+// Only a home of a working contour the host lists moves, and only into a
+// root of the panel's own.
+func TestContourTakesOnlyAHomeOfAWorkingContour(t *testing.T) {
+	g := newContourRig(t)
+	for dir, why := range map[string]string{
+		"~/.claude":                     "personal contour",
+		filepath.Join(g.home, ".codex"): "personal contour",
+		"~/.claude-other":               "lists no home",
+		"relative":                      "no absolute path",
+	} {
+		if _, err := g.in.ContourSteps("apply", dir); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("a move of %s gave %v, want %q", dir, err, why)
+		}
+	}
+	for _, action := range []string{"verify", "rollback"} {
+		if _, err := g.in.ContourSteps(action, g.claude); err == nil || !strings.Contains(err.Error(), "was not moved") {
+			t.Errorf("%s of a home not moved gave %v", action, err)
+		}
+	}
+	g.in.S.Facts.Layout = 0
+	if _, err := g.in.ContourSteps("plan", g.claude); err == nil || !strings.Contains(err.Error(), "migrate apply") {
+		t.Errorf("a move on layout 0 gave %v", err)
+	}
+}
+
+// The panel down after the restarts leaves the account to verify, which puts
+// it on the map once the panel answers.
+func TestContourVerifyPutsTheAccountOnTheMap(t *testing.T) {
+	g := newContourRig(t)
+	g.panel.down = true
+	g.r.Yes = true
+	said, err := g.contour("apply", g.claude)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if text := strings.Join(said, "\n"); !strings.Contains(text, "account work is not on the map yet") {
+		t.Errorf("apply does not say the map is left:\n%s", text)
+	}
+	if !slices.ContainsFunc(g.r.Reminders(), func(l string) bool { return strings.Contains(l, "contour verify ~/.claude-work") }) {
+		t.Errorf("the run reminds of %v", g.r.Reminders())
+	}
+	if _, err := g.contour("verify", g.claude); err == nil {
+		t.Error("verify holds with the account off the map")
+	}
+	g.panel.down = false
+	if said, err := g.contour("verify", g.claude); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	want := []string{`POST /api/profiles/2/accounts {"agent":"claude","name":"work"}`, `PUT /api/profiles/2/bindings/claude {"account":101}`}
+	if got := g.panel.changes(); !slices.Equal(got, want) {
+		t.Errorf("the map was asked %q, want %q", got, want)
+	}
+}
+
+// installWired gives the old homes of the contour the person's own settings
+// and has the install wire them, as a run of ./install.sh does before the
+// move: the lines of claude's settings, server and codex's hooks and server
+// on the manifest, at the old places.
+func (g *contourRig) installWired() {
+	g.t.Helper()
+	g.write(filepath.Join(g.claude, "settings.json"), sharedSettings, 0o600)
+	g.write(filepath.Join(g.claude, ".claude.json"), `{"numStartups":7}`, 0o600)
+	g.write(codexConfigFile(g.codex), sharedConfig, 0o600)
+	if err := os.Remove(codexHooksFile(g.codex)); err != nil {
+		g.t.Fatal(err)
+	}
+	g.claudeMachine()
+	err := g.do(&Step{ID: "accounts", Title: "Accounts", Undo: UndoKind, Apply: func(r *Run) error {
+		if err := g.in.wireSettings(r, g.claude); err != nil {
+			return err
+		}
+		if err := g.in.wireMCP(r, g.claude); err != nil {
+			return err
+		}
+		return g.in.wireCodex(r, g.codex)
+	}})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	for _, kind := range []Kind{JSON, MCP, Codex, CodexMCP} {
+		if !slices.ContainsFunc(g.lines(), func(l string) bool { return strings.HasPrefix(l, string(kind)+" ") }) {
+			g.t.Fatalf("the install recorded no %s line: %v", kind, g.lines())
+		}
+	}
+}
+
+// Uninstall after a move takes the panel out of the moved homes once, through
+// shared/ and the account's home as the contours kept are unwired, with
+// claude's own program: the lines the install wrote at the old places are
+// not walked through the links, which would turn a link of the account's
+// home into a file of its own. Kept, the contours keep their homes in line
+// with shared/ and the links at the old places keep leading into them;
+// deleted, they take those links with them.
+func TestUninstallAfterTheMoveOfAContour(t *testing.T) {
+	for _, purge := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the contours kept", true: "the contours deleted"}[purge], func(t *testing.T) {
+			g := newContourRig(t)
+			g.installWired()
+			g.r.Yes = true
+			for _, dir := range []string{g.claude, g.codex} {
+				if said, err := g.contour("apply", dir); err != nil {
+					t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+				}
+			}
+			native := g.nativeClaude()
+			remove := MCPRemove(native)
+			g.says(remove, "")
+			g.m.Effects[Command(remove[0], remove[1:]...)] = func(c Cmd) error {
+				for _, kv := range c.Env {
+					if home, ok := strings.CutPrefix(kv, "CLAUDE_CONFIG_DIR="); ok {
+						return g.mcpEntry(filepath.Join(home, ".claude.json"), mcpServer{})
+					}
+				}
+				return nil
+			}
+			entries, err := ReadManifest(g.r.Manifest.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rm := NewRemoval(g.m, g.in.f(), entries, t.TempDir())
+			if purge {
+				err = rm.Choose([]string{Contours.ID}, "", true)
+			} else {
+				err = rm.Choose(nil, "", false)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var plan []string
+			for _, row := range rm.Plan() {
+				plan = append(plan, row.Text)
+			}
+			if w := "the links at ~/.claude-work, ~/.codex-profiles/work lead into it, and go with it"; !slices.ContainsFunc(plan, func(l string) bool { return strings.Contains(l, w) }) {
+				t.Errorf("the plan does not say %q:\n%s", w, strings.Join(plan, "\n"))
+			}
+			ran := len(g.m.Ran)
+			if err := g.do(&Step{ID: "u-agents", Title: "Agent settings", Apply: rm.unwire}); err != nil {
+				t.Fatal(err)
+			}
+			claude, codex := g.agent("claude"), g.agent("codex")
+			if !purge {
+				g.unwired(contourAgent{Agent: claude, Homes: []string{claude.Account("work")}}, contourAgent{Agent: codex, Homes: []string{codex.Account("work")}})
+				var removes []string
+				for i, c := range g.m.Ran[ran:] {
+					if strings.HasSuffix(c, " mcp remove aacpanel -s user") {
+						removes = append(removes, c+" "+strings.Join(g.m.Envs[ran+i], " "))
+					}
+				}
+				if want := []string{strings.Join(remove, " ") + " CLAUDE_CONFIG_DIR=" + claude.Account("work")}; !slices.Equal(removes, want) {
+					t.Errorf("the server was taken out by %q, want %q", removes, want)
+				}
+				for _, a := range []contourhome.Agent{claude, codex} {
+					if look, err := a.Look("work"); err != nil || !look.Clean() {
+						t.Errorf("the home of %s is apart from shared/: %+v, %v", a.Name, look, err)
+					}
+				}
+			} else if got := g.m.Ran[ran:]; slices.ContainsFunc(got, func(c string) bool { return strings.Contains(c, " mcp ") }) {
+				t.Errorf("the removal ran claude on contours it deletes: %v", got)
+			}
+
+			if err := g.do(rm.LastStep()); err != nil {
+				t.Fatal(err)
+			}
+			for _, old := range []string{g.claude, g.codex} {
+				_, err := os.Lstat(old)
+				switch {
+				case purge && !errors.Is(err, fs.ErrNotExist):
+					t.Errorf("%s stays with the contours deleted: %v", old, err)
+				case !purge && err != nil:
+					t.Errorf("%s went with the contours kept: %v", old, err)
+				}
+			}
+			if !purge {
+				if got := g.read(filepath.Join(g.claude, ".credentials.json")); !strings.Contains(got, "sk-ant-oat-test") {
+					t.Errorf("the sign-in reads %q through the old place", got)
+				}
+				if got := g.read(filepath.Join(g.other, "auth.json")); !strings.Contains(got, "codex-test") {
+					t.Errorf("the home sharing codex's sign-in reads %q", got)
+				}
+			}
+		})
+	}
+}

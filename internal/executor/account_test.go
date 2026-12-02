@@ -183,7 +183,8 @@ func onAccount(t *testing.T, name string) *action.Project {
 // home first — a file the agent wrote over a link goes back into shared/,
 // and the shared copy it replaced is kept in detached/ — names the home and
 // what the guard did, and starts claude with the home as its config
-// directory, picked by the directory over any wrapper of the contour.
+// directory, picked by the directory, on the binary the account's sign-in
+// runs and not through a wrapper of the contour.
 func TestASessionStartsOnTheGuardedHomeOfItsAccount(t *testing.T) {
 	root, _ := panelRoot(t, "1")
 	e := &Executor{}
@@ -227,12 +228,30 @@ func TestASessionStartsOnTheGuardedHomeOfItsAccount(t *testing.T) {
 		t.Errorf("the copy kept aside is %q", raw)
 	}
 
+	// The contour's wrapper may route by a rule of its own: the account starts
+	// on the binary its sign-in runs, and without one it does not start.
+	t.Setenv("HOME", t.TempDir())
+	p.ClaudeBin = filepath.Join(t.TempDir(), "claude-work")
+	if _, err := chooseProject("site", p); err == nil || !strings.Contains(err.Error(), nativeClaude()) {
+		t.Errorf("a start on an account with no binary of its sign-in gave %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(nativeClaude()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nativeClaude(), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	chosen, err := chooseProject("site", p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chosen.ConfigDir != want || !chosen.ConfigOverride {
-		t.Errorf("claude starts on %q, picked by the directory: %v", chosen.ConfigDir, chosen.ConfigOverride)
+	if chosen.ConfigDir != want || !chosen.ConfigOverride || chosen.ClaudeBin != nativeClaude() {
+		t.Errorf("claude starts on %q through %s, picked by the directory: %v; want %s", chosen.ConfigDir, chosen.ClaudeBin,
+			chosen.ConfigOverride, nativeClaude())
+	}
+	p.Account, p.ConfigDir = nil, ""
+	if chosen, err := chooseProject("site", p); err != nil || chosen.ClaudeBin != p.ClaudeBin {
+		t.Errorf("a start without an account goes through %q, %v; want the contour's %s", chosen.ClaudeBin, err, p.ClaudeBin)
 	}
 }
 

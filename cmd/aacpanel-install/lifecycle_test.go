@@ -153,3 +153,17 @@ func TestCheckWantsAnInstall(t *testing.T) {
 		t.Errorf("status %d:\n%s", status, out.String())
 	}
 }
+
+// TestContourTakesItsHomeAmongTheFlags: the home of a contour comes before
+// the flags or among them, and the command goes on to the install it moves
+// the home of.
+func TestContourTakesItsHomeAmongTheFlags(t *testing.T) {
+	e, out, _ := here(t, install.Fresh)
+	for _, args := range [][]string{{"contour", "plan", "~/.claude-work", "--plain", "--account", "main"},
+		{"contour", "apply", "--account=main", "~/.claude-work", "--plain"}} {
+		out.Reset()
+		if status := runWith(args, e); status != 1 || !strings.Contains(out.String(), "there is no install of the panel here") {
+			t.Errorf("%q: status %d:\n%s", args, status, out.String())
+		}
+	}
+}

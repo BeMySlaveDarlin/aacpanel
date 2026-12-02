@@ -62,9 +62,12 @@ func saveProgram(name string, state programState) error {
 	return stream.WriteSnapshot(path, raw)
 }
 
+// nativeClaude is claude's own program, the one the installer gives the
+// homes of accounts their server with: a wrapper may set CLAUDE_CONFIG_DIR
+// over the home it is started on.
 func nativeClaude() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "bin", "claude")
+	return install.NativeClaude(home)
 }
 
 func standaloneCodex() string {

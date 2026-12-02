@@ -28,6 +28,7 @@ const usage = `usage: aacpanel-install [install] [--plain] [--yes] [--adopt] [--
        aacpanel-install check [--session] [--plain]
        aacpanel-install enroll [--plain]
        aacpanel-install migrate plan|apply|verify|rollback|finish [--plain]
+       aacpanel-install contour plan|apply|verify|rollback <home> [--account NAME] [--plain]
        aacpanel-install uninstall [--yes] [--purge-db] [--purge-state] [--purge-env] [--purge-files] [--purge-exec] [--purge-data] [--dry-run] [--plain]
        aacpanel-install demo [--speed N] [--fail STEP]
 
@@ -66,6 +67,17 @@ const usage = `usage: aacpanel-install [install] [--plain] [--yes] [--adopt] [--
           what reads it; verify checks all of that; rollback puts it back
           while the links are there; finish takes the links away, after
           which there is no rollback.
+  contour moves the home of a working contour — a claude configuration
+          directory or a codex home the host lists, not the personal one —
+          into the panel's root, as the shared part of its agent under the
+          home of its first account: plan says where it goes, what it keeps
+          for the account and what stops it now, and changes nothing; apply
+          renames it on its own file system, never copies it, while no
+          process works on it, leaves a link at its old place, takes it out
+          of host.env, wires the panel in, restarts what reads host.env and
+          puts the account on the map; verify checks all of that and puts a
+          missing account on the map; rollback moves it back while the
+          contour has no other account.
   uninstall takes back what the manifest lists, and nothing else: claude's
           settings first, the units, the executor, the stack, the part as
           root with linger last, the data chosen after typing the host
@@ -265,6 +277,8 @@ func runWith(args []string, e env) int {
 		return runUninstall(args[1:], e)
 	case "migrate":
 		return runMigrate(args[1:], e)
+	case "contour":
+		return runContour(args[1:], e)
 	case "demo":
 		return runDemo(args[1:], e.stderr, e.terminal)
 	}

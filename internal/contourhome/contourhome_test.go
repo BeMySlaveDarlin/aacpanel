@@ -545,3 +545,70 @@ func TestParseReadsTheNamesOfAHome(t *testing.T) {
 		}
 	}
 }
+
+// TestAHomeIsAdoptedAndReleased: a home renamed into shared/ whole becomes
+// the home of its first account — what the agent keeps for an account, its
+// temporaries too, moves into the account's home, and every other entry is a
+// link. A release takes a write of the agent's over a link back into shared/
+// first, then the account's own, and leaves shared/ the one home again; it
+// refuses while the agent has another account.
+func TestAHomeIsAdoptedAndReleased(t *testing.T) {
+	_, a := contour(t, "claude")
+	for rel, body := range map[string]string{
+		".credentials.json":      `{"claudeAiOauth":{}}`,
+		".claude.json":           `{"numStartups":3}`,
+		".claude.json.tmp.41.7":  "{}",
+		"backups/.claude.json.1": "{}",
+		"rate-limits.json":       "{}",
+	} {
+		write(t, filepath.Join(a.Shared(), rel), body, older)
+	}
+	was := tree(t, a.Shared())
+	moved, r, err := a.Adopt("main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := []string{".claude.json", ".claude.json.tmp.41.7", ".credentials.json", "backups", "rate-limits.json"}
+	if !slices.Equal(moved, mine) {
+		t.Errorf("the account took %v, want %v", moved, mine)
+	}
+	if want := []string{"CLAUDE.md", "history.jsonl", "plugins", "projects", "settings.json"}; !slices.Equal(r.Linked, want) {
+		t.Errorf("the home links %v, want %v", r.Linked, want)
+	}
+	if got := names(t, a.Shared()); slices.ContainsFunc(got, a.Owns) {
+		t.Errorf("shared/ keeps the account's own: %v", got)
+	}
+	if got := read(t, filepath.Join(a.Account("main"), ".credentials.json")); got != `{"claudeAiOauth":{}}` {
+		t.Errorf("the sign-in of the account is %q", got)
+	}
+
+	if _, err := a.Make("second"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Release("main"); err == nil || !strings.Contains(err.Error(), "second") {
+		t.Errorf("a release beside another account gave %v", err)
+	}
+	if err := os.RemoveAll(a.Account("second")); err != nil {
+		t.Fatal(err)
+	}
+
+	settings := filepath.Join(a.Account("main"), "settings.json")
+	if err := os.Remove(settings); err != nil {
+		t.Fatal(err)
+	}
+	write(t, settings, `{"model":"sonnet"}`, newer)
+	returned, err := a.Release("main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(returned, mine) {
+		t.Errorf("the release gave back %v, want %v", returned, mine)
+	}
+	if there := names(t, filepath.Join(a.Dir, "accounts")); len(there) > 0 {
+		t.Errorf("the accounts left are %v", there)
+	}
+	was[filepath.Join(a.Shared(), "settings.json")] = `{"model":"sonnet"}`
+	if got := tree(t, a.Shared()); !maps.Equal(got, was) {
+		t.Errorf("shared/ is\n%v\nwant\n%v", got, was)
+	}
+}

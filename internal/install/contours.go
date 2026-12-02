@@ -93,25 +93,28 @@ func WireShared(a contourhome.Agent, homes []string, w Wiring) (bool, error) {
 	if err := os.MkdirAll(a.Shared(), 0o700); err != nil {
 		return false, err
 	}
-	return wireShared(a, homes, w, true)
+	return wireShared(a, homes, w, true, nil)
 }
 
 // sharedWired tells whether what the accounts of the agent share holds the
 // panel of the wiring as WireShared puts it, changing nothing.
 func sharedWired(a contourhome.Agent, homes []string, w Wiring) (bool, error) {
-	changed, err := wireShared(a, homes, w, false)
+	changed, err := wireShared(a, homes, w, false, nil)
 	return !changed, err
 }
 
-func wireShared(a contourhome.Agent, homes []string, w Wiring, write bool) (bool, error) {
+// wireShared is WireShared, writing only when write says so; before, when
+// there is one, is told of each file about to be written, what it held and
+// what it will hold, and a refusal of its writes nothing more.
+func wireShared(a contourhome.Agent, homes []string, w Wiring, write bool, before beforeWrite) (bool, error) {
 	switch a.Name {
 	case "claude":
-		return rewriteShared(a, "settings.json", write, func(raw []byte) ([]byte, error) {
+		return rewriteShared(a, "settings.json", write, before, func(raw []byte) ([]byte, error) {
 			out, _, err := Wire(raw, w)
 			return out, err
 		})
 	case "codex":
-		return rewireSharedCodex(a, write, func(hooks, config []byte) ([]byte, []byte, error) {
+		return rewireSharedCodex(a, write, before, func(hooks, config []byte) ([]byte, []byte, error) {
 			hooksOut, configOut, _, err := WireCodex(hooks, config, codexHooksFile(a.Shared()), w)
 			if err != nil {
 				return nil, nil, err
@@ -138,12 +141,12 @@ func wireShared(a contourhome.Agent, homes []string, w Wiring, write bool) (bool
 func unwireShared(a contourhome.Agent, homes []string) (bool, error) {
 	switch a.Name {
 	case "claude":
-		return rewriteShared(a, "settings.json", true, func(raw []byte) ([]byte, error) {
+		return rewriteShared(a, "settings.json", true, nil, func(raw []byte) ([]byte, error) {
 			out, _, err := Unwire(raw)
 			return out, err
 		})
 	case "codex":
-		return rewireSharedCodex(a, true, func(hooks, config []byte) ([]byte, []byte, error) {
+		return rewireSharedCodex(a, true, nil, func(hooks, config []byte) ([]byte, []byte, error) {
 			hooksOut, configOut, _, err := UnwireCodex(hooks, config, codexHooksFile(a.Shared()))
 			if err != nil {
 				return nil, nil, err
@@ -162,9 +165,13 @@ func unwireShared(a contourhome.Agent, homes []string) (bool, error) {
 	return false, fmt.Errorf("no wiring of the agent %q", a.Name)
 }
 
+// beforeWrite is told of a file of shared/ about to be written: what it held,
+// nil when it was not there, and what it will hold.
+type beforeWrite func(path string, was, will []byte) error
+
 // rewriteShared edits a file of shared/, and writes it when the edit changed
 // it and write says so; a file not there is edited from nothing.
-func rewriteShared(a contourhome.Agent, name string, write bool, edit func([]byte) ([]byte, error)) (bool, error) {
+func rewriteShared(a contourhome.Agent, name string, write bool, before beforeWrite, edit func([]byte) ([]byte, error)) (bool, error) {
 	path := filepath.Join(a.Shared(), name)
 	raw, err := readIfThere(path)
 	if err != nil {
@@ -177,12 +184,17 @@ func rewriteShared(a contourhome.Agent, name string, write bool, edit func([]byt
 	if bytes.Equal(raw, out) || !write {
 		return !bytes.Equal(raw, out), nil
 	}
+	if before != nil {
+		if err := before(path, raw, out); err != nil {
+			return false, err
+		}
+	}
 	return true, writeShared(a, path, out)
 }
 
 // rewireSharedCodex edits hooks.json and config.toml of codex's shared/ as
 // one, as rewriteShared edits a file.
-func rewireSharedCodex(a contourhome.Agent, write bool, edit func(hooks, config []byte) ([]byte, []byte, error)) (bool, error) {
+func rewireSharedCodex(a contourhome.Agent, write bool, before beforeWrite, edit func(hooks, config []byte) ([]byte, []byte, error)) (bool, error) {
 	hooksPath, configPath := codexHooksFile(a.Shared()), codexConfigFile(a.Shared())
 	hooks, err := readIfThere(hooksPath)
 	if err != nil {
@@ -207,6 +219,11 @@ func rewireSharedCodex(a contourhome.Agent, write bool, edit func(hooks, config 
 		if !write {
 			changed = true
 			continue
+		}
+		if before != nil {
+			if err := before(f.path, f.was, f.will); err != nil {
+				return changed, err
+			}
 		}
 		if err := writeShared(a, f.path, f.will); err != nil {
 			return changed, err
@@ -260,14 +277,8 @@ func (in *Install) contoursStep() *Step {
 		Done: func(*Run) (bool, error) {
 			w := in.wiring()
 			for _, a := range contourAgents(root) {
-				if wired, err := sharedWired(a.Agent, a.Homes, w); err != nil || !wired {
+				if !contourWired(a, w) {
 					return false, nil
-				}
-				for _, home := range a.Homes {
-					raw, _ := readIfThere(filepath.Join(home, ".claude.json"))
-					if _, same := HasServer(raw, w); a.Name == "claude" && !same {
-						return false, nil
-					}
 				}
 			}
 			return true, nil
@@ -275,33 +286,83 @@ func (in *Install) contoursStep() *Step {
 		Apply: func(r *Run) error {
 			w := in.wiring()
 			for _, a := range contourAgents(root) {
-				changed, err := WireShared(a.Agent, a.Homes, w)
-				switch {
-				case err != nil:
-					return &Failed{Diagnosis: err.Error(), Fix: []string{"Fix the file and run ./install.sh again."}}
-				case changed:
-					r.Say(Pass, in.short(a.Shared())+" · the panel of this install")
-				default:
-					r.Say(Pass, in.short(a.Shared())+" · in place already")
-				}
-				if a.Name != "claude" {
-					continue
-				}
-				for _, home := range a.Homes {
-					raw, err := readIfThere(filepath.Join(home, ".claude.json"))
-					if err != nil {
-						return err
-					}
-					there, same := HasServer(raw, w)
-					if same {
-						continue
-					}
-					if err := in.addMCP(r, home, filepath.Join(home, ".claude.json"), there, []string{"CLAUDE_CONFIG_DIR=" + home}, nil); err != nil {
-						return err
-					}
+				if err := in.wireContour(r, a, w, nil); err != nil {
+					return err
 				}
 			}
 			return nil
 		},
 	}
+}
+
+// contourWired tells whether the agent of a working contour holds the panel
+// of the wiring: in what its accounts share, and as the server of every home
+// of claude.
+func contourWired(a contourAgent, w Wiring) bool {
+	if wired, err := sharedWired(a.Agent, a.Homes, w); err != nil || !wired {
+		return false
+	}
+	for _, home := range a.Homes {
+		raw, _ := readIfThere(filepath.Join(home, ".claude.json"))
+		if _, same := HasServer(raw, w); a.Name == "claude" && !same {
+			return false
+		}
+	}
+	return true
+}
+
+// wireContour wires the panel of the wiring into the agent of a working
+// contour: into what its accounts share, and the server into every home of
+// claude that lacks it, one of another path taken out first, by claude's own
+// program as the executor gives it. before, when there is one, is told of
+// each file of shared/ about to be written.
+func (in *Install) wireContour(r *Run, a contourAgent, w Wiring, before beforeWrite) error {
+	if err := os.MkdirAll(a.Shared(), 0o700); err != nil {
+		return err
+	}
+	changed, err := wireShared(a.Agent, a.Homes, w, true, before)
+	switch {
+	case err != nil:
+		return &Failed{Diagnosis: err.Error(), Fix: []string{"Fix the file and run ./install.sh again."}}
+	case changed:
+		r.Say(Pass, in.short(a.Shared())+" · the panel of this install")
+	default:
+		r.Say(Pass, in.short(a.Shared())+" · in place already")
+	}
+	if a.Name != "claude" {
+		return nil
+	}
+	claude := NativeClaude(in.home())
+	for _, home := range a.Homes {
+		raw, err := readIfThere(filepath.Join(home, ".claude.json"))
+		if err != nil {
+			return err
+		}
+		there, same := HasServer(raw, w)
+		if same {
+			continue
+		}
+		if !nativeThere(in.M, claude) {
+			r.Say(Warn, "the panel's server is not given to "+in.short(home)+": "+noNative(in.short(claude)))
+			r.Remind("The homes of the working contours have no panel server until claude's own program is at " + in.short(claude) +
+				" and ./install.sh runs again.")
+			continue
+		}
+		if err := in.addMCP(r, claude, home, filepath.Join(home, ".claude.json"), there, []string{"CLAUDE_CONFIG_DIR=" + home}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// nativeThere tells whether claude's own program is in place to run.
+func nativeThere(m Machine, path string) bool {
+	st, err := m.Stat(path)
+	return err == nil && st.Mode.IsRegular() && st.Mode&0o111 != 0
+}
+
+// noNative is why a home of an account gets no claude mcp: its own program
+// is not there, and a claude of PATH is not taken in its place.
+func noNative(at string) string {
+	return "claude's own program is not at " + at + ", and a claude of PATH may be a wrapper that sends the server into another account"
 }

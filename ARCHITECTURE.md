@@ -2204,8 +2204,10 @@ the names read off that path. The executor builds the path under its own root,
 refuses on a host with no root of its own (`no_layout`) and on an account with
 no home, which it does not make, and guards the home before the start; the
 answer carries what the guard did (`account`), and claude starts with the home
-as `CLAUDE_CONFIG_DIR` over any wrapper of the contour, so the trust of the
-project goes into the account's `.claude.json`; a codex thread starts and
+as `CLAUDE_CONFIG_DIR`, so the trust of the project goes into the account's
+`.claude.json`, on the program its sign-in runs (`~/.local/bin/claude`), never
+through a wrapper of the contour, which may set `CLAUDE_CONFIG_DIR` over the
+home — without that program the start is refused; a codex thread starts and
 resumes in the daemon of the home, started with it as `CODEX_HOME` where none
 runs. The `claude -p` the executor runs for a session — the review of its
 checklist, the reading of its question — runs on the home of the account the
@@ -2959,12 +2961,21 @@ thread falls back to that, not to the thread's own `CODEX_HOME`. The wiring of
 `shared/` is the installer's code (`install.WireShared`), so an update of the
 install wires every working contour again with the kit of the run, and the
 server in every home of claude by its own `claude mcp add`; a kit changed
-reaches the contours at once, not with their next account. Uninstall that
-leaves `contours/` takes the panel out of every `shared/` — hooks, status line,
-rules, the trust at every home, the server — and the server out of every home
-of claude by `claude mcp remove`, the person's entries
-staying: a session of a contour left would otherwise run the hooks of an
-executor that is gone. Nothing of the contours is in the manifest; both find
+reaches the contours at once, not with their next account. The installer gives
+a home of an account its server and takes it out with claude's own program,
+`~/.local/bin/claude` (`install.NativeClaude`), as the executor does, never
+with the claude of the install or of PATH: a wrapper may drop
+`CLAUDE_CONFIG_DIR`, and the server would land in the personal `~/.claude.json`
+without a word; without that program a home gets no server and the run says
+why. Uninstall that leaves `contours/` takes the panel out of every `shared/` —
+hooks, status line, rules, the trust at every home and at the old place of a
+home moved there, the server — and the server out of every home of claude by
+`claude mcp remove`, the person's entries staying: a session of a contour left
+would otherwise run the hooks of an executor that is gone. The wiring the
+install recorded at the old place of a moved home is left to that: written
+through the link, a file would replace a link of the account's home. Uninstall
+that deletes `contours/` takes the links at the old places with it. Nothing of
+the contours is in the manifest but the moves of homes into them; both find
 them on the disk.
 
 **An account is signed in from a terminal of the panel** (`account.login`). The
@@ -3211,6 +3222,24 @@ An install without the marker keeps its configuration where it was until the
 person moves it with `./install.sh migrate`: the move is computed from the
 two layouts, leaves links at the old places, writes the marker last and can
 be rolled back from the manifest until `migrate finish` takes the links away.
+
+A home of a contour the host lists — a claude configuration directory or a
+codex home, not the personal one — moves into the root with `./install.sh
+contour` (`install.ContourSteps`): renamed on its own file system into
+`contours/<contour>/<agent>/shared/`, never copied, while no process names it
+in `CLAUDE_CONFIG_DIR` or `CODEX_HOME` or holds a file of it open; the first
+account's own entries move from there into its home
+(`contourhome.Adopt`), and the old place becomes a link to that home, so a
+start by hand, a wrapper and the links of other homes into it — a codex
+`auth.json` shared by a link — go on working. The contour is the map's
+contour of the home, the account is named by the person; host.env lists the
+home no more, a copy kept first, and the wrapper's registry is its owner's to
+change. The panel is wired into `shared/`, the executor and the collector
+restart, and the map gets the account, bound at the contour, through the
+local listener. A rollback, while the contour has no other account, walks the
+record back (`contourhome.Release`): the account off the map, host.env and the
+files of `shared/` the wiring rewrote from their copies while they hold what
+the move wrote, and the home back at its place.
 
 ---
 

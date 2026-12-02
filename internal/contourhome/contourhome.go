@@ -127,6 +127,97 @@ func (a Agent) Make(account string) (Result, error) {
 	return a.guard(account, true, true)
 }
 
+// Owns tells whether the agent keeps an entry of the name for each account of
+// its own, apart from shared/.
+func (a Agent) Owns(name string) bool {
+	return slices.ContainsFunc(own[a.Name], func(p string) bool {
+		ok, _ := filepath.Match(p, name)
+		return ok
+	})
+}
+
+// Adopt makes the home of the first account over a shared/ that was the
+// agent's one home until now, renamed into place whole: what the agent keeps
+// for an account — its sign-in among it — moves out of shared/ into the
+// account's home, and the rest is linked as Make links it. Moved are the
+// names that went; an adoption that stopped halfway goes on, as what moved
+// is no longer in shared/.
+func (a Agent) Adopt(account string) (moved []string, r Result, err error) {
+	if err := Name(account); err != nil {
+		return nil, r, err
+	}
+	home := a.Account(account)
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, r, err
+	}
+	entries, err := os.ReadDir(a.Shared())
+	if err != nil {
+		return nil, r, err
+	}
+	for _, e := range entries {
+		if !a.Owns(e.Name()) {
+			continue
+		}
+		if err := move(filepath.Join(a.Shared(), e.Name()), filepath.Join(home, e.Name())); err != nil {
+			return moved, r, err
+		}
+		moved = append(moved, e.Name())
+	}
+	r, err = a.Make(account)
+	return moved, r, err
+}
+
+// Release is Adopt the other way: what the agent wrote over a link of the
+// home is guarded back into shared/, what the home keeps of its own goes back
+// there too, and the home with its links is gone — shared/ is the agent's one
+// home again. The agent has no other account: their sign-ins would be lost
+// with their homes. An entry of the home that is neither the account's own
+// nor a link to shared/ stops the release, and the home stays.
+func (a Agent) Release(account string) (returned []string, err error) {
+	if err := Name(account); err != nil {
+		return nil, err
+	}
+	accounts, err := os.ReadDir(filepath.Join(a.Dir, "accounts"))
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range accounts {
+		if e.Name() != account {
+			return nil, fmt.Errorf("the agent %s has the account %q besides %q: its sign-in would be lost", a.Name, e.Name(), account)
+		}
+	}
+	if _, err := a.Guard(account); err != nil {
+		return nil, err
+	}
+	unlock, err := a.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	home := a.Account(account)
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		at := filepath.Join(home, e.Name())
+		if a.Owns(e.Name()) {
+			if err := move(at, filepath.Join(a.Shared(), e.Name())); err != nil {
+				return returned, err
+			}
+			returned = append(returned, e.Name())
+			continue
+		}
+		if to, err := os.Readlink(at); err != nil || to != filepath.Join(a.Shared(), e.Name()) {
+			return returned, fmt.Errorf("%s is neither the account's own nor a link to shared/: it stays, and so does the home", at)
+		}
+		if err := os.Remove(at); err != nil {
+			return returned, err
+		}
+	}
+	return returned, os.Remove(home)
+}
+
 // Guard brings the home of the account in line with shared/: a link to
 // every entry of shared/ but the account's own; a link whose entry left
 // shared/ goes; a file or a directory the agent wrote over a link comes back

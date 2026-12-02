@@ -1,0 +1,997 @@
+package install
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"aacpanel/internal/contourhome"
+	"aacpanel/internal/contours"
+	"aacpanel/internal/hostcfg"
+)
+
+// The move of a home of a contour into the panel's root: a claude
+// configuration directory or a codex home the host lists becomes shared/ of
+// its agent in contours/<contour>/, and the home of the contour's first
+// account is made over it. The directory goes by rename on its own file
+// system, never by a copy — a copy of a home would leave its sessions writing
+// the old one — and its old place stays a link to the home of the account, so
+// a start by hand, a wrapper and the links of other homes into it go on
+// working. The host description lists the home no more, the panel is wired
+// into shared/, and the map gets the account, bound at the contour. Every
+// change is recorded before it is made, as migrate records its own, and a
+// rollback walks the record back while the contour has no other account.
+
+// ContourActions are the actions of ./install.sh contour, in the order a
+// person takes them.
+var ContourActions = []string{"plan", "apply", "verify", "rollback"}
+
+// contourStep heads the steps of the move of one home; the old place follows
+// it, so the record of each home is its own.
+const contourStep = "contour"
+
+// contourBackups keeps the copies of the host description a move rewrote.
+const contourBackups = "contour"
+
+// procRoot is where the processes of the machine are read; a test lays out
+// processes of its own there.
+var procRoot = "/proc"
+
+// contourMove is the move of one home: where it is, the agent it is the home
+// of, and, once they are known, the contour and the account it moves into.
+type contourMove struct {
+	Old   string
+	Agent string
+	// Contour and Account name the place; Named says where the contour's
+	// name comes from. Of is the agent's directory in the contour.
+	Contour, Account, Named string
+	Of                      contourhome.Agent
+	// Registry is the wrapper's registry, when it lists Old.
+	Registry string
+	// Moved is a move the manifest holds.
+	Moved bool
+}
+
+func (c *contourMove) home() string { return c.Of.Account(c.Account) }
+
+func (c *contourMove) id() string { return contourStep + " " + c.Old }
+
+// meta is the line of the move: the names, escaped, since a line splits its
+// meta by spaces and a name may hold one.
+func (c *contourMove) meta() string {
+	return "agent=" + c.Agent + " contour=" + url.PathEscape(c.Contour) + " account=" + url.PathEscape(c.Account)
+}
+
+// place makes the agent's directory of the contour known.
+func (c *contourMove) place(root, contour string) error {
+	a, err := contourhome.Of(root, contour, c.Agent)
+	if err != nil {
+		return err
+	}
+	c.Contour, c.Of = contour, a
+	return nil
+}
+
+// ContourSteps are the steps of an action of ./install.sh contour for the
+// home at dir.
+func (in *Install) ContourSteps(action, dir string) ([]*Step, error) {
+	if !slices.Contains(ContourActions, action) {
+		return nil, fmt.Errorf("contour takes %s, not %q", strings.Join(ContourActions, ", "), action)
+	}
+	c, err := in.contourMove(dir)
+	if err != nil {
+		return nil, err
+	}
+	switch action {
+	case "plan":
+		return []*Step{in.contourPlanStep(c)}, nil
+	case "apply":
+		return in.contourApplySteps(c), nil
+	}
+	if !c.Moved {
+		return nil, fmt.Errorf("%s was not moved: ./install.sh contour apply %s moves it first", in.short(c.Old), in.short(c.Old))
+	}
+	if action == "verify" {
+		return []*Step{in.contourMapStep(c), in.contourVerifyStep(c)}, nil
+	}
+	if others := otherAccounts(c); len(others) > 0 {
+		return nil, fmt.Errorf("contour %s has the %s accounts %s besides %s: a rollback would lose their sign-ins with their homes. "+
+			"Delete them on the panel's screens first, or keep the move", c.Contour, c.Agent, strings.Join(others, ", "), c.Account)
+	}
+	return in.contourRollbackSteps(c), nil
+}
+
+// contourMove reads the move of the home at dir: from its record once it
+// moved, else from what the host lists. Only the home of a working contour
+// moves, and only into a root of the panel's own.
+func (in *Install) contourMove(dir string) (*contourMove, error) {
+	home := in.home()
+	old := filepath.Clean(Expand(strings.TrimSpace(dir), home))
+	if !filepath.IsAbs(old) {
+		return nil, fmt.Errorf("%q is no absolute path: name the home of the contour as ~/… or /…", dir)
+	}
+	if old == contours.DefaultConfig(home) || old == filepath.Join(home, ".codex") {
+		return nil, fmt.Errorf("%s is the personal contour: claude and codex read it when nothing names another, "+
+			"so it stays where it is", in.short(old))
+	}
+	if l := in.layout(); l.Root == "" || !l.marked(in.M) {
+		return nil, errors.New("the panel's configuration is not in a root of its own: working contours live in the root, " +
+			"and ./install.sh migrate apply moves the configuration there first")
+	}
+	c := &contourMove{Old: old}
+	c.Agent, c.Registry = in.contourListed(old)
+	if e, ok := in.contourLine(old); ok {
+		contour, _ := url.PathUnescape(metaValue(e.Meta, "contour"))
+		account, _ := url.PathUnescape(metaValue(e.Meta, "account"))
+		c.Agent, c.Account, c.Named, c.Moved = metaValue(e.Meta, "agent"), account, "the record of the move", true
+		if err := c.place(in.layout().Root, contour); err != nil {
+			return nil, err
+		}
+		return c, nil
+	}
+	if c.Agent == "" {
+		return nil, fmt.Errorf("the host lists no home at %s: neither %s nor %s of %s names it, nor the wrapper's registry",
+			in.short(old), contours.HomeEnv, contours.CodexHomesEnv, in.short(in.hostEnvPath()))
+	}
+	return c, nil
+}
+
+// contourLine is the line of the move of the home at old, if it moved.
+func (in *Install) contourLine(old string) (Entry, bool) {
+	es, _ := ReadManifest(filepath.Join(in.f().InstallDir, ManifestName))
+	for _, e := range es {
+		if e.Kind == string(ContourMoved) && e.Target == old {
+			return e, true
+		}
+	}
+	return Entry{}, false
+}
+
+// contourLines are the lines the steps of the move of the home recorded.
+func (in *Install) contourLines(c *contourMove, kind Kind) []Entry {
+	es, _ := ReadManifest(filepath.Join(in.f().InstallDir, ManifestName))
+	var out []Entry
+	for _, e := range es {
+		if e.Step == c.id() && e.Kind == string(kind) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// contourListed is the agent of the home the host lists at dir, and the
+// wrapper's registry when it lists the home: it knows claude's homes alone.
+func (in *Install) contourListed(dir string) (agent, registry string) {
+	raw, _ := in.M.ReadFile(in.hostEnvPath())
+	host := hostcfg.Parse(raw)
+	home := in.home()
+	if slices.Contains(homeList(host[contours.HomeEnv], home), dir) {
+		agent = "claude"
+	}
+	if reg := host[contours.RegistryEnv]; reg != "" {
+		reg = Expand(reg, home)
+		if raw, err := in.M.ReadFile(reg); err == nil {
+			for _, c := range contours.ParseRegistry(raw, home) {
+				if filepath.Clean(c.Config) == dir {
+					agent, registry = "claude", reg
+				}
+			}
+		}
+	}
+	if agent == "" && slices.Contains(homeList(host[contours.CodexHomesEnv], home), dir) {
+		agent = "codex"
+	}
+	return agent, registry
+}
+
+// homeList is a list of homes of host.env, each as a path.
+func homeList(list, home string) []string {
+	var out []string
+	for _, d := range strings.Split(list, ":") {
+		if d = strings.TrimSpace(d); d != "" {
+			out = append(out, filepath.Clean(Expand(d, home)))
+		}
+	}
+	return out
+}
+
+// contourName names the contour the home moves into: the map's contour of
+// it when the panel answers — claude's by its directory, codex's by the name
+// the installer puts a codex home on the map under — else that name, the one
+// the installer gives the home. A move that is on record keeps its own.
+func (in *Install) contourName(r *Run, c *contourMove) error {
+	if c.Contour != "" {
+		return nil
+	}
+	name := contourName(c.Old, in.home())
+	if c.Agent == "codex" {
+		name = contours.NameOfCodexHome(c.Old)
+	}
+	named := "the installer's name for " + in.short(c.Old) + ": the panel does not answer"
+	if v, err := in.readMap(r); err == nil {
+		named = "the installer's name for " + in.short(c.Old) + ": the map has no contour of it"
+		switch p := v.contourOf(c.Old, ""); {
+		case c.Agent == "claude" && p != nil:
+			name, named = p.Name, "the map"
+		case c.Agent == "codex" && v.named(name) != nil:
+			named = "the map"
+		}
+	}
+	if err := contourhome.Name(name); err != nil {
+		return &Failed{Diagnosis: "the contour of " + in.short(c.Old) + " is no name of a directory: " + err.Error(),
+			Fix: []string{"Rename the contour on the Profiles screen, then run it again."}}
+	}
+	c.Named = named
+	return c.place(in.layout().Root, name)
+}
+
+// accountQuestion asks the name of the first account of the contour: the
+// account the sign-in of the home becomes.
+func (in *Install) accountQuestion(c *contourMove) Question {
+	return Question{ID: "account", Tab: "Account", Prompt: "Name of the first " + c.Agent + " account of contour " + c.Contour + "?",
+		Note:    "The sign-in of " + in.short(c.Old) + " becomes this account; more accounts are added on the panel's screens.",
+		Form:    One,
+		Options: []Option{{Value: c.Contour, Source: "the contour's name"}},
+		Own:     typeOwn, Flag: "--account", Check: contourhome.Name, Default: c.Contour}
+}
+
+// contourBlocked says why the home cannot move now, a reason a line; nothing
+// when it can.
+func (in *Install) contourBlocked(c *contourMove) []string {
+	st, err := os.Lstat(c.Old)
+	switch {
+	case err != nil:
+		return []string{in.short(c.Old) + " is not there"}
+	case st.Mode()&fs.ModeSymlink != 0:
+		return []string{in.short(c.Old) + " is a link: name the directory it leads to"}
+	case !st.IsDir():
+		return []string{in.short(c.Old) + " is not a directory"}
+	}
+	var out []string
+	if there(c.Of.Shared()) || there(filepath.Join(c.Of.Dir, "accounts")) {
+		out = append(out, "contour "+c.Contour+" has homes of "+c.Agent+" already, in "+in.short(c.Of.Dir)+
+			": the home moves into an empty place, not over another")
+	}
+	if !sameDevice(c.Old, c.Of.Dir) {
+		out = append(out, in.short(c.Old)+" and "+in.short(in.layout().Root)+" are on different file systems: "+
+			"the home moves by rename, never by a copy")
+	}
+	links := escapingLinks(c.Old)
+	for i, l := range links {
+		if i == 3 {
+			out = append(out, fmt.Sprintf("and %d more such links", len(links)-i))
+			break
+		}
+		out = append(out, "the relative link "+in.short(l)+" leads out of the home and breaks once the home moves: make it absolute")
+	}
+	for _, p := range livesOn([]string{c.Old}) {
+		out = append(out, "at work on it: "+p)
+	}
+	return out
+}
+
+// blockedFix is what a refused move asks of the person.
+func blockedFix(c *contourMove) []string {
+	return []string{"Close the sessions on the home; the panel's own daemon of a codex home stops with systemctl --user stop " +
+		execService + ", and the move starts it again. Then ./install.sh contour apply " + c.Old + " again."}
+}
+
+func (in *Install) contourPlanStep(c *contourMove) *Step {
+	return &Step{ID: c.id(), Title: "The move of " + in.short(c.Old), Verify: func(r *Run) error {
+		if c.Moved {
+			r.Say(Pass, in.short(c.Old)+" moved into contour "+c.Contour+" already, as account "+c.Account+
+				": ./install.sh contour verify checks it, contour rollback moves it back")
+			return nil
+		}
+		if err := in.contourName(r, c); err != nil {
+			return err
+		}
+		account, name := "asked at apply, "+c.Contour+" unless named otherwise", c.Contour
+		if v, ok := r.Answers["--account"]; ok {
+			account, name = v, v
+		}
+		r.Say(Note, c.Agent+" of contour "+c.Contour+" ("+c.Named+")")
+		r.Say(Note, in.short(c.Old)+" → "+in.short(c.Of.Shared())+", renamed on its file system")
+		var mine []string
+		entries, _ := os.ReadDir(c.Old)
+		for _, e := range entries {
+			if c.Of.Owns(e.Name()) {
+				mine = append(mine, e.Name())
+			}
+		}
+		own := "nothing of its own yet"
+		if len(mine) > 0 {
+			own = strings.Join(mine, ", ")
+		}
+		r.Say(Note, "the first account: "+account+"; its own — "+own+" — goes to "+in.short(c.Of.Account(name))+
+			", and every other entry is a link to shared/ there")
+		r.Say(Note, in.short(c.Old)+" stays as a link to the home of the account: starts by hand, wrappers and links into it go on working")
+		in.sayHostPlan(r, c)
+		r.Say(Note, "the panel wired into "+in.short(c.Of.Shared())+wiredHomes(c))
+		r.Say(Note, "restarted: "+execService+" and "+in.agent()+" (sudo), which read the host description")
+		r.Say(Note, "the map: the account of "+c.Agent+" in contour "+c.Contour+", bound at the contour, once the panel answers")
+		for _, why := range in.contourBlocked(c) {
+			r.Say(Warn, "apply stops while "+why)
+		}
+		return nil
+	}}
+}
+
+func wiredHomes(c *contourMove) string {
+	if c.Agent == "claude" {
+		return ", its server in .claude.json of the home"
+	}
+	return ""
+}
+
+// sayHostPlan says what the move does to what lists the home.
+func (in *Install) sayHostPlan(r *Run, c *contourMove) {
+	raw, _ := in.M.ReadFile(in.hostEnvPath())
+	if out, keys := unlist(raw, c.Old, in.home()); len(keys) > 0 {
+		for _, k := range keys {
+			line := "host.env " + k + ": " + in.short(c.Old) + " taken out, a copy of the file kept for a rollback"
+			if strings.TrimSpace(hostcfg.Parse(out)[k]) == "" {
+				line += "; the list is empty then, and the host reads its default home"
+			}
+			r.Say(Note, line)
+		}
+	} else {
+		r.Say(Note, "host.env lists "+in.short(c.Old)+" nowhere: nothing to take out there")
+	}
+	if c.Registry != "" {
+		r.Say(Warn, "the wrapper's registry "+in.short(c.Registry)+" names "+in.short(c.Old)+
+			": its owner points it at the home of the account, or the panel finds the home twice. The installer leaves the registry as it is")
+	}
+}
+
+func (in *Install) contourApplySteps(c *contourMove) []*Step {
+	return []*Step{in.contourMoveStep(c), in.contourWireStep(c), in.contourHostStep(c), in.contourRestartStep(c),
+		in.contourMapStep(c), {ID: c.id(), Title: "Left to do", Verify: func(r *Run) error {
+			if c.Registry != "" {
+				r.Say(Warn, "the wrapper's registry "+in.short(c.Registry)+" still names "+in.short(c.Old)+
+					": its owner points it at "+in.short(c.home()))
+				r.Remind("The wrapper's registry " + in.short(c.Registry) + " names " + in.short(c.Old) + ": point it at " + in.short(c.home()) + ".")
+			}
+			r.Say(Pass, "./install.sh contour verify "+in.short(c.Old)+" checks the move; contour rollback moves it back while the contour has no other account")
+			return nil
+		}}}
+}
+
+// contourMoveStep moves the home into shared/, makes the home of the first
+// account over it and leaves a link at the old place. A run that died after
+// the rename finds the home in shared/ and goes on from there.
+func (in *Install) contourMoveStep(c *contourMove) *Step {
+	return &Step{ID: c.id(), Title: "Move " + in.short(c.Old), Undo: UndoKind,
+		Done: func(*Run) (bool, error) {
+			return c.Moved && linked(c.Old, c.home()) && there(c.Of.Shared()) && there(c.home()), nil
+		},
+		Apply: func(r *Run) error {
+			if err := in.contourName(r, c); err != nil {
+				return err
+			}
+			if !c.Moved || !there(c.Of.Shared()) {
+				if why := in.contourBlocked(c); len(why) > 0 {
+					return &Failed{Diagnosis: in.short(c.Old) + " does not move now: " + strings.Join(why, "; "), Fix: blockedFix(c)}
+				}
+				if err := in.contourAccount(r, c); err != nil {
+					return err
+				}
+				if err := in.contourRename(r, c); err != nil {
+					return err
+				}
+			}
+			moved, _, err := c.Of.Adopt(c.Account)
+			if err != nil {
+				return fmt.Errorf("the home of account %s was not made over %s: %w", c.Account, in.short(c.Of.Shared()), err)
+			}
+			if !linked(c.Old, c.home()) {
+				if err := os.Symlink(c.home(), c.Old); err != nil {
+					return err
+				}
+			}
+			r.Say(Pass, in.short(c.Old)+" → "+in.short(c.Of.Shared())+", linked from its old place to "+in.short(c.home()))
+			if len(moved) > 0 {
+				r.Say(Pass, "account "+c.Account+" keeps "+strings.Join(moved, ", "))
+			}
+			return nil
+		}}
+}
+
+// contourAccount names the first account and records the move under it.
+func (in *Install) contourAccount(r *Run, c *contourMove) error {
+	if c.Moved {
+		return nil
+	}
+	name, err := r.Answer(in.accountQuestion(c))
+	if err != nil {
+		return err
+	}
+	if err := contourhome.Name(name); err != nil {
+		return &Failed{Diagnosis: "the account cannot be named so: " + err.Error()}
+	}
+	c.Account = name
+	if err := r.Record(ContourMoved, c.Old, c.meta()); err != nil {
+		return err
+	}
+	c.Moved = true
+	return nil
+}
+
+// contourRename renames the home into shared/. A rename that fails moves
+// nothing: the directories made for it go, and the record of the move with
+// them.
+func (in *Install) contourRename(r *Run, c *contourMove) error {
+	var made []string
+	for d := c.Of.Dir; !there(d); d = filepath.Dir(d) {
+		made = append(made, d)
+	}
+	for i := len(made) - 1; i >= 0; i-- {
+		if err := r.MakeDir(made[i], 0o700); err != nil {
+			return err
+		}
+	}
+	err := rename(c.Old, c.Of.Shared())
+	if err == nil {
+		return nil
+	}
+	for _, d := range made {
+		_ = os.Remove(d)
+	}
+	if drop := r.Manifest.Drop(func(e Entry) bool { return e.Step == c.id() }); drop != nil {
+		return drop
+	}
+	c.Moved = false
+	if errors.Is(err, syscall.EXDEV) {
+		return &Failed{Diagnosis: in.short(c.Old) + " and " + in.short(c.Of.Shared()) + " are on different file systems: " +
+			"the home moves by rename, never by a copy, and it stays where it is",
+			Fix: []string{"Point AACP_ROOT at a directory on the file system of the home, or leave the home where it is."}}
+	}
+	return fmt.Errorf("%s did not move to %s: %w", c.Old, c.Of.Shared(), err)
+}
+
+// contourAgentOf is the agent of the contour with the homes of its accounts.
+func contourAgentOf(c *contourMove) contourAgent {
+	homes, _ := AccountHomes(c.Of, "")
+	return contourAgent{Agent: c.Of, Homes: homes}
+}
+
+// contourWireStep wires the panel into shared/ and the home of the account:
+// a home the install wired keeps its hooks and server, and codex trusts its
+// hooks at the paths of shared/ and of the home besides. Each file of
+// shared/ it rewrites is kept aside first, for a rollback.
+func (in *Install) contourWireStep(c *contourMove) *Step {
+	return &Step{ID: c.id(), Title: "Wiring of contour " + c.Contour, Undo: UndoKind,
+		Done: func(*Run) (bool, error) { return contourWired(contourAgentOf(c), in.wiring()), nil },
+		Apply: func(r *Run) error {
+			return in.wireContour(r, contourAgentOf(c), in.wiring(), func(path string, was, will []byte) error {
+				return in.contourKeep(r, c, path, was, will)
+			})
+		}}
+}
+
+// contourBackups is where the copies of the files the move of the home
+// rewrote are kept.
+func (in *Install) contourBackups(c *contourMove) string {
+	return filepath.Join(in.f().InstallDir, "backups", contourBackups, url.PathEscape(c.Old))
+}
+
+// contourKeep keeps a copy of a file the move is about to rewrite and
+// records the rewrite with what it will hold: a rollback gives the file back
+// while it holds that. A file not there yet is kept as absent.
+func (in *Install) contourKeep(r *Run, c *contourMove, path string, was, will []byte) error {
+	orig := "absent"
+	if was != nil {
+		perm := os.FileMode(0o600)
+		if st, err := os.Stat(path); err == nil {
+			perm = st.Mode().Perm()
+		}
+		orig = filepath.Join(in.contourBackups(c), filepath.Base(path)+".orig")
+		if err := os.MkdirAll(filepath.Dir(orig), 0o700); err != nil {
+			return err
+		}
+		if err := writeFile(orig, was, perm); err != nil {
+			return err
+		}
+	}
+	return r.Record(Rewrote, path, "orig="+orig+" sha="+sha(will))
+}
+
+// contourHostStep takes the home out of the lists of host.env, a copy of the
+// file kept first: listed there and found as the home of an account, it
+// would be two homes to the host.
+func (in *Install) contourHostStep(c *contourMove) *Step {
+	file := in.hostEnvPath()
+	return &Step{ID: c.id(), Title: "Host description", Undo: UndoKind,
+		Done: func(*Run) (bool, error) {
+			raw, err := in.M.ReadFile(file)
+			if err != nil {
+				return true, nil
+			}
+			_, keys := unlist(raw, c.Old, in.home())
+			return len(keys) == 0, nil
+		},
+		Apply: func(r *Run) error {
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				return err
+			}
+			out, keys := unlist(raw, c.Old, in.home())
+			if len(keys) == 0 {
+				return nil
+			}
+			st, err := os.Stat(file)
+			if err != nil {
+				return err
+			}
+			if err := in.contourKeep(r, c, file, raw, out); err != nil {
+				return err
+			}
+			if err := writeFile(file, out, st.Mode().Perm()); err != nil {
+				return err
+			}
+			r.Say(Pass, "host.env "+strings.Join(keys, ", ")+": "+in.short(c.Old)+" taken out")
+			return nil
+		}}
+}
+
+// unlist takes dir out of the lists of homes host.env holds, and names the
+// keys it took it out of; the rest of each list stays as it was written.
+func unlist(raw []byte, dir, home string) ([]byte, []string) {
+	host := hostcfg.Parse(raw)
+	var vars []Var
+	var keys []string
+	for _, key := range []string{contours.HomeEnv, contours.CodexHomesEnv} {
+		list, ok := host[key]
+		if !ok {
+			continue
+		}
+		var kept []string
+		found := false
+		for _, d := range strings.Split(list, ":") {
+			if t := strings.TrimSpace(d); t != "" && filepath.Clean(Expand(t, home)) == dir {
+				found = true
+				continue
+			}
+			kept = append(kept, d)
+		}
+		if found {
+			vars = append(vars, Var{Key: key, Value: strings.Join(kept, ":")})
+			keys = append(keys, key)
+		}
+	}
+	if len(vars) == 0 {
+		return raw, nil
+	}
+	return Edit(raw, vars, nil, nil), keys
+}
+
+// relist puts dir back into each list of host.env that held it in orig, at
+// the place it had there, the lists as they are now otherwise.
+func relist(raw, orig []byte, dir, home string) ([]byte, []string) {
+	now, was := hostcfg.Parse(raw), hostcfg.Parse(orig)
+	var vars []Var
+	var keys []string
+	for _, key := range []string{contours.HomeEnv, contours.CodexHomesEnv} {
+		before := strings.Split(was[key], ":")
+		at := slices.IndexFunc(before, func(d string) bool {
+			t := strings.TrimSpace(d)
+			return t != "" && filepath.Clean(Expand(t, home)) == dir
+		})
+		if at < 0 || slices.Contains(homeList(now[key], home), dir) {
+			continue
+		}
+		var list []string
+		if strings.TrimSpace(now[key]) != "" {
+			list = strings.Split(now[key], ":")
+		}
+		list = slices.Insert(list, min(at, len(list)), before[at])
+		vars = append(vars, Var{Key: key, Value: strings.Join(list, ":")})
+		keys = append(keys, key)
+	}
+	if len(vars) == 0 {
+		return raw, nil
+	}
+	return Edit(raw, vars, nil, nil), keys
+}
+
+// contourRestartStep restarts what reads the lists of homes of the host
+// description: the executor, with the codex daemons it runs on the homes,
+// and the collector. The service reads none of them.
+func (in *Install) contourRestartStep(c *contourMove) *Step {
+	return &Step{ID: c.id(), Title: "Restarts", Undo: UndoKind, Apply: func(r *Run) error {
+		if _, err := r.Exec(Cmd{Argv: []string{"systemctl", "--user", "restart", execService}, Limit: time.Minute}); err != nil {
+			return in.execDiagnosis(r, err)
+		}
+		return r.AsRoot("Root command", "Restarts the collector, which reads the host description: "+in.agent()+".",
+			"restart-agent", "--user", in.user())
+	}}
+}
+
+// mapAccountTarget is the line of an account the move put on the map.
+func mapAccountTarget(c *contourMove) string {
+	return "account " + c.Contour + "/" + c.Agent + "/" + c.Account
+}
+
+// contourMapStep puts the account on the map in its contour and binds the
+// agent's sessions of the contour to it, through the panel's local listener:
+// the executor makes the home of an account the map gets, and the home is
+// there already. What the map holds is left as it is, so a step run again
+// adds nothing. A panel that does not answer leaves the map to verify.
+func (in *Install) contourMapStep(c *contourMove) *Step {
+	return &Step{ID: c.id(), Title: "The map", Undo: UndoKind, Apply: func(r *Run) error {
+		var v mapView
+		up, _ := r.Until(time.Minute, 2*time.Second, func() (bool, error) {
+			var err error
+			v, err = in.readMap(r)
+			return err == nil, nil
+		})
+		if !up {
+			r.Say(Warn, "the panel does not answer at "+in.panelURL()+": account "+c.Account+" is not on the map yet")
+			r.Remind("./install.sh contour verify " + in.short(c.Old) + " puts account " + c.Account + " on the map once the panel is up.")
+			return nil
+		}
+		p := v.named(c.Contour)
+		if p == nil {
+			return &Failed{Diagnosis: "the map has no contour " + c.Contour + ": account " + c.Account + " has nowhere to stand",
+				Fix: []string{"Add contour " + c.Contour + " on the Profiles screen, then ./install.sh contour verify " + in.short(c.Old) + "."}}
+		}
+		a := p.account(c.Agent, c.Account)
+		if a == nil {
+			if err := r.Record(Profile, mapAccountTarget(c), "created"); err != nil {
+				return err
+			}
+			var made struct {
+				Account mapAccount `json:"account"`
+			}
+			body := map[string]any{"agent": c.Agent, "name": c.Account}
+			if err := in.call(r, http.MethodPost, "/api/profiles/"+strconv.Itoa(p.ID)+"/accounts", body, &made); err != nil {
+				return mapFailed("account "+c.Account+" was not put on the map", err, "")
+			}
+			a = &made.Account
+			r.Say(Pass, "account "+c.Account+" of "+c.Agent+" in contour "+c.Contour)
+		} else {
+			r.Say(Pass, "account "+c.Account+" · on the map already")
+		}
+		if p.Bindings[c.Agent] == a.ID {
+			r.Say(Pass, "contour "+c.Contour+" · its "+c.Agent+" sessions start on "+c.Account+" already")
+			return nil
+		}
+		path := "/api/profiles/" + strconv.Itoa(p.ID) + "/bindings/" + url.PathEscape(c.Agent)
+		if err := in.call(r, http.MethodPut, path, map[string]any{"account": a.ID}, nil); err != nil {
+			return mapFailed("contour "+c.Contour+" was not bound to account "+c.Account, err, "")
+		}
+		r.Say(Pass, "contour "+c.Contour+" · its "+c.Agent+" sessions start on "+c.Account)
+		return nil
+	}}
+}
+
+func (in *Install) contourVerifyStep(c *contourMove) *Step {
+	return &Step{ID: c.id(), Title: "The move of " + in.short(c.Old), Verify: func(r *Run) error {
+		bad := 0
+		say := func(ok bool, text string) {
+			if ok {
+				r.Say(Pass, text)
+			} else {
+				bad++
+				r.Say(Stop, text)
+			}
+		}
+		home := c.home()
+		signed, who := contourhome.SignIn(c.Agent, home)
+		if who != "" {
+			who = ", " + who
+		}
+		say(signed, "account "+c.Account+" is signed in"+who)
+		look, err := c.Of.Look(c.Account)
+		say(err == nil && look.Clean(), "the home of account "+c.Account+" is in line with shared/")
+		say(linked(c.Old, home), in.short(c.Old)+" links to "+in.short(home))
+		for _, name := range []string{"projects", "sessions"} {
+			if !there(filepath.Join(c.Of.Shared(), name)) {
+				continue
+			}
+			st, err := os.Stat(filepath.Join(home, name))
+			say(err == nil && st.IsDir(), name+"/ reads through the home of account "+c.Account)
+		}
+		say(contourWired(contourAgentOf(c), in.wiring()), "the panel is wired into contour "+c.Contour)
+		raw, _ := in.M.ReadFile(in.hostEnvPath())
+		_, listed := unlist(raw, c.Old, in.home())
+		say(len(listed) == 0, "host.env lists "+in.short(c.Old)+" no more")
+		if c.Registry != "" {
+			r.Say(Warn, "the wrapper's registry "+in.short(c.Registry)+" still names "+in.short(c.Old)+": its owner points it at "+in.short(home))
+		}
+		switch v, err := in.readMap(r); {
+		case err != nil:
+			say(false, "the map is not read: "+err.Error())
+		default:
+			p := v.named(c.Contour)
+			var a *mapAccount
+			if p != nil {
+				a = p.account(c.Agent, c.Account)
+			}
+			say(a != nil && p.Bindings[c.Agent] == a.ID, "the map holds account "+c.Account+", bound at contour "+c.Contour)
+		}
+		if bad > 0 {
+			return &Failed{Diagnosis: fmt.Sprintf("%d of the move do not hold", bad),
+				Fix: []string{"./install.sh contour apply " + in.short(c.Old) + " finishes a move that stopped; contour rollback moves it back."}}
+		}
+		return nil
+	}}
+}
+
+// otherAccounts are the accounts of the agent in the contour besides the
+// first one.
+func otherAccounts(c *contourMove) []string {
+	entries, _ := os.ReadDir(filepath.Join(c.Of.Dir, "accounts"))
+	var out []string
+	for _, e := range entries {
+		if e.Name() != c.Account {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// contourRollbackSteps move the home back while the contour has no other
+// account: the account off the map first, so the panel starts nothing on it,
+// then the host description, the home itself, the record, and the restarts.
+func (in *Install) contourRollbackSteps(c *contourMove) []*Step {
+	return []*Step{
+		{ID: c.id(), Title: "Before the move back", Verify: func(r *Run) error {
+			var why []string
+			for _, p := range livesOn([]string{c.Old, c.Of.Shared(), c.home()}) {
+				why = append(why, "at work on it: "+p)
+			}
+			if others := otherAccounts(c); len(others) > 0 {
+				why = append(why, "the contour has the accounts "+strings.Join(others, ", ")+" besides "+c.Account)
+			}
+			if len(why) > 0 {
+				return &Failed{Diagnosis: in.short(c.Old) + " does not move back now: " + strings.Join(why, "; "), Fix: blockedFix(c)}
+			}
+			return nil
+		}},
+		{ID: c.id(), Title: "The map", Undo: UndoKind, Apply: func(r *Run) error { return in.contourUnmap(r, c) }},
+		{ID: c.id(), Title: "Host description", Undo: UndoKind, Apply: func(r *Run) error { return in.contourHostBack(r, c) }},
+		{ID: c.id(), Title: "Wiring of contour " + c.Contour, Undo: UndoKind, Apply: func(r *Run) error { return in.contourWireBack(r, c) }},
+		{ID: c.id(), Title: "Move back " + in.short(c.Old), Undo: UndoKind, Apply: func(r *Run) error { return in.contourMoveBack(r, c) }},
+		{ID: c.id(), Title: "The record of the move", Undo: UndoKind, Apply: func(r *Run) error {
+			if err := r.Manifest.Drop(func(e Entry) bool { return e.Step == c.id() || (e.Kind == string(ContourMoved) && e.Target == c.Old) }); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(in.contourBackups(c)); err != nil {
+				return err
+			}
+			r.Say(Pass, in.short(c.Old)+" is where it was")
+			return nil
+		}},
+		in.contourRestartStep(c),
+	}
+}
+
+// contourUnmap takes the account the move put on the map off it, with its
+// bindings: its home is gone with the rollback.
+func (in *Install) contourUnmap(r *Run, c *contourMove) error {
+	if len(slices.DeleteFunc(in.contourLines(c, Profile), func(e Entry) bool { return e.Target != mapAccountTarget(c) })) == 0 {
+		r.Say(Note, "the move put no account on the map")
+		return nil
+	}
+	v, err := in.readMap(r)
+	if err != nil {
+		r.Say(Warn, "the panel does not answer: account "+c.Account+" of contour "+c.Contour+" stays on the map")
+		r.Remind("Delete account " + c.Account + " of contour " + c.Contour + " on the panel's screens: its home is gone.")
+		return nil
+	}
+	var a *mapAccount
+	if p := v.named(c.Contour); p != nil {
+		a = p.account(c.Agent, c.Account)
+	}
+	if a == nil {
+		r.Say(Pass, "account "+c.Account+" · off the map already")
+		return nil
+	}
+	if err := in.call(r, http.MethodDelete, "/api/accounts/"+strconv.Itoa(a.ID), nil, nil); err != nil {
+		return mapFailed("account "+c.Account+" was not taken off the map", err, "")
+	}
+	r.Say(Pass, "account "+c.Account+" of contour "+c.Contour+" off the map, with its bindings")
+	return nil
+}
+
+// contourHostBack gives host.env back: the copy, byte for byte, when the
+// file is as the move left it; else the home goes back into each list at its
+// place, and the rest stays as it is now.
+func (in *Install) contourHostBack(r *Run, c *contourMove) error {
+	for _, e := range in.contourLines(c, Rewrote) {
+		if e.Target != in.hostEnvPath() {
+			continue
+		}
+		raw, err := os.ReadFile(e.Target)
+		if err != nil {
+			return err
+		}
+		if sha(raw) == metaValue(e.Meta, "sha") {
+			if err := undoRewrote(r, e); err != nil {
+				return err
+			}
+			r.Say(Pass, in.short(e.Target)+" as it was")
+			continue
+		}
+		orig, err := os.ReadFile(metaValue(e.Meta, "orig"))
+		if err != nil {
+			return fmt.Errorf("the copy of %s is gone: %w", e.Target, err)
+		}
+		out, keys := relist(raw, orig, c.Old, in.home())
+		if len(keys) == 0 {
+			continue
+		}
+		st, err := os.Stat(e.Target)
+		if err != nil {
+			return err
+		}
+		if err := writeFile(e.Target, out, st.Mode().Perm()); err != nil {
+			return err
+		}
+		r.Say(Pass, in.short(e.Target)+" changed since the move: "+in.short(c.Old)+" is back in "+strings.Join(keys, ", ")+", the rest as it is now")
+	}
+	return nil
+}
+
+// contourWireBack gives back the files of shared/ the move wired, each
+// while it holds what the move wrote: a file the agent or a person changed
+// since keeps the change, and the panel's entries the move added with it.
+func (in *Install) contourWireBack(r *Run, c *contourMove) error {
+	for _, e := range in.contourLines(c, Rewrote) {
+		if e.Target == in.hostEnvPath() {
+			continue
+		}
+		raw, err := os.ReadFile(e.Target)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err != nil || sha(raw) != metaValue(e.Meta, "sha") {
+			r.Say(Note, in.short(e.Target)+" changed since the move: it stays as it is, with what the move wired into it")
+			continue
+		}
+		if err := undoRewrote(r, e); err != nil {
+			return err
+		}
+		r.Say(Pass, in.short(e.Target)+" as it was")
+	}
+	return nil
+}
+
+// contourMoveBack takes the home of the account back into shared/ and
+// shared/ back to the old place, then the directories the move made, as far
+// as nothing else lives in them.
+func (in *Install) contourMoveBack(r *Run, c *contourMove) error {
+	if there(c.home()) {
+		returned, err := c.Of.Release(c.Account)
+		if err != nil {
+			return fmt.Errorf("the home of account %s did not go back into %s: %w", c.Account, in.short(c.Of.Shared()), err)
+		}
+		if len(returned) > 0 {
+			r.Say(Pass, strings.Join(returned, ", ")+" back in "+in.short(c.Of.Shared()))
+		}
+	}
+	if linked(c.Old, c.home()) {
+		if err := os.Remove(c.Old); err != nil {
+			return err
+		}
+	}
+	if there(c.Of.Shared()) {
+		if there(c.Old) {
+			return &Failed{Diagnosis: in.short(c.Old) + " is there again, and " + in.short(c.Of.Shared()) + " stays where it is",
+				Fix: []string{"Move " + in.short(c.Old) + " away, then ./install.sh contour rollback " + in.short(c.Old) + " again."}}
+		}
+		if err := rename(c.Of.Shared(), c.Old); err != nil {
+			return fmt.Errorf("%s did not move back to %s: %w", c.Of.Shared(), c.Old, err)
+		}
+	}
+	for _, p := range []string{filepath.Join(c.Of.Dir, ".guard.lock"), filepath.Join(c.Of.Dir, "accounts"),
+		c.Of.Detached(c.Account), filepath.Join(c.Of.Dir, "detached")} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
+			return err
+		}
+	}
+	dirs := in.contourLines(c, Dir)
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := undoDir(r, dirs[i]); err != nil {
+			return err
+		}
+	}
+	r.Say(Pass, in.short(c.Old)+" back in its place")
+	return nil
+}
+
+// livesOn names the processes that work on one of dirs: whose environment
+// points claude's configuration or codex's home into one, or that hold a file
+// open under one. A process whose files cannot be read is another user's and
+// is not counted, nor is the installer itself.
+func livesOn(dirs []string) []string {
+	var under []string
+	for _, d := range dirs {
+		under = append(under, d)
+		if real, err := filepath.EvalSymlinks(d); err == nil && real != d {
+			under = append(under, real)
+		}
+	}
+	in := func(p string) bool {
+		return slices.ContainsFunc(under, func(d string) bool { return withinRoot(d, p) })
+	}
+	entries, _ := os.ReadDir(procRoot)
+	var out []string
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		dir := filepath.Join(procRoot, e.Name())
+		why := ""
+		raw, _ := os.ReadFile(filepath.Join(dir, "environ"))
+		for _, kv := range strings.Split(string(raw), "\x00") {
+			key, v, _ := strings.Cut(kv, "=")
+			if (key != "CLAUDE_CONFIG_DIR" && key != "CODEX_HOME") || !filepath.IsAbs(v) {
+				continue
+			}
+			real, err := filepath.EvalSymlinks(v)
+			if in(filepath.Clean(v)) || (err == nil && in(real)) {
+				why = kv
+				break
+			}
+		}
+		if why == "" {
+			fds, _ := os.ReadDir(filepath.Join(dir, "fd"))
+			for _, fd := range fds {
+				if to, err := os.Readlink(filepath.Join(dir, "fd", fd.Name())); err == nil && filepath.IsAbs(to) && in(to) {
+					why = to + " open"
+					break
+				}
+			}
+		}
+		if why != "" {
+			comm, _ := os.ReadFile(filepath.Join(dir, "comm"))
+			out = append(out, fmt.Sprintf("pid %d %s, %s", pid, strings.TrimSpace(string(comm)), why))
+		}
+	}
+	return out
+}
+
+// sameDevice tells whether dir lies on the file system of path, or would: a
+// dir not there yet is where its nearest parent is.
+func sameDevice(path, dir string) bool {
+	for !there(dir) && dir != filepath.Dir(dir) {
+		dir = filepath.Dir(dir)
+	}
+	a, errA := os.Stat(path)
+	b, errB := os.Stat(dir)
+	if errA != nil || errB != nil {
+		return false
+	}
+	sa, okA := a.Sys().(*syscall.Stat_t)
+	sb, okB := b.Sys().(*syscall.Stat_t)
+	return okA && okB && sa.Dev == sb.Dev
+}
+
+// escapingLinks are the links under dir whose relative target leads out of
+// it: in another place they would lead somewhere else.
+func escapingLinks(dir string) []string {
+	var out []string
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		to, err := os.Readlink(p)
+		if err == nil && !filepath.IsAbs(to) && !withinRoot(dir, filepath.Join(filepath.Dir(p), to)) {
+			out = append(out, p)
+		}
+		return nil
+	})
+	return out
+}

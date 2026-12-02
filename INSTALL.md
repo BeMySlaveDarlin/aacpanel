@@ -627,9 +627,12 @@ and the report names it. A root without `contours/`, or one that stays anyway,
 asks nothing about it. A `contours/` that stays loses the panel with the
 wiring of the agents: its hooks, status line and rules out of
 `shared/settings.json`, its hooks, their trust and its server out of codex's
-`shared/hooks.json` and `config.toml`, and `claude mcp remove aacpanel` in every
-home of claude, the rest of each file as you left it — a session of a contour
-left would otherwise run the hooks of an executor that is gone. A
+`shared/hooks.json` and `config.toml`, and `claude mcp remove aacpanel` of
+claude's own program in every home of claude, the rest of each file as you left
+it — a session of a contour left would otherwise run the hooks of an executor
+that is gone. A home moved into a contour with `./install.sh contour` loses
+the panel the same way, once, and its old place stays a link into the kept
+contour; the contours deleted take those links with them. A
 `settings.json` the installer wrote and
 nobody touched since goes back byte for byte; one changed since loses the
 panel's lines and keeps the rest. The data stays unless you choose it, and data
@@ -643,7 +646,7 @@ goes only after you type the host name:
 | `--purge-files` | the files a phone sent to sessions |
 | `--purge-exec` | the executor's and the stream's state: the guards of the map, the checklists, the answers to permissions |
 | `--purge-data` | all of the above |
-| `--purge-contours` | `contours/` of the panel's configuration: the sign-ins, transcripts and memory of the accounts of the working contours; `--purge-data` leaves it |
+| `--purge-contours` | `contours/` of the panel's configuration: the sign-ins, transcripts and memory of the accounts of the working contours, and the links at the old places of the homes moved there; `--purge-data` leaves it |
 
 `--yes` removes without the question, and with it the `--purge` flags need no
 host name typed. A `--purge` flag on the command line answers the questions
@@ -693,6 +696,64 @@ outside `~/.config/aacpanel`, stays where it is, and nothing that names it
 changes. Uninstall in the middle of a move takes `~/.aacpanel` and the links
 away with the rest. An install that began in `~/.aacpanel` has nothing to
 move.
+
+## Moving a contour's home into ~/.aacpanel
+
+A working contour keeps a home per account in `~/.aacpanel/contours/`. A
+contour that runs from a directory of its own — a claude configuration
+directory such as `~/.claude-work`, a codex home such as
+`~/.codex-profiles/work`, listed in host.env or in the wrapper's registry —
+moves there one home at a time, and its sign-in becomes the contour's first
+account. The personal contour, `~/.claude` and `~/.codex`, stays where it is,
+and the panel's configuration has to be in `~/.aacpanel` first: `./install.sh
+migrate`.
+
+1. `./install.sh contour plan <home>` — the agent and the contour of the home,
+   the map's contour of it when the panel answers; where it goes; what the
+   first account keeps of its own — claude's sign-in, `.claude.json`, its
+   policies and `backups/`, codex's `auth.json` and the daemon's socket; what
+   host.env lists it under, whether the wrapper's registry names it, what
+   restarts, and what stops the move now. It changes nothing.
+2. Close the sessions on the home. The panel runs a daemon of its own on a
+   codex home: `systemctl --user stop aacpanel-exec` stops it, and apply
+   starts the executor again.
+3. `./install.sh contour apply <home>` — asks the name of the first account,
+   the contour's name suggested; `--account <name>` answers without a
+   terminal. It refuses, changing nothing, while a process names the home in
+   `CLAUDE_CONFIG_DIR` or `CODEX_HOME` or holds a file of it open, when the
+   home and `~/.aacpanel` are on different file systems — the home moves by
+   rename, never by a copy —, when a relative link in it leads out of it, and
+   when the contour has homes of that agent already. Then it renames the home
+   to `contours/<contour>/<agent>/shared`, moves the account's own entries
+   into `accounts/<account>/` and links every other one from there, and leaves
+   a link to the account's home at the old place: a start by hand, a wrapper,
+   and another codex home whose `auth.json` is a link into this one go on
+   working. It takes the home out of `AACP_CLAUDE_HOME` or `AACP_CODEX_HOMES`
+   of host.env, a copy kept first, wires the panel into `shared/`, restarts
+   the executor and the collector — one sudo, as at install — and puts the
+   account on the map, bound at the contour, through the local listener. A
+   panel that does not answer leaves the map to `verify`. Every change is in
+   the manifest first, and a run that stopped goes on from where it stopped.
+4. If the plan named the wrapper's registry, its owner points the registry at
+   the account's home: the installer does not touch it, and while it names the
+   old place the panel finds the home twice.
+5. `./install.sh contour verify <home>` — the account signed in, its home in
+   line with `shared/`, the link at the old place, `projects/` and `sessions/`
+   read through the account's home, the wiring, host.env, and the account on
+   the map; one missing from the map is put there first.
+
+A conversation begun before the move resumes on the account: its transcript
+is the same file at the same path under the account's home.
+
+`./install.sh contour rollback <home>` moves the home back while the contour
+has no other account of the agent; with one it refuses and names it, since
+its sign-in would go with its home. It takes the account off the map, gives
+host.env and the files of `shared/` the wiring rewrote back from their copies
+— byte for byte while they hold what the move wrote; a host.env changed since
+gets the home back into its list and keeps the change —, takes the account's
+own entries back into `shared/`, renames it to the old place and restarts the
+same two. Nothing is copied either way: the conversations, the memory and the
+sign-in are the same files before, during and after the move.
 
 ## Access from outside
 
@@ -2062,11 +2123,14 @@ kit of this run and by the code of S12 and S12a: claude's
 the trust of the hooks at the path of every home of the contour — codex keys
 the trust by the path it reads `hooks.json` at, and every home reads it
 through a link of its own. Every home of claude keeps a `.claude.json` of its
-own, and gets the panel's server there as S12 gives it, with the home as
-`CLAUDE_CONFIG_DIR`. The executor wires a contour the same way when the map
-makes an account in it; this step carries a kit changed since to every
-contour at once. The person's own entries stay, and a contour wired already
-is left as it is.
+own, and gets the panel's server there by `claude mcp add` with the home as
+`CLAUDE_CONFIG_DIR` — of claude's own program, `~/.local/bin/claude`, never the
+claude S12 answers or one of PATH: a wrapper may drop `CLAUDE_CONFIG_DIR` and
+put the server into `~/.claude.json`. Without that program the step warns and
+the homes get no server until a run finds it. The executor wires a contour the
+same way when the map makes an account in it; this step carries a kit changed
+since to every contour at once. The person's own entries stay, and a contour
+wired already is left as it is.
 
 - **Done when** every `shared/` holds what the wiring of this run puts there,
   and every home of claude the panel's server of this install.

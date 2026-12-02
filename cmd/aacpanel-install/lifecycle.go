@@ -308,3 +308,68 @@ func runMigrate(args []string, e env) int {
 			return r, steps, nil
 		}})
 }
+
+// contourDone is the last line of each action of contour that went through.
+var contourDone = map[string]string{
+	"plan":     "Nothing was changed. ./install.sh contour apply <home> makes the move.",
+	"apply":    "",
+	"verify":   "The move holds. ./install.sh contour rollback <home> moves the home back while its contour has no other account.",
+	"rollback": "The home is back where it was. ./install.sh contour apply <home> moves it again.",
+}
+
+// runContour runs an action of contour on one home: its directory comes
+// after the action, before or among the flags.
+func runContour(args []string, e env) int {
+	if len(args) == 0 || !slices.Contains(install.ContourActions, args[0]) {
+		fmt.Fprintf(e.stderr, "aacpanel-install contour: takes one of %s, and the home of a contour\n", strings.Join(install.ContourActions, ", "))
+		return 2
+	}
+	action := args[0]
+	fs := flag.NewFlagSet("aacpanel-install contour "+action, flag.ContinueOnError)
+	fs.SetOutput(e.stderr)
+	plain := fs.Bool("plain", false, "plain lines, no colour and no questions")
+	account := fs.String("account", "", "the name of the first account of the contour, without the question; the contour's name is suggested")
+	var dirs []string
+	for rest := args[1:]; ; {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		dirs, rest = append(dirs, fs.Arg(0)), fs.Args()[1:]
+	}
+	if len(dirs) != 1 {
+		fmt.Fprintf(e.stderr, "%s: takes the home of one contour, a claude configuration directory or a codex home\n", fs.Name())
+		return 2
+	}
+	return view.Check(view.CheckOptions{Lines: lines(e, *plain), Title: "Contour", Done: contourDone[action],
+		Begin: func() (*install.Run, []*install.Step, error) {
+			i, r, err := kept(e)
+			if err != nil {
+				return nil, nil, err
+			}
+			dir := i.S.Facts.InstallDir
+			if _, err := os.Stat(filepath.Join(dir, install.ManifestName)); err != nil {
+				return nil, nil, install.NoManifest(i.S.Facts)
+			}
+			steps, err := i.ContourSteps(action, dirs[0])
+			if err != nil {
+				return nil, nil, err
+			}
+			if *account != "" {
+				r.Answers["--account"] = *account
+			}
+			if r.Manifest, err = install.OpenManifest(dir); err != nil {
+				return nil, nil, err
+			}
+			if r.Journal, err = install.OpenJournal(dir, "contour", time.Now()); err != nil {
+				return nil, nil, err
+			}
+			r.Again = "./install.sh contour " + action + " " + dirs[0]
+			return r, steps, nil
+		}})
+}

@@ -89,14 +89,69 @@ func NewRemoval(m Machine, f Facts, entries []Entry, cache string) *Removal {
 	return rm
 }
 
+// of are the lines of the kinds. The wiring the install put into a home
+// moved into a working contour since is the contour's to take out, through
+// shared/ and the account's home, and not of: a file written at its old
+// place would replace a link of the account's home and set it apart from
+// shared/.
 func (rm *Removal) of(kinds ...Kind) []Entry {
+	moved := rm.movedHomes()
 	var out []Entry
 	for _, e := range rm.Entries {
-		if slices.Contains(kinds, Kind(e.Kind)) {
-			out = append(out, e)
+		if !slices.Contains(kinds, Kind(e.Kind)) {
+			continue
+		}
+		if slices.Contains(homeWiring, Kind(e.Kind)) && slices.ContainsFunc(moved, func(d string) bool { return withinRoot(d, e.Target) }) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// homeWiring are the kinds of the wiring of a claude account or a codex home.
+var homeWiring = []Kind{JSON, MCP, Codex, CodexMCP}
+
+// movedHomes are the old places of the homes moved into working contours,
+// each a link into its contour since.
+func (rm *Removal) movedHomes() []string {
+	var out []string
+	for _, e := range rm.Entries {
+		if e.Kind != string(ContourMoved) {
+			continue
+		}
+		if st, err := os.Lstat(e.Target); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+			out = append(out, e.Target)
 		}
 	}
 	return out
+}
+
+// movedInto are the old places of the homes moved into the homes given.
+func (rm *Removal) movedInto(homes []string) []string {
+	var out []string
+	for _, old := range rm.movedHomes() {
+		if to, err := os.Readlink(old); err == nil && slices.Contains(homes, to) {
+			out = append(out, old)
+		}
+	}
+	return out
+}
+
+// unlinkMoved takes away the links at the old places of the homes moved into
+// the contours that go: they would lead nowhere. A link that leads anywhere
+// else is somebody's since, and stays.
+func (rm *Removal) unlinkMoved(r *Run, contours string) error {
+	for _, old := range rm.movedHomes() {
+		if to, err := os.Readlink(old); err != nil || !withinRoot(contours, to) {
+			continue
+		}
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+		r.Say(Pass, rm.short(old)+", the link of a home moved into the contours, removed with them")
+	}
+	return nil
 }
 
 func (rm *Removal) state() string         { return rm.Facts.StateDir }
@@ -286,7 +341,15 @@ func (rm *Removal) kept() []string {
 		}
 	}
 	if rm.AsksContours() {
-		out = append(out, rm.short(rm.contours())+": "+strings.ToLower(Contours.Label)+" — "+Contours.Detail)
+		line := rm.short(rm.contours()) + ": " + strings.ToLower(Contours.Label) + " — " + Contours.Detail
+		if moved := rm.movedHomes(); len(moved) > 0 {
+			var short []string
+			for _, d := range moved {
+				short = append(short, rm.short(d))
+			}
+			line += "; the links at " + strings.Join(short, ", ") + " lead into it, and go with it"
+		}
+		out = append(out, line)
 	}
 	return append(out, rm.short(rm.filesDir()), rm.short(rm.paths.State())+" and aacpanel-stream")
 }
@@ -395,6 +458,9 @@ func (rm *Removal) LastStep() *Step {
 				}
 				r.Say(Pass, rm.short(root)+": the panel's configuration removed, "+rm.short(kept)+" kept")
 			default:
+				if err := rm.unlinkMoved(r, filepath.Join(root, contourhome.Dir)); err != nil {
+					return err
+				}
 				if err := removeCache(root); err != nil {
 					return err
 				}
@@ -486,8 +552,8 @@ func (rm *Removal) contoursLeft() string {
 
 // unwireContours takes the panel out of the working contours the removal
 // leaves: out of what the accounts of each agent share, and the panel's
-// server out of every home of claude, by claude mcp remove on the home as it
-// goes from the accounts the install wired. Every session of a contour left
+// server out of every home of claude, by claude mcp remove of claude's own
+// program on the home, never a claude of PATH. Every session of a contour left
 // would otherwise run the hooks of an executor that is gone. A file that
 // does not parse keeps the panel and is named.
 func (rm *Removal) unwireContours(r *Run) error {
@@ -495,8 +561,11 @@ func (rm *Removal) unwireContours(r *Run) error {
 	if dir == "" {
 		return nil
 	}
+	claude := NativeClaude(rm.Facts.Account.Home)
 	for _, a := range contourAgents(filepath.Dir(dir)) {
-		changed, err := unwireShared(a.Agent, a.Homes)
+		// codex keyed the trust of the hooks of a home moved here by its old
+		// place as well, which a start by hand still reads them at.
+		changed, err := unwireShared(a.Agent, append(slices.Clone(a.Homes), rm.movedInto(a.Homes)...))
 		switch {
 		case err != nil:
 			r.Say(Warn, err.Error())
@@ -511,7 +580,11 @@ func (rm *Removal) unwireContours(r *Run) error {
 			if there, _ := HasServer(raw, Wiring{}); !there {
 				continue
 			}
-			_, err := r.Exec(Cmd{Argv: MCPRemove(rm.claude()), Env: []string{"CLAUDE_CONFIG_DIR=" + home}, Limit: time.Minute})
+			if !nativeThere(rm.M, claude) {
+				r.Say(Warn, "the panel's server stays in "+rm.short(filepath.Join(home, ".claude.json"))+": "+noNative(rm.short(claude)))
+				continue
+			}
+			_, err := r.Exec(Cmd{Argv: MCPRemove(claude), Env: []string{"CLAUDE_CONFIG_DIR=" + home}, Limit: time.Minute})
 			if err != nil && !gone(err, MCPGone) {
 				return fail("claude mcp remove aacpanel failed in "+rm.short(home), err)
 			}
@@ -519,17 +592,6 @@ func (rm *Removal) unwireContours(r *Run) error {
 		}
 	}
 	return nil
-}
-
-// claude is the claude uninstall runs: the one the install gave the
-// accounts the panel's server with, else claude from PATH.
-func (rm *Removal) claude() string {
-	for _, e := range rm.of(MCP) {
-		if c := metaValue(e.Meta, "claude"); c != "" {
-			return c
-		}
-	}
-	return "claude"
 }
 
 // U3: the user's units, disabled and their files and links removed as

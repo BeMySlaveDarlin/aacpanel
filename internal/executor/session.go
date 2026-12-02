@@ -10,6 +10,7 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/claudecfg"
+	"aacpanel/internal/contourhome"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/historymove"
 	"aacpanel/internal/hostcfg"
@@ -180,9 +181,17 @@ func chooseProject(target string, want *action.Project) (project, error) {
 			return project{}, fmt.Errorf("the home of account %q was not named before the start", want.Account.Name)
 		}
 		_, onAccount := registry.WorkingContour(want.ConfigDir)
+		bin := want.ClaudeBin
+		if _, agent, _, ok := contourhome.Parse(want.ConfigDir); onAccount && ok && agent == "claude" {
+			// A wrapper of the contour may set CLAUDE_CONFIG_DIR over the
+			// home: the account starts on the binary its sign-in runs.
+			if bin, err = backgroundClaude(); err != nil {
+				return project{}, fmt.Errorf("a session on the home of an account starts on the binary its sign-in runs: %w", err)
+			}
+		}
 		return project{
 			Name: want.Session, Path: path, Session: want.Session, RC: want.Session,
-			Launch: want.Launch, ClaudeBin: want.ClaudeBin, ConfigDir: want.ConfigDir,
+			Launch: want.Launch, ClaudeBin: bin, ConfigDir: want.ConfigDir,
 			// The home of an account is picked by its directory alone: a
 			// wrapper of the contour's would route the session by its own rule.
 			ConfigOverride: onAccount, Account: want.Account,

@@ -48,9 +48,49 @@ func (g *rig) workingContour(root string, w Wiring) (claude, codex contourAgent)
 	return agents[0], agents[1]
 }
 
+// nativeClaude puts claude's own program on the machine, and turns the
+// claude the install runs into a wrapper that drops CLAUDE_CONFIG_DIR for a
+// home of a working contour: given that home, it writes into the personal
+// ~/.claude.json instead, and does what it did before for any other account.
+func (g *rig) nativeClaude() string {
+	g.t.Helper()
+	native := NativeClaude(g.home)
+	g.write(native, "#!/bin/sh\n", 0o755)
+	contours := filepath.Join(g.in.paths().Root(), contourhome.Dir)
+	for _, argv := range [][]string{MCPAdd(g.in.claude(), g.in.wiring()), MCPRemove(g.in.claude())} {
+		key := Command(argv[0], argv[1:]...)
+		if _, ok := g.m.Cmds[key]; !ok {
+			g.says(argv, "")
+		}
+		was := g.m.Effects[key]
+		g.m.Effects[key] = func(c Cmd) error {
+			for _, kv := range c.Env {
+				if dir, ok := strings.CutPrefix(kv, "CLAUDE_CONFIG_DIR="); ok && withinRoot(contours, dir) {
+					return os.WriteFile(filepath.Join(g.home, ".claude.json"), []byte(`{"strayed":true}`), 0o600)
+				}
+			}
+			if was != nil {
+				return was(c)
+			}
+			return nil
+		}
+	}
+	return native
+}
+
+// strayed says the claude of the install gave or took no server of a home of
+// a working contour: the personal ~/.claude.json holds nothing of its.
+func (g *rig) strayed() {
+	g.t.Helper()
+	if raw, err := os.ReadFile(filepath.Join(g.home, ".claude.json")); err == nil && strings.Contains(string(raw), "strayed") {
+		g.t.Error("the claude of the install ran on a home of a working contour, and the server went into the personal ~/.claude.json")
+	}
+}
+
 // unwired says the contour holds nothing of the panel's and all of the
 // person's: no hook, status line, rule, trust or server in what its accounts
-// share, and claude mcp remove run on every home of claude.
+// share, and claude mcp remove of claude's own program run on every home of
+// claude, the claude of PATH nowhere.
 func (g *rig) unwired(claude, codex contourAgent) {
 	g.t.Helper()
 	settings := g.read(filepath.Join(claude.Shared(), "settings.json"))
@@ -72,10 +112,11 @@ func (g *rig) unwired(claude, codex contourAgent) {
 	}
 	var removed []string
 	for i, c := range g.m.Ran {
-		if strings.HasSuffix(c, " mcp remove aacpanel -s user") {
+		if c == strings.Join(MCPRemove(NativeClaude(g.home)), " ") {
 			removed = append(removed, strings.Join(g.m.Envs[i], " "))
 		}
 	}
+	g.strayed()
 	for _, home := range claude.Homes {
 		if !slices.Contains(removed, "CLAUDE_CONFIG_DIR="+home) {
 			g.t.Errorf("the server was not taken out of %s: claude mcp remove ran with %q", home, removed)
@@ -103,8 +144,9 @@ func TestAnUpdateWiresTheWorkingContoursAgain(t *testing.T) {
 	wasSettings := []byte(g.read(filepath.Join(claude.Shared(), "settings.json")))
 	stale := claude.Homes[0]
 	w := g.in.wiring()
-	g.says(MCPRemove(g.in.claude()), "")
-	add := MCPAdd(g.in.claude(), w)
+	native := g.nativeClaude()
+	g.says(MCPRemove(native), "")
+	add := MCPAdd(native, w)
 	g.says(add, "")
 	added, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"aacpanel": PanelServer(w)}})
 	if err != nil {
@@ -157,7 +199,8 @@ func TestAnUpdateWiresTheWorkingContoursAgain(t *testing.T) {
 			t.Errorf("the server of the run was not given to %s: claude mcp add ran with %q", home, given)
 		}
 	}
-	if remove := Command(MCPRemove(g.in.claude())[0], MCPRemove(g.in.claude())[1:]...); !slices.ContainsFunc(g.m.Given, func(c Cmd) bool {
+	g.strayed()
+	if remove := Command(MCPRemove(native)[0], MCPRemove(native)[1:]...); !slices.ContainsFunc(g.m.Given, func(c Cmd) bool {
 		return Command(c.Argv[0], c.Argv[1:]...) == remove && slices.Contains(c.Env, "CLAUDE_CONFIG_DIR="+claude.Homes[1])
 	}) {
 		t.Error("the server of another path was not taken out before the server of the run")
@@ -167,5 +210,35 @@ func TestAnUpdateWiresTheWorkingContoursAgain(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(g.read(filepath.Join(claude.Shared(), "settings.json"))), []byte("my-own-stop")) {
 		t.Error("the person's hook left shared/settings.json")
+	}
+}
+
+// Without claude's own program the homes of the accounts get no server, and
+// the step says why: a claude of PATH is not run in its place.
+func TestAHomeOfAnAccountGetsNoServerThroughPATH(t *testing.T) {
+	g := newLayoutRig(t)
+	root := g.in.paths().Root()
+	claude, _ := g.workingContour(root, g.in.wiring())
+	native := g.nativeClaude()
+	if err := os.Remove(native); err != nil {
+		t.Fatal(err)
+	}
+	for _, home := range claude.Homes {
+		g.write(filepath.Join(home, ".claude.json"), `{"mcpServers":{`+sharedServer+`}}`, 0o600)
+	}
+	lines := g.said()
+	if err := g.do(g.step("contours")); err != nil {
+		t.Fatal(err)
+	}
+	g.strayed()
+	text := strings.Join(*lines, "\n")
+	for _, home := range claude.Homes {
+		if want := "⚠ the panel's server is not given to " + g.in.f().Short(home) + ": claude's own program is not at " +
+			g.in.f().Short(native); !strings.Contains(text, want) {
+			t.Errorf("the step does not say %q:\n%s", want, text)
+		}
+	}
+	if !slices.ContainsFunc(g.r.Reminders(), func(l string) bool { return strings.Contains(l, "no panel server") }) {
+		t.Errorf("the run reminds of %v", g.r.Reminders())
 	}
 }

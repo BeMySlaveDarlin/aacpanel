@@ -743,9 +743,13 @@ func undoMoved(r *Run, e Entry) error {
 	return nil
 }
 
-// undoRewrote gives a rewritten file back byte for byte.
+// undoRewrote gives a rewritten file back byte for byte; one that was not
+// there before goes.
 func undoRewrote(_ *Run, e Entry) error {
 	orig := metaValue(e.Meta, "orig")
+	if orig == "absent" {
+		return removeIfThere(e.Target)
+	}
 	raw, err := os.ReadFile(orig)
 	if err != nil {
 		return fmt.Errorf("the copy of %s is gone: %w", e.Target, err)
