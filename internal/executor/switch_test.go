@@ -596,3 +596,30 @@ func TestSwitchToConsoleOfAConversationWithNoWordStartsAnew(t *testing.T) {
 		t.Errorf("the report %q does not say the conversation starts anew", detail)
 	}
 }
+
+// What a session picked since it started is newer than what it was started
+// with: a model and an effort picked on the stream or shown by the console lie
+// over the ones the launch brings, a start's own included, and a session that
+// picked nothing moves with the launch's.
+func TestAMoveCarriesWhatWasPickedOverTheStart(t *testing.T) {
+	start := json.RawMessage(`{"model":"sonnet","effort":"max","intent":"read the queue"}`)
+	for _, c := range []struct {
+		keep          carried
+		model, effort string
+	}{
+		{carried{Model: "claude-opus-5-5[1m]", Effort: "xhigh"}, "claude-opus-5-5[1m]", "xhigh"},
+		{carried{}, "sonnet", "max"},
+	} {
+		raw, err := switchedLaunch(start, "tmux", c.keep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var launch map[string]any
+		if err := json.Unmarshal(raw, &launch); err != nil {
+			t.Fatal(err)
+		}
+		if launch["model"] != c.model || launch["effort"] != c.effort || launch["transport"] != "tmux" {
+			t.Errorf("carrying %+v the move starts with %v, meant %s and %s", c.keep, launch, c.model, c.effort)
+		}
+	}
+}

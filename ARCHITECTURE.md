@@ -3582,8 +3582,14 @@ would know neither the account to open it in nor its launch parameters, and
 the answer names the contour, so the session can tell its person which account
 the new one spends. A model and an effort the call gives lie over the launch
 for that start alone, read for the agent it names or else the map's: claude's
-are held to what the map holds its own values to, the sandbox and the writable
-roots are codex's alone, and a restart brings claude back with the map's. The
+are held to what the map holds its own values to, and the sandbox and the
+writable roots are codex's alone. Claude's are kept under the session's name in
+`session_starts`, since the name is what a restart keeps while the
+conversation changes, and a session in tmux names no conversation at its
+start: a restart, the context cycle's reopening, a move between tmux and the
+stream, a wake and a revive lay them over the map again, and a model or an
+effort picked in the session since lies over them on a move. A new session
+under the name, or a resume someone asks for, drops them. The
 calling session names itself, and the new one is shown as its child while the
 caller is a live or sleeping session. With
 `resume` it asks for `session.resume` of a closed claude conversation instead:
