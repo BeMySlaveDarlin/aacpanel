@@ -220,6 +220,8 @@ func (codexAgent) removal(rm *Removal) []string {
 	return out
 }
 
+func (codexAgent) left(*Removal) []string { return nil }
+
 func (codexAgent) unwire(rm *Removal, r *Run) error {
 	if len(rm.of(Codex, CodexMCP)) == 0 {
 		r.Say(Note, "the manifest holds no codex settings")

@@ -47,6 +47,7 @@ var Flags = []Flag{
 	{Name: "--codex", Takes: "PATH", Help: "what starts codex"},
 	{Name: "--codex-home", Takes: "DIR", Help: "a codex home the panel watches (CODEX_HOME); again for more", Many: true},
 	{Name: "--agy", Takes: "PATH", Help: "what starts agy"},
+	{Name: "--agy-home", Takes: "DIR", Help: "a profile of agy, the HOME it runs with (~ for your own); again for more", Many: true},
 	{Name: "--kit", Takes: "PARTS|+PART,-PART", Help: "the kit: a list is the whole kit, +part and -part change the suggested one"},
 	{Name: "--ts-authkey-file", Takes: "FILE", Help: "a file holding the one-time Tailscale auth key; the key never goes on the command line"},
 	{Name: "--ts-hostname", Takes: "NAME", Help: "the node's name in the tailnet"},

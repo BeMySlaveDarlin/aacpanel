@@ -65,8 +65,10 @@ type agent interface {
 	undos() map[Kind]func(*Run, Entry) error
 	owns(e Entry) bool
 	// removal names, for the plan of uninstall, what unwire takes out of
-	// its homes.
+	// its homes, and left what it leaves there as data, each with the
+	// command that deletes it.
 	removal(rm *Removal) []string
+	left(rm *Removal) []string
 	unwire(rm *Removal, r *Run) error
 }
 
@@ -326,6 +328,9 @@ func (in *Install) offStep(a agent) *Step {
 			rm := NewRemoval(in.M, in.f(), es, "")
 			if err := a.unwire(rm, r); err != nil {
 				return err
+			}
+			for _, l := range a.left(rm) {
+				r.Remind(l)
 			}
 			if err := takeUnits(r, enabled, units); err != nil {
 				return err

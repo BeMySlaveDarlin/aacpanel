@@ -64,6 +64,9 @@ func (s *Survey) HostEnv() []Var {
 	if g, ok := s.Value("codexhomes"); ok {
 		out = append(out, Var{Key: contours.CodexHomesEnv, Value: strings.Join(split(g.Value), ":")})
 	}
+	if g, ok := s.Value("agyhomes"); ok {
+		out = append(out, Var{Key: contours.AgyHomesEnv, Value: strings.Join(split(g.Value), ":")})
+	}
 	roots := split(s.valueOr("roots", home))
 	var scan []string
 	for _, r := range roots {

@@ -231,6 +231,21 @@ func codexName(dir string) string {
 	return strings.TrimLeft(name, ".")
 }
 
+// AgyHomesEnv lists the profiles of agy, separated by colons: each the HOME
+// agy runs with, the home directory itself for the personal one.
+const AgyHomesEnv = "AACP_AGY_HOMES"
+
+// NameOfAgyHome is the name of the contour of a profile of agy, the way a
+// codex home is named: the home directory itself is the personal one, any
+// other its directory's name without the leading dot —
+// ~/.gemini-profiles/work is work.
+func NameOfAgyHome(dir, home string) string {
+	if filepath.Clean(dir) == filepath.Clean(home) {
+		return Personal
+	}
+	return strings.TrimLeft(filepath.Base(dir), ".")
+}
+
 // CodexContour names the contour of a codex home: the one it pairs with where
 // it is listed, and its own name otherwise — the contour a home of that
 // directory would stand as on its own.

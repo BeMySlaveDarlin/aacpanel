@@ -55,6 +55,7 @@ func (stubAgent) undos() map[Kind]func(*Run, Entry) error {
 	return nil
 }
 func (stubAgent) removal(*Removal) []string { return []string{"stub taken out"} }
+func (stubAgent) left(*Removal) []string    { return nil }
 func (stubAgent) unwire(_ *Removal, r *Run) error {
 	r.Say(Pass, "stub unwired")
 	return nil

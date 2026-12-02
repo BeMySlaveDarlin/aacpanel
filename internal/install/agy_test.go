@@ -405,3 +405,204 @@ func TestAgyHooksFollowTheKit(t *testing.T) {
 		t.Error("a group of another shape is edited")
 	}
 }
+
+// TestAgyProfilesAreAskedAndWritten: the profiles of agy are asked with agy
+// — the home itself and every profile ~/.gemini-profiles holds, or the ones
+// host.env lists — and the answer goes into host.env, joined by colons.
+func TestAgyProfilesAreAskedAndWritten(t *testing.T) {
+	g := agyRig(t, answer("--agents", "agy"), homeFile(".gemini-profiles/work/.gemini/config/mcp_config.json", ""))
+	work := filepath.Join(g.home, ".gemini-profiles", "work")
+	if v, _ := g.in.S.Value("agyhomes"); v.Value != g.home+","+work {
+		t.Errorf("the profiles are %q, want the home and %s", v.Value, work)
+	}
+	if want := (Var{Key: "AACP_AGY_HOMES", Value: g.home + ":" + work}); !slices.Contains(g.in.S.HostEnv(), want) {
+		t.Errorf("host.env does not carry %v: %v", want, g.in.S.HostEnv())
+	}
+	g.in.S.was.host = map[string]string{"AACP_AGY_HOMES": "~:/srv/agy-lab"}
+	if q := find(t, g.in.S, BlockY, "agyhomes"); q.Default != g.home+",/srv/agy-lab" || q.Flag != "--agy-home" {
+		t.Errorf("over an earlier install the profiles suggested are %q", q.Default)
+	}
+
+	flagged := agyRig(t, answer("--agents", "agy"), answer("--agy-home", "~/.gemini-profiles/lab"))
+	lab := filepath.Join(flagged.home, ".gemini-profiles", "lab")
+	if v, _ := flagged.in.S.Value("agyhomes"); v.Value != lab || !slices.Equal(flagged.in.S.agyHomes(), []string{lab}) {
+		t.Errorf("the profiles of the flag are %q", v.Value)
+	}
+	if plan := planText(flagged.in.S); !strings.Contains(plan, "the profile ~/.gemini-profiles/lab, a shadow of your home") {
+		t.Errorf("the plan does not say the profile is made:\n%s", plan)
+	}
+}
+
+// profileRig is a run serving codex and agy, each with a home of its own
+// and one of the contour work; the profile of work is not there yet.
+func profileRig(t *testing.T) (*rig, string) {
+	t.Helper()
+	g := agyRig(t, answer("--agents", "codex,agy"), answer("--codex", "/usr/bin/codex"),
+		answer("--codex-home", "~/.codex,~/.codex-profiles/work"), answer("--agy-home", "~,~/.gemini-profiles/work"),
+		homeFile(".codex/config.toml", ""), homeFile(".gitconfig", "[user]\n"), homeFile(".config/antigravity/credential-user-scope", "scope"),
+		homeFile(".gemini/config/mcp_config.json", ""))
+	return g, filepath.Join(g.home, ".gemini-profiles", "work")
+}
+
+// wiredIn tells which of agy's files of a profile hold the panel's part.
+func wiredIn(g *rig, profile string) []string {
+	var out []string
+	for _, tr := range agyTraces(g.m, profile) {
+		out = append(out, string(tr.kind))
+	}
+	return out
+}
+
+// TestAgyWiresEveryProfile: a profile that is not there is made a shadow of
+// the home — links to the home's entries, the sign-in mark in ~/.config
+// reached through them, a .gemini of its own — and on record; the panel's
+// server, rules and hooks go into the profile and into the home alike. Each
+// profile is the contour of its name, one with the codex home of that name,
+// and a link of the check. A second run changes nothing.
+func TestAgyWiresEveryProfile(t *testing.T) {
+	g, work := profileRig(t)
+	if want := (Var{Key: "AACP_AGY_HOMES", Value: g.home + ":" + work}); !slices.Contains(g.in.S.HostEnv(), want) {
+		t.Errorf("host.env does not carry %v", want)
+	}
+	if err := g.do(g.step("agy")); err != nil {
+		t.Fatal(err)
+	}
+	all := []string{"agymcp", "agyallow", "agyhooks"}
+	for _, p := range []string{g.home, work} {
+		if got := wiredIn(g, p); !slices.Equal(got, all) {
+			t.Errorf("%s holds %q of the panel", p, got)
+		}
+	}
+	if !slices.Contains(g.lines(), "agyprofile "+work+" created") {
+		t.Errorf("the profile made is not on record: %q", g.lines())
+	}
+	if to, err := os.Readlink(filepath.Join(work, ".gitconfig")); err != nil || to != filepath.Join(g.home, ".gitconfig") {
+		t.Errorf("the profile's .gitconfig leads to %q (%v)", to, err)
+	}
+	if g.read(filepath.Join(work, ".config", "antigravity", "credential-user-scope")) != "scope" {
+		t.Error("agy in the profile does not see its sign-in mark")
+	}
+	if st, err := os.Lstat(agyHome(work)); err != nil || !st.IsDir() {
+		t.Errorf("the profile's .gemini is %v (%v), want a directory of its own", st.Mode(), err)
+	}
+	if _, err := os.Lstat(filepath.Join(work, ".gemini-profiles")); !os.IsNotExist(err) {
+		t.Errorf("the profile links to the profiles: %v", err)
+	}
+
+	c := g.in.S.mapContours()
+	if len(c) != 2 || c[0].Name != "personal" || c[1].Name != "work" || c[1].Dir != filepath.Join(g.home, ".codex-profiles", "work") {
+		t.Errorf("the contours of codex and agy are %+v", c)
+	}
+	alone := (agyAgent{}).contours(g.in.S)
+	if len(alone) != 2 || alone[0] != (contour{Dir: agyHome(g.home), Name: "personal"}) || alone[1] != (contour{Dir: agyHome(work), Name: "work"}) {
+		t.Errorf("the contours of agy's profiles are %+v", alone)
+	}
+
+	links := (agyAgent{}).links(g.in, g.r)
+	if len(links) != 5 || links[2] != pass("agy profile ~/.gemini-profiles/work: a shadow of the home") ||
+		slices.ContainsFunc(links, func(l chainLink) bool { return l.mark != Pass }) {
+		t.Errorf("the check of two profiles says %+v", links)
+	}
+
+	lines := len(g.lines())
+	if !g.already(g.step("agy")) || len(g.lines()) != lines {
+		t.Errorf("a second run changed the profiles: %q", g.lines())
+	}
+}
+
+// TestAgyTidiesAProfileTheHomeMovedFrom: an entry gone from the home leaves
+// a link to nothing in the profile; the check says so, and the next run
+// takes the link out and links what is new.
+func TestAgyTidiesAProfileTheHomeMovedFrom(t *testing.T) {
+	g, work := profileRig(t)
+	if err := g.do(g.step("agy")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(g.home, ".gitconfig")); err != nil {
+		t.Fatal(err)
+	}
+	g.write(filepath.Join(g.home, ".bashrc"), "export X=1\n", 0o644)
+	links := (agyAgent{}).links(g.in, g.r)
+	if want := "agy profile ~/.gemini-profiles/work links to what left the home: .gitconfig"; !slices.ContainsFunc(links, func(l chainLink) bool {
+		return l.mark == Stop && l.text == want
+	}) {
+		t.Errorf("the check says %+v, want %q", links, want)
+	}
+	if g.already(g.step("agy")) {
+		t.Fatal("a profile out of line with the home is done")
+	}
+	if _, err := os.Lstat(filepath.Join(work, ".gitconfig")); !os.IsNotExist(err) {
+		t.Errorf("the link to what left the home stays: %v", err)
+	}
+	if to, err := os.Readlink(filepath.Join(work, ".bashrc")); err != nil || to != filepath.Join(g.home, ".bashrc") {
+		t.Errorf("what is new in the home is not linked: %q (%v)", to, err)
+	}
+}
+
+// TestUninstallLeavesTheAgyProfiles: uninstall takes the panel out of every
+// profile and leaves the profile it made whole — its links and its .gemini
+// with the conversations agy keeps there — naming it with the command that
+// deletes it; the home is no profile to name.
+func TestUninstallLeavesTheAgyProfiles(t *testing.T) {
+	g, work := profileRig(t)
+	if err := g.do(g.step("agy")); err != nil {
+		t.Fatal(err)
+	}
+	talk := filepath.Join(agyHome(work), "antigravity-cli", "conversations", "c1.pb")
+	g.write(talk, "conversation", 0o600)
+	es, err := ReadManifest(g.r.Manifest.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rm := NewRemoval(g.m, g.in.f(), es, "")
+	if err := g.do(rm.Steps()[0]); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{g.home, work} {
+		if got := wiredIn(g, p); len(got) > 0 {
+			t.Errorf("after uninstall %s holds %q of the panel", p, got)
+		}
+	}
+	if g.read(talk) != "conversation" {
+		t.Error("the profile's conversation went")
+	}
+	if _, err := os.Readlink(filepath.Join(work, ".gitconfig")); err != nil {
+		t.Errorf("the profile's links went: %v", err)
+	}
+	want := "the agy profile ~/.gemini-profiles/work, its conversations in .gemini with it: rm -r ~/.gemini-profiles/work"
+	left := rm.Left()
+	if !slices.Contains(left, want) || slices.ContainsFunc(left, func(l string) bool { return strings.Contains(l, "the agy profile ~,") }) {
+		t.Errorf("uninstall leaves\n%s\nwant %q", strings.Join(left, "\n"), want)
+	}
+	if plan := strings.Join(planTexts(rm.Plan()), "\n"); !strings.Contains(plan, want) {
+		t.Errorf("the plan of uninstall does not name the profile:\n%s", plan)
+	}
+}
+
+// TestAgyTakenOffLeavesItsProfiles: taking agy off takes the panel out of
+// every profile, leaves the profile it made as uninstall does, and says so
+// at the end of the run.
+func TestAgyTakenOffLeavesItsProfiles(t *testing.T) {
+	g, work := profileRig(t)
+	if err := g.do(g.step("agy")); err != nil {
+		t.Fatal(err)
+	}
+	g.in.S.Set(find(t, g.in.S, BlockG, "agents"), "codex", "you")
+	if err := g.do(g.step("agy-off")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{g.home, work} {
+		if got := wiredIn(g, p); len(got) > 0 {
+			t.Errorf("taken off, %s holds %q of the panel", p, got)
+		}
+	}
+	if st, err := os.Lstat(agyHome(work)); err != nil || !st.IsDir() {
+		t.Errorf("taken off, the profile's .gemini is %v", err)
+	}
+	if want := "the agy profile ~/.gemini-profiles/work, its conversations in .gemini with it: rm -r ~/.gemini-profiles/work"; !slices.Contains(g.r.Reminders(), want) {
+		t.Errorf("the run ends with %q, want %q", g.r.Reminders(), want)
+	}
+	if slices.ContainsFunc(g.lines(), func(l string) bool { return strings.HasPrefix(l, "agy") }) {
+		t.Errorf("agy is still on record: %q", g.lines())
+	}
+}

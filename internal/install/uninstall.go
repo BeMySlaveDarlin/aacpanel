@@ -228,6 +228,9 @@ func (rm *Removal) Plan() []PlanRow {
 	for _, e := range rm.of(Pkg) {
 		never = append(never, pkgName(e))
 	}
+	for _, a := range agents {
+		never = append(never, a.left(rm)...)
+	}
 	for _, e := range rm.of(Group) {
 		never = append(never, "the group "+e.Target)
 	}
@@ -660,6 +663,9 @@ func (rm *Removal) Left() []string {
 	}
 	for _, e := range rm.of(Pkg) {
 		out = append(out, pkgName(e)+": "+pkgRemove(e))
+	}
+	for _, a := range agents {
+		out = append(out, a.left(rm)...)
 	}
 	for _, e := range rm.of(Group) {
 		group, user, _ := strings.Cut(e.Target, " ")

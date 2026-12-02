@@ -195,6 +195,8 @@ func (claudeAgent) undos() map[Kind]func(*Run, Entry) error {
 
 func (claudeAgent) owns(e Entry) bool { return Kind(e.Kind) == JSON || Kind(e.Kind) == MCP }
 
+func (claudeAgent) left(*Removal) []string { return nil }
+
 func (claudeAgent) removal(rm *Removal) []string {
 	var out []string
 	for _, e := range rm.of(JSON) {
