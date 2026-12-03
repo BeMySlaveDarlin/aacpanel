@@ -2,12 +2,18 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"aacpanel/internal/stream"
 )
 
 // How long a daemon told to stop has to go, and how often it is looked at.
@@ -21,23 +27,57 @@ var (
 var procRoot = "/proc"
 
 // BusyError is a daemon left running because it holds threads: a stop would
-// cut their turns and the terminals that resume them.
+// cut their turns and the terminals that resume them. Threads are those of
+// live sessions of the panel, by the names it gives them; Closed are those no
+// session of the panel holds — closed a moment ago, as a rule — which the
+// daemon unloads by itself a few minutes after their last client leaves.
 type BusyError struct {
-	Home    string
-	Threads []string
+	Home            string
+	Threads, Closed []string
 }
 
 func (e *BusyError) Error() string {
-	return fmt.Sprintf("the codex daemon of %s holds the threads %s: close them first", e.Home, strings.Join(e.Threads, ", "))
+	closed := ""
+	if len(e.Closed) > 0 {
+		closed = strings.Join(e.Closed, ", ") + ", held by no session of the panel, which it lets go within a few minutes"
+	}
+	if len(e.Threads) == 0 {
+		return fmt.Sprintf("the codex daemon of %s still holds %s: try again then", e.Home, closed)
+	}
+	if closed != "" {
+		closed = "; and " + closed
+	}
+	return fmt.Sprintf("the codex daemon of %s holds the sessions %s: close them first%s", e.Home, strings.Join(e.Threads, ", "), closed)
+}
+
+// LeftError is a stop after which processes of codex stay on the home: a
+// daemon that did not go, or an updater that did not take its signal.
+type LeftError struct {
+	Home              string
+	Daemons, Updaters []int
+	Wait              time.Duration
+}
+
+func (e *LeftError) Error() string {
+	var what []string
+	for _, pid := range e.Daemons {
+		what = append(what, strconv.Itoa(pid)+" (the daemon)")
+	}
+	for _, pid := range e.Updaters {
+		what = append(what, strconv.Itoa(pid)+" (its updater)")
+	}
+	return fmt.Sprintf("processes of the codex daemon of %s are still there %s after the stop: %s", e.Home, e.Wait, strings.Join(what, ", "))
 }
 
 // StopDaemon stops the daemon of a codex home the way codex stops it —
 // `program app-server daemon stop` with CODEX_HOME naming the home — and
 // waits until it is gone: its socket takes no connection and no process of
-// it is left. The daemon runs in a unit of its own, so nothing else stops it:
-// not the executor's stop, not the end of the session that started it. A
-// daemon that holds a thread loaded is left running, as a *BusyError naming
-// the threads. A home with no daemon is nothing to do.
+// it is left, its updater among them. The daemon runs in a unit of its own,
+// so nothing else stops it: not the executor's stop, not the end of the
+// session that started it. A daemon that holds a thread loaded is left
+// running, as a *BusyError naming the threads; processes left after the
+// wait are a *LeftError. A home with no daemon has only an updater left over
+// to stop, if any; the program is not called for it.
 func StopDaemon(ctx context.Context, program, home string) error {
 	if !Running(home) {
 		return waitGone(ctx, home)
@@ -47,11 +87,15 @@ func StopDaemon(ctx context.Context, program, home string) error {
 		return fmt.Errorf("the codex daemon of %s does not say what it holds: %w", home, err)
 	}
 	if len(threads) > 0 {
-		names := make([]string, len(threads))
-		for i, id := range threads {
-			names[i] = SessionName(id)
+		busy := &BusyError{Home: home}
+		for _, id := range threads {
+			if heldByPanel(id) {
+				busy.Threads = append(busy.Threads, SessionName(id))
+			} else {
+				busy.Closed = append(busy.Closed, SessionName(id))
+			}
 		}
-		return &BusyError{Home: home, Threads: names}
+		return busy
 	}
 	cmd := exec.CommandContext(ctx, program, "app-server", "daemon", "stop")
 	cmd.Env = append(os.Environ(), "CODEX_HOME="+home)
@@ -81,18 +125,50 @@ func LoadedThreads(ctx context.Context, home string) ([]string, error) {
 	return loaded(ctx, c)
 }
 
+// heldByPanel tells whether a live session of the panel holds the thread:
+// the link writes a state file for each, and takes it out at a close.
+func heldByPanel(threadID string) bool {
+	_, err := os.Stat(stream.StatePath(threadID))
+	return err == nil
+}
+
+// Stopped tells whether nothing of codex runs for the home: no daemon takes a
+// connection, and no process of a daemon or of its updater is left.
+func Stopped(home string) bool {
+	if Running(home) {
+		return false
+	}
+	daemons, updaters := homeProcs(home)
+	return len(daemons)+len(updaters) == 0
+}
+
 // waitGone waits for the daemon of the home to go: its socket refused and
 // no process of it left. A daemon lets go of its socket before its process
-// ends, and a process still there keeps the files of the home open.
+// ends, and a process still there keeps the files of the home open. The
+// updater `daemon start` sets beside the daemon outlives its stop, waiting
+// for a daemon to come back; with the home stopped none comes, and it is
+// told to go once the daemon is gone. The next start sets a new one.
 func waitGone(ctx context.Context, home string) error {
 	deadline := time.Now().Add(stopWait)
+	told := map[int]bool{}
 	for {
-		pids := daemonPids(home)
-		if !Running(home) && len(pids) == 0 {
-			return nil
+		running := Running(home)
+		daemons, updaters := homeProcs(home)
+		if !running && len(daemons) == 0 {
+			if len(updaters) == 0 {
+				return nil
+			}
+			for _, pid := range updaters {
+				if !told[pid] {
+					told[pid] = true
+					if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+						return fmt.Errorf("the updater %d of the codex daemon of %s: %w", pid, home, err)
+					}
+				}
+			}
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the codex daemon of %s is still there %s after the stop (pids %v)", home, stopWait, pids)
+			return &LeftError{Home: home, Daemons: daemons, Updaters: updaters, Wait: stopWait}
 		}
 		select {
 		case <-ctx.Done():
@@ -102,23 +178,28 @@ func waitGone(ctx context.Context, home string) error {
 	}
 }
 
-// daemonPids are the processes of the daemon of the home: an app-server
-// whose CODEX_HOME is the home, by the path or by where it really lies. A
-// process whose environment cannot be read is another user's.
-func daemonPids(home string) []string {
+// homeProcs are the processes codex runs for the home: its daemons and their
+// updaters, each an app-server whose CODEX_HOME is the home, by the path or
+// by where it really lies. A process whose environment cannot be read is
+// another user's.
+func homeProcs(home string) (daemons, updaters []int) {
 	real, err := filepath.EvalSymlinks(home)
 	if err != nil {
 		real = filepath.Clean(home)
 	}
 	entries, _ := os.ReadDir(procRoot)
-	var out []string
 	for _, e := range entries {
-		if strings.Trim(e.Name(), "0123456789") != "" || e.Name() == fmt.Sprint(os.Getpid()) {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == os.Getpid() {
 			continue
 		}
 		dir := filepath.Join(procRoot, e.Name())
 		cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline"))
-		if err != nil || !strings.Contains(string(cmdline), "app-server") {
+		if err != nil {
+			continue
+		}
+		updater, ok := appServer(strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00"))
+		if !ok {
 			continue
 		}
 		env, err := os.ReadFile(filepath.Join(dir, "environ"))
@@ -132,10 +213,25 @@ func daemonPids(home string) []string {
 			}
 			to, err := filepath.EvalSymlinks(v)
 			if filepath.Clean(v) == filepath.Clean(home) || (err == nil && to == real) {
-				out = append(out, e.Name())
+				if updater {
+					updaters = append(updaters, pid)
+				} else {
+					daemons = append(daemons, pid)
+				}
 			}
 			break
 		}
 	}
-	return out
+	return daemons, updaters
+}
+
+// appServer reads the arguments of a process as codex's app-server: the
+// updater runs `codex app-server daemon pid-update-loop`, a daemon any other
+// `codex app-server`. A process of anything else — a shell whose command
+// names the app-server — is neither.
+func appServer(args []string) (updater, ok bool) {
+	if len(args) < 2 || !strings.HasPrefix(filepath.Base(args[0]), "codex") || args[1] != "app-server" {
+		return false, false
+	}
+	return slices.Contains(args[2:], "pid-update-loop"), true
 }

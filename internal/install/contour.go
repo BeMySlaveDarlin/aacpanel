@@ -286,28 +286,56 @@ func (in *Install) blockedFix(c *contourMove, action string) []string {
 // stopCodexDaemon stops the daemon of a codex home before a move touches the
 // home, with the codex program the install runs: the daemon lives in a unit
 // of its own, so neither a stop of the executor nor the end of the session
-// that started it ends it. A daemon that holds threads stays, and the action
-// stops with the threads named.
+// that started it ends it. The updater codex sets beside the daemon outlives
+// the daemon's stop and goes with it, or alone when only it is left. A
+// daemon that holds threads stays, and the action stops: the threads of live
+// sessions are to be closed, and those closed a moment ago to be waited out.
 func (in *Install) stopCodexDaemon(r *Run, c *contourMove, action, home string) error {
-	if !codex.Running(home) {
+	if codex.Stopped(home) {
 		return nil
 	}
+	again := "./install.sh contour " + action + " " + in.short(c.Old) + " again."
+	running := codex.Running(home)
 	program := in.S.codexCommand().Value
-	if program == "" {
+	if program == "" && running {
 		return &Failed{Diagnosis: "a codex daemon runs on " + in.short(home) + ", and no codex program is found to stop it with",
-			Fix: []string{"Stop it: CODEX_HOME=" + shellQuote(home) + " codex app-server daemon stop. Then ./install.sh contour " + action + " " +
-				in.short(c.Old) + " again."}}
+			Fix: []string{"Stop it: CODEX_HOME=" + shellQuote(home) + " codex app-server daemon stop. Then " + again}}
 	}
 	ctx, cancel := context.WithTimeout(r.context(), 2*time.Minute)
 	defer cancel()
 	err := codex.StopDaemon(ctx, program, home)
 	var busy *codex.BusyError
+	var left *codex.LeftError
 	switch {
 	case errors.As(err, &busy):
-		return &Failed{Diagnosis: in.short(c.Old) + " does not move now: the codex daemon of " + in.short(home) + " holds the threads " +
-			strings.Join(busy.Threads, ", "), Fix: in.blockedFix(c, action)}
+		var why, fix []string
+		if len(busy.Threads) > 0 {
+			why = append(why, "it holds the threads of the live sessions "+strings.Join(busy.Threads, ", "))
+			fix = append(fix, "Close the sessions "+strings.Join(busy.Threads, ", ")+", then "+again)
+		}
+		if len(busy.Closed) > 0 {
+			why = append(why, "it still holds "+strings.Join(busy.Closed, ", ")+", closed a moment ago, and lets go of them within a few minutes")
+			if len(busy.Threads) == 0 {
+				fix = append(fix, "Wait a few minutes, then "+again)
+			}
+		}
+		return &Failed{Diagnosis: in.short(c.Old) + " does not move now: the codex daemon of " + in.short(home) + " " +
+			strings.Join(why, "; "), Fix: fix}
+	case errors.As(err, &left):
+		var pids []string
+		for _, pid := range slices.Concat(left.Daemons, left.Updaters) {
+			pids = append(pids, strconv.Itoa(pid))
+		}
+		return &Failed{Diagnosis: in.short(c.Old) + " does not move now: " + left.Error(),
+			Fix: []string{"Stop them: kill " + strings.Join(pids, " ") + ". Then " + again}}
 	case err != nil:
-		return &Failed{Diagnosis: "the codex daemon of " + in.short(home) + " did not stop: " + err.Error(), Fix: in.blockedFix(c, action)}
+		return &Failed{Diagnosis: "the codex daemon of " + in.short(home) + " did not stop: " + err.Error(),
+			Fix: []string{"Stop it: CODEX_HOME=" + shellQuote(home) + " codex app-server daemon stop. Then " + again}}
+	}
+	if !running {
+		r.Say(Pass, "the updater left of the codex daemon of "+in.short(home)+" stopped")
+		r.Change("the updater of the codex daemon of " + home + " stopped")
+		return nil
 	}
 	r.Say(Pass, "the codex daemon of "+in.short(home)+" stopped")
 	r.Change("the codex daemon of " + home + " stopped")

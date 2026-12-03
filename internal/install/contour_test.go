@@ -838,6 +838,11 @@ func TestContourApplyStopsTheCodexDaemon(t *testing.T) {
 	if !errors.As(err, &f) || !strings.Contains(f.Diagnosis, codex.SessionName(thread)) {
 		t.Fatalf("apply on a daemon with a thread gave %v\n%s", err, strings.Join(said, "\n"))
 	}
+	// No session of the panel holds the thread: it was closed a moment ago,
+	// and the daemon lets it go by itself.
+	if fix := strings.Join(f.Fix, "\n"); !strings.Contains(fix, "Wait a few minutes") || strings.Contains(fix, "Close the sessions") {
+		t.Errorf("apply on a daemon with a closed thread asks %q", fix)
+	}
 	if got := stopped(); got != "" {
 		t.Errorf("a daemon with a thread was told to stop: %q", got)
 	}
@@ -851,6 +856,33 @@ func TestContourApplyStopsTheCodexDaemon(t *testing.T) {
 	}
 	if got := stopped(); got != g.codex+" app-server daemon stop" {
 		t.Errorf("codex was told to stop as %q", got)
+	}
+}
+
+// The updater codex sets beside a daemon outlives the daemon's stop and
+// waits for one that never comes back: a home with only the updater left
+// moves all the same, the updater stopped first, and that of another home
+// stays.
+func TestContourApplyStopsALeftUpdater(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	_, alive := codextest.Updater(t, g.codex)
+	_, theirs := codextest.Updater(t, t.TempDir())
+	said, err := g.contour("apply", g.codex)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	for i := 0; alive() && i < 100; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if alive() {
+		t.Error("the updater of the home outlived the move")
+	}
+	if !theirs() {
+		t.Error("the updater of another home went too")
+	}
+	if !slices.ContainsFunc(said, func(l string) bool { return strings.Contains(l, "the updater left of the codex daemon") }) {
+		t.Errorf("apply does not say it stopped the updater:\n%s", strings.Join(said, "\n"))
 	}
 }
 

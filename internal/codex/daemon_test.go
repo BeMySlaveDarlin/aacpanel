@@ -5,11 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"aacpanel/internal/codex/codextest"
+	"aacpanel/internal/stream"
 )
 
 // stopProgram is a codex whose `app-server daemon stop` writes down how it
@@ -60,17 +62,36 @@ func TestStopDaemonStopsAnIdleDaemon(t *testing.T) {
 }
 
 // A daemon that holds a thread is left running, and the refusal names the
-// thread as the panel calls it.
+// thread as the panel calls it: a thread of a live session of the panel to
+// close, and one no session holds — closed a moment ago — apart, for the
+// daemon lets it go by itself.
 func TestStopDaemonLeavesADaemonWithThreads(t *testing.T) {
 	noProcesses(t)
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	s := codextest.New(t)
-	id := "019a0000-0000-7000-8000-00000000abcd"
-	s.Add(codextest.Thread{ID: id})
+	live, closed := "019a0000-0000-7000-8000-00000000abcd", "019a0000-0000-7000-8000-00000000ef01"
+	s.Add(codextest.Thread{ID: live})
+	s.Add(codextest.Thread{ID: closed})
+	if err := os.MkdirAll(stream.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stream.StatePath(live), []byte(`{"agent":"codex"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	program, said := stopProgram(t)
 	err := StopDaemon(context.Background(), program, s.Home)
 	var busy *BusyError
-	if !errors.As(err, &busy) || len(busy.Threads) != 1 || busy.Threads[0] != SessionName(id) {
+	if !errors.As(err, &busy) || !slices.Equal(busy.Threads, []string{SessionName(live)}) ||
+		!slices.Equal(busy.Closed, []string{SessionName(closed)}) {
 		t.Fatalf("the stop gave %v", err)
+	}
+	if text := err.Error(); !strings.Contains(text, "the sessions "+SessionName(live)+": close them first") ||
+		!strings.Contains(text, SessionName(closed)+", held by no session of the panel, which it lets go within a few minutes") {
+		t.Errorf("the refusal reads %q", text)
+	}
+	alone := (&BusyError{Home: s.Home, Closed: busy.Closed}).Error()
+	if strings.Contains(alone, "close") || !strings.HasSuffix(alone, "try again then") {
+		t.Errorf("a refusal for threads no session holds reads %q", alone)
 	}
 	if _, err := os.Stat(said); err == nil {
 		t.Error("codex was told to stop a daemon that holds a thread")
@@ -111,5 +132,50 @@ func TestStopDaemonWaitsForTheProcess(t *testing.T) {
 	}
 	if err := StopDaemon(context.Background(), program, home); err == nil || !strings.Contains(err.Error(), "4321") {
 		t.Errorf("a daemon process left gave %v", err)
+	}
+}
+
+// The updater codex sets beside a daemon outlives the daemon's stop: the stop
+// takes the updater of the home along, and leaves that of another home. A
+// home whose daemon is gone already has its updater stopped all the same,
+// and codex is not called.
+func TestStopDaemonTakesTheUpdaterAlong(t *testing.T) {
+	home, other := t.TempDir(), t.TempDir()
+	codextest.Updater(t, home)
+	_, theirs := codextest.Updater(t, other)
+	program, said := stopProgram(t)
+	if Stopped(home) {
+		t.Fatal("a home with an updater left says nothing of codex runs on it")
+	}
+	if err := StopDaemon(context.Background(), program, home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(said); err == nil {
+		t.Error("codex was told to stop a daemon that is not there")
+	}
+	if !Stopped(home) {
+		t.Error("the updater of the home is still there after the stop")
+	}
+	if _, ups := homeProcs(other); len(ups) != 1 || !theirs() {
+		t.Errorf("the updater of another home went too: %v", ups)
+	}
+}
+
+// The processes of codex are told apart by their arguments: a shell whose
+// command names the app-server is none of them.
+func TestAppServerReadsTheArguments(t *testing.T) {
+	for _, c := range []struct {
+		args        []string
+		updater, ok bool
+	}{
+		{[]string{"/opt/codex/bin/codex", "app-server", "--listen", "unix://"}, false, true},
+		{[]string{"/opt/codex/bin/codex", "app-server", "daemon", "pid-update-loop"}, true, true},
+		{[]string{"grep", "app-server"}, false, false},
+		{[]string{"/bin/bash", "-c", "codex app-server daemon stop"}, false, false},
+		{[]string{"/opt/codex/bin/codex", "exec", "app-server"}, false, false},
+	} {
+		if updater, ok := appServer(c.args); updater != c.updater || ok != c.ok {
+			t.Errorf("%q reads as updater %v, app-server %v", c.args, updater, ok)
+		}
 	}
 }
