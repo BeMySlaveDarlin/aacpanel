@@ -807,5 +807,72 @@ class AccountHomes(unittest.TestCase):
         self.assertEqual(agent.session_profiles().get(UUID_B), ("work", two))
 
 
+class ChosenAgents(unittest.TestCase):
+    """The agents the install chose are the only ones whose contours, homes and limits the host lists."""
+
+    def setUp(self):
+        Contours.setUp(self)
+        import held
+        self.held = held
+        self.work = os.path.join(self.root, ".claude-work")
+        self.codex = os.path.join(self.root, ".codex")
+        self.codex_work = os.path.join(self.root, ".codex-profiles", "work")
+        panel = os.path.join(self.root, "panel")
+        self.claude_one = os.path.join(panel, "contours", "team", "claude", "accounts", "one")
+        self.codex_one = os.path.join(panel, "contours", "team", "codex", "accounts", "c1")
+        run = os.path.join(self.root, "run")
+        limits = os.path.join(run, "aacpanel-stream", "codex-limits")
+        for d in (self.work, self.codex, self.codex_work, self.claude_one, self.codex_one, limits):
+            os.makedirs(d)
+        with open(os.path.join(panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+        with open(os.path.join(limits, "personal.json"), "w", encoding="utf-8") as f:
+            json.dump({"at": int(time.time()), "contour": "personal", "codexHome": self.codex}, f)
+        environment = patch.dict(os.environ, {
+            "AACP_ROOT": panel, "XDG_RUNTIME_DIR": run,
+            contours.HOME_ENV: os.pathsep.join([self.home, self.work]),
+            contours.CODEX_ENV: os.pathsep.join([self.codex, self.codex_work]),
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_only_the_agents_chosen_have_contours_homes_and_limits(self):
+        fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "internal", "contours",
+                               "testdata", "agents.json")
+        with open(fixture, encoding="utf-8") as f:
+            cases = json.load(f)
+        for case in cases:
+            with self.subTest(case["name"]):
+                os.environ.pop(contours.AGENTS_ENV, None)
+                if case["agents"] is not None:
+                    os.environ[contours.AGENTS_ENV] = case["agents"]
+                serves = case["serves"]
+                for name in ("claude", "codex", "agy"):
+                    self.assertEqual(contours.served(name), name in serves, name)
+
+                claude, codex = "claude" in serves, "codex" in serves
+                self.assertEqual([d for _, d in contours.profiles()], [self.home, self.work] if claude else [],
+                                 "the claude contours, the personal one among them")
+                self.assertEqual(contours.config_dirs(), [self.home, self.work, self.claude_one] if claude else [])
+                self.assertEqual(contours.account_homes("claude"), [("team", self.claude_one)] if claude else [])
+
+                paired = "claude-work" if claude else "work"
+                homes = [("personal", self.codex), (paired, self.codex_work), ("team", self.codex_one)]
+                self.assertEqual(contours.codex_homes(), homes if codex else [])
+                self.assertEqual(contours.account_homes("codex"), [("team", self.codex_one)] if codex else [])
+                self.assertEqual([d["contour"] for d in self.held.codex_limits()], ["personal"] if codex else [],
+                                 "the codex limits the executor's links left behind")
+                self.assertEqual(contours.account_homes("agy"), [], "agy keeps no accounts in a working contour")
+
+                rows = [(r["name"], r.get("configDir"), r.get("codexHome")) for r in contours.described()]
+                if claude:
+                    want = [("personal", self.home, self.codex if codex else None),
+                            ("claude-work", self.work, self.codex_work if codex else None)]
+                else:
+                    want = [("personal", None, self.codex), ("work", None, self.codex_work)] if codex else []
+                self.assertEqual(rows, want, "the profiles of the snapshot: a contour of codex alone carries "
+                                             "its home, and nothing of claude's")
+
+
 if __name__ == "__main__":
     unittest.main()

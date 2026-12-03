@@ -77,6 +77,18 @@ func (e *Executor) Open(ctx context.Context, req action.Request) (string, string
 	return e.sessionOpen(ctx, req)
 }
 
+// served refuses a start of an agent the install left out of the host's
+// agents: a project of the map, a conversation of the archive or a caller of
+// session_open may still name it, and only an install that chooses it again
+// serves it.
+func served(agent string) error {
+	if registry.Serves(agent) {
+		return nil
+	}
+	return fmt.Errorf("%s is not among the agents this host serves — %s leaves it out — so the panel starts no "+
+		"session of it; ./install.sh serves it again once it is chosen there", agent, registry.AgentsEnv)
+}
+
 func (e *Executor) sessionOpen(ctx context.Context, req action.Request) (string, string, error) {
 	e.projectMoves.Lock()
 	defer e.projectMoves.Unlock()
@@ -90,6 +102,9 @@ func (e *Executor) sessionOpen(ctx context.Context, req action.Request) (string,
 
 	if c, warns := launcher.ParseCodex(p.Launch); c.Agent == schema.AgentCodex {
 		return e.codexOpen(ctx, p, c, warns)
+	}
+	if err := served(schema.AgentClaude); err != nil {
+		return "", "", err
 	}
 	if p.Codex != nil {
 		return "", "", fmt.Errorf("Codex launch options need agent codex")
@@ -293,6 +308,9 @@ func (e *Executor) sessionResume(ctx context.Context, req action.Request) (strin
 }
 
 func (e *Executor) resumeChosen(ctx context.Context, p project, req action.Request) (string, error) {
+	if err := served(schema.AgentClaude); err != nil {
+		return "", err
+	}
 	if err := historymove.Pending(registry.ConfigDirs(), p.Path); err != nil {
 		return "", err
 	}

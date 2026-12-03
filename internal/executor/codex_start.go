@@ -17,6 +17,7 @@ import (
 	"aacpanel/internal/launcher"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/role"
+	"aacpanel/internal/schema"
 	"aacpanel/internal/toolset"
 )
 
@@ -47,6 +48,9 @@ var (
 // naming writes the thread to disk for codex to resume. A daemon thread
 // takes the first free name after the project's session.
 func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexParams, warns []string) (string, string, error) {
+	if err := served(schema.AgentCodex); err != nil {
+		return "", "", err
+	}
 	owner, err := e.openingSession(p.OpenedBy)
 	if err != nil {
 		return "", "", err
@@ -202,6 +206,9 @@ func (e *Executor) resumeLink(req action.Request) (*codex.Link, registry.CodexHo
 // it in the daemon of its home and holds it, as a thread it started, and gives
 // it a free title. Its address stays tied to the tail of its id.
 func (e *Executor) codexResume(ctx context.Context, req action.Request) (string, string, error) {
+	if err := served(schema.AgentCodex); err != nil {
+		return "", "", err
+	}
 	threadID, base := req.Resume, req.Target
 	e.projectMoves.Lock()
 	defer e.projectMoves.Unlock()

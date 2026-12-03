@@ -40,6 +40,11 @@ func accountHome(ctx context.Context, req action.Request) (string, error) {
 	missing := false
 	switch req.Kind {
 	case action.AccountMake:
+		// A look or a guard goes on for an agent taken off: the map may
+		// still hold its accounts. A new one is not made for it.
+		if err := served(agent.Name); err != nil {
+			return "", err
+		}
 		w := panelWiring()
 		if err = supplyShared(agent, req.Target, w); err != nil {
 			return "", err

@@ -126,6 +126,9 @@ def main():
             # one before it: the screen tells them apart by the milliseconds.
             "atMs": int(stamp * 1000),
             "host": {
+                # The agents the install chose, None where it named none and
+                # every agent is served: the screens offer to start those alone.
+                "agents": contours.agents(),
                 "cpuPct": cpu_pct,
                 "cpus": os.cpu_count() or 1,
                 "home": os.path.expanduser("~"),

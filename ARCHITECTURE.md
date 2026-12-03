@@ -3300,6 +3300,20 @@ key that quiets its pushes, the launch values of a revival and of a parent's
 question. The contours the collector
 describes are the listed ones, so the map takes no new contour from a home.
 
+**The host serves the agents the install chose.** `AACP_AGENTS` in host.env
+names them, joined by commas as `--agents` takes them, and the installer
+writes it on every run. Every list of an agent's contours and homes asks it
+first (`contours.Serves`, `agent/contours.py` `served`, one table of cases for
+both): an agent left out has no contour or home — no claude contour,
+`~/.claude` included, no codex home, `~/.codex` included, so no daemon the
+executor links — and the executor starts and resumes none of its sessions and
+makes none of its accounts. The snapshot names the agents, and New offers
+those alone. A claude contour is what carries a codex home in the snapshot, so
+with claude left out the contour of a codex home stands with its home alone.
+The keys of the agent's homes stay in host.env for a run that chooses it
+again. No key, or a blank one, serves every agent, as before the installer
+wrote it.
+
 **A session is recognised by its process, not by the freshness of a file**:
 session names are reused between runs, and yesterday's conversation under the
 same name is a different conversation.

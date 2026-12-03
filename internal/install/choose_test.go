@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"aacpanel/internal/contours"
+	"aacpanel/internal/hostcfg"
 )
 
 // codexOnly is the desktop with codex and its home, and no claude.
@@ -261,6 +262,41 @@ func TestCodexLeftOutIsTakenOff(t *testing.T) {
 	}
 	if q := g.in.S.agentsQuestion(); q.Default != "claude" {
 		t.Errorf("after codex was taken off the agents suggested are %q", q.Default)
+	}
+}
+
+// TestHostEnvNamesTheAgentsOfTheRun: host.env names the agents a run serves,
+// for the host to offer those alone, and a run that takes codex off takes it
+// out of the list. The key of codex's homes stays for a run that chooses it
+// again: the host asks the list before it reads the homes.
+func TestHostEnvNamesTheAgentsOfTheRun(t *testing.T) {
+	g := newRig(t, answer("--agents", "claude,codex"))
+	codex := g.codexWired()
+	path := filepath.Join(g.state, "host.env")
+	g.write(path, contours.CodexHomesEnv+"="+codex+"\n", 0o644)
+	read := func() map[string]string { return hostcfg.Parse([]byte(g.read(path))) }
+	if err := g.do(g.step("hostenv")); err != nil {
+		t.Fatal(err)
+	}
+	before := read()
+	if got, ok := before[contours.AgentsEnv]; got != "claude,codex" {
+		t.Errorf("over an install of both host.env has %s=%q (there: %v)", contours.AgentsEnv, got, ok)
+	}
+	homes, ok := before[contours.CodexHomesEnv]
+	if !ok || homes == "" {
+		t.Fatalf("host.env lost the homes of codex while codex is chosen:\n%s", g.read(path))
+	}
+
+	g.in.S.Set(find(t, g.in.S, BlockG, "agents"), "claude", "you")
+	if g.already(g.step("hostenv")) {
+		t.Error("a run that takes codex off found host.env holding it already")
+	}
+	after := read()
+	if got, ok := after[contours.AgentsEnv]; got != "claude" {
+		t.Errorf("after codex was taken off host.env has %s=%q (there: %v)", contours.AgentsEnv, got, ok)
+	}
+	if after[contours.CodexHomesEnv] != homes {
+		t.Errorf("the homes of codex went from %q to %q when codex was taken off", homes, after[contours.CodexHomesEnv])
 	}
 }
 

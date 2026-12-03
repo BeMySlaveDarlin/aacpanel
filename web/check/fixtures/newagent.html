@@ -10,7 +10,7 @@
 // entry of New does, the agent is read off it, left or picked, and Open sent.
 import { h, render } from "preact";
 import { GateHost, useAction } from "/src/actions/gate.js";
-import { setProfileMap } from "/src/actions/registry.js";
+import { setAgents, setProfileMap } from "/src/actions/registry.js";
 import { ToastHost } from "/src/ui/toasts.js";
 
 setProfileMap([
@@ -103,6 +103,24 @@ window.done = (async () => {
     cases.offTheMap = await press("lab", {});
     cases.gone = await press("ghost", { project: 999 });
 
+    // A host that serves one agent offers it alone, a project of the other
+    // starting it, and a host that serves neither offers no choice at all.
+    const served = {};
+    setAgents(["claude"]);
+    served.claudeOfCodex = await press("shop", { project: 11 });
+    setAgents(["codex"]);
+    served.codexOfClaude = await press("api", { project: 10 });
+    setAgents(["agy"]);
+    const bare = run("session.open", "infra", { project: 20 });
+    await until(() => root.querySelector(".btnrow .btn.primary"));
+    await sleep(0);
+    const none = { choice: Boolean(root.querySelector(".gtchoice")) };
+    root.querySelector(".btnrow .btn.primary").click();
+    await bare;
+    await until(() => !root.querySelector(".btnrow"));
+    none.params = sent[sent.length - 1] ? sent[sent.length - 1].params : null;
+    setAgents(null);
+
     // Another action keeps its sheet as it was: no choice on it, and nothing
     // laid over what it sends.
     const resumed = run("session.resume", "api", {});
@@ -112,6 +130,6 @@ window.done = (async () => {
     root.querySelector(".btnrow .btn.primary").click();
     await resumed;
     other.params = sent[sent.length - 1] ? sent[sent.length - 1].params : null;
-    return { cases, other, sent: sent.length };
+    return { cases, served, none, other, sent: sent.length };
 })();
 </script>

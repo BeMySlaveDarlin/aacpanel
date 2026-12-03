@@ -20,6 +20,31 @@ const HomeEnv = "AACP_CLAUDE_HOME"
 // Personal is the name of the personal contour.
 const Personal = "personal"
 
+// AgentsEnv lists the agents the install chose for the panel to serve, by
+// name and apart by commas: claude,codex. Names are words, not paths, so the
+// list is written as the installer's --agents takes it rather than with the
+// colons of the lists of directories.
+const AgentsEnv = "AACP_AGENTS"
+
+// Serves tells whether the host serves the agent: AgentsEnv names it, or is
+// not set at all — an install made before the choice serves every agent it
+// finds, as it did. Every list of an agent's contours and homes asks this
+// first, so an agent taken off is offered nowhere though the keys of its
+// homes stay in host.env for the day it is chosen again. The collector reads
+// the same rule (agent/contours.py, served).
+func Serves(agent string) bool {
+	raw := strings.TrimSpace(os.Getenv(AgentsEnv))
+	if raw == "" {
+		return true
+	}
+	for _, name := range strings.Split(raw, ",") {
+		if strings.TrimSpace(name) == agent {
+			return true
+		}
+	}
+	return false
+}
+
 // DefaultConfig is the config directory claude reads when nothing names
 // another: .claude in the home directory. The contour kept there is the
 // personal one, whatever the map calls it and wherever it stands on it.
@@ -43,8 +68,12 @@ type Contour struct {
 	Token string
 }
 
-// Load returns the contours from the registry, in file order.
+// Load returns the contours from the registry, in file order, and none on a
+// host that does not serve claude: not even the personal one.
 func Load() []Contour {
+	if !Serves("claude") {
+		return nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil
@@ -114,8 +143,12 @@ func ConfigDirs() []string {
 
 // ContourDirs returns the config directories of the contours the host lists
 // — its environment and the wrapper's registry — the personal one first,
-// without the homes of accounts.
+// without the homes of accounts. A host that does not serve claude lists
+// none, ~/.claude included, which is otherwise there by default.
 func ContourDirs() []string {
+	if !Serves("claude") {
+		return nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = ""
@@ -145,8 +178,11 @@ type AccountHome struct {
 // AccountHomes are the homes of the agent's accounts in the working contours
 // of the panel's root, by contour and account, as the disk has them: the host
 // does not read the map. A host whose panel has no root of its own yet has
-// none.
+// none, and neither has one that does not serve the agent.
 func AccountHomes(agent string) []AccountHome {
+	if !Serves(agent) {
+		return nil
+	}
 	paths := hostpaths.New(os.Getenv)
 	if paths.Layout() != 1 {
 		return nil
@@ -262,7 +298,15 @@ func CodexHomes() []CodexHome {
 // left over, like one that claims no contour, stands as a contour of its own
 // name, paired with no account. The host does not read the map: a contour
 // renamed there after the install pairs only by its account's name.
+//
+// A host that does not serve codex lists none, ~/.codex included, which is
+// otherwise there by default. One that does not serve claude has no claude
+// account to pair a home with: every home stands under its own name, the one
+// the installer gives its contour on the map.
 func listedCodexHomes() []CodexHome {
+	if !Serves("codex") {
+		return nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = ""

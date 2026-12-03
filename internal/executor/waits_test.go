@@ -32,8 +32,9 @@ func TestMain(m *testing.M) {
 	}
 	// The contours a test does not list are none: a session of the host
 	// lists its own, and a make of an account wires the panel the way their
-	// settings say.
-	for _, name := range []string{registry.HomeEnv, registry.RegistryEnv, registry.CodexHomesEnv} {
+	// settings say. Nor does the host's choice of agents take one away from
+	// a test: a test that leaves one out says so.
+	for _, name := range []string{registry.HomeEnv, registry.RegistryEnv, registry.CodexHomesEnv, registry.AgentsEnv} {
 		os.Unsetenv(name)
 	}
 	os.Exit(m.Run())

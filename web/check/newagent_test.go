@@ -43,7 +43,12 @@ func TestNewAsksTheAgentOnItsSheet(t *testing.T) {
 	}{{"phone", runFixture}, {"desk", runWideFixture}} {
 		t.Run(screen.name, func(t *testing.T) {
 			var got struct {
-				Cases map[string]agentSheet `json:"cases"`
+				Cases  map[string]agentSheet `json:"cases"`
+				Served map[string]agentSheet `json:"served"`
+				None   struct {
+					Choice bool           `json:"choice"`
+					Params map[string]any `json:"params"`
+				} `json:"none"`
 				Other struct {
 					Title  string         `json:"title"`
 					Choice bool           `json:"choice"`
@@ -52,6 +57,13 @@ func TestNewAsksTheAgentOnItsSheet(t *testing.T) {
 			}
 			screen.run(t, "newagent.html", &got)
 			checkAgentSheets(t, got.Cases)
+			checkServedSheets(t, got.Served)
+			if got.None.Choice {
+				t.Error("a host that serves neither agent offers a choice of them on the sheet of New")
+			}
+			if _, ok := got.None.Params["agent"]; ok || got.None.Params == nil {
+				t.Errorf("New on a host that serves neither agent went out with %v: no agent is picked for it", got.None.Params)
+			}
 			if got.Other.Choice || got.Other.Title == "" {
 				t.Errorf("the sheet of a resume (%q) carries a choice of agent: %v", got.Other.Title, got.Other.Choice)
 			}
@@ -136,13 +148,56 @@ func checkAgentSheets(t *testing.T, cases map[string]agentSheet) {
 	}
 }
 
+// checkServedSheets checks the sheets of New on a host that serves one agent:
+// it is the only one offered, taken as the sheet opens and sent, though the
+// project starts the other, which no mark then names.
+func checkServedSheets(t *testing.T, cases map[string]agentSheet) {
+	t.Helper()
+	for name, want := range map[string]struct {
+		label, sent string
+		project     float64
+	}{
+		"claudeOfCodex": {label: "Claude Code", sent: "claude", project: 11},
+		"codexOfClaude": {label: "Codex", sent: "codex", project: 10},
+	} {
+		got, ok := cases[name]
+		if !ok {
+			t.Errorf("%s: the fixture did not run the case", name)
+			continue
+		}
+		if got.Trouble != "" {
+			t.Errorf("%s: %s", name, got.Trouble)
+			continue
+		}
+		if len(got.Segments) != 1 || got.Segments[0].Label != want.label {
+			t.Errorf("%s: the sheet offers %+v, meant %s alone — the host serves no other", name, got.Segments, want.label)
+			continue
+		}
+		if seg := got.Segments[0]; !seg.On || seg.Off || seg.Mark != "" {
+			t.Errorf("%s: %s is taken %v, switched off %v and marked %q — the one agent the host serves is "+
+				"taken, and the project starts the other", name, seg.Label, seg.On, seg.Off, seg.Mark)
+		}
+		if len(got.Reasons) != 0 {
+			t.Errorf("%s: the sheet says %+v of an agent it does not offer", name, got.Reasons)
+		}
+		if got.Request == nil || got.Request.Params["agent"] != want.sent || got.Request.Params["project"] != want.project {
+			t.Errorf("%s: Open sent %+v, meant agent %s for project %v", name, got.Request, want.sent, want.project)
+		}
+	}
+}
+
 // The sheet of New reads the map the snapshot brings, handed over where the
 // host's name is: without it every New offers Claude Code alone and says of
-// Codex that the project is not on the map.
+// Codex that the project is not on the map. The agents the host serves come
+// along with it: without them New offers an agent the install left out.
 func TestTheSheetOfNewReadsTheMapOfTheSnapshot(t *testing.T) {
 	app := stripComments(srcFiles(t)["src/app.js"])
 	if !strings.Contains(app, "setHostName(fresh.hostName);\n            setProfileMap(fresh.profileMap);") {
 		t.Error("src/app.js does not hand the map of a fresh snapshot to the registry beside the host's name — " +
 			"the sheet of New would not know the agent of a project or the codex home of its contour")
+	}
+	if !strings.Contains(app, "setAgents(fresh.host && fresh.host.agents);") {
+		t.Error("src/app.js does not hand the agents of a fresh snapshot to the registry — the sheet of New " +
+			"would offer an agent the host does not serve")
 	}
 }

@@ -7,6 +7,7 @@ import { openedBy } from "../screens/sessions/kin.js";
 let hostName = "";
 let profileMap = null;
 let liveSessions = [];
+let servedAgents = null;
 
 export function setHostName(name) {
     if (name) hostName = name;
@@ -21,6 +22,13 @@ export function hostLabel() {
 // from it which agent a project starts and whether its contour has codex.
 export function setProfileMap(map) {
     profileMap = Array.isArray(map) ? map : null;
+}
+
+// setAgents keeps the agents the host serves, as its install chose them: the
+// sheet of New offers those alone. A host that names none was installed
+// before the choice, and serves every agent.
+export function setAgents(list) {
+    servedAgents = Array.isArray(list) ? list : null;
 }
 
 export function completionSources() {
@@ -50,10 +58,15 @@ const AGENTS = [["claude", "Claude Code"], ["codex", "Codex"]];
 // marked as the project's and picked already, and the other one beside it for
 // this start alone. Codex runs in the daemon of the project's contour, so it
 // is offered switched off, with the reason, where there is none to run in —
-// a project the map does not hold has no contour at all.
+// a project the map does not hold has no contour at all. An agent the host
+// does not serve is not offered at all, and a project of such an agent starts
+// the one it serves: left to the map, the start would be refused.
 function agentChoice(target, params) {
+    const offered = AGENTS.filter(([value]) => !servedAgents || servedAgents.includes(value));
+    if (offered.length === 0) return null;
     const found = onTheMap(params && params.project);
-    const own = found && found.project.agent === "codex" ? "codex" : "claude";
+    const mapped = found && found.project.agent === "codex" ? "codex" : "claude";
+    const own = offered.some(([value]) => value === mapped) ? mapped : offered[0][0];
     const noCodex = !found
         ? "the project is not on the map"
         : !found.contour.codexHome
@@ -63,10 +76,10 @@ function agentChoice(target, params) {
         param: "agent",
         label: "agent to start",
         value: own,
-        options: AGENTS.map(([value, label]) => ({
+        options: offered.map(([value, label]) => ({
             value,
             label,
-            mark: found && value === own ? "project" : "",
+            mark: found && value === mapped ? "project" : "",
             off: value === "codex" ? noCodex : "",
         })),
     };

@@ -947,7 +947,8 @@ answer; or change only how the panel is reached. Its answers come from the
   checks it too. `--agents claude,codex`. An agent left out has
   no questions, steps or checks; one an earlier install wired is taken off,
   its settings given back as uninstall gives them and the update timer of
-  codex removed.
+  codex removed. The answer goes into `host.env` as `AACP_AGENTS` (S3), and
+  the panel offers the agents it names alone.
 
 **This machine**
 - *What does the panel call this machine?* — the kernel's host name up to the
@@ -1186,6 +1187,16 @@ after the install pairs only by its account's name: the host does not read the
 map. New of a project whose agent is codex starts in the home its contour
 pairs with, and a contour with none is refused. The executor and the collector
 read the key, each at its start.
+
+`AACP_AGENTS` names the agents the run serves, joined by commas as `--agents`
+takes them — names, not paths, so not by `:` — and the installer writes it on
+every run. The executor and the collector list the contours and homes of those
+agents alone: one left out has no claude contour, `~/.claude` included, no
+codex home, `~/.codex` included, and no daemon; no session of it starts or
+resumes, no account of it is made, and the sheet of New does not offer it.
+Its own keys stay, for a run that chooses it again. Unset or empty, every
+agent is served, as before the installer wrote the key. The executor and the
+collector read it, each at its start.
 
 `AACP_AGY_HOMES` names the agy profiles, joined by `:`: each the `HOME` agy
 runs with, your home itself for your own. With agy chosen the installer asks

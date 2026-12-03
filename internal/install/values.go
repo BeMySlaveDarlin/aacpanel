@@ -52,6 +52,14 @@ func (s *Survey) HostEnv() []Var {
 		}
 		out = append(out, Var{Key: "AACP_TERMINAL_AUTO", Value: v})
 	}
+	// The agents of the run, on every run: an agent taken off leaves the
+	// list, and the host offers it nowhere, though the keys of its program
+	// and homes below stay for the run that chooses it again.
+	var served []string
+	for _, a := range s.inRun() {
+		served = append(served, a.name())
+	}
+	out = append(out, Var{Key: contours.AgentsEnv, Value: strings.Join(served, ",")})
 	if c := s.valueOr("claude", ""); c != "" {
 		out = append(out, Var{Key: "AACP_CLAUDE", Value: c})
 	}

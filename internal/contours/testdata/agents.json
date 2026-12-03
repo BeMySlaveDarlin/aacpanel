@@ -1,0 +1,37 @@
+[
+  {
+    "name": "no key serves every agent, as an install made before the choice did",
+    "agents": null,
+    "serves": ["claude", "codex", "agy"]
+  },
+  {
+    "name": "a key of nothing but blanks is no key",
+    "agents": "  ",
+    "serves": ["claude", "codex", "agy"]
+  },
+  {
+    "name": "claude and codex leave agy out",
+    "agents": "claude,codex",
+    "serves": ["claude", "codex"]
+  },
+  {
+    "name": "claude alone leaves codex out",
+    "agents": "claude",
+    "serves": ["claude"]
+  },
+  {
+    "name": "codex alone leaves claude out, the personal contour with it",
+    "agents": "codex",
+    "serves": ["codex"]
+  },
+  {
+    "name": "blanks around a name are no part of it",
+    "agents": " codex , agy ",
+    "serves": ["codex", "agy"]
+  },
+  {
+    "name": "a name of no agent serves none",
+    "agents": "gemini",
+    "serves": []
+  }
+]

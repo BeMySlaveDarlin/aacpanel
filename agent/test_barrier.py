@@ -76,6 +76,9 @@ os.environ["XDG_RUNTIME_DIR"] = os.path.join(os.environ["AACP_STATE_DIR"], "run"
 os.environ["AACP_CODEX_HOMES"] = os.path.join(os.environ["AACP_STATE_DIR"], "codex")
 # A wrapper's token owner marks belong to live processes, never to the run.
 os.environ["AACP_TOKEN_OWNERS_DIR"] = ""
+# The machine's choice of agents takes none away from the run: a test that
+# leaves one out says so.
+os.environ.pop("AACP_AGENTS", None)
 
 
 class Reason(unittest.TestCase):

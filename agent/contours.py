@@ -11,9 +11,36 @@ import paths
 REGISTRY = os.environ.get("AACP_CLAUDE_REGISTRY", "")
 HOME_ENV = "AACP_CLAUDE_HOME"
 PERSONAL = "personal"
+AGENTS_ENV = "AACP_AGENTS"
 HOME = os.path.expanduser(
     (os.environ.get(HOME_ENV) or "~/.claude").split(os.pathsep)[0].strip()
     or "~/.claude")
+
+
+def agents():
+    """Returns the agents the install chose for the panel to serve, as AACP_AGENTS names them, or None where it names none.
+
+    The installer writes them apart by commas, claude,codex: names are words,
+    not paths, and go the way its --agents takes them rather than with the
+    colons of the lists of directories. No key, or one of blanks, is an install
+    made before the choice, which serves every agent it finds.
+    """
+    raw = os.environ.get(AGENTS_ENV) or ""
+    if not raw.strip():
+        return None
+    return [name.strip() for name in raw.split(",") if name.strip()]
+
+
+def served(agent):
+    """Says whether the host serves the agent: AACP_AGENTS names it, or is not set at all.
+
+    Every list of an agent's contours and homes asks this first, so an agent
+    taken off is offered nowhere, though the keys of its homes stay in
+    host.env for the day it is chosen again. The executor reads the same rule
+    (internal/contours, Serves).
+    """
+    chosen = agents()
+    return chosen is None or agent in chosen
 
 
 def _env_dirs():
@@ -45,8 +72,8 @@ def codex_homes():
     The homes of the contours the host lists come first, in the order named,
     then the home of every codex account of a working contour, by contour and
     account, under the contour it lies in; shared/ of a working contour is
-    none of them, no daemon runs on it. The executor lists them by the same
-    rule.
+    none of them, no daemon runs on it. A host that does not serve codex has
+    none. The executor lists them by the same rule.
     """
     out = listed_codex_homes()
     listed = {d for _, d in out}
@@ -69,7 +96,14 @@ def listed_codex_homes():
     the one named after the map, and of two of one name the first listed. A
     home left over, like one that claims no contour, stands as a contour of
     its own name. The executor pairs them by the same rule.
+
+    A host that does not serve codex lists none, ~/.codex included, which is
+    otherwise there by default. One that does not serve claude has no claude
+    account to pair a home with: every home stands under its own name, the
+    one the installer gives its contour on the map.
     """
+    if not served("codex"):
+        return []
     raw = os.environ.get(CODEX_ENV) or ""
     out = []
     for part in (raw.split(os.pathsep) if raw.strip() else [CODEX_HOME]):
@@ -197,9 +231,10 @@ def account_homes(agent="claude"):
 
     They lie in contours/<contour>/<agent>/accounts/<account> of the panel's
     root, by contour and account, as the disk has them: the host does not
-    read the map. A host whose panel has no root of its own yet has none.
+    read the map. A host whose panel has no root of its own yet has none, and
+    neither has one that does not serve the agent.
     """
-    if paths.layout() != 1:
+    if paths.layout() != 1 or not served(agent):
         return []
     base = os.path.join(paths.root(), CONTOURS)
     out = []
@@ -340,7 +375,12 @@ def _rows():
 
 def _routed_rows():
     """Returns the contours with the registry's word on each: the directory
-    prefix it routes by, or None for one the registry does not hold."""
+    prefix it routes by, or None for one the registry does not hold.
+
+    A host that does not serve claude has no claude contour, ~/.claude
+    included, which is otherwise there by default."""
+    if not served("claude"):
+        return []
     reg, order = {}, []
     for parts in _entries():
         d = os.path.expanduser(parts[2])
@@ -454,7 +494,15 @@ def _codex_home_of(name):
 
 
 def described():
-    """Returns the profiles with the state of their authorization and hooks."""
+    """Returns the profiles with the state of their authorization and hooks.
+
+    A host that does not serve claude has no claude contour to describe, and a
+    claude contour is what carries the codex home New offers codex by: the
+    contour of a codex home then stands alone, with its home and nothing of
+    claude's, under the name the installer gives it on the map.
+    """
+    if not served("claude"):
+        return [{"name": contour, "codexHome": d} for contour, d in listed_codex_homes() if os.path.isdir(d)]
     base = _hooks_of(HOME)
     out = []
     for name, conf, token, prefix in _routed_rows():

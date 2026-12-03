@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 
+import contours
 import paths
 
 
@@ -92,7 +93,11 @@ def codex_limits():
 
     The executor keeps a file per contour beside the state files of the
     threads; a file outlives its executor, and its time says how old it is.
+    It outlives the choice that took codex off as well: a host that does not
+    serve codex has none.
     """
+    if not contours.served("codex"):
+        return []
     return by_contour(os.path.join(stream_dir(), "codex-limits"))
 
 
