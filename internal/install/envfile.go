@@ -189,6 +189,13 @@ func NewSecret(n int) (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
+// syncFile puts what was written to f on the disk. The package's tests turn
+// it off: a sync waits for the journal of the file system, which carries what
+// every other program wrote to the disk, and the tests write files by the
+// thousand — under a disk busy elsewhere that wait, and no code of the
+// installer, set how long they took.
+var syncFile = (*os.File).Sync
+
 // writeFile puts data at path whole or not at all: a temporary file in
 // the same directory, synced, renamed over the old one. A run that dies
 // halfway leaves the old file, never half of the new.
@@ -207,7 +214,7 @@ func writeFile(path string, data []byte, perm os.FileMode) error {
 		f.Close()
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := syncFile(f); err != nil {
 		f.Close()
 		return err
 	}
