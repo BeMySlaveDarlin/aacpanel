@@ -754,8 +754,9 @@ mark outside code and links, request words in the
 last eight hundred characters, or a code fence in the last twelve hundred.
 Haiku runs in the session's contour with no conversation, tools or MCP. With
 the text goes what the agent already asked through AskUserQuestion, read from
-the transcript: at most eight questions, newest first, each with its answer
-when it has one, so a retelling of a form, a report of its answer or waiting
+the transcript: at most eight questions, newest first, each named by its
+form's header and both ends of its text, since a form often asks last, and
+with its answer when it has one, so a retelling of a form, a report of its answer or waiting
 on it is not taken for a new question. The
 claim keyed by conversation and message prevents a second paid call. The hook
 holds the stop for a confirmed question to the person and requires

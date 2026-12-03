@@ -258,9 +258,10 @@ func TestTurnSendsTheQuestionsItsFormsAlreadyAsked(t *testing.T) {
 	for i := range question.AskedMax + 2 {
 		q := fmt.Sprintf("Question %d?", i+1)
 		many += form(fmt.Sprintf("toolu_many%d", i), false, q) + answered(fmt.Sprintf("toolu_many%d", i), map[string]any{q: fmt.Sprintf("Answer %d", i+1)})
-		newest = append([]string{q + " — answer: " + fmt.Sprintf("Answer %d", i+1)}, newest...)
+		newest = append([]string{"[Ask] " + q + " — answer: " + fmt.Sprintf("Answer %d", i+1)}, newest...)
 	}
-	long, reply := strings.Repeat("Which of the two layouts should ship ", 10)+"first?", strings.Repeat("The second one ", 10)
+	// A long question sets the scene first and asks last: both ends travel.
+	long, reply := strings.Repeat("The branch holds twenty commits of the epic. ", 6)+"When and how much of it should ship?", strings.Repeat("The second one ", 10)
 	var received []turnBody
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body turnBody
@@ -285,15 +286,15 @@ func TestTurnSendsTheQuestionsItsFormsAlreadyAsked(t *testing.T) {
 			form("toolu_agent", true, "Agent question?") + answered("toolu_agent", map[string]any{"Agent question?": "Agent answer"}) +
 			prompt("go on") + form("toolu_rename", false, "Rename the task?") + answered("toolu_rename", map[string]any{"Rename the task?": "Yes"}) + last,
 			want: []string{
-				"Rename the task? — answer: Yes",
-				"Publish the landing?",
-				"Which executor? — answer: Claude helper",
-				"Keep the old screen?",
-				"Merge the branch into main? — answer: Later",
+				"[Ask] Rename the task? — answer: Yes",
+				"[Ask] Publish the landing?",
+				"[Ask] Which executor? — answer: Claude helper",
+				"[Ask] Keep the old screen?",
+				"[Ask] Merge the branch into main? — answer: Later",
 			}},
 		{name: "the newest few", transcript: prompt("go") + many + last, want: newest[:question.AskedMax]},
 		{name: "long lines", transcript: prompt("go") + form("toolu_long", false, long) + answered("toolu_long", map[string]any{long: reply}) + last,
-			want: []string{question.Line(long, 140) + " — answer: " + question.Line(reply, 48)}},
+			want: []string{"[Ask] " + long[:50] + " … " + long[len(long)-72:] + " — answer: " + question.Line(reply, 48)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeFile(t, path, tc.transcript)

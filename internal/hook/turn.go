@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -152,7 +153,8 @@ func askedBefore(path string) []string {
 			for _, q := range questions {
 				item, _ := q.(map[string]any)
 				text, _ := item["question"].(string)
-				line := question.Line(text, 140)
+				header, _ := item["header"].(string)
+				line := askedLine(header, text)
 				if line == "" {
 					continue
 				}
@@ -167,6 +169,29 @@ func askedBefore(path string) []string {
 		}
 	}
 	return asked
+}
+
+// askedHead and askedTail are how much of a long question of a form travels
+// from each end. A form often sets the scene first and asks last, so a cut
+// from the start alone keeps the scene and loses the question; with the
+// header, the cut ends and the answer the line stays within question.AskedLine.
+const (
+	askedHead = 50
+	askedTail = 72
+)
+
+// askedLine names a question of a form by its header, the topic the agent
+// gave it, and both ends of its text.
+func askedLine(header, text string) string {
+	words := []rune(strings.Join(strings.Fields(text), " "))
+	if len(words) > askedHead+askedTail+3 {
+		words = slices.Concat(words[:askedHead], []rune(" … "), words[len(words)-askedTail:])
+	}
+	line := strings.TrimSpace(string(words))
+	if topic := question.Line(header, 12); topic != "" && line != "" {
+		line = "[" + topic + "] " + line
+	}
+	return line
 }
 
 func lastAgentText(path string) (string, string) {
