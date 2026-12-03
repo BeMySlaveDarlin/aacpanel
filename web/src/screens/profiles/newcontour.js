@@ -1,12 +1,15 @@
 // A new contour is taken from an account of the host the map has no contour
 // for yet: the account itself — its directory, its token, the router's line —
 // is set up on the host, and the map only stands for it. By hand, with paths,
-// only on a machine without the router.
+// only on a machine without the router. A contour of accounts alone has no
+// directory on the host to take: where the panel's root holds accounts it is
+// made here, on any machine, and its accounts are added on its page.
 import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
 import { useAction } from "../../actions/gate.js";
+import { useAccountsOn } from "../../accounts.js";
 import { authState } from "./pick.js";
 import { Layer } from "./kit.js";
 
@@ -16,9 +19,10 @@ export function routed(profiles, accounts) {
     return (profiles || []).some((p) => p.route) || (accounts || []).some((a) => a.route);
 }
 
-export function NewContour({ profiles, accounts, onClose, onDone, onManual }) {
+export function NewContour({ profiles, accounts, onClose, onDone, onManual, onAccounts }) {
     useBackClose(true, onClose);
     const run = useAction();
+    const accountsOn = useAccountsOn();
     const [problem, setProblem] = useState("");
     const list = accounts || [];
     const byHand = !routed(profiles, accounts);
@@ -56,6 +60,10 @@ export function NewContour({ profiles, accounts, onClose, onDone, onManual }) {
                     </button>
                 `;
             })}
+        ${accountsOn && html`
+            <button class="btn" type="button" onClick=${onAccounts}>Contour of accounts</button>
+            <p class="pfhelp">no directory of its own: its sessions start on the accounts added to it</p>
+        `}
         ${byHand && html`
             <button class="btn" type="button" onClick=${onManual}>Add by hand</button>
             <p class="pfhelp">this machine has no router: the paths of a contour are typed in</p>

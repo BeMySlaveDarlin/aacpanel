@@ -151,14 +151,16 @@ func TestAContourWithoutConfigDirSaves(t *testing.T) {
 }
 
 // A new contour is taken from an account of the host the map has none for;
-// by hand only on a machine without the router.
+// by hand only on a machine without the router, and as a contour of accounts
+// only where the panel's root holds them.
 func TestANewContourComesFromTheHostsAccounts(t *testing.T) {
 	parallel(t)
 	type answer struct {
-		Accounts []string       `json:"accounts"`
-		ByHand   bool           `json:"byHand"`
-		Sheet    string         `json:"sheet"`
-		Sent     map[string]any `json:"sent"`
+		Accounts     []string       `json:"accounts"`
+		ByHand       bool           `json:"byHand"`
+		AccountsDoor bool           `json:"accountsDoor"`
+		Sheet        string         `json:"sheet"`
+		Sent         map[string]any `json:"sent"`
 	}
 	for _, c := range []struct {
 		mode   string
@@ -173,13 +175,45 @@ func TestANewContourComesFromTheHostsAccounts(t *testing.T) {
 			if len(got.Accounts) != 1 || !strings.Contains(got.Accounts[0], "/home/u/.claude-profiles/work") {
 				t.Errorf("the accounts offered read %v", got.Accounts)
 			}
-			if got.ByHand != c.byHand {
-				t.Errorf("by hand offered %v, meant %v", got.ByHand, c.byHand)
+			if got.ByHand != c.byHand || got.AccountsDoor {
+				t.Errorf("by hand offered %v, meant %v; a contour of accounts offered %v on a root with none",
+					got.ByHand, c.byHand, got.AccountsDoor)
 			}
 			body, _ := got.Sent["body"].(map[string]any)
 			if got.Sent["url"] != "/api/profiles" || body["name"] != "work" || body["configDir"] != "/home/u/.claude-profiles/work" || body["prefix"] != c.prefix {
 				t.Errorf("taking the account sent %v", got.Sent)
 			}
 		})
+	}
+}
+
+// Where the panel's root holds accounts a contour of accounts alone is made
+// from the screen, on a routed machine too: it asks a name and no directory,
+// prefix or program, and goes with an empty directory.
+func TestAContourOfAccountsIsMadeWithoutADirectory(t *testing.T) {
+	parallel(t)
+	var got struct {
+		ByHand  bool           `json:"byHand"`
+		Fields  []string       `json:"fields"`
+		Unnamed string         `json:"unnamed"`
+		Sent    map[string]any `json:"sent"`
+	}
+	serve := schemaAnswer(map[string]any{})
+	serve["/mode"] = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("accounts")) })
+	runFixtureServing(t, "contoursettings.html", phoneScreen, phonePointer, serve, &got)
+	if got.ByHand {
+		t.Error("a routed machine offers a contour by hand")
+	}
+	for _, f := range got.Fields {
+		if strings.HasPrefix(f, "Config directory") || strings.HasPrefix(f, "Path prefix") || strings.HasPrefix(f, "What to launch with") {
+			t.Errorf("the form of a contour of accounts asks %q (fields %v)", f, got.Fields)
+		}
+	}
+	if !strings.Contains(got.Unnamed, "Without a name") {
+		t.Errorf("a contour of accounts with no name says %q", got.Unnamed)
+	}
+	body, _ := got.Sent["body"].(map[string]any)
+	if got.Sent["url"] != "/api/profiles" || body["name"] != "team" || body["configDir"] != "" || body["prefix"] != "" || body["claudeBin"] != nil {
+		t.Errorf("a contour of accounts went as %v", got.Sent)
 	}
 }

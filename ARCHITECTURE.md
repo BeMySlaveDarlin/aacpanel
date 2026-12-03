@@ -2122,7 +2122,10 @@ taken back from it (`GET /api/profiles/journal`, `POST
 router holds the accounts, the collector reads its registry and marks each
 account with the directory prefix that routes a session into it; a new contour
 is taken from the accounts the map has none for, and a routed contour's paths
-are the host's, shown and not edited.
+are the host's, shown and not edited. Where the panel's root holds accounts, a
+contour of accounts alone is made on the screen on any machine: it is asked a
+name and no directory, prefix or program, since its sessions start on its
+accounts.
 
 **A working contour holds accounts, and a binding picks one.** An account
 (`accounts`) is a sign-in of claude or codex in a contour. Its name is the name

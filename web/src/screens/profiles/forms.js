@@ -17,6 +17,7 @@ import { NewContourLayer } from "./newcontour.js";
 
 const TITLES = {
     "profile.add": ["New profile", "its own token, its own config directory, its own projects"],
+    "profile.accounts": ["New contour of accounts", "its sessions start on the accounts added to it, each with a home in the panel's root"],
     "group.add": ["New group", "a shelf inside the profile: projects are laid out on it"],
     "group.edit": ["Group", "the name shows on the map and in the launch list"],
     "project.add": ["New project", "something the panel can start a session in"],
@@ -94,17 +95,19 @@ function GroupEdit(props) {
     `;
 }
 
-// NewContourDoor offers the host's accounts the map has no contour for, and
-// the form with paths where the machine has no router.
+// NewContourDoor offers the host's accounts the map has no contour for, the
+// form with paths where the machine has no router, and the form of a contour
+// of accounts where the panel's root holds them.
 function NewContourDoor(props) {
-    const [manual, setManual] = useState(false);
-    if (manual) return html`<${FormLayer} ...${props} form=${{ kind: "profile", mode: "add", manual: true }} />`;
+    const [manual, setManual] = useState("");
+    if (manual) return html`<${FormLayer} ...${props} form=${{ kind: "profile", mode: manual, manual: true }} />`;
     return html`<${NewContourLayer}
         profiles=${props.profiles}
         accounts=${props.accounts}
         onClose=${props.onClose}
         onDone=${props.onDone}
-        onManual=${() => setManual(true)}
+        onManual=${() => setManual("add")}
+        onAccounts=${() => setManual("accounts")}
     />`;
 }
 
@@ -220,8 +223,12 @@ function absolute(path) {
 
 // ProfileForm adds a contour by hand, on a machine without the router: one
 // that exists opens its settings page, and on a routed machine a new one is
-// taken from the host's accounts.
-function ProfileForm({ catalog, onClose, onDone }) {
+// taken from the host's accounts. A contour of accounts has no directory, no
+// prefix and no program of its own: its sessions start on its accounts, each
+// on its own home and the program its sign-in runs, so only the name and the
+// launch are asked.
+function ProfileForm({ form, catalog, onClose, onDone }) {
+    const ofAccounts = form.mode === "accounts";
     const [name, setName] = useState("");
     const [dir, setDir] = useState("");
     const [prefix, setPrefix] = useState("");
@@ -229,16 +236,17 @@ function ProfileForm({ catalog, onClose, onDone }) {
     const [launch, setLaunch] = useState({});
     const { busy, problem, nameProblem, clearNameProblem, save } = useSave(onClose, onDone);
 
-    const binNow = bin.trim();
+    const binNow = ofAccounts ? "" : bin.trim();
     const fields = {
         name: name.trim(),
-        configDir: dir.trim(),
-        prefix: prefix.trim(),
+        configDir: ofAccounts ? "" : dir.trim(),
+        prefix: ofAccounts ? "" : prefix.trim(),
         ...(binNow !== "" ? { claudeBin: binNow } : {}),
         launch: clean(launch),
     };
     const check = () => {
         if (!fields.name) return "Without a name a profile cannot be told from its neighbour.";
+        if (ofAccounts) return "";
         if (!fields.configDir) return "The config directory is required: the profile token lives in it.";
         if (!absolute(fields.configDir)) return "The config directory has to be an absolute path.";
         if (fields.prefix && !absolute(fields.prefix)) return "The path prefix has to be an absolute path.";
@@ -258,31 +266,33 @@ function ProfileForm({ catalog, onClose, onDone }) {
                 : html`<span class="pfhelp">the name is unique across the machine: it is how the profile is recognised</span>`}
         </label>
 
-        <label class="pffield">
-            <span class="pflabel">Config directory</span>
-            <input class="search" spellcheck=${false} placeholder="~/.claude"
-                   value=${dir} onInput=${(e) => setDir(e.target.value)} />
-            <span class="pfhelp">the token, the settings and the conversation archive of this contour live there</span>
-        </label>
+        ${!ofAccounts && html`
+            <label class="pffield">
+                <span class="pflabel">Config directory</span>
+                <input class="search" spellcheck=${false} placeholder="~/.claude"
+                       value=${dir} onInput=${(e) => setDir(e.target.value)} />
+                <span class="pfhelp">the token, the settings and the conversation archive of this contour live there</span>
+            </label>
 
-        <label class="pffield">
-            <span class="pflabel">Path prefix</span>
-            <input class="search" spellcheck=${false} placeholder="/srv/proj"
-                   value=${prefix} onInput=${(e) => setPrefix(e.target.value)} />
-            <span class="pfhelp">the wrapper picks the profile by it for the directory it was called from</span>
-        </label>
+            <label class="pffield">
+                <span class="pflabel">Path prefix</span>
+                <input class="search" spellcheck=${false} placeholder="/srv/proj"
+                       value=${prefix} onInput=${(e) => setPrefix(e.target.value)} />
+                <span class="pfhelp">the wrapper picks the profile by it for the directory it was called from</span>
+            </label>
 
-        <label class="pffield">
-            <span class="pflabel">What to launch with</span>
-            <input class="search" spellcheck=${false} placeholder="/usr/local/bin/claude"
-                   value=${bin} onInput=${(e) => setBin(e.target.value)} />
-            ${binNow
-                ? html`<span class="pfhelp">the host checks the file at launch: the service lives in a container
-                    and does not see the files of the machine</span>`
-                : html`<span class="pfhelp">empty — the launcher looks for the path itself: AACP_CLAUDE first, then
-                    the wrapper from the delivery, then the first claude in PATH; the last one brings the session up in
-                    the personal account, whatever the contour is</span>`}
-        </label>
+            <label class="pffield">
+                <span class="pflabel">What to launch with</span>
+                <input class="search" spellcheck=${false} placeholder="/usr/local/bin/claude"
+                       value=${bin} onInput=${(e) => setBin(e.target.value)} />
+                ${binNow
+                    ? html`<span class="pfhelp">the host checks the file at launch: the service lives in a container
+                        and does not see the files of the machine</span>`
+                    : html`<span class="pfhelp">empty — the launcher looks for the path itself: AACP_CLAUDE first, then
+                        the wrapper from the delivery, then the first claude in PATH; the last one brings the session up in
+                        the personal account, whatever the contour is</span>`}
+            </label>
+        `}
 
         <div class="pfsub">default launch parameters</div>
         <${LaunchFields} value=${launch} onChange=${setLaunch} catalog=${catalog} />

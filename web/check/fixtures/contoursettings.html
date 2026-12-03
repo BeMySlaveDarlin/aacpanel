@@ -19,6 +19,7 @@ import { EditLayer } from "/src/screens/profiles/forms.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { quiet } from "/check/fixtures/quiet.js";
+import { setLayout } from "/src/accounts.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const real = window.fetch.bind(window);
@@ -52,6 +53,8 @@ const accounts = mode === "new" || mode === "bare"
     : [];
 if (mode === "bare" || mode === "paths" || mode === "nodir") delete contour.route;
 if (mode === "nodir") contour.configDir = "";
+// The panel's root of the host holds accounts.
+if (mode === "accounts") setLayout({ host: { layout: 1 } });
 
 const sent = [];
 window.fetch = async (url, init) => {
@@ -95,7 +98,7 @@ const done = [];
 let closed = 0;
 function Harness() {
     const [, tick] = useState(0);
-    const adding = mode === "new" || mode === "bare";
+    const adding = mode === "new" || mode === "bare" || mode === "accounts";
     const form = adding ? { kind: "profile", mode: "add" } : { kind: "profile", mode: "edit", profile: contour };
     return html`<${EditLayer}
         form=${form}
@@ -159,11 +162,27 @@ window.done = mode === "paths" || mode === "nodir" ? (async () => {
     await until(() => sent.filter((x) => x.method === "PATCH").length > 1);
     out.cleared = sent.filter((x) => x.method === "PATCH")[1].body;
     return out;
+})() : mode === "accounts" ? (async () => {
+    await until(() => button("Contour of accounts"));
+    const out = { byHand: Boolean(button("Add by hand")) };
+    button("Contour of accounts").click();
+    await until(() => field("Name"));
+    out.fields = all(".pffield .pflabel").filter(visible).map(text);
+    button("Add").click();
+    out.unnamed = text(await until(() => document.querySelector(".pfproblem")));
+    await typeInto(field("Name").querySelector("input"), "team");
+    button("Add").click();
+    const s = await until(sheet);
+    button("Add", s).click();
+    await until(() => sent.length > 0);
+    out.sent = sent[0];
+    return out;
 })() : mode ? (async () => {
     await until(() => all(".pzaccount").length > 0);
     const out = {
         accounts: all(".pzaccount").map(text),
         byHand: Boolean(button("Add by hand")),
+        accountsDoor: Boolean(button("Contour of accounts")),
     };
     document.querySelector(".pzaccount").click();
     const s = await until(sheet);
