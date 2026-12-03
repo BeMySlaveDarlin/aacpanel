@@ -3,6 +3,8 @@ package action
 import (
 	"strings"
 	"testing"
+
+	"aacpanel/internal/question"
 )
 
 func TestQuestionClassificationBoundsOpenQuestions(t *testing.T) {
@@ -20,5 +22,14 @@ func TestQuestionClassificationBoundsOpenQuestions(t *testing.T) {
 	r.AlreadyAsked = []string{strings.Repeat("é", 201)}
 	if err := r.Validate(); err == nil {
 		t.Fatal("an open question longer than two hundred characters was accepted")
+	}
+	r.AlreadyAsked = nil
+	r.Human = strings.Repeat("é", question.HumanMax)
+	if err := r.Validate(); err != nil {
+		t.Fatalf("bounded words of the person: %v", err)
+	}
+	r.Human += "é"
+	if err := r.Validate(); err == nil {
+		t.Fatal("words of the person past the bound were accepted")
 	}
 }

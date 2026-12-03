@@ -215,6 +215,72 @@ func TestTurnUsesStopTextBeforeTheTranscriptCatchesUp(t *testing.T) {
 	}
 }
 
+// What the person said in the turn travels with it: the prompt that began the
+// turn and what was queued into it since, oldest first, and nothing of an
+// earlier turn; so that the agent waiting for what the person said they would
+// send is not taken for a question.
+func TestTurnSendsWhatThePersonSaidInTheTurn(t *testing.T) {
+	dir, proc, config := inPlace(t)
+	t.Setenv(CodexHomeEnv, "")
+	t.Setenv(HeldEnv, "")
+	t.Setenv(PIDEnv, "42")
+	fakeProcess(t, proc, 42, 1, "71", []string{"claude", "--name", "work"})
+	const conversation = "11111111-1111-4111-8111-111111111111"
+	writeJSON(t, filepath.Join(config, "sessions", "42.json"), map[string]any{"pid": 42, "procStart": "71", "sessionId": conversation, "name": "work"})
+	const final = "Undid the invitation. Waiting for your scheme."
+	record := func(v map[string]any) string { return string(mustJSON(t, v)) + "\n" }
+	prompt := func(text string) string {
+		return record(map[string]any{"type": "user", "message": map[string]any{"content": text}})
+	}
+	blocks := func(text string) string {
+		return record(map[string]any{"type": "user", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}})
+	}
+	queued := func(text string) string {
+		return record(map[string]any{"type": "attachment", "attachment": map[string]any{"type": "queued_command", "prompt": text}})
+	}
+	step := record(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_use", "id": "toolu_undo", "name": "Bash", "input": map[string]any{"command": "true"}}}}}) +
+		record(map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "toolu_undo", "content": "ok"}}}})
+	last := record(map[string]any{"type": "assistant", "uuid": "33333333-3333-4333-8333-333333333333", "message": map[string]any{"content": final}})
+	long := strings.Repeat("a long word ", question.HumanMax)
+	var received []turnBody
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body turnBody
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Text != final {
+			t.Errorf("turn payload: %+v", body)
+		}
+		received = append(received, body)
+		_, _ = w.Write([]byte(`{"block":false}`))
+	}))
+	defer service.Close()
+	t.Setenv("AACP_PANEL_URL", service.URL)
+	path := filepath.Join(dir, "transcript.jsonl")
+	for _, tc := range []struct{ name, transcript, want string }{
+		{name: "the prompt and what was queued since", transcript: prompt("Invite Alex") + last + prompt("Cancel") + step +
+			queued("I'll draw the scheme of the bus now") + step + last,
+			want: "Cancel\n\nI'll draw the scheme of the bus now"},
+		{name: "a prompt in blocks", transcript: blocks("Cancel") + step + last, want: "Cancel"},
+		{name: "the newest of a long turn", transcript: prompt(long) + queued("I'll draw it") + last,
+			want: question.Tail(long+"\n\nI'll draw it", question.HumanMax)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeFile(t, path, tc.transcript)
+			before := len(received)
+			payload := map[string]any{"hook_event_name": "Stop", "session_id": conversation, "transcript_path": path, "last_assistant_message": final}
+			if code, out, errs := run(t, []string{"turn"}, string(mustJSON(t, payload))); code != 0 || errs != "" || out != "" {
+				t.Fatalf("hook exit %d, stdout %q, stderr %q", code, out, errs)
+			}
+			if len(received) != before+1 {
+				t.Fatalf("the turn was not reviewed: calls %d", len(received)-before)
+			}
+			if got := received[before].Human; got != tc.want {
+				t.Fatalf("human:\n%q\nwant:\n%q", got, tc.want)
+			}
+		})
+	}
+}
+
 // The forms the conversation already put to the person travel with the turn,
 // newest first and with the answers they came back with, so that a report of
 // them is not taken for a new question; a subagent's form is not the
@@ -325,6 +391,7 @@ type turnBody struct {
 	Message      string   `json:"message"`
 	Text         string   `json:"text"`
 	Asked        []string `json:"asked"`
+	Human        string   `json:"human"`
 }
 
 func mustJSON(t *testing.T, v any) []byte {

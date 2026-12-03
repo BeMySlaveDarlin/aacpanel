@@ -54,19 +54,19 @@ func TestAuditedChecklist(t *testing.T) {
 	}
 }
 
-func (verdictExec) Question(_ context.Context, target, conversation, text string, asked []string) (question.Verdict, error) {
-	if target != "work" || conversation != "conversation" || text != "Publish?" || !reflect.DeepEqual(asked, []string{"Restart it?"}) {
+func (verdictExec) Question(_ context.Context, target, conversation, text, human string, asked []string) (question.Verdict, error) {
+	if target != "work" || conversation != "conversation" || text != "Publish?" || human != "Ship it" || !reflect.DeepEqual(asked, []string{"Restart it?"}) {
 		return question.Verdict{}, errors.New("wrong classifier input")
 	}
 	return question.Verdict{What: "Publish?"}, nil
 }
 
 func TestAuditedForwardsOpenQuestionsToTheClassifier(t *testing.T) {
-	got, err := (audited{next: verdictExec{}}).Question(t.Context(), "work", "conversation", "Publish?", []string{"Restart it?"})
+	got, err := (audited{next: verdictExec{}}).Question(t.Context(), "work", "conversation", "Publish?", "Ship it", []string{"Restart it?"})
 	if err != nil || got.What != "Publish?" {
 		t.Fatalf("classifier verdict: %+v %v", got, err)
 	}
-	if _, err := (audited{next: muteExec{}}).Question(t.Context(), "work", "conversation", "Publish?", nil); err == nil {
+	if _, err := (audited{next: muteExec{}}).Question(t.Context(), "work", "conversation", "Publish?", "", nil); err == nil {
 		t.Fatal("an unavailable classifier was accepted")
 	}
 }

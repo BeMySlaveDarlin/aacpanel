@@ -54,7 +54,8 @@ func turn(_ string, payload []byte, _ time.Time) Reply {
 		Message      string   `json:"message"`
 		Text         string   `json:"text"`
 		Asked        []string `json:"asked,omitempty"`
-	}{id, name, message, text, askedBefore(path)})
+		Human        string   `json:"human,omitempty"`
+	}{id, name, message, text, askedBefore(path), humanSaid(path)})
 	if err != nil {
 		return Reply{}
 	}
@@ -169,6 +170,43 @@ func askedBefore(path string) []string {
 		}
 	}
 	return asked
+}
+
+// humanSaid is what the person said in this turn: the prompt that began it and
+// the messages queued into it since, oldest first, its newest part kept when it
+// runs long. Without it the classifier takes the agent waiting for what the
+// person said they would send for a question.
+func humanSaid(path string) string {
+	var said []string
+	for record := range newestFirst(path) {
+		if record["type"] == "attachment" {
+			queued, _ := record["attachment"].(map[string]any)
+			if text, _ := queued["prompt"].(string); queued["type"] == "queued_command" && strings.TrimSpace(text) != "" {
+				said = append(said, text)
+			}
+			continue
+		}
+		if !isPrompt(record) {
+			continue
+		}
+		switch content := contentOf(record).(type) {
+		case string:
+			said = append(said, content)
+		case []any:
+			var text []string
+			for _, item := range content {
+				if b, ok := item.(map[string]any); ok && b["type"] == "text" {
+					if s, ok := b["text"].(string); ok {
+						text = append(text, s)
+					}
+				}
+			}
+			said = append(said, strings.Join(text, "\n\n"))
+		}
+		break
+	}
+	slices.Reverse(said)
+	return question.Tail(strings.Join(said, "\n\n"), question.HumanMax)
 }
 
 // askedHead and askedTail are how much of a long question of a form travels

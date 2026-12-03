@@ -20,6 +20,7 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 		Message      string   `json:"message"`
 		Text         string   `json:"text"`
 		Asked        []string `json:"asked"`
+		Human        string   `json:"human"`
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
 	d.DisallowUnknownFields()
@@ -65,7 +66,7 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if s.exec != nil {
-			if got, err := s.exec.Question(ctx, live.Name, live.SessionID, body.Text, asked); err == nil {
+			if got, err := s.exec.Question(ctx, live.Name, live.SessionID, body.Text, question.Tail(body.Human, question.HumanMax), asked); err == nil {
 				form, verdict = got, "no"
 				if len(got.Questions) > 0 {
 					verdict = "yes"

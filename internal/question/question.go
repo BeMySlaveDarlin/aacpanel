@@ -35,6 +35,16 @@ const (
 	AskedLine = 200
 )
 
+// HumanMax bounds what the person said in a turn that travels with its last
+// message to the classifier: the newest of it, the end, is kept.
+const HumanMax = 1500
+
+// Tail is the last limit runes of s.
+func Tail(s string, limit int) string {
+	r := []rune(strings.TrimSpace(s))
+	return strings.TrimSpace(string(r[max(0, len(r)-limit):]))
+}
+
 func Line(s string, limit int) string {
 	r := []rune(strings.Join(strings.Fields(s), " "))
 	return strings.TrimSpace(string(r[:min(len(r), limit)]))

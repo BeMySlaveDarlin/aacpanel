@@ -807,12 +807,12 @@ func startTerminals(ctx context.Context, socket string) (net.Listener, error) {
 	return ln, nil
 }
 
-func (a audited) Question(ctx context.Context, target, conversation, text string, alreadyAsked []string) (question.Verdict, error) {
+func (a audited) Question(ctx context.Context, target, conversation, text, human string, alreadyAsked []string) (question.Verdict, error) {
 	asker, ok := a.next.(action.QuestionAsker)
 	if !ok {
 		return question.Verdict{}, fmt.Errorf("this executor does not classify questions")
 	}
-	return asker.Question(ctx, target, conversation, text, alreadyAsked)
+	return asker.Question(ctx, target, conversation, text, human, alreadyAsked)
 }
 
 func (a audited) ChecklistCurrent(ctx context.Context, target, conversation string, input action.ChecklistInput) (action.ChecklistVerdict, error) {

@@ -31,12 +31,12 @@ print(json.dumps({"result": os.environ["QUESTION_VERDICT"], "is_error": os.envir
 	t.Setenv("CLAUDECODE", "beside")
 	t.Setenv("CLAUDE_CONFIG_DIR", "/wrong/account")
 	t.Setenv("QUESTION_VERDICT", `{"questions":[{"question":"Publish?","header":"Release","options":[{"label":"Publish","description":""},{"label":"Wait","description":""}],"multi":false}],"action":"","what":"Publish?"}`)
-	verdict, err := ClassifyQuestion(t.Context(), bin, dir, "Shall I publish? The checks passed.", nil)
+	verdict, err := ClassifyQuestion(t.Context(), bin, dir, "Shall I publish? The checks passed.", "", nil)
 	if err != nil || verdict.What != "Publish?" || len(verdict.Questions) != 1 || len(verdict.Questions[0].Options) != 2 {
 		t.Fatalf("verdict: %+v %v", verdict, err)
 	}
 	for _, asked := range [][]string{nil, {}, {"Restart it?", "Which region?"}} {
-		if _, err := ClassifyQuestion(t.Context(), bin, dir, "Publish?", asked); err != nil {
+		if _, err := ClassifyQuestion(t.Context(), bin, dir, "Publish?", "", asked); err != nil {
 			t.Fatal(err)
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, "input.json"))
@@ -57,13 +57,28 @@ print(json.dumps({"result": os.environ["QUESTION_VERDICT"], "is_error": os.envir
 			}
 		}
 	}
+	for _, human := range []string{"", "I'll draw the scheme now"} {
+		if _, err := ClassifyQuestion(t.Context(), bin, dir, "Waiting for the scheme.", human, nil); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "input.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var input struct {
+			Human *string `json:"human_message"`
+		}
+		if err := json.Unmarshal(raw, &input); err != nil || (input.Human != nil) != (human != "") || (input.Human != nil && *input.Human != human) {
+			t.Fatalf("what the person said: %s %v", raw, err)
+		}
+	}
 	t.Setenv("QUESTION_ERROR", "1")
-	if _, err := ClassifyQuestion(t.Context(), bin, dir, "Publish?", nil); err == nil {
+	if _, err := ClassifyQuestion(t.Context(), bin, dir, "Publish?", "", nil); err == nil {
 		t.Fatal("a failed result became a verdict")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := ClassifyQuestion(ctx, bin, dir, "Publish?", nil); err == nil {
+	if _, err := ClassifyQuestion(ctx, bin, dir, "Publish?", "", nil); err == nil {
 		t.Fatal("cancellation did not stop the classifier")
 	}
 	args, err := os.ReadFile(filepath.Join(dir, "args.json"))
@@ -85,7 +100,7 @@ print(json.dumps({"result": os.environ["QUESTION_VERDICT"], "is_error": os.envir
 }
 
 func TestQuestionClassifierUsesTheReviewedPrompt(t *testing.T) {
-	const want = "1f9163ff96408a69afca74c4b95928007157f79f4d34cf73e38cf74de6abccd9"
+	const want = "9a943737180420b3891298a03e8dafffac74be82adb047b2d31e4afe50787f7d"
 	for i, arg := range QuestionArgs {
 		if arg == "--system-prompt" && i+1 < len(QuestionArgs) {
 			if got := fmt.Sprintf("%x", sha256.Sum256([]byte(QuestionArgs[i+1]))); got != want {
