@@ -19,18 +19,35 @@ import (
 )
 
 // panelWiring is the wiring of the panel as the install put it into the
-// contours the host lists: the kit their claude settings carry, read as an
-// update of the install reads it, the executor of this host and its state
-// directory. A host whose contours carry no question relay has nothing wired.
+// homes the host lists: the kit their claude settings carry, read as an
+// update of the install reads it — and where they carry none, as on a host
+// that does not serve claude, the kit the hooks of its codex homes carry —
+// the executor of this host and its state directory. A host whose homes
+// carry no question relay has nothing wired.
 func panelWiring() install.Wiring {
-	var settings [][]byte
-	for _, dir := range registry.ContourDirs() {
-		if raw, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
-			settings = append(settings, raw)
+	kit := install.WiredKit(readEach(registry.ContourDirs(), "settings.json"))
+	if kit == nil {
+		var listed []string
+		for _, h := range registry.CodexHomes() {
+			if h.Account == "" {
+				listed = append(listed, h.Dir)
+			}
 		}
+		kit = install.WiredKit(readEach(listed, "hooks.json"))
 	}
 	paths := hostpaths.New(os.Getenv)
-	return install.Wiring{Exec: paths.Executor(), Kit: install.WiredKit(settings), State: paths.HostState()}
+	return install.Wiring{Exec: paths.Executor(), Kit: kit, State: paths.HostState()}
+}
+
+// readEach reads the file of the name in every directory that holds it.
+func readEach(dirs []string, name string) [][]byte {
+	var out [][]byte
+	for _, dir := range dirs {
+		if raw, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+			out = append(out, raw)
+		}
+	}
+	return out
 }
 
 // supplyShared wires the panel into what the accounts of the agent share

@@ -127,9 +127,11 @@ func wiredKit(m Machine, f Facts, e earlier) []string {
 
 // WiredKit is the kit the claude settings of the accounts carry, read as an
 // update of the install reads it, the ways in besides this machine aside:
-// nil where no question relay is wired. The executor wires the shared
-// settings of a working contour with it, so a contour's accounts carry the
-// kit the installer wired into the accounts it lists.
+// nil where no question relay is wired. The hooks.json of a codex home reads
+// the same way, as far as its hooks go: they stand as claude's do. The
+// executor wires the shared settings of a working contour with it, so a
+// contour's accounts carry the kit the installer wired into the homes it
+// lists.
 func WiredKit(settings [][]byte) []string { return settingsKit(settings, nil) }
 
 // settingsKit is the kit the settings carry, with the parts wired is said to

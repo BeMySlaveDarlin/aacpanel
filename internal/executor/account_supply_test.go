@@ -251,6 +251,43 @@ func TestTheAccountsOfCodexGetThePanelWired(t *testing.T) {
 	}
 }
 
+// A host that does not serve claude has no claude settings to read the kit
+// from: the accounts of codex get the kit the hooks of the codex homes it
+// lists carry, so the hooks every home reads through shared/ are there for an
+// update of codex to find.
+func TestAHostWithoutClaudeWiresCodexByItsHooks(t *testing.T) {
+	root, w, calls := wiredHost(t)
+	t.Setenv(registry.AgentsEnv, "codex")
+	listed := filepath.Join(t.TempDir(), ".codex")
+	if err := os.MkdirAll(listed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hooks, _, _, err := install.WireCodex(nil, nil, filepath.Join(listed, "hooks.json"), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(listed, "hooks.json"), hooks, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(registry.CodexHomesEnv, listed)
+	mustExecute(t, &Executor{}, accountRequest(action.AccountMake, "work", "codex", "a"))
+
+	shared := filepath.Join(root, "contours", "work", "codex", "shared", "hooks.json")
+	want, _, _, err := install.WireCodex(nil, nil, shared, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(shared); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("shared/hooks.json of a host without claude is\n%s (%v)\nwant\n%s", got, err, want)
+	}
+	if _, err := os.ReadFile(filepath.Join(root, "contours", "work", "codex", "accounts", "a", "hooks.json")); err != nil {
+		t.Errorf("the home of the account reads no hooks for an update of codex to check: %v", err)
+	}
+	if c := callsOf(t, calls); len(c) > 0 {
+		t.Errorf("an account of codex called claude: %q", c)
+	}
+}
+
 // A host whose contours carry nothing of the panel gets nothing of it in a
 // working contour either.
 func TestAHostWithNothingWiredSuppliesNothing(t *testing.T) {

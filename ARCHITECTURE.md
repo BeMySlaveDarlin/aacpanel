@@ -2967,7 +2967,9 @@ make of an account (`account.make`) wires the panel into what the accounts of
 its agent share before the home is made, so the home links it at once, with the
 installer's own functions and the wiring the install put into the contours the
 host lists: the kit their claude settings carry, read as an update of the
-install reads it (`install.WiredKit`), the executor of the host and its state
+install reads it (`install.WiredKit`) — and where they carry none, as on a host
+that does not serve claude, the kit the `hooks.json` of the codex homes it
+lists carry, read the same way — the executor of the host and its state
 directory. claude's `shared/settings.json` gets the hooks, the status line and
 the rules (`install.Wire`); codex's `shared/hooks.json` and `config.toml` the
 hooks and the panel's server (`install.WireCodex`, `install.WireCodexServer`),
@@ -2981,7 +2983,7 @@ panel's server by `claude mcp add` of the real claude with the home as
 `CLAUDE_CONFIG_DIR`, as the installer gives it to the accounts it wires; a
 server of another path is taken out first. A file or a home that holds what
 the wiring wants is left alone, the person's own entries stay, and a guard
-after has nothing to do. A host whose contours carry no question relay gets
+after has nothing to do. A host whose homes carry no question relay gets
 nothing wired in a working contour either. The `hooks.json` of `shared/` names
 `shared/` as the home that installed it; a hook that finds no row of its
 thread falls back to that, not to the thread's own `CODEX_HOME`. The wiring of
