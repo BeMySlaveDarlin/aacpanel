@@ -39,6 +39,12 @@ func panelRoot(t *testing.T, layout string) (root string, beside string) {
 		t.Fatal(err)
 	}
 	t.Setenv("AACP_ROOT", root)
+	// The make of an account wires shared/ with the kit the contours the host
+	// lists carry, and with no list the host's is the personal ~/.claude: a
+	// home of the machine the tests run on would wire it.
+	t.Setenv("HOME", base)
+	t.Setenv(registry.HomeEnv, "")
+	t.Setenv(registry.RegistryEnv, "")
 	return root, beside
 }
 
