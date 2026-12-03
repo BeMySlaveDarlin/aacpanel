@@ -191,6 +191,12 @@ func termPlace(place string) (string, error) {
 }
 
 func (e *Executor) termStart(ctx context.Context, id, place, command string) (string, error) {
+	return e.startTerm(ctx, id, place, command, false)
+}
+
+// startTerm starts a terminal of the panel; an interactive command reads the
+// terminal, where a person answers it.
+func (e *Executor) startTerm(ctx context.Context, id, place, command string, interactive bool) (string, error) {
 	if !action.TermID(id) {
 		return "", fmt.Errorf("%q is not the id of a terminal of the panel", id)
 	}
@@ -205,7 +211,7 @@ func (e *Executor) termStart(ctx context.Context, id, place, command string) (st
 			return "", err
 		}
 	}
-	rep, err := e.runTermStarter(ctx, dir, id, command)
+	rep, err := e.runTermStarter(ctx, dir, id, command, interactive)
 	if err != nil {
 		return "", err
 	}

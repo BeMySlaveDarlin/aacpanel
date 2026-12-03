@@ -68,6 +68,32 @@ func TestTermStartsTheShellAloneInItsPlaceOnItsSocket(t *testing.T) {
 	}
 }
 
+// A command of a step reads nothing, so a question it asks meets the end of
+// its input; a command a person drives, as a sign-in waiting for its code,
+// reads the terminal.
+func TestOnlyACommandAPersonDrivesReadsTheTerminal(t *testing.T) {
+	fakeProc(t)
+	for _, interactive := range []bool{false, true} {
+		log := recordingTmux(t)
+		if _, err := Term(TermSpec{Dir: t.TempDir(), Session: "t-1a2b3c4d", Socket: "aacp-test", Command: "exec login",
+			Interactive: interactive}); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The recording writes an argument a line, and the script of a
+		// step spans two.
+		text := string(raw)
+		quiet := strings.Contains(text, "\nsh\n-c\nexec </dev/null\nexec login\n")
+		reads := strings.Contains(text, "\nsh\n-c\nexec login\n")
+		if quiet == interactive || reads != interactive {
+			t.Errorf("a command driven by a person %v runs as %q", interactive, text)
+		}
+	}
+}
+
 func TestTermChecksItsSpec(t *testing.T) {
 	fakeProc(t)
 	log := recordingTmux(t)

@@ -90,7 +90,7 @@ func TestBackgroundAttachStartsAPanelTerminalWithAttach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`-term`, `"session":"t-1234abcd"`, dir, binary, "CLAUDE_CONFIG_DIR=", "attach '1234abcd'"} {
+	for _, want := range []string{`-term`, `"session":"t-1234abcd"`, dir, binary, "CLAUDE_CONFIG_DIR=", "attach '1234abcd'", `"interactive":true`} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("terminal launch %s does not contain %q", raw, want)
 		}

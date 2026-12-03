@@ -50,7 +50,8 @@ func (e *Executor) backgroundAction(ctx context.Context, req action.Request) (st
 		}
 		quote := func(text string) string { return "'" + strings.ReplaceAll(text, "'", "'\\''") + "'" }
 		command := "exec env CLAUDE_CONFIG_DIR=" + quote(s.Config) + " " + quote(binary) + " attach " + quote(s.JobID)
-		return e.termStart(ctx, req.Terminal, s.CWD, command)
+		// A person drives the attachment, so it reads the terminal.
+		return e.startTerm(ctx, req.Terminal, s.CWD, command, true)
 	}
 	if !e.restarting.take(s.Name) {
 		return "", fmt.Errorf("session %s is already stopping or moving", s.Name)
