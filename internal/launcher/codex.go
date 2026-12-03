@@ -142,7 +142,7 @@ func runCodex(ctx context.Context, spec Spec) (Report, error) {
 	warns = append(warns, dropWarns...)
 
 	args := CodexArgs(spec.Dir, c.Thread, p.Intent)
-	windowPID, startWarns, err := start(spec.Dir, name, c.Bin, args, drop)
+	windowPID, startWarns, err := start(spec.Dir, name, c.Bin, args, drop, false)
 	if err != nil {
 		return Report{}, err
 	}

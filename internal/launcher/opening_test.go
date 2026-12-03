@@ -79,7 +79,10 @@ func TestOpeningMessagesCarryTheirOriginOnBothTransports(t *testing.T) {
 	}
 }
 
-func TestTmuxKeepsThePanelOpeningMessageInOneArgument(t *testing.T) {
+// ownTmux puts the launcher on a tmux server of the test's own, gone with the
+// test, and gives the program.
+func ownTmux(t *testing.T) string {
+	t.Helper()
 	bin, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Skip("tmux is not installed")
@@ -94,6 +97,11 @@ func TestTmuxKeepsThePanelOpeningMessageInOneArgument(t *testing.T) {
 		exec.Command(bin, "kill-server").Run()
 		os.RemoveAll(sockets)
 	})
+	return bin
+}
+
+func TestTmuxKeepsThePanelOpeningMessageInOneArgument(t *testing.T) {
+	ownTmux(t)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "arguments")
 	claude := filepath.Join(dir, "claude")
@@ -109,7 +117,7 @@ func TestTmuxKeepsThePanelOpeningMessageInOneArgument(t *testing.T) {
 	text += strings.Repeat("\U0001f680", action.IntentMax-len([]rune(text)))
 	want := "<panel-message from=\"the session's note\">\n" + text + "\n</panel-message>"
 	args := claudeArgs("demo", "", Params{Intent: openingMessage("", text)})
-	if err := startSession(dir, "demo", claude, args, drop.path); err != nil {
+	if err := startSession(dir, "demo", claude, args, drop.path, false); err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Split(strings.TrimSuffix(waitFile(t, log), "\x00"), "\x00")

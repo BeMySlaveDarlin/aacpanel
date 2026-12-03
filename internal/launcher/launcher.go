@@ -167,13 +167,13 @@ func Run(ctx context.Context, spec Spec) (Report, error) {
 
 	delivery := params
 	delivery.Intent = openingMessage(spec.IntentKey, params.Intent)
-	windowPID, startWarns, err := start(spec.Dir, name, choice.Path, claudeArgs(name, spec.Resume, delivery), drop)
+	windowPID, startWarns, err := start(spec.Dir, name, choice.Path, claudeArgs(name, spec.Resume, delivery), drop, true)
 	if err != nil {
 		return Report{}, err
 	}
 	warns = append(warns, startWarns...)
 
-	agent, err := waitAgent(ctx, name, nil)
+	agent, err := waitPane(ctx, name)
 	if err != nil {
 		return Report{}, err
 	}
@@ -308,8 +308,10 @@ func tool(env, fallback string) string {
 	return fallback
 }
 
-func start(dir, name, bin string, args []string, env *sessionEnv) (int, []string, error) {
-	if err := startSession(dir, name, bin, args, env.path); err != nil {
+// start starts the session in tmux and opens a window to it. hold keeps the
+// pane once its process ends, until waitPane lets it go.
+func start(dir, name, bin string, args []string, env *sessionEnv, hold bool) (int, []string, error) {
+	if err := startSession(dir, name, bin, args, env.path, hold); err != nil {
 		return 0, nil, err
 	}
 	var warns []string
@@ -361,10 +363,15 @@ func Launched(startCommand string) bool {
 	return filepath.Base(file) == envFileName && strings.HasPrefix(filepath.Base(filepath.Dir(file)), envDirPrefix)
 }
 
-func startSession(dir, name, bin string, args []string, envFile string) error {
+func startSession(dir, name, bin string, args []string, envFile string, hold bool) error {
 	tmuxBin := tool(tmuxEnv, "tmux")
 
 	argv := append([]string{"new-session", "-d", "-s", name, "-c", dir, "--"}, sessionCommand(envFile, bin, args)...)
+	// tmux processes this command queue before reaping an exited pane, so a
+	// process that ends at once is held all the same.
+	if hold {
+		argv = append(argv, ";", "set-option", "-w", "-t", paneTarget(name), "remain-on-exit", "on")
+	}
 
 	cmd := exec.Command(tmuxBin, argv...)
 	cmd.Dir = dir
@@ -459,6 +466,27 @@ func executable(path string) error {
 	return nil
 }
 
+// namedAgent is the claude process started under the name of a session.
+func namedAgent(name string) (int, bool) {
+	for _, pid := range claudePIDs() {
+		args := procArgs(pid)
+		if oneShot(pid, args) {
+			continue
+		}
+		if got, ok := argValue(args, "-n", "--name"); ok && got == name {
+			return pid, true
+		}
+	}
+	return 0, false
+}
+
+func noAgent(name string, waited time.Duration) error {
+	return fmt.Errorf(
+		"session %s did not start within %s: no claude process with that name appeared. "+
+			"The terminal window may have opened and closed right away — look on the host",
+		name, waited)
+}
+
 func waitAgent(ctx context.Context, name string, holder <-chan string) (int, error) {
 	deadline := time.Now().Add(startWait)
 	for {
@@ -473,20 +501,11 @@ func waitAgent(ctx context.Context, name string, holder <-chan string) (int, err
 			holder = nil
 		default:
 		}
-		for _, pid := range claudePIDs() {
-			args := procArgs(pid)
-			if oneShot(pid, args) {
-				continue
-			}
-			if got, ok := argValue(args, "-n", "--name"); ok && got == name {
-				return pid, nil
-			}
+		if pid, ok := namedAgent(name); ok {
+			return pid, nil
 		}
 		if !time.Now().Before(deadline) {
-			return 0, fmt.Errorf(
-				"session %s did not start within %s: no claude process with that name appeared. "+
-					"The terminal window may have opened and closed right away — look on the host",
-				name, startWait)
+			return 0, noAgent(name, startWait)
 		}
 		select {
 		case <-ctx.Done():

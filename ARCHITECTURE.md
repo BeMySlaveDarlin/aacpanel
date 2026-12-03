@@ -1255,6 +1255,20 @@ terminal is the person's, and it closes from the Terminals screen. A tmux
 server on a socket of any other name is out of reach: a claude under it is
 only read, like one typed into a terminal by hand.
 
+**A session in tmux has started once its claude is past its setup.** claude
+writes the file of its session, `sessions/<pid>.json` of its config directory,
+once its setup screens are past — the check of the connection is one of them —
+and a claude that ends on one of them never writes it. Until the file comes,
+or the wait for it runs out, the launcher holds the pane with `remain-on-exit`,
+set in the same command that makes the session, before tmux could reap a
+process that ends at once. A pane whose claude ended is read, the session is
+killed, and the start is refused with the last lines the pane showed; without
+the hold the pane would close with its session, take the reason along, and the
+start would pass for done. A claude still up when the wait runs out has
+started, slow or at a question of its setup for a person to answer, and either
+way the window gets its option back. codex in tmux is not held: its start is
+told by the file of the environment its pane reads.
+
 **A close takes the tmux session along only when the launcher started it.**
 Claude gets its signal and the transcript is waited for; then a session the
 launcher started is killed by its exact name, so that a terminal with

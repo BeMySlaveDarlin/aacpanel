@@ -496,6 +496,11 @@ func fakeTmuxLauncher(t *testing.T, proc, name string, agent, parent int) string
 
 func fakeTmux(t *testing.T, proc, name string, agent, parent int, setOption string) string {
 	t.Helper()
+	// The claude of a fake pane writes no file of its session: it passes for
+	// one slow to start, and the wait for it is cut short.
+	was := paneWait
+	paneWait = 300 * time.Millisecond
+	t.Cleanup(func() { paneWait = was })
 	dir := t.TempDir()
 	log := filepath.Join(dir, "arguments")
 	script := filepath.Join(dir, "tmux")
