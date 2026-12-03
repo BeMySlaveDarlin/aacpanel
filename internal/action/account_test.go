@@ -24,7 +24,9 @@ func TestAnAccountRequestNamesItsHome(t *testing.T) {
 		Launch: []byte(`{"agent":"codex"}`), Account: &AccountRef{Contour: "work", Agent: "codex", Name: "one"}}}
 	codexResume := Request{ID: "a1", Kind: SessionResume, Target: "site", Agent: ResumeCodex, Contour: "work",
 		Resume: "019a2000-0000-7000-8000-00000000a1b2", Account: &AccountRef{Contour: "work", Agent: "codex", Name: "one"}}
-	for _, ok := range []Request{codexStart, codexResume} {
+	byContour := Request{ID: "a1", Kind: SessionOpen, Target: "site", Project: &Project{Path: "/srv/site", Session: "site",
+		Launch: []byte(`{"agent":"codex"}`), Contour: "work"}}
+	for _, ok := range []Request{codexStart, codexResume, byContour} {
 		if err := ok.Validate(); err != nil {
 			t.Fatalf("%s on an account of codex is refused: %v", ok.Kind, err)
 		}
@@ -51,6 +53,8 @@ func TestAnAccountRequestNamesItsHome(t *testing.T) {
 			Account: &AccountRef{Contour: "work", Agent: "codex", Name: "one"}}}, "codex"},
 		"start up": {Request{ID: "a1", Kind: SessionOpen, Target: "site", Project: &Project{Path: "/srv/site", Session: "site",
 			Account: &AccountRef{Contour: "work", Agent: "claude", Name: ".."}}}, "dot"},
+		"contour of a start up": {Request{ID: "a1", Kind: SessionOpen, Target: "site", Project: &Project{Path: "/srv/site",
+			Session: "site", Launch: []byte(`{"agent":"codex"}`), Contour: "../work"}}, "holds"},
 		"codex on claude's":           {claudeOnCodex, "claude"},
 		"resume of another contour":   {otherContour, "acme"},
 		"claude resume on an account": {claudeResume, "account"},

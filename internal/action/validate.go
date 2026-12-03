@@ -843,6 +843,11 @@ func (p Project) validate() error {
 			return err
 		}
 	}
+	if p.Contour != "" {
+		if err := contourhome.Name(p.Contour); err != nil {
+			return badRequest("the contour of the project: %v", err)
+		}
+	}
 	return nil
 }
 

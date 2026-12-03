@@ -471,37 +471,48 @@ func (s *Server) launchOf(ctx context.Context, found mapProject) (*action.Projec
 // executor builds the path of its home, claude's config directory or codex's
 // home with its daemon — and else the config directory of the project's
 // contour, by which the executor finds the codex home the host lists for it.
-// A conversation put to sleep wakes where it ran instead, by wokenOn.
+// A contour with no directory of its own is named instead: codex starts on
+// the home the host lists under its name, the one the installer gives a
+// codex home on the map. A conversation put to sleep wakes where it ran
+// instead, by wokenOn.
 func (s *Server) startOn(ctx context.Context, want *action.Project, found mapProject, agent string) error {
-	want.Account, want.ConfigDir = nil, found.profile.ConfigDir
+	want.Account, want.ConfigDir, want.Contour = nil, found.profile.ConfigDir, ""
 	a, ok, err := s.db.AccountFor(ctx, found.project.ID, agent)
 	if err != nil {
 		return fmt.Errorf("project %q cannot be opened: its account is not known: %w", found.project.Name, err)
 	}
 	if ok {
 		want.Account, want.ConfigDir = &action.AccountRef{Contour: found.profile.Name, Agent: a.Agent, Name: a.Name}, ""
+		return nil
+	}
+	if cleanDir(found.profile.ConfigDir) == "" {
+		want.Contour = found.profile.Name
 	}
 	return nil
 }
 
-// homeless refuses the start of a session of a project whose contour has no
-// directory of its own and whose agent is bound to none of its accounts:
-// startOn picks no home for it, and the executor, handed neither an account
-// nor a directory, would start it in the personal home — claude reads
-// ~/.claude, and an empty directory names the personal contour's codex home —
-// writing its history into another account. It is asked once the home is
-// final: after the agent of a New, or claude's for a resume, is laid over the
-// project's. A start that goes on a home picked elsewhere is not asked — a
-// wake on the home it ran on, a codex thread restarted in the daemon that
-// holds it, a background session adopted on the home it runs on — nor is a
-// look at a project's launch.
+// homeless refuses the start of a claude session of a project whose contour
+// has no directory of its own and whose claude is bound to none of its
+// accounts: startOn picks no home for it, and claude handed neither an
+// account nor a directory would read ~/.claude, writing its history into the
+// personal account. codex starts there on the home the host lists under the
+// contour's name, which startOn names: the executor finds it or says the host
+// lists none. It is asked once the home is final: after the agent of a New, or
+// claude's for a resume, is laid over the project's. A start that goes on a
+// home picked elsewhere is not asked — a wake on the home it ran on, a codex
+// thread restarted in the daemon that holds it, a background session adopted
+// on the home it runs on — nor is a look at a project's launch.
 func homeless(want *action.Project, found mapProject) error {
 	if want == nil || want.Account != nil || want.ConfigDir != "" || cleanDir(found.profile.ConfigDir) != "" {
 		return nil
 	}
+	agent := action.LaunchAgent(want.Launch)
+	if agent == schema.AgentCodex && want.Contour != "" {
+		return nil
+	}
 	return fmt.Errorf("project %q cannot be opened: contour %s has no configuration directory of its own, and no "+
 		"%s account of it is bound to the project — add one to the contour and bind it", found.project.Name,
-		found.profile.Name, action.LaunchAgent(want.Launch))
+		found.profile.Name, agent)
 }
 
 // wokenOn puts a conversation the panel put to sleep back on the home it ran

@@ -496,13 +496,26 @@ def _codex_home_of(name):
 def described():
     """Returns the profiles with the state of their authorization and hooks.
 
-    A host that does not serve claude has no claude contour to describe, and a
-    claude contour is what carries the codex home New offers codex by: the
-    contour of a codex home then stands alone, with its home and nothing of
-    claude's, under the name the installer gives it on the map.
+    A claude contour carries the codex home New offers codex by. A contour of
+    codex no claude contour carries stands alone, with its home and nothing of
+    claude's, under the name the installer gives it on the map: every one on
+    a host that does not serve claude, and on one that does a home no claude
+    account pairs with, and a working contour whose name no claude contour
+    bears, by the home of its first codex account. The first home of a name
+    stands for it, as the executor pairs them.
     """
-    if not served("claude"):
-        return [{"name": contour, "codexHome": d} for contour, d in listed_codex_homes() if os.path.isdir(d)]
+    out = _claude_described() if served("claude") else []
+    named = {row["name"] for row in out}
+    for contour, d in codex_homes():
+        if contour in named or not os.path.isdir(d):
+            continue
+        named.add(contour)
+        out.append({"name": contour, "codexHome": d})
+    return out
+
+
+def _claude_described():
+    """Returns the claude contours with the state of their authorization and hooks."""
     base = _hooks_of(HOME)
     out = []
     for name, conf, token, prefix in _routed_rows():

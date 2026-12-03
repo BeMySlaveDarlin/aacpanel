@@ -73,6 +73,10 @@ func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexPar
 		c.Transport, c.Intent = launcher.CodexInDaemon, ""
 	}
 	home, ok := codexHomeOf(p)
+	if !ok && home.Contour == "" {
+		return "", "", fmt.Errorf("the start of %s names no account, config directory or contour, so codex has no "+
+			"home to start it in: ~/.codex stands for the personal contour alone", p.Path)
+	}
 	if !ok {
 		return "", "", fmt.Errorf("contour %s has no codex home — %s names none for it — so codex has no daemon "+
 			"to start a session of %s in", home.Contour, registry.CodexHomesEnv, p.Path)
@@ -153,10 +157,16 @@ func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexPar
 
 // codexHomeOf is the codex home a project starts its thread in: the home of
 // the account it starts on, which StartHome guarded and named by the
-// account's names, and else the home the host lists for its contour.
+// account's names, and else the home the host lists for its contour — found
+// by the contour's config directory, or by its name for a contour with none.
+// A project that names none of them has no home: an empty directory would
+// read as the personal contour, ~/.codex.
 func codexHomeOf(p project) (registry.CodexHome, bool) {
 	if a := p.Account; a != nil {
 		return registry.CodexHome{Dir: p.ConfigDir, Contour: a.Contour, Account: a.Name}, true
+	}
+	if p.ConfigDir == "" {
+		return registry.ListedCodexHome(p.Contour)
 	}
 	return registry.CodexHomeOf(p.ConfigDir)
 }

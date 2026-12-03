@@ -39,6 +39,9 @@ type project struct {
 	// Account is the account of a working contour the session starts on,
 	// whose home ConfigDir is: claude's config directory or codex's home.
 	Account *action.AccountRef
+	// Contour is the contour of the map a project with neither an account
+	// nor a config directory stands in; see action.Project.
+	Contour string
 	FromMap bool
 	// Parent is the session that had this one opened, by its name; see
 	// action.Project.
@@ -209,7 +212,7 @@ func chooseProject(target string, want *action.Project) (project, error) {
 			Launch: want.Launch, ClaudeBin: bin, ConfigDir: want.ConfigDir,
 			// The home of an account is picked by its directory alone: a
 			// wrapper of the contour's would route the session by its own rule.
-			ConfigOverride: onAccount, Account: want.Account,
+			ConfigOverride: onAccount, Account: want.Account, Contour: want.Contour,
 			FromMap: true, Parent: want.Parent, OpenedBy: want.OpenedBy, Codex: want.Codex, Role: want.Role,
 		}, nil
 	}

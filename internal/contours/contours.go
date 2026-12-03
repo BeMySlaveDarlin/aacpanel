@@ -458,7 +458,18 @@ func ContourOf(configDir string) string {
 // CodexHomes. A contour without one has no codex daemon for its projects; the
 // home of an account is started on by the account's names alone.
 func CodexHomeOf(configDir string) (CodexHome, bool) {
-	contour := ContourOf(configDir)
+	return ListedCodexHome(ContourOf(configDir))
+}
+
+// ListedCodexHome is the codex home the host lists that pairs with the
+// contour of the name, by the rule of CodexHomes: the home a project of a
+// contour with no config directory of its own starts its codex threads on.
+// No name is no contour, and has none: an empty one never stands for the
+// personal contour's ~/.codex.
+func ListedCodexHome(contour string) (CodexHome, bool) {
+	if contour == "" {
+		return CodexHome{}, false
+	}
 	for _, h := range listedCodexHomes() {
 		if h.Contour == contour {
 			return h, true

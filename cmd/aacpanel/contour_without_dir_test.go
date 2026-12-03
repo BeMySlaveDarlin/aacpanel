@@ -49,13 +49,14 @@ func TestTheMapTakesAContourWithoutConfigDirPG(t *testing.T) {
 	}
 }
 
-// A contour with no directory of its own starts a session of its projects on
-// a bound account of the agent alone: with none, every start is refused with
+// A contour with no directory of its own starts a claude session of its
+// projects on a bound account alone: with none, every start is refused with
 // the reason and nothing reaches the executor, where an empty directory would
-// be the personal home; the agent asked for decides, not the project's, and a
-// codex thread restarted in the daemon that holds it needs no home. Its
-// sessions are kept on the home they ran on, and its archive is asked for by
-// its name.
+// be the personal home; the agent asked for decides, not the project's. codex
+// with no account bound goes to the executor by the contour's name, never by
+// an empty directory, and a codex thread restarted in the daemon that holds
+// it needs no home. Its sessions are kept on the home they ran on, and its
+// archive is asked for by its name.
 func TestAContourWithoutConfigDirStartsOnlyOnItsAccountsPG(t *testing.T) {
 	srv, root := profilesServer(t)
 	ctx := t.Context()
@@ -94,10 +95,11 @@ func TestAContourWithoutConfigDirStartsOnlyOnItsAccountsPG(t *testing.T) {
 			agent+" account of it is bound")
 	}
 
-	for _, agent := range []string{"claude", "codex"} {
-		if code, said := open(agent); code != http.StatusBadRequest || !strings.Contains(said, "no "+agent+" account of it is bound") {
-			t.Errorf("a new %s session with no account went with %d %q", agent, code, said)
-		}
+	byName := func(p *action.Project) bool {
+		return p != nil && p.Account == nil && p.ConfigDir == "" && p.Contour == "work"
+	}
+	if code, said := open("claude"); code != http.StatusBadRequest || !strings.Contains(said, "no claude account of it is bound") {
+		t.Errorf("a new claude session with no account went with %d %q", code, said)
 	}
 	w := post(t, srv, `{"kind":"session.resume","target":"aacpanel","params":{"session":"`+conversation+`"}}`)
 	if w.Code != http.StatusBadRequest || !refused(errors.New(w.Body.String()), "claude") {
@@ -105,6 +107,11 @@ func TestAContourWithoutConfigDirStartsOnlyOnItsAccountsPG(t *testing.T) {
 	}
 	notAsked(t, fake, action.SessionOpen)
 	notAsked(t, fake, action.SessionResume)
+	if code, said := open("codex"); code != http.StatusOK {
+		t.Errorf("a new codex session with no account went with %d %q", code, said)
+	} else if got := asked(t, fake, action.SessionOpen); !byName(got.Project) {
+		t.Errorf("a new codex session with no account went as %+v", got.Project)
+	}
 	// A wake goes on the home the conversation ran on, which it names.
 	home := "/home/u/.aacpanel/contours/work/claude/accounts/one"
 	wake := httptest.NewRequest(http.MethodPost, "/api/actions",
@@ -149,8 +156,10 @@ func TestAContourWithoutConfigDirStartsOnlyOnItsAccountsPG(t *testing.T) {
 	if got := asked(t, fake, action.SessionOpen); !onAccount(got.Project) {
 		t.Errorf("a new session went as %+v", got.Project)
 	}
-	if code, said := open("codex"); code != http.StatusBadRequest || !strings.Contains(said, "no codex account of it is bound") {
+	if code, said := open("codex"); code != http.StatusOK {
 		t.Errorf("a new codex session with only claude bound went with %d %q", code, said)
+	} else if got := asked(t, fake, action.SessionOpen); !byName(got.Project) {
+		t.Errorf("a new codex session with only claude bound went as %+v", got.Project)
 	}
 
 	for ranOn, kept := range map[string]string{home: home, "/home/u/.claude-other/": "/home/u/.claude-other", "": ""} {

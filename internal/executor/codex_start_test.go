@@ -318,6 +318,28 @@ func TestNewOfACodexProjectOfAContourWithoutAHomeIsRefused(t *testing.T) {
 	}
 }
 
+// A project of a contour with no config directory of its own starts its codex
+// thread in the daemon of the home the host lists under the contour's name.
+// One that names no contour either starts none, though the host lists
+// ~/.codex: an empty directory is not the personal contour.
+func TestNewOfACodexProjectOfAContourWithoutADirectoryStartsOnItsListedHome(t *testing.T) {
+	srv, e, p := onCodexHome(t, "acme", "", "")
+	t.Setenv(registry.CodexHomesEnv, os.Getenv(registry.CodexHomesEnv)+string(os.PathListSeparator)+
+		filepath.Join(os.Getenv("HOME"), ".codex"))
+	p.ConfigDir, p.Contour = "", "acme"
+	if _, name, err := open(t, e, p, `{"agent":"codex"}`); err != nil || name != "codex-beef0001" {
+		t.Fatalf("New of codex in a contour named acme with no directory: %q, %v", name, err)
+	}
+	p.Contour = ""
+	if _, _, err := open(t, e, p, `{"agent":"codex"}`); err == nil ||
+		!strings.Contains(err.Error(), "names no account, config directory or contour") {
+		t.Errorf("New of codex naming no home at all: %v", err)
+	}
+	if n := len(srv.Calls("thread/start")); n != 1 {
+		t.Errorf("%d threads started, want the one of the named contour", n)
+	}
+}
+
 // A close interrupts the turn that runs and leaves the thread, and closes by
 // its exact name the tmux session the launcher started codex in on that
 // thread — no other, and not codex typed by hand. A restart from tmux is

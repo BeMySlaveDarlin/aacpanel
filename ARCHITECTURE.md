@@ -1856,7 +1856,9 @@ answering round alone through `stop_hook_active`.
   codex it is bound to — the service names it, the host does not read the map —
   else of the first of its accounts that answers; the collector gives such a
   contour the home of its first account of codex as its `codexHome`, so New
-  offers codex in it. The MCP servers
+  offers codex in it — a row of its own where no claude contour bears its
+  name, as for a codex home the host lists that no claude contour pairs
+  with. The MCP servers
   are asked of the thread one by one, which starts none of them: a list of
   them all has codex start every stdio server anew to discover it — a process
   on the host, or a container, at every opening of the screen — while a list
@@ -2134,9 +2136,12 @@ project takes its own binding, else its group's, else its contour's
 (`AccountFor`); with none it starts as before, on the contour's configuration
 directory and the codex home named after it. A contour may have no
 configuration directory of its own (`config_dir` is empty): one of accounts
-alone, and a codex or agy contour the installer puts on the map. Its projects
-start only on a bound account — with none the start is refused, since an empty
-directory would be the personal home to the executor — a session of it is kept
+alone, and a codex or agy contour the installer puts on the map. Its claude
+starts only on a bound account — with none the start is refused, by the
+service and again by the executor, since an empty directory would be
+`~/.claude` — and its codex with no account bound starts on the home the host
+lists under the contour's name, the one the installer gives a codex home on
+the map, never on `~/.codex` by an empty directory; a session of it is kept
 on the home it ran on, its archive is asked for by its name, and its projects
 do not move to another contour with their history. A group or a project moved to
 another contour drops the bindings naming the old contour's accounts, and
@@ -2209,8 +2214,12 @@ start runs, claude or codex, and a binding sends the contour, the agent and the
 account in `Project.Account` with no path; with none the contour's
 configuration directory goes as before, and a codex thread goes to the codex
 home the host lists for the contour; a contour with no directory of its own
-refuses such a start (`homeless`), asked once the agent of the start is
-final — the one New asks for, claude's for a resume. A thread of codex resumed from the archive
+sends its name instead (`Project.Contour`), by which the executor finds the
+codex home the host lists under it, and refuses a claude start
+(`homeless`), asked once the agent of the start is final — the one New asks
+for, claude's for a resume. The executor refuses again a claude start of a
+project named by its contour alone, and a codex start that names neither an
+account, a directory nor a contour. A thread of codex resumed from the archive
 names the account of codex its project is bound to in the thread's contour, and
 goes on in the daemon of that account's home; a codex thread restarted stays in
 the daemon that holds it. A conversation of claude resumed, or a session moved
@@ -3308,8 +3317,9 @@ both): an agent left out has no contour or home — no claude contour,
 `~/.claude` included, no codex home, `~/.codex` included, so no daemon the
 executor links — and the executor starts and resumes none of its sessions and
 makes none of its accounts. The snapshot names the agents, and New offers
-those alone. A claude contour is what carries a codex home in the snapshot, so
-with claude left out the contour of a codex home stands with its home alone.
+those alone. A claude contour carries the codex home paired with it in the
+snapshot, and a codex home no claude contour carries stands with its home
+alone: with claude left out, every one.
 The keys of the agent's homes stay in host.env for a run that chooses it
 again. No key, or a blank one, serves every agent, as before the installer
 wrote it.

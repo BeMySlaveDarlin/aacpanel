@@ -77,3 +77,39 @@ func TestNoAccountIsMadeForAnAgentLeftOut(t *testing.T) {
 	}
 	mustExecute(t, e, accountRequest(action.AccountMake, "work", "claude", "one"))
 }
+
+// A claude start of a project the service names by its contour alone — no
+// account, no config directory — is refused, and the launcher never runs: it
+// would start claude in ~/.claude. The host's main session, which is no
+// project of the map, starts there by right.
+func TestClaudeWithNoHomeStartsNoSession(t *testing.T) {
+	ctx := context.Background()
+	root, dir := launchDir(t, "aacpanel")
+	trustFile(t, map[string]bool{dir: true})
+	t.Setenv(projectRootsEnv, root)
+	log := fakeLauncher(t, launcher.Report{Session: "aacpanel", Konsole: 1234, Agent: 1235})
+	e, _ := newTest(t, "")
+
+	project := func() *action.Project { return &action.Project{Path: dir, Session: "aacpanel", Contour: "work"} }
+	homeless := func(err error) bool {
+		return err != nil && strings.Contains(err.Error(), "claude has no home for a session of "+dir)
+	}
+	if _, err := e.Execute(ctx, openWith(action.SessionOpen, project(), "")); !homeless(err) {
+		t.Errorf("New of claude with no home answered %v", err)
+	}
+	const uuid = "e29e01f1-748c-4a99-9fd6-e3d8827ed5d1"
+	if _, err := e.Execute(ctx, openWith(action.SessionResume, project(), uuid)); !homeless(err) {
+		t.Errorf("a resume of claude with no home answered %v", err)
+	}
+	summary := req(action.TaskSummary, "aacpanel")
+	summary.Project, summary.Contour, summary.Text = project(), "work", "the tasks"
+	if _, err := e.Execute(ctx, summary); !homeless(err) {
+		t.Errorf("a summary of tasks with no home answered %v", err)
+	}
+	if raw, err := os.ReadFile(log); err == nil {
+		t.Errorf("the launcher ran for claude with no home: %q", raw)
+	}
+	if err := claudeHomed(homeProject(root, "home")); err != nil {
+		t.Errorf("the host's main session was refused: %v", err)
+	}
+}

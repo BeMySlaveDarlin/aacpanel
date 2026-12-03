@@ -19,6 +19,9 @@ func (e *Executor) taskSummary(ctx context.Context, req action.Request) (string,
 	if err != nil {
 		return "", err
 	}
+	if err := claudeHomed(p); err != nil {
+		return "", err
+	}
 	bin, err := launcherPath()
 	if err != nil {
 		return "", err

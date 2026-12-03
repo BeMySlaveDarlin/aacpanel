@@ -738,6 +738,25 @@ class AccountHomes(unittest.TestCase):
         by = {p["name"]: p for p in contours.described()}
         self.assertEqual(by["work"].get("codexHome"), listed, "the home the host lists for the contour comes first")
 
+    def test_a_codex_home_no_claude_contour_carries_stands_alone(self):
+        work = Contours.contour(self)
+        Contours.registry(self, ("work", work, "-"))
+        side = os.path.join(self.root, ".codex-profiles", "side")
+        twin = os.path.join(self.root, ".codex-twin", "side")
+        for d in (side, twin):
+            os.makedirs(d)
+        Contours.codex_homes(self, side, twin)
+        os.makedirs(self.panel)
+        with open(os.path.join(self.panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+        team = os.path.join(self.panel, "contours", "team", "codex", "accounts", "c1")
+        os.makedirs(team)
+        rows = [(r["name"], r.get("configDir"), r.get("codexHome")) for r in contours.described()]
+        self.assertEqual(rows, [("personal", self.home, None), ("work", work, None),
+                                ("side", None, side), ("team", None, team)],
+                         "a codex home no claude account pairs with, and a working contour of codex alone, stand "
+                         "with their home and nothing of claude's, the first home of a name for it")
+
     def test_a_sign_in_follows_the_table_the_executor_reads(self):
         fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "internal", "contourhome",
                                "testdata", "signin.json")
@@ -880,11 +899,14 @@ class ChosenAgents(unittest.TestCase):
                 self.assertEqual(contours.account_homes("agy"), [], "agy keeps no accounts in a working contour")
 
                 rows = [(r["name"], r.get("configDir"), r.get("codexHome")) for r in contours.described()]
+                want = []
                 if claude:
                     want = [("personal", self.home, self.codex if codex else None),
                             ("claude-work", self.work, self.codex_work if codex else None)]
-                else:
-                    want = [("personal", None, self.codex), ("work", None, self.codex_work)] if codex else []
+                elif codex:
+                    want = [("personal", None, self.codex), ("work", None, self.codex_work)]
+                if codex:
+                    want.append(("team", None, self.codex_one))
                 self.assertEqual(rows, want, "the profiles of the snapshot: a contour of codex alone carries "
                                              "its home, and nothing of claude's")
 

@@ -248,6 +248,12 @@ type Project struct {
 	// place of ConfigDir: the executor makes the path of its home from the
 	// names and guards the home before the start.
 	Account *AccountRef `json:"account,omitempty"`
+	// Contour is the contour of the map the project stands in, named where
+	// the session starts on neither an account nor a config directory: a
+	// contour with no directory of its own. codex starts on the home the host
+	// lists for the contour of that name; claude has no home there and is
+	// refused, as an empty directory would read as ~/.claude.
+	Contour string `json:"contour,omitempty"`
 }
 
 // OpenRole is the role a session is opened with, and the session that opened

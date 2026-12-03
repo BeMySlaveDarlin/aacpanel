@@ -20,6 +20,9 @@ const (
 )
 
 func (e *Executor) runLauncher(ctx context.Context, p project, resume string) (launcher.Report, error) {
+	if err := claudeHomed(p); err != nil {
+		return launcher.Report{}, err
+	}
 	bin, err := launcherPath()
 	if err != nil {
 		return launcher.Report{}, err
@@ -41,6 +44,20 @@ func (e *Executor) runLauncher(ctx context.Context, p project, resume string) (l
 		Dir: p.Path, Session: name, Resume: resume, RanIn: p.RanIn, Launch: p.Launch,
 		ClaudeBin: p.ClaudeBin, ConfigDir: p.ConfigDir, ConfigOverride: p.ConfigOverride, Parent: p.Parent, Role: p.Role, IntentKey: p.IntentKey,
 	})
+}
+
+// claudeHomed refuses a claude start of a project the service names by its
+// contour alone — a contour with no directory of its own and no claude account
+// bound: claude handed no home would read ~/.claude and write its history
+// into the personal account. The service refuses such a start first; this is
+// the executor's own word on the request it gets.
+func claudeHomed(p project) error {
+	if p.Account != nil || p.ConfigDir != "" || p.Contour == "" {
+		return nil
+	}
+	return fmt.Errorf("claude has no home for a session of %s: contour %s has no configuration directory of its own "+
+		"and no claude account of it is bound to the project, and ~/.claude stands for the personal contour alone",
+		p.Path, p.Contour)
 }
 
 func (e *Executor) runWindowOpener(ctx context.Context, srv tmuxServer, dir, session string) (launcher.Report, error) {
