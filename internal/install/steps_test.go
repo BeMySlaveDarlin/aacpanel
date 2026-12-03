@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"aacpanel/internal/hostcfg"
+	"aacpanel/internal/testpanel"
 )
 
 // fakeClock is the time of a test: a wait passes at once.
@@ -100,7 +101,7 @@ func newRig(t *testing.T, opts ...rigOption) *rig {
 	}
 	t.Cleanup(func() { g.journal.Close() })
 	g.clock = &fakeClock{t: now}
-	g.in = &Install{S: s, M: g.m, Go: "go"}
+	g.in = &Install{S: s, M: g.m, Go: "go", Local: testpanel.Guard(t)}
 	g.r = &Run{Manifest: man, Journal: g.journal, Shell: g.m, Clock: g.clock, Place: g.in.Place()}
 	return g
 }

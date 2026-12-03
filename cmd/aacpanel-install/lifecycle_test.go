@@ -16,6 +16,7 @@ import (
 	"aacpanel/internal/contours"
 	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/install"
+	"aacpanel/internal/testpanel"
 )
 
 // here is a machine for the lifecycle commands: an installer's directory in
@@ -36,7 +37,7 @@ func here(t *testing.T, mode install.Mode, traces ...string) (env, *bytes.Buffer
 	var out bytes.Buffer
 	return env{stdout: &out, stderr: &out, terminal: func() bool { return false },
 		inspect: func(string) install.Inspection { return install.Inspection{Facts: f} },
-		machine: &install.Table{Acct: f.Account, Disk: root}}, &out, f
+		machine: &install.Table{Acct: f.Account, Disk: root}, panel: testpanel.Guard(t)}, &out, f
 }
 
 // TestUninstallWithoutAManifestRefuses: the manifest is the one account of

@@ -28,11 +28,11 @@ func (g *rig) chainUp() {
 	g.write(filepath.Join(g.state, "state.json"), `{"sessions":[]}`, 0o644)
 	g.fresh()
 	uid := g.in.uid()
-	g.m.Web = map[string]int{"http://127.0.0.1:8776/healthz": 200, "http://127.0.0.1:8777/healthz": 200}
+	g.m.Web = map[string]int{"http://127.0.0.1:8776/healthz": 200, g.in.panelURL() + "/healthz": 200}
 	g.m.Pages = map[string]string{
-		"http://127.0.0.1:8777/api/exec":     `{"available":true,"kinds":["session.open"]}`,
-		"http://127.0.0.1:8777/api/profiles": `{"profiles":[{"id":1,"name":"personal","configDir":"` + g.home + `/.claude","groups":[]}]}`,
-		"http://127.0.0.1:8777/api/devices":  `{"devices":[],"revoked":[],"current":0}`,
+		g.in.panelURL() + "/api/exec":     `{"available":true,"kinds":["session.open"]}`,
+		g.in.panelURL() + "/api/profiles": `{"profiles":[{"id":1,"name":"personal","configDir":"` + g.home + `/.claude","groups":[]}]}`,
+		g.in.panelURL() + "/api/devices":  `{"devices":[],"revoked":[],"current":0}`,
 	}
 	g.m.Stats[g.in.ExecSocket()] = Stat{Mode: fs.ModeSocket | 0o600, UID: uid}
 	g.m.Stats[askSocket] = Stat{Mode: fs.ModeSocket | 0o600, UID: uid}
@@ -119,7 +119,7 @@ func TestTheCheckWalksTheChain(t *testing.T) {
 	// projects screen waits for one.
 	g.clock.t = g.clock.t.Add(10 * time.Minute)
 	g.m.Stats[g.in.ExecSocket()] = Stat{Mode: fs.ModeSocket | 0o600, UID: 0}
-	g.m.Pages["http://127.0.0.1:8777/api/profiles"] = `{"profiles":[]}`
+	g.m.Pages[g.in.panelURL()+"/api/profiles"] = `{"profiles":[]}`
 	*lines = nil
 	f := failedWith(t, g.do(g.in.CheckStep()), "2 links of the chain are broken")
 	// The snapshot was 10m3s old, and the check gave the collector half a
@@ -423,7 +423,7 @@ func TestTheFirstDeviceGetsACodeOnlyWithNoDeviceYet(t *testing.T) {
 		t.Errorf("the screen got %+v", shown)
 	}
 	// A device there: nothing to do.
-	g.m.Pages["http://127.0.0.1:8777/api/devices"] = `{"devices":[{"id":1}]}`
+	g.m.Pages[g.in.panelURL()+"/api/devices"] = `{"devices":[{"id":1}]}`
 	if !g.already(g.in.EnrollStep()) {
 		t.Error("a panel with a device got a code")
 	}
