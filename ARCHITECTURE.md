@@ -65,7 +65,12 @@ so the wall shows only on a live host. Every such read goes through
 `seen.sock` — a system unit of the same user, in no namespace of its own — for
 a variable out of the few the collector reads (`agent/seen.py`) or for the
 working directory, never for a whole environment; outside one, it reads `/proc`
-itself. A collector that does not answer leaves the reading refused, as it
+itself. PID 1 binds `seen.sock` (`aacpanel-agent@.socket`) and hands it to the
+collector: AppArmor on Ubuntu 23.10 and later refuses a connect from a user
+namespace of its own to a socket bound inside the mount namespace of a
+sandboxed unit, the collector's, and takes one to a socket PID 1 binds. The
+collector keeps its sandbox; handed no socket, it binds one in its runtime
+directory, where the executor asks while the unit's directory has none. A collector that does not answer leaves the reading refused, as it
 was, and the executor's journal says so once. A reading refused is told from a
 variable a process has not, and unknown is not free: a session in the
 directory the accounts share that nothing places, or an app-server of codex
@@ -446,8 +451,8 @@ rule and the cost of the check are described with tasks for the person's hands.
 **The delivery socket.** The executor has no access to transcripts, yet typing
 into a session in tmux is blind without them: whether the message landed, whether the
 turn is over, which permission mode the session was last in — only the
-transcript says. So it asks the collector over `seen.sock`, in the collector's
-runtime directory: it names the conversation and a mark cut from the message,
+transcript says. So it asks the collector over `seen.sock`, which PID 1 binds
+for the collector: it names the conversation and a mark cut from the message,
 and gets back a fact — found, seen, queued, ended, a mode — never a line of the
 conversation. The reader of the conversation answers yes or no; the one that
 types does not read.

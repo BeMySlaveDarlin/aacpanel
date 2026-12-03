@@ -97,6 +97,63 @@ def assistant_line(text):
                       ensure_ascii=False)
 
 
+class Listen(unittest.TestCase):
+    """Where the collector answers: on the socket the socket unit hands over,
+    or, handed none, on one it binds itself."""
+
+    def setUp(self):
+        self.dir = test_barrier.tmp_path()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for p in (patch.object(seen, "SOCKET_DIR", self.dir), patch.dict(os.environ)):
+            p.start()
+            self.addCleanup(p.stop)
+        for name in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
+            os.environ.pop(name, None)
+        self.unit = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(self.unit.close)
+        self.unit.bind(f"\0aacpanel-seen-test-{os.getpid()}")
+        self.unit.listen(1)
+        # The unit hands over two, and the socket of the collector is second.
+        p = patch.object(seen, "LISTEN_FDS_START", self.unit.fileno() - 1)
+        p.start()
+        self.addCleanup(p.stop)
+        self.own = os.path.join(self.dir, seen.SOCKET_NAME)
+
+    def hand(self, pid):
+        os.environ.update(LISTEN_PID=str(pid), LISTEN_FDS="2", LISTEN_FDNAMES="other:seen")
+
+    def test_the_socket_the_unit_hands_over_answers(self):
+        self.hand(os.getpid())
+        sock = seen.listen()
+        # The descriptor is the unit's: closed once, by it.
+        self.addCleanup(sock.detach)
+        self.assertEqual(sock.fileno(), self.unit.fileno())
+        self.assertFalse(os.path.exists(self.own))
+        for name in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
+            self.assertNotIn(name, os.environ)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as asker:
+            asker.connect(self.unit.getsockname())
+            asker.sendall(b"not json")
+            asker.shutdown(socket.SHUT_WR)
+            conn, _ = sock.accept()
+            seen.handle(conn)
+            self.assertFalse(json.loads(asker.recv(seen.MAX_REQUEST).decode("utf-8"))["ok"])
+
+    def test_a_handover_meant_for_another_process_is_not_taken(self):
+        self.hand(os.getpid() + 1)
+        sock = seen.listen()
+        self.addCleanup(sock.close)
+        self.assertNotEqual(sock.fileno(), self.unit.fileno())
+        self.assertEqual(sock.getsockname(), self.own)
+        self.assertNotIn("LISTEN_FDS", os.environ)
+
+    def test_handed_none_the_collector_binds_its_own(self):
+        sock = seen.listen()
+        self.addCleanup(sock.close)
+        self.assertEqual(sock.getsockname(), self.own)
+        self.assertEqual(os.stat(self.own).st_mode & 0o777, 0o600)
+
+
 class Seen(unittest.TestCase):
     def setUp(self):
         self.dir = test_barrier.tmp_dir()

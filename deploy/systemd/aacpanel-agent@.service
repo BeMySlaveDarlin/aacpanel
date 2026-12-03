@@ -16,6 +16,9 @@ EnvironmentFile=-/var/lib/aacpanel/host.env
 ExecStart=/usr/bin/python3 ${AACP_REPO}/agent/agent.py
 Restart=always
 RestartSec=5
+# The socket the executor asks on, bound by PID 1 (aacpanel-agent@.socket);
+# a start of the collector starts it too.
+Sockets=aacpanel-agent@%i.socket
 
 # The agent reads claude transcripts, so the tree stays read-only for it.
 NoNewPrivileges=yes

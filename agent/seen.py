@@ -13,6 +13,18 @@ import ctx
 SOCKET_DIR = os.environ.get("AACP_SEEN_DIR", "/run/aacpanel-agent")
 SOCKET_NAME = "seen.sock"
 
+# The socket the executor asks on is bound by PID 1, by the socket unit
+# aacpanel-agent@.socket, and handed over to the collector by this name. The
+# executor runs in a user namespace of its own, and AppArmor on Ubuntu 23.10
+# and later refuses it a connect to a socket bound from inside the mount
+# namespace of a sandboxed unit, the collector's own. Not handed one — a test,
+# a machine without the unit — the collector binds it itself, in SOCKET_DIR.
+FD_NAME = "seen"
+
+# The first descriptor systemd hands over (sd_listen_fds); a test hands over
+# one of its own.
+LISTEN_FDS_START = 3
+
 MAX_REQUEST = 4096
 
 MAX_MARK = 200
@@ -316,8 +328,27 @@ def handle(conn):
             pass
 
 
+def handed():
+    """The socket the socket unit bound and handed over to this process, or None.
+
+    The variables of the handover go: a process the collector starts is not
+    the one they were meant for.
+    """
+    env = os.environ
+    pid, count, names = env.pop("LISTEN_PID", ""), env.pop("LISTEN_FDS", ""), env.pop("LISTEN_FDNAMES", "")
+    if pid != str(os.getpid()) or not count.isdigit():
+        return None
+    names = names.split(":")[:int(count)]
+    if FD_NAME not in names:
+        return None
+    return socket.socket(fileno=LISTEN_FDS_START + names.index(FD_NAME))
+
+
 def listen():
-    """Opens a 0600 socket in its own directory."""
+    """The socket the socket unit handed over, or a 0600 one in its own directory."""
+    sock = handed()
+    if sock is not None:
+        return sock
     os.makedirs(SOCKET_DIR, exist_ok=True)
     path = os.path.join(SOCKET_DIR, SOCKET_NAME)
     try:
@@ -338,7 +369,7 @@ def worker():
     except OSError as e:
         print(f"aacpanel-agent: the delivery acknowledgement is unavailable, the socket did not come up: {e}", flush=True)
         return
-    print(f"aacpanel-agent: acknowledging the delivery of replies on {os.path.join(SOCKET_DIR, SOCKET_NAME)}", flush=True)
+    print(f"aacpanel-agent: acknowledging the delivery of replies on {sock.getsockname()}", flush=True)
     while True:
         try:
             conn, _ = sock.accept()
