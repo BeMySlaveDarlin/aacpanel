@@ -93,7 +93,7 @@ export function openedLabel(count) {
 // them: a parent there is alive and elsewhere, one nowhere has closed. Without
 // it a parent out of the list is only named. folded holds the parents whose
 // fold the person closed. Every parent keeps its own fold; only the visual
-// depth stops growing after level three. A second-level
+// depth stops growing after level four. A second-level
 // child with nothing under it stands before the sisters whose subtrees follow
 // them, so a long branch does not push it down the screen; each kind keeps
 // the order of opening. A trail keeps the branch of a second-level parent
@@ -127,15 +127,15 @@ export function layoutOf(list, live = null, folded = new Set()) {
         if (opened.length > 0) {
             const open = !folded.has(s.session);
             const hidden = opened.flatMap((k) => [k, ...descendants(k)]);
-            out.push({ kind: "fold", parent: s, kids: opened, hidden, open, depth: Math.min(depth, 2), trail });
+            out.push({ kind: "fold", parent: s, kids: opened, hidden, open, depth: Math.min(depth, 3), trail });
             if (open) opened.forEach((k, i) => {
                 const branch = i === opened.length - 1 ? "last" : "mid";
-                const next = Math.min(depth + 1, 3);
+                const next = Math.min(depth + 1, 4);
                 out.push({ kind: "row", s: k, branch, depth: next, trail });
                 under(k, next, branch === "mid");
             });
         }
-        if (runs.length > 0) out.push({ kind: "runs", parent: s, kids: runs, depth: Math.min(depth, 2), trail });
+        if (runs.length > 0) out.push({ kind: "runs", parent: s, kids: runs, depth: Math.min(depth, 3), trail });
     };
     const placed = new Set();
     for (const s of own) {

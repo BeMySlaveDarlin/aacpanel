@@ -11,6 +11,7 @@ import (
 type sessionCardTrack struct {
 	Name, Restart, RestartTip string
 	Cap, CapAuto, RestartIcon bool
+	Depth                     int
 }
 
 func sessionCardTracks(t *testing.T) map[string][]sessionCardTrack {
@@ -23,6 +24,22 @@ func sessionCardTracks(t *testing.T) map[string][]sessionCardTrack {
 	}
 	runWideFixture(t, "sessiongroups.html", &got)
 	return map[string][]sessionCardTrack{"phone": got.Levels.Phone.Open.Rows, "desk": got.Levels.Desk.Open.Rows}
+}
+
+// A session opened four generations down stands a step further in than its
+// parent: A opened B, B opened C, C opened D, and each card steps in once more.
+func TestSessionTreeStepsInFourLevels(t *testing.T) {
+	want := map[string]int{"A": 0, "B": 1, "C": 2, "D": 3, "E": 1, "F": 2, "G": 1}
+	for screen, rows := range sessionCardTracks(t) {
+		if len(rows) != len(want) {
+			t.Errorf("%s: %d cards, want %d", screen, len(rows), len(want))
+		}
+		for _, row := range rows {
+			if d, ok := want[row.Name]; !ok || row.Depth != d {
+				t.Errorf("%s/%s: depth %d, want %d", screen, row.Name, row.Depth, d)
+			}
+		}
+	}
 }
 
 // The cap of a session is a tick on its context bar, in the accent where the
