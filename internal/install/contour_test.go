@@ -429,6 +429,51 @@ func TestContourApplyMovesCodexsHome(t *testing.T) {
 	}
 }
 
+// codex keys the trust of a hook by the path it reads hooks.json at, and a
+// start by hand or a wrapper still reads the hooks of a moved home at its old
+// place: the move trusts them there as shared/ holds them after it, and an
+// update trusts them there again when that trust went stale.
+func TestContourTrustsTheHooksAtTheOldPlace(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	if said, err := g.contour("apply", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	a := g.agent("codex")
+	trusted := func(at string) bool {
+		_, changed, err := TrustCodexHooks([]byte(g.read(codexHooksFile(a.Shared()))),
+			[]byte(g.read(codexConfigFile(a.Shared()))), codexHooksFile(at))
+		return err == nil && !changed
+	}
+	for _, at := range []string{a.Account("work"), g.codex} {
+		if !trusted(at) {
+			t.Errorf("after the move codex reads the hooks at %s untrusted", at)
+		}
+	}
+
+	lines := strings.Split(g.read(codexConfigFile(a.Shared())), "\n")
+	old := false
+	for i, l := range lines {
+		if strings.HasPrefix(l, "[") {
+			old = strings.Contains(l, codexHooksFile(g.codex)+":")
+		} else if old && strings.HasPrefix(l, "trusted_hash") {
+			lines[i] = `trusted_hash = "sha256:stale"`
+		}
+	}
+	g.write(codexConfigFile(a.Shared()), strings.Join(lines, "\n"), 0o600)
+	if trusted(g.codex) {
+		t.Fatal("the trust at the old place did not go stale")
+	}
+	if err := g.do(g.in.contoursStep()); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{a.Account("work"), g.codex} {
+		if !trusted(at) {
+			t.Errorf("after an update codex reads the hooks at %s untrusted", at)
+		}
+	}
+}
+
 // rollback walks both moves back: the homes, host.env and the files the
 // wiring rewrote are as they were, byte for byte, the account goes off the
 // map, the directories the moves made go and the record with them. A

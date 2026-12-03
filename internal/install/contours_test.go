@@ -32,7 +32,7 @@ func (g *rig) workingContour(root string, w Wiring) (claude, codex contourAgent)
 	}
 	g.write(filepath.Join(root, contourhome.Dir, "work", "claude", "shared", "settings.json"), sharedSettings, 0o600)
 	g.write(filepath.Join(root, contourhome.Dir, "work", "codex", "shared", "config.toml"), sharedConfig, 0o600)
-	agents := contourAgents(root)
+	agents := contourAgents(root, nil)
 	if len(agents) != 2 || agents[0].Name != "claude" || agents[1].Name != "codex" || len(agents[0].Homes) != 2 {
 		g.t.Fatalf("the contour reads as %+v", agents)
 	}

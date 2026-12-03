@@ -95,7 +95,7 @@ func NewRemoval(m Machine, f Facts, entries []Entry, cache string) *Removal {
 // place would replace a link of the account's home and set it apart from
 // shared/.
 func (rm *Removal) of(kinds ...Kind) []Entry {
-	moved := rm.movedHomes()
+	moved := movedHomes(rm.Entries)
 	var out []Entry
 	for _, e := range rm.Entries {
 		if !slices.Contains(kinds, Kind(e.Kind)) {
@@ -112,37 +112,11 @@ func (rm *Removal) of(kinds ...Kind) []Entry {
 // homeWiring are the kinds of the wiring of a claude account or a codex home.
 var homeWiring = []Kind{JSON, MCP, Codex, CodexMCP}
 
-// movedHomes are the old places of the homes moved into working contours,
-// each a link into its contour since.
-func (rm *Removal) movedHomes() []string {
-	var out []string
-	for _, e := range rm.Entries {
-		if e.Kind != string(ContourMoved) {
-			continue
-		}
-		if st, err := os.Lstat(e.Target); err == nil && st.Mode()&fs.ModeSymlink != 0 {
-			out = append(out, e.Target)
-		}
-	}
-	return out
-}
-
-// movedInto are the old places of the homes moved into the homes given.
-func (rm *Removal) movedInto(homes []string) []string {
-	var out []string
-	for _, old := range rm.movedHomes() {
-		if to, err := os.Readlink(old); err == nil && slices.Contains(homes, to) {
-			out = append(out, old)
-		}
-	}
-	return out
-}
-
 // unlinkMoved takes away the links at the old places of the homes moved into
 // the contours that go: they would lead nowhere. A link that leads anywhere
 // else is somebody's since, and stays.
 func (rm *Removal) unlinkMoved(r *Run, contours string) error {
-	for _, old := range rm.movedHomes() {
+	for _, old := range movedHomes(rm.Entries) {
 		if to, err := os.Readlink(old); err != nil || !withinRoot(contours, to) {
 			continue
 		}
@@ -342,7 +316,7 @@ func (rm *Removal) kept() []string {
 	}
 	if rm.AsksContours() {
 		line := rm.short(rm.contours()) + ": " + strings.ToLower(Contours.Label) + " — " + Contours.Detail
-		if moved := rm.movedHomes(); len(moved) > 0 {
+		if moved := movedHomes(rm.Entries); len(moved) > 0 {
 			var short []string
 			for _, d := range moved {
 				short = append(short, rm.short(d))
@@ -562,10 +536,10 @@ func (rm *Removal) unwireContours(r *Run) error {
 		return nil
 	}
 	claude := NativeClaude(rm.Facts.Account.Home)
-	for _, a := range contourAgents(filepath.Dir(dir)) {
+	for _, a := range contourAgents(filepath.Dir(dir), rm.Entries) {
 		// codex keyed the trust of the hooks of a home moved here by its old
 		// place as well, which a start by hand still reads them at.
-		changed, err := unwireShared(a.Agent, append(slices.Clone(a.Homes), rm.movedInto(a.Homes)...))
+		changed, err := unwireShared(a.Agent, a.readers())
 		switch {
 		case err != nil:
 			r.Say(Warn, err.Error())

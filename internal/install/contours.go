@@ -22,15 +22,25 @@ import (
 // own, and the panel's server with it, which claude mcp writes in each.
 
 // contourAgent is the directory of an agent in a working contour, with the
-// homes of its accounts.
+// homes of its accounts and the old places of the homes moved into it.
 type contourAgent struct {
 	contourhome.Agent
 	Homes []string
+	// Old are the old places of the homes the manifest records moved into
+	// the contour, each a link to the home of its account since. A start by
+	// hand and a wrapper still read the hooks there, and codex keys the trust
+	// of a hook by the path it reads hooks.json at, links and all.
+	Old []string
 }
 
+// readers are the paths codex reads the hooks of shared/ at: the home of
+// every account and the old place of every home moved in.
+func (a contourAgent) readers() []string { return slices.Concat(a.Homes, a.Old) }
+
 // contourAgents are the agents of the working contours under contours/ of
-// the panel's root, by contour and agent, as the disk has them.
-func contourAgents(root string) []contourAgent {
+// the panel's root, by contour and agent, as the disk has them, with the old
+// places of the homes the manifest's lines es record moved into them.
+func contourAgents(root string, es []Entry) []contourAgent {
 	held, err := os.ReadDir(filepath.Join(root, contourhome.Dir))
 	if err != nil {
 		return nil
@@ -52,7 +62,33 @@ func contourAgents(root string) []contourAgent {
 			if err != nil {
 				continue
 			}
-			out = append(out, contourAgent{Agent: a, Homes: homes})
+			out = append(out, contourAgent{Agent: a, Homes: homes, Old: movedInto(es, homes)})
+		}
+	}
+	return out
+}
+
+// movedHomes are the old places of the homes the lines es record moved into
+// working contours, each a link into its contour since.
+func movedHomes(es []Entry) []string {
+	var out []string
+	for _, e := range es {
+		if e.Kind != string(ContourMoved) {
+			continue
+		}
+		if st, err := os.Lstat(e.Target); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+			out = append(out, e.Target)
+		}
+	}
+	return out
+}
+
+// movedInto are the old places of the homes moved into the homes given.
+func movedInto(es []Entry, homes []string) []string {
+	var out []string
+	for _, old := range movedHomes(es) {
+		if to, err := os.Readlink(old); err == nil && slices.Contains(homes, to) {
+			out = append(out, old)
 		}
 	}
 	return out
@@ -263,7 +299,13 @@ func writeShared(a contourhome.Agent, path string, raw []byte) error {
 // contoursHeld tells whether the panel's root holds working contours.
 func (in *Install) contoursHeld() bool {
 	root := in.layout().Root
-	return root != "" && len(contourAgents(root)) > 0
+	return root != "" && len(contourAgents(root, nil)) > 0
+}
+
+// manifest are the lines of the install's manifest; none before the first.
+func (in *Install) manifest() []Entry {
+	es, _ := ReadManifest(filepath.Join(in.f().InstallDir, ManifestName))
+	return es
 }
 
 // contoursStep wires the panel into the working contours of the panel's
@@ -276,7 +318,7 @@ func (in *Install) contoursStep() *Step {
 	return &Step{ID: "contours", Title: "Working contours",
 		Done: func(*Run) (bool, error) {
 			w := in.wiring()
-			for _, a := range contourAgents(root) {
+			for _, a := range contourAgents(root, in.manifest()) {
 				if !contourWired(a, w) {
 					return false, nil
 				}
@@ -285,7 +327,7 @@ func (in *Install) contoursStep() *Step {
 		},
 		Apply: func(r *Run) error {
 			w := in.wiring()
-			for _, a := range contourAgents(root) {
+			for _, a := range contourAgents(root, in.manifest()) {
 				if err := in.wireContour(r, a, w, nil); err != nil {
 					return err
 				}
@@ -296,10 +338,10 @@ func (in *Install) contoursStep() *Step {
 }
 
 // contourWired tells whether the agent of a working contour holds the panel
-// of the wiring: in what its accounts share, and as the server of every home
-// of claude.
+// of the wiring: in what its accounts share, trusted where it is read, and
+// as the server of every home of claude.
 func contourWired(a contourAgent, w Wiring) bool {
-	if wired, err := sharedWired(a.Agent, a.Homes, w); err != nil || !wired {
+	if wired, err := sharedWired(a.Agent, a.readers(), w); err != nil || !wired {
 		return false
 	}
 	for _, home := range a.Homes {
@@ -312,15 +354,16 @@ func contourWired(a contourAgent, w Wiring) bool {
 }
 
 // wireContour wires the panel of the wiring into the agent of a working
-// contour: into what its accounts share, and the server into every home of
-// claude that lacks it, one of another path taken out first, by claude's own
-// program as the executor gives it. before, when there is one, is told of
-// each file of shared/ about to be written.
+// contour: into what its accounts share, codex's hooks trusted at every path
+// they are read at, and the server into every home of claude that lacks it,
+// one of another path taken out first, by claude's own program as the
+// executor gives it. before, when there is one, is told of each file of
+// shared/ about to be written.
 func (in *Install) wireContour(r *Run, a contourAgent, w Wiring, before beforeWrite) error {
 	if err := os.MkdirAll(a.Shared(), 0o700); err != nil {
 		return err
 	}
-	changed, err := wireShared(a.Agent, a.Homes, w, true, before)
+	changed, err := wireShared(a.Agent, a.readers(), w, true, before)
 	switch {
 	case err != nil:
 		return &Failed{Diagnosis: err.Error(), Fix: []string{"Fix the file and run ./install.sh again."}}

@@ -147,8 +147,7 @@ func (in *Install) contourMove(dir string) (*contourMove, error) {
 
 // contourLine is the line of the move of the home at old, if it moved.
 func (in *Install) contourLine(old string) (Entry, bool) {
-	es, _ := ReadManifest(filepath.Join(in.f().InstallDir, ManifestName))
-	for _, e := range es {
+	for _, e := range in.manifest() {
 		if e.Kind == string(ContourMoved) && e.Target == old {
 			return e, true
 		}
@@ -158,9 +157,8 @@ func (in *Install) contourLine(old string) (Entry, bool) {
 
 // contourLines are the lines the steps of the move of the home recorded.
 func (in *Install) contourLines(c *contourMove, kind Kind) []Entry {
-	es, _ := ReadManifest(filepath.Join(in.f().InstallDir, ManifestName))
 	var out []Entry
-	for _, e := range es {
+	for _, e := range in.manifest() {
 		if e.Step == c.id() && e.Kind == string(kind) {
 			out = append(out, e)
 		}
@@ -458,10 +456,12 @@ func (in *Install) contourRename(r *Run, c *contourMove) error {
 	return fmt.Errorf("%s did not move to %s: %w", c.Old, c.Of.Shared(), err)
 }
 
-// contourAgentOf is the agent of the contour with the homes of its accounts.
-func contourAgentOf(c *contourMove) contourAgent {
+// contourAgentOf is the agent of the contour with the homes of its accounts
+// and the old places of the homes moved into it, this one among them once
+// its link is there.
+func (in *Install) contourAgentOf(c *contourMove) contourAgent {
 	homes, _ := AccountHomes(c.Of, "")
-	return contourAgent{Agent: c.Of, Homes: homes}
+	return contourAgent{Agent: c.Of, Homes: homes, Old: movedInto(in.manifest(), homes)}
 }
 
 // contourWireStep wires the panel into shared/ and the home of the account:
@@ -470,9 +470,9 @@ func contourAgentOf(c *contourMove) contourAgent {
 // shared/ it rewrites is kept aside first, for a rollback.
 func (in *Install) contourWireStep(c *contourMove) *Step {
 	return &Step{ID: c.id(), Title: "Wiring of contour " + c.Contour, Undo: UndoKind,
-		Done: func(*Run) (bool, error) { return contourWired(contourAgentOf(c), in.wiring()), nil },
+		Done: func(*Run) (bool, error) { return contourWired(in.contourAgentOf(c), in.wiring()), nil },
 		Apply: func(r *Run) error {
-			return in.wireContour(r, contourAgentOf(c), in.wiring(), func(path string, was, will []byte) error {
+			return in.wireContour(r, in.contourAgentOf(c), in.wiring(), func(path string, was, will []byte) error {
 				return in.contourKeep(r, c, path, was, will)
 			})
 		}}
@@ -701,7 +701,7 @@ func (in *Install) contourVerifyStep(c *contourMove) *Step {
 			st, err := os.Stat(filepath.Join(home, name))
 			say(err == nil && st.IsDir(), name+"/ reads through the home of account "+c.Account)
 		}
-		say(contourWired(contourAgentOf(c), in.wiring()), "the panel is wired into contour "+c.Contour)
+		say(contourWired(in.contourAgentOf(c), in.wiring()), "the panel is wired into contour "+c.Contour)
 		raw, _ := in.M.ReadFile(in.hostEnvPath())
 		_, listed := unlist(raw, c.Old, in.home())
 		say(len(listed) == 0, "host.env lists "+in.short(c.Old)+" no more")
