@@ -389,6 +389,27 @@ func TestContourApplyMovesClaudesHome(t *testing.T) {
 	}
 }
 
+// The plan of the move of the last home a list of host.env names says the
+// host reads the personal contour's home then, as with no list at all.
+func TestContourPlanSaysTheHomeAnEmptyListReads(t *testing.T) {
+	g := newContourRig(t)
+	g.write(g.hostEnv, "AACP_HOST=lab\nAACP_CLAUDE_HOME=~/.claude-work\nAACP_CODEX_HOMES="+g.codex+"\n", 0o644)
+	for dir, want := range map[string]string{
+		g.claude: "host.env AACP_CLAUDE_HOME: ~/.claude-work taken out, a copy of the file kept for a rollback; " +
+			"the list is empty then, and the host reads ~/.claude, the personal contour's own, as with no list at all",
+		g.codex: "host.env AACP_CODEX_HOMES: ~/.codex-profiles/work taken out, a copy of the file kept for a rollback; " +
+			"the list is empty then, and the host reads ~/.codex, the personal contour's own, as with no list at all",
+	} {
+		said, err := g.contour("plan", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(said, "· "+want) {
+			t.Errorf("the plan of %s says:\n%s", dir, strings.Join(said, "\n"))
+		}
+	}
+}
+
 // apply moves codex's home the same way, the account named after the contour
 // unless named otherwise: auth.json is the account's own, sessions/ a link
 // to shared/, and another home whose sign-in is a link to the moved one reads
@@ -725,8 +746,11 @@ func TestUninstallAfterTheMoveOfAContour(t *testing.T) {
 			for _, row := range rm.Plan() {
 				plan = append(plan, row.Text)
 			}
-			if w := "the links at ~/.claude-work, ~/.codex-profiles/work lead into it, and go with it"; !slices.ContainsFunc(plan, func(l string) bool { return strings.Contains(l, w) }) {
-				t.Errorf("the plan does not say %q:\n%s", w, strings.Join(plan, "\n"))
+			for _, w := range []string{"the links at ~/.claude-work, ~/.codex-profiles/work lead into it, and go with it",
+				"deleted, it takes what ~/.codex-profiles/other/auth.json leads to: a home whose sign-in is one of them is left signed out"} {
+				if !slices.ContainsFunc(plan, func(l string) bool { return strings.Contains(l, w) }) {
+					t.Errorf("the plan does not say %q:\n%s", w, strings.Join(plan, "\n"))
+				}
 			}
 			ran := len(g.m.Ran)
 			if err := g.do(&Step{ID: "u-agents", Title: "Agent settings", Apply: rm.unwire}); err != nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aacpanel/internal/contourhome"
+	"aacpanel/internal/contours"
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/hostpaths"
 )
@@ -59,8 +60,9 @@ type Removal struct {
 	// Host is the name the person types to delete data.
 	Host string
 
-	purge []string
-	paths hostpaths.Paths
+	purge   []string
+	paths   hostpaths.Paths
+	hostEnv map[string]string
 }
 
 // NewRemoval reads the manifest into a removal. A thing written more than
@@ -82,7 +84,8 @@ func NewRemoval(m Machine, f Facts, entries []Entry, cache string) *Removal {
 		}
 	}
 	raw, _ := m.ReadFile(f.hostEnvPath(m.Env, f.StateDir))
-	rm.Host = hostcfg.Parse(raw)[hostcfg.HostEnv]
+	rm.hostEnv = hostcfg.Parse(raw)
+	rm.Host = rm.hostEnv[hostcfg.HostEnv]
 	if rm.Host == "" {
 		rm.Host = shortHost(m)
 	}
@@ -341,9 +344,59 @@ func (rm *Removal) kept() []string {
 			}
 			line += "; the links at " + strings.Join(short, ", ") + " lead into it, and go with it"
 		}
+		if leads := rm.leadInto(rm.contours()); len(leads) > 0 {
+			var short []string
+			for _, p := range leads {
+				short = append(short, rm.short(p))
+			}
+			verb := " lead to"
+			if len(short) == 1 {
+				verb = " leads to"
+			}
+			line += "; deleted, it takes what " + strings.Join(short, ", ") + verb + ": a home whose sign-in is one of them is left signed out"
+		}
 		out = append(out, line)
 	}
 	return append(out, rm.short(rm.filesDir()), rm.short(rm.paths.State())+" and aacpanel-stream")
+}
+
+// leadInto are the entries of the homes the host lists, outside the
+// working contours, that lead into dir: a codex home whose auth.json is a
+// link to the one of a home moved into a contour shares its sign-in that way.
+// A home that is itself a link into dir — the old place of a moved one — goes
+// with the contours, and is not one of them.
+func (rm *Removal) leadInto(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	home := rm.Facts.Account.Home
+	var out []string
+	for _, key := range []string{contours.HomeEnv, contours.CodexHomesEnv} {
+		list := rm.hostEnv[key]
+		if strings.TrimSpace(list) == "" {
+			list = defaultHome(key, home)
+		}
+		for _, d := range strings.Split(list, ":") {
+			if d = strings.TrimSpace(d); d == "" {
+				continue
+			}
+			d = filepath.Clean(Expand(d, home))
+			if st, err := os.Lstat(d); err != nil || !st.IsDir() {
+				continue
+			}
+			entries, _ := os.ReadDir(d)
+			for _, e := range entries {
+				p := filepath.Join(d, e.Name())
+				if e.Type()&fs.ModeSymlink == 0 {
+					continue
+				}
+				if real, err := filepath.EvalSymlinks(p); err == nil && withinRoot(dir, real) {
+					out = append(out, p)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // contours is the directory of the working contours in a root that goes, or

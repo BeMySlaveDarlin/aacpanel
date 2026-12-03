@@ -331,6 +331,15 @@ func wiredHomes(c *contourMove) string {
 	return ""
 }
 
+// defaultHome is the home the host reads for a list of host.env that is
+// empty: the personal contour's, the account the person signed in as.
+func defaultHome(key, home string) string {
+	if key == contours.CodexHomesEnv {
+		return filepath.Join(home, ".codex")
+	}
+	return contours.DefaultConfig(home)
+}
+
 // sayHostPlan says what the move does to what lists the home.
 func (in *Install) sayHostPlan(r *Run, c *contourMove) {
 	raw, _ := in.M.ReadFile(in.hostEnvPath())
@@ -338,7 +347,8 @@ func (in *Install) sayHostPlan(r *Run, c *contourMove) {
 		for _, k := range keys {
 			line := "host.env " + k + ": " + in.short(c.Old) + " taken out, a copy of the file kept for a rollback"
 			if strings.TrimSpace(hostcfg.Parse(out)[k]) == "" {
-				line += "; the list is empty then, and the host reads its default home"
+				line += "; the list is empty then, and the host reads " + in.short(defaultHome(k, in.home())) +
+					", the personal contour's own, as with no list at all"
 			}
 			r.Say(Note, line)
 		}

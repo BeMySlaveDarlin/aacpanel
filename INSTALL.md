@@ -646,7 +646,7 @@ goes only after you type the host name:
 | `--purge-files` | the files a phone sent to sessions |
 | `--purge-exec` | the executor's and the stream's state: the guards of the map, the checklists, the answers to permissions |
 | `--purge-data` | all of the above |
-| `--purge-contours` | `contours/` of the panel's configuration: the sign-ins, transcripts and memory of the accounts of the working contours, and the links at the old places of the homes moved there; `--purge-data` leaves it |
+| `--purge-contours` | `contours/` of the panel's configuration: the sign-ins, transcripts and memory of the accounts of the working contours, and the links at the old places of the homes moved there; the plan names a link of another home that leads into it, a shared sign-in left signed out; `--purge-data` leaves it |
 
 `--yes` removes without the question, and with it the `--purge` flags need no
 host name typed. A `--purge` flag on the command line answers the questions
