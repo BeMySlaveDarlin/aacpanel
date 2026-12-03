@@ -1221,9 +1221,12 @@ export const ACTIONS = {
     // the map gains it, and keeps it when the map lets it go.
     "account.add": {
         title: (target, params) => `Add ${params.agentLabel} account "${target}" to ${params.contour}?`,
-        effect: (params) => `The host makes the home of the account under contour ${params.contour}: its own sign-in, `
-            + `and everything else ${params.agentLabel} keeps shared with the other accounts of the contour. `
-            + "It starts signed out: Sign in on its card signs it in.",
+        effect: (params) => (params.agent === "agy"
+            ? `The host makes the home of the account under contour ${params.contour}, all of it the account's own. `
+                + "It runs on the sign-in of agy on the host, which every Gemini account shares."
+            : `The host makes the home of the account under contour ${params.contour}: its own sign-in, `
+                + `and everything else ${params.agentLabel} keeps shared with the other accounts of the contour. `
+                + "It starts signed out: Sign in on its card signs it in."),
         done: (target) => `Account "${target}" added`,
         ok: "Add",
         journaled: false,

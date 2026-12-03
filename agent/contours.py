@@ -283,15 +283,32 @@ def sign_ins():
     """Returns whether the home of every account of a working contour is signed in, a row a home.
 
     A row names the contour, the agent and the account, never the home: the
-    map's answer carries it to the screens.
+    map's answer carries it to the screens. agy signs in on the host and not
+    in a home, so every home of agy has the host's sign-in as the executor's
+    poll last found it; before the first poll its homes have no row, which
+    the screens read as not known yet rather than as signed out.
     """
     rows = []
     for agent in ACCOUNT_AGENTS:
-        for contour, home in account_homes(agent):
-            signed, who = sign_in(agent, home)
+        homes = account_homes(agent)
+        host = _host_signed_in() if agent == "agy" and homes else None
+        for contour, home in homes:
+            if agent == "agy":
+                if host is None:
+                    continue
+                signed, who = host, ""
+            else:
+                signed, who = sign_in(agent, home)
             rows.append({"profile": contour, "agent": agent, "account": os.path.basename(home),
                          "signedIn": signed, "who": who})
     return rows
+
+
+def _host_signed_in():
+    """Says whether agy is signed in on the host, as the executor's poll last found, or None before it has."""
+    import held  # held imports this module: at the top of both they would import each other
+    data = held.agy_limits()
+    return data["signedIn"] if data else None
 
 
 def _entries_of(d):
@@ -305,7 +322,7 @@ def _entries_of(d):
 
 
 # The agents whose accounts have homes in a working contour.
-ACCOUNT_AGENTS = ("claude", "codex")
+ACCOUNT_AGENTS = ("claude", "codex", "agy")
 
 
 def plain(name):

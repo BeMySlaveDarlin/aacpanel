@@ -101,6 +101,28 @@ def codex_limits():
     return by_contour(os.path.join(stream_dir(), "codex-limits"))
 
 
+def agy_limits():
+    """Returns agy's quota as the executor last read it with the host's sign-in, or None before it has.
+
+    agy signs in once on the host, in the Secret Service of its desktop, and
+    every home of agy reads the quota of that sign-in: the executor keeps one
+    file of it beside the limits of codex, named by the sign-in. It says
+    whether the host is signed in at all, and the share used of each window
+    as the snapshot of claude's limits does. A host that does not serve agy
+    has none.
+    """
+    if not contours.served("agy"):
+        return None
+    try:
+        with open(os.path.join(stream_dir(), "agy-limits", "host.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("signedIn"), bool):
+        return None
+    return data
+
+
 def codex_account_limits(contour, account):
     """Returns the rate limits of the codex account of a working contour, as live executors last heard them, or None.
 

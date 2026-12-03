@@ -766,7 +766,7 @@
 
     .dklimitrow .limit-vendor svg { width: var(--i-sm); height: var(--i-sm); }
 
-    .dklimitrow .limit-vendor[data-agent="gemini"] { color: var(--word-gemini); }
+    .dklimitrow .limit-vendor[data-agent="gemini"], .dklimitrow .limit-vendor[data-agent="agy"] { color: var(--word-gemini); }
 
     .dklimitrow .limit-chip .limit-percent { --t-k: .95; flex: none; font-size: var(--t-sm); color: var(--ink); }
 

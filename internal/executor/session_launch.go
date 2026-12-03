@@ -141,8 +141,11 @@ func unitEnv(kv string) bool {
 // one that starts it — and inherits the cores and the ceilings the unit is
 // held to.
 func launchArgs(env []string, bin, mode, cores string, held hostcfg.Ceilings, tasks string) []string {
+	// A one-off run leaves nothing behind it: what it started goes with the
+	// unit, and the unit goes when the run outlives its time.
+	oneOff := map[string]string{summaryFlag: "120s", AgyUsageFlag: "90s"}
 	killMode := "process"
-	if mode == summaryFlag {
+	if _, ok := oneOff[mode]; ok {
 		killMode = "control-group"
 	}
 	args := []string{
@@ -155,8 +158,8 @@ func launchArgs(env []string, bin, mode, cores string, held hostcfg.Ceilings, ta
 	}
 	args = append(args, inSlice(held, tasks)...)
 	args = append(args, affinity(cores)...)
-	if mode == summaryFlag {
-		args = append(args, "--property=RuntimeMaxSec=120s")
+	if limit, ok := oneOff[mode]; ok {
+		args = append(args, "--property=RuntimeMaxSec="+limit)
 	}
 	for _, kv := range env {
 		if name, _, _ := strings.Cut(kv, "="); passEnv(name) {

@@ -1,4 +1,4 @@
-"""Subscription limits: claude's from the snapshots written by statusLine, codex's from the executor."""
+"""Subscription limits: claude's from the snapshots written by statusLine, codex's and agy's from the executor."""
 import json
 import os
 import sys
@@ -80,6 +80,27 @@ def codex_block(data, now=None):
     return block
 
 
+def gemini_block(data, now):
+    """Returns agy's quota of the Gemini models as a block of a row, or None where there is none to show.
+
+    The executor reads it with the host's sign-in, which every home of agy
+    shares, and keeps its windows under the names of claude's. A host signed
+    out of agy has no quota, and neither has one never polled. Every call
+    builds its windows anew: a forecast is written into the window of the
+    row it is made for.
+    """
+    if not isinstance(data, dict) or data.get("signedIn") is not True:
+        return None
+    at = data.get("at") if _number(data.get("at")) else None
+    block = {"at": at, "ageSec": max(0, int(now - at)) if at else None}
+    for key in ("fiveHour", "sevenDay"):
+        window = data.get(key)
+        if isinstance(window, dict) and _number(window.get("pct")):
+            reset = window.get("resetsAt") if _number(window.get("resetsAt")) else None
+            block[key] = current({"pct": window["pct"], "resetsAt": reset}, now)
+    return block if "fiveHour" in block or "sevenDay" in block else None
+
+
 def _claude_row(path, now):
     """Returns the snapshot of claude's limits at path as a row, or None where there is none to read."""
     try:
@@ -102,12 +123,14 @@ def account_rows(now):
 
     The homes are the host's, as the disk has them: claude's from the
     snapshot the home keeps, codex's from the file its daemon's link keeps
-    by the contour and the account. A row names the contour, the agent, the
-    account and the home, and carries the windows as the row of a contour
-    does: claude's five hours and week, codex's windows as codex_block says
-    them.
+    by the contour and the account, agy's from the quota of the host's
+    sign-in, which every home of agy runs on. A row names the contour, the
+    agent, the account and the home, and carries the windows as the row of a
+    contour does: claude's and agy's five hours and week, codex's windows as
+    codex_block says them.
     """
     rows = []
+    agy = held.agy_limits()
     for contour, home in contours.account_homes("claude"):
         row = _claude_row(os.path.join(home, "rate-limits.json"), now)
         if row is not None:
@@ -119,6 +142,11 @@ def account_rows(now):
         if data is not None:
             rows.append({"profile": contour, "agent": "codex", "account": account, "configDir": home,
                          **codex_block(data, now)})
+    for contour, home in contours.account_homes("agy"):
+        block = gemini_block(agy, now)
+        if block is not None:
+            rows.append({"profile": contour, "agent": "agy", "account": os.path.basename(home), "configDir": home,
+                         **block})
     return rows
 
 
@@ -137,11 +165,33 @@ def _forecast_codex(history, key, block):
             block[name]["forecast"] = dict(window["forecast"])
 
 
+def _put_gemini(found, agy, accounts, now):
+    """Gives agy's quota to the rows of the contours agy runs in: the personal one, on the owner's ~/.gemini, and every
+    working contour with a home of agy. They all run on the host's one sign-in; a contour with no row yet gets one."""
+    if gemini_block(agy, now) is None:
+        return
+    wanted = [contours.PERSONAL]
+    for contour, _ in contours.account_homes("agy"):
+        if contour not in wanted:
+            wanted.append(contour)
+    rows = {row["profile"]: row for row in found}
+    for contour in wanted:
+        row = rows.get(contour)
+        if row is None:
+            row = {"profile": contour}
+            if accounts.get(contour):
+                row["configDir"] = accounts[contour]
+            found.append(row)
+        row["gemini"] = gemini_block(agy, now)
+
+
 def limits():
-    """Returns the subscription limits of every contour: claude's, and codex's where its account told them.
+    """Returns the subscription limits of every contour: claude's, codex's where its account told them, and agy's.
 
     A contour's row carries codex's limits under "codex"; a contour with codex
     limits and no snapshot of claude's gets a row of its own with codex's alone.
+    agy's quota of the Gemini models goes under "gemini" the same way (see
+    _put_gemini).
     On a root of the panel's own the limits of the homes of accounts go in
     "accounts", a row a home, and the rows of the contours stay as they are.
     """
@@ -164,6 +214,7 @@ def limits():
         if accounts.get(contour):
             row["configDir"] = accounts[contour]
         found.append(row)
+    _put_gemini(found, held.agy_limits(), accounts, now)
     homes = account_rows(now) if paths.layout() == 1 else None
     history = History(paths.state("limits-history.json"), now)
     for row in found:
@@ -171,14 +222,17 @@ def limits():
         block = row.get("codex")
         if block:
             _forecast_codex(history, (row["profile"], "codex"), block)
+        block = row.get("gemini")
+        if block:
+            _forecast_claude(history, (row["profile"], "gemini"), block)
     # An account's key names the account beside the contour: the keys of the
     # contours stay as they were, and so does their history.
     for row in homes or []:
         key = (row["profile"], row["agent"], row["account"])
-        if row["agent"] == "claude":
-            _forecast_claude(history, key, row)
-        else:
+        if row["agent"] == "codex":
             _forecast_codex(history, key, row)
+        else:
+            _forecast_claude(history, key, row)
     try:
         history.save()
     except OSError as e:

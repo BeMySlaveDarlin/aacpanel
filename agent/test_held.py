@@ -475,6 +475,44 @@ class CodexReleases(unittest.TestCase):
         self.assertEqual(held.codex_releases(), [])
 
 
+class AgyLimits(Runtime):
+    """agy's quota, read from the file the executor keeps of the host's sign-in."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = os.path.join(held.stream_dir(), "agy-limits")
+        os.makedirs(self.dir)
+        old = os.environ.get(contours.AGENTS_ENV)
+        self.addCleanup(lambda: os.environ.pop(contours.AGENTS_ENV, None) if old is None
+                        else os.environ.__setitem__(contours.AGENTS_ENV, old))
+        os.environ.pop(contours.AGENTS_ENV, None)
+
+    def keep(self, body, name="host.json"):
+        with open(os.path.join(self.dir, name), "w", encoding="utf-8") as f:
+            f.write(body if isinstance(body, str) else json.dumps(body))
+
+    def test_the_quota_of_the_hosts_sign_in_is_read_as_the_executor_wrote_it(self):
+        quota = {"at": 1791548000, "signedIn": True, "fiveHour": {"pct": 60, "resetsAt": 1791550000},
+                 "sevenDay": {"pct": 25, "resetsAt": 1791900000}}
+        self.keep(quota)
+        self.assertEqual(held.agy_limits(), quota)
+        self.keep({"at": 1791548060, "signedIn": False})
+        self.assertEqual(held.agy_limits(), {"at": 1791548060, "signedIn": False})
+
+    def test_no_poll_yet_is_no_quota(self):
+        self.assertIsNone(held.agy_limits())
+        self.keep({"at": 1791548000, "signedIn": True}, name="other.json")
+        self.assertIsNone(held.agy_limits(), "a sign-in other than the host's")
+        for body in ("{not json", [1], {"at": 1791548000}, {"at": 1791548000, "signedIn": "yes"}):
+            self.keep(body)
+            self.assertIsNone(held.agy_limits(), body)
+
+    def test_a_host_that_does_not_serve_agy_has_no_quota(self):
+        self.keep({"at": 1791548000, "signedIn": True, "fiveHour": {"pct": 60, "resetsAt": 1791550000}})
+        os.environ[contours.AGENTS_ENV] = "claude,codex"
+        self.assertIsNone(held.agy_limits(), "the file an executor kept before agy was taken off")
+
+
 class Programs(unittest.TestCase):
     setUp = CodexReleases.setUp
     keep = CodexReleases.keep

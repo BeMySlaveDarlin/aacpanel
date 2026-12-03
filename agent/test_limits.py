@@ -322,5 +322,100 @@ class AccountLimits(unittest.TestCase):
         self.assertEqual(keys, [("work", "claude", "fiveHour"), ("work", "claude", "one", "fiveHour")])
 
 
+class AgyQuota(unittest.TestCase):
+    """agy's quota of the Gemini models: one for the host's sign-in, shown wherever agy runs on it."""
+
+    claude = Forecast.claude
+    collect = Forecast.collect
+    layout = AccountLimits.layout
+
+    def setUp(self):
+        AccountLimits.setUp(self)
+        self.enterContext(patch.dict(os.environ, {contours.AGENTS_ENV: ""}))
+        for contour, account in (("work", "gem"), ("lab", "g1"), ("lab", "g2")):
+            home = os.path.join(self.panel, "contours", contour, "agy", "accounts", account)
+            os.makedirs(home)
+            self.homes["agy", contour, account] = home
+        self.agy_dir = os.path.join(self.root, "run", "aacpanel-stream", "agy-limits")
+        os.makedirs(self.agy_dir)
+
+    def poll(self, at, five=60, seven=25, signed_in=True, reset=NOW + 3600):
+        data = {"at": at, "signedIn": signed_in}
+        if signed_in:
+            data.update({"fiveHour": {"pct": five, "resetsAt": reset}, "sevenDay": {"pct": seven, "resetsAt": reset + 86400}})
+        with open(os.path.join(self.agy_dir, "host.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def gemini(self, got):
+        return {row["profile"]: row.get("gemini") for row in got["contours"]}
+
+    def agy(self, got):
+        return {(row["profile"], row["account"]): row for row in got["accounts"] if row["agent"] == "agy"}
+
+    def test_the_quota_reaches_the_personal_contour_and_every_contour_with_a_home_of_agy(self):
+        self.claude(NOW, 10, seven=20)
+        self.claude(NOW, 30, home=self.work)
+        self.poll(NOW - 90)
+        got = self.collect()
+        block = {"at": NOW - 90, "ageSec": 90, "fiveHour": {"pct": 60, "resetsAt": NOW + 3600},
+                 "sevenDay": {"pct": 25, "resetsAt": NOW + 3600 + 86400}}
+        self.assertEqual(self.gemini(got), {"personal": block, "work": block, "lab": block})
+        lab = next(row for row in got["contours"] if row["profile"] == "lab")
+        self.assertEqual(sorted(lab), ["gemini", "profile"], "a contour with homes of agy alone gets a row of its own")
+        self.assertEqual(got["gemini"], block, "the head is the personal contour's row")
+        rows = self.agy(got)
+        self.assertEqual(sorted(rows), [("lab", "g1"), ("lab", "g2"), ("work", "gem")])
+        for (contour, account), row in rows.items():
+            self.assertEqual(row, {"profile": contour, "agent": "agy", "account": account,
+                                   "configDir": self.homes["agy", contour, account], **block})
+
+    def test_a_window_whose_reset_has_come_stands_at_nothing_used(self):
+        self.poll(NOW - 7200, reset=NOW - 60)
+        got = self.collect()
+        self.assertEqual(self.gemini(got)["personal"]["fiveHour"], {"pct": 0, "resetsAt": None})
+        self.assertEqual(self.agy(got)["work", "gem"]["fiveHour"], {"pct": 0, "resetsAt": None})
+
+    def test_the_windows_of_agy_are_forecast_apart_from_claudes(self):
+        for i, at in enumerate((NOW - 1200, NOW - 600, NOW)):
+            self.claude(at, 10, seven=20)
+            self.poll(at, five=30 + i * 10)
+            got = self.collect(at)
+        self.assertEqual(self.gemini(got)["personal"]["fiveHour"]["forecast"]["pace"], 60)
+        self.assertEqual(got["contours"][0]["fiveHour"]["forecast"]["pace"], 0, "claude's flat five hours took agy's pace")
+        for row in self.agy(got).values():
+            self.assertEqual(row["fiveHour"]["forecast"]["pace"], 60, row["account"])
+
+    def test_a_host_signed_out_of_agy_or_never_polled_shows_no_quota(self):
+        self.claude(NOW, 10, seven=20)
+        for name, poll in (("never polled", lambda: None), ("signed out", lambda: self.poll(NOW, signed_in=False))):
+            with self.subTest(name):
+                poll()
+                got = self.collect()
+                self.assertEqual(self.gemini(got), {"personal": None})
+                self.assertEqual(self.agy(got), {})
+
+    def test_a_host_that_does_not_serve_agy_shows_no_quota(self):
+        self.claude(NOW, 10, seven=20)
+        self.poll(NOW)
+        os.environ[contours.AGENTS_ENV] = "claude,codex"
+        got = self.collect()
+        self.assertEqual(self.gemini(got), {"personal": None})
+        self.assertEqual(self.agy(got), {})
+
+    def sign_ins(self):
+        return {(row["profile"], row["account"]): (row["signedIn"], row["who"])
+                for row in contours.sign_ins() if row["agent"] == "agy"}
+
+    def test_every_home_of_agy_has_the_sign_in_of_the_host(self):
+        self.assertEqual(self.sign_ins(), {}, "before the first poll a home of agy reads as signed out")
+        claude = [row for row in contours.sign_ins() if row["agent"] == "claude"]
+        self.assertEqual(len(claude), 2, "the homes of claude are read as they were")
+        self.poll(NOW, signed_in=False)
+        self.assertEqual(self.sign_ins(), {("work", "gem"): (False, ""), ("lab", "g1"): (False, ""),
+                                           ("lab", "g2"): (False, "")})
+        self.poll(NOW)
+        self.assertEqual(set(self.sign_ins().values()), {(True, "")})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,15 @@ import { useEffect, useState } from "preact/hooks";
 export const ACCOUNT_AGENTS = [
     { id: "claude", label: "Claude" },
     { id: "codex", label: "Codex" },
+    { id: "agy", label: "Gemini" },
 ];
+
+// hostSignIn tells an agent that signs in once on the host rather than in the
+// home of each account: agy keeps its sign-in in the Secret Service of the
+// desktop, and every account of agy runs on that one.
+export function hostSignIn(agent) {
+    return agent === "agy";
+}
 
 export function agentLabel(agent) {
     return (ACCOUNT_AGENTS.find((a) => a.id === agent) || { label: agent }).label;

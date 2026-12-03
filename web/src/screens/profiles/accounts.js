@@ -75,7 +75,7 @@ function AddAccount({ contour, onDone, onCancel }) {
         if (why) return;
         setBusy(true);
         const result = await run("account.add", name, {
-            profileId: contour.id, contour: contour.name, agentLabel: label,
+            profileId: contour.id, contour: contour.name, agent, agentLabel: label,
             fields: { agent, name, pool: pool.trim() },
         });
         setBusy(false);

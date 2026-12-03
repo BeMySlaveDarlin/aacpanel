@@ -15,7 +15,9 @@ import { Sheet } from "../../ui/sheet.js";
 import { NewSessionList } from "./new.js";
 
 const LIMITS_STALE_SEC = 900;
-const LIMIT_ICONS = new Map([["claude", Icon.claude], ["codex", Icon.openai], ["gemini", Icon.gemini]]);
+// A contour's row names agy's quota "gemini", after the models it is of; a
+// group of accounts is named by the agent, "agy".
+const LIMIT_ICONS = new Map([["claude", Icon.claude], ["codex", Icon.openai], ["gemini", Icon.gemini], ["agy", Icon.gemini]]);
 
 // agoText renders how long ago the limits snapshot was taken.
 export function agoText(sec) {
@@ -135,9 +137,12 @@ export function LimitNotes({ contour, groups, stale, compact }) {
     const ages = codex && !codex.sevenDay && !groups.some((group) => group.agent === "codex")
         ? [...groups, { agent: "codex", old: staleLimits(codex), ageSec: codex.ageSec }]
         : groups;
+    const gemini = ": the executor reads them from agy on the host, while agy is signed in there";
     const renewal = {
         claude: ": they are renewed when a claude session of the contour answers",
         codex: ": they are renewed every five minutes while the codex daemon of the contour runs",
+        gemini,
+        agy: gemini,
     };
     return html`
         ${codex && !codex.sevenDay && html`<p class="limits-note calm">${CODEX_NO_WEEK}</p>`}

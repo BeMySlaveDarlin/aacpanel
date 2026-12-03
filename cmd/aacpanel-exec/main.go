@@ -79,6 +79,9 @@ func main() {
 			"Not a panel action: the executor calls itself here through systemd-run, "+
 			"because from its own namespace a session writes no transcript")
 	summary := flag.Bool("summary", false, "write a task summary from the task on stdin without keeping a conversation")
+	agyUsage := flag.Bool(strings.TrimPrefix(executor.AgyUsageFlag, "-"), false,
+		"print agy's quota as JSON, for the data directory named on stdin. Not a panel action: the executor "+
+			"calls itself here through systemd-run, because agy's sign-in is on the desktop's bus, which its namespace does not reach")
 	window := flag.Bool("window", false,
 		"open a terminal window to a live tmux session from the task on stdin. "+
 			"Like -launch, it is called by the executor through systemd-run: otherwise the window "+
@@ -161,6 +164,9 @@ func main() {
 	}
 	if *summary {
 		os.Exit(runSummary(os.Stdin, os.Stdout, os.Stderr))
+	}
+	if *agyUsage {
+		os.Exit(runAgyUsage(os.Stdin, os.Stdout, os.Stderr))
 	}
 
 	if *window {
@@ -418,7 +424,7 @@ func run(socket, dockerHost, self string, readCores func() (string, error)) erro
 	}
 	executor.SetUpAgentTasks(ctx, tasks.Session)
 	go executor.WatchStalls(ctx, memory.Agents.High)
-	go keepLimits(ctx)
+	go keepLimits(ctx, exec.AgyPoll())
 	exec.StartCodex(ctx)
 	go exec.KeepPrograms(ctx)
 	startObservers(ctx, exec)
@@ -479,9 +485,9 @@ func executionCores(cores string, err error) string {
 
 // keepLimits looks once a minute for a contour whose snapshot of the
 // subscription limits ages past its interval, and renews it with a probe:
-// claude -p runs no status line to write it. A failure is logged when it
-// changes, not every minute it lasts.
-func keepLimits(ctx context.Context) {
+// claude -p runs no status line to write it. agy's quota is read at the same
+// interval. A failure is logged when it changes, not every minute it lasts.
+func keepLimits(ctx context.Context, agy *executor.AgyPoll) {
 	tick := time.NewTicker(executor.LimitsLook)
 	defer tick.Stop()
 	said := ""
@@ -493,6 +499,7 @@ func keepLimits(ctx context.Context) {
 			log.Printf("the subscription limits were not renewed: %s", failed)
 		}
 		said = failed
+		agy.Renew(ctx, time.Now(), executor.LimitsInterval())
 	}
 	renew()
 	for {

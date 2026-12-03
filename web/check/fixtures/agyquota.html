@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<div id="root"></div>
+<div id="ref"></div>
+<script type="module">
+// agy's quota of the Gemini models. A Gemini account lists under its own
+// group with the mark of Gemini and its two windows; its card says the sign-in
+// of the host, as the poll found it, and offers no sign-in of its home: agy
+// signs in on the host. A claude account beside it keeps its Sign in. A
+// contour's row carrying the quota under "gemini" draws a group of its own,
+// and a group of Gemini accounts wears the same mark; old numbers of either
+// say where they come from. Adding a Gemini account promises no sign-in of
+// its own.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { AccountCard, AccountList } from "/src/screens/accounts/parts.js";
+import { LimitGroup, LimitNotes, accountGroups, limitGroups } from "/src/screens/sessions/limits.js";
+import { Icon } from "/src/ui/icons.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ACTIONS } from "/src/actions/registry.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const now = Math.floor(Date.now() / 1000);
+const win = (pct, left) => ({ pct, resetsAt: now + left });
+const quota = { at: now - 30, ageSec: 30, fiveHour: win(60, 3 * 3600), sevenDay: win(25, 4 * 86400) };
+const agyRow = (name) => ({ ...quota, profile: "Lab", agent: "agy", account: name });
+const accounts = {
+    gem: { id: 51, profileId: 9, agent: "agy", name: "gem", pool: "", sort: 0, signedIn: true, who: "", limits: agyRow("gem") },
+    out: { id: 52, profileId: 9, agent: "agy", name: "gem-out", pool: "", sort: 1, signedIn: false },
+    unread: { id: 53, profileId: 9, agent: "agy", name: "gem-new", pool: "", sort: 2 },
+    claude: { id: 54, profileId: 9, agent: "claude", name: "lab-1", pool: "", sort: 0, signedIn: false },
+};
+const contour = { id: 9, name: "Lab", configDir: "", bindings: {}, groups: [],
+    accounts: [accounts.gem, accounts.out, accounts.unread, accounts.claude] };
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+window.fetch = counted(async (url) => {
+    const u = String(url);
+    if (u.startsWith("/api/usage/")) return json({ error: "usage is not collected here" }, 503);
+    return json({});
+});
+
+const root = document.getElementById("root");
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, scope = document) => Array.from(scope.querySelectorAll(sel));
+const wrap = (node) => h(ToastHost, null, h(GateHost, null, node));
+const svg = (el) => (el && el.querySelector("svg") ? el.querySelector("svg").outerHTML : "");
+
+window.done = (async () => {
+    const out = {};
+    render(html`${Icon.gemini()}`, document.getElementById("ref"));
+    const gemini = document.querySelector("#ref svg").outerHTML;
+
+    const rows = Object.values(accounts).map((account) => ({ account, contour, at: 0 }));
+    render(wrap(html`<${AccountList} rows=${rows} sessions=${[]} onChoose=${() => {}} />`), root);
+    await quiet();
+    out.groups = all(".acgroup", root).map(text);
+    out.rows = all(".acrow", root).map((r) => ({
+        name: text(r.querySelector(".acname")),
+        pct: all(".acpct", r).map(text),
+        gemini: svg(r.querySelector(".acvendor")) === gemini,
+    }));
+
+    out.cards = [];
+    for (const account of Object.values(accounts)) {
+        render(null, root);
+        render(wrap(html`<${AccountCard} row=${{ account, contour }} sessions=${[]} onTerm=${() => {}}
+            onDone=${() => {}} onDeleted=${() => {}} />`), root);
+        await quiet();
+        out.cards.push({
+            name: account.name,
+            signed: text(root.querySelector(".acsigned")),
+            signIn: Boolean(root.querySelector(".acsignin")),
+            why: text(root.querySelector(".acnosignin")),
+            pct: all(".acpct", root).map(text),
+        });
+    }
+
+    render(null, root);
+    const row = { profile: "personal", contour: 3, ...quota, gemini: { ...quota, ageSec: 3600 } };
+    const own = limitGroups(row);
+    const grouped = accountGroups([{ account: accounts.gem, limits: agyRow("gem") }], []);
+    out.ownGroups = own.map((g) => `${g.agent}:${g.windows.map((w) => w.full).join("|")}`);
+    out.accountGroups = grouped.map((g) => `${g.agent}:${g.windows.map((w) => w.full).join("|")}`);
+    render(wrap(html`
+        ${[...own, ...grouped].map((group) => html`<${LimitGroup} key=${group.agent} group=${group} opened=${null}
+            onToggle=${() => {}} onClose=${() => {}} />`)}
+        <${LimitNotes} contour=${row} groups=${[...own, ...grouped.map((g) => ({ ...g, old: true, ageSec: 3600 }))]} stale=${false} />
+    `), root);
+    await quiet();
+    out.marks = all(".limit-group", root).map((g) => `${g.getAttribute("data-agent")}:${svg(g.querySelector(".limit-vendor")) === gemini}`);
+    out.notes = all(".limits-note", root).map(text);
+    out.added = ["agy", "claude"].map((agent) => ACTIONS["account.add"].effect({ agent, contour: "Lab", agentLabel: "X" }));
+    return out;
+})();
+</script>

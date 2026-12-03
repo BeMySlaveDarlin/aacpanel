@@ -7,13 +7,14 @@ import { Icon } from "../../ui/icons.js";
 import { alarmTime, pct, plural } from "../../format.js";
 import { useAction } from "../../actions/gate.js";
 import {
-    ACCOUNT_AGENTS, accountTone, agentLabel, boundAt, forecastWords, ghostOf, resetWords, sessionsOf, toneOf, windowsOf,
+    ACCOUNT_AGENTS, accountTone, agentLabel, boundAt, forecastWords, ghostOf, hostSignIn, resetWords, sessionsOf, toneOf,
+    windowsOf,
 } from "../../accounts.js";
 import { shownName } from "../../agent.js";
 import { AccountEdit } from "../profiles/accounts.js";
 import { WhoAte } from "./eaten.js";
 
-const MARKS = { claude: Icon.claude, codex: Icon.openai };
+const MARKS = { claude: Icon.claude, codex: Icon.openai, agy: Icon.gemini };
 
 const SUMMARY = [
     ["out", "runs out before reset", "run out before reset"],
@@ -82,9 +83,21 @@ function Head({ account, live, tone, title, onClose }) {
 }
 
 function signedWords(account) {
-    if (account.signedIn === true) return account.who ? `signed in as ${account.who}` : "signed in";
-    if (account.signedIn === false) return "signed out";
-    return "not read from its home yet";
+    const host = hostSignIn(account.agent);
+    if (account.signedIn === true) return account.who ? `signed in as ${account.who}` : host ? "signed in on the host" : "signed in";
+    if (account.signedIn === false) return host ? "signed out on the host" : "signed out";
+    return host ? "not read on the host yet" : "not read from its home yet";
+}
+
+// SignIn is the way to sign an account in: a terminal of the panel in its
+// home. agy signs in on the host and not in a home, so its card has none.
+function SignIn({ account, onTerm, signIn }) {
+    if (hostSignIn(account.agent)) {
+        return html`<p class="pfhelp acnosignin">agy signs in once on the host, not in the home of an account: every Gemini account runs on that sign-in</p>`;
+    }
+    return onTerm
+        ? html`<button class="btn primary acsignin" type="button" onClick=${signIn}>${account.signedIn ? "Sign in again" : "Sign in"}</button>`
+        : html`<p class="pfhelp">a sign-in runs in a terminal of the panel, and this host has none</p>`;
 }
 
 function AccountRow({ row, sessions, onOpen }) {
@@ -176,9 +189,7 @@ export function AccountCard({ row, sessions, onTerm, onDone, onDeleted, onClose 
                     ? bound.map((b) => `${b.level} ${b.name}`).join(", ")
                     : "nothing binds it yet"}</span></div>
             </div>
-            ${onTerm
-                ? html`<button class="btn primary acsignin" type="button" onClick=${signIn}>${account.signedIn ? "Sign in again" : "Sign in"}</button>`
-                : html`<p class="pfhelp">a sign-in runs in a terminal of the panel, and this host has none</p>`}
+            <${SignIn} account=${account} onTerm=${onTerm} signIn=${signIn} />
 
             <${AccountEdit} row=${row} bound=${bound} onDone=${onDone} onDeleted=${onDeleted} />
         </section>
