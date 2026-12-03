@@ -958,27 +958,30 @@ func TestJournalsMergeLineByLine(t *testing.T) {
 }
 
 // TestClaudesDaemonIsTheAccounts: the daemon of claude --bg keeps its key,
-// its roster, its log and the background sessions it starts again in the
-// home, and two accounts' daemons on one of each would take each other's
-// sessions. Homes laid out when these were shared lose their links to them:
-// the first home guarded takes what shared/ held in its link's place, the
-// others start their own, and a new home has no link to them. The daemon's
-// configuration stays shared.
+// its roster, its log, the background sessions it starts again and the
+// workers it runs in the home, and two accounts' daemons on one of each
+// would take each other's sessions or run each worker twice. Homes laid out
+// when these were shared lose their links to them: the first home guarded
+// takes what shared/ held in its link's place, the others start their own,
+// and a new home has no link to them.
 func TestClaudesDaemonIsTheAccounts(t *testing.T) {
 	_, a := contour(t, "claude")
 	daemon := map[string]string{"daemon/pipe.key": "key", "daemon/roster.json": `{"s":1}`,
-		"daemon.log": "started\n", "jobs/j1/state.json": `{"id":"j1"}`}
+		"daemon.json": `{"scheduled":[]}`, "daemon.log": "started\n", "jobs/j1/state.json": `{"id":"j1"}`}
 	for rel, body := range daemon {
 		write(t, filepath.Join(a.Shared(), rel), body, older)
 	}
-	write(t, filepath.Join(a.Shared(), "daemon.json"), "{}", older)
-	unshared := []string{"daemon", "daemon.log", "jobs"}
+	unshared := []string{"daemon", "daemon.json", "daemon.log", "jobs"}
 	for _, account := range []string{"one", "two"} {
 		if _, err := a.Make(account); err != nil {
 			t.Fatal(err)
 		}
 		for _, name := range unshared {
-			symlink(t, filepath.Join(a.Shared(), name), filepath.Join(a.Account(account), name))
+			at := filepath.Join(a.Account(account), name)
+			if err := os.Remove(at); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+			symlink(t, filepath.Join(a.Shared(), name), at)
 		}
 	}
 
@@ -1017,17 +1020,16 @@ func TestClaudesDaemonIsTheAccounts(t *testing.T) {
 	if !slices.Equal(r.Unlinked, unshared) {
 		t.Errorf("the guard of two did %+v", r)
 	}
-	for _, name := range unshared {
-		if _, err := os.Lstat(filepath.Join(a.Account("two"), name)); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("two still has %s: %v", name, err)
-		}
-	}
 	if _, err := a.Make("three"); err != nil {
 		t.Fatal(err)
 	}
 	for _, account := range []string{"one", "two", "three"} {
-		if !linked(t, a, account, "daemon.json") {
-			t.Errorf("daemon.json of %s is not a link to shared/", account)
+		if account != "one" {
+			for _, name := range unshared {
+				if _, err := os.Lstat(filepath.Join(a.Account(account), name)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s has %s: %v", account, name, err)
+				}
+			}
 		}
 		if r, err := a.Guard(account); err != nil || !r.Clean() {
 			t.Errorf("a guard of %s run again did %+v (%v)", account, r, err)

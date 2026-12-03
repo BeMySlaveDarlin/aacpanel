@@ -2963,9 +2963,10 @@ the own entries by agent. For claude: the sign-in `.credentials.json`,
 `.claude.json`, the policies of the account it fetches — `remote-settings.json`
 and `policy-limits.json` with their signatures and stamps — the
 `rate-limits.json` of the status line, `backups/`, and what the daemon of
-`claude --bg` keeps: `daemon/` with its key and roster, `daemon.log` and
-`jobs/`, the background sessions it starts again, since two daemons on one
-roster take each other's sessions. For codex: `auth.json`, `auth.lock`, the
+`claude --bg` keeps: `daemon/` with its key and roster, `daemon.log`,
+`jobs/`, the background sessions it starts again, and `daemon.json`, the
+workers it runs, since two daemons on one roster take each other's sessions
+and on one `daemon.json` run each worker twice. For codex: `auth.json`, `auth.lock`, the
 daemon's `app-server-*` and `ipc/`, since two daemons on one control socket
 take each other's clients. A file written through a temporary
 and a rename is a pattern that takes the temporary too, else a guard in the

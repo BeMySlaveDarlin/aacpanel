@@ -47,9 +47,11 @@ var own = map[string][]string{
 	// The daemon of claude --bg keeps its key and its roster of sessions in
 	// daemon/, its log beside it, and in jobs/ the background sessions it
 	// starts again after a restart: a daemon of another account on them
-	// would take this one's sessions for its own.
+	// would take this one's sessions for its own. daemon.json names the
+	// workers it runs — scheduled tasks, remote control of a directory —
+	// and every account's daemon would run each one shared there.
 	"claude": {".credentials.json*", ".claude.json*", "remote-settings.json*", "policy-limits.json*", "rate-limits.json*", "backups",
-		"daemon", "daemon.log*", "jobs"},
+		"daemon", "daemon.json*", "daemon.log*", "jobs"},
 	// Two daemons on one control socket would take each other's clients.
 	"codex": {"auth.json*", "auth.lock", "app-server-*", "ipc"},
 }
