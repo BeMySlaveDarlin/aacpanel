@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,6 +39,58 @@ func tree() []store.Profile {
 			},
 		},
 		{ID: 3, Name: "empty"},
+	}
+}
+
+// codex is offered in a project of a contour whose codex home is the home of
+// its first account — no home the host lists pairs with it — only where an
+// account of codex is bound to the project, by itself, its group or its
+// contour, a contour with a directory of its own or none alike: otherwise its
+// start is refused. A contour with a codex home the host lists starts codex
+// on it.
+func TestCodexIsOfferedWhereItsStartHasAHome(t *testing.T) {
+	account := "/home/u/.aacpanel/contours/team/codex/accounts/c1"
+	contour := func(dir, codex string, bound map[string]int) store.Profile {
+		return store.Profile{ID: 4, Name: "team", ConfigDir: dir, CodexHome: codex, Bindings: bound,
+			Groups: []store.ProfileGroup{
+				{ID: 40, Name: "Bound", Bindings: map[string]int{"codex": 7}, Projects: []store.ProfileProject{
+					{ID: 400, GroupID: 40, Name: "by-group", Path: "/srv/proj/a"},
+				}},
+				{ID: 41, Name: "Loose", Projects: []store.ProfileProject{
+					{ID: 410, GroupID: 41, Name: "unbound", Path: "/srv/proj/b"},
+					{ID: 411, GroupID: 41, Name: "by-project", Path: "/srv/proj/c", Bindings: map[string]int{"codex": 7}},
+					{ID: 412, GroupID: 41, Name: "claude-bound", Path: "/srv/proj/d", Bindings: map[string]int{"claude": 3}},
+				}},
+			}}
+	}
+	offs := func(p store.Profile) map[string]bool {
+		out := map[string]bool{}
+		for _, g := range profileMap([]store.Profile{p}, "/home/u")[0].Groups {
+			for _, pr := range g.Projects {
+				out[pr.Name] = pr.CodexOff != ""
+				if pr.CodexOff != "" && !strings.Contains(pr.CodexOff, "contour team") {
+					t.Errorf("%s is off saying %q", pr.Name, pr.CodexOff)
+				}
+			}
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		p    store.Profile
+		want map[string]bool
+	}{
+		"accounts alone": {contour("", account, nil),
+			map[string]bool{"by-group": false, "unbound": true, "by-project": false, "claude-bound": true}},
+		"a directory of its own": {contour("/home/u/.claude-team", account, nil),
+			map[string]bool{"by-group": false, "unbound": true, "by-project": false, "claude-bound": true}},
+		"bound at the contour": {contour("", account, map[string]int{"codex": 7}),
+			map[string]bool{"by-group": false, "unbound": false, "by-project": false, "claude-bound": false}},
+		"a home the host lists": {contour("", "/home/u/.codex-profiles/team", nil),
+			map[string]bool{"by-group": false, "unbound": false, "by-project": false, "claude-bound": false}},
+	} {
+		if got := offs(c.p); !maps.Equal(got, c.want) {
+			t.Errorf("%s: codex off %v, meant %v", name, got, c.want)
+		}
 	}
 }
 

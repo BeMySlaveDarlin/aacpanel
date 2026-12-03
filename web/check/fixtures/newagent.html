@@ -26,6 +26,15 @@ setProfileMap([
             { id: 21, name: "edge", path: "/srv/proj/edge", session: "edge", agent: "codex" },
         ] },
     ] },
+    // A contour of accounts: its codex home is its first account's, so codex
+    // starts only where an account of codex is bound, as the service says.
+    { id: 3, profile: "team", codexHome: "/home/u/.aacpanel/contours/team/codex/accounts/c1", groups: [
+        { name: "Lab", projects: [
+            { id: 30, name: "loose", path: "/srv/proj/loose", session: "loose", agent: "claude",
+              codexOff: "no codex account of contour team is bound to the project, and the host lists no codex home for the contour — bind one" },
+            { id: 31, name: "bound", path: "/srv/proj/bound", session: "bound", agent: "claude" },
+        ] },
+    ] },
 ]);
 
 const sent = [];
@@ -102,6 +111,8 @@ window.done = (async () => {
     cases.codexNoHome = await press("edge", { project: 21 });
     cases.offTheMap = await press("lab", {});
     cases.gone = await press("ghost", { project: 999 });
+    cases.unbound = await press("loose", { project: 30 }, "Codex");
+    cases.bound = await press("bound", { project: 31 }, "Codex");
 
     // A host that serves one agent offers it alone, a project of the other
     // starting it, and a host that serves neither offers no choice at all.

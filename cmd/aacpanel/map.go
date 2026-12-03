@@ -37,6 +37,10 @@ type projectNode struct {
 	// Agent is what New of the project starts, claude or codex, said in
 	// full: the sheet of New offers it first and the other one beside it.
 	Agent string `json:"agent"`
+	// CodexOff says why codex cannot start in the project though its contour
+	// has a codex home: see codexOff. The sheet of New offers codex switched
+	// off with it.
+	CodexOff string `json:"codexOff,omitempty"`
 }
 
 type groupNode struct {
@@ -264,6 +268,7 @@ func profileMap(list []store.Profile, home string) []profileNode {
 					Line:          p.Line,
 					Own:           ownValues(profile.Effective, p.Effective),
 					Agent:         agentOf(p.Effective),
+					CodexOff:      codexOff(profile, group, p),
 				})
 			}
 			if len(projects) == 0 {
@@ -283,6 +288,26 @@ func profileMap(list []store.Profile, home string) []profileNode {
 			Accounts: accounts})
 	}
 	return out
+}
+
+// codexOff says why a codex start of the project would be refused though its
+// contour has a codex home: the home the collector gives the contour is the
+// one of its first account of codex — the host lists none that pairs with it —
+// and no account of codex is bound to the project, by itself, its group or
+// its contour. The start would go on the contour's directory or name, where
+// the executor finds no home. Empty where codex starts, or where the contour
+// has no codex home at all, which the sheet says on its own.
+func codexOff(profile store.Profile, group store.ProfileGroup, p store.ProfileProject) string {
+	if _, agent, _, ok := contourhome.Parse(profile.CodexHome); !ok || agent != schema.AgentCodex {
+		return ""
+	}
+	for _, bound := range []map[string]int{p.Bindings, group.Bindings, profile.Bindings} {
+		if bound[schema.AgentCodex] != 0 {
+			return ""
+		}
+	}
+	return fmt.Sprintf("no codex account of contour %s is bound to the project, and the host lists no codex home for "+
+		"the contour — bind one", profile.Name)
 }
 
 // agentOf is the agent the effective values of a project start: codex where

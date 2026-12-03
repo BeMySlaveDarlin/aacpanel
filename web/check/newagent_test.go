@@ -78,6 +78,8 @@ func checkAgentSheets(t *testing.T, cases map[string]agentSheet) {
 	t.Helper()
 	const noHome = "Codex is off — contour acme has no codex home: AACP_CODEX_HOMES names none for it"
 	const noMap = "Codex is off — the project is not on the map"
+	const unbound = "Codex is off — no codex account of contour team is bound to the project, and the host lists no " +
+		"codex home for the contour — bind one"
 	for name, want := range map[string]struct {
 		on, mark, reason, sent string
 		codexOff               bool
@@ -93,6 +95,9 @@ func checkAgentSheets(t *testing.T, cases map[string]agentSheet) {
 		"offTheMap": {on: "Claude Code", reason: noMap, codexOff: true, after: "Claude Code", sent: "claude"},
 		"gone": {on: "Claude Code", reason: noMap, codexOff: true, after: "Claude Code", sent: "claude",
 			project: 999},
+		"unbound": {on: "Claude Code", mark: "Claude Code", reason: unbound, codexOff: true,
+			after: "Claude Code", sent: "claude", project: 30},
+		"bound": {on: "Claude Code", mark: "Claude Code", after: "Codex", sent: "codex", project: 31},
 	} {
 		got, ok := cases[name]
 		if !ok {

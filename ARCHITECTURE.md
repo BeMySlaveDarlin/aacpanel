@@ -1856,7 +1856,7 @@ answering round alone through `stop_hook_active`.
   codex it is bound to — the service names it, the host does not read the map —
   else of the first of its accounts that answers; the collector gives such a
   contour the home of its first account of codex as its `codexHome`, so New
-  offers codex in it — a row of its own where no claude contour bears its
+  offers codex in a project of it an account of codex is bound to — a row of its own where no claude contour bears its
   name, as for a codex home the host lists that no claude contour pairs
   with. The MCP servers
   are asked of the thread one by one, which starts none of them: a list of
@@ -2073,7 +2073,10 @@ one picked there goes as `params.agent` and is laid over the launch for that
 start alone — the map stays as it was, and the next New offers the project's
 agent again. Codex is offered switched off, with the reason, where the
 contour has no codex home (`codexHome` of the contour in the map, from the
-collector) or the project is not on the map, and the service refuses codex for
+collector), where that home is the one of its first account of codex and no
+account of codex is bound to the project, its group or the contour
+(`codexOff` of the project, from the service), or where the project is not on
+the map, and the service refuses codex for
 a session the map does not hold. A resume goes on with what the archive row
 names rather than with what the project starts: a conversation of claude, or a
 thread of codex with `agent: codex` and the contour of its home, which takes no

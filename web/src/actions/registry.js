@@ -64,7 +64,9 @@ const AGENTS = [["claude", "Claude Code"], ["codex", "Codex"]];
 // marked as the project's and picked already, and the other one beside it for
 // this start alone. Codex runs in the daemon of the project's contour, so it
 // is offered switched off, with the reason, where there is none to run in —
-// a project the map does not hold has no contour at all. An agent the host
+// a project the map does not hold has no contour at all, and one whose
+// contour runs codex on its accounts alone has none while no account of codex
+// is bound to it, as the service says of the project. An agent the host
 // does not serve is not offered at all, and a project of such an agent starts
 // the one it serves: left to the map, the start would be refused.
 function agentChoice(target, params) {
@@ -77,7 +79,7 @@ function agentChoice(target, params) {
         ? "the project is not on the map"
         : !found.contour.codexHome
             ? `contour ${found.contour.profile} has no codex home: AACP_CODEX_HOMES names none for it`
-            : "";
+            : found.project.codexOff || "";
     return {
         param: "agent",
         label: "agent to start",
