@@ -77,7 +77,7 @@ func kept(e env) (*install.Install, *install.Run, error) {
 		return nil, nil, errors.New("stop: there is no install of the panel here: ./install.sh puts it on the machine")
 	}
 	s := install.Kept(e.machine, in, time.Now())
-	i := &install.Install{S: s, M: e.machine, Go: goBin(), Cache: os.Getenv(cacheEnv)}
+	i := &install.Install{S: s, M: e.machine, Go: goBin(), Cache: os.Getenv(cacheEnv), Local: e.panel}
 	r := &install.Run{Shell: local(), Place: i.Place(), Journal: journal(in.InstallDir, "check"), Answers: map[string]string{}}
 	install.UserBus(r, in.Account.UID)
 	return i, r, nil

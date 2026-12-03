@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"flag"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -11,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"aacpanel/internal/contours"
+	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/install"
 )
 
@@ -205,6 +209,45 @@ func TestContourTakesItsHomeAmongTheFlags(t *testing.T) {
 		out.Reset()
 		if status := runWith(args, e); status != 1 || !strings.Contains(out.String(), "there is no install of the panel here") {
 			t.Errorf("%q: status %d:\n%s", args, status, out.String())
+		}
+	}
+}
+
+// TestContourPlanNamesTheAccountYesTakes: --yes reaches the run of contour,
+// and the plan names the account apply takes under it, the contour's name;
+// without it the name is asked at apply. No panel answers the test.
+func TestContourPlanNamesTheAccountYesTakes(t *testing.T) {
+	e, out, f := here(t, install.Upgrade)
+	f.Layout = 1
+	e.inspect = func(string) install.Inspection { return install.Inspection{Facts: f} }
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	e.panel = dead.URL
+	if _, err := install.OpenManifest(f.InstallDir); err != nil {
+		t.Fatal(err)
+	}
+	p := hostpaths.New(e.machine.Env).WithHome(f.Account.Home).WithLayout(1)
+	home := filepath.Join(f.Account.Home, ".claude-work")
+	for path, body := range map[string]string{
+		p.Marker():                           "1\n",
+		p.HostEnv():                          contours.HomeEnv + "=" + home + "\n",
+		filepath.Join(home, "settings.json"): "{}",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		flags []string
+		want  string
+	}{{nil, "the first account: asked at apply"}, {[]string{"--yes"}, "the first account: work (--yes)"}} {
+		args := append([]string{"contour", "plan", "~/.claude-work", "--plain"}, c.flags...)
+		out.Reset()
+		if status := runWith(args, e); status != 0 || !strings.Contains(out.String(), c.want) {
+			t.Errorf("%q: status %d, want %q:\n%s", args, status, c.want, out.String())
 		}
 	}
 }

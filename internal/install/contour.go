@@ -360,6 +360,8 @@ func (in *Install) contourPlanStep(c *contourMove) *Step {
 		account, name := "asked at apply, "+c.Contour+" unless named otherwise", c.Contour
 		if v, ok := r.Answers["--account"]; ok {
 			account, name = v, v
+		} else if r.Yes {
+			account = c.Contour + " (--yes)"
 		}
 		r.Say(Note, c.Agent+" of contour "+c.Contour+" ("+c.Named+")")
 		r.Say(Note, in.short(c.Old)+" → "+in.short(c.Of.Shared())+", renamed on its file system")

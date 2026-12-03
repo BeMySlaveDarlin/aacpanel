@@ -136,6 +136,10 @@ type env struct {
 	handover func(argv, env []string) error
 	// machine is what check, enroll and uninstall read the machine through.
 	machine install.Machine
+	// panel is the panel's local listener the installer reads the map at;
+	// empty is the one of the install on this machine. A test names its own,
+	// so it never reaches a panel that runs where the test does.
+	panel string
 }
 
 // input tells whether there is a terminal at the input: the plain view asks
