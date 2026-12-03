@@ -103,7 +103,7 @@ tmpfs, and its path takes no spaces or quotes — unit files cannot carry them.
 executor refuses to run as root, and the panel's container runs under your uid.
 
 **One step runs as root**, in one sudo: the apt packages the machine lacks, the
-state directory, the collector's unit and linger. The installer shows the
+state directory, the collector's units and linger. The installer shows the
 command and what it does before asking, and the whole of it is one file to read,
 `deploy/install/root.sh`. sudo asks for its password at the terminal. Without
 sudo rights of your own, answer No at the root command: the run stops with the
@@ -304,6 +304,7 @@ plan into `<install>/plan.txt` and quits:
 │   · apt install tmux                                                     new │
 │   · /var/lib/aacpanel, owner dev                                         new │
 │   · aacpanel-agent@.service, enabled for dev                             new │
+│   · aacpanel-agent@.socket, enabled for dev                              new │
 │   · linger for dev                                                       new │
 │ As you                                                                       │
 │   · ~/.aacpanel: the panel's configuration and the layout marker         new │
@@ -345,7 +346,7 @@ back:
 │ --package tmux                                                               │
 │                                                                              │
 │ Installs tmux with apt, creates /var/lib/aacpanel for dev, installs the      │
-│ collector unit and enables linger. Nothing else runs as root.                │
+│ collector's units and enables linger. Nothing else runs as root.             │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
  Do you want to run it?
@@ -1284,12 +1285,22 @@ only when S3 staged the file. Or the same by hand, as root:
 | d. the machine description | `<hostenv>` is the file of S3 | only when S3 staged it: `install -m 0644 -o <uid> -g <gid> <install>/host.env.staged <hostenv>` | the keys are there | `root	file	<hostenv>	created`, or `replaced` |
 | e. linger | `/var/lib/systemd/linger/<user>` exists | `loginctl enable-linger <user>` | the file is there | `root	linger	<user>	by-installer` — only when it was not on |
 | f. the collector's unit | `/etc/systemd/system/aacpanel-agent@.service` is the shipped one | `install -m 0644 deploy/systemd/aacpanel-agent@.service /etc/systemd/system/`, then `systemctl daemon-reload`. For a description or a state directory other than the default, change two lines of the installed file and nothing else: `EnvironmentFile=-<hostenv>` and `ReadWritePaths=<state>`, both whole — systemd expands no variable in them, and `%h` of a system unit is root's home | `systemctl cat aacpanel-agent@<user>` | `root	sysunit	/etc/systemd/system/aacpanel-agent@.service	created sha=<sha256 of the file>` |
+| f2. the collector's socket | `/etc/systemd/system/aacpanel-agent@.socket` is the shipped one, `systemctl is-enabled` and `is-active` | `install -m 0644 deploy/systemd/aacpanel-agent@.socket /etc/systemd/system/`, `systemctl daemon-reload`, then `systemctl enable --now aacpanel-agent@<user>.socket` — before the collector, which takes the socket at its start | `stat -c '%U %a %F' /run/aacpanel-seen/seen.sock`: `<user> 600 socket` | `root	sysunit	/etc/systemd/system/aacpanel-agent@.socket	created sha=<sha256 of the file>`, `root	enabled	system aacpanel-agent@<user>.socket	by-installer` |
 | g. the collector | `systemctl is-enabled` and `is-active` | `systemctl enable --now aacpanel-agent@<user>.service` | `is-active`, and `<state>/state.json` fresh within 30 seconds | `root	enabled	system aacpanel-agent@<user>.service	by-installer` |
 
 Linger comes before the first `systemctl --user` of the next step: it is what
 keeps the user's manager, and `/run/user/<uid>`, alive without a login. If the
 collector does not write — `journalctl -u aacpanel-agent@<user> -n 30`; most
 often `AACP_REPO` names a place the clone is not.
+
+The socket the executor asks the collector on, `seen.sock`, is bound by PID 1,
+not by the collector. The executor runs in a user namespace of its own, and
+AppArmor on Ubuntu 23.10 and later (`kernel.apparmor_restrict_unprivileged_userns`)
+refuses a connect from there to a socket bound inside the mount namespace of a
+sandboxed unit, the collector's. A socket PID 1 binds takes the connect, and
+the collector keeps its sandbox. A collector handed no socket binds one in
+`/run/aacpanel-agent` itself, and the executor asks there while
+`/run/aacpanel-seen` has none.
 
 ## S5. `usermgr` — User manager
 
@@ -2235,6 +2246,7 @@ docker compose logs aacpanel | grep -c 'authentication failed'                  
 docker inspect -f '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
   aacpanel aacpanel-db aacpanel-socket-proxy                             # running, and healthy where it has a healthcheck
 systemctl is-active "aacpanel-agent@$USER"; systemctl --user is-active aacpanel-exec          # active, active
+systemctl is-active "aacpanel-agent@$USER.socket"; stat -c %F /run/aacpanel-seen/seen.sock    # active, socket
 stat -c %F /run/aacpanel-agent/ask.sock                                  # the questions of sessions: socket
 systemctl --user is-active aacpanel-docker-gc.timer                      # with the docker cleanup: active
 ```
@@ -2246,6 +2258,7 @@ systemctl --user is-active aacpanel-docker-gc.timer                      # with 
 | the binary | S7 |
 | the socket | none — `systemctl --user status aacpanel-exec`; another uid — `AACP_UID` in `.env` does not match the owner, and the service will not open a `0600` socket |
 | the database | `AACP_APP_ROLE` and `AACP_APP_PASSWORD` — both or neither; `docker compose ps aacpanel-db` healthy |
+| `seen.sock` | `journalctl -u "aacpanel-agent@$USER.socket" -n 30`; the executor journals "the collector does not answer" without it |
 | `ask.sock` | `journalctl -u "aacpanel-agent@$USER" -n 30`: the collector opens it |
 | the cleanup's timer | `systemctl --user status aacpanel-docker-gc.timer`; the panel works without it, so it is a warning |
 
@@ -2345,8 +2358,8 @@ missing MCP server fails to connect at every session start.
 4. As root — **ask first**:
 
    ```bash
-   sudo systemctl disable --now "aacpanel-agent@$USER.service"
-   sudo rm -f /etc/systemd/system/aacpanel-agent@.service && sudo systemctl daemon-reload
+   sudo systemctl disable --now "aacpanel-agent@$USER.socket" "aacpanel-agent@$USER.service"
+   sudo rm -f /etc/systemd/system/aacpanel-agent@.service /etc/systemd/system/aacpanel-agent@.socket && sudo systemctl daemon-reload
    ```
 
 The rest is data, one thing at a time and with the person's word:

@@ -47,7 +47,8 @@ func (s *Survey) Plan() []PlanRow {
 		rows = append(rows, row(hostEnv, tag(hostEnv)))
 	}
 	rows = append(rows,
-		row("aacpanel-agent@.service, enabled for "+u, tag("/etc/systemd/system/aacpanel-agent@.service")),
+		row("aacpanel-agent@.service, enabled for "+u, tag(collectorUnitPath)),
+		row("aacpanel-agent@.socket, enabled for "+u, tag(collectorSocketPath)),
 		row("linger for "+u, tag("/var/lib/systemd/linger/"+u)),
 		PlanRow{Text: "As you", Head: true},
 	)

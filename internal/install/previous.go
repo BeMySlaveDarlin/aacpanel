@@ -36,7 +36,8 @@ func (c *checker) previous() {
 	for _, p := range []string{
 		c.f.paths(c.m.Env).Executor(),
 		filepath.Join(c.f.Account.Home, ".config", "systemd", "user", "aacpanel-exec.service"),
-		"/etc/systemd/system/aacpanel-agent@.service",
+		collectorUnitPath,
+		collectorSocketPath,
 	} {
 		if _, err := c.m.Stat(p); err == nil {
 			c.f.Traces = append(c.f.Traces, p)

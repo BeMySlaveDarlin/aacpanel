@@ -316,7 +316,15 @@ func (in *Install) renderUnit(raw []byte, unit string) []byte {
 
 const collectorUnitPath = "/etc/systemd/system/aacpanel-agent@.service"
 
+// collectorSocketPath is the unit of the socket the executor asks the
+// collector on: PID 1 binds it and hands it over, as root.sh installs it,
+// the shipped file byte for byte.
+const collectorSocketPath = "/etc/systemd/system/aacpanel-agent@.socket"
+
 func (in *Install) agent() string { return "aacpanel-agent@" + in.user() + ".service" }
+
+// seenSocket is the socket unit of the collector of the user.
+func (in *Install) seenSocket() string { return "aacpanel-agent@" + in.user() + ".socket" }
 
 func (in *Install) installed(r *Run, pkg string) bool {
 	return in.ask(r, "dpkg-query", "-W", "-f=${Status}", pkg) == "install ok installed"
@@ -324,7 +332,7 @@ func (in *Install) installed(r *Run, pkg string) bool {
 
 // rootDone tells whether the root part has nothing to do: the packages are
 // in, the state directory is the person's and holds the answers, linger is
-// on, the collector's unit is the one of this tree and runs.
+// on, the collector's units are those of this tree and run.
 func (in *Install) rootDone(r *Run) bool {
 	for _, p := range in.S.Packages() {
 		if !in.installed(r, p) {
@@ -344,8 +352,19 @@ func (in *Install) rootDone(r *Run) bool {
 	if have, err := in.M.ReadFile(collectorUnitPath); err != nil || !bytes.Equal(have, want) {
 		return false
 	}
-	return in.ask(r, "systemctl", "is-enabled", in.agent()) == "enabled" &&
-		in.ask(r, "systemctl", "is-active", in.agent()) == "active"
+	socket, err := in.M.ReadFile(filepath.Join(in.clone(), "deploy", "systemd", filepath.Base(collectorSocketPath)))
+	if err != nil {
+		return false
+	}
+	if have, err := in.M.ReadFile(collectorSocketPath); err != nil || !bytes.Equal(have, socket) {
+		return false
+	}
+	for _, unit := range []string{in.seenSocket(), in.agent()} {
+		if in.ask(r, "systemctl", "is-enabled", unit) != "enabled" || in.ask(r, "systemctl", "is-active", unit) != "active" {
+			return false
+		}
+	}
+	return true
 }
 
 // rootSays is what the frame of the root command says it does.
@@ -355,7 +374,7 @@ func (in *Install) rootSays() string {
 		parts = append(parts, "Installs "+strings.Join(pkgs, " ")+" with apt")
 	}
 	parts = append(parts, "creates "+in.state()+" for "+in.user(),
-		"installs the collector unit and enables linger. Nothing else runs as root.")
+		"installs the collector's units and enables linger. Nothing else runs as root.")
 	s := strings.Join(parts, ", ")
 	return strings.ToUpper(s[:1]) + s[1:]
 }
@@ -381,7 +400,9 @@ func (in *Install) rootStep() *Step {
 				switch {
 				case e.Kind == string(Group) && strings.HasPrefix(e.Target, "docker "):
 					in.viaGroup = true
-				case e.Kind == string(Enabled) && strings.HasPrefix(e.Target, "system "):
+				// The socket enabled is not the collector started: one
+				// that ran before it takes the socket at a restart only.
+				case e.Kind == string(Enabled) && e.Target == "system "+in.agent():
 					in.agentStarted = true
 				case e.Kind == string(SysUnit):
 					in.agentUnit = true

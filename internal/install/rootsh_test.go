@@ -91,21 +91,28 @@ func TestADryRunOfRootShPrintsTheManifestOfAFreshMachine(t *testing.T) {
 		"file | " + state + "/host.env | created",
 		"linger | nobody | by-installer",
 	}
-	if len(got) != len(want)+2 || !slices.Equal(got[:len(want)], want) {
+	if len(got) != len(want)+4 || !slices.Equal(got[:len(want)], want) {
 		t.Fatalf("the manifest of the dry run is\n%s\nwant it to begin\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if !strings.HasPrefix(got[len(want)], "sysunit | /etc/systemd/system/aacpanel-agent@.service | ") ||
-		!strings.Contains(got[len(want)], " sha=") {
-		t.Errorf("the unit's line is %q", got[len(want)])
+	for i, unit := range []string{"/etc/systemd/system/aacpanel-agent@.service", "/etc/systemd/system/aacpanel-agent@.socket"} {
+		if l := got[len(want)+i]; !strings.HasPrefix(l, "sysunit | "+unit+" | ") || !strings.Contains(l, " sha=") {
+			t.Errorf("the line of %s is %q", unit, l)
+		}
 	}
-	if got[len(want)+1] != "enabled | system aacpanel-agent@nobody.service | by-installer" {
-		t.Errorf("the last line is %q", got[len(want)+1])
+	// The socket is enabled before the collector, which takes it at its start.
+	if tail := got[len(want)+2:]; !slices.Equal(tail, []string{
+		"enabled | system aacpanel-agent@nobody.socket | by-installer",
+		"enabled | system aacpanel-agent@nobody.service | by-installer",
+	}) {
+		t.Errorf("the last lines are %q", tail)
 	}
 	// Each line comes before its change.
 	for _, pair := range [][2]string{
 		{"MANIFEST\tdir\t", "would run: install -d"},
 		{"MANIFEST\tlinger\t", "would run: loginctl enable-linger nobody"},
-		{"MANIFEST\tenabled\t", "would run: systemctl enable --now aacpanel-agent@nobody.service"},
+		{"MANIFEST\tenabled\tsystem aacpanel-agent@nobody.socket", "would run: systemctl enable --now aacpanel-agent@nobody.socket"},
+		{"would run: systemctl enable --now aacpanel-agent@nobody.socket", "MANIFEST\tenabled\tsystem aacpanel-agent@nobody.service"},
+		{"MANIFEST\tenabled\tsystem aacpanel-agent@nobody.service", "would run: systemctl enable --now aacpanel-agent@nobody.service"},
 	} {
 		if i, j := strings.Index(out, pair[0]), strings.Index(out, pair[1]); i < 0 || j < 0 || i > j {
 			t.Errorf("%q does not come before %q:\n%s", pair[0], pair[1], out)
@@ -222,6 +229,26 @@ func TestRootShTurnsLingerOffLast(t *testing.T) {
 	}
 	if !strings.Contains(remove, `if [ "$linger" = 1 ]`) {
 		t.Errorf("remove turns linger off without --linger:\n%s", remove)
+	}
+}
+
+// The socket goes first at a removal: while it listens, a connect would start
+// the collector stopped a moment before.
+func TestRootShStopsTheSocketBeforeTheCollector(t *testing.T) {
+	stubs := t.TempDir()
+	for name, body := range map[string]string{"dpkg-query": "#!/bin/sh\nexit 1\n", "systemctl": "#!/bin/sh\nexit 0\n"} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("bash", rootScript, "remove", "--user", "nobody", "--state", t.TempDir(), "--dry-run")
+	cmd.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"))
+	raw, err := cmd.CombinedOutput()
+	out := string(raw)
+	socket := strings.Index(out, "would run: systemctl disable --now aacpanel-agent@nobody.socket\n")
+	agent := strings.Index(out, "would run: systemctl disable --now aacpanel-agent@nobody.service\n")
+	if err != nil || socket < 0 || agent < 0 || socket > agent {
+		t.Errorf("a dry remove (%v):\n%s", err, out)
 	}
 }
 

@@ -281,7 +281,7 @@ func (rm *Removal) Plan() []PlanRow {
 	add("Docker", docker...)
 	var root []string
 	if len(rm.of(SysUnit)) > 0 || rm.hasSystemEnabled() {
-		root = append(root, "aacpanel-agent@.service: disabled and removed")
+		root = append(root, "aacpanel-agent@.service and aacpanel-agent@.socket: disabled and removed")
 	}
 	if rm.lingerOff() {
 		root = append(root, "linger for "+rm.Place.User+", which the installer turned on — last")
@@ -805,7 +805,8 @@ func (rm *Removal) root(r *Run) error {
 // named — so that the uninstall run again goes on instead of asking for
 // root once more.
 func (rm *Removal) rootGone(args []string) bool {
-	paths := []string{collectorUnitPath, "/etc/systemd/system/multi-user.target.wants/aacpanel-agent@" + rm.Place.User + ".service"}
+	paths := []string{collectorUnitPath, "/etc/systemd/system/multi-user.target.wants/aacpanel-agent@" + rm.Place.User + ".service",
+		collectorSocketPath, "/etc/systemd/system/sockets.target.wants/aacpanel-agent@" + rm.Place.User + ".socket"}
 	if slices.Contains(args, "--linger") {
 		paths = append(paths, lingerPath(rm.Place.User))
 	}

@@ -35,11 +35,15 @@ func (in *Install) traces(r *Run) []trace {
 	if there(in.hostEnvPath()) {
 		out = append(out, trace{File, in.hostEnvPath(), "data"})
 	}
-	if there(collectorUnitPath) {
-		out = append(out, trace{SysUnit, collectorUnitPath, ""})
+	for _, unit := range []string{collectorUnitPath, collectorSocketPath} {
+		if there(unit) {
+			out = append(out, trace{SysUnit, unit, ""})
+		}
 	}
-	if in.ask(r, "systemctl", "is-enabled", in.agent()) == "enabled" {
-		out = append(out, trace{Enabled, "system " + in.agent(), ""})
+	for _, unit := range []string{in.seenSocket(), in.agent()} {
+		if in.ask(r, "systemctl", "is-enabled", unit) == "enabled" {
+			out = append(out, trace{Enabled, "system " + unit, ""})
+		}
 	}
 	if there(lingerPath(in.user())) {
 		out = append(out, trace{Linger, in.user(), ""})
