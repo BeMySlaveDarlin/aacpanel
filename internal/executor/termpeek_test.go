@@ -45,7 +45,7 @@ func TestAStepPeekTellsHowItsCommandEnded(t *testing.T) {
 		{"1::0", action.TermPeekResult{}},
 	} {
 		stub.reply("display-message", c.state+"\n")
-		raw, err := (&Executor{}).termPeek(t.Context(), "t-0123abcd", "")
+		raw, err := (&Executor{}).termPeek(t.Context(), "t-0123abcd", "", nil)
 		if err != nil {
 			t.Errorf("%q: %v", c.state, err)
 			continue
@@ -60,7 +60,7 @@ func TestAStepPeekTellsHowItsCommandEnded(t *testing.T) {
 	}
 	for _, state := range []string{"", "1", "2::", "1:x:", "1::x", "1 0"} {
 		stub.reply("display-message", state+"\n")
-		if _, err := (&Executor{}).termPeek(t.Context(), "t-0123abcd", ""); err == nil {
+		if _, err := (&Executor{}).termPeek(t.Context(), "t-0123abcd", "", nil); err == nil {
 			t.Errorf("%q read as a state", state)
 		}
 	}

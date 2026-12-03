@@ -1013,7 +1013,7 @@ func TestCaptureResolvesActLogOnTheHost(t *testing.T) {
 				}
 			}
 			stub := newTmuxStub(t, nil, "the command output")
-			stub.reply("display-message", "1 0")
+			stub.reply("display-message", "1:0:")
 			act := strings.Repeat("a", 32)
 			raw, err := (&Executor{}).termPeek(t.Context(), "t-0000beef", "", &action.ActLog{Act: act, Step: 2})
 			if err != nil {
