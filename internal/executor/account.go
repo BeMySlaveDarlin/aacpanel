@@ -90,7 +90,8 @@ func accountHome(ctx context.Context, req action.Request) (string, error) {
 // daemon in a unit of its own, which outlives the executor and the session
 // that asked for it, and nothing else stops it: left running, it writes into
 // a home no account stands for. A daemon that holds threads stays, and the
-// account with it, the refusal saying whether to close sessions or to wait.
+// account with it, the refusal saying whether to close sessions or to wait;
+// so does a home that processes of codex nobody could read may run on.
 func stopCodexHome(ctx context.Context, home string) error {
 	if codex.Stopped(home) {
 		return nil
@@ -102,9 +103,14 @@ func stopCodexHome(ctx context.Context, home string) error {
 	err = codex.StopDaemon(ctx, bin, home)
 	var busy *codex.BusyError
 	var left *codex.LeftError
+	var unread *codex.UnreadError
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &unread):
+		// Nothing was told to stop: what is not known is whether anything runs.
+		return action.HomeBusyError("the account stays: it cannot be told whether the codex processes " +
+			unread.Processes() + " run on it, the executor's journal says why")
 	case errors.As(err, &busy) && len(busy.Threads) > 0:
 		also := ""
 		if len(busy.Closed) > 0 {

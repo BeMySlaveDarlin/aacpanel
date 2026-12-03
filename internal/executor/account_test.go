@@ -17,8 +17,10 @@ import (
 	"aacpanel/internal/codex"
 	"aacpanel/internal/codex/codextest"
 	registry "aacpanel/internal/contours"
+	"aacpanel/internal/hostproc/hostproctest"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/role"
+	"aacpanel/internal/seen"
 	"aacpanel/internal/sessionintent"
 	"aacpanel/internal/sessionpin"
 	"aacpanel/internal/stream"
@@ -239,6 +241,47 @@ func TestADropStopsTheCodexDaemonOfTheHome(t *testing.T) {
 	if codex.Running(home) {
 		t.Error("the daemon still takes connections after the drop")
 	}
+}
+
+// From the executor's namespace an app-server of codex whose environment
+// nobody read may be the daemon or the updater of any home of its user: a
+// drop of a codex account leaves the home as it is, tells nothing to stop, and
+// says what is not known — not that a stop failed.
+func TestADropOfACodexAccountRefusesAProcessItCannotRead(t *testing.T) {
+	panelRoot(t, "1")
+	e := &Executor{}
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "codex", "one"))
+	dir := t.TempDir()
+	said, program := filepath.Join(dir, "said"), filepath.Join(dir, "codex")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho \"$*\" > "+said+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(codexEnv, program)
+	procFS(t,
+		fakeProc{pid: 19345, comm: "codex", args: []string{"codex", "app-server"}, ppid: 1, start: "1234"},
+		fakeProc{pid: 19435, comm: "codex", args: []string{"codex", "app-server", "daemon", "pid-update-loop"}, ppid: 1, start: "1234"})
+	hostproctest.Confine(t, os.Getenv(procEnv))
+	const want = "the account stays: it cannot be told whether the codex processes 19345, 19435 run on it, " +
+		"the executor's journal says why"
+	drop := func(t *testing.T) {
+		t.Helper()
+		_, err := e.Execute(t.Context(), accountRequest(action.AccountDrop, "work", "codex", "one"))
+		if !errors.Is(err, action.ErrHomeBusy) || err.Error() != want {
+			t.Errorf("a drop beside app-servers nobody read gave %v, want %q", err, want)
+		}
+		if _, err := os.Stat(said); err == nil {
+			t.Error("codex was told to stop a home it cannot be told runs on it")
+		}
+	}
+
+	t.Run("the collector does not answer", func(t *testing.T) {
+		t.Setenv(seen.DirEnv, t.TempDir())
+		drop(t)
+	})
+	t.Run("the collector will not read", func(t *testing.T) {
+		hostproctest.Start(t).Refuse("CODEX_HOME")
+		drop(t)
+	})
 }
 
 func mustExecute(t *testing.T, e *Executor, req action.Request) string {

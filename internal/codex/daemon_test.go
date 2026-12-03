@@ -31,9 +31,7 @@ func stopProgram(t *testing.T) (program, said string) {
 
 func noProcesses(t *testing.T) {
 	t.Helper()
-	was := procRoot
-	procRoot = t.TempDir()
-	t.Cleanup(func() { procRoot = was })
+	t.Setenv("AACP_PROC", t.TempDir())
 }
 
 // An idle daemon is stopped by codex's own command under its CODEX_HOME,
@@ -120,7 +118,7 @@ func TestStopDaemonWaitsForTheProcess(t *testing.T) {
 		t.Error("codex was told to stop a daemon that is not there")
 	}
 
-	proc := filepath.Join(procRoot, "4321")
+	proc := filepath.Join(procRoot(), "4321")
 	if err := os.MkdirAll(proc, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -142,9 +140,9 @@ func TestStopDaemonWaitsForTheProcess(t *testing.T) {
 // it, and the daemon of a home is there while it runs.
 func TestADaemonIsFoundFromTheExecutorsNamespace(t *testing.T) {
 	noProcesses(t)
-	hostproctest.Confine(t, procRoot)
+	hostproctest.Confine(t, procRoot())
 	home := t.TempDir()
-	proc := filepath.Join(procRoot, "4321")
+	proc := filepath.Join(procRoot(), "4321")
 	if err := os.MkdirAll(proc, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +171,7 @@ func TestADaemonIsFoundFromTheExecutorsNamespace(t *testing.T) {
 func TestAnAppServerNobodyReadsHoldsTheHome(t *testing.T) {
 	appServer := func(t *testing.T) {
 		t.Helper()
-		proc := filepath.Join(procRoot, "4321")
+		proc := filepath.Join(procRoot(), "4321")
 		if err := os.MkdirAll(proc, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -188,7 +186,7 @@ func TestAnAppServerNobodyReadsHoldsTheHome(t *testing.T) {
 	}
 	t.Run("this user's", func(t *testing.T) {
 		noProcesses(t)
-		hostproctest.Confine(t, procRoot)
+		hostproctest.Confine(t, procRoot())
 		t.Setenv(seen.DirEnv, t.TempDir())
 		appServer(t)
 		home := t.TempDir()
@@ -209,7 +207,7 @@ func TestAnAppServerNobodyReadsHoldsTheHome(t *testing.T) {
 		noProcesses(t)
 		// The reader is the owner of /proc/1, root, and the app-server is not
 		// root's.
-		if err := os.Symlink("/proc/1", filepath.Join(procRoot, "self")); err != nil {
+		if err := os.Symlink("/proc/1", filepath.Join(procRoot(), "self")); err != nil {
 			t.Fatal(err)
 		}
 		if os.Getuid() == 0 {

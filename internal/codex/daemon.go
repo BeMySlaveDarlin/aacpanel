@@ -23,9 +23,15 @@ var (
 	stopPoll = 200 * time.Millisecond
 )
 
-// procRoot is where the processes of the machine are read; a test lays out
-// processes of its own there.
-var procRoot = "/proc"
+// procRoot is where the processes of the machine are read. AACP_PROC moves
+// it for a test that lays out processes of its own, as it moves it for the
+// executor and the launcher this package runs in: one process reads one /proc.
+func procRoot() string {
+	if p := os.Getenv("AACP_PROC"); p != "" {
+		return p
+	}
+	return "/proc"
+}
 
 // BusyError is a daemon left running because it holds threads: a stop would
 // cut their turns and the terminals that resume them. Threads are those of
@@ -79,12 +85,17 @@ type UnreadError struct {
 }
 
 func (e *UnreadError) Error() string {
+	return fmt.Sprintf("it cannot be told whether the codex processes %s run on %s: their environment is not read",
+		e.Processes(), e.Home)
+}
+
+// Processes are the pids of the processes left unread, as a list to read.
+func (e *UnreadError) Processes() string {
 	var pids []string
 	for _, pid := range e.PIDs {
 		pids = append(pids, strconv.Itoa(pid))
 	}
-	return fmt.Sprintf("it cannot be told whether the codex processes %s run on %s: their environment is not read",
-		strings.Join(pids, ", "), e.Home)
+	return strings.Join(pids, ", ")
 }
 
 // StopDaemon stops the daemon of a codex home the way codex stops it —
@@ -211,13 +222,14 @@ func homeProcs(home string) (daemons, updaters, unread []int) {
 	if err != nil {
 		real = filepath.Clean(home)
 	}
-	entries, _ := os.ReadDir(procRoot)
+	root := procRoot()
+	entries, _ := os.ReadDir(root)
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || pid == os.Getpid() {
 			continue
 		}
-		dir := filepath.Join(procRoot, e.Name())
+		dir := filepath.Join(root, e.Name())
 		cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline"))
 		if err != nil {
 			continue
@@ -226,9 +238,9 @@ func homeProcs(home string) (daemons, updaters, unread []int) {
 		if !ok {
 			continue
 		}
-		v, read := hostproc.LookupEnv(procRoot, pid, "CODEX_HOME")
+		v, read := hostproc.LookupEnv(root, pid, "CODEX_HOME")
 		if !read {
-			if mine(dir) {
+			if mine(root, dir) {
 				unread = append(unread, pid)
 			}
 			continue
@@ -250,7 +262,7 @@ func homeProcs(home string) (daemons, updaters, unread []int) {
 
 // mine tells whether a process under /proc is this user's: it has the owner
 // of the reader's own, /proc/self.
-func mine(dir string) bool {
+func mine(root, dir string) bool {
 	owner := func(p string) (uint32, bool) {
 		info, err := os.Stat(p)
 		if err != nil {
@@ -263,7 +275,7 @@ func mine(dir string) bool {
 		return st.Uid, true
 	}
 	of, ok := owner(dir)
-	self, okSelf := owner(filepath.Join(procRoot, "self"))
+	self, okSelf := owner(filepath.Join(root, "self"))
 	return ok && okSelf && of == self
 }
 
