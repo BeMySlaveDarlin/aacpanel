@@ -21,6 +21,7 @@ import (
 	"aacpanel/internal/codex"
 	"aacpanel/internal/codex/codextest"
 	"aacpanel/internal/contourhome"
+	"aacpanel/internal/stream"
 )
 
 // mapPanel is the panel's local listener as the move of a contour speaks to
@@ -843,6 +844,28 @@ func TestContourApplyStopsTheCodexDaemon(t *testing.T) {
 	if fix := strings.Join(f.Fix, "\n"); !strings.Contains(fix, "Wait a few minutes") || strings.Contains(fix, "Close the sessions") {
 		t.Errorf("apply on a daemon with a closed thread asks %q", fix)
 	}
+	daemon := "the codex daemon of " + g.in.short(g.codex) + " "
+	if want := daemon + "still holds " + codex.SessionName(thread) + ", closed a moment ago"; !strings.Contains(f.Diagnosis, want) {
+		t.Errorf("the refusal reads %q, want %q", f.Diagnosis, want)
+	}
+	// A thread a session of the panel holds is a live one, and the refusal
+	// names both.
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	live := "019a0000-0000-7000-8000-00000000beef"
+	srv.Add(codextest.Thread{ID: live})
+	if err := os.MkdirAll(stream.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stream.StatePath(live), []byte(`{"agent":"codex"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = g.contour("apply", g.codex)
+	want := daemon + "holds the threads of the live sessions " + codex.SessionName(live) + "; it still holds " +
+		codex.SessionName(thread) + ", closed a moment ago"
+	if !errors.As(err, &f) || !strings.Contains(f.Diagnosis, want) {
+		t.Errorf("apply on a daemon with a live and a closed thread gave %v, want %q", err, want)
+	}
+	srv.Unload(live)
 	if got := stopped(); got != "" {
 		t.Errorf("a daemon with a thread was told to stop: %q", got)
 	}

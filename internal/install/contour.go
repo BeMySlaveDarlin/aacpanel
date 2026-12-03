@@ -311,17 +311,17 @@ func (in *Install) stopCodexDaemon(r *Run, c *contourMove, action, home string) 
 	case errors.As(err, &busy):
 		var why, fix []string
 		if len(busy.Threads) > 0 {
-			why = append(why, "it holds the threads of the live sessions "+strings.Join(busy.Threads, ", "))
+			why = append(why, "holds the threads of the live sessions "+strings.Join(busy.Threads, ", "))
 			fix = append(fix, "Close the sessions "+strings.Join(busy.Threads, ", ")+", then "+again)
 		}
 		if len(busy.Closed) > 0 {
-			why = append(why, "it still holds "+strings.Join(busy.Closed, ", ")+", closed a moment ago, and lets go of them within a few minutes")
+			why = append(why, "still holds "+strings.Join(busy.Closed, ", ")+", closed a moment ago, and lets go of them within a few minutes")
 			if len(busy.Threads) == 0 {
 				fix = append(fix, "Wait a few minutes, then "+again)
 			}
 		}
 		return &Failed{Diagnosis: in.short(c.Old) + " does not move now: the codex daemon of " + in.short(home) + " " +
-			strings.Join(why, "; "), Fix: fix}
+			strings.Join(why, "; it "), Fix: fix}
 	case errors.As(err, &left):
 		var pids []string
 		for _, pid := range slices.Concat(left.Daemons, left.Updaters) {
