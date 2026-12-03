@@ -205,11 +205,17 @@ func (e *Executor) resumeLink(req action.Request) (*codex.Link, registry.CodexHo
 	}
 	home := registry.CodexHome{Contour: req.Contour}
 	link := e.codex.Contour(req.Contour)
-	if link == nil {
-		return nil, home, fmt.Errorf("contour %s has no codex home — %s names none for it — so the panel has no "+
-			"daemon to resume thread %s in", req.Contour, registry.CodexHomesEnv, req.Resume)
+	if link != nil {
+		return link, home, nil
 	}
-	return link, home, nil
+	for _, h := range registry.AccountHomes(schema.AgentCodex) {
+		if h.Contour == req.Contour {
+			return nil, home, fmt.Errorf("contour %s keeps codex in the homes of its accounts, and the map binds none "+
+				"to it or to the project thread %s ran in: bind an account of codex there, then resume it", req.Contour, req.Resume)
+		}
+	}
+	return nil, home, fmt.Errorf("contour %s has no codex home — %s names none for it — so the panel has no "+
+		"daemon to resume thread %s in", req.Contour, registry.CodexHomesEnv, req.Resume)
 }
 
 // codexResume goes on with a thread of codex from the archive: the panel joins

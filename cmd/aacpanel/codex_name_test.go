@@ -58,3 +58,43 @@ func TestCodexArchiveResumeUsesTheMappedSessionNamePG(t *testing.T) {
 		t.Fatalf("the archive resume did not take the mapped session name: %+v", got)
 	}
 }
+
+// A thread that ran outside the map goes on on the account of codex the
+// contour itself binds: after the move into a working contour its homes are
+// the accounts', and the contour has no home of its own to resume it in.
+func TestCodexArchiveResumeOutsideTheMapTakesTheContoursAccountPG(t *testing.T) {
+	s, root := profilesServer(t)
+	profileName, agent, name := "work", "codex", "work"
+	profile, err := s.db.CreateProfile(t.Context(), store.ProfileEdit{Name: &profileName, ConfigDir: &root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, _, err := s.db.CreateAccount(t.Context(), profile.ID, store.AccountEdit{Agent: &agent, Name: &name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const conversation = "019a2000-0000-7000-8000-000000000002"
+	agentSock := startAgent(t, map[string]any{"ok": true, "archive": chat.ArchivePage{Rows: []chat.ArchiveRow{
+		{SessionID: conversation, Agent: "codex", CWD: "/srv/scratch", Name: "codex-00000002"},
+	}}})
+	s.chat = chat.New(agentSock.path)
+	client, fake := startFakeExec(t, action.Response{OK: true, Session: "codex-00000002"})
+	s.exec, s.auth = client, &auth.Service{}
+	resume := func() action.Request {
+		t.Helper()
+		w := post(t, s, `{"kind":"session.resume","target":"codex-00000002","params":{"agent":"codex","contour":"work","session":"`+conversation+`"}}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("archive resume: %d %s", w.Code, w.Body.String())
+		}
+		return <-fake.got
+	}
+	if got := resume(); got.Account != nil {
+		t.Errorf("with no binding the resume names the account %+v", got.Account)
+	}
+	if _, err := s.db.Bind(t.Context(), store.BindContour, profile.ID, agent, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := resume(); got.Account == nil || *got.Account != (action.AccountRef{Contour: "work", Agent: "codex", Name: "work"}) {
+		t.Errorf("the resume of a thread outside the map reached the executor on the account %+v", got.Account)
+	}
+}

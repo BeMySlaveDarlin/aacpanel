@@ -864,18 +864,44 @@ func (s *Server) codexResumeProject(ctx context.Context, conversation, contour s
 		}
 	}
 	found, ok := projectAt(list, cwd, s.worktrees(), s.db.ProjectRoots())
-	if !ok {
-		return codexResume{}, nil
+	if !ok || found.profile.Name != contour {
+		// A thread that ran outside the map, or in a project of another
+		// contour, goes on on the account the contour itself binds.
+		out := codexResume{account: contourBound(list, contour, schema.AgentCodex)}
+		if ok {
+			out.at, out.name = found.resumeDirectory(), sessionNameOf(found.project)
+		}
+		return out, nil
 	}
 	out := codexResume{at: found.resumeDirectory(), name: sessionNameOf(found.project)}
 	a, bound, err := s.db.AccountFor(ctx, found.project.ID, schema.AgentCodex)
 	if err != nil {
 		return codexResume{}, fmt.Errorf("the account of project %q is not known: %w", found.project.Name, err)
 	}
-	if bound && found.profile.Name == contour {
+	if bound {
 		out.account = &action.AccountRef{Contour: contour, Agent: a.Agent, Name: a.Name}
 	}
 	return out, nil
+}
+
+// contourBound is the account the contour itself binds the agent to, nil
+// where it binds none.
+func contourBound(list []store.Profile, contour, agent string) *action.AccountRef {
+	for _, p := range list {
+		if p.Name != contour {
+			continue
+		}
+		id, ok := p.Bindings[agent]
+		if !ok {
+			return nil
+		}
+		for _, a := range p.Accounts {
+			if a.ID == id {
+				return &action.AccountRef{Contour: contour, Agent: a.Agent, Name: a.Name}
+			}
+		}
+	}
+	return nil
 }
 
 // ref is the entry of the map a session row carries: which project it ran in

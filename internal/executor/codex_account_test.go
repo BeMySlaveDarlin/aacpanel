@@ -203,7 +203,8 @@ func TestACodexThreadResumesInTheDaemonOfItsAccount(t *testing.T) {
 	}
 
 	// A contour whose homes are its accounts' alone has none for a resume
-	// naming no account: no account's daemon is picked for it.
+	// naming no account: no account's daemon is picked for it, and the
+	// refusal says so rather than send the person to the host's list.
 	_, started := fakeCodex(t, false)
 	fakeSystemdRun(t)
 	mustExecute(t, sc.e, accountRequest(action.AccountMake, "lab", "codex", "x"))
@@ -215,7 +216,9 @@ func TestACodexThreadResumesInTheDaemonOfItsAccount(t *testing.T) {
 	daemonWait = 200 * time.Millisecond
 	t.Cleanup(func() { daemonWait = wait })
 	resume.Contour = "lab"
-	if _, _, err := sc.e.Open(t.Context(), resume); err == nil || !strings.Contains(err.Error(), "contour lab has no codex home") {
+	if _, _, err := sc.e.Open(t.Context(), resume); err == nil ||
+		!strings.Contains(err.Error(), "contour lab keeps codex in the homes of its accounts, and the map binds none") ||
+		strings.Contains(err.Error(), registry.CodexHomesEnv) {
 		t.Errorf("a resume in a contour of accounts alone, naming none, gave %v", err)
 	}
 	if _, err := os.Stat(started); err == nil {
