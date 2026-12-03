@@ -387,6 +387,29 @@ func TestTheServiceGuardsTheHomesOfCodexAccountsPG(t *testing.T) {
 	}
 }
 
+// The service starts before its database is up, after a migrate apply among
+// others: the guard comes again in a few seconds then, not at its round of a
+// quarter of an hour, and once the map is read it keeps that round.
+func TestTheGuardOfTheHomesWaitsForTheDatabaseBrieflyPG(t *testing.T) {
+	sc := newBoundScene(t)
+	up := sc.srv.db
+	down, err := store.New("postgres://aacp@127.0.0.1:1/none?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc.srv.db = down
+	if _, next := sc.srv.guardHomes(t.Context(), ""); next != homesRetry {
+		t.Errorf("with the database down the guard comes again in %s, want %s", next, homesRetry)
+	}
+	notAsked(t, sc.fake, action.AccountGuard)
+	sc.srv.db = up
+	sc.fake.resp = action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}}
+	if _, next := sc.srv.guardHomes(t.Context(), ""); next != homesEvery {
+		t.Errorf("with the map read the guard comes again in %s, want %s", next, homesEvery)
+	}
+	asked(t, sc.fake, action.AccountGuard)
+}
+
 // A session on the home of an account names the account of the map, by the
 // contour, the agent and the name its home's path carries, and the path stays
 // behind: an account of another agent of the same name is not it, and a home

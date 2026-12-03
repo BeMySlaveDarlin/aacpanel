@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -20,6 +21,12 @@ import (
 // account nobody starts on waits for this.
 const homesEvery = 15 * time.Minute
 
+// homesRetry is how soon the guard comes again while the database is not
+// up: the service starts before it — after a migrate apply, after a reboot —
+// and a first round that waited homesEvery for it would leave every home as
+// it is for that long.
+const homesRetry = 10 * time.Second
+
 // homesDevice is who the journal says guarded the homes.
 const homesDevice = "panel guard"
 
@@ -27,27 +34,29 @@ const homesDevice = "panel guard"
 // claude and of codex, as the service starts and every homesEvery after. The executor never
 // writes to the service, so the service asks.
 func (s *Server) runHomes(ctx context.Context) {
-	tick := time.NewTicker(homesEvery)
-	defer tick.Stop()
 	failed := ""
 	for {
-		failed = s.guardHomes(ctx, failed)
+		var next time.Duration
+		failed, next = s.guardHomes(ctx, failed)
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-time.After(next):
 		}
 	}
 }
 
-// guardHomes guards the home of every account of the map once. A failure is
-// said once, and again only when it changes.
-func (s *Server) guardHomes(ctx context.Context, failed string) string {
+// guardHomes guards the home of every account of the map once, and says when
+// to come again. A failure is said once, and again only when it changes.
+func (s *Server) guardHomes(ctx context.Context, failed string) (string, time.Duration) {
 	if s.db == nil || s.exec == nil {
-		return failed
+		return failed, homesEvery
 	}
 	var errs []string
 	list, err := s.db.Profiles(ctx)
+	if errors.Is(err, store.ErrUnavailable) {
+		return failed, homesRetry
+	}
 	if err != nil {
 		errs = append(errs, err.Error())
 	}
@@ -62,7 +71,7 @@ func (s *Server) guardHomes(ctx context.Context, failed string) string {
 	if said != "" && said != failed {
 		log.Printf("homes of accounts: %s", said)
 	}
-	return said
+	return said, homesEvery
 }
 
 func (s *Server) guardHome(ctx context.Context, contour string, a store.Account) error {
