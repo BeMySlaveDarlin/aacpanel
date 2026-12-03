@@ -197,7 +197,7 @@ printf '%s' '{"result":"{\"questions\":[{\"question\":\"Publish?\",\"options\":[
 	}
 	t.Setenv(probeClaudeEnv, bin)
 	e, _ := newTest(t, "")
-	verdict, err := e.Question(t.Context(), "demo", senderSID, "Publish?", []string{"Restart it?"})
+	verdict, err := e.Question(t.Context(), "demo", senderSID, "Publish?", "", []string{"Restart it?"})
 	if err != nil || verdict.What != "Publish?" || len(verdict.Questions) != 1 || len(verdict.Questions[0].Options) != 2 || verdict.Questions[0].Options[0].Label != "Publish" {
 		t.Fatalf("classification: %v %v", verdict, err)
 	}
@@ -212,7 +212,7 @@ printf '%s' '{"result":"{\"questions\":[{\"question\":\"Publish?\",\"options\":[
 	if err := json.Unmarshal(raw, &input); err != nil || input.Message != "Publish?" || !reflect.DeepEqual(input.AlreadyAsked, []string{"Restart it?"}) {
 		t.Fatalf("classifier input: %s %v", raw, err)
 	}
-	if _, err := e.Question(t.Context(), "demo", streamSID, "Publish?", nil); err == nil {
+	if _, err := e.Question(t.Context(), "demo", streamSID, "Publish?", "", nil); err == nil {
 		t.Fatal("a replacement conversation spent a call")
 	}
 }

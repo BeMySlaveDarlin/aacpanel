@@ -462,7 +462,7 @@ func TestClaudePOfASessionOnAnAccountRunsOnItsHome(t *testing.T) {
 	ranOn("the checklist")
 
 	t.Setenv("VERDICT", `{"result":"{\"questions\":[],\"what\":\"\",\"action\":\"\"}"}`)
-	if _, err := e.Question(t.Context(), "site", senderSID, "Publish?", nil); err != nil {
+	if _, err := e.Question(t.Context(), "site", senderSID, "Publish?", "", nil); err != nil {
 		t.Fatalf("the reading of the question gave %v", err)
 	}
 	ranOn("the question")

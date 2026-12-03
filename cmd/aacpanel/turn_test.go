@@ -179,20 +179,28 @@ func TestTurnPassesTheQuestionsAlreadyAskedToTheClassifierPG(t *testing.T) {
 	}
 	kept = append(kept, many[:question.AskedMax-2]...)
 	for i, tc := range []struct {
-		name  string
-		asked any
-		want  []string
+		name         string
+		asked        any
+		want         []string
+		human, heard string
 	}{
 		{name: "a hook without the field"},
 		{name: "forms", asked: []string{"Merge 2.6b into main? — answer: Later", "Which executor?"}, want: []string{"Merge 2.6b into main? — answer: Later", "Which executor?"}},
 		{name: "bounded", asked: append([]string{" ", "  Spaced \n out?  ", long}, many...),
 			want: append([]string{"Spaced out?", question.Line(long, question.AskedLine)}, kept...)},
+		{name: "what the person said", human: "I'll draw the scheme now", heard: "I'll draw the scheme now"},
+		{name: "the newest of a long turn", human: strings.Repeat("word ", question.HumanMax) + "the end",
+			heard: question.Tail(strings.Repeat("word ", question.HumanMax)+"the end", question.HumanMax)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			q.alreadyAsked = tc.want
+			q.alreadyAsked, q.human = tc.want, tc.heard
+			defer func() { q.human = "" }()
 			body := map[string]any{"conversation": requestConversation, "session": "sentinel", "message": fmt.Sprintf("12345678-1234-1234-1234-%012d", i+500), "text": "Publish? The checks passed."}
 			if tc.asked != nil {
 				body["asked"] = tc.asked
+			}
+			if tc.human != "" {
+				body["human"] = tc.human
 			}
 			before := q.calls.Load()
 			if got := postTurn(t, p.srv, body); !got.Block || got.Question != "Publish?" {

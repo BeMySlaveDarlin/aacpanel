@@ -19,16 +19,20 @@ type questionExecutor struct {
 	started      chan struct{}
 	release      <-chan struct{}
 	alreadyAsked []string
+	human        string
 	noSummary    bool
 }
 
 func (q *questionExecutor) Execute(context.Context, action.Request) (string, error) {
 	return "", errors.New("no actions")
 }
-func (q *questionExecutor) Question(ctx context.Context, target, conversation, text string, alreadyAsked []string) (question.Verdict, error) {
+func (q *questionExecutor) Question(ctx context.Context, target, conversation, text, human string, alreadyAsked []string) (question.Verdict, error) {
 	q.calls.Add(1)
 	if !slices.Equal(alreadyAsked, q.alreadyAsked) {
 		return question.Verdict{}, fmt.Errorf("open questions: %v; want %v", alreadyAsked, q.alreadyAsked)
+	}
+	if human != q.human {
+		return question.Verdict{}, fmt.Errorf("what the person said: %q; want %q", human, q.human)
 	}
 	if target != "sentinel" || conversation != requestConversation || text != "Publish? The checks passed." {
 		return question.Verdict{}, errors.New("wrong candidate")

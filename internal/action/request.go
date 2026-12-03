@@ -62,9 +62,11 @@ type Request struct {
 
 	Permit *Permit `json:"permit,omitempty"`
 
-	Text         string          `json:"text,omitempty"`
-	AlreadyAsked []string        `json:"already_asked,omitempty"`
-	Checklist    *ChecklistInput `json:"checklist,omitempty"`
+	Text         string   `json:"text,omitempty"`
+	AlreadyAsked []string `json:"already_asked,omitempty"`
+	// Human is what the person said in the turn a question is classified for.
+	Human     string          `json:"human,omitempty"`
+	Checklist *ChecklistInput `json:"checklist,omitempty"`
 
 	Answer *Answer `json:"answer,omitempty"`
 

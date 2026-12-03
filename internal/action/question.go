@@ -13,7 +13,7 @@ import (
 const AskQuestion = "question"
 
 type QuestionAsker interface {
-	Question(ctx context.Context, target, conversation, text string, alreadyAsked []string) (question.Verdict, error)
+	Question(ctx context.Context, target, conversation, text, human string, alreadyAsked []string) (question.Verdict, error)
 }
 
 func validateQuestion(r Request) error {
@@ -22,6 +22,9 @@ func validateQuestion(r Request) error {
 	}
 	if len(r.History) != 0 || r.Part != "" {
 		return badRequest("question classification carries no history or settings screen")
+	}
+	if len([]rune(r.Human)) > question.HumanMax {
+		return badRequest("what the person said carries at most %d characters", question.HumanMax)
 	}
 	if len(r.AlreadyAsked) > 12 {
 		return badRequest("question classification carries at most 12 open questions")
@@ -34,8 +37,8 @@ func validateQuestion(r Request) error {
 	return nil
 }
 
-func (c *Client) Question(ctx context.Context, target, conversation, text string, alreadyAsked []string) (question.Verdict, error) {
-	resp, err := c.Do(ctx, Request{Ask: AskQuestion, Target: target, Conversation: conversation, Text: text, AlreadyAsked: alreadyAsked})
+func (c *Client) Question(ctx context.Context, target, conversation, text, human string, alreadyAsked []string) (question.Verdict, error) {
+	resp, err := c.Do(ctx, Request{Ask: AskQuestion, Target: target, Conversation: conversation, Text: text, Human: human, AlreadyAsked: alreadyAsked})
 	if err != nil {
 		return question.Verdict{}, err
 	}

@@ -48,7 +48,7 @@ func validateChecklist(r Request) error {
 	if !safeUUID(r.Conversation) || r.Checklist == nil {
 		return badRequest("a checklist review needs its conversation and input")
 	}
-	if r.Text != "" || len(r.History) > 0 || r.Part != "" || len(r.AlreadyAsked) > 0 {
+	if r.Text != "" || len(r.History) > 0 || r.Part != "" || len(r.AlreadyAsked) > 0 || r.Human != "" {
 		return badRequest("a checklist review carries only its checklist and log")
 	}
 	input := r.Checklist

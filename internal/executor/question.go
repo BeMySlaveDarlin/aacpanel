@@ -14,7 +14,7 @@ import (
 
 // Question takes the contour from the live session, never a path supplied by
 // the service, and asks claude -p as probeOf runs it.
-func (e *Executor) Question(ctx context.Context, target, conversation, text string, alreadyAsked []string) (formquestion.Verdict, error) {
+func (e *Executor) Question(ctx context.Context, target, conversation, text, human string, alreadyAsked []string) (formquestion.Verdict, error) {
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return formquestion.Verdict{}, err
@@ -26,7 +26,7 @@ func (e *Executor) Question(ctx context.Context, target, conversation, text stri
 	if err != nil {
 		return formquestion.Verdict{}, err
 	}
-	return stream.ClassifyQuestion(ctx, probe, text, alreadyAsked)
+	return stream.ClassifyQuestion(ctx, probe, text, human, alreadyAsked)
 }
 
 // probeOf is how the executor runs claude -p for a live session — the review
