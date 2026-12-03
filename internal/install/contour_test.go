@@ -888,7 +888,7 @@ func TestContourApplyStopsTheCodexDaemon(t *testing.T) {
 		t.Errorf("apply on a daemon with a closed thread asks %q", fix)
 	}
 	daemon := "the codex daemon of " + g.in.short(g.codex) + " "
-	if want := daemon + "still holds " + codex.SessionName(thread) + ", closed a moment ago"; !strings.Contains(f.Diagnosis, want) {
+	if want := daemon + "still holds " + codex.SessionName(thread) + ", closed a moment ago, and lets go of it within a few minutes"; !strings.Contains(f.Diagnosis, want) {
 		t.Errorf("the refusal reads %q, want %q", f.Diagnosis, want)
 	}
 	// A thread a session of the panel holds is a live one, and the refusal
@@ -909,6 +909,14 @@ func TestContourApplyStopsTheCodexDaemon(t *testing.T) {
 		t.Errorf("apply on a daemon with a live and a closed thread gave %v, want %q", err, want)
 	}
 	srv.Unload(live)
+	another := "019a0000-0000-7000-8000-00000000cafe"
+	srv.Add(codextest.Thread{ID: another})
+	_, err = g.contour("apply", g.codex)
+	want = ", closed a moment ago, and lets go of them within a few minutes"
+	if !errors.As(err, &f) || !strings.Contains(f.Diagnosis, want) || !strings.Contains(f.Diagnosis, codex.SessionName(another)) {
+		t.Errorf("apply on a daemon with two closed threads gave %v, want %q", err, want)
+	}
+	srv.Unload(another)
 	if got := stopped(); got != "" {
 		t.Errorf("a daemon with a thread was told to stop: %q", got)
 	}

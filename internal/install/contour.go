@@ -315,7 +315,11 @@ func (in *Install) stopCodexDaemon(r *Run, c *contourMove, action, home string) 
 			fix = append(fix, "Close the sessions "+strings.Join(busy.Threads, ", ")+", then "+again)
 		}
 		if len(busy.Closed) > 0 {
-			why = append(why, "still holds "+strings.Join(busy.Closed, ", ")+", closed a moment ago, and lets go of them within a few minutes")
+			them := "them"
+			if len(busy.Closed) == 1 {
+				them = "it"
+			}
+			why = append(why, "still holds "+strings.Join(busy.Closed, ", ")+", closed a moment ago, and lets go of "+them+" within a few minutes")
 			if len(busy.Threads) == 0 {
 				fix = append(fix, "Wait a few minutes, then "+again)
 			}
