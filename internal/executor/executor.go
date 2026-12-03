@@ -298,7 +298,7 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		return projectCreate(req.Target)
 	case action.ProjectMove:
 		return e.projectMove(ctx, req)
-	case action.AccountMake, action.AccountLook, action.AccountGuard:
+	case action.AccountMake, action.AccountDrop, action.AccountGuard:
 		return accountHome(ctx, req)
 	case action.AccountLogin:
 		return e.accountLogin(ctx, req)

@@ -2164,9 +2164,14 @@ the names alone and makes the home a shadow of `shared/`. A host whose panel
 has no root of its own yet refuses: working contours with accounts come after
 `./install.sh migrate`, and the account goes back out of the map with a 409.
 `PATCH /api/accounts/{id}` changes the pool and the place only. `DELETE
-/api/accounts/{id}` takes the account and its bindings out of the map and
-leaves its home on the host, sign-in and all; the answer names the home
-(`account.look`) or says why the executor could not. `PUT` and `DELETE` on
+/api/accounts/{id}` asks the executor to let the home go first
+(`account.drop`): the daemon of a codex home runs in a unit of its own and
+outlives the executor, so the executor stops it with codex's own command and
+waits for it to go. A daemon that holds threads stays, and the deletion is
+refused with a 409 naming them. Then the account and its bindings go out of
+the map, and the home stays on the host, sign-in and all; the answer names it,
+or says why the executor could not, and an executor that does not answer does
+not keep the account on the map. `PUT` and `DELETE` on
 `/api/profiles/{id}/bindings/{agent}`, and the same under `/api/groups/{id}`
 and `/api/projects/{id}`, set and take off a binding. `POST
 /api/accounts/{id}/login` signs an account in (`account.login`): the service
@@ -3040,7 +3045,7 @@ Whether a home is signed in is read off it without the tokens
 claude's is the claude.ai sign-in of `.credentials.json`, and who signed in the
 e-mail `.claude.json` keeps of the account; codex's is its `auth.json`, and
 codex names nobody without reading the tokens — `codex login status` says only
-how. `account.look`, `account.guard` and `account.make` say it (`signedIn`,
+how. `account.drop`, `account.guard` and `account.make` say it (`signedIn`,
 `who`), and nothing of a token is in their answer.
 
 **The service has the homes guarded.** A start on an account guards its home;

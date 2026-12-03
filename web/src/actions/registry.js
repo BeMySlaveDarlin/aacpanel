@@ -1354,10 +1354,10 @@ const NAMES = {
     "session.thaw": "Wake session",
     "term.peek": "Read a chain step's terminal",
     // No screen makes the home of an account: the map asks for it when it
-    // gains the account, and reads it when it lets the account go; the
+    // gains the account, and lets it go before it lets the account go; the
     // service guards the homes on its own.
     "account.make": "Make the home of an account",
-    "account.look": "Look at the home of an account",
+    "account.drop": "Let the home of an account go",
     "account.guard": "Guard the home of an account",
     "account.login": "Sign an account in",
     "project.pause": "Pause sessions",

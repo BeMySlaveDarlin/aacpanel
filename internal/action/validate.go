@@ -655,7 +655,7 @@ func (r Request) Validate() error {
 			return err
 		}
 	} else if (r.Account != nil) != AccountKind(r.Kind) {
-		return badRequest("only account.make, account.look, account.guard, account.login and a resume of a codex " +
+		return badRequest("only account.make, account.drop, account.guard, account.login and a resume of a codex " +
 			"thread name the contour and the agent of an account, and the first four always do")
 	}
 	if r.Kind == SecretDrop {

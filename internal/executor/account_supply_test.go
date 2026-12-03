@@ -97,7 +97,7 @@ func mustRead(t *testing.T, path string) []byte {
 // guardIsClean says a guard of the home has nothing to do.
 func guardIsClean(t *testing.T, e *Executor, agent, account string) {
 	t.Helper()
-	if look := homeOf(t, mustExecute(t, e, accountRequest(action.AccountLook, "work", agent, account))); len(look.Linked)+
+	if look := homeOf(t, mustExecute(t, e, accountRequest(action.AccountDrop, "work", agent, account))); len(look.Linked)+
 		len(look.Unlinked)+len(look.Returned)+len(look.Detached)+len(look.Foreign) > 0 {
 		t.Errorf("a guard of %s/%s after the wiring would do %+v", agent, account, look)
 	}

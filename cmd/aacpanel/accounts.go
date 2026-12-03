@@ -70,6 +70,8 @@ func (s *Server) homeOf(ctx context.Context, kind action.Kind, contour string, a
 		return nil, fmt.Errorf("the home of account %q: %w", a.Name, err)
 	case resp.Code == action.NoLayout:
 		return nil, fmt.Errorf("%w: %s", store.ErrConflict, resp.Error)
+	case resp.Code == action.HomeBusy:
+		return nil, homeBusy(resp.Error)
 	case !resp.OK:
 		return nil, fmt.Errorf("the home of account %q: %s", a.Name, resp.Error)
 	case resp.Account == nil:
@@ -77,6 +79,14 @@ func (s *Server) homeOf(ctx context.Context, kind action.Kind, contour string, a
 	}
 	return resp.Account, nil
 }
+
+// homeBusy is the executor's refusal to let the home of an account go, in
+// its own words.
+type homeBusy string
+
+func (e homeBusy) Error() string { return string(e) }
+
+func (homeBusy) Is(target error) bool { return target == action.ErrHomeBusy }
 
 func accountHomeError(w http.ResponseWriter, err error) {
 	switch {
@@ -107,23 +117,35 @@ func (s *Server) apiUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	s.writeProfiles(w, r, map[string]any{"account": a})
 }
 
-// apiDeleteAccount takes an account and its bindings out of the map. Its home
-// stays on the host — the sign-in, .claude.json and what its sessions left —
-// and the answer names it; where the executor cannot say where it lies, the
-// answer says why instead.
+// apiDeleteAccount takes an account and its bindings out of the map, its
+// home let go first: the executor stops the daemon of codex on it, which
+// outlives everything else, and one that holds threads keeps the account on
+// the map, a 409 naming them. The home stays on the host — the sign-in,
+// .claude.json and what its sessions left — and the answer names it; where
+// the executor cannot say where it lies, the answer says why instead, and
+// the account goes all the same.
 func (s *Server) apiDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.profileID(w, r, "account")
 	if !ok {
 		return
 	}
-	a, contour, err := s.db.DeleteAccount(r.Context(), id)
+	a, contour, err := s.accountOf(r.Context(), id)
 	if err != nil {
 		profilesError(w, err)
 		return
 	}
+	home, homeErr := s.homeOf(r.Context(), action.AccountDrop, contour, a)
+	if errors.Is(homeErr, action.ErrHomeBusy) {
+		http.Error(w, homeErr.Error(), http.StatusConflict)
+		return
+	}
+	if a, _, err = s.db.DeleteAccount(r.Context(), id); err != nil {
+		profilesError(w, err)
+		return
+	}
 	extra := map[string]any{"account": a}
-	if home, err := s.homeOf(r.Context(), action.AccountLook, contour, a); err != nil {
-		extra["homeError"] = err.Error()
+	if homeErr != nil {
+		extra["homeError"] = homeErr.Error()
 	} else {
 		extra["home"] = home
 	}

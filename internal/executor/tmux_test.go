@@ -590,7 +590,7 @@ func TestKindsDropSessionsWithoutTmux(t *testing.T) {
 		if !hasKind(got, action.ProjectCreate) {
 			t.Error("project.create disappeared along with the sessions — there is nothing left to start a project with on such a machine")
 		}
-		for _, k := range []action.Kind{action.AccountMake, action.AccountLook, action.AccountGuard} {
+		for _, k := range []action.Kind{action.AccountMake, action.AccountDrop, action.AccountGuard} {
 			if !hasKind(got, k) {
 				t.Errorf("%s disappeared along with the sessions — the map could not make an account on such a machine", k)
 			}

@@ -24,8 +24,10 @@ type fakeExec struct {
 	resp     action.Response
 	got      chan action.Request
 	failures map[action.Kind]string
-	socket   string
-	silent   action.Kind
+	// codes are the codes of the failures, by kind.
+	codes  map[action.Kind]string
+	socket string
+	silent action.Kind
 }
 
 func startFakeExec(t *testing.T, resp action.Response) (*action.Client, *fakeExec) {
@@ -60,7 +62,7 @@ func startFakeExec(t *testing.T, resp action.Response) (*action.Client, *fakeExe
 				}
 				out := f.resp
 				if why := f.failures[req.Kind]; why != "" {
-					out.OK, out.Error = false, why
+					out.OK, out.Error, out.Code = false, why, f.codes[req.Kind]
 				}
 				if req.Ask == action.AskSleepingAlarms && out.SleepingAlarms == nil {
 					out.SleepingAlarms = &action.SleepingAlarms{Alarms: []action.SleepingAlarm{}}

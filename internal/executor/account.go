@@ -9,9 +9,11 @@ import (
 	"os"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/codex"
 	"aacpanel/internal/contourhome"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/hostpaths"
+	"aacpanel/internal/schema"
 )
 
 // agentOf is the directory of an agent of a working contour under the
@@ -26,9 +28,9 @@ func agentOf(contour, agent string) (contourhome.Agent, error) {
 	return contourhome.Of(paths.Root(), contour, agent)
 }
 
-// accountHome makes the home of an account of a working contour, looks at
-// it or guards it, and says whether it is signed in. A look or a guard makes
-// no home that is not there: it says the home is missing. A make wires the
+// accountHome makes the home of an account of a working contour, lets it go
+// or guards it, and says whether it is signed in. A drop or a guard makes no
+// home that is not there: it says the home is missing. A make wires the
 // panel into shared/ first, as the installer wires the contours the host
 // lists, and gives a claude home the panel's server.
 func accountHome(ctx context.Context, req action.Request) (string, error) {
@@ -55,6 +57,11 @@ func accountHome(ctx context.Context, req action.Request) (string, error) {
 	case action.AccountGuard:
 		r, err = agent.Guard(req.Target)
 	default:
+		if agent.Name == schema.AgentCodex {
+			if err := stopCodexHome(ctx, agent.Account(req.Target)); err != nil {
+				return "", err
+			}
+		}
 		r, err = agent.Look(req.Target)
 	}
 	if errors.Is(err, fs.ErrNotExist) && req.Kind != action.AccountMake {
@@ -70,6 +77,25 @@ func accountHome(ctx context.Context, req action.Request) (string, error) {
 	}
 	raw, err := json.Marshal(home)
 	return string(raw), err
+}
+
+// stopCodexHome stops the daemon of codex on the home of an account the map
+// lets go. The executor starts it in a unit of its own, which outlives the
+// executor and the session that asked for it, and nothing else stops it:
+// left running, it writes into a home no account stands for. A daemon that
+// holds threads stays, and the account with it.
+func stopCodexHome(ctx context.Context, home string) error {
+	if !codex.Running(home) {
+		return nil
+	}
+	bin, err := codexBin()
+	if err != nil {
+		return fmt.Errorf("%w: the codex daemon of %s runs, and %v", action.ErrHomeBusy, home, err)
+	}
+	if err := codex.StopDaemon(ctx, bin, home); err != nil {
+		return fmt.Errorf("%w: %v", action.ErrHomeBusy, err)
+	}
+	return nil
 }
 
 // guarded is the home of an account and what a guard did, or would do, in it.

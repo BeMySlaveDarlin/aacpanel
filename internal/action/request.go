@@ -53,7 +53,7 @@ type Request struct {
 	Project *Project         `json:"project,omitempty"`
 	Move    *ProjectMoveSpec `json:"move,omitempty"`
 	// Account names the contour and the agent of the account an
-	// account.make, an account.look, an account.guard or an account.login is
+	// account.make, an account.drop, an account.guard or an account.login is
 	// about, and the account of codex a resume of a codex thread goes on in,
 	// by all three names: the account the project of the thread is bound to;
 	// the question of the codex models names the account its contour is

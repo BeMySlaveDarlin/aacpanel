@@ -12,7 +12,10 @@ import (
 var (
 	// ErrNoLayout refuses the homes of accounts on a host whose panel has no
 	// root of its own yet.
-	ErrNoLayout         = errors.New("working contours with accounts come after ./install.sh migrate: the panel's configuration has no root of its own on this host yet")
+	ErrNoLayout = errors.New("working contours with accounts come after ./install.sh migrate: the panel's configuration has no root of its own on this host yet")
+	// ErrHomeBusy refuses to let the home of an account go while something
+	// still works in it: the map keeps the account then.
+	ErrHomeBusy         = errors.New("the home of the account is at work")
 	ErrTermNotFound     = errors.New("there is no panel terminal")
 	ErrSessionNotFound  = errors.New("there is no live session")
 	ErrSessionAmbiguous = errors.New("the session name is ambiguous")
@@ -20,6 +23,7 @@ var (
 
 const (
 	NoLayout         = "no_layout"
+	HomeBusy         = "home_busy"
 	TermNotFound     = "term_not_found"
 	SessionNotFound  = "session_not_found"
 	SessionAmbiguous = "session_ambiguous"
@@ -99,6 +103,8 @@ func Failed(id string, err error, took time.Duration) Response {
 	switch {
 	case errors.Is(err, ErrNoLayout):
 		resp.Code = NoLayout
+	case errors.Is(err, ErrHomeBusy):
+		resp.Code = HomeBusy
 	case errors.Is(err, ErrTermNotFound):
 		resp.Code = TermNotFound
 	case errors.Is(err, ErrSessionNotFound):

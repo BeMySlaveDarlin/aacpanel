@@ -14,6 +14,8 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/checklist"
+	"aacpanel/internal/codex"
+	"aacpanel/internal/codex/codextest"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/role"
@@ -111,14 +113,14 @@ func TestAnAccountHomeIsMadeUnderThePanelRoot(t *testing.T) {
 	if home := homeOf(t, mustExecute(t, e, accountRequest(action.AccountMake, "work", "claude", "one"))); len(home.Linked)+len(home.Returned)+len(home.Detached) > 0 {
 		t.Errorf("made a third time the home did %+v", home)
 	}
-	look := homeOf(t, mustExecute(t, e, accountRequest(action.AccountLook, "work", "claude", "one")))
+	look := homeOf(t, mustExecute(t, e, accountRequest(action.AccountDrop, "work", "claude", "one")))
 	if look.Dir != want || look.Missing {
 		t.Errorf("a look names %+v", look)
 	}
 	if after := snapshot(t, root); !maps.Equal(before, after) {
 		t.Errorf("making the home again or looking at it changed the root:\nbefore %v\nafter  %v", before, after)
 	}
-	if none := homeOf(t, mustExecute(t, e, accountRequest(action.AccountLook, "work", "claude", "two"))); !none.Missing ||
+	if none := homeOf(t, mustExecute(t, e, accountRequest(action.AccountDrop, "work", "claude", "two"))); !none.Missing ||
 		none.Dir != filepath.Join(root, "contours", "work", "claude", "accounts", "two") {
 		t.Errorf("a look at an account with no home says %+v", none)
 	}
@@ -132,7 +134,7 @@ func TestAnAccountHomeIsMadeUnderThePanelRoot(t *testing.T) {
 func TestAnAccountHomeNeedsThePanelRoot(t *testing.T) {
 	root, _ := panelRoot(t, "")
 	e := &Executor{}
-	for _, kind := range []action.Kind{action.AccountMake, action.AccountLook} {
+	for _, kind := range []action.Kind{action.AccountMake, action.AccountDrop} {
 		_, err := e.Execute(t.Context(), accountRequest(kind, "work", "claude", "one"))
 		if !errors.Is(err, action.ErrNoLayout) {
 			t.Errorf("%s on a host without the root gave %v", kind, err)
@@ -163,6 +165,65 @@ func TestAnAccountHomeStaysInTheRoot(t *testing.T) {
 	}
 	if after := snapshot(t, base); !maps.Equal(before, after) {
 		t.Errorf("a refused home wrote:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// Letting the home of a codex account go stops the daemon on it, with
+// codex's own command under its CODEX_HOME, and waits for it to go: the
+// daemon lives in a unit of its own, and left running it writes into a home
+// no account stands for. One that holds a thread stays, and the drop is
+// refused with the thread named.
+func TestADropStopsTheCodexDaemonOfTheHome(t *testing.T) {
+	root, _ := panelRoot(t, "1")
+	e := &Executor{}
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "codex", "one"))
+	home := filepath.Join(root, "contours", "work", "codex", "accounts", "one")
+	srv := codextest.New(t)
+	if err := os.MkdirAll(filepath.Dir(codex.SocketPath(home)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(srv.Socket(), codex.SocketPath(home)); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	said, program := filepath.Join(dir, "said"), filepath.Join(dir, "codex")
+	script := "#!/bin/sh\nprintf '%s %s' \"$CODEX_HOME\" \"$*\" > " + said + ".tmp && mv " + said + ".tmp " + said + "\n"
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(codexEnv, program)
+
+	thread := "019a0000-0000-7000-8000-00000000abcd"
+	srv.Add(codextest.Thread{ID: thread})
+	_, err := e.Execute(t.Context(), accountRequest(action.AccountDrop, "work", "codex", "one"))
+	if !errors.Is(err, action.ErrHomeBusy) || !strings.Contains(err.Error(), codex.SessionName(thread)) {
+		t.Fatalf("a drop on a daemon with a thread gave %v", err)
+	}
+	if resp := action.Failed("a1", err, 0); resp.Code != action.HomeBusy {
+		t.Errorf("the refusal travels as %+v", resp)
+	}
+	if _, err := os.Stat(said); err == nil {
+		t.Error("a daemon with a thread was told to stop")
+	}
+
+	srv.Unload(thread)
+	go func() {
+		for range 250 {
+			if _, err := os.Stat(said); err == nil {
+				srv.Close()
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	if got := homeOf(t, mustExecute(t, e, accountRequest(action.AccountDrop, "work", "codex", "one"))); got.Dir != home || got.Missing {
+		t.Errorf("the drop names %+v", got)
+	}
+	if raw, _ := os.ReadFile(said); string(raw) != home+" app-server daemon stop" {
+		t.Errorf("codex was told to stop as %q", raw)
+	}
+	if codex.Running(home) {
+		t.Error("the daemon still takes connections after the drop")
 	}
 }
 

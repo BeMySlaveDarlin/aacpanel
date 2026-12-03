@@ -14,7 +14,7 @@ import (
 // own agent by all three names, and a codex thread resumes on an account of
 // codex of its own contour.
 func TestAnAccountRequestNamesItsHome(t *testing.T) {
-	for _, kind := range []Kind{AccountMake, AccountLook, AccountGuard} {
+	for _, kind := range []Kind{AccountMake, AccountDrop, AccountGuard} {
 		ok := Request{ID: "a1", Kind: kind, Target: "one", Account: &AccountRef{Contour: "work", Agent: "codex"}}
 		if err := ok.Validate(); err != nil {
 			t.Fatalf("a plain %s is refused: %v", kind, err)
@@ -42,7 +42,7 @@ func TestAnAccountRequestNamesItsHome(t *testing.T) {
 		r    Request
 		says string
 	}{
-		"no account":       {Request{ID: "a1", Kind: AccountLook, Target: "one"}, "account"},
+		"no account":       {Request{ID: "a1", Kind: AccountDrop, Target: "one"}, "account"},
 		"another kind":     {Request{ID: "a1", Kind: SecretDrop, Target: "one", Account: &AccountRef{Contour: "work", Agent: "claude"}}, "account"},
 		"unknown agent":    {Request{ID: "a1", Kind: AccountMake, Target: "one", Account: &AccountRef{Contour: "work", Agent: "agy"}}, "agy"},
 		"contour up":       {Request{ID: "a1", Kind: AccountMake, Target: "one", Account: &AccountRef{Contour: "..", Agent: "claude"}}, "dot"},

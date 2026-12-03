@@ -165,7 +165,7 @@ func TestALookSaysTheSignInAndNoSecret(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, kind := range []action.Kind{action.AccountLook, action.AccountGuard, action.AccountMake} {
+		for _, kind := range []action.Kind{action.AccountDrop, action.AccountGuard, action.AccountMake} {
 			detail := mustExecute(t, e, accountRequest(kind, "work", c.agent, "one"))
 			if got := homeOf(t, detail); !got.SignedIn || got.Who != c.who {
 				t.Errorf("%s of a signed-in %s home says %v as %q, want %q", kind, c.agent, got.SignedIn, got.Who, c.who)

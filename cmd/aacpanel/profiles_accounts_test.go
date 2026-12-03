@@ -121,7 +121,7 @@ func TestAccountRoutesPG(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, homeOnHost) {
 		t.Fatalf("deleting the account gave %d %s, which does not name its home", code, body)
 	}
-	if req := asked(t, fake, action.AccountLook); req.Target != "one" {
+	if req := asked(t, fake, action.AccountDrop); req.Target != "one" {
 		t.Errorf("the executor was asked to look at %+v", req)
 	}
 	notAsked(t, fake, action.AccountMake)
@@ -258,7 +258,7 @@ func TestAnAccountNeedsThePanelRootPG(t *testing.T) {
 func TestAnAccountGoesWithoutTheExecutorPG(t *testing.T) {
 	mux, fake, contour, _, _ := accountMux(t, action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}})
 	account := idOf(t, profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/accounts", `{"agent":"codex","name":"one"}`), "account")
-	fake.failures = map[action.Kind]string{action.AccountLook: "the executor is restarting"}
+	fake.failures = map[action.Kind]string{action.AccountDrop: "the executor is restarting"}
 
 	code, body := profileCode(t, mux, http.MethodDelete, "/api/accounts/"+strconv.Itoa(account), "")
 	if code != http.StatusOK || !strings.Contains(body, "homeError") || !strings.Contains(body, "restarting") {
@@ -266,11 +266,29 @@ func TestAnAccountGoesWithoutTheExecutorPG(t *testing.T) {
 	}
 }
 
+// A home the executor does not let go — a codex daemon on it holds threads —
+// keeps its account on the map, and the refusal names the threads.
+func TestAnAccountWhoseHomeIsAtWorkStaysPG(t *testing.T) {
+	mux, fake, contour, _, _ := accountMux(t, action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}})
+	account := idOf(t, profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/accounts", `{"agent":"codex","name":"one"}`), "account")
+	fake.failures = map[action.Kind]string{action.AccountDrop: "the home of the account is at work: the codex daemon of " +
+		homeOnHost + " holds the threads 3f2a9c01: close them first"}
+	fake.codes = map[action.Kind]string{action.AccountDrop: action.HomeBusy}
+
+	code, body := profileCode(t, mux, http.MethodDelete, "/api/accounts/"+strconv.Itoa(account), "")
+	if code != http.StatusConflict || !strings.Contains(body, "3f2a9c01") {
+		t.Errorf("deleting an account whose home is at work gave %d %s", code, body)
+	}
+	if accounts := contourOf(t, profileGet(t, mux, "/api/profiles"))["accounts"].([]any); len(accounts) != 1 {
+		t.Errorf("the account whose home is at work left the map: %v", accounts)
+	}
+}
+
 // The homes of accounts go with the map: no press of a screen makes, reads,
 // guards or signs in one past it.
 func TestAccountHomesAreNoBrowserAction(t *testing.T) {
 	srv := &Server{}
-	for _, kind := range []action.Kind{action.AccountMake, action.AccountLook, action.AccountGuard, action.AccountLogin} {
+	for _, kind := range []action.Kind{action.AccountMake, action.AccountDrop, action.AccountGuard, action.AccountLogin} {
 		w := httptest.NewRecorder()
 		srv.runAction(w, httptest.NewRequest(http.MethodPost, "/api/actions",
 			strings.NewReader(`{"kind":"`+string(kind)+`","target":"one"}`)), false)
