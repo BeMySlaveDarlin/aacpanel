@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"aacpanel/internal/codex"
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/contours"
 	"aacpanel/internal/hostcfg"
@@ -102,10 +104,6 @@ func (in *Install) ContourSteps(action, dir string) ([]*Step, error) {
 	}
 	if action == "verify" {
 		return []*Step{in.contourMapStep(c), in.contourVerifyStep(c)}, nil
-	}
-	if others := otherAccounts(c); len(others) > 0 {
-		return nil, fmt.Errorf("contour %s has the %s accounts %s besides %s: a rollback would lose their sign-ins with their homes. "+
-			"Delete them on the panel's screens first, or keep the move", c.Contour, c.Agent, strings.Join(others, ", "), c.Account)
 	}
 	return in.contourRollbackSteps(c), nil
 }
@@ -243,8 +241,9 @@ func (in *Install) accountQuestion(c *contourMove) Question {
 }
 
 // contourBlocked says why the home cannot move now, a reason a line; nothing
-// when it can.
-func (in *Install) contourBlocked(c *contourMove) []string {
+// when it can. daemons counts a codex daemon on the home among what works on
+// it: the plan leaves it out, since apply stops it first.
+func (in *Install) contourBlocked(c *contourMove, daemons bool) []string {
 	st, err := os.Lstat(c.Old)
 	switch {
 	case err != nil:
@@ -271,16 +270,48 @@ func (in *Install) contourBlocked(c *contourMove) []string {
 		}
 		out = append(out, "the relative link "+in.short(l)+" leads out of the home and breaks once the home moves: make it absolute")
 	}
-	for _, p := range livesOn([]string{c.Old}) {
+	for _, p := range livesOn([]string{c.Old}, daemons) {
 		out = append(out, "at work on it: "+p)
 	}
 	return out
 }
 
-// blockedFix is what a refused move asks of the person.
-func blockedFix(c *contourMove) []string {
-	return []string{"Close the sessions on the home; the panel's own daemon of a codex home stops with systemctl --user stop " +
-		execService + ", and the move starts it again. Then ./install.sh contour apply " + c.Old + " again."}
+// blockedFix is what a refused action of contour asks of the person: the
+// sessions closed, and the action run again. The daemon of a codex home is
+// the action's own to stop, once it holds no thread.
+func (in *Install) blockedFix(c *contourMove, action string) []string {
+	return []string{"Close the sessions on the home, then ./install.sh contour " + action + " " + in.short(c.Old) + " again."}
+}
+
+// stopCodexDaemon stops the daemon of a codex home before a move touches the
+// home, with the codex program the install runs: the daemon lives in a unit
+// of its own, so neither a stop of the executor nor the end of the session
+// that started it ends it. A daemon that holds threads stays, and the action
+// stops with the threads named.
+func (in *Install) stopCodexDaemon(r *Run, c *contourMove, action, home string) error {
+	if !codex.Running(home) {
+		return nil
+	}
+	program := in.S.codexCommand().Value
+	if program == "" {
+		return &Failed{Diagnosis: "a codex daemon runs on " + in.short(home) + ", and no codex program is found to stop it with",
+			Fix: []string{"Stop it: CODEX_HOME=" + shellQuote(home) + " codex app-server daemon stop. Then ./install.sh contour " + action + " " +
+				in.short(c.Old) + " again."}}
+	}
+	ctx, cancel := context.WithTimeout(r.context(), 2*time.Minute)
+	defer cancel()
+	err := codex.StopDaemon(ctx, program, home)
+	var busy *codex.BusyError
+	switch {
+	case errors.As(err, &busy):
+		return &Failed{Diagnosis: in.short(c.Old) + " does not move now: the codex daemon of " + in.short(home) + " holds the threads " +
+			strings.Join(busy.Threads, ", "), Fix: in.blockedFix(c, action)}
+	case err != nil:
+		return &Failed{Diagnosis: "the codex daemon of " + in.short(home) + " did not stop: " + err.Error(), Fix: in.blockedFix(c, action)}
+	}
+	r.Say(Pass, "the codex daemon of "+in.short(home)+" stopped")
+	r.Change("the codex daemon of " + home + " stopped")
+	return nil
 }
 
 func (in *Install) contourPlanStep(c *contourMove) *Step {
@@ -321,7 +352,10 @@ func (in *Install) contourPlanStep(c *contourMove) *Step {
 		r.Say(Note, "the panel wired into "+in.short(c.Of.Shared())+wiredHomes(c))
 		r.Say(Note, "restarted: "+execService+" and "+in.agent()+" (sudo), which read the host description")
 		r.Say(Note, "the map: the account of "+c.Agent+" in contour "+c.Contour+", bound at the contour, once the panel answers")
-		for _, why := range in.contourBlocked(c) {
+		if c.Agent == "codex" && codex.Running(c.Old) {
+			r.Say(Note, "the codex daemon of "+in.short(c.Old)+" runs: apply stops it first, and one that holds threads stops the move")
+		}
+		for _, why := range in.contourBlocked(c, c.Agent != "codex") {
 			r.Say(Warn, "apply stops while "+why)
 		}
 		return nil
@@ -424,8 +458,13 @@ func (in *Install) contourMoveStep(c *contourMove) *Step {
 				return err
 			}
 			if !c.Moved || !there(c.Of.Shared()) {
-				if why := in.contourBlocked(c); len(why) > 0 {
-					return &Failed{Diagnosis: in.short(c.Old) + " does not move now: " + strings.Join(why, "; "), Fix: blockedFix(c)}
+				if c.Agent == "codex" {
+					if err := in.stopCodexDaemon(r, c, "apply", c.Old); err != nil {
+						return err
+					}
+				}
+				if why := in.contourBlocked(c, true); len(why) > 0 {
+					return &Failed{Diagnosis: in.short(c.Old) + " does not move now: " + strings.Join(why, "; "), Fix: in.blockedFix(c, "apply")}
 				}
 				if err := in.contourAccount(r, c); err != nil {
 					return err
@@ -516,13 +555,23 @@ func (in *Install) contourAgentOf(c *contourMove) contourAgent {
 // hooks at the paths of shared/ and of the home besides. Each file of
 // shared/ it rewrites is kept aside first, for a rollback.
 func (in *Install) contourWireStep(c *contourMove) *Step {
-	return &Step{ID: c.id(), Title: "Wiring of contour " + c.Contour, Undo: UndoKind,
+	return &Step{ID: c.id(), Title: wiringTitle(c), Undo: UndoKind,
 		Done: func(*Run) (bool, error) { return contourWired(in.contourAgentOf(c), in.wiring()), nil },
 		Apply: func(r *Run) error {
 			return in.wireContour(r, in.contourAgentOf(c), in.wiring(), func(path string, was, will []byte) error {
 				return in.contourKeep(r, c, path, was, will)
 			})
 		}}
+}
+
+// wiringTitle heads the wiring of the contour: by its name once it is known,
+// and before apply names the contour — the steps are laid out first — by
+// what it is.
+func wiringTitle(c *contourMove) string {
+	if c.Contour == "" {
+		return "Wiring of the contour"
+	}
+	return "Wiring of contour " + c.Contour
 }
 
 // contourBackups is where the copies of the files the move of the home
@@ -658,8 +707,13 @@ func (in *Install) contourRestartStep(c *contourMove) *Step {
 		if _, err := r.Exec(Cmd{Argv: []string{"systemctl", "--user", "restart", execService}, Limit: time.Minute}); err != nil {
 			return in.execDiagnosis(r, err)
 		}
-		return r.AsRoot("Root command", "Restarts the collector, which reads the host description: "+in.agent()+".",
-			"restart-agent", "--user", in.user())
+		r.Change(execService + " restarted")
+		if err := r.AsRoot("Root command", "Restarts the collector, which reads the host description: "+in.agent()+".",
+			"restart-agent", "--user", in.user()); err != nil {
+			return err
+		}
+		r.Change(in.agent() + " restarted")
+		return nil
 	}}
 }
 
@@ -790,9 +844,9 @@ func (in *Install) contourVerifyStep(c *contourMove) *Step {
 	}}
 }
 
-// otherAccounts are the accounts of the agent in the contour besides the
-// first one.
-func otherAccounts(c *contourMove) []string {
+// otherHomes are the homes in accounts/ of the agent in the contour besides
+// the first account's.
+func otherHomes(c *contourMove) []string {
 	entries, _ := os.ReadDir(filepath.Join(c.Of.Dir, "accounts"))
 	var out []string
 	for _, e := range entries {
@@ -803,27 +857,90 @@ func otherAccounts(c *contourMove) []string {
 	return out
 }
 
+// contourBeforeBack stops the codex daemon of the home and refuses the move
+// back while anything else holds the contour: another account of the agent
+// on the map, which goes on the panel's screens; the home of one the map has
+// no more, which goes by hand — a deletion on the panel keeps the home, the
+// sign-in in it — and a process at work on the home.
+func (in *Install) contourBeforeBack(r *Run, c *contourMove) error {
+	if c.Agent == "codex" {
+		if err := in.stopCodexDaemon(r, c, "rollback", c.home()); err != nil {
+			return err
+		}
+	}
+	var why, fix []string
+	if homes := otherHomes(c); len(homes) > 0 {
+		v, err := in.readMap(r)
+		if err != nil {
+			return &Failed{Diagnosis: in.short(c.Old) + " does not move back now: the homes of " + c.Agent + " accounts " +
+				strings.Join(homes, ", ") + " are in contour " + c.Contour + ", and the panel does not answer to say whose they are",
+				Fix: []string{"Start the panel, then ./install.sh contour rollback " + in.short(c.Old) + " again."}}
+		}
+		var mapped []string
+		if p := v.named(c.Contour); p != nil {
+			for _, a := range p.Accounts {
+				if a.Agent == c.Agent && a.Name != c.Account {
+					mapped = append(mapped, a.Name)
+				}
+			}
+		}
+		if len(mapped) > 0 {
+			why = append(why, "contour "+c.Contour+" has the "+c.Agent+" accounts "+strings.Join(mapped, ", ")+" besides "+c.Account+
+				": a rollback would lose their sign-ins with their homes")
+			fix = append(fix, "Delete accounts "+strings.Join(mapped, ", ")+" of contour "+c.Contour+
+				" on the panel's Accounts screen, then ./install.sh contour rollback "+in.short(c.Old)+" again.")
+		}
+		var left []string
+		for _, h := range homes {
+			if !slices.Contains(mapped, h) {
+				left = append(left, h)
+			}
+		}
+		if len(left) > 0 {
+			why = append(why, "the homes of the deleted accounts "+strings.Join(left, ", ")+" are left in "+
+				in.short(filepath.Join(c.Of.Dir, "accounts"))+", their sign-ins in them")
+			fix = append(fix, "Remove each home the deleted accounts left, its sign-in with it, then ./install.sh contour rollback "+
+				in.short(c.Old)+" again:")
+			for _, h := range left {
+				fix = append(fix, "  "+in.removeHome(c.Of.Account(h)))
+			}
+		}
+	}
+	if at := livesOn([]string{c.Old, c.Of.Shared(), c.home()}, true); len(at) > 0 {
+		for _, p := range at {
+			why = append(why, "at work on it: "+p)
+		}
+		fix = append(fix, in.blockedFix(c, "rollback")...)
+	}
+	if len(why) > 0 {
+		return &Failed{Diagnosis: in.short(c.Old) + " does not move back now: " + strings.Join(why, "; "), Fix: fix}
+	}
+	return nil
+}
+
+// removeHome is the command that removes the home of an account: a codex
+// daemon on it stopped first, or it writes into the home again.
+func (in *Install) removeHome(home string) string {
+	rm := "rm -rf " + shellQuote(home)
+	if !codex.Running(home) {
+		return rm
+	}
+	program := in.S.codexCommand().Value
+	if program == "" {
+		program = "codex"
+	}
+	return "CODEX_HOME=" + shellQuote(home) + " " + shellQuote(program) + " app-server daemon stop && " + rm
+}
+
 // contourRollbackSteps move the home back while the contour has no other
 // account: the account off the map first, so the panel starts nothing on it,
 // then the host description, the home itself, the record, and the restarts.
 func (in *Install) contourRollbackSteps(c *contourMove) []*Step {
 	return []*Step{
-		{ID: c.id(), Title: "Before the move back", Verify: func(r *Run) error {
-			var why []string
-			for _, p := range livesOn([]string{c.Old, c.Of.Shared(), c.home()}) {
-				why = append(why, "at work on it: "+p)
-			}
-			if others := otherAccounts(c); len(others) > 0 {
-				why = append(why, "the contour has the accounts "+strings.Join(others, ", ")+" besides "+c.Account)
-			}
-			if len(why) > 0 {
-				return &Failed{Diagnosis: in.short(c.Old) + " does not move back now: " + strings.Join(why, "; "), Fix: blockedFix(c)}
-			}
-			return nil
-		}},
+		{ID: c.id(), Title: "Before the move back", Apply: func(r *Run) error { return in.contourBeforeBack(r, c) }},
 		{ID: c.id(), Title: "The map", Undo: UndoKind, Apply: func(r *Run) error { return in.contourUnmap(r, c) }},
 		{ID: c.id(), Title: "Host description", Undo: UndoKind, Apply: func(r *Run) error { return in.contourHostBack(r, c) }},
-		{ID: c.id(), Title: "Wiring of contour " + c.Contour, Undo: UndoKind, Apply: func(r *Run) error { return in.contourWireBack(r, c) }},
+		{ID: c.id(), Title: wiringTitle(c), Undo: UndoKind, Apply: func(r *Run) error { return in.contourWireBack(r, c) }},
 		{ID: c.id(), Title: "Move back " + in.short(c.Old), Undo: UndoKind, Apply: func(r *Run) error { return in.contourMoveBack(r, c) }},
 		{ID: c.id(), Title: "The record of the move", Undo: UndoKind, Apply: func(r *Run) error {
 			if err := r.Manifest.Drop(func(e Entry) bool { return e.Step == c.id() || (e.Kind == string(ContourMoved) && e.Target == c.Old) }); err != nil {
@@ -910,6 +1027,7 @@ func (in *Install) contourHostBack(r *Run, c *contourMove) error {
 // while it holds what the move wrote: a file the agent or a person changed
 // since keeps the change, and the panel's entries the move added with it.
 func (in *Install) contourWireBack(r *Run, c *contourMove) error {
+	kept := false
 	for _, e := range in.contourLines(c, Rewrote) {
 		if e.Target == in.hostEnvPath() {
 			continue
@@ -920,12 +1038,30 @@ func (in *Install) contourWireBack(r *Run, c *contourMove) error {
 		}
 		if err != nil || sha(raw) != metaValue(e.Meta, "sha") {
 			r.Say(Note, in.short(e.Target)+" changed since the move: it stays as it is, with what the move wired into it")
+			kept = true
 			continue
 		}
 		if err := undoRewrote(r, e); err != nil {
 			return err
 		}
 		r.Say(Pass, in.short(e.Target)+" as it was")
+	}
+	if c.Agent != "codex" || !kept {
+		return nil
+	}
+	// codex keys the trust of a hook by the path it reads hooks.json at, and
+	// a held-event hook carries the home in its command: a file kept as it is
+	// holds both for shared/, and codex reads it at the old place once shared/
+	// moves back, so it is wired for the old place before.
+	wrote, err := rewireSharedCodex(c.Of, true, nil, func(hooks, config []byte) ([]byte, []byte, error) {
+		hooksOut, configOut, _, err := WireCodex(hooks, config, codexHooksFile(c.Old), in.wiring())
+		return hooksOut, configOut, err
+	})
+	if err != nil {
+		return err
+	}
+	if wrote {
+		r.Say(Pass, "the hooks of codex wired and trusted for "+in.short(c.Old))
 	}
 	return nil
 }
@@ -957,8 +1093,10 @@ func (in *Install) contourMoveBack(r *Run, c *contourMove) error {
 			return fmt.Errorf("%s did not move back to %s: %w", c.Of.Shared(), c.Old, err)
 		}
 	}
-	for _, p := range []string{filepath.Join(c.Of.Dir, ".guard.lock"), filepath.Join(c.Of.Dir, "accounts"),
-		c.Of.Detached(c.Account), filepath.Join(c.Of.Dir, "detached")} {
+	if err := in.contourKeepDetached(r, c); err != nil {
+		return err
+	}
+	for _, p := range []string{filepath.Join(c.Of.Dir, ".guard.lock"), filepath.Join(c.Of.Dir, "accounts")} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
 			return err
 		}
@@ -973,11 +1111,46 @@ func (in *Install) contourMoveBack(r *Run, c *contourMove) error {
 	return nil
 }
 
+// contourKeepDetached takes detached/, the copies the guard set aside in the
+// contour, out of the root into the installer's backups, a directory a
+// rollback each. Left in the root, nothing reads them and they keep a
+// rollback of the migration from removing the root; put into the home given
+// back, the agent would carry them as its own, and the next move would take
+// them into shared/. An empty detached/ just goes.
+func (in *Install) contourKeepDetached(r *Run, c *contourMove) error {
+	dir := filepath.Join(c.Of.Dir, "detached")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+		inner, err := os.ReadDir(filepath.Join(dir, e.Name()))
+		return err != nil || len(inner) > 0
+	}) {
+		return os.RemoveAll(dir)
+	}
+	to := filepath.Join(in.f().InstallDir, "backups", contourBackups+"-detached", url.PathEscape(c.Old),
+		time.Now().UTC().Format("20060102T150405Z"))
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return err
+	}
+	if err := movePath(dir, to); err != nil {
+		return fmt.Errorf("the copies the guard set aside in %s did not move to %s: %w", dir, to, err)
+	}
+	r.Say(Note, "the copies the guard set aside in the contour are kept in "+in.short(to)+": nothing reads them, remove them once none is needed")
+	r.Change(to)
+	return nil
+}
+
 // livesOn names the processes that work on one of dirs: whose environment
 // points claude's configuration or codex's home into one, or that hold a file
 // open under one. A process whose files cannot be read is another user's and
-// is not counted, nor is the installer itself.
-func livesOn(dirs []string) []string {
+// is not counted, nor is the installer itself; a daemon of codex is counted
+// when daemons says so.
+func livesOn(dirs []string, daemons bool) []string {
 	var under []string
 	for _, d := range dirs {
 		under = append(under, d)
@@ -1008,6 +1181,10 @@ func livesOn(dirs []string) []string {
 				why = kv
 				break
 			}
+		}
+		if cmdline, _ := os.ReadFile(filepath.Join(dir, "cmdline")); !daemons && strings.HasPrefix(why, "CODEX_HOME=") &&
+			strings.Contains(string(cmdline), "app-server") {
+			continue
 		}
 		if why == "" {
 			fds, _ := os.ReadDir(filepath.Join(dir, "fd"))

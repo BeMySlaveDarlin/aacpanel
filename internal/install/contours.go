@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"aacpanel/internal/contourhome"
 )
@@ -311,8 +312,10 @@ func (in *Install) manifest() []Entry {
 // contoursStep wires the panel into the working contours of the panel's
 // root again, with the kit of this run, as the executor wires a contour when
 // it makes an account: a kit changed reaches every contour now, not with its
-// next account. Nothing of it is on record in the manifest: uninstall finds
-// the contours on the disk.
+// next account. It mends the links of shared/ that lead into the home of an
+// account too, as the guard does, for a contour no guard runs on now.
+// Nothing of it is on record in the manifest: uninstall finds the contours
+// on the disk.
 func (in *Install) contoursStep() *Step {
 	root := in.layout().Root
 	return &Step{ID: "contours", Title: "Working contours",
@@ -320,6 +323,9 @@ func (in *Install) contoursStep() *Step {
 			w := in.wiring()
 			for _, a := range contourAgents(root, in.manifest()) {
 				if !contourWired(a, w) {
+					return false, nil
+				}
+				if links, err := a.Unmended(); err != nil || len(links) > 0 {
 					return false, nil
 				}
 			}
@@ -330,6 +336,16 @@ func (in *Install) contoursStep() *Step {
 			for _, a := range contourAgents(root, in.manifest()) {
 				if err := in.wireContour(r, a, w, nil); err != nil {
 					return err
+				}
+				mended, err := a.Mend()
+				if err != nil {
+					return fmt.Errorf("the links of %s into the homes of its accounts were not mended: %w", a.Shared(), err)
+				}
+				for _, l := range mended {
+					r.Change(filepath.Join(a.Shared(), l))
+				}
+				if len(mended) > 0 {
+					r.Say(Pass, in.short(a.Shared())+" · "+strings.Join(mended, ", ")+" pointed into shared/ from the home of an account")
 				}
 			}
 			return nil
@@ -363,12 +379,22 @@ func (in *Install) wireContour(r *Run, a contourAgent, w Wiring, before beforeWr
 	if err := os.MkdirAll(a.Shared(), 0o700); err != nil {
 		return err
 	}
-	changed, err := wireShared(a.Agent, a.readers(), w, true, before)
+	var wrote []string
+	changed, err := wireShared(a.Agent, a.readers(), w, true, func(path string, was, will []byte) error {
+		wrote = append(wrote, path)
+		if before == nil {
+			return nil
+		}
+		return before(path, was, will)
+	})
 	switch {
 	case err != nil:
 		return &Failed{Diagnosis: err.Error(), Fix: []string{"Fix the file and run ./install.sh again."}}
 	case changed:
-		r.Say(Pass, in.short(a.Shared())+" · the panel of this install")
+		for _, path := range wrote {
+			r.Change(path)
+		}
+		r.Say(Pass, in.short(a.Shared())+" · the panel of this install, written into "+fileNames(wrote))
 	default:
 		r.Say(Pass, in.short(a.Shared())+" · in place already")
 	}
@@ -396,6 +422,15 @@ func (in *Install) wireContour(r *Run, a contourAgent, w Wiring, before beforeWr
 		}
 	}
 	return nil
+}
+
+// fileNames are the names of the files of paths.
+func fileNames(paths []string) string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = filepath.Base(p)
+	}
+	return strings.Join(out, ", ")
 }
 
 // nativeThere tells whether claude's own program is in place to run.

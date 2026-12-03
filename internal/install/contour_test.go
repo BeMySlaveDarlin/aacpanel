@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,10 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
+	"aacpanel/internal/codex"
+	"aacpanel/internal/codex/codextest"
 	"aacpanel/internal/contourhome"
 )
 
@@ -551,7 +555,9 @@ func TestContourTrustsTheHooksAtTheOldPlace(t *testing.T) {
 // wiring rewrote are as they were, byte for byte, the account goes off the
 // map, the directories the moves made go and the record with them. A
 // contour that has another account of the agent since does not roll back:
-// that account's sign-in would go with its home.
+// that account's sign-in would go with its home. The refusal lifts the way
+// it says: the account deleted on the panel's screens, then the home the
+// deletion leaves removed by the command the refusal names.
 func TestContourRollbackGivesTheHomesBack(t *testing.T) {
 	g := newContourRig(t)
 	claudeWas, codexWas := tree(t, g.claude), tree(t, g.codex)
@@ -561,17 +567,38 @@ func TestContourRollbackGivesTheHomesBack(t *testing.T) {
 			t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
 		}
 	}
+	second := g.agent("codex").Account("second")
 	if _, err := g.agent("codex").Make("second"); err != nil {
 		t.Fatal(err)
 	}
+	g.panel.mu.Lock()
+	g.panel.view.Profiles[1].Accounts = append(g.panel.view.Profiles[1].Accounts, mapAccount{ID: 150, Agent: "codex", Name: "second"})
+	g.panel.mu.Unlock()
 	moved := tree(t, g.root)
-	if _, err := g.in.ContourSteps("rollback", g.codex); err == nil || !strings.Contains(err.Error(), "second") {
-		t.Errorf("a rollback of a contour with another account gave %v", err)
+	refused := func(want string) {
+		t.Helper()
+		said, err := g.contour("rollback", g.codex)
+		var f *Failed
+		if !errors.As(err, &f) || !slices.ContainsFunc(f.Fix, func(l string) bool { return strings.Contains(l, want) }) {
+			t.Errorf("a rollback with account second gave %v, want a fix with %q\n%s", err, want, strings.Join(said, "\n"))
+		} else if slices.ContainsFunc(f.Fix, func(l string) bool { return strings.Contains(l, "contour apply") }) {
+			t.Errorf("the refusal of a rollback asks for apply: %q", f.Fix)
+		}
+		if d := diff(moved, tree(t, g.root)); len(d) > 0 {
+			t.Errorf("a refused rollback changed the root: %v", d)
+		}
 	}
-	if d := diff(moved, tree(t, g.root)); len(d) > 0 {
-		t.Errorf("a refused rollback changed the root: %v", d)
-	}
-	if err := os.RemoveAll(g.agent("codex").Account("second")); err != nil {
+	refused("Delete accounts second of contour work on the panel's Accounts screen")
+	g.panel.mu.Lock()
+	g.panel.down = true
+	g.panel.mu.Unlock()
+	refused("Start the panel")
+	g.panel.mu.Lock()
+	g.panel.down = false
+	g.panel.view.Profiles[1].Accounts = slices.DeleteFunc(g.panel.view.Profiles[1].Accounts, func(a mapAccount) bool { return a.ID == 150 })
+	g.panel.mu.Unlock()
+	refused("rm -rf " + shellQuote(second))
+	if err := os.RemoveAll(second); err != nil {
 		t.Fatal(err)
 	}
 
@@ -614,6 +641,234 @@ func TestContourRollbackKeepsALaterChangeOfHostEnv(t *testing.T) {
 	}
 	if got, want := g.read(g.hostEnv), strings.Replace(g.hostWas, "AACP_HOST=lab", "AACP_HOST=lab2", 1); got != want {
 		t.Errorf("host.env is\n%s\nwant\n%s", got, want)
+	}
+}
+
+// hooks.json of codex changed since the move stays as it is, and codex reads
+// it at the old place once shared/ moves back: the rollback wires and trusts
+// the panel's hooks there, or codex runs none of them.
+func TestContourRollbackWiresCodexAtTheOldPlace(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	if said, err := g.contour("apply", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	hooks := codexHooksFile(g.agent("codex").Shared())
+	var o map[string]any
+	if err := json.Unmarshal([]byte(g.read(hooks)), &o); err != nil {
+		t.Fatal(err)
+	}
+	o["hooks"].(map[string]any)["Stop"] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "notify-send done"}}}}
+	raw, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.write(hooks, string(raw), 0o600)
+	if err := g.do(g.in.contoursStep()); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := g.contour("rollback", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if !strings.Contains(g.read(codexHooksFile(g.codex)), "notify-send done") {
+		t.Errorf("the person's hook is gone:\n%s", g.read(codexHooksFile(g.codex)))
+	}
+	if !g.in.codexWired(g.codex) {
+		t.Errorf("codex reads the panel's hooks at %s unwired or untrusted:\n%s\n%s", g.codex,
+			g.read(codexHooksFile(g.codex)), g.read(codexConfigFile(g.codex)))
+	}
+}
+
+// The steps of apply are laid out before the contour is named, and each says
+// what it did: the wiring is headed by what it is until the name is known,
+// and the restarts name what restarted.
+func TestContourApplyStepsSayWhatTheyDo(t *testing.T) {
+	g := newContourRig(t)
+	steps, err := g.in.ContourSteps("apply", g.codex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range steps {
+		if s.Title != strings.TrimSpace(s.Title) {
+			t.Errorf("a step is headed %q", s.Title)
+		}
+	}
+	g.r.Yes = true
+	if err := Perform(g.r, steps); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{execService + " restarted", g.in.agent() + " restarted"} {
+		if !slices.Contains(g.r.Changes(), want) {
+			t.Errorf("the changes of the run %q lack %q", g.r.Changes(), want)
+		}
+	}
+}
+
+// An update rewires what the accounts of a contour share and mends a link
+// of shared/ an agent wrote by the path of an account's home, which breaks
+// for every account once that home is gone; each file it rewrote and each
+// link it mended is among the changes of the run.
+func TestAnUpdateMendsAndNamesTheContours(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	if said, err := g.contour("apply", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	a := g.agent("codex")
+	g.write(filepath.Join(a.Shared(), "packages", "app-server-daemon", "v2", "codex"), "bin", 0o700)
+	current := filepath.Join(a.Shared(), "packages", "app-server-daemon", "current")
+	if err := os.Symlink(filepath.Join(a.Account("work"), "packages", "app-server-daemon", "v2"), current); err != nil {
+		t.Fatal(err)
+	}
+	step := g.in.contoursStep()
+	if done, _ := step.Done(g.r); done {
+		t.Fatal("the contours step holds itself done with a link into the home")
+	}
+	hooks, _, _, err := UnwireCodex([]byte(g.read(codexHooksFile(a.Shared()))), nil, codexHooksFile(a.Shared()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.write(codexHooksFile(a.Shared()), string(hooks), 0o600)
+	g.r = &Run{Manifest: g.r.Manifest, Journal: g.r.Journal, Shell: g.r.Shell, Clock: g.r.Clock, Place: g.r.Place}
+	if err := g.do(step); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := os.Readlink(current); err != nil || to != "v2" {
+		t.Errorf("the link is %q, %v; want v2", to, err)
+	}
+	want := []string{codexHooksFile(a.Shared()), current}
+	if got := g.r.Changes(); !slices.Equal(got, want) {
+		t.Errorf("the changes of the run are %q, want %q", got, want)
+	}
+}
+
+// The copies the guard set aside in the contour leave the root with the
+// rollback, into the installer's backups: the root keeps nothing of the
+// contour, and the copies are not lost.
+func TestContourRollbackKeepsTheGuardsCopies(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	if said, err := g.contour("apply", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	g.write(filepath.Join(g.agent("codex").Detached("work"), "session_index.jsonl.20261203T120000Z"), "aside\n", 0o600)
+	said, err := g.contour("rollback", g.codex)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if there(filepath.Join(g.root, contourhome.Dir)) {
+		t.Errorf("the root keeps %v", tree(t, filepath.Join(g.root, contourhome.Dir)))
+	}
+	kept, _ := filepath.Glob(filepath.Join(g.in.f().InstallDir, "backups", "*", url.PathEscape(g.codex), "*", "work",
+		"session_index.jsonl.20261203T120000Z"))
+	if len(kept) != 1 || g.read(kept[0]) != "aside\n" {
+		t.Errorf("the guard's copy is kept at %q", kept)
+	}
+	if !slices.ContainsFunc(said, func(l string) bool { return strings.Contains(l, "set aside") }) {
+		t.Errorf("the rollback does not say where the copies went:\n%s", strings.Join(said, "\n"))
+	}
+}
+
+// codexDaemon puts a daemon of codex on a home, its socket linked from the
+// home as codex links it, and a codex program whose stop ends that daemon;
+// stopped says how codex was told to stop, empty while it was not.
+func (g *contourRig) codexDaemon(home string) (srv *codextest.Server, stopped func() string) {
+	g.t.Helper()
+	srv = codextest.New(g.t)
+	if err := os.MkdirAll(filepath.Dir(codex.SocketPath(home)), 0o700); err != nil {
+		g.t.Fatal(err)
+	}
+	if err := os.Symlink(srv.Socket(), codex.SocketPath(home)); err != nil {
+		g.t.Fatal(err)
+	}
+	dir := g.t.TempDir()
+	said := filepath.Join(dir, "said")
+	program := filepath.Join(dir, "codex")
+	g.write(program, "#!/bin/sh\nprintf '%s %s' \"$CODEX_HOME\" \"$*\" > "+said+".tmp && mv "+said+".tmp "+said+"\n", 0o700)
+	g.m.Vars["AACP_CODEX"] = program
+	done := make(chan struct{})
+	g.t.Cleanup(func() { close(done) })
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			if _, err := os.Stat(said); err == nil {
+				srv.Close()
+				return
+			}
+		}
+	}()
+	return srv, func() string {
+		raw, _ := os.ReadFile(said)
+		return string(raw)
+	}
+}
+
+// The daemon of a codex home lives in a unit of its own, so apply stops it
+// itself, with codex's own command under the home's CODEX_HOME, and the
+// plan says so rather than calling the daemon a session at work. A daemon
+// that holds a thread stops the move, the thread named.
+func TestContourApplyStopsTheCodexDaemon(t *testing.T) {
+	g := newContourRig(t)
+	srv, stopped := g.codexDaemon(g.codex)
+	g.write(filepath.Join(procRoot, "555", "cmdline"), "codex\x00app-server\x00daemon\x00", 0o600)
+	g.write(filepath.Join(procRoot, "555", "environ"), "CODEX_HOME="+g.codex+"\x00", 0o600)
+	g.write(filepath.Join(procRoot, "555", "comm"), "codex\n", 0o600)
+	said, err := g.contour("plan", g.codex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(said, "\n")
+	if !strings.Contains(text, "apply stops it first") || strings.Contains(text, "pid 555") {
+		t.Errorf("the plan says of the daemon:\n%s", text)
+	}
+	if err := os.RemoveAll(filepath.Join(procRoot, "555")); err != nil {
+		t.Fatal(err)
+	}
+
+	before := g.machine()
+	thread := "019a0000-0000-7000-8000-00000000abcd"
+	srv.Add(codextest.Thread{ID: thread})
+	g.r.Yes = true
+	said, err = g.contour("apply", g.codex)
+	var f *Failed
+	if !errors.As(err, &f) || !strings.Contains(f.Diagnosis, codex.SessionName(thread)) {
+		t.Fatalf("apply on a daemon with a thread gave %v\n%s", err, strings.Join(said, "\n"))
+	}
+	if got := stopped(); got != "" {
+		t.Errorf("a daemon with a thread was told to stop: %q", got)
+	}
+	if d := diff(before, g.machine()); len(d) > 0 {
+		t.Errorf("a refused move changed the home: %v", d)
+	}
+
+	srv.Unload(thread)
+	if said, err := g.contour("apply", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if got := stopped(); got != g.codex+" app-server daemon stop" {
+		t.Errorf("codex was told to stop as %q", got)
+	}
+}
+
+// rollback stops the daemon on the home of the account the same way: codex
+// would write into the home while it moves back.
+func TestContourRollbackStopsTheCodexDaemon(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	if said, err := g.contour("apply", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	home := g.agent("codex").Account("work")
+	_, stopped := g.codexDaemon(home)
+	if said, err := g.contour("rollback", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if got := stopped(); got != home+" app-server daemon stop" {
+		t.Errorf("codex was told to stop as %q", got)
 	}
 }
 

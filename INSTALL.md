@@ -718,11 +718,13 @@ migrate`.
    host.env lists it under, whether the wrapper's registry names it, the
    codex home of the contour host.env still lists — the plan of a claude home
    names it as the home to move next, or the contour's codex sessions part
-   between it and the accounts —, what restarts, and what stops the move now.
-   It changes nothing.
-2. Close the sessions on the home. The panel runs a daemon of its own on a
-   codex home: `systemctl --user stop aacpanel-exec` stops it, and apply
-   starts the executor again.
+   between it and the accounts —, what restarts, whether a codex daemon runs
+   on the home, and what stops the move now. It changes nothing.
+2. Close the sessions on the home. The daemon the panel starts on a codex
+   home runs in a unit of its own and outlives the executor: apply stops it
+   itself, `CODEX_HOME=<home> codex app-server daemon stop` with the codex the
+   install runs, and waits for it to go. A daemon that holds threads stops the
+   move, the threads named.
 3. `./install.sh contour apply <home>` — asks the name of the first account,
    the contour's name suggested; `--account <name>` answers without a
    terminal. It refuses, changing nothing, while a process names the home in
@@ -755,14 +757,23 @@ A conversation begun before the move resumes on the account: its transcript
 is the same file at the same path under the account's home.
 
 `./install.sh contour rollback <home>` moves the home back while the contour
-has no other account of the agent; with one it refuses and names it, since
-its sign-in would go with its home. It takes the account off the map, gives
+has no other account of the agent, since its sign-in would go with its home.
+It refuses and names an account the map holds, to delete on the panel's
+Accounts screen; the deletion keeps the account's home, sign-in and all, and
+the rollback names each home left so with the command that removes it, the
+codex daemon on it stopped first. With the panel down it cannot tell the two
+apart and refuses until the panel answers. It stops the codex daemon of the
+account's home as apply does, takes the account off the map, gives
 host.env and the files of `shared/` the wiring rewrote back from their copies
 — byte for byte while they hold what the move wrote; a host.env changed since
-gets the home back into its list and keeps the change —, takes the account's
-own entries back into `shared/`, renames it to the old place and restarts the
-same two. Nothing is copied either way: the conversations, the memory and the
-sign-in are the same files before, during and after the move.
+gets the home back into its list and keeps the change, and codex's hooks
+changed since keep the change and are wired and trusted for the old place —,
+takes the account's own entries back into `shared/`, renames it to the old
+place and restarts the same two. The copies the guard set aside in
+`detached/` go to `<install>/backups/contour-detached/<home>/<time>/`, out of
+`~/.aacpanel`: nothing reads them, and the root is left for `migrate
+rollback` to remove. Nothing is copied either way: the conversations, the
+memory and the sign-in are the same files before, during and after the move.
 
 ## Access from outside
 
