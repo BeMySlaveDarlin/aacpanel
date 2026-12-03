@@ -289,8 +289,9 @@ func (g *contourRig) contourLines() []string {
 	return out
 }
 
-// The plan says where the home goes, what the account keeps, what lists it
-// and what the move leaves to the registry's owner, and changes nothing.
+// The plan says where the home goes, what the account keeps, what lists it,
+// the codex home of the contour to move next, and what the move leaves to the
+// registry's owner, and changes nothing.
 func TestContourPlanChangesNothing(t *testing.T) {
 	g := newContourRig(t)
 	before := g.machine()
@@ -307,6 +308,8 @@ func TestContourPlanChangesNothing(t *testing.T) {
 		"~/.claude-work → ~/.aacpanel/contours/work/claude/shared, renamed on its file system",
 		".claude.json, .credentials.json, backups, policy-limits.json — goes to ~/.aacpanel/contours/work/claude/accounts/work",
 		"host.env AACP_CLAUDE_HOME: ~/.claude-work taken out",
+		"the codex home of contour work, ~/.codex-profiles/work, stays the host's: ./install.sh contour apply " +
+			"~/.codex-profiles/work moves it next",
 		"⚠ the wrapper's registry ~/.claude-profiles/registry names ~/.claude-work",
 		"restarted: " + execService,
 	} {
@@ -408,6 +411,33 @@ func TestContourApplyBindsOnceTheSnapshotKnowsTheMove(t *testing.T) {
 	}
 	if got := g.panel.view.Profiles[1].Bindings["claude"]; got == 0 || g.panel.stale != 0 {
 		t.Errorf("contour work is bound to %d after %d refusals left", got, g.panel.stale)
+	}
+}
+
+// The codex home of the contour is named in the plan of claude's alone, while
+// host.env lists it and the host serves codex.
+func TestContourPlanNamesTheCodexHomeOfTheContourOnce(t *testing.T) {
+	g := newContourRig(t)
+	const named = "the codex home of contour work"
+	says := func(dir string) bool {
+		t.Helper()
+		said, err := g.contour("plan", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(strings.Join(said, "\n"), named)
+	}
+	if says(g.codex) {
+		t.Error("the plan of the codex home names itself as the home to move next")
+	}
+	for _, host := range []string{
+		"AACP_CLAUDE_HOME=~/.claude:~/.claude-work\nAACP_CODEX_HOMES=" + g.other + "\n",
+		"AACP_AGENTS=claude\nAACP_CLAUDE_HOME=~/.claude:~/.claude-work\nAACP_CODEX_HOMES=" + g.codex + "\n",
+	} {
+		g.write(g.hostEnv, host, 0o644)
+		if says(g.claude) {
+			t.Errorf("over host.env\n%s\nthe plan names a codex home of the contour", host)
+		}
 	}
 }
 

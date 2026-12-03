@@ -314,6 +314,10 @@ func (in *Install) contourPlanStep(c *contourMove) *Step {
 			", and every other entry is a link to shared/ there")
 		r.Say(Note, in.short(c.Old)+" stays as a link to the home of the account: starts by hand, wrappers and links into it go on working")
 		in.sayHostPlan(r, c)
+		if codex := in.pairedCodex(c); codex != "" {
+			r.Say(Note, "the codex home of contour "+c.Contour+", "+in.short(codex)+", stays the host's: ./install.sh contour apply "+
+				in.short(codex)+" moves it next, or the contour's codex sessions part between it and the accounts")
+		}
 		r.Say(Note, "the panel wired into "+in.short(c.Of.Shared())+wiredHomes(c))
 		r.Say(Note, "restarted: "+execService+" and "+in.agent()+" (sudo), which read the host description")
 		r.Say(Note, "the map: the account of "+c.Agent+" in contour "+c.Contour+", bound at the contour, once the panel answers")
@@ -338,6 +342,39 @@ func defaultHome(key, home string) string {
 		return filepath.Join(home, ".codex")
 	}
 	return contours.DefaultConfig(home)
+}
+
+// pairedCodex is the codex home host.env lists that pairs with the claude home
+// of the move, by the names the host pairs them by — the account's, as the
+// registry or the directory names it, and the one the installer gives the
+// contour on the map — or the contour's own name on the map; none for a codex
+// home, or on a host that does not serve codex.
+func (in *Install) pairedCodex(c *contourMove) string {
+	if c.Agent != "claude" {
+		return ""
+	}
+	raw, _ := in.M.ReadFile(in.hostEnvPath())
+	host := hostcfg.Parse(raw)
+	if agents := strings.TrimSpace(host[contours.AgentsEnv]); agents != "" && !slices.Contains(split(strings.ReplaceAll(agents, " ", "")), "codex") {
+		return ""
+	}
+	home := in.home()
+	names := []string{strings.TrimLeft(filepath.Base(c.Old), "."), contours.SuggestedName(c.Old, home), c.Contour}
+	if c.Registry != "" {
+		if reg, err := in.M.ReadFile(c.Registry); err == nil {
+			for _, r := range contours.ParseRegistry(reg, home) {
+				if filepath.Clean(r.Config) == c.Old {
+					names = append(names, r.Profile)
+				}
+			}
+		}
+	}
+	for _, dir := range homeList(host[contours.CodexHomesEnv], home) {
+		if slices.Contains(names, contours.NameOfCodexHome(dir)) {
+			return dir
+		}
+	}
+	return ""
 }
 
 // sayHostPlan says what the move does to what lists the home.

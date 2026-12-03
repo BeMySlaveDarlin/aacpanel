@@ -715,8 +715,11 @@ migrate`.
    the map's contour of it when the panel answers; where it goes; what the
    first account keeps of its own — claude's sign-in, `.claude.json`, its
    policies and `backups/`, codex's `auth.json` and the daemon's socket; what
-   host.env lists it under, whether the wrapper's registry names it, what
-   restarts, and what stops the move now. It changes nothing.
+   host.env lists it under, whether the wrapper's registry names it, the
+   codex home of the contour host.env still lists — the plan of a claude home
+   names it as the home to move next, or the contour's codex sessions part
+   between it and the accounts —, what restarts, and what stops the move now.
+   It changes nothing.
 2. Close the sessions on the home. The panel runs a daemon of its own on a
    codex home: `systemctl --user stop aacpanel-exec` stops it, and apply
    starts the executor again.
