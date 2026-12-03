@@ -17,6 +17,7 @@ import { useState } from "preact/hooks";
 import { html } from "/src/html.js";
 import { EditLayer } from "/src/screens/profiles/forms.js";
 import { setLayout } from "/src/accounts.js";
+import { setAgents } from "/src/actions/registry.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
@@ -198,6 +199,14 @@ window.done = (async () => {
     await press(option("claude", "evirma-1"));
     out.projectSent = newer(from);
     out.projectAfter = binds();
+
+    // A host that serves codex alone offers no other agent for a new account.
+    setAgents(["codex"]);
+    profiles = fresh();
+    await show("contour", () => root.querySelector(".acadd"));
+    await press(root.querySelector(".acadd"));
+    out.codexAlone = all(".acform .pzopt").map((b) => `${text(b)}=${b.getAttribute("aria-pressed")}`);
+    setAgents(null);
 
     // On a root of another layout the pages read as they would with no account.
     setLayout({ host: { layout: 0 } });

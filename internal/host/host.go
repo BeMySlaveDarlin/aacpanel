@@ -286,6 +286,25 @@ type ContourState struct {
 	Moved bool
 }
 
+// Agents are the agents the install chose for the host to serve, and whether
+// the snapshot names them at all: one that names none — an install made before
+// the choice — serves every agent.
+func (h *Reader) Agents() ([]string, bool) {
+	payload, err := h.JSON()
+	if err != nil {
+		return nil, false
+	}
+	var snapshot struct {
+		Host struct {
+			Agents *[]string `json:"agents"`
+		} `json:"host"`
+	}
+	if json.Unmarshal(payload, &snapshot) != nil || snapshot.Host.Agents == nil {
+		return nil, false
+	}
+	return *snapshot.Host.Agents, true
+}
+
 // Contours returns the host contours from the agent snapshot, in snapshot order.
 func (h *Reader) Contours() []ContourState {
 	payload, err := h.JSON()

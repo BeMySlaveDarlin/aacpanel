@@ -31,6 +31,12 @@ export function setAgents(list) {
     servedAgents = Array.isArray(list) ? list : null;
 }
 
+// serves tells whether the host serves the agent: a screen offers no start
+// and no account of one the install left out.
+export function serves(agent) {
+    return !servedAgents || servedAgents.includes(agent);
+}
+
 export function completionSources() {
     return { profiles: profileMap, sessions: liveSessions };
 }
@@ -62,7 +68,7 @@ const AGENTS = [["claude", "Claude Code"], ["codex", "Codex"]];
 // does not serve is not offered at all, and a project of such an agent starts
 // the one it serves: left to the map, the start would be refused.
 function agentChoice(target, params) {
-    const offered = AGENTS.filter(([value]) => !servedAgents || servedAgents.includes(value));
+    const offered = AGENTS.filter(([value]) => serves(value));
     if (offered.length === 0) return null;
     const found = onTheMap(params && params.project);
     const mapped = found && found.project.agent === "codex" ? "codex" : "claude";

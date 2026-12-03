@@ -282,7 +282,8 @@ def runs(calls, contour, until=0):
     call ran, within the window after it or while it was still out. A call
     that never came back is out until `until`, in milliseconds: now for a
     live session, its last word for one that is over. A contour with no codex
-    home of its own runs codex in the home codex takes when none is named.
+    home of its own runs codex in the home codex takes when none is named, on
+    a host that serves codex: one that does not has no codex home at all.
     Each run says its thread, its rollout, when it was made and last written,
     its model and role, and what the session called the call that started it.
     A call that resumes a thread makes none, and none is put down to it: the
@@ -291,7 +292,7 @@ def runs(calls, contour, until=0):
     and it is not read.
     """
     home = None
-    if contour:
+    if contour and contours.served("codex"):
         home = dict(contours.listed_codex_homes()).get(contour) or os.path.expanduser(contours.CODEX_HOME)
     starts = sorted((c for c in calls if c.get("at") and not c.get("resume")), key=lambda c: c["at"])
     if not home or not starts:

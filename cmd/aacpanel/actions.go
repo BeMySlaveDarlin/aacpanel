@@ -220,6 +220,10 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	// the thread keeps its own launch settings and the contour of its home.
 	codexResume := req.Kind == action.SessionResume && body.Params["agent"] == action.ResumeCodex
 	if codexResume {
+		if err := s.serves(schema.AgentCodex); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		req.Agent = action.ResumeCodex
 		req.Resume, _ = body.Params["session"].(string)
 		req.Contour, _ = body.Params["contour"].(string)
@@ -630,6 +634,9 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			want, found, err = s.projectIn(r.Context(), dir)
 		default:
 			want, found, err = s.launchProject(r.Context(), body.Params, cwd, req.Target)
+		}
+		if err == nil {
+			err = s.serves(startOf(agent, want))
 		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)

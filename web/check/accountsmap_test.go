@@ -43,6 +43,7 @@ func TestTheAccountsOnTheMap(t *testing.T) {
 			Sent  []string
 			Sheet bool
 		}
+		CodexAlone                                         []string
 		AddSheet, Refused                                  string
 		GroupBinds, GroupAfter, ProjectBinds, ProjectAfter []accountBind
 		Flat                                               map[string]struct {
@@ -94,6 +95,10 @@ func TestTheAccountsOnTheMap(t *testing.T) {
 		t.Errorf("binding the project sent %v", got.ProjectSent)
 	}
 	checkBinds(t, "the project after", got.ProjectAfter, "evirma-1", "bound here, over evirma-2 of the group parsers", "inherit", inheritsNothing)
+
+	if !slices.Equal(got.CodexAlone, []string{"Codex=true"}) {
+		t.Errorf("on a host serving codex alone a new account offers %v", got.CodexAlone)
+	}
 
 	for _, page := range []string{"contour", "group", "project"} {
 		flat, ok := got.Flat[page]

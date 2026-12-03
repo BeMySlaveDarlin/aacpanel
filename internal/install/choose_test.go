@@ -265,6 +265,33 @@ func TestCodexLeftOutIsTakenOff(t *testing.T) {
 	}
 }
 
+// TestTheAgentsHostEnvNamesAreSuggested: over an install that named its
+// agents, those are suggested, whatever of them is wired now — codex chosen
+// with nothing of it in its homes stays in, and codex wired but left out of
+// the list stays out. An install made before the choice is read by what it
+// wired.
+func TestTheAgentsHostEnvNamesAreSuggested(t *testing.T) {
+	g := newRig(t, answer("--agents", "claude,codex"))
+	wired, _, err := Wire([]byte("{}"), g.in.wiring())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.write(filepath.Join(g.home, ".claude", "settings.json"), string(wired), 0o600)
+	g.in.S.Facts.Mode = Upgrade
+	suggests := func(host map[string]string, want string) {
+		t.Helper()
+		g.in.S.was.host = host
+		if q := g.in.S.agentsQuestion(); q.Default != want || q.source != "the earlier install" {
+			t.Errorf("over host.env of %v the agents suggested are %q from %q, meant %q", host, q.Default, q.source, want)
+		}
+	}
+	suggests(map[string]string{contours.AgentsEnv: "claude,codex"}, "claude,codex")
+	suggests(map[string]string{contours.AgentsEnv: " "}, "claude")
+	codex := g.codexWired()
+	suggests(map[string]string{contours.CodexHomesEnv: codex, contours.AgentsEnv: "claude"}, "claude")
+	suggests(map[string]string{contours.CodexHomesEnv: codex}, "claude,codex")
+}
+
 // TestHostEnvNamesTheAgentsOfTheRun: host.env names the agents a run serves,
 // for the host to offer those alone, and a run that takes codex off takes it
 // out of the list. The key of codex's homes stays for a run that chooses it

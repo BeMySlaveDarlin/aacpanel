@@ -14,6 +14,7 @@ import test_barrier  # noqa: E402,F401
 import archive  # noqa: E402
 import asked  # noqa: E402
 import chat  # noqa: E402
+import contours  # noqa: E402
 import ctx  # noqa: E402
 import held  # noqa: E402
 import notes  # noqa: E402
@@ -457,6 +458,15 @@ class CodexReleases(unittest.TestCase):
         self.keep("work.json", work)
         self.keep("personal.json", personal)
         self.assertEqual(held.codex_releases(), [personal, work])
+
+    def test_a_host_that_does_not_serve_codex_has_no_release(self):
+        self.keep("personal.json", {"at": 1791548000, "contour": "personal", "codexHome": "/home/u/.codex",
+                                    "release": "0.162.1", "reference": "0.162.1"})
+        old = os.environ.get(contours.AGENTS_ENV)
+        self.addCleanup(lambda: os.environ.pop(contours.AGENTS_ENV, None) if old is None
+                        else os.environ.__setitem__(contours.AGENTS_ENV, old))
+        os.environ[contours.AGENTS_ENV] = "claude"
+        self.assertEqual(held.codex_releases(), [], "the file an executor kept before codex was taken off")
 
     def test_a_file_that_does_not_read_or_names_no_contour_is_passed_by(self):
         self.keep("broken.json", "{not json")

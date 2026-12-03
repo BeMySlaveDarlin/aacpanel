@@ -256,6 +256,16 @@ class Linking(Runs):
                          "codex started without a home of the contour writes to ~/.codex, and the "
                          "directory still keeps the threads of others away")
 
+    def test_a_host_that_does_not_serve_codex_takes_no_run_from_the_default_home(self):
+        lab = os.path.join(self.root, ".claude-profiles", "lab")
+        os.makedirs(os.path.join(lab, "projects"))
+        put_env(self, contours.HOME_ENV, os.pathsep.join([contours.HOME, self.config, lab]))
+        put_env(self, contours.AGENTS_ENV, "claude")
+        self.transcript = os.path.join(lab, "projects", "-srv-app", f"{SESSION}.jsonl")
+        self.converse(bash("toolu_1", 10, run_in_background=True))
+        self.made(X, 12, home=self.personal)
+        self.assertEqual(self.agents(), [], "~/.codex is no home of a host that does not serve codex")
+
     def test_a_run_a_subagent_of_the_session_started_is_the_sessions(self):
         self.converse()
         folder = os.path.join(self.transcript[:-len(".jsonl")], "subagents")

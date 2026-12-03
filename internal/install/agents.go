@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"aacpanel/internal/contours"
 	"aacpanel/internal/hook"
 )
 
@@ -123,10 +124,14 @@ func agentNamed(name string) (agent, bool) {
 // ---- the agents a run serves ----
 
 // agentsQuestion asks which agents the panel runs. The suggestion is what
-// an earlier install wired, else what the machine has, and an agent a flag
-// of its own names; nothing suggested leaves the question to a person. An
-// agent the manifest holds lines of counts as wired whatever its files say
-// now: leaving it out takes it off, and only the person does that.
+// an earlier install chose — the agents host.env names — else what it wired,
+// else what the machine has, and an agent a flag of its own names; nothing
+// suggested leaves the question to a person. The choice host.env keeps
+// stands whatever the homes hold now: an agent chosen with nothing of it
+// wired yet, or one whose last home moved into a working contour, stays in,
+// and leaving it out takes it off, which only the person does. An install
+// made before the choice is read by what it wired, an agent the manifest
+// holds lines of counting as wired whatever its files say now.
 func (s *Survey) agentsQuestion() Question {
 	var names []string
 	for _, a := range agents {
@@ -139,9 +144,14 @@ func (s *Survey) agentsQuestion() Question {
 	}
 	var wired []string
 	if s.Earlier() {
+		chosen, named := s.before(HostEnvFile, contours.AgentsEnv)
+		named = named && strings.TrimSpace(chosen) != ""
 		recorded := s.recorded()
 		for _, a := range agents {
-			if a.wired(s) || slices.ContainsFunc(recorded, a.owns) {
+			switch {
+			case named && slices.Contains(split(strings.ReplaceAll(chosen, " ", "")), a.name()):
+				wired = append(wired, a.name())
+			case !named && (a.wired(s) || slices.ContainsFunc(recorded, a.owns)):
 				wired = append(wired, a.name())
 			}
 		}

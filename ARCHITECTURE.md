@@ -3316,8 +3316,11 @@ first (`contours.Serves`, `agent/contours.py` `served`, one table of cases for
 both): an agent left out has no contour or home — no claude contour,
 `~/.claude` included, no codex home, `~/.codex` included, so no daemon the
 executor links — and the executor starts and resumes none of its sessions and
-makes none of its accounts. The snapshot names the agents, and New offers
-those alone. A claude contour carries the codex home paired with it in the
+makes none of its accounts. The snapshot names the agents: the service
+refuses a start of another before the executor is asked, and New and the form
+of a new account offer those alone. The releases of the codex daemons and the
+runs of `codex exec` the collector reads go with codex: a host that does not
+serve it has none, whatever an executor kept before. A claude contour carries the codex home paired with it in the
 snapshot, and a codex home no claude contour carries stands with its home
 alone: with claude left out, every one.
 The keys of the agent's homes stay in host.env for a run that chooses it

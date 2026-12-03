@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -513,6 +514,33 @@ func homeless(want *action.Project, found mapProject) error {
 	return fmt.Errorf("project %q cannot be opened: contour %s has no configuration directory of its own, and no "+
 		"%s account of it is bound to the project — add one to the contour and bind it", found.project.Name,
 		found.profile.Name, agent)
+}
+
+// serves refuses a start of an agent the host does not serve, as its snapshot
+// names the agents the install chose, before the executor is asked: it would
+// refuse the start itself. A snapshot that names none serves every agent.
+func (s *Server) serves(agent string) error {
+	if s.host == nil {
+		return nil
+	}
+	if agents, named := s.host.Agents(); named && !slices.Contains(agents, agent) {
+		return fmt.Errorf("%s is not among the agents this host serves — %s leaves it out — so the panel starts no "+
+			"session of it; ./install.sh serves it again once it is chosen there", agent, contours.AgentsEnv)
+	}
+	return nil
+}
+
+// startOf is the agent a session.open or a resume of a conversation starts:
+// the one New asks for, else the one the project's launch says — claude's for
+// a resume — and claude for a session the map does not hold.
+func startOf(agent string, want *action.Project) string {
+	if agent != "" {
+		return agent
+	}
+	if want != nil {
+		return action.LaunchAgent(want.Launch)
+	}
+	return schema.AgentClaude
 }
 
 // wokenOn puts a conversation the panel put to sleep back on the home it ran

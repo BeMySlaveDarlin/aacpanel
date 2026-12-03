@@ -942,8 +942,10 @@ answer; or change only how the panel is reached. Its answers come from the
 
 **Agents** — asked first.
 - *Which agents do you use?* — claude, codex, agy, or several, and at least
-  one: the ones found on the machine checked, and over an earlier install the
-  ones it wired, the settings of a claude account carrying the panel's hooks, a
+  one: the ones found on the machine checked, over an earlier install the ones
+  it chose, as `AACP_AGENTS` of `host.env` names them, whatever of them is
+  wired now, and over one made before that choice the ones it wired, the
+  settings of a claude account carrying the panel's hooks, a
   codex home of `host.env` carrying its hooks or its server, or an agy profile
   of `host.env` carrying its server, its rules or its hooks. A flag of an agent's own questions —
   `--claude`, `--account`, `--codex`, `--codex-home`, `--agy`, `--agy-home` and the like —
@@ -1196,7 +1198,8 @@ takes them — names, not paths, so not by `:` — and the installer writes it o
 every run. The executor and the collector list the contours and homes of those
 agents alone: one left out has no claude contour, `~/.claude` included, no
 codex home, `~/.codex` included, and no daemon; no session of it starts or
-resumes, no account of it is made, and the sheet of New does not offer it.
+resumes — the panel refuses it before the executor is asked — no account of it
+is made, and neither the sheet of New nor the form of a new account offers it.
 Its own keys stay, for a run that chooses it again. Unset or empty, every
 agent is served, as before the installer wrote the key. The executor and the
 collector read it, each at its start.

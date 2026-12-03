@@ -7,6 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { useAction } from "../../actions/gate.js";
+import { serves } from "../../actions/registry.js";
 import { PERSONAL } from "../../contour.js";
 import { ACCOUNT_AGENTS, agentLabel, inherited, nameProblem, peersOf, poolProblem } from "../../accounts.js";
 
@@ -44,18 +45,28 @@ export function ContourAccounts({ contour, onDone }) {
     `;
 }
 
-// AddAccount is the form of a new account: its agent, its name — the name of
-// its home, by the host's rule, checked before it goes — and its pool. What
-// the host refuses comes back in its own words.
+// AddAccount is the form of a new account: its agent, one the host serves —
+// the host makes no account of an agent its install left out — its name, the
+// name of its home by the host's rule, checked before it goes, and its pool.
+// What the host refuses comes back in its own words.
 function AddAccount({ contour, onDone, onCancel }) {
     const run = useAction();
-    const [agent, setAgent] = useState(ACCOUNT_AGENTS[0].id);
+    const agents = ACCOUNT_AGENTS.filter((a) => serves(a.id));
+    const [agent, setAgent] = useState(agents.length > 0 ? agents[0].id : "");
     const [name, setName] = useState("");
     const [pool, setPool] = useState("");
     const [tried, setTried] = useState(false);
     const [refused, setRefused] = useState("");
     const [busy, setBusy] = useState(false);
-    const label = ACCOUNT_AGENTS.find((a) => a.id === agent).label;
+    if (agents.length === 0) {
+        return html`
+            <div class="acform">
+                <p class="pfhelp">this host serves no agent that keeps accounts</p>
+                <div class="btnrow"><button class="btn" type="button" onClick=${onCancel}>Cancel</button></div>
+            </div>
+        `;
+    }
+    const label = agents.find((a) => a.id === agent).label;
     const why = nameProblem(name) || poolProblem(pool);
 
     const add = async () => {
@@ -77,7 +88,7 @@ function AddAccount({ contour, onDone, onCancel }) {
             <div class="pffield">
                 <span class="pflabel">Agent</span>
                 <div class="pzopts" role="group" aria-label="agent">
-                    ${ACCOUNT_AGENTS.map((a) => html`
+                    ${agents.map((a) => html`
                         <button key=${a.id} class="pzopt" type="button" aria-pressed=${a.id === agent ? "true" : "false"}
                                 onClick=${() => setAgent(a.id)}>${a.label}</button>
                     `)}

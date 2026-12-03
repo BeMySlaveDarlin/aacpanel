@@ -123,8 +123,11 @@ def codex_releases():
     executor knows from the reference it was built with: the service says
     once a release that the two differ. The file outlives the executor and a
     restart of the machine, since a daemon down or not dialled yet last ran
-    what it says.
+    what it says. It outlives the choice that took codex off as well: a host
+    that does not serve codex has none.
     """
+    if not contours.served("codex"):
+        return []
     return by_contour(os.path.join(kept_dir(), "codex-release"))
 
 
