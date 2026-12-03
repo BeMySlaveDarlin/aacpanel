@@ -2,12 +2,16 @@ package hook
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"aacpanel/internal/question"
 )
 
 func TestTurnReadsTheFinalTextAndBlocksQuestionsBeforeManualActions(t *testing.T) {
@@ -209,6 +213,118 @@ func TestTurnUsesStopTextBeforeTheTranscriptCatchesUp(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The forms the conversation already put to the person travel with the turn,
+// newest first and with the answers they came back with, so that a report of
+// them is not taken for a new question; a subagent's form is not the
+// conversation's.
+func TestTurnSendsTheQuestionsItsFormsAlreadyAsked(t *testing.T) {
+	dir, proc, config := inPlace(t)
+	t.Setenv(CodexHomeEnv, "")
+	t.Setenv(HeldEnv, "")
+	t.Setenv(PIDEnv, "42")
+	fakeProcess(t, proc, 42, 1, "71", []string{"claude", "--name", "work"})
+	const conversation = "11111111-1111-4111-8111-111111111111"
+	writeJSON(t, filepath.Join(config, "sessions", "42.json"), map[string]any{"pid": 42, "procStart": "71", "sessionId": conversation, "name": "work"})
+	const final = "Merging waits for your word. Shall I go on?"
+	record := func(v map[string]any) string { return string(mustJSON(t, v)) + "\n" }
+	prompt := func(text string) string {
+		return record(map[string]any{"type": "user", "message": map[string]any{"content": text}})
+	}
+	form := func(id string, sidechain bool, questions ...string) string {
+		var items []any
+		for _, q := range questions {
+			items = append(items, map[string]any{"question": q, "header": "Ask", "multiSelect": false, "options": []any{map[string]any{"label": "Yes", "description": ""}}})
+		}
+		return record(map[string]any{"type": "assistant", "uuid": id + "-call", "isSidechain": sidechain, "message": map[string]any{"content": []any{
+			map[string]any{"type": "text", "text": "Asking."},
+			map[string]any{"type": "tool_use", "id": id, "name": "AskUserQuestion", "input": map[string]any{"questions": items}},
+		}}})
+	}
+	answered := func(id string, answers map[string]any) string {
+		return record(map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": id, "content": "Your questions have been answered."},
+		}}, "toolUseResult": map[string]any{"questions": []any{}, "answers": answers}})
+	}
+	declined := func(id string) string {
+		return record(map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": id, "is_error": true, "content": "The person put the question away."},
+		}}, "toolUseResult": "Error: The person put the question away."})
+	}
+	last := record(map[string]any{"type": "assistant", "uuid": "33333333-3333-4333-8333-333333333333", "message": map[string]any{"content": final}})
+	var many string
+	var newest []string
+	for i := range question.AskedMax + 2 {
+		q := fmt.Sprintf("Question %d?", i+1)
+		many += form(fmt.Sprintf("toolu_many%d", i), false, q) + answered(fmt.Sprintf("toolu_many%d", i), map[string]any{q: fmt.Sprintf("Answer %d", i+1)})
+		newest = append([]string{"[Ask] " + q + " — answer: " + fmt.Sprintf("Answer %d", i+1)}, newest...)
+	}
+	// A long question sets the scene first and asks last: both ends travel.
+	long, reply := strings.Repeat("The branch holds twenty commits of the epic. ", 6)+"When and how much of it should ship?", strings.Repeat("The second one ", 10)
+	var received []turnBody
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body turnBody
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Text != final {
+			t.Errorf("turn payload: %+v", body)
+		}
+		received = append(received, body)
+		_, _ = w.Write([]byte(`{"block":false}`))
+	}))
+	defer service.Close()
+	t.Setenv("AACP_PANEL_URL", service.URL)
+	path := filepath.Join(dir, "transcript.jsonl")
+	for _, tc := range []struct {
+		name, transcript string
+		want             []string
+	}{
+		{name: "no forms", transcript: prompt("go") + last},
+		{name: "answered, open, declined and a subagent's", transcript: prompt("go") +
+			form("toolu_merge", false, "Merge the branch  into main?") + answered("toolu_merge", map[string]any{"Merge the branch  into main?": "Later"}) +
+			form("toolu_pair", false, "Which executor?", "Keep the old screen?") + answered("toolu_pair", map[string]any{"Which executor?": "Claude helper"}) +
+			form("toolu_landing", false, "Publish the landing?") + declined("toolu_landing") +
+			form("toolu_agent", true, "Agent question?") + answered("toolu_agent", map[string]any{"Agent question?": "Agent answer"}) +
+			prompt("go on") + form("toolu_rename", false, "Rename the task?") + answered("toolu_rename", map[string]any{"Rename the task?": "Yes"}) + last,
+			want: []string{
+				"[Ask] Rename the task? — answer: Yes",
+				"[Ask] Publish the landing?",
+				"[Ask] Which executor? — answer: Claude helper",
+				"[Ask] Keep the old screen?",
+				"[Ask] Merge the branch into main? — answer: Later",
+			}},
+		{name: "the newest few", transcript: prompt("go") + many + last, want: newest[:question.AskedMax]},
+		{name: "long lines", transcript: prompt("go") + form("toolu_long", false, long) + answered("toolu_long", map[string]any{long: reply}) + last,
+			want: []string{"[Ask] " + long[:50] + " … " + long[len(long)-72:] + " — answer: " + question.Line(reply, 48)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeFile(t, path, tc.transcript)
+			before := len(received)
+			payload := map[string]any{"hook_event_name": "Stop", "session_id": conversation, "transcript_path": path, "last_assistant_message": final}
+			if code, out, errs := run(t, []string{"turn"}, string(mustJSON(t, payload))); code != 0 || errs != "" || out != "" {
+				t.Fatalf("hook exit %d, stdout %q, stderr %q", code, out, errs)
+			}
+			if len(received) != before+1 {
+				t.Fatalf("the turn was not reviewed: calls %d", len(received)-before)
+			}
+			got := received[before].Asked
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("asked:\n%q\nwant:\n%q", got, tc.want)
+			}
+			for _, line := range got {
+				if n := len([]rune(line)); n > question.AskedLine {
+					t.Fatalf("a line of %d characters: %q", n, line)
+				}
+			}
+		})
+	}
+}
+
+type turnBody struct {
+	Conversation string   `json:"conversation"`
+	Session      string   `json:"session"`
+	Message      string   `json:"message"`
+	Text         string   `json:"text"`
+	Asked        []string `json:"asked"`
 }
 
 func mustJSON(t *testing.T, v any) []byte {

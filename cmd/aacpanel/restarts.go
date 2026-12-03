@@ -102,6 +102,20 @@ type restartSession struct {
 	LimitKnown    *bool           `json:"limitKnown"`
 	Work          json.RawMessage `json:"work"`
 	Pause         *pauseAlarm     `json:"pauseAlarm"`
+	LimitHit      *struct {
+		At string `json:"at"`
+	} `json:"limitHit"`
+}
+
+// refusedSince tells whether the subscription refused the session's last
+// answer after t: until its limit window starts over, the session answers
+// every message with the limit and can neither save nor say it is ready.
+func (s restartSession) refusedSince(t time.Time) bool {
+	if s.LimitHit == nil {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, s.LimitHit.At)
+	return err == nil && at.After(t)
 }
 
 func (s restartSession) idle() bool {
@@ -144,8 +158,6 @@ func nextRestart(c store.RestartCycle, s restartSession, snapshotAt, now time.Ti
 		}
 		return restartStep{}
 	}
-	busy, work := session.BackgroundWork(s.Work)
-	readyIdle := c.ReadyAt != nil && snapshotAt.After(*c.ReadyAt) && s.idle()
 	finish := action.SessionRestart
 	if c.Finish == store.PrepareClose {
 		finish = action.SessionClose
@@ -153,6 +165,13 @@ func nextRestart(c store.RestartCycle, s restartSession, snapshotAt, now time.Ti
 	if c.Finish == store.PrepareFinalize {
 		finish = action.SessionReady
 	}
+	// A session that answered the command with its limit will not save
+	// before the window starts over: the grace would only hold the restart.
+	if c.Finish != store.PrepareFinalize && s.refusedSince(c.CommandAt) {
+		return restartStep{Kind: finish, Text: c.Intent, Anyway: true}
+	}
+	busy, work := session.BackgroundWork(s.Work)
+	readyIdle := c.ReadyAt != nil && snapshotAt.After(*c.ReadyAt) && s.idle()
 	if readyIdle && !busy {
 		return restartStep{Kind: finish, Text: c.Intent}
 	}

@@ -239,7 +239,10 @@ The opening message travels in a `panel-message` tag and the feed draws it as a 
 A turn ending without readiness gets one reminder. Readiness followed by idle
 with running work gets one reminder naming that work. Five minutes after the
 reminder, an unmet condition permits a forced fresh restart, including stopping
-an unfinished turn and its background work. A failed action is logged and
+an unfinished turn and its background work. A session whose answer after the
+command is the subscription's limit cannot save until its window starts over,
+so a restart or close goes ahead at once, without the reminder and the five
+minutes; a wrap-up keeps waiting. A failed action is logged and
 journaled and is retried no sooner than five minutes later, with at most three
 restart or recovery attempts. If the old conversation disappeared during an
 attempt, the cycle opens its project again and sends the saved readiness intent.
@@ -773,7 +776,12 @@ a NUL separator and the trimmed text. The hook does not wait for the transcript
 write: stream callbacks can precede it. A shared cheap filter admits a question
 mark outside code and links, request words in the
 last eight hundred characters, or a code fence in the last twelve hundred.
-Haiku runs in the session's contour with no conversation, tools or MCP. The
+Haiku runs in the session's contour with no conversation, tools or MCP. With
+the text goes what the agent already asked through AskUserQuestion, read from
+the transcript: at most eight questions, newest first, each named by its
+form's header and both ends of its text, since a form often asks last, and
+with its answer when it has one, so a retelling of a form, a report of its answer or waiting
+on it is not taken for a new question. The
 claim keyed by conversation and message prevents a second paid call. The hook
 holds the stop for a confirmed question to the person and requires
 AskUserQuestion. A question takes priority over a manual action in the same
@@ -3911,8 +3919,18 @@ under the project's session name unless one is given; a live session of that nam
 project holds is refused rather than looked up by the name, since the panel
 would know neither the account to open it in nor its launch parameters, and
 the answer names the contour, so the session can tell its person which account
-the new one spends. The calling session names itself, and the new one is shown
-as its child while the caller is a live or sleeping session. With
+the new one spends. A model and an effort the call gives lie over the launch
+for that start alone, read for the agent it names or else the map's: claude's
+are held to what the map holds its own values to, and the sandbox and the
+writable roots are codex's alone. Claude's are kept under the session's name in
+`session_starts`, since the name is what a restart keeps while the
+conversation changes, and a session in tmux names no conversation at its
+start: a restart, the context cycle's reopening, a move between tmux and the
+stream, a wake and a revive lay them over the map again, and a model or an
+effort picked in the session since lies over them on a move. A new session
+under the name, or a resume someone asks for, drops them. The
+calling session names itself, and the new one is shown as its child while the
+caller is a live or sleeping session. With
 `resume` it asks for `session.resume` of a closed claude conversation instead:
 the conversation goes on where it ran, with the launch of the map, under the name it ran under
 unless one is given and under the caller by the same rule — so a session that

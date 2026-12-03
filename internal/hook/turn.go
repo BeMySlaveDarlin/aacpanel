@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,7 +47,14 @@ func turn(_ string, payload []byte, _ time.Time) Reply {
 	if name == "" {
 		return Reply{}
 	}
-	body, err := json.Marshal(map[string]string{"conversation": id, "session": name, "message": message, "text": text})
+	path, _ := p["transcript_path"].(string)
+	body, err := json.Marshal(struct {
+		Conversation string   `json:"conversation"`
+		Session      string   `json:"session"`
+		Message      string   `json:"message"`
+		Text         string   `json:"text"`
+		Asked        []string `json:"asked,omitempty"`
+	}{id, name, message, text, askedBefore(path)})
 	if err != nil {
 		return Reply{}
 	}
@@ -107,6 +115,83 @@ func stopAgentText(p map[string]any) (string, string) {
 	sum[6] = sum[6]&0x0f | 0x80
 	sum[8] = sum[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16]), text
+}
+
+// askedBefore are the questions this conversation's agent already put to the
+// person through AskUserQuestion, newest first, each with the person's answer
+// when the form came back with one: without them the classifier takes a
+// retelling of a form, a report of its answer or waiting on it for a new
+// question. The answers lie in the result record, which follows its call and
+// so is read first from the end.
+func askedBefore(path string) []string {
+	answers := map[string]map[string]any{}
+	var asked []string
+	for record := range newestFirst(path) {
+		blocks, _ := contentOf(record).([]any)
+		if record["type"] == "user" {
+			result, _ := record["toolUseResult"].(map[string]any)
+			given, _ := result["answers"].(map[string]any)
+			for _, b := range blocks {
+				block, _ := b.(map[string]any)
+				if id, _ := block["tool_use_id"].(string); block["type"] == "tool_result" && id != "" && given != nil {
+					answers[id] = given
+				}
+			}
+			continue
+		}
+		if record["type"] != "assistant" {
+			continue
+		}
+		for _, b := range blocks {
+			block, _ := b.(map[string]any)
+			if block["type"] != "tool_use" || block["name"] != "AskUserQuestion" {
+				continue
+			}
+			id, _ := block["id"].(string)
+			input, _ := block["input"].(map[string]any)
+			questions, _ := input["questions"].([]any)
+			for _, q := range questions {
+				item, _ := q.(map[string]any)
+				text, _ := item["question"].(string)
+				header, _ := item["header"].(string)
+				line := askedLine(header, text)
+				if line == "" {
+					continue
+				}
+				answer, _ := answers[id][text].(string)
+				if answer = question.Line(answer, 48); answer != "" {
+					line += " — answer: " + answer
+				}
+				if asked = append(asked, line); len(asked) == question.AskedMax {
+					return asked
+				}
+			}
+		}
+	}
+	return asked
+}
+
+// askedHead and askedTail are how much of a long question of a form travels
+// from each end. A form often sets the scene first and asks last, so a cut
+// from the start alone keeps the scene and loses the question; with the
+// header, the cut ends and the answer the line stays within question.AskedLine.
+const (
+	askedHead = 50
+	askedTail = 72
+)
+
+// askedLine names a question of a form by its header, the topic the agent
+// gave it, and both ends of its text.
+func askedLine(header, text string) string {
+	words := []rune(strings.Join(strings.Fields(text), " "))
+	if len(words) > askedHead+askedTail+3 {
+		words = slices.Concat(words[:askedHead], []rune(" … "), words[len(words)-askedTail:])
+	}
+	line := strings.TrimSpace(string(words))
+	if topic := question.Line(header, 12); topic != "" && line != "" {
+		line = "[" + topic + "] " + line
+	}
+	return line
 }
 
 func lastAgentText(path string) (string, string) {

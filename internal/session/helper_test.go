@@ -35,7 +35,7 @@ func TestTheHelperToolsCarryTheCallerAndOneStartOptions(t *testing.T) {
 		`{"dir":"/srv/proj","agent":"codex","effort":"mystery"}`:          "effort",
 		`{"dir":"/srv/proj","agent":"codex","sandbox":"full"}`:            "sandbox",
 		`{"dir":"/srv/proj","agent":"codex","writableRoots":["~/cache"]}`: "absolute",
-		`{"dir":"/srv/proj","agent":"claude","model":"gpt-test"}`:         "Codex options",
+		`{"dir":"/srv/proj","agent":"claude","model":"gpt-test"}`:         "neither an alias nor a model id",
 		`{"dir":"/srv/proj","message":"a task"}`:                          "not the tool's",
 	} {
 		said, failed := Open(h).Call(t.Context(), boundAs("lead", mine), []byte(args))
@@ -45,5 +45,48 @@ func TestTheHelperToolsCarryTheCallerAndOneStartOptions(t *testing.T) {
 	}
 	if len(p.calls()) != 2 {
 		t.Fatal("invalid options reached the panel")
+	}
+}
+
+// Claude takes a model and an effort for one start, held to the map's rule for
+// them, and none of codex's sandbox: the tool refuses what claude would not
+// take when the call names claude. A call that names no agent leaves the
+// choice to the panel, which knows the project's agent, and the options go on
+// as they were given.
+func TestTheOpenToolChecksStartOptionsForTheAgentItNames(t *testing.T) {
+	p, url := startPanel(t, http.StatusOK, `{"ok":true,"detail":"session lab started","contour":"work"}`)
+	h := hostWith(t, "", url)
+	said, failed := call(t, Open(h), boundAs("lead", mine), map[string]any{
+		"dir": "/srv/proj/lab", "agent": "claude", "model": "claude-opus-4-5[1m]", "effort": "max",
+	})
+	if failed {
+		t.Fatalf("claude with a model and an effort: %s", said)
+	}
+	c := p.calls()[0]["params"].(map[string]any)["codex"].(map[string]any)
+	if len(c) != 2 || c["model"] != "claude-opus-4-5[1m]" || c["effort"] != "max" {
+		t.Fatalf("claude's model and effort did not reach the panel: %v", p.calls()[0])
+	}
+	for args, reason := range map[string]string{
+		`{"dir":"/srv/proj","agent":"claude","effort":"ultra"}`:           "ultracode is not among them",
+		`{"dir":"/srv/proj","agent":"claude","sandbox":"read-only"}`:      "sandbox and writableRoots are Codex options",
+		`{"dir":"/srv/proj","agent":"claude","writableRoots":["/srv/x"]}`: "sandbox and writableRoots are Codex options",
+	} {
+		said, failed := Open(h).Call(t.Context(), boundAs("lead", mine), []byte(args))
+		if !failed || !strings.Contains(said, reason) {
+			t.Errorf("%s: %s", args, said)
+		}
+	}
+	if len(p.calls()) != 1 {
+		t.Fatal("options claude does not take reached the panel")
+	}
+	said, failed = call(t, Open(h), boundAs("lead", mine), map[string]any{
+		"dir": "/srv/proj/lab", "model": "claude-opus-4-5", "effort": "ultra", "sandbox": "read-only",
+	})
+	if failed || len(p.calls()) != 2 {
+		t.Fatalf("a call without an agent was refused by the tool: %s", said)
+	}
+	c = p.calls()[1]["params"].(map[string]any)["codex"].(map[string]any)
+	if c["model"] != "claude-opus-4-5" || c["effort"] != "ultra" || c["sandbox"] != "read-only" {
+		t.Fatalf("the options of a call without an agent did not reach the panel as given: %v", p.calls()[1])
 	}
 }

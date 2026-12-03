@@ -38,8 +38,8 @@ const openRole = " role, at most 500 characters, is told to the session as its r
 const openDescription = "Opens only on the person's request: another session spends its account's limits. " +
 	"Give absolute dir in a mapped project or its worktree; outside the map it is not opened. Optional name " +
 	"overrides the map's; a busy name gets a free one. To resume a closed Claude conversation, give resume, " +
-	"its id; dir may be omitted or belong to that project, and agent and Codex options are forbidden. A " +
-	"same-project session opens under the caller. Account and launch come from the map; agent and Codex options " +
+	"its id; dir may be omitted or belong to that project, and agent and launch options are forbidden. A " +
+	"same-project session opens under the caller. Account and launch come from the map; agent, model and effort " +
 	"override this start only. Codex uses on-request + auto_review; sandbox: call, map, config.toml, else " +
 	"workspace-write. Workspace-write: config.toml's network (else on) and roots, writableRoots (absolute), git " +
 	"metadata, Go caches. For an existing session use send_to_session, for an internal subagent use the " +
@@ -86,8 +86,8 @@ func CodexOpen(h Host) mcp.Tool {
 }
 
 // openSchema takes no first message: words the tool typed into the new
-// session would reach its model as its person's. Codex choices belong to this
-// start alone, leaving the project's launch on the map intact. A resume needs
+// session would reach its model as its person's. The launch options belong to
+// this start alone, leaving the project's launch on the map intact. A resume needs
 // no directory, since the conversation goes on where it ran, so the schema
 // requires nothing and the call checks that it names dir or resume.
 func openSchema() map[string]any {
@@ -99,15 +99,18 @@ func openSchema() map[string]any {
 			"name": map[string]any{"type": "string",
 				"description": "The name of the new session. Left out, the project's session name from the map, or for resume the name the conversation had; when a live session answers to the name, the panel takes a free one."},
 			"resume": map[string]any{"type": "string",
-				"description": "The id of a closed Claude conversation to go on with instead of a new one. No agent or Codex options with it."},
+				"description": "The id of a closed Claude conversation to go on with instead of a new one. No agent, model, effort, sandbox or writableRoots with it."},
 			"role": map[string]any{"type": "string", "maxLength": role.MaxText,
 				"description": "The role of the new session in its project: which work of the repository is its. " +
 					"Left out, a session keeps the role its name has; empty, it clears it."},
 			"agent": map[string]any{"type": "string", "enum": []string{schema.AgentClaude, schema.AgentCodex},
 				"description": "The agent to start: claude or codex. Left out, the project's agent from the map. codex starts only where the project's account has a codex home on this machine."},
-			"model":   map[string]any{"type": "string", "description": "Codex model for this start; otherwise the map's."},
-			"effort":  map[string]any{"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max", "ultra"}},
-			"sandbox": map[string]any{"type": "string", "enum": []string{"workspace-write", "read-only"}},
+			"model": map[string]any{"type": "string",
+				"description": "Model for this start of either agent; otherwise the map's. Claude takes an alias or a claude model id."},
+			"effort": map[string]any{"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max", "ultra"},
+				"description": "Effort for this start of either agent; otherwise the map's. ultra is Codex only."},
+			"sandbox": map[string]any{"type": "string", "enum": []string{"workspace-write", "read-only"},
+				"description": "Codex sandbox for this start; Claude takes none."},
 			"writableRoots": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 				"description": "Extra absolute host directories writable by this Codex helper; only with workspace-write."},
 		},
@@ -132,8 +135,17 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 			return "Nothing was opened: the arguments are not the tool's (" + err.Error() + ").", true
 		}
 	}
-	if err := args.CodexLaunch.Validate(); err != nil {
-		return "Nothing was opened: " + err.Error() + ".", true
+	// The options are checked here only for an agent the call names: left
+	// out, the agent is the map's, and the panel checks them for it.
+	var invalid error
+	switch args.Agent {
+	case schema.AgentCodex:
+		invalid = args.CodexLaunch.Validate()
+	case schema.AgentClaude:
+		invalid = schema.CheckClaudeStart(args.CodexLaunch)
+	}
+	if invalid != nil {
+		return "Nothing was opened: " + invalid.Error() + ".", true
 	}
 	if args.Role != nil {
 		text, err := role.Clean(*args.Role)
@@ -142,13 +154,10 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 		}
 		args.Role = &text
 	}
-	hasCodex := args.Model != "" || args.Effort != "" || args.Sandbox != "" || args.WritableRoots != nil
-	if hasCodex && args.Agent == schema.AgentClaude {
-		return "Nothing was opened: model, effort, sandbox and writableRoots are Codex options.", true
-	}
+	hasLaunch := args.Model != "" || args.Effort != "" || args.Sandbox != "" || args.WritableRoots != nil
 	kind := action.SessionOpen
 	if args.Resume != "" {
-		if args.Agent != "" || hasCodex {
+		if args.Agent != "" || hasLaunch {
 			return "Nothing was opened: resume goes on with a Claude conversation as the map launches it; agent, " +
 				"model, effort, sandbox and writableRoots are for a new session.", true
 		}
@@ -201,7 +210,9 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 			params["openedBy"] = b.SessionID
 		}
 	}
-	if hasCodex {
+	// The options travel under codex for either agent: the panel reads them
+	// for the agent that starts.
+	if hasLaunch {
 		params["codex"] = args.CodexLaunch
 	}
 	got, err := h.act(ctx, string(kind), args.Name, params, openWait)

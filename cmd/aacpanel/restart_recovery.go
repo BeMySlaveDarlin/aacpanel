@@ -132,5 +132,6 @@ func (s *Server) recoveryProject(ctx context.Context, c store.RestartCycle) (*ac
 		return nil, err
 	}
 	project.Session, project.Parent = c.Session, c.Parent
-	return project, nil
+	project.Launch, err = s.startOver(ctx, c.Session, project.Launch)
+	return project, err
 }

@@ -85,7 +85,7 @@ print(json.dumps({"result": os.environ["QUESTION_VERDICT"], "is_error": os.envir
 }
 
 func TestQuestionClassifierUsesTheReviewedPrompt(t *testing.T) {
-	const want = "8848a94caefa3859db5824c0569f797aae0624b80eb5c7b9be8b537524f4c138"
+	const want = "8ca62c1d144ace16ff03598caa2de67c6be756cb6687b891f8a585c52f704d01"
 	for i, arg := range QuestionArgs {
 		if arg == "--system-prompt" && i+1 < len(QuestionArgs) {
 			if got := fmt.Sprintf("%x", sha256.Sum256([]byte(QuestionArgs[i+1]))); got != want {

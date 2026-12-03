@@ -678,7 +678,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 					return
 				}
 			}
-			if err := helperStart(want, body.Params); err != nil {
+			if err := helperStart(want, body.Params, params); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
@@ -841,6 +841,16 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			params = map[string]any{}
 		}
 		params["silent"], params["session"] = true, req.Resume
+		// A wake or a revive brings back the session the name held, with
+		// the start it was given.
+		if req.Project != nil {
+			launch, err := s.startOver(r.Context(), req.Target, req.Project.Launch)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			req.Project.Launch = launch
+		}
 	}
 
 	var journalID int64
@@ -889,6 +899,12 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 
 	if outcome.Result == store.ActionOK && s.watch != nil {
 		s.watch.Expect(req.Kind, req.Target)
+	}
+	if outcome.Result == store.ActionOK {
+		automatic, _ := r.Context().Value(automaticActionKey{}).(string)
+		if err := s.keepStart(ctx, req, resp, params, automatic != ""); err != nil {
+			log.Printf("the start of session %s was not kept: %v", req.Target, err)
+		}
 	}
 
 	if logged {
@@ -1422,6 +1438,13 @@ func (s *Server) switchPlan(ctx context.Context, name string) (switchWay, error)
 		return switchWay{}, err
 	}
 	want.Session, want.Parent = name, live.OpenedBy()
+	// A move keeps the name, and the start the session was given comes along;
+	// the executor lays over it what was picked in the session since.
+	if live.Agent != schema.AgentCodex {
+		if want.Launch, err = s.startOver(ctx, name, want.Launch); err != nil {
+			return switchWay{}, err
+		}
+	}
 	if live.Transport == action.SwitchStream {
 		return switchWay{To: action.SwitchConsole, Project: want, ProjectID: found.project.ID}, nil
 	}
@@ -1567,6 +1590,11 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 		launch, err = json.Marshal(values)
 		if err != nil {
 			return restartWay{}, err
+		}
+	}
+	if way.Agent != schema.AgentCodex {
+		if launch, err = s.startOver(ctx, way.Name, launch); err != nil {
+			return restartWay{}, fmt.Errorf("session %s cannot be restarted with its start: %w", way.Name, err)
 		}
 	}
 	want.Launch = launch
