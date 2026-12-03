@@ -685,8 +685,12 @@ It works that way for good; the move is yours to make, in this order:
 5. `./install.sh migrate finish` — takes the links away. There is no rollback
    after it.
 
-`./install.sh migrate rollback`, until `finish`, takes the marker away first,
-then gives every rewritten file back byte for byte, the collector's unit with
+`./install.sh migrate rollback`, until `finish`, takes the accounts of agy out
+of `~/.aacpanel` first, since no contour rollback moves them: each goes off the
+map, and its home to `<install>/backups/contour-accounts/<contour>-agy/<time>/`.
+An account the panel keeps — agy runs on its home, or the panel is down — stays
+on the map with its home, named, and the rollback goes on. It then takes the
+marker away, gives every rewritten file back byte for byte, the collector's unit with
 one sudo, moves each piece back and restarts the same three: the install is
 the one it was, and `apply` can run again. A file an update wrote again since
 the move only has what the move pointed at the new places pointed back, and
@@ -695,7 +699,8 @@ keeps the rest. A move that stopped in the middle
 it, or `rollback` undoes what it did. A lego directory of your own choosing,
 outside `~/.config/aacpanel`, stays where it is, and nothing that names it
 changes. Uninstall after `apply` takes `~/.aacpanel` and the links away with
-the rest; in a move that stopped before its marker it stops and names what
+the rest; after a rollback that left something in `~/.aacpanel` it names the
+directory and leaves it; in a move that stopped before its marker it stops and names what
 moved, until `apply` or `rollback` ends the move. An install that began in
 `~/.aacpanel` has nothing to move.
 
@@ -773,7 +778,8 @@ takes the account's own entries back into `shared/`, renames it to the old
 place and restarts the same two. The copies the guard set aside in
 `detached/` go to `<install>/backups/contour-detached/<home>/<time>/`, out of
 `~/.aacpanel`: nothing reads them, and the root is left for `migrate
-rollback` to remove. Both kinds of backup go with `<install>` when the panel
+rollback` to remove. The accounts of agy of the contour stay where they are,
+and the rollback says so. Both kinds of backup go with `<install>` when the panel
 is removed; its plan names them before anything is chosen. Nothing is copied either way: the conversations, the
 memory and the sign-in are the same files before, during and after the move.
 

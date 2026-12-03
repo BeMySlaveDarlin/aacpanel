@@ -301,6 +301,9 @@ func (rm *Removal) Plan() []PlanRow {
 			always = append(always, "the panel's configuration "+rm.short(root)+whole+": the host description, the TLS answers, lego's account and certificates")
 		}
 	}
+	if root := rm.strayRoot(); root != "" {
+		never = append(never, rm.short(root)+": "+strayWhy)
+	}
 	always = append(always, "its own directory "+rm.short(rm.Facts.InstallDir)+", last")
 	for _, b := range rm.keptBackups() {
 		always = append(always, "with it "+rm.short(b.dir)+": "+b.what+" — nothing else keeps them, copy out any still needed first")
@@ -521,6 +524,9 @@ func (rm *Removal) LastStep() *Step {
 				}
 			}
 		}
+		if root := rm.strayRoot(); root != "" {
+			r.Say(Warn, rm.short(root)+" is left: "+strayWhy)
+		}
 		for _, b := range rm.keptBackups() {
 			r.Say(Warn, rm.short(b.dir)+" goes with "+rm.short(rm.Facts.InstallDir)+": "+b.what)
 		}
@@ -532,20 +538,38 @@ func (rm *Removal) LastStep() *Step {
 	}}
 }
 
+// strayRoot is the panel's root of layout 1 on the disk of an install of
+// layout 0: a rollback of the migration leaves it where something still
+// lives in it — the home of an account of agy the panel kept. The removal
+// has no record of what is in it, leaves it and names it.
+func (rm *Removal) strayRoot() string {
+	if rm.layout().Root != "" {
+		return ""
+	}
+	if root := rm.Facts.layoutAt(1, rm.M.Env, rm.state()).Root; root != "" && fileThere(root) {
+		return root
+	}
+	return ""
+}
+
+// strayWhy is why the removal leaves a root of layout 1 at layout 0.
+const strayWhy = "the panel's root of a move rolled back, with what was left in it; this install does not use it, so not removed"
+
 // keptBackup is a directory of what the installer keeps of the contours
 // rolled back, and what it is.
 type keptBackup struct{ dir, what string }
 
 // keptBackups are the directories the installer keeps of the contours
 // rolled back, those it has: the copies the guard set aside in a contour
-// (contourKeepDetached) and the homes the accounts deleted on the panel
-// left (contourKeepHomes). They lie in the installer's own directory, which
-// the removal takes whole.
+// (contourKeepDetached), the homes the accounts deleted on the panel left
+// (contourKeepHomes) and the homes of agy the rollback of the migration took
+// out (agyBackStep). They lie in the installer's own directory, which the
+// removal takes whole.
 func (rm *Removal) keptBackups() []keptBackup {
 	var out []keptBackup
 	for _, b := range []keptBackup{
 		{contourBackups + "-detached", "the copies the guard set aside in the contours rolled back"},
-		{contourBackups + "-accounts", "the homes of the accounts deleted before a rollback of their contour, their sign-ins in them"},
+		{contourBackups + "-accounts", "the homes of the accounts a rollback took out of the contours, the sign-ins of claude and codex in them"},
 	} {
 		if dir := filepath.Join(rm.Facts.InstallDir, "backups", b.dir); fileThere(dir) {
 			out = append(out, keptBackup{dir, b.what})

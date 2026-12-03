@@ -967,10 +967,29 @@ func (in *Install) contourRollbackSteps(c *contourMove) []*Step {
 				return err
 			}
 			r.Say(Pass, in.short(c.Old)+" is where it was")
+			in.agyLeft(r, c)
 			return nil
 		}},
 		in.contourRestartStep(c),
 	}
+}
+
+// agyLeft says what of agy the rollback of a home leaves in its contour: no
+// contour rollback moves a home of agy, and the rollback of the migration
+// takes them out of the root.
+func (in *Install) agyLeft(r *Run, c *contourMove) {
+	var names []string
+	for _, h := range agyHomes(in.layout().Root) {
+		if h.contour == c.Contour {
+			names = append(names, h.account)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	dir := filepath.Join(filepath.Dir(c.Of.Dir), "agy", "accounts")
+	r.Say(Note, "contour "+c.Contour+" keeps its accounts of agy "+strings.Join(names, ", ")+" in "+in.short(dir)+
+		": no contour rollback moves them; ./install.sh migrate rollback takes them off the map and keeps their homes in the installer's backups")
 }
 
 // contourUnmap takes the account the move put on the map off it, with its
@@ -1199,6 +1218,110 @@ func (in *Install) contourKeepDetached(r *Run, c *contourMove) error {
 	}
 	r.Say(Note, "the copies the guard set aside in the contour are kept in "+in.short(to)+": nothing reads them, remove them once none is needed")
 	r.Change(to)
+	return nil
+}
+
+// agyHome is the home of an account of agy in a working contour.
+type agyHome struct{ contour, account string }
+
+// agyHomes are the homes of the accounts of agy in the contours of root.
+func agyHomes(root string) []agyHome {
+	if root == "" {
+		return nil
+	}
+	var out []agyHome
+	contours, _ := os.ReadDir(filepath.Join(root, contourhome.Dir))
+	for _, c := range contours {
+		a, err := contourhome.Of(root, c.Name(), "agy")
+		if err != nil {
+			continue
+		}
+		accounts, _ := os.ReadDir(filepath.Join(a.Dir, "accounts"))
+		for _, e := range accounts {
+			if e.IsDir() {
+				out = append(out, agyHome{c.Name(), e.Name()})
+			}
+		}
+	}
+	return out
+}
+
+// agyBackStep takes the accounts of agy out of the root before a rollback
+// of the migration takes the root away. No contour rollback moves a home of
+// agy: its accounts share nothing to give back, and its sign-in is the
+// host's. Each account goes off the map first, so the panel starts nothing
+// on its home, and the home then into the installer's backups, where the
+// homes of the accounts deleted before a contour rollback lie. An account
+// the panel keeps — agy runs on its home, or no panel answers — stays with
+// its home, named: the rollback is the way back, and an account of agy does
+// not lock it.
+func (in *Install) agyBackStep(root string) *Step {
+	return &Step{ID: migrateStep + "-agy", Title: "Accounts of agy", Undo: UndoKind, Apply: func(r *Run) error {
+		homes := agyHomes(root)
+		v, mapErr := in.readMap(r)
+		stamp := time.Now().UTC().Format("20060102T150405Z")
+		var touched []string
+		for _, h := range homes {
+			a, err := contourhome.Of(root, h.contour, "agy")
+			if err != nil {
+				return err
+			}
+			home, name := a.Account(h.account), "account "+h.account+" of agy in contour "+h.contour
+			if mapErr != nil {
+				r.Say(Warn, "the panel does not answer: "+name+" stays on the map, its home in "+in.short(home))
+				r.Remind("Delete " + name + " on the panel's screens, then move " + in.short(home) + " out of " + in.short(root) + ".")
+				continue
+			}
+			off := "is on the map no more"
+			if p := v.named(h.contour); p != nil {
+				if acc := p.account("agy", h.account); acc != nil {
+					if err := in.call(r, http.MethodDelete, "/api/accounts/"+strconv.Itoa(acc.ID), nil, nil); err != nil {
+						r.Say(Warn, name+" stays on the map, its home in "+in.short(home)+": "+err.Error())
+						r.Remind("Delete " + name + " on the panel's screens once agy no longer runs on it, then move " +
+							in.short(home) + " out of " + in.short(root) + ".")
+						continue
+					}
+					off = "taken off the map"
+				}
+			}
+			kept := filepath.Join(in.f().InstallDir, "backups", contourBackups+"-accounts", url.PathEscape(h.contour+"-agy"), stamp, h.account)
+			if err := os.MkdirAll(filepath.Dir(kept), 0o700); err != nil {
+				return err
+			}
+			if err := movePath(home, kept); err != nil {
+				return fmt.Errorf("the home of %s did not move to %s: %w", name, kept, err)
+			}
+			r.Say(Note, name+" "+off+", its home kept in "+in.short(kept)+": remove it once none of it is needed")
+			r.Change(kept)
+			touched = append(touched, h.contour)
+		}
+		// The directories the homes left, as far as nothing else lives in
+		// them: an account that stayed keeps its contour.
+		for _, c := range slices.Compact(touched) {
+			a, err := contourhome.Of(root, c, "agy")
+			if err != nil {
+				return err
+			}
+			if err := removeEmpty(filepath.Join(a.Dir, "accounts")); err != nil || there(filepath.Join(a.Dir, "accounts")) {
+				continue
+			}
+			if err := removeEmpty(filepath.Join(a.Dir, ".guard.lock"), a.Shared(), filepath.Join(a.Dir, "detached"), a.Dir, filepath.Dir(a.Dir)); err != nil {
+				return err
+			}
+		}
+		return removeEmpty(filepath.Join(root, contourhome.Dir))
+	}}
+}
+
+// removeEmpty removes each path in its order, as far as it is gone or empty:
+// a directory something lives in stays.
+func removeEmpty(paths ...string) error {
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) &&
+			!errors.Is(err, syscall.EEXIST) {
+			return err
+		}
+	}
 	return nil
 }
 

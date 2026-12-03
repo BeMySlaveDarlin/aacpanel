@@ -36,6 +36,9 @@ type mapPanel struct {
 	// stale is how many bindings the panel refuses first, as it does while
 	// the collector's snapshot says the home is the host's own still.
 	stale int
+	// busy are the accounts the panel refuses to delete, with why, as it
+	// does while the executor finds a process on the home.
+	busy map[int]string
 }
 
 func (p *mapPanel) handler() http.Handler {
@@ -80,6 +83,10 @@ func (p *mapPanel) handler() http.Handler {
 	})
 	mux.HandleFunc("DELETE /api/accounts/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.Atoi(r.PathValue("id"))
+		if why, ok := p.busy[id]; ok {
+			http.Error(w, why, http.StatusConflict)
+			return
+		}
 		for i := range p.view.Profiles {
 			c := &p.view.Profiles[i]
 			c.Accounts = slices.DeleteFunc(c.Accounts, func(a mapAccount) bool { return a.ID == id })
@@ -692,6 +699,32 @@ func TestContourRollbackGivesTheHomesBack(t *testing.T) {
 	}
 	if got := g.panel.changes(); !slices.Contains(got, "DELETE /api/accounts/101 ") || !slices.Contains(got, "DELETE /api/accounts/102 ") {
 		t.Errorf("the accounts did not go off the map: %v", got)
+	}
+}
+
+// A rollback of a home leaves the accounts of agy of its contour, which no
+// contour rollback moves, and says where they are and what takes them out.
+func TestContourRollbackNamesTheAccountsOfAgyItLeaves(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Answers = map[string]string{"--account": "work"}
+	if said, err := g.contour("apply", "~/.claude-work"); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	agy := g.agent("agy")
+	if _, err := agy.Make("w"); err != nil {
+		t.Fatal(err)
+	}
+	said, err := g.contour("rollback", "~/.claude-work")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	want := "· contour work keeps its accounts of agy w in " + g.in.f().Short(filepath.Join(agy.Dir, "accounts")) +
+		": no contour rollback moves them; ./install.sh migrate rollback takes them off the map and keeps their homes in the installer's backups"
+	if !slices.Contains(said, want) {
+		t.Errorf("the rollback said\n%s\nwant the line\n%s", strings.Join(said, "\n"), want)
+	}
+	if !there(agy.Account("w")) {
+		t.Error("a contour rollback moved a home of agy")
 	}
 }
 

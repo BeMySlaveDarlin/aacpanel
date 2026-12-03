@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/hostcfg"
 )
 
@@ -317,6 +319,76 @@ func TestMigrateRollbackGivesEveryByteBack(t *testing.T) {
 	}
 	if pathsFor(g.m.Env, g.home).Layout() != 1 {
 		t.Error("apply after a rollback did not move")
+	}
+}
+
+// A rollback of the migration takes the accounts of agy out of the root
+// first, as no contour rollback moves their homes. An account the panel lets
+// go leaves the map, its home goes into the installer's backups, and the
+// machine is as it was before the move. One the panel keeps — agy runs on
+// its home — stays on the map with its home, named, and the rollback goes on
+// to its end.
+func TestMigrateRollbackTakesTheAccountsOfAgyOut(t *testing.T) {
+	for _, keeps := range []bool{false, true} {
+		t.Run(map[bool]string{false: "let go", true: "kept by the panel"}[keeps], func(t *testing.T) {
+			g := newMoveRig(t)
+			before := g.snapshot()
+			if _, err := g.migrate("apply"); err != nil {
+				t.Fatal(err)
+			}
+			agy, err := contourhome.Of(g.to.Root, "work", "agy")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := agy.Make("w"); err != nil {
+				t.Fatal(err)
+			}
+			home := agy.Account("w")
+			g.write(filepath.Join(home, "config", "mcp_config.json"), "{}", 0o600)
+			panel := &mapPanel{view: mapView{Profiles: []mapContour{{ID: 2, Name: "work",
+				Accounts: []mapAccount{{ID: 7, Agent: "agy", Name: "w"}}}}}}
+			if keeps {
+				panel.busy = map[int]string{7: "agy runs on its home, processes 4242"}
+			}
+			srv := httptest.NewServer(panel.handler())
+			t.Cleanup(srv.Close)
+			g.in.Local = srv.URL
+
+			said, err := g.migrate("rollback")
+			if err != nil {
+				t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+			}
+			if !slices.Contains(panel.changes(), "DELETE /api/accounts/7 ") {
+				t.Errorf("the account of agy was not asked off the map: %v", panel.changes())
+			}
+			kept, _ := filepath.Glob(filepath.Join(g.in.f().InstallDir, "backups", "contour-accounts", "work-agy", "*", "w"))
+			if there(g.to.Marker) || len(g.in.migrateRecord().moved) > 0 {
+				t.Errorf("the rollback did not go to its end:\n%s", strings.Join(said, "\n"))
+			}
+			if !keeps {
+				if len(kept) != 1 || g.read(filepath.Join(kept[0], "config", "mcp_config.json")) != "{}" {
+					t.Fatalf("the home of agy is not in the backups: %v\n%s", kept, strings.Join(said, "\n"))
+				}
+				if !slices.Contains(said, "· account w of agy in contour work taken off the map, its home kept in "+g.in.f().Short(kept[0])+
+					": remove it once none of it is needed") {
+					t.Errorf("the rollback said\n%s", strings.Join(said, "\n"))
+				}
+				if d := diff(before, g.snapshot()); len(d) > 0 {
+					t.Errorf("the rollback left the machine changed:\n%s", strings.Join(d, "\n"))
+				}
+				return
+			}
+			if len(kept) > 0 || g.read(filepath.Join(home, "config", "mcp_config.json")) != "{}" {
+				t.Errorf("the home of an account the panel kept moved: %v", kept)
+			}
+			if p := panel.view.named("work"); p == nil || p.account("agy", "w") == nil {
+				t.Error("the account the panel kept is off the map")
+			}
+			if !slices.Contains(said, "⚠ account w of agy in contour work stays on the map, its home in "+g.in.f().Short(home)+
+				": the panel answered 409: agy runs on its home, processes 4242") {
+				t.Errorf("the rollback said\n%s", strings.Join(said, "\n"))
+			}
+		})
 	}
 }
 

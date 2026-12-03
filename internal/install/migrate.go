@@ -666,14 +666,19 @@ func (in *Install) migrateVerifyStep(from, to panelLayout) *Step {
 	}}
 }
 
-// migrateRollbackSteps undo a move while its links are there: the marker
-// first, so nothing is sent to the root any more, then what names the
-// pieces, the pieces themselves, the directories, and the record.
+// migrateRollbackSteps undo a move while its links are there: the accounts
+// of agy out of the root while the panel still reads it, the marker, so
+// nothing is sent to the root any more, then what names the pieces, the
+// pieces themselves, the directories, and the record.
 func (in *Install) migrateRollbackSteps(rec migrateRecord, to panelLayout) []*Step {
 	host := to.thing(thingHost).Path
-	steps := []*Step{{ID: migrateStep + "-unmark", Title: "Layout marker", Undo: UndoKind,
+	var steps []*Step
+	if len(agyHomes(to.Root)) > 0 {
+		steps = append(steps, in.agyBackStep(to.Root))
+	}
+	steps = append(steps, &Step{ID: migrateStep + "-unmark", Title: "Layout marker", Undo: UndoKind,
 		Done:  func(*Run) (bool, error) { return !there(to.Marker), nil },
-		Apply: func(*Run) error { return removeIfThere(to.Marker) }}}
+		Apply: func(*Run) error { return removeIfThere(to.Marker) }})
 	c := to.ref(refDirective, filepath.Base(collectorUnitPath), "EnvironmentFile")
 	steps = append(steps, &Step{ID: migrateStep + "-root-back", Title: "Root part", Undo: UndoKind,
 		Done: func(*Run) (bool, error) {

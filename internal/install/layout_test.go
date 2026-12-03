@@ -692,10 +692,47 @@ func TestUninstallDeletesTheContoursChosen(t *testing.T) {
 // left, lie in the installer's own directory, which goes whole; the plan
 // names them before anything is chosen, and the last step warns as it takes
 // them. Without them, neither says a word of them.
+// A rollback of the migration leaves the root of layout 1 where a home of
+// agy the panel kept still lives in it. The removal at layout 0 has no record
+// of it: it names it in the plan and at its end, and leaves it.
+func TestUninstallNamesTheRootARollbackLeft(t *testing.T) {
+	for _, left := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no root", true: "root left"}[left], func(t *testing.T) {
+			g := newRig(t)
+			rm, _ := g.installed("by-installer")
+			root := g.in.layoutAt(1).Root
+			home := filepath.Join(root, contourhome.Dir, "work", "agy", "accounts", "w")
+			if left {
+				g.write(filepath.Join(home, "config", "mcp_config.json"), "{}", 0o600)
+			}
+			if err := rm.Choose(nil, "", false); err != nil {
+				t.Fatal(err)
+			}
+			var plan []string
+			for _, row := range rm.Plan() {
+				plan = append(plan, row.Text)
+			}
+			named := slices.ContainsFunc(plan, func(l string) bool { return strings.Contains(l, g.in.f().Short(root)+": "+strayWhy) })
+			lines := g.said()
+			if err := g.do(rm.LastStep()); err != nil {
+				t.Fatal(err)
+			}
+			warned := slices.Contains(*lines, "⚠ "+g.in.f().Short(root)+" is left: "+strayWhy)
+			if named != left || warned != left {
+				t.Errorf("a root left %v: named %v in the plan\n%s\nwarned %v at the end\n%s",
+					left, named, strings.Join(plan, "\n"), warned, strings.Join(*lines, "\n"))
+			}
+			if left && !there(home) {
+				t.Error("the removal took the home of agy along")
+			}
+		})
+	}
+}
+
 func TestUninstallNamesTheCopiesOfTheContours(t *testing.T) {
 	for _, kept := range []struct{ dir, what string }{
 		{"contour-detached", "the copies the guard set aside in the contours rolled back"},
-		{"contour-accounts", "the homes of the accounts deleted before a rollback of their contour, their sign-ins in them"},
+		{"contour-accounts", "the homes of the accounts a rollback took out of the contours, the sign-ins of claude and codex in them"},
 		{"", ""},
 	} {
 		t.Run(map[string]string{"contour-detached": "copies kept", "contour-accounts": "homes kept", "": "nothing kept"}[kept.dir], func(t *testing.T) {
@@ -723,7 +760,7 @@ func TestUninstallNamesTheCopiesOfTheContours(t *testing.T) {
 			}
 			for _, kind := range []struct{ dir, what string }{
 				{"contour-detached", "the copies the guard set aside in the contours rolled back"},
-				{"contour-accounts", "the homes of the accounts deleted before a rollback of their contour, their sign-ins in them"},
+				{"contour-accounts", "the homes of the accounts a rollback took out of the contours, the sign-ins of claude and codex in them"},
 			} {
 				short := g.in.f().Short(filepath.Join(backups, kind.dir))
 				named := slices.ContainsFunc(plan, func(l string) bool {
