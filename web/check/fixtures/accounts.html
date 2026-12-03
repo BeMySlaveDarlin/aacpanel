@@ -73,6 +73,7 @@ const snapshot = {
         { session: "infra", sessionId: "s2", accountId: 22, contour: 7, status: "idle", cwd: "/srv/infra" },
         { session: "harness", sessionId: "s3", accountId: 22, contour: 7, status: "idle", cwd: "/srv/harness" },
         { session: "own-dir", sessionId: "s4", contour: 7, status: "idle", cwd: "/srv/own" },
+        { session: "codex-019a0000", sessionId: "s5", accountId: 23, contour: 7, agent: "codex", title: "ozon reviews", status: "idle", cwd: "/srv/ozon" },
     ],
 };
 
@@ -171,6 +172,13 @@ async function card(scope, out) {
     out.deleted = sent.slice(deleting);
     out.gone = text(await until(() => document.querySelector(".acgone")));
     out.after = all(".acrow .acname").map(text);
+    out.sheetAfter = Boolean(sheet("account"));
+
+    // The card of the codex account names its session by the title the
+    // orbit shows, not by the panel's name of the thread.
+    await press(all(".acrow").find((r) => text(r.querySelector(".acname")) === "evirma"));
+    const cx = await until(() => scope() && scope().querySelector(".accard"));
+    out.codexBinds = text(cx && cx.querySelector(".acbinds"));
 }
 
 window.done = (async () => {
@@ -198,7 +206,6 @@ window.done = (async () => {
         out.rows = all(".acrow", root).map(rowOf);
         await press(root.querySelector(".acrow"));
         await card(() => sheet("account"), out);
-        out.sheetAfter = Boolean(sheet("account"));
         return out;
     }
 

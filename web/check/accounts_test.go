@@ -42,6 +42,7 @@ type accountsShot struct {
 	Gone                 string
 	After                []string
 	SheetAfter           bool
+	CodexBinds           string
 
 	Sessions1, Home1, Home0, Sessions0 []string
 	Inline                             bool
@@ -55,7 +56,7 @@ func checkAccountRows(t *testing.T, rows []accountRow) {
 		{Name: "evirma-2", Live: "2 sessions", Tone: "fine", Binds: "Evirma · infra, harness", Pct: []string{"85%", "48%"},
 			Notes: []string{"lasts until reset · resets in 20 min", "resets in 5 d"}},
 		{Name: "algo", Live: "no sessions", Binds: "Algo · signed out", None: "no limits read from its home yet"},
-		{Name: "evirma", Live: "no sessions", Tone: "tight", Binds: "Evirma", Pct: []string{"64%", "30%"},
+		{Name: "evirma", Live: "1 session", Tone: "tight", Binds: "Evirma · ozon reviews", Pct: []string{"64%", "30%"},
 			Notes: []string{"tight: ~96% at reset · resets in 2 h", "resets in 5 d"}},
 	}
 	if len(rows) != len(want) {
@@ -129,6 +130,9 @@ func checkAccountCard(t *testing.T, got accountsShot) {
 	}
 	if !slices.Equal(got.After, []string{"evirma-2", "algo", "evirma"}) {
 		t.Errorf("after the deletion the accounts are %v", got.After)
+	}
+	if got.CodexBinds != "Evirma · sessions now: ozon reviews" {
+		t.Errorf("the card of the codex account reads %q — its session not by the title the orbit shows", got.CodexBinds)
 	}
 }
 

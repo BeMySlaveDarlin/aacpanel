@@ -9,6 +9,7 @@ import { useAction } from "../../actions/gate.js";
 import {
     ACCOUNT_AGENTS, accountTone, agentLabel, boundAt, forecastWords, ghostOf, resetWords, sessionsOf, toneOf, windowsOf,
 } from "../../accounts.js";
+import { shownName } from "../../agent.js";
 import { AccountEdit } from "../profiles/accounts.js";
 import { WhoAte } from "./eaten.js";
 
@@ -94,7 +95,7 @@ function AccountRow({ row, sessions, onOpen }) {
         <button class="acrow" type="button" data-tone=${tone || undefined} onClick=${onOpen}>
             <${Head} account=${account} live=${live} tone=${tone} />
             <span class="acbinds">
-                <b>${contour.name}</b>${live.length > 0 ? ` · ${live.map((s) => s.session).join(", ")}` : ""}${account.signedIn === false
+                <b>${contour.name}</b>${live.length > 0 ? ` · ${live.map((s) => shownName(s)).join(", ")}` : ""}${account.signedIn === false
                     && html`<span class="acout"> · signed out</span>`}
             </span>
             <${Windows} limits=${account.limits} />
@@ -164,7 +165,7 @@ export function AccountCard({ row, sessions, onTerm, onDone, onDeleted, onClose 
         <section class="accard" data-tone=${tone || undefined}>
             <${Head} account=${account} live=${live} tone=${tone} title=${`${agentLabel(account.agent)} · ${account.name}`}
                 onClose=${onClose} />
-            <span class="acbinds"><b>${contour.name}</b>${live.length > 0 ? ` · sessions now: ${live.map((s) => s.session).join(", ")}` : ""}</span>
+            <span class="acbinds"><b>${contour.name}</b>${live.length > 0 ? ` · sessions now: ${live.map((s) => shownName(s)).join(", ")}` : ""}</span>
             <${Windows} limits=${account.limits} big />
             <${Pace} limits=${account.limits} />
             <${WhoAte} account=${account} sessions=${sessions} />
