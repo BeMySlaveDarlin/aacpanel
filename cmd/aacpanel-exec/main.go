@@ -567,6 +567,17 @@ func (a audited) Window(ctx context.Context, target string) (*action.Window, err
 	return asker.Window(ctx, target)
 }
 
+// StartHome asks the wrapped executor for the home of the account a session of
+// the map starts on: without it no session of a contour bound to an account
+// starts at all.
+func (a audited) StartHome(p *action.Project) (*action.AccountHome, error) {
+	homes, ok := a.next.(action.Homes)
+	if !ok {
+		return nil, fmt.Errorf("this executor starts no session on an account")
+	}
+	return homes.StartHome(p)
+}
+
 // Terms asks the wrapped executor for the terminals of the panel.
 func (a audited) Terms(ctx context.Context) ([]action.Term, error) {
 	asker, ok := a.next.(action.TermsAsker)
