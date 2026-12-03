@@ -40,17 +40,30 @@ def resolve_profiles(profiles):
     if not profiles:
         return pairs
     wanted = {_named(p) for p in profiles}
-    return [(name, d) for name, d in pairs if name in wanted]
+    # A config directory names the conversations it reads, wherever they lie:
+    # a home moved into a working contour leaves a link to the home of its
+    # account at its old place, the map goes on naming the contour by it, and
+    # the accounts of the contour share one directory of conversations, walked
+    # under whichever config directory leads to it first.
+    read = {os.path.realpath(os.path.join(p, "projects")) for p in profiles if not PROJECTS and p.startswith("/")}
+    return [(name, d) for name, d in pairs if name in wanted or os.path.realpath(d) in read]
 
 
 def _named(pick):
+    """Returns the contour a pick names: a name as it is, a config directory by the contour the host lists it under.
+
+    A home moved into a working contour leaves a link to the home of its
+    account at its old place, which the host lists no more and the map goes on
+    naming the contour by: it names the working contour it leads into, whose
+    codex homes are named after it too.
+    """
     if PROJECTS or not pick.startswith("/"):
         return pick
     want = os.path.normpath(pick)
     for name, d in contours.profiles():
         if os.path.normpath(d) == want:
             return name
-    return pick
+    return contours.working_contour(os.path.realpath(want)) or pick
 
 
 def live_dirs():

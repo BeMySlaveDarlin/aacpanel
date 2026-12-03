@@ -5,6 +5,7 @@ import socket
 import sys
 import threading
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -461,6 +462,35 @@ class Profile(unittest.TestCase):
         page = self.index.page(limit=10, profiles=["work", "ghost"])
         self.assertEqual([r["sessionId"] for r in page["rows"]], [UUID_B])
         self.assertEqual(page["total"], 1)
+
+    def test_a_moved_home_names_the_contour_of_its_accounts(self):
+        panel = os.path.join(self.root, "panel")
+        os.makedirs(panel)
+        with open(os.path.join(panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+        environment = patch.dict(os.environ, {"AACP_ROOT": panel})
+        environment.start()
+        self.addCleanup(environment.stop)
+        agent = os.path.join(panel, "contours", "work", "claude")
+        os.makedirs(os.path.join(agent, "shared", "projects"))
+        for account in ("one", "two"):
+            os.makedirs(os.path.join(agent, "accounts", account))
+            os.symlink(os.path.join(agent, "shared", "projects"), os.path.join(agent, "accounts", account, "projects"))
+        old = os.path.join(self.root, ".claude-work")
+        os.symlink(os.path.join(agent, "accounts", "one"), old)
+        self.put(os.path.join(self.home, "projects"), UUID_A, 100_000)
+        self.put(os.path.join(agent, "shared", "projects"), UUID_B, 200_000)
+
+        page = self.index.page(limit=10, profiles=[old])
+        self.assertEqual([r["sessionId"] for r in page["rows"]], [UUID_B],
+                         "the map names a moved contour by the link at its old place, which the host lists no more")
+        self.assertEqual(archive._named(old), "work", "the codex threads of the contour go by its name")
+
+        with open(self.reg, "w", encoding="utf-8") as f:
+            f.write("work-registry | /srv/proj/Labs/ | %s | -\n" % os.path.join(agent, "accounts", "two"))
+        page = self.index.page(limit=10, profiles=[old])
+        self.assertEqual([r["sessionId"] for r in page["rows"]], [UUID_B],
+                         "a registry that lists the home of an account names the contour the link leads to")
 
     def test_a_contour_can_be_named_by_its_config_directory(self):
         work = self.work()
