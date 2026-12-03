@@ -51,6 +51,24 @@ The executor's unit is a user unit and not a system one for the same reason: a
 system unit gets neither the address of the session bus, nor `XDG_RUNTIME_DIR`,
 nor any link to the graphical shell.
 
+**The executor does not see into other processes.** In the user manager of
+systemd, every setting of a unit that needs a mount namespace of its own —
+`ProtectKernelTunables`, `ProtectControlGroups` and `InaccessiblePaths` in the
+executor's — brings `PrivateUsers` along, and the executor runs in a user
+namespace of its own, its uid mapped onto itself and nothing else. The kernel
+lets a reader there trace no process outside it, so `/proc/<pid>/environ`,
+`cwd`, `exe`, `fd` and the rest of what it shows only to a tracer are refused
+to the executor for every process it did not start; `stat`, `comm` and
+`cmdline` are not. A test that lays out a `/proc` of its own reads all of it,
+so the wall shows only on a live host. Every such read goes through
+`internal/hostproc`. In a namespace of its own it asks the collector over
+`seen.sock` — a system unit of the same user, in no namespace of its own — for
+a variable out of the few the collector reads (`agent/seen.py`) or for the
+working directory, never for a whole environment; outside one, it reads `/proc`
+itself. A collector that does not answer leaves the reading refused, as it
+was, and the executor's journal says so once.
+`TestOnlyHostprocReadsWhatTheKernelGuards` refuses such a read anywhere else.
+
 ---
 
 ## Reading a repository
@@ -2564,10 +2582,9 @@ The session living in the home directory is the one the panel itself lives
 next to, and it has no close button, just as the panel's own container has no
 stop. Where several sessions live there, the main one is the one under the
 name the host gives its main session (`AACP_HOME_SESSION`), and the others
-close as any session does; a lone one is the main session whatever its name. The executor tells a session's directory by the link under `/proc` and,
-where that is refused, by the directory claude writes into the file of the
-live session: the sandbox of the executor's unit runs in a user namespace of
-its own, and the link of a process outside it does not open there. `session.restart` ends a session the gentle way — the same wait for the
+close as any session does; a lone one is the main session whatever its name. The executor tells a session's directory by the link under `/proc`, which
+the collector reads for it, as "Three processes" says, and, where that goes
+unread, by the directory claude writes into the file of the live session. `session.restart` ends a session the gentle way — the same wait for the
 transcript — and starts a new one with an empty context, or, asked to go on,
 resuming the conversation it closed; the old transcript stays in the archive.
 A restart asked to go on may carry the message the session wrote itself to go
