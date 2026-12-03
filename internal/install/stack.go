@@ -325,7 +325,7 @@ func (in *Install) execUnitStep() *Step {
 				return false, err
 			}
 			have, err := in.M.ReadFile(in.execUnitPath())
-			return err == nil && bytes.Equal(have, want) && !in.execChanged &&
+			return err == nil && bytes.Equal(have, want) && !in.execChanged && !in.hostChanged &&
 				in.ask(r, "systemctl", "--user", "is-enabled", execService) == "enabled" &&
 				in.ask(r, "systemctl", "--user", "is-active", execService) == "active", nil
 		},
@@ -359,7 +359,9 @@ func (in *Install) execUnitStep() *Step {
 					return fail("the executor's unit did not enable", err)
 				}
 			}
-			if newUnit || in.execChanged || in.ask(r, "systemctl", "--user", "is-active", execService) != "active" {
+			// The unit reads host.env at its start: an executor that runs keeps
+			// what the file said before this run.
+			if newUnit || in.execChanged || in.hostChanged || in.ask(r, "systemctl", "--user", "is-active", execService) != "active" {
 				if _, err := r.Exec(Cmd{Argv: []string{"systemctl", "--user", "restart", execService}, Limit: time.Minute}); err != nil {
 					return in.execDiagnosis(r, err)
 				}

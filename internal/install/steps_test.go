@@ -805,6 +805,92 @@ func TestTheExecutorsUnitIsInstalledEnabledAndStarted(t *testing.T) {
 	}
 }
 
+// The executor reads host.env at its start: a run that rewrites the file
+// restarts an executor that runs, whichever way the file was written — in
+// place, or by the root part where its directory is not the person's. A run
+// that rewrites nothing and brings no new binary leaves it as it was.
+func TestARunThatRewritesHostEnvRestartsTheExecutor(t *testing.T) {
+	restart := "systemctl --user restart aacpanel-exec.service"
+	// running is an executor of this tree that runs: its unit in place,
+	// enabled and active, and nothing it ran yet in the log of commands.
+	running := func(g *rig) {
+		for _, c := range [][]string{{"daemon-reload"}, {"enable", execService}, {"restart", execService}} {
+			g.says(append([]string{"systemctl", "--user"}, c...), "")
+		}
+		g.says([]string{"systemctl", "--user", "is-enabled", execService}, "disabled\n")
+		g.says([]string{"systemctl", "--user", "is-active", execService}, "inactive\n")
+		g.execUp()
+		if err := g.do(g.step("exec-unit")); err != nil {
+			t.Fatal(err)
+		}
+		g.says([]string{"systemctl", "--user", "is-enabled", execService}, "enabled\n")
+		g.says([]string{"systemctl", "--user", "is-active", execService}, "active\n")
+		g.m.Ran = nil
+	}
+	oldHostEnv := "AACP_HOST=\"lab\"\nAACP_AGENTS=claude,codex\n"
+
+	t.Run("in place", func(t *testing.T) {
+		g := newRig(t)
+		g.write(filepath.Join(g.state, "host.env"), oldHostEnv, 0o644)
+		running(g)
+		if err := g.do(g.step("hostenv")); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.do(g.step("exec-unit")); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(g.ran(true), restart) {
+			t.Errorf("host.env rewritten in place: ran %q, want %q", g.ran(true), restart)
+		}
+	})
+
+	t.Run("by the root part", func(t *testing.T) {
+		g := newRig(t)
+		path := filepath.Join(g.state, "host.env")
+		g.write(path, oldHostEnv, 0o644)
+		// The state directory is root's: the file goes to the root part.
+		g.m.Stats[g.state] = Stat{Mode: fs.ModeDir | 0o755, UID: g.in.uid() + 1}
+		argv := g.rootMachine("file\t" + path + "\treplaced")
+		put := g.m.Effects[Command(argv[0], argv[1:]...)]
+		g.m.Effects[Command(argv[0], argv[1:]...)] = func(c Cmd) error {
+			delete(g.m.Stats, g.state)
+			return put(c)
+		}
+		running(g)
+		if err := g.do(g.step("hostenv")); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.do(g.step("root")); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(g.read(path), "AACP_REPO=") {
+			t.Fatal("the root part did not put the new host.env in place")
+		}
+		if err := g.do(g.step("exec-unit")); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(g.ran(true), restart) {
+			t.Errorf("host.env replaced by the root part: ran %q, want %q", g.ran(true), restart)
+		}
+	})
+
+	t.Run("nothing rewritten", func(t *testing.T) {
+		g := newRig(t)
+		g.write(filepath.Join(g.state, "host.env"), oldHostEnv, 0o644)
+		if err := g.do(g.step("hostenv")); err != nil {
+			t.Fatal(err)
+		}
+		running(g)
+		g.in.hostChanged = false
+		if !g.already(g.step("hostenv")) {
+			t.Fatal("host.env that holds the answers was written again")
+		}
+		if !g.already(g.step("exec-unit")) || slices.Contains(g.ran(true), restart) {
+			t.Errorf("a run that rewrote nothing: ran %q", g.ran(true))
+		}
+	})
+}
+
 func TestAnExecutorWithoutItsSocketIsDiagnosedByItsJournal(t *testing.T) {
 	g := newRig(t)
 	for _, c := range [][]string{{"daemon-reload"}, {"enable", "aacpanel-exec.service"}, {"restart", "aacpanel-exec.service"}} {

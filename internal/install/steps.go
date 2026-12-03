@@ -41,7 +41,7 @@ type Install struct {
 	viaGroup     bool      // docker goes through sg: the root part added the group this run
 	agentStarted bool      // the root part enabled the collector this run, on this tree
 	agentUnit    bool      // the root part put a new unit of the collector in place
-	hostChanged  bool      // host.env was edited in place, under a running collector
+	hostChanged  bool      // host.env was rewritten under running processes, in place or by the root part
 	execChanged  bool      // the executor's binary was replaced
 	restarted    time.Time // when the collector was restarted
 }
@@ -406,6 +406,10 @@ func (in *Install) rootStep() *Step {
 					in.agentStarted = true
 				case e.Kind == string(SysUnit):
 					in.agentUnit = true
+				// What the collector and the executor read at their start
+				// changed under them, as host.env written in place does.
+				case e.Kind == string(File) && e.Target == in.hostEnvPath() && e.Meta == "replaced":
+					in.hostChanged = true
 				}
 			}
 			return err
