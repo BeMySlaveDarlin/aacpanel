@@ -156,6 +156,7 @@ func checkAgentSheets(t *testing.T, cases map[string]agentSheet) {
 type accountRowRead struct {
 	Label    string         `json:"label"`
 	Segments []agentSegment `json:"segments"`
+	Reasons  []string       `json:"reasons"`
 }
 
 // New asks under the agent the account of the agent picked, where the contour
@@ -164,7 +165,9 @@ type accountRowRead struct {
 // own home taken and marked where none is bound. Picking another agent asks
 // its accounts in place of the first's. The pick goes by the account's name,
 // the bound one too, and the contour's own home sends none; a contour with
-// one account of the agent, or none, asks nothing.
+// one account of the agent, or none, asks nothing. Claude is switched off
+// with the reason the map gives where its contour has no directory of its own
+// and no account of claude is bound, and its accounts are not asked.
 func TestNewAsksTheAccountOfTheAgent(t *testing.T) {
 	parallel(t)
 	for _, screen := range []struct {
@@ -191,9 +194,16 @@ func TestNewAsksTheAccountOfTheAgent(t *testing.T) {
 					if s.On {
 						part += " *"
 					}
+					if s.Off {
+						part += " [off]"
+					}
 					parts = append(parts, part)
 				}
-				return r.Label + ": " + strings.Join(parts, " | ")
+				out := r.Label + ": " + strings.Join(parts, " | ")
+				for _, why := range r.Reasons {
+					out += " — " + why
+				}
+				return out
 			}
 			read := func(rows []accountRowRead) []string {
 				var out []string
@@ -204,6 +214,10 @@ func TestNewAsksTheAccountOfTheAgent(t *testing.T) {
 			}
 			const agents = "agent to start: Claude Code (project) * | Codex"
 			const claude = "claude account to start on: evirma-1 | evirma-2 (bound) *"
+			const nowhere = "agent to start: Claude Code (project) * [off] | Codex [off]" +
+				" — Claude Code is off — contour Lab has no configuration directory of its own, and no claude account of" +
+				" it is bound to the project — bind one — Codex is off — contour Lab has no codex home: AACP_CODEX_HOMES" +
+				" names none for it"
 			for name, want := range map[string]struct {
 				before, after []string
 				agent         string
@@ -219,7 +233,8 @@ func TestNewAsksTheAccountOfTheAgent(t *testing.T) {
 					"claude account to start on: contour home (map) * | evirma-1 | evirma-2"},
 					after: []string{agents, "claude account to start on: contour home (map) * | evirma-1 | evirma-2"},
 					agent: "claude"},
-				"single": {before: []string{agents}, after: []string{agents}, agent: "claude"},
+				"single":  {before: []string{agents}, after: []string{agents}, agent: "claude"},
+				"nowhere": {before: []string{nowhere}, after: []string{nowhere}, agent: "claude"},
 			} {
 				c, ok := got.Accounts[name]
 				if !ok || c.Trouble != "" {

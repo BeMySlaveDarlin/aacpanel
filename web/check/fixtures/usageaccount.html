@@ -33,7 +33,14 @@ const profileMap = [
       accounts: [{ id: 31, agent: "claude", name: "main", sort: 0 }] },
 ];
 const host = { home: "/home/u", layout: 1, cpuPct: 7, mem: { pct: 41 }, uptime: 200000 };
-const snapshot = { at: now, hostName: "helios", host, profileMap, sessions: [], limits: null };
+const limits = {
+    contours: [{ profile: "Evirma", contour: 7, ageSec: 20, fiveHour: { pct: 10, resetsAt: now + 3600 }, sevenDay: { pct: 5, resetsAt: now + 86400 } }],
+    accounts: [{ contour: 7, agent: "claude", account: "evirma-1", accountId: 21, ageSec: 20,
+        fiveHour: { pct: 60, resetsAt: now + 3 * 3600 }, sevenDay: { pct: 71, resetsAt: now + 2 * 86400 } }],
+};
+const snapshot = { at: now, hostName: "helios", host, profileMap, sessions: [], limits };
+// The map after evirma-1 left it.
+const without = { ...snapshot, profileMap: profileMap.map((c) => ({ ...c, accounts: c.accounts.filter((a) => a.id !== 21) })) };
 
 const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
 const asked = [];
@@ -85,15 +92,29 @@ window.done = (async () => {
         out.rows0 = all(".ufilters .chips", blank).map((c) => all(".chip", c).map(text));
         render(null, blank);
 
-        render(wrap(html`<${Usage} snapshot=${snapshot} onBack=${() => {}} />`), app);
+        const limitsRead = () => all(".ulimit", app).map((l) => `${text(l.querySelector(".ulimitname"))}: ${all(".limit", l).map(text).join(" | ")}`);
+        const page = (snap) => wrap(html`<${Usage} snapshot=${snap} onBack=${() => {}} />`);
+        // Gone from the map, the account picked leaves the page on every
+        // account; the page is shown once more on evirma-1 for its picture.
+        render(page(snapshot), app);
         await until(() => all(".ufilters .chips", app).length === 3);
         await quiet();
         out.rows = all(".ufilters .chips", app).map((c) => all(".chip", c).map(text));
-        const mark = asked.length;
+        out.limitsAll = limitsRead();
+        let mark = asked.length;
         all(".ufilters .chip", app).find((c) => text(c) === "evirma-1").click();
         await quiet();
         out.asked = since(mark);
         out.on = all(".ufilters .chip[aria-pressed=true]", app).map(text);
+        out.limitsPicked = limitsRead();
+        mark = asked.length;
+        render(page(without), app);
+        await quiet();
+        out.gone = { asked: since(mark), on: all(".ufilters .chip[aria-pressed=true]", app).map(text), limits: limitsRead() };
+        render(page(snapshot), app);
+        await quiet();
+        all(".ufilters .chip", app).find((c) => text(c) === "evirma-1").click();
+        await quiet();
         return out;
     }
 
@@ -113,8 +134,19 @@ window.done = (async () => {
     out.switch0 = all(".dkhmaccount .uchip", blank).map(text);
     render(null, blank);
 
+    // Gone from the map, the account picked leaves the tiles on every account.
     render(wrap(shell(snapshot)), app);
     await until(() => app.querySelector(".dkhmaccount"));
+    await quiet();
+    all(".dkhmaccount .uchip", app).find((c) => text(c) === "Evirma · main").click();
+    await quiet();
+    {
+        const mark = asked.length;
+        render(wrap(shell({ ...without, profileMap: without.profileMap.map((c) => ({ ...c, accounts: c.accounts.filter((a) => a.id !== 22) })) })), app);
+        await quiet();
+        out.gone = { asked: since(mark), on: all(".dkhmaccount .uchip.on", app).map(text) };
+    }
+    render(wrap(shell(snapshot)), app);
     await quiet();
     out.switch = all(".dkhmaccount .uchip", app).map(text);
     let mark = asked.length;

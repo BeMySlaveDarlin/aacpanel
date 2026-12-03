@@ -99,8 +99,11 @@ export function Home({ snapshot, tree, exec, wait, theme, onSection, onSession, 
 
     const [layer, setLayer] = useState(null);
     const [period, setPeriod] = useState(PERIOD);
-    const [account, setAccount] = useState(0);
+    // The account picked stands while the map holds it; one taken off the map
+    // leaves the tiles on every account.
+    const [picked, setAccount] = useState(0);
     const accounts = usageAccounts(snapshot);
+    const account = accounts.some((a) => a.id === picked) ? picked : 0;
     const scan = usage.useUsageScan();
     const today = usage.useUsageSummary(TODAY, scan.rounds);
     const todayHours = usage.useUsageSeries(TODAY, "hour", scan.rounds);

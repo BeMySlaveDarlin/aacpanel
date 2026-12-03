@@ -51,19 +51,25 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
     const scan = useUsageScan();
     const fresh = scan.rounds;
 
+    // The account picked stands while the map holds it; one taken off the map
+    // leaves the page on every account.
+    const accounts = usageAccounts(snapshot);
+    const picked = accounts.find((a) => a.id === account) || null;
+    const narrowed = picked ? picked.id : 0;
+
     const filter = useMemo(() => ({
         period,
         contours: contour === ANY ? [] : [contour],
-        account,
+        account: narrowed,
         project: project === OUTSIDE ? "" : project,
         outside: project === OUTSIDE,
-    }), [period, contour, account, project]);
+    }), [period, contour, narrowed, project]);
 
     const whole = useMemo(() => ({
         period: "all",
         contours: contour === ANY ? [] : [contour],
-        account,
-    }), [contour, account]);
+        account: narrowed,
+    }), [contour, narrowed]);
 
     const names = useUsageContours(fresh);
     const options = useUsageBreakdown(whole, BY_PROJECT, 0, fresh);
@@ -96,7 +102,6 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
     );
     // The accounts of claude narrow every number of the page to the hours
     // each conversation ran on the account's home, beside the contour.
-    const accounts = usageAccounts(snapshot);
     const accountChips = accounts.length > 0 ? [{ id: 0, label: "any account" }, ...accounts] : [];
 
     return html`
@@ -107,12 +112,12 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
 
         <section class="card ufilters">
             <${Chips} items=${chips} current=${contour} onSelect=${setContour} />
-            ${accountChips.length > 0 && html`<${Chips} items=${accountChips} current=${account} onSelect=${setAccount} />`}
+            ${accountChips.length > 0 && html`<${Chips} items=${accountChips} current=${narrowed} onSelect=${setAccount} />`}
             <${Chips} items=${SPANS} current=${period} onSelect=${setPeriod} />
             <${Projects} state=${options} current=${project} onPick=${setProject} />
         </section>
 
-        <${Limits} limits=${snapshot && snapshot.limits} />
+        <${Limits} limits=${snapshot && snapshot.limits} account=${picked} />
 
         <${Totals} state=${totals} />
 
@@ -141,9 +146,13 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
 
 // Limits are what each contour may still spend: claude's five hours and
 // seven days, and beside them codex's week where its account told one. A
-// contour codex alone has spent in has a line of codex's alone.
-function Limits({ limits }) {
-    const known = !limits ? []
+// contour codex alone has spent in has a line of codex's alone. With an
+// account picked they are the account's own windows, read from its home,
+// under its name, and none where its home told none yet.
+function Limits({ limits, account }) {
+    const own = account && limits && (limits.accounts || []).find((r) => r.accountId === account.id);
+    const known = account ? (own ? [{ ...own, profile: account.label, codex: null }] : [])
+        : !limits ? []
         : limits.contours && limits.contours.length ? limits.contours
         : limits.fiveHour || limits.sevenDay || limits.codex ? [limits] : [];
     if (!known.length) return null;

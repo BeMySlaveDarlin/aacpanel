@@ -3984,7 +3984,10 @@ account of the project's contour by its name for a new session of either
 agent, over the account its binding gives; one of another contour or of the
 other agent is refused with the reason, as is an account with `resume`. The
 sheet of New offers the same choice, and `bound` of each project of the
-snapshot's map says which account the binding gives each agent. Where the
+snapshot's map says which account the binding gives each agent; `claudeOff`
+says why claude cannot start where the contour has no directory of its own and
+no claude account is bound, and New offers claude switched off with it, as it
+does codex. Where the
 account is not the binding's the journal names it, and claude's is kept in
 `session_starts` beside the model and the effort, by its contour and its name:
 a restart, the context cycle's reopening, a move and a revive start the
@@ -4095,8 +4098,9 @@ another account leaves the old one its hours of before, and the hour of the
 move counts for both, the hour being the finest the tokens are kept by. The
 breakdown by conversation names under it the session each ran under on the
 account and the account the session went to. The phone's page of Usage offers
-the accounts of claude beside the contours, the desktop's home a switch beside
-the period's over its four tiles and the layers they open.
+the accounts of claude beside the contours, its limits then the account's own,
+and the desktop's home a switch beside the period's over its four tiles and the
+layers they open; an account taken off the map leaves either on every account.
 
 ---
 

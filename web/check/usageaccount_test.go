@@ -32,8 +32,9 @@ func checkAskedFor(t *testing.T, what string, asked []string, account string, ki
 // laid out for accounts. A pick goes with every question the page asks.
 func TestUsageOnAPhoneNarrowsToAnAccount(t *testing.T) {
 	var got struct {
-		Rows0, Rows [][]string
-		Asked, On   []string
+		Rows0, Rows                        [][]string
+		Asked, On, LimitsAll, LimitsPicked []string
+		Gone                               struct{ Asked, On, Limits []string }
 	}
 	runFixture(t, "usageaccount.html", &got)
 	periods := []string{"today", "7 days", "30 days", "all time"}
@@ -48,6 +49,21 @@ func TestUsageOnAPhoneNarrowsToAnAccount(t *testing.T) {
 	checkAskedFor(t, "a pick of evirma-1", got.Asked, "21", "summary", "series", "breakdown:project", "breakdown:session")
 	if !slices.Contains(got.On, "evirma-1") {
 		t.Errorf("after the pick the chips taken are %v", got.On)
+	}
+	if len(got.LimitsAll) != 1 || !strings.HasPrefix(got.LimitsAll[0], "Evirma: ") {
+		t.Errorf("with no account picked the limits read %v, meant the contour's", got.LimitsAll)
+	}
+	if len(got.LimitsPicked) != 1 || !strings.HasPrefix(got.LimitsPicked[0], "evirma-1: ") ||
+		!strings.Contains(got.LimitsPicked[0], "60") || !strings.Contains(got.LimitsPicked[0], "71") {
+		t.Errorf("with evirma-1 picked the limits read %v, meant its own windows, 60%% and 71%%", got.LimitsPicked)
+	}
+	checkAskedFor(t, "the account gone from the map", got.Gone.Asked, "-", "summary", "series", "breakdown:project",
+		"breakdown:session")
+	if !slices.Contains(got.Gone.On, "any account") || slices.Contains(got.Gone.On, "evirma-1") {
+		t.Errorf("after evirma-1 left the map the chips taken are %v, meant any account", got.Gone.On)
+	}
+	if len(got.Gone.Limits) != 1 || !strings.HasPrefix(got.Gone.Limits[0], "Evirma: ") {
+		t.Errorf("after evirma-1 left the map the limits read %v, meant the contour's", got.Gone.Limits)
 	}
 }
 
@@ -80,4 +96,16 @@ func TestUsageOnADeskNarrowsToAnAccount(t *testing.T) {
 	checkAskedFor(t, "the layer of the projects", pick("layer_projects"), "21", "breakdown:project")
 	checkAskedFor(t, "the layer of the models", pick("layer_models"), "21", "models", "summary")
 	checkAskedFor(t, "the layer of the tools", pick("layer_tools"), "21", "tools")
+	gone, _ := raw["gone"].(map[string]any)
+	var goneAsked, goneOn []string
+	for _, v := range gone["asked"].([]any) {
+		goneAsked = append(goneAsked, v.(string))
+	}
+	for _, v := range gone["on"].([]any) {
+		goneOn = append(goneOn, v.(string))
+	}
+	checkAskedFor(t, "the account gone from the map", goneAsked, "-", "series", "breakdown:project", "models", "summary", "tools")
+	if !reflect.DeepEqual(goneOn, []string{"any account"}) {
+		t.Errorf("after the account picked left the map the switch stands on %v, meant any account", goneOn)
+	}
 }

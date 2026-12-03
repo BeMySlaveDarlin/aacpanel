@@ -294,3 +294,59 @@ func TestTheMapSaysTheBoundAccountOfAProjectPG(t *testing.T) {
 		t.Errorf("the project is bound to %v, meant claude to its own one and codex to its group's cx", got)
 	}
 }
+
+// The map of the snapshot says of a project of a contour with no directory of
+// its own why claude cannot start there while no claude account is bound to
+// it — the reason the start would be refused with — and nothing once one is
+// bound.
+func TestTheMapSaysWhyClaudeCannotStartPG(t *testing.T) {
+	srv, root := profilesServer(t)
+	ctx := t.Context()
+	none, dir, name, group, project := "", filepath.Join(root, "aacpanel"), "work", "Services", "aacpanel"
+	work, err := srv.db.CreateProfile(ctx, store.ProfileEdit{Name: &name, ConfigDir: &none})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := srv.db.CreateGroup(ctx, work.ID, store.GroupEdit{Name: &group})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := srv.db.CreateProject(ctx, g.ID, store.ProjectEdit{Name: &project, Path: &dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := func() map[string]string {
+		t.Helper()
+		list, err := srv.db.Profiles(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, contour := range profileMap(list, "") {
+			for _, g := range contour.Groups {
+				for _, pr := range g.Projects {
+					out[contour.Profile+"/"+pr.Name] = pr.ClaudeOff
+				}
+			}
+		}
+		return out
+	}
+	const why = "contour work has no configuration directory of its own, and no claude account of it is bound to the project — bind one"
+	if got := off()["work/aacpanel"]; got != why {
+		t.Errorf("a project of a contour with no directory and no claude account bound says %q", got)
+	}
+	claude, one := "claude", "one"
+	a, _, err := srv.db.CreateAccount(ctx, work.ID, store.AccountEdit{Agent: &claude, Name: &one})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := off()["work/aacpanel"]; got != why {
+		t.Errorf("an account of the contour bound to nothing let claude start: %q", got)
+	}
+	if _, err := srv.db.Bind(ctx, store.BindProject, p.ID, "claude", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := off()["work/aacpanel"]; got != "" {
+		t.Errorf("a project with a claude account bound says %q", got)
+	}
+}

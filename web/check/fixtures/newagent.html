@@ -49,6 +49,17 @@ setProfileMap([
         { id: 43, agent: "codex", name: "cx1", sort: 0 },
         { id: 44, agent: "codex", name: "cx2", sort: 1 },
     ] },
+    // A contour of accounts with none of claude bound: claude has nowhere to
+    // start, and its accounts are not asked.
+    { id: 5, profile: "Lab", groups: [
+        { name: "Tools", projects: [
+            { id: 50, name: "nodir", path: "/srv/proj/nodir", session: "nodir", agent: "claude",
+              claudeOff: "contour Lab has no configuration directory of its own, and no claude account of it is bound to the project — bind one" },
+        ] },
+    ], accounts: [
+        { id: 51, agent: "claude", name: "l1", sort: 0 },
+        { id: 52, agent: "claude", name: "l2", sort: 1 },
+    ] },
 ]);
 
 const sent = [];
@@ -125,7 +136,9 @@ const rows = () => Array.from(root.querySelectorAll(".gtchoice")).map((row) => (
         label: labelOf(b),
         on: b.getAttribute("aria-checked") === "true" && b.classList.contains("on"),
         mark: text(b.querySelector(".gtmark")),
+        off: b.disabled,
     })),
+    reasons: Array.from(row.querySelectorAll(".hint")).map(text),
 }));
 
 // pressAccount runs New of a project, reads the rows, presses the segments
@@ -195,6 +208,7 @@ window.done = (async () => {
         codex: await pressAccount("wb", { project: 40 }, ["Codex", "cx2"]),
         unbound: await pressAccount("free", { project: 45 }),
         single: await pressAccount("api", { project: 10 }),
+        nowhere: await pressAccount("nodir", { project: 50 }),
     };
 
     // The sheet stays open on the accounts of wb: it is the picture of it.

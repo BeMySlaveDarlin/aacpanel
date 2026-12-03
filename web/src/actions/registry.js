@@ -66,9 +66,12 @@ const AGENTS = [["claude", "Claude Code"], ["codex", "Codex"]];
 // is offered switched off, with the reason, where there is none to run in —
 // a project the map does not hold has no contour at all, and one whose
 // contour runs codex on its accounts alone has none while no account of codex
-// is bound to it, as the service says of the project. An agent the host
-// does not serve is not offered at all, and a project of such an agent starts
-// the one it serves: left to the map, the start would be refused.
+// is bound to it, as the service says of the project. Claude is switched off
+// alike where its contour has no directory of its own and no account of
+// claude is bound. An agent the host does not serve is not offered at all,
+// and a project of such an agent starts the one it serves: left to the map,
+// the start would be refused. The accounts of an agent switched off are not
+// asked.
 function agentChoice(target, params) {
     const offered = AGENTS.filter(([value]) => serves(value));
     if (offered.length === 0) return null;
@@ -80,6 +83,7 @@ function agentChoice(target, params) {
         : !found.contour.codexHome
             ? `contour ${found.contour.profile} has no codex home: AACP_CODEX_HOMES names none for it`
             : found.project.codexOff || "";
+    const off = { codex: noCodex, claude: found ? found.project.claudeOff || "" : "" };
     const agent = {
         param: "agent",
         label: "agent to start",
@@ -88,10 +92,10 @@ function agentChoice(target, params) {
             value,
             label,
             mark: found && value === mapped ? "project" : "",
-            off: value === "codex" ? noCodex : "",
+            off: off[value],
         })),
     };
-    return [agent, ...offered.map(([value]) => accountChoice(found, value))];
+    return [agent, ...offered.filter(([value]) => !off[value]).map(([value]) => accountChoice(found, value))];
 }
 
 // CONTOUR stands for the start on the contour's own home where no account of

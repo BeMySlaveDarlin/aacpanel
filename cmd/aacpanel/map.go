@@ -41,6 +41,11 @@ type projectNode struct {
 	// has a codex home: see codexOff. The sheet of New offers codex switched
 	// off with it.
 	CodexOff string `json:"codexOff,omitempty"`
+	// ClaudeOff says why claude cannot start in the project: its contour has no
+	// configuration directory of its own and no claude account is bound to the
+	// project, as homeless would refuse it. The sheet of New offers claude
+	// switched off with it, as it does codex with CodexOff.
+	ClaudeOff string `json:"claudeOff,omitempty"`
 	// Bound is the id of the account each agent of the project starts on by
 	// the binding — the project's own, else its group's, else its contour's —
 	// as startOn finds it. The sheet of New offers the accounts of the agent
@@ -274,6 +279,7 @@ func profileMap(list []store.Profile, home string) []profileNode {
 					Own:           ownValues(profile.Effective, p.Effective),
 					Agent:         agentOf(p.Effective),
 					CodexOff:      codexOff(profile, group, p),
+					ClaudeOff:     claudeOff(profile, group, p),
 					Bound:         boundOf(profile, group, p),
 				})
 			}
@@ -312,6 +318,18 @@ func boundOf(profile store.Profile, group store.ProfileGroup, p store.ProfilePro
 		}
 	}
 	return out
+}
+
+// claudeOff says why a claude start of the project would be refused: the
+// contour has no directory of its own and no claude account is bound to the
+// project, by itself, its group or its contour — the reason homeless gives.
+// Empty where claude starts.
+func claudeOff(profile store.Profile, group store.ProfileGroup, p store.ProfileProject) string {
+	if cleanDir(profile.ConfigDir) != "" || boundOf(profile, group, p)[schema.AgentClaude] != 0 {
+		return ""
+	}
+	return fmt.Sprintf("contour %s has no configuration directory of its own, and no claude account of it is "+
+		"bound to the project — bind one", profile.Name)
 }
 
 // codexOff says why a codex start of the project would be refused though its
