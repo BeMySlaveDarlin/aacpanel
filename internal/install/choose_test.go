@@ -292,6 +292,27 @@ func TestTheAgentsHostEnvNamesAreSuggested(t *testing.T) {
 	suggests(map[string]string{contours.CodexHomesEnv: codex}, "claude,codex")
 }
 
+// TestAnUpdateWithoutClaudeKeepsTheKitOfItsCodexHomes: a host that serves
+// codex alone has no claude settings to read the kit an earlier install put
+// in from: it is read from the hooks of the codex homes host.env lists, so
+// an update suggests that kit, a part asked for among them, and not the one
+// a fresh install would.
+func TestAnUpdateWithoutClaudeKeepsTheKitOfItsCodexHomes(t *testing.T) {
+	g := newRig(t, answer("--agents", "codex"))
+	codex := filepath.Join(g.home, ".codex-profiles", "work")
+	w := g.in.wiring()
+	w.Kit = []string{"relay", "limits", "tools", "background"}
+	hooks, _, _, err := WireCodex(nil, nil, codexHooksFile(codex), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.write(codexHooksFile(codex), string(hooks), 0o600)
+	kit := wiredKit(g.m, g.in.S.Facts, earlier{host: map[string]string{contours.AgentsEnv: "codex", contours.CodexHomesEnv: codex}})
+	if !slices.Contains(kit, "background") || !slices.Contains(kit, "relay") {
+		t.Errorf("the kit of an install whose codex homes carry the background reminder reads %v", kit)
+	}
+}
+
 // TestHostEnvNamesTheAgentsOfTheRun: host.env names the agents a run serves,
 // for the host to offer those alone, and a run that takes codex off takes it
 // out of the list. The key of codex's homes stays for a run that chooses it

@@ -98,9 +98,10 @@ func readEarlier(m Machine, f Facts) earlier {
 
 // wiredKit is the kit an install by hand put in: a hook part is in when its
 // hook is in the claude settings of an account, in the form of the executor
-// or a former one, another part when what it left says so — a way in when
-// the .env turns it on. Nothing wired — neither the relay nor a way in — no
-// kit to keep.
+// or a former one — or, where they carry none, as on a host without claude,
+// in the hooks.json of a codex home host.env lists — another part when what
+// it left says so — a way in when the .env turns it on. Nothing wired —
+// neither the relay nor a way in — no kit to keep.
 func wiredKit(m Machine, f Facts, e earlier) []string {
 	home := f.Account.Home
 	dirs := []string{contours.DefaultConfig(home)}
@@ -114,6 +115,19 @@ func wiredKit(m Machine, f Facts, e earlier) []string {
 	for _, d := range dirs {
 		if raw, err := m.ReadFile(filepath.Join(d, "settings.json")); err == nil {
 			settings = append(settings, raw)
+		}
+	}
+	// A host without claude carries the kit in the hooks of its codex homes
+	// alone, read as the executor reads them for the accounts of codex.
+	if settingsKit(settings, nil) == nil {
+		codex := homeList(e.host[contours.CodexHomesEnv], home)
+		if len(codex) == 0 {
+			codex = []string{filepath.Join(home, ".codex")}
+		}
+		for _, d := range codex {
+			if raw, err := m.ReadFile(codexHooksFile(d)); err == nil {
+				settings = append(settings, raw)
+			}
 		}
 	}
 	var wired []string
