@@ -249,6 +249,37 @@ func TestCodexStampUsesTheThreadsAccount(t *testing.T) {
 	}
 }
 
+// A codex started by hand at the old place of a moved home runs with a link
+// to the home of its account for CODEX_HOME: the stamp finds the account's
+// row by where the link leads.
+func TestCodexStampFollowsTheOldPlaceOfAMovedHome(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "contours", "work", "codex", "accounts", "cx")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, ".codex-work")
+	if err := os.Symlink(home, old); err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	t.Setenv("AACP_STATE_DIR", state)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HOME", dir)
+	t.Setenv(CodexHomeEnv, filepath.Join(dir, "contours", "work", "codex", "shared"))
+	t.Setenv("CODEX_HOME", old)
+	limits := decodeKeeping(t, []byte(`{"contours":[],"accounts":[
+		{"profile":"work","agent":"codex","account":"cx","configDir":"`+home+`","codexHome":"`+home+`",
+		 "windows":[{"pct":55,"windowMins":10080}]}]}`))
+	now := time.Unix(1700000000, 0)
+	writeJSON(t, filepath.Join(state, "state.json"), map[string]any{"at": now.Unix(), "sessions": []any{}, "limits": limits})
+	payload, _ := json.Marshal(map[string]any{"session_id": "thread", "turn_id": "t"})
+	said := stampPrompt("UserPromptSubmit", payload, now).Context
+	if !strings.Contains(said, "Limits:   week 55%") {
+		t.Errorf("codex at the old place of its home is told:\n%s", said)
+	}
+}
+
 func TestContextLineLeavesTheAutomaticRestartThresholdOut(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

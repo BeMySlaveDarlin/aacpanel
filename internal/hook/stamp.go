@@ -418,44 +418,66 @@ func lineCodexLimits(state map[string]any, home string) string {
 	for _, value := range rows {
 		blocks = append(blocks, object(value)["codex"])
 	}
-	for _, value := range append(blocks, accountRows(limits, "codex")...) {
-		row := object(value)
-		got, _ := row["codexHome"].(string)
-		if got == "" || filepath.Clean(got) != home {
+	// A codex started by hand at the old place of a moved home runs with a
+	// link to the home of its account for CODEX_HOME: a home of no row by
+	// its path is matched by where it leads.
+	candidates := append(blocks, accountRows(limits, "codex")...)
+	row := rowOfHome(candidates, func(got string) bool { return filepath.Clean(got) == home })
+	if row == nil {
+		row = rowOfHome(candidates, func(got string) bool { return realPath(got) == realPath(home) })
+	}
+	if row == nil {
+		return ""
+	}
+	var parts []string
+	for _, value := range list(row["windows"]) {
+		w := object(value)
+		if w["pct"] == nil {
 			continue
 		}
-		var parts []string
-		for _, value := range list(row["windows"]) {
-			w := object(value)
-			if w["pct"] == nil {
-				continue
+		label := "window"
+		if mins, ok := number(w["windowMins"]); ok && mins > 0 {
+			switch {
+			case mins == 7*24*60:
+				label = "week"
+			case math.Mod(mins, 60) == 0:
+				label = whole(mins/60) + "h"
+			default:
+				label = whole(mins) + "m"
 			}
-			label := "window"
-			if mins, ok := number(w["windowMins"]); ok && mins > 0 {
-				switch {
-				case mins == 7*24*60:
-					label = "week"
-				case math.Mod(mins, 60) == 0:
-					label = whole(mins/60) + "h"
-				default:
-					label = whole(mins) + "m"
-				}
-			}
-			parts = append(parts, label+" "+pyStr(w["pct"])+"%")
 		}
-		if len(parts) == 0 {
-			parts = claudeWindows(row)
-		}
-		if len(parts) == 0 {
-			return ""
-		}
-		said := "Limits:   " + strings.Join(parts, " · ")
-		if age, ok := number(row["ageSec"]); ok && age > staleSec {
-			said += " (the snapshot is " + whole(age/60) + " min old)"
-		}
-		return said
+		parts = append(parts, label+" "+pyStr(w["pct"])+"%")
 	}
-	return ""
+	if len(parts) == 0 {
+		parts = claudeWindows(row)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	said := "Limits:   " + strings.Join(parts, " · ")
+	if age, ok := number(row["ageSec"]); ok && age > staleSec {
+		said += " (the snapshot is " + whole(age/60) + " min old)"
+	}
+	return said
+}
+
+// rowOfHome is the first row whose codexHome is the one same tells.
+func rowOfHome(rows []any, same func(string) bool) map[string]any {
+	for _, value := range rows {
+		if got, _ := object(value)["codexHome"].(string); got != "" && same(got) {
+			return object(value)
+		}
+	}
+	return nil
+}
+
+// realPath is where a path leads, links resolved; one that leads nowhere is
+// itself.
+func realPath(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return filepath.Clean(path)
 }
 
 // lineResources is the load of the machine. The temperature stands in
