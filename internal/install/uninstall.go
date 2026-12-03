@@ -302,8 +302,8 @@ func (rm *Removal) Plan() []PlanRow {
 		}
 	}
 	always = append(always, "its own directory "+rm.short(rm.Facts.InstallDir)+", last")
-	if dir := rm.detachedBackups(); dir != "" {
-		always = append(always, "with it "+rm.short(dir)+": "+detachedWhat+" — nothing else keeps them, copy out any still needed first")
+	for _, b := range rm.keptBackups() {
+		always = append(always, "with it "+rm.short(b.dir)+": "+b.what+" — nothing else keeps them, copy out any still needed first")
 	}
 	add("Always", always...)
 	for _, e := range rm.of(Pkg) {
@@ -521,8 +521,8 @@ func (rm *Removal) LastStep() *Step {
 				}
 			}
 		}
-		if dir := rm.detachedBackups(); dir != "" {
-			r.Say(Warn, rm.short(dir)+" goes with "+rm.short(rm.Facts.InstallDir)+": "+detachedWhat)
+		for _, b := range rm.keptBackups() {
+			r.Say(Warn, rm.short(b.dir)+" goes with "+rm.short(rm.Facts.InstallDir)+": "+b.what)
 		}
 		if err := removeCache(rm.Facts.InstallDir); err != nil {
 			return err
@@ -532,18 +532,26 @@ func (rm *Removal) LastStep() *Step {
 	}}
 }
 
-// detachedWhat is what the installer keeps in the backups of the contours'
-// detached/ (contourKeepDetached).
-const detachedWhat = "the copies the guard set aside in the contours rolled back"
+// keptBackup is a directory of what the installer keeps of the contours
+// rolled back, and what it is.
+type keptBackup struct{ dir, what string }
 
-// detachedBackups is where the installer keeps those copies, if it keeps
-// any: they lie in its own directory, which the removal takes whole.
-func (rm *Removal) detachedBackups() string {
-	dir := filepath.Join(rm.Facts.InstallDir, "backups", contourBackups+"-detached")
-	if !fileThere(dir) {
-		return ""
+// keptBackups are the directories the installer keeps of the contours
+// rolled back, those it has: the copies the guard set aside in a contour
+// (contourKeepDetached) and the homes the accounts deleted on the panel
+// left (contourKeepHomes). They lie in the installer's own directory, which
+// the removal takes whole.
+func (rm *Removal) keptBackups() []keptBackup {
+	var out []keptBackup
+	for _, b := range []keptBackup{
+		{contourBackups + "-detached", "the copies the guard set aside in the contours rolled back"},
+		{contourBackups + "-accounts", "the homes of the accounts deleted before a rollback of their contour, their sign-ins in them"},
+	} {
+		if dir := filepath.Join(rm.Facts.InstallDir, "backups", b.dir); fileThere(dir) {
+			out = append(out, keptBackup{dir, b.what})
+		}
 	}
-	return dir
+	return out
 }
 
 // forgetRoot takes out of the .env that outlives the removal the keys that

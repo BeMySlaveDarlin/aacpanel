@@ -890,18 +890,19 @@ func otherHomes(c *contourMove) []string {
 	return out
 }
 
-// contourBeforeBack stops the codex daemon of the home and refuses the move
-// back while anything else holds the contour: another account of the agent
-// on the map, which goes on the panel's screens; the home of one the map has
-// no more, which goes by hand — a deletion on the panel keeps the home, the
-// sign-in in it — and a process at work on the home.
+// contourBeforeBack stops the codex daemon of the home, and of each home the
+// accounts deleted on the panel left, and refuses the move back while
+// anything else holds the contour: another account of the agent on the map,
+// which goes on the panel's screens, and a process at work on the home or on
+// one of those left. The homes left go with the move back, into the
+// installer's backups.
 func (in *Install) contourBeforeBack(r *Run, c *contourMove) error {
 	if c.Agent == "codex" {
 		if err := in.stopCodexDaemon(r, c, "rollback", c.home()); err != nil {
 			return err
 		}
 	}
-	var why, fix []string
+	var why, fix, left []string
 	if homes := otherHomes(c); len(homes) > 0 {
 		v, err := in.readMap(r)
 		if err != nil {
@@ -923,23 +924,20 @@ func (in *Install) contourBeforeBack(r *Run, c *contourMove) error {
 			fix = append(fix, "Delete accounts "+strings.Join(mapped, ", ")+" of contour "+c.Contour+
 				" on the panel's Accounts screen, then ./install.sh contour rollback "+in.short(c.Old)+" again.")
 		}
-		var left []string
 		for _, h := range homes {
 			if !slices.Contains(mapped, h) {
-				left = append(left, h)
-			}
-		}
-		if len(left) > 0 {
-			why = append(why, "the homes of the deleted accounts "+strings.Join(left, ", ")+" are left in "+
-				in.short(filepath.Join(c.Of.Dir, "accounts"))+", their sign-ins in them")
-			fix = append(fix, "Remove each home the deleted accounts left, its sign-in with it, then ./install.sh contour rollback "+
-				in.short(c.Old)+" again:")
-			for _, h := range left {
-				fix = append(fix, "  "+in.removeHome(c.Of.Account(h)))
+				left = append(left, c.Of.Account(h))
 			}
 		}
 	}
-	if at := livesOn([]string{c.Old, c.Of.Shared(), c.home()}, true); len(at) > 0 {
+	if c.Agent == "codex" {
+		for _, home := range left {
+			if err := in.stopCodexDaemon(r, c, "rollback", home); err != nil {
+				return err
+			}
+		}
+	}
+	if at := livesOn(append([]string{c.Old, c.Of.Shared(), c.home()}, left...), true); len(at) > 0 {
 		for _, p := range at {
 			why = append(why, "at work on it: "+p)
 		}
@@ -949,20 +947,6 @@ func (in *Install) contourBeforeBack(r *Run, c *contourMove) error {
 		return &Failed{Diagnosis: in.short(c.Old) + " does not move back now: " + strings.Join(why, "; "), Fix: fix}
 	}
 	return nil
-}
-
-// removeHome is the command that removes the home of an account: a codex
-// daemon on it stopped first, or it writes into the home again.
-func (in *Install) removeHome(home string) string {
-	rm := "rm -rf " + shellQuote(home)
-	if !codex.Running(home) {
-		return rm
-	}
-	program := in.S.codexCommand().Value
-	if program == "" {
-		program = "codex"
-	}
-	return "CODEX_HOME=" + shellQuote(home) + " " + shellQuote(program) + " app-server daemon stop && " + rm
 }
 
 // contourRollbackSteps move the home back while the contour has no other
@@ -1114,6 +1098,9 @@ func (in *Install) contourWireBack(r *Run, c *contourMove) error {
 // shared/ back to the old place, then the directories the move made, as far
 // as nothing else lives in them.
 func (in *Install) contourMoveBack(r *Run, c *contourMove) error {
+	if err := in.contourKeepHomes(r, c); err != nil {
+		return err
+	}
 	if there(c.home()) {
 		returned, err := c.Of.Release(c.Account)
 		if err != nil {
@@ -1152,6 +1139,32 @@ func (in *Install) contourMoveBack(r *Run, c *contourMove) error {
 		}
 	}
 	r.Say(Pass, in.short(c.Old)+" back in its place")
+	return nil
+}
+
+// contourKeepHomes takes the homes the accounts deleted on the panel left in
+// the contour into the installer's backups, a directory a rollback each: a
+// deletion on the panel keeps the home and the sign-in in it, the home given
+// back holds one account only, and left in the root, a home's links lead into
+// a shared/ gone. The map no longer has them: contourBeforeBack checked.
+func (in *Install) contourKeepHomes(r *Run, c *contourMove) error {
+	homes := otherHomes(c)
+	if len(homes) == 0 {
+		return nil
+	}
+	to := filepath.Join(in.f().InstallDir, "backups", contourBackups+"-accounts", url.PathEscape(c.Old),
+		time.Now().UTC().Format("20060102T150405Z"))
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return err
+	}
+	for _, h := range homes {
+		if err := movePath(c.Of.Account(h), filepath.Join(to, h)); err != nil {
+			return fmt.Errorf("the home of the deleted account %s did not move to %s: %w", h, to, err)
+		}
+	}
+	r.Say(Note, "the homes of the deleted accounts "+strings.Join(homes, ", ")+" are kept in "+in.short(to)+
+		", their sign-ins in them: remove them once none is needed")
+	r.Change(to)
 	return nil
 }
 

@@ -555,10 +555,11 @@ func TestContourTrustsTheHooksAtTheOldPlace(t *testing.T) {
 // rollback walks both moves back: the homes, host.env and the files the
 // wiring rewrote are as they were, byte for byte, the account goes off the
 // map, the directories the moves made go and the record with them. A
-// contour that has another account of the agent since does not roll back:
-// that account's sign-in would go with its home. The refusal lifts the way
-// it says: the account deleted on the panel's screens, then the home the
-// deletion leaves removed by the command the refusal names.
+// contour that has another account of the agent on the map does not roll
+// back: that account's sign-in would go with its home. The refusal lifts the
+// way it says, the account deleted on the panel's screens; the home the
+// deletion keeps, its sign-in in it, goes into the installer's backups with
+// the rollback, which names where.
 func TestContourRollbackGivesTheHomesBack(t *testing.T) {
 	g := newContourRig(t)
 	claudeWas, codexWas := tree(t, g.claude), tree(t, g.codex)
@@ -598,14 +599,37 @@ func TestContourRollbackGivesTheHomesBack(t *testing.T) {
 	g.panel.down = false
 	g.panel.view.Profiles[1].Accounts = slices.DeleteFunc(g.panel.view.Profiles[1].Accounts, func(a mapAccount) bool { return a.ID == 150 })
 	g.panel.mu.Unlock()
-	refused("rm -rf " + shellQuote(second))
-	if err := os.RemoveAll(second); err != nil {
+	g.write(filepath.Join(second, "auth.json"), `{"who":"second"}`, 0o600)
+	if _, err := g.agent("claude").Make("second"); err != nil {
 		t.Fatal(err)
 	}
+	g.write(filepath.Join(g.agent("claude").Account("second"), ".credentials.json"), `{"who":"second"}`, 0o600)
 
+	kept := filepath.Join(g.in.f().InstallDir, "backups", "contour-accounts")
 	for _, dir := range []string{g.codex, g.claude} {
-		if said, err := g.contour("rollback", dir); err != nil {
+		said, err := g.contour("rollback", dir)
+		if err != nil {
 			t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+		}
+		at := g.in.short(filepath.Join(kept, url.PathEscape(dir)))
+		if !slices.ContainsFunc(said, func(l string) bool {
+			return strings.Contains(l, "the homes of the deleted accounts second are kept in "+at+"/")
+		}) {
+			t.Errorf("the rollback of %s does not say where the home of account second went:\n%s", dir, strings.Join(said, "\n"))
+		}
+	}
+	for dir, file := range map[string]string{g.codex: "auth.json", g.claude: ".credentials.json"} {
+		signIn, _ := filepath.Glob(filepath.Join(kept, url.PathEscape(dir), "*", "second", file))
+		if len(signIn) != 1 || g.read(signIn[0]) != `{"who":"second"}` {
+			t.Errorf("the sign-in of account second of %s is not kept: %v", dir, signIn)
+			continue
+		}
+		for at := filepath.Dir(filepath.Dir(signIn[0])); at != filepath.Dir(kept); at = filepath.Dir(at) {
+			if info, err := os.Stat(at); err != nil {
+				t.Error(err)
+			} else if info.Mode().Perm() != 0o700 {
+				t.Errorf("%s keeps a sign-in open to others: %v", at, info.Mode())
+			}
 		}
 	}
 	for dir, was := range map[string]map[string]string{g.claude: claudeWas, g.codex: codexWas} {
@@ -974,6 +998,43 @@ func TestContourRollbackStopsTheCodexDaemon(t *testing.T) {
 		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
 	}
 	if got := stopped(); got != home+" app-server daemon stop" {
+		t.Errorf("codex was told to stop as %q", got)
+	}
+}
+
+// The home a deleted account left goes with a rollback, but not from under a
+// process at work on it, and the daemon of codex on it is stopped first: it
+// would write into the home while it moves.
+func TestContourRollbackStopsWhatWorksOnTheHomeOfADeletedAccount(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	if said, err := g.contour("apply", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	second := g.agent("codex").Account("second")
+	if _, err := g.agent("codex").Make("second"); err != nil {
+		t.Fatal(err)
+	}
+	g.write(filepath.Join(procRoot, "4242", "environ"), "HOME="+g.home+"\x00CODEX_HOME="+second+"\x00", 0o600)
+	g.write(filepath.Join(procRoot, "4242", "comm"), "codex\n", 0o600)
+	moved := tree(t, g.root)
+	_, err := g.contour("rollback", g.codex)
+	var f *Failed
+	if !errors.As(err, &f) || !strings.Contains(f.Diagnosis, "at work on it") {
+		t.Errorf("a rollback with a process at work on the home of a deleted account gave %v", err)
+	}
+	if d := diff(moved, tree(t, g.root)); len(d) > 0 {
+		t.Errorf("a refused rollback changed the root: %v", d)
+	}
+	if err := os.RemoveAll(filepath.Join(procRoot, "4242")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stopped := g.codexDaemon(second)
+	if said, err := g.contour("rollback", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if got := stopped(); got != second+" app-server daemon stop" {
 		t.Errorf("codex was told to stop as %q", got)
 	}
 }

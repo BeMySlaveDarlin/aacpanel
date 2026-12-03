@@ -688,24 +688,28 @@ func TestUninstallDeletesTheContoursChosen(t *testing.T) {
 }
 
 // TestUninstallNamesTheCopiesOfTheContours: the copies the guard set aside
-// in a contour rolled back lie in the installer's own directory, which goes
-// whole; the plan names them before anything is chosen, and the last step
-// warns as it takes them. Without them, neither says a word of them.
+// in a contour rolled back, and the homes the accounts deleted before it
+// left, lie in the installer's own directory, which goes whole; the plan
+// names them before anything is chosen, and the last step warns as it takes
+// them. Without them, neither says a word of them.
 func TestUninstallNamesTheCopiesOfTheContours(t *testing.T) {
-	for _, kept := range []bool{true, false} {
-		t.Run(map[bool]string{true: "copies kept", false: "no copies"}[kept], func(t *testing.T) {
+	for _, kept := range []struct{ dir, what string }{
+		{"contour-detached", "the copies the guard set aside in the contours rolled back"},
+		{"contour-accounts", "the homes of the accounts deleted before a rollback of their contour, their sign-ins in them"},
+		{"", ""},
+	} {
+		t.Run(map[string]string{"contour-detached": "copies kept", "contour-accounts": "homes kept", "": "nothing kept"}[kept.dir], func(t *testing.T) {
 			g := newLayoutRig(t)
 			if err := g.do(g.step("layout")); err != nil {
 				t.Fatal(err)
 			}
 			rm, _ := g.layoutInstalled()
-			dir := filepath.Join(g.in.f().InstallDir, "backups", "contour-detached")
-			if kept {
-				if err := os.MkdirAll(filepath.Join(dir, "~%2F.claude-work", "20261203T120000Z", "work"), 0o700); err != nil {
+			backups := filepath.Join(g.in.f().InstallDir, "backups")
+			if kept.dir != "" {
+				if err := os.MkdirAll(filepath.Join(backups, kept.dir, "~%2F.claude-work", "20261203T120000Z", "work"), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
-			short := g.in.f().Short(dir)
 			if err := rm.Choose(nil, "", false); err != nil {
 				t.Fatal(err)
 			}
@@ -713,20 +717,25 @@ func TestUninstallNamesTheCopiesOfTheContours(t *testing.T) {
 			for _, row := range rm.Plan() {
 				plan = append(plan, row.Text)
 			}
-			named := slices.ContainsFunc(plan, func(l string) bool {
-				return strings.Contains(l, "with it "+short+": the copies the guard set aside in the contours rolled back")
-			})
-			if named != kept {
-				t.Errorf("with copies kept %v the plan names them %v:\n%s", kept, named, strings.Join(plan, "\n"))
-			}
 			lines := g.said()
 			if err := g.do(rm.LastStep()); err != nil {
 				t.Fatal(err)
 			}
-			warned := slices.Contains(*lines, "⚠ "+short+" goes with "+g.in.f().Short(g.in.f().InstallDir)+
-				": the copies the guard set aside in the contours rolled back")
-			if warned != kept {
-				t.Errorf("with copies kept %v the last step warned %v:\n%s", kept, warned, strings.Join(*lines, "\n"))
+			for _, kind := range []struct{ dir, what string }{
+				{"contour-detached", "the copies the guard set aside in the contours rolled back"},
+				{"contour-accounts", "the homes of the accounts deleted before a rollback of their contour, their sign-ins in them"},
+			} {
+				short := g.in.f().Short(filepath.Join(backups, kind.dir))
+				named := slices.ContainsFunc(plan, func(l string) bool {
+					return strings.Contains(l, "with it "+short+": "+kind.what)
+				})
+				if named != (kind.dir == kept.dir) {
+					t.Errorf("with %q kept the plan names %s %v:\n%s", kept.dir, kind.dir, named, strings.Join(plan, "\n"))
+				}
+				warned := slices.Contains(*lines, "⚠ "+short+" goes with "+g.in.f().Short(g.in.f().InstallDir)+": "+kind.what)
+				if warned != (kind.dir == kept.dir) {
+					t.Errorf("with %q kept the last step warned of %s %v:\n%s", kept.dir, kind.dir, warned, strings.Join(*lines, "\n"))
+				}
 			}
 			if _, err := os.Stat(g.in.f().InstallDir); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("the installer's directory remains: %v", err)

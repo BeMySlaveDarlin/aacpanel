@@ -759,10 +759,12 @@ is the same file at the same path under the account's home.
 `./install.sh contour rollback <home>` moves the home back while the contour
 has no other account of the agent, since its sign-in would go with its home.
 It refuses and names an account the map holds, to delete on the panel's
-Accounts screen; the deletion keeps the account's home, sign-in and all, and
-the rollback names each home left so with the command that removes it, the
-codex daemon on it stopped first. With the panel down it cannot tell the two
-apart and refuses until the panel answers. It stops the codex daemon of the
+Accounts screen. The deletion keeps the account's home, sign-in and all; the
+rollback takes each home left so, the codex daemon on it stopped first, to
+`<install>/backups/contour-accounts/<home>/<time>/`, a directory only you may
+enter, and names where. It refuses while a process works on such a home. With
+the panel down it cannot tell the two kinds of account apart and refuses until
+the panel answers. It stops the codex daemon of the
 account's home as apply does, takes the account off the map, gives
 host.env and the files of `shared/` the wiring rewrote back from their copies
 — byte for byte while they hold what the move wrote; a host.env changed since
@@ -772,8 +774,8 @@ takes the account's own entries back into `shared/`, renames it to the old
 place and restarts the same two. The copies the guard set aside in
 `detached/` go to `<install>/backups/contour-detached/<home>/<time>/`, out of
 `~/.aacpanel`: nothing reads them, and the root is left for `migrate
-rollback` to remove. They go with `<install>` when the panel is removed; its
-plan names them before anything is chosen. Nothing is copied either way: the conversations, the
+rollback` to remove. Both kinds of backup go with `<install>` when the panel
+is removed; its plan names them before anything is chosen. Nothing is copied either way: the conversations, the
 memory and the sign-in are the same files before, during and after the move.
 
 ## Access from outside
