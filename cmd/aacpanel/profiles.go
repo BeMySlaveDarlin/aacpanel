@@ -723,13 +723,21 @@ func (s *Server) contourPicks(ctx context.Context, ids []string) ([]string, erro
 		if !ok {
 			return nil, fmt.Errorf("there is no profile %d in the map: it was deleted, or the map changed", id)
 		}
-		dir := cleanDir(p.ConfigDir)
-		if dir == "" {
-			return nil, fmt.Errorf("profile %d has no config directory", id)
-		}
-		out = append(out, dir)
+		out = append(out, archivePick(p))
 	}
 	return out, nil
+}
+
+// archivePick is what the collector's archive knows a contour by: its
+// configuration directory, and the name of one with none — the collector
+// walks the homes of a working contour's accounts and the codex homes under
+// the contour's name. An empty pick would ask for the archive of every
+// contour of the host.
+func archivePick(p store.Profile) string {
+	if dir := cleanDir(p.ConfigDir); dir != "" {
+		return dir
+	}
+	return p.Name
 }
 
 type contourMap struct {

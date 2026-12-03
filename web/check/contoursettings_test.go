@@ -128,6 +128,28 @@ func TestTheContourPathsGoOnlyWhenChanged(t *testing.T) {
 	}
 }
 
+// A contour with no configuration directory of its own — one of accounts
+// alone — shows the field empty and says so, not the personal ~/.claude a
+// placeholder would suggest, and a Save of another field goes as before.
+func TestAContourWithoutConfigDirSaves(t *testing.T) {
+	var got struct {
+		Dir struct {
+			Value, Placeholder, Help string
+		} `json:"dir"`
+		Renamed       map[string]any `json:"renamed"`
+		SheetOnRename bool           `json:"sheetOnRename"`
+	}
+	serve := schemaAnswer(map[string]any{})
+	serve["/mode"] = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("nodir")) })
+	runFixtureServing(t, "contoursettings.html", phoneScreen, phonePointer, serve, &got)
+	if got.Dir.Value != "" || strings.Contains(got.Dir.Placeholder, ".claude") || !strings.Contains(got.Dir.Help, "no directory of its own") {
+		t.Errorf("the directory of a contour with none reads %+v", got.Dir)
+	}
+	if len(got.Renamed) != 1 || got.Renamed["name"] != "home" || got.SheetOnRename {
+		t.Errorf("a rename of a contour with no directory sent %v (sheet %v)", got.Renamed, got.SheetOnRename)
+	}
+}
+
 // A new contour is taken from an account of the host the map has none for;
 // by hand only on a machine without the router.
 func TestANewContourComesFromTheHostsAccounts(t *testing.T) {

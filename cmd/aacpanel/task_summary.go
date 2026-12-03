@@ -152,6 +152,9 @@ func (s *Server) summaryProject(ctx context.Context, contour int) (*action.Proje
 				if err := s.startOn(ctx, want, found, schema.AgentClaude); err != nil {
 					return nil, err
 				}
+				if err := homeless(want, found); err != nil {
+					return nil, err
+				}
 				return want, nil
 			}
 		}

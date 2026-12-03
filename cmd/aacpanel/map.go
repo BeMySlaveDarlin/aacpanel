@@ -484,6 +484,26 @@ func (s *Server) startOn(ctx context.Context, want *action.Project, found mapPro
 	return nil
 }
 
+// homeless refuses the start of a session of a project whose contour has no
+// directory of its own and whose agent is bound to none of its accounts:
+// startOn picks no home for it, and the executor, handed neither an account
+// nor a directory, would start it in the personal home — claude reads
+// ~/.claude, and an empty directory names the personal contour's codex home —
+// writing its history into another account. It is asked once the home is
+// final: after the agent of a New, or claude's for a resume, is laid over the
+// project's. A start that goes on a home picked elsewhere is not asked — a
+// wake on the home it ran on, a codex thread restarted in the daemon that
+// holds it, a background session adopted on the home it runs on — nor is a
+// look at a project's launch.
+func homeless(want *action.Project, found mapProject) error {
+	if want == nil || want.Account != nil || want.ConfigDir != "" || cleanDir(found.profile.ConfigDir) != "" {
+		return nil
+	}
+	return fmt.Errorf("project %q cannot be opened: contour %s has no configuration directory of its own, and no "+
+		"%s account of it is bound to the project — add one to the contour and bind it", found.project.Name,
+		found.profile.Name, action.LaunchAgent(want.Launch))
+}
+
 // wokenOn puts a conversation the panel put to sleep back on the home it ran
 // on: the account of a working contour whose home that is, by its names, and
 // else the config directory it ran with.
@@ -497,10 +517,16 @@ func wokenOn(want *action.Project, ranOn string) {
 
 // keptOn is the config directory the panel keeps a live or sleeping session
 // of a contour of the map under: the home of the contour's account it runs
-// on — its conversation goes on there — and else the contour's own.
+// on — its conversation goes on there — and else the contour's own. A contour
+// with no directory of its own keeps the session on the one it ran with,
+// where its transcript lies: an empty one a wake would read as the personal
+// home.
 func keptOn(ranOn string, profile store.Profile) string {
 	if contour, agent, _, ok := contourhome.Parse(ranOn); ok && agent == schema.AgentClaude && contour == profile.Name {
 		return filepath.Clean(ranOn)
+	}
+	if cleanDir(profile.ConfigDir) == "" {
+		return cleanDir(ranOn)
 	}
 	return profile.ConfigDir
 }

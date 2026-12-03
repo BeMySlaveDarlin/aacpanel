@@ -94,7 +94,7 @@ func (s *Server) taskContext(ctx context.Context, contour int, tasks []taskreg.T
 	for first := 0; first < len(ids); first += 2000 {
 		wanted := ids[first:min(first+2000, len(ids))]
 		for offset := 0; ; {
-			page, e := s.chat.Archive(ctx, chat.ArchiveReq{Profile: profile.ConfigDir, Conversations: wanted, Limit: 100, Offset: offset})
+			page, e := s.chat.Archive(ctx, chat.ArchiveReq{Profile: archivePick(*profile), Conversations: wanted, Limit: 100, Offset: offset})
 			if e != nil {
 				out.notes = append(out.notes, "Some conversation names are unavailable; their recorded ids are shown.")
 				return out, nil

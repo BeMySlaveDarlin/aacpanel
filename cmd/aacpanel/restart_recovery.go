@@ -121,7 +121,7 @@ func (s *Server) recoveryProject(ctx context.Context, c store.RestartCycle) (*ac
 	if c.CWD == "" {
 		return nil, fmt.Errorf("the closed conversation's project is not known")
 	}
-	project, _, err := s.launchProject(ctx, nil, c.CWD, "")
+	project, found, err := s.launchProject(ctx, nil, c.CWD, "")
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +129,9 @@ func (s *Server) recoveryProject(ctx context.Context, c store.RestartCycle) (*ac
 		return nil, fmt.Errorf("the closed conversation no longer belongs to a project of the map")
 	}
 	if err := restartsClaude(c.Session, project.Launch); err != nil {
+		return nil, err
+	}
+	if err := homeless(project, found); err != nil {
 		return nil, err
 	}
 	project.Session, project.Parent = c.Session, c.Parent

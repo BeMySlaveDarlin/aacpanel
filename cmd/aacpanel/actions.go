@@ -678,6 +678,12 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 					return
 				}
 			}
+			if _, waking := r.Context().Value(sleepResumeKey{}).(store.LivingSession); !waking {
+				if err := homeless(want, found); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+			}
 			if err := helperStart(want, body.Params, params); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -1437,6 +1443,9 @@ func (s *Server) switchPlan(ctx context.Context, name string) (switchWay, error)
 	if err := s.asClaude(ctx, want, found); err != nil {
 		return switchWay{}, err
 	}
+	if err := homeless(want, found); err != nil {
+		return switchWay{}, err
+	}
 	want.Session, want.Parent = name, live.OpenedBy()
 	// A move keeps the name, and the start the session was given comes along;
 	// the executor lays over it what was picked in the session since.
@@ -1569,6 +1578,9 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 	}
 	if way.Agent != schema.AgentCodex {
 		if err := restartsClaude(found.project.Name, want.Launch); err != nil {
+			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
+		}
+		if err := homeless(want, found); err != nil {
 			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
 		}
 	} else {

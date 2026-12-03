@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"aacpanel/internal/store"
 )
 
 // fakeMap is the map of a panel behind its local listener: contours with
@@ -60,6 +62,19 @@ func (f *fakeMap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/profiles":
 	case r.Method == http.MethodPost && r.URL.Path == "/api/profiles":
 		name, _ := body["name"].(string)
+		// The directory passes the panel's own check, before the name is
+		// looked at, as in the panel: a fake that took any directory kept
+		// these tests green while the panel refused what the installer sent.
+		raw, ok := body["configDir"].(string)
+		if !ok {
+			http.Error(w, "the config directory is not set", http.StatusBadRequest)
+			return
+		}
+		dir, err := store.CheckConfigDir(raw)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		for _, c := range f.contours {
 			if c.Name == name {
 				http.Error(w, "the profile name "+name+" is taken", http.StatusConflict)
@@ -67,7 +82,7 @@ func (f *fakeMap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		launch, _ := json.Marshal(body["launch"])
-		c := fakeContour{mapContour: mapContour{ID: f.id(), Name: name, ConfigDir: body["configDir"].(string), Groups: []mapGroup{}}, Launch: launch}
+		c := fakeContour{mapContour: mapContour{ID: f.id(), Name: name, ConfigDir: dir, Groups: []mapGroup{}}, Launch: launch}
 		f.contours = append(f.contours, c)
 		reply = f.view()
 		reply["profile"] = c
@@ -171,6 +186,32 @@ func TestAContourThereStandsForItsAccount(t *testing.T) {
 	}
 	if want := []string{"profile group Projects created"}; !slices.Equal(g.lines(), want) {
 		t.Errorf("the manifest holds %q", g.lines())
+	}
+}
+
+// TestTheContoursOfCodexAndAgyGoOnTheMapWithoutADirectory: a contour of a
+// codex home or an agy profile has no claude directory, and goes on the map
+// with none, which the panel takes; one the panel would refuse stops the run.
+func TestTheContoursOfCodexAndAgyGoOnTheMapWithoutADirectory(t *testing.T) {
+	g, _ := profileRig(t)
+	f := g.withMap()
+	if err := g.do(g.step("map")); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.contours) != 2 || f.contours[0].Name != "personal" || f.contours[1].Name != "work" ||
+		f.contours[0].ConfigDir != "" || f.contours[1].ConfigDir != "" {
+		t.Errorf("the map holds %+v", f.contours)
+	}
+	want := []string{"profile contour personal created", "profile contour work created", "profile group Projects created"}
+	if !slices.Equal(g.lines(), want) || len(f.contours[0].Groups) != 1 {
+		t.Errorf("the manifest holds %q, want %q", g.lines(), want)
+	}
+
+	refused := newRig(t)
+	refused.withMap()
+	err := refused.in.call(refused.r, http.MethodPost, "/api/profiles", map[string]any{"name": "relative", "configDir": "work/.claude"}, nil)
+	if api, ok := err.(*apiError); !ok || api.Status != http.StatusBadRequest {
+		t.Errorf("the panel took a relative directory: %v", err)
 	}
 }
 

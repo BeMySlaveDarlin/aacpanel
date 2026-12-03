@@ -123,8 +123,8 @@ function fieldIssues(draft, contour) {
     const prefix = String(fieldOf(draft, contour, "prefix") || "").trim();
     const bin = String(fieldOf(draft, contour, "claudeBin") || "").trim();
     if (!name) out.push({ key: "name", why: "without a name a contour cannot be told from its neighbour" });
-    if (!dir) out.push({ key: "configDir", why: "the config directory is required: the account's token lives in it" });
-    else if (!absolute(dir)) out.push({ key: "configDir", why: "the config directory has to be an absolute path" });
+    // None is a contour of accounts alone, which the map takes as it is.
+    if (dir && !absolute(dir)) out.push({ key: "configDir", why: "the config directory has to be an absolute path" });
     if (prefix && !absolute(prefix)) out.push({ key: "prefix", why: "the path prefix has to be an absolute path" });
     if (bin && !absolute(bin)) out.push({ key: "claudeBin", why: "the path to claude has to be absolute: a relative one is picked by PATH" });
     return out;
@@ -189,7 +189,7 @@ function Files({ contour, draft, catalog, setField }) {
             <div class="kv"><span class="k">model catalogue</span><span class="v">${models > 0
                 ? `${models} ${plural(models, "model", "models")}` : html`<span class="pfnone">not read — aliases only</span>`}</span></div>
             ${routed && html`
-                <div class="kv"><span class="k">config directory</span><span class="v pfpath">${contour.configDir}</span></div>
+                <div class="kv"><span class="k">config directory</span><span class="v pfpath">${contour.configDir || html`<span class="pfnone">none — its accounts alone</span>`}</span></div>
                 <div class="kv"><span class="k">routed by</span><span class="v pfpath">${contour.route.prefix === "*" ? "every directory no other contour takes" : contour.route.prefix}</span></div>
                 <div class="kv"><span class="k">claude at</span><span class="v pfpath">${contour.claudeBin || html`<span class="pfnone">what the launcher finds</span>`}</span></div>
             `}
@@ -200,7 +200,9 @@ function Files({ contour, draft, catalog, setField }) {
                 + `started ${contour.route.prefix === "*" ? "in a directory no other contour takes" : `under ${contour.route.prefix}`} `
                 + "goes into this account whatever the map says — they are changed on the host, not here"}</p>`
             : html`
-                ${fieldRow("configDir", "Config directory", "~/.claude", "the token, the settings and the conversation archive of this contour live there")}
+                ${fieldRow("configDir", "Config directory", "none — its accounts alone", String(fieldOf(draft, contour, "configDir") || "").trim()
+                    ? "the token, the settings and the conversation archive of this contour live there"
+                    : "empty — the contour has no directory of its own: its sessions start only on the accounts bound to them")}
                 ${fieldRow("prefix", "Path prefix", "/srv/proj", "the wrapper picks the contour by it for the directory it was called from")}
                 ${fieldRow("claudeBin", "What to launch with", "/usr/local/bin/claude", String(fieldOf(draft, contour, "claudeBin") || "").trim()
                     ? "the host checks the file at launch: the service lives in a container and does not see the files of the machine"

@@ -50,7 +50,8 @@ contour.effective = layered(contour.launch);
 const accounts = mode === "new" || mode === "bare"
     ? [{ name: "work", configDir: "/home/u/.claude-profiles/work", auth: "token", ...(mode === "new" ? { route: { prefix: "/srv/proj/Work/" } } : {}) }]
     : [];
-if (mode === "bare" || mode === "paths") delete contour.route;
+if (mode === "bare" || mode === "paths" || mode === "nodir") delete contour.route;
+if (mode === "nodir") contour.configDir = "";
 
 const sent = [];
 window.fetch = async (url, init) => {
@@ -135,9 +136,13 @@ const typeInto = async (el, value) => {
     await sleep(60);
 };
 
-window.done = mode === "paths" ? (async () => {
+window.done = mode === "paths" || mode === "nodir" ? (async () => {
     await until(() => field("What to launch with"));
-    const out = { bin: field("What to launch with").querySelector("input").value };
+    const dir = field("Config directory");
+    const out = {
+        bin: field("What to launch with").querySelector("input").value,
+        dir: { value: dir.querySelector("input").value, placeholder: dir.querySelector("input").placeholder, help: text(dir.querySelector(".pfhelp")) },
+    };
     await typeInto(field("Name").querySelector("input"), "home");
     await until(() => bar());
     button("Save", bar()).click();

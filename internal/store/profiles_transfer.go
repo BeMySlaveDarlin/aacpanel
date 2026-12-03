@@ -32,25 +32,25 @@ func (s *Store) TransferProject(ctx context.Context, id, group int,
 	}
 	// A group move or an account edit must not change what From/To mean while
 	// the executor is copying the archive.
-	rows, err := tx.Query(ctx, `SELECT g.id,p.id,p.config_dir FROM profile_groups g JOIN profiles p ON p.id=g.profile_id
+	rows, err := tx.Query(ctx, `SELECT g.id,p.id,p.name,p.config_dir FROM profile_groups g JOIN profiles p ON p.id=g.profile_id
   WHERE g.id=ANY($1::int[]) ORDER BY g.id FOR UPDATE OF g,p`, []int{before.GroupID, group})
 	if err != nil {
 		return p, err
 	}
-	var from, to string
+	var from, to, fromName, toName string
 	var sourceID, targetID int
 	for rows.Next() {
 		var gid, pid int
-		var config string
-		if err := rows.Scan(&gid, &pid, &config); err != nil {
+		var name, config string
+		if err := rows.Scan(&gid, &pid, &name, &config); err != nil {
 			rows.Close()
 			return p, err
 		}
 		if gid == before.GroupID {
-			from, sourceID = config, pid
+			from, fromName, sourceID = config, name, pid
 		}
 		if gid == group {
-			to, targetID = config, pid
+			to, toName, targetID = config, name, pid
 		}
 	}
 	rows.Close()
@@ -60,7 +60,20 @@ func (s *Store) TransferProject(ctx context.Context, id, group int,
 	if targetID == 0 {
 		return p, fmt.Errorf("%w: there is no group %d", ErrNotFound, group)
 	}
-	if sourceID == targetID || from == to {
+	if sourceID == targetID {
+		return p, badRequest("pick a group in another contour")
+	}
+	// A contour with no directory of its own keeps its history with its
+	// accounts, under the panel's root, and a history moves only between the
+	// directories of the contours the host lists; two such contours are still
+	// two, so the check comes before the one of a shared directory.
+	for _, side := range [][2]string{{fromName, from}, {toName, to}} {
+		if side[1] == "" {
+			return p, badRequest("contour %q has no configuration directory of its own — its Claude history lies with "+
+				"its accounts — and a project moves with its history only between contours that have one", side[0])
+		}
+	}
+	if from == to {
 		return p, badRequest("pick a group in another contour")
 	}
 	p, err = scanProject(rowOnly{tx.QueryRow(ctx, `UPDATE profile_projects SET group_id=$2,

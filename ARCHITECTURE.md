@@ -2132,7 +2132,13 @@ says which account an agent's sessions start on; it is set on the contour, a
 group or a project, and names an account of its own agent and contour. A
 project takes its own binding, else its group's, else its contour's
 (`AccountFor`); with none it starts as before, on the contour's configuration
-directory and the codex home named after it. A group or a project moved to
+directory and the codex home named after it. A contour may have no
+configuration directory of its own (`config_dir` is empty): one of accounts
+alone, and a codex or agy contour the installer puts on the map. Its projects
+start only on a bound account — with none the start is refused, since an empty
+directory would be the personal home to the executor — a session of it is kept
+on the home it ran on, its archive is asked for by its name, and its projects
+do not move to another contour with their history. A group or a project moved to
 another contour drops the bindings naming the old contour's accounts, and
 deleting a project, a group, a contour or an account takes the bindings that
 name it. The personal contour has no accounts. The map carries each contour's
@@ -2202,7 +2208,9 @@ one point of the service (`startOn`): it asks `AccountFor` of the agent the
 start runs, claude or codex, and a binding sends the contour, the agent and the
 account in `Project.Account` with no path; with none the contour's
 configuration directory goes as before, and a codex thread goes to the codex
-home the host lists for the contour. A thread of codex resumed from the archive
+home the host lists for the contour; a contour with no directory of its own
+refuses such a start (`homeless`), asked once the agent of the start is
+final — the one New asks for, claude's for a resume. A thread of codex resumed from the archive
 names the account of codex its project is bound to in the thread's contour, and
 goes on in the daemon of that account's home; a codex thread restarted stays in
 the daemon that holds it. A conversation of claude resumed, or a session moved
@@ -2226,7 +2234,8 @@ start agree with the launch, and a resume of codex names an account of its own
 contour. A request naming an account and
 a configuration directory at once, or a directory inside a working contour, is
 refused: the path of a home is the executor's to build. A Claude history moves
-only between the directories of the contours the host lists.
+only between the directories of the contours the host lists, so a move to or
+from a contour with no directory of its own is refused before the host is asked.
 
 **A project moves to another contour with its Claude history** (`project.move`).
 The service locks the project, its groups and their accounts, prepares the map
