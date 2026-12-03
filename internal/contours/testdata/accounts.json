@@ -16,12 +16,15 @@
       "contours/work/codex/shared/sessions",
       "contours/work/codex/detached/c1",
       "contours/acme/codex/accounts/main",
-      "contours/.hidden/codex/accounts/x"
+      "contours/.hidden/codex/accounts/x",
+      "elsewhere"
     ],
     "files": ["contours/acme/claude/accounts/stray", "contours/loose", "contours/work/codex/accounts/stray"],
     "links": {
       "contours/acme/claude/accounts/linked": "contours/work/claude/accounts/one",
-      "contours/acme/codex/accounts/linked": "contours/work/codex/accounts/c1"
+      "contours/acme/codex/accounts/linked": "contours/work/codex/accounts/c1",
+      "elsewhere/.claude-work": "contours/work/claude/accounts/one",
+      "elsewhere/codex-work": "contours/work/codex/accounts/c1"
     },
     "homes": [
       "contours/acme/claude/accounts/main",
@@ -34,7 +37,8 @@
       "contours/work/claude/detached/one": "work",
       "contours/acme/claude/accounts/main": "acme",
       "contours/.hidden/claude/accounts/x": "x",
-      "elsewhere/claude-lab": "claude-lab"
+      "elsewhere/claude-lab": "claude-lab",
+      "elsewhere/.claude-work": "work"
     },
     "codexHomes": [
       ["acme", "main", "contours/acme/codex/accounts/main"],
@@ -46,7 +50,8 @@
       "contours/work/codex/shared": "work",
       "contours/acme/codex/accounts/main": "acme",
       "contours/.hidden/codex/accounts/x": "x",
-      "elsewhere/codex-lab": "codex-lab"
+      "elsewhere/codex-lab": "codex-lab",
+      "elsewhere/codex-work": "work"
     }
   },
   {

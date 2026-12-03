@@ -152,10 +152,10 @@ def _paired(names):
 
 def codex_contour(home):
     """Returns the contour a codex home belongs to: the working contour it lies
-    in, else the one it is listed under, else the name a listed home of that
-    directory would have."""
+    in or leads into, else the one it is listed under, else the name a listed
+    home of that directory would have."""
     home = os.path.normpath(home)
-    working = working_contour(home)
+    working = _working_of(home)
     if working:
         return working
     for contour, listed in listed_codex_homes():
@@ -326,21 +326,37 @@ def working_contour(path):
     """Returns the working contour a path lies in, or None: anything under contours/<contour>/ of the panel's root is its."""
     if paths.layout() != 1 or not os.path.isabs(path or ""):
         return None
-    rel = os.path.relpath(os.path.normpath(path), os.path.join(paths.root(), CONTOURS))
-    name = rel.split(os.sep)[0]
+    return _contour_under(os.path.join(paths.root(), CONTOURS), os.path.normpath(path))
+
+
+def _working_of(path):
+    """Returns the working contour a path lies in or leads into, or None.
+
+    The old place of a home moved into a working contour is a link to the
+    home of its account, and a session started there runs on that account:
+    named after the link, it would be a contour the map does not have.
+    """
+    working = working_contour(path)
+    if working or paths.layout() != 1 or not os.path.isabs(path or ""):
+        return working
+    return _contour_under(os.path.realpath(os.path.join(paths.root(), CONTOURS)), os.path.realpath(path))
+
+
+def _contour_under(base, path):
+    name = os.path.relpath(path, base).split(os.sep)[0]
     return name if plain(name) else None
 
 
 def contour_of(config_dir):
     """Returns the contour of a claude config directory, as the executor names it.
 
-    The working contour it lies in, else the name the host lists it under,
-    else its own name; no directory is the personal one.
+    The working contour it lies in or leads into, else the name the host lists
+    it under, else its own name; no directory is the personal one.
     """
     if not config_dir or not config_dir.strip():
         return PERSONAL
     d = os.path.normpath(os.path.expanduser(config_dir.strip()))
-    working = working_contour(d)
+    working = _working_of(d)
     if working:
         return working
     for name, listed, _ in _rows():

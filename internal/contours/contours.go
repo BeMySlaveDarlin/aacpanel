@@ -220,7 +220,33 @@ func WorkingContour(dir string) (string, bool) {
 	if paths.Layout() != 1 || !filepath.IsAbs(dir) {
 		return "", false
 	}
-	rel, err := filepath.Rel(filepath.Join(paths.Root(), contourhome.Dir), filepath.Clean(dir))
+	return contourUnder(filepath.Join(paths.Root(), contourhome.Dir), filepath.Clean(dir))
+}
+
+// workingOf is the working contour a path lies in or leads into. The old
+// place of a home moved into a working contour is a link to the home of its
+// account, and a session started there runs on that account: named after the
+// link, it would be a contour the map does not have.
+func workingOf(dir string) (string, bool) {
+	if contour, ok := WorkingContour(dir); ok {
+		return contour, true
+	}
+	paths := hostpaths.New(os.Getenv)
+	if paths.Layout() != 1 || !filepath.IsAbs(dir) {
+		return "", false
+	}
+	base, errBase := filepath.EvalSymlinks(filepath.Join(paths.Root(), contourhome.Dir))
+	real, errReal := filepath.EvalSymlinks(dir)
+	if errBase != nil || errReal != nil {
+		return "", false
+	}
+	return contourUnder(base, real)
+}
+
+// contourUnder names the contour of dir under the directory of the working
+// contours.
+func contourUnder(base, dir string) (string, bool) {
+	rel, err := filepath.Rel(base, dir)
 	if err != nil {
 		return "", false
 	}
@@ -398,11 +424,12 @@ func NameOfAgyHome(dir, home string) string {
 }
 
 // CodexContour names the contour of a codex home: the working contour it lies
-// in, else the one it pairs with where it is listed, and its own name
-// otherwise — the contour a home of that directory would stand as on its own.
+// in or leads into, else the one it pairs with where it is listed, and its
+// own name otherwise — the contour a home of that directory would stand as on
+// its own.
 func CodexContour(dir string) string {
 	dir = filepath.Clean(dir)
-	if contour, ok := WorkingContour(dir); ok {
+	if contour, ok := workingOf(dir); ok {
 		return contour
 	}
 	for _, h := range listedCodexHomes() {
@@ -426,7 +453,7 @@ func SuggestedName(dir, home string) string {
 }
 
 // ContourOf names the contour of a claude config directory: the working
-// contour it lies in, else as the registry names it, and otherwise after the
+// contour it lies in or leads into, else as the registry names it, and otherwise after the
 // directory, the way a codex home is named — the default one is the personal
 // contour, any other is its name without the leading dot. No directory is the
 // default one.
@@ -439,7 +466,7 @@ func ContourOf(configDir string) string {
 		return Personal
 	}
 	dir := filepath.Clean(expand(strings.TrimSpace(configDir), home))
-	if contour, ok := WorkingContour(dir); ok {
+	if contour, ok := workingOf(dir); ok {
 		return contour
 	}
 	for _, c := range fromRegistry(home) {
