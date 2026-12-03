@@ -45,13 +45,15 @@ var own = map[string][]string{
 	// limits, each with its signature and stamp) and the limits the status
 	// line writes are the account's; .claude.json is rewritten by rename.
 	// The daemon of claude --bg keeps its key and its roster of sessions in
-	// daemon/, its log beside it, and in jobs/ the background sessions it
-	// starts again after a restart: a daemon of another account on them
-	// would take this one's sessions for its own. daemon.json names the
-	// workers it runs — scheduled tasks, remote control of a directory —
-	// and every account's daemon would run each one shared there.
+	// daemon/, its log, its lock and the status its supervisor writes beside
+	// it, and in jobs/ the background sessions it starts again after a
+	// restart: a daemon of another account on them would take this one's
+	// sessions for its own, and one lock would hold one daemon of the two.
+	// daemon.json names the workers it runs — scheduled tasks, remote
+	// control of a directory — and every account's daemon would run each one
+	// shared there.
 	"claude": {".credentials.json*", ".claude.json*", "remote-settings.json*", "policy-limits.json*", "rate-limits.json*", "backups",
-		"daemon", "daemon.json*", "daemon.log*", "jobs"},
+		"daemon", "daemon.json*", "daemon.lock*", "daemon.log*", "daemon.status.json*", "jobs"},
 	// Two daemons on one control socket would take each other's clients.
 	"codex": {"auth.json*", "auth.lock", "app-server-*", "ipc"},
 }
@@ -62,6 +64,8 @@ var own = map[string][]string{
 // home links it: a daemon that finds no link starts a copy of the account's,
 // and the other accounts see none of its lines.
 var journals = map[string][]string{
+	// What was typed into the sessions.
+	"claude": {"history.jsonl"},
 	// The names of threads, and what was typed into them.
 	"codex": {"session_index.jsonl", "history.jsonl"},
 }
@@ -69,8 +73,9 @@ var journals = map[string][]string{
 // merged are the journals two copies of which are two halves, not two
 // versions of a file: the guard merges them line by line, where keeping one
 // would lose what the other account wrote. codex trims history.jsonl to its
-// history.max_bytes from the oldest line, and a merge would bring back what
-// it dropped: of two copies of it the newer wins, as of any file.
+// history.max_bytes from the oldest line, and claude prunes its own past
+// the days it keeps; a merge would bring back what they dropped: of two
+// copies of either the newer wins, as of any file.
 var merged = map[string][]string{
 	"codex": {"session_index.jsonl"},
 }

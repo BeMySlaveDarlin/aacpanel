@@ -2964,9 +2964,11 @@ the own entries by agent. For claude: the sign-in `.credentials.json`,
 and `policy-limits.json` with their signatures and stamps — the
 `rate-limits.json` of the status line, `backups/`, and what the daemon of
 `claude --bg` keeps: `daemon/` with its key and roster, `daemon.log`,
-`jobs/`, the background sessions it starts again, and `daemon.json`, the
-workers it runs, since two daemons on one roster take each other's sessions
-and on one `daemon.json` run each worker twice. For codex: `auth.json`, `auth.lock`, the
+`jobs/`, the background sessions it starts again, `daemon.json`, the
+workers it runs, and `daemon.lock` and `daemon.status.json` of its
+supervisor, since two daemons on one roster take each other's sessions, on
+one `daemon.json` run each worker twice, and on one lock stand for each
+other. For codex: `auth.json`, `auth.lock`, the
 daemon's `app-server-*` and `ipc/`, since two daemons on one control socket
 take each other's clients. A file written through a temporary
 and a rename is a pattern that takes the temporary too, else a guard in the
@@ -2981,11 +2983,12 @@ entry left it, and settles what the agent wrote over a link: a copy equal to
 the shared one goes, one `shared/` lacks moves there, and of two that differ the
 newer by modification time becomes the shared one and the other is kept in
 `detached/<account>/<path>.<stamp>`; a directory merges entry by entry the same
-way, then becomes a link. codex's journals, `session_index.jsonl` and
-`history.jsonl`, are in `shared/` before any daemon starts, empty if need be,
-so no account starts a copy of its own; a copy an account has anyway waits
-while its daemon runs, then `session_index.jsonl` merges line by line, and
-`history.jsonl`, which codex trims, is settled as any file. A link leading
+way, then becomes a link. The journals — claude's `history.jsonl`, codex's
+`session_index.jsonl` and `history.jsonl` — are in `shared/` before any
+start, empty if need be, so no account starts a copy of its own; a copy of
+codex's an account has anyway waits while its daemon runs, then
+`session_index.jsonl` merges line by line, and a `history.jsonl`, which both
+agents trim, is settled as any file. A link leading
 anywhere else stays and is named.
 Nothing is removed unless an equal copy is in `shared/` or the backup, a move
 never replaces anything but a shared copy already kept, the account's copy

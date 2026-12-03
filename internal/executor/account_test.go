@@ -377,14 +377,14 @@ func TestAGuardOfAnAccountMakesNoHome(t *testing.T) {
 
 	mustExecute(t, e, accountRequest(action.AccountMake, "work", "claude", "one"))
 	agent := filepath.Join(root, "contours", "work", "claude")
-	if err := os.WriteFile(filepath.Join(agent, "accounts", "one", "history.jsonl"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(agent, "accounts", "one", "keybindings.json"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got := homeOf(t, mustExecute(t, e, accountRequest(action.AccountGuard, "work", "claude", "one")))
-	if got.Missing || !slices.Equal(got.Returned, []string{"history.jsonl"}) {
+	if got.Missing || !slices.Equal(got.Returned, []string{"keybindings.json"}) {
 		t.Errorf("the guard said %+v", got)
 	}
-	if _, err := os.Stat(filepath.Join(agent, "shared", "history.jsonl")); err != nil {
+	if _, err := os.Stat(filepath.Join(agent, "shared", "keybindings.json")); err != nil {
 		t.Errorf("the entry did not come back into shared/: %v", err)
 	}
 }

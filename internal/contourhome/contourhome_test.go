@@ -967,11 +967,12 @@ func TestJournalsMergeLineByLine(t *testing.T) {
 func TestClaudesDaemonIsTheAccounts(t *testing.T) {
 	_, a := contour(t, "claude")
 	daemon := map[string]string{"daemon/pipe.key": "key", "daemon/roster.json": `{"s":1}`,
-		"daemon.json": `{"scheduled":[]}`, "daemon.log": "started\n", "jobs/j1/state.json": `{"id":"j1"}`}
+		"daemon.json": `{"scheduled":[]}`, "daemon.lock": "4100", "daemon.log": "started\n",
+		"daemon.status.json": `{"supervisorPid":4100}`, "jobs/j1/state.json": `{"id":"j1"}`}
 	for rel, body := range daemon {
 		write(t, filepath.Join(a.Shared(), rel), body, older)
 	}
-	unshared := []string{"daemon", "daemon.json", "daemon.log", "jobs"}
+	unshared := []string{"daemon", "daemon.json", "daemon.lock", "daemon.log", "daemon.status.json", "jobs"}
 	for _, account := range []string{"one", "two"} {
 		if _, err := a.Make(account); err != nil {
 			t.Fatal(err)
@@ -1254,5 +1255,38 @@ func TestACodexHomeIsReleasedAsItWas(t *testing.T) {
 	}
 	if got := tree(t, a.Shared()); !maps.Equal(got, was) {
 		t.Errorf("shared/ is\n%v\nwant\n%v", got, was)
+	}
+}
+
+// TestClaudesHistoryIsLinkedBeforeAStart: claude writes what was typed into
+// history.jsonl of its home, and a home that finds no link starts its own;
+// shared/ has it before any home is made, empty if need be. Two copies are
+// two versions, not halves: claude prunes its own past the days it keeps,
+// and the newer copy wins.
+func TestClaudesHistoryIsLinkedBeforeAStart(t *testing.T) {
+	_, a := contour(t, "claude")
+	const history = "history.jsonl"
+	common := filepath.Join(a.Shared(), history)
+	if err := os.Remove(common); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	if !linked(t, a, "one", history) || read(t, common) != "" {
+		t.Fatalf("a new home does not link an empty shared %s", history)
+	}
+	write(t, common, "shared\n", older)
+	at := filepath.Join(a.Account("one"), history)
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	write(t, at, "pruned\n", newer)
+	r, err := a.Guard("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Merged) > 0 || !slices.Equal(r.Returned, []string{history}) || read(t, common) != "pruned\n" {
+		t.Errorf("two copies of the history did %+v, the shared one reads %q", r, read(t, common))
 	}
 }
