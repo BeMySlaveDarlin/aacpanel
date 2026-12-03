@@ -158,7 +158,12 @@ function Eaten({ account, sessions }) {
 }
 
 function Shares({ account, sessions, round }) {
-    const [span, setSpan] = useState(SPANS[0].id);
+    // The card opens on the first window the account has: on one it has not,
+    // it would say nothing was spent while the other window holds the spend.
+    const [span, setSpan] = useState(() => {
+        const has = windowsOf(account.limits).map((w) => w.span);
+        return (SPANS.find((s) => has.includes(s.id)) || SPANS[0]).id;
+    });
     const tab = SPANS.find((s) => s.id === span);
     const win = windowsOf(account.limits).find((w) => w.span === span);
     const reset = win && win.data ? win.data.resetsAt : 0;

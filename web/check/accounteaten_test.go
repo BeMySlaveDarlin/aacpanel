@@ -66,8 +66,9 @@ func checkEaten(t *testing.T, what string, got eatenRead, tabs []string, parts [
 // names. It asks Usage for the account's spend since the window began, its
 // reset less its length. As it opens it starts a round of what is new, and
 // reads the shares again once the round brought something; Collect starts
-// one more. Another tab asks another window. A codex account asks nothing
-// and says its usage is not collected.
+// one more. Another tab asks another window, and the card of an account
+// opens on the first window it has. A codex account asks nothing and says
+// its usage is not collected.
 func TestTheCardOfAnAccountSaysWhoAteItsWindows(t *testing.T) {
 	parallel(t)
 	for _, screen := range []struct {
@@ -76,7 +77,7 @@ func TestTheCardOfAnAccountSaysWhoAteItsWindows(t *testing.T) {
 	}{{"phone", runFixture}, {"desk", runWideFixture}} {
 		t.Run(screen.name, func(t *testing.T) {
 			var got struct {
-				Five, Fresh, Seven         eatenRead
+				Five, Fresh, Seven, Weekly eatenRead
 				Asked5, AskedFresh, Asked7 []eatenAsk
 				StartedAtOpen, Collected   int
 				Codex                      struct {
@@ -133,6 +134,9 @@ func TestTheCardOfAnAccountSaysWhoAteItsWindows(t *testing.T) {
 			checkEaten(t, "the seven days", got.Seven, []string{"5h window", "7d window *"}, []eatenPart{
 				part("wb-parser", "75%", 75, "wb-parser · on this account · 75%"),
 				part("other", "25%", 25, "1 closed session · 25%"),
+			})
+			checkEaten(t, "an account with no window of five hours", got.Weekly, []string{"5h window", "7d window *"}, []eatenPart{
+				part("other", "100%", 100, "2 closed sessions · 100%"),
 			})
 			if got.Codex.Asked != 0 || !strings.Contains(got.Codex.Text, "collects the usage of claude's sessions alone") {
 				t.Errorf("the card of a codex account asked %d times and says %q", got.Codex.Asked, got.Codex.Text)

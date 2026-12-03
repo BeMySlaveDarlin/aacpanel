@@ -5,6 +5,7 @@
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
 <div id="frame"></div>
 <div id="codex"></div>
+<div id="weekly"></div>
 <script type="module">
 // Who ate the windows of an account, on its card: the page of the accounts
 // on a phone with the card of evirma-1 in its sheet, the panel on a desk with
@@ -38,6 +39,9 @@ const accounts = {
             sevenDay: { pct: 71, resetsAt: reset7d, forecast: { pace: 0.35, pct: 88, tone: "fine" } } } },
     two: { id: 22, profileId: 7, agent: "claude", name: "evirma-2", pool: "office", sort: 1, signedIn: true },
     cx: { id: 23, profileId: 7, agent: "codex", name: "evirma", pool: "", sort: 0, signedIn: true },
+    weekly: { id: 24, profileId: 7, agent: "claude", name: "evirma-3", pool: "", sort: 2, signedIn: true,
+        limits: { at: now - 30, ageSec: 30, profile: "Evirma", agent: "claude", account: "evirma-3",
+            sevenDay: { pct: 40, resetsAt: reset7d } } },
 };
 const profiles = [
     { id: 7, name: "Evirma", configDir: "/home/u/.claude-profiles/evirma", accounts: [accounts.one, accounts.two, accounts.cx],
@@ -198,6 +202,14 @@ window.done = (async () => {
     await quiet();
     out.codex = { text: text(document.querySelector("#codex .aceaten")), asked: asked.length - before };
     render(null, document.getElementById("codex"));
+
+    // An account with no window of five hours opens on the window it has.
+    render(wrap(html`<${WhoAte} account=${accounts.weekly} sessions=${snapshot.sessions} />`), document.getElementById("weekly"));
+    const weekly = () => document.querySelector("#weekly .aceaten");
+    await until(() => weekly() && all(".aceatenproj", weekly()).length > 0);
+    await quiet();
+    out.weekly = read(weekly());
+    render(null, document.getElementById("weekly"));
 
     running = false;
     all(".chip", eaten()).find((c) => text(c) === "5h window").click();
