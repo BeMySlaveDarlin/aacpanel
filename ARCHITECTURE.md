@@ -752,7 +752,8 @@ a NUL separator and the trimmed text. The hook does not wait for the transcript
 write: stream callbacks can precede it. A shared cheap filter admits a question
 mark outside code and links, request words in the
 last eight hundred characters, or a code fence in the last twelve hundred.
-Haiku runs in the session's contour with no conversation, tools or MCP. With
+Sonnet runs in the session's contour with no conversation, tools or MCP:
+haiku read the same text differently from run to run. With
 the text goes what the agent already asked through AskUserQuestion, read from
 the transcript: at most eight questions, newest first, each named by its
 form's header and both ends of its text, since a form often asks last, and
