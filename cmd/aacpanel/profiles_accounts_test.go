@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -130,6 +131,74 @@ func TestAccountRoutesPG(t *testing.T) {
 	}
 	if code, _ := profileCode(t, mux, http.MethodDelete, path, ""); code != http.StatusNotFound {
 		t.Errorf("deleting it again gave %d", code)
+	}
+}
+
+// An account is not bound at a contour whose home of the agent the host keeps
+// as its own, by the contour, a group or a project of it: the answer names the
+// home and the command that moves it in. The old place of a moved home the
+// host lists still, a home of codex in the panel's root and a contour the host
+// lists no home of take the binding.
+func TestABindingWaitsForTheMoveOfTheHomePG(t *testing.T) {
+	srv, root := profilesServer(t)
+	srv.exec, _ = startFakeExec(t, action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}})
+	mux := profilesMux(srv)
+	contour := idOf(t, profilePost(t, mux, "/api/profiles", `{"name":"work","configDir":"`+root+`"}`), "profile")
+	group := idOf(t, profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/groups", `{"name":"Services"}`), "group")
+	project := idOf(t, profilePost(t, mux, "/api/groups/"+strconv.Itoa(group)+"/projects",
+		`{"name":"aacpanel","path":"`+root+`/aacpanel"}`), "project")
+	account := map[string]int{}
+	for agent, name := range map[string]string{"claude": "one", "codex": "cx"} {
+		account[agent] = idOf(t, profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/accounts",
+			`{"agent":"`+agent+`","name":"`+name+`"}`), "account")
+	}
+	hostSays := func(profiles string) {
+		srv.host = host.NewReader(snapshotWith(t, `{"at":1,"profiles":[`+profiles+`]}`))
+	}
+	levels := []string{"/api/profiles/" + strconv.Itoa(contour), "/api/groups/" + strconv.Itoa(group), "/api/projects/" + strconv.Itoa(project)}
+	bind := func(agent string) (codes []int, said []string) {
+		for _, at := range levels {
+			code, body := profileCode(t, mux, http.MethodPut, at+"/bindings/"+agent, fmt.Sprintf(`{"account":%d}`, account[agent]))
+			codes, said = append(codes, code), append(said, body)
+		}
+		return codes, said
+	}
+
+	hostSays(`{"name":"claude-work","configDir":"` + root + `","codexHome":"/home/u/.codex-work"}`)
+	for agent, home := range map[string]string{"claude": root, "codex": "/home/u/.codex-work"} {
+		codes, said := bind(agent)
+		for i, code := range codes {
+			if code != http.StatusConflict || !strings.Contains(said[i], "./install.sh contour apply "+home) {
+				t.Errorf("%s of %s with its home the host's own gave %d %s", agent, levels[i], code, said[i])
+			}
+		}
+	}
+
+	for _, profiles := range []string{
+		`{"name":"claude-work","configDir":"` + root + `","moved":true,"codexHome":"/home/u/.aacpanel/contours/work/codex/accounts/cx"}`,
+		`{"name":"personal","configDir":"/home/u/.claude"}`,
+	} {
+		hostSays(profiles)
+		for _, agent := range []string{"claude", "codex"} {
+			if codes, said := bind(agent); !slices.Equal(codes, []int{http.StatusOK, http.StatusOK, http.StatusOK}) {
+				t.Errorf("%s with the host saying %s gave %v %v", agent, profiles, codes, said)
+			}
+		}
+	}
+}
+
+// A contour with no directory of its own keeps no claude home, whatever the
+// host's contour of its name holds: its claude account is bound.
+func TestAContourWithoutADirectoryKeepsNoClaudeHomePG(t *testing.T) {
+	srv, _ := profilesServer(t)
+	srv.exec, _ = startFakeExec(t, action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}})
+	mux := profilesMux(srv)
+	contour := idOf(t, profilePost(t, mux, "/api/profiles", `{"name":"work","configDir":""}`), "profile")
+	account := idOf(t, profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/accounts", `{"agent":"claude","name":"one"}`), "account")
+	srv.host = host.NewReader(snapshotWith(t, `{"at":1,"profiles":[{"name":"work","configDir":"/home/u/.claude-work"}]}`))
+	if code, body := profileCode(t, mux, http.MethodPut, "/api/profiles/"+strconv.Itoa(contour)+"/bindings/claude",
+		fmt.Sprintf(`{"account":%d}`, account)); code != http.StatusOK {
+		t.Errorf("the claude account of a contour without a directory was refused: %d %s", code, body)
 	}
 }
 

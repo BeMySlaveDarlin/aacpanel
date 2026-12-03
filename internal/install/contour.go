@@ -626,6 +626,10 @@ func (in *Install) contourRestartStep(c *contourMove) *Step {
 	}}
 }
 
+// contourMapWait is how long the binding of the moved home waits for the
+// collector to write a snapshot that knows the move.
+const contourMapWait = 30 * time.Second
+
 // mapAccountTarget is the line of an account the move put on the map.
 func mapAccountTarget(c *contourMove) string {
 	return "account " + c.Contour + "/" + c.Agent + "/" + c.Account
@@ -676,8 +680,20 @@ func (in *Install) contourMapStep(c *contourMove) *Step {
 			return nil
 		}
 		path := "/api/profiles/" + strconv.Itoa(p.ID) + "/bindings/" + url.PathEscape(c.Agent)
-		if err := in.call(r, http.MethodPut, path, map[string]any{"account": a.ID}, nil); err != nil {
-			return mapFailed("contour "+c.Contour+" was not bound to account "+c.Account, err, "")
+		// The panel binds no account at a contour whose home the host keeps
+		// as its own, and it knows the move by the collector's snapshot: one
+		// written before the collector started again says the home is the
+		// host's still, and the panel refuses until the next.
+		var bound error
+		if _, err := r.Until(contourMapWait, time.Second, func() (bool, error) {
+			bound = in.call(r, http.MethodPut, path, map[string]any{"account": a.ID}, nil)
+			var api *apiError
+			return !errors.As(bound, &api) || api.Status != http.StatusConflict, nil
+		}); err != nil {
+			return err
+		}
+		if bound != nil {
+			return mapFailed("contour "+c.Contour+" was not bound to account "+c.Account, bound, "")
 		}
 		r.Say(Pass, "contour "+c.Contour+" · its "+c.Agent+" sessions start on "+c.Account)
 		return nil

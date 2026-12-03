@@ -280,6 +280,10 @@ type ContourState struct {
 	// collector found its directory: New starts codex only in a contour that
 	// has one.
 	CodexHome string
+	// Moved says the host lists the contour's directory as the old place of
+	// a home moved into the panel's root: a link to the home of an account
+	// of a working contour, which a wrapper's registry may name still.
+	Moved bool
 }
 
 // Contours returns the host contours from the agent snapshot, in snapshot order.
@@ -298,6 +302,7 @@ func (h *Reader) Contours() []ContourState {
 			Routed    bool              `json:"routed"`
 			Prefix    string            `json:"prefix"`
 			CodexHome string            `json:"codexHome"`
+			Moved     bool              `json:"moved"`
 		} `json:"profiles"`
 	}
 	if err := json.Unmarshal(payload, &snapshot); err != nil {
@@ -309,7 +314,7 @@ func (h *Reader) Contours() []ContourState {
 			continue
 		}
 		row := ContourState{Name: c.Name, ConfigDir: c.ConfigDir, Account: c.Account,
-			Routed: c.Routed, Prefix: c.Prefix, CodexHome: c.CodexHome}
+			Routed: c.Routed, Prefix: c.Prefix, CodexHome: c.CodexHome, Moved: c.Moved}
 		switch c.Auth {
 		case AuthBuiltin, AuthToken, AuthMissing:
 			row.Auth = c.Auth

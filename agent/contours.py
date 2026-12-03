@@ -513,6 +513,11 @@ def described():
         else:
             auth = "token" if os.path.isfile(os.path.expanduser(token)) else "missing"
         row = {"name": name, "configDir": conf, "auth": auth}
+        # The old place of a home moved into the panel's root is a link to the
+        # home of its account, which a wrapper's registry may name still: the
+        # panel binds accounts to the contour of a moved home alone.
+        if os.path.islink(conf) and working_contour(os.path.realpath(conf)):
+            row["moved"] = True
         # The registry of the router holds the account: the directory a
         # session starts in picks it, by this prefix ("*" for the rest).
         if prefix is not None:

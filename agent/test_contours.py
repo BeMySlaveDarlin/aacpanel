@@ -703,6 +703,21 @@ class AccountHomes(unittest.TestCase):
                 for rel, name in case["codexContourOf"].items():
                     self.assertEqual(contours.codex_contour(os.path.join(self.panel, rel)), name, rel)
 
+    def test_the_old_place_of_a_moved_home_is_marked_moved(self):
+        os.makedirs(self.panel)
+        with open(os.path.join(self.panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+        home = os.path.join(self.panel, "contours", "work", "claude", "accounts", "work")
+        os.makedirs(home)
+        old = os.path.join(self.root, ".claude-work")
+        os.symlink(home, old)
+        kept = Contours.contour(self, "acme")
+        Contours.registry(self, ("work", old, "-"), ("acme", kept, "-"))
+        by = {p["name"]: p for p in contours.described()}
+        self.assertTrue(by["work"].get("moved"), "a registry that names the old place of a moved home lists a link into the root")
+        self.assertNotIn("moved", by["acme"], "a home the host keeps as its own is not moved")
+        self.assertNotIn("moved", by["personal"])
+
     def test_a_contour_with_no_codex_home_of_its_own_carries_its_first_account(self):
         work = Contours.contour(self)
         Contours.registry(self, ("work", work, "-"), ("acme", Contours.contour(self, "acme"), "-"))

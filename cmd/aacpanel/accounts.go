@@ -8,6 +8,8 @@ import (
 	"net/http"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/contourhome"
+	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
 )
 
@@ -197,6 +199,10 @@ func (s *Server) apiBind(level string) http.HandlerFunc {
 		if !decodeProfileBody(w, r, &body) {
 			return
 		}
+		if err := s.homeKept(r.Context(), level, id, r.PathValue("agent")); err != nil {
+			profilesError(w, err)
+			return
+		}
 		b, err := s.db.Bind(r.Context(), level, id, r.PathValue("agent"), body.Account)
 		if err != nil {
 			profilesError(w, err)
@@ -204,6 +210,64 @@ func (s *Server) apiBind(level string) http.HandlerFunc {
 		}
 		s.writeProfiles(w, r, map[string]any{"binding": b})
 	}
+}
+
+// homeKept refuses an account of the agent at a contour whose home of the
+// agent the host keeps as its own: listed in host.env, not moved into the
+// panel's root. Its sessions would part between that home and shared/ of the
+// contour's accounts — a resume would not find the transcript the other side
+// wrote, the archive would show one side — so the home moves in first, and
+// its sign-in becomes the contour's first account.
+func (s *Server) homeKept(ctx context.Context, level string, id int, agent string) error {
+	list, err := s.db.Profiles(ctx)
+	if err != nil {
+		return err
+	}
+	contour, ok := contourAt(list, level, id)
+	if !ok {
+		return nil
+	}
+	state := s.contourStates().of(contour)
+	home := ""
+	switch agent {
+	case schema.AgentClaude:
+		// A contour with no directory of its own has no claude home to keep:
+		// the host's contour of the same name is somebody else's.
+		if contour.ConfigDir != "" && state.ConfigDir != "" && !state.Moved {
+			home = state.ConfigDir
+		}
+	case schema.AgentCodex:
+		if _, _, _, working := contourhome.Parse(state.CodexHome); state.CodexHome != "" && !working {
+			home = state.CodexHome
+		}
+	}
+	if home == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: the %s home of contour %s, %s, is the host's own still, and its sessions there and on an "+
+		"account would part: ./install.sh contour apply %s moves it into the panel's root, its sign-in the contour's first account",
+		store.ErrConflict, agent, contour.Name, home, home)
+}
+
+// contourAt is the contour a binding of the level stands under: the contour
+// itself, the contour of a group or of a project.
+func contourAt(list []store.Profile, level string, id int) (store.Profile, bool) {
+	for _, p := range list {
+		if level == store.BindContour && p.ID == id {
+			return p, true
+		}
+		for _, g := range p.Groups {
+			if level == store.BindGroup && g.ID == id {
+				return p, true
+			}
+			for _, project := range g.Projects {
+				if level == store.BindProject && project.ID == id {
+					return p, true
+				}
+			}
+		}
+	}
+	return store.Profile{}, false
 }
 
 // apiUnbind takes the account of an agent off a contour, a group or a project.

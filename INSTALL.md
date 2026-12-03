@@ -734,9 +734,12 @@ migrate`.
    working. It takes the home out of `AACP_CLAUDE_HOME` or `AACP_CODEX_HOMES`
    of host.env, a copy kept first, wires the panel into `shared/`, restarts
    the executor and the collector — one sudo, as at install — and puts the
-   account on the map, bound at the contour, through the local listener. A
-   panel that does not answer leaves the map to `verify`. Every change is in
-   the manifest first, and a run that stopped goes on from where it stopped.
+   account on the map, bound at the contour, through the local listener. The
+   panel binds no account at a contour whose home the host still keeps as its
+   own, and learns of the move from the collector's next snapshot: `apply`
+   asks again for up to half a minute. A panel that does not answer leaves
+   the map to `verify`. Every change is in the manifest first, and a run that
+   stopped goes on from where it stopped.
 4. If the plan named the wrapper's registry, its owner points the registry at
    the account's home: the installer does not touch it, and while it names the
    old place the panel finds the home twice.

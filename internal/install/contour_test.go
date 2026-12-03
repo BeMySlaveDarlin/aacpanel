@@ -28,6 +28,9 @@ type mapPanel struct {
 	next     int
 	down     bool
 	requests []string
+	// stale is how many bindings the panel refuses first, as it does while
+	// the collector's snapshot says the home is the host's own still.
+	stale int
 }
 
 func (p *mapPanel) handler() http.Handler {
@@ -55,6 +58,11 @@ func (p *mapPanel) handler() http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]any{"account": a})
 	})
 	mux.HandleFunc("PUT /api/profiles/{id}/bindings/{agent}", func(w http.ResponseWriter, r *http.Request) {
+		if p.stale > 0 {
+			p.stale--
+			http.Error(w, "conflict with an existing entry: the claude home of contour work is the host's own still", http.StatusConflict)
+			return
+		}
 		var body struct{ Account int }
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &body)
@@ -386,6 +394,20 @@ func TestContourApplyMovesClaudesHome(t *testing.T) {
 	}
 	if got := g.panel.changes(); !slices.Equal(got, want) {
 		t.Errorf("a move run again asked the map %q, want only %q", got, want)
+	}
+}
+
+// The panel refuses the binding while the collector's snapshot is the one of
+// before the move; apply asks again until the snapshot knows the move.
+func TestContourApplyBindsOnceTheSnapshotKnowsTheMove(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	g.panel.stale = 2
+	if said, err := g.contour("apply", g.claude); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if got := g.panel.view.Profiles[1].Bindings["claude"]; got == 0 || g.panel.stale != 0 {
+		t.Errorf("contour work is bound to %d after %d refusals left", got, g.panel.stale)
 	}
 }
 
