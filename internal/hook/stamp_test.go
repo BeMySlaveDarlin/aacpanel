@@ -209,6 +209,8 @@ func TestCodexStampUsesTheThreadsAccount(t *testing.T) {
 		{"claude keeps its contour despite inherited codex home", `{"agent":"claude"}`, "", "/home/u/.codex-work", "", "Limits:   5h 12% · week 10%"},
 		{"thread on the home of an account", `{"agent":"codex","codexHome":"/home/u/.aacpanel/contours/work/codex/accounts/cx"}`, "", "/home/u/.codex", "", "Limits:   week 55%"},
 		{"hook of an account's home", "", "/home/u/.aacpanel/contours/work/codex/accounts/cx", "", "t", "Limits:   week 55%"},
+		{"hook shared by the accounts of a contour", "", "/home/u/.aacpanel/contours/work/codex/shared",
+			"/home/u/.aacpanel/contours/work/codex/accounts/cx", "t", "Limits:   week 55%"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := t.TempDir()

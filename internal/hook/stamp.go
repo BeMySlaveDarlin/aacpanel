@@ -363,9 +363,14 @@ func accountRows(limits map[string]any, agent string) []any {
 	return out
 }
 
-// codexHome first trusts the thread's row, then the installed hook's home.
-// turn_id is a codex extension shared by its prompt and Stop payloads; it
-// also identifies hooks installed before the home was added to their command.
+// codexHome first trusts the thread's row, then the CODEX_HOME codex runs
+// with, then the installed hook's home. The accounts of a working contour
+// read one hooks.json of shared/, whose commands name shared/ as the home
+// that installed them: the home of the account is the CODEX_HOME its daemon
+// starts with. A default home need not be in the daemon's environment, and
+// the installed home names it then. turn_id is a codex extension shared by
+// its prompt and Stop payloads; it also identifies hooks installed before the
+// home was added to their command.
 func codexHome(state, payload map[string]any) (string, bool) {
 	id, _ := payload["session_id"].(string)
 	row := sessionOf(state, id)
@@ -376,10 +381,10 @@ func codexHome(state, payload map[string]any) (string, bool) {
 		return "", false
 	}
 	if home == "" {
-		home = installed
+		home = os.Getenv("CODEX_HOME")
 	}
 	if home == "" {
-		home = os.Getenv("CODEX_HOME")
+		home = installed
 	}
 	if home == "" {
 		owner, _ := os.UserHomeDir()

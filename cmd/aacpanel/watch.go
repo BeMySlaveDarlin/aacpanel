@@ -361,7 +361,9 @@ func (w *watcher) readSnapshot(ctx context.Context, cur *notify.World) {
 			ID: s.ID, Name: s.Name, Profile: s.Profile, ConfigDir: s.ConfigDir, CWD: s.CWD,
 			Status: s.Status, StatusAt: s.StatusAt, WaitingFor: s.Waiting, Transport: s.Transport,
 		}
-		if _, agent, _, ok := contourhome.Parse(s.ConfigDir); ok && agent == schema.AgentClaude {
+		// A session on the home of an account, claude's or a codex thread's,
+		// is quieted by its contour.
+		if _, _, _, ok := contourhome.Parse(s.ConfigDir); ok {
 			if places == nil {
 				places = w.mapPlaces(ctx)
 			}

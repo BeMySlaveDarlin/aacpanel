@@ -101,6 +101,37 @@ func TestWatcherReadsTheLimitsOfAccountsUnderTheirContourPG(t *testing.T) {
 	}
 }
 
+// A session on the home of an account, a claude one or a codex thread, is
+// keyed for the person's choice of pushes by its contour's key, so a contour
+// quieted quiets the sessions of its accounts; a session elsewhere keeps its
+// own directory.
+func TestWatcherQuietsTheSessionsOfAccountsByTheirContourPG(t *testing.T) {
+	srv, root := profilesServer(t)
+	work := filepath.Join(root, "work")
+	profilePost(t, profilesMux(srv), "/api/profiles", `{"name":"work","configDir":"`+work+`"}`)
+	srv.host = host.NewReader(snapshotWith(t, `{"at": 1788814000, "sessionsAt": 1788814000, "sessions": [
+		{"session": "a", "sessionId": "s-a", "configDir": "/home/u/.aacpanel/contours/work/claude/accounts/one", "status": "idle"},
+		{"session": "codex-0000a1b2", "sessionId": "019a1f00-0000-7000-8000-00000000a1b2", "agent": "codex",
+		 "configDir": "/home/u/.aacpanel/contours/work/codex/accounts/cx", "status": "idle"},
+		{"session": "b", "sessionId": "s-b", "configDir": "/srv/elsewhere", "status": "idle"}
+	]}`))
+	var cur notify.World
+	newWatcher(srv, nil).readSnapshot(t.Context(), &cur)
+	got := map[string]string{}
+	for _, s := range cur.Sessions {
+		got[s.Name] = s.ConfigDir
+	}
+	want := map[string]string{"a": work, "codex-0000a1b2": work, "b": "/srv/elsewhere"}
+	if len(got) != len(want) {
+		t.Fatalf("the sessions read are %v", got)
+	}
+	for name, key := range want {
+		if got[name] != key {
+			t.Errorf("session %s is quieted by %q, want %q", name, got[name], key)
+		}
+	}
+}
+
 // A codex thread is named by the tail of its id, and the watcher reads the
 // name its card shows beside it, which titles its pushes: the name the panel
 // gave the thread, else the session of the project it runs in; a thread no
