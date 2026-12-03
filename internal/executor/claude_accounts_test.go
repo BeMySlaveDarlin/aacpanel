@@ -11,6 +11,7 @@ import (
 	"aacpanel/internal/action"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/hostproc/hostproctest"
+	"aacpanel/internal/seen"
 )
 
 // accountsStand is a working contour of claude with the accounts work and
@@ -186,6 +187,72 @@ func TestADropOfAClaudeAccountSeesItsSessionsFromItsNamespace(t *testing.T) {
 	if !errors.Is(err, action.ErrHomeBusy) || !strings.Contains(err.Error(), "its sessions w2cl, w2tm run on it") {
 		t.Fatalf("a drop of an account with sessions on it, read from the executor's namespace, gave %v", err)
 	}
+}
+
+// A session in the directory the accounts share that nothing places — its
+// environment unread, or read with neither CLAUDE_CONFIG_DIR nor a HOME whose
+// .claude shares the directory, and no job — may run on any of them: a drop of
+// one of them is refused, the sessions named. A session on the default home
+// of its HOME is placed there, and a background one by its job.
+func TestADropOfAClaudeAccountRefusesASessionItCannotPlace(t *testing.T) {
+	accountsStand(t)
+	base := filepath.Dir(os.Getenv("AACP_ROOT"))
+	claude := filepath.Join(os.Getenv("AACP_ROOT"), "contours", "work", "claude")
+	shared := filepath.Join(claude, "shared", "sessions")
+	work, work2 := filepath.Join(claude, "accounts", "work"), filepath.Join(claude, "accounts", "work2")
+	if err := os.Symlink(work2, filepath.Join(base, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(work, "jobs", "3f7fd894"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cwd := filepath.Join(os.Getenv(projectRootsEnv), "proj")
+	sessionFilesIn(t, shared,
+		fakeSession{pid: 27600, name: "first", start: "1234", cwd: cwd, kind: "bg"},
+		fakeSession{pid: 31000, name: "w2cl", start: "1234", cwd: cwd},
+		fakeSession{pid: 31200, name: "w1cl", start: "1234", cwd: cwd},
+		fakeSession{pid: 31300, name: "home", start: "1234", cwd: cwd})
+	file := filepath.Join(shared, "27600.json")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(raw[:len(raw)-1], []byte(`,"jobId":"3f7fd894"}`)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	procFS(t,
+		fakeProc{pid: 27600, comm: "claude", args: []string{"claude"}, ppid: 1, start: "1234"},
+		fakeProc{pid: 31000, comm: "claude", args: []string{"claude", "-p", "--input-format", "stream-json"}, ppid: 1, start: "1234"},
+		fakeProc{pid: 31200, comm: "claude", args: []string{"claude"}, ppid: 1, start: "1234"},
+		fakeProc{pid: 31300, comm: "claude", args: []string{"claude"}, ppid: 1, start: "1234"})
+	hostproctest.Confine(t, os.Getenv(procEnv))
+	drop := func(account string) error {
+		_, err := (&Executor{}).Execute(t.Context(), accountRequest(action.AccountDrop, "work", "claude", account))
+		return err
+	}
+	const tail = " — close them, then delete the account again"
+
+	t.Run("the collector does not answer", func(t *testing.T) {
+		t.Setenv(seen.DirEnv, t.TempDir())
+		want := "the account stays: it cannot be told which account the sessions w2cl, w1cl, home run on, " +
+			"the executor's journal says why" + tail
+		if err := drop("work2"); !errors.Is(err, action.ErrHomeBusy) || !strings.Contains(err.Error(), want) {
+			t.Errorf("a drop with sessions nothing places gave %v, want %q", err, want)
+		}
+	})
+	t.Run("the collector answers", func(t *testing.T) {
+		hostproctest.Start(t).Env(31300, "HOME", base)
+		want := "the account stays: its sessions home run on it, and it cannot be told which account the sessions " +
+			"w2cl, w1cl run on, the executor's journal says why" + tail
+		if err := drop("work2"); !errors.Is(err, action.ErrHomeBusy) || !strings.Contains(err.Error(), want) {
+			t.Errorf("a drop of the account the default home leads to gave %v, want %q", err, want)
+		}
+		want = "the account stays: its sessions first run on it, and it cannot be told which account the sessions " +
+			"w2cl, w1cl run on, the executor's journal says why" + tail
+		if err := drop("work"); !errors.Is(err, action.ErrHomeBusy) || !strings.Contains(err.Error(), want) {
+			t.Errorf("a drop of the account a job tells gave %v, want %q", err, want)
+		}
+	})
 }
 
 // With no session on it, a drop of a claude account stops the background

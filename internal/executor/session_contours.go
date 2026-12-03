@@ -38,39 +38,46 @@ func sessionsDirs() []string {
 	return out
 }
 
-// ownConfig is the config directory a live session found in dir runs with.
-// The accounts of a working contour share one directory of live sessions,
-// read once under the first of them: a session there runs on the account its
-// own CLAUDE_CONFIG_DIR names, as the collector places it. A background
+// ownConfig is the config directory a live session found in dir runs with,
+// and whether anything told it. The accounts of a working contour share one
+// directory of live sessions, read once under the first of them: a session
+// there runs on the account its own CLAUDE_CONFIG_DIR names, as the collector
+// places it, and with none on the default home under its HOME. A background
 // session whose environment does not say is told by its job: the service of
 // an account keeps the jobs it runs in a jobs/ of the account's own, so the
 // home that has the job is the one the session runs on. A directory not
-// shared, or a session neither tells, leaves the one read.
-func ownConfig(dir string, pid int, job string) string {
-	config := filepath.Dir(dir)
+// shared is told by itself; a session in a shared one that nothing tells is
+// left on the one read, a guess, and placed is false.
+func ownConfig(dir string, pid int, job string) (config string, placed bool) {
+	config = filepath.Dir(dir)
 	if info, err := os.Lstat(dir); err != nil || info.Mode()&os.ModeSymlink == 0 {
-		return config
+		return config, true
 	}
 	read, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return config
+		return config, true
 	}
 	shares := func(c string) bool {
 		mine, err := filepath.EvalSymlinks(filepath.Join(c, "sessions"))
 		return err == nil && mine == read
 	}
-	if own := environOf(pid, "CLAUDE_CONFIG_DIR"); filepath.IsAbs(own) && shares(filepath.Clean(own)) {
-		return filepath.Clean(own)
+	own, known := lookupEnv(pid, "CLAUDE_CONFIG_DIR")
+	if filepath.IsAbs(own) && shares(filepath.Clean(own)) {
+		return filepath.Clean(own), true
 	}
-	if raw, err := hex.DecodeString(job); err != nil || len(raw) != 4 {
-		return config
-	}
-	for _, h := range registry.AccountHomes("claude") {
-		if _, err := os.Stat(filepath.Join(h.Dir, "jobs", job)); err == nil && shares(h.Dir) {
-			return h.Dir
+	if known && own == "" {
+		if home := environOf(pid, "HOME"); filepath.IsAbs(home) && shares(filepath.Join(home, ".claude")) {
+			return filepath.Join(home, ".claude"), true
 		}
 	}
-	return config
+	if raw, err := hex.DecodeString(job); err == nil && len(raw) == 4 {
+		for _, h := range registry.AccountHomes("claude") {
+			if _, err := os.Stat(filepath.Join(h.Dir, "jobs", job)); err == nil && shares(h.Dir) {
+				return h.Dir, true
+			}
+		}
+	}
+	return config, false
 }
 
 func contours() []registry.Contour {

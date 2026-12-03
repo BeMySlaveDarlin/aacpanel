@@ -70,6 +70,23 @@ func (e *LeftError) Error() string {
 	return fmt.Sprintf("processes of the codex daemon of %s are still there %s after the stop: %s", e.Home, e.Wait, strings.Join(what, ", "))
 }
 
+// UnreadError is a home some processes of codex may run for unseen: app-servers
+// of this user whose environment is not read, any of which may be its daemon
+// or its updater. Neither a stop nor the wait for it can tell them gone.
+type UnreadError struct {
+	Home string
+	PIDs []int
+}
+
+func (e *UnreadError) Error() string {
+	var pids []string
+	for _, pid := range e.PIDs {
+		pids = append(pids, strconv.Itoa(pid))
+	}
+	return fmt.Sprintf("it cannot be told whether the codex processes %s run on %s: their environment is not read",
+		strings.Join(pids, ", "), e.Home)
+}
+
 // StopDaemon stops the daemon of a codex home the way codex stops it —
 // `program app-server daemon stop` with CODEX_HOME naming the home — and
 // waits until it is gone: its socket takes no connection and no process of
@@ -78,8 +95,12 @@ func (e *LeftError) Error() string {
 // session that started it. A daemon that holds a thread loaded is left
 // running, as a *BusyError naming the threads; processes left after the
 // wait are a *LeftError. A home with no daemon has only an updater left over
-// to stop, if any; the program is not called for it.
+// to stop, if any; the program is not called for it. Processes of codex whose
+// home cannot be read leave everything as it is, as an *UnreadError.
 func StopDaemon(ctx context.Context, program, home string) error {
+	if _, _, unread := homeProcs(home); len(unread) > 0 {
+		return &UnreadError{Home: home, PIDs: unread}
+	}
 	if !Running(home) {
 		return waitGone(ctx, home)
 	}
@@ -134,13 +155,14 @@ func heldByPanel(threadID string) bool {
 }
 
 // Stopped tells whether nothing of codex runs for the home: no daemon takes a
-// connection, and no process of a daemon or of its updater is left.
+// connection, and no process of a daemon or of its updater is left, nor one
+// that may be either.
 func Stopped(home string) bool {
 	if Running(home) {
 		return false
 	}
-	daemons, updaters := homeProcs(home)
-	return len(daemons)+len(updaters) == 0
+	daemons, updaters, unread := homeProcs(home)
+	return len(daemons)+len(updaters)+len(unread) == 0
 }
 
 // waitGone waits for the daemon of the home to go: its socket refused and
@@ -154,7 +176,7 @@ func waitGone(ctx context.Context, home string) error {
 	told := map[int]bool{}
 	for {
 		running := Running(home)
-		daemons, updaters := homeProcs(home)
+		daemons, updaters, _ := homeProcs(home)
 		if !running && len(daemons) == 0 {
 			if len(updaters) == 0 {
 				return nil
@@ -181,9 +203,10 @@ func waitGone(ctx context.Context, home string) error {
 
 // homeProcs are the processes codex runs for the home: its daemons and their
 // updaters, each an app-server whose CODEX_HOME is the home, by the path or
-// by where it really lies. A process whose environment cannot be read is
-// another user's.
-func homeProcs(home string) (daemons, updaters []int) {
+// by where it really lies. unread are the app-servers of this user whose
+// environment cannot be read, any of which may run for the home; another
+// user's runs for none of this user's homes.
+func homeProcs(home string) (daemons, updaters, unread []int) {
 	real, err := filepath.EvalSymlinks(home)
 	if err != nil {
 		real = filepath.Clean(home)
@@ -203,7 +226,13 @@ func homeProcs(home string) (daemons, updaters []int) {
 		if !ok {
 			continue
 		}
-		v := hostproc.Getenv(procRoot, pid, "CODEX_HOME")
+		v, read := hostproc.LookupEnv(procRoot, pid, "CODEX_HOME")
+		if !read {
+			if mine(dir) {
+				unread = append(unread, pid)
+			}
+			continue
+		}
 		if v == "" {
 			continue
 		}
@@ -216,7 +245,26 @@ func homeProcs(home string) (daemons, updaters []int) {
 			}
 		}
 	}
-	return daemons, updaters
+	return daemons, updaters, unread
+}
+
+// mine tells whether a process under /proc is this user's: it has the owner
+// of the reader's own, /proc/self.
+func mine(dir string) bool {
+	owner := func(p string) (uint32, bool) {
+		info, err := os.Stat(p)
+		if err != nil {
+			return 0, false
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return 0, false
+		}
+		return st.Uid, true
+	}
+	of, ok := owner(dir)
+	self, okSelf := owner(filepath.Join(procRoot, "self"))
+	return ok && okSelf && of == self
 }
 
 // appServer reads the arguments of a process as codex's app-server: the

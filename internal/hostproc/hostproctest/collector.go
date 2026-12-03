@@ -37,10 +37,11 @@ type Ask struct {
 
 // Collector answers from what it was told of each process.
 type Collector struct {
-	mu   sync.Mutex
-	env  map[int]map[string]string
-	cwd  map[int]string
-	asks []Ask
+	mu      sync.Mutex
+	env     map[int]map[string]string
+	cwd     map[int]string
+	refused map[string]bool
+	asks    []Ask
 }
 
 // Start puts a collector on a socket of its own for the rest of the test.
@@ -63,7 +64,7 @@ func Start(t *testing.T) *Collector {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	c := &Collector{env: map[int]map[string]string{}, cwd: map[int]string{}}
+	c := &Collector{env: map[int]map[string]string{}, cwd: map[int]string{}, refused: map[string]bool{}}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -93,6 +94,14 @@ func (c *Collector) Cwd(pid int, dir string) {
 	c.cwd[pid] = dir
 }
 
+// Refuse has the collector refuse to read a variable, as one that does not
+// know the question does.
+func (c *Collector) Refuse(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refused[name] = true
+}
+
 // Asks are the questions the collector was put, in order.
 func (c *Collector) Asks() []Ask {
 	c.mu.Lock()
@@ -112,6 +121,11 @@ func (c *Collector) answer(conn net.Conn) {
 	if q.Ask == "environ" {
 		value = c.env[q.PID][q.Name]
 	}
+	refused := q.Ask == "environ" && c.refused[q.Name]
 	c.mu.Unlock()
+	if refused {
+		_ = json.NewEncoder(conn).Encode(map[string]any{"ok": false, "error": "not a question the collector answers"})
+		return
+	}
 	_ = json.NewEncoder(conn).Encode(map[string]any{"ok": true, "found": value != "", "value": value})
 }

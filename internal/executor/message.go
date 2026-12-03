@@ -32,6 +32,10 @@ type liveSession struct {
 	// Config is the config directory of the contour the session runs in: the
 	// one its session file lies under.
 	Config string
+	// Unplaced is a session in a directory several accounts share that
+	// nothing told the account of: Config is then the one the directory was
+	// read under, a guess.
+	Unplaced bool
 	// Bridge is the id of the Remote Control bridge while it is up: claude
 	// writes it into the file of the session and takes it out when it goes.
 	Bridge string
@@ -319,10 +323,11 @@ func readSessionFile(dir string, pid int) (liveSession, bool) {
 	if !ok || file.ProcStart == "" || file.ProcStart != start {
 		return liveSession{}, false
 	}
+	config, placed := ownConfig(dir, pid, file.JobID)
 	return liveSession{
 		PID: pid, Name: file.Name, Socket: file.Socket, Kind: file.Kind, JobID: file.JobID,
 		Status: file.Status, CWD: file.CWD, SessionID: file.SessionID,
 		Started: time.UnixMilli(file.StartedAt), Version: file.Version,
-		Config: ownConfig(dir, pid, file.JobID), Bridge: file.Bridge,
+		Config: config, Unplaced: !placed, Bridge: file.Bridge,
 	}, true
 }

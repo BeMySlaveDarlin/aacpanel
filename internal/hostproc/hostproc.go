@@ -57,24 +57,36 @@ const maxTold = 1024
 // Getenv is a variable of the environment a process started with, read
 // under root, empty when it has none or it cannot be read.
 func Getenv(root string, pid int, name string) string {
+	value, _ := LookupEnv(root, pid, name)
+	return value
+}
+
+// LookupEnv is a variable of the environment a process started with, read
+// under root, and whether the environment was read at all: a process that has
+// no such variable is told from one nobody could read.
+func LookupEnv(root string, pid int, name string) (string, bool) {
 	if confined(root) {
-		if value, ok := ask(root, pid, request{Ask: "environ", Name: name}); ok {
-			return value
+		if value, read, answered := ask(root, pid, request{Ask: "environ", Name: name}); answered {
+			return value, read
 		}
 	}
-	for _, kv := range Environ(root, pid) {
+	env, err := environ(root, pid)
+	if err != nil {
+		return "", false
+	}
+	for _, kv := range env {
 		if value, ok := strings.CutPrefix(kv, name+"="); ok {
-			return value
+			return value, true
 		}
 	}
-	return ""
+	return "", true
 }
 
 // Cwd is the working directory of a process, read under root, empty when it
 // cannot be read.
 func Cwd(root string, pid int) string {
 	if confined(root) {
-		if dir, ok := ask(root, pid, request{Ask: "cwd"}); ok {
+		if dir, _, answered := ask(root, pid, request{Ask: "cwd"}); answered {
 			return dir
 		}
 	}
@@ -89,15 +101,20 @@ func Cwd(root string, pid int) string {
 // outside the executor's namespace: an environment carries keys, and the
 // collector hands out none of it whole.
 func Environ(root string, pid int) []string {
+	env, _ := environ(root, pid)
+	return env
+}
+
+func environ(root string, pid int) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "environ"))
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	trimmed := strings.TrimRight(string(raw), "\x00")
 	if trimmed == "" {
-		return nil
+		return nil, nil
 	}
-	return strings.Split(trimmed, "\x00")
+	return strings.Split(trimmed, "\x00"), nil
 }
 
 // OpenFiles are the paths a process holds open, for a reader outside the
@@ -142,12 +159,15 @@ type reply struct {
 	Error string `json:"error"`
 }
 
-// ask puts a question about a process to the collector; ok is whether it
-// answered.
-func ask(root string, pid int, req request) (string, bool) {
+// ask puts a question about a process to the collector. answered is whether
+// the collector answered at all, read whether the answer says what was asked:
+// a process gone was not read, nor was a question the collector would not
+// answer. The collector checks the start after it reads, and a process that
+// took the pid since has nothing for it.
+func ask(root string, pid int, req request) (value string, read, answered bool) {
 	start, alive := procStart(root, pid)
 	if !alive {
-		return "", true
+		return "", false, true
 	}
 	req.PID, req.Start = pid, start
 	key := ""
@@ -157,7 +177,7 @@ func ask(root string, pid int, req request) (string, bool) {
 		value, ok := told[key]
 		toldMu.Unlock()
 		if ok {
-			return value, true
+			return value, true, true
 		}
 	}
 	socket := seen.Socket()
@@ -167,14 +187,14 @@ func ask(root string, pid int, req request) (string, bool) {
 			log.Printf("the collector does not answer on %s (%v): the environment and the working directory "+
 				"of processes outside this namespace go unread until it does", socket, err)
 		}
-		return "", false
+		return "", false, false
 	}
 	if unanswered.Swap(false) {
 		log.Printf("the collector answers on %s again", socket)
 	}
 	if !got.OK {
 		log.Printf("the collector would not read %s %s of process %d: %s", req.Ask, req.Name, pid, got.Error)
-		return "", true
+		return "", false, true
 	}
 	if key != "" {
 		toldMu.Lock()
@@ -184,7 +204,7 @@ func ask(root string, pid int, req request) (string, bool) {
 		told[key] = got.Value
 		toldMu.Unlock()
 	}
-	return got.Value, true
+	return got.Value, true, true
 }
 
 func procStart(root string, pid int) (string, bool) {

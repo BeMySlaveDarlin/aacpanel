@@ -131,6 +131,38 @@ func TestAReaderInTheFirstNamespaceReadsTheProcess(t *testing.T) {
 	}
 }
 
+// A variable a process has not is told from an environment nobody read: one
+// the kernel refuses, a process gone, a collector that would not read it or
+// does not answer at all.
+func TestAnUnreadEnvironmentIsToldFromAVariableItHasNot(t *testing.T) {
+	journal(t)
+	lookup := func(root string, pid int, name string, value string, read bool) {
+		t.Helper()
+		if v, ok := LookupEnv(root, pid, name); v != value || ok != read {
+			t.Errorf("LookupEnv(%d, %s) gave %q, %v, want %q, %v", pid, name, v, ok, value, read)
+		}
+	}
+	first := t.TempDir()
+	process(t, first, 4242, "777", []string{"HOME=/home/u"}, "")
+	process(t, first, 4243, "777", nil, "")
+	lookup(first, 4242, "HOME", "/home/u", true)
+	lookup(first, 4242, "CLAUDE_CONFIG_DIR", "", true)
+	lookup(first, 4243, "CLAUDE_CONFIG_DIR", "", false)
+
+	confinedRoot := t.TempDir()
+	hostproctest.Confine(t, confinedRoot)
+	process(t, confinedRoot, 4242, "777", nil, "")
+	t.Setenv(seen.DirEnv, t.TempDir())
+	lookup(confinedRoot, 4242, "CLAUDE_CONFIG_DIR", "", false)
+	c := hostproctest.Start(t)
+	c.Env(4242, "HOME", "/home/u")
+	c.Refuse("CODEX_HOME")
+	lookup(confinedRoot, 4242, "HOME", "/home/u", true)
+	lookup(confinedRoot, 4242, "CLAUDE_CONFIG_DIR", "", true)
+	lookup(confinedRoot, 4242, "CODEX_HOME", "", false)
+	lookup(confinedRoot, 5151, "HOME", "", false)
+}
+
 // A collector that does not answer leaves the reading as it was, and the
 // journal says so once, and once more when it answers again.
 func TestACollectorThatDoesNotAnswerLeavesTheReadingAsItWas(t *testing.T) {

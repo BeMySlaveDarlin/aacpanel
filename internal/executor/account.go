@@ -144,15 +144,32 @@ func stopClaudeHome(ctx context.Context, home string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return action.HomeBusyError("the account stays: " + err.Error())
 	}
-	var names []string
+	// A session nothing placed may run on any account that shares its
+	// directory: unknown is not free.
+	sessions, _ := filepath.EvalSymlinks(filepath.Join(home, "sessions"))
+	var names, unplaced []string
 	for _, s := range all {
+		if s.Unplaced {
+			if at, err := filepath.EvalSymlinks(filepath.Join(s.Config, "sessions")); err == nil && at == sessions {
+				unplaced = append(unplaced, s.Name)
+			}
+			continue
+		}
 		if at, err := filepath.EvalSymlinks(s.Config); err == nil && at == real {
 			names = append(names, s.Name)
 		}
 	}
+	var why []string
 	if len(names) > 0 {
-		return action.HomeBusyError("the account stays: its sessions " + strings.Join(names, ", ") +
-			" run on it — close them, then delete the account again")
+		why = append(why, "its sessions "+strings.Join(names, ", ")+" run on it")
+	}
+	if len(unplaced) > 0 {
+		why = append(why, "it cannot be told which account the sessions "+strings.Join(unplaced, ", ")+
+			" run on, the executor's journal says why")
+	}
+	if len(why) > 0 {
+		return action.HomeBusyError("the account stays: " + strings.Join(why, ", and ") +
+			" — close them, then delete the account again")
 	}
 	pid := claudeDaemon(home)
 	if pid == 0 {

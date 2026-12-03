@@ -241,6 +241,11 @@ func environOf(pid int, key string) string {
 	return hostproc.Getenv(procDir(), pid, key)
 }
 
+// lookupEnv is environOf, and whether the environment was read at all.
+func lookupEnv(pid int, key string) (string, bool) {
+	return hostproc.LookupEnv(procDir(), pid, key)
+}
+
 func procDir() string {
 	if p := os.Getenv(procEnv); p != "" {
 		return p

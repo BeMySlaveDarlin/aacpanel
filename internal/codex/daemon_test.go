@@ -12,6 +12,7 @@ import (
 
 	"aacpanel/internal/codex/codextest"
 	"aacpanel/internal/hostproc/hostproctest"
+	"aacpanel/internal/seen"
 	"aacpanel/internal/stream"
 )
 
@@ -159,9 +160,66 @@ func TestADaemonIsFoundFromTheExecutorsNamespace(t *testing.T) {
 	if Stopped(home) {
 		t.Fatal("the daemon of a home, read from the executor's namespace, is not there")
 	}
-	if daemons, updaters := homeProcs(home); !slices.Equal(daemons, []int{4321}) || len(updaters) != 0 {
+	if daemons, updaters, _ := homeProcs(home); !slices.Equal(daemons, []int{4321}) || len(updaters) != 0 {
 		t.Errorf("the processes of the home are daemons %v, updaters %v", daemons, updaters)
 	}
+}
+
+// An app-server of this user whose environment nobody reads — the executor in
+// its namespace with the collector down — may be the daemon of any home or its
+// updater: a home is not stopped while one runs, and a stop leaves everything
+// as it is, the processes named. Another user's runs for none of this user's
+// homes.
+func TestAnAppServerNobodyReadsHoldsTheHome(t *testing.T) {
+	appServer := func(t *testing.T) {
+		t.Helper()
+		proc := filepath.Join(procRoot, "4321")
+		if err := os.MkdirAll(proc, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string]string{
+			"cmdline": "/opt/codex\x00app-server\x00daemon\x00pid-update-loop\x00",
+			"stat":    "4321 (codex) S 1 " + strings.Repeat("0 ", 17) + "555 0 0\n",
+		} {
+			if err := os.WriteFile(filepath.Join(proc, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Run("this user's", func(t *testing.T) {
+		noProcesses(t)
+		hostproctest.Confine(t, procRoot)
+		t.Setenv(seen.DirEnv, t.TempDir())
+		appServer(t)
+		home := t.TempDir()
+		program, said := stopProgram(t)
+		if Stopped(home) {
+			t.Error("a home is stopped while an app-server nobody reads runs")
+		}
+		err := StopDaemon(context.Background(), program, home)
+		var unread *UnreadError
+		if !errors.As(err, &unread) || !slices.Equal(unread.PIDs, []int{4321}) {
+			t.Errorf("a stop beside an app-server nobody reads gave %v", err)
+		}
+		if _, err := os.Stat(said); err == nil {
+			t.Error("codex was called with a process of the home unseen")
+		}
+	})
+	t.Run("another user's", func(t *testing.T) {
+		noProcesses(t)
+		// The reader is the owner of /proc/1, root, and the app-server is not
+		// root's.
+		if err := os.Symlink("/proc/1", filepath.Join(procRoot, "self")); err != nil {
+			t.Fatal(err)
+		}
+		if os.Getuid() == 0 {
+			t.Skip("the test runs as root, who owns the app-server too")
+		}
+		appServer(t)
+		if home := t.TempDir(); !Stopped(home) {
+			t.Error("another user's app-server holds a home of this user's")
+		}
+	})
 }
 
 // The updater codex sets beside a daemon outlives the daemon's stop: the stop
@@ -185,7 +243,7 @@ func TestStopDaemonTakesTheUpdaterAlong(t *testing.T) {
 	if !Stopped(home) {
 		t.Error("the updater of the home is still there after the stop")
 	}
-	if _, ups := homeProcs(other); len(ups) != 1 || !theirs() {
+	if _, ups, _ := homeProcs(other); len(ups) != 1 || !theirs() {
 		t.Errorf("the updater of another home went too: %v", ups)
 	}
 }

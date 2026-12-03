@@ -66,7 +66,10 @@ so the wall shows only on a live host. Every such read goes through
 a variable out of the few the collector reads (`agent/seen.py`) or for the
 working directory, never for a whole environment; outside one, it reads `/proc`
 itself. A collector that does not answer leaves the reading refused, as it
-was, and the executor's journal says so once.
+was, and the executor's journal says so once. A reading refused is told from a
+variable a process has not, and unknown is not free: a session in the
+directory the accounts share that nothing places, or an app-server of codex
+whose home is not read, keeps the deletion of an account it may run on off.
 `TestOnlyHostprocReadsWhatTheKernelGuards` refuses such a read anywhere else.
 
 ---
