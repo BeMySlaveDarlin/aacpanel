@@ -35,6 +35,20 @@ setProfileMap([
             { id: 31, name: "bound", path: "/srv/proj/bound", session: "bound", agent: "claude" },
         ] },
     ] },
+    // A contour of two accounts of each agent: New asks the account of the
+    // agent picked, the bound one taken, and the contour's own home where none
+    // is bound.
+    { id: 4, profile: "Evirma", codexHome: "/home/u/.aacpanel/contours/Evirma/codex/accounts/cx1", groups: [
+        { name: "Parsers", projects: [
+            { id: 40, name: "wb", path: "/srv/proj/wb", session: "wb", agent: "claude", bound: { claude: 42, codex: 43 } },
+            { id: 45, name: "free", path: "/srv/proj/free", session: "free", agent: "claude", bound: { codex: 43 } },
+        ] },
+    ], accounts: [
+        { id: 42, agent: "claude", name: "evirma-2", sort: 1 },
+        { id: 41, agent: "claude", name: "evirma-1", sort: 0 },
+        { id: 43, agent: "codex", name: "cx1", sort: 0 },
+        { id: 44, agent: "codex", name: "cx2", sort: 1 },
+    ] },
 ]);
 
 const sent = [];
@@ -103,6 +117,39 @@ const press = async (target, params, pick) => {
     return { ...sheet, ok: Boolean(result && result.ok), request: sent.length > before ? sent[sent.length - 1] : null };
 };
 
+// rows says what each row of the open sheet offers, in its order: the
+// segments with whether each is taken and its mark.
+const rows = () => Array.from(root.querySelectorAll(".gtchoice")).map((row) => ({
+    label: row.querySelector(".pkscope").getAttribute("aria-label"),
+    segments: Array.from(row.querySelectorAll("[role=radio]")).map((b) => ({
+        label: labelOf(b),
+        on: b.getAttribute("aria-checked") === "true" && b.classList.contains("on"),
+        mark: text(b.querySelector(".gtmark")),
+    })),
+}));
+
+// pressAccount runs New of a project, reads the rows, presses the segments
+// named by picks, one a row from the top, reads the rows again and presses Open.
+const pressAccount = async (target, params, picks = []) => {
+    const answer = run("session.open", target, params);
+    if (!(await until(() => root.querySelector(".gtchoice") && root.querySelector(".btnrow .btn.primary")))) {
+        return { trouble: `the sheet of New for ${target} came up without its choices` };
+    }
+    const before = rows();
+    for (const pick of picks) {
+        const seg = Array.from(root.querySelectorAll(".gtchoice [role=radio]")).find((b) => labelOf(b) === pick);
+        if (!seg) return { trouble: `no segment ${pick} on the sheet for ${target}` };
+        seg.click();
+        await until(() => seg.isConnected && seg.classList.contains("on"), 500);
+    }
+    const after = rows();
+    const sentBefore = sent.length;
+    root.querySelector(".btnrow .btn.primary").click();
+    await answer;
+    await until(() => !root.querySelector(".btnrow"));
+    return { before, after, params: sent.length > sentBefore ? sent[sent.length - 1].params : null };
+};
+
 window.done = (async () => {
     const cases = {};
     cases.claudePickedCodex = await press("api", { project: 10 }, "Codex");
@@ -141,6 +188,18 @@ window.done = (async () => {
     root.querySelector(".btnrow .btn.primary").click();
     await resumed;
     other.params = sent[sent.length - 1] ? sent[sent.length - 1].params : null;
-    return { cases, served, none, other, sent: sent.length };
+
+    const accounts = {
+        bound: await pressAccount("wb", { project: 40 }),
+        picked: await pressAccount("wb", { project: 40 }, ["evirma-1"]),
+        codex: await pressAccount("wb", { project: 40 }, ["Codex", "cx2"]),
+        unbound: await pressAccount("free", { project: 45 }),
+        single: await pressAccount("api", { project: 10 }),
+    };
+
+    // The sheet stays open on the accounts of wb: it is the picture of it.
+    run("session.open", "wb", { project: 40 });
+    await until(() => root.querySelectorAll(".gtchoice").length === 2);
+    return { cases, served, none, other, accounts, sent: sent.length };
 })();
 </script>

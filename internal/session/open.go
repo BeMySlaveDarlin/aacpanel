@@ -39,8 +39,8 @@ const openDescription = "Opens only on the person's request: another session spe
 	"Give absolute dir in a mapped project or its worktree; outside the map it is not opened. Optional name " +
 	"overrides the map's; a busy name gets a free one. To resume a closed Claude conversation, give resume, " +
 	"its id; dir may be omitted or belong to that project, and agent and launch options are forbidden. A " +
-	"same-project session opens under the caller. Account and launch come from the map; agent, model and effort " +
-	"override this start only. Codex uses on-request + auto_review; sandbox: call, map, config.toml, else " +
+	"same-project session opens under the caller. Account and launch come from the map; agent, account, model " +
+	"and effort override them. Codex uses on-request + auto_review; sandbox: call, map, config.toml, else " +
 	"workspace-write. Workspace-write: config.toml's network (else on) and roots, writableRoots (absolute), git " +
 	"metadata, Go caches. For an existing session use send_to_session, for an internal subagent use the " +
 	"client's agent tools. Tell the person the returned name and account, then send the task: immediately " +
@@ -99,10 +99,12 @@ func openSchema() map[string]any {
 			"name": map[string]any{"type": "string",
 				"description": "The name of the new session. Left out, the project's session name from the map, or for resume the name the conversation had; when a live session answers to the name, the panel takes a free one."},
 			"resume": map[string]any{"type": "string",
-				"description": "The id of a closed Claude conversation to go on with instead of a new one. No agent, model, effort, sandbox or writableRoots with it."},
+				"description": "The id of a closed Claude conversation to go on with instead of a new one. No agent, account, model, effort, sandbox or writableRoots with it."},
 			"role": map[string]any{"type": "string", "maxLength": role.MaxText,
 				"description": "The role of the new session in its project: which work of the repository is its. " +
 					"Left out, a session keeps the role its name has; empty, it clears it."},
+			"account": map[string]any{"type": "string",
+				"description": "Account to start on, by name: one of the agent's in the project's contour; otherwise the map's binding. Claude keeps it through restarts."},
 			"agent": map[string]any{"type": "string", "enum": []string{schema.AgentClaude, schema.AgentCodex},
 				"description": "The agent to start: claude or codex. Left out, the project's agent from the map. codex starts only where the project's account has a codex home on this machine."},
 			"model": map[string]any{"type": "string",
@@ -121,11 +123,12 @@ func openSchema() map[string]any {
 // open asks the panel to open or resume a session.
 func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (string, bool) {
 	var args struct {
-		Dir    string  `json:"dir"`
-		Name   string  `json:"name"`
-		Agent  string  `json:"agent"`
-		Resume string  `json:"resume"`
-		Role   *string `json:"role"`
+		Dir     string  `json:"dir"`
+		Name    string  `json:"name"`
+		Agent   string  `json:"agent"`
+		Resume  string  `json:"resume"`
+		Role    *string `json:"role"`
+		Account string  `json:"account"`
 		action.CodexLaunch
 	}
 	if len(raw) > 0 {
@@ -157,9 +160,9 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 	hasLaunch := args.Model != "" || args.Effort != "" || args.Sandbox != "" || args.WritableRoots != nil
 	kind := action.SessionOpen
 	if args.Resume != "" {
-		if args.Agent != "" || hasLaunch {
+		if args.Agent != "" || args.Account != "" || hasLaunch {
 			return "Nothing was opened: resume goes on with a Claude conversation as the map launches it; agent, " +
-				"model, effort, sandbox and writableRoots are for a new session.", true
+				"account, model, effort, sandbox and writableRoots are for a new session.", true
 		}
 		kind = action.SessionResume
 		probe := action.Request{ID: "open", Kind: kind, Target: "open", Resume: args.Resume}
@@ -200,6 +203,9 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 	}
 	if args.Agent != "" {
 		params["agent"] = args.Agent
+	}
+	if args.Account != "" {
+		params["account"] = args.Account
 	}
 	if args.Role != nil {
 		params["role"] = *args.Role

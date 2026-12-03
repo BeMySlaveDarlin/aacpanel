@@ -87,7 +87,7 @@ func TestASessionKeepsItsStartThroughRestartsAndMovesPG(t *testing.T) {
 	}
 	given(t, launchOfOne(t, fake, action.SessionSwitch), "the move to tmux")
 
-	recovered, err := srv.recoveryProject(t.Context(), store.RestartCycle{Session: "aacpanel-2", Conversation: next, CWD: dir})
+	recovered, _, err := srv.recoveryProject(t.Context(), store.RestartCycle{Session: "aacpanel-2", Conversation: next, CWD: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

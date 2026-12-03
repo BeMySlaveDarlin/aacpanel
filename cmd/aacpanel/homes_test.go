@@ -107,7 +107,7 @@ func TestEveryStartOfAProjectPicksItsHomeAtOnePointPG(t *testing.T) {
 	if want, err := sc.srv.summaryProject(ctx, sc.contour); err != nil || !onAccount(want) {
 		t.Errorf("a summary of tasks goes as %+v, %v", want, err)
 	}
-	if want, err := sc.srv.recoveryProject(ctx, store.RestartCycle{CWD: sc.dir, Session: "aacpanel"}); err != nil || !onAccount(want) {
+	if want, _, err := sc.srv.recoveryProject(ctx, store.RestartCycle{CWD: sc.dir, Session: "aacpanel"}); err != nil || !onAccount(want) {
 		t.Errorf("the recovery of a restart cycle goes as %+v, %v", want, err)
 	}
 

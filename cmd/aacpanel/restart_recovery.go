@@ -74,7 +74,8 @@ func (s *Server) finishRestart(ctx context.Context, c store.RestartCycle, reason
 func (s *Server) reopenRestart(ctx context.Context, c *store.RestartCycle) error {
 	params := map[string]any{"conversation": c.Conversation, "automatic": true, "recovery": true, "attempt": c.Attempts}
 	if c.RecoveredSession == "" {
-		project, err := s.recoveryProject(ctx, *c)
+		project, gone, err := s.recoveryProject(ctx, *c)
+		noteGone(params, gone)
 		req := action.Request{Kind: action.SessionOpen, Target: c.Session, Conversation: c.Conversation,
 			Project: project, Device: action.PanelContextRestart}
 		resp, err := s.restartDelivery(ctx, req, params, err)
@@ -99,42 +100,45 @@ func (s *Server) reopenRestart(ctx context.Context, c *store.RestartCycle) error
 	return err
 }
 
-func (s *Server) recoveryProject(ctx context.Context, c store.RestartCycle) (*action.Project, error) {
+// recoveryProject is the project the replacement of a closed conversation
+// opens in, with the start kept under its name, and why the account of that
+// start was not laid over the binding where it was not.
+func (s *Server) recoveryProject(ctx context.Context, c store.RestartCycle) (*action.Project, string, error) {
 	if c.CWD == "" {
 		host, err := s.db.HostID(ctx, s.hostName)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		living, err := s.db.LivingConversation(ctx, host, c.Conversation)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if living != nil {
 			c.CWD, c.Parent = living.CWD, living.Parent
 		} else {
 			c.CWD, _, err = s.db.SessionResumeAt(ctx, host, c.Conversation)
 			if err != nil {
-				return nil, err
+				return nil, "", err
 			}
 		}
 	}
 	if c.CWD == "" {
-		return nil, fmt.Errorf("the closed conversation's project is not known")
+		return nil, "", fmt.Errorf("the closed conversation's project is not known")
 	}
 	project, found, err := s.launchProject(ctx, nil, c.CWD, "")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if project == nil {
-		return nil, fmt.Errorf("the closed conversation no longer belongs to a project of the map")
+		return nil, "", fmt.Errorf("the closed conversation no longer belongs to a project of the map")
 	}
 	if err := restartsClaude(c.Session, project.Launch); err != nil {
-		return nil, err
-	}
-	if err := homeless(project, found); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	project.Session, project.Parent = c.Session, c.Parent
-	project.Launch, err = s.startOver(ctx, c.Session, project.Launch)
-	return project, err
+	gone, err := s.startOver(ctx, c.Session, project, found)
+	if err != nil {
+		return nil, "", err
+	}
+	return project, gone, homeless(project, found)
 }

@@ -133,7 +133,7 @@ func TestAContourWithoutConfigDirStartsOnlyOnItsAccountsPG(t *testing.T) {
 	if want, err := srv.summaryProject(ctx, profile.ID); !refused(err, "claude") {
 		t.Errorf("a summary of tasks with no account goes as %+v, %v", want, err)
 	}
-	if want, err := srv.recoveryProject(ctx, store.RestartCycle{CWD: dir, Session: "aacpanel"}); !refused(err, "claude") {
+	if want, _, err := srv.recoveryProject(ctx, store.RestartCycle{CWD: dir, Session: "aacpanel"}); !refused(err, "claude") {
 		t.Errorf("the recovery of a restart cycle with no account goes as %+v, %v", want, err)
 	}
 	live("codex")

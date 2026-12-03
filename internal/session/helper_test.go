@@ -90,3 +90,21 @@ func TestTheOpenToolChecksStartOptionsForTheAgentItNames(t *testing.T) {
 		t.Fatalf("the options of a call without an agent did not reach the panel as given: %v", p.calls()[1])
 	}
 }
+
+// session_open names an account for a new session alone, by name, and the
+// panel checks it against the project's contour; a resume takes none.
+func TestTheOpenToolCarriesTheAccountOfANewSession(t *testing.T) {
+	p, url := startPanel(t, http.StatusOK, `{"ok":true,"detail":"session lab started","contour":"work"}`)
+	h := hostWith(t, "", url)
+	if said, failed := call(t, Open(h), boundAs("lead", mine), map[string]any{"dir": "/srv/proj/lab", "account": "two"}); failed {
+		t.Fatalf("open on two: %s", said)
+	}
+	if got := p.calls()[0]["params"].(map[string]any)["account"]; got != "two" {
+		t.Errorf("the open went to the panel with account %v, meant two", got)
+	}
+	said, failed := call(t, Open(h), boundAs("lead", mine), map[string]any{
+		"resume": "11111111-1111-4111-8111-111111111111", "account": "two"})
+	if !failed || !strings.Contains(said, "account") || len(p.calls()) != 1 {
+		t.Errorf("a resume naming an account went with %q (failed %v), panel calls %d", said, failed, len(p.calls()))
+	}
+}

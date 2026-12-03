@@ -494,10 +494,11 @@ func TestAnOpenAsksThePersonAndCarriesNoWordsOfItsOwn(t *testing.T) {
 		schema.Additional == nil || *schema.Additional {
 		t.Fatalf("the schema of %s is %s", tool.Name, raw)
 	}
-	if len(schema.Properties) != 9 || schema.Properties["dir"] == nil || schema.Properties["name"] == nil ||
-		schema.Properties["resume"] == nil || schema.Properties["role"] == nil || len(schema.Required) != 0 {
-		t.Errorf("%s takes %s: a directory or a conversation, a name, a role and an agent it may have, nothing more",
-			tool.Name, raw)
+	if len(schema.Properties) != 10 || schema.Properties["dir"] == nil || schema.Properties["name"] == nil ||
+		schema.Properties["resume"] == nil || schema.Properties["role"] == nil || schema.Properties["account"] == nil ||
+		len(schema.Required) != 0 {
+		t.Errorf("%s takes %s: a directory or a conversation, a name, a role, an account and an agent it may have, "+
+			"nothing more", tool.Name, raw)
 	}
 	codex := CodexOpen(Host{})
 	raw, _ = json.Marshal(codex.InputSchema)

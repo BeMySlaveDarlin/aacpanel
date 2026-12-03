@@ -91,6 +91,24 @@ function harsherOf(action, target, params) {
     return next || null;
 }
 
+// choicesOf are the picks a sheet asks beside its question, read once as it
+// opens: none, one row or several. A row with when is asked only while the
+// pick of the row it names stands on its value — the account of an agent
+// while that agent is the one picked.
+function choicesOf(id, target, params) {
+    const made = ACTIONS[id].choice ? ACTIONS[id].choice(target, params) : null;
+    return made ? [].concat(made).filter(Boolean) : [];
+}
+
+// shownOf are the rows of the choices the picks bring up, with their places.
+function shownOf(choices, picked) {
+    return choices.map((choice, at) => ({ choice, at })).filter(({ choice }) => {
+        if (!choice.when) return true;
+        const on = choices.findIndex((c) => c.param === choice.when.param);
+        return on >= 0 && picked[on] === choice.when.value;
+    });
+}
+
 // GateHost mounts once above the whole application and holds the confirmation.
 export function GateHost({ children }) {
     const [pending, setPending] = useState(null);
@@ -110,9 +128,9 @@ export function GateHost({ children }) {
 
         // A choice is read once, as the sheet opens: what the person sees on
         // it is what goes, even if a snapshot changes the map under the sheet.
-        const choice = ACTIONS[id].choice ? ACTIONS[id].choice(target, params) : null;
+        const choices = choicesOf(id, target, params);
         return new Promise((resolve) => {
-            setPending({ id, target, params, step: 1, resolve, choice, picked: choice ? choice.value : undefined,
+            setPending({ id, target, params, step: 1, resolve, choices, picked: choices.map((c) => c.value),
                          onSend: options.onSend });
         });
     }, [toast]);
@@ -127,11 +145,11 @@ export function GateHost({ children }) {
         if (!pending) return;
         const next = harsherOf(ACTIONS[pending.id], pending.target, pending.params);
         if (!next) return;
-        setPending({ ...pending, id: next, step: 1, choice: null });
+        setPending({ ...pending, id: next, step: 1, choices: [], picked: [] });
     }, [pending]);
 
-    const pick = useCallback((value) => {
-        setPending((prev) => (prev ? { ...prev, picked: value } : prev));
+    const pick = useCallback((at, value) => {
+        setPending((prev) => (prev ? { ...prev, picked: prev.picked.map((v, i) => (i === at ? value : v)) } : prev));
     }, []);
 
     const confirm = useCallback(async () => {
@@ -146,10 +164,12 @@ export function GateHost({ children }) {
         fired.current = pending;
         const { id, target, resolve } = pending;
         // The pick goes by name every time, the one left as offered too: the
-        // host starts what the sheet showed rather than work it out again.
-        const params = pending.choice
-            ? { ...pending.params, ...(pending.choice.apply ? pending.choice.apply(pending.picked) : { [pending.choice.param]: pending.picked }) }
-            : pending.params;
+        // host starts what the sheet showed rather than work it out again. A
+        // row the picks did not bring up sends nothing.
+        const params = shownOf(pending.choices, pending.picked).reduce((sum, { choice, at }) => ({
+            ...sum,
+            ...(choice.apply ? choice.apply(pending.picked[at]) : { [choice.param]: pending.picked[at] }),
+        }), pending.params);
         setPending(null);
 
         if (pending.onSend) pending.onSend();
@@ -178,11 +198,12 @@ export function GateHost({ children }) {
         ? action.danger(pending.params)
         : action.danger);
     const harsher = pending && pending.step === 1 ? harsherOf(action, pending.target, pending.params) : null;
+    const rows = pending ? shownOf(pending.choices, pending.picked) : [];
 
     return html`
         <${GateContext.Provider} value=${api}>
             ${children}
-            <${Sheet} open=${Boolean(pending)} onClose=${cancel} label="action confirmation" tall=${pending?.choice?.layout === "list"}>
+            <${Sheet} open=${Boolean(pending)} onClose=${cancel} label="action confirmation" tall=${rows.some(({ choice }) => choice.layout === "list")}>
                 ${pending && html`
                     <div class="shead">
                         <span class="dot ${danger ? "crit" : "warn"}"></span>
@@ -194,9 +215,9 @@ export function GateHost({ children }) {
                     ${screen.preview ? html`<pre class="gtpreview">${screen.preview(pending.params)}</pre>` : html`<div class="warnline">
                         ${typeof screen.effect === "function" ? screen.effect(pending.params, pending.target) : screen.effect}
                     </div>`}
-                    ${pending.choice && html`
-                        <${Choice} choice=${pending.choice} value=${pending.picked} onPick=${pick} />
-                    `}
+                    ${rows.map(({ choice, at }) => html`
+                        <${Choice} key=${at} choice=${choice} value=${pending.picked[at]} onPick=${(value) => pick(at, value)} />
+                    `)}
                     <div class="btnrow">
                         <button class="btn" type="button" onClick=${cancel}>Cancel</button>
                         <button

@@ -80,7 +80,7 @@ function agentChoice(target, params) {
         : !found.contour.codexHome
             ? `contour ${found.contour.profile} has no codex home: AACP_CODEX_HOMES names none for it`
             : found.project.codexOff || "";
-    return {
+    const agent = {
         param: "agent",
         label: "agent to start",
         value: own,
@@ -90,6 +90,34 @@ function agentChoice(target, params) {
             mark: found && value === mapped ? "project" : "",
             off: value === "codex" ? noCodex : "",
         })),
+    };
+    return [agent, ...offered.map(([value]) => accountChoice(found, value))];
+}
+
+// CONTOUR stands for the start on the contour's own home where no account of
+// the agent is bound to the project.
+const CONTOUR = "";
+
+// accountChoice is the account of the agent New starts on, asked while that
+// agent is picked and only where the contour of the project has several of
+// its accounts: the one the project is bound to taken and marked, the others
+// beside it for this start. Where none is bound the start goes on the
+// contour's own home as the map says, and that is taken. The pick goes by
+// the account's name, and the contour's home with none.
+function accountChoice(found, agent) {
+    if (!found) return null;
+    const accounts = (found.contour.accounts || []).filter((a) => a.agent === agent)
+        .sort((a, b) => a.sort - b.sort || a.id - b.id);
+    if (accounts.length < 2) return null;
+    const bound = accounts.find((a) => a.id === (found.project.bound || {})[agent]);
+    const options = accounts.map((a) => ({ value: a.name, label: a.name, mark: a === bound ? "bound" : "" }));
+    return {
+        param: "account",
+        label: `${agent} account to start on`,
+        when: { param: "agent", value: agent },
+        value: bound ? bound.name : CONTOUR,
+        options: bound ? options : [{ value: CONTOUR, label: "contour home", mark: "map" }, ...options],
+        apply: (value) => (value === CONTOUR ? {} : { account: value }),
     };
 }
 

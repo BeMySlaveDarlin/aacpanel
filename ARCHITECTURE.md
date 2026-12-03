@@ -3973,7 +3973,19 @@ conversation changes, and a session in tmux names no conversation at its
 start: a restart, the context cycle's reopening, a move between tmux and the
 stream, a wake and a revive lay them over the map again, and a model or an
 effort picked in the session since lies over them on a move. A new session
-under the name, or a resume someone asks for, drops them. The
+under the name, or a resume someone asks for, drops them. `account` names an
+account of the project's contour by its name for a new session of either
+agent, over the account its binding gives; one of another contour or of the
+other agent is refused with the reason, as is an account with `resume`. The
+sheet of New offers the same choice, and `bound` of each project of the
+snapshot's map says which account the binding gives each agent. Where the
+account is not the binding's the journal names it, and claude's is kept in
+`session_starts` beside the model and the effort, by its contour and its name:
+a restart, the context cycle's reopening, a move and a revive start the
+session there again, a wake goes on the home it ran on, and an account the
+map no longer holds in the project's contour — deleted, or the project moved
+to another contour — is not laid over the binding: the session starts on the
+binding, and the journal of that start names why (`accountGone`). The
 calling session names itself, and the new one is shown as its child while the
 caller is a live or sleeping session. With
 `resume` it asks for `session.resume` of a closed claude conversation instead:

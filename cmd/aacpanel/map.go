@@ -41,6 +41,11 @@ type projectNode struct {
 	// has a codex home: see codexOff. The sheet of New offers codex switched
 	// off with it.
 	CodexOff string `json:"codexOff,omitempty"`
+	// Bound is the id of the account each agent of the project starts on by
+	// the binding — the project's own, else its group's, else its contour's —
+	// as startOn finds it. The sheet of New offers the accounts of the agent
+	// of its contour with this one taken and marked.
+	Bound map[string]int `json:"bound,omitempty"`
 }
 
 type groupNode struct {
@@ -269,6 +274,7 @@ func profileMap(list []store.Profile, home string) []profileNode {
 					Own:           ownValues(profile.Effective, p.Effective),
 					Agent:         agentOf(p.Effective),
 					CodexOff:      codexOff(profile, group, p),
+					Bound:         boundOf(profile, group, p),
 				})
 			}
 			if len(projects) == 0 {
@@ -286,6 +292,24 @@ func profileMap(list []store.Profile, home string) []profileNode {
 		out = append(out, profileNode{ID: profile.ID, Profile: profile.Name,
 			Default: contours.IsDefaultConfig(profile.ConfigDir, home), CodexHome: profile.CodexHome, Groups: groups,
 			Accounts: accounts})
+	}
+	return out
+}
+
+// boundOf is the account each agent of a project starts on by the bindings
+// of the map, nil where none is bound to either.
+func boundOf(profile store.Profile, group store.ProfileGroup, p store.ProfileProject) map[string]int {
+	var out map[string]int
+	for _, agent := range []string{schema.AgentClaude, schema.AgentCodex} {
+		for _, bound := range []map[string]int{p.Bindings, group.Bindings, profile.Bindings} {
+			if id := bound[agent]; id != 0 {
+				if out == nil {
+					out = map[string]int{}
+				}
+				out[agent] = id
+				break
+			}
+		}
 	}
 	return out
 }

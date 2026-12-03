@@ -153,6 +153,94 @@ func checkAgentSheets(t *testing.T, cases map[string]agentSheet) {
 	}
 }
 
+type accountRowRead struct {
+	Label    string         `json:"label"`
+	Segments []agentSegment `json:"segments"`
+}
+
+// New asks under the agent the account of the agent picked, where the contour
+// of the project has several of them, looking as the row of the agent does:
+// the account the project is bound to taken and marked bound, the contour's
+// own home taken and marked where none is bound. Picking another agent asks
+// its accounts in place of the first's. The pick goes by the account's name,
+// the bound one too, and the contour's own home sends none; a contour with
+// one account of the agent, or none, asks nothing.
+func TestNewAsksTheAccountOfTheAgent(t *testing.T) {
+	parallel(t)
+	for _, screen := range []struct {
+		name string
+		run  func(*testing.T, string, any)
+	}{{"phone", runFixture}, {"desk", runWideFixture}} {
+		t.Run(screen.name, func(t *testing.T) {
+			var got struct {
+				Accounts map[string]struct {
+					Trouble string           `json:"trouble"`
+					Before  []accountRowRead `json:"before"`
+					After   []accountRowRead `json:"after"`
+					Params  map[string]any   `json:"params"`
+				} `json:"accounts"`
+			}
+			screen.run(t, "newagent.html", &got)
+			row := func(r accountRowRead) string {
+				var parts []string
+				for _, s := range r.Segments {
+					part := s.Label
+					if s.Mark != "" {
+						part += " (" + s.Mark + ")"
+					}
+					if s.On {
+						part += " *"
+					}
+					parts = append(parts, part)
+				}
+				return r.Label + ": " + strings.Join(parts, " | ")
+			}
+			read := func(rows []accountRowRead) []string {
+				var out []string
+				for _, r := range rows {
+					out = append(out, row(r))
+				}
+				return out
+			}
+			const agents = "agent to start: Claude Code (project) * | Codex"
+			const claude = "claude account to start on: evirma-1 | evirma-2 (bound) *"
+			for name, want := range map[string]struct {
+				before, after []string
+				agent         string
+				account       any
+			}{
+				"bound": {before: []string{agents, claude}, after: []string{agents, claude}, agent: "claude",
+					account: "evirma-2"},
+				"picked": {before: []string{agents, claude}, after: []string{agents,
+					"claude account to start on: evirma-1 * | evirma-2 (bound)"}, agent: "claude", account: "evirma-1"},
+				"codex": {before: []string{agents, claude}, after: []string{"agent to start: Claude Code (project) | Codex *",
+					"codex account to start on: cx1 (bound) | cx2 *"}, agent: "codex", account: "cx2"},
+				"unbound": {before: []string{agents,
+					"claude account to start on: contour home (map) * | evirma-1 | evirma-2"},
+					after: []string{agents, "claude account to start on: contour home (map) * | evirma-1 | evirma-2"},
+					agent: "claude"},
+				"single": {before: []string{agents}, after: []string{agents}, agent: "claude"},
+			} {
+				c, ok := got.Accounts[name]
+				if !ok || c.Trouble != "" {
+					t.Errorf("%s: the case did not run: %q", name, c.Trouble)
+					continue
+				}
+				if b := strings.Join(read(c.Before), "\n"); b != strings.Join(want.before, "\n") {
+					t.Errorf("%s: the sheet opens with\n%s\nmeant\n%s", name, b, strings.Join(want.before, "\n"))
+				}
+				if a := strings.Join(read(c.After), "\n"); a != strings.Join(want.after, "\n") {
+					t.Errorf("%s: after the picks the sheet reads\n%s\nmeant\n%s", name, a, strings.Join(want.after, "\n"))
+				}
+				account, has := c.Params["account"]
+				if c.Params == nil || c.Params["agent"] != want.agent || has != (want.account != nil) || (has && account != want.account) {
+					t.Errorf("%s: Open sent %v, meant agent %s and account %v", name, c.Params, want.agent, want.account)
+				}
+			}
+		})
+	}
+}
+
 // checkServedSheets checks the sheets of New on a host that serves one agent:
 // it is the only one offered, taken as the sheet opens and sent, though the
 // project starts the other, which no mark then names.

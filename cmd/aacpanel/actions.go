@@ -582,6 +582,9 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	// the agent is a key of the launch, so the rest of the launch stays the
 	// map's and each agent reads only its own keys from it.
 	var contour string
+	// opened is the project of the map a session.open or a session.resume
+	// starts in, which an automatic resume lays the kept account over.
+	var opened mapProject
 	if codexResume {
 		contour = req.Contour
 	} else if req.Kind == action.SessionOpen || req.Kind == action.SessionResume {
@@ -657,7 +660,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 					want.Session, req.Target, body.Target = name, name, name
 				}
 			}
-			req.Project, contour = want, found.profile.Name
+			req.Project, contour, opened = want, found.profile.Name, found
 			params = map[string]any{"project": found.project.ID, "path": want.Path}
 			if givenRole != nil {
 				want.Role, params["role"] = &action.OpenRole{Text: *givenRole, Opener: opener}, *givenRole
@@ -685,6 +688,16 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 					return
 				}
 			}
+			if req.Kind == action.SessionOpen {
+				err = pickAccount(want, found, body.Params, params)
+			} else if body.Params["account"] != nil {
+				err = errors.New("an account is picked for a new session alone: a conversation resumed goes on on " +
+					"the account the map binds")
+			}
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
 			if _, waking := r.Context().Value(sleepResumeKey{}).(store.LivingSession); !waking {
 				if err := homeless(want, found); err != nil {
 					http.Error(w, err.Error(), http.StatusBadRequest)
@@ -708,6 +721,10 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		} else if givenRole != nil {
 			http.Error(w, "a role is given only to a session of a project of the map: the panel knows no account "+
 				"to keep it under for a session the map does not hold", http.StatusBadRequest)
+			return
+		} else if body.Params["account"] != nil {
+			http.Error(w, "an account is picked only for a session of a project of the map: its accounts are the "+
+				"ones of the project's contour", http.StatusBadRequest)
 			return
 		}
 	}
@@ -736,6 +753,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		if plan.Project != nil {
 			req.Project = plan.Project
 			params = map[string]any{"project": plan.ProjectID, "path": plan.Project.Path}
+			noteGone(params, plan.AccountGone)
 		}
 		if plan.Clean {
 			if params == nil {
@@ -800,6 +818,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		}
 		req.Switch, req.Project = &action.Switch{To: to, Force: force, Window: window}, plan.Project
 		params = map[string]any{"to": to, "project": plan.ProjectID, "path": plan.Project.Path}
+		noteGone(params, plan.AccountGone)
 		if force {
 			params["force"] = true
 		}
@@ -855,14 +874,24 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		}
 		params["silent"], params["session"] = true, req.Resume
 		// A wake or a revive brings back the session the name held, with
-		// the start it was given.
-		if req.Project != nil {
-			launch, err := s.startOver(r.Context(), req.Target, req.Project.Launch)
+		// the start it was given. A wake goes on the home it ran on, which
+		// wokenOn named: only the launch of the start is laid over it.
+		if _, waking := r.Context().Value(sleepResumeKey{}).(store.LivingSession); waking && req.Project != nil {
+			start, err := s.keptStart(r.Context(), req.Target)
+			if err == nil {
+				req.Project.Launch, err = withStart(req.Project.Launch, start)
+			}
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusServiceUnavailable)
 				return
 			}
-			req.Project.Launch = launch
+		} else if req.Project != nil {
+			gone, err := s.startOver(r.Context(), req.Target, req.Project, opened)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			noteGone(params, gone)
 		}
 	}
 
@@ -1406,11 +1435,14 @@ func (s *Server) apiSessionSwitch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"to": plan.To})
 }
 
-// switchWay is where a live session can move, and what it is started with there.
+// switchWay is where a live session can move, and what it is started with
+// there. AccountGone says why the account of the session's start was not laid
+// over the binding, for the journal.
 type switchWay struct {
-	To        string
-	Project   *action.Project
-	ProjectID int
+	To          string
+	Project     *action.Project
+	ProjectID   int
+	AccountGone string
 }
 
 func (p switchWay) why() string {
@@ -1450,19 +1482,20 @@ func (s *Server) switchPlan(ctx context.Context, name string) (switchWay, error)
 	if err := s.asClaude(ctx, want, found); err != nil {
 		return switchWay{}, err
 	}
-	if err := homeless(want, found); err != nil {
-		return switchWay{}, err
-	}
 	want.Session, want.Parent = name, live.OpenedBy()
 	// A move keeps the name, and the start the session was given comes along;
 	// the executor lays over it what was picked in the session since.
+	var gone string
 	if live.Agent != schema.AgentCodex {
-		if want.Launch, err = s.startOver(ctx, name, want.Launch); err != nil {
+		if gone, err = s.startOver(ctx, name, want, found); err != nil {
 			return switchWay{}, err
 		}
 	}
+	if err := homeless(want, found); err != nil {
+		return switchWay{}, err
+	}
 	if live.Transport == action.SwitchStream {
-		return switchWay{To: action.SwitchConsole, Project: want, ProjectID: found.project.ID}, nil
+		return switchWay{To: action.SwitchConsole, Project: want, ProjectID: found.project.ID, AccountGone: gone}, nil
 	}
 	var launch struct {
 		Transport string `json:"transport"`
@@ -1471,7 +1504,7 @@ func (s *Server) switchPlan(ctx context.Context, name string) (switchWay, error)
 	if launch.Transport != action.SwitchStream {
 		return switchWay{}, fmt.Errorf("the project of session %q lives in tmux", name)
 	}
-	return switchWay{To: action.SwitchStream, Project: want, ProjectID: found.project.ID}, nil
+	return switchWay{To: action.SwitchStream, Project: want, ProjectID: found.project.ID, AccountGone: gone}, nil
 }
 
 // restartWay is the session a restart is about, what it comes back as, the
@@ -1515,6 +1548,9 @@ type restartWay struct {
 	Intent string
 	Clean  bool
 	Agent  string
+	// AccountGone says why the account of the session's start was not laid
+	// over the binding, for the journal.
+	AccountGone string
 }
 
 // restartPlan finds the session a restart is about and the project it comes
@@ -1587,9 +1623,6 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 		if err := restartsClaude(found.project.Name, want.Launch); err != nil {
 			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
 		}
-		if err := homeless(want, found); err != nil {
-			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
-		}
 	} else {
 		// A codex thread is replaced in the daemon that holds it, whatever
 		// the account its project is bound to now: no home is picked.
@@ -1611,12 +1644,15 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 			return restartWay{}, err
 		}
 	}
+	want.Launch = launch
 	if way.Agent != schema.AgentCodex {
-		if launch, err = s.startOver(ctx, way.Name, launch); err != nil {
+		if way.AccountGone, err = s.startOver(ctx, way.Name, want, found); err != nil {
 			return restartWay{}, fmt.Errorf("session %s cannot be restarted with its start: %w", way.Name, err)
 		}
+		if err := homeless(want, found); err != nil {
+			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
+		}
 	}
-	want.Launch = launch
 	way.Project, way.ProjectID = want, found.project.ID
 	return way, nil
 }
