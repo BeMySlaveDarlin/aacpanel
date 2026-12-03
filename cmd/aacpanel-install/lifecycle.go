@@ -225,6 +225,10 @@ func runUninstall(args []string, e env) int {
 		return view.Uninstall(o)
 	}
 	o.Removal = install.NewRemoval(e.machine, in.Facts, entries, install.CacheDir(os.Getenv))
+	if moved, err := o.Removal.MoveUnfinished(); err != nil {
+		o.Removal, o.Refusal, o.Traces = nil, err, moved
+		return view.Uninstall(o)
+	}
 	o.Begin = func(rm *install.Removal) (*install.Run, error) {
 		j, err := install.OpenJournal(in.InstallDir, "uninstall", time.Now())
 		if err != nil {

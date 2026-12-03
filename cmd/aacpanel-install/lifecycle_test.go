@@ -54,6 +54,47 @@ func TestUninstallWithoutAManifestRefuses(t *testing.T) {
 	}
 }
 
+// TestUninstallInAMoveStoppedBeforeItsMarkerRefuses: the move of the
+// configuration stopped before its marker; the removal would not know the
+// panel's root and would leave what moved there. It changes nothing, names
+// what moved and how the move ends; a move ended either way does not stop it.
+func TestUninstallInAMoveStoppedBeforeItsMarkerRefuses(t *testing.T) {
+	e, out, f := here(t, install.Upgrade)
+	m, err := install.OpenManifest(f.InstallDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(f.Account.Home, ".aacpanel", "config", "host", "host.env")
+	if err := m.Append(install.Entry{Step: "migrate-host", Kind: "moved", Target: moved, Meta: "from=/var/lib/aacpanel/host.env"}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(m.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Without --yes: a removal let through would stop at the question, not
+	// remove anything of the machine the test runs on.
+	for _, args := range [][]string{{"uninstall"}, {"uninstall", "--dry-run"}} {
+		out.Reset()
+		status := runWith(args, e)
+		said := strings.Join(strings.Fields(out.String()), " ")
+		if status != 1 || !strings.Contains(said, "stop: the move of the configuration into the panel's root stopped before its end") ||
+			!strings.Contains(said, "~/.aacpanel/config/host/host.env, moved from /var/lib/aacpanel/host.env") {
+			t.Errorf("%q: status %d:\n%s", args, status, said)
+		}
+		if after, err := os.ReadFile(m.Path); err != nil || !bytes.Equal(after, before) {
+			t.Errorf("%q changed the manifest: %v", args, err)
+		}
+	}
+
+	f.Layout = 1
+	e.inspect = func(string) install.Inspection { return install.Inspection{Facts: f} }
+	out.Reset()
+	if runWith([]string{"uninstall", "--dry-run"}, e); strings.Contains(strings.Join(strings.Fields(out.String()), " "), "stopped before its end") {
+		t.Errorf("a move that wrote its marker stops uninstall:\n%s", out.String())
+	}
+}
+
 // TestThePurgeFlagsChooseTheData: --purge-data chooses every kind of data
 // but the contours of accounts, which only --purge-contours chooses.
 func TestThePurgeFlagsChooseTheData(t *testing.T) {

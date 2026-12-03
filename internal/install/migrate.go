@@ -1,6 +1,7 @@
 package install
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -159,18 +160,26 @@ func writeRef(c refChange, file string) error {
 	if err != nil {
 		return err
 	}
+	if raw, err = rewriteRef(c, raw); err != nil {
+		return err
+	}
+	return writeFile(file, raw, st.Mode().Perm())
+}
+
+// rewriteRef is writeRef on the bytes of a file.
+func rewriteRef(c refChange, raw []byte) ([]byte, error) {
 	switch c.Kind {
 	case refEnvKey:
 		raw = Edit(raw, []Var{{Key: c.Key, Value: c.To}}, nil, nil)
 	case refField:
 		var t lanTLS
 		if err := json.Unmarshal(raw, &t); err != nil {
-			return err
+			return nil, err
 		}
 		t.State = c.To
 		out, err := json.MarshalIndent(t, "", "  ")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		raw = append(out, '\n')
 	case refArg:
@@ -190,7 +199,7 @@ func writeRef(c refChange, file string) error {
 		}
 		raw = []byte(strings.Join(lines, "\n"))
 	}
-	return writeFile(file, raw, st.Mode().Perm())
+	return raw, nil
 }
 
 // movePath moves a file or a directory tree. A rename across file systems
@@ -663,10 +672,32 @@ func (in *Install) migrateRollbackSteps(rec migrateRecord, to panelLayout) []*St
 		Apply: func(r *Run) error {
 			for i := len(rec.rewrote) - 1; i >= 0; i-- {
 				e := rec.rewrote[i]
-				if err := undoRewrote(r, e); err != nil {
+				refs := in.movedRefs(rec, to, e.Target)
+				since, err := changedSince(e, refs)
+				if err != nil {
 					return err
 				}
-				r.Say(Pass, in.short(e.Target)+" as it was")
+				if !since {
+					if err := undoRewrote(r, e); err != nil {
+						return err
+					}
+					r.Say(Pass, in.short(e.Target)+" as it was")
+					continue
+				}
+				// An update since the move wrote the file again, for the
+				// panel of now: its copy of before the move would take
+				// that back. What the move pointed at the new places goes
+				// back, the rest of the file stays.
+				for j := len(refs) - 1; j >= 0; j-- {
+					c := refs[j]
+					if v, err := readRef(os.ReadFile, c, e.Target); err != nil || v != c.To {
+						continue
+					}
+					if err := writeRef(refChange{Kind: c.Kind, Target: c.Target, Key: c.Key, From: c.To, To: c.From}, e.Target); err != nil {
+						return err
+					}
+				}
+				r.Say(Pass, in.short(e.Target)+" names the old places again, and keeps what changed in it since the move")
 			}
 			return nil
 		}})
@@ -741,6 +772,51 @@ func undoMoved(r *Run, e Entry) error {
 	}
 	r.Say(Pass, e.Target+" back at "+old)
 	return nil
+}
+
+// movedRefs are the references of the person's files in file that the move
+// recorded in rec pointed at the new places, in the order it rewrote them.
+func (in *Install) movedRefs(rec migrateRecord, to panelLayout, file string) []refChange {
+	var out []refChange
+	for _, m := range moves(in.layoutAt(0), to) {
+		if !slices.ContainsFunc(rec.moved, func(e Entry) bool { return e.Target == m.To }) {
+			continue
+		}
+		for _, c := range m.Refs {
+			if c.Target != filepath.Base(collectorUnitPath) && in.refFile(c, to) == file {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+// changedSince tells whether a file the move rewrote holds anything but what
+// the move wrote: its copy of before the move with the references refs
+// pointed at the new places.
+func changedSince(e Entry, refs []refChange) (bool, error) {
+	orig := metaValue(e.Meta, "orig")
+	if orig == "absent" {
+		return false, nil
+	}
+	want, err := os.ReadFile(orig)
+	if err != nil {
+		return false, fmt.Errorf("the copy of %s is gone: %w", e.Target, err)
+	}
+	for _, c := range refs {
+		at := func(string) ([]byte, error) { return want, nil }
+		if v, err := readRef(at, c, e.Target); err != nil || v != c.From {
+			continue
+		}
+		if want, err = rewriteRef(c, want); err != nil {
+			return false, err
+		}
+	}
+	have, err := os.ReadFile(e.Target)
+	if err != nil {
+		return false, err
+	}
+	return !bytes.Equal(have, want), nil
 }
 
 // undoRewrote gives a rewritten file back byte for byte; one that was not

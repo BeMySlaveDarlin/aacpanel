@@ -128,6 +128,24 @@ func (rm *Removal) unlinkMoved(r *Run, contours string) error {
 	return nil
 }
 
+// leftItsPlace tells whether a file the install made has left the place its
+// line names — the TLS answers moved into the panel's root with the
+// configuration, a link of the move at the place until finish — with no copy
+// of the person's to give back there: uninstall has nothing to take away at
+// the place but the link, which it names as one, and names no file.
+func (rm *Removal) leftItsPlace(e Entry) bool {
+	if orig := metaValue(e.Meta, "orig"); orig != "" && orig != "absent" {
+		return false
+	}
+	for _, m := range rm.of(Relocated) {
+		if metaValue(m.Meta, "from") == e.Target {
+			return true
+		}
+	}
+	_, err := os.Lstat(e.Target)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 func (rm *Removal) state() string         { return rm.Facts.StateDir }
 func (rm *Removal) short(p string) string { return rm.Facts.Short(p) }
 
@@ -239,7 +257,7 @@ func (rm *Removal) Plan() []PlanRow {
 	add("Your units", units...)
 	var files []string
 	for _, e := range rm.of(File) {
-		if metaHas(e.Meta, "data") || rm.underState(e.Target) || rm.underRoot(e.Target) || strings.HasPrefix(e.Target, rm.Facts.InstallDir+"/") {
+		if metaHas(e.Meta, "data") || rm.underState(e.Target) || rm.underRoot(e.Target) || strings.HasPrefix(e.Target, rm.Facts.InstallDir+"/") || rm.leftItsPlace(e) {
 			continue
 		}
 		files = append(files, rm.short(e.Target))
@@ -634,7 +652,7 @@ func (rm *Removal) files(r *Run) error {
 		}
 	}
 	for _, e := range rm.of(File) {
-		if metaHas(e.Meta, "data") || rm.underState(e.Target) || rm.underRoot(e.Target) {
+		if metaHas(e.Meta, "data") || rm.underState(e.Target) || rm.underRoot(e.Target) || rm.leftItsPlace(e) {
 			continue
 		}
 		if err := undoFile(r, e); err != nil {
@@ -892,6 +910,30 @@ func NoManifest(f Facts) error {
 		"uninstall takes back nothing else. What the machine holds of the panel is listed below; INSTALL.md, "+
 		"\"Removing the panel\", takes an install by hand away, or ./install.sh --adopt takes it over first",
 		f.Short(filepath.Join(f.InstallDir, ManifestName)))
+}
+
+// MoveUnfinished is the refusal of uninstall in the middle of a move of the
+// configuration into the panel's root that stopped before its marker, with
+// the pieces moved: the removal knows the root by the marker, and would take
+// the links at the old places and leave what moved behind them, the host
+// description among it, without a word. The move ends one way or the other
+// first.
+func (rm *Removal) MoveUnfinished() ([]string, error) {
+	if rm.layout().Root != "" {
+		return nil, nil
+	}
+	var moved []string
+	for _, e := range rm.of(Relocated) {
+		if strings.HasPrefix(e.Step, migrateStep) {
+			moved = append(moved, rm.short(e.Target)+", moved from "+rm.short(metaValue(e.Meta, "from")))
+		}
+	}
+	if len(moved) == 0 {
+		return nil, nil
+	}
+	return moved, errors.New("stop: the move of the configuration into the panel's root stopped before its end, and " +
+		"uninstall would leave what moved there: ./install.sh migrate apply finishes the move, ./install.sh migrate " +
+		"rollback takes it back; uninstall after either")
 }
 
 // CacheDir is the installer's cache, as install.sh names it.

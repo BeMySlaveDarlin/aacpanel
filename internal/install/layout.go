@@ -102,8 +102,17 @@ func layoutOf(v int, p hostpaths.Paths) panelLayout {
 		if !t.Dir {
 			dir = filepath.Dir(t.Path)
 		}
-		if dir != l.Root && withinRoot(l.Root, dir) {
-			l.Dirs = append(l.Dirs, layoutDir{dir, 0o700})
+		// The directories between the root and a piece are the layout's too,
+		// from the top down: one made only as a parent would get the mode a
+		// parent gets, open to every user.
+		var below []string
+		for d := dir; d != l.Root && withinRoot(l.Root, d); d = filepath.Dir(d) {
+			below = append(below, d)
+		}
+		for i := len(below) - 1; i >= 0; i-- {
+			if !l.makes(below[i]) {
+				l.Dirs = append(l.Dirs, layoutDir{below[i], 0o700})
+			}
 		}
 	}
 	return l

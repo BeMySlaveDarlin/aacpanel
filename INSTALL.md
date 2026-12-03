@@ -689,13 +689,16 @@ It works that way for good; the move is yours to make, in this order:
 `./install.sh migrate rollback`, until `finish`, takes the marker away first,
 then gives every rewritten file back byte for byte, the collector's unit with
 one sudo, moves each piece back and restarts the same three: the install is
-the one it was, and `apply` can run again. A move that stopped in the middle
+the one it was, and `apply` can run again. A file an update wrote again since
+the move only has what the move pointed at the new places pointed back, and
+keeps the rest. A move that stopped in the middle
 — a sudo said no to, a full disk — has no marker yet: `apply` again finishes
 it, or `rollback` undoes what it did. A lego directory of your own choosing,
 outside `~/.config/aacpanel`, stays where it is, and nothing that names it
-changes. Uninstall in the middle of a move takes `~/.aacpanel` and the links
-away with the rest. An install that began in `~/.aacpanel` has nothing to
-move.
+changes. Uninstall after `apply` takes `~/.aacpanel` and the links away with
+the rest; in a move that stopped before its marker it stops and names what
+moved, until `apply` or `rollback` ends the move. An install that began in
+`~/.aacpanel` has nothing to move.
 
 ## Moving a contour's home into ~/.aacpanel
 

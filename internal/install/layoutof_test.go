@@ -113,7 +113,7 @@ func TestLayoutModesAndDirectories(t *testing.T) {
 	if l := layoutOf(0, p); l.Root != "" || l.Marker != "" || len(l.Dirs) != 0 {
 		t.Errorf("version 0 has a root of its own: %+v", l)
 	}
-	want := []layoutDir{{"/home/u/.aacpanel", 0o700}, {"/home/u/.aacpanel/config/host", 0o700},
+	want := []layoutDir{{"/home/u/.aacpanel", 0o700}, {"/home/u/.aacpanel/config", 0o700}, {"/home/u/.aacpanel/config/host", 0o700},
 		{"/home/u/.aacpanel/config/tls", 0o700}, {"/home/u/.aacpanel/config/lego", 0o700}}
 	if l := layoutOf(1, p); !reflect.DeepEqual(l.Dirs, want) || l.Marker != "/home/u/.aacpanel/layout" {
 		t.Errorf("version 1 makes %v, marker %s", l.Dirs, l.Marker)

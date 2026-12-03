@@ -294,6 +294,35 @@ func TestMigrateRollbackGivesEveryByteBack(t *testing.T) {
 	}
 }
 
+// An update between the move and its rollback writes the .env and the
+// executor's unit again for the panel of now; rollback points what the move
+// rewrote there back at the old places and keeps what the update wrote,
+// where the copies of before the move would take it back.
+func TestMigrateRollbackKeepsAnUpdateSinceTheMove(t *testing.T) {
+	g := newMoveRig(t)
+	if _, err := g.migrate("apply"); err != nil {
+		t.Fatal(err)
+	}
+	lego, host := g.from.thing(thingLego).Path, g.from.thing(thingHost).Path
+	dotEnv, unit := g.in.dotEnvPath(), g.in.execUnitPath()
+	g.write(dotEnv, g.read(dotEnv)+"AACP_NEW=1\n", 0o600)
+	g.write(unit, g.read(unit)+"# written by an update\n", 0o644)
+	said, err := g.migrate("rollback")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	env := hostcfg.Parse([]byte(g.read(dotEnv)))
+	if env["AACP_NEW"] != "1" || env["AACP_TLS_DIR"] != lego+"/certificates" {
+		t.Errorf("the .env after rollback holds AACP_NEW=%q, AACP_TLS_DIR=%q:\n%s", env["AACP_NEW"], env["AACP_TLS_DIR"], g.read(dotEnv))
+	}
+	if got := g.read(unit); !strings.Contains(got, "# written by an update") || !strings.Contains(got, "EnvironmentFile=-"+host+"\n") {
+		t.Errorf("the executor's unit after rollback:\n%s", got)
+	}
+	if !slices.ContainsFunc(said, func(l string) bool { return strings.Contains(l, "keeps what changed in it since the move") }) {
+		t.Errorf("rollback did not say it kept the changes:\n%s", strings.Join(said, "\n"))
+	}
+}
+
 func TestMigrateFinishClosesTheRollback(t *testing.T) {
 	g := newMoveRig(t)
 	if _, err := g.migrate("finish"); err == nil {
@@ -446,6 +475,59 @@ func TestUninstallInTheMiddleOfAMoveLeavesNothing(t *testing.T) {
 	}
 	if env["AACP_TLS_CERT"] != "/tls/panel.example.org.crt" || env["AACP_SECRET"] != "s" {
 		t.Errorf("a key that does not name the root went: %v", env)
+	}
+}
+
+// The TLS answers the install made leave their place with the move: the
+// removal neither lists nor says a file it has nothing to take away there,
+// before the links go and after, and a copy of the person's, kept from before
+// the install, still comes back at that place.
+func TestUninstallAfterTheMoveNamesNoFileThatLeft(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		finish bool
+		meta   string
+	}{{"links there", false, "created"}, {"links gone", true, "created"}, {"a copy of the person's", true, "orig="}} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newMoveRig(t)
+			tls := g.from.thing(thingTLS).Path
+			meta := c.meta
+			if meta == "orig=" {
+				orig := filepath.Join(t.TempDir(), "lan-tls.json.orig")
+				g.write(orig, "the person's answers\n", 0o600)
+				meta += orig
+			}
+			if err := g.r.Manifest.Append(Entry{Step: "lan", Kind: string(File), Target: tls, Meta: meta}); err != nil {
+				t.Fatal(err)
+			}
+			for _, action := range []string{"apply", "finish"}[:map[bool]int{false: 1, true: 2}[c.finish]] {
+				if said, err := g.migrate(action); err != nil {
+					t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+				}
+			}
+			g.in.S.Facts.Layout = 1
+			entries, err := ReadManifest(g.r.Manifest.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rm := NewRemoval(g.m, g.in.f(), entries, t.TempDir())
+			short := rm.short(tls)
+			listed := slices.ContainsFunc(rm.Plan(), func(row PlanRow) bool { return strings.HasSuffix(row.Text, "· "+short) })
+			lines := g.said()
+			if err := g.do(&Step{ID: "u-files", Title: "Files", Apply: rm.files}); err != nil {
+				t.Fatal(err)
+			}
+			named := slices.Contains(*lines, "✓ "+short)
+			if c.meta == "created" {
+				if listed || named {
+					t.Errorf("the removal names %s, which left with the move: listed %v, said %v\n%s", short, listed, named, strings.Join(*lines, "\n"))
+				}
+				return
+			}
+			if got := g.read(tls); got != "the person's answers\n" {
+				t.Errorf("the person's copy did not come back at %s: %q", short, got)
+			}
+		})
 	}
 }
 
