@@ -31,10 +31,12 @@ const (
 )
 
 // The agents a project's sessions start as. A parameter names the one it is
-// for; a parameter of both names none.
+// for; a parameter of both names none. agy's accounts have homes in a working
+// contour before the panel starts sessions of it.
 const (
 	AgentClaude = "claude"
 	AgentCodex  = "codex"
+	AgentAgy    = "agy"
 )
 
 // Level is where a value may be stored.

@@ -35,8 +35,9 @@ func agentOf(contour, agent string) (contourhome.Agent, error) {
 // accountHome makes the home of an account of a working contour, lets it go
 // or guards it, and says whether it is signed in. A drop or a guard makes no
 // home that is not there: it says the home is missing. A make wires the
-// panel into shared/ first, as the installer wires the contours the host
-// lists, and gives a claude home the panel's server.
+// panel into shared/ first — into the home itself for agy, whose accounts
+// share nothing — as the installer wires the contours the host lists, and
+// gives a claude home the panel's server.
 func accountHome(ctx context.Context, req action.Request) (string, error) {
 	agent, err := agentOf(req.Account.Contour, req.Account.Agent)
 	if err != nil {
@@ -62,8 +63,11 @@ func accountHome(ctx context.Context, req action.Request) (string, error) {
 		r, err = agent.Guard(req.Target)
 	default:
 		stop := stopClaudeHome
-		if agent.Name == schema.AgentCodex {
+		switch agent.Name {
+		case schema.AgentCodex:
 			stop = stopCodexHome
+		case schema.AgentAgy:
+			stop = stopAgyHome
 		}
 		if err := stop(ctx, agent.Account(req.Target)); err != nil {
 			return "", err

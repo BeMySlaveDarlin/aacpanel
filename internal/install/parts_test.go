@@ -234,7 +234,7 @@ func TestAPartJoinsTheCheckAdoptionAndUninstall(t *testing.T) {
 // wired.
 func TestTheStepsOfThePartsKeepTheirPlaces(t *testing.T) {
 	g := newRig(t, answer("--agents", "claude,codex,agy"), answer("--codex", "/usr/bin/codex"), homeFile(".codex/config.toml", ""),
-		answer("--agy-home", "~"), homeFile(".gemini/config/mcp_config.json", ""),
+		homeFile(".gemini/config/mcp_config.json", ""),
 		answer("--kit", "+gc,+tailscale,+lan,+domain,+testdb"), answer("--ts-authkey-file", "~/ts.key"), homeFile("ts.key", tsKey+"\n"),
 		answer("--lan-addr", "192.168.1.2"), answer("--lan-cert", "lego"), answer("--tls-domain", "lan.example.org"),
 		answer("--tls-email", "u@example.org"), answer("--tls-state", "~/lego"), answer("--tls-hook", "~/dns-hook"),

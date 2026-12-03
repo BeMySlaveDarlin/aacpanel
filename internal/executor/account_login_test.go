@@ -137,6 +137,23 @@ func TestASignInNeedsTheHomeOfItsAccount(t *testing.T) {
 	}
 }
 
+// agy runs every home on the host's sign-in: a sign-in of an agy account
+// opens no terminal, and says where agy signs in.
+func TestASignInOfAnAgyAccountIsTheHosts(t *testing.T) {
+	signInStand(t)
+	e := &Executor{}
+	log := fakeLauncher(t, launcher.Report{Session: "t-1234abcd"})
+	fakeWindowTmux(t, nil, nil, "")
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "agy", "one"))
+	_, err := e.Execute(t.Context(), loginRequest("agy", "one"))
+	if err == nil || !strings.Contains(err.Error(), "host's sign-in") || !strings.Contains(err.Error(), "start agy on the desktop") {
+		t.Errorf("a sign-in of an agy account gave %v", err)
+	}
+	if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a terminal was started for a sign-in of agy: %v", err)
+	}
+}
+
 // A look at a home says whether it is signed in, and who where the agent
 // keeps it beside the sign-in, and carries nothing of the sign-in itself.
 func TestALookSaysTheSignInAndNoSecret(t *testing.T) {

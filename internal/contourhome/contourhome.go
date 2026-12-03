@@ -56,6 +56,12 @@ var own = map[string][]string{
 		"daemon", "daemon.json*", "daemon.lock*", "daemon.log*", "daemon.status.json*", "jobs"},
 	// Two daemons on one control socket would take each other's clients.
 	"codex": {"auth.json*", "auth.lock", "app-server-*", "ipc"},
+	// agy's home is the whole of its data directory, and none of it is
+	// shared: its conversations are SQLite databases, whose journals lie
+	// beside the path a database is opened by, so two homes opening one
+	// through links would write two journals of it. Its sign-in is the
+	// host's, in the Secret Service, and not in the home at all.
+	"agy": {"*"},
 }
 
 // journals are the files of an agent, by their name in a home, that the

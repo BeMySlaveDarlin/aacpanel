@@ -37,9 +37,9 @@
   },
   {
     "name": "an agent with no homes of accounts",
-    "configDir": "/home/u/.aacpanel/contours/work/agy/accounts/one",
-    "key": "/home/u/.aacpanel/contours/work/agy/accounts/one",
-    "file": "6dc8f5f551c30901a75c5734c37bba81.json"
+    "configDir": "/home/u/.aacpanel/contours/work/cursor/accounts/one",
+    "key": "/home/u/.aacpanel/contours/work/cursor/accounts/one",
+    "file": "c57e8d383389b53c7b74d38c00842134.json"
   },
   {
     "name": "a hidden contour",

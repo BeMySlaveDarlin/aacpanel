@@ -50,12 +50,10 @@ hooks codex runs as well in the `hooks.json` of every codex home, their trust
 and the panel's MCP server with the approvals of its tools in its
 `config.toml`, and the user units `aacpanel-codex-update.timer` and
 `aacpanel-codex-update.service`, which update the standalone codex every six
-hours. With agy, in every agy profile: the panel's MCP server in
-`.gemini/config/mcp_config.json`, the allow rules of its tools in
-`.gemini/antigravity-cli/settings.json`, and the hooks agy runs as well in a
-group of the panel's in `.gemini/config/hooks.json` — of the home for your own
-profile, of `~/.gemini-profiles/<name>` for another, which the installer makes
-when it is not there.
+hours. With agy: the panel's MCP server in `~/.gemini/config/mcp_config.json`,
+the allow rules of its tools in `~/.gemini/antigravity-cli/settings.json`, and
+the hooks agy runs as well in a group of the panel's in
+`~/.gemini/config/hooks.json`.
 An agent no longer chosen on a later run is taken off the same way uninstall
 takes it.
 
@@ -156,13 +154,12 @@ runs `agy install`, which puts `~/.local/bin` on `PATH` in `~/.bashrc` and
 `~/.profile` and takes an alias named `agy` out of them. The script takes no
 flag that turns that off. It downloads with curl or
 wget: on a machine with neither, the root step installs curl with apt. agy
-updates itself after. agy keeps its home in `.gemini` of `$HOME` and takes
-neither a variable nor a flag to move it, so an agy profile is the `HOME` agy
-runs with: the home itself for your own, the personal contour of the map, and
-a shadow of it for any other (S12b). Its sign-in lives in the
-system's keyring, one for every profile, and nothing tells the installer whether agy has signed in
-short of a request to its model: the plan says that agy signs in on its first
-start.
+updates itself after. agy reads its data directory from `~/.gemini`, the
+personal contour's, unless `--gemini_dir` names another: the home of an agy
+account of a working contour is one (S12c). Its sign-in lives in the Secret
+Service of the desktop, one for every data directory, and nothing tells the
+installer whether agy has signed in short of a request to its model: the plan
+says that agy signs in on its first start.
 
 **The network.** The installer downloads the Go that `go.mod` names from
 `go.dev` (checked against the checksum `go.dev` publishes), the modules of the
@@ -473,7 +470,6 @@ taken over only with `--adopt` next to `--yes`.
 | `--codex PATH` | What starts codex, when its home or program is found? |
 | `--codex-home DIR` | Which codex homes does the panel watch? Again for more |
 | `--agy PATH` | What starts agy? |
-| `--agy-home DIR` | Which agy profiles does the panel serve? `~` for your own; again for more |
 | `--account DIR` | Which claude accounts does the panel serve? Again for more |
 | `--transport stream\|tmux` | How are sessions kept? |
 | `--claude-login [DIR=]now\|later` | Sign in to an account now? |
@@ -567,16 +563,18 @@ A run started with `--ignore-user-config` reads no `config.toml` and gets the
 server only from its own command line:
 `-c 'mcp_servers.aacpanel.command="<home>/bin/aacpanel-exec"' -c 'mcp_servers.aacpanel.args=["-mcp"]'`.
 
-**agy.** agy reads the panel's server from `.gemini/config/mcp_config.json`
-of its `HOME` and asks the person before every call of a tool of a server
-unless an allow rule of `.gemini/antigravity-cli/settings.json` lets it run.
-The installer puts the server there, in every agy profile, and the rules
-`mcp(aacpanel/<tool>)` of the tools codex approves (S12b). `/mcp` in agy shows the server as agy reads it, and
-`/permissions` the rules. The hooks of the kit agy runs as well — the task
-context, the prompt stamp, the background reminder and the heavy gate — go
-into the group `aacpanel` of `.gemini/config/hooks.json`, and `/hooks` in agy
-lists them. The panel does not start agy sessions; `HOME=~/.gemini-profiles/work agy`
-starts one in the profile `work`.
+**agy.** agy reads the panel's server from `config/mcp_config.json` of its
+data directory and asks the person before every call of a tool of a server
+unless an allow rule of `antigravity-cli/settings.json` there lets it run.
+The installer puts the server there, in `~/.gemini` and in the home of every
+agy account of a working contour, and the rules `mcp(aacpanel/<tool>)` of the
+tools codex approves (S12b, S12c). `/mcp` in agy shows the server as agy reads
+it, and `/permissions` the rules. The hooks of the kit agy runs as well — the
+task context, the prompt stamp, the background reminder and the heavy gate —
+go into the group `aacpanel` of `config/hooks.json`, and `/hooks` in agy lists
+them. The panel does not start agy sessions;
+`agy --gemini_dir=~/.aacpanel/contours/<contour>/agy/accounts/<name>` starts
+one on the home of an account.
 
 **`./install.sh check [--session]`** walks the chain the panel works through, a
 line a link: `/healthz` on the panel's address and on the local listener, the
@@ -708,7 +706,7 @@ contour that runs from a directory of its own — a claude configuration
 directory such as `~/.claude-work`, a codex home such as
 `~/.codex-profiles/work`, listed in host.env or in the wrapper's registry —
 moves there one home at a time, and its sign-in becomes the contour's first
-account. The personal contour, `~/.claude` and `~/.codex`, stays where it is,
+account. The personal contour, `~/.claude`, `~/.codex` and `~/.gemini`, stays where it is,
 and the panel's configuration has to be in `~/.aacpanel` first: `./install.sh
 migrate`.
 
@@ -964,9 +962,9 @@ answer; or change only how the panel is reached. Its answers come from the
   it chose, as `AACP_AGENTS` of `host.env` names them, whatever of them is
   wired now, and over one made before that choice the ones it wired, the
   settings of a claude account carrying the panel's hooks, a
-  codex home of `host.env` carrying its hooks or its server, or an agy profile
-  of `host.env` carrying its server, its rules or its hooks. A flag of an agent's own questions —
-  `--claude`, `--account`, `--codex`, `--codex-home`, `--agy`, `--agy-home` and the like —
+  codex home of `host.env` carrying its hooks or its server, or `~/.gemini`
+  carrying its server, its rules or its hooks. A flag of an agent's own questions —
+  `--claude`, `--account`, `--codex`, `--codex-home`, `--agy` and the like —
   checks it too. `--agents claude,codex`. An agent left out has
   no questions, steps or checks; one an earlier install wired is taken off,
   its settings given back as uninstall gives them and the update timer of
@@ -1042,10 +1040,6 @@ is a display; the locale always.
 - *What starts agy?* — the program `AACP_AGY` of an earlier install names, on
   `PATH`, or `~/.local/bin/agy`. `AACP_AGY` in `host.env`, which only the
   installer reads: the run after keeps a wrapper of your own.
-- *Which agy profiles does the panel serve?* — the profiles `host.env` lists,
-  or `~` and every directory of `~/.gemini-profiles`. `AACP_AGY_HOMES`, joined
-  by `:`; `--agy-home DIR`, again for more. A profile that is not there is made
-  in the same run, a shadow of the home (S12b).
 
 **Prerequisites** — asked only for what the check found missing, yes each:
 *docker is not installed. Install it with apt as part of the root step?*,
@@ -1221,15 +1215,6 @@ is made, and neither the sheet of New nor the form of a new account offers it.
 Its own keys stay, for a run that chooses it again. Unset or empty, every
 agent is served, as before the installer wrote the key. The executor and the
 collector read it, each at its start.
-
-`AACP_AGY_HOMES` names the agy profiles, joined by `:`: each the `HOME` agy
-runs with, your home itself for your own. With agy chosen the installer asks
-*Which agy profiles does the panel serve?* and writes the answer here; unset,
-it suggests `~` and every directory of `~/.gemini-profiles`. A profile is
-named the way a codex home is — the home is the personal one, any other its
-directory's name without the leading dot, so `~/.gemini-profiles/work` is
-`work` — and on the map stands under the contour of that name with the codex
-home and the claude account of it. Only the installer reads the key.
 
 `AACP_CODEX` names the codex program the panel starts the daemon of a home and
 codex in tmux with. With a codex home or program found, the installer asks
@@ -2046,29 +2031,18 @@ line — with the line named.
 
 ## S12b. `agy` — Antigravity tools and hooks
 
-Only with agy chosen. agy keeps its home in `.gemini` of `$HOME` and takes
-neither a variable nor a flag to move it, so an agy profile is the `HOME` agy
-runs with: `~` for your own, and for any other a **shadow** of the home,
-`~/.gemini-profiles/<name>` — a directory with a `.gemini` of its own and, for
-every other entry of your home, a link to it. The commands of a session there —
-git, ssh, gh — see your `~/.ssh`, `~/.gitconfig`, `~/.config`, `~/.local` as
-they are, and agy sees its sign-in, which it keeps in the system's keyring and
-marks in `~/.config/antigravity`; its settings, hooks and conversations are the
-profile's own, in its `.gemini`. A profile links to neither `~/.gemini` nor
-`~/.gemini-profiles`: none sees another.
-
-Each run tidies a shadow before it wires it: a profile that is not there is
-made, for you alone (`0700`), with its `.gemini`; an entry of the home it has
-nothing of the name for gets a link; a link of the tidy's whose entry left the
-home goes. A file, a directory or a link the profile holds of its own — a
-`.gitconfig` for that profile, a link to a disk not mounted now — stays as it
-is, and the run names it: agy's commands there see it, not the home's. The tidy writes into the profile alone,
-never into the home. A profile the home lies in stops the step.
+Only with agy chosen. agy keeps its settings, hooks and conversations in a
+data directory: `~/.gemini`, or the one `--gemini_dir` names (`--gemini-dir`
+of `agy acp`). This step wires `~/.gemini`, the personal contour's; the home
+of an agy account of a working contour is a data directory of its own, which
+S12c wires the same way. agy keeps its sign-in in the Secret Service of the
+desktop and in no data directory: every directory runs on the one sign-in of
+the host, and `HOME` stays yours.
 
 agy reads the MCP servers of every project from
-`.gemini/config/mcp_config.json` of the profile — a file it makes empty, with
+`config/mcp_config.json` of the data directory — a file it makes empty, with
 no command to add a server — and asks the person before every call of a tool
-of a server unless an allow rule of `.gemini/antigravity-cli/settings.json`
+of a server unless an allow rule of `antigravity-cli/settings.json` there
 lets it run. The installer puts the panel's server into the first:
 
 ```json
@@ -2092,10 +2066,10 @@ the order of their keys, a file that needs nothing is not rewritten, an empty
 or absent file is an empty object, and `settings.json` stays readable only by
 you (`0600`), as agy writes it. A file that does not parse, or holds
 `mcpServers`, the server, `permissions` or `permissions.allow` in another shape,
-stops the step, and neither file is written. The directories of the home the
-step makes are its own.
+stops the step, and neither file is written. The directories of `~/.gemini`
+the step makes are its own.
 
-agy runs hooks from `.gemini/config/hooks.json` of the profile: groups by their
+agy runs hooks from `config/hooks.json` of the data directory: groups by their
 name, each of events, with a protocol of agy's own. The installer puts the hooks of the
 kit agy runs as well into a group of the panel's, `aacpanel`, in the same form
 — `SessionStart`, `PreInvocation` and `Stop` a list of handlers, `PreToolUse` a
@@ -2128,37 +2102,29 @@ question relay and page copies hook tools of claude's. The rest of the group
 — `enabled`, which you may set to `false` — and every other group stay as they
 are; a group of no hook goes.
 
-- **Done when** every profile is a shadow with nothing to tidy, and in each
-  `mcp_config.json` holds the server, `settings.json` the rules and
-  `hooks.json` the group, as above.
-- **Check.** Verify and `./install.sh check` read the three files of every
-  profile, and for a shadow look for a link whose target left the home. Signing
-  in cannot be checked: agy keeps its sign-in in the system's keyring, and only
-  a request to its model tells — the plan says that agy signs in on its first
+- **Done when** in `~/.gemini` `mcp_config.json` holds the server,
+  `settings.json` the rules and `hooks.json` the group, as above.
+- **Check.** Verify and `./install.sh check` read the three files. Signing in
+  cannot be checked: agy keeps its sign-in in the Secret Service, and only a
+  request to its model tells — the plan says that agy signs in on its first
   start.
 
   ```bash
   jq '.mcpServers.aacpanel' ~/.gemini/config/mcp_config.json
   jq '[.permissions.allow[] | select(startswith("mcp(aacpanel/"))] | length' ~/.gemini/antigravity-cli/settings.json
   jq '.aacpanel | keys' ~/.gemini/config/hooks.json
-  find -L ~/.gemini-profiles/work -maxdepth 1 -type l   # links that lead nowhere
   ./install.sh check
   ```
 
-- **Manifest.** `agy	agyprofile	<profile>	created` for a profile the step
-  made, `agy	agymcp	<profile>/.gemini/config/mcp_config.json	orig=<copy>`,
-  `agy	agyallow	<profile>/.gemini/antigravity-cli/settings.json	orig=<copy>`
-  and `agy	agyhooks	<profile>/.gemini/config/hooks.json	orig=<copy>`, `created`
+- **Manifest.** `agy	agymcp	~/.gemini/config/mcp_config.json	orig=<copy>`,
+  `agy	agyallow	~/.gemini/antigravity-cli/settings.json	orig=<copy>`
+  and `agy	agyhooks	~/.gemini/config/hooks.json	orig=<copy>`, `created`
   for a file that was not there, and `agy	dir	<dir>	created` for a directory
-  of `.gemini` the step made. Uninstall, and a run that leaves agy out, take the
-  server, the rules and the group out of every profile, whatever agy wrote
-  there since; a file that, without them, reads as it read before the installer
-  gets the copy kept aside back byte for byte, a file the installer made that
-  holds nothing else goes, and so does a directory it made once nothing else
-  lives in it. A profile the installer made is data: its conversations are in
-  its `.gemini`. It stays whole, links and `.gemini`, and uninstall names it at
-  the end with `rm -r <profile>`, which takes the links and not what they lead
-  to; a run that leaves agy out names it the same way.
+  of `~/.gemini` the step made. Uninstall, and a run that leaves agy out, take
+  the server, the rules and the group out, whatever agy wrote there since; a
+  file that, without them, reads as it read before the installer gets the copy
+  kept aside back byte for byte, a file the installer made that holds nothing
+  else goes, and so does a directory it made once nothing else lives in it.
 
 ## S12c. `contours` — Working contours
 
@@ -2175,13 +2141,18 @@ own, and gets the panel's server there by `claude mcp add` with the home as
 `CLAUDE_CONFIG_DIR` — of claude's own program, `~/.local/bin/claude`, never the
 claude S12 answers or one of PATH: a wrapper may drop `CLAUDE_CONFIG_DIR` and
 put the server into `~/.claude.json`. Without that program the step warns and
-the homes get no server until a run finds it. The executor wires a contour the
+the homes get no server until a run finds it. agy's accounts share nothing —
+its conversations are SQLite databases, whose journals lie beside the path a
+database is opened by, so two homes opening one through links would write two
+journals of it — and every home of agy gets the server, the rules and the
+group of hooks of S12b in its own files. The executor wires a contour the
 same way when the map makes an account in it; this step carries a kit changed
 since to every contour at once. The person's own entries stay, and a contour
 wired already is left as it is.
 
 - **Done when** every `shared/` holds what the wiring of this run puts there,
-  and every home of claude the panel's server of this install.
+  every home of claude the panel's server of this install, and every home of
+  agy the three files of S12b.
 - **Check.** By hand: `<contour>/claude/shared/settings.json` runs
   `<home>/bin/aacpanel-exec hook ask-hook`, and `CLAUDE_CONFIG_DIR=<home> claude
   mcp get aacpanel` names the executor.
@@ -2339,11 +2310,11 @@ missing MCP server fails to connect at every session start.
    same hooks of `hooks.json`, their `[hooks.state."…/hooks.json:…"]` tables in
    `config.toml` — the trust of a hook of yours that moves up in `hooks.json`
    goes with it to its new place — and `[mcp_servers.aacpanel]` with every
-   `[mcp_servers.aacpanel.…]` table under it. In every agy profile — `~` and
-   those of `AACP_AGY_HOMES`: the server `aacpanel` of
-   `.gemini/config/mcp_config.json` and the rules `mcp(aacpanel/…)` of
-   `permissions.allow` in `.gemini/antigravity-cli/settings.json`, and the
-   group `aacpanel` of `.gemini/config/hooks.json`.
+   `[mcp_servers.aacpanel.…]` table under it. In `~/.gemini` and in the home of
+   every agy account of a working contour you keep: the server `aacpanel` of
+   `config/mcp_config.json` and the rules `mcp(aacpanel/…)` of
+   `permissions.allow` in `antigravity-cli/settings.json`, and the group
+   `aacpanel` of `config/hooks.json`.
    Then `claude mcp remove aacpanel -s user` in every account that has the
    server, or each session there starts with a server that fails to connect.
 2. The units and the executor:
@@ -2381,9 +2352,6 @@ The rest is data, one thing at a time and with the person's word:
   user units without a login;
 - claude, where the native installer put it for the panel and nothing else of
   yours uses it: `rm -f ~/.local/bin/claude && rm -rf ~/.local/share/claude`;
-  agy, where Google's install script put it: `rm -f ~/.local/bin/agy`;
-- an agy profile of `~/.gemini-profiles`, with the conversations of its
-  `.gemini`: `rm -r ~/.gemini-profiles/<name>` takes the links of the shadow,
-  not what they lead to.
+  agy, where Google's install script put it: `rm -f ~/.local/bin/agy`.
 
 Delete the clone only after step 1.

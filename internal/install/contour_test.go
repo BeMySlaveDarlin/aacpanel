@@ -1095,6 +1095,7 @@ func TestContourTakesOnlyAHomeOfAWorkingContour(t *testing.T) {
 	for dir, why := range map[string]string{
 		"~/.claude":                     "personal contour",
 		filepath.Join(g.home, ".codex"): "personal contour",
+		"~/.gemini":                     "personal contour",
 		"~/.claude-other":               "lists no home",
 		"relative":                      "no absolute path",
 	} {

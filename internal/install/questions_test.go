@@ -394,7 +394,7 @@ func TestEveryQuestionHasAFlag(t *testing.T) {
 			s.Set(q, q.Default, "test")
 		}
 	}
-	for _, id := range []string{"agents", "pkg:tmux", "pkg:claude", "pkg:codex", "pkg:agy", "agy", "agyhomes", "pkg:docker", "login:" + home + "/.claude-work",
+	for _, id := range []string{"agents", "pkg:tmux", "pkg:claude", "pkg:codex", "pkg:agy", "agy", "pkg:docker", "login:" + home + "/.claude-work",
 		"codexhomes", "tskey", "lancert", "domain", "bind", "passkey", "term", "probes", "contour:" + home + "/.claude-work", "projects"} {
 		if _, ok := s.given[id]; !ok {
 			t.Errorf("the walk never met %s: the test no longer covers every question", id)

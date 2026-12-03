@@ -66,7 +66,6 @@ func TestTheDemoAsksTheInstallersQuestions(t *testing.T) {
 		"agents":     "claude,codex,agy",
 		"accounts":   home + "/.claude",
 		"codexhomes": home + "/.codex",
-		"agyhomes":   home,
 		"pkg:tmux":   "yes",
 	} {
 		if g, ok := s.Value(id); !ok || g.Value != v {

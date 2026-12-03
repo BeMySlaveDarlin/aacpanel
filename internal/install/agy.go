@@ -17,19 +17,19 @@ import (
 	"aacpanel/internal/contours"
 	"aacpanel/internal/hook"
 	"aacpanel/internal/mcp"
-	"aacpanel/internal/shadow"
 	"aacpanel/internal/toolset"
 )
 
 // ---- agy, as one of the agents ----
 
 // agyAgent is agy, Google's Antigravity CLI: the program its install script
-// puts in place, and in each profile the panel's server, the allow rules of
-// the panel's tools and the hooks of the kit agy runs. agy keeps its home in
-// ~/.gemini of $HOME and takes neither a variable nor a flag to move it, so
-// a profile is the HOME agy runs with: the home itself is the personal one,
-// any other a shadow of it (package shadow) with a .gemini of its own, the
-// contour of its name.
+// puts in place, and in agy's data directory the panel's server, the allow
+// rules of the panel's tools and the hooks of the kit agy runs. agy reads
+// ~/.gemini unless --gemini_dir names another directory: ~/.gemini is the
+// personal contour's, which this step wires, and the home of every agy
+// account of a working contour is a directory of its own the contours are
+// wired in (contours.go). Its sign-in is the host's, in the Secret Service,
+// and no directory of it holds one.
 type agyAgent struct{}
 
 // The kinds of the lines agy's wiring records.
@@ -37,13 +37,10 @@ const (
 	AgyMCP   Kind = "agymcp"   // the panel's MCP server in agy's mcp_config.json; meta: created or orig=<copy>
 	AgyAllow Kind = "agyallow" // the allow rules of the panel's tools in agy's settings.json; meta: created or orig=<copy>
 	AgyHooks Kind = "agyhooks" // the panel's group of hooks in agy's hooks.json; meta: created or orig=<copy>
-	// A profile of agy the installer made, a shadow of the home: data, its
-	// conversations in it, which uninstall names and leaves; meta: created.
-	AgyProfile Kind = "agyprofile"
 )
 
-// agyStepID is the step that wires agy's profiles: the directories of agy's
-// it makes in them are agy's wiring too, and go with it.
+// agyStepID is the step that wires ~/.gemini: the directories of agy's it
+// makes there are agy's wiring too, and go with it.
 const agyStepID = "agy"
 
 // agyEnv names in host.env what starts agy. Only the installer reads it: the
@@ -91,18 +88,16 @@ func (agyAgent) prerequisite(s *Survey, m Missing) Question {
 	return prerequisite(m, "agy is not installed. Install it with Google's install script?", note, label)
 }
 
-// wired tells whether a profile the earlier install named carries the
-// panel's server, the allow rules of its tools or its hooks.
+// wired tells whether ~/.gemini carries the panel's server, the allow rules
+// of its tools or its hooks.
 func (agyAgent) wired(s *Survey) bool {
-	return slices.ContainsFunc(s.agyHomesNamed(), func(profile string) bool {
-		return len(agyTraces(s.m, profile)) > 0
-	})
+	return len(agyTraces(s.m, agyPersonal(s.Facts.Account.Home))) > 0
 }
 
-func (agyAgent) flagged(r *Run) bool { return r.answers("--agy", "--agy-home", "--install-agy") }
+func (agyAgent) flagged(r *Run) bool { return r.answers("--agy", "--install-agy") }
 
 func (agyAgent) blocks() []agentBlock {
-	return []agentBlock{{ID: BlockY, Title: "Antigravity", Asks: []string{"agy", "agyhomes"}}}
+	return []agentBlock{{ID: BlockY, Title: "Antigravity", Asks: []string{"agy"}}}
 }
 
 func (agyAgent) questions(s *Survey, _ BlockID) []Question { return s.agy() }
@@ -124,44 +119,21 @@ func (agyAgent) plan(s *Survey, at stage) []PlanRow {
 	case at != stageWire:
 		return nil
 	}
-	var dirs []string
-	var made []PlanRow
-	for _, p := range s.agyHomes() {
-		dirs = append(dirs, s.Facts.Short(agyHome(p)))
-		if _, err := s.m.Stat(p); err != nil {
-			made = append(made, planLine("the profile "+s.Facts.Short(p)+", a shadow of your home", TagNew))
-		}
-	}
-	// The heading names agy's directory in each profile, the lines under it
-	// the files there: three full paths a profile do not fit a line.
+	// The heading names agy's directory, the lines under it the files
+	// there: three full paths do not fit a line.
 	rel := func(file func(string) string) string {
-		r, _ := filepath.Rel(agyHome(""), file(""))
+		r, _ := filepath.Rel("/", file("/"))
 		return r
 	}
-	return append([]PlanRow{
-		{Text: "In agy settings — " + strings.Join(dirs, ", "), Head: true},
+	return []PlanRow{
+		{Text: "In agy settings — " + s.Facts.Short(agyPersonal(s.Facts.Account.Home)), Head: true},
 		{Text: "  · MCP server in " + rel(agyMCPFile)},
 		{Text: "  · " + count(len(agyRules()), "tool") + " approved in " + rel(agySettingsFile)},
 		{Text: "  · " + count(len(agyHooks(s.Has)), "hook") + " in " + rel(agyHooksFile)},
-	}, made...)
+	}
 }
 
-// values name agy's own profile by its .gemini: the profile is the home, and
-// "~" reads as the whole of it.
-func (agyAgent) values(s *Survey) [][]string {
-	profiles := ""
-	if g, ok := s.Value("agyhomes"); ok {
-		var dirs []string
-		for _, p := range s.agyHomes() {
-			if p == s.Facts.Account.Home {
-				p = agyHome(p)
-			}
-			dirs = append(dirs, s.Facts.Short(p))
-		}
-		profiles = "profiles " + strings.Join(dirs, ", ") + s.src(g)
-	}
-	return [][]string{{s.shown("agy", "agy "), profiles}}
-}
+func (agyAgent) values(s *Survey) [][]string { return [][]string{{s.shown("agy", "agy ")}} }
 
 // mind says how agy signs in: nothing on the machine tells whether it has,
 // and asking agy costs a request to its model.
@@ -171,90 +143,58 @@ func (agyAgent) mind(s *Survey) []string {
 
 func (agyAgent) warnings(*Survey) []string { return nil }
 
-// links are, for each profile, its tools, its hooks and, for a shadow, the
-// shadow itself: a link whose entry left the home is a profile in which
-// something agy's commands reach for is not there.
+// links are the tools and the hooks of ~/.gemini.
 func (agyAgent) links(in *Install, _ *Run) []chainLink {
+	dir := agyPersonal(in.home())
 	var out []chainLink
-	hooks := len(agyHooks(in.wiring().has))
-	for _, p := range in.S.agyHomes() {
-		if p != in.home() {
-			out = append(out, in.agyShadowLink(p))
-		}
-		if miss := in.agyMiss(p, AgyMCP, AgyAllow); miss != "" {
-			out = append(out, broken("./install.sh wires agy again.", "agy tools: %s", miss))
-		} else {
-			out = append(out, pass("agy tools in %s: the server %s listed, %s allowed", in.short(agyHome(p)),
-				mcp.ServerName, count(len(agyRules()), "tool")))
-		}
-		switch miss := in.agyMiss(p, AgyHooks); {
-		case miss != "":
-			out = append(out, broken("./install.sh wires agy again.", "agy hooks: %s", miss))
-		case hooks > 0:
-			out = append(out, pass("agy hooks in %s: %s of the kit", in.short(agyHooksFile(p)), count(hooks, "hook")))
-		}
+	if miss := in.agyMiss(dir, AgyMCP, AgyAllow); miss != "" {
+		out = append(out, broken("./install.sh wires agy again.", "agy tools: %s", miss))
+	} else {
+		out = append(out, pass("agy tools in %s: the server %s listed, %s allowed", in.short(dir),
+			mcp.ServerName, count(len(agyRules()), "tool")))
+	}
+	switch miss, hooks := in.agyMiss(dir, AgyHooks), len(agyHooks(in.wiring().has)); {
+	case miss != "":
+		out = append(out, broken("./install.sh wires agy again.", "agy hooks: %s", miss))
+	case hooks > 0:
+		out = append(out, pass("agy hooks in %s: %s of the kit", in.short(agyHooksFile(dir)), count(hooks, "hook")))
 	}
 	return out
 }
 
-// agyShadowLink is the link of the check of a profile that is a shadow.
-func (in *Install) agyShadowLink(profile string) chainLink {
-	r, err := shadow.LookAgy(in.home(), profile)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return broken("./install.sh makes it.", "agy profile %s is not there", in.short(profile))
-	case err != nil:
-		return broken("./install.sh tidies the profile again.", "agy profile %s: %s", in.short(profile), err)
-	case len(r.Unlinked) > 0:
-		return broken("./install.sh tidies the profile again.", "agy profile %s links to what left the home: %s",
-			in.short(profile), strings.Join(r.Unlinked, ", "))
-	}
-	return pass("agy profile %s: a shadow of the home", in.short(profile))
-}
+func (agyAgent) traces(in *Install) []trace { return agyTraces(in.M, agyPersonal(in.home())) }
 
-func (agyAgent) traces(in *Install) []trace {
+// agyTraces are the panel's server, rules and hooks a data directory of agy
+// holds.
+func agyTraces(m Machine, dir string) []trace {
 	var out []trace
-	for _, p := range in.S.agyHomes() {
-		out = append(out, agyTraces(in.M, p)...)
+	if raw, err := m.ReadFile(agyMCPFile(dir)); err == nil && agyHasServer(raw) {
+		out = append(out, trace{AgyMCP, agyMCPFile(dir), ""})
+	}
+	if raw, err := m.ReadFile(agySettingsFile(dir)); err == nil && agyHasRules(raw) {
+		out = append(out, trace{AgyAllow, agySettingsFile(dir), ""})
+	}
+	if raw, err := m.ReadFile(agyHooksFile(dir)); err == nil && agyHasHooks(raw) {
+		out = append(out, trace{AgyHooks, agyHooksFile(dir), ""})
 	}
 	return out
 }
 
-// agyTraces are the panel's server, rules and hooks a profile holds.
-func agyTraces(m Machine, profile string) []trace {
-	var out []trace
-	if raw, err := m.ReadFile(agyMCPFile(profile)); err == nil && agyHasServer(raw) {
-		out = append(out, trace{AgyMCP, agyMCPFile(profile), ""})
-	}
-	if raw, err := m.ReadFile(agySettingsFile(profile)); err == nil && agyHasRules(raw) {
-		out = append(out, trace{AgyAllow, agySettingsFile(profile), ""})
-	}
-	if raw, err := m.ReadFile(agyHooksFile(profile)); err == nil && agyHasHooks(raw) {
-		out = append(out, trace{AgyHooks, agyHooksFile(profile), ""})
-	}
-	return out
-}
-
-// contours are the profiles, each the contour of its name: the home itself
-// the personal one, ~/.gemini-profiles/work work — with the codex home and
-// the claude account of that name, one contour.
+// contours is ~/.gemini, the personal contour: with ~/.codex and the claude
+// account of that name it is one contour.
 func (agyAgent) contours(s *Survey) []contour {
-	var out []contour
-	for _, p := range s.agyHomes() {
-		out = append(out, contour{Dir: agyHome(p), Name: contours.NameOfAgyHome(p, s.Facts.Account.Home)})
-	}
-	return out
+	return []contour{{Dir: agyPersonal(s.Facts.Account.Home), Name: contours.Personal}}
 }
 
 func (agyAgent) undos() map[Kind]func(*Run, Entry) error {
-	return map[Kind]func(*Run, Entry) error{AgyMCP: undoAgyMCP, AgyAllow: undoAgyAllow, AgyHooks: undoAgyHooks, AgyProfile: undoNothing}
+	return map[Kind]func(*Run, Entry) error{AgyMCP: undoAgyMCP, AgyAllow: undoAgyAllow, AgyHooks: undoAgyHooks}
 }
 
-// owns tells whether a line is of the wiring of agy's profiles, the
-// directories the wiring made and the profiles it made among them.
+// owns tells whether a line is of the wiring of ~/.gemini, or of the
+// directories the wiring made.
 func (agyAgent) owns(e Entry) bool {
 	switch Kind(e.Kind) {
-	case AgyMCP, AgyAllow, AgyHooks, AgyProfile:
+	case AgyMCP, AgyAllow, AgyHooks:
 		return true
 	case Dir:
 		return e.Step == agyStepID
@@ -276,23 +216,13 @@ func (agyAgent) removal(rm *Removal) []string {
 	return out
 }
 
-// left are the profiles the installer made: data, with the conversations
-// agy keeps in their .gemini. rm -r takes the links of a shadow, not what
-// they lead to.
-func (agyAgent) left(rm *Removal) []string {
-	var out []string
-	for _, e := range rm.of(AgyProfile) {
-		if fileThere(e.Target) {
-			out = append(out, "the agy profile "+rm.short(e.Target)+", its conversations in .gemini with it: rm -r "+rm.short(e.Target))
-		}
-	}
-	return out
-}
+// left is nothing: ~/.gemini is agy's own, and the installer made no data
+// of agy's.
+func (agyAgent) left(*Removal) []string { return nil }
 
-// unwire takes the panel's server, rules and hooks out of every profile,
-// and then the directories the wiring made, the deepest first, once nothing
-// else lives in them: one agy has filled since is agy's. A profile the
-// installer made stays whole: left names it.
+// unwire takes the panel's server, rules and hooks out of ~/.gemini, and
+// then the directories the wiring made, the deepest first, once nothing else
+// lives in them: one agy has filled since is agy's.
 func (agyAgent) unwire(rm *Removal, r *Run) error {
 	if len(rm.of(AgyMCP, AgyAllow, AgyHooks)) == 0 {
 		r.Say(Note, "the manifest holds no agy settings")
@@ -345,20 +275,16 @@ func (agyAgent) unwire(rm *Removal, r *Run) error {
 // their keys, as it edits claude's settings; agy writes settings.json for its
 // user alone, and so does the wiring.
 
-// agyHome is agy's directory in a profile, the HOME agy runs with.
-func agyHome(profile string) string { return filepath.Join(profile, shadow.AgyOwn) }
+// agyPersonal is the data directory agy reads when nothing names another.
+func agyPersonal(home string) string { return filepath.Join(home, ".gemini") }
 
-func agyMCPFile(profile string) string {
-	return filepath.Join(agyHome(profile), "config", "mcp_config.json")
+func agyMCPFile(dir string) string { return filepath.Join(dir, "config", "mcp_config.json") }
+
+func agySettingsFile(dir string) string {
+	return filepath.Join(dir, "antigravity-cli", "settings.json")
 }
 
-func agySettingsFile(profile string) string {
-	return filepath.Join(agyHome(profile), "antigravity-cli", "settings.json")
-}
-
-func agyHooksFile(profile string) string {
-	return filepath.Join(agyHome(profile), "config", "hooks.json")
-}
+func agyHooksFile(dir string) string { return filepath.Join(dir, "config", "hooks.json") }
 
 // agyRules are the allow rules of the panel's tools in agy's settings.
 func agyRules() []string {
@@ -692,29 +618,38 @@ func sameJSONValue(a, b any) bool {
 
 // ---- the step ----
 
-// agyFile is a file of agy's home the wiring edits: the kind of its line,
-// what the panel puts in it, and the edit that does.
+// agyFile is a file of agy's data directory the wiring edits: the kind of
+// its line, what the panel puts in it, the edit that does and the one that
+// takes it out.
 type agyFile struct {
-	kind Kind
-	path string
-	what string
-	wire func([]byte) ([]byte, bool, error)
+	kind   Kind
+	path   string
+	what   string
+	wire   func([]byte) ([]byte, bool, error)
+	unwire func([]byte) ([]byte, bool, error)
 }
 
-func (in *Install) agyFiles(profile string) []agyFile {
-	want, w := in.mcpWant(), in.wiring()
+// agyFiles are the files of the wiring in a data directory of agy: the
+// personal ~/.gemini or the home of an account of a working contour.
+func agyFiles(dir string, w Wiring) []agyFile {
+	want := PanelServer(w)
 	return []agyFile{
-		{AgyMCP, agyMCPFile(profile), "the server " + mcp.ServerName, func(raw []byte) ([]byte, bool, error) { return WireAgyServer(raw, want) }},
-		{AgyAllow, agySettingsFile(profile), "the allow rules of the panel's tools", func(raw []byte) ([]byte, bool, error) { return WireAgyRules(raw, agyRules()) }},
-		{AgyHooks, agyHooksFile(profile), "the hooks " + agyGroup, func(raw []byte) ([]byte, bool, error) { return WireAgyHooks(raw, w) }},
+		{AgyMCP, agyMCPFile(dir), "the server " + mcp.ServerName,
+			func(raw []byte) ([]byte, bool, error) { return WireAgyServer(raw, want) }, UnwireAgyServer},
+		{AgyAllow, agySettingsFile(dir), "the allow rules of the panel's tools",
+			func(raw []byte) ([]byte, bool, error) { return WireAgyRules(raw, agyRules()) },
+			func(raw []byte) ([]byte, bool, error) { return UnwireAgyRules(raw, agyRules()) }},
+		{AgyHooks, agyHooksFile(dir), "the hooks " + agyGroup,
+			func(raw []byte) ([]byte, bool, error) { return WireAgyHooks(raw, w) }, UnwireAgyHooks},
 	}
 }
 
-// agyMiss says what the files of a profile of the kinds — all of them for
-// none — lack of the wiring of this install, nothing when they hold it all.
-// A file not there lacks nothing when the wiring puts nothing in it.
-func (in *Install) agyMiss(profile string, kinds ...Kind) string {
-	for _, f := range in.agyFiles(profile) {
+// agyMiss says what the files of a data directory of the kinds — all of
+// them for none — lack of the wiring of this install, nothing when they
+// hold it all. A file not there lacks nothing when the wiring puts nothing
+// in it.
+func (in *Install) agyMiss(dir string, kinds ...Kind) string {
+	for _, f := range agyFiles(dir, in.wiring()) {
 		if len(kinds) > 0 && !slices.Contains(kinds, f.kind) {
 			continue
 		}
@@ -736,106 +671,36 @@ func (in *Install) agyMiss(profile string, kinds ...Kind) string {
 }
 
 func (in *Install) agyStep() *Step {
+	dir := agyPersonal(in.home())
 	return &Step{ID: agyStepID, Title: "Antigravity tools",
-		Done: func(*Run) (bool, error) {
-			for _, p := range in.S.agyHomes() {
-				if !in.agyShadowTidy(p) || in.agyMiss(p) != "" {
-					return false, nil
-				}
-			}
-			return true, nil
-		},
-		Apply: func(r *Run) error {
-			for _, p := range in.S.agyHomes() {
-				if err := in.agyProfile(r, p); err != nil {
-					return err
-				}
-				if err := in.wireAgy(r, p); err != nil {
-					return err
-				}
-			}
-			return nil
-		},
+		Done:  func(*Run) (bool, error) { return in.agyMiss(dir) == "", nil },
+		Apply: func(r *Run) error { return in.wireAgy(r, dir) },
 		Verify: func(r *Run) error {
-			for _, p := range in.S.agyHomes() {
-				if !in.agyShadowTidy(p) {
-					return &Failed{Diagnosis: "the agy profile " + in.short(p) + " is not a shadow of the home after it was tidied",
-						Fix: []string{"./install.sh tidies the profile again."}}
-				}
-				if miss := in.agyMiss(p); miss != "" {
-					return &Failed{Diagnosis: miss + " after the wiring", Fix: []string{"./install.sh wires agy again."}}
-				}
-				r.Say(Pass, fmt.Sprintf("%s · the server %s, %s allowed, %s", in.short(agyHome(p)), mcp.ServerName,
-					count(len(agyRules()), "tool"), count(len(agyHooks(in.wiring().has)), "hook")))
+			if miss := in.agyMiss(dir); miss != "" {
+				return &Failed{Diagnosis: miss + " after the wiring", Fix: []string{"./install.sh wires agy again."}}
 			}
+			r.Say(Pass, fmt.Sprintf("%s · the server %s, %s allowed, %s", in.short(dir), mcp.ServerName,
+				count(len(agyRules()), "tool"), count(len(agyHooks(in.wiring().has)), "hook")))
 			return nil
 		},
 		Undo: UndoKind,
 	}
 }
 
-// agyShadowTidy tells whether a profile is in line with the home: the home
-// itself, or a shadow a tidy has nothing to do in.
-func (in *Install) agyShadowTidy(profile string) bool {
-	if profile == in.home() {
-		return true
-	}
-	r, err := shadow.LookAgy(in.home(), profile)
-	return err == nil && r.Clean()
-}
-
-// agyProfile makes a profile that is not there a shadow of the home, with a
-// .gemini of its own, and brings one that is there in line with the home.
-// The profile is on record before it is made; its .gemini is part of it, and
-// stays with it.
-func (in *Install) agyProfile(r *Run, profile string) error {
-	if profile == in.home() {
-		return nil
-	}
-	if _, err := os.Stat(profile); errors.Is(err, fs.ErrNotExist) {
-		if err := r.Once(AgyProfile, profile, "created"); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	res, err := shadow.Agy(in.home(), profile)
-	if err != nil {
-		return &Failed{Diagnosis: "the agy profile " + in.short(profile) + " was not made a shadow of the home: " + err.Error(),
-			Fix: []string{"A profile is a directory of its own, outside the home's own entries: name another with --agy-home."}}
-	}
-	if err := os.Mkdir(agyHome(profile), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	if !res.Clean() {
-		r.Change(profile)
-	}
-	if len(res.Linked) > 0 {
-		r.Say(Pass, in.short(profile)+" · "+count(len(res.Linked), "link")+" to the home")
-	}
-	if len(res.Unlinked) > 0 {
-		r.Say(Pass, in.short(profile)+" · the links to what left the home taken out: "+strings.Join(res.Unlinked, ", "))
-	}
-	if len(res.Apart) > 0 {
-		r.Say(Note, in.short(profile)+" holds "+strings.Join(res.Apart, ", ")+" of its own: agy's commands there see it, not the home's")
-	}
-	return nil
-}
-
 // wireAgy puts the panel's server, the allow rules of its tools and its
-// hooks into a profile. The files are all edited before any is written: one
+// hooks into ~/.gemini. The files are all edited before any is written: one
 // that does not parse, or holds what the wiring edits in another shape,
 // leaves them all as they are. The first change of each keeps it aside, or
 // marks it made by the installer, and the directories it makes are on
 // record too.
-func (in *Install) wireAgy(r *Run, profile string) error {
+func (in *Install) wireAgy(r *Run, dir string) error {
 	type edit struct {
 		agyFile
 		out   []byte
 		there bool
 	}
 	var edits []edit
-	for _, f := range in.agyFiles(profile) {
+	for _, f := range agyFiles(dir, in.wiring()) {
 		raw, err := in.M.ReadFile(f.path)
 		there := err == nil
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -942,83 +807,7 @@ func (s *Survey) agy() []Question {
 		cmd.Label = s.Facts.Short(cmd.Value)
 		q.Options = []Option{cmd}
 	}
-	return []Question{q, s.agyHomesQuestion()}
-}
-
-// agyHomesQuestion asks which profiles of agy the panel serves: the ones
-// host.env lists, or the home itself and every profile ~/.gemini-profiles
-// holds. A profile that is not there is made, a shadow of the home.
-func (s *Survey) agyHomesQuestion() Question {
-	f := s.Facts
-	home := f.Account.Home
-	q := Question{
-		ID: "agyhomes", Tab: "Profiles", Prompt: "Which agy profiles does the panel serve?", Form: Many,
-		Note: "A profile is the HOME agy runs with: ~ is your own, any other a shadow of it — links to everything in your home, a .gemini of its own. " +
-			"Its conversations show under the contour of its name, and it gets the panel's hooks and tools.",
-		Own: typePath, Flag: "--agy-home", Check: checkPaths,
-	}
-	q.Options = []Option{{Value: home, Label: f.Short(home), On: true, Source: "your own"}}
-	for _, p := range s.agyProfilesThere() {
-		q.Options = append(q.Options, Option{Value: p, Label: f.Short(p), On: true, Source: "found on this machine"})
-	}
-	if v, ok := s.before(HostEnvFile, contours.AgyHomesEnv); ok && strings.TrimSpace(v) != "" {
-		s.preferParts(&q, s.agyHomesNamed())
-	}
-	for i, o := range q.Options {
-		if _, err := s.m.Stat(o.Value); err != nil {
-			q.Options[i].Detail = "not there yet: the installer makes it, a shadow of your home"
-		}
-	}
-	return q
-}
-
-// agyProfilesThere are the directories of ~/.gemini-profiles.
-func (s *Survey) agyProfilesThere() []string {
-	dir := filepath.Join(s.Facts.Account.Home, shadow.AgyProfiles)
-	entries, _ := s.m.List(dir)
-	var out []string
-	for _, e := range entries {
-		p := filepath.Join(dir, e.Name)
-		if st, err := s.m.Stat(p); err == nil && st.Mode.IsDir() {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// agyHomesNamed are the profiles host.env lists, or the home and the
-// profiles ~/.gemini-profiles holds where it lists none.
-func (s *Survey) agyHomesNamed() []string {
-	if v, ok := s.before(HostEnvFile, contours.AgyHomesEnv); ok && strings.TrimSpace(v) != "" {
-		return s.agyHomeList(strings.Split(v, ":"))
-	}
-	return append([]string{s.Facts.Account.Home}, s.agyProfilesThere()...)
-}
-
-// agyHomes are the profiles the install serves: the ones the answer names,
-// or before it is given the named ones. An answer of none is the home alone.
-func (s *Survey) agyHomes() []string {
-	g, ok := s.Value("agyhomes")
-	if !ok {
-		return s.agyHomesNamed()
-	}
-	if out := s.agyHomeList(split(g.Value)); len(out) > 0 {
-		return out
-	}
-	return []string{s.Facts.Account.Home}
-}
-
-func (s *Survey) agyHomeList(dirs []string) []string {
-	var out []string
-	for _, d := range dirs {
-		if d = strings.TrimSpace(d); d == "" {
-			continue
-		}
-		if d = filepath.Clean(Expand(d, s.Facts.Account.Home)); !slices.Contains(out, d) {
-			out = append(out, d)
-		}
-	}
-	return out
+	return []Question{q}
 }
 
 // agyCommand keeps the configured program ahead of discovery, as

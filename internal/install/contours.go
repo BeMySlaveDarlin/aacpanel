@@ -21,6 +21,7 @@ import (
 // wires it again with the kit of the run, and uninstall takes it out of the
 // contours it leaves on the machine. The homes keep .claude.json of their
 // own, and the panel's server with it, which claude mcp writes in each.
+// agy's accounts share nothing, so the panel goes into every home of agy.
 
 // contourAgent is the directory of an agent in a working contour, with the
 // homes of its accounts and the old places of the homes moved into it.
@@ -51,7 +52,7 @@ func contourAgents(root string, es []Entry) []contourAgent {
 		if !c.IsDir() || contourhome.Name(c.Name()) != nil {
 			continue
 		}
-		for _, name := range []string{"claude", "codex"} {
+		for _, name := range []string{"claude", "codex", "agy"} {
 			a, err := contourhome.Of(root, c.Name(), name)
 			if err != nil {
 				continue
@@ -124,8 +125,10 @@ func AccountHomes(a contourhome.Agent, account string) ([]string, error) {
 // settings.json, codex's hooks.json and the panel's server in config.toml,
 // with the trust of the hooks at the path every home reads them by — codex
 // keys the trust of a hook by that path, links and all, so a hook trusted at
-// shared/ is untrusted in every home. A file that needs nothing is not
-// written, and the person's own entries stay. It says whether it wrote.
+// shared/ is untrusted in every home. agy's accounts share nothing: its
+// server, rules and hooks go into every home of the list. A file that needs
+// nothing is not written, and the person's own entries stay. It says
+// whether it wrote.
 func WireShared(a contourhome.Agent, homes []string, w Wiring) (bool, error) {
 	if err := os.MkdirAll(a.Shared(), 0o700); err != nil {
 		return false, err
@@ -166,6 +169,8 @@ func wireShared(a contourhome.Agent, homes []string, w Wiring, write bool, befor
 			}
 			return hooksOut, configOut, nil
 		})
+	case "agy":
+		return rewireAgyHomes(a, homes, w, false, write, before)
 	}
 	return false, fmt.Errorf("no wiring of the agent %q", a.Name)
 }
@@ -173,8 +178,8 @@ func wireShared(a contourhome.Agent, homes []string, w Wiring, write bool, befor
 // unwireShared takes the panel out of what the accounts of the agent share:
 // its hooks, status line and rules out of claude's settings.json; its hooks,
 // their trust at shared/ and at every home, and its server out of codex's
-// hooks.json and config.toml. The person's own entries stay. It says whether
-// it wrote.
+// hooks.json and config.toml; its server, rules and hooks out of every home
+// of agy. The person's own entries stay. It says whether it wrote.
 func unwireShared(a contourhome.Agent, homes []string) (bool, error) {
 	switch a.Name {
 	case "claude":
@@ -198,8 +203,60 @@ func unwireShared(a contourhome.Agent, homes []string) (bool, error) {
 			configOut, _, err = UnwireCodexServer(configOut)
 			return hooksOut, configOut, err
 		})
+	case "agy":
+		return rewireAgyHomes(a, homes, Wiring{}, true, true, nil)
 	}
 	return false, fmt.Errorf("no wiring of the agent %q", a.Name)
+}
+
+// rewireAgyHomes wires the panel of w into the files of every home of agy,
+// or takes it out of them, and writes the ones it changed when write says
+// so. A file not there is edited from nothing; one that does not parse
+// stops it, named, its home left whole.
+func rewireAgyHomes(a contourhome.Agent, homes []string, w Wiring, unwire, write bool, before beforeWrite) (bool, error) {
+	changed := false
+	for _, home := range homes {
+		type edit struct {
+			path      string
+			was, will []byte
+		}
+		var edits []edit
+		for _, f := range agyFiles(home, w) {
+			raw, err := readIfThere(f.path)
+			if err != nil {
+				return changed, err
+			}
+			change := f.wire
+			if unwire {
+				change = f.unwire
+			}
+			out, c, err := change(raw)
+			if err != nil {
+				return changed, fmt.Errorf("the panel's wiring of agy in %s is left as it is: %s: %w", home, f.path, err)
+			}
+			if c {
+				edits = append(edits, edit{f.path, raw, out})
+			}
+		}
+		for _, e := range edits {
+			changed = true
+			if !write {
+				continue
+			}
+			if before != nil {
+				if err := before(e.path, e.was, e.will); err != nil {
+					return changed, err
+				}
+			}
+			if err := os.MkdirAll(filepath.Dir(e.path), 0o700); err != nil {
+				return changed, err
+			}
+			if err := writeShared(a, e.path, e.will); err != nil {
+				return changed, err
+			}
+		}
+	}
+	return changed, nil
 }
 
 // beforeWrite is told of a file of shared/ about to be written: what it held,
@@ -278,9 +335,9 @@ func readIfThere(path string) ([]byte, error) {
 	return raw, err
 }
 
-// writeShared replaces a file of shared/ through a temporary beside shared/,
-// not in it: a guard of an account at work links every entry of shared/ it
-// finds, a temporary too.
+// writeShared replaces a file of shared/, or of a home of agy, through a
+// temporary beside shared/, not in it: a guard of an account at work links
+// every entry of shared/ it finds, a temporary too.
 func writeShared(a contourhome.Agent, path string, raw []byte) error {
 	tmp, err := os.CreateTemp(a.Dir, ".supply-*")
 	if err != nil {
@@ -387,6 +444,7 @@ func (in *Install) wireContour(r *Run, a contourAgent, w Wiring, before beforeWr
 		}
 		return before(path, was, will)
 	})
+	where := wiredAt(a.Agent)
 	switch {
 	case err != nil:
 		return &Failed{Diagnosis: err.Error(), Fix: []string{"Fix the file and run ./install.sh again."}}
@@ -394,9 +452,9 @@ func (in *Install) wireContour(r *Run, a contourAgent, w Wiring, before beforeWr
 		for _, path := range wrote {
 			r.Change(path)
 		}
-		r.Say(Pass, in.short(a.Shared())+" · the panel of this install, written into "+fileNames(wrote))
+		r.Say(Pass, in.short(where)+" · the panel of this install, written into "+fileNames(wrote))
 	default:
-		r.Say(Pass, in.short(a.Shared())+" · in place already")
+		r.Say(Pass, in.short(where)+" · in place already")
 	}
 	if a.Name != "claude" {
 		return nil
@@ -422,6 +480,15 @@ func (in *Install) wireContour(r *Run, a contourAgent, w Wiring, before beforeWr
 		}
 	}
 	return nil
+}
+
+// wiredAt is where the panel's wiring of the agent of a working contour
+// lies: shared/, or for agy, whose homes hold it each, accounts/.
+func wiredAt(a contourhome.Agent) string {
+	if a.Name == "agy" {
+		return filepath.Join(a.Dir, "accounts")
+	}
+	return a.Shared()
 }
 
 // fileNames are the names of the files of paths.

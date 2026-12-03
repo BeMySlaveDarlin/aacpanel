@@ -44,7 +44,8 @@ func TestOnlyTheAgentsChosenHaveContoursAndHomes(t *testing.T) {
 			t.Setenv("AACP_ROOT", root)
 			claudeHome := filepath.Join(root, "contours", "team", "claude", "accounts", "one")
 			codexHome := filepath.Join(root, "contours", "team", "codex", "accounts", "c1")
-			for _, dir := range []string{claudeHome, codexHome} {
+			agyHome := filepath.Join(root, "contours", "team", "agy", "accounts", "g1")
+			for _, dir := range []string{claudeHome, codexHome, agyHome} {
 				if err := os.MkdirAll(dir, 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -108,8 +109,12 @@ func TestOnlyTheAgentsChosenHaveContoursAndHomes(t *testing.T) {
 				(ok && got.Dir != listed[0]) {
 				t.Errorf("the codex home of the personal contour is %+v (%v)", got, ok)
 			}
-			if got := AccountHomes("agy"); got != nil {
-				t.Errorf("agy keeps no accounts in a working contour, and %+v are listed", got)
+			var agyAccounts []AccountHome
+			if slices.Contains(c.Serves, "agy") {
+				agyAccounts = []AccountHome{{Contour: "team", Account: "g1", Dir: agyHome}}
+			}
+			if got := AccountHomes("agy"); !slices.Equal(got, agyAccounts) {
+				t.Errorf("the homes of agy's accounts are %+v, want %+v", got, agyAccounts)
 			}
 		})
 	}

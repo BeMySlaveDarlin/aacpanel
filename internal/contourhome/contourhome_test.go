@@ -498,7 +498,7 @@ func TestGuardsOfAnAgentTakeTurns(t *testing.T) {
 // so.
 func TestNamesAreEntries(t *testing.T) {
 	root := t.TempDir()
-	for _, c := range []struct{ contour, agent string }{{"..", "claude"}, {"a/b", "claude"}, {"", "claude"}, {"work", "agy"}, {"work", "../claude"}} {
+	for _, c := range []struct{ contour, agent string }{{"..", "claude"}, {"a/b", "claude"}, {"", "claude"}, {"work", "gemini"}, {"work", "../claude"}} {
 		if _, err := Of(root, c.contour, c.agent); err == nil {
 			t.Errorf("a contour %q of %q is not refused", c.contour, c.agent)
 		}
@@ -537,7 +537,7 @@ func TestParseReadsTheNamesOfAHome(t *testing.T) {
 	for _, dir := range []string{
 		"/srv/root/contours/work/claude/shared",
 		"/srv/root/contours/work/claude/detached/one",
-		"/srv/root/contours/work/agy/accounts/one",
+		"/srv/root/contours/work/gemini/accounts/one",
 		"/srv/root/contours/.work/claude/accounts/one",
 		"/srv/root/contours/work/claude/accounts/.one",
 		"/srv/root/boxes/work/claude/accounts/one",

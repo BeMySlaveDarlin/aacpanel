@@ -118,8 +118,8 @@ func (in *Install) contourMove(dir string) (*contourMove, error) {
 	if !filepath.IsAbs(old) {
 		return nil, fmt.Errorf("%q is no absolute path: name the home of the contour as ~/… or /…", dir)
 	}
-	if old == contours.DefaultConfig(home) || old == filepath.Join(home, ".codex") {
-		return nil, fmt.Errorf("%s is the personal contour: claude and codex read it when nothing names another, "+
+	if old == contours.DefaultConfig(home) || old == filepath.Join(home, ".codex") || old == agyPersonal(home) {
+		return nil, fmt.Errorf("%s is the personal contour: claude, codex and agy read it when nothing names another, "+
 			"so it stays where it is", in.short(old))
 	}
 	if l := in.layout(); l.Root == "" || !l.marked(in.M) {

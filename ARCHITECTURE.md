@@ -2213,7 +2213,12 @@ has no root of its own yet refuses: working contours with accounts come after
 (`account.drop`): the daemon of a codex home runs in a unit of its own and
 outlives the executor, so the executor stops it with codex's own command and
 waits for it to go. A daemon that holds threads stays, and the deletion is
-refused with a 409 naming them. Then the account and its bindings go out of
+refused with a 409 naming them. agy keeps no daemon of a home: the deletion of
+an agy account is refused with a 409 while a process of agy runs on the home,
+told by the data directory its command line hands it — the kernel shows a
+command line to the executor's namespace, where the environment and the
+directory of another process stay closed — the path itself or a link that
+leads to it. Then the account and its bindings go out of
 the map, and the home stays on the host, sign-in and all; the answer names it,
 or says why the executor could not, and an executor that does not answer does
 not keep the account on the map. `PUT` and `DELETE` on
@@ -3002,7 +3007,7 @@ owner's home or marker.
 projects, sessions, plugins, skills, `settings.json`, `CLAUDE.md`, history —
 and `accounts/<account>/` is an account's home, made for the user alone: what
 the agent keeps for an account of its own, and a link to every other entry of
-`shared/` (a shadow of it, as agy's profiles are of the home). One table names
+`shared/` (a shadow of it, `internal/shadow`). One table names
 the own entries by agent. For claude: the sign-in `.credentials.json`,
 `.claude.json`, the policies of the account it fetches — `remote-settings.json`
 and `policy-limits.json` with their signatures and stamps — the
@@ -3014,10 +3019,16 @@ supervisor, since two daemons on one roster take each other's sessions, on
 one `daemon.json` run each worker twice, and on one lock stand for each
 other. For codex: `auth.json`, `auth.lock`, the
 daemon's `app-server-*` and `ipc/`, since two daemons on one control socket
-take each other's clients. A file written through a temporary
+take each other's clients. For agy, everything: its home is the whole of its
+data directory, which agy is handed by `--gemini_dir` (`--gemini-dir` of `agy
+acp`) with `HOME` the person's, and none of it is shared — its conversations
+are SQLite databases, whose journals lie beside the path a database is opened
+by, so two homes opening one through links would write two journals of it.
+agy's sign-in is the host's, in the Secret Service of the desktop, and in no
+home: every home of agy runs on it. A file written through a temporary
 and a rename is a pattern that takes the temporary too, else a guard in the
 middle of the write would carry the temporary off. The personal contour —
-`~/.claude`, `~/.codex` — is not laid out this way.
+`~/.claude`, `~/.codex`, `~/.gemini` — is not laid out this way.
 
 **The guard brings a drifted account back.** A file an agent writes through a
 temporary and a rename replaces the link with a file of the account's, and
@@ -3057,9 +3068,11 @@ hooks and the panel's server (`install.WireCodex`, `install.WireCodexServer`),
 and the trust of the hooks at the path of every home of the agent
 (`install.TrustCodexHooks`): codex keys the trust of a hook by the path it
 reads the `hooks.json` at, links and all, so one trusted at `shared/` is
-untrusted in every home. A file is written through a temporary beside
-`shared/`, never in it, since a guard of another account links whatever it
-finds there. `.claude.json` is an account's own, so a claude home gets the
+untrusted in every home. agy's accounts share nothing, so the panel's server,
+the allow rules of its tools and its group of hooks go into the files of every
+home of agy, by the functions that wire `~/.gemini`. A file is written through
+a temporary beside `shared/`, never in it, since a guard of another account
+links whatever it finds there. `.claude.json` is an account's own, so a claude home gets the
 panel's server by `claude mcp add` of the real claude with the home as
 `CLAUDE_CONFIG_DIR`, as the installer gives it to the accounts it wires; a
 server of another path is taken out first. A file or a home that holds what
@@ -3079,8 +3092,9 @@ with the claude of the install or of PATH: a wrapper may drop
 without a word; without that program a home gets no server and the run says
 why. Uninstall that leaves `contours/` takes the panel out of every `shared/` —
 hooks, status line, rules, the trust at every home and at the old place of a
-home moved there, the server — and the server out of every home of claude by
-`claude mcp remove`, the person's entries staying: a session of a contour left
+home moved there, the server — and out of every home of agy, and the server
+out of every home of claude by `claude mcp remove`, the person's entries
+staying: a session of a contour left
 would otherwise run the hooks of an executor that is gone. The wiring the
 install recorded at the old place of a moved home is left to that: written
 through the link, a file would replace a link of the account's home. Uninstall

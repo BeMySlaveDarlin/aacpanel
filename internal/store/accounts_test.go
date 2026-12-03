@@ -95,7 +95,7 @@ func TestAccountsLiveInTheirContourPG(t *testing.T) {
 
 	for _, c := range []struct{ agent, name, says string }{
 		{"claude", "../up", "dot"}, {"claude", "a/b", "holds"}, {"claude", ".hidden", "dot"},
-		{"claude", " one", "space"}, {"agy", "one", "agent"},
+		{"claude", " one", "space"}, {"gemini", "one", "agent"},
 	} {
 		_, _, err := m.s.CreateAccount(ctx, m.work.ID, AccountEdit{Agent: strp(c.agent), Name: strp(c.name)})
 		badRequestSaying(t, err, c.says)
@@ -205,6 +205,17 @@ func TestAnAccountIsTheNearestBindingPG(t *testing.T) {
 	}
 	if _, _, err := m.s.AccountFor(t.Context(), m.app.ID+1000, "claude"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a project that is not there gave %v", err)
+	}
+}
+
+// An account of agy lives in its contour as those of claude and codex do,
+// and the binding of agy's sessions names it.
+func TestAnAccountOfAgyIsBoundAsAnyPG(t *testing.T) {
+	m := newAccountMap(t)
+	agy := m.account(t, m.work.ID, "agy", "one")
+	m.bind(t, BindContour, m.work.ID, "agy", agy.ID)
+	if got := m.accountOf(t, m.app.ID, "agy"); got != "one" {
+		t.Errorf("agy of the project starts on %q", got)
 	}
 }
 

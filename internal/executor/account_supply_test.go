@@ -251,6 +251,57 @@ func TestTheAccountsOfCodexGetThePanelWired(t *testing.T) {
 	}
 }
 
+// The accounts of agy share nothing: the panel's server, the allow rules of
+// its tools and its hooks go into each home's own files, as the installer's
+// functions put them into ~/.gemini, the person's own server staying beside
+// them; shared/ holds nothing, a guard after finds nothing to do, a make
+// again changes nothing, and nobody calls claude.
+func TestTheAccountsOfAgyGetThePanelInTheirHomes(t *testing.T) {
+	root, w, calls := wiredHost(t)
+	e := &Executor{}
+	agent := filepath.Join(root, "contours", "work", "agy")
+	theirs := []byte(`{"mcpServers":{"mine":{"command":"/opt/mine","args":[]}}}`)
+	one := filepath.Join(agent, "accounts", "one")
+	if err := os.MkdirAll(filepath.Join(one, "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(one, "config", "mcp_config.json"), theirs, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "agy", "one"))
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "agy", "two"))
+
+	for _, account := range []string{"one", "two"} {
+		home := filepath.Join(agent, "accounts", account)
+		server := mustRead(t, filepath.Join(home, "config", "mcp_config.json"))
+		if _, changed, err := install.WireAgyServer(server, install.PanelServer(w)); err != nil || changed {
+			t.Errorf("the home of %s holds no server of the panel: %s (%v)", account, server, err)
+		}
+		hooks := mustRead(t, filepath.Join(home, "config", "hooks.json"))
+		if _, changed, err := install.WireAgyHooks(hooks, w); err != nil || changed || len(hooks) == 0 {
+			t.Errorf("the home of %s holds no hooks of the kit: %s (%v)", account, hooks, err)
+		}
+		if rules := mustRead(t, filepath.Join(home, "antigravity-cli", "settings.json")); !bytes.Contains(rules, []byte("mcp(aacpanel/")) {
+			t.Errorf("the home of %s allows no tool of the panel: %s", account, rules)
+		}
+		guardIsClean(t, e, "agy", account)
+	}
+	if got := mustRead(t, filepath.Join(one, "config", "mcp_config.json")); !bytes.Contains(got, []byte(`"mine"`)) {
+		t.Errorf("the person's server is gone: %s", got)
+	}
+	if held, _ := os.ReadDir(filepath.Join(agent, "shared")); len(held) > 0 {
+		t.Errorf("agy's accounts share nothing, yet shared/ holds %v", held)
+	}
+	before := snapshot(t, root)
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "agy", "one"))
+	if after := snapshot(t, root); !maps.Equal(before, after) {
+		t.Errorf("a make again changed the root:\nbefore %v\nafter  %v", before, after)
+	}
+	if c := callsOf(t, calls); len(c) > 0 {
+		t.Errorf("an account of agy called claude: %q", c)
+	}
+}
+
 // A host that does not serve claude has no claude settings to read the kit
 // from: the accounts of codex get the kit the hooks of the codex homes it
 // lists carry, so the hooks every home reads through shared/ are there for an

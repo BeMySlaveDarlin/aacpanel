@@ -250,7 +250,7 @@ func (rm *Removal) Plan() []PlanRow {
 	}
 	if root := rm.layout().Root; root != "" && fileThere(filepath.Join(root, contourhome.Dir)) {
 		wired = append(wired, rm.short(filepath.Join(root, contourhome.Dir))+
-			", if it stays: the panel taken out of what the accounts share, and claude mcp remove aacpanel in every home of claude")
+			", if it stays: the panel taken out of what the accounts share and of every home of agy, and claude mcp remove aacpanel in every home of claude")
 	}
 	add("Agent settings — first, while the executor of their hooks is there", wired...)
 	var units []string
@@ -625,9 +625,10 @@ func (rm *Removal) contoursLeft() string {
 }
 
 // unwireContours takes the panel out of the working contours the removal
-// leaves: out of what the accounts of each agent share, and the panel's
-// server out of every home of claude, by claude mcp remove of claude's own
-// program on the home, never a claude of PATH. Every session of a contour left
+// leaves: out of what the accounts of each agent share and every home of
+// agy, and the panel's server out of every home of claude, by claude mcp
+// remove of claude's own program on the home, never a claude of PATH.
+// Every session of a contour left
 // would otherwise run the hooks of an executor that is gone. A file that
 // does not parse keeps the panel and is named.
 func (rm *Removal) unwireContours(r *Run) error {
@@ -644,7 +645,7 @@ func (rm *Removal) unwireContours(r *Run) error {
 		case err != nil:
 			r.Say(Warn, err.Error())
 		case changed:
-			r.Say(Pass, rm.short(a.Shared())+": the panel taken out, the rest as you left it")
+			r.Say(Pass, rm.short(wiredAt(a.Agent))+": the panel taken out, the rest as you left it")
 		}
 		if a.Name != "claude" {
 			continue

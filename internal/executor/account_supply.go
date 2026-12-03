@@ -53,7 +53,8 @@ func readEach(dirs []string, name string) [][]byte {
 // supplyShared wires the panel into what the accounts of the agent share
 // before the home of account is made or guarded, so the home links what
 // shared/ gained, as the installer wires shared/ again on an update
-// (install.WireShared). A host with nothing wired gets nothing.
+// (install.WireShared); agy's accounts share nothing, and the panel goes
+// into the home itself. A host with nothing wired gets nothing.
 func supplyShared(agent contourhome.Agent, account string, w install.Wiring) error {
 	if w.Kit == nil {
 		return nil
@@ -164,6 +165,9 @@ func loginCommand(agent, home string) (string, error) {
 			return "", err
 		}
 		return "exec env CODEX_HOME=" + quote(home) + " " + quote(bin) + " login --device-auth", nil
+	case "agy":
+		return "", errors.New("agy runs every home on the host's sign-in, which it keeps in the Secret Service of the desktop, " +
+			"not in a home: start agy on the desktop to sign it in")
 	}
 	return "", fmt.Errorf("no sign-in of the agent %q", agent)
 }

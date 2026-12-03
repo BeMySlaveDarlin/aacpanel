@@ -44,7 +44,7 @@ func TestAnAccountRequestNamesItsHome(t *testing.T) {
 	}{
 		"no account":       {Request{ID: "a1", Kind: AccountDrop, Target: "one"}, "account"},
 		"another kind":     {Request{ID: "a1", Kind: SecretDrop, Target: "one", Account: &AccountRef{Contour: "work", Agent: "claude"}}, "account"},
-		"unknown agent":    {Request{ID: "a1", Kind: AccountMake, Target: "one", Account: &AccountRef{Contour: "work", Agent: "agy"}}, "agy"},
+		"unknown agent":    {Request{ID: "a1", Kind: AccountMake, Target: "one", Account: &AccountRef{Contour: "work", Agent: "gemini"}}, "gemini"},
 		"contour up":       {Request{ID: "a1", Kind: AccountMake, Target: "one", Account: &AccountRef{Contour: "..", Agent: "claude"}}, "dot"},
 		"account in a dir": {Request{ID: "a1", Kind: AccountMake, Target: "a/b", Account: &AccountRef{Contour: "work", Agent: "claude"}}, "holds"},
 		"hidden account":   {Request{ID: "a1", Kind: AccountMake, Target: ".one", Account: &AccountRef{Contour: "work", Agent: "claude"}}, "dot"},

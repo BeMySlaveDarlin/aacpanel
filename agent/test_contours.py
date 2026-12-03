@@ -874,9 +874,10 @@ class ChosenAgents(unittest.TestCase):
         panel = os.path.join(self.root, "panel")
         self.claude_one = os.path.join(panel, "contours", "team", "claude", "accounts", "one")
         self.codex_one = os.path.join(panel, "contours", "team", "codex", "accounts", "c1")
+        self.agy_one = os.path.join(panel, "contours", "team", "agy", "accounts", "g1")
         run = os.path.join(self.root, "run")
         limits = os.path.join(run, "aacpanel-stream", "codex-limits")
-        for d in (self.work, self.codex, self.codex_work, self.claude_one, self.codex_one, limits):
+        for d in (self.work, self.codex, self.codex_work, self.claude_one, self.codex_one, self.agy_one, limits):
             os.makedirs(d)
         with open(os.path.join(panel, "layout"), "w", encoding="utf-8") as f:
             f.write("1")
@@ -916,7 +917,7 @@ class ChosenAgents(unittest.TestCase):
                 self.assertEqual(contours.account_homes("codex"), [("team", self.codex_one)] if codex else [])
                 self.assertEqual([d["contour"] for d in self.held.codex_limits()], ["personal"] if codex else [],
                                  "the codex limits the executor's links left behind")
-                self.assertEqual(contours.account_homes("agy"), [], "agy keeps no accounts in a working contour")
+                self.assertEqual(contours.account_homes("agy"), [("team", self.agy_one)] if "agy" in serves else [])
 
                 rows = [(r["name"], r.get("configDir"), r.get("codexHome")) for r in contours.described()]
                 want = []

@@ -12,28 +12,35 @@ import (
 	"aacpanel/internal/contourhome"
 )
 
-// The settings of the person's own in the shared/ of a contour.
+// The settings of the person's own in the shared/ of a contour, and in the
+// home of agy's account, which shares nothing.
 const (
 	sharedSettings = `{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"my-own-stop"}]}]},"permissions":{"allow":["Bash(ls)"]}}`
 	sharedConfig   = "model = \"gpt-own\"\n"
 	sharedServer   = `"mine":{"command":"/opt/mine","args":[]}`
+	agyOwnRules    = `{"permissions":{"allow":["mcp(mine/*)"]}}`
 )
 
 // workingContour lays out contour work in the panel's root of the rig: claude
-// with accounts a and b, codex with c, the person's own settings in shared/,
-// and the panel wired into them with w by the executor's own call, the homes
-// of claude given the server of w beside one of the person's.
+// with accounts a and b, codex with c, agy with g, the person's own settings
+// in shared/ and in agy's home, and the panel wired into them with w by the
+// executor's own call, the homes of claude given the server of w beside one
+// of the person's.
 func (g *rig) workingContour(root string, w Wiring) (claude, codex contourAgent) {
 	g.t.Helper()
-	for _, rel := range []string{"claude/accounts/a", "claude/accounts/b", "codex/accounts/c"} {
+	for _, rel := range []string{"claude/accounts/a", "claude/accounts/b", "codex/accounts/c", "agy/accounts/g"} {
 		if err := os.MkdirAll(filepath.Join(root, contourhome.Dir, "work", rel), 0o700); err != nil {
 			g.t.Fatal(err)
 		}
 	}
 	g.write(filepath.Join(root, contourhome.Dir, "work", "claude", "shared", "settings.json"), sharedSettings, 0o600)
 	g.write(filepath.Join(root, contourhome.Dir, "work", "codex", "shared", "config.toml"), sharedConfig, 0o600)
+	agyHome := filepath.Join(root, contourhome.Dir, "work", "agy", "accounts", "g")
+	g.write(agyMCPFile(agyHome), `{"mcpServers":{`+sharedServer+`}}`, 0o600)
+	g.write(agySettingsFile(agyHome), agyOwnRules, 0o600)
 	agents := contourAgents(root, nil)
-	if len(agents) != 2 || agents[0].Name != "claude" || agents[1].Name != "codex" || len(agents[0].Homes) != 2 {
+	if len(agents) != 3 || agents[0].Name != "claude" || agents[1].Name != "codex" || agents[2].Name != "agy" ||
+		len(agents[0].Homes) != 2 || !slices.Equal(agents[2].Homes, []string{agyHome}) {
 		g.t.Fatalf("the contour reads as %+v", agents)
 	}
 	for _, a := range agents {
@@ -87,16 +94,42 @@ func (g *rig) strayed() {
 	}
 }
 
+// agyHomes are the homes of agy's accounts in the contour of claude's.
+func (g *rig) agyHomes(claude contourAgent) []string {
+	g.t.Helper()
+	a, err := contourhome.Of(filepath.Dir(filepath.Dir(filepath.Dir(claude.Dir))), filepath.Base(filepath.Dir(claude.Dir)), "agy")
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	homes, err := AccountHomes(a, "")
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return homes
+}
+
 // unwired says the contour holds nothing of the panel's and all of the
 // person's: no hook, status line, rule, trust or server in what its accounts
-// share, and claude mcp remove of claude's own program run on every home of
-// claude, the claude of PATH nowhere.
+// share or in a home of agy, and claude mcp remove of claude's own program
+// run on every home of claude, the claude of PATH nowhere.
 func (g *rig) unwired(claude, codex contourAgent) {
 	g.t.Helper()
 	settings := g.read(filepath.Join(claude.Shared(), "settings.json"))
 	hooks, config := g.read(codexHooksFile(codex.Shared())), g.read(codexConfigFile(codex.Shared()))
-	for name, body := range map[string]string{"settings.json": settings, "hooks.json": hooks, "config.toml": config} {
-		for _, trace := range []string{"aacpanel-exec", "mcp__aacpanel", "trusted_hash", "mcp_servers.aacpanel"} {
+	files := map[string]string{"settings.json": settings, "hooks.json": hooks, "config.toml": config}
+	for _, home := range g.agyHomes(claude) {
+		for _, f := range agyFiles(home, Wiring{}) {
+			files[f.path] = g.read(f.path)
+		}
+		if mcp := g.read(agyMCPFile(home)); !strings.Contains(mcp, `"mine"`) {
+			g.t.Errorf("the person's server left %s:\n%s", agyMCPFile(home), mcp)
+		}
+		if rules := g.read(agySettingsFile(home)); !strings.Contains(rules, "mcp(mine/*)") {
+			g.t.Errorf("the person's rule left %s:\n%s", agySettingsFile(home), rules)
+		}
+	}
+	for name, body := range files {
+		for _, trace := range []string{"aacpanel-exec", "mcp__aacpanel", "trusted_hash", "mcp_servers.aacpanel", `"aacpanel"`, "mcp(aacpanel/"} {
 			if strings.Contains(body, trace) {
 				g.t.Errorf("%s of a contour kept holds %q of the panel:\n%s", name, trace, body)
 			}
@@ -187,6 +220,20 @@ func TestAnUpdateWiresTheWorkingContoursAgain(t *testing.T) {
 	}
 	if wired, err := sharedWired(codex.Agent, codex.Homes, w); err != nil || !wired {
 		t.Errorf("codex's shared/ is not wired with the kit of the run: %v", err)
+	}
+	for _, home := range g.agyHomes(claude) {
+		for _, f := range agyFiles(home, w) {
+			raw, _ := os.ReadFile(f.path)
+			if _, changed, err := f.wire(raw); err != nil || changed {
+				t.Errorf("%s of agy's home lacks %s of the kit of the run: %v", f.path, f.what, err)
+			}
+		}
+		if mcp := g.read(agyMCPFile(home)); !strings.Contains(mcp, `"mine"`) {
+			t.Errorf("the person's server left %s:\n%s", agyMCPFile(home), mcp)
+		}
+	}
+	if held, _ := os.ReadDir(filepath.Join(filepath.Dir(claude.Dir), "agy", "shared")); len(held) > 0 {
+		t.Errorf("agy's accounts share nothing, yet its shared/ holds %v", held)
 	}
 	var given []string
 	for i, c := range g.m.Ran {

@@ -1,13 +1,10 @@
 // Package shadow keeps a shadow home: a directory a program is started with
-// as its HOME, holding directories of its own and, for every other entry of
-// the real home, a link to it. agy knows no home but $HOME, so a profile of
-// agy is a shadow with a .gemini of its own, while the commands its sessions
-// run see the person's ~/.ssh, ~/.gitconfig, ~/.config and the rest as they
-// are, the sign-in agy marks in ~/.config among them.
+// as its home, holding entries of its own and, for every other entry of the
+// home it shadows, a link to it. The home of an account of a working
+// contour is a shadow of what the accounts of its agent share (package
+// contourhome).
 //
-// The installer makes the shadows and tidies them on every run; whatever
-// starts a session in one may tidy it the same way first. A tidy writes into
-// the shadow alone, never into the real home.
+// A tidy writes into the shadow alone, never into the home it shadows.
 package shadow
 
 import (
@@ -20,18 +17,6 @@ import (
 	"strings"
 )
 
-// AgyOwn is agy's directory in a home: the one entry a profile of agy keeps
-// of its own — its settings, its hooks, its conversations.
-const AgyOwn = ".gemini"
-
-// AgyProfiles is the directory of the profiles of agy in the home. A profile
-// links to no profile: none sees another, and one within it would lead back
-// into itself.
-const AgyProfiles = ".gemini-profiles"
-
-// AgyProfile is the directory of the profile of the name.
-func AgyProfile(home, name string) string { return filepath.Join(home, AgyProfiles, name) }
-
 // Result is what a tidy did, or would do: the names it linked to the home,
 // its links it took out because their entry left the home, and the entries
 // the shadow holds of its own — a file, a directory, a link of the person's
@@ -42,13 +27,6 @@ type Result struct {
 
 // Clean tells whether a tidy has nothing to do.
 func (r Result) Clean() bool { return len(r.Linked) == 0 && len(r.Unlinked) == 0 }
-
-// Agy tidies a profile of agy: its .gemini apart, and the directory of the
-// profiles never linked.
-func Agy(home, dir string) (Result, error) { return Tidy(home, dir, AgyOwn, AgyProfiles) }
-
-// LookAgy is what Agy would do, changing nothing.
-func LookAgy(home, dir string) (Result, error) { return Look(home, dir, AgyOwn, AgyProfiles) }
 
 // Tidy brings a shadow in line with the home, making it when it is not
 // there: every entry of the home but the names kept, and the one the shadow

@@ -190,10 +190,11 @@ func TestAContourThereStandsForItsAccount(t *testing.T) {
 }
 
 // TestTheContoursOfCodexAndAgyGoOnTheMapWithoutADirectory: a contour of a
-// codex home or an agy profile has no claude directory, and goes on the map
+// codex home or of ~/.gemini has no claude directory, and goes on the map
 // with none, which the panel takes; one the panel would refuse stops the run.
 func TestTheContoursOfCodexAndAgyGoOnTheMapWithoutADirectory(t *testing.T) {
-	g, _ := profileRig(t)
+	g := agyRig(t, answer("--agents", "codex,agy"), answer("--codex", "/usr/bin/codex"),
+		answer("--codex-home", "~/.codex,~/.codex-profiles/work"), homeFile(".codex/config.toml", ""))
 	f := g.withMap()
 	if err := g.do(g.step("map")); err != nil {
 		t.Fatal(err)

@@ -160,7 +160,7 @@ func TestAnAccountHomeStaysInTheRoot(t *testing.T) {
 	e := &Executor{}
 	for _, c := range [][3]string{
 		{"..", "claude", "one"}, {"work", "claude", ".."}, {"work/../..", "claude", "one"},
-		{"work", "claude", "../../../beside"}, {"work", "../codex", "one"}, {"work", "agy", "one"},
+		{"work", "claude", "../../../beside"}, {"work", "../codex", "one"}, {"work", "gemini", "one"},
 	} {
 		if _, err := e.Execute(t.Context(), accountRequest(action.AccountMake, c[0], c[1], c[2])); err == nil {
 			t.Errorf("a home of %q went in", c)
@@ -282,6 +282,54 @@ func TestADropOfACodexAccountRefusesAProcessItCannotRead(t *testing.T) {
 		hostproctest.Start(t).Refuse("CODEX_HOME")
 		drop(t)
 	})
+}
+
+// A drop of an agy account leaves the home as it is while an agy runs on it:
+// one handed the home as its data directory, by --gemini_dir of agy or
+// --gemini-dir of agy acp, whole or as the next argument, or by a link that
+// leads to it. An agy on another home, or handed a relative directory — the
+// directory of agy's, which the executor cannot read, not the executor's
+// own, is what it is relative to — is not the home's, and once the agy of
+// the home is gone the drop goes on.
+func TestADropOfAnAgyAccountWaitsForItsAgy(t *testing.T) {
+	root, _ := panelRoot(t, "1")
+	e := &Executor{}
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "agy", "one"))
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "agy", "two"))
+	home := filepath.Join(root, "contours", "work", "agy", "accounts", "one")
+	other := filepath.Join(root, "contours", "work", "agy", "accounts", "two")
+	old := filepath.Join(t.TempDir(), ".gemini-work")
+	if err := os.Symlink(home, old); err != nil {
+		t.Fatal(err)
+	}
+	beside := []fakeProc{
+		{pid: 501, comm: "agy", args: []string{"/home/u/.local/bin/agy", "--gemini_dir=" + other}, ppid: 1},
+		{pid: 502, comm: "agy", args: []string{"agy", "--gemini_dir", "accounts/one"}, ppid: 1},
+		{pid: 503, comm: "claude", args: []string{"claude", "--gemini_dir=" + home}, ppid: 1},
+		{pid: 504, comm: "agy", args: []string{"agy", "chat"}, ppid: 1},
+	}
+	for _, c := range []struct {
+		name string
+		args []string
+	}{
+		{"by the flag of agy", []string{"/home/u/.local/bin/agy", "--gemini_dir=" + home}},
+		{"by the flag of agy acp", []string{"agy", "acp", "--gemini-dir", home}},
+		{"by a link to the home", []string{"agy", "--gemini_dir=" + old, "usage"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			procFS(t, append(beside, fakeProc{pid: 4242, comm: "agy", args: c.args, ppid: 1})...)
+			_, err := e.Execute(t.Context(), accountRequest(action.AccountDrop, "work", "agy", "one"))
+			want := "the account stays: agy runs on its home, processes 4242 — close them, then delete the account again"
+			if !errors.Is(err, action.ErrHomeBusy) || err.Error() != want {
+				t.Errorf("a drop under a live agy gave %v, want %q", err, want)
+			}
+		})
+	}
+	procFS(t, beside...)
+	t.Chdir(filepath.Join(root, "contours", "work", "agy"))
+	if got := homeOf(t, mustExecute(t, e, accountRequest(action.AccountDrop, "work", "agy", "one"))); got.Dir != home || got.Missing {
+		t.Errorf("with no agy on the home the drop names %+v", got)
+	}
 }
 
 func mustExecute(t *testing.T, e *Executor, req action.Request) string {
