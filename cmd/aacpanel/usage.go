@@ -120,11 +120,37 @@ func (s *Server) apiUsageBreakdown(w http.ResponseWriter, r *http.Request) {
 		by = store.UsageByProject
 	}
 	rows, err := s.db.UsageBreakdownFor(r.Context(), f, by, intParam(r, "limit", 0))
+	if err == nil && by == store.UsageBySession && f.Account != 0 {
+		err = s.nameAccountRows(r.Context(), f.Account, rows)
+	}
 	if err != nil {
 		historyError(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{"by": by, "rows": rows})
+}
+
+// nameAccountRows puts on the conversations of an account's breakdown the
+// session each ran under on the account, and where that session went since:
+// the card of the account lists sessions by their names, and one that left
+// the account still shows what it spent there.
+func (s *Server) nameAccountRows(ctx context.Context, account int, rows []store.UsageSlice) error {
+	keys := make([]string, 0, len(rows))
+	for _, row := range rows {
+		keys = append(keys, row.Key)
+	}
+	named, err := s.db.AccountSessions(ctx, account, keys)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		got := named[rows[i].Key]
+		rows[i].Name, rows[i].MovedTo = got.Name, got.MovedTo
+		if !got.MovedAt.IsZero() {
+			rows[i].MovedAt = got.MovedAt.Unix()
+		}
+	}
+	return nil
 }
 
 func (s *Server) apiUsageModels(w http.ResponseWriter, r *http.Request) {
@@ -203,6 +229,13 @@ func usageFilter(r *http.Request) (store.UsageFilter, error) {
 		f.Contours = splitContours(c)
 	}
 	f.Outside = q.Get("outside") == "1"
+	if v := q.Get("account"); v != "" {
+		id, err := strconv.Atoi(v)
+		if err != nil || id <= 0 {
+			return f, errors.New("account: the id of an account of the map is required")
+		}
+		f.Account = id
+	}
 	return f, nil
 }
 

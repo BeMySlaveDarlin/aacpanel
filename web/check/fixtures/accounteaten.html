@@ -1,0 +1,163 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<div id="frame"></div>
+<div id="codex"></div>
+<script type="module">
+// Who ate the windows of an account, on its card: the page of the accounts
+// on a phone with the card of evirma-1 in its sheet, the panel on a desk with
+// the card in its row's place. The card asks Usage for the account's spend
+// since each window began, by project and by session, and draws the strip of
+// the projects, their legend and the sessions; a tab a window. A codex
+// account says its usage is not collected, asking nothing. The card is left
+// open on its five hours: it is the picture of it.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Accounts } from "/src/screens/accounts.js";
+import { RightPanel } from "/src/desktop/panels.js";
+import { WhoAte } from "/src/screens/accounts/eaten.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { WIDE } from "/src/ui/wide.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const desk = window.matchMedia(WIDE).matches;
+document.getElementById("frame").outerHTML = desk
+    ? `<div class="deskshell" style="height:100vh"><div class="dkbody withpanel"><section class="dkcenter"></section><div id="root" style="display:contents"></div></div></div>`
+    : `<div class="shell no-nav"><main class="body" id="root"></main></div>`;
+
+const now = Math.floor(Date.now() / 1000);
+const reset5h = now + 3 * 3600 + 600;
+const reset7d = now + 2 * 86400;
+const accounts = {
+    one: { id: 21, profileId: 7, agent: "claude", name: "evirma-1", pool: "", sort: 0, signedIn: true, who: "ops@evirma.example",
+        limits: { at: now - 30, ageSec: 30, profile: "Evirma", agent: "claude", account: "evirma-1",
+            fiveHour: { pct: 60, resetsAt: reset5h, forecast: { pace: 18, pct: 117, runsOutAt: now + 2 * 3600 + 15 * 60, tone: "out" } },
+            sevenDay: { pct: 71, resetsAt: reset7d, forecast: { pace: 0.35, pct: 88, tone: "fine" } } } },
+    two: { id: 22, profileId: 7, agent: "claude", name: "evirma-2", pool: "office", sort: 1, signedIn: true },
+    cx: { id: 23, profileId: 7, agent: "codex", name: "evirma", pool: "", sort: 0, signedIn: true },
+};
+const profiles = [
+    { id: 7, name: "Evirma", configDir: "/home/u/.claude-profiles/evirma", accounts: [accounts.one, accounts.two, accounts.cx],
+      bindings: { claude: 21 }, groups: [] },
+];
+const host = { home: "/home/u", layout: 1, cpuPct: 12, cpus: 8, load: [0.4, 0.3, 0.2], uptime: 86400,
+    mem: { pct: 30, used: 5 << 30, total: 16 << 30 }, disks: [], net: [] };
+const snapshot = {
+    at: now, hostName: "helios", host, profileMap: [],
+    sessions: [
+        { session: "wb-parser", sessionId: "c1", accountId: 21, contour: 7, status: "busy", cwd: "/srv/wb-parser" },
+        { session: "infra", sessionId: "c9", accountId: 22, contour: 7, status: "idle", cwd: "/srv/infra" },
+    ],
+};
+
+// The spend of evirma-1 in each window. A session that left the account
+// names the account it went to; wb-parser restarted once, two conversations
+// of one session; a conversation outside the map with no session name reads
+// by its directory.
+const row = (key, label, inbound, more = {}) => ({ key, label, inbound, output: 0, answers: 1, sessions: 1, hit: 0, ...more });
+const spend = {
+    [reset5h - 5 * 3600]: {
+        project: [row("/srv/wb-parser", "wb-parser", 400), row("/srv/infra", "infra", 250),
+            row("/srv/harness", "harness-rework", 150), row("", "", 200, { outside: true })],
+        session: [
+            row("c1", "wb-parser", 200, { project: "/srv/wb-parser", name: "wb-parser" }),
+            row("c7", "wb-parser", 110, { project: "/srv/wb-parser", name: "wb-parser" }),
+            row("c3", "infra", 250, { project: "/srv/infra", name: "infra", movedTo: "evirma-2", movedAt: now - 40 * 60 }),
+            row("c4", "harness-rework", 150, { project: "/srv/harness", name: "harness-rework", movedTo: "evirma-2", movedAt: now - 3600 }),
+            row("c5", "/tmp/lab", 140, { name: "lab" }),
+            row("c2", "wb-parser", 90, { project: "/srv/wb-parser", name: "wb-parser-ozon", movedTo: "evirma-2", movedAt: now - 25 * 60 }),
+            row("c6", "/tmp/y", 60, {}),
+        ],
+    },
+    [reset7d - 7 * 86400]: {
+        project: [row("/srv/wb-parser", "wb-parser", 3000), row("/srv/infra", "infra", 1000), row("", "", 0, { outside: true })],
+        session: [row("c1", "wb-parser", 3000, { project: "/srv/wb-parser", name: "wb-parser" }),
+            row("c3", "infra", 1000, { project: "/srv/infra", name: "infra" })],
+    },
+};
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const asked = [];
+window.fetch = counted(async (url) => {
+    const u = new URL(String(url), location.href);
+    if (u.pathname === "/api/profiles") return json({ profiles, models: null, disk: null, accounts: [] });
+    if (u.pathname === "/api/usage/scan") return json({ available: true, scannedAt: now - 180, files: 9, state: { running: false } });
+    if (u.pathname === "/api/usage/breakdown") {
+        const by = u.searchParams.get("by");
+        const from = u.searchParams.get("from") || "";
+        asked.push({ by, account: u.searchParams.get("account") || "", from, to: u.searchParams.get("to") || "" });
+        const got = spend[from];
+        return json({ by, rows: got ? got[by] || [] : [] });
+    }
+    if (u.pathname.startsWith("/api/usage/")) return json({ error: "not here" }, 404);
+    return json({});
+});
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+const until = async (fn, ms = 4000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        const got = fn();
+        if (got) return got;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return fn();
+};
+const root = document.getElementById("root");
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, scope = document) => Array.from(scope.querySelectorAll(sel));
+const wrap = (node) => h(ToastHost, null, h(GateHost, null, node));
+
+// read says what the part of the card about who ate a window shows.
+const read = (eaten) => ({
+    tabs: all(".chip", eaten).map((c) => `${text(c)}${c.getAttribute("aria-pressed") === "true" ? " *" : ""}`),
+    legend: all(".uleg li", eaten).map((li) => `${text(li.querySelector(".ulegname"))} ${text(li.querySelector(".ulegval"))}`),
+    sessions: all(".usrow", eaten).map((r) => ({
+        name: text(r.querySelector(".usrname")), sub: text(r.querySelector(".usrsub")), value: text(r.querySelector(".usrval")),
+    })),
+    foot: text(eaten.querySelector(".aceatenfoot")),
+});
+
+window.done = (async () => {
+    const out = {};
+    if (desk) {
+        render(wrap(html`<${RightPanel} tab="accounts" title="Accounts" snapshot=${snapshot} onTerm=${() => {}} onClose=${() => {}} />`), root);
+        const first = await until(() => root.querySelector(".acrow"));
+        first.click();
+    } else {
+        render(wrap(html`<${Accounts} snapshot=${snapshot} at=${21} onBack=${() => {}} onTerm=${() => {}} />`), root);
+    }
+    const eaten = () => document.querySelector(".accard .aceaten");
+    await until(() => eaten() && all(".usrow", eaten()).length > 0);
+    await quiet();
+    out.five = read(eaten());
+    out.asked5 = asked.slice();
+
+    const seven = all(".chip", eaten()).find((c) => text(c) === "7d window");
+    seven.click();
+    await until(() => all(".uleg li", eaten()).length === 2);
+    await quiet();
+    out.seven = read(eaten());
+    out.asked7 = asked.slice(out.asked5.length);
+
+    // A codex account asks nothing and says why.
+    const before = asked.length;
+    render(wrap(html`<${WhoAte} account=${accounts.cx} sessions=${snapshot.sessions} />`), document.getElementById("codex"));
+    await quiet();
+    out.codex = { text: text(document.querySelector("#codex .aceaten")), asked: asked.length - before };
+    render(null, document.getElementById("codex"));
+
+    all(".chip", eaten()).find((c) => text(c) === "5h window").click();
+    await until(() => all(".uleg li", eaten()).length === 4);
+    await quiet();
+    out.resets = { five: reset5h - 5 * 3600, seven: reset7d - 7 * 86400 };
+    return out;
+})();
+</script>

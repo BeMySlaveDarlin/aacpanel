@@ -994,13 +994,19 @@ func putAccount(row map[string]json.RawMessage, ids contourIDs) {
 	if json.Unmarshal(row["configDir"], &dir) != nil {
 		return
 	}
-	contour, agent, name, ok := contourhome.Parse(dir)
-	if !ok {
-		return
-	}
-	if id := ids.byAccount[accountName{contour, agent, name}]; id != 0 {
+	if id := ids.accountOf(dir); id != 0 {
 		row["accountId"] = json.RawMessage(strconv.Itoa(id))
 	}
+}
+
+// accountOf is the id of the account of the map whose home a config
+// directory is, zero for any other directory.
+func (ids contourIDs) accountOf(dir string) int {
+	contour, agent, name, ok := contourhome.Parse(dir)
+	if !ok {
+		return 0
+	}
+	return ids.byAccount[accountName{contour, agent, name}]
 }
 
 func putContour(row map[string]json.RawMessage, ids contourIDs) {

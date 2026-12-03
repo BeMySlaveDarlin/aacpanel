@@ -367,12 +367,13 @@ const q = usage.usageQuery({
     group: "Beta",
     project: "/srv/proj/panel",
     outside: true,
+    account: 21,
     tz: "Asia/Tokyo",
 });
 out({ query: q.toString(), zone: usage.usageQuery({ period: "30d" }).get("tz") || "" });
 `, &got)
 
-	for _, want := range []string{"contour=personal", "contour=client", "group=Beta", "outside=1", "tz=Asia%2FTokyo"} {
+	for _, want := range []string{"contour=personal", "contour=client", "group=Beta", "outside=1", "account=21", "tz=Asia%2FTokyo"} {
 		if !strings.Contains(got.Query, want) {
 			t.Errorf("the dashboard query has no %q: %s", want, got.Query)
 		}

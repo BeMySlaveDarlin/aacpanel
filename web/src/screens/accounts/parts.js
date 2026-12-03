@@ -10,6 +10,7 @@ import {
     ACCOUNT_AGENTS, accountTone, agentLabel, boundAt, forecastWords, ghostOf, resetWords, sessionsOf, toneOf, windowsOf,
 } from "../../accounts.js";
 import { AccountEdit } from "../profiles/accounts.js";
+import { WhoAte } from "./eaten.js";
 
 const MARKS = { claude: Icon.claude, codex: Icon.openai };
 
@@ -166,6 +167,7 @@ export function AccountCard({ row, sessions, onTerm, onDone, onDeleted, onClose 
             <span class="acbinds"><b>${contour.name}</b>${live.length > 0 ? ` · sessions now: ${live.map((s) => s.session).join(", ")}` : ""}</span>
             <${Windows} limits=${account.limits} big />
             <${Pace} limits=${account.limits} />
+            <${WhoAte} account=${account} sessions=${sessions} />
 
             <div class="pfprops acfacts">
                 <div class="kv"><span class="k">sign-in</span><span class="v acsigned" data-in=${account.signedIn === true ? "1" : account.signedIn === false ? "0" : undefined}>${signedWords(account)}</span></div>

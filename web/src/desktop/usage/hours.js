@@ -41,11 +41,11 @@ function useBoxHeight(ref, initial) {
 // Hours is the spend of the period by hour, or by day where hours would be
 // noise; a press on a bar opens the sessions of that hour, on the tile the
 // breakdown of the period.
-export function Hours({ period, rounds, scan, onOpen }) {
+export function Hours({ period, account, rounds, scan, onOpen }) {
     const box = useRef(null);
     const height = useBoxHeight(box, 220);
     const step = usage.stepFor(period);
-    const state = usage.useUsageSeries({ period }, step, rounds);
+    const state = usage.useUsageSeries({ period, account }, step, rounds);
 
     const points = (state.kind === "ready" && state.data.points) || [];
     const plot = [

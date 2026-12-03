@@ -10,8 +10,8 @@ import { Blank, Legend, Row, SEG_COLORS, SEG_REST, ShareBar, Widget, pctText, tr
 const PROJECT_ROWS = 6;
 
 // Projects renders the top projects plus the mandatory "outside the map" row.
-export function Projects({ period, rounds, scan, onOpen }) {
-    const state = usage.useUsageBreakdown({ period }, usage.BY_PROJECT, 0, rounds);
+export function Projects({ period, account, rounds, scan, onOpen }) {
+    const state = usage.useUsageBreakdown({ period, account }, usage.BY_PROJECT, 0, rounds);
     const rows = (state.kind === "ready" && state.data.rows) || [];
     const outside = rows.find((r) => r.outside) || null;
     const named = rows.filter((r) => !r.outside);
@@ -70,9 +70,9 @@ export function Projects({ period, rounds, scan, onOpen }) {
 const MODEL_SEGS = 4;
 
 // Models renders the model shares and the main-session / subagent split.
-export function Models({ period, rounds, scan, onOpen }) {
-    const models = usage.useUsageModels({ period }, rounds);
-    const summary = usage.useUsageSummary({ period }, rounds);
+export function Models({ period, account, rounds, scan, onOpen }) {
+    const models = usage.useUsageModels({ period, account }, rounds);
+    const summary = usage.useUsageSummary({ period, account }, rounds);
 
     const rows = (models.kind === "ready" && models.data.models) || [];
     const whole = rows.reduce((sum, r) => sum + usage.inboundOf(r), 0);
@@ -137,8 +137,8 @@ export function Models({ period, rounds, scan, onOpen }) {
 const TOOL_ROWS = 5;
 
 // Tools renders the top tools by call count.
-export function Tools({ period, rounds, scan, onOpen }) {
-    const state = usage.useUsageTools({ period }, TOOL_ROWS, rounds);
+export function Tools({ period, account, rounds, scan, onOpen }) {
+    const state = usage.useUsageTools({ period, account }, TOOL_ROWS, rounds);
     const data = state.kind === "ready" ? state.data : null;
     const top = (data && data.top) || [];
     const whole = data ? data.calls || 0 : 0;

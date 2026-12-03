@@ -81,6 +81,13 @@
 }
 
 .acpace { margin: 0; font-size: var(--t-xs); line-height: 1.4; color: var(--ink-faint); }
+
+/* Who ate a window: the strip and the legend of the projects and the rows of
+   the sessions are Usage's own; the card only lays them out. */
+.aceaten { display: flex; flex-direction: column; gap: .35rem; padding-top: .5rem; border-top: var(--hair) solid var(--line); }
+.aceatenhead { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: var(--t-sm); font-weight: 600; color: var(--ink-dim); }
+.aceatenhead .chips { flex: none; padding: 0; }
+.aceatenlist { display: flex; flex-direction: column; }
 .acfacts { margin: 0; }
 .acsigned[data-in="0"] { color: var(--warn); }
 .acsignin { align-self: flex-start; }

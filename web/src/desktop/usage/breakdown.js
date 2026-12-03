@@ -36,8 +36,8 @@ export function UsageLayer({ view, onClose }) {
         </span>
     `;
 
-    if (view.kind === "tools") return html`<${ToolsLayer} period=${period} chips=${chips} onClose=${onClose} />`;
-    if (view.kind === "models") return html`<${ModelsLayer} period=${period} chips=${chips} onClose=${onClose} />`;
+    if (view.kind === "tools") return html`<${ToolsLayer} period=${period} account=${view.account} chips=${chips} onClose=${onClose} />`;
+    if (view.kind === "models") return html`<${ModelsLayer} period=${period} account=${view.account} chips=${chips} onClose=${onClose} />`;
     return html`<${BreakdownLayer} view=${view} period=${period} chips=${chips} onClose=${onClose} />`;
 }
 
@@ -151,8 +151,8 @@ function nameOf(row, by) {
     return row.label || row.key || "—";
 }
 
-function ToolsLayer({ period, chips, onClose }) {
-    const state = usage.useUsageTools({ period }, TOOL_ROWS);
+function ToolsLayer({ period, account, chips, onClose }) {
+    const state = usage.useUsageTools({ period, account }, TOOL_ROWS);
     const data = state.kind === "ready" ? state.data : null;
     const top = (data && data.top) || [];
     const whole = data ? data.calls || 0 : 0;
@@ -201,9 +201,9 @@ function ToolsLayer({ period, chips, onClose }) {
     `;
 }
 
-function ModelsLayer({ period, chips, onClose }) {
-    const models = usage.useUsageModels({ period });
-    const summary = usage.useUsageSummary({ period });
+function ModelsLayer({ period, account, chips, onClose }) {
+    const models = usage.useUsageModels({ period, account });
+    const summary = usage.useUsageSummary({ period, account });
     const rows = (models.kind === "ready" && models.data.models) || [];
     const whole = rows.reduce((sum, r) => sum + usage.inboundOf(r), 0);
     const sum = summary.kind === "ready" ? summary.data : null;

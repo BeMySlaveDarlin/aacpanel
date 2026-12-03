@@ -122,6 +122,25 @@ export function contourAccounts(entry, limits) {
         .map((account) => ({ account, limits: rows.find((r) => r.accountId === account.id) || null }));
 }
 
+// usageAccounts are the accounts Usage can be narrowed to: claude's, whose
+// transcripts the usage is read from, in the order of the contours and of
+// each contour's accounts, each named by its name, with its contour where
+// another contour has an account of that name. None on a root not laid out
+// for accounts.
+export function usageAccounts(snapshot) {
+    if (!accountsOn(snapshot)) return [];
+    const all = [];
+    for (const entry of (snapshot && snapshot.profileMap) || []) {
+        const own = (entry.accounts || []).filter((a) => a.agent === "claude")
+            .sort((a, b) => a.sort - b.sort || a.id - b.id);
+        for (const a of own) all.push({ id: a.id, name: a.name, contour: entry.profile });
+    }
+    return all.map((a) => ({
+        id: a.id,
+        label: all.some((b) => b !== a && b.name === a.name) ? `${a.contour} · ${a.name}` : a.name,
+    }));
+}
+
 // sessionAccount is the account of the snapshot's map a session runs on, with
 // its row of the limits, null for a session on no account's home.
 export function sessionAccount(s, profiles, limits) {

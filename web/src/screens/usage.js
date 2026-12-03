@@ -8,6 +8,7 @@ import { BackHead } from "../ui/back.js";
 import { Chips } from "../ui/chips.js";
 import { Chat } from "./chat.js";
 import { agoText, CODEX_REACHED, CodexWeek, Limit, staleLimits } from "./sessions/limits.js";
+import { usageAccounts } from "../accounts.js";
 import {
     BY_PROJECT,
     BY_SESSION,
@@ -38,6 +39,7 @@ const TOP_SESSIONS = 20;
 export function Usage({ snapshot, exec, onBack, onChat }) {
     const [period, setPeriod] = useState("7d");
     const [contour, setContour] = useState(ANY);
+    const [account, setAccount] = useState(0);
     const [project, setProject] = useState("");
     const [chat, setChat] = useState(null);
 
@@ -52,14 +54,16 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
     const filter = useMemo(() => ({
         period,
         contours: contour === ANY ? [] : [contour],
+        account,
         project: project === OUTSIDE ? "" : project,
         outside: project === OUTSIDE,
-    }), [period, contour, project]);
+    }), [period, contour, account, project]);
 
     const whole = useMemo(() => ({
         period: "all",
         contours: contour === ANY ? [] : [contour],
-    }), [contour]);
+        account,
+    }), [contour, account]);
 
     const names = useUsageContours(fresh);
     const options = useUsageBreakdown(whole, BY_PROJECT, 0, fresh);
@@ -90,6 +94,10 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
     const chips = [{ id: ANY, label: "all" }].concat(
         ((names.kind === "ready" && names.data.contours) || []).map((c) => ({ id: c, label: c })),
     );
+    // The accounts of claude narrow every number of the page to the hours
+    // each conversation ran on the account's home, beside the contour.
+    const accounts = usageAccounts(snapshot);
+    const accountChips = accounts.length > 0 ? [{ id: 0, label: "any account" }, ...accounts] : [];
 
     return html`
         <${BackHead} onBack=${onBack} label="back">
@@ -99,6 +107,7 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
 
         <section class="card ufilters">
             <${Chips} items=${chips} current=${contour} onSelect=${setContour} />
+            ${accountChips.length > 0 && html`<${Chips} items=${accountChips} current=${account} onSelect=${setAccount} />`}
             <${Chips} items=${SPANS} current=${period} onSelect=${setPeriod} />
             <${Projects} state=${options} current=${project} onPick=${setProject} />
         </section>

@@ -319,7 +319,7 @@ func TestAccountsMigrationKeepsTheMapPG(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `
-		DROP TABLE account_bindings, accounts;
+		DROP TABLE account_spans, account_bindings, accounts;
 		DROP FUNCTION account_bindings_follow_group, account_bindings_follow_project CASCADE;
 		ALTER TABLE profile_journal DROP CONSTRAINT profile_journal_entity_check;
 		ALTER TABLE profile_journal ADD CONSTRAINT profile_journal_entity_check CHECK (entity IN ('contour', 'group', 'project'));

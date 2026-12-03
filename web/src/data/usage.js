@@ -56,6 +56,7 @@ export function usageQuery(filter = {}) {
     if (filter.project) q.set("project", filter.project);
     if (filter.session) q.set("session", filter.session);
     if (filter.outside) q.set("outside", "1");
+    if (filter.account) q.set("account", String(filter.account));
 
     const tz = filter.tz === undefined ? zone() : filter.tz;
     if (tz) q.set("tz", tz);

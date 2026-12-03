@@ -19,6 +19,9 @@ type UsageFilter struct {
 	Outside  bool
 	Session  string
 	Zone     string
+	// Account keeps the hours each conversation ran on the home of the
+	// account with this id; zero is every account.
+	Account int
 }
 
 var zoneRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+/-]{0,63}$`)
@@ -67,6 +70,19 @@ const sessionCTE = `
 		   AND ($7 = '' OR s.session_id::text = $7)
 	)`
 
+// onAccount keeps, under an account's filter, the hours of a conversation it
+// ran on the account's home in: the conversation's tokens are kept by the
+// hour, and an hour it ran on two accounts counts for both, since the hour is
+// the finest the tokens are told by. A conversation that went on on another
+// account keeps its hours of before with the old one. alias names the table
+// of hours the query reads.
+func onAccount(alias string) string {
+	return `
+		   AND ($8::int = 0 OR EXISTS (SELECT 1 FROM account_spans a
+		        WHERE a.account_id = $8 AND a.conversation = ` + alias + `.session_id::text
+		          AND a.since < ` + alias + `.bucket + interval '1 hour' AND a.until > ` + alias + `.bucket))`
+}
+
 func (f UsageFilter) args() []any {
 	if f.empty() {
 		return []any{f.From.UTC(), f.To.UTC()}
@@ -79,11 +95,20 @@ func (f UsageFilter) mapArgs() []any {
 	if contours == nil {
 		contours = []string{}
 	}
-	return []any{f.From.UTC(), f.To.UTC(), contours, f.Group, f.Project, f.Outside, f.Session}
+	return []any{f.From.UTC(), f.To.UTC(), contours, f.Group, f.Project, f.Outside, f.Session, f.Account}
 }
 
 func (f UsageFilter) empty() bool {
-	return len(f.Contours) == 0 && f.Group == "" && f.Project == "" && !f.Outside && f.Session == ""
+	return len(f.Contours) == 0 && f.Group == "" && f.Project == "" && !f.Outside && f.Session == "" && f.Account == 0
+}
+
+// hours is the condition onAccount puts on the hours a filtered query reads,
+// none for a query of everything.
+func (f UsageFilter) hours(alias string) string {
+	if f.empty() {
+		return ""
+	}
+	return onAccount(alias)
 }
 
 func planEachTime(args []any) []any {
@@ -161,7 +186,7 @@ func (s *Store) UsageSummaryFor(ctx context.Context, f UsageFilter) (UsageSummar
 			       u.output_tokens, u.cache_read, u.cache_creation, u.cache_1h,
 			       u.cache_5m, u.thinking, u.latency_ms_sum, u.latency_ms_max
 			  FROM `+from+`
-			 WHERE u.bucket >= $1 AND u.bucket < $2
+			 WHERE u.bucket >= $1 AND u.bucket < $2`+f.hours("u")+`
 		)
 		SELECT coalesce(sum(u.answers), 0)::bigint,
 		       coalesce(sum(u.input_tokens), 0)::bigint,
@@ -193,7 +218,7 @@ func (s *Store) UsageSummaryFor(ctx context.Context, f UsageFilter) (UsageSummar
 	row = pool.QueryRow(ctx, head+`
 			SELECT u.session_id, u.agent, u.agent_kind
 			  FROM `+from+`
-			 WHERE u.bucket >= $1 AND u.bucket < $2
+			 WHERE u.bucket >= $1 AND u.bucket < $2`+f.hours("u")+`
 			 GROUP BY 1, 2, 3
 		)
 		SELECT count(DISTINCT session_id)::bigint,
@@ -222,7 +247,7 @@ func (s *Store) UsageSummaryFor(ctx context.Context, f UsageFilter) (UsageSummar
 		       coalesce(sum(e.api_errors), 0)::bigint,
 		       coalesce(sum(e.messages), 0)::bigint
 		  FROM `+events+`
-		 WHERE e.bucket >= $1 AND e.bucket < $2`, planEachTime(f.args())...)
+		 WHERE e.bucket >= $1 AND e.bucket < $2`+f.hours("e"), planEachTime(f.args())...)
 	if err := row.Scan(&out.Compacts, &out.Interrupts, &out.APIErrors, &out.Messages); err != nil {
 		return out, fmt.Errorf("session events: %w", Unavailable(err))
 	}
@@ -265,7 +290,7 @@ func (s *Store) UsageSeriesFor(ctx context.Context, f UsageFilter, step string) 
 	}
 	query := "SELECT " + bucket + ` AS at, ` + usageSums + `
 		  FROM ` + from + `
-		 WHERE u.bucket >= $1 AND u.bucket < $2
+		 WHERE u.bucket >= $1 AND u.bucket < $2` + f.hours("u") + `
 		 GROUP BY 1 ORDER BY 1`
 	if !f.empty() {
 		query = "WITH" + sessionCTE + " " + query
@@ -301,6 +326,16 @@ type UsageSlice struct {
 	Contour  string `json:"contour,omitempty"`
 	Outside  bool   `json:"outside,omitempty"`
 	Sessions int64  `json:"sessions"`
+	// Project is the key of the project row a conversation's row is of, in
+	// the breakdown by session; empty outside the map.
+	Project string `json:"project,omitempty"`
+	// Name, MovedTo and MovedAt are what the spans of an account say of a
+	// conversation's row under the account's filter: the session it ran under
+	// there, and the account the session runs on now where it went to another
+	// one, since when. See AccountSessions.
+	Name    string `json:"name,omitempty"`
+	MovedTo string `json:"movedTo,omitempty"`
+	MovedAt int64  `json:"movedAt,omitempty"`
 	UsageTotals
 }
 
@@ -342,7 +377,7 @@ func (s *Store) UsageBreakdownFor(ctx context.Context, f UsageFilter, by string,
 		per AS (
 			SELECT u.session_id,`+usageSumsAs+`
 			  FROM usage_1h u
-			 WHERE u.bucket >= $1 AND u.bucket < $2
+			 WHERE u.bucket >= $1 AND u.bucket < $2`+onAccount("u")+`
 			 GROUP BY 1
 		)
 		SELECT `+key+` AS k, min(`+label+`) AS name, min(sess.contour) AS contour,
@@ -351,11 +386,11 @@ func (s *Store) UsageBreakdownFor(ctx context.Context, f UsageFilter, by string,
 		       sum(per.cache_read)::bigint, sum(per.cache_creation)::bigint,
 		       sum(per.cache_1h)::bigint, sum(per.cache_5m)::bigint, sum(per.thinking)::bigint,
 		       sum(per.inbound)::bigint,
-		       count(*)::bigint
+		       count(*)::bigint, coalesce(min(sess.path), '')
 		  FROM per JOIN sess USING (session_id)
 		 GROUP BY 1
 		 ORDER BY sum(per.inbound) DESC, 1
-		 LIMIT $8`, planEachTime(append(f.mapArgs(), limit))...)
+		 LIMIT $9`, planEachTime(append(f.mapArgs(), limit))...)
 	if err != nil {
 		return nil, fmt.Errorf("usage breakdown: %w", Unavailable(err))
 	}
@@ -364,10 +399,14 @@ func (s *Store) UsageBreakdownFor(ctx context.Context, f UsageFilter, by string,
 	out := []UsageSlice{}
 	for rows.Next() {
 		var sl UsageSlice
+		var project string
 		if err := rows.Scan(&sl.Key, &sl.Label, &sl.Contour, &sl.Outside,
 			&sl.Answers, &sl.Input, &sl.Output, &sl.CacheRead, &sl.CacheCreation,
-			&sl.Cache1h, &sl.Cache5m, &sl.Thinking, &sl.Inbound, &sl.Sessions); err != nil {
+			&sl.Cache1h, &sl.Cache5m, &sl.Thinking, &sl.Inbound, &sl.Sessions, &project); err != nil {
 			return nil, fmt.Errorf("usage breakdown: %w", Unavailable(err))
+		}
+		if by == UsageBySession {
+			sl.Project = project
 		}
 		sl.fillHit()
 		out = append(out, sl)
@@ -412,7 +451,7 @@ func (s *Store) UsageModelsFor(ctx context.Context, f UsageFilter) ([]UsageModel
 	}
 	query := "SELECT u.model," + usageSums + `
 		  FROM ` + from + `
-		 WHERE u.bucket >= $1 AND u.bucket < $2
+		 WHERE u.bucket >= $1 AND u.bucket < $2` + f.hours("u") + `
 		 GROUP BY 1 ORDER BY sum(u.input_tokens + u.cache_read + u.cache_creation) DESC`
 	if !f.empty() {
 		query = "WITH" + sessionCTE + " " + query
@@ -471,7 +510,7 @@ func (s *Store) UsageToolsFor(ctx context.Context, f UsageFilter, limit int) (Us
 	}
 	query := `SELECT t.tool, sum(t.calls)::bigint, sum(t.errors)::bigint
 		  FROM ` + from + `
-		 WHERE t.bucket >= $1 AND t.bucket < $2
+		 WHERE t.bucket >= $1 AND t.bucket < $2` + f.hours("t") + `
 		 GROUP BY 1 ORDER BY 2 DESC, 1`
 	if !f.empty() {
 		query = "WITH" + sessionCTE + " " + query

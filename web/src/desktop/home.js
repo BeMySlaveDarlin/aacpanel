@@ -8,6 +8,7 @@ import { html } from "../html.js";
 import { Icon } from "../ui/icons.js";
 import { pct, plural, uptime } from "../format.js";
 import * as usage from "../data/usage.js";
+import { usageAccounts } from "../accounts.js";
 import { Orbits } from "./orbits/orbits.js";
 import { UsageLayer, nextStep } from "./usage/breakdown.js";
 import { Hours } from "./usage/hours.js";
@@ -72,18 +73,40 @@ function PeriodSwitch({ period, onPick }) {
     `;
 }
 
+// AccountSwitch narrows the four tiles to an account of claude, beside the
+// switch of the period: the hours each conversation ran on the account's
+// home. Absent where the map has no such accounts.
+function AccountSwitch({ accounts, account, onPick }) {
+    if (accounts.length === 0) return null;
+    return html`
+        <span class="uchips dkhmperiod dkhmaccount" role="group" aria-label="Account">
+            ${[{ id: 0, label: "any account" }, ...accounts].map((a) => html`
+                <button
+                    key=${a.id}
+                    class=${`uchip${a.id === account ? " on" : ""}`}
+                    type="button"
+                    aria-pressed=${a.id === account ? "true" : "false"}
+                    onClick=${() => onPick(a.id)}
+                >${a.label}</button>
+            `)}
+        </span>
+    `;
+}
+
 export function Home({ snapshot, tree, exec, wait, theme, onSection, onSession, onTerm }) {
     const h = (snapshot && snapshot.host) || {};
     const stacks = (tree && tree.stacks) || [];
 
     const [layer, setLayer] = useState(null);
     const [period, setPeriod] = useState(PERIOD);
+    const [account, setAccount] = useState(0);
+    const accounts = usageAccounts(snapshot);
     const scan = usage.useUsageScan();
     const today = usage.useUsageSummary(TODAY, scan.rounds);
     const todayHours = usage.useUsageSeries(TODAY, "hour", scan.rounds);
 
     const openBreakdown = (at, by, row) => {
-        const base = { by, label: by === usage.BY_SESSION ? "sessions" : "projects", filter: {} };
+        const base = { by, label: by === usage.BY_SESSION ? "sessions" : "projects", filter: { account } };
         const down = row ? nextStep(base, row) : null;
         setLayer({ kind: "breakdown", period: at, trail: down ? [base, down] : [base] });
     };
@@ -91,7 +114,7 @@ export function Home({ snapshot, tree, exec, wait, theme, onSection, onSession, 
     const openBucket = (range) => setLayer({
         kind: "breakdown",
         pinned: bucketLabel(range),
-        trail: [{ by: usage.BY_SESSION, label: "sessions", filter: { from: range.from, to: range.to } }],
+        trail: [{ by: usage.BY_SESSION, label: "sessions", filter: { from: range.from, to: range.to, account } }],
     });
 
     const stopped = tree ? tree.total - tree.running : 0;
@@ -149,33 +172,38 @@ export function Home({ snapshot, tree, exec, wait, theme, onSection, onSession, 
                         />
                     </div>
                 </div>
-                <${Group} name="Period" note="one switch for all four">
+                <${Group} name="Period" note=${accounts.length > 0 ? "the switches are for all four" : "one switch for all four"}>
                     <${PeriodSwitch} period=${period} onPick=${setPeriod} />
+                    <${AccountSwitch} accounts=${accounts} account=${account} onPick=${setAccount} />
                 <//>
                 <div class="dkhmgrid">
                     <${Hours}
                         period=${period}
+                        account=${account}
                         rounds=${scan.rounds}
                         scan=${scan}
                         onOpen=${(range) => (range ? openBucket(range) : openBreakdown(period, usage.BY_PROJECT, null))}
                     />
                     <${Projects}
                         period=${period}
+                        account=${account}
                         rounds=${scan.rounds}
                         scan=${scan}
                         onOpen=${(row) => openBreakdown(period, usage.BY_PROJECT, row)}
                     />
                     <${Models}
                         period=${period}
+                        account=${account}
                         rounds=${scan.rounds}
                         scan=${scan}
-                        onOpen=${() => setLayer({ kind: "models", period })}
+                        onOpen=${() => setLayer({ kind: "models", period, account })}
                     />
                     <${Tools}
                         period=${period}
+                        account=${account}
                         rounds=${scan.rounds}
                         scan=${scan}
-                        onOpen=${() => setLayer({ kind: "tools", period })}
+                        onOpen=${() => setLayer({ kind: "tools", period, account })}
                     />
                 </div>
             </div>

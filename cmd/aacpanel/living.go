@@ -68,9 +68,14 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 		parents[row.Name] = row.SessionID
 	}
 	live := make([]store.LivingSession, 0, len(snap.Sessions))
+	ids := contourIDsOf(profiles)
+	var onAccounts []store.AccountSeen
 	for _, row := range snap.Sessions {
 		if row.SessionID == "" {
 			continue
+		}
+		if id := ids.accountOf(row.ConfigDir); id != 0 {
+			onAccounts = append(onAccounts, store.AccountSeen{Conversation: row.SessionID, Session: row.Name, AccountID: id})
 		}
 		item := store.LivingSession{Conversation: row.SessionID, Session: row.Name, CWD: row.CWD, Contour: row.Profile,
 			ConfigDir: row.ConfigDir, Transport: row.Transport, Agent: row.Agent, Outside: row.Outside}
@@ -98,7 +103,11 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 		}
 		live = append(live, item)
 	}
-	return s.db.KeepLiving(ctx, hostID, snap.BootID, time.Unix(snap.At, 0), live)
+	at := time.Unix(snap.At, 0)
+	if err := s.db.KeepLiving(ctx, hostID, snap.BootID, at, live); err != nil {
+		return err
+	}
+	return s.db.KeepAccountSpans(ctx, at, at.Add(livingEvery), onAccounts)
 }
 
 func (s *Server) runLiving(ctx context.Context) {

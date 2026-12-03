@@ -1172,6 +1172,8 @@
 
     .dkhmgroup .dkhmperiod { margin-left: auto; align-self: center; }
 
+    .dkhmgroup .dkhmaccount { margin-left: .5rem; }
+
     .dkhmperiod .uchip { font-size: var(--t-sm); padding: .15rem .55rem; }
 
     /* Now: the graph two parts of three, the rest beside it. The row is as
@@ -2064,56 +2066,11 @@
     .uwgsub { margin: 0; font-size: var(--t-sm); color: var(--ink-dim); }
     .uwgsub.crit { color: var(--crit); }
 
-    .uwgblank {
-        margin: auto;
-        padding: 0 .3rem;
-        text-align: center;
-        font-size: var(--t-sm);
-        color: var(--ink-faint);
-    }
-
-    .uwgblank.crit { color: var(--crit); }
-    .uwgblank.warn { color: var(--warn); }
-
     .uwgfirst { margin: auto; display: flex; flex-direction: column; align-items: center; gap: .35rem; text-align: center; }
 
     .uwgfirst .btn { padding: .3rem .7rem; font-size: var(--t-sm); }
 
 .uwg .chart.spark { --chart-h: 30; flex: none; }
-
-.usharebar {
-        flex: none;
-        height: 8px;
-        border-radius: var(--r-pill);
-        background: rgba(var(--tint), .12);
-        overflow: hidden;
-    }
-
-    .usharebar.empty { opacity: .5; }
-
-    .uleg {
-        margin: .3rem 0 0;
-        padding: 0;
-        list-style: none;
-        display: flex;
-        flex-wrap: wrap;
-        gap: .2rem .8rem;
-        font-size: var(--t-xs);
-    }
-
-    .uleg li { display: flex; align-items: center; gap: .3rem; min-width: 0; }
-
-    .uleg i, .useglead {
-        flex: none;
-        width: .55rem;
-        height: .55rem;
-        border-radius: 1px;
-        display: inline-block;
-    }
-
-    .ulegname { min-width: 0; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-dim); }
-
-    .ulegval { flex: none; font-weight: 600; }
 
     .useg { display: flex; flex-direction: column; }
 
@@ -2128,46 +2085,6 @@
 .uslist { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 
     .uslist.wide { max-width: 66rem; }
-
-    .usrow {
-        display: block;
-        width: 100%;
-        padding: .22rem 0;
-        border: 0;
-        background: none;
-        color: inherit;
-        font: inherit;
-        text-align: left;
-    }
-
-    .usrow.open { cursor: pointer; }
-
-    .usrow.open:hover { background: var(--glass); }
-
-    .usrline { display: flex; align-items: baseline; gap: .4rem; min-width: 0; }
-
-    .usrname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-sm); }
-
-    .usrsub { flex: none; font-size: var(--t-xs); color: var(--ink-faint); }
-
-    .usrsub .crit { color: var(--crit); }
-
-    .usrval { flex: none; margin-left: auto; font-size: var(--t-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
-
-    .usrbar {
-        display: block;
-        height: 3px;
-        margin-top: .15rem;
-        border-radius: var(--r-pill);
-        background: rgba(var(--tint), .1);
-        overflow: hidden;
-    }
-
-    .usrbar i { display: block; height: 100%; background: var(--accent); }
-
-    .usrbar i.warn { background: var(--warn); }
-    .usrbar i.crit { background: var(--crit); }
-    .usrbar i.dim { background: var(--ink-faint); }
 
 .uchips { display: flex; gap: .2rem; }
 
