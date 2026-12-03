@@ -76,6 +76,17 @@ var journals = map[string][]string{
 	"codex": {"session_index.jsonl", "history.jsonl"},
 }
 
+// startDirs are the directories an agent makes in its configuration
+// directory at the start of every run of it — a session, and the probe of
+// the limits the executor starts on an account — and shares between the
+// accounts. shared/ has each before, empty if need be, so every home links
+// it: a run on a home without the link makes a directory of the account's
+// own, and the home is out of line with shared/ until a guard brings it
+// back. claude keeps there the keys its sessions message each other by.
+var startDirs = map[string][]string{
+	"claude": {"sessions"},
+}
+
 // merged are the journals two copies of which are two halves, not two
 // versions of a file: the guard merges them line by line, where keeping one
 // would lose what the other account wrote. codex trims history.jsonl to its
@@ -219,8 +230,9 @@ func (a Agent) Adopt(account string) (moved []string, r Result, err error) {
 // home again. The agent has no other account: their sign-ins would be lost
 // with their homes. An entry of the home that is neither the account's own
 // nor a link to shared/ stops the release, and the home stays. A journal
-// shared/ holds empty goes with the home: the guard seeded it for the links,
-// and it holds no line of anybody's.
+// shared/ holds empty goes with the home, and so does an empty start
+// directory: the guard seeded them for the links, and they hold nothing of
+// anybody's.
 func (a Agent) Release(account string) (returned []string, err error) {
 	if err := Name(account); err != nil {
 		return nil, err
@@ -270,6 +282,14 @@ func (a Agent) Release(account string) (returned []string, err error) {
 		at := filepath.Join(a.Shared(), name)
 		if info, err := os.Lstat(at); err == nil && info.Mode().IsRegular() && info.Size() == 0 {
 			if err := os.Remove(at); err != nil {
+				return returned, err
+			}
+		}
+	}
+	for _, name := range startDirs[a.Name] {
+		at := filepath.Join(a.Shared(), name)
+		if info, err := os.Lstat(at); err == nil && info.IsDir() {
+			if err := os.Remove(at); err != nil && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) {
 				return returned, err
 			}
 		}
@@ -572,12 +592,12 @@ func (a Agent) journal(rel string) bool { return slices.Contains(journals[a.Name
 // merges tells whether two copies of the path of a home merge line by line.
 func (a Agent) merges(rel string) bool { return slices.Contains(merged[a.Name], rel) }
 
-// seed gives shared/ the journals of the agent it lacks, empty, for the
-// shadow to link them (see journals). A home that holds a copy of its own
-// brings it into shared/ instead, as the guard brings any. Seeded are the
-// names shared/ gets, or would get.
+// seed gives shared/ the journals and the start directories of the agent it
+// lacks, empty, for the shadow to link them (see journals and startDirs). A
+// home that holds a copy of its own brings it into shared/ instead, as the
+// guard brings any. Seeded are the names shared/ gets, or would get.
 func (a Agent) seed(home string, apply bool) (seeded []string, err error) {
-	for _, name := range journals[a.Name] {
+	for _, name := range slices.Concat(journals[a.Name], startDirs[a.Name]) {
 		common := filepath.Join(a.Shared(), name)
 		if _, err := os.Lstat(common); err == nil {
 			continue
@@ -591,6 +611,12 @@ func (a Agent) seed(home string, apply bool) (seeded []string, err error) {
 		}
 		seeded = append(seeded, name)
 		if !apply {
+			continue
+		}
+		if slices.Contains(startDirs[a.Name], name) {
+			if err := os.Mkdir(common, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+				return seeded, err
+			}
 			continue
 		}
 		f, err := os.OpenFile(common, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)

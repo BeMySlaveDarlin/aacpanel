@@ -360,6 +360,28 @@ func TestContourApplyWithNobodyToAskTakesTheAccountByFlagOrYes(t *testing.T) {
 	}
 }
 
+// claude makes sessions/ in the home of the account at the start of any run
+// on it, and the executor the move restarts probes the account's limits with
+// one at once: the home stays in line with shared/ after it, as verify
+// checks, though the home moved had no sessions/ of its own.
+func TestARunOfClaudeAfterTheMoveKeepsTheHomeInLine(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Answers = map[string]string{"--account": "work"}
+	if said, err := g.contour("apply", "~/.claude-work"); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	// What claude does at its start, with the home as its CLAUDE_CONFIG_DIR.
+	key := filepath.Join(g.agent("claude").Account("work"), "sessions", "13305.1b6e.key")
+	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	g.write(key, `{"peerToken":"t"}`, 0o600)
+	said, _ := g.contour("verify", "~/.claude-work")
+	if !slices.Contains(said, "✓ the home of account work is in line with shared/") {
+		t.Errorf("verify after a run of claude on the home:\n%s", strings.Join(said, "\n"))
+	}
+}
+
 func TestContourApplyMovesClaudesHome(t *testing.T) {
 	g := newContourRig(t)
 	transcript := g.read(filepath.Join(g.claude, g.transcript))

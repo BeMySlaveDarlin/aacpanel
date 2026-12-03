@@ -160,7 +160,7 @@ func TestANewAccountLinksAllShared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"CLAUDE.md", "history.jsonl", "plugins", "projects", "settings.json"}
+	want := []string{"CLAUDE.md", "history.jsonl", "plugins", "projects", "sessions", "settings.json"}
 	if !slices.Equal(r.Linked, want) || len(r.Unlinked)+len(r.Returned)+len(r.Detached)+len(r.Foreign) > 0 {
 		t.Errorf("making the account did %+v, want %q linked", r, want)
 	}
@@ -576,7 +576,7 @@ func TestAHomeIsAdoptedAndReleased(t *testing.T) {
 	if !slices.Equal(moved, mine) {
 		t.Errorf("the account took %v, want %v", moved, mine)
 	}
-	if want := []string{"CLAUDE.md", "history.jsonl", "plugins", "projects", "settings.json"}; !slices.Equal(r.Linked, want) {
+	if want := []string{"CLAUDE.md", "history.jsonl", "plugins", "projects", "sessions", "settings.json"}; !slices.Equal(r.Linked, want) {
 		t.Errorf("the home links %v, want %v", r.Linked, want)
 	}
 	if got := names(t, a.Shared()); slices.ContainsFunc(got, a.Owns) {
@@ -1179,6 +1179,45 @@ func TestJournalsAreLinkedBeforeTheDaemon(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(a.Shared(), history)); got != "typed\n" || !linked(t, a, "one", history) {
 		t.Errorf("shared/%s is %q", history, got)
+	}
+}
+
+// TestARunOfClaudeWritesThroughTheLinkOfSessions: claude makes sessions/ in
+// its configuration directory at the start of every run of it and keeps the
+// key its sessions message each other by there. shared/ has the directory
+// before any home is made, so the run writes through the link and the home
+// stays in line with shared/; once the key is gone, the release takes the
+// empty directory along and gives the home back as it was.
+func TestARunOfClaudeWritesThroughTheLinkOfSessions(t *testing.T) {
+	_, a := contour(t, "claude")
+	r, err := a.Make("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(r.Linked, "sessions") || !linked(t, a, "one", "sessions") {
+		t.Fatalf("a new home does not link sessions/: %+v", r)
+	}
+	// What claude does at its start, with the home as its CLAUDE_CONFIG_DIR.
+	key := filepath.Join(a.Account("one"), "sessions", "4242.5e1f.key")
+	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, key, `{"peerToken":"t"}`, older)
+	look, err := a.Look("one")
+	if err != nil || !look.Clean() {
+		t.Errorf("a run of claude put the home out of line: %+v, %v", look, err)
+	}
+	if read(t, filepath.Join(a.Shared(), "sessions", "4242.5e1f.key")) == "" {
+		t.Error("the key of the run is not in shared/sessions")
+	}
+	if err := os.Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Release("one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(a.Shared(), "sessions")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the empty sessions/ the guard seeded stayed after the release: %v", err)
 	}
 }
 
