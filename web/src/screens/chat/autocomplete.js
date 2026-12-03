@@ -17,16 +17,20 @@ export function completionAt(text, start, end = start) {
     return { kind: match[1], query: match[2].toLowerCase(), from, to: start + tail.length };
 }
 
+// nameHints ranks the names a mention can take, the session's own contour
+// first. A session is of a contour by the contour the service names for it,
+// whatever home it runs on: the contour's own directory, or the home of one of
+// its accounts, which no contour's directory is.
 function nameHints(query, profiles, sessions, live) {
     const rows = [];
-    const ownContour = live?.configDir && (profiles || []).find((contour) => contour.configDir === live.configDir);
+    const ownContour = live?.contour && (profiles || []).find((contour) => contour.id === live.contour);
     const add = (label, tag, own) => {
         if (!label) return;
         const score = fuzzyScore(query, label);
         if (score !== null) rows.push({ label, tag, own, score, value: `${label} ` });
     };
     for (const session of sessions) {
-        add(shownName(session), `session · ${agentName(session)}`, Boolean(ownContour && session.configDir === ownContour.configDir));
+        add(shownName(session), `session · ${agentName(session)}`, Boolean(ownContour && session.contour === ownContour.id));
     }
     for (const contour of profiles || []) {
         const own = contour === ownContour;

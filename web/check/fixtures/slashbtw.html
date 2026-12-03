@@ -280,21 +280,24 @@ window.done = (async () => {
     out.fallbackMaps = log.maps;
     out.fallbackNames = rows();
 
-    const ownDir = "/cfg/second";
+    // The shapes of the snapshot: the map names no directory of a contour, and
+    // a session names the contour of the map the service found it of — on the
+    // contour's own directory or on the home of one of its accounts.
+    const own = 2;
     const fuzzyProfiles = [
-        { id: 1, profile: "evr", configDir: "/cfg/first", groups: [{ name: "evr-group", projects: [{ id: 8, name: "evr-project" }] }] },
-        { id: 2, profile: "Evirma", configDir: ownDir, groups: [
+        { id: 1, profile: "evr", groups: [{ name: "evr-group", projects: [{ id: 8, name: "evr-project" }] }] },
+        { id: own, profile: "Evirma", accounts: [{ id: 5, agent: "claude", name: "ev1" }], groups: [
             { name: "Evening review", projects: [{ id: 9, name: "Every road" }] },
             { name: "\u0410\u043b\u0433\u043e", projects: [] },
         ] },
     ];
     const fuzzySessions = [
-        { session: "term", configDir: ownDir, project: null },
-        { session: "evr-session", configDir: "/cfg/first" },
-        { session: "evergreen-thread", title: "Evergreen", agent: "codex", configDir: ownDir, codexHome: "/codex/second" },
-        { session: "River", configDir: ownDir },
+        { session: "term", contour: own, project: null },
+        { session: "evr-session", contour: 1 },
+        { session: "evergreen-thread", title: "Evergreen", agent: "codex", contour: own, codexHome: "/codex/second" },
+        { session: "River", contour: own, accountId: 5 },
         ...["rnk", "rnk-tail", "Z rnk", "Raven knot", "Aranok", "aacpanel", "\u0410\u0431\u0412\u0433", "\u0410\u0431\u0432\u0433"]
-            .map((session) => ({ session, configDir: ownDir })),
+            .map((session) => ({ session, contour: own, accountId: 5 })),
     ];
     setProfileMap(fuzzyProfiles);
     setLiveSessions(fuzzySessions);
@@ -311,7 +314,7 @@ window.done = (async () => {
     await type("@");
     out.emptyNames = rows();
 
-    // Codex's configDir identifies its contour too, independently of codexHome.
+    // A codex thread is of the contour the service names too, whatever its codexHome.
     setLiveSessions(fuzzySessions.map((s) => s.session === "term" ? { ...s, agent: "codex", codexHome: "/codex/second" } : s));
     await type("@evr");
     out.codexNames = rows();
