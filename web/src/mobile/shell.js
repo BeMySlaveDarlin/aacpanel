@@ -19,6 +19,7 @@ import { useTermAvailable } from "../screens/chat/term.js";
 import { Devices } from "../screens/devices.js";
 import { Usage } from "../screens/usage.js";
 import { Accounts } from "../screens/accounts.js";
+import { accountsOn } from "../accounts.js";
 import { Profiles } from "../screens/profiles.js";
 import { Journal } from "../screens/journal.js";
 import { Briefs } from "../screens/briefs.js";
@@ -52,6 +53,11 @@ export function MobileShell({
     // column; any other way to the page opens it on none.
     const [accountAt, setAccountAt] = useState(0);
     useEffect(() => { if (page !== "accounts") setAccountAt(0); }, [page]);
+    // A root that leaves the layout of accounts takes their page with it: no
+    // door to it is left, and it would stay on accounts the root no longer
+    // holds.
+    const withAccounts = accountsOn(snapshot);
+    useEffect(() => { if (!withAccounts) setPage((cur) => (cur === "accounts" ? null : cur)); }, [withAccounts]);
     const openAccount = useCallback((id) => {
         setAccountAt(id);
         setPage("accounts");

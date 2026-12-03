@@ -46,8 +46,8 @@ type accountLimitsShot struct {
 		Head              string
 		Pct, Notes, Lines []string
 	}
-	Opened                                string
-	Footer, Closed                        bool
+	Opened, Before0                       string
+	Footer, Closed, Left0                 bool
 	FootContour, ChipOpened, ChipSwitched string
 	AwaySection                           []string
 	FromAway                              struct {
@@ -145,6 +145,9 @@ func TestTheAccountColumnsOfAContour(t *testing.T) {
 	if got.Opened != "Claude · evirma-1" {
 		t.Errorf("the bubble of evirma-1 opened the card of %q in the page of the accounts", got.Opened)
 	}
+	if got.Left0 {
+		t.Error("the page of the accounts stays open on a root that left their layout, with no door back to it")
+	}
 
 	if len(got.PersonalColumns) == 0 || got.Personal1 == "" || got.Personal1 != got.PersonalBare ||
 		strings.Contains(got.Personal1, "evirma") {
@@ -185,6 +188,9 @@ func TestTheAccountChipsOfTheStatusLine(t *testing.T) {
 
 	if got.ChipOpened != "Claude · evirma-2" || got.ChipSwitched != "Claude · evirma-1" {
 		t.Errorf("the chip of evirma-2 opened %q, then the chip of evirma-1 %q", got.ChipOpened, got.ChipSwitched)
+	}
+	if got.Before0 != "Claude · evirma-1" || got.Left0 {
+		t.Errorf("the panel of the accounts, open on %q, stays open on a root that left their layout: %v", got.Before0, got.Left0)
 	}
 	if !got.Closed || !slices.Equal(got.AwaySection, []string{"Containers"}) ||
 		!slices.Equal(got.FromAway.Section, []string{"Sessions"}) || got.FromAway.Opened != "Codex · evirma" {

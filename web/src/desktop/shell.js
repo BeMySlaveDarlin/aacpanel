@@ -263,6 +263,11 @@ export function DesktopShell({
     // no such panel; a panel opened otherwise opens on no account.
     const [accountAt, setAccountAt] = useState(null);
     useEffect(() => { if (panel !== "accounts") setAccountAt(null); }, [panel]);
+    // A root that leaves the layout of accounts takes their panel with it:
+    // the stripe no longer offers it, and it would stay on accounts the root
+    // no longer holds.
+    const withAccounts = accountsOn(snapshot);
+    useEffect(() => { if (!withAccounts) setPanel((cur) => (cur === "accounts" ? null : cur)); }, [withAccounts]);
     const openAccount = useCallback((id) => {
         if (!(PANELS[section] || []).some((p) => p.id === "accounts")) goSection("sessions");
         setPanel("accounts");

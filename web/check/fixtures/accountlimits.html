@@ -145,6 +145,13 @@ const mount = async (snapshot, contour) => {
     await until(() => document.querySelector(".sc"));
     await quiet();
 };
+// relayout hands the shell standing a snapshot of a root of another layout,
+// keeping all it holds.
+const relayout = async (snapshot) => {
+    setLayout(snapshot);
+    render(h(ToastHost, null, h(GateHost, null, h(desk ? DesktopShell : MobileShell, props(snapshot)))), root);
+    await quiet();
+};
 // labels are what the cards in scope say of whose subscription they spend:
 // an account with the dot of its forecast, or the pill of a contour.
 const labels = (scope) => all(".sc", scope).map((card) => {
@@ -198,6 +205,9 @@ async function phone(out) {
     await press(bubble.querySelector(".btn"));
     const card = await until(() => document.querySelector('.sheet.on[aria-label="account"] .accard'));
     out.opened = text(card && card.querySelector(".acname"));
+    // A root that leaves the layout of accounts takes their page with it.
+    await relayout(scene(0));
+    out.left0 = Boolean(document.querySelector(".acpage") || document.querySelector('.sheet.on[aria-label="account"]'));
 
     await mount(scene(1, true), "Evirma");
     out.personalBare = plate(all(".pfpage")[0]);
@@ -257,6 +267,13 @@ async function wide(out) {
     await mount(scene(0), "Evirma");
     out.evirma0 = foot();
     out.labels0 = labels(document.querySelector(".dkcolumn"));
+
+    // A root that leaves the layout of accounts takes their panel with it.
+    await mount(scene(1), "Evirma");
+    await press(chip("Claude · evirma-1"));
+    out.before0 = await until(opened) || opened();
+    await relayout(scene(0));
+    out.left0 = Boolean(document.querySelector(".dkright"));
 }
 
 window.done = (async () => {
