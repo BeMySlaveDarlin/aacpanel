@@ -10,6 +10,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/codex"
 	"aacpanel/internal/codex/codextest"
+	"aacpanel/internal/contourhome"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/install"
 )
@@ -20,11 +21,19 @@ import (
 // once, the busy one when its turn is over. A restart pending is said by the
 // home, its contour and its account, apart from the other account's, and the
 // old releases go once no daemon of the directory may still need them.
+//
+// The panel's hooks the accounts read through shared/ are asked of the
+// daemon of each home it restarts, by the path of the home, as those of a
+// home the host lists: a hook the daemon of one account does not trust turns
+// the update red for that home and keeps the releases of shared/.
 func TestACodexUpdateInstallsOnceForTheAccountsOfAContour(t *testing.T) {
 	e := New(nil, "")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	// The host's own contours must not wire shared/ from the machine's
+	// settings as the accounts are made: the test wires it below.
+	t.Setenv(registry.HomeEnv, filepath.Join(os.Getenv("HOME"), ".claude"))
 	root, _ := panelRoot(t, "1")
 	release := func(dir string, versions ...string) {
 		t.Helper()
@@ -35,16 +44,34 @@ func TestACodexUpdateInstallsOnceForTheAccountsOfAContour(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// listing is what codex's hooks/list says of the hooks a home reads,
+	// keyed by the path the home reads hooks.json at.
+	listing := func(home, trust string) map[string]any {
+		return map[string]any{"cwd": home, "hooks": []any{map[string]any{
+			"key": filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0", "command": panelTools + " hook ask-hook",
+			"handlerType": "command", "enabled": true, "trustStatus": trust}}}
+	}
+	checked := func(name string) string {
+		return "hooks/list " + name + " — the installed panel hooks are present, trusted and enabled"
+	}
 	shared := filepath.Join(root, "contours", "work", "codex", "shared", "packages", "app-server-daemon")
 	release(shared, "0.9.0", "1.0.0")
+	one := filepath.Join(root, "contours", "work", "codex", "accounts", "one")
+	two := filepath.Join(root, "contours", "work", "codex", "accounts", "two")
+	agent, err := contourhome.Of(root, "work", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := install.WireShared(agent, []string{one, two}, install.Wiring{Exec: panelTools, Kit: []string{"relay"}}); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"one", "two"} {
 		mustExecute(t, e, accountRequest(action.AccountMake, "work", "codex", name))
 	}
-	one := filepath.Join(root, "contours", "work", "codex", "accounts", "one")
-	two := filepath.Join(root, "contours", "work", "codex", "accounts", "two")
 	idle, busy := codextest.New(t), codextest.New(t)
 	for home, daemon := range map[string]*codextest.Server{one: idle, two: busy} {
 		daemon.Agent("codex/1.0.0")
+		daemon.Hooks(listing(home, "trusted"))
 		serve(t, daemon, home)
 		putUpdateFile(t, filepath.Join(home, "running-version"), "1.0.0", 0o600)
 	}
@@ -61,9 +88,7 @@ func TestACodexUpdateInstallsOnceForTheAccountsOfAContour(t *testing.T) {
 		t.Fatal(err)
 	}
 	putUpdateFile(t, hooksPath, string(hooks), 0o600)
-	hooksProgram := codextest.HooksProgram(t, map[string]any{"cwd": personal, "hooks": []any{map[string]any{
-		"key": hooksPath + ":pre_tool_use:0:0", "command": panelTools + " hook ask-hook", "handlerType": "command",
-		"enabled": true, "trustStatus": "trusted"}}})
+	hooksProgram := codextest.HooksProgram(t, listing(personal, "trusted"))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	e.codex = codex.Start(ctx, registry.CodexHomes(), nil)
@@ -150,6 +175,10 @@ func TestACodexUpdateInstallsOnceForTheAccountsOfAContour(t *testing.T) {
 	if got := kept(); len(got) != 3 {
 		t.Errorf("the releases a busy daemon may still need went: %v", got)
 	}
+	if !strings.Contains(state.Detail, checked("work/one")) || len(idle.Calls("hooks/list")) != 1 {
+		t.Errorf("the hooks of the restarted account were not asked of its daemon (%d calls):\n%s",
+			len(idle.Calls("hooks/list")), state.Detail)
+	}
 
 	busy.Set(codexThread, "idle")
 	waitFor(t, "the idle status to reach the link", func() bool {
@@ -167,5 +196,26 @@ func TestACodexUpdateInstallsOnceForTheAccountsOfAContour(t *testing.T) {
 	}
 	if got := kept(); len(got) != 2 || got[0] != "1.0.0" || got[1] != "9.9.9" {
 		t.Errorf("the releases kept in shared/ are %v", got)
+	}
+	state = readProgram("codex")
+	if !strings.Contains(state.Detail, checked("work/one")) || !strings.Contains(state.Detail, checked("work/two")) ||
+		len(busy.Calls("hooks/list")) != 1 {
+		t.Errorf("the hooks of both accounts were not checked once the busy one restarted (%d calls of its daemon):\n%s",
+			len(busy.Calls("hooks/list")), state.Detail)
+	}
+
+	idle.Hooks(listing(one, "untrusted"))
+	channel.latest.Store("9.9.10")
+	_, err = e.Execute(t.Context(), req(action.CodexUpdate, "host"))
+	if err == nil || !strings.Contains(err.Error(), "codex hooks of work/one") || !strings.Contains(err.Error(), "does not trust hook") {
+		t.Errorf("a hook the daemon of an account does not trust left the update green: %v", err)
+	}
+	state = readProgram("codex")
+	if state.Verdict != "failed" || !strings.Contains(state.Detail, "!! hooks/list work/one") ||
+		!strings.Contains(state.Detail, checked("work/two")) {
+		t.Errorf("the update with one account's hook untrusted said %s:\n%s", state.Verdict, state.Detail)
+	}
+	if got := kept(); len(got) != 3 {
+		t.Errorf("the releases of shared/ went past a red hook check of an account: %v", got)
 	}
 }

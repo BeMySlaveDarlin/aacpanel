@@ -34,7 +34,13 @@ func CheckHooks(ctx context.Context, program, home string, want []HookCheck) (so
 		}
 		source = "asked a codex app-server started for the check"
 	} else {
-		c, err = dial(ctx, SocketPath(home), func(message) {})
+		// Dialled where it really lies, as the link dials it: the address of
+		// a unix socket holds 108 bytes, and the home of an account of a
+		// working contour lies deep enough in the tree to pass them.
+		var socket string
+		if socket, err = filepath.EvalSymlinks(SocketPath(home)); err == nil {
+			c, err = dial(ctx, socket, func(message) {})
+		}
 		source = "asked the running daemon"
 	}
 	defer func() {

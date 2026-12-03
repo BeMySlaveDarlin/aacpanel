@@ -339,11 +339,9 @@ func (e *Executor) updateCodex(ctx context.Context) (string, error) {
 				continue
 			}
 		}
-		// The installer wires the panel's hooks into the homes the host
-		// lists; a home of an account has none of its wiring to check.
-		if home.Account != "" {
-			continue
-		}
+		// The home of an account reads the hooks of its contour's shared/
+		// through a link, and codex keys their trust by the path it reads
+		// them at: each home is asked by its own path, never shared/ once.
 		hooks, err := os.ReadFile(filepath.Join(home.Dir, "hooks.json"))
 		if err == nil {
 			_, err = install.CheckCodexHooks(ctx, program, home.Dir, hooks)
