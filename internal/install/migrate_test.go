@@ -270,6 +270,32 @@ func TestMigrateVerifyFindsAPieceMovedByHand(t *testing.T) {
 	}
 }
 
+// A machine without TLS has no lego to move. Every run makes the directory
+// of each piece of the layout, lego's too, and an empty one at the new place
+// moves nothing: verify holds, with lego not on the machine.
+func TestMigrateVerifyHoldsWithoutTLS(t *testing.T) {
+	g := newMoveRig(t)
+	for _, p := range []string{g.from.thing(thingTLS).Path, g.from.thing(thingLego).Path, filepath.Join(g.in.userUnitDir(), tlsService)} {
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.write(g.in.dotEnvPath(), "AACP_SECRET=s3cr3t\nAACP_DB_PASSWORD=db-pass\nAACP_STATE_DIR="+g.state+"\n", 0o600)
+	if said, err := g.migrate("apply"); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if err := os.MkdirAll(g.to.thing(thingLego).Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	said, err := g.migrate("verify")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if !slices.Contains(said, "· lego: not on this machine: nothing to move") {
+		t.Errorf("verify said:\n%s", strings.Join(said, "\n"))
+	}
+}
+
 func TestMigrateRollbackGivesEveryByteBack(t *testing.T) {
 	g := newMoveRig(t)
 	before := g.snapshot()

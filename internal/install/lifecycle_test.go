@@ -781,6 +781,26 @@ func TestNewKeysAreTheTemplatesNewOnes(t *testing.T) {
 	}
 }
 
+// An update before migrate finds the key of the place of the configuration
+// new in the template: migrate writes it with the move, so the update does
+// not offer it as a setting.
+func TestAnUpdateOffersNoKeyMigrateOwns(t *testing.T) {
+	g := newRig(t)
+	g.in.UpdatedFrom = "abc"
+	g.says([]string{"docker", "compose", "config", "--images", "socket-proxy", "aacpanel-db"}, "postgres:18-alpine\n")
+	g.says([]string{"docker", "image", "inspect", "--format", "{{.Id}}", "postgres:18-alpine"}, "sha256:db")
+	g.says([]string{"docker", "compose", "pull", "socket-proxy", "aacpanel-db"}, "")
+	g.says([]string{"git", "-C", g.clone, "show", "abc:.env.example"}, "AACP_SECRET=\n")
+	g.says([]string{"git", "-C", g.clone, "show", "HEAD:.env.example"}, "AACP_SECRET=\n#AACP_NEW_ONE=\n#"+HostCfgDirEnv+"=/home/user/.aacpanel/config/host\n")
+	if err := g.do(g.in.updateStep()); err != nil {
+		t.Fatal(err)
+	}
+	want := "New settings in .env.example since the last install: AACP_NEW_ONE."
+	if !slices.ContainsFunc(g.r.Reminders(), func(l string) bool { return strings.HasPrefix(l, want) }) {
+		t.Errorf("the update reminds of %q, want %q", g.r.Reminders(), want)
+	}
+}
+
 // ---- the report ----
 
 func TestTheReportSaysWhatChangedAndWhatStayed(t *testing.T) {

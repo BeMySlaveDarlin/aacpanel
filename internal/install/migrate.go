@@ -74,10 +74,26 @@ func (in *Install) migrateSkip(m layoutMove) string {
 			return "lego keeps its own directory " + in.short(own) + ": it stays, and what names it is left as it is"
 		}
 	}
-	if !there(m.From) && !there(m.To) {
+	// The layout makes the directory of every piece, so a run of the
+	// installer on the new layout leaves an empty one where nothing came:
+	// lego's on a machine without TLS.
+	if !there(m.From) && emptyOrNone(m.To) {
 		return "not on this machine: nothing to move"
 	}
 	return ""
+}
+
+// emptyOrNone tells whether nothing is at p, or an empty directory.
+func emptyOrNone(p string) bool {
+	st, err := os.Lstat(p)
+	if err != nil {
+		return true
+	}
+	if !st.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(p)
+	return err == nil && len(entries) == 0
 }
 
 // legoState is the directory the TLS answers give lego, wherever they are.

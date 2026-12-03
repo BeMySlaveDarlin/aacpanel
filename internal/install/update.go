@@ -128,6 +128,23 @@ func NewKeys(r *Run, clone, from string, env map[string]string) []string {
 	return out
 }
 
+// newKeys are the keys NewKeys finds for this update, but those that name a
+// place of the panel's configuration: the installer writes them with the
+// layout, and migrate with the move, so none is a setting for the person.
+func (in *Install) newKeys(r *Run, env map[string]string) []string {
+	owned := map[string]bool{}
+	for _, l := range []panelLayout{in.layoutAt(0), in.layoutAt(1)} {
+		for _, t := range l.Things {
+			for _, ref := range t.Refs {
+				if ref.Kind == refEnvKey && ref.Target == dotEnvTarget {
+					owned[ref.Key] = true
+				}
+			}
+		}
+	}
+	return slices.DeleteFunc(NewKeys(r, in.clone(), in.UpdatedFrom, env), func(k string) bool { return owned[k] })
+}
+
 // updateStep is the first step of an update: the images of the stack that
 // are pulled rather than built, fresh from their registries, and what the
 // new tree asks of the person.
@@ -166,7 +183,7 @@ func (in *Install) updateStep() *Step {
 			r.Say(Pass, "pulled: "+strings.Join(services, ", "))
 			if in.UpdatedFrom != "" {
 				_, env, _ := in.readEnv(r)
-				if keys := NewKeys(r, in.clone(), in.UpdatedFrom, env); len(keys) > 0 {
+				if keys := in.newKeys(r, env); len(keys) > 0 {
 					r.Remind("New settings in .env.example since the last install: " + strings.Join(keys, ", ") +
 						". They are optional; the file says what each does.")
 				}

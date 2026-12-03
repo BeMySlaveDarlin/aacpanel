@@ -39,6 +39,7 @@ func TestTheCommandLine(t *testing.T) {
 		{[]string{"contour", "apply", "--plain"}, never, 2, "takes the home of one contour"},
 		{[]string{"contour", "apply", "~/.claude-work", "~/.codex-work"}, never, 2, "takes the home of one contour"},
 		{[]string{"contour", "plan", "-h"}, never, 0, "-account"},
+		{[]string{"migrate", "apply", "-h"}, never, 0, "-yes"},
 		{[]string{"demo", "-h"}, never, 0, "-speed"},
 		{[]string{"demo", "--speed", "0"}, never, 2, "--speed takes a number above zero"},
 		{[]string{"demo", "--fail", "tailscale"}, never, 2, `--fail takes a step of the demo — layout, hostenv, root,`},

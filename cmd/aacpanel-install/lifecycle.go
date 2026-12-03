@@ -285,6 +285,9 @@ func runMigrate(args []string, e env) int {
 	action := args[0]
 	fs := flag.NewFlagSet("aacpanel-install migrate "+action, flag.ContinueOnError)
 	plain := fs.Bool("plain", false, "plain lines, no colour and no questions")
+	// Taken as every other command of the installer takes it, so a line
+	// written for them runs here too.
+	yes := fs.Bool("yes", false, "take the suggested answer of every question no flag answers")
 	if status, ok := parse(fs, args[1:], e); !ok {
 		return status
 	}
@@ -308,7 +311,7 @@ func runMigrate(args []string, e env) int {
 			if r.Journal, err = install.OpenJournal(dir, "migrate", time.Now()); err != nil {
 				return nil, nil, err
 			}
-			r.Again = "./install.sh migrate " + action
+			r.Again, r.Yes = "./install.sh migrate "+action, *yes
 			return r, steps, nil
 		}})
 }
