@@ -298,7 +298,8 @@ func TestAgyPollRunsAgyOffTheDesktop(t *testing.T) {
 		t.Fatal(err)
 	}
 	unit := string(raw)
-	for _, want := range []string{"--property=KillMode=control-group\n", "--property=RuntimeMaxSec=90s\n", "\n" + AgyUsageFlag + "\n"} {
+	for _, want := range []string{"--property=KillMode=control-group\n", "--property=RuntimeMaxSec=90s\n", "--property=LogLevelMax=notice\n",
+		"\n" + AgyUsageFlag + "\n"} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("the unit is missing %q", strings.TrimSpace(want))
 		}

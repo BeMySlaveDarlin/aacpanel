@@ -159,7 +159,11 @@ func launchArgs(env []string, bin, mode, cores string, held hostcfg.Ceilings, ta
 	args = append(args, inSlice(held, tasks)...)
 	args = append(args, affinity(cores)...)
 	if limit, ok := oneOff[mode]; ok {
-		args = append(args, "--property=RuntimeMaxSec="+limit)
+		// A one-off comes again and again — the poll of agy's quota as long
+		// as the executor runs —, and systemd's lines of each start and end,
+		// at info, would fill the user's journal; a failure is notice or
+		// above and stays.
+		args = append(args, "--property=RuntimeMaxSec="+limit, "--property=LogLevelMax=notice")
 	}
 	for _, kv := range env {
 		if name, _, _ := strings.Cut(kv, "="); passEnv(name) {

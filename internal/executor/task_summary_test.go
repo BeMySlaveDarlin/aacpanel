@@ -131,7 +131,7 @@ func TestTaskSummaryRunsTheContourLauncherWithoutAConversation(t *testing.T) {
 				t.Error("the print run did not use the launcher's clean environment and output limit")
 			}
 			unit := read(unitLog)
-			for _, want := range []string{"--property=RuntimeMaxSec=120s", "--property=KillMode=control-group", "--setenv=XDG_RUNTIME_DIR=", "-summary"} {
+			for _, want := range []string{"--property=RuntimeMaxSec=120s", "--property=LogLevelMax=notice", "--property=KillMode=control-group", "--setenv=XDG_RUNTIME_DIR=", "-summary"} {
 				if !strings.Contains(unit, want) {
 					t.Errorf("unit is missing %s", want)
 				}
