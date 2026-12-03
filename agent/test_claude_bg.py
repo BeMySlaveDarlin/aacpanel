@@ -101,6 +101,36 @@ class BackgroundSessions(unittest.TestCase):
         claude_bg.row(found)
         self.assertEqual(len(self.log.read_text().splitlines()), 1)
 
+    def test_a_background_session_is_read_in_the_catalogue_of_its_own_account(self):
+        # Accounts one and two share their live sessions through links, walked
+        # under one; account two runs two background sessions, one started on
+        # its home and one at its old place.
+        shared = self.root / "shared" / "sessions"
+        shared.mkdir(parents=True)
+        one, two, old = self.root / "one", self.root / "two", self.root / "old"
+        for home in (one, two):
+            home.mkdir()
+            (home / "sessions").symlink_to(shared)
+        old.symlink_to(two)
+        self.file.unlink()
+        for pid, config in ((self.pid, two), (self.pid + 1, old)):
+            proc = self.proc / str(pid)
+            proc.mkdir(parents=True, exist_ok=True)
+            (proc / "stat").write_text(f"{pid} (claude) S 1 " + "0 " * 17 + "123")
+            (proc / "cmdline").write_bytes(b"claude\0bg-spare\0")
+            (proc / "environ").write_bytes(b"HOME=/home/u\0CLAUDE_CONFIG_DIR=" + str(config).encode() + b"\0")
+            (shared / f"{pid}.json").write_text(json.dumps({"kind": "bg", "pid": pid,
+                "sessionId": self.sid if pid == self.pid else "33333333-3333-4333-8333-333333333333",
+                "cwd": str(self.root), "name": f"bg-{pid}", "procStart": ctx.proc_start(pid), "status": "idle"}))
+        for obj, name in ((archive, "LIVE"), (agent, "CLAUDE_SESSIONS")):
+            setattr(obj, name, str(one / "sessions"))
+        self.catalogue()
+        lives = sorted(ctx.live_sessions(), key=lambda live: live["pid"])
+        self.assertEqual([live["configDir"] for live in lives], [str(two), str(old)])
+        self.assertEqual(claude_bg.row(lives[0])["status"], "waiting")
+        claude_bg.row(lives[1])
+        self.assertEqual(self.log.read_text().splitlines(), [str(two) + ":agents --json"])
+
     def test_reused_pid_cannot_lend_its_state_to_another_conversation(self):
         self.catalogue(sessionId="22222222-2222-4222-8222-222222222222")
         self.assertEqual(claude_bg.row(ctx.live_sessions()[0])["status"], "unknown")

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -36,33 +35,27 @@ func executableFile(path string) bool {
 // it was given, not by where the path leads: a session started at the old
 // place of a home moved into a working contour is served under that place,
 // and an attach or a stop naming the home of the account reaches no service
-// and waits for one that never starts. The path is the CLAUDE_CONFIG_DIR of
-// the topmost claude among the session and its parents, the service that
-// spawned it, as long as it leads to the directory the session runs in.
+// and waits for one that never starts. The service hands each session it
+// starts the directory of its job, <the path it runs under>/jobs/<id>, in
+// CLAUDE_JOB_DIR: that path is taken as long as it leads to the directory the
+// session runs in. A session whose environment does not say stays on its own.
 func daemonConfig(s liveSession) string {
-	want, err := filepath.EvalSymlinks(s.Config)
-	if err != nil {
+	job := environOf(s.PID, "CLAUDE_JOB_DIR")
+	if !filepath.IsAbs(job) {
 		return s.Config
 	}
-	found := s.Config
-	pid := s.PID
-	for range 8 {
-		comm, err := os.ReadFile(filepath.Join(procDir(), strconv.Itoa(pid), "comm"))
-		if err != nil || strings.TrimSpace(string(comm)) != "claude" {
-			break
-		}
-		if own := environOf(pid, "CLAUDE_CONFIG_DIR"); filepath.IsAbs(own) {
-			if real, err := filepath.EvalSymlinks(own); err == nil && real == want {
-				found = own
-			}
-		}
-		parent, ok := procParent(pid)
-		if !ok || parent <= 1 || parent == pid {
-			break
-		}
-		pid = parent
+	job = filepath.Clean(job)
+	jobs := filepath.Dir(job)
+	if filepath.Base(job) != s.JobID || filepath.Base(jobs) != "jobs" {
+		return s.Config
 	}
-	return found
+	config := filepath.Dir(jobs)
+	want, errWant := filepath.EvalSymlinks(s.Config)
+	got, errGot := filepath.EvalSymlinks(config)
+	if errWant != nil || errGot != nil || got != want {
+		return s.Config
+	}
+	return config
 }
 
 func (e *Executor) backgroundAction(ctx context.Context, req action.Request) (string, error) {

@@ -237,7 +237,9 @@ def live_sessions():
             "name": name, "sessionId": sid, "cwd": cwd, "pid": pid,
             "transcript": chat.claude_path(sid),
             "procStartedAt": started_at(pid),
-            **({"transport": "bg", "configDir": os.path.dirname(os.path.dirname(path))}
+            # The catalogue of a background session is its account's.
+            **({"transport": "bg", "configDir": own_config(data, os.path.dirname(os.path.dirname(path)),
+                                                           os.path.dirname(path))}
                if data.get("kind") == "bg" else {}),
         })
     return out
@@ -710,6 +712,25 @@ def claude_config_dir(pid):
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return None
     return _environ(pid, ("CLAUDE_CONFIG_DIR",)).get("CLAUDE_CONFIG_DIR") or None
+
+
+def own_config(data, config_dir, root):
+    """Returns the config directory a session whose file lies in root, the sessions of config_dir, runs with.
+
+    The accounts of a working contour share one directory of live sessions,
+    walked once under the first of them: a session there runs on the account
+    its own CLAUDE_CONFIG_DIR names, as the panel's server places it. A
+    directory not shared, or an environment that cannot be read, leaves the
+    one walked.
+    """
+    if not config_dir or not os.path.islink(root):
+        return config_dir
+    own = claude_config_dir(data.get("pid"))
+    if not own or os.path.normpath(own) == os.path.normpath(config_dir):
+        return config_dir
+    if os.path.realpath(os.path.join(own, "sessions")) != os.path.realpath(root):
+        return config_dir
+    return os.path.normpath(own)
 
 
 def _environ(pid, names):

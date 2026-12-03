@@ -75,31 +75,12 @@ def session_files():
                     data = json.load(f)
             except (OSError, json.JSONDecodeError):
                 continue
-            own = _own_config(data, config_dir, root)
+            own = ctx.own_config(data, config_dir, root)
             if own != config_dir:
                 out.append((contours.contour_of(own), own, data))
             else:
                 out.append((profile, config_dir, data))
     return out
-
-
-def _own_config(data, config_dir, root):
-    """Returns the config directory a session runs with.
-
-    The accounts of a working contour share one directory of live sessions,
-    walked once under the first of them: a session there runs on the account
-    its own CLAUDE_CONFIG_DIR names, as the panel's server places it. A
-    directory not shared, or an environment that cannot be read, leaves the
-    one walked.
-    """
-    if not config_dir or not os.path.islink(root):
-        return config_dir
-    own = ctx.claude_config_dir(data.get("pid"))
-    if not own or os.path.normpath(own) == os.path.normpath(config_dir):
-        return config_dir
-    if os.path.realpath(os.path.join(own, "sessions")) != os.path.realpath(root):
-        return config_dir
-    return os.path.normpath(own)
 
 
 def session_profiles():

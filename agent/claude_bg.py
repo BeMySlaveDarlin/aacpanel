@@ -17,9 +17,16 @@ def program():
 
 
 def catalogue(config):
+    """Returns the background sessions claude lists for an account, asked once an interval.
+
+    claude reads the list from the files of the home it is given — the jobs
+    of the account and the live sessions — not from its service, so the old
+    place of a home and the home itself are one account, asked once.
+    """
+    key = os.path.realpath(config)
     with _lock:
         now = time.monotonic()
-        cached = _cache.get(config)
+        cached = _cache.get(key)
         if cached and now - cached[0] < INTERVAL:
             return cached[1]
         rows = []
@@ -35,7 +42,7 @@ def catalogue(config):
                     rows = [r for r in parsed if isinstance(r, dict) and r.get("kind") == "background"]
             except (OSError, subprocess.SubprocessError, ValueError):
                 pass
-        _cache[config] = (time.monotonic(), rows)
+        _cache[key] = (time.monotonic(), rows)
         return rows
 
 

@@ -13,15 +13,13 @@ import (
 )
 
 // backgroundStand is a background session of claude in a project, with the
-// processes above it: the service of claude that spawned it first, if any.
-func backgroundStand(t *testing.T, stop string, above ...fakeProc) (dir, binary, calls, stat string) {
+// environment given. claude starts it through its own binary, so the
+// process is named after the version, not claude.
+func backgroundStand(t *testing.T, stop string, env ...string) (dir, binary, calls, stat string) {
 	t.Helper()
 	_, dir = launchDir(t, "proj")
-	session := fakeProc{pid: 4200, comm: "claude", args: []string{"claude", "bg-spare"}, ppid: 1, cwd: dir, start: "1234"}
-	if len(above) > 0 {
-		session.ppid = above[0].pid
-	}
-	procFS(t, append([]fakeProc{session}, above...)...)
+	procFS(t, fakeProc{pid: 4200, comm: "2.1.335", args: []string{"claude", "bg-spare"}, ppid: 4100, cwd: dir, start: "1234", env: env},
+		fakeProc{pid: 4100, comm: "2.1.335", args: []string{"claude", "daemon"}, ppid: 1, start: "999", env: env})
 	sessionFiles(t, fakeSession{pid: 4200, name: "lead", start: "1234", sid: consoleSID, cwd: dir, kind: "bg"})
 	file := filepath.Join(os.Getenv(sessionsEnv), "4200.json")
 	raw, err := os.ReadFile(file)
@@ -105,14 +103,10 @@ func TestBackgroundAttachStartsAPanelTerminalWithAttach(t *testing.T) {
 // claude keys its background service by the path of the configuration
 // directory it was started with: a session started at the old place of a
 // home moved into a working contour is attached to and stopped under that
-// place, not under the home of the account it lies in.
+// place, which its service names in the directory of the session's job.
 func TestBackgroundSessionIsReachedWhereItsServiceRuns(t *testing.T) {
 	old := filepath.Join(t.TempDir(), ".claude-work")
-	daemon := fakeProc{pid: 4100, comm: "claude", args: []string{"claude", "daemon"}, ppid: 1, start: "999",
-		env: []string{"HOME=/home/u", "CLAUDE_CONFIG_DIR=" + old}}
-	shell := fakeProc{pid: 4000, comm: "bash", ppid: 1, env: []string{"CLAUDE_CONFIG_DIR=/elsewhere"}}
-	daemon.ppid = shell.pid
-	dir, _, calls, _ := backgroundStand(t, "echo stopped", daemon, shell)
+	dir, _, calls, _ := backgroundStand(t, "echo stopped", "HOME=/home/u", "CLAUDE_JOB_DIR="+filepath.Join(old, "jobs", "1234abcd"))
 	home := filepath.Dir(os.Getenv(sessionsEnv))
 	if err := os.Symlink(home, old); err != nil {
 		t.Fatal(err)
@@ -141,6 +135,42 @@ func TestBackgroundSessionIsReachedWhereItsServiceRuns(t *testing.T) {
 	}
 	if want := old + ":" + dir + ":stop 1234abcd"; strings.TrimSpace(string(stopped)) != want {
 		t.Errorf("claude stop ran as %q, want %q", stopped, want)
+	}
+}
+
+// The directory of a job that leads anywhere but the directory the session
+// runs in, or that is another job's, or none, leaves the session on its own.
+func TestBackgroundSessionStaysOnItsOwnDirectory(t *testing.T) {
+	elsewhere := t.TempDir()
+	for name, job := range map[string]func(old string) string{
+		"another directory": func(string) string { return filepath.Join(elsewhere, "jobs", "1234abcd") },
+		"another job":       func(old string) string { return filepath.Join(old, "jobs", "feedf00d") },
+		"no job":            func(string) string { return "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, _, calls, _ := backgroundStand(t, "echo stopped")
+			home := filepath.Dir(os.Getenv(sessionsEnv))
+			old := filepath.Join(t.TempDir(), ".claude-work")
+			if err := os.Symlink(home, old); err != nil {
+				t.Fatal(err)
+			}
+			var env []string
+			if j := job(old); j != "" {
+				env = []string{"CLAUDE_JOB_DIR=" + j}
+			}
+			procFS(t, fakeProc{pid: 4200, comm: "2.1.335", args: []string{"claude", "bg-spare"}, ppid: 1, cwd: dir, start: "1234", env: env})
+			e, _ := newTest(t, "")
+			if _, err := e.Execute(t.Context(), req(action.SessionBGStop, "lead")); err != nil {
+				t.Fatal(err)
+			}
+			stopped, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := home + ":" + dir + ":stop 1234abcd"; strings.TrimSpace(string(stopped)) != want {
+				t.Errorf("claude stop ran as %q, want %q", stopped, want)
+			}
+		})
 	}
 }
 
