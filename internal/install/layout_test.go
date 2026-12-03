@@ -686,3 +686,51 @@ func TestUninstallDeletesTheContoursChosen(t *testing.T) {
 		t.Errorf("the root remains with the contours chosen: %v", err)
 	}
 }
+
+// TestUninstallNamesTheCopiesOfTheContours: the copies the guard set aside
+// in a contour rolled back lie in the installer's own directory, which goes
+// whole; the plan names them before anything is chosen, and the last step
+// warns as it takes them. Without them, neither says a word of them.
+func TestUninstallNamesTheCopiesOfTheContours(t *testing.T) {
+	for _, kept := range []bool{true, false} {
+		t.Run(map[bool]string{true: "copies kept", false: "no copies"}[kept], func(t *testing.T) {
+			g := newLayoutRig(t)
+			if err := g.do(g.step("layout")); err != nil {
+				t.Fatal(err)
+			}
+			rm, _ := g.layoutInstalled()
+			dir := filepath.Join(g.in.f().InstallDir, "backups", "contour-detached")
+			if kept {
+				if err := os.MkdirAll(filepath.Join(dir, "~%2F.claude-work", "20261203T120000Z", "work"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			short := g.in.f().Short(dir)
+			if err := rm.Choose(nil, "", false); err != nil {
+				t.Fatal(err)
+			}
+			var plan []string
+			for _, row := range rm.Plan() {
+				plan = append(plan, row.Text)
+			}
+			named := slices.ContainsFunc(plan, func(l string) bool {
+				return strings.Contains(l, "with it "+short+": the copies the guard set aside in the contours rolled back")
+			})
+			if named != kept {
+				t.Errorf("with copies kept %v the plan names them %v:\n%s", kept, named, strings.Join(plan, "\n"))
+			}
+			lines := g.said()
+			if err := g.do(rm.LastStep()); err != nil {
+				t.Fatal(err)
+			}
+			warned := slices.Contains(*lines, "⚠ "+short+" goes with "+g.in.f().Short(g.in.f().InstallDir)+
+				": the copies the guard set aside in the contours rolled back")
+			if warned != kept {
+				t.Errorf("with copies kept %v the last step warned %v:\n%s", kept, warned, strings.Join(*lines, "\n"))
+			}
+			if _, err := os.Stat(g.in.f().InstallDir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the installer's directory remains: %v", err)
+			}
+		})
+	}
+}

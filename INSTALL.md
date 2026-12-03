@@ -772,7 +772,8 @@ takes the account's own entries back into `shared/`, renames it to the old
 place and restarts the same two. The copies the guard set aside in
 `detached/` go to `<install>/backups/contour-detached/<home>/<time>/`, out of
 `~/.aacpanel`: nothing reads them, and the root is left for `migrate
-rollback` to remove. Nothing is copied either way: the conversations, the
+rollback` to remove. They go with `<install>` when the panel is removed; its
+plan names them before anything is chosen. Nothing is copied either way: the conversations, the
 memory and the sign-in are the same files before, during and after the move.
 
 ## Access from outside

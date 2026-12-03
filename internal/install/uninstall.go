@@ -301,7 +301,11 @@ func (rm *Removal) Plan() []PlanRow {
 			always = append(always, "the panel's configuration "+rm.short(root)+whole+": the host description, the TLS answers, lego's account and certificates")
 		}
 	}
-	add("Always", append(always, "its own directory "+rm.short(rm.Facts.InstallDir)+", last")...)
+	always = append(always, "its own directory "+rm.short(rm.Facts.InstallDir)+", last")
+	if dir := rm.detachedBackups(); dir != "" {
+		always = append(always, "with it "+rm.short(dir)+": "+detachedWhat+" — nothing else keeps them, copy out any still needed first")
+	}
+	add("Always", always...)
 	for _, e := range rm.of(Pkg) {
 		never = append(never, pkgName(e))
 	}
@@ -517,12 +521,29 @@ func (rm *Removal) LastStep() *Step {
 				}
 			}
 		}
+		if dir := rm.detachedBackups(); dir != "" {
+			r.Say(Warn, rm.short(dir)+" goes with "+rm.short(rm.Facts.InstallDir)+": "+detachedWhat)
+		}
 		if err := removeCache(rm.Facts.InstallDir); err != nil {
 			return err
 		}
 		r.Say(Pass, rm.short(rm.Facts.InstallDir)+" removed: nothing of the install is on record any more")
 		return nil
 	}}
+}
+
+// detachedWhat is what the installer keeps in the backups of the contours'
+// detached/ (contourKeepDetached).
+const detachedWhat = "the copies the guard set aside in the contours rolled back"
+
+// detachedBackups is where the installer keeps those copies, if it keeps
+// any: they lie in its own directory, which the removal takes whole.
+func (rm *Removal) detachedBackups() string {
+	dir := filepath.Join(rm.Facts.InstallDir, "backups", contourBackups+"-detached")
+	if !fileThere(dir) {
+		return ""
+	}
+	return dir
 }
 
 // forgetRoot takes out of the .env that outlives the removal the keys that
