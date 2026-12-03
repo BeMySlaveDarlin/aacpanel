@@ -120,7 +120,7 @@ func (m *Manifest) Append(e Entry) error {
 		f.Close()
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := syncFile(f); err != nil {
 		f.Close()
 		return err
 	}
