@@ -840,6 +840,26 @@ class AccountHomes(unittest.TestCase):
         self.assertEqual(files, [("work", two)])
         self.assertEqual(agent.session_profiles().get(UUID_B), ("work", two))
 
+    def test_a_live_session_at_the_old_place_of_a_home_is_one_of_its_account(self):
+        shared, (one, two) = self.accounts("one", "two")
+        old = os.path.join(self.root, ".claude-work")
+        os.symlink(one, old)
+        self.addCleanup(setattr, agent.ctx, "PROC", agent.ctx.PROC)
+        agent.ctx.PROC = os.path.join(self.root, "proc")
+        os.makedirs(os.path.join(agent.ctx.PROC, "4248"))
+        with open(os.path.join(agent.ctx.PROC, "4248", "environ"), "wb") as f:
+            f.write(b"HOME=/home/u\0CLAUDE_CONFIG_DIR=" + old.encode() + b"\0")
+        with open(os.path.join(shared, "sessions", "4248.json"), "w", encoding="utf-8") as f:
+            json.dump({"pid": 4248, "sessionId": UUID_B, "name": "site", "cwd": "/srv/proj/Labs/site"}, f)
+
+        for listed in ([], [self.home, old]):
+            with self.subTest(listed=listed), patch.dict(os.environ, {"AACP_CLAUDE_HOME": os.pathsep.join(listed)}):
+                if not listed:
+                    del os.environ["AACP_CLAUDE_HOME"]
+                files = [d for _, d, data in agent.session_files() if data["sessionId"] == UUID_B]
+                self.assertEqual(files, [old])
+                self.assertEqual(agent.session_profiles().get(UUID_B, (None, None))[1], one)
+
 
 class ChosenAgents(unittest.TestCase):
     """The agents the install chose are the only ones whose contours, homes and limits the host lists."""

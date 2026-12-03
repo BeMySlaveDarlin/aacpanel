@@ -103,12 +103,17 @@ def _own_config(data, config_dir, root):
 
 
 def session_profiles():
-    """Maps a sessionId to the contour of the conversation: its name and config directory."""
+    """Maps a sessionId to the contour of the conversation: its name and config directory.
+
+    A session started at the old place of a home is said by the home of its
+    account, which the service reads the account off; its place stays the
+    old one, the one its own server keeps its checklist under.
+    """
     out = {}
     for profile, config_dir, data in session_files():
         sid = data.get("sessionId")
         if sid and profile:
-            out[sid] = (profile, config_dir)
+            out[sid] = (profile, contours.account_home(config_dir))
     return out
 
 

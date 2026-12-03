@@ -342,6 +342,24 @@ def _working_of(path):
     return _contour_under(os.path.realpath(os.path.join(paths.root(), CONTOURS)), os.path.realpath(path))
 
 
+def account_home(config_dir):
+    """Returns the home of the claude account a config directory leads to, or the directory as it is.
+
+    The old place of a home moved into a working contour is a link to the
+    home of its account, and a session started there runs on that account:
+    the service names the account by the path of its home, which the link
+    does not carry. The home is said under the panel's root, as the homes of
+    accounts are listed.
+    """
+    if not config_dir or paths.layout() != 1 or not os.path.isabs(config_dir) or working_contour(config_dir):
+        return config_dir
+    base = os.path.join(paths.root(), CONTOURS)
+    parts = os.path.relpath(os.path.realpath(config_dir), os.path.realpath(base)).split(os.sep)
+    if len(parts) != 4 or parts[1:3] != ["claude", "accounts"] or not plain(parts[0]) or not plain(parts[3]):
+        return config_dir
+    return os.path.join(base, *parts)
+
+
 def _contour_under(base, path):
     name = os.path.relpath(path, base).split(os.sep)[0]
     return name if plain(name) else None
