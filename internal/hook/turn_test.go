@@ -215,6 +215,65 @@ func TestTurnUsesStopTextBeforeTheTranscriptCatchesUp(t *testing.T) {
 	}
 }
 
+// A form and the prompt of the turn are found behind the tail a turn is read
+// from: pictures fill a transcript by megabytes, and the form the person
+// answered an hour ago still counts.
+func TestTurnFindsFormsAndWordsBehindTheTailOfTheTurn(t *testing.T) {
+	dir, proc, config := inPlace(t)
+	t.Setenv(CodexHomeEnv, "")
+	t.Setenv(HeldEnv, "")
+	t.Setenv(PIDEnv, "42")
+	fakeProcess(t, proc, 42, 1, "71", []string{"claude", "--name", "work"})
+	wasTail := transcriptTail
+	transcriptTail = 4 << 10
+	t.Cleanup(func() { transcriptTail = wasTail })
+	const conversation = "11111111-1111-4111-8111-111111111111"
+	writeJSON(t, filepath.Join(config, "sessions", "42.json"), map[string]any{"pid": 42, "procStart": "71", "sessionId": conversation, "name": "work"})
+	const final = "Moving the sessions waits for your word."
+	record := func(v map[string]any) string { return string(mustJSON(t, v)) + "\n" }
+	picture := strings.Repeat("A", 6<<10)
+	filler := record(map[string]any{"type": "user", "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_result", "tool_use_id": "toolu_shot", "content": []any{map[string]any{"type": "image", "source": map[string]any{"data": picture}}}}}}})
+	transcript := record(map[string]any{"type": "user", "message": map[string]any{"content": "Move the sessions of the account"}}) +
+		record(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "toolu_move", "name": "AskUserQuestion", "input": map[string]any{"questions": []any{
+				map[string]any{"question": "Move the working sessions now?", "header": "Move", "multiSelect": false, "options": []any{}}}}}}}}) +
+		record(map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "toolu_move", "content": "answered"}}},
+			"toolUseResult": map[string]any{"answers": map[string]any{"Move the working sessions now?": "I will think it over"}}}) +
+		filler + filler + filler +
+		record(map[string]any{"type": "assistant", "uuid": "33333333-3333-4333-8333-333333333333", "message": map[string]any{"content": final}})
+	if int64(len(transcript)) < 4*transcriptTail {
+		t.Fatalf("the transcript of %d bytes does not reach behind the tail", len(transcript))
+	}
+	var received []turnBody
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body turnBody
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Errorf("turn payload unreadable")
+		}
+		received = append(received, body)
+		_, _ = w.Write([]byte(`{"block":false}`))
+	}))
+	defer service.Close()
+	t.Setenv("AACP_PANEL_URL", service.URL)
+	path := filepath.Join(dir, "transcript.jsonl")
+	writeFile(t, path, transcript)
+	payload := map[string]any{"hook_event_name": "Stop", "session_id": conversation, "transcript_path": path, "last_assistant_message": final}
+	if code, out, errs := run(t, []string{"turn"}, string(mustJSON(t, payload))); code != 0 || errs != "" || out != "" {
+		t.Fatalf("hook exit %d, stdout %q, stderr %q", code, out, errs)
+	}
+	if len(received) != 1 {
+		t.Fatalf("the turn was not reviewed: calls %d", len(received))
+	}
+	if want := []string{"[Move] Move the working sessions now? — answer: I will think it over"}; !slices.Equal(received[0].Asked, want) {
+		t.Fatalf("asked %q, want %q", received[0].Asked, want)
+	}
+	if received[0].Human != "Move the sessions of the account" {
+		t.Fatalf("human %q", received[0].Human)
+	}
+}
+
 // What the person said in the turn travels with it: the prompt that began the
 // turn and what was queued into it since, oldest first, and nothing of an
 // earlier turn; so that the agent waiting for what the person said they would

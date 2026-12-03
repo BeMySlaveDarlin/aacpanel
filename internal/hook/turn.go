@@ -127,7 +127,7 @@ func stopAgentText(p map[string]any) (string, string) {
 func askedBefore(path string) []string {
 	answers := map[string]map[string]any{}
 	var asked []string
-	for record := range newestFirst(path) {
+	for record := range newestWithin(path, formsTail, mentionsForm) {
 		blocks, _ := contentOf(record).([]any)
 		if record["type"] == "user" {
 			result, _ := record["toolUseResult"].(map[string]any)
@@ -178,7 +178,7 @@ func askedBefore(path string) []string {
 // person said they would send for a question.
 func humanSaid(path string) string {
 	var said []string
-	for record := range newestFirst(path) {
+	for record := range newestWithin(path, formsTail, spokenIn) {
 		if record["type"] == "attachment" {
 			queued, _ := record["attachment"].(map[string]any)
 			if text, _ := queued["prompt"].(string); queued["type"] == "queued_command" && strings.TrimSpace(text) != "" {
@@ -207,6 +207,23 @@ func humanSaid(path string) string {
 	}
 	slices.Reverse(said)
 	return question.Tail(strings.Join(said, "\n\n"), question.HumanMax)
+}
+
+// formsTail is how far back a transcript is searched for forms and for what the
+// person said in the turn. Pictures and long reports fill a transcript by
+// megabytes, so the tail a turn is read from would lose a form the person
+// answered an hour ago, or the prompt of a long turn; the search reads further
+// and decodes only the lines that can hold what it looks for.
+var formsTail int64 = 32 << 20
+
+// spokenIn takes the lines that can hold what the person said: a prompt and a
+// message queued into the turn.
+func spokenIn(raw []byte) bool {
+	return bytes.Contains(raw, []byte(`"type":"user"`)) || bytes.Contains(raw, []byte(`"queued_command"`))
+}
+
+func mentionsForm(raw []byte) bool {
+	return bytes.Contains(raw, []byte(`"AskUserQuestion"`)) || bytes.Contains(raw, []byte(`"answers"`))
 }
 
 // askedHead and askedTail are how much of a long question of a form travels
