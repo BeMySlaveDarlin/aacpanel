@@ -439,6 +439,22 @@ func fillMap(t *testing.T, srv *Server, root string) int {
 	return p.ID
 }
 
+// A session opened in a project of the map under a name of its own comes up
+// under it, not under the project's: the executor makes it free.
+func TestSessionOpenOfAProjectTakesTheNameAskedPG(t *testing.T) {
+	srv, root := hostServer(t, `{"at":1}`)
+	id := fillMap(t, srv, root)
+	client, fake := startFakeExec(t, action.Response{OK: true, Detail: "session probe started"})
+	srv.exec, srv.auth = client, &auth.Service{}
+	w := post(t, srv, `{"kind":"session.open","target":"probe","params":{"project":`+strconv.Itoa(id)+`}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d, body %s", w.Code, w.Body.String())
+	}
+	if got := <-fake.got; got.Project == nil || got.Project.Session != "probe" || got.Target != "probe" {
+		t.Errorf("the executor was asked to open %+v", got)
+	}
+}
+
 func TestSessionOpenCarriesProjectToExecutorPG(t *testing.T) {
 	srv, root := hostServer(t, `{"at":1}`)
 	id := fillMap(t, srv, root)

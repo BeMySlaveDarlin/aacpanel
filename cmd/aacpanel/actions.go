@@ -646,7 +646,10 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			return
 		}
 		if want != nil {
-			if req.Kind == action.SessionOpen && dir != "" {
+			// The name a new session is asked under is its name, the
+			// project's own when none is asked; a name taken gets a free
+			// one after it from the executor.
+			if req.Kind == action.SessionOpen {
 				if req.Target == "" {
 					req.Target = want.Session
 				}
