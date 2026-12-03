@@ -425,11 +425,20 @@ rule and the cost of the check are described with tasks for the person's hands.
 **The delivery socket.** The executor has no access to transcripts, yet typing
 into a session in tmux is blind without them: whether the message landed, whether the
 turn is over, which permission mode the session was last in — only the
-transcript says. So it asks the collector over `seen.sock`, in the collector's
-runtime directory: it names the conversation and a mark cut from the message,
+transcript says. So it asks the collector over `seen.sock`, which PID 1 binds
+for the collector: it names the conversation and a mark cut from the message,
 and gets back a fact — found, seen, queued, ended, a mode — never a line of the
 conversation. The reader of the conversation answers yes or no; the one that
 types does not read.
+
+PID 1 binds `seen.sock` (`aacpanel-agent@.socket`) in `/run/aacpanel-seen` and
+hands it to the collector. The sandbox of the executor's unit puts it in a user
+namespace of its own, and AppArmor on Ubuntu 23.10 and later refuses a connect
+from there to a socket bound inside the mount namespace of a sandboxed unit, the
+collector's; it takes one to a socket PID 1 binds. The collector keeps its
+sandbox. Handed no socket, it binds one in its runtime directory,
+`/run/aacpanel-agent`, where the executor asks while the unit's directory has
+none.
 
 After a successful pin, close, kill, restart, switch, open or resume, the executor
 also sends `{"wake":"sessions"}` on that socket without waiting for the answer.

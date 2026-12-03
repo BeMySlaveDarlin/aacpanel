@@ -1,21 +1,15 @@
 package executor
 
 import (
-	"encoding/json"
-	"io"
-	"net"
-	"os"
-	"path/filepath"
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/seen"
 )
 
 const (
-	seenSocketName = "seen.sock"
-	seenDirEnv     = "AACP_SEEN_DIR"
-	seenDirDefault = "/run/aacpanel-agent"
-	maxSeenReply   = 4 << 10
+	seenSocketName = seen.Name
+	seenDirEnv     = seen.DirEnv
 )
 
 // transcriptLookup is a variable for the tests alone, as the waits of
@@ -73,11 +67,7 @@ func watchTranscript(s liveSession) *transcriptTail {
 }
 
 func seenSocket() string {
-	dir := os.Getenv(seenDirEnv)
-	if dir == "" {
-		dir = seenDirDefault
-	}
-	return filepath.Join(dir, seenSocketName)
+	return seen.Socket()
 }
 
 // WakeSessions asks for a fresh snapshot after an action the screen waits for.
@@ -131,29 +121,7 @@ func (w *transcriptTail) ask(mark string) bool {
 
 func askSeen(socket string, req seenReq) (seenReply, error) {
 	var reply seenReply
-
-	conn, err := net.DialTimeout("unix", socket, seenTimeout)
-	if err != nil {
-		return reply, err
-	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(seenTimeout)); err != nil {
-		return reply, err
-	}
-
-	body, err := json.Marshal(req)
-	if err != nil {
-		return reply, err
-	}
-	if _, err := conn.Write(body); err != nil {
-		return reply, err
-	}
-	if half, ok := conn.(interface{ CloseWrite() error }); ok {
-		_ = half.CloseWrite()
-	}
-
-	dec := json.NewDecoder(io.LimitReader(conn, maxSeenReply))
-	if err := dec.Decode(&reply); err != nil {
+	if err := seen.Ask(socket, seenTimeout, req, &reply); err != nil {
 		return seenReply{}, err
 	}
 	return reply, nil

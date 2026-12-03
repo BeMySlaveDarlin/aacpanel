@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/seen"
 )
 
 // ---- S14: the check ----
@@ -35,18 +36,21 @@ func (g *rig) chainUp() {
 	}
 	g.m.Stats[g.in.ExecSocket()] = Stat{Mode: fs.ModeSocket | 0o600, UID: uid}
 	g.m.Stats[askSocket] = Stat{Mode: fs.ModeSocket | 0o600, UID: uid}
+	g.m.Stats[filepath.Join(seen.UnitDir, seen.Name)] = Stat{Mode: fs.ModeSocket | 0o600, UID: uid}
 	g.m.Stats[lingerPath("u")] = Stat{Mode: 0o644}
 	g.says([]string{g.in.execPath(), "-list"}, "session.open\nsession.close\n")
 	g.says([]string{"docker", "compose", "logs", "--no-color", "aacpanel"}, "aacpanel  | store: connected\n")
 	g.says([]string{"docker", "inspect", "-f", "{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}",
 		"aacpanel", "aacpanel-db", "aacpanel-socket-proxy"}, "/aacpanel running healthy\n/aacpanel-db running healthy\n/aacpanel-socket-proxy running \n")
 	for _, c := range [][]string{
-		{"systemctl", "is-active", "aacpanel-agent@u.service"}, {"systemctl", "--user", "is-active", execService},
+		{"systemctl", "is-active", "aacpanel-agent@u.service"}, {"systemctl", "is-active", "aacpanel-agent@u.socket"},
+		{"systemctl", "--user", "is-active", execService},
 	} {
 		g.says(c, "active\n")
 	}
 	for _, c := range [][]string{
-		{"systemctl", "is-enabled", "aacpanel-agent@u.service"}, {"systemctl", "--user", "is-enabled", execService},
+		{"systemctl", "is-enabled", "aacpanel-agent@u.service"}, {"systemctl", "is-enabled", "aacpanel-agent@u.socket"},
+		{"systemctl", "--user", "is-enabled", execService},
 	} {
 		g.says(c, "enabled\n")
 	}
@@ -96,6 +100,7 @@ func TestTheCheckWalksTheChain(t *testing.T) {
 		"✓ database: /api/profiles 200 · authentication failed: 0",
 		"✓ containers healthy: aacpanel, aacpanel-db, aacpanel-socket-proxy",
 		"✓ aacpanel-agent@u.service active and enabled",
+		"✓ aacpanel-agent@u.socket listening on /run/aacpanel-seen/seen.sock",
 		"✓ aacpanel-exec.service active and enabled · linger on",
 		"✓ ask.sock in place",
 		"✓ claude wiring in ~/.claude: hook once, status line chained, MCP server listed",
@@ -127,6 +132,33 @@ func TestTheCheckWalksTheChain(t *testing.T) {
 	}
 	if len(f.Fix) != 2 {
 		t.Errorf("the stop names %q to look at", f.Fix)
+	}
+}
+
+// The executor asks the collector on a socket PID 1 binds: a socket unit
+// that does not listen, or a socket that is not there, is a broken link.
+func TestTheCheckSaysTheExecutorDoesNotReachTheCollector(t *testing.T) {
+	for name, c := range map[string]struct {
+		set  func(g *rig)
+		want string
+	}{
+		"the socket unit stopped": {func(g *rig) {
+			g.says([]string{"systemctl", "is-active", "aacpanel-agent@u.socket"}, "inactive\n")
+		}, "✗ aacpanel-agent@u.socket is inactive and enabled: the executor does not reach the collector"},
+		"no socket": {func(g *rig) {
+			delete(g.m.Stats, filepath.Join(seen.UnitDir, seen.Name))
+		}, "✗ /run/aacpanel-seen/seen.sock is not there: the executor does not reach the collector"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newRig(t)
+			g.chainUp()
+			c.set(g)
+			lines := g.said()
+			failedWith(t, g.do(g.in.CheckStep()), "1 link of the chain is broken")
+			if !slices.Contains(*lines, c.want) {
+				t.Errorf("the check never said %q:\n%s", c.want, strings.Join(*lines, "\n"))
+			}
+		})
 	}
 }
 
@@ -676,6 +708,19 @@ func TestUninstallGoesOnAfterTheAdministratorsCommand(t *testing.T) {
 	g2.uninstall(rm2, "remove", "--user", "u", "--state", g2.state, "--linger")
 	if !slices.ContainsFunc(g2.m.Ran, func(c string) bool { return strings.HasPrefix(c, "sudo") }) {
 		t.Errorf("linger left on was not taken back: ran %q", g2.m.Ran)
+	}
+	// So is the socket unit still in place.
+	g3 := newRig(t)
+	rm3, _ := g3.installed("by-installer")
+	if err := rm3.Choose(nil, "", false); err != nil {
+		t.Fatal(err)
+	}
+	delete(g3.m.Stats, collectorUnitPath)
+	delete(g3.m.Stats, lingerPath("u"))
+	g3.m.Stats[collectorSocketPath] = Stat{Mode: 0o644}
+	g3.uninstall(rm3, "remove", "--user", "u", "--state", g3.state, "--linger")
+	if !slices.ContainsFunc(g3.m.Ran, func(c string) bool { return strings.HasPrefix(c, "sudo") }) {
+		t.Errorf("the socket unit left in place was not taken back: ran %q", g3.m.Ran)
 	}
 }
 

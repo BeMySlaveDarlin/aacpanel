@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Everything the installer does as root, in one file to read before saying yes:
 # apt packages, the docker group, the state directory, the host description,
-# linger and the collector's unit. It reads nothing from the tree but that unit,
-# and before every change it prints a line MANIFEST<TAB>kind<TAB>target<TAB>meta:
+# linger and the collector's units. It reads nothing from the tree but those
+# units, and before every change it prints a line MANIFEST<TAB>kind<TAB>target<TAB>meta:
 # the installer writes it into its manifest, and uninstall takes the change back
 # by it. With --dry-run it changes nothing, needs no root, and prints the same
 # lines and the commands a real run would give.
@@ -18,6 +18,11 @@ trap '' INT
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 unit_src=$here/../systemd/aacpanel-agent@.service
 unit=/etc/systemd/system/aacpanel-agent@.service
+# The socket the executor asks the collector on, bound by PID 1 and handed to
+# the collector: from the executor's user namespace AppArmor lets no connect
+# reach a socket the sandboxed collector binds itself.
+socket_src=$here/../systemd/aacpanel-agent@.socket
+socket_unit=/etc/systemd/system/aacpanel-agent@.socket
 lingers=/var/lib/systemd/linger
 default_state=/var/lib/aacpanel
 # The packages the installer offers: nothing else is installed as root. curl
@@ -34,10 +39,11 @@ usage: root.sh apply --user NAME [--state DIR] [--staged FILE] [--package NAME].
   apply          installs the packages named, adds NAME to the docker group when
                  docker.io is installed now, creates the state directory for NAME
                  (default /var/lib/aacpanel), puts the staged host description in
-                 it, enables linger for NAME, installs the collector's unit and
-                 enables aacpanel-agent@NAME.
+                 it, enables linger for NAME, installs the collector's units and
+                 enables aacpanel-agent@NAME.socket and aacpanel-agent@NAME.
   restart-agent  restarts aacpanel-agent@NAME.
-  remove         disables aacpanel-agent@NAME and removes its unit; --linger turns
+  remove         disables aacpanel-agent@NAME and its socket and removes their
+                 units; --linger turns
                  linger off, --purge-state deletes the state directory.
   --dry-run      changes nothing and needs no root: prints what a real run would do.
 EOF
@@ -77,6 +83,22 @@ render() {
 }
 
 installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+
+# place UNIT CMD... writes what CMD prints as the unit, its line first.
+place() {
+	local to=$1 how=created sum
+	shift
+	[ -e "$to" ] && how=replaced
+	sum=$("$@" | sha256sum | cut -d' ' -f1)
+	manifest sysunit "$to" "$how sha=$sum"
+	if [ "$dry" = 1 ]; then
+		printf 'would write: %s\n' "$to"
+	else
+		"$@" >"$to.new"
+		chmod 0644 "$to.new"
+		mv -f "$to.new" "$to"
+	fi
+}
 
 apply() {
 	if [ -e "$state" ] && [ ! -d "$state" ]; then
@@ -126,19 +148,24 @@ apply() {
 		run loginctl enable-linger "$user"
 	fi
 
+	local reload=0
 	if ! render | cmp -s - "$unit"; then
-		local how=created sum
-		[ -e "$unit" ] && how=replaced
-		sum=$(render | sha256sum | cut -d' ' -f1)
-		manifest sysunit "$unit" "$how sha=$sum"
-		if [ "$dry" = 1 ]; then
-			printf 'would write: %s\n' "$unit"
-		else
-			render >"$unit.new"
-			chmod 0644 "$unit.new"
-			mv -f "$unit.new" "$unit"
-		fi
-		run systemctl daemon-reload
+		place "$unit" render
+		reload=1
+	fi
+	if ! cmp -s "$socket_src" "$socket_unit"; then
+		place "$socket_unit" cat "$socket_src"
+		reload=1
+	fi
+	[ "$reload" = 0 ] || run systemctl daemon-reload
+
+	# The socket before the collector, which takes it at its start.
+	local sock=aacpanel-agent@$user.socket
+	if ! systemctl is-enabled --quiet "$sock" 2>/dev/null; then
+		manifest enabled "system $sock" by-installer
+		run systemctl enable --now "$sock"
+	elif ! systemctl is-active --quiet "$sock"; then
+		run systemctl start "$sock"
 	fi
 
 	local agent=aacpanel-agent@$user.service
@@ -151,12 +178,17 @@ apply() {
 }
 
 remove() {
-	local agent=aacpanel-agent@$user.service
+	# The socket first: while it listens, a connect would start the collector
+	# again.
+	local sock=aacpanel-agent@$user.socket agent=aacpanel-agent@$user.service
+	if systemctl is-enabled --quiet "$sock" 2>/dev/null || systemctl is-active --quiet "$sock" 2>/dev/null; then
+		run systemctl disable --now "$sock"
+	fi
 	if systemctl is-enabled --quiet "$agent" 2>/dev/null || systemctl is-active --quiet "$agent" 2>/dev/null; then
 		run systemctl disable --now "$agent"
 	fi
-	if [ -e "$unit" ]; then
-		run rm -f "$unit"
+	if [ -e "$unit" ] || [ -e "$socket_unit" ]; then
+		run rm -f "$unit" "$socket_unit"
 		run systemctl daemon-reload
 	fi
 	if [ "$linger" = 1 ] && [ -e "$lingers/$user" ]; then

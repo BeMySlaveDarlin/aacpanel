@@ -39,7 +39,7 @@ type rig struct {
 
 // templates are the files of the tree the steps read from the clone.
 var templates = []string{".env.example", "deploy/host.env.example",
-	"deploy/systemd/aacpanel-agent@.service", "deploy/systemd/aacpanel-exec.service",
+	"deploy/systemd/aacpanel-agent@.service", "deploy/systemd/aacpanel-agent@.socket", "deploy/systemd/aacpanel-exec.service",
 	"deploy/systemd/aacpanel-codex-update.service", "deploy/systemd/aacpanel-codex-update.timer",
 	"deploy/systemd/aacpanel-docker-gc.service", "deploy/systemd/aacpanel-docker-gc.timer"}
 
@@ -305,10 +305,13 @@ func (g *rig) rootMachine(lines ...string) []string {
 		g.write(filepath.Join(g.state, "host.env"), string(raw), 0o644)
 		unit, _ := g.in.collectorUnit()
 		g.m.Files[collectorUnitPath] = string(unit)
+		g.m.Files[collectorSocketPath] = g.read(filepath.Join(g.clone, "deploy/systemd/aacpanel-agent@.socket"))
 		g.m.Stats["/var/lib/systemd/linger/u"] = Stat{}
 		g.m.Stats[filepath.Join(g.state, "state.json")] = Stat{Mod: g.clock.Now()}
-		g.says([]string{"systemctl", "is-enabled", "aacpanel-agent@u.service"}, "enabled\n")
-		g.says([]string{"systemctl", "is-active", "aacpanel-agent@u.service"}, "active\n")
+		for _, unit := range []string{"aacpanel-agent@u.service", "aacpanel-agent@u.socket"} {
+			g.says([]string{"systemctl", "is-enabled", unit}, "enabled\n")
+			g.says([]string{"systemctl", "is-active", unit}, "active\n")
+		}
 		g.says([]string{"dpkg-query", "-W", "-f=${Status}", "tmux"}, "install ok installed")
 		return nil
 	}
@@ -363,6 +366,53 @@ func TestTheRootPartRecordsWhatRootShSaysInItsOrder(t *testing.T) {
 	}
 	if !g.already(g.step("root")) {
 		t.Error("a second run of the root part asked for root again")
+	}
+}
+
+// The root part is not done until the socket unit of the collector is the
+// one of this tree and listens. The socket it enables is not the collector
+// started: a collector that ran before takes the socket at a restart only.
+func TestTheRootPartPutsTheSocketOfTheCollectorInPlace(t *testing.T) {
+	g := newRig(t)
+	g.says([]string{"systemctl", "is-enabled", "aacpanel-agent@u.service"}, "disabled\n")
+	if err := g.do(g.step("hostenv")); err != nil {
+		t.Fatal(err)
+	}
+	g.rootMachine(
+		"sysunit\t/etc/systemd/system/aacpanel-agent@.socket\tcreated sha=abc",
+		"enabled\tsystem aacpanel-agent@u.socket\tby-installer",
+	)
+	// The root part takes the staged description away; a run of it again
+	// stages it anew.
+	staged := filepath.Join(g.home, ".local/state/aacpanel-install/host.env.staged")
+	description := g.read(staged)
+	if err := g.do(g.step("root")); err != nil {
+		t.Fatal(err)
+	}
+	if g.in.agentStarted || !g.in.agentUnit {
+		t.Errorf("a root part that put the socket in place learned the collector started %v, a unit new %v", g.in.agentStarted, g.in.agentUnit)
+	}
+	if !g.already(g.step("root")) {
+		t.Fatal("the root part is not done after it ran")
+	}
+	shipped := g.m.Files[collectorSocketPath]
+	for name, undo := range map[string]func(){
+		"a socket unit of another tree": func() {
+			g.m.Files[collectorSocketPath] = strings.Replace(shipped, "SocketMode=0600", "SocketMode=0666", 1)
+		},
+		"no socket unit": func() { delete(g.m.Files, collectorSocketPath) },
+		"the socket not listening": func() {
+			g.says([]string{"systemctl", "is-active", "aacpanel-agent@u.socket"}, "inactive\n")
+		},
+		"the socket not enabled": func() {
+			g.says([]string{"systemctl", "is-enabled", "aacpanel-agent@u.socket"}, "disabled\n")
+		},
+	} {
+		undo()
+		g.write(staged, description, 0o600)
+		if g.already(g.step("root")) {
+			t.Errorf("the root part is done with %s", name)
+		}
 	}
 }
 

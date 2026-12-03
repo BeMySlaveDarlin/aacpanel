@@ -51,6 +51,7 @@
 │   · /var/lib/aacpanel, owner u                                           new │
 │   · /var/lib/aacpanel/host.env                                           new │
 │   · aacpanel-agent@.service, enabled for u                               new │
+│   · aacpanel-agent@.socket, enabled for u                                new │
 │   · linger for u                                                         new │
 │ As you                                                                       │
 │   · ~/bin/aacpanel-exec, built with the installer's Go                   new │

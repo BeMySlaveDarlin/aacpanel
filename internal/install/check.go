@@ -14,6 +14,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/contours"
 	"aacpanel/internal/hostcfg"
+	"aacpanel/internal/seen"
 )
 
 // ---- S14: the check ----
@@ -110,8 +111,8 @@ func (in *Install) chain(r *Run) []chainLink {
 	}
 	local := localOn(env)
 	out := []chainLink{in.healthLink(env, local), in.stateLink(r), in.listLink(r), in.socketLink(local)}
-	out = append(out, in.databaseLink(r, local), in.containersLink(r, env), in.collectorLink(r), in.executorLink(r),
-		in.askLink())
+	out = append(out, in.databaseLink(r, local), in.containersLink(r, env), in.collectorLink(r), in.seenLink(r),
+		in.executorLink(r), in.askLink())
 	out = append(out, in.wiringLink()...)
 	for _, warning := range in.S.onboardingMind() {
 		out = append(out, chainLink{mark: Warn, text: warning})
@@ -316,6 +317,22 @@ func (in *Install) collectorLink(r *Run) chainLink {
 			"%s is %s and %s", in.agent(), orNone(active), orNone(enabled))
 	}
 	return pass("%s active and enabled", in.agent())
+}
+
+// seenLink checks the socket the executor asks the collector on: PID 1 binds
+// it, the socket unit active. The collector binds no socket the executor
+// could reach on a host whose AppArmor confines a user namespace.
+func (in *Install) seenLink(r *Run) chainLink {
+	socket := filepath.Join(seen.UnitDir, seen.Name)
+	fix := "journalctl -u " + in.seenSocket() + " -n 30; ./install.sh puts the unit in place again."
+	active, enabled := in.unitState(r, false, in.seenSocket())
+	if active != "active" || enabled != "enabled" {
+		return broken(fix, "%s is %s and %s: the executor does not reach the collector", in.seenSocket(), orNone(active), orNone(enabled))
+	}
+	if st, err := in.M.Stat(socket); err != nil || st.Mode&fs.ModeSocket == 0 {
+		return broken(fix, "%s is not there: the executor does not reach the collector", socket)
+	}
+	return pass("%s listening on %s", in.seenSocket(), socket)
 }
 
 func (in *Install) executorLink(r *Run) chainLink {
