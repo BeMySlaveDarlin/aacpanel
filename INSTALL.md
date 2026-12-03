@@ -1038,8 +1038,9 @@ is a display; the locale always.
   it — the plan and the report say so.
 
 - *What starts agy?* — the program `AACP_AGY` of an earlier install names, on
-  `PATH`, or `~/.local/bin/agy`. `AACP_AGY` in `host.env`, which only the
-  installer reads: the run after keeps a wrapper of your own.
+  `PATH`, or `~/.local/bin/agy`. The answer goes into `host.env` as
+  `AACP_AGY`: the run after keeps a wrapper of your own, and the executor's
+  poll of agy's quota runs the program it names.
 
 **Prerequisites** — asked only for what the check found missing, yes each:
 *docker is not installed. Install it with apt as part of the root step?*,
@@ -1178,7 +1179,8 @@ minute and renews a snapshot that would age past the interval before its next
 look, so a terminal of the contour, whose status line keeps the snapshot fresh,
 spares a probe only under a longer interval. With agy served, the same interval paces
 the reading of agy's quota: `agy usage --json`, which takes no turn of a model,
-in a unit of its own on the desktop's bus.
+in a unit of its own on the desktop's bus. A host with no agy found starts no
+such unit.
 
 `AACP_CLAUDE_REGISTRY` points at the registry of a contour router, if the
 machine has one: a line an account, `name | prefix | config dir | token file`,

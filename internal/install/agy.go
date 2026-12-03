@@ -43,8 +43,9 @@ const (
 // makes there are agy's wiring too, and go with it.
 const agyStepID = "agy"
 
-// agyEnv names in host.env what starts agy. Only the installer reads it: the
-// run after keeps a wrapper of the person's own.
+// agyEnv names in host.env what starts agy, for the installer and for the
+// executor's poll of agy's quota: the run after keeps a wrapper of the
+// person's own.
 const agyEnv = "AACP_AGY"
 
 func (agyAgent) name() string { return "agy" }

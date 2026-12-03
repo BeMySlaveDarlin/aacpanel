@@ -109,6 +109,9 @@ func (p *AgyPoll) Renew(ctx context.Context, now time.Time, every time.Duration)
 }
 
 func (p *AgyPoll) read(ctx context.Context, now time.Time) error {
+	if _, found := launcher.AgyProgram(); !found {
+		return errors.New("there is no agy to ask: neither AACP_AGY, PATH nor ~/.local/bin/agy has one")
+	}
 	bin, err := launcherPath()
 	if err != nil {
 		return err

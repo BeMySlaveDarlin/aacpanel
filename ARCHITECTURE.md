@@ -4182,12 +4182,16 @@ the executor would have widened what the executor learns of every process for
 one poll; and agy, which starts helpers of its own, goes with its unit. agy
 runs in a data directory of the panel's own in its cache, with no input and a
 minute to answer. The poll runs beside the probes of claude's limits, at their
-interval, on a host that serves agy. It keeps the buckets `gemini-5h` and
-`gemini-weekly` by their ids as the share used — agy tells the quota of other
-vendors' models beside them, in buckets with windows of the same names, which
-the panel never shows — in `agy-limits/host.json` of the stream's run
-directory, named by the sign-in: a home with a sign-in of its own would have a
-file of its own. "Please sign in" is an answer, the host signed out, and not a
+interval, on a host that serves agy. Before a unit starts, the executor looks
+for agy as the installer does — `AACP_AGY`, then `PATH`, then
+`~/.local/bin/agy` — and a host with none starts no unit a minute: it logs
+once what is missing, and the interval after agy comes, it polls. It keeps
+the buckets `gemini-5h` and `gemini-weekly` by their ids as the share used —
+agy tells the quota of other vendors' models beside them, in buckets with
+windows of the same names, which the panel never shows — in
+`agy-limits/host.json` of the stream's run directory, named by the sign-in: a
+home with a sign-in of its own would have a file of its own. "Please sign in"
+is an answer, the host signed out, and not a
 failure to try again; a failure writes nothing, waits out the interval and is
 logged once while its words stay the same. The collector puts the quota under
 `gemini` on the row of the personal contour and of every contour with a home

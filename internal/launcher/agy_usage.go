@@ -56,7 +56,8 @@ func AgyUsage(ctx context.Context, spec AgyUsageSpec) AgyUsageReport {
 	}
 	ctx, cancel := context.WithTimeout(ctx, AgyUsageTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, agyProgram(), AgyUsageArgs(spec.Dir)...)
+	program, _ := AgyProgram()
+	cmd := exec.CommandContext(ctx, program, AgyUsageArgs(spec.Dir)...)
 	// Started in its data directory, agy reads the settings of no project.
 	// Its input stays /dev/null: a question asked would hang the poll.
 	cmd.Dir, cmd.Env = spec.Dir, agyEnv(os.Environ(), hostcfg.Load().Display)
@@ -79,19 +80,26 @@ func AgyUsage(ctx context.Context, spec AgyUsageSpec) AgyUsageReport {
 	return rep
 }
 
-// agyProgram is the agy the installer chose, else its native install where
-// there is one, else the one PATH finds.
-func agyProgram() string {
-	if p := os.Getenv(agyProgramEnv); p != "" {
-		return p
+// AgyProgram is the agy a poll runs, looked for as the installer looks for
+// it: the one the installer chose, else the one PATH finds, else where
+// Google's install script puts it. found says whether it is there to run:
+// the executor asks before it starts a unit for a poll, so a host without
+// agy starts none.
+func AgyProgram() (program string, found bool) {
+	if p := strings.TrimSpace(os.Getenv(agyProgramEnv)); p != "" {
+		_, err := exec.LookPath(p)
+		return p, err == nil
+	}
+	if path, err := exec.LookPath("agy"); err == nil {
+		return path, true
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		native := filepath.Join(home, ".local", "bin", "agy")
-		if st, err := os.Stat(native); err == nil && !st.IsDir() {
-			return native
+		if _, err := exec.LookPath(native); err == nil {
+			return native, true
 		}
 	}
-	return "agy"
+	return "agy", false
 }
 
 // agyEnv is the environment of the poll: the one it inherited with nothing

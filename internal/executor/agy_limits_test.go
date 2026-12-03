@@ -404,3 +404,44 @@ func TestAgyPollAsksNothingOfAHostWithoutAgy(t *testing.T) {
 		t.Error("a host never polled reads as told")
 	}
 }
+
+// A host that serves agy without agy on it starts no unit for a poll: the
+// poll says once what is missing, and polls again the interval after agy is
+// there, without a restart of the executor.
+func TestAgyPollStartsNoUnitWhereThereIsNoAgy(t *testing.T) {
+	s := newAgyScene(t)
+	s.says(t, usage(false), "", 0)
+	t.Setenv("AACP_AGY", "")
+	bin := filepath.Join(s.root, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", bin)
+	p := New(nil, "").AgyPoll()
+	now := time.Unix(1_800_000_000, 0)
+
+	first := renew(p, now)
+	if !strings.Contains(first, "there is no agy to ask") {
+		t.Errorf("the missing agy was not logged: %q", first)
+	}
+	if again := renew(p, now.Add(time.Minute)); again != "" {
+		t.Errorf("the missing agy was logged again: %q", again)
+	}
+	if _, err := os.Stat(s.unitLog); !os.IsNotExist(err) {
+		t.Errorf("a unit was started for a poll on a host without agy (%v)", err)
+	}
+	if s.runs() != 0 || written(t) != "" {
+		t.Errorf("agy was polled where there is none: %d runs", s.runs())
+	}
+
+	// agy comes, first on PATH, so the agy the person has stays unrun.
+	if err := os.Symlink(s.agy, filepath.Join(bin, "agy")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
+	renew(p, now.Add(2*time.Minute))
+	if s.runs() != 1 || written(t) == "" {
+		t.Errorf("agy was not polled once it was there: %d runs, wrote %q", s.runs(), written(t))
+	}
+}
