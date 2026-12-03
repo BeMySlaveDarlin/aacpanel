@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +31,40 @@ func executableFile(path string) bool {
 	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
 }
 
+// daemonConfig is the configuration directory the background service of a
+// session runs under. claude keys the service by the path of the directory
+// it was given, not by where the path leads: a session started at the old
+// place of a home moved into a working contour is served under that place,
+// and an attach or a stop naming the home of the account reaches no service
+// and waits for one that never starts. The path is the CLAUDE_CONFIG_DIR of
+// the topmost claude among the session and its parents, the service that
+// spawned it, as long as it leads to the directory the session runs in.
+func daemonConfig(s liveSession) string {
+	want, err := filepath.EvalSymlinks(s.Config)
+	if err != nil {
+		return s.Config
+	}
+	found := s.Config
+	pid := s.PID
+	for range 8 {
+		comm, err := os.ReadFile(filepath.Join(procDir(), strconv.Itoa(pid), "comm"))
+		if err != nil || strings.TrimSpace(string(comm)) != "claude" {
+			break
+		}
+		if own := environOf(pid, "CLAUDE_CONFIG_DIR"); filepath.IsAbs(own) {
+			if real, err := filepath.EvalSymlinks(own); err == nil && real == want {
+				found = own
+			}
+		}
+		parent, ok := procParent(pid)
+		if !ok || parent <= 1 || parent == pid {
+			break
+		}
+		pid = parent
+	}
+	return found
+}
+
 func (e *Executor) backgroundAction(ctx context.Context, req action.Request) (string, error) {
 	s, err := findNamedSession(req.Target)
 	if err != nil {
@@ -49,7 +85,7 @@ func (e *Executor) backgroundAction(ctx context.Context, req action.Request) (st
 			return "", fmt.Errorf("a background attachment needs a panel terminal id")
 		}
 		quote := func(text string) string { return "'" + strings.ReplaceAll(text, "'", "'\\''") + "'" }
-		command := "exec env CLAUDE_CONFIG_DIR=" + quote(s.Config) + " " + quote(binary) + " attach " + quote(s.JobID)
+		command := "exec env CLAUDE_CONFIG_DIR=" + quote(daemonConfig(s)) + " " + quote(binary) + " attach " + quote(s.JobID)
 		// A person drives the attachment, so it reads the terminal.
 		return e.startTerm(ctx, req.Terminal, s.CWD, command, true)
 	}
@@ -80,7 +116,7 @@ func (e *Executor) backgroundAction(ctx context.Context, req action.Request) (st
 	start, _ := procStart(s.PID)
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	cmd := exec.CommandContext(call, binary, "stop", s.JobID)
-	cmd.Env = append(cleanEnv(os.Environ()), "CLAUDE_CONFIG_DIR="+s.Config)
+	cmd.Env = append(cleanEnv(os.Environ()), "CLAUDE_CONFIG_DIR="+daemonConfig(s))
 	cmd.Dir = s.CWD
 	out, err := cmd.CombinedOutput()
 	cancel()

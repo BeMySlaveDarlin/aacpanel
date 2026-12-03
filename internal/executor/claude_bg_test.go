@@ -12,11 +12,16 @@ import (
 	"aacpanel/internal/launcher"
 )
 
-func backgroundStand(t *testing.T, stop string) (dir, binary, calls, stat string) {
+// backgroundStand is a background session of claude in a project, with the
+// processes above it: the service of claude that spawned it first, if any.
+func backgroundStand(t *testing.T, stop string, above ...fakeProc) (dir, binary, calls, stat string) {
 	t.Helper()
 	_, dir = launchDir(t, "proj")
-	procFS(t, fakeProc{pid: 4200, comm: "claude", args: []string{"claude", "bg-spare"},
-		ppid: 1, cwd: dir, start: "1234"})
+	session := fakeProc{pid: 4200, comm: "claude", args: []string{"claude", "bg-spare"}, ppid: 1, cwd: dir, start: "1234"}
+	if len(above) > 0 {
+		session.ppid = above[0].pid
+	}
+	procFS(t, append([]fakeProc{session}, above...)...)
 	sessionFiles(t, fakeSession{pid: 4200, name: "lead", start: "1234", sid: consoleSID, cwd: dir, kind: "bg"})
 	file := filepath.Join(os.Getenv(sessionsEnv), "4200.json")
 	raw, err := os.ReadFile(file)
@@ -94,6 +99,48 @@ func TestBackgroundAttachStartsAPanelTerminalWithAttach(t *testing.T) {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("terminal launch %s does not contain %q", raw, want)
 		}
+	}
+}
+
+// claude keys its background service by the path of the configuration
+// directory it was started with: a session started at the old place of a
+// home moved into a working contour is attached to and stopped under that
+// place, not under the home of the account it lies in.
+func TestBackgroundSessionIsReachedWhereItsServiceRuns(t *testing.T) {
+	old := filepath.Join(t.TempDir(), ".claude-work")
+	daemon := fakeProc{pid: 4100, comm: "claude", args: []string{"claude", "daemon"}, ppid: 1, start: "999",
+		env: []string{"HOME=/home/u", "CLAUDE_CONFIG_DIR=" + old}}
+	shell := fakeProc{pid: 4000, comm: "bash", ppid: 1, env: []string{"CLAUDE_CONFIG_DIR=/elsewhere"}}
+	daemon.ppid = shell.pid
+	dir, _, calls, _ := backgroundStand(t, "echo stopped", daemon, shell)
+	home := filepath.Dir(os.Getenv(sessionsEnv))
+	if err := os.Symlink(home, old); err != nil {
+		t.Fatal(err)
+	}
+	log := fakeLauncher(t, launcher.Report{Session: "t-1234abcd"})
+	fakeWindowTmux(t, nil, nil, dir)
+	e, _ := newTest(t, "")
+	r := req(action.SessionBGAttach, "lead")
+	r.Terminal = "t-1234abcd"
+	if _, err := e.Execute(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "CLAUDE_CONFIG_DIR='"+old+"'") {
+		t.Errorf("the attachment does not run under the old place %s: %s", old, raw)
+	}
+	if _, err := e.Execute(t.Context(), req(action.SessionBGStop, "lead")); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := old + ":" + dir + ":stop 1234abcd"; strings.TrimSpace(string(stopped)) != want {
+		t.Errorf("claude stop ran as %q, want %q", stopped, want)
 	}
 }
 
