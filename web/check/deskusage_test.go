@@ -181,7 +181,7 @@ func TestFirstScanNamesItsPrice(t *testing.T) {
 		t.Error("the collection layer does not show the price by contour before the start")
 	}
 	client := stripComments(files["src/data/usage.js"])
-	if !strings.Contains(client, "estimate: !was.current") {
+	if !regexp.MustCompile(`estimate:[^,}]*!was\.current`).MatchString(client) {
 		t.Error("the collection poll asks for the estimate during the round too — an extra walk over the disk " +
 			"takes from the parsing exactly while the parsing runs")
 	}

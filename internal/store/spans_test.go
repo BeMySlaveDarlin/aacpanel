@@ -183,3 +183,23 @@ func TestASpanGrowsOnlyWhileTheConversationStaysPG(t *testing.T) {
 		}
 	}
 }
+
+// A row of the breakdown says what of its inbound the subagents took, as the
+// summary counts them, so the card of an account tells the subagents apart
+// from the sessions that ran them.
+func TestABreakdownRowTellsTheSubagentsApartPG(t *testing.T) {
+	ctx, s, pool := showcase(t)
+	seedMap(t, ctx, pool)
+	id := showcaseID(9)
+	seedSession(t, ctx, pool, id, "probe", "/opt/probe/panel", 100, 0)
+	mustExec(t, ctx, pool, `
+		INSERT INTO usage_1h (session_id, bucket, model, agent, answers, input_tokens, cache_read)
+		VALUES ($1, $2, 'claude-opus-5', 'a1', 1, 30, 10)`, id, showcaseHour)
+	rows, err := s.UsageBreakdownFor(ctx, showcaseFilter(), UsageBySession, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Inbound != 140 || rows[0].SubInbound != 40 {
+		t.Errorf("the conversation reads %+v, meant 140 inbound of which the subagents took 40", rows)
+	}
+}

@@ -195,3 +195,45 @@ func scriptedAgent(t *testing.T, reply func(map[string]any) []string) *Client {
 	}()
 	return New(path)
 }
+
+// The background top-up comes again and again, every few minutes: the card of
+// an account says who ate a window of five hours, and a round a day leaves it
+// telling of the day before. Each round asks the collector what lies on disk
+// and parses only what grew.
+func TestTheBackgroundTopUpComesEveryFewMinutes(t *testing.T) {
+	if TopUpEvery > 5*time.Minute {
+		t.Errorf("the background top-up comes every %s: the window of five hours is read from numbers that old", TopUpEvery)
+	}
+	var mu sync.Mutex
+	lists := 0
+	client := scriptedAgent(t, func(req map[string]any) []string {
+		if req["op"] == "list" {
+			mu.Lock()
+			lists++
+			mu.Unlock()
+		}
+		return nil
+	})
+	s := NewScanner(client, &fakeStore{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		s.runEvery(ctx, time.Millisecond, 5*time.Millisecond)
+		close(done)
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := lists
+		mu.Unlock()
+		if n >= 3 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if lists < 3 {
+		t.Errorf("the top-up ran %d rounds where three were due", lists)
+	}
+}

@@ -190,6 +190,22 @@ class Stream(unittest.TestCase):
         reply = self.ask({"op": "parse"})
         self.assertIn("error", reply[0])
 
+    def test_a_request_runs_at_the_collections_niceness(self):
+        # The run may be niced already: the test asks for more than it has.
+        mine = os.getpriority(os.PRIO_PROCESS, threading.get_native_id())
+        was_nice, was_answer = usage_link.NICE, usage_link.answer
+        usage_link.NICE = min(19, mine + 5)
+
+        def restore():
+            usage_link.NICE, usage_link.answer = was_nice, was_answer
+        self.addCleanup(restore)
+        usage_link.answer = lambda request: iter([{
+            "nice": os.getpriority(os.PRIO_PROCESS, threading.get_native_id())}])
+        reply = self.ask({"op": "ping"})
+        self.assertEqual(reply[0].get("nice"), usage_link.NICE)
+        self.assertEqual(os.getpriority(os.PRIO_PROCESS, threading.get_native_id()), mine,
+                         "the request lowered the thread that asked, not its own")
+
     def test_garbage_instead_of_a_request_does_not_crash_the_agent(self):
         sock = usage_link.listen()
         self.addCleanup(sock.close)
@@ -257,6 +273,33 @@ class Parsing(unittest.TestCase):
         self.assertTrue(
             tempfile.gettempdir().startswith(paths.state_dir()),
             "the parse temp directory is outside the state directory: %s" % tempfile.gettempdir())
+
+    def test_the_processes_of_the_pool_run_at_the_collections_niceness(self):
+        import multiprocessing
+
+        made = {}
+
+        class Pool:
+            def __init__(self, **kwargs):
+                made.update(kwargs)
+
+            def imap(self, fn, files, chunksize=1):
+                return iter([])
+
+            def terminate(self):
+                pass
+
+            def join(self):
+                pass
+
+        class Context:
+            Pool = staticmethod(lambda **kwargs: Pool(**kwargs))
+
+        was = multiprocessing.get_context
+        multiprocessing.get_context = lambda method=None: Context()
+        self.addCleanup(setattr, multiprocessing, "get_context", was)
+        list(usage_link.parse_all([{"path": f"/p/{i}.jsonl"} for i in range(usage_link.POOL_FROM)]))
+        self.assertIs(made.get("initializer"), usage_link.lower)
 
     def test_the_pool_parse_runs_the_way_it_runs_in_production(self):
         job = [{"path": f"/p/{i}.jsonl", "offset_bytes": 0} for i in range(2)]

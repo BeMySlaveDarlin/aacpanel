@@ -1,26 +1,24 @@
 // Who ate a window of an account: what was spent on the account since the
-// window began, shared out by project and by session. The usage of an account
-// is that of the hours each conversation ran on its home, so a session that
-// went on on another account still shows what it spent here, with where it
-// went. The numbers are those of the last collection of the usage, said
-// under them, since it runs when asked for.
-import { useMemo, useState } from "preact/hooks";
+// window began, shared out among the projects whose sessions run on it now or
+// left it for another account, each session under its project, and the rest
+// as one part at the end — the sessions closed since, the subagents and the
+// runs no session names. The usage of an account is that of the hours each
+// conversation ran on its home, so a session that went on on another account
+// still shows what it spent here, with where it went. The card collects what
+// is new as it opens, and on a press, and reads the shares again after.
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
-import { ago } from "../../format.js";
+import { ago, plural } from "../../format.js";
 import { Chips } from "../../ui/chips.js";
-import { BY_PROJECT, BY_SESSION, inboundOf, scanState, useUsage, useUsageBreakdown } from "../../data/usage.js";
-import { Blank, Legend, Row, SEG_COLORS, SEG_REST, ShareBar, pctText, troubleOf } from "../../desktop/usage/parts.js";
+import { BY_PROJECT, BY_SESSION, inboundOf, useUsageBreakdown, useUsageScan } from "../../data/usage.js";
+import { Blank, Row, SEG_COLORS, SEG_REST, ShareBar, pctText, troubleOf } from "../../desktop/usage/parts.js";
 import { windowsOf } from "../../accounts.js";
 
 const SPANS = [
     { id: "5h", label: "5h window", sec: 5 * 3600 },
     { id: "7d", label: "7d window", sec: 7 * 86400 },
 ];
-
-const PROJECT_PARTS = SEG_COLORS.length;
-
-const SESSION_ROWS = 6;
 
 const OUTSIDE = "outside the map";
 
@@ -31,44 +29,84 @@ export function windowStart(data, sec, now = Date.now() / 1000) {
     return Math.floor(reset && reset > now ? reset - sec : now - sec);
 }
 
-// eaters turns the breakdowns of a window into the parts of the strip, one a
-// project and the rest as one, and the sessions, the conversations of one
-// session in one project summed, the largest first.
+function words(n, one, many) {
+    return `${n} ${plural(n, one, many)}`;
+}
+
+// eaters turns the breakdowns of a window into its parts. A session is its
+// conversations under one name in one project, the subagents' share taken
+// out. One that runs on the account now, or went on on another account,
+// stands under its project; one that runs nowhere is closed, and closed
+// sessions, the subagents of every session, the conversations no session
+// names, the projects past the colours of the strip and what the breakdown
+// by conversation left out make up the last part. Every part is a share of
+// what was spent on the account in the window, so the parts make the whole.
 export function eaters(projectRows, sessionRows, live, accountId) {
     const total = projectRows.reduce((sum, r) => sum + inboundOf(r), 0);
-    const named = projectRows.filter((r) => inboundOf(r) > 0)
-        .sort((a, b) => inboundOf(b) - inboundOf(a));
-    const top = named.slice(0, PROJECT_PARTS);
-    const rest = named.slice(PROJECT_PARTS).reduce((sum, r) => sum + inboundOf(r), 0);
-    const parts = top.map((r, i) => ({
-        key: r.outside ? "@outside" : r.key,
-        color: SEG_COLORS[i],
-        value: inboundOf(r),
-        label: r.outside ? OUTSIDE : r.label,
-        note: pctText(inboundOf(r), total),
-    }));
-    if (rest > 0) parts.push({ key: "@rest", color: SEG_REST, value: rest, label: "other", note: pctText(rest, total) });
-
     const sessions = new Map();
+    let subagents = 0;
+    let runs = 0;
     for (const r of sessionRows) {
-        const name = r.name || r.label;
-        const key = `${r.project || ""}\n${name}`;
-        const at = sessions.get(key) || { key, name, project: r.project ? r.label : OUTSIDE, inbound: 0, movedTo: "", movedAt: 0 };
-        at.inbound += inboundOf(r);
+        const inbound = inboundOf(r);
+        const sub = Math.min(inbound, r.subInbound || 0);
+        subagents += sub;
+        if (!r.name) {
+            runs += inbound - sub;
+            continue;
+        }
+        const key = `${r.project || ""}\n${r.name}`;
+        const at = sessions.get(key) || {
+            key, name: r.name, project: r.project || "", label: r.project ? r.label : OUTSIDE,
+            inbound: 0, movedTo: "", movedAt: 0,
+        };
+        at.inbound += inbound - sub;
         if (r.movedTo && (r.movedAt || 0) >= at.movedAt) {
             at.movedTo = r.movedTo;
             at.movedAt = r.movedAt || 0;
         }
         sessions.set(key, at);
     }
-    const list = [...sessions.values()].filter((s) => s.inbound > 0).sort((a, b) => b.inbound - a.inbound);
-    for (const s of list) {
+
+    const groups = new Map();
+    const closed = [];
+    for (const s of sessions.values()) {
+        if (s.inbound <= 0) continue;
         const here = live.some((l) => l.session === s.name && l.accountId === accountId);
-        s.note = s.movedTo && !here
-            ? `${s.project} · moved to ${s.movedTo}${s.movedAt ? ` · ${ago(new Date(s.movedAt * 1000).toISOString())}` : ""}`
-            : here ? `${s.project} · on this account` : s.project;
+        if (!here && !s.movedTo) {
+            closed.push(s);
+            continue;
+        }
+        s.note = here ? "on this account"
+            : `moved to ${s.movedTo}${s.movedAt ? ` · ${ago(new Date(s.movedAt * 1000).toISOString())}` : ""}`;
+        const g = groups.get(s.project) || { key: s.project || "@outside", name: s.label, inbound: 0, sessions: [] };
+        g.inbound += s.inbound;
+        g.sessions.push(s);
+        groups.set(s.project, g);
     }
-    return { total, parts, sessions: list };
+    const ordered = [...groups.values()].sort((a, b) => b.inbound - a.inbound);
+    for (const g of ordered) g.sessions.sort((a, b) => b.inbound - a.inbound);
+    const shown = ordered.slice(0, SEG_COLORS.length).map((g, i) => ({ ...g, color: SEG_COLORS[i] }));
+    const folded = ordered.slice(SEG_COLORS.length);
+
+    const rest = [];
+    const closedInbound = closed.reduce((sum, s) => sum + s.inbound, 0);
+    if (closedInbound > 0) {
+        rest.push({ key: "@closed", name: words(closed.length, "closed session", "closed sessions"), inbound: closedInbound });
+    }
+    if (subagents + runs > 0) {
+        const name = subagents > 0 && runs > 0 ? "subagents and runs" : subagents > 0 ? "subagents" : "runs";
+        rest.push({ key: "@sub", name, inbound: subagents + runs });
+    }
+    const foldedInbound = folded.reduce((sum, g) => sum + g.inbound, 0);
+    if (foldedInbound > 0) {
+        rest.push({ key: "@more", name: words(folded.length, "more project", "more projects"), inbound: foldedInbound });
+    }
+    const counted = shown.reduce((sum, g) => sum + g.inbound, 0) + rest.reduce((sum, r) => sum + r.inbound, 0);
+    if (total - counted > 0) rest.push({ key: "@left", name: "other conversations", inbound: total - counted });
+    const other = rest.length > 0
+        ? { key: "@other", name: "other", color: SEG_REST, inbound: rest.reduce((sum, r) => sum + r.inbound, 0), sessions: rest }
+        : null;
+    return { total, groups: other ? [...shown, other] : shown };
 }
 
 // WhoAte is the part of the card of an account that says who ate its
@@ -86,48 +124,73 @@ export function WhoAte({ account, sessions }) {
     return html`<${Eaten} account=${account} sessions=${sessions} />`;
 }
 
+// Eaten asks for the shares once the state of the collection is known, and
+// again whenever a round brought something new; as it opens it starts a
+// round of what is new where the usage was collected before — the first
+// round of all is Usage's, which names its price.
 function Eaten({ account, sessions }) {
+    const scan = useUsageScan({ estimate: false });
+    const known = scan.kind !== "loading";
+    const state = scan.kind === "ready" ? scan.scan : {};
+    const asked = useRef(false);
+    useEffect(() => {
+        if (!known || asked.current) return;
+        asked.current = true;
+        if (scan.collected && !scan.running) scan.start().catch(() => {});
+    }, [known]);
+
+    return html`
+        <div class="aceaten">
+            ${known
+                ? html`<${Shares} account=${account} sessions=${sessions} round=${state.scannedAt || 0} />`
+                : html`<div class="aceatenhead"><span>who ate it</span></div><${Blank}>Loading…<//>`}
+            <div class="aceatenfoot">
+                <p class="acpace">${state.scannedAt
+                    ? `Shares of the tokens spent on the account since the window began, as collected ${ago(new Date(state.scannedAt * 1000).toISOString())}.`
+                    : "The usage has not been collected yet: Usage collects it."}</p>
+                ${scan.collected && html`
+                    <button class="btn acollect" type="button" disabled=${scan.running || scan.starting}
+                            onClick=${() => scan.start().catch(() => {})}>${scan.running ? "Collecting…" : "Collect"}</button>
+                `}
+            </div>
+        </div>
+    `;
+}
+
+function Shares({ account, sessions, round }) {
     const [span, setSpan] = useState(SPANS[0].id);
     const tab = SPANS.find((s) => s.id === span);
     const win = windowsOf(account.limits).find((w) => w.span === span);
     const reset = win && win.data ? win.data.resetsAt : 0;
     const from = useMemo(() => windowStart(win && win.data, tab.sec), [span, reset]);
     const filter = { account: account.id, from };
-    const collected = useUsage(() => scanState({ estimate: false }), [account.id]);
-    const projects = useUsageBreakdown(filter, BY_PROJECT, 0, 0);
-    const rows = useUsageBreakdown(filter, BY_SESSION, 200, 0);
-
+    const projects = useUsageBreakdown(filter, BY_PROJECT, 0, round);
+    const rows = useUsageBreakdown(filter, BY_SESSION, 200, round);
     const ready = projects.kind === "ready" && rows.kind === "ready";
     const got = ready ? eaters(projects.data.rows || [], rows.data.rows || [], sessions, account.id) : null;
-    const shown = got ? got.sessions.slice(0, SESSION_ROWS) : [];
-    const more = got ? got.sessions.slice(SESSION_ROWS) : [];
-    const moreInbound = more.reduce((sum, s) => sum + s.inbound, 0);
-    const scannedAt = collected.kind === "ready" ? collected.data.scannedAt : 0;
+    const share = (inbound) => (got.total ? (inbound / got.total) * 100 : 0);
+
     return html`
-        <div class="aceaten">
-            <div class="aceatenhead">
-                <span>who ate it</span>
-                <${Chips} items=${SPANS} current=${span} onSelect=${setSpan} />
-            </div>
-            ${troubleOf(projects.kind !== "ready" ? projects : rows) || (got.total === 0
-                ? html`<${Blank}>Nothing was spent on this account in this window yet.<//>`
-                : html`
-                    <${ShareBar} parts=${got.parts} total=${got.total} />
-                    <${Legend} parts=${got.parts} />
-                    <div class="aceatenlist">
-                        ${shown.map((s) => html`
-                            <${Row} key=${s.key} name=${s.name} sub=${s.note} value=${pctText(s.inbound, got.total)}
-                                share=${(s.inbound / got.total) * 100} />
-                        `)}
-                        ${more.length > 0 && html`
-                            <${Row} name=${`${more.length} more ${more.length === 1 ? "session" : "sessions"}`}
-                                value=${pctText(moreInbound, got.total)} share=${(moreInbound / got.total) * 100} tone="dim" />
-                        `}
-                    </div>
-                `)}
-            <p class="acpace aceatenfoot">${scannedAt
-                ? `Shares of the tokens spent on the account since the window began, as collected ${ago(new Date(scannedAt * 1000).toISOString())}.`
-                : "The usage has not been collected yet: Usage collects it."}</p>
+        <div class="aceatenhead">
+            <span>who ate it</span>
+            <${Chips} items=${SPANS} current=${span} onSelect=${setSpan} />
         </div>
+        ${troubleOf(projects.kind !== "ready" ? projects : rows) || (got.total === 0
+            ? html`<${Blank}>Nothing was spent on this account in this window yet.<//>`
+            : html`
+                <${ShareBar} parts=${got.groups.map((g) => ({ key: g.key, color: g.color, value: g.inbound }))} total=${got.total} />
+                <div class="aceatenlist">
+                    ${got.groups.map((g) => html`
+                        <div class="aceatenproj" key=${g.key}>
+                            <${Row} name=${g.name} value=${pctText(g.inbound, got.total)} share=${share(g.inbound)} color=${g.color} />
+                            <div class="aceatensess">
+                                ${g.sessions.map((s) => html`
+                                    <${Row} key=${s.key} name=${s.name} sub=${s.note} value=${pctText(s.inbound, got.total)} />
+                                `)}
+                            </div>
+                        </div>
+                    `)}
+                </div>
+            `)}
     `;
 }

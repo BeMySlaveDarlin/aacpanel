@@ -21,6 +21,12 @@ WORKERS_DEFAULT = 4
 
 POOL_FROM = 4
 
+# The niceness the collection runs at: a round reads the head of every
+# transcript and parses what is new, the service starts one every few
+# minutes and whenever the card of an account opens, and it yields to any
+# other work of the machine.
+NICE = 10
+
 OVERRIDE = {}
 
 
@@ -40,6 +46,20 @@ def workers():
     except ValueError:
         return WORKERS_DEFAULT
     return max(1, min(n, 64))
+
+
+def lower():
+    """Puts the calling thread at the collection's niceness, never higher up.
+
+    Linux keeps the niceness of every thread apart, so the thread of a request
+    goes down alone and the collector's own loop keeps its place; a process of
+    the parse pool goes down whole."""
+    try:
+        tid = threading.get_native_id()
+        if os.getpriority(os.PRIO_PROCESS, tid) < NICE:
+            os.setpriority(os.PRIO_PROCESS, tid, NICE)
+    except OSError:
+        pass
 
 
 def _usage(name):
@@ -144,7 +164,7 @@ def parse_all(files):
     os.environ["TMPDIR"] = tmp
 
     ctx = multiprocessing.get_context("forkserver")
-    pool = ctx.Pool(processes=workers())
+    pool = ctx.Pool(processes=workers(), initializer=lower)
     try:
         for reply in pool.imap(parse_one, files, chunksize=1):
             yield reply
@@ -200,6 +220,7 @@ def read_request(conn):
 
 def handle(conn):
     """Serves one request with a stream of replies and a mandatory end line."""
+    lower()
     with conn:
         try:
             conn.settimeout(300)

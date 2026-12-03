@@ -92,15 +92,17 @@ export function Legend({ parts }) {
 }
 
 // Row renders a list row with a right-aligned value and a share bar under it.
-export function Row({ name, sub, value, share, tone, onOpen, title }) {
+// color, a token of a part of a share bar, keys the row to its part.
+export function Row({ name, sub, value, share, tone, color, onOpen, title }) {
     const body = html`
         <span class="usrline">
+            ${color && html`<i class="useglead" style=${`background:var(${color})`}></i>`}
             <span class="usrname" title=${title || name}>${name}</span>
             ${sub && html`<span class="usrsub">${sub}</span>`}
             <span class="usrval">${value}</span>
         </span>
         ${share != null && html`
-            <span class="usrbar"><i class=${tone || ""} style=${`width:${Math.max(0, Math.min(100, share))}%`}></i></span>
+            <span class="usrbar"><i class=${tone || ""} style=${`width:${Math.max(0, Math.min(100, share))}%${color ? `;background:var(${color})` : ""}`}></i></span>
         `}
     `;
     if (!onOpen) return html`<div class="usrow">${body}</div>`;

@@ -336,6 +336,9 @@ type UsageSlice struct {
 	Name    string `json:"name,omitempty"`
 	MovedTo string `json:"movedTo,omitempty"`
 	MovedAt int64  `json:"movedAt,omitempty"`
+	// SubInbound is the part of the inbound the subagents took, as the
+	// summary counts them: every row of an agent of its own.
+	SubInbound int64 `json:"subInbound"`
 	UsageTotals
 }
 
@@ -375,7 +378,9 @@ func (s *Store) UsageBreakdownFor(ctx context.Context, f UsageFilter, by string,
 	rows, err := pool.Query(ctx, `
 		WITH`+sessionCTE+`,
 		per AS (
-			SELECT u.session_id,`+usageSumsAs+`
+			SELECT u.session_id,`+usageSumsAs+`,
+			       coalesce(sum(u.input_tokens + u.cache_read + u.cache_creation)
+			                FILTER (WHERE u.agent <> ''), 0)::bigint AS sub_inbound
 			  FROM usage_1h u
 			 WHERE u.bucket >= $1 AND u.bucket < $2`+onAccount("u")+`
 			 GROUP BY 1
@@ -386,7 +391,7 @@ func (s *Store) UsageBreakdownFor(ctx context.Context, f UsageFilter, by string,
 		       sum(per.cache_read)::bigint, sum(per.cache_creation)::bigint,
 		       sum(per.cache_1h)::bigint, sum(per.cache_5m)::bigint, sum(per.thinking)::bigint,
 		       sum(per.inbound)::bigint,
-		       count(*)::bigint, coalesce(min(sess.path), '')
+		       count(*)::bigint, coalesce(min(sess.path), ''), sum(per.sub_inbound)::bigint
 		  FROM per JOIN sess USING (session_id)
 		 GROUP BY 1
 		 ORDER BY sum(per.inbound) DESC, 1
@@ -402,7 +407,7 @@ func (s *Store) UsageBreakdownFor(ctx context.Context, f UsageFilter, by string,
 		var project string
 		if err := rows.Scan(&sl.Key, &sl.Label, &sl.Contour, &sl.Outside,
 			&sl.Answers, &sl.Input, &sl.Output, &sl.CacheRead, &sl.CacheCreation,
-			&sl.Cache1h, &sl.Cache5m, &sl.Thinking, &sl.Inbound, &sl.Sessions, &project); err != nil {
+			&sl.Cache1h, &sl.Cache5m, &sl.Thinking, &sl.Inbound, &sl.Sessions, &project, &sl.SubInbound); err != nil {
 			return nil, fmt.Errorf("usage breakdown: %w", Unavailable(err))
 		}
 		if by == UsageBySession {

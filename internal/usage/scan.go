@@ -409,16 +409,27 @@ func parseTime(v string) (time.Time, error) {
 	return t.UTC(), nil
 }
 
-const daily = 24 * time.Hour
+// TopUpEvery is how often the background top-up collects what is new: the
+// card of an account says who ate its window of five hours, and numbers of
+// the day before say nothing of it. A round parses only what grew since the
+// last one; what it costs when little grew is the walk of the heads of every
+// transcript by the collector, about a third of a second of a core for twenty
+// thousand transcripts, at the collection's niceness.
+const TopUpEvery = 5 * time.Minute
 
 const firstDelay = 5 * time.Minute
 
-// RunDaily is the background top-up, which shows no progress.
-func (s *Scanner) RunDaily(ctx context.Context) {
+// RunInBackground is the background top-up, which shows no progress: a round
+// a while after the start, and one every TopUpEvery after it.
+func (s *Scanner) RunInBackground(ctx context.Context) {
 	if !s.Available() {
 		return
 	}
-	timer := time.NewTimer(firstDelay)
+	s.runEvery(ctx, firstDelay, TopUpEvery)
+}
+
+func (s *Scanner) runEvery(ctx context.Context, first, every time.Duration) {
+	timer := time.NewTimer(first)
 	defer timer.Stop()
 	for {
 		select {
@@ -429,6 +440,6 @@ func (s *Scanner) RunDaily(ctx context.Context) {
 		if err := s.Run(ctx); err != nil && !errors.Is(err, ErrBusy) && ctx.Err() == nil {
 			log.Printf("usage: the background scan did not go through: %v", err)
 		}
-		timer.Reset(daily)
+		timer.Reset(every)
 	}
 }

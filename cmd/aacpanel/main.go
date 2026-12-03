@@ -377,7 +377,7 @@ func run() error {
 	log.Printf("docker %s: %d containers, %d running", dockerHost, tree.Total, tree.Running)
 
 	go srv.hub.Run(ctx)
-	go srv.usage.RunDaily(ctx)
+	go srv.usage.RunInBackground(ctx)
 	go srv.releases.Run(ctx)
 
 	mux := srv.handler(srv.publicGate())

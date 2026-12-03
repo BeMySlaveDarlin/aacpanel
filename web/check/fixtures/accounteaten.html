@@ -53,43 +53,63 @@ const snapshot = {
     ],
 };
 
-// The spend of evirma-1 in each window. A session that left the account
-// names the account it went to; wb-parser restarted once, two conversations
-// of one session; a conversation outside the map with no session name reads
-// by its directory.
-const row = (key, label, inbound, more = {}) => ({ key, label, inbound, output: 0, answers: 1, sessions: 1, hit: 0, ...more });
-const spend = {
-    [reset5h - 5 * 3600]: {
-        project: [row("/srv/wb-parser", "wb-parser", 400), row("/srv/infra", "infra", 250),
-            row("/srv/harness", "harness-rework", 150), row("", "", 200, { outside: true })],
-        session: [
-            row("c1", "wb-parser", 200, { project: "/srv/wb-parser", name: "wb-parser" }),
-            row("c7", "wb-parser", 110, { project: "/srv/wb-parser", name: "wb-parser" }),
-            row("c3", "infra", 250, { project: "/srv/infra", name: "infra", movedTo: "evirma-2", movedAt: now - 40 * 60 }),
-            row("c4", "harness-rework", 150, { project: "/srv/harness", name: "harness-rework", movedTo: "evirma-2", movedAt: now - 3600 }),
-            row("c5", "/tmp/lab", 140, { name: "lab" }),
-            row("c2", "wb-parser", 90, { project: "/srv/wb-parser", name: "wb-parser-ozon", movedTo: "evirma-2", movedAt: now - 25 * 60 }),
-            row("c6", "/tmp/y", 60, {}),
-        ],
-    },
-    [reset7d - 7 * 86400]: {
+// The spend of evirma-1 in each window, before the round the card starts as
+// it opens and after it. A session that left the account names the account it
+// went to; wb-parser restarted once, two conversations of one session, and
+// its subagents took a share of it; lab runs nowhere any more, and a
+// conversation no session names is a run.
+const row = (key, label, inbound, more = {}) => ({ key, label, inbound, output: 0, answers: 1, sessions: 1, hit: 0, subInbound: 0, ...more });
+const fiveFrom = reset5h - 5 * 3600;
+const sevenFrom = reset7d - 7 * 86400;
+const sessionsOf = (wb) => [
+    row("c1", "wb-parser", wb, { project: "/srv/wb-parser", name: "wb-parser", subInbound: 30 }),
+    row("c7", "wb-parser", 110, { project: "/srv/wb-parser", name: "wb-parser" }),
+    row("c3", "infra", 250, { project: "/srv/infra", name: "infra", movedTo: "evirma-2", movedAt: now - 40 * 60 }),
+    row("c4", "harness-rework", 150, { project: "/srv/harness", name: "harness-rework", movedTo: "evirma-2", movedAt: now - 3600 }),
+    row("c5", "/tmp/lab", 140, { name: "lab" }),
+    row("c2", "wb-parser", 90, { project: "/srv/wb-parser", name: "wb-parser-ozon", movedTo: "evirma-2", movedAt: now - 25 * 60 }),
+    row("c6", "/tmp/y", 60, {}),
+];
+const projectsOf = (wb) => [row("/srv/wb-parser", "wb-parser", wb + 200), row("/srv/infra", "infra", 250),
+    row("/srv/harness", "harness-rework", 150), row("", "", 200, { outside: true })];
+let collected = false;
+const spend = () => ({
+    [fiveFrom]: { project: projectsOf(collected ? 500 : 200), session: sessionsOf(collected ? 500 : 200) },
+    [sevenFrom]: {
         project: [row("/srv/wb-parser", "wb-parser", 3000), row("/srv/infra", "infra", 1000), row("", "", 0, { outside: true })],
         session: [row("c1", "wb-parser", 3000, { project: "/srv/wb-parser", name: "wb-parser" }),
             row("c3", "infra", 1000, { project: "/srv/infra", name: "infra" })],
     },
-};
+});
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const asked = [];
-window.fetch = counted(async (url) => {
+const started = [];
+// A round runs until the fixture lets it end, and ends with a new collection.
+let running = false;
+let finish = false;
+window.fetch = counted(async (url, init) => {
     const u = new URL(String(url), location.href);
+    const method = (init && init.method) || "GET";
     if (u.pathname === "/api/profiles") return json({ profiles, models: null, disk: null, accounts: [] });
-    if (u.pathname === "/api/usage/scan") return json({ available: true, scannedAt: now - 180, files: 9, state: { running: false } });
+    if (u.pathname === "/api/usage/scan" && method === "POST") {
+        started.push(u.search);
+        running = true;
+        return json({ started: true }, 202);
+    }
+    if (u.pathname === "/api/usage/scan") {
+        if (running && finish) {
+            running = false;
+            finish = false;
+            collected = true;
+        }
+        return json({ available: true, scannedAt: collected ? now - 5 : now - 180, files: 9, state: { running } });
+    }
     if (u.pathname === "/api/usage/breakdown") {
         const by = u.searchParams.get("by");
         const from = u.searchParams.get("from") || "";
         asked.push({ by, account: u.searchParams.get("account") || "", from, to: u.searchParams.get("to") || "" });
-        const got = spend[from];
+        const got = spend()[from];
         return json({ by, rows: got ? got[by] || [] : [] });
     }
     if (u.pathname.startsWith("/api/usage/")) return json({ error: "not here" }, 404);
@@ -115,14 +135,25 @@ const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const all = (sel, scope = document) => Array.from(scope.querySelectorAll(sel));
 const wrap = (node) => h(ToastHost, null, h(GateHost, null, node));
 
-// read says what the part of the card about who ate a window shows.
+// read says what the part of the card about who ate a window shows: the
+// tabs, then each project with its share and the share of its bar, and the
+// sessions under it, and the foot.
 const read = (eaten) => ({
     tabs: all(".chip", eaten).map((c) => `${text(c)}${c.getAttribute("aria-pressed") === "true" ? " *" : ""}`),
-    legend: all(".uleg li", eaten).map((li) => `${text(li.querySelector(".ulegname"))} ${text(li.querySelector(".ulegval"))}`),
-    sessions: all(".usrow", eaten).map((r) => ({
-        name: text(r.querySelector(".usrname")), sub: text(r.querySelector(".usrsub")), value: text(r.querySelector(".usrval")),
-    })),
-    foot: text(eaten.querySelector(".aceatenfoot")),
+    parts: all(".aceatenproj", eaten).map((p) => {
+        const head = p.querySelector(":scope > .usrow");
+        const bar = head.querySelector(".usrbar i");
+        return {
+            name: text(head.querySelector(".usrname")),
+            value: text(head.querySelector(".usrval")),
+            keyed: Boolean(head.querySelector(".useglead")),
+            bar: bar ? Math.round(parseFloat(bar.style.width)) : null,
+            sessions: all(".aceatensess .usrow", p).map((r) => [text(r.querySelector(".usrname")),
+                text(r.querySelector(".usrsub")), text(r.querySelector(".usrval"))].filter(Boolean).join(" · ")),
+        };
+    }),
+    foot: text(eaten.querySelector(".aceatenfoot .acpace")),
+    collect: text(eaten.querySelector(".acollect")),
 });
 
 window.done = (async () => {
@@ -135,17 +166,31 @@ window.done = (async () => {
         render(wrap(html`<${Accounts} snapshot=${snapshot} at=${21} onBack=${() => {}} onTerm=${() => {}} />`), root);
     }
     const eaten = () => document.querySelector(".accard .aceaten");
-    await until(() => eaten() && all(".usrow", eaten()).length > 0);
+    await until(() => eaten() && all(".aceatenproj", eaten()).length > 0);
     await quiet();
     out.five = read(eaten());
     out.asked5 = asked.slice();
+    out.startedAtOpen = started.length;
+
+    // The round the card started ends with something new, and the card reads
+    // the shares again.
+    finish = true;
+    await until(() => eaten() && text(eaten().querySelector(".aceatenproj .usrval")) === "52%", 5000);
+    await quiet();
+    out.fresh = read(eaten());
+    out.askedFresh = asked.slice(out.asked5.length);
 
     const seven = all(".chip", eaten()).find((c) => text(c) === "7d window");
     seven.click();
-    await until(() => all(".uleg li", eaten()).length === 2);
+    await until(() => all(".aceatenproj", eaten()).length === 2);
     await quiet();
     out.seven = read(eaten());
-    out.asked7 = asked.slice(out.asked5.length);
+    out.asked7 = asked.slice(out.asked5.length + out.askedFresh.length);
+
+    const startedBefore = started.length;
+    eaten().querySelector(".acollect").click();
+    await quiet();
+    out.collected = started.length - startedBefore;
 
     // A codex account asks nothing and says why.
     const before = asked.length;
@@ -154,10 +199,12 @@ window.done = (async () => {
     out.codex = { text: text(document.querySelector("#codex .aceaten")), asked: asked.length - before };
     render(null, document.getElementById("codex"));
 
+    running = false;
     all(".chip", eaten()).find((c) => text(c) === "5h window").click();
-    await until(() => all(".uleg li", eaten()).length === 4);
+    await until(() => all(".aceatenproj", eaten()).length === 4
+        && text(eaten().querySelector(".acollect")) === "Collect", 4000);
     await quiet();
-    out.resets = { five: reset5h - 5 * 3600, seven: reset7d - 7 * 86400 };
+    out.resets = { five: fiveFrom, seven: sevenFrom };
     return out;
 })();
 </script>

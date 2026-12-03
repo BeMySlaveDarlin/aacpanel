@@ -82,12 +82,27 @@
 
 .acpace { margin: 0; font-size: var(--t-xs); line-height: 1.4; color: var(--ink-faint); }
 
-/* Who ate a window: the strip and the legend of the projects and the rows of
-   the sessions are Usage's own; the card only lays them out. */
+/* Who ate a window: the strip and the rows are Usage's own; the card lays
+   them out. A project is a line — its key, its name, a short bar and its
+   share — with its sessions under it, indented, a share and no bar each. */
 .aceaten { display: flex; flex-direction: column; gap: .35rem; padding-top: .5rem; border-top: var(--hair) solid var(--line); }
 .aceatenhead { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: var(--t-sm); font-weight: 600; color: var(--ink-dim); }
 .aceatenhead .chips { flex: none; padding: 0; }
-.aceatenlist { display: flex; flex-direction: column; }
+.aceatenlist { display: flex; flex-direction: column; gap: .2rem; }
+.aceatenproj > .usrow { display: grid; grid-template-columns: .55rem minmax(0, 1fr) 4.5rem 2.6rem; align-items: center; column-gap: .45rem; padding: .2rem 0 .05rem; }
+.aceatenproj > .usrow > .usrline { display: contents; }
+.aceatenproj > .usrow .useglead { grid-row: 1; grid-column: 1; }
+.aceatenproj > .usrow .usrname { grid-row: 1; grid-column: 2; font-weight: 600; color: var(--ink); }
+.aceatenproj > .usrow .usrbar { grid-row: 1; grid-column: 3; height: 4px; margin: 0; }
+.aceatenproj > .usrow .usrval { grid-row: 1; grid-column: 4; justify-self: end; }
+.aceatensess > .usrow { display: grid; grid-template-columns: auto minmax(0, 1fr) 2.6rem; align-items: baseline; column-gap: .45rem; padding: 0 0 0 1rem; }
+.aceatensess > .usrow > .usrline { display: contents; }
+.aceatensess > .usrow .usrname { font: var(--t-xs)/1.5 var(--mono); color: var(--ink-dim); }
+.aceatensess > .usrow .usrsub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aceatensess > .usrow .usrval { justify-self: end; font-size: var(--t-xs); font-weight: 400; color: var(--ink-dim); }
+.aceatenfoot { display: flex; align-items: center; gap: .6rem; }
+.aceatenfoot .acpace { flex: 1; min-width: 0; }
+.acollect { flex: none; padding: .25rem .7rem; font-size: var(--t-sm); }
 .acfacts { margin: 0; }
 .acsigned[data-in="0"] { color: var(--warn); }
 .acsignin { align-self: flex-start; }

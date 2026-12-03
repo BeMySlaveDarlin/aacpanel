@@ -2196,12 +2196,18 @@ leaves the path behind. The card of an account signs it in through the login
 route and opens the terminal its answer names, saves its pool and its place,
 says where the map binds it, and deletes it, naming the directory its home
 stays in from the answer. It says who ate each of its windows, a tab a window:
-the share of every project and every session of what was spent on the account
-since the window began — the reset less the window's length — from Usage under
-the account's filter, a session that left the account with the account it went
-to, by the strip, the legend and the rows of the usage tiles, whose styles are
-the phone's too. The numbers are those of the last collection of the usage,
-which the card says; a codex account says its usage is not collected. The page of a contour adds an account, checking the
+the share of what was spent on the account since the window began — the reset
+less the window's length — from Usage under the account's filter, by the strip
+and the rows of the usage tiles, whose styles are the phone's too. A project is
+a line with its key, a short bar and its share, and under it its sessions that
+run on the account now or went on on another account, with where and when;
+the last part is the rest — the sessions closed since, the subagents' share of
+every session, the conversations no session names, the projects past the
+colours of the strip. The card starts a round of what is new as it opens where
+the usage was collected before, and another on Collect, and reads the shares
+again once a round brought something; its foot says when the usage was last
+collected. A codex account says its usage is not collected.
+The page of a contour adds an account, checking the
 name by the host's rule before it goes and showing a refusal in the host's own
 words; every page picks, by agent, the account its sessions start on or lets
 them inherit, saying what they inherit and from which level.
@@ -4082,10 +4088,16 @@ half-parsed one is zeroed out whole (half a list of disks lies silently), and
 the failure goes to the panel through its own endpoint and is named to the human
 on a screen.
 
-**Token usage** is collected in a separate round on demand: the service asks the
-collector what lies on disk, compares that with its own scan points and orders
-the parsing of only what is new. There is only ever one round: the parsing runs
-into the processor of the machine the panel is watching.
+**Token usage** is collected in rounds: the service asks the collector what
+lies on disk, compares that with its own scan points and orders the parsing of
+only what is new. There is only ever one round: the parsing runs into the
+processor of the machine the panel is watching, so the collector serves a round
+at nice 10, the thread of the request and the processes of its parse pool
+alike. A round runs when Usage or the card of an account asks for one, and in
+the background five minutes after the start and every five minutes after it:
+the card says who ate a window of five hours. A round that finds little new
+costs the walk of the heads of every transcript — about a third of a second of
+a core for twenty thousand of them.
 
 The usage of an account of a working contour cannot be read off the transcripts:
 those of a contour's accounts lie in one shared `projects/`. The census of the
@@ -4096,11 +4108,12 @@ starts a span there. Every question of Usage takes `account`, and keeps the
 hours each conversation ran on the account in: a conversation resumed on
 another account leaves the old one its hours of before, and the hour of the
 move counts for both, the hour being the finest the tokens are kept by. The
-breakdown by conversation names under it the session each ran under on the
-account and the account the session went to. The phone's page of Usage offers
-the accounts of claude beside the contours, its limits then the account's own,
-and the desktop's home a switch beside the period's over its four tiles and the
-layers they open; an account taken off the map leaves either on every account.
+breakdown by conversation carries what of its inbound the subagents took, and
+under an account the session each ran under on the account and the account the
+session went to. The phone's page of Usage offers the accounts of claude beside
+the contours, its limits then the account's own, and the desktop's home a
+switch beside the period's over its four tiles and the layers they open; an
+account taken off the map leaves either on every account.
 
 ---
 

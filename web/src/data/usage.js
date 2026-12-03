@@ -217,10 +217,12 @@ export function useUsageContours(round) {
 const SCAN_POLL_RUNNING_MS = 1000;
 const SCAN_POLL_IDLE_MS = 60000;
 
-// useUsageScan exposes the collection state, the start button and the round counter.
-export function useUsageScan() {
+// useUsageScan exposes the collection state, the start button and the round
+// counter. estimate asks the price of the first round where nothing ran yet;
+// a screen that starts rounds of what is new on its own asks none.
+export function useUsageScan({ estimate = true } = {}) {
     const was = useRef(false);
-    const state = useUsage(() => scanState({ estimate: !was.current }), []);
+    const state = useUsage(() => scanState({ estimate: estimate && !was.current }), []);
     const [rounds, setRounds] = useState(0);
     const [starting, setStarting] = useState(false);
 
