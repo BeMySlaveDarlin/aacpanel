@@ -338,6 +338,28 @@ func TestContourPlanChangesNothing(t *testing.T) {
 // more and the registry is left to its owner; the executor and the collector
 // restart, and the map gets the account bound at the contour once, however
 // often the move runs. verify holds after it.
+// An apply with nobody to ask stops before it moves anything and names both
+// flags that answer the name of the first account; --yes takes the name the
+// question suggests, the contour's.
+func TestContourApplyWithNobodyToAskTakesTheAccountByFlagOrYes(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Answers = map[string]string{}
+	said, err := g.contour("apply", "~/.claude-work")
+	if err == nil || !strings.Contains(err.Error(), "pass --account <value> or --yes") {
+		t.Fatalf("an apply with nobody to ask: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	if st, err := os.Lstat(g.claude); err != nil || !st.IsDir() {
+		t.Fatalf("the stop moved the home: %v, %v", st, err)
+	}
+	g.r.Yes = true
+	if said, err := g.contour("apply", "~/.claude-work"); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if to, err := os.Readlink(g.claude); err != nil || to != g.agent("claude").Account("work") {
+		t.Errorf("under --yes ~/.claude-work is %q, %v; want a link to the account named after the contour", to, err)
+	}
+}
+
 func TestContourApplyMovesClaudesHome(t *testing.T) {
 	g := newContourRig(t)
 	transcript := g.read(filepath.Join(g.claude, g.transcript))

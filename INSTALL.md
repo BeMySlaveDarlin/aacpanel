@@ -726,7 +726,7 @@ migrate`.
    move, the threads named.
 3. `./install.sh contour apply <home>` — asks the name of the first account,
    the contour's name suggested; `--account <name>` answers without a
-   terminal. It refuses, changing nothing, while a process names the home in
+   terminal, and `--yes` takes the suggested name. It refuses, changing nothing, while a process names the home in
    `CLAUDE_CONFIG_DIR` or `CODEX_HOME` or holds a file of it open, when the
    home and `~/.aacpanel` are on different file systems — the home moves by
    rename, never by a copy —, when a relative link in it leads out of it, and

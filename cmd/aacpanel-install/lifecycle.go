@@ -336,6 +336,7 @@ func runContour(args []string, e env) int {
 	fs.SetOutput(e.stderr)
 	plain := fs.Bool("plain", false, "plain lines, no colour and no questions")
 	account := fs.String("account", "", "the name of the first account of the contour, without the question; the contour's name is suggested")
+	yes := fs.Bool("yes", false, "take the suggested answer of every question no flag answers: the contour's name for the account")
 	var dirs []string
 	for rest := args[1:]; ; {
 		if err := fs.Parse(rest); err != nil {
@@ -376,7 +377,7 @@ func runContour(args []string, e env) int {
 			if r.Journal, err = install.OpenJournal(dir, "contour", time.Now()); err != nil {
 				return nil, nil, err
 			}
-			r.Again = "./install.sh contour " + action + " " + dirs[0]
+			r.Again, r.Yes = "./install.sh contour "+action+" "+dirs[0], *yes
 			return r, steps, nil
 		}})
 }
