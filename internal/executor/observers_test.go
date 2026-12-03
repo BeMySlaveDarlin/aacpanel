@@ -215,8 +215,11 @@ while True:
         if char == "\x15":
             text = ""
         elif char == "\r":
-            messages.write(json.dumps(text) + "\n")
-            last, text = text, ""
+            # Like claude, an empty composer sends nothing: the sender's
+            # second Enter, after a screen read before this redraw, is lost.
+            if text:
+                messages.write(json.dumps(text) + "\n")
+                last, text = text, ""
         else:
             text += char
 `
