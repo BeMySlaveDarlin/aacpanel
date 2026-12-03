@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aacpanel/internal/hostproc"
 	"aacpanel/internal/stream"
 )
 
@@ -215,11 +216,7 @@ func parentFrom(root string, pid int) (int, bool) {
 }
 
 func procCwd(pid int) string {
-	dir, err := os.Readlink(filepath.Join(procDir(), strconv.Itoa(pid), "cwd"))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimRight(dir, "/")
+	return strings.TrimRight(hostproc.Cwd(procDir(), pid), "/")
 }
 
 // exited reports that a process has ended and waits only to be collected by
@@ -241,16 +238,7 @@ func exited(pid int) bool {
 // environOf is a variable of the environment a process started with, empty
 // when it has none or the environment cannot be read.
 func environOf(pid int, key string) string {
-	raw, err := os.ReadFile(filepath.Join(procDir(), strconv.Itoa(pid), "environ"))
-	if err != nil {
-		return ""
-	}
-	for _, kv := range strings.Split(string(raw), "\x00") {
-		if value, ok := strings.CutPrefix(kv, key+"="); ok {
-			return value
-		}
-	}
-	return ""
+	return hostproc.Getenv(procDir(), pid, key)
 }
 
 func procDir() string {

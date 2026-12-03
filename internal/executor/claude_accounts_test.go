@@ -10,6 +10,7 @@ import (
 
 	"aacpanel/internal/action"
 	registry "aacpanel/internal/contours"
+	"aacpanel/internal/hostproc/hostproctest"
 )
 
 // accountsStand is a working contour of claude with the accounts work and
@@ -154,6 +155,36 @@ func TestADropOfAClaudeAccountWaitsForItsSessions(t *testing.T) {
 	}
 	if _, err := os.Stat(calls); err == nil {
 		t.Error("claude was called for an account that stays")
+	}
+}
+
+// The executor runs in a user namespace of its own, where the kernel refuses
+// it the environment of every session: the collector reads it instead, and a
+// drop of a claude account sees the sessions on it — on the stream and in
+// tmux, which no job tells — and not those of the account beside it.
+func TestADropOfAClaudeAccountSeesItsSessionsFromItsNamespace(t *testing.T) {
+	accountsStand(t)
+	claude := filepath.Join(os.Getenv("AACP_ROOT"), "contours", "work", "claude")
+	shared := filepath.Join(claude, "shared", "sessions")
+	work, work2 := filepath.Join(claude, "accounts", "work"), filepath.Join(claude, "accounts", "work2")
+	cwd := filepath.Join(os.Getenv(projectRootsEnv), "proj")
+	sessionFilesIn(t, shared,
+		fakeSession{pid: 31000, name: "w2cl", start: "1234", cwd: cwd},
+		fakeSession{pid: 31100, name: "w2tm", start: "1234", cwd: cwd},
+		fakeSession{pid: 31200, name: "w1cl", start: "1234", cwd: cwd})
+	procFS(t,
+		fakeProc{pid: 31000, comm: "claude", args: []string{"claude", "-p", "--input-format", "stream-json"}, ppid: 1, start: "1234"},
+		fakeProc{pid: 31100, comm: "claude", args: []string{"claude"}, ppid: 1, start: "1234"},
+		fakeProc{pid: 31200, comm: "claude", args: []string{"claude"}, ppid: 1, start: "1234"})
+	hostproctest.Confine(t, os.Getenv(procEnv))
+	collector := hostproctest.Start(t)
+	collector.Env(31000, "CLAUDE_CONFIG_DIR", work2)
+	collector.Env(31100, "CLAUDE_CONFIG_DIR", work2)
+	collector.Env(31200, "CLAUDE_CONFIG_DIR", work)
+
+	_, err := (&Executor{}).Execute(t.Context(), accountRequest(action.AccountDrop, "work", "claude", "work2"))
+	if !errors.Is(err, action.ErrHomeBusy) || !strings.Contains(err.Error(), "its sessions w2cl, w2tm run on it") {
+		t.Fatalf("a drop of an account with sessions on it, read from the executor's namespace, gave %v", err)
 	}
 }
 

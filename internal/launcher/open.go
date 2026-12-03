@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	registry "aacpanel/internal/contours"
+	"aacpanel/internal/hostproc"
 	"aacpanel/internal/stream"
 )
 
@@ -69,11 +69,7 @@ func Open() []Console {
 }
 
 func procCwd(pid int) string {
-	dir, err := os.Readlink(filepath.Join(procRoot(), strconv.Itoa(pid), "cwd"))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimRight(dir, "/")
+	return strings.TrimRight(hostproc.Cwd(procRoot(), pid), "/")
 }
 
 var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)

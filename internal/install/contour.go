@@ -19,6 +19,7 @@ import (
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/contours"
 	"aacpanel/internal/hostcfg"
+	"aacpanel/internal/hostproc"
 )
 
 // The move of a home of a contour into the panel's root: a claude
@@ -1198,8 +1199,7 @@ func livesOn(dirs []string, daemons bool) []string {
 		}
 		dir := filepath.Join(procRoot, e.Name())
 		why := ""
-		raw, _ := os.ReadFile(filepath.Join(dir, "environ"))
-		for _, kv := range strings.Split(string(raw), "\x00") {
+		for _, kv := range hostproc.Environ(procRoot, pid) {
 			key, v, _ := strings.Cut(kv, "=")
 			if (key != "CLAUDE_CONFIG_DIR" && key != "CODEX_HOME") || !filepath.IsAbs(v) {
 				continue
@@ -1215,9 +1215,8 @@ func livesOn(dirs []string, daemons bool) []string {
 			continue
 		}
 		if why == "" {
-			fds, _ := os.ReadDir(filepath.Join(dir, "fd"))
-			for _, fd := range fds {
-				if to, err := os.Readlink(filepath.Join(dir, "fd", fd.Name())); err == nil && filepath.IsAbs(to) && in(to) {
+			for _, to := range hostproc.OpenFiles(procRoot, pid) {
+				if filepath.IsAbs(to) && in(to) {
 					why = to + " open"
 					break
 				}

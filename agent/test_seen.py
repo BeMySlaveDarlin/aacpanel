@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import socket
 import sys
 import threading
@@ -8,8 +9,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import test_barrier  # noqa: E402,F401
+import test_barrier  # noqa: E402
 import chat  # noqa: E402
+import ctx  # noqa: E402
 import seen  # noqa: E402
 
 TALK = "6b0a0f2c-3d1e-4a5b-8c7d-9e0f1a2b3c4d"
@@ -31,6 +33,51 @@ class Wake(unittest.TestCase):
                 with self.subTest(request=request):
                     self.assertFalse(seen.answer(request)["ok"])
                     self.assertFalse(wake.is_set())
+
+
+class AboutAProcess(unittest.TestCase):
+    """The executor, confined to a user namespace of its own, has the collector read a few fields of a process."""
+
+    def setUp(self):
+        self.proc = test_barrier.tmp_path()
+        self.addCleanup(shutil.rmtree, self.proc)
+        self.addCleanup(setattr, ctx, "PROC", ctx.PROC)
+        ctx.PROC = self.proc
+        d = os.path.join(self.proc, "4242")
+        os.makedirs(d)
+        with open(os.path.join(d, "stat"), "w") as f:
+            f.write("4242 (claude) S 1 " + " ".join(["0"] * 17) + " 777 0 0\n")
+        with open(os.path.join(d, "environ"), "wb") as f:
+            f.write(b"HOME=/home/u\0CLAUDE_CONFIG_DIR=/home/u/.claude-two\0ANTHROPIC_API_KEY=sk-not-for-the-executor\0")
+        os.symlink("/work/proj", os.path.join(d, "cwd"))
+
+    def ask(self, **request):
+        return seen.answer({"pid": 4242, "start": "777", **request})
+
+    def test_a_variable_sessions_and_daemons_are_placed_by(self):
+        self.assertEqual(self.ask(ask="environ", name="CLAUDE_CONFIG_DIR"),
+                         {"ok": True, "found": True, "value": "/home/u/.claude-two"})
+        self.assertEqual(self.ask(ask="environ", name="CODEX_HOME"), {"ok": True, "found": False, "value": ""})
+
+    def test_any_other_variable_is_refused(self):
+        reply = self.ask(ask="environ", name="ANTHROPIC_API_KEY")
+        self.assertFalse(reply["ok"])
+        self.assertNotIn("sk-not-for-the-executor", json.dumps(reply))
+
+    def test_the_working_directory(self):
+        self.assertEqual(self.ask(ask="cwd"), {"ok": True, "found": True, "value": "/work/proj"})
+
+    def test_a_process_started_anew_under_the_pid_is_not_read_for_the_one_named(self):
+        self.assertEqual(seen.answer({"ask": "environ", "pid": 4242, "start": "778", "name": "CLAUDE_CONFIG_DIR"}),
+                         {"ok": True, "found": False, "value": ""})
+        self.assertEqual(seen.answer({"ask": "cwd", "pid": 4242, "start": "778"}),
+                         {"ok": True, "found": False, "value": ""})
+
+    def test_a_process_not_named_is_refused(self):
+        for request in ({"pid": "4242", "start": "777"}, {"pid": 0, "start": "777"}, {"pid": True, "start": "777"},
+                        {"pid": 4242}, {"pid": 4242, "start": 777}):
+            with self.subTest(request=request):
+                self.assertFalse(seen.answer({"ask": "cwd", **request})["ok"])
 
 
 def user_line(text):

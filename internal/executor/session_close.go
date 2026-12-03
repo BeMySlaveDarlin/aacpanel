@@ -455,10 +455,10 @@ func mainAt(pids []int, home, name string) bool {
 }
 
 // sessionFileCwd is the working directory claude wrote into the file of its
-// live session. The cwd link under /proc is refused to a reader in a user
-// namespace below the one of the process, and the sandbox of the executor's
-// unit runs it in a namespace of its own: read there, every session would be
-// in no directory at all.
+// live session, for when the cwd link under /proc goes unread: the sandbox of
+// the executor's unit runs it in a user namespace of its own, where the link
+// is the collector's to read, and a collector that does not answer leaves it
+// refused.
 func sessionFileCwd(pid int) string {
 	for _, dir := range sessionsDirs() {
 		if s, ok := readSessionFile(dir, pid); ok {

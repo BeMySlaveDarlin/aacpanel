@@ -733,6 +733,11 @@ def own_config(data, config_dir, root):
     return os.path.normpath(own)
 
 
+def proc_env(pid, name):
+    """Returns a variable of the environment a process started with, or "" where it has none or it cannot be read."""
+    return _environ(pid, (name,)).get(name, "")
+
+
 def _environ(pid, names):
     """Returns the variables of a process among names, none when they cannot be read."""
     try:
@@ -813,7 +818,8 @@ def _codex_head(path):
             "at": _epoch(payload.get("timestamp") or record.get("timestamp"))}
 
 
-def _cwd(pid):
+def proc_cwd(pid):
+    """Returns the working directory of a process, or "" where it cannot be read."""
     try:
         return os.readlink(f"{PROC}/{pid}/cwd")
     except OSError:
@@ -852,7 +858,7 @@ def _codex_process(pid, followed):
         found = {
             "pid": pid, "home": home, "contour": contours.codex_contour(home),
             "thread": thread, "rollout": rollout, "born": started_at(pid),
-            "cwd": head["cwd"] or _cwd(pid), "exec": head["exec"],
+            "cwd": head["cwd"] or proc_cwd(pid), "exec": head["exec"],
             "claude": env.get("CLAUDE_CODE_SESSION_ID") or "", "role": env.get("CODEX_AGENT_ROLE") or "",
         }
         if server:

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"aacpanel/internal/hostproc"
 )
 
 const procEnv = "AACP_PROC"
@@ -62,15 +64,7 @@ func procArgs(pid int) []string {
 }
 
 func procEnviron(pid int) []string {
-	raw, err := os.ReadFile(filepath.Join(procRoot(), strconv.Itoa(pid), "environ"))
-	if err != nil {
-		return nil
-	}
-	trimmed := strings.TrimRight(string(raw), "\x00")
-	if trimmed == "" {
-		return nil
-	}
-	return strings.Split(trimmed, "\x00")
+	return hostproc.Environ(procRoot(), pid)
 }
 
 func procStart(pid int) (string, bool) {

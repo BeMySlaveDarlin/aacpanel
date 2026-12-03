@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"aacpanel/internal/codex"
+	"aacpanel/internal/hostproc"
 	"aacpanel/internal/mcp"
 )
 
@@ -66,14 +66,8 @@ func CodexCaller(parent int, meta json.RawMessage) (mcp.Binding, error) {
 
 // codexHomeOf is the home of a thread a codex process holds the lock of.
 func codexHomeOf(pid int, thread string) (string, bool) {
-	fds := filepath.Join(procRoot(), strconv.Itoa(pid), "fd")
-	entries, err := os.ReadDir(fds)
-	if err != nil {
-		return "", false
-	}
-	for _, e := range entries {
-		target, err := os.Readlink(filepath.Join(fds, e.Name()))
-		if err != nil || filepath.Base(target) != thread+".lock" {
+	for _, target := range hostproc.OpenFiles(procRoot(), pid) {
+		if filepath.Base(target) != thread+".lock" {
 			continue
 		}
 		if locks := filepath.Dir(target); filepath.Base(locks) == codexLocks && filepath.IsAbs(locks) {

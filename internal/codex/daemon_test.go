@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"aacpanel/internal/codex/codextest"
+	"aacpanel/internal/hostproc/hostproctest"
 	"aacpanel/internal/stream"
 )
 
@@ -132,6 +133,34 @@ func TestStopDaemonWaitsForTheProcess(t *testing.T) {
 	}
 	if err := StopDaemon(context.Background(), program, home); err == nil || !strings.Contains(err.Error(), "4321") {
 		t.Errorf("a daemon process left gave %v", err)
+	}
+}
+
+// The executor runs in a user namespace of its own, where the kernel refuses
+// it the environment of every process: the collector reads CODEX_HOME for
+// it, and the daemon of a home is there while it runs.
+func TestADaemonIsFoundFromTheExecutorsNamespace(t *testing.T) {
+	noProcesses(t)
+	hostproctest.Confine(t, procRoot)
+	home := t.TempDir()
+	proc := filepath.Join(procRoot, "4321")
+	if err := os.MkdirAll(proc, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"cmdline": "/opt/codex\x00app-server\x00daemon\x00",
+		"stat":    "4321 (codex) S 1 " + strings.Repeat("0 ", 17) + "555 0 0\n",
+	} {
+		if err := os.WriteFile(filepath.Join(proc, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hostproctest.Start(t).Env(4321, "CODEX_HOME", home)
+	if Stopped(home) {
+		t.Fatal("the daemon of a home, read from the executor's namespace, is not there")
+	}
+	if daemons, updaters := homeProcs(home); !slices.Equal(daemons, []int{4321}) || len(updaters) != 0 {
+		t.Errorf("the processes of the home are daemons %v, updaters %v", daemons, updaters)
 	}
 }
 

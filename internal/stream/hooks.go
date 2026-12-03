@@ -7,14 +7,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime/debug"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"aacpanel/internal/hook"
+	"aacpanel/internal/hostproc"
 )
 
 type hookMatcher struct {
@@ -87,10 +86,8 @@ func (h *Holder) onHook(requestID, name string, input json.RawMessage) {
 func (h *Holder) hookEnv() []string {
 	pid := strconv.Itoa(h.cmd.Process.Pid)
 	env := h.cmd.Environ()
-	if raw, err := os.ReadFile(filepath.Join(procDir, pid, "environ")); err == nil {
-		if vars := strings.TrimRight(string(raw), "\x00"); vars != "" {
-			env = strings.Split(vars, "\x00")
-		}
+	if vars := hostproc.Environ(procDir, h.cmd.Process.Pid); vars != nil {
+		env = vars
 	}
 	return append(env, hook.PIDEnv+"="+pid)
 }

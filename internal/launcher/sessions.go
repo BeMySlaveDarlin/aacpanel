@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"aacpanel/internal/contours"
+	"aacpanel/internal/hostproc"
 	"aacpanel/internal/mcp"
 )
 
@@ -125,8 +126,7 @@ func Where(pid int) (mcp.Binding, error) {
 			dirs = append(dirs, dir)
 		}
 	}
-	environ := procEnviron(pid)
-	own := envValue(environ, "CLAUDE_CONFIG_DIR")
+	own := hostproc.Getenv(procRoot(), pid, "CLAUDE_CONFIG_DIR")
 	add(own)
 	add(os.Getenv("CLAUDE_CONFIG_DIR"))
 	for _, root := range projectRoots() {
@@ -140,8 +140,8 @@ func Where(pid int) (mcp.Binding, error) {
 		}
 	}
 
-	cwd, err := os.Readlink(filepath.Join(procRoot(), strconv.Itoa(pid), "cwd"))
-	if err != nil {
+	cwd := hostproc.Cwd(procRoot(), pid)
+	if cwd == "" {
 		return mcp.Binding{}, fmt.Errorf("where claude process %d works is not known: there is no live file "+
 			"of its session in %s, and its working directory is not to be read", pid, strings.Join(dirs, ", "))
 	}
@@ -150,7 +150,7 @@ func Where(pid int) (mcp.Binding, error) {
 		config = os.Getenv("CLAUDE_CONFIG_DIR")
 	}
 	if config == "" {
-		home := envValue(environ, "HOME")
+		home := hostproc.Getenv(procRoot(), pid, "HOME")
 		if home == "" {
 			home, _ = os.UserHomeDir()
 		}

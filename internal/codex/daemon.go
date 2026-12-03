@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"aacpanel/internal/hostproc"
 	"aacpanel/internal/stream"
 )
 
@@ -202,24 +203,17 @@ func homeProcs(home string) (daemons, updaters []int) {
 		if !ok {
 			continue
 		}
-		env, err := os.ReadFile(filepath.Join(dir, "environ"))
-		if err != nil {
+		v := hostproc.Getenv(procRoot, pid, "CODEX_HOME")
+		if v == "" {
 			continue
 		}
-		for _, kv := range strings.Split(string(env), "\x00") {
-			v, ok := strings.CutPrefix(kv, "CODEX_HOME=")
-			if !ok {
-				continue
+		to, err := filepath.EvalSymlinks(v)
+		if filepath.Clean(v) == filepath.Clean(home) || (err == nil && to == real) {
+			if updater {
+				updaters = append(updaters, pid)
+			} else {
+				daemons = append(daemons, pid)
 			}
-			to, err := filepath.EvalSymlinks(v)
-			if filepath.Clean(v) == filepath.Clean(home) || (err == nil && to == real) {
-				if updater {
-					updaters = append(updaters, pid)
-				} else {
-					daemons = append(daemons, pid)
-				}
-			}
-			break
 		}
 	}
 	return daemons, updaters

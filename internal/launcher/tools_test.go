@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"aacpanel/internal/hostproc/hostproctest"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/stream"
 	"aacpanel/internal/toolset"
@@ -239,6 +240,29 @@ func TestWhereIsReadFromTheFileOfTheProcess(t *testing.T) {
 
 	if _, err := Where(302); err == nil {
 		t.Error("a process that is not there is placed")
+	}
+}
+
+// The executor asks where a session it started works from a user namespace
+// of its own, where the kernel refuses it the environment and the working
+// directory of the process: the collector reads both, and the session is
+// placed in its contour, before claude writes the file of itself and after.
+func TestWhereFromTheExecutorsNamespaceAsksTheCollector(t *testing.T) {
+	const id = "8d2e9f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"
+	contour := t.TempDir()
+	contourDirs(t, t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	hostproctest.Confine(t, fakeProc(t, fproc{pid: 500, comm: "claude", start: "5555"}))
+	collector := hostproctest.Start(t)
+	collector.Env(500, "CLAUDE_CONFIG_DIR", contour)
+	collector.Cwd(500, "/srv/proj/lab")
+
+	if got, err := Where(500); err != nil || got != (mcp.Binding{Place: mcp.Place{ConfigDir: contour, Dir: "/srv/proj/lab"}, PID: 500}) {
+		t.Errorf("a process with no file of itself yet: %+v %v", got, err)
+	}
+	sessionFileAt(t, contour, 500, "5555", id)
+	if got, err := Where(500); err != nil || got.Place.ConfigDir != contour || got.SessionID != id {
+		t.Errorf("a process with the file of itself: %+v %v", got, err)
 	}
 }
 

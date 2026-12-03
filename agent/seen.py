@@ -8,6 +8,7 @@ import socket
 import threading
 
 import chat
+import ctx
 
 SOCKET_DIR = os.environ.get("AACP_SEEN_DIR", "/run/aacpanel-agent")
 SOCKET_NAME = "seen.sock"
@@ -26,6 +27,14 @@ MAX_PATHS = 64
 TURN_TAIL = 512 << 10
 
 CHIPS = ("[Image#", "[Pastedtext#")
+
+# What the collector reads of a process for the executor, which cannot: the
+# sandbox of its unit puts it in a user namespace of its own, and the kernel
+# shows the environment and the working directory of a process only to a
+# reader it would let trace it (internal/hostproc). Only the variables the
+# executor places sessions and daemons by are read; the rest of an environment
+# carries keys.
+PROCESS_VARS = ("CLAUDE_CONFIG_DIR", "CLAUDE_JOB_DIR", "CODEX_HOME", "HOME")
 
 _paths = {}
 _paths_lock = threading.Lock()
@@ -206,8 +215,34 @@ def locate(session):
     return path
 
 
+def about_process(request):
+    """Returns a variable or the working directory of the process the request names by its pid and start.
+
+    The start is checked after the reading: a pid another process took
+    meanwhile is not read for the one named.
+    """
+    pid = request.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return {"ok": False, "error": "the process is not named"}
+    start = request.get("start")
+    if not isinstance(start, str) or not start:
+        return {"ok": False, "error": "the start of the process is not named"}
+    if request.get("ask") == "environ":
+        name = request.get("name")
+        if name not in PROCESS_VARS:
+            return {"ok": False, "error": f"{name!r} is not a variable the collector reads"}
+        value = ctx.proc_env(pid, name)
+    else:
+        value = ctx.proc_cwd(pid)
+    if ctx.proc_start(pid) != start:
+        return {"ok": True, "found": False, "value": ""}
+    return {"ok": True, "found": bool(value), "value": value}
+
+
 def answer(request):
     """Returns the reply to one request: the fact and nothing but the fact."""
+    if request.get("ask") in ("environ", "cwd"):
+        return about_process(request)
     if "wake" in request:
         if request != {"wake": "sessions"}:
             return {"ok": False, "error": "the wake request must name only sessions"}
