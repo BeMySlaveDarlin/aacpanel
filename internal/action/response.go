@@ -21,6 +21,15 @@ var (
 	ErrSessionAmbiguous = errors.New("the session name is ambiguous")
 )
 
+// HomeBusyError is a refusal to let the home of an account go, in words that
+// say what holds it and what to do: the executor gives it, and the service
+// shows it as it came. It is an ErrHomeBusy.
+type HomeBusyError string
+
+func (e HomeBusyError) Error() string { return string(e) }
+
+func (HomeBusyError) Is(target error) bool { return target == ErrHomeBusy }
+
 const (
 	NoLayout         = "no_layout"
 	HomeBusy         = "home_busy"

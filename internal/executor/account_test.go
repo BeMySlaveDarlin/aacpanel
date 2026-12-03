@@ -21,6 +21,7 @@ import (
 	"aacpanel/internal/role"
 	"aacpanel/internal/sessionintent"
 	"aacpanel/internal/sessionpin"
+	"aacpanel/internal/stream"
 )
 
 // panelRoot is a root of the panel for the executor, with the layout marker
@@ -193,14 +194,27 @@ func TestADropStopsTheCodexDaemonOfTheHome(t *testing.T) {
 	}
 	t.Setenv(codexEnv, program)
 
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	thread := "019a0000-0000-7000-8000-00000000abcd"
 	srv.Add(codextest.Thread{ID: thread})
 	_, err := e.Execute(t.Context(), accountRequest(action.AccountDrop, "work", "codex", "one"))
-	if !errors.Is(err, action.ErrHomeBusy) || !strings.Contains(err.Error(), codex.SessionName(thread)) {
-		t.Fatalf("a drop on a daemon with a thread gave %v", err)
+	want := "the account stays for now: codex still holds " + codex.SessionName(thread) + ", closed a moment ago"
+	if !errors.Is(err, action.ErrHomeBusy) || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("a drop on a daemon with a closed thread gave %v", err)
 	}
 	if resp := action.Failed("a1", err, 0); resp.Code != action.HomeBusy {
 		t.Errorf("the refusal travels as %+v", resp)
+	}
+	if err := os.MkdirAll(stream.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stream.StatePath(thread), []byte(`{"agent":"codex"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.Execute(t.Context(), accountRequest(action.AccountDrop, "work", "codex", "one"))
+	want = "the account stays: its codex sessions " + codex.SessionName(thread) + " run on it — close them"
+	if !errors.Is(err, action.ErrHomeBusy) || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("a drop on a daemon with a live session gave %v", err)
 	}
 	if _, err := os.Stat(said); err == nil {
 		t.Error("a daemon with a thread was told to stop")
@@ -527,4 +541,26 @@ func TestClaudePOfASessionOnAnAccountRunsOnItsHome(t *testing.T) {
 		t.Fatalf("the reading of the question gave %v", err)
 	}
 	ranOn("the question")
+}
+
+// A codex home whose daemon is gone and whose updater is left lets the
+// updater go with the account: it waits for a daemon that never comes back.
+// That of another home stays.
+func TestADropTakesALeftUpdaterAlong(t *testing.T) {
+	root, _ := panelRoot(t, "1")
+	e := &Executor{}
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "codex", "one"))
+	home := filepath.Join(root, "contours", "work", "codex", "accounts", "one")
+	_, alive := codextest.Updater(t, home)
+	_, theirs := codextest.Updater(t, t.TempDir())
+	mustExecute(t, e, accountRequest(action.AccountDrop, "work", "codex", "one"))
+	for i := 0; alive() && i < 100; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if alive() {
+		t.Error("the updater of the home outlived the drop")
+	}
+	if !theirs() {
+		t.Error("the updater of another home went too")
+	}
 }

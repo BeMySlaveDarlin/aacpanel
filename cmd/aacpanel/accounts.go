@@ -71,7 +71,7 @@ func (s *Server) homeOf(ctx context.Context, kind action.Kind, contour string, a
 	case resp.Code == action.NoLayout:
 		return nil, fmt.Errorf("%w: %s", store.ErrConflict, resp.Error)
 	case resp.Code == action.HomeBusy:
-		return nil, homeBusy(resp.Error)
+		return nil, action.HomeBusyError(resp.Error)
 	case !resp.OK:
 		return nil, fmt.Errorf("the home of account %q: %s", a.Name, resp.Error)
 	case resp.Account == nil:
@@ -79,14 +79,6 @@ func (s *Server) homeOf(ctx context.Context, kind action.Kind, contour string, a
 	}
 	return resp.Account, nil
 }
-
-// homeBusy is the executor's refusal to let the home of an account go, in
-// its own words.
-type homeBusy string
-
-func (e homeBusy) Error() string { return string(e) }
-
-func (homeBusy) Is(target error) bool { return target == action.ErrHomeBusy }
 
 func accountHomeError(w http.ResponseWriter, err error) {
 	switch {

@@ -7,6 +7,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/codex"
@@ -57,10 +61,12 @@ func accountHome(ctx context.Context, req action.Request) (string, error) {
 	case action.AccountGuard:
 		r, err = agent.Guard(req.Target)
 	default:
+		stop := stopClaudeHome
 		if agent.Name == schema.AgentCodex {
-			if err := stopCodexHome(ctx, agent.Account(req.Target)); err != nil {
-				return "", err
-			}
+			stop = stopCodexHome
+		}
+		if err := stop(ctx, agent.Account(req.Target)); err != nil {
+			return "", err
 		}
 		r, err = agent.Look(req.Target)
 	}
@@ -80,22 +86,121 @@ func accountHome(ctx context.Context, req action.Request) (string, error) {
 }
 
 // stopCodexHome stops the daemon of codex on the home of an account the map
-// lets go. The executor starts it in a unit of its own, which outlives the
-// executor and the session that asked for it, and nothing else stops it:
-// left running, it writes into a home no account stands for. A daemon that
-// holds threads stays, and the account with it.
+// lets go, and the updater codex sets beside it. The executor starts the
+// daemon in a unit of its own, which outlives the executor and the session
+// that asked for it, and nothing else stops it: left running, it writes into
+// a home no account stands for. A daemon that holds threads stays, and the
+// account with it, the refusal saying whether to close sessions or to wait.
 func stopCodexHome(ctx context.Context, home string) error {
-	if !codex.Running(home) {
+	if codex.Stopped(home) {
 		return nil
 	}
 	bin, err := codexBin()
-	if err != nil {
-		return fmt.Errorf("%w: the codex daemon of %s runs, and %v", action.ErrHomeBusy, home, err)
+	if err != nil && codex.Running(home) {
+		return action.HomeBusyError("the account stays: codex runs a daemon on its home, and " + err.Error())
 	}
-	if err := codex.StopDaemon(ctx, bin, home); err != nil {
-		return fmt.Errorf("%w: %v", action.ErrHomeBusy, err)
+	err = codex.StopDaemon(ctx, bin, home)
+	var busy *codex.BusyError
+	var left *codex.LeftError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &busy) && len(busy.Threads) > 0:
+		also := ""
+		if len(busy.Closed) > 0 {
+			also = " (codex also holds " + strings.Join(busy.Closed, ", ") + ", closed a moment ago, for a few minutes more)"
+		}
+		return action.HomeBusyError("the account stays: its codex sessions " + strings.Join(busy.Threads, ", ") +
+			" run on it — close them, then delete the account again" + also)
+	case errors.As(err, &busy):
+		return action.HomeBusyError("the account stays for now: codex still holds " + strings.Join(busy.Closed, ", ") +
+			", closed a moment ago, and lets go within a few minutes — delete the account again then")
+	case errors.As(err, &left):
+		return action.HomeBusyError("the account stays: " + left.Error() + " — stop them, then delete the account again")
+	}
+	return action.HomeBusyError("the account stays: the codex daemon on its home did not stop: " + err.Error())
+}
+
+// How long the background service of a claude home has to go once told to
+// stop, and how often it is looked at.
+var (
+	claudeStopWait = 30 * time.Second
+	claudeStopPoll = 200 * time.Millisecond
+)
+
+// stopClaudeHome lets the home of a claude account go: not while a session
+// runs on it — on the stream, in a terminal or in the background — and then
+// with its background service stopped the way claude stops one,
+// `claude daemon stop --any` under the home. The service outlives the
+// sessions it ran, keeps its records in the home and would start them again
+// on an account the map no longer has.
+func stopClaudeHome(ctx context.Context, home string) error {
+	real, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return nil
+	}
+	// A host with no directory of live sessions at all has no session.
+	all, err := allLiveSessions()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return action.HomeBusyError("the account stays: " + err.Error())
+	}
+	var names []string
+	for _, s := range all {
+		if at, err := filepath.EvalSymlinks(s.Config); err == nil && at == real {
+			names = append(names, s.Name)
+		}
+	}
+	if len(names) > 0 {
+		return action.HomeBusyError("the account stays: its sessions " + strings.Join(names, ", ") +
+			" run on it — close them, then delete the account again")
+	}
+	pid := claudeDaemon(home)
+	if pid == 0 {
+		return nil
+	}
+	bin, err := backgroundClaude()
+	if err != nil {
+		return action.HomeBusyError("the account stays: claude's background service runs on its home, and " + err.Error())
+	}
+	cmd := exec.CommandContext(ctx, bin, "daemon", "stop", "--any")
+	cmd.Env = append(cleanEnv(os.Environ()), "CLAUDE_CONFIG_DIR="+home)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return action.HomeBusyError(fmt.Sprintf("the account stays: claude's background service on its home did not stop: %v: %s",
+			err, shortenLines(strings.TrimSpace(string(out)))))
+	}
+	deadline := time.Now().Add(claudeStopWait)
+	for claudeDaemon(home) == pid {
+		if time.Now().After(deadline) {
+			return action.HomeBusyError(fmt.Sprintf("the account stays: claude's background service on its home, pid %d, "+
+				"is still there %s after the stop — stop it, then delete the account again", pid, claudeStopWait))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(claudeStopPoll):
+		}
 	}
 	return nil
+}
+
+// claudeDaemon is the process of the background service of a claude home
+// while it lives, zero when none does: the service writes its own pid into
+// the roster it keeps in the home, a file of the account's own.
+func claudeDaemon(home string) int {
+	raw, err := os.ReadFile(filepath.Join(home, "daemon", "roster.json"))
+	if err != nil {
+		return 0
+	}
+	var roster struct {
+		SupervisorPID int `json:"supervisorPid"`
+	}
+	if json.Unmarshal(raw, &roster) != nil || roster.SupervisorPID <= 0 {
+		return 0
+	}
+	if _, alive := procStart(roster.SupervisorPID); !alive {
+		return 0
+	}
+	return roster.SupervisorPID
 }
 
 // guarded is the home of an account and what a guard did, or would do, in it.
