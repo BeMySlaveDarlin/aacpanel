@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var (
@@ -369,7 +371,8 @@ func TestAGuardKeepsToItsContour(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r.Clean() || !slices.Equal(look.Linked, r.Linked) || !slices.Equal(look.Unlinked, r.Unlinked) || !slices.Equal(look.Returned, r.Returned) ||
-		!slices.Equal(look.Detached, r.Detached) || !slices.Equal(look.Foreign, r.Foreign) {
+		!slices.Equal(look.Detached, r.Detached) || !slices.Equal(look.Foreign, r.Foreign) ||
+		!slices.Equal(look.Merged, r.Merged) || !slices.Equal(look.Mended, r.Mended) {
 		t.Errorf("a look says %+v, the guard did %+v", look, r)
 	}
 	if after := outside(); !maps.Equal(before, after) {
@@ -610,5 +613,345 @@ func TestAHomeIsAdoptedAndReleased(t *testing.T) {
 	was[filepath.Join(a.Shared(), "settings.json")] = `{"model":"sonnet"}`
 	if got := tree(t, a.Shared()); !maps.Equal(got, was) {
 		t.Errorf("shared/ is\n%v\nwant\n%v", got, was)
+	}
+}
+
+// symlink makes a link at the path, and the directory it lies in.
+func symlink(t *testing.T, to, at string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(to, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// touchLink sets the time of the link itself, not of what it leads to.
+func touchLink(t *testing.T, at string, when time.Time) {
+	t.Helper()
+	ts := unix.NsecToTimespec(when.UnixNano())
+	if err := unix.UtimesNanoAt(unix.AT_FDCWD, at, []unix.Timespec{ts, ts}, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestALinkByTheHomeIsMendedIntoShared: codex installs its daemon while
+// packages/ is a directory of the account's, and links the current release
+// by the path of the account's home. The guard brings the link into shared/
+// leading there by a relative path, so it holds once the homes are gone and
+// when shared/ moves away under another name; a link into what the account
+// keeps of its own and one leading elsewhere stay. A second account's copy
+// of the same install, mended, is the shared one and leaves no backup; a
+// third account's newer release is mended as it replaces the shared link.
+func TestALinkByTheHomeIsMendedIntoShared(t *testing.T) {
+	root, a := contour(t, "codex")
+	current := filepath.Join("packages", "app-server-daemon", "current")
+	install := func(account, release string) string {
+		t.Helper()
+		if _, err := a.Make(account); err != nil {
+			t.Fatal(err)
+		}
+		home := a.Account(account)
+		if err := os.Remove(filepath.Join(home, "packages")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		releases := filepath.Join(home, "packages", "app-server-daemon", "releases")
+		write(t, filepath.Join(releases, release, "codex"), "daemon "+release, older)
+		symlink(t, filepath.Join(releases, release), filepath.Join(home, current))
+		return home
+	}
+	guard := func(account string) Result {
+		t.Helper()
+		before := tree(t, a.Dir)
+		look, err := a.Look(account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after := tree(t, a.Dir); !maps.Equal(before, after) {
+			t.Errorf("a look at %s changed the contour", account)
+		}
+		r, err := a.Guard(account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(look.Mended, r.Mended) {
+			t.Errorf("a look at %s says %q mended, the guard mended %q", account, look.Mended, r.Mended)
+		}
+		return r
+	}
+
+	home := install("work2", "0.173.0")
+	auth, elsewhere := filepath.Join(home, "auth.json"), filepath.Join(t.TempDir(), "disk")
+	symlink(t, auth, filepath.Join(home, "packages", "auth"))
+	symlink(t, elsewhere, filepath.Join(home, "packages", "disk"))
+	if r := guard("work2"); !slices.Equal(r.Mended, []string{current}) {
+		t.Errorf("the guard of work2 mended %q, want %q", r.Mended, current)
+	}
+	for rel, want := range map[string]string{current: "releases/0.173.0", "packages/auth": auth, "packages/disk": elsewhere} {
+		if to, err := os.Readlink(filepath.Join(a.Shared(), rel)); err != nil || to != want {
+			t.Errorf("shared %s leads to %q (%v), want %q", rel, to, err, want)
+		}
+	}
+
+	install("work3", "0.173.0")
+	if r := guard("work3"); len(r.Detached)+len(r.Mended) > 0 {
+		t.Errorf("the same install of work3 did %+v", r)
+	}
+	if got := backups(t, a, "work3"); len(got) > 0 {
+		t.Errorf("the same install of work3 left the backup %v", got)
+	}
+
+	install("work4", "0.174.0")
+	touchLink(t, filepath.Join(a.Shared(), current), older)
+	touchLink(t, filepath.Join(a.Account("work4"), current), newer)
+	if r := guard("work4"); !slices.Equal(r.Mended, []string{current}) || !slices.Contains(r.Returned, current) {
+		t.Errorf("the newer release of work4 did %+v", r)
+	}
+	if got, want := backups(t, a, "work4"), map[string]string{current: "-> releases/0.173.0"}; !maps.Equal(got, want) {
+		t.Errorf("the backup of work4 holds %v, want %v", got, want)
+	}
+
+	if err := os.RemoveAll(filepath.Join(a.Dir, "accounts")); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(a.Shared(), current, "codex")); got != "daemon 0.174.0" {
+		t.Errorf("with the homes gone the current release is %q", got)
+	}
+	moved := filepath.Join(root, "home")
+	if err := os.Rename(a.Shared(), moved); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(moved, current, "codex")); got != "daemon 0.174.0" {
+		t.Errorf("with shared/ moved the current release is %q", got)
+	}
+}
+
+// TestMendPointsBrokenLinksIntoShared: a link of shared/ an agent wrote by
+// the path of a home that is gone now leads into shared/ again after a mend,
+// and after a guard of any account; a link into an account's own entry, one
+// into another agent's account, a relative one and one leading elsewhere
+// stay. A mend or a guard run again does nothing.
+func TestMendPointsBrokenLinksIntoShared(t *testing.T) {
+	root, a := contour(t, "codex")
+	gone := a.Account("gone")
+	daemon := filepath.Join("packages", "app-server-daemon")
+	write(t, filepath.Join(a.Shared(), daemon, "releases", "0.173.0", "codex"), "daemon", older)
+	stay := map[string]string{
+		"packages/auth":  filepath.Join(gone, "auth.json"),
+		"packages/home":  gone,
+		"packages/other": filepath.Join(root, Dir, "work", "claude", "accounts", "gone", "packages"),
+		"packages/rel":   "app-server-daemon/releases",
+		"packages/disk":  filepath.Join(t.TempDir(), "disk"),
+	}
+	for rel, to := range stay {
+		symlink(t, to, filepath.Join(a.Shared(), rel))
+	}
+	broken := func() {
+		t.Helper()
+		for rel, to := range map[string]string{
+			filepath.Join(daemon, "current"): filepath.Join(gone, daemon, "releases", "0.173.0"),
+			"tools":                          filepath.Join(gone, daemon),
+		} {
+			at := filepath.Join(a.Shared(), rel)
+			if err := os.Remove(at); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+			symlink(t, to, at)
+		}
+	}
+	want := []string{filepath.Join(daemon, "current"), "tools"}
+	check := func(how string, mended []string) {
+		t.Helper()
+		if !slices.Equal(mended, want) {
+			t.Errorf("%s mended %q, want %q", how, mended, want)
+		}
+		for _, rel := range []string{filepath.Join(daemon, "current"), filepath.Join("tools", "releases", "0.173.0")} {
+			if got := read(t, filepath.Join(a.Shared(), rel, "codex")); got != "daemon" {
+				t.Errorf("after %s shared %s holds %q", how, rel, got)
+			}
+		}
+		for rel, want := range stay {
+			if to, err := os.Readlink(filepath.Join(a.Shared(), rel)); err != nil || to != want {
+				t.Errorf("after %s shared %s leads to %q (%v), want %q", how, rel, to, err, want)
+			}
+		}
+	}
+
+	broken()
+	mended, err := a.Mend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("a mend", mended)
+	if again, err := a.Mend(); err != nil || len(again) > 0 {
+		t.Errorf("a mend run again mended %q (%v)", again, err)
+	}
+
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	broken()
+	look, err := a.Look("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if look.Clean() {
+		t.Errorf("a look with links to mend says %+v: nothing to do", look)
+	}
+	r, err := a.Guard("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("a guard", r.Mended)
+	if !slices.Equal(look.Mended, r.Mended) {
+		t.Errorf("a look says %q mended, the guard mended %q", look.Mended, r.Mended)
+	}
+	if r, err := a.Guard("one"); err != nil || !r.Clean() {
+		t.Errorf("a guard run again did %+v (%v)", r, err)
+	}
+}
+
+// TestAMendKeepsTheAgentsWrite: the agent writes a link again or takes it
+// out after the mend read it, or takes out what the walk listed and has not
+// reached yet: its write stays, and the mend goes on.
+func TestAMendKeepsTheAgentsWrite(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		meanwhile func(a Agent, at string) error
+		want      string
+		mended    bool
+	}{
+		{"written again", func(_ Agent, at string) error {
+			if err := os.Remove(at); err != nil {
+				return err
+			}
+			return os.Symlink("releases/0.174.0", at)
+		}, "releases/0.174.0", false},
+		{"taken out", func(_ Agent, at string) error { return os.Remove(at) }, "", false},
+		{"taken out ahead", func(a Agent, at string) error {
+			if err := os.Remove(filepath.Join(filepath.Dir(at), "zz")); err != nil {
+				return err
+			}
+			return os.RemoveAll(filepath.Join(a.Shared(), "packages", "z"))
+		}, "releases/0.173.0", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, a := contour(t, "codex")
+			gone := a.Account("gone")
+			daemon := filepath.Join(a.Shared(), "packages", "app-server-daemon")
+			current := filepath.Join(daemon, "current")
+			write(t, filepath.Join(daemon, "releases", "0.173.0", "codex"), "daemon", older)
+			symlink(t, filepath.Join(gone, "packages", "app-server-daemon", "releases", "0.173.0"), current)
+			symlink(t, filepath.Join(gone, "packages", "app-server-daemon", "releases"), filepath.Join(daemon, "zz"))
+			write(t, filepath.Join(a.Shared(), "packages", "z", "x"), "x", older)
+			wrote := false
+			readlink = func(path string) (string, error) {
+				to, err := os.Readlink(path)
+				if path == current && !wrote {
+					wrote = true
+					if err := c.meanwhile(a, current); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return to, err
+			}
+			t.Cleanup(func() { readlink = os.Readlink })
+
+			mended, err := a.Mend()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !wrote {
+				t.Fatal("the mend read no link")
+			}
+			if got := slices.Contains(mended, "packages/app-server-daemon/current"); got != c.mended {
+				t.Errorf("the mend says %q mended", mended)
+			}
+			to, err := os.Readlink(current)
+			if c.want == "" {
+				if !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the link the agent took out is back, leading to %q (%v)", to, err)
+				}
+			} else if to != c.want {
+				t.Errorf("the link leads to %q (%v), want %q", to, err, c.want)
+			}
+			if _, err := os.Lstat(filepath.Join(a.Dir, ".mending")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the mend left its spare link: %v", err)
+			}
+		})
+	}
+}
+
+// TestJournalsMergeLineByLine: each daemon of codex's accounts keeps the
+// names of its threads in session_index.jsonl, and two copies of it are
+// merged: the lines of the account's the shared copy lacks are appended in
+// their order, the shared lines stay as they are, nothing is detached, and a
+// line the agent appends to the shared copy meanwhile stays. A last line
+// left without its end on either side is not glued to the next one.
+func TestJournalsMergeLineByLine(t *testing.T) {
+	const name = "session_index.jsonl"
+	one, two, three, four, five := `{"id":"1","thread_name":"one"}`, `{"id":"2","thread_name":"two"}`,
+		`{"id":"3","thread_name":"three"}`, `{"id":"4","thread_name":"four"}`, `{"id":"5","thread_name":"five"}`
+	for _, c := range []struct{ name, shared, account, meanwhile, want string }{
+		{"lines without their end", one + "\n" + two, three + "\n" + one + "\n" + four, "",
+			one + "\n" + two + "\n" + three + "\n" + four + "\n"},
+		{"a line appended meanwhile", one + "\n" + two + "\n", three + "\n" + one + "\n", five + "\n",
+			one + "\n" + two + "\n" + five + "\n" + three + "\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, a := contour(t, "codex")
+			common := filepath.Join(a.Shared(), name)
+			write(t, common, c.shared, older)
+			if _, err := a.Make("work2"); err != nil {
+				t.Fatal(err)
+			}
+			at := filepath.Join(a.Account("work2"), name)
+			if err := os.Remove(at); err != nil {
+				t.Fatal(err)
+			}
+			write(t, at, c.account, newer)
+			look, err := a.Look("work2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			appended := false
+			readAll = func(path string) ([]byte, error) {
+				raw, err := os.ReadFile(path)
+				if path == common && !appended {
+					appended = true
+					f, err := os.OpenFile(common, os.O_WRONLY|os.O_APPEND, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := f.WriteString(c.meanwhile); err != nil {
+						t.Fatal(err)
+					}
+					f.Close()
+				}
+				return raw, err
+			}
+			t.Cleanup(func() { readAll = os.ReadFile })
+
+			r, err := a.Guard("work2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(r.Merged, []string{name}) || len(r.Returned)+len(r.Detached) > 0 || !slices.Equal(look.Merged, r.Merged) {
+				t.Errorf("the guard did %+v, a look said %+v", r, look)
+			}
+			if got := read(t, common); got != c.want {
+				t.Errorf("the shared journal is\n%s\nwant\n%s", got, c.want)
+			}
+			if !linked(t, a, "work2", name) {
+				t.Errorf("%s is not a link to shared/ again", name)
+			}
+			if got := backups(t, a, "work2"); len(got) > 0 {
+				t.Errorf("the backup holds %v", got)
+			}
+			if r, err := a.Guard("work2"); err != nil || !r.Clean() {
+				t.Errorf("a guard run again did %+v (%v)", r, err)
+			}
+		})
 	}
 }
