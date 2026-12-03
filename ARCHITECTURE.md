@@ -2962,9 +2962,12 @@ the agent keeps for an account of its own, and a link to every other entry of
 the own entries by agent. For claude: the sign-in `.credentials.json`,
 `.claude.json`, the policies of the account it fetches — `remote-settings.json`
 and `policy-limits.json` with their signatures and stamps — the
-`rate-limits.json` of the status line and `backups/`. For codex: `auth.json`,
-`auth.lock`, the daemon's `app-server-*` and `ipc/`, since two daemons on one
-control socket take each other's clients. A file written through a temporary
+`rate-limits.json` of the status line, `backups/`, and what the daemon of
+`claude --bg` keeps: `daemon/` with its key and roster, `daemon.log` and
+`jobs/`, the background sessions it starts again, since two daemons on one
+roster take each other's sessions. For codex: `auth.json`, `auth.lock`, the
+daemon's `app-server-*` and `ipc/`, since two daemons on one control socket
+take each other's clients. A file written through a temporary
 and a rename is a pattern that takes the temporary too, else a guard in the
 middle of the write would carry the temporary off. The personal contour —
 `~/.claude`, `~/.codex` — is not laid out this way.
@@ -2977,7 +2980,12 @@ entry left it, and settles what the agent wrote over a link: a copy equal to
 the shared one goes, one `shared/` lacks moves there, and of two that differ the
 newer by modification time becomes the shared one and the other is kept in
 `detached/<account>/<path>.<stamp>`; a directory merges entry by entry the same
-way, then becomes a link. A link leading anywhere else stays and is named.
+way, then becomes a link. codex's journals, `session_index.jsonl` and
+`history.jsonl`, are in `shared/` before any daemon starts, empty if need be,
+so no account starts a copy of its own; a copy an account has anyway waits
+while its daemon runs, then `session_index.jsonl` merges line by line, and
+`history.jsonl`, which codex trims, is settled as any file. A link leading
+anywhere else stays and is named.
 Nothing is removed unless an equal copy is in `shared/` or the backup, a move
 never replaces anything but a shared copy already kept, the account's copy
 leaves its name for `detached/` before it is compared, so a write of the agent

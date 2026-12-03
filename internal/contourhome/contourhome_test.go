@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -953,5 +954,303 @@ func TestJournalsMergeLineByLine(t *testing.T) {
 				t.Errorf("a guard run again did %+v (%v)", r, err)
 			}
 		})
+	}
+}
+
+// TestClaudesDaemonIsTheAccounts: the daemon of claude --bg keeps its key,
+// its roster, its log and the background sessions it starts again in the
+// home, and two accounts' daemons on one of each would take each other's
+// sessions. Homes laid out when these were shared lose their links to them:
+// the first home guarded takes what shared/ held in its link's place, the
+// others start their own, and a new home has no link to them. The daemon's
+// configuration stays shared.
+func TestClaudesDaemonIsTheAccounts(t *testing.T) {
+	_, a := contour(t, "claude")
+	daemon := map[string]string{"daemon/pipe.key": "key", "daemon/roster.json": `{"s":1}`,
+		"daemon.log": "started\n", "jobs/j1/state.json": `{"id":"j1"}`}
+	for rel, body := range daemon {
+		write(t, filepath.Join(a.Shared(), rel), body, older)
+	}
+	write(t, filepath.Join(a.Shared(), "daemon.json"), "{}", older)
+	unshared := []string{"daemon", "daemon.log", "jobs"}
+	for _, account := range []string{"one", "two"} {
+		if _, err := a.Make(account); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range unshared {
+			symlink(t, filepath.Join(a.Shared(), name), filepath.Join(a.Account(account), name))
+		}
+	}
+
+	before := tree(t, a.Dir)
+	look, err := a.Look("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := tree(t, a.Dir); !maps.Equal(before, after) {
+		t.Error("a look changed the contour")
+	}
+	r, err := a.Guard("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Unlinked, unshared) || !slices.Equal(look.Unlinked, unshared) || len(r.Linked)+len(r.Returned)+len(r.Detached) > 0 {
+		t.Errorf("the guard of one did %+v, a look said %+v", r, look)
+	}
+	for rel, want := range daemon {
+		at := filepath.Join(a.Account("one"), rel)
+		top := filepath.Join(a.Account("one"), strings.SplitN(rel, "/", 2)[0])
+		if st, err := os.Lstat(top); err != nil || st.Mode()&fs.ModeSymlink != 0 || read(t, at) != want {
+			t.Errorf("one's %s is not its own with what shared/ held: %v", rel, err)
+		}
+	}
+	for _, name := range unshared {
+		if _, err := os.Lstat(filepath.Join(a.Shared(), name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("shared/ still has %s: %v", name, err)
+		}
+	}
+
+	r, err = a.Guard("two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Unlinked, unshared) {
+		t.Errorf("the guard of two did %+v", r)
+	}
+	for _, name := range unshared {
+		if _, err := os.Lstat(filepath.Join(a.Account("two"), name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("two still has %s: %v", name, err)
+		}
+	}
+	if _, err := a.Make("three"); err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range []string{"one", "two", "three"} {
+		if !linked(t, a, account, "daemon.json") {
+			t.Errorf("daemon.json of %s is not a link to shared/", account)
+		}
+		if r, err := a.Guard(account); err != nil || !r.Clean() {
+			t.Errorf("a guard of %s run again did %+v (%v)", account, r, err)
+		}
+	}
+}
+
+// TestMendReadsTheOldPlaceOfAHome: the move into the contour leaves a link
+// where the home was, and a session started by the old path writes its
+// links by it. A link of shared/ into a home by its old place is mended as
+// one by the home's own path — read past the links of the home to shared/
+// on the way — and one into the account's own entry by the old place stays.
+func TestMendReadsTheOldPlaceOfAHome(t *testing.T) {
+	_, a := contour(t, "codex")
+	daemon := filepath.Join("packages", "app-server-daemon")
+	write(t, filepath.Join(a.Shared(), daemon, "releases", "0.173.0", "codex"), "daemon", older)
+	if _, err := a.Make("work"); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(t.TempDir(), ".codex-profiles", "work")
+	symlink(t, a.Account("work"), old)
+	current := filepath.Join(daemon, "current")
+	symlink(t, filepath.Join(old, daemon, "releases", "0.173.0"), filepath.Join(a.Shared(), current))
+	auth := filepath.Join(old, "auth.json")
+	symlink(t, auth, filepath.Join(a.Shared(), "packages", "auth"))
+
+	mended, err := a.Mend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(mended, []string{current}) {
+		t.Errorf("the mend mended %q, want %q", mended, current)
+	}
+	for rel, want := range map[string]string{current: "releases/0.173.0", "packages/auth": auth} {
+		if to, err := os.Readlink(filepath.Join(a.Shared(), rel)); err != nil || to != want {
+			t.Errorf("shared %s leads to %q (%v), want %q", rel, to, err, want)
+		}
+	}
+}
+
+// TestMendLeavesTheUsersLink: an entry of a home the user pointed elsewhere
+// is not shared/'s, and a link of shared/ through it stays as the user wrote
+// it while shared/ has nothing in its place; one through an entry of the
+// home linked to shared/ is mended.
+func TestMendLeavesTheUsersLink(t *testing.T) {
+	_, a := contour(t, "claude")
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	disk := filepath.Join(t.TempDir(), "disk")
+	write(t, filepath.Join(disk, "notes.md"), "mine", older)
+	symlink(t, disk, filepath.Join(a.Account("one"), "data"))
+	users := filepath.Join(a.Account("one"), "data", "notes.md")
+	symlink(t, users, filepath.Join(a.Shared(), "notes.md"))
+	symlink(t, filepath.Join(a.Account("one"), "plugins", "store"), filepath.Join(a.Shared(), "store"))
+
+	r, err := a.Guard("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Mended, []string{"store"}) || !slices.Equal(r.Foreign, []string{"data"}) {
+		t.Errorf("the guard did %+v", r)
+	}
+	if to, err := os.Readlink(filepath.Join(a.Shared(), "notes.md")); err != nil || to != users {
+		t.Errorf("the user's link leads to %q (%v), want %q", to, err, users)
+	}
+	if got := read(t, filepath.Join(a.Shared(), "notes.md")); got != "mine" {
+		t.Errorf("the user's link reads %q", got)
+	}
+	if to, err := os.Readlink(filepath.Join(a.Shared(), "store")); err != nil || to != "plugins/store" {
+		t.Errorf("the link through the home's link to shared/ leads to %q (%v)", to, err)
+	}
+}
+
+// daemonOn listens where the codex daemon of the home does, until the test
+// stops it. The socket lies in a short directory of its own: a unix socket
+// takes 108 bytes of path at most.
+func daemonOn(t *testing.T, home string) (stop func()) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ln, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	symlink(t, filepath.Join(dir, "s"), CodexSocket(home))
+	return func() { _ = ln.Close() }
+}
+
+// TestJournalsAreLinkedBeforeTheDaemon: codex's daemon that finds no journal
+// starts one of the account's, so shared/ gets each journal, empty, before
+// any home is made or guarded, and the home links it; a look tells the link
+// and makes nothing. A home that holds a journal of its own while shared/
+// has none brings it into shared/ whole.
+func TestJournalsAreLinkedBeforeTheDaemon(t *testing.T) {
+	_, a := contour(t, "codex")
+	const index, history = "session_index.jsonl", "history.jsonl"
+	r, err := a.Make("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{index, history} {
+		if !slices.Contains(r.Linked, name) || !linked(t, a, "one", name) {
+			t.Errorf("a new home does not link %s: %+v", name, r)
+		}
+	}
+	if got := read(t, filepath.Join(a.Shared(), index)); got != "" {
+		t.Errorf("shared/%s is %q, made empty", index, got)
+	}
+
+	for _, at := range []string{filepath.Join(a.Shared(), index), filepath.Join(a.Account("one"), index)} {
+		if err := os.Remove(at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := tree(t, a.Dir)
+	look, err := a.Look("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := tree(t, a.Dir); !maps.Equal(before, after) {
+		t.Error("a look changed the contour")
+	}
+	if r, err = a.Guard("one"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Linked, []string{index}) || !slices.Equal(look.Linked, r.Linked) || !linked(t, a, "one", index) {
+		t.Errorf("the guard did %+v, a look said %+v", r, look)
+	}
+
+	for _, at := range []string{filepath.Join(a.Shared(), history), filepath.Join(a.Account("one"), history)} {
+		if err := os.Remove(at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(a.Account("one"), history), "typed\n", older)
+	if r, err = a.Guard("one"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Returned, []string{history}) || len(r.Detached) > 0 {
+		t.Errorf("the home's own history did %+v", r)
+	}
+	if got := read(t, filepath.Join(a.Shared(), history)); got != "typed\n" || !linked(t, a, "one", history) {
+		t.Errorf("shared/%s is %q", history, got)
+	}
+}
+
+// TestAJournalWaitsForTheDaemon: a copy of a journal the account's daemon
+// writes is held open by it, and stays where it is while the daemon runs;
+// once it stops, the copy merges into shared/. history.jsonl, which codex
+// trims from its oldest line, never merges: of two copies the newer wins.
+func TestAJournalWaitsForTheDaemon(t *testing.T) {
+	_, a := contour(t, "codex")
+	const index, history = "session_index.jsonl", "history.jsonl"
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(a.Shared(), index), "1\n", older)
+	own := func(name, body string) {
+		t.Helper()
+		at := filepath.Join(a.Account("one"), name)
+		if err := os.Remove(at); err != nil {
+			t.Fatal(err)
+		}
+		write(t, at, body, newer)
+	}
+	own(index, "2\n")
+	own(history, "typed late\n")
+	stop := daemonOn(t, a.Account("one"))
+
+	before := tree(t, a.Dir)
+	r, err := a.Guard("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Held, []string{history, index}) && !slices.Equal(r.Held, []string{index, history}) ||
+		len(r.Merged)+len(r.Returned)+len(r.Detached) > 0 {
+		t.Errorf("with the daemon running the guard did %+v", r)
+	}
+	if after := tree(t, a.Dir); !maps.Equal(before, after) {
+		t.Error("with the daemon running the guard changed the contour")
+	}
+
+	stop()
+	if r, err = a.Guard("one"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Merged, []string{index}) || !slices.Equal(r.Returned, []string{history}) ||
+		!slices.Equal(r.Detached, []string{history}) || len(r.Held) > 0 {
+		t.Errorf("with the daemon gone the guard did %+v", r)
+	}
+	if got := read(t, filepath.Join(a.Shared(), index)); got != "1\n2\n" {
+		t.Errorf("shared/%s is %q", index, got)
+	}
+	if got := read(t, filepath.Join(a.Shared(), history)); got != "typed late\n" {
+		t.Errorf("shared/%s is %q", history, got)
+	}
+	if got, want := backups(t, a, "one"), map[string]string{history: "{}\n"}; !maps.Equal(got, want) {
+		t.Errorf("the backup holds %v, want %v", got, want)
+	}
+}
+
+// TestACodexHomeIsReleasedAsItWas: the journals the guard seeded for the
+// links of a home go with it on a release, and shared/ is the home it was;
+// a journal that holds lines stays.
+func TestACodexHomeIsReleasedAsItWas(t *testing.T) {
+	_, a := contour(t, "codex")
+	write(t, filepath.Join(a.Shared(), "auth.json"), "{}", older)
+	was := tree(t, a.Shared())
+	if _, _, err := a.Adopt("main"); err != nil {
+		t.Fatal(err)
+	}
+	if !linked(t, a, "main", "session_index.jsonl") {
+		t.Fatal("the adopted home does not link session_index.jsonl")
+	}
+	if _, err := a.Release("main"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tree(t, a.Shared()); !maps.Equal(got, was) {
+		t.Errorf("shared/ is\n%v\nwant\n%v", got, was)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,17 +44,32 @@ var own = map[string][]string{
 	// The policies of the account claude fetches (remote settings, policy
 	// limits, each with its signature and stamp) and the limits the status
 	// line writes are the account's; .claude.json is rewritten by rename.
-	"claude": {".credentials.json*", ".claude.json*", "remote-settings.json*", "policy-limits.json*", "rate-limits.json*", "backups"},
+	// The daemon of claude --bg keeps its key and its roster of sessions in
+	// daemon/, its log beside it, and in jobs/ the background sessions it
+	// starts again after a restart: a daemon of another account on them
+	// would take this one's sessions for its own.
+	"claude": {".credentials.json*", ".claude.json*", "remote-settings.json*", "policy-limits.json*", "rate-limits.json*", "backups",
+		"daemon", "daemon.log*", "jobs"},
 	// Two daemons on one control socket would take each other's clients.
 	"codex": {"auth.json*", "auth.lock", "app-server-*", "ipc"},
 }
 
-// journals are the files of an agent, by their path in a home, that every
-// account appends lines of its own to. Two copies of one are two halves of a
-// journal, not two versions of a file: the guard merges them line by line,
-// where keeping one would lose what the other account wrote.
+// journals are the files of an agent, by their name in a home, that the
+// daemon of every account appends lines of its own to and holds open while it
+// runs. shared/ has each before a daemon starts, empty if need be, so every
+// home links it: a daemon that finds no link starts a copy of the account's,
+// and the other accounts see none of its lines.
 var journals = map[string][]string{
-	// The names of threads: each account's daemon writes those of its own.
+	// The names of threads, and what was typed into them.
+	"codex": {"session_index.jsonl", "history.jsonl"},
+}
+
+// merged are the journals two copies of which are two halves, not two
+// versions of a file: the guard merges them line by line, where keeping one
+// would lose what the other account wrote. codex trims history.jsonl to its
+// history.max_bytes from the oldest line, and a merge would bring back what
+// it dropped: of two copies of it the newer wins, as of any file.
+var merged = map[string][]string{
 	"codex": {"session_index.jsonl"},
 }
 
@@ -107,7 +123,8 @@ func (a Agent) Detached(name string) string { return filepath.Join(a.Dir, "detac
 
 // Result is what a guard did, or would do. Linked are the names given a link
 // to shared/, a missing one or one the agent wrote over; Unlinked are links
-// taken out because their entry left shared/. Returned are the paths, in the
+// taken out because their entry left shared/, or because the agent keeps the
+// name for each account now (see unshare). Returned are the paths, in the
 // account's home, whose copy became the shared one — new to shared/ or newer
 // than its copy; Detached are the paths one copy of which went to the
 // backup: the shared one when the path is Returned too, else the account's.
@@ -116,8 +133,11 @@ func (a Agent) Detached(name string) string { return filepath.Join(a.Dir, "detac
 // Mended are the links, by their path in shared/ or in the account's home,
 // pointed from an account's home back into shared/ (see Mend). Foreign are
 // entries the guard leaves alone: a link leading anywhere but shared/<name>.
+// Held are journals of the account's own its daemon holds open: they wait
+// for the daemon to stop, as a copy taken aside would take what it writes
+// next along.
 type Result struct {
-	Linked, Unlinked, Returned, Detached, Merged, Mended, Foreign []string
+	Linked, Unlinked, Returned, Detached, Merged, Mended, Foreign, Held []string
 }
 
 // Clean tells whether a guard has nothing to do.
@@ -185,7 +205,9 @@ func (a Agent) Adopt(account string) (moved []string, r Result, err error) {
 // there too, and the home with its links is gone — shared/ is the agent's one
 // home again. The agent has no other account: their sign-ins would be lost
 // with their homes. An entry of the home that is neither the account's own
-// nor a link to shared/ stops the release, and the home stays.
+// nor a link to shared/ stops the release, and the home stays. A journal
+// shared/ holds empty goes with the home: the guard seeded it for the links,
+// and it holds no line of anybody's.
 func (a Agent) Release(account string) (returned []string, err error) {
 	if err := Name(account); err != nil {
 		return nil, err
@@ -228,16 +250,29 @@ func (a Agent) Release(account string) (returned []string, err error) {
 			return returned, err
 		}
 	}
-	return returned, os.Remove(home)
+	if err := os.Remove(home); err != nil {
+		return returned, err
+	}
+	for _, name := range journals[a.Name] {
+		at := filepath.Join(a.Shared(), name)
+		if info, err := os.Lstat(at); err == nil && info.Mode().IsRegular() && info.Size() == 0 {
+			if err := os.Remove(at); err != nil {
+				return returned, err
+			}
+		}
+	}
+	return returned, nil
 }
 
 // Guard brings the home of the account in line with shared/: a link to
-// every entry of shared/ but the account's own; a link whose entry left
-// shared/ goes; a file or a directory the agent wrote over a link comes back
-// into shared/. A copy equal to the shared one is dropped; of two that
-// differ the newer one is shared and the other goes to Detached, a
-// directory merged entry by entry the same way; two copies of a journal are
-// merged line by line. A link the agent wrote by the path of the home is
+// every entry of shared/ but the account's own, and to every journal; a link
+// whose entry left shared/ goes, and so does a link to an entry the agent
+// keeps for each account now; a file or a directory the agent wrote over a
+// link comes back into shared/. A copy equal to the shared one is dropped;
+// of two that differ the newer one is shared and the other goes to Detached,
+// a directory merged entry by entry the same way; two copies of a journal
+// that merges are merged line by line, once the account's daemon no longer
+// holds its copy open. A link the agent wrote by the path of the home is
 // mended as it comes into shared/, and so is every link of shared/ (Mend). A
 // name the agent writes again while the guard works keeps the write, for the
 // next guard to settle. A link leading elsewhere stays. The guard writes in
@@ -268,6 +303,10 @@ func (a Agent) guard(account string, apply, create bool) (Result, error) {
 		}
 		defer unlock()
 	}
+	seeded, err := a.seed(dir, apply)
+	if err != nil {
+		return r, err
+	}
 	keep := own[a.Name]
 	tidy := shadow.Look
 	if apply {
@@ -278,6 +317,20 @@ func (a Agent) guard(account string, apply, create bool) (Result, error) {
 		return r, err
 	}
 	r.Linked, r.Unlinked = sr.Linked, sr.Unlinked
+	if !apply {
+		// A look seeds nothing, so the shadow saw no journal to link.
+		for _, name := range seeded {
+			if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, fs.ErrNotExist) {
+				r.Linked = append(r.Linked, name)
+			}
+			r.Unlinked = slices.DeleteFunc(r.Unlinked, func(n string) bool { return n == name })
+		}
+	}
+	unshared, err := a.unshare(dir, apply)
+	if err != nil {
+		return r, err
+	}
+	r.Unlinked = append(r.Unlinked, unshared...)
 	// Ahead of the settling: a settling that stops halfway would otherwise
 	// leave the links of shared/ broken until a guard gets through.
 	if r.Mended, err = a.mend(a.Shared(), "", apply); err != nil {
@@ -297,6 +350,10 @@ func (a Agent) guard(account string, apply, create bool) (Result, error) {
 		// every other one apart.
 		if info.Mode()&fs.ModeSymlink != 0 {
 			r.Foreign = append(r.Foreign, name)
+			continue
+		}
+		if a.journal(name) && a.daemonRuns(dir) {
+			r.Held = append(r.Held, name)
 			continue
 		}
 		mine := at
@@ -335,11 +392,15 @@ func (a Agent) guard(account string, apply, create bool) (Result, error) {
 // absolute path, at the same place in shared/ instead. An agent writes a
 // link by the path of the home it runs in — codex's daemon a link to its
 // current release — and a link into one account's home breaks for every
-// account once that home is gone. A link into what the account keeps of its
-// own, or leading anywhere else, stays. The new link is relative: a home
-// moved back out of the panel's root takes shared/ along under another name.
-// The paths are read, never resolved: the home may be gone already. Mended
-// are the links' paths in shared/.
+// account once that home is gone. The path of the home is its own or its old
+// place: the link the move into the contour left where the home was, which a
+// session started by the old path writes by. A link into what the account
+// keeps of its own, or leading anywhere else, stays; so does a link through
+// an entry of the home that leads elsewhere — the user's — when shared/ has
+// nothing in its place. The new link is relative: a home moved back out of
+// the panel's root takes shared/ along under another name. The paths are
+// read, never resolved: the home may be gone already. Mended are the links'
+// paths in shared/.
 func (a Agent) Mend() (mended []string, err error) {
 	unlock, err := a.lock()
 	if err != nil {
@@ -401,8 +462,7 @@ func (a Agent) mend(root, rel string, apply bool) ([]string, error) {
 // mended is where a link at the path rel of shared/ leads once mended, if it
 // leads into an account's home at all.
 func (a Agent) mended(rel, to string) (string, bool) {
-	accounts := filepath.Join(a.Dir, "accounts") + string(filepath.Separator)
-	within, ok := strings.CutPrefix(filepath.Clean(to), accounts)
+	within, ok := a.inHome(to)
 	if !ok {
 		return "", false
 	}
@@ -412,8 +472,47 @@ func (a Agent) mended(rel, to string) (string, bool) {
 		return "", false
 	}
 	there := filepath.Join(append([]string{a.Shared()}, parts[1:]...)...)
+	if _, err := os.Lstat(there); errors.Is(err, fs.ErrNotExist) && a.elsewhere(parts[0], parts[1]) {
+		return "", false
+	}
 	out, err := filepath.Rel(filepath.Dir(filepath.Join(a.Shared(), rel)), there)
 	return out, err == nil
+}
+
+// inHome is the path a link leads to within the homes of the accounts —
+// the account first — if it lies in one: under accounts/, or under the old
+// place of a home, a link to the home the move into the contour left. Each
+// directory up the path is read for such a link, not resolved: the path
+// passes the links of the home to shared/ on the way.
+func (a Agent) inHome(to string) (string, bool) {
+	accounts := filepath.Join(a.Dir, "accounts") + string(filepath.Separator)
+	to = filepath.Clean(to)
+	if within, ok := strings.CutPrefix(to, accounts); ok {
+		return within, true
+	}
+	if !filepath.IsAbs(to) {
+		return "", false
+	}
+	for up := filepath.Dir(to); up != filepath.Dir(up); up = filepath.Dir(up) {
+		was, err := os.Readlink(up)
+		if err != nil {
+			continue
+		}
+		account, ok := strings.CutPrefix(filepath.Clean(was), accounts)
+		if !ok || Name(account) != nil {
+			continue
+		}
+		rest, err := filepath.Rel(up, to)
+		return filepath.Join(account, rest), err == nil
+	}
+	return "", false
+}
+
+// elsewhere tells whether the entry of the account's home is a link leading
+// anywhere but shared/: the user's, as the guard leaves it.
+func (a Agent) elsewhere(account, entry string) bool {
+	to, err := os.Readlink(filepath.Join(a.Account(account), entry))
+	return err == nil && to != filepath.Join(a.Shared(), entry)
 }
 
 // relink points the link at path, read as leading to was, to instead. The
@@ -456,6 +555,112 @@ func exchange(a, b string) error {
 
 // journal tells whether the path of a home is a journal of the agent's.
 func (a Agent) journal(rel string) bool { return slices.Contains(journals[a.Name], rel) }
+
+// merges tells whether two copies of the path of a home merge line by line.
+func (a Agent) merges(rel string) bool { return slices.Contains(merged[a.Name], rel) }
+
+// seed gives shared/ the journals of the agent it lacks, empty, for the
+// shadow to link them (see journals). A home that holds a copy of its own
+// brings it into shared/ instead, as the guard brings any. Seeded are the
+// names shared/ gets, or would get.
+func (a Agent) seed(home string, apply bool) (seeded []string, err error) {
+	for _, name := range journals[a.Name] {
+		common := filepath.Join(a.Shared(), name)
+		if _, err := os.Lstat(common); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return seeded, err
+		}
+		if info, err := os.Lstat(filepath.Join(home, name)); err == nil && info.Mode()&fs.ModeSymlink == 0 {
+			continue
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return seeded, err
+		}
+		seeded = append(seeded, name)
+		if !apply {
+			continue
+		}
+		f, err := os.OpenFile(common, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		} else if err != nil {
+			return seeded, err
+		}
+		if err := f.Close(); err != nil {
+			return seeded, err
+		}
+	}
+	return seeded, nil
+}
+
+// unshare takes out of the home its links to shared/ of the names the agent
+// keeps for each account, left from a layout that shared them. The entry such
+// a link leads to becomes the home's own, in one exchange with the link, so
+// a daemon running on it finds its files where they were; in the other homes
+// the link then leads nowhere and goes, and their agents start entries of
+// their own. Unshared are the names whose link went.
+func (a Agent) unshare(home string, apply bool) (unshared []string, err error) {
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink == 0 || !a.Owns(e.Name()) {
+			continue
+		}
+		at, common := filepath.Join(home, e.Name()), filepath.Join(a.Shared(), e.Name())
+		if to, err := os.Readlink(at); err != nil || to != common {
+			continue
+		}
+		unshared = append(unshared, e.Name())
+		if !apply {
+			continue
+		}
+		if _, err := os.Lstat(common); err == nil {
+			// The link lands in shared/, where it goes next.
+			if err := exchange(at, common); err != nil {
+				return unshared, err
+			}
+			at = common
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return unshared, err
+		}
+		if err := os.Remove(at); err != nil {
+			return unshared, err
+		}
+	}
+	return unshared, nil
+}
+
+// daemonRuns tells whether a daemon of the agent runs on the home.
+func (a Agent) daemonRuns(home string) bool { return a.Name == "codex" && CodexRunning(home) }
+
+// CodexSocket is the control socket of the codex daemon of a home: a link to
+// where the daemon really listens.
+func CodexSocket(home string) string {
+	return filepath.Join(home, "app-server-control", "app-server-control.sock")
+}
+
+// codexWait bounds the dial that asks whether a codex daemon runs.
+const codexWait = time.Second
+
+// CodexRunning says whether a codex daemon of the home takes a connection on
+// its control socket. The socket itself says nothing: a daemon that went down
+// with its host leaves it behind wherever the restart does not clear /tmp,
+// and the connection is refused there until codex starts a daemon on the
+// same path. The socket is dialled where it really lies.
+func CodexRunning(home string) bool {
+	socket, err := filepath.EvalSymlinks(CodexSocket(home))
+	if err != nil {
+		return false
+	}
+	c, err := net.DialTimeout("unix", socket, codexWait)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
 
 // lock holds the agent's directory of the contour for one guard at a time.
 func (a Agent) lock() (func(), error) {
@@ -514,7 +719,7 @@ func (s settler) settle(mine, rel string) error {
 	} else if same {
 		return s.do(func() error { return os.Remove(mine) })
 	}
-	if s.a.journal(rel) && mi.Mode().IsRegular() && ci.Mode().IsRegular() {
+	if s.a.merges(rel) && mi.Mode().IsRegular() && ci.Mode().IsRegular() {
 		s.r.Merged = append(s.r.Merged, rel)
 		return s.do(func() error { return merge(mine, common) })
 	}
