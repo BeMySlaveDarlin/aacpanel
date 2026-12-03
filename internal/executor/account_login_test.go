@@ -154,6 +154,32 @@ func TestASignInOfAnAgyAccountIsTheHosts(t *testing.T) {
 	}
 }
 
+// A home of agy says the host's sign-in, as the last poll of agy's quota
+// found it: none before the first poll, and whatever the home holds.
+func TestAHomeOfAgySaysTheSignInOfTheHost(t *testing.T) {
+	panelRoot(t, "1")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	e := &Executor{}
+	if home := homeOf(t, mustExecute(t, e, accountRequest(action.AccountMake, "work", "agy", "one"))); home.SignedIn {
+		t.Error("a home of agy is signed in before any poll")
+	}
+	for _, signed := range []bool{true, false} {
+		path := AgyLimitsPath(AgyHostSignIn)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(map[string]any{"at": 1, "signedIn": signed})
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []action.Kind{action.AccountDrop, action.AccountGuard, action.AccountMake} {
+			if got := homeOf(t, mustExecute(t, e, accountRequest(kind, "work", "agy", "one"))); got.SignedIn != signed || got.Who != "" {
+				t.Errorf("%s of a home of agy on a host signed in %v says %v as %q", kind, signed, got.SignedIn, got.Who)
+			}
+		}
+	}
+}
+
 // A look at a home says whether it is signed in, and who where the agent
 // keeps it beside the sign-in, and carries nothing of the sign-in itself.
 func TestALookSaysTheSignInAndNoSecret(t *testing.T) {

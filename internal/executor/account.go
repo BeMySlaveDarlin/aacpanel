@@ -82,7 +82,13 @@ func accountHome(ctx context.Context, req action.Request) (string, error) {
 	}
 	home := guarded(agent, req.Target, r)
 	home.Missing = missing
-	if !missing {
+	switch {
+	case missing:
+	case agent.Name == schema.AgentAgy:
+		// agy signs in on the host and in no home: every home has the
+		// sign-in the last poll of agy's quota found.
+		home.SignedIn, _ = AgySignIn()
+	default:
 		home.SignedIn, home.Who = contourhome.SignIn(agent.Name, home.Dir)
 	}
 	raw, err := json.Marshal(home)

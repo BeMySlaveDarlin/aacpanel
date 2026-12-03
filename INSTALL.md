@@ -1176,7 +1176,9 @@ never under a minute. Its price is a claude start and a word on haiku for every
 contour every minute, out of the very limit it reads. The executor looks once a
 minute and renews a snapshot that would age past the interval before its next
 look, so a terminal of the contour, whose status line keeps the snapshot fresh,
-spares a probe only under a longer interval.
+spares a probe only under a longer interval. With agy served, the same interval paces
+the reading of agy's quota: `agy usage --json`, which takes no turn of a model,
+in a unit of its own on the desktop's bus.
 
 `AACP_CLAUDE_REGISTRY` points at the registry of a contour router, if the
 machine has one: a line an account, `name | prefix | config dir | token file`,

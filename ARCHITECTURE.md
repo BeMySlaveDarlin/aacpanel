@@ -3115,8 +3115,12 @@ Whether a home is signed in is read off it without the tokens
 claude's is the claude.ai sign-in of `.credentials.json`, and who signed in the
 e-mail `.claude.json` keeps of the account; codex's is its `auth.json`, and
 codex names nobody without reading the tokens — `codex login status` says only
-how. `account.drop`, `account.guard` and `account.make` say it (`signedIn`,
-`who`), and nothing of a token is in their answer.
+how. agy has no sign-in of a home: every home of agy runs on the host's, so a
+sign-in of an agy account opens no terminal and says to start agy on the
+desktop, and a home of agy is signed in as the last poll of agy's quota found
+the host — not known before the first. `account.drop`, `account.guard` and
+`account.make` say it (`signedIn`, `who`), and nothing of a token is in their
+answer.
 
 **The service has the homes guarded.** A start on an account guards its home;
 an account nobody starts on would keep its drift, so the service asks the
@@ -4157,6 +4161,37 @@ the row, a contour's or an account's, whose codex home is its own. An account
 of the map carries its row of the limits in the map's answer, found by the
 contour, the agent and the account; the rows reach the screens of a contour by
 its id, and neither carries the address of a home.
+
+**agy's quota is read from agy, for the host's sign-in.** agy tells the quota
+of a sign-in — the share left of each window, by bucket — with `agy usage
+--json`, with no turn of a model and no conversation. It signs in once on the
+host, in the Secret Service of the desktop's session bus, and every data
+directory runs on that sign-in: `~/.gemini` and every home of agy show the same
+quota, so one poll serves them all. The executor's namespace has the bus of
+the user's manager, where agy finds no sign-in and answers "Please sign in",
+and the environment of the desktop, where the launcher finds the desktop's bus
+for a session, is closed to it there. So the executor reads the quota the way
+it starts a session: through its own binary in a mode of its own
+(`-agy-usage`), a one-off unit of `systemd-run` outside its sandbox, which
+finds the desktop's bus by the launcher's code and takes nothing else of the
+desktop — no display, no `XAUTHORITY`, none of the desktop's names: agy with
+no sign-in opens a browser on the person's screen through xdg-open, and a poll
+a minute would open one a minute — with `BROWSER=true` and agy's updater off.
+Naming the bus among the variables the collector reads of other processes for
+the executor would have widened what the executor learns of every process for
+one poll; and agy, which starts helpers of its own, goes with its unit. agy
+runs in a data directory of the panel's own in its cache, with no input and a
+minute to answer. The poll runs beside the probes of claude's limits, at their
+interval, on a host that serves agy. It keeps the buckets `gemini-5h` and
+`gemini-weekly` by their ids as the share used — agy tells the quota of other
+vendors' models beside them, in buckets with windows of the same names, which
+the panel never shows — in `agy-limits/host.json` of the stream's run
+directory, named by the sign-in: a home with a sign-in of its own would have a
+file of its own. "Please sign in" is an answer, the host signed out, and not a
+failure to try again; a failure writes nothing, waits out the interval and is
+logged once while its words stay the same. The collector puts the quota under
+`gemini` on the row of the personal contour and of every contour with a home
+of agy, and on the row of every home of agy, forecast as claude's windows are.
 
 **The snapshot is parsed block by block, and a failed block is visible.** One
 field handed over as a fraction where an integer is expected does not bring down
