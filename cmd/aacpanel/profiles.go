@@ -752,6 +752,30 @@ func (c contourMap) of(p store.Profile) host.ContourState {
 	return c.byName[p.Name]
 }
 
+// codexOf is the codex home the host lists for a contour of the map: the one
+// the host's row of the contour carries. A contour whose directory the host
+// lists no more — its claude home moved into the panel's root and taken off
+// host.env — has no row, and the codex home the host still lists for it
+// stands alone, under a name the host pairs a codex home with that directory
+// by: the directory's own, as its account is named, or the one the installer
+// gives its contour on the map.
+func (c contourMap) codexOf(p store.Profile) string {
+	st := c.of(p)
+	dir := cleanDir(p.ConfigDir)
+	if st.CodexHome != "" || dir == "" {
+		return st.CodexHome
+	}
+	if _, listed := c.byDir[dir]; listed {
+		return ""
+	}
+	for _, name := range []string{strings.TrimLeft(filepath.Base(dir), "."), contours.SuggestedName(dir, "")} {
+		if row, ok := c.byName[name]; ok && cleanDir(row.ConfigDir) == "" {
+			return row.CodexHome
+		}
+	}
+	return ""
+}
+
 func (s *Server) contourStates() contourMap {
 	out := contourMap{byDir: map[string]host.ContourState{}, byName: map[string]host.ContourState{}}
 	if s.host == nil {

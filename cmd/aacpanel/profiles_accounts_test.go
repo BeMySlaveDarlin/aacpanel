@@ -187,6 +187,42 @@ func TestABindingWaitsForTheMoveOfTheHomePG(t *testing.T) {
 	}
 }
 
+// A contour whose claude home moved into the panel's root and left host.env
+// has no row in the snapshot, while the host lists its codex home still,
+// standing alone under the name of the directory or the one the installer
+// gives the contour: an account of codex is not bound at the contour, a group
+// or a project of it until that home moves too. A lone home of that name in
+// the panel's root, and a claude contour of that name with a directory of its
+// own, take the binding.
+func TestABindingOfCodexWaitsForItsHomeAfterClaudeMovedPG(t *testing.T) {
+	srv, root := profilesServer(t)
+	srv.exec, _ = startFakeExec(t, action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}})
+	mux := profilesMux(srv)
+	contour := idOf(t, profilePost(t, mux, "/api/profiles", `{"name":"work","configDir":"/home/u/.claude-work"}`), "profile")
+	group := idOf(t, profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/groups", `{"name":"Services"}`), "group")
+	project := idOf(t, profilePost(t, mux, "/api/groups/"+strconv.Itoa(group)+"/projects",
+		`{"name":"aacpanel","path":"`+root+`/aacpanel"}`), "project")
+	account := idOf(t, profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/accounts",
+		`{"agent":"codex","name":"cx"}`), "account")
+	levels := []string{"/api/profiles/" + strconv.Itoa(contour), "/api/groups/" + strconv.Itoa(group), "/api/projects/" + strconv.Itoa(project)}
+	personal := `{"name":"personal","configDir":"/home/u/.claude","codexHome":"/home/u/.codex"},`
+	for profiles, kept := range map[string]string{
+		`{"name":"claude-work","codexHome":"/home/u/.codex-profiles/claude-work"}`:                      "/home/u/.codex-profiles/claude-work",
+		`{"name":"work","codexHome":"/home/u/.codex-profiles/work"}`:                                    "/home/u/.codex-profiles/work",
+		`{"name":"work","codexHome":"/home/u/.aacpanel/contours/work/codex/accounts/cx"}`:               "",
+		`{"name":"claude-work","configDir":"/home/u/.claude-other","codexHome":"/home/u/.codex-other"}`: "",
+	} {
+		srv.host = host.NewReader(snapshotWith(t, `{"at":1,"profiles":[`+personal+profiles+`]}`))
+		for _, at := range levels {
+			code, body := profileCode(t, mux, http.MethodPut, at+"/bindings/codex", fmt.Sprintf(`{"account":%d}`, account))
+			refused := code == http.StatusConflict && strings.Contains(body, "./install.sh contour apply "+kept)
+			if kept != "" && !refused || kept == "" && code != http.StatusOK {
+				t.Errorf("codex at %s with the host saying %s gave %d %s", at, profiles, code, body)
+			}
+		}
+	}
+}
+
 // A contour with no directory of its own keeps no claude home, whatever the
 // host's contour of its name holds: its claude account is bound.
 func TestAContourWithoutADirectoryKeepsNoClaudeHomePG(t *testing.T) {

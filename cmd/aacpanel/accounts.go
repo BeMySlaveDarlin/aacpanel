@@ -227,7 +227,8 @@ func (s *Server) homeKept(ctx context.Context, level string, id int, agent strin
 	if !ok {
 		return nil
 	}
-	state := s.contourStates().of(contour)
+	states := s.contourStates()
+	state := states.of(contour)
 	home := ""
 	switch agent {
 	case schema.AgentClaude:
@@ -237,8 +238,9 @@ func (s *Server) homeKept(ctx context.Context, level string, id int, agent strin
 			home = state.ConfigDir
 		}
 	case schema.AgentCodex:
-		if _, _, _, working := contourhome.Parse(state.CodexHome); state.CodexHome != "" && !working {
-			home = state.CodexHome
+		codex := states.codexOf(contour)
+		if _, _, _, working := contourhome.Parse(codex); codex != "" && !working {
+			home = codex
 		}
 	}
 	if home == "" {
