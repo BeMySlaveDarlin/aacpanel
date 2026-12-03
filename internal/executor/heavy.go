@@ -214,10 +214,12 @@ func (h *HeavyHost) Measure(ctx context.Context) (heavy.Measure, error) {
 	return m, nil
 }
 
-// heldBesidesCache is what the cgroup in dir holds besides the cache of
-// files the kernel can drop: memory.current less the file pages of
-// memory.stat, those of shared memory and tmpfs excepted, which only swap
-// takes.
+// heldBesidesCache is what the cgroup in dir holds besides the caches the
+// kernel can drop: memory.current less the file pages of memory.stat, those
+// of shared memory and tmpfs excepted, which only swap takes, and less the
+// reclaimable slab. That one is mostly the dentries and inodes a walk over
+// many files leaves behind, gigabytes after a virtual machine or a search of
+// a home, and the kernel drops it as readily as the pages of a file.
 func heldBesidesCache(dir string) (uint64, error) {
 	current, err := readCgroupNumber(filepath.Join(dir, "memory.current"))
 	if err != nil {
@@ -233,7 +235,7 @@ func heldBesidesCache(dir string) (uint64, error) {
 			stat[f[0]], _ = strconv.ParseUint(f[1], 10, 64)
 		}
 	}
-	cache := stat["file"] - min(stat["shmem"], stat["file"])
+	cache := stat["file"] - min(stat["shmem"], stat["file"]) + stat["slab_reclaimable"]
 	return current - min(cache, current), nil
 }
 

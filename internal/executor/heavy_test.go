@@ -197,20 +197,20 @@ func TestTheHostOfTheQueueIsReadFromTheKernel(t *testing.T) {
 		}
 	}
 	slice := filepath.Join(root, group)
-	stat := func(file, shmem uint64) string {
-		return fmt.Sprintf("anon 1\nfile %d\nkernel 1\nshmem %d\nactive_file 1\ninactive_file 1\n", file, shmem)
+	stat := func(file, shmem, slab uint64) string {
+		return fmt.Sprintf("anon 1\nfile %d\nkernel 1\nshmem %d\nactive_file 1\ninactive_file 1\nslab_reclaimable %d\n", file, shmem, slab)
 	}
 	write(filepath.Join(slice, "memory.current"), "21474836480\n")
 	write(filepath.Join(slice, "memory.high"), "32212254720\n")
-	write(filepath.Join(slice, "memory.stat"), stat(16*testGiB, 2*testGiB))
+	write(filepath.Join(slice, "memory.stat"), stat(16*testGiB, 2*testGiB, testGiB))
 	write(filepath.Join(slice, "aacp-heavy-1.scope", "memory.current"), "3221225472\n")
-	write(filepath.Join(slice, "aacp-heavy-1.scope", "memory.stat"), stat(2*testGiB, 0))
+	write(filepath.Join(slice, "aacp-heavy-1.scope", "memory.stat"), stat(2*testGiB, 0, 0))
 	write(filepath.Join(slice, "aacp-heavy-1.scope", "memory.max"), "8589934592\n")
 	write(filepath.Join(slice, "aacp-heavy-2.scope", "memory.current"), "4096\n")
-	write(filepath.Join(slice, "aacp-heavy-2.scope", "memory.stat"), stat(8192, 0))
+	write(filepath.Join(slice, "aacp-heavy-2.scope", "memory.stat"), stat(8192, 0, 0))
 	write(filepath.Join(slice, "aacp-heavy-2.scope", "memory.max"), "max\n")
 	write(filepath.Join(slice, "run-p1-i2.service", "memory.current"), "1073741824\n")
-	write(filepath.Join(slice, "run-p1-i2.service", "memory.stat"), stat(0, 0))
+	write(filepath.Join(slice, "run-p1-i2.service", "memory.stat"), stat(0, 0, 0))
 	write(filepath.Join(slice, "run-p1-i2.service", "memory.max"), "10737418240\n")
 	write(filepath.Join(pressureRoot, "memory"), "some avg10=3.00 avg60=1.00 avg300=0.00 total=1\n"+
 		"full avg10=1.50 avg60=0.50 avg300=0.00 total=1\n")
@@ -223,7 +223,7 @@ func TestTheHostOfTheQueueIsReadFromTheKernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := heavy.Measure{Available: 40 * testGiB, Slice: 6 * testGiB, MemoryFull: 1.5, IOFull: 7.25,
+	want := heavy.Measure{Available: 40 * testGiB, Slice: 5 * testGiB, MemoryFull: 1.5, IOFull: 7.25,
 		Runs: []heavy.Running{{Unit: "aacp-heavy-1.scope", Ask: 8 * testGiB, Taken: testGiB},
 			{Unit: "aacp-heavy-2.scope", Ask: 0, Taken: 0}}}
 	if m.Available != want.Available || m.Slice != want.Slice || m.MemoryFull != want.MemoryFull ||
@@ -235,7 +235,7 @@ func TestTheHostOfTheQueueIsReadFromTheKernel(t *testing.T) {
 	t.Cleanup(func() { procRoot = beforeProc })
 	write(filepath.Join(procRoot, "sys/kernel/random/boot_id"), "host-boot\n")
 	room, err := h.Headroom(t.Context())
-	if err != nil || room == nil || room.BootID != "host-boot" || room.High != 30*testGiB || room.Measure.Slice != 6*testGiB {
+	if err != nil || room == nil || room.BootID != "host-boot" || room.High != 30*testGiB || room.Measure.Slice != 5*testGiB {
 		t.Fatalf("recovery headroom: %+v %v", room, err)
 	}
 

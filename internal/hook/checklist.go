@@ -621,6 +621,13 @@ func unfinished(list map[string]any) bool {
 // record is passed over, and so is the first line read when the tail starts
 // within it.
 func newestFirst(path string) iter.Seq[map[string]any] {
+	return newestWithin(path, transcriptTail, nil)
+}
+
+// newestWithin reads the records of a tail of the given size, newest first,
+// and only the lines keep takes, when it is given: a search for a rare record
+// over many megabytes does not decode the rest.
+func newestWithin(path string, tail int64, keep func([]byte) bool) iter.Seq[map[string]any] {
 	return func(yield func(map[string]any) bool) {
 		f, err := os.Open(path)
 		if err != nil {
@@ -631,7 +638,7 @@ func newestFirst(path string) iter.Seq[map[string]any] {
 		if err != nil {
 			return
 		}
-		if _, err := f.Seek(max(0, size-transcriptTail), io.SeekStart); err != nil {
+		if _, err := f.Seek(max(0, size-tail), io.SeekStart); err != nil {
 			return
 		}
 		data, err := io.ReadAll(f)
@@ -639,11 +646,11 @@ func newestFirst(path string) iter.Seq[map[string]any] {
 			return
 		}
 		lines := bytes.Split(data, []byte("\n"))
-		if size > transcriptTail {
+		if size > tail {
 			lines = lines[1:]
 		}
 		for _, raw := range slices.Backward(lines) {
-			if len(bytes.Trim(raw, " \t\n\r\v\f")) == 0 {
+			if len(bytes.Trim(raw, " \t\n\r\v\f")) == 0 || (keep != nil && !keep(raw)) {
 				continue
 			}
 			// python reads a line of bytes past a mark of UTF-8 at its start.

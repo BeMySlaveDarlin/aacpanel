@@ -65,13 +65,9 @@ so the wall shows only on a live host. Every such read goes through
 `seen.sock` — a system unit of the same user, in no namespace of its own — for
 a variable out of the few the collector reads (`agent/seen.py`) or for the
 working directory, never for a whole environment; outside one, it reads `/proc`
-itself. PID 1 binds `seen.sock` (`aacpanel-agent@.socket`) and hands it to the
-collector: AppArmor on Ubuntu 23.10 and later refuses a connect from a user
-namespace of its own to a socket bound inside the mount namespace of a
-sandboxed unit, the collector's, and takes one to a socket PID 1 binds. The
-collector keeps its sandbox; handed no socket, it binds one in its runtime
-directory, where the executor asks while the unit's directory has none. A collector that does not answer leaves the reading refused, as it
-was, and the executor's journal says so once. A reading refused is told from a
+itself. PID 1 binds `seen.sock` for the collector, as "The delivery socket"
+says. A collector that does not answer leaves the reading refused, as it was,
+and the executor's journal says so once. A reading refused is told from a
 variable a process has not, and unknown is not free: a session in the
 directory the accounts share that nothing places, or an app-server of codex
 whose home is not read, keeps the deletion of an account it may run on off.
@@ -456,6 +452,15 @@ for the collector: it names the conversation and a mark cut from the message,
 and gets back a fact — found, seen, queued, ended, a mode — never a line of the
 conversation. The reader of the conversation answers yes or no; the one that
 types does not read.
+
+PID 1 binds `seen.sock` (`aacpanel-agent@.socket`) in `/run/aacpanel-seen` and
+hands it to the collector. The sandbox of the executor's unit puts it in a user
+namespace of its own, and AppArmor on Ubuntu 23.10 and later refuses a connect
+from there to a socket bound inside the mount namespace of a sandboxed unit, the
+collector's; it takes one to a socket PID 1 binds. The collector keeps its
+sandbox. Handed no socket, it binds one in its runtime directory,
+`/run/aacpanel-agent`, where the executor asks while the unit's directory has
+none.
 
 After a successful pin, close, kill, restart, switch, open or resume, the executor
 also sends `{"wake":"sessions"}` on that socket without waiting for the answer.
@@ -1295,6 +1300,20 @@ panel started does, and the shell of the terminal stays where it was: the
 terminal is the person's, and it closes from the Terminals screen. A tmux
 server on a socket of any other name is out of reach: a claude under it is
 only read, like one typed into a terminal by hand.
+
+**A session in tmux has started once its claude is past its setup.** claude
+writes the file of its session, `sessions/<pid>.json` of its config directory,
+once its setup screens are past — the check of the connection is one of them —
+and a claude that ends on one of them never writes it. Until the file comes,
+or the wait for it runs out, the launcher holds the pane with `remain-on-exit`,
+set in the same command that makes the session, before tmux could reap a
+process that ends at once. A pane whose claude ended is read, the session is
+killed, and the start is refused with the last lines the pane showed; without
+the hold the pane would close with its session, take the reason along, and the
+start would pass for done. A claude still up when the wait runs out has
+started, slow or at a question of its setup for a person to answer, and either
+way the window gets its option back. codex in tmux is not held: its start is
+told by the file of the environment its pane reads.
 
 **A close takes the tmux session along only when the launcher started it.**
 Claude gets its signal and the transcript is waited for; then a session the

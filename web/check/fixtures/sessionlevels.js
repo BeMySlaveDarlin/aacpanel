@@ -66,7 +66,7 @@ export async function sessionLevels() {
         rows: Array.from(p.root.querySelectorAll(CARD)).map((row) => {
             const cap = row.querySelector(".scedge .sccap");
             const mark = row.querySelector(".scl5 .scb:nth-child(3)");
-            return { name: row.dataset.name,
+            return { name: row.dataset.name, depth: Number(row.style.getPropertyValue("--depth") || 0),
                 cap: Boolean(cap), capAuto: Boolean(cap && cap.classList.contains("scauto")),
                 restart: text(mark), restartIcon: Boolean(mark?.querySelector("svg")), restartTip: mark ? mark.getAttribute("title") || "" : "" };
         }),
