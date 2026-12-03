@@ -91,16 +91,29 @@ func TestADryRunOfRootShPrintsTheManifestOfAFreshMachine(t *testing.T) {
 		"file | " + state + "/host.env | created",
 		"linger | nobody | by-installer",
 	}
-	if len(got) != len(want)+4 || !slices.Equal(got[:len(want)], want) {
+	// The collector's unit names the state directory of the test, so it is a
+	// change on any machine. The socket's is a copy of the tree's, and a
+	// machine with the panel of this tree has it already.
+	units := []string{"/etc/systemd/system/aacpanel-agent@.service"}
+	socket := "/etc/systemd/system/aacpanel-agent@.socket"
+	have, errHave := os.ReadFile(socket)
+	tree, err := os.ReadFile(filepath.Join("..", "..", "deploy", "systemd", "aacpanel-agent@.socket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if errHave != nil || !bytes.Equal(have, tree) {
+		units = append(units, socket)
+	}
+	if len(got) != len(want)+len(units)+2 || !slices.Equal(got[:len(want)], want) {
 		t.Fatalf("the manifest of the dry run is\n%s\nwant it to begin\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	for i, unit := range []string{"/etc/systemd/system/aacpanel-agent@.service", "/etc/systemd/system/aacpanel-agent@.socket"} {
+	for i, unit := range units {
 		if l := got[len(want)+i]; !strings.HasPrefix(l, "sysunit | "+unit+" | ") || !strings.Contains(l, " sha=") {
 			t.Errorf("the line of %s is %q", unit, l)
 		}
 	}
 	// The socket is enabled before the collector, which takes it at its start.
-	if tail := got[len(want)+2:]; !slices.Equal(tail, []string{
+	if tail := got[len(want)+len(units):]; !slices.Equal(tail, []string{
 		"enabled | system aacpanel-agent@nobody.socket | by-installer",
 		"enabled | system aacpanel-agent@nobody.service | by-installer",
 	}) {
@@ -110,8 +123,9 @@ func TestADryRunOfRootShPrintsTheManifestOfAFreshMachine(t *testing.T) {
 	for _, pair := range [][2]string{
 		{"MANIFEST\tdir\t", "would run: install -d"},
 		{"MANIFEST\tlinger\t", "would run: loginctl enable-linger nobody"},
-		{"MANIFEST\tenabled\tsystem aacpanel-agent@nobody.socket", "would run: systemctl enable --now aacpanel-agent@nobody.socket"},
-		{"would run: systemctl enable --now aacpanel-agent@nobody.socket", "MANIFEST\tenabled\tsystem aacpanel-agent@nobody.service"},
+		{"MANIFEST\tenabled\tsystem aacpanel-agent@nobody.socket", "would run: systemctl enable aacpanel-agent@nobody.socket"},
+		{"would run: systemctl enable aacpanel-agent@nobody.socket", "would run: systemctl start aacpanel-agent@nobody.socket"},
+		{"would run: systemctl start aacpanel-agent@nobody.socket", "MANIFEST\tenabled\tsystem aacpanel-agent@nobody.service"},
 		{"MANIFEST\tenabled\tsystem aacpanel-agent@nobody.service", "would run: systemctl enable --now aacpanel-agent@nobody.service"},
 	} {
 		if i, j := strings.Index(out, pair[0]), strings.Index(out, pair[1]); i < 0 || j < 0 || i > j {
@@ -120,6 +134,32 @@ func TestADryRunOfRootShPrintsTheManifestOfAFreshMachine(t *testing.T) {
 	}
 	if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
 		t.Error("a dry run made the state directory")
+	}
+}
+
+// TestRootShHandsTheSocketToACollectorThatRuns: PID 1 refuses to listen for
+// a collector that runs already, so an update enables the socket and
+// restarts the collector, which starts the socket first.
+func TestRootShHandsTheSocketToACollectorThatRuns(t *testing.T) {
+	stubs := t.TempDir()
+	systemctl := "#!/bin/sh\n[ \"$*\" = \"is-active --quiet aacpanel-agent@nobody.service\" ] || [ \"$*\" = \"is-enabled --quiet aacpanel-agent@nobody.service\" ]\n"
+	for name, body := range map[string]string{"dpkg-query": "#!/bin/sh\nexit 1\n", "systemctl": systemctl} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("bash", rootScript, "apply", "--user", "nobody", "--state", filepath.Join(t.TempDir(), "state"), "--dry-run")
+	cmd.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"))
+	raw, err := cmd.CombinedOutput()
+	out := string(raw)
+	var runs []string
+	for _, l := range strings.Split(out, "\n") {
+		if rest, ok := strings.CutPrefix(l, "would run: systemctl "); ok && rest != "daemon-reload" {
+			runs = append(runs, rest)
+		}
+	}
+	if want := []string{"enable aacpanel-agent@nobody.socket", "restart aacpanel-agent@nobody.service"}; err != nil || !slices.Equal(runs, want) {
+		t.Errorf("an update over a running collector (%v) runs %q, want %q:\n%s", err, runs, want, out)
 	}
 }
 

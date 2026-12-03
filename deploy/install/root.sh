@@ -159,16 +159,22 @@ apply() {
 	fi
 	[ "$reload" = 0 ] || run systemctl daemon-reload
 
-	# The socket before the collector, which takes it at its start.
-	local sock=aacpanel-agent@$user.socket
+	# The socket before the collector, which takes it at its start. PID 1
+	# refuses to listen for a collector that runs already, one older than the
+	# socket: that one gets it at its restart, which starts the socket first.
+	local sock=aacpanel-agent@$user.socket agent=aacpanel-agent@$user.service
+	local start=(systemctl start "$sock")
+	if systemctl is-active --quiet "$agent"; then
+		start=(systemctl restart "$agent")
+	fi
 	if ! systemctl is-enabled --quiet "$sock" 2>/dev/null; then
 		manifest enabled "system $sock" by-installer
-		run systemctl enable --now "$sock"
+		run systemctl enable "$sock"
+		run "${start[@]}"
 	elif ! systemctl is-active --quiet "$sock"; then
-		run systemctl start "$sock"
+		run "${start[@]}"
 	fi
 
-	local agent=aacpanel-agent@$user.service
 	if ! systemctl is-enabled --quiet "$agent" 2>/dev/null; then
 		manifest enabled "system $agent" by-installer
 		run systemctl enable --now "$agent"
