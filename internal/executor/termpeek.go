@@ -21,26 +21,16 @@ func (e *Executor) termPeek(ctx context.Context, id, logPath string) (string, er
 		return "", fmt.Errorf("invalid terminal id")
 	}
 	target := "=" + id + ":"
-	status, err := panelTmux.run(ctx, "display-message", "-p", "-t", target, "#{pane_dead} #{pane_dead_status}")
+	status, err := panelTmux.run(ctx, "display-message", "-p", "-t", target, "#{pane_dead}:#{pane_dead_status}:#{pane_dead_signal}")
 	if err != nil {
 		if _, lookup := findPanelTerm(ctx, id); errors.Is(lookup, action.ErrTermNotFound) {
 			return "", lookup
 		}
 		return "", err
 	}
-	fields := strings.Fields(status)
-	if len(fields) == 0 || (fields[0] != "0" && fields[0] != "1") {
-		return "", fmt.Errorf("invalid terminal status %q", status)
-	}
-	peek := action.TermPeekResult{Dead: fields[0] == "1"}
-	if peek.Dead {
-		if len(fields) != 2 {
-			return "", fmt.Errorf("the dead terminal has no exit status")
-		}
-		peek.Status, err = strconv.Atoi(fields[1])
-		if err != nil {
-			return "", err
-		}
+	peek, err := paneExit(status)
+	if err != nil {
+		return "", err
 	}
 	capture, err := panelTmux.run(ctx, "capture-pane", "-p", "-J", "-S", "-", "-t", target)
 	if err != nil {
@@ -55,6 +45,38 @@ func (e *Executor) termPeek(ctx context.Context, id, logPath string) (string, er
 	}
 	data, err := json.Marshal(peek)
 	return string(data), err
+}
+
+// paneExit reads how a terminal's command ended from its pane's state: dead,
+// status and signal. tmux calls a pane dead once its terminal closes, and
+// learns the status only when it reaps the process, a moment later: a dead
+// pane with neither is a command still ending, and the next peek tells. A
+// command killed by a signal has no status, and its code is the shell's for
+// one, 128 and the signal.
+func paneExit(state string) (action.TermPeekResult, error) {
+	fields := strings.Split(strings.TrimSpace(state), ":")
+	if len(fields) != 3 || (fields[0] != "0" && fields[0] != "1") {
+		return action.TermPeekResult{}, fmt.Errorf("invalid terminal status %q", state)
+	}
+	dead, status, signal := fields[0] == "1", fields[1], fields[2]
+	if !dead {
+		return action.TermPeekResult{}, nil
+	}
+	switch {
+	case status != "":
+		code, err := strconv.Atoi(status)
+		if err != nil {
+			return action.TermPeekResult{}, fmt.Errorf("invalid terminal status %q", state)
+		}
+		return action.TermPeekResult{Dead: true, Status: code}, nil
+	case signal != "" && signal != "0":
+		code, err := strconv.Atoi(signal)
+		if err != nil {
+			return action.TermPeekResult{}, fmt.Errorf("invalid terminal status %q", state)
+		}
+		return action.TermPeekResult{Dead: true, Status: 128 + code}, nil
+	}
+	return action.TermPeekResult{}, nil
 }
 
 // printed is what the command of a step wrote. A pane is captured whole: the
