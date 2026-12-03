@@ -438,6 +438,28 @@ func UnwireCodex(hooks, config []byte, path string) (hooksOut, configOut []byte,
 	})
 }
 
+// UntrustCodexUnder takes out of config.toml the trust of every hook read at
+// a hooks.json under dir, and leaves the trust of the hooks read anywhere
+// else as it is. It says whether the file changed. The key of a hook's state
+// begins with the path of its hooks.json, so a key under dir is one of those.
+func UntrustCodexUnder(config []byte, dir string) ([]byte, bool) {
+	doc := parseTOML(config)
+	var under []int
+	for i, l := range doc.lines {
+		if key, ok := stateKey(l); ok && withinRoot(dir, key) {
+			under = append(under, i)
+		}
+	}
+	if len(under) == 0 {
+		return config, false
+	}
+	// From the last: a table taken out moves the lines after it, not before.
+	for _, i := range slices.Backward(under) {
+		doc.dropTable(i)
+	}
+	return doc.bytes(), true
+}
+
 func rewireCodex(hooks, config []byte, path string, edit func(*object) bool) ([]byte, []byte, bool, error) {
 	o, err := parseSettings(hooks)
 	if err != nil {

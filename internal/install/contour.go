@@ -1081,16 +1081,27 @@ func (in *Install) contourWireBack(r *Run, c *contourMove) error {
 	// codex keys the trust of a hook by the path it reads hooks.json at, and
 	// a held-event hook carries the home in its command: a file kept as it is
 	// holds both for shared/, and codex reads it at the old place once shared/
-	// moves back, so it is wired for the old place before.
+	// moves back, so it is wired for the old place before. The trust the move
+	// wrote for the paths of shared/ and of the homes of the accounts leads
+	// under directories the rollback takes away, and goes with them.
+	wired, untrusted := false, false
 	wrote, err := rewireSharedCodex(c.Of, true, nil, func(hooks, config []byte) ([]byte, []byte, error) {
-		hooksOut, configOut, _, err := WireCodex(hooks, config, codexHooksFile(c.Old), in.wiring())
-		return hooksOut, configOut, err
+		hooksOut, configOut, changed, err := WireCodex(hooks, config, codexHooksFile(c.Old), in.wiring())
+		if err != nil {
+			return nil, nil, err
+		}
+		wired = changed
+		configOut, untrusted = UntrustCodexUnder(configOut, c.Of.Dir)
+		return hooksOut, configOut, nil
 	})
 	if err != nil {
 		return err
 	}
-	if wrote {
+	if wrote && wired {
 		r.Say(Pass, "the hooks of codex wired and trusted for "+in.short(c.Old))
+	}
+	if wrote && untrusted {
+		r.Say(Pass, "the trust of the hooks under "+in.short(c.Of.Dir)+" taken out of config.toml")
 	}
 	return nil
 }

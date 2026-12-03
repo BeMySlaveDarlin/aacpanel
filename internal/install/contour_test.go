@@ -680,6 +680,49 @@ func TestContourRollbackWiresCodexAtTheOldPlace(t *testing.T) {
 	}
 }
 
+// config.toml of codex changed since the move stays as it is, and the trust
+// the move wrote there for the hooks of shared/ and of the homes of the
+// accounts goes with the directories the rollback takes away; the trust of a
+// hook read anywhere else stays, and the panel's hooks at the old place are
+// trusted.
+func TestContourRollbackTakesTheMovesTrustOutOfAKeptConfig(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	if said, err := g.contour("apply", g.codex); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	a := g.agent("codex")
+	under := func(raw string) (keys []string) {
+		for _, l := range strings.Split(raw, "\n") {
+			if key, ok := stateKey(l); ok && withinRoot(a.Dir, key) {
+				keys = append(keys, key)
+			}
+		}
+		return keys
+	}
+	config := codexConfigFile(a.Shared())
+	if len(under(g.read(config))) == 0 {
+		t.Fatalf("the move trusted no hook under %s:\n%s", a.Dir, g.read(config))
+	}
+	theirs := `[hooks.state."/srv/proj/.codex/hooks.json:stop:0:0"]`
+	g.write(config, g.read(config)+"\n"+theirs+"\ntrusted_hash = \"sha256:0\"\n", 0o600)
+
+	said, err := g.contour("rollback", g.codex)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	back := g.read(codexConfigFile(g.codex))
+	if keys := under(back); len(keys) > 0 {
+		t.Errorf("the trust of hooks under %s outlived the rollback: %v\n%s", a.Dir, keys, strings.Join(said, "\n"))
+	}
+	if !strings.Contains(back, theirs) {
+		t.Errorf("the trust of a hook read elsewhere is gone:\n%s", back)
+	}
+	if !g.in.codexWired(g.codex) {
+		t.Errorf("codex reads the panel's hooks at %s unwired or untrusted:\n%s", g.codex, back)
+	}
+}
+
 // The steps of apply are laid out before the contour is named, and each says
 // what it did: the wiring is headed by what it is until the name is known,
 // and the restarts name what restarted.
