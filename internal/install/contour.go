@@ -872,7 +872,7 @@ func (in *Install) contourVerifyStep(c *contourMove) *Step {
 			say(a != nil && p.Bindings[c.Agent] == a.ID, "the map holds account "+c.Account+", bound at contour "+c.Contour)
 		}
 		if bad > 0 {
-			return &Failed{Diagnosis: fmt.Sprintf("%d of the move do not hold", bad),
+			return &Failed{Diagnosis: unheld(bad),
 				Fix: []string{"./install.sh contour apply " + in.short(c.Old) + " finishes a move that stopped; contour rollback moves it back."}}
 		}
 		return nil

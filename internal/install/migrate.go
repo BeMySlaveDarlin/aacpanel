@@ -659,11 +659,16 @@ func (in *Install) migrateVerifyStep(from, to panelLayout) *Step {
 		out, err := r.Exec(Cmd{Argv: in.docker("inspect", "-f", "{{range .Mounts}}{{.Destination}}={{.Source}} {{end}}", "aacpanel"), Limit: 30 * time.Second})
 		say(err == nil && slices.Contains(strings.Fields(out), "/host-config="+filepath.Dir(host)), "the container aacpanel mounts "+in.short(filepath.Dir(host)))
 		if bad > 0 {
-			return &Failed{Diagnosis: fmt.Sprintf("%d of the move do not hold", bad),
+			return &Failed{Diagnosis: unheld(bad),
 				Fix: []string{"./install.sh migrate apply finishes a move that stopped; ./install.sh migrate rollback puts everything back."}}
 		}
 		return nil
 	}}
+}
+
+// unheld is the end of a verify of a move whose checks did not all hold.
+func unheld(n int) string {
+	return fmt.Sprintf("%s of the move %s not hold", count(n, "check"), map[bool]string{true: "does", false: "do"}[n == 1])
 }
 
 // migrateRollbackSteps undo a move while its links are there: the accounts

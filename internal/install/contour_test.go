@@ -389,6 +389,25 @@ func TestARunOfClaudeAfterTheMoveKeepsTheHomeInLine(t *testing.T) {
 	}
 }
 
+// TestContourVerifyCountsTheChecksThatDoNotHold: verify ends with how many
+// of its checks failed, the noun and the verb agreeing with the count.
+func TestContourVerifyCountsTheChecksThatDoNotHold(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Answers = map[string]string{"--account": "work"}
+	if said, err := g.contour("apply", "~/.claude-work"); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	home := g.agent("claude").Account("work")
+	if err := os.Remove(filepath.Join(home, ".credentials.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := g.contour("verify", "~/.claude-work")
+	failedWith(t, err, "1 check of the move does not hold")
+	g.write(filepath.Join(home, ".claude.json"), "{}", 0o600)
+	_, err = g.contour("verify", "~/.claude-work")
+	failedWith(t, err, "2 checks of the move do not hold")
+}
+
 func TestContourApplyMovesClaudesHome(t *testing.T) {
 	g := newContourRig(t)
 	transcript := g.read(filepath.Join(g.claude, g.transcript))
