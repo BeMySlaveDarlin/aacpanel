@@ -344,6 +344,29 @@ func Read(dir string, place mcp.Place, name string) *Checklist {
 	return p
 }
 
+// Move gives the checklist of a session the name the session was renamed to:
+// the name is a part of its key, and a checklist left under the old one is out
+// of the session's sight. One kept by the directory moves under the
+// repository, as the session's next write would move it.
+func Move(dir string, place mcp.Place, from, to string) error {
+	if from == to {
+		return nil
+	}
+	p, _, path := find(dir, place, from)
+	if p == nil {
+		return nil
+	}
+	where, _ := place.Clean()
+	p.Name, p.Repo = to, role.Repo(where.Dir)
+	if err := write(dir, filepath.Join(dir, File(where, to)), p); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the checklist under the old name was not removed: %w", err)
+	}
+	return nil
+}
+
 // find returns the checklist of a session, the key it was found under and its
 // file: the first of its keys whose file is the session's.
 func find(dir string, place mcp.Place, name string) (*Checklist, int, string) {

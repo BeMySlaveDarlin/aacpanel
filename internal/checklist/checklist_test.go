@@ -766,3 +766,48 @@ func TestAChecklistKeptByTheDirectoryIsReadUntilTheSessionWritesAgain(t *testing
 		t.Errorf("the one file of a directory no checkout holds is %+v", on)
 	}
 }
+
+// A renamed session takes its checklist along under the new name, from under
+// its repository and from a file kept by its directory alike; the old name
+// keeps none, and a name with no checklist moves nothing.
+func TestARenamedSessionFindsItsChecklistUnderTheNewName(t *testing.T) {
+	main, worktree := checkout(t)
+	dir := t.TempDir()
+	at := func(d string) mcp.Place { return mcp.Place{ConfigDir: "/srv/claude", Dir: d} }
+	gone := func(path string) bool { _, err := os.Stat(path); return errors.Is(err, os.ErrNotExist) }
+
+	lab := mcp.Binding{Place: at(worktree), Name: "lab", SessionID: sid, PID: 4242}
+	if _, err := Keep(dir, lab, []Item{{Text: "read the code", Status: Active}}, "", t0); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, File(lab.Place, "lab"))
+	if err := Move(dir, at(worktree), "lab", "lab-pilot"); err != nil {
+		t.Fatal(err)
+	}
+	if on := Read(dir, at(main), "lab-pilot"); on == nil || on.Name != "lab-pilot" || on.Items[0].Text != "read the code" {
+		t.Errorf("the renamed session reads %+v", on)
+	}
+	if Read(dir, at(worktree), "lab") != nil || !gone(old) {
+		t.Error("the old name kept the checklist")
+	}
+
+	review := mcp.Binding{Place: at(worktree), Name: "review", SessionID: sid, PID: 4343}
+	reviewOld := byDir(t, dir, review, Item{Text: "review", Status: Active})
+	if err := Move(dir, at(worktree), "review", "review-2"); err != nil {
+		t.Fatal(err)
+	}
+	if on := Read(dir, at(main), "review-2"); on == nil || on.Repo != filepath.Join(main, ".git") || on.Items[0].Text != "review" {
+		t.Errorf("the checklist kept by the directory moved as %+v", on)
+	}
+	if !gone(reviewOld) {
+		t.Error("the file by the directory stayed after the move")
+	}
+
+	before, _ := os.ReadDir(dir)
+	if err := Move(dir, at(worktree), "nobody", "somebody"); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadDir(dir); len(after) != len(before) || Read(dir, at(worktree), "somebody") != nil {
+		t.Errorf("a name with no checklist moved something: %v", after)
+	}
+}
