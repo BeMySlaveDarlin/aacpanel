@@ -348,15 +348,24 @@ func Check(o CheckOptions) int {
 		return 1
 	}
 	err = o.Run(r, steps)
+	status := 1
 	var stopped *install.Interrupted
 	switch {
 	case err == nil:
 		if o.Done != "" {
 			p.Print("\n" + strings.Join(ui.Indent(o.Done, " ", " ", PlainWidth), "\n"))
 		}
-		return 0
+		status = 0
 	case errors.As(err, &stopped):
-		return 130
+		status = 130
 	}
-	return 1
+	// What a step could not do and left to the person comes last, however
+	// the run ended: the feed has scrolled past the step that said it.
+	if mind := r.Reminders(); len(mind) > 0 {
+		p.Print("")
+		for _, l := range mind {
+			p.Print(strings.Join(ui.Indent("⚠ "+l, " ", "   ", PlainWidth), "\n"))
+		}
+	}
+	return status
 }

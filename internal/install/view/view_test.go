@@ -2,6 +2,7 @@ package view
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -146,6 +147,34 @@ func TestTheCheckOnTheScreen(t *testing.T) {
 	golden(t, "plan_adopt_80", s.feed[0])
 	if !s.quit || s.m.status != 0 {
 		t.Errorf("a check with nothing folded waits: quit %v, status %d", s.quit, s.m.status)
+	}
+}
+
+// TestACheckEndsWithWhatItsStepsLeft: a step of contour or migrate that
+// cannot do something reminds the person of it, and by the end of the run
+// the feed has scrolled past the step; the reminders come last, after the
+// end of a run that went through and after a stop alike.
+func TestACheckEndsWithWhatItsStepsLeft(t *testing.T) {
+	const left = "Delete account work of agy in contour work on the panel's screens once agy no longer runs on it, " +
+		"then move ~/.aacpanel/contours/work/agy/accounts/work out of ~/.aacpanel."
+	for _, c := range []struct {
+		name   string
+		end    error
+		status int
+	}{{"through", nil, 0}, {"stopped", errors.New("the panel does not answer"), 1}} {
+		var out bytes.Buffer
+		status := Check(CheckOptions{Lines: Lines{Theme: ui.NewTheme(false), Out: &out}, Title: "Migrate",
+			Done: "The configuration is back where it was.",
+			Begin: func() (*install.Run, []*install.Step, error) {
+				return &install.Run{}, []*install.Step{
+					{ID: "agy", Title: "Accounts of agy", Apply: func(r *install.Run) error { r.Remind(left); return nil }},
+					{ID: "next", Title: "Layout marker", Apply: func(*install.Run) error { return c.end }},
+				}, nil
+			}})
+		said := strings.Join(strings.Fields(out.String()), " ")
+		if status != c.status || !strings.HasSuffix(said, "⚠ "+left) {
+			t.Errorf("%s: status %d, the run does not end with the reminder:\n%s", c.name, status, out.String())
+		}
 	}
 }
 
