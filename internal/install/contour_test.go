@@ -1,6 +1,7 @@
 package install
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/codex"
 	"aacpanel/internal/codex/codextest"
 	"aacpanel/internal/contourhome"
@@ -25,8 +27,8 @@ import (
 )
 
 // mapPanel is the panel's local listener as the move of a contour speaks to
-// it: the map with its accounts and bindings, and every request that changes
-// it, by method, path and body.
+// it: the map with its accounts, their tokens and bindings, and every
+// request that changes it, by method, path and body.
 type mapPanel struct {
 	mu       sync.Mutex
 	view     mapView
@@ -56,11 +58,11 @@ func (p *mapPanel) handler() http.Handler {
 		_ = json.NewEncoder(w).Encode(p.view)
 	})
 	mux.HandleFunc("POST /api/profiles/{id}/accounts", func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ Agent, Name string }
+		var body struct{ Agent, Name, Auth string }
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &body)
 		p.next++
-		a := mapAccount{ID: 100 + p.next, Agent: body.Agent, Name: body.Name}
+		a := mapAccount{ID: 100 + p.next, Agent: body.Agent, Name: body.Name, Auth: cmp.Or(body.Auth, accounttoken.Home)}
 		c := profile(r)
 		c.Accounts = append(c.Accounts, a)
 		_ = json.NewEncoder(w).Encode(map[string]any{"account": a})
@@ -80,6 +82,23 @@ func (p *mapPanel) handler() http.Handler {
 		}
 		c.Bindings[r.PathValue("agent")] = body.Account
 		_, _ = w.Write([]byte("{}"))
+	})
+	// The host keeps the token, the map its print.
+	mux.HandleFunc("PUT /api/accounts/{id}/token", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Token string }
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &body)
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		for i := range p.view.Profiles {
+			for j := range p.view.Profiles[i].Accounts {
+				if a := &p.view.Profiles[i].Accounts[j]; a.ID == id {
+					a.Auth, a.Token = accounttoken.Token, &mapToken{Print: accounttoken.Print(strings.TrimSpace(body.Token))}
+					_ = json.NewEncoder(w).Encode(map[string]any{"account": a})
+					return
+				}
+			}
+		}
+		http.NotFound(w, r)
 	})
 	mux.HandleFunc("DELETE /api/accounts/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.Atoi(r.PathValue("id"))
@@ -1427,78 +1446,5 @@ func TestUninstallAfterTheMoveOfAContour(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// A contour the wrapper's registry signs in with a token of its own moves
-// without it: the installer never reads or carries a token. The account the
-// move makes goes on the map on a token with none, so its sessions stand
-// rather than start on the sign-in of the home, and the plan and the result
-// say so and name the put on the Accounts screen, printing no token. The
-// registry may name the old place or, pointed there by its owner before a
-// verify, the home of the account. A contour the registry signs in by its
-// home is told nothing, and its account goes on the map on its home.
-func TestAContourOnATokenMovesToAnAccountOnATokenWithNone(t *testing.T) {
-	onToken := func(t *testing.T, config string) *contourRig {
-		g := newContourRig(t)
-		g.write(filepath.Join(g.home, ".claude-profiles", "work.token"), "fake-oat-Token_0123456789abcdefABCDEF-one\n", 0o600)
-		g.registryWas = "# profile|prefix|config|token\nwork|/home/u/work|" + config + "|~/.claude-profiles/work.token\n"
-		g.write(g.registry, g.registryWas, 0o644)
-		return g
-	}
-	g := onToken(t, "~/.claude-work")
-	plan, err := g.contour("plan", "~/.claude-work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text := strings.Join(plan, "\n"); !strings.Contains(text, "account work goes on the map on a token, "+
-		"and the sessions of account work do not start until its token is put on the Accounts screen") {
-		t.Errorf("the plan does not say the sessions stand until the token is put:\n%s", text)
-	}
-	g.r.Answers = map[string]string{"--account": "main"}
-	said, err := g.contour("apply", "~/.claude-work")
-	if err != nil {
-		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
-	}
-	if text := strings.Join(said, "\n"); !strings.Contains(text, "the sessions of account main do not start until its token is put on the Accounts screen") {
-		t.Errorf("the result does not say the sessions stand until the token is put:\n%s", text)
-	}
-	if got := g.panel.changes(); !slices.Contains(got, `POST /api/profiles/2/accounts {"agent":"claude","auth":"token","name":"main"}`) {
-		t.Errorf("the map was asked %q: the account goes on a token", got)
-	}
-	later := g.r.Reminders()
-	if !slices.ContainsFunc(later, func(r string) bool {
-		return strings.Contains(r, "Put the token of account main on the Accounts screen: its sessions do not start until then")
-	}) {
-		t.Errorf("the end of the run does not remind of the token: %q", later)
-	}
-	for _, out := range append(append(plan, said...), later...) {
-		if strings.Contains(out, "fake-oat-Token") {
-			t.Fatal("the installer printed the token")
-		}
-	}
-
-	late := onToken(t, "~/.claude-work")
-	late.panel.down = true
-	late.r.Yes = true
-	if said, err := late.contour("apply", late.claude); err != nil {
-		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
-	}
-	late.write(late.registry, "work|/home/u/work|~/.aacpanel/contours/work/claude/accounts/work|~/.claude-profiles/work.token\n", 0o644)
-	late.panel.down = false
-	if said, err := late.contour("verify", late.claude); err != nil {
-		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
-	}
-	if got := late.panel.changes(); !slices.Contains(got, `POST /api/profiles/2/accounts {"agent":"claude","auth":"token","name":"work"}`) {
-		t.Errorf("a verify after the registry was pointed at the home asked the map %q", got)
-	}
-
-	plain := newContourRig(t)
-	plan, err = plain.contour("plan", "~/.claude-work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text := strings.Join(plan, "\n"); strings.Contains(text, "Accounts screen") {
-		t.Errorf("a contour on its home is told to put a token:\n%s", text)
 	}
 }

@@ -337,6 +337,8 @@ func runContour(args []string, e env) int {
 	plain := fs.Bool("plain", false, "plain lines, no colour and no questions")
 	account := fs.String("account", "", "the name of the first account of the contour, without the question; the contour's name is suggested")
 	yes := fs.Bool("yes", false, "take the suggested answer of every question no flag answers: the contour's name for the account")
+	tokenKey := fs.String("token-key", "", "the identity of age that opens the token file the wrapper's registry signs the contour in with, "+
+		"without the question; the first of ~/.ssh/id_ed25519, ~/.ssh/id_rsa that opens it is suggested")
 	var dirs []string
 	for rest := args[1:]; ; {
 		if err := fs.Parse(rest); err != nil {
@@ -370,6 +372,9 @@ func runContour(args []string, e env) int {
 			}
 			if *account != "" {
 				r.Answers["--account"] = *account
+			}
+			if *tokenKey != "" {
+				r.Answers["--token-key"] = *tokenKey
 			}
 			if r.Manifest, err = install.OpenManifest(dir); err != nil {
 				return nil, nil, err

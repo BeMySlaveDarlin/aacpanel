@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/codex"
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/contours"
@@ -62,6 +63,9 @@ type contourMove struct {
 	Registry string
 	// Moved is a move the manifest holds.
 	Moved bool
+	// TokenLeft is the token of a contour on one that the map step did not
+	// carry onto the account: the end of the run asks for it.
+	TokenLeft bool
 }
 
 func (c *contourMove) home() string { return c.Of.Account(c.Account) }
@@ -432,9 +436,7 @@ func (in *Install) contourPlanStep(c *contourMove) *Step {
 		r.Say(Note, "the panel wired into "+in.short(c.Of.Shared())+wiredHomes(c))
 		r.Say(Note, "restarted: "+execService+" and "+in.agent()+" (sudo), which read the host description")
 		r.Say(Note, "the map: the account of "+c.Agent+" in contour "+c.Contour+", bound at the contour, once the panel answers")
-		if in.contourOnToken(c) {
-			r.Say(Warn, tokenStep(c.Contour, name))
-		}
+		in.sayTokenPlan(r, c, name)
 		if c.Agent == "codex" && codex.Running(c.Old) {
 			r.Say(Note, "the codex daemon of "+in.short(c.Old)+" runs: apply stops it first, and one that holds threads stops the move")
 		}
@@ -523,50 +525,14 @@ func (in *Install) contourApplySteps(c *contourMove) []*Step {
 					": its owner points it at "+in.short(c.home()))
 				r.Remind("The wrapper's registry " + in.short(c.Registry) + " names " + in.short(c.Old) + ": point it at " + in.short(c.home()) + ".")
 			}
-			if in.contourOnToken(c) {
-				r.Say(Warn, tokenStep(c.Contour, c.Account))
+			if c.TokenLeft {
+				r.Say(Warn, tokenStep(c))
 				r.Remind("Put the token of account " + c.Account + " on the Accounts screen: its sessions do not start until then — " +
-					"contour " + c.Contour + " ran on a token, and the move carries none.")
+					"contour " + c.Contour + " ran on a token, and the move did not carry it.")
 			}
 			r.Say(Pass, "./install.sh contour verify "+in.short(c.Old)+" checks the move; contour rollback moves it back while the contour has no other account")
 			return nil
 		}}}
-}
-
-// contourOnToken says the wrapper's registry signs the claude home of the
-// move in with a token of its own, at its old place or at the home of the
-// account, where its owner points it after the move. The installer never
-// reads, carries or prints a token: the account the move makes goes on the
-// map on a token with none, and its sessions stand until the person puts the
-// token on the panel's screen rather than start on the sign-in of the home.
-func (in *Install) contourOnToken(c *contourMove) bool {
-	if c.Agent != "claude" {
-		return false
-	}
-	host, _ := in.M.ReadFile(in.hostEnvPath())
-	reg := hostcfg.Parse(host)[contours.RegistryEnv]
-	if reg == "" {
-		return false
-	}
-	raw, err := in.M.ReadFile(Expand(reg, in.home()))
-	if err != nil {
-		return false
-	}
-	for _, row := range contours.ParseRegistry(raw, in.home()) {
-		config := filepath.Clean(row.Config)
-		if row.Token != "" && (config == c.Old || c.Account != "" && config == c.home()) {
-			return true
-		}
-	}
-	return false
-}
-
-// tokenStep is the step the person takes after the move of a home that ran
-// on a token.
-func tokenStep(contour, account string) string {
-	return "contour " + contour + " runs on a token in the wrapper's registry, and the move carries none: account " +
-		account + " goes on the map on a token, and the sessions of account " + account +
-		" do not start until its token is put on the Accounts screen"
 }
 
 // contourMoveStep moves the home into shared/, makes the home of the first
@@ -865,7 +831,11 @@ func (in *Install) contourMapStep(c *contourMove) *Step {
 		})
 		if !up {
 			r.Say(Warn, "the panel does not answer at "+in.panelURL()+": account "+c.Account+" is not on the map yet")
-			r.Remind("./install.sh contour verify " + in.short(c.Old) + " puts account " + c.Account + " on the map once the panel is up.")
+			with := ""
+			if in.contourOnToken(c) {
+				with = ", with the token of contour " + c.Contour + ","
+			}
+			r.Remind("./install.sh contour verify " + in.short(c.Old) + " puts account " + c.Account + " on the map" + with + " once the panel is up.")
 			return nil
 		}
 		p := v.named(c.Contour)
@@ -892,6 +862,9 @@ func (in *Install) contourMapStep(c *contourMove) *Step {
 			r.Say(Pass, "account "+c.Account+" of "+c.Agent+" in contour "+c.Contour)
 		} else {
 			r.Say(Pass, "account "+c.Account+" · on the map already")
+		}
+		if in.contourOnToken(c) {
+			in.carryToken(r, c, a)
 		}
 		if p.Bindings[c.Agent] == a.ID {
 			r.Say(Pass, "contour "+c.Contour+" · its "+c.Agent+" sessions start on "+c.Account+" already")
@@ -962,6 +935,9 @@ func (in *Install) contourVerifyStep(c *contourMove) *Step {
 				a = p.account(c.Agent, c.Account)
 			}
 			say(a != nil && p.Bindings[c.Agent] == a.ID, "the map holds account "+c.Account+", bound at contour "+c.Contour)
+			if a != nil && a.Auth == accounttoken.Token && in.contourOnToken(c) {
+				say(a.Token != nil, in.tokenHeld(c, a))
+			}
 		}
 		if bad > 0 {
 			return &Failed{Diagnosis: unheld(bad),

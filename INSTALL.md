@@ -749,13 +749,24 @@ migrate`.
    asks again for up to half a minute. A panel that does not answer leaves
    the map to `verify`. Every change is in the manifest first, and a run that
    stopped goes on from where it stopped.
+   A claude home the wrapper's registry signs in with a token file becomes an
+   account on a token, and apply carries the token onto it the way the
+   Accounts screen puts one: the host keeps it in a file only you read, the
+   map its print, which apply shows. A file encrypted with age is decrypted
+   by `age -d -i <identity>`; `--token-key <path>` names the identity, else
+   the first of `~/.ssh/id_ed25519`, `~/.ssh/id_rsa` that opens the file is
+   suggested. An account that holds a token keeps it, a different print
+   named. A token that cannot be read leaves the account without one, never
+   on the sign-in of the home: its sessions start once `verify` carries the
+   token or it is put on the Accounts screen.
 4. If the plan named the wrapper's registry, its owner points the registry at
    the account's home: the installer does not touch it, and while it names the
    old place the panel finds the home twice.
 5. `./install.sh contour verify <home>` — the account signed in, its home in
    line with `shared/`, the link at the old place, `projects/` and `sessions/`
-   read through the account's home, the wiring, host.env, and the account on
-   the map; one missing from the map is put there first.
+   read through the account's home, the wiring, host.env, the account on
+   the map and, on a token, its token; one missing from the map is put there
+   first, and its token carried.
 
 A conversation begun before the move resumes on the account: its transcript
 is the same file at the same path under the account's home.

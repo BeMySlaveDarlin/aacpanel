@@ -102,6 +102,14 @@ type (
 		ID    int    `json:"id"`
 		Agent string `json:"agent"`
 		Name  string `json:"name"`
+		// Auth is what a claude account runs on, the sign-in of its home or
+		// a token; Token is the print of the token the host keeps for it,
+		// nil where it keeps none.
+		Auth  string    `json:"auth,omitempty"`
+		Token *mapToken `json:"token,omitempty"`
+	}
+	mapToken struct {
+		Print string `json:"print"`
 	}
 	mapContour struct {
 		ID        int          `json:"id"`

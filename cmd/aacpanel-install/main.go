@@ -28,7 +28,7 @@ const usage = `usage: aacpanel-install [install] [--plain] [--yes] [--adopt] [--
        aacpanel-install check [--session] [--plain]
        aacpanel-install enroll [--plain]
        aacpanel-install migrate plan|apply|verify|rollback|finish [--plain] [--yes]
-       aacpanel-install contour plan|apply|verify|rollback <home> [--account NAME] [--yes] [--plain]
+       aacpanel-install contour plan|apply|verify|rollback <home> [--account NAME] [--token-key PATH] [--yes] [--plain]
        aacpanel-install uninstall [--yes] [--purge-db] [--purge-state] [--purge-env] [--purge-files] [--purge-exec] [--purge-data] [--dry-run] [--plain]
        aacpanel-install demo [--speed N] [--fail STEP]
 
@@ -75,9 +75,13 @@ const usage = `usage: aacpanel-install [install] [--plain] [--yes] [--adopt] [--
           renames it on its own file system, never copies it, while no
           process works on it, leaves a link at its old place, takes it out
           of host.env, wires the panel in, restarts what reads host.env and
-          puts the account on the map; verify checks all of that and puts a
-          missing account on the map; rollback moves it back while the
-          contour has no other account.
+          puts the account on the map, with the token the wrapper's
+          registry signs the contour in with — an age file decrypted with
+          the identity --token-key names, else the first of
+          ~/.ssh/id_ed25519, ~/.ssh/id_rsa that opens it; verify checks
+          all of that and puts a missing account and its token on the
+          map; rollback moves it back while the contour has no other
+          account.
   uninstall takes back what the manifest lists, and nothing else: claude's
           settings first, the units, the executor, the stack, the part as
           root with linger last, the data chosen after typing the host
