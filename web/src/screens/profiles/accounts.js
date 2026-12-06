@@ -9,9 +9,10 @@ import { html } from "../../html.js";
 import { useAction } from "../../actions/gate.js";
 import { serves } from "../../actions/registry.js";
 import { PERSONAL } from "../../contour.js";
-import { ACCOUNT_AGENTS, agentLabel, inherited, nameProblem, peersOf, poolProblem } from "../../accounts.js";
+import { ACCOUNT_AGENTS, agentLabel, inherited, nameProblem, peersOf, poolProblem, tokenSigned } from "../../accounts.js";
 
 function signed(account) {
+    if (account.auth === "token") return tokenSigned(account);
     if (account.signedIn === true) return account.who || "signed in";
     if (account.signedIn === false) return "signed out";
     return "sign-in not read yet";

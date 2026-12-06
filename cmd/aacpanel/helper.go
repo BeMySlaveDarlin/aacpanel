@@ -86,7 +86,7 @@ func pickAccount(want *action.Project, found mapProject, params, journal map[str
 		if a.Agent != agent || a.Name != name {
 			continue
 		}
-		picked := &action.AccountRef{Contour: found.profile.Name, Agent: a.Agent, Name: a.Name}
+		picked := startRef(found.profile.Name, a)
 		if want.Account == nil || *want.Account != *picked {
 			journal["account"] = name
 		}
@@ -211,7 +211,7 @@ func (s *Server) startOver(ctx context.Context, name string, want *action.Projec
 	if start.AccountContour == found.profile.Name {
 		for _, a := range found.profile.Accounts {
 			if a.Agent == schema.AgentClaude && a.Name == start.Account {
-				want.Account = &action.AccountRef{Contour: found.profile.Name, Agent: a.Agent, Name: a.Name}
+				want.Account = startRef(found.profile.Name, a)
 				want.ConfigDir, want.Contour = "", ""
 				return "", nil
 			}

@@ -150,6 +150,14 @@ const (
 	AccountDrop  Kind = "account.drop"
 	AccountGuard Kind = "account.guard"
 	AccountLogin Kind = "account.login"
+	// AccountToken puts the token a claude account runs on, the one claude
+	// setup-token prints, into a file of the host only the owner reads, and
+	// marks the account as one on its token. The token is in the request's
+	// secret and nowhere else. AccountUntoken takes it off the host: the
+	// account's Auth says what it runs on after — on its token still, so its
+	// sessions stand until another is put, or on the sign-in of its home.
+	AccountToken   Kind = "account.token"
+	AccountUntoken Kind = "account.untoken"
 
 	// TermStart starts a terminal of the panel: the user's own shell in a
 	// tmux session on the panel's socket, in a place from the map. The
@@ -197,14 +205,18 @@ var Kinds = []Kind{
 	SessionOpen, SessionResume, SessionBGAttach, SessionBGStop, SessionBGAdopt, SessionClose, SessionFreeze, SessionThaw, SessionRestart, SessionKill, SessionSend, SessionLetter,
 	SessionAnswer, SessionDismiss, SessionStop, SessionBackground, SessionEscape, SessionFile, SessionCommand, SessionShell,
 	SessionPermit, SessionSwitch, SessionUnqueue, SessionSet, SessionMcp, SessionRename, SessionRemote, SessionRole, SessionParent, SessionDetach, TaskStop, AgentStop, ObserverStop, AlarmCancel, WindowOpen,
-	WindowClose, ProjectCreate, ProjectMove, AccountMake, AccountDrop, AccountGuard, AccountLogin, TermStart, TermPeek, TermClose, TermRename, TermConsole, TmuxClose, SecretPut, SecretDrop, SessionIntent, SessionPin, TaskSummary,
+	WindowClose, ProjectCreate, ProjectMove, AccountMake, AccountDrop, AccountGuard, AccountLogin, AccountToken, AccountUntoken, TermStart, TermPeek, TermClose, TermRename, TermConsole, TmuxClose, SecretPut, SecretDrop, SessionIntent, SessionPin, TaskSummary,
 }
 
 // AccountKind reports whether an action is about the home of an account of
 // a working contour: the service asks it for the map, never a screen.
 func AccountKind(k Kind) bool {
-	return k == AccountMake || k == AccountDrop || k == AccountGuard || k == AccountLogin
+	return k == AccountMake || k == AccountDrop || k == AccountGuard || k == AccountLogin || TokenKind(k)
 }
+
+// TokenKind reports whether an action puts or takes off the token of an
+// account. Its answer is words, not the home of the account.
+func TokenKind(k Kind) bool { return k == AccountToken || k == AccountUntoken }
 
 // Valid reports whether the executor knows this kind of action.
 func Valid(k Kind) bool { return slices.Contains(Kinds, k) }

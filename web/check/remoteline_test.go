@@ -17,7 +17,8 @@ type remoteLook struct {
 // Remote Control is a line among the tools of a session: it says which way it
 // stands and where the bridge leads, a press asks the host for the other way,
 // and a session whose bridge would open in another account than the Claude
-// app's is not offered the switch but told why in words.
+// app's, or that runs on a token and has no bridge at all, is not offered the
+// switch but told why in words.
 func TestRemoteControlIsALineAmongTheTools(t *testing.T) {
 	var got struct {
 		Before   map[string]remoteLook `json:"before"`
@@ -27,6 +28,7 @@ func TestRemoteControlIsALineAmongTheTools(t *testing.T) {
 	runFixture(t, "remoteline.html", &got)
 
 	off, on, work, old := got.Before["off"], got.Before["on"], got.Before["work"], got.Before["old"]
+	apart, night := got.Before["apart"], got.Before["night"]
 	if !off.Button || off.Says != "Turn on" || off.Pressed != "false" || off.Disabled || off.Note != "off" {
 		t.Errorf("a session without the bridge reads %+v", off)
 	}
@@ -35,8 +37,15 @@ func TestRemoteControlIsALineAmongTheTools(t *testing.T) {
 		on.Link != url {
 		t.Errorf("a session with the bridge reads %+v: on, naming where it is, with the way there", on)
 	}
-	if work.Button || !strings.Contains(work.Note, "acme") {
-		t.Errorf("a session of a contour on another account reads %+v: no switch, and saying whose account", work)
+	const noBridge = "an account on a token has no bridge to claude.ai"
+	if work.Button || work.Note != noBridge {
+		t.Errorf("a session of a contour on a token reads %+v: no switch, and no bridge to open", work)
+	}
+	if night.Button || night.Note != noBridge {
+		t.Errorf("a session on an account on its token reads %+v: no switch, whatever its contour runs on", night)
+	}
+	if apart.Button || !strings.Contains(apart.Note, "lab") {
+		t.Errorf("a session of a contour signed in apart reads %+v: no switch, and saying whose account", apart)
 	}
 	if !old.Disabled {
 		t.Errorf("a host whose executor does not know the switch offers it: %+v", old)

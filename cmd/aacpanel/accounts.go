@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
+	"time"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/action"
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/schema"
@@ -91,7 +94,9 @@ func accountHomeError(w http.ResponseWriter, err error) {
 	}
 }
 
-// apiUpdateAccount changes the pool and the place of an account.
+// apiUpdateAccount changes the pool and the place of an account and the term
+// of its token, and takes a claude account back to the sign-in of its home:
+// the host takes the token off first, and the map follows what the host did.
 func (s *Server) apiUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.profileID(w, r, "account")
 	if !ok {
@@ -101,12 +106,146 @@ func (s *Server) apiUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	if !decodeProfileBody(w, r, &body) {
 		return
 	}
-	a, err := s.db.UpdateAccount(r.Context(), id, body)
+	var a store.Account
+	home := body.Auth != nil
+	if home {
+		if *body.Auth != store.AuthHome {
+			http.Error(w, "an account goes on a token when its token is put, and back to the sign-in of its home here: "+
+				"auth takes "+store.AuthHome+" alone", http.StatusBadRequest)
+			return
+		}
+		was, contour, err := s.accountOf(r.Context(), id)
+		if err != nil {
+			profilesError(w, err)
+			return
+		}
+		if err := s.tokenOf(r.Context(), action.AccountUntoken, contour, was, store.AuthHome, ""); err != nil {
+			accountHomeError(w, err)
+			return
+		}
+		if a, err = s.db.DropAccountToken(r.Context(), id, store.AuthHome); err != nil {
+			profilesError(w, err)
+			return
+		}
+		body.Auth = nil
+	}
+	if !home || body.Pool != nil || body.Sort != nil || body.TokenUntil != nil || body.Name != nil || body.Agent != nil {
+		var err error
+		if a, err = s.db.UpdateAccount(r.Context(), id, body); err != nil {
+			profilesError(w, err)
+			return
+		}
+	}
+	s.writeProfiles(w, r, map[string]any{"account": a})
+}
+
+// apiPutAccountToken puts the token a claude account runs on, the one claude
+// setup-token printed: the executor keeps it on the host in a file only the
+// owner reads, and the map its print and its term — a year from now unless
+// the body says until when. The token crosses the service on its way and
+// stays nowhere here: not in the map, its journal or a line of the log, and
+// no refusal quotes it.
+func (s *Server) apiPutAccountToken(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.profileID(w, r, "account")
+	if !ok {
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+		Until *int64 `json:"until"`
+	}
+	if !decodeProfileBody(w, r, &body) {
+		return
+	}
+	token := strings.TrimSpace(body.Token)
+	if err := accounttoken.Check(token); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var until *time.Time
+	if body.Until != nil {
+		t := time.Unix(*body.Until, 0)
+		if !t.After(time.Now()) {
+			http.Error(w, "the token is good until a time to come, not a past one", http.StatusBadRequest)
+			return
+		}
+		until = &t
+	}
+	a, contour, err := s.accountOf(r.Context(), id)
 	if err != nil {
 		profilesError(w, err)
 		return
 	}
+	if a.Agent != accounttoken.Agent {
+		http.Error(w, fmt.Sprintf("account %q signs %s in: only an account of %s runs on a token", a.Name, a.Agent,
+			accounttoken.Agent), http.StatusBadRequest)
+		return
+	}
+	if err := s.tokenOf(r.Context(), action.AccountToken, contour, a, "", token); err != nil {
+		accountHomeError(w, err)
+		return
+	}
+	if a, err = s.db.PutAccountToken(r.Context(), id, accounttoken.Print(token), until); err != nil {
+		log.Printf("profile map: the host keeps the token of account %d, and the map did not take it: %v", id, err)
+		http.Error(w, fmt.Sprintf("the host keeps the token, and the map did not take it (%v): put it again", err),
+			http.StatusInternalServerError)
+		return
+	}
 	s.writeProfiles(w, r, map[string]any{"account": a})
+}
+
+// apiDropAccountToken takes the token of a claude account off the host. The
+// account stays on its token: its sessions do not start until another is put,
+// rather than start on the sign-in of its home, which may be another account.
+func (s *Server) apiDropAccountToken(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.profileID(w, r, "account")
+	if !ok {
+		return
+	}
+	a, contour, err := s.accountOf(r.Context(), id)
+	if err != nil {
+		profilesError(w, err)
+		return
+	}
+	if a.Auth != store.AuthToken {
+		http.Error(w, fmt.Sprintf("account %q runs on the sign-in of its home and holds no token", a.Name),
+			http.StatusConflict)
+		return
+	}
+	if err := s.tokenOf(r.Context(), action.AccountUntoken, contour, a, store.AuthToken, ""); err != nil {
+		accountHomeError(w, err)
+		return
+	}
+	if a, err = s.db.DropAccountToken(r.Context(), id, store.AuthToken); err != nil {
+		profilesError(w, err)
+		return
+	}
+	s.writeProfiles(w, r, map[string]any{"account": a})
+}
+
+// tokenOf has the executor put the token of an account on the host or take it
+// off. The token rides in the secret of the request and in nothing else.
+func (s *Server) tokenOf(ctx context.Context, kind action.Kind, contour string, a store.Account, auth, token string) error {
+	if s.exec == nil {
+		return fmt.Errorf("%w: the token of account %q has nobody to keep it", action.ErrUnavailable, a.Name)
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), execTimeout)
+	defer cancel()
+	req := action.Request{ID: requestID(0), Kind: kind, Target: a.Name,
+		Account: &action.AccountRef{Contour: contour, Agent: a.Agent, Auth: auth}}
+	if kind == action.AccountToken {
+		req.Secret = &action.Secret{Text: token}
+	}
+	resp, err := s.exec.Do(ctx, req)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the token of account %q: %w", a.Name, err)
+	case resp.Code == action.NoLayout:
+		return fmt.Errorf("%w: %s", store.ErrConflict, resp.Error)
+	case !resp.OK:
+		return fmt.Errorf("the token of account %q: %s", a.Name, resp.Error)
+	}
+	return nil
 }
 
 // apiDeleteAccount takes an account and its bindings out of the map, its

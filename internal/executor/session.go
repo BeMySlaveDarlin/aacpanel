@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/action"
 	"aacpanel/internal/claudecfg"
 	"aacpanel/internal/contourhome"
@@ -205,6 +206,12 @@ func chooseProject(target string, want *action.Project) (project, error) {
 			// home: the account starts on the binary its sign-in runs.
 			if bin, err = backgroundClaude(); err != nil {
 				return project{}, fmt.Errorf("a session on the home of an account starts on the binary its sign-in runs: %w", err)
+			}
+			// The launcher reads the token again as it starts claude; asked
+			// here, a restart stands before it closes the session it would
+			// bring up again.
+			if _, _, err := accounttoken.OfHome(want.ConfigDir); err != nil {
+				return project{}, err
 			}
 		}
 		return project{

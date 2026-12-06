@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 
+	"aacpanel/internal/accounttoken"
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/hook"
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/toolset"
@@ -125,6 +127,32 @@ func childEnv(own []string, params Params, display, lang, configDir string) ([]s
 	}
 	slices.Sort(out)
 	return out, warns
+}
+
+// signedWith gives a session on the home of a claude account what it signs in
+// with: the token of an account on its token, and no token at all on any
+// other home, whatever the caller's environment held — a token left in would
+// sign the session in as an account the home is not. A config directory that
+// is no home of a claude account keeps the environment as it is: the wrapper
+// of its contour signs it in.
+func signedWith(env []string, configDir, token string, onToken bool) []string {
+	if _, agent, _, ok := contourhome.Parse(configDir); !ok || agent != accounttoken.Agent {
+		return env
+	}
+	out := withoutToken(env)
+	if onToken {
+		out = append(out, accounttoken.Env+"="+token)
+		slices.Sort(out)
+	}
+	return out
+}
+
+// withoutToken is the environment without the token claude signs in with: a
+// window shows a session and signs nothing in.
+func withoutToken(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		return strings.HasPrefix(kv, accounttoken.Env+"=")
+	})
 }
 
 // withParent puts the session that had this one opened into its environment,

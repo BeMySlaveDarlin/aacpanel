@@ -387,6 +387,9 @@ func (in *Install) contourPlanStep(c *contourMove) *Step {
 		r.Say(Note, "the panel wired into "+in.short(c.Of.Shared())+wiredHomes(c))
 		r.Say(Note, "restarted: "+execService+" and "+in.agent()+" (sudo), which read the host description")
 		r.Say(Note, "the map: the account of "+c.Agent+" in contour "+c.Contour+", bound at the contour, once the panel answers")
+		if in.contourOnToken(c) {
+			r.Say(Warn, tokenStep(c.Contour, name))
+		}
 		if c.Agent == "codex" && codex.Running(c.Old) {
 			r.Say(Note, "the codex daemon of "+in.short(c.Old)+" runs: apply stops it first, and one that holds threads stops the move")
 		}
@@ -475,9 +478,42 @@ func (in *Install) contourApplySteps(c *contourMove) []*Step {
 					": its owner points it at "+in.short(c.home()))
 				r.Remind("The wrapper's registry " + in.short(c.Registry) + " names " + in.short(c.Old) + ": point it at " + in.short(c.home()) + ".")
 			}
+			if in.contourOnToken(c) {
+				r.Say(Warn, tokenStep(c.Contour, c.Account))
+				r.Remind("Put the token of account " + c.Account + " on the Accounts screen before starting its sessions: " +
+					"contour " + c.Contour + " ran on a token, and the move carries none.")
+			}
 			r.Say(Pass, "./install.sh contour verify "+in.short(c.Old)+" checks the move; contour rollback moves it back while the contour has no other account")
 			return nil
 		}}}
+}
+
+// contourOnToken says the wrapper's registry signs the claude home of the
+// move in with a token of its own. The installer never reads, carries or
+// prints a token: the account the move makes starts on the sign-in of its
+// home until the person puts the token on the panel's screen.
+func (in *Install) contourOnToken(c *contourMove) bool {
+	if c.Agent != "claude" || c.Registry == "" {
+		return false
+	}
+	raw, err := in.M.ReadFile(c.Registry)
+	if err != nil {
+		return false
+	}
+	for _, row := range contours.ParseRegistry(raw, in.home()) {
+		if filepath.Clean(row.Config) == c.Old && row.Token != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// tokenStep is the step the person takes after the move of a home that ran
+// on a token.
+func tokenStep(contour, account string) string {
+	return "contour " + contour + " runs on a token in the wrapper's registry, and the move carries none: " +
+		"put the token of account " + account + " on the Accounts screen before starting sessions — " +
+		"until then they start on the sign-in of its home"
 }
 
 // contourMoveStep moves the home into shared/, makes the home of the first

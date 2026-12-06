@@ -3,6 +3,8 @@
 // its sessions, where the map binds it.
 import { useEffect, useState } from "preact/hooks";
 
+import { plural } from "./format.js";
+
 // The agents an account signs in, in the order the screens list them.
 export const ACCOUNT_AGENTS = [
     { id: "claude", label: "Claude" },
@@ -247,6 +249,64 @@ export function inherited(level, agent, contour, group) {
     if (level === "project" && of(group)) return { from: "group", name: group.name, id: of(group) };
     if (level !== "contour" && of(contour)) return { from: "contour", name: contour.name, id: of(contour) };
     return null;
+}
+
+// TOKEN_WARN_DAYS is how many days before its term the token of an account
+// turns amber on the screens: the days of the rule account.token,
+// whose alert and push say the same at the same time.
+export const TOKEN_WARN_DAYS = 14;
+
+// tokenTerm says until when the token of an account is good and in what tone:
+// amber in its last days, red past its term; nothing where there is no token.
+export function tokenTerm(token, now = Date.now()) {
+    if (!token) return null;
+    const date = new Date(token.until * 1000).toLocaleDateString();
+    const days = (token.until * 1000 - now) / 86400000;
+    if (days <= 0) return { tone: "crit", text: `ran out on ${date}: put a new one` };
+    const left = Math.ceil(days);
+    return { tone: days <= TOKEN_WARN_DAYS ? "warn" : "", text: `until ${date} · ${left} ${plural(left, "day", "days")} left` };
+}
+
+// tokenSigned words the sign-in of an account on its token, by the token
+// alone as the last probe of its limits tried it: the e-mail its home holds
+// is the home's sign-in, not the owner of the token.
+export function tokenSigned(account) {
+    if (!account.token) return "no token on the host: its sessions do not start";
+    if (account.signedIn === true) return "signed in on its token";
+    if (account.signedIn === false) {
+        const why = account.tokenProbe && account.tokenProbe.error;
+        return why ? `claude refused the token: ${why}` : "claude refused the token";
+    }
+    return "on its token, not tried yet";
+}
+
+// NO_BRIDGE is why a session on a token has no Remote Control: claude.ai
+// opens its bridge to a sign-in of its own, which a token is not.
+export const NO_BRIDGE = "an account on a token has no bridge to claude.ai";
+
+// bridgeless says why the claude sessions of an entry of the map have no
+// bridge to claude.ai — no Remote Control, no connectors — and is empty where
+// they have one. A session on an account runs on what the account runs on, its
+// token or the sign-in of its home; an entry no claude account is bound to
+// runs on its contour's route, which the wrapper of the host signs in by a
+// token or not. The account bound nearest wins, as it does at a start: the
+// question is one, and it is asked here alone. accounts says the host is laid
+// out for accounts: on any other layout no binding starts a session.
+export function bridgeless(accounts, contour, group, project) {
+    const of = (owner) => (accounts && owner && owner.bindings && owner.bindings.claude) || 0;
+    const id = of(project) || of(group) || of(contour);
+    const account = id ? (contour.accounts || []).find((a) => a.id === id) : null;
+    const auth = account ? account.auth : contour.auth;
+    return auth === "token" ? NO_BRIDGE : "";
+}
+
+// liveBridgeless is bridgeless for a session that runs: the account it runs on
+// where it runs on one, its contour's route where not.
+export function liveBridgeless(live, snapshot) {
+    const on = sessionAccount(live, snapshot && snapshot.profileMap);
+    if (on) return on.account.auth === "token" ? NO_BRIDGE : "";
+    const contour = ((snapshot && snapshot.profiles) || []).find((p) => p.name === live.profile);
+    return contour && contour.auth === "token" ? NO_BRIDGE : "";
 }
 
 const NAME_MAX = 255;

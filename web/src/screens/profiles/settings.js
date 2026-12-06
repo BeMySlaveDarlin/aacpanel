@@ -22,7 +22,7 @@ import { sessionsOf } from "../sessions/of.js";
 import { isCodex } from "../../agent.js";
 import { paramOf, useSchema } from "./schema.js";
 import { Bindings } from "./accounts.js";
-import { useAccountsOn } from "../../accounts.js";
+import { bridgeless, useAccountsOn } from "../../accounts.js";
 import { effortOffer, pickList, useCodexModels } from "./codex.js";
 import {
     AgentTabs, Bar, CODEX_LAUNCH, LaunchRow, Layer, LeaveSheet, Where, keysOf, launchAsk, modelHolds, problemOf,
@@ -101,8 +101,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
     const problem = conflict ? { text: conflict, exit: null }
         : problemOf({ draft, params, preview, blocked, fields: fieldProblems(draft, project) });
 
-    const noBridge = contour.auth === "token" ? "an account on a token has no bridge to claude.ai" : "";
-    const offOf = { remoteControl: noBridge };
+    const offOf = { remoteControl: bridgeless(accountsOn, contour, groups.find((g) => g.id === groupNow) || group, project) };
 
     const runExit = () => {
         if (!problem || !problem.exit) return;

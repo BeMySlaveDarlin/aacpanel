@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/sessionintent"
 )
 
@@ -202,7 +203,19 @@ type AccountRef struct {
 	// Name is the account a session starts or resumes on; an action on the
 	// home of an account names it in its target instead.
 	Name string `json:"name,omitempty"`
+	// Auth is what a claude account runs on as the map says: AuthToken for its
+	// token, empty for the sign-in of its home. A start on an account the map
+	// says is on its token, and the host keeps no mark of, does not start; the
+	// host's mark decides the rest. account.untoken names what the account
+	// runs on once its token is off: AuthToken or AuthHome.
+	Auth string `json:"auth,omitempty"`
 }
+
+// The kinds of sign-in of a claude account, as AccountRef.Auth names them.
+const (
+	AuthHome  = accounttoken.Home
+	AuthToken = accounttoken.Token
+)
 
 // CodexSender is where the codex thread a letter comes from runs: the home of
 // its codex and the directory it works in. The letter names them to its

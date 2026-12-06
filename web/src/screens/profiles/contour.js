@@ -20,7 +20,7 @@ import { authState } from "./pick.js";
 import { hooksWarning } from "./page.js";
 import { effortOffer, pickList, useCodexModels } from "./codex.js";
 import { Bindings, ContourAccounts } from "./accounts.js";
-import { useAccountsOn } from "../../accounts.js";
+import { bridgeless, useAccountsOn } from "../../accounts.js";
 import {
     AgentTabs, Bar, CODEX_LAUNCH, DragRows, LaunchRow, Layer, LeaveSheet, Where, keysOf, launchAsk, modelHolds,
     problemOf, useAgentTab, useDraft, usePreview,
@@ -263,8 +263,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
     const problem = conflict ? { text: conflict, exit: null }
         : problemOf({ draft, params, preview, blocked, fields: fieldIssues(draft, contour) });
 
-    const noBridge = contour.auth === "token" ? "an account on a token has no bridge to claude.ai" : "";
-    const offOf = { remoteControl: noBridge };
+    const offOf = { remoteControl: bridgeless(accountsOn, contour) };
 
     const runExit = () => {
         if (!problem || !problem.exit) return;

@@ -25,3 +25,17 @@ func TestADriftedHomeOfAnAccountIsAKindOfItsOwn(t *testing.T) {
 		t.Errorf("the button of the push is %+v", quiet)
 	}
 }
+
+// The push of a session standing without its token names the session and
+// why, one per session, and is the account's kind, which the person can turn
+// off with the rest of the account's pushes.
+func TestATokenPushNamesTheSessionAndWhy(t *testing.T) {
+	m := TokenMessage("site", "account night runs on a token and the host keeps none")
+	if err := m.valid(); err != nil {
+		t.Fatal(err)
+	}
+	if m.Session != "site" || m.Tag != "account:token:site" || kindOf(m.Tag) != KindAccount || m.Kind != KindAccount || m.Severity != Warning ||
+		!strings.Contains(m.Body, "site") || !strings.Contains(m.Body, "keeps none") {
+		t.Errorf("the push reads %+v", m)
+	}
+}

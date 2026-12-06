@@ -163,6 +163,8 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("PATCH /api/accounts/{id}", g.page(s.mapActor(s.apiUpdateAccount)))
 	mux.Handle("DELETE /api/accounts/{id}", g.page(s.mapActor(s.apiDeleteAccount)))
 	mux.Handle("POST /api/accounts/{id}/login", g.page(s.mapActor(s.apiLoginAccount)))
+	mux.Handle("PUT /api/accounts/{id}/token", g.page(s.mapActor(s.apiPutAccountToken)))
+	mux.Handle("DELETE /api/accounts/{id}/token", g.page(s.mapActor(s.apiDropAccountToken)))
 	mux.Handle("PUT /api/profiles/{id}/bindings/{agent}", g.page(s.mapActor(s.apiBind(store.BindContour))))
 	mux.Handle("DELETE /api/profiles/{id}/bindings/{agent}", g.page(s.mapActor(s.apiUnbind(store.BindContour))))
 	mux.Handle("PUT /api/groups/{id}/bindings/{agent}", g.page(s.mapActor(s.apiBind(store.BindGroup))))

@@ -3,9 +3,11 @@ package executor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/contourhome"
 	registry "aacpanel/internal/contours"
 	formquestion "aacpanel/internal/question"
@@ -45,7 +47,10 @@ func probeOf(s liveSession) (stream.Probe, error) {
 	}
 	if home, ok := claudeAccountHome(s.Config); ok {
 		dir, err := probeDir("")
-		return stream.Probe{Bin: bin, Dir: dir, ConfigDir: home}, err
+		if err != nil {
+			return stream.Probe{}, err
+		}
+		return homeProbe(bin, dir, home)
 	}
 	for _, c := range registry.Load() {
 		if c.Config != s.Config {
@@ -55,6 +60,27 @@ func probeOf(s liveSession) (stream.Probe, error) {
 		return stream.Probe{Bin: bin, Dir: dir}, err
 	}
 	return stream.Probe{}, errors.New("the session's contour is not registered")
+}
+
+// homeProbe is a claude -p on the home of a claude account, spending what the
+// sessions on the home spend: the sign-in of the home through bin, or the
+// token of an account on its token through the binary a session on the home
+// starts on, which no wrapper of a contour signs in otherwise. An account on
+// its token whose token is not there is not probed at all: the sign-in of its
+// home is another account's.
+func homeProbe(bin, dir, home string) (stream.Probe, error) {
+	token, on, err := accounttoken.OfHome(home)
+	if err != nil {
+		return stream.Probe{}, err
+	}
+	if !on {
+		return stream.Probe{Bin: bin, Dir: dir, ConfigDir: home}, nil
+	}
+	native, err := backgroundClaude()
+	if err != nil {
+		return stream.Probe{}, fmt.Errorf("a probe on the token of an account runs on the binary its sessions start on: %w", err)
+	}
+	return stream.Probe{Bin: native, Dir: dir, ConfigDir: home, Token: token}, nil
 }
 
 // claudeAccountHome is the home of a claude account of a working contour a

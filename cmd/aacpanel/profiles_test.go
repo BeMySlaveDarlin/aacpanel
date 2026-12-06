@@ -442,6 +442,8 @@ var profileRoutes = []struct {
 	{"PATCH /api/accounts/{id}", func(s *Server) http.HandlerFunc { return s.apiUpdateAccount }},
 	{"DELETE /api/accounts/{id}", func(s *Server) http.HandlerFunc { return s.apiDeleteAccount }},
 	{"POST /api/accounts/{id}/login", func(s *Server) http.HandlerFunc { return s.apiLoginAccount }},
+	{"PUT /api/accounts/{id}/token", func(s *Server) http.HandlerFunc { return s.apiPutAccountToken }},
+	{"DELETE /api/accounts/{id}/token", func(s *Server) http.HandlerFunc { return s.apiDropAccountToken }},
 	{"PUT /api/profiles/{id}/bindings/{agent}", func(s *Server) http.HandlerFunc { return s.apiBind(store.BindContour) }},
 	{"DELETE /api/profiles/{id}/bindings/{agent}", func(s *Server) http.HandlerFunc { return s.apiUnbind(store.BindContour) }},
 	{"PUT /api/groups/{id}/bindings/{agent}", func(s *Server) http.HandlerFunc { return s.apiBind(store.BindGroup) }},

@@ -2,11 +2,14 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
+	"aacpanel/internal/accounttoken"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/stream"
@@ -58,7 +61,7 @@ func RenewLimits(ctx context.Context, now time.Time, every time.Duration) []stri
 		bin = "claude"
 	}
 	var failed []string
-	renew := func(name, config string, probe stream.Probe, err error) {
+	renew := func(name, config string, probe stream.Probe, err error) error {
 		if err == nil {
 			var snap []byte
 			if snap, err = stream.ProbeLimits(ctx, probe, now); err == nil {
@@ -68,6 +71,7 @@ func RenewLimits(ctx context.Context, now time.Time, every time.Duration) []stri
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", name, err))
 		}
+		return err
 	}
 	for _, c := range registry.Load() {
 		if c.Config == "" || fresh(c.Config, now, every) {
@@ -92,9 +96,51 @@ func RenewLimits(ctx context.Context, now time.Time, every time.Duration) []stri
 		// No route of the registry knows the home: it goes to claude as the
 		// config directory, over any wrapper, as a session on it starts.
 		dir, err := probeDir("")
-		renew(h.Contour+"/"+h.Account, h.Dir, stream.Probe{Bin: bin, Dir: dir, ConfigDir: h.Dir}, err)
+		var probe stream.Probe
+		if err == nil {
+			probe, err = homeProbe(bin, dir, h.Dir)
+		}
+		err = renew(h.Contour+"/"+h.Account, h.Dir, probe, err)
+		if _, on, missing := accounttoken.Of(h.Contour, h.Account); on {
+			keepTokenStatus(h.Contour, h.Account, probe.Token, now, errors.Join(missing, err))
+		}
 	}
 	return failed
+}
+
+// TokenStatus is how the last probe of the limits went on the token of an
+// account, for the collector to read: whether claude took the token, by the
+// print of the token it was given, and why not. A probe that did not reach
+// claude — no token on the host, a binary missing — took nothing either.
+type TokenStatus struct {
+	At       int64  `json:"at"`
+	Print    string `json:"print,omitempty"`
+	SignedIn bool   `json:"signedIn"`
+	Error    string `json:"error,omitempty"`
+}
+
+// tokenStatusPath is where the status of the token of an account lies,
+// beside the quota of agy's sign-in.
+func tokenStatusPath(contour, account string) string {
+	return filepath.Join(stream.Dir(), "claude-tokens", contour, account+".json")
+}
+
+// keepTokenStatus writes how the probe on the token of an account went. A
+// status that was not written leaves the last one: the screens say the token
+// worked a while ago rather than nothing.
+func keepTokenStatus(contour, account, token string, now time.Time, err error) {
+	status := TokenStatus{At: now.Unix(), SignedIn: err == nil}
+	if token != "" {
+		status.Print = accounttoken.Print(token)
+	}
+	if err != nil {
+		status.Error = shortenLines(err.Error())
+	}
+	raw, _ := json.Marshal(status)
+	path := tokenStatusPath(contour, account)
+	if os.MkdirAll(filepath.Dir(path), 0o700) == nil {
+		_ = stream.WriteSnapshot(path, append(raw, '\n'))
+	}
 }
 
 // fresh says the snapshot of the limits in a config directory will not age

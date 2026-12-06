@@ -211,7 +211,8 @@ function WindowLine({ name, live, work, exec, win, way, run, onDone, onChange })
 
 // RemoteLine is the bridge to the Claude app and claude.ai. Where the contour
 // signs in with an account of its own the bridge would open where the phone
-// does not look, and there is nothing to press — the line says so instead.
+// does not look, and a session on a token has none at all: there is nothing
+// to press — the line says so instead.
 export function RemoteLine({ name, live, exec, snapshot }) {
     const rc = useRemote({ name, live, exec, snapshot });
     const where = live.remote ? live.remote.replace(/^https:\/\//, "") : "";
@@ -225,7 +226,7 @@ export function RemoteLine({ name, live, exec, snapshot }) {
                 <span class="toollabel">Remote Control</span>
                 <span class=${`toolnote${rc.why ? " why" : rc.shown ? " on" : ""}`}>${note}</span>
             </span>
-            ${!rc.contour && html`
+            ${!rc.contour && !rc.bridge && html`
                 <button type="button" class="btn toolbtn" disabled=${rc.off} aria-pressed=${rc.shown}
                         onClick=${rc.press}>${rc.shown ? "Turn off" : "Turn on"}</button>
             `}

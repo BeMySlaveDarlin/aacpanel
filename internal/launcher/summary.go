@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/hostcfg"
 )
 
@@ -50,8 +51,13 @@ func Summarize(ctx context.Context, spec SummarySpec) (Summary, error) {
 	if choice = choice.named(spec.ConfigOverride, config); choice.OffRoute {
 		return Summary{}, fmt.Errorf("the summary cannot select its contour: %s", choice.Warn)
 	}
+	token, onToken, err := accounttoken.OfHome(config)
+	if err != nil {
+		return Summary{}, err
+	}
 	host := hostcfg.Load()
 	env, _ := childEnv(os.Environ(), Params{Env: map[string]string{"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "4096"}}, host.Display, host.Lang, config)
+	env = signedWith(env, config, token, onToken)
 	ctx, cancel := context.WithTimeout(ctx, SummaryTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, choice.Path, "-p", "--model", spec.Model,

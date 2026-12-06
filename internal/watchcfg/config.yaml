@@ -21,6 +21,14 @@ rules:
     for: 10s
     severity: warning
 
+  - key: account.token
+    name: Account token runs out soon
+    subject: account.token_days
+    op: "<="
+    threshold: 14
+    for: 10s
+    severity: warning
+
   - key: container.cpu
     name: Container eats CPU
     subject: container.cpu_pct

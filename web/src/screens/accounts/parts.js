@@ -8,11 +8,12 @@ import { alarmTime, pct, plural } from "../../format.js";
 import { useAction } from "../../actions/gate.js";
 import {
     ACCOUNT_AGENTS, accountTone, agentLabel, boundAt, forecastWords, ghostOf, hostSignIn, resetWords, sessionsOf, toneOf,
-    windowsOf,
+    tokenSigned, tokenTerm, windowsOf,
 } from "../../accounts.js";
 import { shownName } from "../../agent.js";
 import { AccountEdit } from "../profiles/accounts.js";
 import { WhoAte } from "./eaten.js";
+import { TokenPart } from "../profiles/token.js";
 
 const MARKS = { claude: Icon.claude, codex: Icon.openai, agy: Icon.gemini };
 
@@ -83,6 +84,7 @@ function Head({ account, live, tone, title, onClose }) {
 }
 
 function signedWords(account) {
+    if (account.auth === "token") return tokenSigned(account);
     const host = hostSignIn(account.agent);
     if (account.signedIn === true) return account.who ? `signed in as ${account.who}` : host ? "signed in on the host" : "signed in";
     if (account.signedIn === false) return host ? "signed out on the host" : "signed out";
@@ -90,8 +92,10 @@ function signedWords(account) {
 }
 
 // SignIn is the way to sign an account in: a terminal of the panel in its
-// home. agy signs in on the host and not in a home, so its card has none.
+// home. agy signs in on the host and not in a home, so its card has none, and
+// an account on its token signs in by the token alone.
 function SignIn({ account, onTerm, signIn }) {
+    if (account.auth === "token") return null;
     if (hostSignIn(account.agent)) {
         return html`<p class="pfhelp acnosignin">agy signs in once on the host, not in the home of an account: every Gemini account runs on that sign-in</p>`;
     }
@@ -100,16 +104,29 @@ function SignIn({ account, onTerm, signIn }) {
         : html`<p class="pfhelp">a sign-in runs in a terminal of the panel, and this host has none</p>`;
 }
 
+// rowSign is what the row of an account says of its sign-in beside its
+// contour: nothing while it stands, and what stops its sessions or soon will.
+function rowSign(account) {
+    if (account.auth === "token") {
+        if (!account.token) return { text: "no token", tone: "crit" };
+        const term = tokenTerm(account.token);
+        if (term.tone) return { text: `token ${term.text}`, tone: term.tone };
+        return account.signedIn === false ? { text: "token refused", tone: "crit" } : null;
+    }
+    return account.signedIn === false ? { text: "signed out", tone: "" } : null;
+}
+
 function AccountRow({ row, sessions, onOpen }) {
     const { account, contour } = row;
     const live = sessionsOf(account, sessions);
     const tone = accountTone(account.limits);
+    const sign = rowSign(account);
     return html`
         <button class="acrow" type="button" data-tone=${tone || undefined} onClick=${onOpen}>
             <${Head} account=${account} live=${live} tone=${tone} />
             <span class="acbinds">
-                <b>${contour.name}</b>${live.length > 0 ? ` · ${live.map((s) => shownName(s)).join(", ")}` : ""}${account.signedIn === false
-                    && html`<span class="acout"> · signed out</span>`}
+                <b>${contour.name}</b>${live.length > 0 ? ` · ${live.map((s) => shownName(s)).join(", ")}` : ""}${sign
+                    && html`<span class="acout" data-tone=${sign.tone || undefined}> · ${sign.text}</span>`}
             </span>
             <${Windows} limits=${account.limits} />
         </button>
@@ -190,6 +207,7 @@ export function AccountCard({ row, sessions, onTerm, onDone, onDeleted, onClose 
                     : "nothing binds it yet"}</span></div>
             </div>
             <${SignIn} account=${account} onTerm=${onTerm} signIn=${signIn} />
+            ${account.agent === "claude" && html`<${TokenPart} account=${account} onDone=${onDone} />`}
 
             <${AccountEdit} row=${row} bound=${bound} onDone=${onDone} onDeleted=${onDeleted} />
         </section>

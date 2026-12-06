@@ -526,7 +526,7 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 	} else {
 		cur.resp = Done(req.ID, detail, took)
 		cur.resp.Session = session
-		if AccountKind(req.Kind) && req.Kind != AccountLogin {
+		if AccountKind(req.Kind) && req.Kind != AccountLogin && !TokenKind(req.Kind) {
 			var home AccountHome
 			if err := json.Unmarshal([]byte(detail), &home); err != nil {
 				cur.resp = Failed(req.ID, fmt.Errorf("the home of the account was not parsed: %w", err), took)

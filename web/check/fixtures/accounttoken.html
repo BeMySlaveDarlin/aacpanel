@@ -1,0 +1,226 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<div class="shell no-nav"><main class="body" id="root"></main></div>
+<script type="module">
+// The claude accounts of a contour on their tokens, as the person reaches
+// them on the Accounts page: a row says what stops the sessions of an account
+// or soon will, and the card puts a token on an account of its home, moves
+// its term, replaces it, takes it off and goes back to the sign-in of the
+// home, each through the gate. The token goes into the put and nowhere else
+// on the screen.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Accounts } from "/src/screens/accounts.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const TOKEN = "fake-oat-Token_0123456789abcdefABCDEF-one";
+const OTHER = "fake-oat-Token_0123456789abcdefABCDEF-two";
+const now = Math.floor(Date.now() / 1000);
+const DAY = 86400;
+
+// night runs out in its last days, lost has no token on the host, old is past
+// its term, refused was turned down by claude, day runs on its home.
+const claude = (id, name, sort, more) => ({ id, profileId: 7, agent: "claude", name, pool: "", sort, ...more });
+const accounts = [
+    claude(31, "night", 0, { auth: "token", signedIn: true, token: { print: "0a1b2c3d", at: now - 300 * DAY, until: now + 10 * DAY - 3600 } }),
+    claude(32, "lost", 1, { auth: "token", token: null }),
+    claude(33, "old", 2, { auth: "token", signedIn: true, token: { print: "1b2c3d4e", at: now - 400 * DAY, until: now - DAY } }),
+    claude(34, "refused", 3, { auth: "token", signedIn: false, tokenProbe: { at: now - 60, error: "401" },
+        token: { print: "2c3d4e5f", at: now - 10 * DAY, until: now + 200 * DAY } }),
+    claude(35, "day", 4, { auth: "home", signedIn: true, who: "day@example.org" }),
+];
+const prints = ["9f8e7d6c", "5a4b3c2d"];
+const profiles = () => structuredClone([
+    { id: 7, name: "work", configDir: "/home/u/.claude-profiles/work", accounts, bindings: {}, groups: [] },
+]);
+const byId = (id) => accounts.find((a) => a.id === Number(id));
+const answer = (id) => json({ profiles: profiles(), account: structuredClone(byId(id)) });
+
+const host = { home: "/home/u", layout: 1, cpuPct: 12, cpus: 8, load: [0.4, 0.3, 0.2], uptime: 86400,
+    mem: { pct: 30, used: 5 << 30, total: 16 << 30 }, disks: [], net: [] };
+const snapshot = { at: now, hostName: "helios", host, profileMap: [], sessions: [] };
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const sent = [];
+window.fetch = counted(async (url, init) => {
+    const u = String(url);
+    const method = (init && init.method) || "GET";
+    const body = init && init.body ? JSON.parse(init.body) : null;
+    if (method !== "GET") sent.push({ method, url: u, body });
+    if (u === "/api/profiles" && method === "GET") return json({ profiles: profiles(), models: null, disk: null, accounts: [] });
+    const token = u.match(/^\/api\/accounts\/(\d+)\/token$/);
+    if (token && method === "PUT") {
+        const a = byId(token[1]);
+        a.auth = "token";
+        a.token = { print: prints.shift(), at: now, until: body.until || now + 365 * DAY };
+        delete a.signedIn;
+        return answer(token[1]);
+    }
+    if (token && method === "DELETE") {
+        byId(token[1]).token = null;
+        return answer(token[1]);
+    }
+    const one = u.match(/^\/api\/accounts\/(\d+)$/);
+    if (one && method === "PATCH") {
+        const a = byId(one[1]);
+        if (body.tokenUntil) a.token.until = body.tokenUntil;
+        if (body.auth === "home") {
+            a.auth = "home";
+            a.token = null;
+        }
+        return answer(one[1]);
+    }
+    if (u.startsWith("/api/sessions/archive")) return json({ rows: [], total: 0, limit: 20, offset: 0 });
+    if (u.startsWith("/api/usage/")) return json({ error: "usage is not collected here" }, 503);
+    return json({});
+});
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+const until = async (fn, ms = 4000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        const got = fn();
+        if (got) return got;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return fn();
+};
+const root = document.getElementById("root");
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, scope = document) => Array.from(scope.querySelectorAll(sel));
+const sheet = (label) => document.querySelector(`.sheet.on[aria-label="${label}"]`);
+const press = async (el) => {
+    el.click();
+    await quiet();
+};
+const type = async (el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    await quiet();
+};
+const pad = (n) => String(n).padStart(2, "0");
+const dayOf = (sec) => {
+    const d = new Date(sec * 1000);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+// localOf is a time as the person's clock reads it, for the test to see
+// which day and second of it a term was sent as.
+const localOf = (sec) => {
+    const d = new Date(sec * 1000);
+    return `${dayOf(sec)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+
+const cardIn = () => {
+    const s = sheet("account");
+    return s && s.querySelector(".accard");
+};
+const open = async (name) => {
+    await press(all(".acrow", root).find((r) => text(r.querySelector(".acname")) === name));
+    return until(() => {
+        const c = cardIn();
+        return c && text(c.querySelector(".acname")).endsWith(` ${name}`) && c;
+    });
+};
+const shot = (c) => {
+    const part = c.querySelector(".actoken");
+    const left = c.querySelector(".actokenleft");
+    const field = c.querySelector(".actokenin");
+    return {
+        signed: text(c.querySelector(".acsigned")),
+        signIn: Boolean(c.querySelector(".acsignin")),
+        auth: part ? part.getAttribute("data-auth") : "",
+        print: text(c.querySelector(".actokenprint")),
+        left: text(left),
+        tone: left ? left.getAttribute("data-tone") || "" : "",
+        field: field ? field.type : "",
+        drop: Boolean(c.querySelector(".actokendrop")),
+        home: Boolean(c.querySelector(".actokenhome")),
+    };
+};
+// confirm takes the gate's sheet as it asks and says yes on it.
+const confirm = async () => {
+    const gate = await until(() => sheet("action confirmation"));
+    const asked = { title: text(gate && gate.querySelector(".stitle")), sub: text(gate && gate.querySelector(".ssub")) };
+    const before = sent.length;
+    await press(gate.querySelector(".btnrow .btn.primary, .btnrow .btn.danger"));
+    await until(() => sent.length > before);
+    return { ...asked, sent: sent.slice(before) };
+};
+// shown is whether the token is anywhere on the screen: in a field or in the
+// text of the page or a sheet.
+const shown = (token) => [root, ...all(".sheet")].some((el) => el.textContent.includes(token))
+    || all("input").some((i) => i.value.includes(token));
+
+window.done = (async () => {
+    const out = {};
+    render(h(ToastHost, null, h(GateHost, null, html`<${Accounts} snapshot=${snapshot} onBack=${() => {}} onTerm=${() => {}} />`)), root);
+    await until(() => all(".acrow", root).length === accounts.length);
+    out.rows = all(".acrow", root).map((r) => {
+        const sign = r.querySelector(".acout");
+        return { name: text(r.querySelector(".acname")), sign: text(sign).replace(/^· /, ""),
+            tone: sign ? sign.getAttribute("data-tone") || "" : "" };
+    });
+
+    // An account of its home goes on a token: the term untouched is the
+    // host's own year.
+    let c = await open("day");
+    out.day = shot(c);
+    await press(c.querySelector(".actokenopen"));
+    out.dayForm = { field: c.querySelector(".actokenin").type, term: c.querySelector(".actokenterm").value };
+    await type(c.querySelector(".actokenin"), `  ${TOKEN}\n`);
+    await press(c.querySelector(".actokenput"));
+    out.dayPut = await confirm();
+    c = await until(() => cardIn() && cardIn().querySelector('.actoken[data-auth="token"]') && cardIn());
+    out.dayAfter = shot(c);
+    out.tokenShown = shown(TOKEN);
+
+    // An account in its last days: the term moves without a sheet, a token
+    // put anew carries the day picked, and the token goes off through one.
+    c = await open("night");
+    out.night = shot(c);
+    const moved = dayOf(now + 30 * DAY);
+    await type(c.querySelector(".actokenday"), moved);
+    let before = sent.length;
+    await press(c.querySelector(".actokenday-save"));
+    await until(() => sent.length > before);
+    out.nightTerm = { sheet: Boolean(sheet("action confirmation")), sent: sent.slice(before), day: moved };
+    out.nightTerm.at = out.nightTerm.sent.length === 1 ? localOf(out.nightTerm.sent[0].body.tokenUntil) : "";
+
+    await press(c.querySelector(".actokenopen"));
+    const picked = dayOf(now + 60 * DAY);
+    await type(c.querySelector(".actokenin"), OTHER);
+    await type(c.querySelector(".actokenterm"), picked);
+    await press(c.querySelector(".actokenput"));
+    out.nightPut = await confirm();
+    out.nightPut.day = picked;
+    out.nightPut.at = out.nightPut.sent.length === 1 && out.nightPut.sent[0].body.until ? localOf(out.nightPut.sent[0].body.until) : "";
+
+    c = await until(() => cardIn() && cardIn().querySelector(".actokendrop") && cardIn());
+    await press(c.querySelector(".actokendrop"));
+    out.nightDrop = await confirm();
+    c = await until(() => cardIn() && !cardIn().querySelector(".actokendrop") && cardIn());
+    out.nightAfter = shot(c);
+    out.otherShown = shown(OTHER);
+
+    // An account on a token with none goes back to its home.
+    c = await open("lost");
+    out.lost = shot(c);
+    await press(c.querySelector(".actokenhome"));
+    out.lostHome = await confirm();
+    c = await until(() => cardIn() && cardIn().querySelector('.actoken[data-auth="home"]') && cardIn());
+    out.lostAfter = shot(c);
+
+    out.old = shot(await open("old"));
+    out.refused = shot(await open("refused"));
+    return out;
+})();
+</script>

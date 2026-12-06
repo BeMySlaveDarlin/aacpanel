@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/contours"
 )
@@ -27,6 +28,12 @@ type Account struct {
 	Pool      string `json:"pool"`
 	Sort      int    `json:"sort"`
 	CreatedAt int64  `json:"createdAt"`
+	// Auth is what a claude account runs on: AuthHome, the sign-in of its
+	// home, or AuthToken, the token claude setup-token printed, which the
+	// host keeps and the map does not. Token is the token the host keeps,
+	// nil where it keeps none: its sessions do not start then.
+	Auth  string        `json:"auth"`
+	Token *AccountToken `json:"token,omitempty"`
 
 	// Limits is the account's row of the subscription limits as the collector
 	// last read them in its home on the host, absent where it read none; the
@@ -38,7 +45,36 @@ type Account struct {
 	// none. The map does not keep them.
 	SignedIn *bool  `json:"signedIn,omitempty"`
 	Who      string `json:"who,omitempty"`
+	// Probe is how the last probe of the limits went on the token of an
+	// account on its token, as the collector last read it: SignedIn says
+	// whether claude took the token. The map does not keep it.
+	Probe *TokenProbe `json:"tokenProbe,omitempty"`
 }
+
+// The kinds of sign-in of an account.
+const (
+	AuthHome  = accounttoken.Home
+	AuthToken = accounttoken.Token
+)
+
+// AccountToken is what the map keeps of the token of an account: its print,
+// when it was put and until when it is good, in Unix seconds.
+type AccountToken struct {
+	Print string `json:"print"`
+	At    int64  `json:"at"`
+	Until int64  `json:"until"`
+}
+
+// TokenProbe is when the last probe on the token of an account ran and why
+// claude did not take the token, where it did not.
+type TokenProbe struct {
+	At    int64  `json:"at"`
+	Error string `json:"error,omitempty"`
+}
+
+// TokenLife is how long a token is good for unless said otherwise: the year
+// a token of claude setup-token lives.
+const TokenLife = 365 * 24 * time.Hour
 
 // AccountEdit holds the fields of an account that can be set: all of them
 // when it is created, the pool and the place after.
@@ -47,6 +83,11 @@ type AccountEdit struct {
 	Name  *string `json:"name"`
 	Pool  *string `json:"pool"`
 	Sort  *int    `json:"sort"`
+	// Auth takes an account back to the sign-in of its home: the token is
+	// put by a call of its own, never set here. TokenUntil is until when the
+	// token the account holds is good, in Unix seconds.
+	Auth       *string `json:"auth"`
+	TokenUntil *int64  `json:"tokenUntil"`
 }
 
 // The levels of the map an account is bound on.
@@ -71,18 +112,31 @@ type AccountBinding struct {
 
 const poolMax = 200
 
-const accountCols = `id, profile_id, agent, name, pool, sort, created_at`
+const accountCols = `id, profile_id, agent, name, pool, sort, created_at, auth, token_print, token_at, token_until`
 
 func scanAccount(r pgx.CollectableRow) (Account, error) {
 	var a Account
 	var created time.Time
-	err := r.Scan(&a.ID, &a.ProfileID, &a.Agent, &a.Name, &a.Pool, &a.Sort, &created)
+	var print string
+	var at, until *time.Time
+	err := r.Scan(&a.ID, &a.ProfileID, &a.Agent, &a.Name, &a.Pool, &a.Sort, &created, &a.Auth, &print, &at, &until)
 	a.CreatedAt = created.Unix()
+	if err == nil && print != "" && at != nil && until != nil {
+		a.Token = &AccountToken{Print: print, At: at.Unix(), Until: until.Unix()}
+	}
 	return a, err
 }
 
+// accountFields are what the journal keeps of an account: of its token the
+// print and the term, never the token, which the map does not hold.
 func accountFields(a Account) map[string]any {
-	return map[string]any{"name": a.Name, "agent": a.Agent, "pool": a.Pool, "contour": float64(a.ProfileID)}
+	fields := map[string]any{"name": a.Name, "agent": a.Agent, "pool": a.Pool, "contour": float64(a.ProfileID),
+		"auth": a.Auth}
+	if a.Token != nil {
+		fields["token"] = a.Token.Print
+		fields["tokenUntil"] = time.Unix(a.Token.Until, 0).UTC().Format(time.DateOnly)
+	}
+	return fields
 }
 
 func bindingFields(b AccountBinding) map[string]any {
@@ -179,6 +233,9 @@ func (s *Store) UpdateAccount(ctx context.Context, id int, e AccountEdit) (a Acc
 		return a, badRequest("the name and the agent of an account are those of its home on the host, " +
 			"where its live sessions run: they are not changed — add another account instead")
 	}
+	if e.Auth != nil {
+		return a, badRequest("what an account runs on changes with its token on the host, not with the map alone")
+	}
 	label, err := checkPool(e.Pool)
 	if err != nil {
 		return a, err
@@ -193,11 +250,97 @@ func (s *Store) UpdateAccount(ctx context.Context, id int, e AccountEdit) (a Acc
 	if err != nil {
 		return a, missing(err, "there is no account %d", id)
 	}
+	var until *time.Time
+	if e.TokenUntil != nil {
+		if before.Token == nil {
+			return a, badRequest("account %q holds no token to set the term of", before.Name)
+		}
+		t := time.Unix(*e.TokenUntil, 0)
+		if !t.After(time.Unix(before.Token.At, 0)) {
+			return a, badRequest("the token of account %q is good until after it was put, not before", before.Name)
+		}
+		until = &t
+	}
 	a, err = scanAccount(rowOnly{tx.QueryRow(ctx, `
-		UPDATE accounts SET pool = COALESCE($2, pool), sort = COALESCE($3, sort)
-		WHERE id = $1 RETURNING `+accountCols, id, label, e.Sort)})
+		UPDATE accounts SET pool = COALESCE($2, pool), sort = COALESCE($3, sort), token_until = COALESCE($4, token_until)
+		WHERE id = $1 RETURNING `+accountCols, id, label, e.Sort, until)})
 	if err != nil {
 		return a, err
+	}
+	if changes := changesOf(normalized(accountFields(before)), normalized(accountFields(a))); len(changes) > 0 {
+		if _, err := journal(ctx, tx, journalRow{entity: journalAccount, id: a.ID, name: a.Name, op: OpUpdate,
+			changes: changes}); err != nil {
+			return Account{}, err
+		}
+	}
+	return a, tx.Commit(ctx)
+}
+
+// PutAccountToken puts on the map that the claude account runs on a token
+// the host has just taken: the print of the token, put now and good until
+// the term given, or for TokenLife where none is. A token put again starts
+// its term again.
+func (s *Store) PutAccountToken(ctx context.Context, id int, print string, until *time.Time) (Account, error) {
+	if print == "" {
+		return Account{}, badRequest("a token is told by its print, and none was given")
+	}
+	return s.changeAccount(ctx, id, func(tx pgx.Tx, before Account) (Account, error) {
+		if before.Agent != accounttoken.Agent {
+			return Account{}, badRequest("account %q signs %s in: only an account of %s runs on a token",
+				before.Name, before.Agent, accounttoken.Agent)
+		}
+		now := time.Now()
+		if until == nil {
+			term := now.Add(TokenLife)
+			until = &term
+		}
+		if !until.After(now) {
+			return Account{}, badRequest("the token of account %q is good until a time to come, not a past one", before.Name)
+		}
+		return scanAccount(rowOnly{tx.QueryRow(ctx, `
+			UPDATE accounts SET auth = 'token', token_print = $2, token_at = $3, token_until = $4
+			WHERE id = $1 RETURNING `+accountCols, id, print, now, *until)})
+	})
+}
+
+// DropAccountToken puts on the map that the host keeps no token of the
+// account any more: on its token still, with none to start on, or back on the
+// sign-in of its home.
+func (s *Store) DropAccountToken(ctx context.Context, id int, auth string) (Account, error) {
+	if auth != AuthHome && auth != AuthToken {
+		return Account{}, badRequest("an account runs on the sign-in of its home or on a token, not on %q", auth)
+	}
+	return s.changeAccount(ctx, id, func(tx pgx.Tx, before Account) (Account, error) {
+		if before.Agent != accounttoken.Agent {
+			return Account{}, badRequest("account %q signs %s in and runs on no token", before.Name, before.Agent)
+		}
+		return scanAccount(rowOnly{tx.QueryRow(ctx, `
+			UPDATE accounts SET auth = $2, token_print = '', token_at = NULL, token_until = NULL
+			WHERE id = $1 RETURNING `+accountCols, id, auth)})
+	})
+}
+
+// changeAccount changes an account under a lock of its row and journals what
+// changed.
+func (s *Store) changeAccount(ctx context.Context, id int, change func(pgx.Tx, Account) (Account, error)) (a Account, err error) {
+	defer func() { err = Unavailable(err) }()
+
+	pool, err := s.Pool()
+	if err != nil {
+		return a, err
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return a, err
+	}
+	defer tx.Rollback(ctx)
+
+	before, err := scanAccount(rowOnly{tx.QueryRow(ctx, `SELECT `+accountCols+` FROM accounts WHERE id = $1 FOR UPDATE`, id)})
+	if err != nil {
+		return a, missing(err, "there is no account %d", id)
+	}
+	if a, err = change(tx, before); err != nil {
+		return Account{}, err
 	}
 	if changes := changesOf(normalized(accountFields(before)), normalized(accountFields(a))); len(changes) > 0 {
 		if _, err := journal(ctx, tx, journalRow{entity: journalAccount, id: a.ID, name: a.Name, op: OpUpdate,
@@ -378,10 +521,10 @@ func (s *Store) AccountFor(ctx context.Context, projectID int, agent string) (a 
 		return a, false, err
 	}
 	var id, profile, sort *int
-	var name, label, of *string
+	var name, label, of, auth *string
 	var created *time.Time
 	err = pool.QueryRow(ctx, `
-		SELECT a.id, a.profile_id, a.agent, a.name, a.pool, a.sort, a.created_at
+		SELECT a.id, a.profile_id, a.agent, a.name, a.pool, a.sort, a.created_at, a.auth
 		FROM profile_projects p
 		JOIN profile_groups g ON g.id = p.group_id
 		LEFT JOIN LATERAL (
@@ -390,7 +533,7 @@ func (s *Store) AccountFor(ctx context.Context, projectID int, agent string) (a 
 			WHERE b.agent = $2 AND (b.project_id = p.id OR b.group_id = g.id OR b.profile_id = g.profile_id)
 			ORDER BY b.project_id IS NULL, b.group_id IS NULL
 			LIMIT 1) a ON true
-		WHERE p.id = $1`, projectID, agent).Scan(&id, &profile, &of, &name, &label, &sort, &created)
+		WHERE p.id = $1`, projectID, agent).Scan(&id, &profile, &of, &name, &label, &sort, &created, &auth)
 	if err != nil {
 		return a, false, missing(err, "there is no project %d", projectID)
 	}
@@ -398,7 +541,7 @@ func (s *Store) AccountFor(ctx context.Context, projectID int, agent string) (a 
 		return a, false, nil
 	}
 	return Account{ID: *id, ProfileID: *profile, Agent: *of, Name: *name, Pool: *label, Sort: *sort,
-		CreatedAt: created.Unix()}, true, nil
+		CreatedAt: created.Unix(), Auth: *auth}, true, nil
 }
 
 // fillAccounts puts on the map each contour's accounts and the binding of

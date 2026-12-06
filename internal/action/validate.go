@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/contourhome"
 	personrequest "aacpanel/internal/request"
 	"aacpanel/internal/role"
@@ -646,7 +647,7 @@ func (r Request) Validate() error {
 		if err := validateSecret(r); err != nil {
 			return err
 		}
-	} else if r.Secret != nil {
+	} else if r.Secret != nil && r.Kind != AccountToken {
 		return badRequest("action %s saves no secret", r.Kind)
 	}
 	codexResume := r.Kind == SessionResume && r.Agent == ResumeCodex
@@ -655,8 +656,8 @@ func (r Request) Validate() error {
 			return err
 		}
 	} else if (r.Account != nil) != AccountKind(r.Kind) {
-		return badRequest("only account.make, account.drop, account.guard, account.login and a resume of a codex " +
-			"thread name the contour and the agent of an account, and the first four always do")
+		return badRequest("only the actions on the home or the token of an account and a resume of a codex " +
+			"thread name the contour and the agent of an account, and the actions on the account always do")
 	}
 	if r.Kind == SecretDrop {
 		return nil
@@ -682,7 +683,10 @@ func (r Request) Validate() error {
 		if r.Account.Name != "" {
 			return badRequest("action %s names the account in its target", r.Kind)
 		}
-		return validAccount(AccountRef{Contour: r.Account.Contour, Agent: r.Account.Agent, Name: r.Target})
+		if err := validToken(r); err != nil {
+			return err
+		}
+		return validAccount(AccountRef{Contour: r.Account.Contour, Agent: r.Account.Agent, Name: r.Target, Auth: r.Account.Auth})
 	}
 	if r.Kind == ProjectCreate {
 		if !strings.HasPrefix(r.Target, "/") {
@@ -828,6 +832,9 @@ func (p Project) validate() error {
 		if agent := LaunchAgent(p.Launch); p.Account.Agent != agent {
 			return badRequest("a session of %s starts on an account of %s, not of %q", agent, agent, p.Account.Agent)
 		}
+		if p.Account.Auth == AuthHome {
+			return badRequest("a session starts on an account on its token, or on the sign-in of its home with no word of it")
+		}
 		if err := validAccount(*p.Account); err != nil {
 			return err
 		}
@@ -846,6 +853,39 @@ func (p Project) validate() error {
 	if p.Contour != "" {
 		if err := contourhome.Name(p.Contour); err != nil {
 			return badRequest("the contour of the project: %v", err)
+		}
+	}
+	return nil
+}
+
+// validToken checks what an action on the token of an account carries: the
+// token itself for a put, whose refusal never quotes it, and what the account
+// runs on after for a take-off. The other actions on an account say nothing
+// of what it runs on.
+func validToken(r Request) error {
+	if TokenKind(r.Kind) && r.Account.Agent != accounttoken.Agent {
+		return badRequest("only an account of %s runs on a token, not one of %s", accounttoken.Agent, r.Account.Agent)
+	}
+	switch r.Kind {
+	case AccountToken:
+		switch {
+		case r.Account.Auth != "":
+			return badRequest("account.token marks the account as on its token: it names no sign-in")
+		case r.Secret == nil:
+			return badRequest("account.token without the token")
+		case r.Secret.Name != "" || r.Secret.Act != "":
+			return badRequest("account.token carries the token alone, neither a name of a secret nor an act")
+		}
+		if err := accounttoken.Check(r.Secret.Text); err != nil {
+			return badRequest("%v", err)
+		}
+	case AccountUntoken:
+		if r.Account.Auth != AuthHome && r.Account.Auth != AuthToken {
+			return badRequest("account.untoken names what the account runs on after: %s or %s", AuthToken, AuthHome)
+		}
+	default:
+		if r.Account.Auth != "" {
+			return badRequest("action %s says nothing of what the account runs on", r.Kind)
 		}
 	}
 	return nil
@@ -879,6 +919,12 @@ func LaunchAgent(launch []byte) string {
 func validAccount(a AccountRef) error {
 	if !contourhome.Known(a.Agent) {
 		return badRequest("agent %q has no accounts of working contours", a.Agent)
+	}
+	switch {
+	case a.Auth != "" && a.Auth != AuthHome && a.Auth != AuthToken:
+		return badRequest("an account runs on the sign-in of its home or on a token, not on %q", a.Auth)
+	case a.Auth != "" && a.Agent != accounttoken.Agent:
+		return badRequest("only an account of %s runs on a token, not one of %s", accounttoken.Agent, a.Agent)
 	}
 	for _, name := range []string{a.Contour, a.Name} {
 		if err := contourhome.Name(name); err != nil {

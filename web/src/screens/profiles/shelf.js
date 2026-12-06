@@ -20,7 +20,7 @@ import { useSchema } from "./schema.js";
 import { marks } from "./disk.js";
 import { Bar, DragRows, Layer, LeaveSheet, useDraft } from "./kit.js";
 import { Bindings } from "./accounts.js";
-import { useAccountsOn } from "../../accounts.js";
+import { bridgeless, useAccountsOn } from "../../accounts.js";
 
 // The button says what the confirmation sheet will say: group.remove.
 const DELETE = "Delete group";
@@ -65,7 +65,7 @@ export function nearby(disk, projects) {
 // contourMove says what moving the shelf to another contour means, and
 // whether this machine allows it at all: where the router's registry picks the
 // account by directory, the map moving does not move a single session.
-export function contourMove(group, from, to, routed) {
+export function contourMove(group, from, to, routed, accounts) {
     const projects = group.projects || [];
     const n = `${projects.length} ${plural(projects.length, "project", "projects")}`;
     if (routed) {
@@ -78,7 +78,7 @@ export function contourMove(group, from, to, routed) {
     const rc = projects.filter((p) => valueOf(p.effective, "remoteControl").value === true).length;
     return {
         said: `${n} start under ${to.name}: its token, limits, archive`
-            + (rc > 0 && to.auth === "token" ? `. ${rc} of them have Remote Control on — ${to.name} has no bridge` : ""),
+            + (rc > 0 && bridgeless(accounts, to) ? `. ${rc} of them have Remote Control on — ${to.name} has no bridge` : ""),
         holds: false,
     };
 }
@@ -136,7 +136,7 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
     const routed = contours.some((p) => p.route);
     const contourNow = fieldOf(draft, { profileId: contour.id }, "profileId") ?? contour.id;
     const target = contours.find((p) => p.id === contourNow) || contour;
-    const move = contourNow !== contour.id ? contourMove(group, contour, target, routed) : null;
+    const move = contourNow !== contour.id ? contourMove(group, contour, target, routed, accountsOn) : null;
 
     const setField = (name, value, base = group) => {
         setConflict("");

@@ -254,6 +254,9 @@ var instantActions = map[string]bool{
 	"account.bind":   true,
 	"account.unbind": true,
 	"account.signin": true,
+	// The term of a token is picked and saved with its card's own button,
+	// and the token itself stays as it is.
+	"account.tokenuntil": true,
 }
 
 var instantExecActions = map[string]bool{
@@ -343,17 +346,19 @@ var entailed = regexp.MustCompile(`entails:\s*"([a-z]+\.[a-zA-Z]+)"`)
 // alone, by the name the registry gives them. A letter is a session's, sent
 // with a tool of the panel's server.
 var askedOffScreen = map[string]string{
-	"session.freeze": "the panel after a paused session finishes its work",
-	"session.thaw":   "the panel when a sleeping session wakes",
-	"term.peek":      "the service while a step of a request chain runs",
-	"account.make":   "the service when the map gains an account",
-	"account.drop":   "the service before the map lets an account go",
-	"account.guard":  "the service, over the homes of the accounts of the map",
-	"account.login":  "the service when the person signs an account of the map in",
-	"session.letter": "a session, with the send_to_session tool",
-	"session.ready":  "a session replying to the panel's request to save",
-	"observer.start": "a session after its private observer start",
-	"alarm.set":      "a session after its private alarm set",
+	"session.freeze":  "the panel after a paused session finishes its work",
+	"session.thaw":    "the panel when a sleeping session wakes",
+	"term.peek":       "the service while a step of a request chain runs",
+	"account.make":    "the service when the map gains an account",
+	"account.drop":    "the service before the map lets an account go",
+	"account.guard":   "the service, over the homes of the accounts of the map",
+	"account.login":   "the service when the person signs an account of the map in",
+	"account.token":   "the service when the person puts the token of an account",
+	"account.untoken": "the service when the person takes the token of an account off",
+	"session.letter":  "a session, with the send_to_session tool",
+	"session.ready":   "a session replying to the panel's request to save",
+	"observer.start":  "a session after its private observer start",
+	"alarm.set":       "a session after its private alarm set",
 }
 
 func TestActionsAskedOffScreenAreNamedForTheJournal(t *testing.T) {

@@ -83,6 +83,9 @@ type accountNode struct {
 	Agent string `json:"agent"`
 	Name  string `json:"name"`
 	Sort  int    `json:"sort"`
+	// Auth says what a claude account runs on: a session of an account on
+	// its token has no bridge to claude.ai, whatever its contour runs on.
+	Auth string `json:"auth,omitempty"`
 }
 
 func (s *Server) hostSnapshot(ctx context.Context) ([]byte, error) {
@@ -293,7 +296,7 @@ func profileMap(list []store.Profile, home string) []profileNode {
 		}
 		var accounts []accountNode
 		for _, a := range profile.Accounts {
-			accounts = append(accounts, accountNode{ID: a.ID, Agent: a.Agent, Name: a.Name, Sort: a.Sort})
+			accounts = append(accounts, accountNode{ID: a.ID, Agent: a.Agent, Name: a.Name, Sort: a.Sort, Auth: a.Auth})
 		}
 		out = append(out, profileNode{ID: profile.ID, Profile: profile.Name,
 			Default: contours.IsDefaultConfig(profile.ConfigDir, home), CodexHome: profile.CodexHome, Groups: groups,
@@ -550,13 +553,24 @@ func (s *Server) startOn(ctx context.Context, want *action.Project, found mapPro
 		return fmt.Errorf("project %q cannot be opened: its account is not known: %w", found.project.Name, err)
 	}
 	if ok {
-		want.Account, want.ConfigDir = &action.AccountRef{Contour: found.profile.Name, Agent: a.Agent, Name: a.Name}, ""
+		want.Account, want.ConfigDir = startRef(found.profile.Name, a), ""
 		return nil
 	}
 	if cleanDir(found.profile.ConfigDir) == "" {
 		want.Contour = found.profile.Name
 	}
 	return nil
+}
+
+// startRef names to the executor the account of contour a session starts on,
+// with what it runs on: its token, which the host must keep for the start to
+// go on, and nothing for the sign-in of its home.
+func startRef(contour string, a store.Account) *action.AccountRef {
+	ref := &action.AccountRef{Contour: contour, Agent: a.Agent, Name: a.Name}
+	if a.Auth == store.AuthToken {
+		ref.Auth = action.AuthToken
+	}
+	return ref
 }
 
 // homeless refuses the start of a claude session of a project whose contour

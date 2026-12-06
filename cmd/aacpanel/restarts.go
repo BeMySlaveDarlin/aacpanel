@@ -12,6 +12,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/guards"
 	"aacpanel/internal/host"
+	"aacpanel/internal/notify"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/session"
 	"aacpanel/internal/store"
@@ -533,6 +534,14 @@ func (s *Server) restartDelivery(ctx context.Context, req action.Request, params
 		log.Printf("context restart journal: %v", logErr)
 	}
 	log.Printf("context restart: %s %s — %s%s", req.Kind, req.Target, outcome.Result, note(outcome.Error))
+	// The account of the session runs on its token and the host has none:
+	// the session stands, and the person is called to put the token rather
+	// than have it start on the sign-in of the account's home.
+	if resp.Code == action.NoToken && s.push != nil {
+		if m := notify.TokenMessage(req.Target, resp.Error); s.pushPrefs(ctx).Allows(m) {
+			s.push.Send(m)
+		}
+	}
 	return resp, err
 }
 

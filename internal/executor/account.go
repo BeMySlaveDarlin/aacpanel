@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/action"
 	"aacpanel/internal/codex"
 	"aacpanel/internal/contourhome"
@@ -71,6 +72,11 @@ func accountHome(ctx context.Context, req action.Request) (string, error) {
 		}
 		if err := stop(ctx, agent.Account(req.Target)); err != nil {
 			return "", err
+		}
+		if agent.Name == accounttoken.Agent {
+			if err := dropToken(req.Account.Contour, req.Target); err != nil {
+				return "", err
+			}
 		}
 		r, err = agent.Look(req.Target)
 	}
@@ -246,6 +252,22 @@ func guarded(agent contourhome.Agent, account string, r contourhome.Result) acti
 	return home
 }
 
+// tokenKept refuses a start on an account the map says runs on its token
+// while the host has no token of it to start on. The host's mark decides what
+// an account runs on; the map's word is the check that a mark that went
+// missing is not read as the sign-in of the home.
+func tokenKept(a action.AccountRef) error {
+	_, on, err := accounttoken.Of(a.Contour, a.Name)
+	switch {
+	case err != nil:
+		return err
+	case a.Auth == action.AuthToken && !on:
+		return fmt.Errorf("%w: the map says account %s of contour %s runs on its token, and the host keeps no "+
+			"token of it — put one on the Accounts screen", accounttoken.ErrMissing, a.Name, a.Contour)
+	}
+	return nil
+}
+
 // StartHome guards the home of the account a session starts on and points
 // the project at it, before the start: what the agent wrote over a link of
 // the home goes back into shared/ first. A home that is not there is not
@@ -264,6 +286,9 @@ func (e *Executor) StartHome(p *action.Project) (*action.AccountHome, error) {
 	a := p.Account
 	agent, err := agentOf(a.Contour, a.Agent)
 	if err != nil {
+		return nil, err
+	}
+	if err := tokenKept(*a); err != nil {
 		return nil, err
 	}
 	r, err := agent.Guard(a.Name)

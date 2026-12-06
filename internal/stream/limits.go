@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"aacpanel/internal/accounttoken"
 )
 
 // The subscription limits of a contour are known to claude alone: a terminal
@@ -130,6 +132,9 @@ func ProbeLimits(ctx context.Context, p Probe, now time.Time) ([]byte, error) {
 // the directory.
 type Probe struct {
 	Bin, Dir, ConfigDir string
+	// Token is the token of the account of ConfigDir where the account runs
+	// on its token, empty where it runs on the sign-in of its home.
+	Token string
 }
 
 func (p Probe) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -137,6 +142,9 @@ func (p Probe) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd.Dir, cmd.Env = p.Dir, probeEnv(os.Environ())
 	if p.ConfigDir != "" {
 		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+p.ConfigDir)
+	}
+	if p.Token != "" {
+		cmd.Env = append(cmd.Env, accounttoken.Env+"="+p.Token)
 	}
 	return cmd
 }

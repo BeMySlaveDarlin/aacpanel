@@ -304,6 +304,51 @@ def sign_ins():
     return rows
 
 
+def token_sign_ins():
+    """Returns how the last probe of the limits went on the token of every claude account on its token, a row an account.
+
+    The executor writes a status a probe, by contour and account, beside the
+    quota of agy (internal/executor/limits.go, TokenStatus): when the probe
+    ran, the print of the token it was given — none where the host kept no
+    token to give — whether claude took it, and why not. Nothing of the token
+    is there. Which accounts run on a token is the map's to say: the service
+    takes a row for an account the map has on its token, and for no other.
+    """
+    import held  # held imports this module: at the top of both they would import each other
+    base = os.path.join(held.stream_dir(), "claude-tokens")
+    rows = []
+    for contour in _names_in(base):
+        for name in _names_in(os.path.join(base, contour), ".json"):
+            data = _json_of(os.path.join(base, contour, name + ".json"))
+            if not isinstance(data, dict) or not isinstance(data.get("signedIn"), bool):
+                continue
+            at, print_, error = data.get("at"), data.get("print"), data.get("error")
+            rows.append({"profile": contour, "account": name, "signedIn": data["signedIn"],
+                         "at": at if isinstance(at, int) else 0,
+                         "print": print_ if isinstance(print_, str) else "",
+                         "error": error if isinstance(error, str) else ""})
+    return rows
+
+
+def _names_in(d, suffix=""):
+    """Returns the names in d a contour or an account may be named by, the suffix cut, in order of name."""
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        if suffix:
+            if not n.endswith(suffix) or not os.path.isfile(os.path.join(d, n)):
+                continue
+            n = n[:-len(suffix)]
+        elif not os.path.isdir(os.path.join(d, n)):
+            continue
+        if plain(n):
+            out.append(n)
+    return out
+
+
 def _host_signed_in():
     """Says whether agy is signed in on the host, as the executor's poll last found, or None before it has."""
     import held  # held imports this module: at the top of both they would import each other

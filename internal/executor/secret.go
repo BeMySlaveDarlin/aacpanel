@@ -95,17 +95,22 @@ func secretMessageID(secret *action.Secret) string {
 	return act.MessageID(secret.Act)
 }
 
-// writeSecret replaces the file of the secret whole: the notepad goes into a
-// temporary file of the same directory, made by this call alone and closed to
-// everyone but the owner from its first byte, and is renamed over the file. A
-// reader sees the old secret or the new one, never half of either, and a
-// write that failed leaves no piece of the notepad behind. The temporary name
-// starts with a dot, which no name of a secret does, so the list never shows it.
+// writeSecret replaces the file of the secret in the directory of secrets.
 func writeSecret(name, text string) (string, error) {
 	dir, err := secretsHome()
 	if err != nil {
 		return "", err
 	}
+	return writeSecretIn(dir, name, text)
+}
+
+// writeSecretIn replaces the file of a secret in dir whole: the text goes into
+// a temporary file of the same directory, made by this call alone and closed
+// to everyone but the owner from its first byte, and is renamed over the file.
+// A reader sees the old secret or the new one, never half of either, and a
+// write that failed leaves no piece of it behind. The temporary name starts
+// with a dot, which no name of a secret does, so the list never shows it.
+func writeSecretIn(dir, name, text string) (string, error) {
 	var buf [8]byte
 	if _, err := rand.Read(buf[:]); err != nil {
 		return "", fmt.Errorf("the name of the temporary file was not built: %w", err)

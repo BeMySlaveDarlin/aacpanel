@@ -150,6 +150,7 @@ def main():
             "limits": limits(),
             "profiles": contours.described(),
             "signIns": contours.sign_ins(),
+            "tokenSignIns": contours.token_sign_ins(),
             "models": models_snapshot(catalog, catalog_lock),
             "probes": probes_snapshot(probes, probes_lock),
             "codexReleases": held.codex_releases(),

@@ -105,6 +105,9 @@
 .acollect { flex: none; padding: .25rem .7rem; font-size: var(--t-sm); }
 .acfacts { margin: 0; }
 .acsigned[data-in="0"] { color: var(--warn); }
+.acout[data-tone="crit"], .actokenleft[data-tone="crit"] { color: var(--crit); }
+.actokenleft[data-tone="warn"] { color: var(--warn); }
+.actoken { display: flex; flex-direction: column; gap: .6rem; }
 .acsignin { align-self: flex-start; }
 .acpoolrow { display: flex; gap: .4rem; }
 .acpoolrow .search { flex: 1; min-width: 0; }

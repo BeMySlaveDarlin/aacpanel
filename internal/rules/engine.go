@@ -31,6 +31,7 @@ const (
 	perSample how = iota
 	perWindow
 	perCertificate
+	perToken
 )
 
 type query struct {
@@ -46,6 +47,7 @@ type query struct {
 
 var queries = map[string]query{
 	certificateSource:     {how: perCertificate},
+	tokenSource:           {how: perToken},
 	"container.cpu_pct":   {table: "metrics_container_raw", subject: "container", value: "cpu_pct"},
 	"container.mem_pct":   {table: "metrics_container_raw", subject: "container", value: "mem_pct"},
 	"container.mem_bytes": {table: "metrics_container_raw", subject: "container", value: "mem_bytes"},
@@ -182,9 +184,12 @@ func (e *Engine) check(ctx context.Context, pool *pgxpool.Pool, hostID int, rule
 
 	var found []measurement
 	var err error
-	if queries[rule.Subject].how == perCertificate {
+	switch queries[rule.Subject].how {
+	case perCertificate:
 		found, err = e.certificate(rule, time.Now())
-	} else {
+	case perToken:
+		found, err = e.tokens(ctx, pool, rule, time.Now())
+	default:
 		found, err = measure(ctx, pool, hostID, rule)
 	}
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/action"
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/contours"
@@ -399,6 +400,7 @@ func (s *Server) fillMap(list []store.Profile) {
 	states := s.contourStates()
 	limits := s.accountLimits()
 	signIns := s.accountSignIns()
+	tokens := s.tokenSignIns()
 	for i := range list {
 		st := states.of(list[i])
 		list[i].Auth, list[i].Hooks = st.Auth, st.Hooks
@@ -411,7 +413,9 @@ func (s *Server) fillMap(list []store.Profile) {
 			account := &list[i].Accounts[a]
 			name := accountName{list[i].Name, account.Agent, account.Name}
 			account.Limits = limits[name]
-			if in, ok := signIns[name]; ok {
+			if account.Auth == store.AuthToken {
+				tokenSignedIn(account, tokens[name])
+			} else if in, ok := signIns[name]; ok {
 				account.SignedIn, account.Who = &in.SignedIn, in.Who
 			}
 		}
@@ -870,6 +874,63 @@ func (s *Server) accountSignIns() map[accountName]signIn {
 		out[accountName{in.Contour, in.Agent, in.Account}] = in
 	}
 	return out
+}
+
+// tokenSignIn is how the last probe of the limits went on the token of an
+// account, as the collector read what the executor wrote: whether claude took
+// the token, by the print of the token it was given.
+type tokenSignIn struct {
+	Contour  string `json:"profile"`
+	Account  string `json:"account"`
+	At       int64  `json:"at"`
+	Print    string `json:"print"`
+	SignedIn bool   `json:"signedIn"`
+	Error    string `json:"error"`
+}
+
+// tokenSignIns are how the probes on the tokens of claude accounts went, by
+// the names of each home.
+func (s *Server) tokenSignIns() map[accountName]tokenSignIn {
+	if s.host == nil {
+		return nil
+	}
+	payload, err := s.host.JSON()
+	if err != nil {
+		return nil
+	}
+	var snapshot struct {
+		Tokens []tokenSignIn `json:"tokenSignIns"`
+	}
+	if json.Unmarshal(payload, &snapshot) != nil {
+		return nil
+	}
+	out := make(map[accountName]tokenSignIn, len(snapshot.Tokens))
+	for _, in := range snapshot.Tokens {
+		out[accountName{in.Contour, accounttoken.Agent, in.Account}] = in
+	}
+	return out
+}
+
+// tokenSignedIn says whether an account on its token is signed in: by its
+// token alone, never by the sign-in of its home, whose e-mail names the home's
+// sign-in and not the owner of the token — so nobody is named. An account with
+// no token is signed out, and so is one whose probe since the token was put
+// found no token on the host to try; one whose token no probe has tried yet,
+// the one put last told by its print, is not read yet.
+func tokenSignedIn(a *store.Account, probe tokenSignIn) {
+	a.Who = ""
+	if a.Token == nil {
+		out := false
+		a.SignedIn = &out
+		return
+	}
+	lost := probe.Print == "" && probe.At >= a.Token.At && probe.Error != ""
+	if !lost && (probe.Print == "" || probe.Print != a.Token.Print) {
+		return
+	}
+	in := probe.SignedIn
+	a.SignedIn = &in
+	a.Probe = &store.TokenProbe{At: probe.At, Error: probe.Error}
 }
 
 func limitsByContour(payload []byte, list []store.Profile) []byte {

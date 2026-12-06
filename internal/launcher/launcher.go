@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/action"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/hostcfg"
@@ -116,6 +117,16 @@ func Run(ctx context.Context, spec Spec) (Report, error) {
 	if choice.Warn != "" {
 		warns = append(warns, choice.Warn)
 	}
+	// An account on its token whose token is not there does not start: on
+	// the sign-in of its home it would run as another account.
+	token, onToken, err := accounttoken.OfHome(configDir)
+	if err != nil {
+		return Report{}, err
+	}
+	if onToken && params.RemoteControl != nil && *params.RemoteControl {
+		params.RemoteControl = nil
+		warns = append(warns, "Remote Control is off: an account on a token has no bridge to claude.ai")
+	}
 
 	modeWarn, err := checkPermissionMode(ctx, spec.Dir, choice.Path, params.PermissionMode)
 	if err != nil {
@@ -137,7 +148,7 @@ func Run(ctx context.Context, spec Spec) (Report, error) {
 
 	host := hostcfg.Load()
 	env, envWarns := childEnv(os.Environ(), params, host.Display, host.Lang, configDir)
-	env = withParent(env, spec.Parent)
+	env = signedWith(withParent(env, spec.Parent), configDir, token, onToken)
 	params.Intent, err = sessionMessage(spec, name, env, params.Intent)
 	if err != nil {
 		warns = append(warns, err.Error())
@@ -321,7 +332,7 @@ func start(dir, name, bin string, args []string, env *sessionEnv, hold bool) (in
 	if !terminalAuto() {
 		return 0, warns, nil
 	}
-	pid, _, err := openWindow(dir, name, "", env.vars)
+	pid, _, err := openWindow(dir, name, "", withoutToken(env.vars))
 	if err != nil {
 		return 0, append(warns, err.Error()+
 			"; the session itself did start — open a window to it with the button in the conversation header"), nil

@@ -5,8 +5,8 @@
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
 <script type="module">
 // Remote Control among the tools of a session: off, on, a session of a
-// contour on another account, and a host whose executor does not know the
-// switch.
+// contour signed in apart, sessions on a token — of a contour, of an account —
+// and a host whose executor does not know the switch.
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { RemoteLine } from "/src/screens/chat/sessiontools.js";
@@ -24,10 +24,17 @@ window.fetch = async (url, init) => {
 };
 
 const url = "https://claude.ai/code/session_01AaaaBbbbCcccDdddEeeeFf";
-const snapshot = { profiles: [
-    { name: "personal", auth: "builtin" },
-    { name: "acme", auth: "token" },
-] };
+const snapshot = {
+    profiles: [
+        { name: "personal", auth: "builtin" },
+        { name: "acme", auth: "token" },
+        { name: "lab", auth: "missing" },
+    ],
+    profileMap: [{ id: 3, profile: "lab", accounts: [
+        { id: 31, agent: "claude", name: "night", auth: "token" },
+        { id: 32, agent: "claude", name: "day", auth: "home" },
+    ] }],
+};
 const exec = { available: true, kinds: ["session.remote"] };
 const old = { available: true, kinds: ["session.send"] };
 const row = (id, name, live, ex = exec) => html`
@@ -37,6 +44,8 @@ render(h(ToastHost, null, h(GateHost, null, html`
     ${row("off", "helios", { profile: "personal" })}
     ${row("on", "aacpanel", { profile: "personal", remote: url })}
     ${row("work", "parser", { profile: "acme" })}
+    ${row("apart", "scraper", { profile: "lab", accountId: 32 })}
+    ${row("night", "batch", { profile: "lab", accountId: 31 })}
     ${row("old", "book", { profile: "personal" }, old)}
 `)), document.getElementById("root"));
 
@@ -45,7 +54,7 @@ const until = async (ok, ms = 3000) => {
     while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 25));
 };
 window.done = (async () => {
-    await until(() => document.querySelectorAll(".toolline").length === 4);
+    await until(() => document.querySelectorAll(".toolline").length === 6);
     const button = (id) => document.querySelector(`#${id} .toolbtn`);
     const look = (id) => {
         const b = button(id);
@@ -59,7 +68,7 @@ window.done = (async () => {
             link: link ? link.getAttribute("href") : "",
         };
     };
-    const before = { off: look("off"), on: look("on"), work: look("work"), old: look("old") };
+    const before = { off: look("off"), on: look("on"), work: look("work"), apart: look("apart"), night: look("night"), old: look("old") };
     // A disabled button gives no click at all: pressed first, whatever they
     // sent would stand ahead of the two presses that do send.
     if (button("old")) button("old").click();

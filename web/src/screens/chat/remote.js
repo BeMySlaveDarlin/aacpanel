@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 
+import { liveBridgeless } from "../../accounts.js";
 import { useAction } from "../../actions/gate.js";
 import { knows, whyNot } from "../../exec.js";
 
@@ -13,7 +14,7 @@ const SETTLE_MS = 30000;
 // remoteContour names the contour whose account the bridge would open in when
 // it is not the account of the machine itself, or nothing when it is. The
 // Claude app and claude.ai are signed into the machine's own account; a
-// contour on a token of its own is another account, where the session would
+// contour signed in apart from it is another account, where the session would
 // appear and the phone would not see it.
 export function remoteContour(live, snapshot) {
     const profiles = (snapshot && snapshot.profiles) || [];
@@ -41,15 +42,18 @@ export function useRemote({ name, live, exec, snapshot }) {
     }, [want, on]);
 
     const shown = want === null ? on : want;
-    const contour = remoteContour(live, snapshot);
-    const why = contour
+    // A session on a token has no bridge at all, so which account one would
+    // open in is no question for it.
+    const bridge = liveBridgeless(live, snapshot);
+    const contour = bridge ? "" : remoteContour(live, snapshot);
+    const why = bridge || (contour
         ? `Remote Control of this session would open in the claude.ai account of contour ${contour}, `
             + "not the one the Claude app is signed into"
-        : knows(exec, "session.remote") ? "" : whyNot(exec, "session.remote");
+        : knows(exec, "session.remote") ? "" : whyNot(exec, "session.remote"));
     const off = Boolean(why) || want !== null;
     const press = async () => {
         const result = await run("session.remote", name, { on: !shown });
         if (result && result.ok) setWant(!shown);
     };
-    return { shown, contour, why, off, press };
+    return { shown, contour, bridge, why, off, press };
 }

@@ -302,6 +302,8 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		return accountHome(ctx, req)
 	case action.AccountLogin:
 		return e.accountLogin(ctx, req)
+	case action.AccountToken, action.AccountUntoken:
+		return accountToken(req)
 	case action.TermStart:
 		return e.termStart(ctx, req.Target, req.Place, req.TermCommand)
 	case action.TermPeek:

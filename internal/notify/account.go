@@ -27,6 +27,23 @@ func GuardMessage(contour, account, detached string, returned, kept []string) Me
 	}
 }
 
+// TokenMessage says a session the panel was to start again stands where it
+// is: the account it starts on runs on its token, and the host has no token of
+// it to start on. It starts on nothing else — the sign-in of the account's
+// home is another account — so the person puts the token, and the next
+// restart goes on. One push stands per session, the later replacing the
+// earlier on the phone.
+func TokenMessage(session, reason string) Message {
+	return Message{
+		Title:    "A session stands: no token for its account",
+		Body:     fmt.Sprintf("%s was not restarted and runs on as it was: %s", session, reason),
+		Tag:      "account:token:" + session,
+		Session:  session,
+		Kind:     KindAccount,
+		Severity: Warning,
+	}
+}
+
 // namesOf lists the entries a push names, the first few of them.
 func namesOf(names []string) string {
 	const shown = 5

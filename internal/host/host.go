@@ -24,7 +24,10 @@ type state struct {
 	// SignIns say whether the home of every account of a working contour is
 	// signed in, by the names of the home.
 	SignIns json.RawMessage `json:"signIns"`
-	Models  json.RawMessage `json:"models"`
+	// TokenSignIns say how the last probe on the token of every claude
+	// account on its token went, by the print of the token it was given.
+	TokenSignIns json.RawMessage `json:"tokenSignIns"`
+	Models       json.RawMessage `json:"models"`
 	// CodexReleases are the releases of codex the daemons of the homes run,
 	// for the push that says one moved past the release its protocol was
 	// checked against.
@@ -104,6 +107,7 @@ func (h *Reader) JSON() ([]byte, error) {
 		"probes":         st.Probes,
 		"profiles":       st.Profiles,
 		"signIns":        st.SignIns,
+		"tokenSignIns":   st.TokenSignIns,
 		"models":         st.Models,
 		"codexReleases":  st.CodexReleases,
 		"programs":       st.Programs,

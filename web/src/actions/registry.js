@@ -1263,6 +1263,63 @@ export const ACTIONS = {
             path: (target, params) => `/api/accounts/${params.id}/login`,
         },
     },
+    // The token a claude account runs on: the service hands it to the host,
+    // which keeps it, and the map keeps its print and its term.
+    "account.puttoken": {
+        title: (target, params) => (params.first ? `Run account "${target}" on a token?`
+            : params.replace ? `Replace the token of account "${target}"?` : `Put the token of account "${target}"?`),
+        effect: (params) => (params.first
+            ? "New, resumed and restarted sessions of the account start on the token, with no Remote Control or connectors of claude.ai. "
+            : "New, resumed and restarted sessions start on this token; live ones keep the one they started on. ")
+            + "The host keeps the token in a file only you read; the panel keeps its print and its term.",
+        done: (target) => `The token of "${target}" is put`,
+        ok: (params) => (params.first ? "Run on it" : params.replace ? "Replace" : "Put"),
+        journaled: false,
+        send: {
+            verb: "PUT",
+            path: (target, params) => `/api/accounts/${params.id}/token`,
+            body: (target, params) => (params.until ? { token: params.token, until: params.until } : { token: params.token }),
+        },
+    },
+    "account.tokenuntil": {
+        title: (target) => `Change the term of the token of account "${target}"?`,
+        effect: "The map keeps the new term and warns by it; the token itself stays as it is.",
+        done: (target) => `The term of the token of "${target}" saved`,
+        ok: "Save",
+        instant: true,
+        journaled: false,
+        send: {
+            verb: "PATCH",
+            path: (target, params) => `/api/accounts/${params.id}`,
+            body: (target, params) => ({ tokenUntil: params.until }),
+        },
+    },
+    "account.droptoken": {
+        title: (target) => `Take the token of account "${target}" off?`,
+        effect: "The token leaves the host. The account stays on a token: its new, resumed and restarted sessions do not start "
+            + "until another is put, rather than start on the sign-in of its home. Live sessions keep running.",
+        done: (target) => `The token of "${target}" is off`,
+        ok: "Take off",
+        danger: true,
+        journaled: false,
+        send: {
+            verb: "DELETE",
+            path: (target, params) => `/api/accounts/${params.id}/token`,
+        },
+    },
+    "account.tohome": {
+        title: (target) => `Run account "${target}" on the sign-in of its home?`,
+        effect: "The token leaves the host. New, resumed and restarted sessions start on the sign-in its home holds, "
+            + "and Sign in on its card signs it in where it holds none. Live sessions keep the token they started on.",
+        done: (target) => `"${target}" runs on the sign-in of its home`,
+        ok: "Go back",
+        journaled: false,
+        send: {
+            verb: "PATCH",
+            path: (target, params) => `/api/accounts/${params.id}`,
+            body: () => ({ auth: "home" }),
+        },
+    },
     "account.remove": {
         title: (target) => `Delete account "${target}"?`,
         effect: (params) => "The account leaves the map"
@@ -1363,6 +1420,8 @@ const NAMES = {
     "account.drop": "Let the home of an account go",
     "account.guard": "Guard the home of an account",
     "account.login": "Sign an account in",
+    "account.token": "Put the token of an account",
+    "account.untoken": "Take the token of an account off",
     "project.pause": "Pause sessions",
     "observer.start": "Start an observer",
     "alarm.set": "Set an alarm",

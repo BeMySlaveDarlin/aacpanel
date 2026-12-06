@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/heavy"
 	"aacpanel/internal/question"
 	"aacpanel/internal/sessionintent"
@@ -36,6 +37,10 @@ const (
 	TermNotFound     = "term_not_found"
 	SessionNotFound  = "session_not_found"
 	SessionAmbiguous = "session_ambiguous"
+	// NoToken refuses a start on an account that runs on its token while
+	// the host has no token of it to read: the session stands rather than
+	// start on the sign-in of its home.
+	NoToken = "no_token"
 )
 
 // Response is what came out.
@@ -120,6 +125,8 @@ func Failed(id string, err error, took time.Duration) Response {
 		resp.Code = SessionNotFound
 	case errors.Is(err, ErrSessionAmbiguous):
 		resp.Code = SessionAmbiguous
+	case errors.Is(err, accounttoken.ErrMissing):
+		resp.Code = NoToken
 	}
 	return resp
 }
