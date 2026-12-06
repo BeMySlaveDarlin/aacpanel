@@ -174,20 +174,59 @@ func (in *Install) contourListed(dir string) (agent, registry string) {
 	if slices.Contains(homeList(host[contours.HomeEnv], home), dir) {
 		agent = "claude"
 	}
-	if reg := host[contours.RegistryEnv]; reg != "" {
-		reg = Expand(reg, home)
-		if raw, err := in.M.ReadFile(reg); err == nil {
-			for _, c := range contours.ParseRegistry(raw, home) {
-				if filepath.Clean(c.Config) == dir {
-					agent, registry = "claude", reg
-				}
-			}
+	reg, listed := in.registered(host)
+	for _, c := range listed {
+		if filepath.Clean(c.Config) == dir {
+			agent, registry = "claude", reg
 		}
 	}
 	if agent == "" && slices.Contains(homeList(host[contours.CodexHomesEnv], home), dir) {
 		agent = "codex"
 	}
 	return agent, registry
+}
+
+// registered is the wrapper's registry host.env names, and the contours it
+// lists; nothing without one.
+func (in *Install) registered(host map[string]string) (string, []contours.Contour) {
+	reg := host[contours.RegistryEnv]
+	if reg == "" {
+		return "", nil
+	}
+	reg = Expand(reg, in.home())
+	raw, err := in.M.ReadFile(reg)
+	if err != nil {
+		return reg, nil
+	}
+	return reg, contours.ParseRegistry(raw, in.home())
+}
+
+// codexPair is the map's contour a codex home of the name pairs with, the way
+// the host pairs them: the contour whose claude home the registry names so —
+// its directory's name where the registry does not list it — else the one
+// whose claude home the installer would name so. A contour renamed on the map
+// keeps its codex home this way, as it keeps its claude home by the directory.
+func (in *Install) codexPair(v mapView, name string) *mapContour {
+	raw, _ := in.M.ReadFile(in.hostEnvPath())
+	_, listed := in.registered(hostcfg.Parse(raw))
+	home := in.home()
+	account := func(dir string) string {
+		for _, c := range listed {
+			if filepath.Clean(c.Config) == filepath.Clean(dir) {
+				return c.Profile
+			}
+		}
+		return strings.TrimLeft(filepath.Base(dir), ".")
+	}
+	suggested := func(dir string) string { return contours.SuggestedName(dir, home) }
+	for _, nameOf := range []func(string) string{account, suggested} {
+		for i, p := range v.Profiles {
+			if p.ConfigDir != "" && nameOf(Expand(p.ConfigDir, home)) == name {
+				return &v.Profiles[i]
+			}
+		}
+	}
+	return nil
 }
 
 // homeList is a list of homes of host.env, each as a path.
@@ -203,8 +242,9 @@ func homeList(list, home string) []string {
 
 // contourName names the contour the home moves into: the map's contour of
 // it when the panel answers — claude's by its directory, codex's by the name
-// the installer puts a codex home on the map under — else that name, the one
-// the installer gives the home. A move that is on record keeps its own.
+// the installer puts a codex home on the map under, else by the claude home it
+// pairs with — else that name, the one the installer gives the home. A move
+// that is on record keeps its own.
 func (in *Install) contourName(r *Run, c *contourMove) error {
 	if c.Contour != "" {
 		return nil
@@ -221,6 +261,10 @@ func (in *Install) contourName(r *Run, c *contourMove) error {
 			name, named = p.Name, "the map"
 		case c.Agent == "codex" && v.named(name) != nil:
 			named = "the map"
+		case c.Agent == "codex":
+			if p := in.codexPair(v, name); p != nil {
+				name, named = p.Name, "the map"
+			}
 		}
 	}
 	if err := contourhome.Name(name); err != nil {

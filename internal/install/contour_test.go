@@ -577,6 +577,64 @@ func TestContourApplyMovesCodexsHome(t *testing.T) {
 	}
 }
 
+// A contour renamed on the map keeps its codex home: the home goes under the
+// map's contour its claude home stands for, paired the way the host pairs
+// them — by the name the registry gives the claude home, else by the name the
+// installer would give it — and the account of codex goes on that contour.
+func TestContourMovesCodexUnderTheMapsContourOfItsClaudeHome(t *testing.T) {
+	const renamed = "Office"
+	t.Run("apply", func(t *testing.T) {
+		g := newContourRig(t)
+		g.panel.view.Profiles[1].Name = renamed
+		g.r.Yes = true
+		if said, err := g.contour("apply", g.codex); err != nil {
+			t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+		}
+		a, err := contourhome.Of(g.root, renamed, "codex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if to, err := os.Readlink(g.codex); err != nil || to != a.Account(renamed) {
+			t.Errorf("the codex home is %q, %v; want a link to %s", to, err, a.Account(renamed))
+		}
+		want := []string{`POST /api/profiles/2/accounts {"agent":"codex","name":"` + renamed + `"}`,
+			`PUT /api/profiles/2/bindings/codex {"account":101}`}
+		if got := g.panel.changes(); !slices.Equal(got, want) {
+			t.Errorf("the map was asked %q, want %q", got, want)
+		}
+	})
+	t.Run("by the registry's name", func(t *testing.T) {
+		g := newContourRig(t)
+		g.panel.view.Profiles[1].Name = renamed
+		biz := filepath.Join(g.home, ".codex-profiles", "biz")
+		if err := os.Rename(g.codex, biz); err != nil {
+			t.Fatal(err)
+		}
+		g.write(g.registry, "biz|/home/u/work|~/.claude-work|-\n", 0o644)
+		g.write(g.hostEnv, strings.Replace(g.hostWas, g.codex, biz, 1), 0o644)
+		g.plansCodexOf(biz, renamed)
+	})
+	t.Run("by the installer's name", func(t *testing.T) {
+		g := newContourRig(t)
+		g.panel.view.Profiles[1].Name = renamed
+		g.write(g.hostEnv, strings.Replace(g.hostWas, "AACP_CLAUDE_REGISTRY=~/.claude-profiles/registry\n", "", 1), 0o644)
+		g.plansCodexOf(g.codex, renamed)
+	})
+}
+
+// plansCodexOf checks that the plan of the codex home at dir moves it into
+// the map's contour of the name.
+func (g *contourRig) plansCodexOf(dir, contour string) {
+	g.t.Helper()
+	said, err := g.contour("plan", dir)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	if all := strings.Join(said, "\n"); !strings.Contains(all, "codex of contour "+contour+" (the map)") {
+		g.t.Errorf("the plan of %s says:\n%s", dir, all)
+	}
+}
+
 // codex keys the trust of a hook by the path it reads hooks.json at, and a
 // start by hand or a wrapper still reads the hooks of a moved home at its old
 // place: the move trusts them there as shared/ holds them after it, and an
