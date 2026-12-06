@@ -139,7 +139,7 @@ def codex_account_limits(contour, account):
 
 
 def codex_releases():
-    """Returns the release of codex the daemon of each contour ran at its last handshake with an executor.
+    """Returns the release of codex the daemon of each codex home ran at its last handshake with an executor.
 
     Each beside the release the protocol was last checked against, which the
     executor knows from the reference it was built with: the service says
@@ -150,7 +150,18 @@ def codex_releases():
     """
     if not contours.served("codex"):
         return []
-    return by_contour(os.path.join(kept_dir(), "codex-release"))
+    root = os.path.join(kept_dir(), "codex-release")
+    out = by_contour(root)
+    # The daemon of the home of an account of a working contour keeps its
+    # file beneath the contour's directory, by the account's name.
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return out
+    for name in names:
+        if named(name) and os.path.isdir(os.path.join(root, name)):
+            out += by_contour(os.path.join(root, name))
+    return out
 
 
 def by_contour(root):
@@ -352,10 +363,10 @@ def queue(sid):
         if not isinstance(messages, list):
             return None
         return {"messages": messages, "withdrawn": withdrawn(sid)}
-    contour = data.get("contour")
-    if not named(contour):
+    home = codex_home_name(data.get("contour"), data.get("codexHome"))
+    if home is None:
         return None
-    path = os.path.join(stream_dir(), "codex-outbox", contour, sid + ".json")
+    path = os.path.join(stream_dir(), "codex-outbox", *home.split("/"), sid + ".json")
     try:
         with open(path, encoding="utf-8") as f:
             outbox = json.load(f)
@@ -375,6 +386,28 @@ def queue(sid):
         messages.append({"messageId": row.get("id") or "", "text": text,
                          "since": row.get("since") or "", "images": images})
     return {"messages": messages, "withdrawn": []}
+
+
+def codex_home_name(contour, home):
+    """Returns the name the executor keeps what it holds of a codex home by, or None for a contour that names no file.
+
+    It is the contour, and for the home of an account of a working contour the
+    account after it: a contour holds several of those, a daemon runs in each
+    (internal/contours, CodexHome.Name). The home of an account is told by its
+    place under the panel's root, where the executor builds it from the names;
+    a directory the host lists stands under its contour wherever it lies.
+    """
+    if not named(contour):
+        return None
+    if not isinstance(home, str) or not os.path.isabs(home) or paths.layout() != 1:
+        return contour
+    home = os.path.normpath(home)
+    parts = os.path.relpath(home, os.path.join(paths.root(), contours.CONTOURS)).split(os.sep)
+    if len(parts) != 4 or parts[0] != contour or parts[1:3] != ["codex", "accounts"] or not contours.plain(parts[3]):
+        return contour
+    if any(os.path.normpath(d) == home for _, d in contours.listed_codex_homes()):
+        return contour
+    return contour + "/" + parts[3]
 
 
 def withdrawn(sid):

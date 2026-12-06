@@ -13,8 +13,11 @@ import test_barrier  # noqa: E402,F401
 import agent  # noqa: E402
 import archive  # noqa: E402
 import chat  # noqa: E402
+import codex_archive  # noqa: E402
 import contours  # noqa: E402
+import held  # noqa: E402
 import sesstate  # noqa: E402
+import usage_link  # noqa: E402
 
 UUID_A = "11111111-1111-1111-1111-111111111111"
 UUID_B = "22222222-2222-2222-2222-222222222222"
@@ -859,6 +862,153 @@ class AccountHomes(unittest.TestCase):
                 files = [d for _, d, data in agent.session_files() if data["sessionId"] == UUID_B]
                 self.assertEqual(files, [old])
                 self.assertEqual(agent.session_profiles().get(UUID_B, (None, None))[1], one)
+
+
+class MovedHomes(unittest.TestCase):
+    """A home of claude moved into a working contour the map calls Office, which the registry calls office."""
+
+    def setUp(self):
+        Contours.setUp(self)
+        self.panel = os.path.join(self.root, "root")
+        self.agent_dir = os.path.join(self.panel, "contours", "Office", "claude")
+        self.account = os.path.join(self.agent_dir, "accounts", "office")
+        self.old = os.path.join(self.root, ".claude-office")
+        self.codex = os.path.join(self.root, ".codex-profiles", "office")
+        self.run_dir = os.path.join(self.root, "run")
+        for d in (self.account, os.path.join(self.agent_dir, "shared", "projects"), os.path.join(self.root, ".claude-kept"),
+                  self.codex):
+            os.makedirs(d, exist_ok=True)
+        os.symlink(os.path.join(self.agent_dir, "shared", "projects"), os.path.join(self.account, "projects"))
+        os.symlink(self.account, self.old)
+        with open(os.path.join(self.panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+        environment = patch.dict(os.environ, {
+            "AACP_ROOT": self.panel, "XDG_RUNTIME_DIR": self.run_dir,
+            contours.CODEX_ENV: os.pathsep.join([os.path.join(self.root, ".codex"), self.codex])})
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop(contours.HOME_ENV, None)
+
+    def listed(self, *rows):
+        with open(self.reg, "w", encoding="utf-8") as f:
+            for name, conf in rows:
+                f.write("%s | * | %s | -\n" % (name, conf))
+
+    def test_a_moved_home_is_named_as_the_executor_names_it(self):
+        fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "internal", "contours",
+                               "testdata", "moved.json")
+        with open(fixture, encoding="utf-8") as f:
+            cases = json.load(f)
+        self.assertTrue(cases, "the shared cases are empty: the test checks nothing")
+
+        def at(path):
+            return path.replace("{home}", self.root).replace("{root}", self.panel)
+        for case in cases:
+            with self.subTest(case["name"]):
+                self.listed(*[(name, at(conf)) for name, conf in case["registry"]])
+                self.assertEqual(contours.profiles(), [(name, at(d)) for name, d in case["contours"]])
+                self.assertEqual(contours.listed_codex_homes(), [(name, at(d)) for name, d in case["codexHomes"]])
+
+    def test_the_contour_of_a_moved_home_reads_as_one_while_the_registry_names_it(self):
+        """The conversations, the codex home New offers and the archive of codex threads of the contour stand under
+        the map's name, as the executor's link of the codex home does, while the registry names the moved home at
+        its old place or at the home of its account."""
+        for listed in (self.old, self.account):
+            with self.subTest(listed=listed):
+                self.listed(("office", listed))
+                self.assertIn(("Office", listed, os.path.join(listed, "projects")), contours.walked("projects"))
+                by = {p["name"]: p for p in contours.described()}
+                self.assertNotIn("office", by)
+                self.assertEqual(by["Office"].get("codexHome"), self.codex)
+                self.assertEqual(archive._named(self.old), "Office")
+                self.assertEqual(codex_archive.homes({archive._named(self.old)}), [("Office", self.codex)])
+                self.assertEqual(agent.ctx._account("Office"), listed)
+
+    def test_what_the_executor_keeps_of_a_codex_home_is_read_by_its_name(self):
+        """After the codex home of Office moved into the home of its account office, the executor keeps the queue of
+        a thread and the release of the daemon by the name Office/office, and the collector reads them there; the
+        names are those the executor gives the same homes (internal/contours, testdata/codex-names.json)."""
+        fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "internal", "contours",
+                               "testdata", "codex-names.json")
+        with open(fixture, encoding="utf-8") as f:
+            names = json.load(f)
+
+        def at(path):
+            return path.replace("{home}", self.root).replace("{root}", self.panel)
+        account = os.path.join(self.panel, "contours", "Office", "codex", "accounts", "office")
+        os.makedirs(account)
+        os.rmdir(self.codex)
+        os.symlink(account, self.codex)
+        self.listed(*[(name, at(conf)) for name, conf in names["registry"]])
+        state = os.path.join(self.root, "state")
+        environment = patch.dict(os.environ, {contours.CODEX_ENV: os.pathsep.join(at(d) for d in names["listed"]),
+                                              "XDG_STATE_HOME": state})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.assertTrue(names["homes"], "the shared cases are empty: the test checks nothing")
+        releases = []
+        for i, home in enumerate(names["homes"]):
+            with self.subTest(home=home["name"]):
+                sid = "019a0000-0000-7000-8000-%012d" % i
+                self.assertEqual(held.codex_home_name(home["contour"], at(home["dir"])), home["name"])
+                os.makedirs(held.stream_dir(), exist_ok=True)
+                with open(os.path.join(held.stream_dir(), sid + ".json"), "w", encoding="utf-8") as f:
+                    json.dump({"sessionId": sid, "agent": "codex", "holder": os.getpid(), "contour": home["contour"],
+                               "codexHome": at(home["dir"])}, f)
+                outbox = os.path.join(held.stream_dir(), "codex-outbox", *home["name"].split("/"))
+                os.makedirs(outbox, exist_ok=True)
+                with open(os.path.join(outbox, sid + ".json"), "w", encoding="utf-8") as f:
+                    json.dump({"queue": [{"id": "m1", "text": "the next task", "since": "2026-01-01T00:00:00Z"}]}, f)
+                self.assertEqual([m["text"] for m in held.queue(sid)["messages"]], ["the next task"])
+                release = os.path.join(held.kept_dir(), "codex-release", *home["name"].split("/")) + ".json"
+                os.makedirs(os.path.dirname(release), exist_ok=True)
+                body = {"at": 1, "contour": home["contour"], "codexHome": at(home["dir"]), "release": "0.163.0",
+                        "reference": "0.162.1"}
+                with open(release, "w", encoding="utf-8") as f:
+                    json.dump(body, f)
+                releases.append(body)
+        self.assertCountEqual(held.codex_releases(), releases)
+
+    def test_the_usage_of_a_moved_home_is_renamed_to_its_contour(self):
+        """The list of transcripts carries the rename of the registry's name of a moved home to its working contour,
+        which the service puts the sessions collected before the move under; a home the registry lists under the
+        map's name, or one the host keeps, is renamed to nothing."""
+        for listed in (self.old, self.account):
+            with self.subTest(listed=listed):
+                self.listed(("office", listed))
+                self.assertEqual(contours.renamed(), [("office", "Office")])
+                replies = list(usage_link.answer({"op": "list"}))
+                self.assertIn({"renamed": {"from": "office", "to": "Office"}}, replies)
+                self.assertEqual(replies[-1], {"renamed": {"from": "office", "to": "Office"}})
+        for rows in ([("Office", self.old)], [("office", os.path.join(self.root, ".claude-kept"))],
+                     [("office", self.old), ("office", os.path.join(self.root, ".claude-kept"))]):
+            with self.subTest(rows=rows):
+                self.listed(*rows)
+                self.assertEqual(contours.renamed(), [])
+                self.assertNotIn("renamed", [k for reply in usage_link.answer({"op": "list"}) for k in reply])
+
+    def test_the_limits_of_a_moved_home_are_its_accounts_once(self):
+        """The snapshot of the account is read once, on the row of the account, and the limits of the contour's
+        codex home go on the row of the contour, which the map knows by the old place."""
+        now = int(time.time())
+        with open(os.path.join(self.account, "rate-limits.json"), "w", encoding="utf-8") as f:
+            json.dump({"at": now, "fiveHour": {"pct": 30}, "sevenDay": {"pct": 40}}, f)
+        with open(os.path.join(self.home, "rate-limits.json"), "w", encoding="utf-8") as f:
+            json.dump({"at": now, "fiveHour": {"pct": 1}, "sevenDay": {"pct": 2}}, f)
+        codex_limits = os.path.join(self.run_dir, "aacpanel-stream", "codex-limits")
+        os.makedirs(codex_limits)
+        with open(os.path.join(codex_limits, "Office.json"), "w", encoding="utf-8") as f:
+            json.dump({"at": now, "contour": "Office", "codexHome": self.codex, "plan": "pro",
+                       "primary": {"usedPercent": 9, "windowDurationMins": 300, "resetsAt": None}}, f)
+        for listed in (self.old, self.account):
+            with self.subTest(listed=listed):
+                self.listed(("office", listed))
+                got = agent.limits()
+                rows = [(r["profile"], r.get("configDir"), r.get("fiveHour", {}).get("pct"), "codex" in r)
+                        for r in got["contours"]]
+                self.assertEqual(rows, [("personal", self.home, 1, False), ("Office", listed, None, True)])
+                self.assertEqual([(r["profile"], r["account"], r["fiveHour"]["pct"]) for r in got["accounts"]],
+                                 [("Office", "office", 30)])
 
 
 class ChosenAgents(unittest.TestCase):

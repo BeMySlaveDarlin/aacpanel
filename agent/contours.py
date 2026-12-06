@@ -155,7 +155,7 @@ def codex_contour(home):
     in or leads into, else the one it is listed under, else the name a listed
     home of that directory would have."""
     home = os.path.normpath(home)
-    working = _working_of(home)
+    working = working_of(home)
     if working:
         return working
     for contour, listed in listed_codex_homes():
@@ -203,8 +203,10 @@ def claude_account(pid, start):
     if not isinstance(owner, str) or not owner.strip():
         return None
     account = {"profile": owner}
-    for name, config_dir in profiles():
-        if name == owner:
+    # The wrapper names the owner as its registry does, which a home moved
+    # into a working contour outlives.
+    for name, config_dir, _, _ in _listed_rows():
+        if name == owner and os.path.isdir(config_dir):
             account["configDir"] = config_dir
             break
     return account
@@ -391,7 +393,7 @@ def working_contour(path):
     return _contour_under(os.path.join(paths.root(), CONTOURS), os.path.normpath(path))
 
 
-def _working_of(path):
+def working_of(path):
     """Returns the working contour a path lies in or leads into, or None.
 
     The old place of a home moved into a working contour is a link to the
@@ -436,7 +438,7 @@ def contour_of(config_dir):
     if not config_dir or not config_dir.strip():
         return PERSONAL
     d = os.path.normpath(os.path.expanduser(config_dir.strip()))
-    working = _working_of(d)
+    working = working_of(d)
     if working:
         return working
     for name, listed, _ in _rows():
@@ -472,6 +474,37 @@ def _rows():
 def _routed_rows():
     """Returns the contours with the registry's word on each: the directory
     prefix it routes by, or None for one the registry does not hold.
+
+    A home moved into a working contour, listed at its old place or at the
+    home of its account, stands under the name of its working contour, as the
+    executor names it (internal/contours, ContourOf): what the registry calls
+    it is the name of before the move, and under it the collector and the
+    executor would tell one contour as two."""
+    return [(working_of(d) or name, d, token, prefix) for name, d, token, prefix in _listed_rows()]
+
+
+def renamed():
+    """Returns the names the host's registry gives homes moved into a working contour, each with the contour's name.
+
+    The collector names such a home by its working contour, and what it
+    collected of the home before the move stands under the registry's name:
+    the service renames it by these pairs, so the usage of one contour is not
+    shown as two. A name the registry gives a home it keeps as well, or homes
+    of two working contours, is renamed to nothing: its sessions are not all
+    the one contour's.
+    """
+    working, kept = {}, set()
+    for name, d, _, _ in _listed_rows():
+        contour = working_of(d)
+        if not contour:
+            kept.add(name)
+        elif contour != name:
+            working.setdefault(name, set()).add(contour)
+    return [(name, next(iter(to))) for name, to in working.items() if len(to) == 1 and name not in kept]
+
+
+def _listed_rows():
+    """Returns the contours as the host lists them, each under the name its registry gives it.
 
     A host that does not serve claude has no claude contour, ~/.claude
     included, which is otherwise there by default."""

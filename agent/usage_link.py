@@ -184,6 +184,8 @@ def answer(request):
         try:
             for item in listing():
                 yield {"file": item}
+            for was, name in contours.renamed():
+                yield {"renamed": {"from": was, "to": name}}
         except OSError as e:
             yield {"error": f"the transcript list was not built: {e}"}
         except (ImportError, AttributeError) as e:

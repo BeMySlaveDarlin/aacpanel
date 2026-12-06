@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"maps"
 	"math"
 	"testing"
 	"time"
@@ -538,6 +539,47 @@ func TestUsageScanMarksMissingPG(t *testing.T) {
 	}
 	if !points["/t/gone.jsonl"].MissingAt.IsZero() {
 		t.Error("the file that came back is still marked as missing")
+	}
+}
+
+// A home moved into a working contour was collected under the name the host's
+// registry gives it, office, and is collected under the contour's, Office,
+// since: the sessions of before go under Office in one statement, a session
+// of another contour stays where it is, and the rename asked again moves
+// nothing.
+func TestUsageRenamesTheContourOfAMovedHomePG(t *testing.T) {
+	ctx, s, pool := usageStore(t)
+	const before, after, other = "6a0f1e2c-0000-4000-8000-0000000000e1", "6a0f1e2c-0000-4000-8000-0000000000e2",
+		"6a0f1e2c-0000-4000-8000-0000000000e3"
+	for _, row := range [][2]string{{before, "office"}, {after, "Office"}, {other, "personal"}} {
+		if err := s.WriteUsageFile(ctx, UsageFile{Session: UsageSession{SessionID: row[0], Contour: row[1]},
+			Scan: UsageScanPoint{Path: "/t/renamed-" + row[0] + ".jsonl", Contour: row[1], Size: 1, Offset: 1}}); err != nil {
+			t.Fatalf("writing: %v", err)
+		}
+	}
+	rename := []UsageRename{{From: "office", To: "Office"}}
+	if n, err := s.RenameUsageContours(ctx, rename); err != nil || n != 1 {
+		t.Fatalf("the rename moved %d sessions, %v: the one of before the move was meant", n, err)
+	}
+	if n, err := s.RenameUsageContours(ctx, rename); err != nil || n != 0 {
+		t.Errorf("the rename asked again moved %d sessions, %v", n, err)
+	}
+	rows, err := pool.Query(ctx, `SELECT session_id::text, contour FROM usage_sessions WHERE session_id = ANY($1::uuid[])`,
+		[]string{before, after, other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var id, contour string
+		if err := rows.Scan(&id, &contour); err != nil {
+			t.Fatal(err)
+		}
+		got[id] = contour
+	}
+	if want := map[string]string{before: "Office", after: "Office", other: "personal"}; !maps.Equal(got, want) {
+		t.Errorf("the sessions stand under %v, %v was meant", got, want)
 	}
 }
 

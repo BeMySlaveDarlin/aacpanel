@@ -362,6 +362,39 @@ func (s *Store) MarkUsageScanMissing(ctx context.Context, paths []string) (int, 
 	return int(tag.RowsAffected()), nil
 }
 
+// UsageRename is a contour whose sessions were collected under another name:
+// the name the host's registry gives a home moved into a working contour,
+// which the collector names it by since.
+type UsageRename struct {
+	From, To string
+}
+
+// RenameUsageContours puts the sessions collected under each old name under
+// the contour's name, in one statement, and says how many it moved. A session
+// already under its name, or under any other, stays as it is, so the same
+// renames asked again move nothing.
+func (s *Store) RenameUsageContours(ctx context.Context, renames []UsageRename) (int, error) {
+	if len(renames) == 0 {
+		return 0, nil
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return 0, err
+	}
+	from, to := make([]string, len(renames)), make([]string, len(renames))
+	for i, r := range renames {
+		from[i], to[i] = r.From, r.To
+	}
+	tag, err := pool.Exec(ctx, `
+		UPDATE usage_sessions s SET contour = r.name
+		  FROM unnest($1::text[], $2::text[]) AS r(was, name)
+		 WHERE s.contour = r.was AND r.was <> r.name`, from, to)
+	if err != nil {
+		return 0, fmt.Errorf("renamed usage contours: %w", Unavailable(err))
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func nullTime(t time.Time) *time.Time {
 	if t.IsZero() {
 		return nil

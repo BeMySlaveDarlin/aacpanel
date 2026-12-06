@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"aacpanel/internal/accounttoken"
+	"aacpanel/internal/contourhome"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/stream"
@@ -74,7 +75,12 @@ func RenewLimits(ctx context.Context, now time.Time, every time.Duration) []stri
 		return err
 	}
 	for _, c := range registry.Load() {
-		if c.Config == "" || fresh(c.Config, now, every) {
+		// A home moved into a working contour that the registry names still,
+		// at its old place or at the home of an account, is the home of an
+		// account and is probed as one below. Probed here too, through the
+		// wrapper, it would renew the account's snapshot first, the account
+		// would wait as fresh, and the status of its token with it.
+		if _, moved := registry.WorkingOf(c.Config); c.Config == "" || moved || fresh(c.Config, now, every) {
 			continue
 		}
 		dir, err := probeDir(c.Prefix)
@@ -153,12 +159,17 @@ func fresh(config string, now time.Time, interval time.Duration) bool {
 // liveConfigs are the config directories the live sessions run with, each
 // session's own: the accounts of a working contour share one directory of
 // live sessions, and a session there runs on the account its own
-// CLAUDE_CONFIG_DIR names. A list that cannot be read has none live.
+// CLAUDE_CONFIG_DIR names. A session a wrapper starts at the old place of a
+// moved home runs on the account the link there leads to. A list that cannot
+// be read has none live.
 func liveConfigs() map[string]bool {
 	sessions, _ := allLiveSessions()
 	out := make(map[string]bool, len(sessions))
 	for _, s := range sessions {
 		out[filepath.Clean(s.Config)] = true
+		if home, ok := contourhome.HomeOf(s.Config); ok {
+			out[home] = true
+		}
 	}
 	return out
 }

@@ -25,10 +25,18 @@ def limits_paths():
 
 
 def limits_sources():
-    """Returns triples of contour name, its config directory and its snapshot path."""
+    """Returns triples of contour name, its config directory and its snapshot path.
+
+    A home moved into a working contour that the host lists still — at its
+    old place, a link to the home of an account, or at the home itself — is
+    no contour's snapshot: it is the account's, and the row of the account
+    carries it. Read under the contour too, it would show its windows twice
+    and push its limits twice.
+    """
     if agent.LIMITS_PATH:
         return [(contours.PERSONAL, contours.HOME, agent.LIMITS_PATH)]
-    return [(name, d, os.path.join(d, "rate-limits.json")) for name, d in contours.profiles()]
+    return [(name, d, os.path.join(d, "rate-limits.json")) for name, d in contours.profiles()
+            if not contours.working_of(d)]
 
 
 def _number(value):

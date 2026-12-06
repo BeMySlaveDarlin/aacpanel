@@ -41,6 +41,15 @@ type File struct {
 	First   string `json:"first"`
 }
 
+// Renamed is a contour the collector names otherwise than the sessions
+// collected before: the host's registry names a home moved into a working
+// contour as it did before the move, and the collector names it by the
+// working contour.
+type Renamed struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 // Task says what to do with one file: read on from a point, or reread it whole.
 type Task struct {
 	Path   string `json:"path"`
@@ -134,12 +143,13 @@ type Pong struct {
 }
 
 type line struct {
-	End    bool    `json:"end"`
-	Error  string  `json:"error"`
-	File   *File   `json:"file"`
-	Result *Result `json:"result"`
-	Pong   *bool   `json:"pong"`
-	Worker int     `json:"workers"`
+	End     bool     `json:"end"`
+	Error   string   `json:"error"`
+	File    *File    `json:"file"`
+	Renamed *Renamed `json:"renamed"`
+	Result  *Result  `json:"result"`
+	Pong    *bool    `json:"pong"`
+	Worker  int      `json:"workers"`
 }
 
 // Ping reports whether the agent answers and with how many parser processes.
@@ -154,19 +164,24 @@ func (c *Client) Ping(ctx context.Context) (Pong, error) {
 	return out, err
 }
 
-// List returns all transcripts of all contours with what is known from disk.
-func (c *Client) List(ctx context.Context) ([]File, error) {
+// List returns all transcripts of all contours with what is known from disk,
+// and the contours the collector names otherwise than before.
+func (c *Client) List(ctx context.Context) ([]File, []Renamed, error) {
 	var out []File
+	var renamed []Renamed
 	err := c.stream(ctx, map[string]any{"op": "list"}, func(l line) error {
 		if l.File != nil {
 			out = append(out, *l.File)
 		}
+		if l.Renamed != nil && l.Renamed.From != "" && l.Renamed.To != "" {
+			renamed = append(renamed, *l.Renamed)
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, renamed, nil
 }
 
 // Parse runs a parsing task and calls the handler for each file.

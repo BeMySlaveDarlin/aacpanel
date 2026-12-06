@@ -29,6 +29,7 @@ type Store interface {
 	UsageScanPoints(ctx context.Context) (map[string]store.UsageScanPoint, error)
 	MarkUsageScanMissing(ctx context.Context, paths []string) (int, error)
 	WriteUsageFile(ctx context.Context, f store.UsageFile) error
+	RenameUsageContours(ctx context.Context, renames []store.UsageRename) (int, error)
 }
 
 // State is what to show a person while a scan runs or does not.
@@ -97,7 +98,7 @@ func (s *Scanner) State() State {
 
 // Estimate returns the price of a scan without starting it.
 func (s *Scanner) Estimate(ctx context.Context) (Estimate, error) {
-	files, err := s.link.List(ctx)
+	files, _, err := s.link.List(ctx)
 	if err != nil {
 		return Estimate{}, err
 	}
@@ -159,9 +160,22 @@ func (s *Scanner) Run(ctx context.Context) error {
 }
 
 func (s *Scanner) run(ctx context.Context) error {
-	files, err := s.link.List(ctx)
+	files, renamed, err := s.link.List(ctx)
 	if err != nil {
 		return err
+	}
+	// The sessions of a home collected before it moved into a working
+	// contour stand under the name the host's registry gave it; the collector
+	// names it by the working contour since, and the screen would show the
+	// contour as two.
+	if len(renamed) > 0 {
+		renames := make([]store.UsageRename, len(renamed))
+		for i, r := range renamed {
+			renames[i] = store.UsageRename{From: r.From, To: r.To}
+		}
+		if _, err := s.db.RenameUsageContours(ctx, renames); err != nil {
+			return err
+		}
 	}
 	points, err := s.db.UsageScanPoints(ctx)
 	if err != nil {

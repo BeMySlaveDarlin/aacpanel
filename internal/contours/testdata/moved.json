@@ -1,0 +1,32 @@
+[
+  {
+    "name": "the registry names the old place of the home under the name of before the move",
+    "registry": [["office", "{home}/.claude-office"]],
+    "contours": [["personal", "{home}/.claude"], ["Office", "{home}/.claude-office"]],
+    "codexHomes": [["personal", "{home}/.codex"], ["Office", "{home}/.codex-profiles/office"]]
+  },
+  {
+    "name": "the registry names the home of the account under the name of before the move",
+    "registry": [["office", "{root}/contours/Office/claude/accounts/office"]],
+    "contours": [["personal", "{home}/.claude"], ["Office", "{root}/contours/Office/claude/accounts/office"]],
+    "codexHomes": [["personal", "{home}/.codex"], ["Office", "{home}/.codex-profiles/office"]]
+  },
+  {
+    "name": "the registry names the old place under the map's name",
+    "registry": [["Office", "{home}/.claude-office"]],
+    "contours": [["personal", "{home}/.claude"], ["Office", "{home}/.claude-office"]],
+    "codexHomes": [["personal", "{home}/.codex"], ["Office", "{home}/.codex-profiles/office"]]
+  },
+  {
+    "name": "the registry lists the moved home no more",
+    "registry": [],
+    "contours": [["personal", "{home}/.claude"]],
+    "codexHomes": [["personal", "{home}/.codex"], ["office", "{home}/.codex-profiles/office"]]
+  },
+  {
+    "name": "a home the host keeps is named as the registry names it",
+    "registry": [["office", "{home}/.claude-kept"]],
+    "contours": [["personal", "{home}/.claude"], ["office", "{home}/.claude-kept"]],
+    "codexHomes": [["personal", "{home}/.codex"], ["office", "{home}/.codex-profiles/office"]]
+  }
+]

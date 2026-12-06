@@ -17,7 +17,7 @@ func TestTruncatedStreamIsNotSuccess(t *testing.T) {
 	client := fakeAgent(t, func(c net.Conn) {
 		c.Write([]byte(`{"file":{"path":"/p/a.jsonl","contour":"home","size":10}}` + "\n"))
 	})
-	_, err := client.List(context.Background())
+	_, _, err := client.List(context.Background())
 	if err == nil {
 		t.Fatal("a truncated stream must be an error: without that half the work would pass for all of it")
 	}
@@ -31,7 +31,7 @@ func TestAgentRefusalReachesTheCaller(t *testing.T) {
 		c.Write([]byte(`{"error":"transcript parsing is not installed"}` + "\n"))
 		c.Write([]byte(`{"end":true}` + "\n"))
 	})
-	_, err := client.List(context.Background())
+	_, _, err := client.List(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "is not installed") {
 		t.Fatalf("the error is %v, expected the reason from the agent", err)
 	}
@@ -61,7 +61,7 @@ func TestWriteFailureStopsTheRound(t *testing.T) {
 func TestRealAgentDeliversNumbers(t *testing.T) {
 	client, _ := agentUsage(t)
 
-	files, err := client.List(context.Background())
+	files, _, err := client.List(context.Background())
 	if err != nil {
 		t.Fatalf("the listing: %v", err)
 	}

@@ -161,6 +161,70 @@ func TestTheLimitsOfAnAccountAreProbedOnItsHome(t *testing.T) {
 	}
 }
 
+// A home moved into a working contour that the wrapper's registry names still
+// — at its old place, a link to the home of the first account, or at that
+// home — is probed once, as the home of its account: probed over the wrapper
+// first, it would renew the account's snapshot and leave the account's own
+// probe, and the status of its token, waiting as fresh. A session a wrapper
+// started at the old place keeps the account to the interval of the contours.
+func TestAMovedHomeTheRegistryNamesIsProbedAsItsAccount(t *testing.T) {
+	root, _ := panelRoot(t, "1")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv(registry.HomeEnv, "")
+	t.Setenv(sessionsEnv, "")
+	agent := filepath.Join(root, "contours", "Office", "claude")
+	if err := os.MkdirAll(filepath.Join(agent, "shared", "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustExecute(t, &Executor{}, accountRequest(action.AccountMake, "Office", "claude", "office"))
+	account := filepath.Join(agent, "accounts", "office")
+	old := filepath.Join(home, ".claude-office")
+	if err := os.Symlink(account, old); err != nil {
+		t.Fatal(err)
+	}
+	procFS(t, fakeProc{pid: 4242, comm: "claude", start: "77", env: []string{"HOME=" + home, "CLAUDE_CONFIG_DIR=" + old}})
+	sessionFilesIn(t, filepath.Join(agent, "shared", "sessions"), fakeSession{pid: 4242, name: "site", start: "77", sid: senderSID})
+	ran := filepath.Join(t.TempDir(), "ran")
+	bin := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s %s\\n' \"$CLAUDE_CONFIG_DIR\" \"$PWD\" >> "+ran+"\nread -r line\n"+
+		`printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.25,"resetsAt":1790527800}}}}' '{"type":"result"}'`+
+		"\ncat > /dev/null\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(probeClaudeEnv, bin)
+	away, err := probeDir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := filepath.Join(home, "registry.conf")
+	t.Setenv(registry.RegistryEnv, reg)
+	now := time.Now()
+	for _, listed := range []string{old, account} {
+		if err := os.WriteFile(reg, []byte("office | "+home+" | "+listed+" | -\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		snap := filepath.Join(account, "rate-limits.json")
+		if err := os.WriteFile(snap, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(snap, now.Add(-5*time.Minute), now.Add(-5*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(ran)
+		if failed := RenewLimits(context.Background(), now, time.Minute); len(failed) != 0 {
+			t.Fatalf("the renewal under a registry naming %s failed: %q", listed, failed)
+		}
+		raw, _ := os.ReadFile(ran)
+		if got, want := strings.TrimSpace(string(raw)), account+" "+away; got != want {
+			t.Errorf("under a registry naming %s the probes ran as\n%s\nwant one, on the home of the account in %s", listed, got, away)
+		}
+	}
+}
+
 func TestTheIntervalOfTheProbeIsTheHosts(t *testing.T) {
 	t.Setenv(limitsEveryEnv, "")
 	if LimitsInterval() != time.Minute {

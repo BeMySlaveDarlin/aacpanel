@@ -1,0 +1,8 @@
+{
+  "registry": [["office", "{home}/.claude-office"]],
+  "listed": ["{home}/.codex"],
+  "homes": [
+    {"dir": "{home}/.codex", "contour": "personal", "name": "personal"},
+    {"dir": "{root}/contours/Office/codex/accounts/office", "contour": "Office", "name": "Office/office"}
+  ]
+}

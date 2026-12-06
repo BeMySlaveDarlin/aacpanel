@@ -223,11 +223,11 @@ func WorkingContour(dir string) (string, bool) {
 	return contourUnder(filepath.Join(paths.Root(), contourhome.Dir), filepath.Clean(dir))
 }
 
-// workingOf is the working contour a path lies in or leads into. The old
+// WorkingOf names the working contour a path lies in or leads into. The old
 // place of a home moved into a working contour is a link to the home of its
 // account, and a session started there runs on that account: named after the
 // link, it would be a contour the map does not have.
-func workingOf(dir string) (string, bool) {
+func WorkingOf(dir string) (string, bool) {
 	if contour, ok := WorkingContour(dir); ok {
 		return contour, true
 	}
@@ -414,7 +414,7 @@ func codexName(dir string) string {
 // its own.
 func CodexContour(dir string) string {
 	dir = filepath.Clean(dir)
-	if contour, ok := workingOf(dir); ok {
+	if contour, ok := WorkingOf(dir); ok {
 		return contour
 	}
 	for _, h := range listedCodexHomes() {
@@ -451,7 +451,7 @@ func ContourOf(configDir string) string {
 		return Personal
 	}
 	dir := filepath.Clean(expand(strings.TrimSpace(configDir), home))
-	if contour, ok := workingOf(dir); ok {
+	if contour, ok := WorkingOf(dir); ok {
 		return contour
 	}
 	for _, c := range fromRegistry(home) {

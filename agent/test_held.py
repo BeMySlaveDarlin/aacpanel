@@ -468,6 +468,17 @@ class CodexReleases(unittest.TestCase):
         os.environ[contours.AGENTS_ENV] = "claude"
         self.assertEqual(held.codex_releases(), [], "the file an executor kept before codex was taken off")
 
+    def test_the_release_of_the_home_of_an_account_is_read_beneath_its_contour(self):
+        listed = {"at": 1791548000, "contour": "Office", "codexHome": "/home/u/.codex-profiles/office",
+                  "release": "0.162.1", "reference": "0.162.1"}
+        account = dict(listed, codexHome="/home/u/.aacpanel/contours/Office/codex/accounts/office", release="0.163.0")
+        self.keep("Office.json", listed)
+        os.makedirs(os.path.join(self.dir, "Office"))
+        self.keep(os.path.join("Office", "office.json"), account)
+        os.makedirs(os.path.join(self.dir, ".hidden"))
+        self.keep(os.path.join(".hidden", "office.json"), account)
+        self.assertEqual(held.codex_releases(), [listed, account])
+
     def test_a_file_that_does_not_read_or_names_no_contour_is_passed_by(self):
         self.keep("broken.json", "{not json")
         self.keep("nobody.json", {"release": "0.163.0", "reference": "0.162.1"})
