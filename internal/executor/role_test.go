@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/checklist"
 	"aacpanel/internal/codex"
 	"aacpanel/internal/launcher"
 	"aacpanel/internal/mcp"
@@ -98,6 +99,32 @@ func TestARenamedSessionTakesItsRoleAlong(t *testing.T) {
 	}
 	if got := role.Read(role.Dir(), place, "demo"); got != nil {
 		t.Errorf("the old name kept the role %+v", got)
+	}
+}
+
+// Its checklist goes along too: the session reads it under the new name, and
+// the old name has none.
+func TestARenamedSessionTakesItsChecklistAlong(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	onTheStream(t, false)
+	e, _ := newTest(t, "")
+	place := sessionPlace(t, "demo")
+	session := mcp.Binding{Place: place, Name: "demo", SessionID: "5a0c7d1e-2b3f-4a5b-8c6d-7e8f9a0b1c2d", PID: 4242}
+	steps := []checklist.Item{{Text: "split the db", Status: checklist.Active}}
+	if _, err := checklist.Keep(checklist.Dir(), session, steps, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r := req(action.SessionRename, "demo")
+	r.Rename = "demo-pilot"
+	if _, err := e.Execute(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if got := checklist.Read(checklist.Dir(), place, "demo-pilot"); got == nil || len(got.Items) != 1 ||
+		got.Items[0].Text != "split the db" || got.Name != "demo-pilot" {
+		t.Errorf("the renamed session has the checklist %+v", got)
+	}
+	if got := checklist.Read(checklist.Dir(), place, "demo"); got != nil {
+		t.Errorf("the old name kept the checklist %+v", got)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/checklist"
 	"aacpanel/internal/role"
 	"aacpanel/internal/sessionintent"
 	"aacpanel/internal/stream"
@@ -40,12 +41,16 @@ func (e *Executor) sessionRename(ctx context.Context, target, name string) (stri
 		Fields: map[string]any{"title": name, "source": "host"}}); err != nil {
 		return "", err
 	}
-	// The role is kept by the name, so it follows the session to the new one.
+	// The role, the messages and the checklist are kept by the name, so they
+	// follow the session to the new one.
 	if err := role.Move(role.Dir(), placeOf(s), s.Name, name); err != nil {
 		return fmt.Sprintf("session %s is called %s now; its role stayed under the old name: %v", s.Name, name, err), nil
 	}
 	if err := sessionintent.Move(sessionintent.Dir(), placeOf(s), s.Name, name); err != nil {
 		return fmt.Sprintf("session %s is called %s now; its messages stayed under the old name: %v", s.Name, name, err), nil
+	}
+	if err := checklist.Move(checklist.Dir(), placeOf(s), s.Name, name); err != nil {
+		return fmt.Sprintf("session %s is called %s now; its checklist stayed under the old name: %v", s.Name, name, err), nil
 	}
 	return fmt.Sprintf("session %s is called %s now", s.Name, name), nil
 }
