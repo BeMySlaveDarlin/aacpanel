@@ -124,12 +124,16 @@ agent-import:
 # AACP_ASK_STORE and the brief store are unset: inherited, they would lead the
 # run into the real book and the real shelf. The contour variables are unset for
 # the same reason: a session the panel started carries the machine's contours.
+# The root of the install is an empty directory: the default one is the
+# machine's, and the homes of its moved contours would join every test's.
 agent-test:
 	@state=$$(mktemp -d "$${TMPDIR:-/var/tmp}/aacpanel-teststate.XXXXXX"); \
 	tmp=$$(mktemp -d "$${TMPDIR:-/var/tmp}/aacpanel-testtmp.XXXXXX"); \
 	trap 'rm -rf "$$state" "$$tmp"' EXIT; \
+	mkdir "$$tmp/root"; \
 	env -u AACP_ASK_STORE -u AACP_BRIEF_STORE -u AACP_BRIEF_DIR -u AACP_CLAUDE_HOME -u AACP_CLAUDE_REGISTRY \
-	AACP_STATE_DIR="$$state" AACP_TEST_TMPDIR="$$tmp" \
+	-u AACP_CODEX_HOMES \
+	AACP_STATE_DIR="$$state" AACP_TEST_TMPDIR="$$tmp" AACP_ROOT="$$tmp/root" \
 	python3 -m unittest discover -s agent -t agent -p 'test_*.py'
 
 # The same agent tests under the restrictions of the production unit: a read-only

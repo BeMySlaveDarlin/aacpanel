@@ -34,6 +34,10 @@ state=$(mktemp -d "${TMPDIR:-/var/tmp}/aacpanel-confined-state.XXXXXX") || exit 
 tmp=$(mktemp -d "${TMPDIR:-/var/tmp}/aacpanel-confined-tmp.XXXXXX") || exit 1
 trap 'chmod -R u+w "$state" "$tmp" 2>/dev/null; rm -rf "$state" "$tmp"' EXIT
 
+# The root of the install is an empty directory, as in agent-test: the default
+# one is the machine's.
+mkdir "$tmp/root" || exit 1
+
 args=()
 for rule in "${rules[@]}"; do
 	args+=(-p "$rule")
@@ -46,6 +50,7 @@ DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" \
 	-p "WorkingDirectory=$root" \
 	--setenv=AACP_STATE_DIR="$state" \
 	--setenv=AACP_TEST_TMPDIR="$tmp" \
+	--setenv=AACP_ROOT="$tmp/root" \
 	--setenv=AACP_TEST_CONFINED=1 \
 	--setenv=PYTHONDONTWRITEBYTECODE=1 \
 	python3 -m unittest discover -s agent -t agent -p 'test_*.py'
