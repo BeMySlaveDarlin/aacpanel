@@ -39,17 +39,32 @@ def config_key(config_dir):
     account's: the home of an account of a working contour,
     <...>/contours/<contour>/<agent>/accounts/<account>, is named by the
     shared/ of its agent, so the sessions of the accounts of a contour in one
-    directory see one another's. The form is a key and is not opened. The
-    executor names places by the same rule (mcp.Place.Clean).
+    directory see one another's. So is the old place of a home moved into the
+    contour, a link to the home of an account: a session started there keeps
+    what the sessions of the account keep. The form is a key: nothing but that
+    link is read, and it is not resolved further. The executor names places by
+    the same rule (mcp.Place.Clean, contourhome.SharedOf).
     """
     config_dir = clean(config_dir)
     if config_dir is None:
         return None
-    parts = config_dir.split("/")
+    shared = _shared_of(config_dir)
+    if shared is not None:
+        return shared
+    try:
+        to = os.readlink(config_dir)
+    except (OSError, ValueError):
+        return config_dir
+    return _shared_of(clean(posixpath.join(posixpath.dirname(config_dir), to))) or config_dir
+
+
+def _shared_of(home):
+    """Returns shared/ of the agent whose home of an account a path is, or None for any other path."""
+    parts = home.split("/") if home else []
     if (len(parts) >= 6 and parts[-2] == "accounts" and parts[-5] == contours.CONTOURS
             and parts[-3] in contours.ACCOUNT_AGENTS and contours.plain(parts[-4]) and contours.plain(parts[-1])):
         return "/".join(parts[:-2] + ["shared"])
-    return config_dir
+    return None
 
 
 def name(value):

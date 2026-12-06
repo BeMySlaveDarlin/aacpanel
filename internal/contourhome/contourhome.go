@@ -136,6 +136,42 @@ func Parse(dir string) (contour, agent, account string, ok bool) {
 	return contour, agent, account, true
 }
 
+// HomeOf is the home of an account dir is: dir itself, or, for the old place
+// of a home moved into a working contour, the home of the contour's first
+// account, which the link the move leaves there leads to. The link is read,
+// not resolved: it names the home by the path the move built it by, under
+// the root as the panel names it, where a path with every link resolved need
+// not be. A dir that is neither is no home of an account.
+func HomeOf(dir string) (string, bool) {
+	if !filepath.IsAbs(dir) {
+		return "", false
+	}
+	home := filepath.Clean(dir)
+	if _, _, _, ok := Parse(home); ok {
+		return home, true
+	}
+	to, err := os.Readlink(home)
+	if err != nil {
+		return "", false
+	}
+	if !filepath.IsAbs(to) {
+		to = filepath.Join(filepath.Dir(home), to)
+	}
+	home = filepath.Clean(to)
+	_, _, _, ok := Parse(home)
+	return home, ok
+}
+
+// SharedOf is shared/ of the agent whose home of an account dir is, by
+// HomeOf.
+func SharedOf(dir string) (string, bool) {
+	home, ok := HomeOf(dir)
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(home)), "shared"), true
+}
+
 // Shared is what the accounts of the agent share.
 func (a Agent) Shared() string { return filepath.Join(a.Dir, "shared") }
 

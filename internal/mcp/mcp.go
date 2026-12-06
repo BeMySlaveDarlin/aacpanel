@@ -43,15 +43,19 @@ type Place struct {
 // not the account's: the home of an account of a working contour is named by
 // the shared/ of its agent, so the sessions of the accounts of a contour in
 // one directory see one another's, and a session moved to another account
-// keeps them. The form is a key and is not opened: what claude reads of its
-// account lies in the home. agent/sessionfile.py names places by the same rule.
+// keeps them. So is the old place of a home moved into the contour, a link to
+// the home of an account: a session started there by a wrapper, or woken on
+// the directory it slept on, keeps what the sessions of the account keep, and
+// the move names the files of before it by shared/ too. The form is a key:
+// nothing but that link is opened, and what claude reads of its account lies
+// in the home. agent/sessionfile.py names places by the same rule.
 func (p Place) Clean() (Place, bool) {
 	if !filepath.IsAbs(p.ConfigDir) || !filepath.IsAbs(p.Dir) {
 		return Place{}, false
 	}
 	config := filepath.Clean(p.ConfigDir)
-	if _, _, _, ok := contourhome.Parse(config); ok {
-		config = filepath.Join(filepath.Dir(filepath.Dir(config)), "shared")
+	if shared, ok := contourhome.SharedOf(config); ok {
+		config = shared
 	}
 	return Place{ConfigDir: config, Dir: filepath.Clean(p.Dir)}, true
 }

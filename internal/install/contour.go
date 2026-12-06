@@ -423,6 +423,7 @@ func (in *Install) contourPlanStep(c *contourMove) *Step {
 		r.Say(Note, "the first account: "+account+"; its own — "+own+" — goes to "+in.short(c.Of.Account(name))+
 			", and every other entry is a link to shared/ there")
 		r.Say(Note, in.short(c.Old)+" stays as a link to the home of the account: starts by hand, wrappers and links into it go on working")
+		in.sayStatePlan(r, c)
 		in.sayHostPlan(r, c)
 		if codex := in.pairedCodex(c); codex != "" {
 			r.Say(Note, "the codex home of contour "+c.Contour+", "+in.short(codex)+", stays the host's: ./install.sh contour apply "+
@@ -515,7 +516,7 @@ func (in *Install) sayHostPlan(r *Run, c *contourMove) {
 }
 
 func (in *Install) contourApplySteps(c *contourMove) []*Step {
-	return []*Step{in.contourMoveStep(c), in.contourWireStep(c), in.contourHostStep(c), in.contourRestartStep(c),
+	return []*Step{in.contourMoveStep(c), in.contourStateStep(c), in.contourWireStep(c), in.contourHostStep(c), in.contourRestartStep(c),
 		in.contourMapStep(c), {ID: c.id(), Title: "Left to do", Verify: func(r *Run) error {
 			if c.Registry != "" {
 				r.Say(Warn, "the wrapper's registry "+in.short(c.Registry)+" still names "+in.short(c.Old)+
@@ -1052,6 +1053,7 @@ func (in *Install) contourRollbackSteps(c *contourMove) []*Step {
 		{ID: c.id(), Title: "Host description", Undo: UndoKind, Apply: func(r *Run) error { return in.contourHostBack(r, c) }},
 		{ID: c.id(), Title: wiringTitle(c), Undo: UndoKind, Apply: func(r *Run) error { return in.contourWireBack(r, c) }},
 		{ID: c.id(), Title: "Move back " + in.short(c.Old), Undo: UndoKind, Apply: func(r *Run) error { return in.contourMoveBack(r, c) }},
+		in.contourStateBack(c),
 		{ID: c.id(), Title: "The record of the move", Undo: UndoKind, Apply: func(r *Run) error {
 			if err := r.Manifest.Drop(func(e Entry) bool { return e.Step == c.id() || (e.Kind == string(ContourMoved) && e.Target == c.Old) }); err != nil {
 				return err

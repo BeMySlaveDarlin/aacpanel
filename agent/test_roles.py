@@ -190,6 +190,33 @@ class RoleOnTheCard(Layout):
         self.assertEqual((row.get("role"), row.get("pinnedAt")), (None, None))
         self.assertIsNone(checklists.of(other, self.at("lab"), "lead"))
 
+    def test_a_session_at_the_old_place_of_a_moved_home_carries_what_its_contour_keeps(self):
+        """The move of a home names what was kept of its sessions by shared/ of the contour, and its old place
+        is a link to the home of the first account: a session a wrapper starts there carries the role, the
+        checklist and the pin the sessions of the account carry."""
+        import checklists
+        import pins
+        agent_dir = self.at("panel/contours/Office/claude")
+        home = os.path.join(agent_dir, "accounts", "office")
+        os.makedirs(home)
+        os.makedirs(os.path.join(agent_dir, "shared"))
+        old = self.at(".claude-office")
+        os.symlink(home, old)
+        kept = {"configDir": os.path.join(agent_dir, "shared"), "repo": roles.repo(self.at("lab")),
+                "dir": self.at("lab"), "name": "lead", "at": "2026-01-01T01:02:03.000000004Z"}
+        for kind, extra in (("roles", {"role": "the lead of the db split", "by": "person"}),
+                            ("checklists", {"items": [{"text": "ship", "status": "active"}]}), ("pins", {})):
+            path = os.path.join(sessionfile.state_dir(kind), roles.file_name(home, self.at("lab"), "lead"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({**kept, **extra}, f)
+
+        self.places = {SESSION: (old, self.at("lab"), "lead")}
+        row = self.only()
+        self.assertEqual((row.get("role"), row.get("pinnedAt")), ("the lead of the db split", kept["at"]))
+        self.assertEqual(checklists.of(old, self.at("lab"), "lead")["items"], [{"text": "ship", "status": "active"}])
+        self.assertEqual(pins.of(old, self.at("lab"), "lead"), kept["at"])
+
 
 class Places(unittest.TestCase):
     def test_a_place_is_keyed_as_the_executor_keys_it(self):
@@ -200,6 +227,26 @@ class Places(unittest.TestCase):
             self.assertEqual(sessionfile.config_key(case["configDir"]), case["key"], case["name"])
             self.assertEqual(sessionfile.file_name(case["configDir"], "/srv/proj/lab", "lead"), case["file"],
                              case["name"])
+
+    def test_the_old_place_of_a_moved_home_is_keyed_by_its_contour(self):
+        tmp = test_barrier.tmp_dir()
+        self.addCleanup(tmp.cleanup)
+        base = os.path.realpath(tmp.name)
+        agent = os.path.join(base, "root", "contours", "Office", "claude")
+        home = os.path.join(agent, "accounts", "office")
+        elsewhere = os.path.join(base, "elsewhere")
+        for d in (home, elsewhere, os.path.join(agent, "shared")):
+            os.makedirs(d)
+        old, near, other = (os.path.join(base, n) for n in (".claude-office", ".claude-near", ".claude-other"))
+        os.symlink(home, old)
+        os.symlink("root/contours/Office/claude/accounts/office", near)
+        os.symlink(elsewhere, other)
+        shared = os.path.join(agent, "shared")
+        for config, want in ((old, shared), (old + "/", shared), (near, shared), (home, shared),
+                             (other, other), (elsewhere, elsewhere)):
+            self.assertEqual(sessionfile.config_key(config), want, config)
+        self.assertEqual(sessionfile.file_name(old, "/srv/proj/lab", "lead"),
+                         sessionfile.file_name(home, "/srv/proj/lab", "lead"))
 
 
 if __name__ == "__main__":
