@@ -1250,6 +1250,63 @@ func TestAnUpdateReportsWhatComposeChanged(t *testing.T) {
 	}
 }
 
+// A build of a new commit gives the tag of the panel's image to the image it
+// makes and leaves the one the panel ran on without a name, which uninstall,
+// taking the image by its tag, would never find. The run removes it once up
+// has moved the panel off it; one with a name of its own, or one a container
+// still uses, stays.
+func TestARebuildTakesAwayTheImageItReplaced(t *testing.T) {
+	for _, tc := range []struct {
+		name, built, tags, refused string
+		removed                    bool
+	}{
+		{name: "replaced", built: "sha256:new", tags: "0", removed: true},
+		{name: "cached", built: "sha256:old", tags: "0"},
+		{name: "named", built: "sha256:new", tags: "1"},
+		{name: "used", built: "sha256:new", tags: "0",
+			refused: "Error response from daemon: conflict: unable to delete sha256:old (must be forced) - image is being used by stopped container 0a1b2c3d4e5f"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newRig(t)
+			g.stackUp()
+			image := []string{"docker", "image", "inspect", "--format", "{{.Id}}", "aacpanel-aacpanel"}
+			g.says(image, "sha256:old\n")
+			g.says([]string{"docker", "image", "inspect", "--format", "{{len .RepoTags}}", "sha256:old"}, tc.tags+"\n")
+			rm := []string{"docker", "image", "rm", "sha256:old"}
+			if tc.refused != "" {
+				g.fails(rm, tc.refused)
+			} else {
+				g.says(rm, "Deleted: sha256:old\n")
+			}
+			g.m.Effects[Command("docker", "compose", "build", "aacpanel")] = func(Cmd) error {
+				g.says(image, tc.built+"\n")
+				return nil
+			}
+			var notes []string
+			g.r.Sink = func(e Event) {
+				if e.Type == Said && e.Mark == Note {
+					notes = append(notes, e.Text)
+				}
+			}
+			if err := g.do(g.step("compose")); err != nil {
+				t.Fatalf("a run whose old image stays failed: %v", err)
+			}
+			at := slices.Index(g.m.Ran, Command("docker", rm[1:]...))
+			up := slices.Index(g.m.Ran, "docker compose up -d")
+			tried := tc.removed || tc.refused != ""
+			switch {
+			case tried && at < up:
+				t.Errorf("the image the panel ran on is removed at %d, before up at %d moved the panel off it: %q", at, up, g.m.Ran)
+			case !tried && at >= 0:
+				t.Errorf("an image that is not a nameless leftover of the panel is removed: %q", g.m.Ran)
+			}
+			if said := slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "docker image rm sha256:old") }); said != (tc.refused != "") {
+				t.Errorf("the notes of the run read %q", notes)
+			}
+		})
+	}
+}
+
 func TestTheStackIsDiagnosed(t *testing.T) {
 	g := newRig(t)
 	g.stackUp()

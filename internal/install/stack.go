@@ -596,7 +596,13 @@ func (in *Install) stackStep() *Step {
 			if after != before {
 				r.Change("aacpanel image rebuilt for commit " + in.rev())
 			}
-			return in.composeUp(r)
+			if err := in.composeUp(r); err != nil {
+				return err
+			}
+			if before != "" && after != before {
+				in.dropReplaced(r, before)
+			}
+			return nil
 		},
 		Verify: func(r *Run) error {
 			_, env, err := in.readEnv(r)
@@ -606,6 +612,23 @@ func (in *Install) stackStep() *Step {
 			return in.panelUp(r, env)
 		},
 		Undo: UndoKind,
+	}
+}
+
+// dropReplaced removes the image the panel ran on before a build gave its
+// tag to a new one. Left without a name, it is nothing uninstall could find,
+// as it takes the image by its tag: every update would leave an image of the
+// panel on the machine for good. It goes once up has moved the panel off it;
+// one that carries a name again, or that a container still uses, is not the
+// panel's alone and stays.
+func (in *Install) dropReplaced(r *Run, id string) {
+	tags, err := r.Exec(Cmd{Argv: in.docker("image", "inspect", "--format", "{{len .RepoTags}}", id), Limit: time.Minute})
+	if err != nil || strings.TrimSpace(tags) != "0" {
+		return
+	}
+	_, err = r.Exec(Cmd{Argv: in.docker("image", "rm", id), Limit: time.Minute})
+	if err != nil && !gone(err, "no such image") {
+		r.Say(Note, "the image the panel ran on before is left, docker would not remove it: docker image rm "+id)
 	}
 }
 
