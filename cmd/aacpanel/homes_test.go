@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,14 +234,15 @@ func TestACodexProjectStartsOnItsAccountPG(t *testing.T) {
 // contour is kept under the home of the account it runs on.
 func TestASleepingConversationWakesOnTheHomeItRanOn(t *testing.T) {
 	home := "/home/u/.aacpanel/contours/work/claude/accounts/one"
-	want := &action.Project{ConfigDir: "/home/u/.claude-work"}
-	if wokenOn(want, home); !onAccount(want) {
+	work := store.Profile{Name: "work", ConfigDir: "/home/u/.claude-work"}
+	want := &action.Project{ConfigDir: work.ConfigDir}
+	if wokenOn(want, home, work); !onAccount(want) {
 		t.Errorf("a conversation of an account wakes as %+v", want)
 	}
-	if wokenOn(want, "/home/u/.claude-work"); want.Account != nil || want.ConfigDir != "/home/u/.claude-work" {
+	want = &action.Project{ConfigDir: work.ConfigDir}
+	if wokenOn(want, work.ConfigDir+"/", work); want.Account != nil || want.ConfigDir != work.ConfigDir+"/" {
 		t.Errorf("a conversation of a contour wakes as %+v", want)
 	}
-	work := store.Profile{Name: "work", ConfigDir: "/home/u/.claude-work"}
 	if got := keptOn(home, work); got != home {
 		t.Errorf("a session on an account of work is kept under %q", got)
 	}
@@ -248,6 +251,61 @@ func TestASleepingConversationWakesOnTheHomeItRanOn(t *testing.T) {
 	}
 	if !ofContour(work, home+"/") || ofContour(work, "/home/u/.aacpanel/contours/acme/claude/accounts/one") {
 		t.Error("a session on an account is not told by its contour")
+	}
+}
+
+// A conversation put to sleep before its contour's home moved into the
+// panel's root was kept under the contour's directory, now a link to the home
+// of an account. It wakes on the account the contour's claude is bound to, as
+// a start does, and not on the link, outside the binding; a conversation of
+// another directory wakes on its own still. The map names the contour Office,
+// the host's registry office.
+func TestAConversationAsleepBeforeTheMoveWakesOnItsAccount(t *testing.T) {
+	office := store.Profile{Name: "Office", ConfigDir: "/home/u/.claude-office"}
+	bound := action.AccountRef{Contour: "Office", Agent: "claude", Name: "office"}
+	keep := keptOn(office.ConfigDir, office)
+	want := &action.Project{Account: &bound}
+	if wokenOn(want, keep, office); want.Account == nil || *want.Account != bound || want.ConfigDir != "" {
+		t.Errorf("a conversation asleep on the old place of Office wakes as %+v", want)
+	}
+	want = &action.Project{Account: &bound}
+	if wokenOn(want, "/home/u/.claude", office); want.Account != nil || want.ConfigDir != "/home/u/.claude" {
+		t.Errorf("a conversation asleep on another directory wakes as %+v", want)
+	}
+	want = &action.Project{ConfigDir: office.ConfigDir}
+	if wokenOn(want, keep, office); want.Account != nil || want.ConfigDir != office.ConfigDir {
+		t.Errorf("a conversation of a contour bound to no account wakes as %+v", want)
+	}
+}
+
+// A wake of a conversation kept under the contour's directory goes to the
+// executor on the account the project's claude is bound to, and on the
+// directory once the binding is gone.
+func TestAWakeFromTheContoursDirectoryGoesOnItsBoundAccountPG(t *testing.T) {
+	sc := newBoundScene(t)
+	const conversation = "88888888-8888-4888-8888-888888888888"
+	sc.srv.chat = chat.New(startAgent(t, map[string]any{"ok": true, "archive": chat.ArchivePage{Rows: []chat.ArchiveRow{
+		{SessionID: conversation, CWD: sc.dir, Name: "aacpanel"}}}}).path)
+	wake := func() *action.Project {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/api/actions",
+			strings.NewReader(`{"kind":"session.resume","target":"aacpanel","params":{"session":"`+conversation+`"}}`))
+		r = r.WithContext(context.WithValue(r.Context(), sleepResumeKey{},
+			store.LivingSession{Conversation: conversation, Session: "aacpanel", CWD: sc.dir, Contour: "work", ConfigDir: sc.conf}))
+		w := httptest.NewRecorder()
+		if sc.srv.runAction(w, r, true); w.Code != http.StatusOK {
+			t.Fatalf("wake: status %d, %s", w.Code, w.Body.String())
+		}
+		return asked(t, sc.fake, action.SessionResume).Project
+	}
+	if got := wake(); !onAccount(got) {
+		t.Errorf("a wake from the directory of a contour bound to account one went as %+v", got)
+	}
+	if err := sc.srv.db.Unbind(t.Context(), store.BindProject, sc.project, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if got := wake(); got == nil || got.Account != nil || got.ConfigDir != sc.conf {
+		t.Errorf("a wake from the directory of a contour bound to no account went as %+v", got)
 	}
 }
 

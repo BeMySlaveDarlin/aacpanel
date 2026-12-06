@@ -862,7 +862,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		}
 		req.Project.Launch = raw
 		req.Project.Path = saved.CWD
-		wokenOn(req.Project, saved.ConfigDir)
+		wokenOn(req.Project, saved.ConfigDir, opened.profile)
 		req.Project.OpenedBy = saved.OpenedBy
 		if saved.OpenedBy != "" {
 			params["openedBy"] = saved.OpenedBy

@@ -639,10 +639,19 @@ func startOf(agent string, want *action.Project) string {
 
 // wokenOn puts a conversation the panel put to sleep back on the home it ran
 // on: the account of a working contour whose home that is, by its names, and
-// else the config directory it ran with.
-func wokenOn(want *action.Project, ranOn string) {
+// else the config directory it ran with. One that ran on the contour's own
+// directory wakes on the account startOn bound its claude to, if any: the
+// panel binds none while the host keeps that directory as its own, so a bound
+// one says the home moved into the panel's root, and what stayed in its old
+// place is a link to the home of an account. Started on the link, the session
+// would run outside the binding, on whatever sign-in a wrapper picks there.
+func wokenOn(want *action.Project, ranOn string, profile store.Profile) {
 	if contour, agent, name, ok := contourhome.Parse(ranOn); ok && agent == schema.AgentClaude {
 		want.Account, want.ConfigDir = &action.AccountRef{Contour: contour, Agent: agent, Name: name}, ""
+		return
+	}
+	if want.Account != nil && cleanDir(ranOn) != "" && cleanDir(ranOn) == cleanDir(profile.ConfigDir) {
+		want.ConfigDir = ""
 		return
 	}
 	want.Account, want.ConfigDir = nil, ranOn
