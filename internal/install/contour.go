@@ -855,8 +855,20 @@ func (in *Install) contourMapStep(c *contourMove) *Step {
 			if in.contourOnToken(c) {
 				body["auth"] = "token"
 			}
-			if err := in.call(r, http.MethodPost, "/api/profiles/"+strconv.Itoa(p.ID)+"/accounts", body, &made); err != nil {
-				return mapFailed("account "+c.Account+" was not put on the map", err, "")
+			// The panel makes the home of an account through the executor,
+			// and the one the move restarted has no socket for a moment: the
+			// panel says so and takes the account back out, and apply asks
+			// again until the executor answers.
+			var put error
+			if _, err := r.Until(contourMapWait, time.Second, func() (bool, error) {
+				put = in.call(r, http.MethodPost, "/api/profiles/"+strconv.Itoa(p.ID)+"/accounts", body, &made)
+				var api *apiError
+				return !errors.As(put, &api) || api.Status != http.StatusServiceUnavailable, nil
+			}); err != nil {
+				return err
+			}
+			if put != nil {
+				return mapFailed("account "+c.Account+" was not put on the map", put, "")
 			}
 			a = &made.Account
 			r.Say(Pass, "account "+c.Account+" of "+c.Agent+" in contour "+c.Contour)

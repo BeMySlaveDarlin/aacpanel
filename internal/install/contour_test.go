@@ -38,6 +38,9 @@ type mapPanel struct {
 	// stale is how many bindings the panel refuses first, as it does while
 	// the collector's snapshot says the home is the host's own still.
 	stale int
+	// waking is how many accounts the panel refuses first, as it does while
+	// the executor it was restarted with has no socket yet.
+	waking int
 	// busy are the accounts the panel refuses to delete, with why, as it
 	// does while the executor finds a process on the home.
 	busy map[int]string
@@ -58,6 +61,11 @@ func (p *mapPanel) handler() http.Handler {
 		_ = json.NewEncoder(w).Encode(p.view)
 	})
 	mux.HandleFunc("POST /api/profiles/{id}/accounts", func(w http.ResponseWriter, r *http.Request) {
+		if p.waking > 0 {
+			p.waking--
+			http.Error(w, `the home of account "work": executor is unavailable: there is no executor socket`, http.StatusServiceUnavailable)
+			return
+		}
 		var body struct{ Agent, Name, Auth string }
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &body)
@@ -505,6 +513,20 @@ func TestContourApplyBindsOnceTheSnapshotKnowsTheMove(t *testing.T) {
 	}
 	if got := g.panel.view.Profiles[1].Bindings["claude"]; got == 0 || g.panel.stale != 0 {
 		t.Errorf("contour work is bound to %d after %d refusals left", got, g.panel.stale)
+	}
+}
+
+// The panel refuses the account while the executor the move restarted has no
+// socket yet; apply asks again until the executor answers.
+func TestContourApplyPutsTheAccountOnceTheExecutorIsUp(t *testing.T) {
+	g := newContourRig(t)
+	g.r.Yes = true
+	g.panel.waking = 2
+	if said, err := g.contour("apply", g.claude); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if got := g.panel.view.Profiles[1].Bindings["claude"]; got == 0 || g.panel.waking != 0 {
+		t.Errorf("contour work is bound to %d after %d refusals left", got, g.panel.waking)
 	}
 }
 
