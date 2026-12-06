@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -461,6 +462,100 @@ func (s *Store) Bind(ctx context.Context, level string, targetID int, agent stri
 		return AccountBinding{}, err
 	}
 	return b, tx.Commit(ctx)
+}
+
+// applyBindings updates account bindings for a contour, group or project inside
+// an open update transaction. A nil or zero account ID removes the binding if
+// one exists; a positive ID binds the agent to that account of the same contour.
+func applyBindings(ctx context.Context, tx pgx.Tx, level string, targetID int, bindings map[string]*int) error {
+	if len(bindings) == 0 {
+		return nil
+	}
+	column, ok := bindColumn[level]
+	if !ok {
+		return badRequest("an account is bound to a contour, a group or a project, not to %q", level)
+	}
+	agents := make([]string, 0, len(bindings))
+	for agent := range bindings {
+		agents = append(agents, agent)
+	}
+	slices.Sort(agents)
+	contour, err := contourOf(ctx, tx, level, targetID)
+	if err != nil {
+		return err
+	}
+	for _, agent := range agents {
+		if err := checkAgent(agent); err != nil {
+			return err
+		}
+		accountID := 0
+		if ptr := bindings[agent]; ptr != nil {
+			accountID = *ptr
+		}
+		if accountID < 0 {
+			return badRequest("there is no account %d", accountID)
+		}
+		if accountID == 0 {
+			b := AccountBinding{Agent: agent, Level: level, TargetID: targetID}
+			var name string
+			err := tx.QueryRow(ctx, `
+				DELETE FROM account_bindings b USING accounts a
+				WHERE b.`+column+` = $1 AND b.agent = $2 AND a.id = b.account_id
+				RETURNING b.id, b.account_id, a.name`, targetID, agent).Scan(&b.ID, &b.AccountID, &name)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := journal(ctx, tx, journalRow{entity: journalBinding, id: b.ID, name: name, op: OpDelete,
+				changes: changesOf(normalized(bindingFields(b)), nil)}); err != nil {
+				return err
+			}
+			continue
+		}
+		account, err := scanAccount(rowOnly{tx.QueryRow(ctx, `SELECT `+accountCols+` FROM accounts WHERE id = $1 FOR SHARE`, accountID)})
+		if err != nil {
+			return missing(err, "there is no account %d", accountID)
+		}
+		if account.Agent != agent {
+			return badRequest("account %q signs %s in, not %s", account.Name, account.Agent, agent)
+		}
+		if account.ProfileID != contour {
+			return badRequest("account %q is of another contour: a %s starts its sessions on an account of its own contour",
+				account.Name, level)
+		}
+		b := AccountBinding{Agent: agent, AccountID: accountID, Level: level, TargetID: targetID}
+		var was int
+		err = tx.QueryRow(ctx, `SELECT id, account_id FROM account_bindings WHERE `+column+` = $1 AND agent = $2 FOR UPDATE`,
+			targetID, agent).Scan(&b.ID, &was)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			err = tx.QueryRow(ctx, `INSERT INTO account_bindings (agent, account_id, `+column+`) VALUES ($1, $2, $3) RETURNING id`,
+				agent, accountID, targetID).Scan(&b.ID)
+			if err != nil {
+				return bindingTaken(err)
+			}
+			_, err = journal(ctx, tx, journalRow{entity: journalBinding, id: b.ID, name: account.Name, op: OpCreate,
+				changes: changesOf(nil, normalized(bindingFields(b)))})
+		case err != nil:
+			return err
+		case was == accountID:
+			continue
+		default:
+			if _, err := tx.Exec(ctx, `UPDATE account_bindings SET account_id = $2 WHERE id = $1`, b.ID, accountID); err != nil {
+				return err
+			}
+			before := b
+			before.AccountID = was
+			_, err = journal(ctx, tx, journalRow{entity: journalBinding, id: b.ID, name: account.Name, op: OpUpdate,
+				changes: changesOf(normalized(bindingFields(before)), normalized(bindingFields(b)))})
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Unbind takes the account of the agent off an entry of the map: its

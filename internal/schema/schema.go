@@ -44,8 +44,11 @@ type Level string
 
 const (
 	LevelContour Level = "contour"
+	LevelGroup   Level = "group"
 	LevelProject Level = "project"
 )
+
+var allLevels = []Level{LevelContour, LevelGroup, LevelProject}
 
 // Merge is how a project's value lies over its contour's.
 type Merge string
@@ -136,14 +139,14 @@ const ownFlag = "the panel sets it from its own parameter"
 var params = []Param{
 	{
 		Key: "reviveAfterReboot", Label: "Revive after reboot", Kind: KindBool,
-		Levels: []Level{LevelContour, LevelProject}, Default: true, Host: true,
+		Levels: allLevels, Default: true, Host: true,
 		Help:  "resume root sessions after the host reboots, without a message; paused sessions keep their pause",
 		Unset: "On", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
 		Key: "agent", Label: "Agent", Kind: KindEnum,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Help:   "what New and a restart of a project start; a session that runs keeps its agent",
 		Options: []Option{
 			{Value: AgentClaude, Label: "Claude Code", Meaning: "claude, as the Claude tab says"},
@@ -154,25 +157,25 @@ var params = []Param{
 	},
 	{
 		Key: "transport", Label: "Where it lives", Kind: KindEnum, Agent: AgentClaude,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Options: []Option{
-			{Value: TransportTmux, Label: "tmux",
-				Meaning: "a terminal in tmux on the host; the panel types keys and reads the screen"},
-			{Value: TransportStream, Label: "Stream",
-				Meaning: "claude -p under a holder; the panel answers with structure; no window on the host"},
+			{Value: TransportStream, Label: "In panel",
+				Meaning: "the panel answers with structure; no window on the host"},
+			{Value: TransportTmux, Label: "In terminal",
+				Meaning: "a terminal session on the host; the panel types keys and reads the screen"},
 		},
-		Unset: "tmux", Merge: MergeOverride,
+		Unset: "In terminal", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveOnMove, TransportStream: LiveOnMove},
 	},
 	{
 		Key: "model", Label: "Model", Kind: KindModel, Agent: AgentClaude,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Unset:  "the account's model", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
 		Key: "effort", Label: "Effort", Kind: KindEnum, Agent: AgentClaude,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Help:   "ultracode is not among them: claude does not take it at launch, a live session takes it from the composer",
 		Options: []Option{
 			{Value: "low", Label: "Low"},
@@ -186,11 +189,11 @@ var params = []Param{
 	},
 	{
 		Key: "permissionMode", Label: "Permissions", Kind: KindEnum, Agent: AgentClaude,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Options: []Option{
-			{Value: "default", Label: "Manual", Meaning: "asks before every change"},
-			{Value: "acceptEdits", Label: "Accept edits", Meaning: "file edits go through, the rest asks"},
 			{Value: "plan", Label: "Plan", Meaning: "plans first, changes nothing"},
+			{Value: "default", Label: "Ask", Meaning: "asks before every change"},
+			{Value: "acceptEdits", Label: "Accept edits", Meaning: "file edits go through, the rest asks"},
 			{Value: "auto", Label: "Auto", Meaning: "claude decides what to ask"},
 		},
 		Held:  []string{"bypassPermissions", "dontAsk"},
@@ -199,21 +202,21 @@ var params = []Param{
 	},
 	{
 		Key: "remoteControl", Label: "Remote Control", Kind: KindBool, Agent: AgentClaude,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Help:   "the session is reachable from the Claude app and claude.ai",
 		Unset:  "Off", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
 		Key: "intent", Label: "First message", Kind: KindText,
-		Levels: []Level{LevelContour, LevelProject},
-		Help:   "sent right after the start — to a new session and to a resumed one alike; empty cancels the contour's",
+		Levels: allLevels,
+		Help:   "sent right after the start — to a new session and to a resumed one alike; empty cancels the inherited message",
 		Unset:  "the conversation opens empty", Merge: MergeOverride, MaxLen: action.IntentMax,
 		Live: map[string]Live{TransportTmux: LiveNextStart, TransportStream: LiveNextStart},
 	},
 	{
-		Key: "panelTools", Label: "Panel tools", Kind: KindBool, Agent: AgentClaude,
-		Levels: []Level{LevelContour, LevelProject}, Default: true,
+		Key: "panelTools", Label: "Panel tools", Kind: KindBool,
+		Levels: allLevels, Default: true,
 		Help: "the session gets the panel's tools over MCP: the checklist of its work, briefs, a call to the " +
 			"phone, credentials asked for in a notepad of the panel, its own restart, letters to other sessions and " +
 			"new sessions opened as projects of the map. " +
@@ -223,59 +226,59 @@ var params = []Param{
 	},
 	{
 		Key: "parentQuestions", Label: "Questions to parent", Kind: KindBool,
-		Levels: []Level{LevelContour, LevelProject}, Default: true, Host: true,
+		Levels: allLevels, Default: true, Host: true,
 		Help:  "a child's questions and overdue claims go to the conversation that opened it before the phone is called; permissions and requests go straight to the person",
 		Unset: "On for children opened through session_open", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
 		Key: "parentQuestionWait", Label: "Wait for parent", Kind: KindInt, Unit: "min", Min: 1, Max: 60,
-		Levels: []Level{LevelContour, LevelProject}, Default: 5, Host: true,
+		Levels: allLevels, Default: 5, Host: true,
 		Help:  "how long the parent has to answer before an outstanding question is pushed to the person",
 		Unset: "5 minutes", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
 		Key: "claimDue", Label: "Claim due", Kind: KindInt, Unit: "min", Min: 1, Max: 1440, Host: true,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Help:   "the due of incoming claims when their sender gives none; overdue claims remind the recipient, then its parent and sender, then the person",
 		Unset:  "No due and no reminders", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
 		Key: "contextCap", Label: "Context cap", Kind: KindInt, Unit: "%", Min: CapMin, Max: CapMax,
-		Levels: []Level{LevelContour, LevelProject}, Default: CapDefault, Host: true,
+		Levels: allLevels, Default: CapDefault, Host: true,
 		Help: "the share of the model's window a session works up to: past it, or idle for ten minutes close " +
 			"under it, a session with Auto restart wraps up and starts afresh; without Auto restart the prompt " +
-			"stamp names it as the point to finalize from; Codex in tmux uses only this finalize threshold",
+			"stamp names it as the point to finalize from; Codex in terminal uses only this finalize threshold",
 		Unset: "80% of the model's window", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
 		Key: "autoRestart", Label: "Auto restart", Kind: KindBool,
-		Levels: []Level{LevelContour, LevelProject}, Default: false, Host: true,
+		Levels: allLevels, Default: false, Host: true,
 		Help: "the service asks the session to save its work past the context cap, then restarts it in the same place; " +
-			"Codex threads must run in the daemon, not in tmux",
+			"Codex threads must run in panel, not in terminal",
 		Unset: "Off", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
 		Key: "restartIntent", Label: "Message after a restart", Kind: KindText, MaxLen: action.IntentMax,
-		Levels: []Level{LevelContour, LevelProject}, Host: true,
-		Help:  "the first message of the session a restart brings up, automatic or asked for; Codex restarts require the daemon transport",
+		Levels: allLevels, Host: true,
+		Help:  "the first message of the session a restart brings up, automatic or asked for; Codex restarts require running in panel",
 		Unset: "the session comes back without a message and waits", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
 		Key: sessionintent.Quick, Label: "Quick phrases", Kind: KindText,
-		Levels: []Level{LevelContour, LevelProject}, Host: true, Default: sessionintent.DefaultQuick,
+		Levels: allLevels, Host: true, Default: sessionintent.DefaultQuick,
 		Help:  "up to five phrases, one per line, up to 200 characters each; blank lines are ignored and an empty list inherits",
 		Unset: "the panel's quick phrases", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
 		Key: "env", Label: "Environment", Kind: KindKV, Agent: AgentClaude,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Unset:  "the host's own environment", Merge: MergeByKey,
 		Reserved: map[string]string{
 			"CLAUDE_CONFIG_DIR":       accountRoute,
@@ -286,8 +289,8 @@ var params = []Param{
 	},
 	{
 		Key: "args", Label: "Extra arguments", Kind: KindTokens, Agent: AgentClaude,
-		Levels: []Level{LevelContour, LevelProject},
-		Help:   "added to the end of the claude command, a word each — the project's list replaces the contour's",
+		Levels: allLevels,
+		Help:   "added to the end of the claude command, a word each — a lower level replaces the inherited list",
 		Unset:  "none", Merge: MergeOverride,
 		Forbidden: map[string]string{
 			"--model":                  ownFlag,
@@ -308,25 +311,25 @@ var params = []Param{
 	},
 	{
 		Key: "codexTransport", Label: "Where it lives", Kind: KindEnum, Agent: AgentCodex,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Options: []Option{
-			{Value: "daemon", Label: "Daemon",
+			{Value: "daemon", Label: "In panel",
 				Meaning: "the thread lives in the daemon of the contour, and the panel is its client"},
-			{Value: TransportTmux, Label: "tmux", Meaning: "codex in a terminal in tmux, on the same daemon"},
+			{Value: TransportTmux, Label: "In terminal", Meaning: "codex in a terminal session on the same daemon"},
 		},
-		Unset: "Daemon", Merge: MergeOverride,
-		Live: codexLive,
+		Unset: "In panel", Merge: MergeOverride,
+		Live: codexNextStart,
 	},
 	{
 		Key: "codexModel", Label: "Model", Kind: KindCodexModel, Agent: AgentCodex,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Help:   "picked from the models the codex daemon lists",
 		Unset:  codexHome, Merge: MergeOverride,
-		Live: codexLive,
+		Live: codexLiveNow,
 	},
 	{
 		Key: "codexEffort", Label: "Effort", Kind: KindEnum, Agent: AgentCodex,
-		Levels: []Level{LevelContour, LevelProject},
+		Levels: allLevels,
 		Help:   "a model takes the efforts the codex daemon lists for it",
 		Options: []Option{
 			{Value: "low", Label: "Low"},
@@ -337,42 +340,34 @@ var params = []Param{
 			{Value: "ultra", Label: "Ultra"},
 		},
 		Unset: codexHome, Merge: MergeOverride,
-		Live: codexLive,
+		Live: codexLiveNow,
 	},
 	{
-		// Never asking at all is held as bypassPermissions is for claude: a
-		// map that says it is kept, a tap on a phone does not choose it.
-		Key: "codexApproval", Label: "Approvals", Kind: KindEnum, Agent: AgentCodex,
-		Levels: []Level{LevelContour, LevelProject},
+		// Off-scale values are kept where a map stores them and never
+		// offered: a tap on a phone does not stop codex asking before it acts.
+		Key: "codexPermissionMode", Label: "Permissions", Kind: KindEnum, Agent: AgentCodex,
+		Levels: allLevels,
 		Options: []Option{
-			{Value: "untrusted", Label: "Untrusted", Meaning: "asks about everything not known to be safe"},
-			{Value: "on-request", Label: "On request", Meaning: "asks when the model asks"},
+			{Value: "plan", Label: "Plan", Meaning: "plans first, changes nothing until you say go"},
+			{Value: "ask", Label: "Ask", Meaning: "reads the project and asks before any change"},
+			{Value: "acceptEdits", Label: "Accept edits", Meaning: "writes in the project, asks for anything else"},
+			{Value: "auto", Label: "Auto", Meaning: "writes in the project, a second pass checks requests"},
 		},
-		Held:  []string{"never"},
+		Held:  []string{"never", "danger-full-access", "danger-full-access:never", "read-only:never", "untrusted", "untrusted:read-only"},
 		Unset: codexHome, Merge: MergeOverride,
-		Live: codexLive,
-	},
-	{
-		// Full access is held for the same reason: the sandbox off is chosen
-		// on the host or not at all.
-		Key: "codexSandbox", Label: "Sandbox", Kind: KindEnum, Agent: AgentCodex,
-		Levels: []Level{LevelContour, LevelProject},
-		Options: []Option{
-			{Value: "read-only", Label: "Read only", Meaning: "reads the machine, writes nothing"},
-			{Value: "workspace-write", Label: "Workspace", Meaning: "writes in the project's directory, reads the rest"},
-		},
-		Held:  []string{"danger-full-access"},
-		Unset: codexHome, Merge: MergeOverride,
-		Live: codexLive,
+		Live: codexLiveNow,
 	},
 }
 
 // What a codex key left unset comes to, and when a change of one reaches a
-// session: the panel changes nothing of a running codex thread, so only a new
-// start takes it.
+// running thread: the daemon updates model, effort and permissions live via
+// thread/settings/update, while transport is chosen at start.
 const codexHome = "what config.toml of the contour's codex home says"
 
-var codexLive = map[string]Live{TransportTmux: LiveNextStart, TransportStream: LiveNextStart}
+var (
+	codexLiveNow   = map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow}
+	codexNextStart = map[string]Live{TransportTmux: LiveNextStart, TransportStream: LiveNextStart}
+)
 
 // codexModelName is the shape of a codex model's name. Which models exist is
 // the daemon's to say; the shape keeps a name from reading as a flag or
@@ -387,6 +382,8 @@ func CodexModelName(name string) bool {
 var retired = []Retired{
 	{Key: "room", Why: "sessions no longer go to rooms; the key reaches nothing"},
 	{Key: "finalizeAt", Why: "replaced by the context cap and Auto restart"},
+	{Key: "codexApproval", Why: "replaced by codexPermissionMode"},
+	{Key: "codexSandbox", Why: "replaced by codexPermissionMode"},
 }
 
 // The context cap, in percent of the model's window. Below the floor a session

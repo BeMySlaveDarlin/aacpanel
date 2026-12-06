@@ -9,15 +9,15 @@ import (
 	"strings"
 )
 
-// The permission modes the panel sets a thread to. They are the presets the
-// terminal client of codex offers under /permissions — read only, asking for
-// approval, approving through its reviewer — less full access: a tap on a
-// phone is not how codex stops asking before it acts, and full access is
-// chosen at the start, in the map, or in codex itself.
+// The permission modes the panel sets a thread to. They align with the map's
+// unified permissions scale: planning first, reading and asking, accepting
+// workspace edits while asking for the rest, or auto-reviewing requests. Full
+// access and never asking are not offered from a live thread.
 const (
-	ModeReadOnly = "read-only"
-	ModeAsk      = "ask"
-	ModeAuto     = "auto"
+	ModePlan        = "plan"
+	ModeAsk         = "ask"
+	ModeAcceptEdits = "acceptEdits"
+	ModeAuto        = "auto"
 	// ModeCustom is a thread whose settings match none of the modes: full
 	// access chosen in the map, a permission profile of the home's own, an
 	// approval policy that never asks.
@@ -25,7 +25,7 @@ const (
 )
 
 // Modes are the modes the panel sets, in the order a list offers them.
-var Modes = []string{ModeReadOnly, ModeAsk, ModeAuto}
+var Modes = []string{ModePlan, ModeAsk, ModeAcceptEdits, ModeAuto}
 
 // preset is what a mode sets: the permission profile of codex's own the
 // thread runs under, when codex asks, and who answers.
@@ -36,9 +36,9 @@ type preset struct {
 }
 
 var presets = map[string]preset{
-	ModeReadOnly: {profile: ":read-only", approval: "on-request", reviewer: "user"},
-	ModeAsk:      {profile: ":workspace", approval: "on-request", reviewer: "user"},
-	ModeAuto:     {profile: ":workspace", approval: "on-request", reviewer: "auto_review"},
+	ModeAsk:         {profile: ":read-only", approval: "on-request", reviewer: "user"},
+	ModeAcceptEdits: {profile: ":workspace", approval: "on-request", reviewer: "user"},
+	ModeAuto:        {profile: ":workspace", approval: "on-request", reviewer: "auto_review"},
 }
 
 // ReviewAutomatically changes who approves a sandbox escape without replacing
@@ -65,14 +65,22 @@ type settings struct {
 // mode names the mode the settings are, empty while they are not known.
 func (s settings) mode() string {
 	if !s.known {
+		if s.planKnown && s.plan {
+			return ModePlan
+		}
 		return ""
 	}
+	base := ModeCustom
 	for name, p := range presets {
 		if p == s.preset {
-			return name
+			base = name
+			break
 		}
 	}
-	return ModeCustom
+	if base != ModeCustom && s.planKnown && s.plan {
+		return ModePlan
+	}
+	return base
 }
 
 // settingsWire is what the daemon says of a thread's settings. The answers of
@@ -193,15 +201,26 @@ func (l *Link) Configure(ctx context.Context, threadID string, ch Setting) (Appl
 		}
 	}
 	var p preset
-	if ch.Mode != "" {
+	var setPreset bool
+	plan := ch.Plan
+	if ch.Mode == ModePlan {
+		yes := true
+		plan = &yes
+	} else if ch.Mode != "" {
 		var ok bool
 		if p, ok = presets[ch.Mode]; !ok {
 			return Applied{}, fmt.Errorf("codex has no mode %q the panel sets; it has %s", ch.Mode,
 				strings.Join(Modes, ", "))
 		}
+		setPreset = true
 		params["permissions"], params["approvalPolicy"], params["approvalsReviewer"] = p.profile, p.approval, p.reviewer
+		// Leaving Plan for another stop on the scale exits plan collaboration mode.
+		if plan == nil && l.inPlan(threadID) && model != "" {
+			no := false
+			plan = &no
+		}
 	}
-	if ch.Plan != nil {
+	if plan != nil {
 		// A collaboration mode carries a model and an effort of its own and
 		// sets them with itself: the ones the thread runs go with it, or plan
 		// mode would switch the model under the person's feet.
@@ -209,7 +228,7 @@ func (l *Link) Configure(ctx context.Context, threadID string, ch Setting) (Appl
 			return Applied{}, errors.New("codex does not say which model the thread runs, and plan mode would pick one by itself")
 		}
 		mode := "default"
-		if *ch.Plan {
+		if *plan {
 			mode = "plan"
 		}
 		params["collaborationMode"] = map[string]any{"mode": mode, "settings": map[string]any{
@@ -232,12 +251,12 @@ func (l *Link) Configure(ctx context.Context, threadID string, ch Setting) (Appl
 		if ch.Model != "" || ch.Effort != "" {
 			t.info.Model, t.info.Effort = model, effort
 		}
-		if ch.Mode != "" {
+		if setPreset {
 			t.settings.known, t.settings.preset = true, p
 			t.settings.sandbox = ""
 		}
-		if ch.Plan != nil {
-			t.settings.planKnown, t.settings.plan = true, *ch.Plan
+		if plan != nil {
+			t.settings.planKnown, t.settings.plan = true, *plan
 		}
 	})
 	if ch.Model != "" || ch.Effort != "" {
@@ -245,6 +264,13 @@ func (l *Link) Configure(ctx context.Context, threadID string, ch Setting) (Appl
 	}
 	l.save(threadID)
 	return Applied{Effort: effort}, nil
+}
+
+func (l *Link) inPlan(threadID string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t := l.threads[threadID]
+	return t != nil && t.settings.planKnown && t.settings.plan
 }
 
 // pick checks a model and an effort against the catalogue and returns what

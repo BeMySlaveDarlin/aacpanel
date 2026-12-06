@@ -49,8 +49,8 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 	}
 	runWideFixture(t, "codexdesk.html", &got)
 
-	if got.PlanWord != "Plan · gpt-6-astra · High" {
-		t.Errorf("the word of a planning thread at a desk reads %q, expected the plan, the model and the effort", got.PlanWord)
+	if got.PlanWord != "Plan" {
+		t.Errorf("the permissions word of a planning thread at a desk reads %q, expected Plan", got.PlanWord)
 	}
 	if strings.Join(got.Band, ",") != "clip,think,perm,thread" {
 		t.Errorf("the band at a desk holds %v, expected the paperclip, the three words and the work at its end", got.Band)
@@ -61,7 +61,7 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 	if strings.Join(got.Thread, "|") != "1 Compact|2 Review|3 Rename|4 Goal" || !got.GoalPane.MenuDown || got.GoalPane.Back {
 		t.Errorf("the menu of the thread is %v, and its goal opens as %+v — a sheet with nothing to go back to", got.Thread, got.GoalPane)
 	}
-	if got.Think.Label != "how codex thinks" || !got.Think.Plan ||
+	if got.Think.Label != "how codex thinks" || got.Think.Plan ||
 		strings.Join(got.Think.Models, "|") != "1 gpt-6-astra|2 gpt-6-astra-mini" ||
 		strings.Join(got.Think.Stops, ",") != "Low,Medium,High,Extra" {
 		t.Errorf("the menu of how codex thinks is %+v", got.Think)
@@ -70,12 +70,12 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 		t.Errorf("the number 2 sent %v and put the menu down %v, expected the second model alone", got.ByNumber, got.Closed)
 	}
 	if got.Perm.Label != "what codex may do" ||
-		strings.Join(got.Perm.Rows, "|") != "1 Read only|2 Ask|3 Approve for me" ||
-		got.Perm.Note != "writes /srv/shop · beyond it codex asks you · full access only when a thread starts" {
+		strings.Join(got.Perm.Rows, "|") != "1 Plan|2 Ask|3 Accept edits|4 Auto" ||
+		got.Perm.Note != "writes nothing · beyond it codex asks you · full access only when a thread starts" {
 		t.Errorf("the menu of what codex may do is %+v", got.Perm)
 	}
-	if !reflect.DeepEqual(got.ByPress, []map[string]any{{"mode": "read-only"}}) || got.PermWord != "Read only" {
-		t.Errorf("the press on Read only sent %v and the word reads %q", got.ByPress, got.PermWord)
+	if !reflect.DeepEqual(got.ByPress, []map[string]any{{"mode": "acceptEdits"}}) || got.PermWord != "Accept edits" {
+		t.Errorf("the press on Accept edits sent %v and the word reads %q", got.ByPress, got.PermWord)
 	}
 	if !got.Away.Closed || got.Away.Sent != 0 {
 		t.Errorf("a press outside the menu left it %v and sent %d requests", !got.Away.Closed, got.Away.Sent)

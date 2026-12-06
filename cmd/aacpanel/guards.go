@@ -144,7 +144,7 @@ func guardsOf(list []store.Profile) []action.Guard {
 		if !ok {
 			continue
 		}
-		put(p.Prefix, schema.Effective(nil, contour, nil))
+		put(p.Prefix, schema.Effective(nil, contour, nil, nil))
 	}
 	for _, p := range list {
 		contour, ok := launchOf(p.Launch)
@@ -152,9 +152,13 @@ func guardsOf(list []store.Profile) []action.Guard {
 			continue
 		}
 		for _, g := range p.Groups {
+			grp, ok := launchOf(g.Launch)
+			if !ok {
+				continue
+			}
 			for _, project := range g.Projects {
 				if own, ok := launchOf(project.Launch); ok {
-					put(project.Path, schema.Effective(nil, contour, own))
+					put(project.Path, schema.Effective(nil, contour, grp, own))
 				}
 			}
 		}

@@ -5,13 +5,9 @@
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
 <div class="shell no-nav"><main class="body" id="root"></main></div>
 <script type="module">
-// The settings page of a contour, opened as the map opens it: a value most of
-// its projects store is offered as the contour's default and goes into the
-// draft; a group is dragged to another place; Save sends the launch and the
-// order without a sheet; then the copies left in the projects are offered for
-// removal through a sheet; the journal of the map lays over the page and
-// takes a deleted project back. A new contour is taken from the host's
-// accounts the map has none for.
+// The settings page of a contour: Who works here roster, Claude/Codex tabs,
+// Session life, raise/copy hints, group drag reorder with quiet custom counts,
+// collapsible Paths & routing, Map journal undo, and new contour doors.
 import { h, render } from "preact";
 import { useState } from "preact/hooks";
 import { html } from "/src/html.js";
@@ -29,22 +25,24 @@ const account = { model: "opus[1m]", effort: "xhigh", permissionMode: "auto" };
 const layered = (launch) => [
     ["reviveAfterReboot", true, "panel"],
     ["parentQuestions", true, "panel"], ["parentQuestionWait", 5, "panel"],
+    ["panelTools", true, "panel"],
+    ["agent", null, "claude"],
     ["transport", null, "claude"], ["model", "opus[1m]", "account"], ["effort", "xhigh", "account"],
     ["permissionMode", "auto", "account"], ["remoteControl", null, "claude"], ["intent", null, "claude"],
     ["contextCap", 80, "panel"], ["autoRestart", false, "panel"], ["restartIntent", null, "claude"],
-    ["codexTransport", null, "claude"],
+    ["codexTransport", null, "claude"], ["codexModel", null, "claude"],
+    ["codexEffort", null, "claude"], ["codexPermissionMode", null, "claude"],
     ["quick", "AskUserQuestion\nGo on\nStatus", "panel"],
     ["env", null, "claude"], ["args", null, "claude"],
 ].map(([key, value, layer]) => (key in launch ? { key, value: launch[key], layer: "contour" } : { key, value, layer }));
 
 const project = (id, name, launch) => ({ id, groupId: id < 20 ? 3 : 5, name, path: `/srv/proj/${name}`, session: name, base: "", sort: id, launch });
-// A missing hook must not gate the service's restart cycle.
 let contour = {
     id: 3, name: "personal", configDir: "/home/u/.claude", prefix: "", claudeBin: "/srv/bin/claude", auth: "builtin",
     account, contextGuard: false, route: { prefix: "*" }, launch: { contextCap: 80 },
     groups: [
-        { id: 3, name: "home", projects: [project(11, "alpha", { remoteControl: true }), project(12, "beta", { remoteControl: true })] },
-        { id: 5, name: "side", projects: [project(21, "gamma", { remoteControl: true }), project(22, "delta", { effort: "high" })] },
+        { id: 3, name: "home", launch: { effort: "high" }, projects: [project(11, "alpha", { remoteControl: true }), project(12, "beta", { remoteControl: true })] },
+        { id: 5, name: "side", launch: {}, projects: [project(21, "gamma", { remoteControl: true }), project(22, "delta", { effort: "high" })] },
     ],
 };
 contour.effective = layered(contour.launch);
@@ -53,7 +51,6 @@ const accounts = mode === "new" || mode === "bare"
     : [];
 if (mode === "bare" || mode === "paths" || mode === "nodir") delete contour.route;
 if (mode === "nodir") contour.configDir = "";
-// The panel's root of the host holds accounts.
 if (mode === "accounts") setLayout({ host: { layout: 1 } });
 
 const sent = [];
@@ -71,7 +68,9 @@ window.fetch = async (url, init) => {
     if (u === "/api/profiles/3" && method === "PATCH") {
         const launch = { ...contour.launch, ...(body.launchSet || {}) };
         for (const k of body.launchUnset || []) delete launch[k];
-        contour = { ...contour, launch, effective: layered(launch) };
+        contour = { ...contour, ...body, launch, effective: layered(launch) };
+        delete contour.launchSet;
+        delete contour.launchUnset;
         return json({ profiles: [contour], profile: contour });
     }
     if (u === "/api/profiles/3/groups/order") {
@@ -96,11 +95,12 @@ window.fetch = async (url, init) => {
 
 const done = [];
 let closed = 0;
-function Harness() {
+function Harness({ ver = 0 }) {
     const [, tick] = useState(0);
     const adding = mode === "new" || mode === "bare" || mode === "accounts";
     const form = adding ? { kind: "profile", mode: "add" } : { kind: "profile", mode: "edit", profile: contour };
     return html`<${EditLayer}
+        key=${ver}
         form=${form}
         profiles=${[contour]}
         catalog=${null}
@@ -112,7 +112,9 @@ function Harness() {
         onRemove=${async () => ({ ok: false })}
     />`;
 }
-render(h(ToastHost, null, h(GateHost, null, h(Harness))), document.getElementById("root"));
+const root = document.getElementById("root");
+const mount = (ver = 0) => render(h(ToastHost, null, h(GateHost, null, h(Harness, { ver }))), root);
+mount(0);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 3000) => {
@@ -128,10 +130,10 @@ const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const all = (sel) => Array.from(document.querySelectorAll(sel));
 const visible = (el) => Boolean(el) && !el.closest("[hidden]");
 const row = (name) => all(".pzrow").find((r) => visible(r) && text(r.querySelector(".pzname")) === name);
+const rowKey = (key) => all(`.pzrow[data-key="${key}"]`).find(visible);
 const bar = () => all(".pzbar").find((b) => visible(b) && !b.closest(".sheet"));
 const button = (label, scope = document) => Array.from(scope.querySelectorAll("button")).find((b) => visible(b) && text(b) === label);
 const sheet = () => document.querySelector(".sheet.on");
-
 const field = (title) => all(".pffield").find((f) => visible(f) && text(f.querySelector(".pflabel")).startsWith(title));
 const typeInto = async (el, value) => {
     el.value = value;
@@ -139,7 +141,9 @@ const typeInto = async (el, value) => {
     await sleep(60);
 };
 
-window.done = mode === "paths" || mode === "nodir" ? (async () => {
+window.done = mode === "paths" ? (async () => {
+    await until(() => rowKey("paths"));
+    rowKey("paths").querySelector(".pzlinkbtn").click();
     await until(() => field("What to launch with"));
     const dir = field("Config directory");
     const out = {
@@ -161,6 +165,26 @@ window.done = mode === "paths" || mode === "nodir" ? (async () => {
     button("Save", s).click();
     await until(() => sent.filter((x) => x.method === "PATCH").length > 1);
     out.cleared = sent.filter((x) => x.method === "PATCH")[1].body;
+
+    // Also test a contour with no configDir in the same browser session.
+    sent.length = 0;
+    contour = { ...contour, name: "team", configDir: "", claudeBin: "" };
+    mount(1);
+    await until(() => rowKey("paths"));
+    rowKey("paths").querySelector(".pzlinkbtn").click();
+    await until(() => field("Config directory"));
+    const nodir = field("Config directory");
+    out.noDir = {
+        value: nodir.querySelector("input").value,
+        placeholder: nodir.querySelector("input").placeholder,
+        help: text(nodir.querySelector(".pfhelp")),
+    };
+    await typeInto(field("Name").querySelector("input"), "home");
+    await until(() => bar());
+    button("Save", bar()).click();
+    await until(() => sent.some((x) => x.method === "PATCH"));
+    out.noDirRenamed = sent.find((x) => x.method === "PATCH").body;
+    out.noDirSheet = Boolean(sheet());
     return out;
 })() : mode === "accounts" ? (async () => {
     await until(() => button("Contour of accounts"));
@@ -194,12 +218,14 @@ window.done = mode === "paths" || mode === "nodir" ? (async () => {
     return out;
 })() : (async () => {
     const out = {};
-    await until(() => all(".pzrow").length > 0);
-    out.rows = all(".pzrow").map((r) => text(r.querySelector(".pzname")));
-    out.tabs = all(".pztab").map(text);
+    await until(() => all(".pzrow").length > 0 && row("Model"));
+    out.rows = all(".pzrow").filter(visible).map((r) => text(r.querySelector(".pzname")));
+    out.tabs = all(".pztab").filter(visible).map(text);
     out.openTab = text(document.querySelector(".pztab[aria-selected='true']"));
-    out.groups = all(".pzgroupname").map(text);
+    out.groups = all(".pzgroup").map((g) => `${text(g.querySelector(".pzgroupname"))}:${text(g.querySelector(".pzitemcustom"))}`);
     out.raise = all(".pzhint span").map(text);
+    rowKey("paths").querySelector(".pzlinkbtn").click();
+    await until(() => document.querySelector(".pzfacts"));
     out.files = text(document.querySelector(".pzfacts"));
     out.pathInputs = all(".pffield .pflabel").map(text).filter((t) => /Config directory|Path prefix/.test(t));
     out.deleteDisabled = button("Delete profile").disabled;
@@ -250,36 +276,41 @@ window.done = mode === "paths" || mode === "nodir" ? (async () => {
     await until(() => !document.querySelector(".pzstack[hidden]"));
     out.backToPage = !document.querySelector(".pzstack[hidden]") && Boolean(row("Model"));
     out.closed = closed;
-    out.quickInherited = text(row("Quick phrases").querySelector(".pzfrom"));
-    row("Quick phrases").querySelector(".pzadd").click();
+
+    // Quick phrases disclosure: edit & reset via one-click reset.
+    out.quickSummary = text(row("Quick phrases").querySelector(".pzlinkval"));
+    row("Quick phrases").querySelector(".pzlinkbtn").click();
     await until(() => row("Quick phrases").querySelector("textarea"));
     await typeInto(row("Quick phrases").querySelector("textarea"), "Go on\nStatus");
     await until(() => bar() && !button("Save", bar()).disabled);
     button("Save", bar()).click();
     await until(() => sent.some((s) => s.method === "PATCH" && s.body.launchSet?.quick === "Go on\nStatus") && !bar());
     out.quickSet = sent.filter((s) => s.method === "PATCH").at(-1).body;
-    row("Quick phrases").querySelector(".pzback").click();
+    row("Quick phrases").querySelector(".pzreset").click();
     await until(() => bar() && !button("Save", bar()).disabled);
     button("Save", bar()).click();
     await until(() => sent.some((s) => s.method === "PATCH" && s.body.launchUnset?.includes("quick")) && !bar());
     out.quickUnset = sent.filter((s) => s.method === "PATCH").at(-1).body;
-    const on = button("On", row("Auto restart"));
-    out.restart = { enabled: Boolean(on) && !on.disabled };
-    if (!out.restart.enabled) return out;
-    on.click();
+
+    // Restart settings via toggle + cap preset + collapsed After restart.
+    const sw = row("Auto restart").querySelector(".pzsw");
+    out.restart = { enabled: Boolean(sw) && !sw.disabled };
+    sw.click();
     button("90%", row("Context cap")).click();
-    row("Message after a restart").querySelector(".pzadd").click();
-    await quiet();
-    await typeInto(row("Message after a restart").querySelector("textarea"), "Read the saved handoff");
+    row("After restart").querySelector(".pzlinkbtn").click();
+    await until(() => row("After restart").querySelector("textarea"));
+    await typeInto(row("After restart").querySelector("textarea"), "Read the saved handoff");
     await quiet();
     button("Save", bar()).click();
     await until(() => sent.some((s) => s.method === "PATCH" && s.body.launchSet?.autoRestart === true) && !bar());
     out.restart.patch = sent.filter((s) => s.method === "PATCH").at(-1).body;
-    out.restart.savedOn = button("On", row("Auto restart")).getAttribute("aria-pressed");
+    out.restart.savedOn = row("Auto restart").querySelector(".pzsw").getAttribute("aria-checked");
+
+    // Codex tab: unified 8-row card, In panel / In terminal, hides Auto restart + After restart when In terminal.
     button("Codex").click();
     await quiet();
     out.codexRows = all(".pzrow").filter(visible).map((r) => text(r.querySelector(".pzname")));
-    button("tmux", row("Where it lives")).click();
+    button("In terminal", row("Where it lives")).click();
     await quiet();
     out.tmuxRows = all(".pzrow").filter(visible).map((r) => text(r.querySelector(".pzname")));
     return out;

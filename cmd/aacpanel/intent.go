@@ -35,12 +35,12 @@ func (s *Server) apiSessionIntent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	var contour, project map[string]any
+	var contour, group, project map[string]any
 	if want != nil {
 		for _, layer := range []struct {
 			raw json.RawMessage
 			out *map[string]any
-		}{{found.profile.Launch, &contour}, {found.project.Launch, &project}} {
+		}{{found.profile.Launch, &contour}, {found.groupLaunch(), &group}, {found.project.Launch, &project}} {
 			if len(layer.raw) > 0 {
 				if err := json.Unmarshal(layer.raw, layer.out); err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -50,7 +50,7 @@ func (s *Server) apiSessionIntent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	inherited := []schema.Value{}
-	for _, v := range schema.Effective(nil, contour, project) {
+	for _, v := range schema.Effective(nil, contour, group, project) {
 		if v.Key == sessionintent.First || v.Key == sessionintent.Restart || v.Key == sessionintent.Quick {
 			inherited = append(inherited, v)
 		}

@@ -112,7 +112,7 @@ func TestPreviewIsTheCommandTheLaunchRuns(t *testing.T) {
 	// claude: the line of a project that names them is the line without them.
 	codex := json.RawMessage(`{"model":"opus","effort":"high","remoteControl":true,"intent":"go","args":["--verbose"],` +
 		`"agent":"claude","codexTransport":"tmux","codexModel":"gpt-5.5","codexEffort":"ultra",` +
-		`"codexApproval":"never","codexSandbox":"danger-full-access"}`)
+		`"codexPermissionMode":"danger-full-access:never"}`)
 	if got := Preview("panel", codex); !reflect.DeepEqual(got, line) {
 		t.Errorf("the keys of codex changed the claude line:\n%+v\nagainst\n%+v", got, line)
 	}

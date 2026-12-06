@@ -147,7 +147,7 @@ func (s *Server) sessionsRestarting(ctx context.Context, payload []byte, list []
 		raw, _ := json.Marshal(row)
 		if json.Unmarshal(raw, &live) == nil && !live.Outside && live.Agent != schema.AgentCodex && id != "" {
 			if found, ok := projectAt(list, live.CWD, s.worktrees(), s.db.ProjectRoots()); ok {
-				launch, err := store.EffectiveLaunch(found.profile.Launch, found.project.Launch)
+				launch, err := store.EffectiveLaunch(found.profile.Launch, found.groupLaunch(), found.project.Launch)
 				values, valid := launchOf(launch)
 				if err == nil && valid && values["panelTools"] != false && values["agent"] != schema.AgentCodex {
 					row["prepareAvailable"] = json.RawMessage("true")

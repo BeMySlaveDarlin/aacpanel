@@ -54,6 +54,10 @@ func (e *Executor) codexRestart(ctx context.Context, th codex.Thread, req action
 		return "", nil, err
 	}
 	c, warns := launcher.ParseCodex(req.Project.Launch)
+	sandbox, approval, reviewer, plan, permWarn := c.Permissions()
+	if permWarn != "" {
+		warns = append(warns, permWarn)
+	}
 	if begin.Model == "" {
 		begin.Model = c.Model
 	}
@@ -61,10 +65,18 @@ func (e *Executor) codexRestart(ctx context.Context, th codex.Thread, req action
 		begin.Effort = c.Effort
 	}
 	if begin.Sandbox == "" {
-		begin.Sandbox = c.Sandbox
+		begin.Sandbox = sandbox
 	}
 	begin.Owner = stream.OwnerOf(th.ID)
-	begin.Approval = c.Approval
+	if begin.Approval == "" {
+		begin.Approval = approval
+	}
+	if begin.Reviewer == "" {
+		begin.Reviewer = reviewer
+	}
+	if !begin.Plan {
+		begin.Plan = plan
+	}
 	// A helper's workspace follows the sandbox prepareCodexLaunch settles.
 	begin.Workspace = begin.Sandbox == "workspace-write" && req.Project.Codex != nil
 	if req.Project.Codex != nil {
@@ -101,10 +113,12 @@ func (e *Executor) codexRestart(ctx context.Context, th codex.Thread, req action
 	if begin.Name == "" {
 		begin.Name = th.Name
 	}
-	if path, err := toolServer(); err == nil {
-		begin.Tools, begin.Allowed = path, toolset.CodexAllowedFor(begin.CWD)
-	} else {
-		warns = append(warns, "the replacement starts without the panel's tools: "+err.Error())
+	if c.PanelTools == nil || *c.PanelTools {
+		if path, err := toolServer(); err == nil {
+			begin.Tools, begin.Allowed = path, toolset.CodexAllowedFor(begin.CWD)
+		} else {
+			warns = append(warns, "the replacement starts without the panel's tools: "+err.Error())
+		}
 	}
 	id, err := th.Link.Start(ctx, begin)
 	if err != nil {

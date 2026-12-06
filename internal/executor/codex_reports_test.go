@@ -25,7 +25,7 @@ func TestACodexHelperReportsEveryTurnToItsOpeningSession(t *testing.T) {
 	p.OpenedBy, p.Parent = streamSID, "demo"
 	p.Codex = &action.CodexLaunch{Model: "gpt-6.1-sol", Effort: "high", WritableRoots: []string{p.Path}}
 	_, name, err := open(t, e, p, `{"agent":"codex","codexTransport":"tmux","codexModel":"gpt-test",`+
-		`"codexApproval":"on-request","codexSandbox":"danger-full-access","intent":"map task"}`)
+		`"codexPermissionMode":"danger-full-access","intent":"map task"}`)
 	if err != nil {
 		t.Fatal(err)
 	}

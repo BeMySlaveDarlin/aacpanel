@@ -43,9 +43,9 @@ delete unknown.mode;
 delete unknown.plan;
 const states = [
     ["auto", thread],
-    ["readOnly", { ...thread, mode: "read-only" }],
+    ["acceptEdits", { ...thread, mode: "acceptEdits" }],
     ["ask", { ...thread, mode: "ask" }],
-    ["plan", { ...thread, plan: true }],
+    ["plan", { ...thread, mode: "plan", plan: true }],
     ["custom", { ...thread, mode: "custom" }],
     ["unknown", unknown],
 ];
@@ -92,7 +92,7 @@ window.done = (async () => {
 
     await show(thread);
     chip("perm").click();
-    if (!await until(() => sheet() && sheet().querySelectorAll(".pklist .pkrow").length === 3)) throw new Error("the sheet of the modes did not open");
+    if (!await until(() => sheet() && sheet().querySelectorAll(".pklist .pkrow").length === 4)) throw new Error("the sheet of the modes did not open");
     out.sheet = Array.from(sheet().querySelectorAll(".pklist .pkrow")).map((r) => text(r.querySelector(".pkname")));
     return out;
 })();

@@ -54,7 +54,7 @@ func TestARestartTakesTheSandboxFromLiveSettings(t *testing.T) {
 	_, l, id := started(t, Begin{Sandbox: "workspace-write"})
 	for _, tc := range []struct {
 		mode, sandbox string
-	}{{"", "workspace-write"}, {ModeReadOnly, "read-only"}, {ModeAsk, "workspace-write"}} {
+	}{{"", "workspace-write"}, {ModeAsk, "read-only"}, {ModeAcceptEdits, "workspace-write"}} {
 		if tc.mode != "" {
 			if _, err := l.Configure(t.Context(), id, Setting{Mode: tc.mode}); err != nil {
 				t.Fatal(err)

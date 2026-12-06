@@ -37,11 +37,19 @@ func TestCheckPassesWhatTheMapHolds(t *testing.T) {
 		`{"env": {"FOO": "bar"}, "args": ["--verbose", "--add-dir=/opt/x"]}`,
 		`{"agent": "codex"}`,
 		`{"agent": "claude", "codexTransport": "tmux", "codexModel": "gpt-5.5-codex", "codexEffort": "ultra"}`,
-		`{"codexApproval": "on-request", "codexSandbox": "workspace-write"}`,
-		`{"codexApproval": "never", "codexSandbox": "danger-full-access"}`,
+		`{"codexPermissionMode": "plan"}`,
+		`{"codexPermissionMode": "ask"}`,
+		`{"codexPermissionMode": "acceptEdits"}`,
+		`{"codexPermissionMode": "auto"}`,
+		`{"codexPermissionMode": "never"}`,
+		`{"codexPermissionMode": "danger-full-access"}`,
+		`{"codexPermissionMode": "danger-full-access:never"}`,
+		`{"codexPermissionMode": "untrusted"}`,
 	} {
-		if got := Check(LevelProject, launch(t, raw)); len(got) != 0 {
-			t.Errorf("%s was refused: %v", raw, got)
+		for _, level := range []Level{LevelContour, LevelGroup, LevelProject} {
+			if got := Check(level, launch(t, raw)); len(got) != 0 {
+				t.Errorf("%s at %s was refused: %v", raw, level, got)
+			}
 		}
 	}
 }
@@ -50,41 +58,42 @@ func TestCheckPassesWhatTheMapHolds(t *testing.T) {
 // can act on.
 func TestCheckNamesWhatTheLaunchWouldNotTake(t *testing.T) {
 	cases := map[string]struct{ raw, key, says string }{
-		"unknown key":            {`{"colour": "red"}`, "colour", "does not know"},
-		"retired key":            {`{"room": "Work"}`, "room", "retired"},
-		"ultracode at launch":    {`{"effort": "ultracode"}`, "effort", "is not one of"},
-		"effort not a word":      {`{"effort": 3}`, "effort", "a word is expected"},
-		"no such model":          {`{"model": "gpt-4"}`, "model", "neither an alias"},
-		"switch as a word":       {`{"remoteControl": "yes"}`, "remoteControl", "on or off"},
-		"the old threshold":      {`{"finalizeAt": 80}`, "finalizeAt", "retired"},
-		"cap past the ceiling":   {`{"contextCap": 99}`, "contextCap", "outside 50–95"},
-		"cap under the floor":    {`{"contextCap": 20}`, "contextCap", "outside 50–95"},
-		"cap a fraction":         {`{"contextCap": 80.5}`, "contextCap", "whole number"},
-		"restart as a word":      {`{"autoRestart": "on"}`, "autoRestart", "on or off"},
-		"tools as a word":        {`{"panelTools": "off"}`, "panelTools", "on or off"},
-		"parent routing as text": {`{"parentQuestions": "on"}`, "parentQuestions", "on or off"},
-		"parent wait too short":  {`{"parentQuestionWait": 0}`, "parentQuestionWait", "outside 1–60"},
-		"parent wait too long":   {`{"parentQuestionWait": 61}`, "parentQuestionWait", "outside 1–60"},
-		"message too long":       {`{"intent": "` + strings.Repeat("é", 501) + `"}`, "intent", "longer than 500"},
-		"message with a bell":    {`{"intent": "go\u0007"}`, "intent", "forbidden character"},
-		"env as a list":          {`{"env": ["FOO=bar"]}`, "env", "an object"},
-		"env with a bad name":    {`{"env": {"FOO-BAR": "x"}}`, "env", "not a variable name"},
-		"env moving account":     {`{"env": {"CLAUDE_CONFIG_DIR": "/x"}}`, "env", "another account"},
-		"env value a number":     {`{"env": {"FOO": 1}}`, "env", "not a text"},
-		"args as a line":         {`{"args": "--add-dir /opt/x"}`, "args", "a list of words"},
-		"args naming a model":    {`{"args": ["--model", "opus"]}`, "args", "--model"},
-		"args with = form":       {`{"args": ["--effort=max"]}`, "args", "--effort"},
-		"args resuming":          {`{"args": ["--resume"]}`, "args", "resumes"},
-		"mode off the list":      {`{"permissionMode": "yolo"}`, "permissionMode", "is not one of"},
-		"transport off list":     {`{"transport": "screen"}`, "transport", "is not one of"},
-		"agent off the list":     {`{"agent": "cursor"}`, "agent", "is not one of"},
-		"codex model a flag":     {`{"codexModel": "--yolo"}`, "codexModel", "not the name of a codex model"},
-		"codex model spaced":     {`{"codexModel": "gpt 5"}`, "codexModel", "not the name of a codex model"},
-		"codex model a number":   {`{"codexModel": 5}`, "codexModel", "a model name is expected"},
-		"codex effort of claude": {`{"codexEffort": "ultracode"}`, "codexEffort", "is not one of"},
-		"approval off the list":  {`{"codexApproval": "always"}`, "codexApproval", "is not one of"},
-		"sandbox off the list":   {`{"codexSandbox": "none"}`, "codexSandbox", "is not one of"},
-		"codex place off list":   {`{"codexTransport": "stream"}`, "codexTransport", "is not one of"},
+		"unknown key":             {`{"colour": "red"}`, "colour", "does not know"},
+		"retired key":             {`{"room": "Work"}`, "room", "retired"},
+		"ultracode at launch":     {`{"effort": "ultracode"}`, "effort", "is not one of"},
+		"effort not a word":       {`{"effort": 3}`, "effort", "a word is expected"},
+		"no such model":           {`{"model": "gpt-4"}`, "model", "neither an alias"},
+		"switch as a word":        {`{"remoteControl": "yes"}`, "remoteControl", "on or off"},
+		"the old threshold":       {`{"finalizeAt": 80}`, "finalizeAt", "retired"},
+		"cap past the ceiling":    {`{"contextCap": 99}`, "contextCap", "outside 50–95"},
+		"cap under the floor":     {`{"contextCap": 20}`, "contextCap", "outside 50–95"},
+		"cap a fraction":          {`{"contextCap": 80.5}`, "contextCap", "whole number"},
+		"restart as a word":       {`{"autoRestart": "on"}`, "autoRestart", "on or off"},
+		"tools as a word":         {`{"panelTools": "off"}`, "panelTools", "on or off"},
+		"parent routing as text":  {`{"parentQuestions": "on"}`, "parentQuestions", "on or off"},
+		"parent wait too short":   {`{"parentQuestionWait": 0}`, "parentQuestionWait", "outside 1–60"},
+		"parent wait too long":    {`{"parentQuestionWait": 61}`, "parentQuestionWait", "outside 1–60"},
+		"message too long":        {`{"intent": "` + strings.Repeat("é", 501) + `"}`, "intent", "longer than 500"},
+		"message with a bell":     {`{"intent": "go\u0007"}`, "intent", "forbidden character"},
+		"env as a list":           {`{"env": ["FOO=bar"]}`, "env", "an object"},
+		"env with a bad name":     {`{"env": {"FOO-BAR": "x"}}`, "env", "not a variable name"},
+		"env moving account":      {`{"env": {"CLAUDE_CONFIG_DIR": "/x"}}`, "env", "another account"},
+		"env value a number":      {`{"env": {"FOO": 1}}`, "env", "not a text"},
+		"args as a line":          {`{"args": "--add-dir /opt/x"}`, "args", "a list of words"},
+		"args naming a model":     {`{"args": ["--model", "opus"]}`, "args", "--model"},
+		"args with = form":        {`{"args": ["--effort=max"]}`, "args", "--effort"},
+		"args resuming":           {`{"args": ["--resume"]}`, "args", "resumes"},
+		"mode off the list":       {`{"permissionMode": "yolo"}`, "permissionMode", "is not one of"},
+		"transport off list":      {`{"transport": "screen"}`, "transport", "is not one of"},
+		"agent off the list":      {`{"agent": "cursor"}`, "agent", "is not one of"},
+		"codex model a flag":      {`{"codexModel": "--yolo"}`, "codexModel", "not the name of a codex model"},
+		"codex model spaced":      {`{"codexModel": "gpt 5"}`, "codexModel", "not the name of a codex model"},
+		"codex model a number":    {`{"codexModel": 5}`, "codexModel", "a model name is expected"},
+		"codex effort of claude":  {`{"codexEffort": "ultracode"}`, "codexEffort", "is not one of"},
+		"retired approval":        {`{"codexApproval": "on-request"}`, "codexApproval", "retired"},
+		"retired sandbox":         {`{"codexSandbox": "read-only"}`, "codexSandbox", "retired"},
+		"codex mode off the list": {`{"codexPermissionMode": "yolo"}`, "codexPermissionMode", "is not one of"},
+		"codex place off list":    {`{"codexTransport": "stream"}`, "codexTransport", "is not one of"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -133,7 +142,7 @@ func TestSchemaIsWellFormed(t *testing.T) {
 // screen lays them out under the tab of their agent, and the claude launcher
 // reads only the common ones and its own.
 func TestEveryParameterNamesItsAgent(t *testing.T) {
-	common := map[string]bool{"agent": true, "intent": true, "quick": true, "parentQuestions": true, "parentQuestionWait": true, "claimDue": true, "reviveAfterReboot": true, "contextCap": true, "autoRestart": true, "restartIntent": true}
+	common := map[string]bool{"agent": true, "intent": true, "panelTools": true, "quick": true, "parentQuestions": true, "parentQuestionWait": true, "claimDue": true, "reviveAfterReboot": true, "contextCap": true, "autoRestart": true, "restartIntent": true}
 	for _, p := range Params() {
 		want := AgentClaude
 		switch {
@@ -148,21 +157,30 @@ func TestEveryParameterNamesItsAgent(t *testing.T) {
 	}
 }
 
-// Not asking at all and the sandbox off are kept where a map stores them and
-// never offered, as bypassPermissions is for claude: a tap on a phone is not
-// how a session stops asking before it acts.
+// Not asking at all, full access and held untrusted are kept where a map
+// stores them and never offered, as bypassPermissions is for claude: a tap on
+// a phone is not how a session stops asking before it acts.
 func TestCodexHoldsWhatAPhoneDoesNotChoose(t *testing.T) {
-	for key, held := range map[string]string{"codexApproval": "never", "codexSandbox": "danger-full-access"} {
-		p, ok := Find(key)
-		if !ok {
-			t.Fatalf("%s is not in the schema", key)
-		}
+	p, ok := Find("codexPermissionMode")
+	if !ok {
+		t.Fatal("codexPermissionMode is not in the schema")
+	}
+	for _, held := range []string{"never", "danger-full-access", "danger-full-access:never", "read-only:never", "untrusted", "untrusted:read-only"} {
 		if !p.Offers(held) || !slices.Contains(p.Held, held) {
-			t.Errorf("%s does not keep %s a map stores", key, held)
+			t.Errorf("codexPermissionMode does not keep %s a map stores", held)
 		}
 		if slices.ContainsFunc(p.Options, func(o Option) bool { return o.Value == held }) {
-			t.Errorf("%s offers %s", key, held)
+			t.Errorf("codexPermissionMode offers %s", held)
 		}
+	}
+	for _, key := range []string{"codexModel", "codexEffort", "codexPermissionMode"} {
+		param, _ := Find(key)
+		if param.Live[TransportStream] != LiveNow || param.Live[TransportTmux] != LiveNow {
+			t.Errorf("%s live timing is %v, expected %s", key, param.Live, LiveNow)
+		}
+	}
+	if tr, _ := Find("codexTransport"); tr.Live[TransportStream] != LiveNextStart {
+		t.Errorf("codexTransport live timing is %v, expected %s", tr.Live, LiveNextStart)
 	}
 	agent, _ := Find("agent")
 	if agent.Unset != "Claude Code" || len(agent.Options) != 2 {

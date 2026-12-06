@@ -186,7 +186,7 @@ func (r *reviver) candidates(ctx context.Context, rows []store.LivingSession) ([
 		if _, alive := liveConversation(snap, row.Conversation); alive {
 			continue
 		}
-		var contour, project map[string]any
+		var contour, group, project map[string]any
 		for _, profile := range list {
 			if ofContour(profile, row.ConfigDir) || (row.ConfigDir == "" && row.Contour != "" && row.Contour == profile.Name) {
 				if err := json.Unmarshal(profile.Launch, &contour); err != nil {
@@ -199,12 +199,17 @@ func (r *reviver) candidates(ctx context.Context, rows []store.LivingSession) ([
 			if err := json.Unmarshal(found.profile.Launch, &contour); err != nil {
 				return nil, err
 			}
+			if raw := found.groupLaunch(); len(raw) > 0 {
+				if err := json.Unmarshal(raw, &group); err != nil {
+					return nil, err
+				}
+			}
 			if err := json.Unmarshal(found.project.Launch, &project); err != nil {
 				return nil, err
 			}
 		}
 		enabled := true
-		for _, v := range schema.Effective(nil, contour, project) {
+		for _, v := range schema.Effective(nil, contour, group, project) {
 			if v.Key == "reviveAfterReboot" {
 				enabled, _ = v.Value.(bool)
 			}

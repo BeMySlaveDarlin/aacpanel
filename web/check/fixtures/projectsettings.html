@@ -5,11 +5,11 @@
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
 <div class="shell no-nav"><main class="body" id="root"></main></div>
 <script type="module">
-// The settings page of a project: rows drawn from the service's schema, every
-// change into a draft with one bar, the command re-asked of the service as the
-// draft changes, a draft the launch refuses holding Save with the way out, a
-// plain Save without a sheet and a new directory or group with one, and the question
-// before a draft is left behind.
+// The settings page of a project: Who works here roster, Claude/Codex tabs
+// with identical 8-row skeleton, group inheritance, off-preset context cap,
+// held off-scale permissions warning, collapsed Process & env and text rows,
+// unified Save bar with single timing note, Apply to live Claude and Codex
+// sessions, weighty Save confirmation, leave guard and contour transfer.
 import { h, render } from "preact";
 import { useState } from "preact/hooks";
 import { html } from "/src/html.js";
@@ -21,8 +21,6 @@ import { quiet } from "/check/fixtures/quiet.js";
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const real = window.fetch.bind(window);
 
-// The test names the case it runs: the whole draft by default, a model that
-// takes no effort and no Auto, or a contour whose projects start codex.
 const mode = await real("/mode").then((r) => (r.ok ? r.text() : ""));
 const codexMode = mode === "codex";
 
@@ -31,6 +29,7 @@ const contourEff = [
     { key: "reviveAfterReboot", value: true, layer: "panel" },
     { key: "parentQuestions", value: true, layer: "panel" },
     { key: "parentQuestionWait", value: 5, layer: "panel" },
+    { key: "panelTools", value: true, layer: "panel" },
     codexMode ? { key: "agent", value: "codex", layer: "contour" } : { key: "agent", value: null, layer: "claude" },
     { key: "transport", value: null, layer: "claude" },
     { key: "model", value: "opus[1m]", layer: "account" },
@@ -47,14 +46,16 @@ const contourEff = [
     { key: "codexTransport", value: null, layer: "claude" },
     { key: "codexModel", value: null, layer: "claude" },
     { key: "codexEffort", value: null, layer: "claude" },
-    { key: "codexApproval", value: null, layer: "claude" },
-    { key: "codexSandbox", value: null, layer: "claude" },
+    { key: "codexPermissionMode", value: null, layer: "claude" },
 ];
 
-// effectiveOf lays a project's own launch over the contour's values, as the
-// service does it for the keys this page shows.
+// Group home overrides contextCap to off-preset 75% in the default test so we
+// verify both group inheritance and off-preset cap display.
+const groupLaunch = codexMode || mode === "haiku" ? {} : { contextCap: 75 };
+const groupEff = contourEff.map((v) => (v.key in groupLaunch ? { key: v.key, value: groupLaunch[v.key], layer: "group" } : v));
+
 function effectiveOf(launch) {
-    return contourEff.map((v) => (v.key in launch ? { key: v.key, value: launch[v.key], layer: "project" } : v));
+    return groupEff.map((v) => (v.key in launch ? { key: v.key, value: launch[v.key], layer: "project" } : v));
 }
 
 function lineOf(launch, session) {
@@ -76,16 +77,18 @@ function lineOf(launch, session) {
 let project = {
     id: 4, groupId: 3, name: "host session", path: "/srv/proj/home", session: "helios", base: "", sort: 0,
     launch: mode === "haiku" ? { model: "haiku", effort: "high" }
-        : codexMode ? { codexApproval: "never" } : { remoteControl: true, permissionMode: "auto" },
+        : codexMode ? { codexPermissionMode: "never" } : { remoteControl: true, permissionMode: "auto" },
 };
 project.effective = effectiveOf(project.launch);
 project.line = lineOf(project.launch, "helios");
-// A missing hook must not gate the service's restart cycle.
 const contour = () => ({
     id: 3, name: "personal", auth: "builtin", contextGuard: false, account,
     launch: { contextCap: 80, restartIntent: "Carry on", ...(codexMode ? { agent: "codex" } : {}) },
     effective: contourEff,
-    groups: [{ id: 3, name: "home", projects: [project] }, { id: 5, name: "side", projects: [] }],
+    groups: [
+        { id: 3, name: "home", launch: groupLaunch, effective: groupEff, projects: [project] },
+        { id: 5, name: "side", launch: {}, effective: contourEff, projects: [] },
+    ],
 });
 
 const previews = [];
@@ -151,6 +154,13 @@ let closed = 0;
 function Harness() {
     const [, setTick] = useState(0);
     const c = contour();
+    const sessions = codexMode
+        ? [{ session: "codex-beef0001", agent: "codex", project: { id: 4 }, transport: "stream", status: "idle" }]
+        : [
+            { session: "helios", project: { id: 4 }, transport: null, remote: null, status: "idle" },
+            { session: "helios-2", project: { id: 4 }, transport: "stream", remote: null, status: "idle" },
+            { session: "other", project: { id: 9 }, transport: null, remote: null, status: "idle" },
+        ];
     return html`<${ProjectSettings}
         project=${project}
         contour=${c}
@@ -158,9 +168,7 @@ function Harness() {
         profiles=${[c, destination]}
         catalog=${catalog}
         order=${null}
-        sessions=${[{ session: "helios", project: { id: 4 }, transport: null, remote: null, status: "idle" },
-                    { session: "helios-2", project: { id: 4 }, transport: "stream", remote: null, status: "idle" },
-                    { session: "other", project: { id: 9 }, transport: null, remote: null, status: "idle" }]}
+        sessions=${sessions}
         onClose=${() => { closed += 1; }}
         onDone=${(data) => { done.push(Boolean(data && data.profiles)); setTick((n) => n + 1); }}
         onRemove=${async () => ({ ok: false })}
@@ -179,210 +187,247 @@ const until = async (fn, ms = 3000) => {
     return fn();
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
-const all = (sel) => Array.from(document.querySelectorAll(sel));
+const all = (sel, scope = document) => Array.from(scope.querySelectorAll(sel));
 const row = (name) => all(".pzrow").find((r) => text(r.querySelector(".pzname")) === name);
-const chip = (name, label) => Array.from((row(name) || document).querySelectorAll(".pzopt")).find((b) => text(b) === label);
-const bar = () => document.querySelector("#root > * .pzbar, .pzbar");
-const card = (label) => all(".pzcard").find((c) => text(c.querySelector(".pzcardname")) === label);
-const live = (name) => text((row(name) || document).querySelector(".pzlive"));
+const rowKey = (key) => document.querySelector(`.pzrow[data-key="${key}"]`);
+const bar = () => document.querySelector(".pzbar");
+const tab = (name) => all(".pztab").find((b) => text(b) === name);
+const openTab = () => text(document.querySelector(".pztab[aria-selected='true']"));
+const button = (label, scope = document) => all("button", scope).find((b) => text(b) === label);
 const drafted = () => all(".lw[data-draft='1']").map((w) => w.textContent);
+const names = () => all(".pzrow").map((r) => text(r.querySelector(".pzname")));
 const typeInto = async (el, value) => {
     el.value = value;
     el.dispatchEvent(new Event("input", { bubbles: true }));
     await sleep(60);
 };
 
-const tab = (name) => all(".pztab").find((b) => text(b) === name);
-const openTab = () => text(document.querySelector(".pztab[aria-selected='true']"));
-const chips = (name) => Array.from((row(name) || document).querySelectorAll(".pzopt")).map(text);
-const names = () => all(".pzrow").map((r) => text(r.querySelector(".pzname")));
-
 async function saveRestart() {
-    const on = chip("Auto restart", "On");
-    const out = { enabled: Boolean(row("Auto restart")) && Boolean(on) && !on.disabled };
+    const sw = row("Auto restart").querySelector(".pzsw");
+    const out = { enabled: Boolean(sw) && !sw.disabled };
     if (!out.enabled) return out;
-    on.click();
-    chip("Context cap", "90%").click();
-    row("Message after a restart").querySelector(".pzadd").click();
-    await quiet();
-    await typeInto(row("Message after a restart").querySelector("textarea"), "Read the saved handoff");
+    sw.click();
+    button("90%", row("Context cap")).click();
+    row("After restart").querySelector(".pzlinkbtn").click();
+    await until(() => row("After restart").querySelector("textarea"));
+    await typeInto(row("After restart").querySelector("textarea"), "Read the saved handoff");
     await quiet();
     bar().querySelector(".btn.primary").click();
     await until(() => patches.at(-1)?.launchSet?.autoRestart === true && !bar());
     out.patch = patches.at(-1);
-    out.savedOn = chip("Auto restart", "On").getAttribute("aria-pressed");
+    out.savedOn = row("Auto restart").querySelector(".pzsw").getAttribute("aria-checked");
     return out;
 }
 
-window.done = mode === "revive" ? (async () => {
-    await until(() => row("Revive after reboot"));
-    const out = { inherited: chip("Revive after reboot", "On").getAttribute("aria-pressed") };
-    chip("Revive after reboot", "Off").click();
-    await quiet();
-    Array.from(bar().querySelectorAll(".btn")).find((b) => text(b) === "Save").click();
-    await until(() => patches.length > 0);
-    out.patch = patches[0];
-    return out;
-})() : codexMode ? (async () => {
+window.done = codexMode ? (async () => {
     const out = {};
     await until(() => all(".pzrow").length > 0 && tab("Codex"));
     out.tabs = all(".pztab").map(text);
     out.openAtStart = openTab();
     out.rows = names();
-    out.soon = text(document.querySelector(".pztabpanel .pzsoon"));
-    out.lineInCodex = Boolean(document.querySelector(".pzlineblock"));
-    out.agentFrom = text(row("Agent").querySelector(".pzfrom"));
-    out.approvals = chips("Approvals");
-    out.approvalHeld = text(row("Approvals").querySelector(".pzhelp.warn"));
-    out.sandboxes = chips("Sandbox");
-    out.placesOfCodex = chips("Where it lives");
-    out.effortsBefore = chips("Effort");
+    out.roster = all(".pzrcard").map(text);
+    out.remoteReason = text(row("Remote Control").querySelector(".pzreason"));
+    out.processReason = text(row("Process & env").querySelector(".pzreason"));
+    out.perms = all(".pzpstop", row("Permissions")).map(text);
+    out.permHeld = text(row("Permissions").querySelector(".pzheld"));
+    out.placesOfCodex = all(".pzsegbtn", row("Where it lives")).map(text);
+    out.effortsBefore = all(".pzstep", row("Effort")).map(text);
+    out.perRowTimingBadges = all(".pzlive").length;
+
+    // Clicking the Claude roster card does not switch tabs.
+    document.querySelector('.pzrcard[data-agent="claude"]').click();
+    await quiet();
+    out.tabAfterRosterClick = openTab();
+
+    // Auto restart & Codex in terminal hides Auto restart + After restart.
     out.restart = await saveRestart();
-    chip("Where it lives", "tmux").click();
+    button("In terminal", row("Where it lives")).click();
     await quiet();
     out.tmuxRows = names();
-    row("Where it lives").querySelector(".pzback").click();
+    row("Where it lives").querySelector(".pzreset").click();
     await quiet();
 
+    // Model picker from Codex daemon narrows Effort scale to Low|High.
     row("Model").querySelector(".pzpick").click();
     const sheet = await until(() => document.querySelector(".sheet.on .pzlist"));
     await until(() => sheet.querySelectorAll(".pzline").length > 1);
-    out.models = Array.from(sheet.querySelectorAll(".pzlinename")).map(text);
+    out.models = all(".pzlinename", sheet).map(text);
     out.modelsSaid = text(document.querySelector(".sheet.on .pzsheet > .pzhelp"));
-    Array.from(sheet.querySelectorAll(".pzline")).find((b) => text(b.querySelector(".pzlinename")) === "GPT-5.5").click();
+    all(".pzline", sheet).find((b) => text(b.querySelector(".pzlinename")) === "GPT-5.5").click();
     await until(() => bar());
     document.querySelector(".sheet.on .sheetclose").click();
     await until(() => !document.querySelector(".sheet.on"));
     out.modelNow = text(row("Model").querySelector(".pzpickval"));
-    await until(() => chips("Effort").length === 2);
-    out.effortsOfModel = chips("Effort");
-    chip("Effort", "High").click();
+    await until(() => all(".pzstep", row("Effort")).length === 2);
+    out.effortsOfModel = all(".pzstep", row("Effort")).map(text);
+    button("High", row("Effort")).click();
     await until(() => text(bar().querySelector(".pzbarsay")) === "2 changes");
-    row("Approvals").querySelector(".pzback").click();
-    await until(() => text(bar().querySelector(".pzbarsay")) === "3 changes");
-    out.approvalAfter = text(row("Approvals").querySelector(".pzfrom"));
+    out.codexLiveWhen = text(bar().querySelector(".pzsavewhen"));
 
+    // Use scale removes the held off-scale value cleanly.
+    row("Permissions").querySelector(".pzheld .pzreset").click();
+    await until(() => !row("Permissions").querySelector(".pzheld"));
+    out.heldAfterUseScale = Boolean(row("Permissions").querySelector(".pzheld"));
+
+    // Panel tools toggle on Codex uses shared key "panelTools".
+    row("Panel tools").querySelector(".pzsw").click();
+    await until(() => text(bar().querySelector(".pzbarsay")) === "4 changes");
+
+    // Switching to Claude tab shows LaunchLine inside Process & env without codex drafted marks.
     tab("Claude").click();
-    await until(() => document.querySelector(".pzlineblock"));
+    await until(() => row("Process & env").querySelector(".pzlinkbtn"));
     out.claudeRows = names();
-    await until(() => previews.some((p) => p.launchSet && p.launchSet.codexEffort === "high"));
+    row("Process & env").querySelector(".pzlinkbtn").click();
     await until(() => document.querySelector(".pzlineblock .lw"));
+    await until(() => previews.some((p) => p.launchSet && p.launchSet.codexEffort === "high"));
     out.claudeDrafted = drafted();
     out.codexAsks = codexAsks;
 
+    // Switch back to Codex tab, click Set default on Claude (keeps Codex tab open).
     tab("Codex").click();
-    await until(() => row("Sandbox"));
-    chip("Agent", "Claude Code").click();
-    await until(() => openTab() === "Claude");
-    out.followed = openTab();
+    await until(() => row("Remote Control").querySelector(".pzreason"));
+    document.querySelector('.pzrcard[data-agent="claude"] .pzrdef').click();
+    await until(() => text(bar().querySelector(".pzbarsay")) === "5 changes");
+    out.tabAfterDefault = openTab();
 
     bar().querySelector(".btn.primary").click();
-    await until(() => patches.length > 0);
+    await until(() => patches.at(-1)?.launchSet?.codexModel === "gpt-5.5" && !bar());
     out.patch = patches.at(-1);
     await until(() => document.querySelector(".pzapply"));
     await quiet();
+    out.applyNow = all(".pzapply .pzopt").map(text);
     out.applyLater = all(".pzapply .pzhelp").map(text);
     return out;
 })() : mode === "haiku" ? (async () => {
-    await until(() => all(".pzrow").length > 0);
+    await until(() => all(".pzrow").length > 0 && row("Effort"));
     await quiet();
     return {
-        struck: Array.from(row("Effort").querySelectorAll(".pzopt[data-struck='1']")).map(text),
+        struck: all(".pzstep[data-struck='1']", row("Effort")).map(text),
         blocked: text(bar() && bar().querySelector(".pzbarsay")),
-        exit: text(bar() && Array.from(bar().querySelectorAll(".btn")).find((b) => !b.classList.contains("primary") && text(b) !== "Discard")),
-        autoStruck: (chip("Permissions", "Auto") || {}).dataset.struck,
-        autoSays: all(".pzrow").filter((r) => text(r.querySelector(".pzname")) === "Permissions").map((r) => text(r.querySelector(".pzhelp.warn")))[0] || "",
+        exit: text(bar() && all(".btn", bar()).find((b) => !b.classList.contains("primary") && text(b) !== "Discard")),
+        autoStruck: (all(".pzpstop", row("Permissions")).find((b) => text(b) === "Auto") || {}).dataset.struck,
+        autoSays: text(row("Permissions").querySelector(".pzhelp.warn")),
     };
 })() : (async () => {
     const out = {};
-    await until(() => all(".pzrow").length > 0);
-    out.rows = all(".pzrow").map((r) => text(r.querySelector(".pzname")));
-    out.parentQuestionsOn = chip("Questions to parent", "On").getAttribute("aria-pressed");
-    out.parentWaitDefault = row("Wait for parent").querySelector("input").value;
-    await typeInto(row("Wait for parent").querySelector("input"), "8");
-    await until(() => previews.some((p) => p.launchSet && p.launchSet.parentQuestionWait === 8));
-    out.parentWaitDraft = previews.find((p) => p.launchSet && p.launchSet.parentQuestionWait === 8).launchSet.parentQuestionWait;
-    row("Wait for parent").querySelector(".pzback").click();
-    await until(() => !bar());
-    out.consoleInherited = card("tmux") && card("tmux").dataset.inherited;
-    out.account = all(".pzacct span").map(text);
+    await until(() => all(".pzrow").length > 0 && row("Context cap"));
+    out.rows = names();
+    out.perRowTimingBadges = all(".pzlive").length;
+    out.capOptions = all(".pzsegbtn", row("Context cap")).map(text);
+    out.capSelected = text(row("Context cap").querySelector('.pzsegbtn[aria-pressed="true"]'));
+    out.capFrom = text(row("Context cap").querySelector(".pzfrom"));
+    out.whereOptions = all(".pzsegbtn", row("Where it lives")).map(text);
+    out.whereOwn = row("Where it lives").dataset.own;
+    out.rcOwn = row("Remote Control").dataset.own;
+    out.effortOwn = row("Effort").dataset.own;
     out.hints = all(".pzhint span").map(text);
-    out.rcOwn = chip("Remote Control", "On") && chip("Remote Control", "On").dataset.inherited;
-    out.effortInherited = chip("Effort", "Extra") && chip("Effort", "Extra").dataset.inherited;
-    out.effortFrom = text((row("Effort") || document).querySelector(".pzfrom"));
     out.barAtStart = Boolean(bar());
 
-    chip("Effort", "Low").click();
+    // Inline Questions to parent + Wait for parent.
+    out.parentQuestionsOn = row("Questions to parent").querySelector(".pzsw").getAttribute("aria-checked");
+    out.parentWaitDefault = row("Questions to parent").querySelector("input").value;
+    await typeInto(row("Questions to parent").querySelector("input"), "8");
+    await until(() => previews.some((p) => p.launchSet && p.launchSet.parentQuestionWait === 8));
+    out.parentWaitDraft = previews.find((p) => p.launchSet && p.launchSet.parentQuestionWait === 8).launchSet.parentQuestionWait;
+    row("Questions to parent").querySelector(".pzreset").click();
+    await until(() => !bar());
+
+    // Revive after reboot toggle off -> save -> restore.
+    out.reviveInherited = row("Revive after reboot").querySelector(".pzsw").getAttribute("aria-checked");
+    row("Revive after reboot").querySelector(".pzsw").click();
     await until(() => bar());
-    row("Effort").querySelector(".pzback").click();
+    bar().querySelector(".btn.primary").click();
+    await until(() => patches.at(-1)?.launchSet?.reviveAfterReboot === false && !bar());
+    out.revivePatch = patches.at(-1);
+    row("Revive after reboot").querySelector(".pzreset").click();
+    await until(() => bar());
+    bar().querySelector(".btn.primary").click();
+    await until(() => !bar());
+    patches.length = 0;
+
+    // Setting and resetting Effort leaves zero changes.
+    button("Low", row("Effort")).click();
+    await until(() => bar());
+    row("Effort").querySelector(".pzreset").click();
     await until(() => !bar());
     out.backIsNoChange = !bar();
 
-    chip("Effort", "Max").click();
+    // Effort Max -> Process & env LaunchLine shows drafted words, Save bar shows timing.
+    button("Max", row("Effort")).click();
     await until(() => bar());
     out.barAfterOne = text(bar().querySelector(".pzbarsay"));
-    out.transferHeldByDraft = document.querySelector("select[aria-label='destination contour and group']").disabled;
-    out.effortRowDraft = row("Effort").dataset.draft;
+    out.whenLive = text(bar().querySelector(".pzsavewhen"));
+    out.effortRowUnsaved = row("Effort").dataset.unsaved;
+
+    row("Process & env").querySelector(".pzlinkbtn").click();
+    await until(() => document.querySelector(".pzlineblock .lw"));
+    out.account = all(".pzacct span").map(text);
     await until(() => drafted().length > 0);
     out.draftedWords = drafted();
-    out.permLiveTmux = live("Permissions");
 
-    card("Stream").click();
+    // Switch Where it lives to In panel -> Save bar shows Live & next start.
+    button("In panel", row("Where it lives")).click();
     await until(() => text(bar().querySelector(".pzbarsay")) === "2 changes");
     out.barAfterTwo = text(bar().querySelector(".pzbarsay"));
-    await until(() => live("Permissions") === "now");
-    out.permLiveStream = live("Permissions");
-    out.feedSays = all(".pzcard[aria-pressed='true'] .pzsaid li").map(text);
+    out.whenMixed = text(bar().querySelector(".pzsavewhen"));
 
-    const add = row("Extra arguments").querySelector(".pztokenadd input");
+    // Refused extra arg blocks Save with Undo the change.
+    const add = row("Process & env").querySelector(".pztokenadd input");
     await typeInto(add, "-p");
     add.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await until(() => bar() && bar().dataset.blocked === "1");
     out.blocked = text(bar().querySelector(".pzbarsay"));
     out.saveDisabled = bar().querySelector(".btn.primary").disabled;
-    const way = Array.from(bar().querySelectorAll(".btn")).find((b) => text(b) === "Undo the change");
+    const way = button("Undo the change", bar());
     out.exit = text(way);
     way.click();
     await until(() => bar() && bar().dataset.blocked === "0");
     out.afterExit = text(bar().querySelector(".pzbarsay"));
 
-    Array.from(document.querySelectorAll(".pzhint .btn")).find((b) => text(b) === "Remove").click();
+    // Remove pin hint & plain Save.
+    button("Remove", document.querySelector(".pzhint")).click();
     await until(() => text(bar().querySelector(".pzbarsay")) === "3 changes");
-    out.pinRemoved = text((row("Permissions") || document).querySelector(".pzfrom"));
     bar().querySelector(".btn.primary").click();
-    await until(() => patches.length > 0);
-    await until(() => !bar());
+    await until(() => patches.length > 0 && !bar());
     out.patch = patches[0];
     out.sheetOnPlainSave = Boolean(document.querySelector(".sheet.on"));
     out.done = done.slice();
     out.barAfterSave = Boolean(bar());
+
+    // Apply card offers live updates to running Claude sessions.
     await until(() => document.querySelector(".pzapply"));
     out.applyHead = text(document.querySelector(".pzapplyhead span"));
     out.applyNow = all(".pzapply .pzopt").map(text);
     out.applyLater = all(".pzapply .pzhelp").map(text);
-    Array.from(document.querySelectorAll(".pzapply .pzopt")).find((b) => text(b) === "Effort Max").click();
+    button("Effort Max", document.querySelector(".pzapply")).click();
     await until(() => actions.length > 0);
     out.applied = actions[0];
-    Array.from(document.querySelectorAll(".pzapply .pzopt")).find((b) => text(b) === "Move to the stream").click();
-    const move = await until(() => Array.from(document.querySelectorAll(".sheet.on")).find((x) => Array.from(x.querySelectorAll("button")).some((b) => text(b) === "Move")));
-    Array.from(move.querySelectorAll("button")).find((b) => text(b) === "Move").click();
+    button("Move to panel", document.querySelector(".pzapply")).click();
+    const move = await until(() => all(".sheet.on").find((x) => button("Move", x)));
+    button("Move", move).click();
     await until(() => actions.length > 1);
     out.moved = actions[1];
     await quiet();
 
-    const path = all(".pffield").find((f) => text(f.querySelector(".pflabel")).startsWith("Directory")).querySelector("input");
+    // Weighty edit: Directory + Group triggers confirmation sheet.
+    const path = document.querySelector('input[aria-label="Directory"]');
     await typeInto(path, "/srv/proj/elsewhere");
-    const side = all(".pffield").find((f) => text(f.querySelector(".pflabel")).startsWith("Group"));
-    Array.from(side.querySelectorAll(".pzopt")).find((b) => text(b) === "side").click();
+    button("side", rowKey("groupId")).click();
     await until(() => bar() && text(bar().querySelector(".pzbarsay")) === "2 changes");
-    out.pathSays = text(path.parentElement.querySelector(".pfhelp"));
+    out.pathSays = text(path.parentElement.querySelector(".pzhelp.warn"));
+    // Check transfer is disabled while draft is dirty.
+    rowKey("transfer").querySelector(".pzlinkbtn").click();
+    await until(() => document.querySelector("select[aria-label='destination contour and group']"));
+    out.transferHeldByDraft = document.querySelector("select[aria-label='destination contour and group']").disabled;
+
     bar().querySelector(".btn.primary").click();
     const sheet = await until(() => document.querySelector(".sheet.on"));
     out.pathSheet = text(sheet);
-    const cancel = Array.from(sheet.querySelectorAll(".btn")).find((b) => text(b) === "Cancel");
+    const cancel = button("Cancel", sheet);
     if (cancel) cancel.click();
     await quiet();
 
+    // Back gesture and back button ask before discarding draft.
     history.back();
     const asked = await until(() => document.querySelector(".sheet.on .pzleave"));
     out.gestureAsks = Boolean(asked);
@@ -395,14 +440,13 @@ window.done = mode === "revive" ? (async () => {
     const leave = await until(() => document.querySelector(".sheet.on .pzleave"));
     out.leave = text(leave && leave.querySelector("h3"));
     out.closedBeforeDiscard = closed;
-    Array.from(leave.querySelectorAll(".btn")).find((b) => text(b) === "Discard").click();
+    button("Discard", leave).click();
     await sleep(50);
     out.closedAfterDiscard = closed;
     out.previews = previews.length;
 
-    // The harness keeps the page mounted after Close; discard its draft so
-    // the same page can exercise the host transfer without another browser.
-    if (bar()) Array.from(bar().querySelectorAll(".btn")).find((b) => text(b) === "Discard").click();
+    // Discard draft and run host transfer (409 refusal + retry).
+    if (bar()) button("Discard", bar()).click();
     await quiet();
     const destinationPick = document.querySelector("select[aria-label='destination contour and group']");
     destinationPick.value = "9";
@@ -413,12 +457,7 @@ window.done = mode === "revive" ? (async () => {
     await until(() => document.querySelector(".sheet.on"));
     out.transferSheet = text(document.querySelector(".sheet.on"));
     out.transfersBeforeConfirm = transfers.length;
-    const confirmTransfer = () => Array.from(document.querySelectorAll(".sheet.on button")).find((b) => text(b) === "Move project");
-    if (new URLSearchParams(location.search).has("screenshot")) {
-        await quiet();
-        window.transferReady = true;
-        await new Promise(() => {});
-    }
+    const confirmTransfer = () => all(".sheet.on button").find((b) => text(b) === "Move project");
     confirmTransfer().click();
     await until(() => transfers.length === 1);
     await quiet();
@@ -430,16 +469,18 @@ window.done = mode === "revive" ? (async () => {
     confirmTransfer().click();
     await until(() => transfers.length === 2 && closed === 2);
     out.transfer = transfers[1];
-    out.transferDone = done.length === 2 && done[1] === true;
-    out.quickInherited = text(row("Quick phrases").querySelector(".pzfrom"));
-    row("Quick phrases").querySelector(".pzadd").click();
+    out.transferDone = done.at(-1) === true;
+
+    // Quick phrases disclosure: edit, save, reset.
+    out.quickSummary = text(row("Quick phrases").querySelector(".pzlinkval"));
+    row("Quick phrases").querySelector(".pzlinkbtn").click();
     await until(() => row("Quick phrases").querySelector("textarea"));
     await typeInto(row("Quick phrases").querySelector("textarea"), "AskUserQuestion\nGo on\nStatus");
-    await until(() => row("Quick phrases").dataset.draft === "1" && bar() && !bar().querySelector(".btn.primary").disabled);
+    await until(() => row("Quick phrases").dataset.unsaved === "1" && bar() && !bar().querySelector(".btn.primary").disabled);
     bar().querySelector(".btn.primary").click();
     await until(() => patches.at(-1)?.launchSet?.quick === "AskUserQuestion\nGo on\nStatus" && !bar());
     out.quickSet = patches.at(-1);
-    row("Quick phrases").querySelector(".pzback").click();
+    row("Quick phrases").querySelector(".pzreset").click();
     await until(() => bar() && !bar().querySelector(".btn.primary").disabled);
     bar().querySelector(".btn.primary").click();
     await until(() => patches.at(-1)?.launchUnset?.includes("quick") && !bar());

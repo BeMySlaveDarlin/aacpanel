@@ -55,6 +55,10 @@ func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexPar
 	if err != nil {
 		return "", "", err
 	}
+	sandbox, approval, reviewer, plan, permWarn := c.Permissions()
+	if permWarn != "" {
+		warns = append(warns, permWarn)
+	}
 	if p.Codex != nil {
 		if err := p.Codex.Validate(); err != nil {
 			return "", "", err
@@ -66,7 +70,7 @@ func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexPar
 			c.Effort = p.Codex.Effort
 		}
 		if p.Codex.Sandbox != "" {
-			c.Sandbox = p.Codex.Sandbox
+			sandbox = p.Codex.Sandbox
 		}
 	}
 	if owner.Conversation != "" {
@@ -100,18 +104,20 @@ func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexPar
 	}
 	// Naming also materializes an empty thread before the first letter:
 	// the daemon cannot resume or list turns of an unwritten thread.
-	begin := codex.Begin{CWD: p.Path, Model: c.Model, Approval: c.Approval, Sandbox: c.Sandbox, Effort: c.Effort,
-		Parent: p.Parent, Owner: owner, Name: title}
+	begin := codex.Begin{CWD: p.Path, Model: c.Model, Approval: approval, Reviewer: reviewer, Sandbox: sandbox, Plan: plan,
+		Effort: c.Effort, Parent: p.Parent, Owner: owner, Name: title}
 	if p.Codex != nil {
 		begin.WritableRoots = p.Codex.WritableRoots
-		begin.Workspace = c.Sandbox == "workspace-write"
+		begin.Workspace = sandbox == "workspace-write"
 	}
 	warns = append(warns, prepareCodexLaunch(ctx, link, &begin)...)
-	if path, err := toolServer(); err == nil {
-		begin.Tools, begin.Allowed = path, toolset.CodexAllowedFor(p.Path)
-	} else {
-		warns = append(warns, "the session starts without the panel's tools: the executor does not know its own path: "+
-			err.Error())
+	if c.PanelTools == nil || *c.PanelTools {
+		if path, err := toolServer(); err == nil {
+			begin.Tools, begin.Allowed = path, toolset.CodexAllowedFor(p.Path)
+		} else {
+			warns = append(warns, "the session starts without the panel's tools: the executor does not know its own path: "+
+				err.Error())
+		}
 	}
 	if !tmux {
 		begin.Message, begin.Hold = c.Intent, true

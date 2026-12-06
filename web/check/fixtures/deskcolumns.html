@@ -78,7 +78,7 @@ window.done = (async () => {
     out.close = close ? { inTree: Boolean(close.closest(".dkcoltree")) } : null;
     const right = cols()[1];
     Array.from(right.querySelectorAll(".pzrow")).find((r) => text(r.querySelector(".pzname")) === "Effort")
-        .querySelectorAll(".pzopt")[4].click();
+        .querySelectorAll(".pzstep")[4].click();
     await until(() => right.querySelector(".pzbar"));
     all(".dktreegroup").find((b) => text(b).startsWith("side")).click();
     const ask = await until(() => document.querySelector(".sheet.on .pzleave"));

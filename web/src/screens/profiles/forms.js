@@ -6,7 +6,7 @@ import { Icon } from "../../ui/icons.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
 import { useWide } from "../../ui/wide.js";
 import { useAction } from "../../actions/gate.js";
-import { LaunchFields, clean } from "./launch.js";
+import { LaunchFields, clean, merged } from "./launch.js";
 import { DiskPicker, diskNote } from "./disk.js";
 import { PERSONAL } from "../../contour.js";
 import { ProjectLayer, locate } from "./settings.js";
@@ -455,7 +455,7 @@ function ProjectForm({ form, catalog, disk, onClose, onDone }) {
         </label>
 
         <div class="pfsub">launch parameters</div>
-        <${LaunchFields} value=${launch} onChange=${setLaunch} inherited=${form.profile.launch}
+        <${LaunchFields} value=${launch} onChange=${setLaunch} inherited=${merged(form.profile.launch, form.group && form.group.launch)}
                         catalog=${catalog} />
 
         <${Buttons}

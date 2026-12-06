@@ -16,11 +16,10 @@ import (
 
 // The keys of the map a codex session starts with.
 const (
-	keyCodexTransport = "codexTransport"
-	keyCodexModel     = "codexModel"
-	keyCodexEffort    = "codexEffort"
-	keyCodexApproval  = "codexApproval"
-	keyCodexSandbox   = "codexSandbox"
+	keyCodexTransport      = "codexTransport"
+	keyCodexModel          = "codexModel"
+	keyCodexEffort         = "codexEffort"
+	keyCodexPermissionMode = "codexPermissionMode"
 )
 
 // CodexInDaemon is where a codex thread lives unless the map says tmux: in the
@@ -36,15 +35,48 @@ type CodexSpec struct {
 }
 
 // CodexParams is what a codex session of a project starts with: the codex keys
-// of the map and the first message.
+// of the map, whether the panel's MCP tools are attached, and the first message.
 type CodexParams struct {
-	Agent     string
-	Transport string
-	Model     string
-	Effort    string
-	Approval  string
-	Sandbox   string
-	Intent    string
+	Agent          string
+	Transport      string
+	Model          string
+	Effort         string
+	PermissionMode string
+	// PanelTools is off only where the map says so: the panel's default is on.
+	PanelTools *bool
+	Intent     string
+}
+
+// Permissions resolves the map's unified codexPermissionMode into the sandbox,
+// approval policy, reviewer and initial plan mode for thread/start.
+// approvalPolicy "untrusted" is never emitted because codex 0.174 rejects it.
+func (c CodexParams) Permissions() (sandbox, approval, reviewer string, plan bool, warn string) {
+	switch c.PermissionMode {
+	case "":
+		return "", "", "", false, ""
+	case "plan":
+		return "", "", "", true, ""
+	case "ask":
+		return "read-only", "on-request", "user", false, ""
+	case "acceptEdits":
+		return "workspace-write", "on-request", "user", false, ""
+	case "auto":
+		return "workspace-write", "on-request", "auto_review", false, ""
+	case "never":
+		return "", "never", "", false, ""
+	case "danger-full-access":
+		return "danger-full-access", "", "", false, ""
+	case "danger-full-access:never":
+		return "danger-full-access", "never", "", false, ""
+	case "read-only:never":
+		return "read-only", "never", "", false, ""
+	case "untrusted":
+		return "", "on-request", "user", false, "codex no longer accepts approvalPolicy untrusted; started with on-request instead"
+	case "untrusted:read-only":
+		return "read-only", "on-request", "user", false, "codex no longer accepts approvalPolicy untrusted; started with on-request instead"
+	default:
+		return "", "", "", false, ""
+	}
 }
 
 // ParseCodex reads the launch of a project for codex. A value the schema does
@@ -71,10 +103,18 @@ func ParseCodex(raw json.RawMessage) (CodexParams, []string) {
 		s, _ := value.(string)
 		return s
 	}
+	var tools *bool
+	if value, ok := obj[keyPanelTools]; ok {
+		if problems := schema.Check(schema.LevelProject, map[string]any{keyPanelTools: value}); len(problems) > 0 {
+			warns = append(warns, fmt.Sprintf("parameter %s is skipped: %s", keyPanelTools, problems[0].Why))
+		} else if on, ok := value.(bool); ok {
+			tools = &on
+		}
+	}
 	p := CodexParams{
 		Agent: word(keyAgent), Transport: word(keyCodexTransport), Model: word(keyCodexModel),
-		Effort: word(keyCodexEffort), Approval: word(keyCodexApproval), Sandbox: word(keyCodexSandbox),
-		Intent: word(keyIntent),
+		Effort: word(keyCodexEffort), PermissionMode: word(keyCodexPermissionMode),
+		PanelTools: tools, Intent: word(keyIntent),
 	}
 	if p.Transport == "" {
 		p.Transport = CodexInDaemon

@@ -1,7 +1,7 @@
 // The project row on the map: what will launch and where it lies.
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
-import { LaunchView } from "./launch.js";
+import { LaunchView, merged } from "./launch.js";
 
 export function ProjectRow({ project, profile, group, gone, expanded, onToggle, onForm }) {
     return html`
@@ -37,7 +37,7 @@ export function ProjectRow({ project, profile, group, gone, expanded, onToggle, 
                             <span class="v">${project.session || html`<span class="pfnone">after the directory name</span>`}</span>
                         </div>
                     </div>
-                    <${LaunchView} launch=${project.launch} profile=${profile.launch} />
+                    <${LaunchView} launch=${project.launch} profile=${merged(profile.launch, group && group.launch)} />
                 </div>
             `}
         </div>

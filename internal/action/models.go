@@ -18,9 +18,9 @@ var Modes = []string{"default", "acceptEdits", "plan", "auto"}
 var modelID = regexp.MustCompile(`^claude-[a-z0-9]+(?:-[a-z0-9]+){1,6}(?:\[1m\])?$`)
 
 // CodexModes are the permission modes a person picks for a codex session:
-// read only, asking for approval, and approval left to the reviewer of codex
-// itself, which asks the person only about what it finds unsafe.
-var CodexModes = []string{"read-only", "ask", "auto"}
+// planning first, reading and asking, editing in the project and asking for the
+// rest, or letting codex's reviewer check requests automatically.
+var CodexModes = []string{"plan", "ask", "acceptEdits", "auto"}
 
 // codexWithheld are the settings of codex the panel does not set, with why.
 // Like the two modes of claude left out of Modes, they stop codex asking

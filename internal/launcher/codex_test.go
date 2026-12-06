@@ -30,16 +30,20 @@ func TestTheCodexLaunchTakesEveryKeyOfCodex(t *testing.T) {
 			t.Errorf("%s: the codex launch complained about a value the schema accepts: %v", p.Key, warns)
 		}
 		took := got != CodexParams{Transport: CodexInDaemon}
-		switch mine := p.Agent == schema.AgentCodex || p.Key == keyAgent || p.Key == keyIntent; {
+		switch mine := p.Agent == schema.AgentCodex || p.Agent == ""; {
 		case mine && !took:
 			t.Errorf("%s: the codex launch read the key and kept nothing of it", p.Key)
 		case !mine && took:
 			t.Errorf("%s is not codex's, and the codex launch took it: %+v", p.Key, got)
 		}
 	}
-	got, warns := ParseCodex(json.RawMessage(`{"agent":"codex","codexSandbox":"--yolo","codexModel":"gpt 5"}`))
-	if got.Agent != schema.AgentCodex || got.Sandbox != "" || got.Model != "" || len(warns) != 2 {
+	got, warns := ParseCodex(json.RawMessage(`{"agent":"codex","codexPermissionMode":"--yolo","codexModel":"gpt 5"}`))
+	if got.Agent != schema.AgentCodex || got.PermissionMode != "" || got.Model != "" || len(warns) != 2 {
 		t.Errorf("values the schema refuses read as %+v with %v", got, warns)
+	}
+	off, warns := ParseCodex(json.RawMessage(`{"agent":"codex","panelTools":false}`))
+	if len(warns) != 0 || off.PanelTools == nil || *off.PanelTools {
+		t.Errorf("panelTools=false read as %+v with %v", off, warns)
 	}
 }
 
@@ -127,7 +131,7 @@ func TestCodexStartsInTmuxOnTheThread(t *testing.T) {
 	log, env := fakeCodexTmux(t, "shop\\nother\\n", true)
 	dir := t.TempDir()
 	launch := json.RawMessage(`{"agent":"codex","codexTransport":"tmux","codexModel":"gpt-5.5","codexEffort":"high",` +
-		`"codexApproval":"untrusted","codexSandbox":"workspace-write","intent":"go on"}`)
+		`"codexPermissionMode":"acceptEdits","intent":"go on"}`)
 
 	rep, err := Run(context.Background(), Spec{Dir: dir, Session: "shop", Launch: launch, IntentKey: "intent",
 		Codex: &CodexSpec{Thread: codexThread, Home: "/home/u/.codex-profiles/acme", Bin: "/opt/codex/bin/codex"}})

@@ -163,6 +163,9 @@ func (s *Store) UpdateProfile(ctx context.Context, id int, e ProfileEdit) (p Pro
 			return Profile{}, err
 		}
 	}
+	if err := applyBindings(ctx, tx, BindContour, p.ID, e.Bindings); err != nil {
+		return Profile{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Profile{}, err
 	}

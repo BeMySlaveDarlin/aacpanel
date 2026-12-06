@@ -124,22 +124,30 @@ func TestAThreadStartsWithWhatTheMapChoseAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full, err := l.Start(ctx, Begin{CWD: "/srv/proj", Model: "gpt-5.5", Approval: "untrusted", Sandbox: "read-only",
+	full, err := l.Start(ctx, Begin{CWD: "/srv/proj", Model: "gpt-5.5", Approval: "on-request", Reviewer: "user", Sandbox: "read-only",
 		Effort: "high"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	untrusted, err := l.Start(ctx, Begin{CWD: "/srv/proj", Approval: "untrusted", Sandbox: "read-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = untrusted
 	starts := srv.Calls("thread/start")
-	if len(starts) != 2 {
+	if len(starts) != 3 {
 		t.Fatalf("thread/start went %d times", len(starts))
 	}
 	if got := params(t, starts[0]); !reflect.DeepEqual(got, map[string]any{"cwd": "/srv/proj"}) {
 		t.Errorf("a thread of a map that chose nothing started with %v", got)
 	}
-	want := map[string]any{"cwd": "/srv/proj", "model": "gpt-5.5", "approvalPolicy": "untrusted", "sandbox": "read-only",
+	want := map[string]any{"cwd": "/srv/proj", "model": "gpt-5.5", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": "read-only",
 		"config": map[string]any{"model_reasoning_effort": "high"}}
 	if got := params(t, starts[1]); !reflect.DeepEqual(got, want) {
 		t.Errorf("a thread started with %v, expected %v", got, want)
+	}
+	if got := params(t, starts[2]); got["approvalPolicy"] != nil || got["sandbox"] != "read-only" {
+		t.Errorf("approvalPolicy untrusted must never be sent to thread/start, got %v", got)
 	}
 	if n := len(srv.Calls("turn/start")) + len(srv.Calls("thread/name/set")); n != 0 {
 		t.Errorf("a thread with no first message and no name had %d turns and namings", n)
@@ -518,7 +526,7 @@ func TestAReconnectStartsTheServersOfAHeldThreadAnew(t *testing.T) {
 	if !srv.Subscribed(threadA) {
 		t.Error("the panel is not a client of the thread it holds")
 	}
-	if st, raw, ok := stateOf(t, threadA); !ok || st.Mode != ModeReadOnly {
+	if st, raw, ok := stateOf(t, threadA); !ok || st.Mode != ModeAsk {
 		t.Errorf("the thread is on the map as %s", raw)
 	}
 	polls()

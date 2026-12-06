@@ -21,14 +21,16 @@ import { EffortScale, effortName, PickRow } from "./picker.js";
 import { GoalPane, RenamePane, ReviewPane, ThreadMenu, ThreadPane } from "./codexthread.js";
 
 // The permission modes the panel sets a thread to, in the order the lists
-// offer them. Full access is not among them: it is chosen when the thread
-// starts, in the map or in codex itself. The short word is what a phone's band
-// says, where the name would not fit beside the model; the lists behind it
-// keep the name.
+// offer them, aligned with the map's unified scale: Plan, Ask, Accept edits,
+// Auto. Full access and never asking are not among them: they are chosen only
+// at start or in codex itself. The short word is what a phone's band says,
+// where the full name would not fit beside the model; the lists behind it keep
+// the full name.
 export const CODEX_MODES = [
-    { value: "read-only", name: "Read only", short: "Read", desc: "Reads and answers; asks before any change", icon: Icon.search, tone: "manual" },
-    { value: "ask", name: "Ask", short: "Ask", desc: "Edits in the project; asks for anything else", icon: Icon.braces, tone: "edits" },
-    { value: "auto", name: "Approve for me", short: "Auto", desc: "A second pass of codex checks each request instead of you", icon: Icon.bolt, tone: "auto" },
+    { value: "plan", name: "Plan", short: "Plan", desc: "Plans first; changes nothing until you say go", icon: Icon.plan, tone: "plan" },
+    { value: "ask", name: "Ask", short: "Ask", desc: "Reads and answers; asks before any change", icon: Icon.hand, tone: "manual" },
+    { value: "acceptEdits", name: "Accept edits", short: "Edits", desc: "Edits in the project; asks for anything else", icon: Icon.braces, tone: "edits" },
+    { value: "auto", name: "Auto", short: "Auto", desc: "A second pass of codex checks each request instead of you", icon: Icon.bolt, tone: "auto" },
 ];
 
 const READ_ONLY = "the panel only reads this thread";
@@ -66,11 +68,14 @@ export function useCodexPick(name, live, catalog) {
     const toast = useToast();
     const [chosen, setChosen] = useState({});
     useEffect(() => { setChosen({}); }, [name, live.model, live.effort, live.mode, live.plan]);
+    const rawMode = chosen.mode || live.mode || "";
+    const plan = "plan" in chosen ? chosen.plan : live.plan;
+    const mode = rawMode === "custom" ? "custom" : (chosen.mode || (plan === true && rawMode ? "plan" : rawMode));
     const now = {
         model: chosen.model || live.model || "",
         effort: chosen.effort || live.effort || "",
-        mode: chosen.mode || live.mode || "",
-        plan: "plan" in chosen ? chosen.plan : live.plan,
+        mode,
+        plan,
     };
     const set = async (setting, said) => {
         const result = await run("session.set", name, setting);
@@ -78,6 +83,7 @@ export function useCodexPick(name, live, catalog) {
         const detail = result.data && result.data.detail;
         toast(said, detail || "from the next message");
         const next = { ...setting };
+        if (setting.mode) next.plan = setting.mode === "plan";
         if (setting.model) {
             const found = modelsOf(catalog).find((m) => m.model === setting.model);
             if (found && !(found.efforts || []).includes(now.effort) && found.effort) next.effort = found.effort;
@@ -104,14 +110,9 @@ function catalogNote(catalog) {
     return `the models of codex were not read: ${catalog.reason || "the panel did not answer"}`;
 }
 
-// ThinkWord is how the thread thinks, in the band: the model and the effort,
-// or the plan and the effort while it plans first — a phone has no room for
-// the model beside it, and the header names the model anyway.
-function ThinkWord({ now, wide }) {
+// ThinkWord is how the thread thinks, in the band: the model and the effort.
+function ThinkWord({ now }) {
     const effort = now.effort ? html`<span class="pkeff">· ${effortName(now.effort)}</span>` : "";
-    if (now.plan === true) {
-        return html`${Icon.plan()}<span class="cxword"><span class="cxplanword">Plan</span>${wide ? html`<span class="pkeff">· ${now.model}</span>` : ""}${effort}</span>`;
-    }
     return html`${Icon.thinking()}<span class="cxword">${now.model || "model"}${effort}</span>`;
 }
 
@@ -172,13 +173,13 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
     const chips = html`
         <button type="button" class=${`pkchip cxchip cxthink${menu === "think" ? " open" : ""}`} data-pick="think"
                 disabled=${!can} title=${why || undefined} aria-expanded=${menu === "think" ? "true" : "false"}
-                aria-label=${can ? "how codex thinks — the model, the effort and the plan" : "how codex thinks"}
-                onClick=${() => toggle("think")}><${ThinkWord} now=${now} wide=${wide} /></button>
+                aria-label=${can ? "how codex thinks — the model and the effort" : "how codex thinks"}
+                onClick=${() => toggle("think")}><${ThinkWord} now=${now} /></button>
         <button type="button" class=${`pkchip cxchip${menu === "perm" ? " open" : ""}`} data-pick="perm"
                 disabled=${!can || !mode.preset} title=${why || mode.why || undefined}
                 aria-expanded=${menu === "perm" ? "true" : "false"}
                 aria-label=${mode.preset && can ? `what codex may do: ${mode.word} — pick another` : `what codex may do: ${mode.word}`}
-                onClick=${() => toggle("perm")}>${Icon.key()}<span class="cxword">${wide ? mode.word : mode.short}</span></button>
+                onClick=${() => toggle("perm")}>${mode.preset ? mode.preset.icon() : Icon.key()}<span class="cxword">${wide ? mode.word : mode.short}</span></button>
         <button type="button" class=${`pkchip cxchip cxthread${menu === "thread" ? " open" : ""}`} data-pick="thread"
                 aria-expanded=${menu === "thread" ? "true" : "false"} aria-label="the thread: compact, review, rename, goal"
                 onClick=${() => toggle("thread")}>${Icon.list()}${wide && html`<span class="cxword">Thread</span>`}</button>
@@ -190,8 +191,6 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
             ${menu === "think" && html`
                 <div class="pkmenu left cxmenu" role="menu" aria-label="how codex thinks">
                     <div class="pkmenuhead">How codex thinks<span class="cxwhen">from the next message</span></div>
-                    <${PlanSwitch} plan=${now.plan} set=${set} menu />
-                    <div class="pkmenusep"></div>
                     ${catalogNote(catalog) && html`<p class="pknote cxnote">${catalogNote(catalog)}</p>`}
                     ${models.map((m, i) => html`
                         <${PickRow} key=${m.model} on=${m.model === now.model} name=${m.name || m.model} number=${i + 1}
@@ -221,30 +220,6 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
     `;
 }
 
-// PlanSwitch turns the plan on and off: codex asks its questions and writes a
-// plan first, and changes nothing until told to go. Where the row of the
-// session does not say whether the thread plans, the switch stands still and
-// says so.
-function PlanSwitch({ plan, set, menu = false }) {
-    const known = typeof plan === "boolean";
-    const sub = known
-        ? (menu ? "questions and a plan, no changes" : "Asks questions with options and writes a plan; changes nothing until you say go")
-        : `not known: ${READ_ONLY}`;
-    const row = html`
-        <button class=${`nfrow cxplan${menu ? " pkrow" : ""}`} type="button" role="switch"
-                aria-checked=${plan === true ? "true" : "false"} disabled=${!known} data-lock=${known ? "0" : "1"}
-                onClick=${() => set({ plan: !plan }, plan ? "Plan first: off" : "Plan first: on")}>
-            <span class="pkicon t-plan">${Icon.plan()}</span>
-            <span class="nfbody">
-                <span class="nftitle">Plan first</span>
-                <span class="nfsub">${sub}</span>
-            </span>
-            <span class="nfsw" aria-hidden="true"></span>
-        </button>
-    `;
-    return menu ? row : html`<div class="pklist"><div class="cxplanbox">${row}</div></div>`;
-}
-
 // Effort is the scale of the efforts the model takes. A model the catalogue
 // does not list has no levels to offer, and the line says why.
 function Effort({ catalog, now, set }) {
@@ -262,8 +237,8 @@ function Effort({ catalog, now, set }) {
 function sandboxOf(mode, cwd) {
     const where = cwd ? shortPath(cwd) : "the directory of the thread";
     return [
-        ["writes", mode === "read-only" ? "nothing" : where],
-        ["beyond it", mode === "auto" ? "a second pass of codex decides" : "codex asks you"],
+        ["writes", mode === "plan" ? "nothing while planning" : mode === "ask" ? "nothing" : where],
+        ["beyond it", mode === "plan" ? "plans first; asks before acting" : mode === "auto" ? "a second pass of codex decides" : "codex asks you"],
         ["full access", "only when a thread starts"],
     ];
 }
@@ -291,7 +266,6 @@ export function CodexSheets({ wide, name, live, exec, pct, open, onOpen, onClose
                         <span class="ssub">From the next message</span>
                     </div>
                 </div>
-                <${PlanSwitch} plan=${now.plan} set=${set} />
                 <div class="pkgroup">Model</div>
                 ${catalogNote(catalog) && html`<p class="hint pknote">${catalogNote(catalog)}</p>`}
                 ${modelsOf(catalog).length > 0 && html`

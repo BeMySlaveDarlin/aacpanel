@@ -67,7 +67,7 @@ func TestHelperStartRestartAndRecoveryKeepBothGitDirectoriesAndCaches(t *testing
 			extra := t.TempDir()
 			p.OpenedBy = streamSID
 			p.Codex = &action.CodexLaunch{WritableRoots: []string{extra, extra}}
-			_, name, err := open(t, e, p, `{"agent":"codex","codexApproval":"untrusted"}`)
+			_, name, err := open(t, e, p, `{"agent":"codex","codexPermissionMode":"acceptEdits"}`)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -111,11 +111,11 @@ func TestHelperStartRestartAndRecoveryKeepBothGitDirectoriesAndCaches(t *testing
 				t.Fatalf("the recovered helper lost its restart parameters: %s, want %v", srv.Calls("thread/resume"), wantResume)
 			}
 			p.OpenedBy, p.Codex = "", nil
-			if _, _, err := open(t, e, p, `{"agent":"codex","codexApproval":"untrusted","codexSandbox":"workspace-write"}`); err != nil {
+			if _, _, err := open(t, e, p, `{"agent":"codex","codexPermissionMode":"acceptEdits"}`); err != nil {
 				t.Fatal(err)
 			}
 			plain := paramsOf(t, srv.Calls("thread/start")[2])
-			if plain["approvalPolicy"] != "untrusted" || plain["approvalsReviewer"] != nil ||
+			if plain["approvalPolicy"] != "on-request" || plain["approvalsReviewer"] != "user" ||
 				plain["config"].(map[string]any)["sandbox_workspace_write.writable_roots"] != nil {
 				t.Fatalf("an ordinary session got helper overrides: %v", plain)
 			}
@@ -182,7 +182,7 @@ func TestAHelpersSandboxIsThePersonsBeforeThePanelsPreset(t *testing.T) {
 	}{
 		{name: "nothing anywhere takes the preset", launch: `{"agent":"codex"}`,
 			sandbox: "workspace-write", network: true, workspace: true},
-		{name: "the map's full access", launch: `{"agent":"codex","codexSandbox":"danger-full-access"}`,
+		{name: "the map's full access", launch: `{"agent":"codex","codexPermissionMode":"danger-full-access"}`,
 			call: action.CodexLaunch{WritableRoots: []string{explicit}}, sandbox: "danger-full-access"},
 		{name: "config.toml's full access", launch: `{"agent":"codex"}`, mode: "danger-full-access",
 			sandbox: "danger-full-access"},
@@ -194,17 +194,17 @@ func TestAHelpersSandboxIsThePersonsBeforeThePanelsPreset(t *testing.T) {
 			table:   map[string]any{"writable_roots": []any{shared, explicit}},
 			call:    action.CodexLaunch{WritableRoots: []string{explicit}},
 			sandbox: "workspace-write", workspace: true, roots: []string{shared, explicit}},
-		{name: "config.toml's roots with the network on", launch: `{"agent":"codex","codexSandbox":"workspace-write"}`,
+		{name: "config.toml's roots with the network on", launch: `{"agent":"codex","codexPermissionMode":"acceptEdits"}`,
 			mode: "workspace-write", table: map[string]any{"network_access": true, "writable_roots": []any{shared}},
 			sandbox: "workspace-write", workspace: true, roots: []string{shared}},
 		{name: "the call's read-only before the map's full access",
-			launch: `{"agent":"codex","codexSandbox":"danger-full-access"}`, call: action.CodexLaunch{Sandbox: "read-only"},
+			launch: `{"agent":"codex","codexPermissionMode":"danger-full-access"}`, call: action.CodexLaunch{Sandbox: "read-only"},
 			sandbox: "read-only"},
 		{name: "the map's workspace before config.toml's full access",
-			launch: `{"agent":"codex","codexSandbox":"workspace-write"}`, mode: "danger-full-access",
+			launch: `{"agent":"codex","codexPermissionMode":"acceptEdits"}`, mode: "danger-full-access",
 			sandbox: "workspace-write", network: true, workspace: true},
 		{name: "the map's read-only before config.toml's full access",
-			launch: `{"agent":"codex","codexSandbox":"read-only"}`, mode: "danger-full-access",
+			launch: `{"agent":"codex","codexPermissionMode":"ask"}`, mode: "danger-full-access",
 			call: action.CodexLaunch{WritableRoots: []string{explicit}}, sandbox: "read-only",
 			warn: "the writable roots are not applied: the helper's sandbox is read-only"},
 		{name: "an unread config.toml takes the preset", launch: `{"agent":"codex"}`, refuse: true,
@@ -361,13 +361,13 @@ func TestAnOrdinaryCodexSessionKeepsThePersonsNetworkAndRoots(t *testing.T) {
 			table:   map[string]any{"writable_roots": []any{shared, explicit}},
 			call:    action.CodexLaunch{Sandbox: "workspace-write", WritableRoots: []string{explicit}},
 			sandbox: "workspace-write", roots: []any{shared, explicit}},
-		{name: "the map's workspace with config.toml's roots", launch: `{"agent":"codex","codexSandbox":"workspace-write"}`,
+		{name: "the map's workspace with config.toml's roots", launch: `{"agent":"codex","codexPermissionMode":"acceptEdits"}`,
 			table:   map[string]any{"network_access": true, "writable_roots": []any{shared}},
 			call:    action.CodexLaunch{WritableRoots: []string{explicit}},
 			sandbox: "workspace-write", roots: []any{shared, explicit}},
 		{name: "config.toml decides a sandbox nothing else names", launch: `{"agent":"codex"}`,
 			mode: "danger-full-access", call: action.CodexLaunch{Model: "gpt-6.1-sol"}},
-		{name: "the call's read-only", launch: `{"agent":"codex","codexSandbox":"workspace-write"}`,
+		{name: "the call's read-only", launch: `{"agent":"codex","codexPermissionMode":"acceptEdits"}`,
 			call: action.CodexLaunch{Sandbox: "read-only"}, sandbox: "read-only"},
 		{name: "an unread config.toml takes the preset network", launch: `{"agent":"codex"}`, refuse: true,
 			call:    action.CodexLaunch{Sandbox: "workspace-write", WritableRoots: []string{explicit}},
@@ -400,7 +400,7 @@ func TestAnOrdinaryCodexSessionKeepsThePersonsNetworkAndRoots(t *testing.T) {
 					start["sandbox"], config["sandbox_workspace_write.network_access"],
 					config["sandbox_workspace_write.writable_roots"], tc.sandbox, tc.network, tc.roots)
 			}
-			if start["approvalsReviewer"] != nil {
+			if start["approvalsReviewer"] == "auto_review" {
 				t.Fatalf("an ordinary session got a helper's reviewer: %v", start)
 			}
 			warned := strings.Contains(detail, "WARNING")

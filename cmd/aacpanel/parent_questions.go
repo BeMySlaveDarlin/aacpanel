@@ -26,9 +26,10 @@ func (s *Server) sessionPolicy(ctx context.Context, child notify.Session) ([]sch
 	if err != nil {
 		return nil, err
 	}
-	var contour, project map[string]any
+	var contour, group, project map[string]any
 	if found, ok := projectAt(list, child.CWD, s.worktrees(), s.db.ProjectRoots()); ok {
 		contour, _ = launchOf(found.profile.Launch)
+		group, _ = launchOf(found.groupLaunch())
 		project, _ = launchOf(found.project.Launch)
 	} else {
 		for _, profile := range list {
@@ -38,7 +39,7 @@ func (s *Server) sessionPolicy(ctx context.Context, child notify.Session) ([]sch
 			}
 		}
 	}
-	return schema.Effective(nil, contour, project), nil
+	return schema.Effective(nil, contour, group, project), nil
 }
 
 func (s *Server) parentQuestionPolicy(ctx context.Context, child notify.Session) (bool, time.Duration) {

@@ -27,7 +27,7 @@ func TestACodexRestartKeepsItsPlaceAndClosesAfterTheCallingTurn(t *testing.T) {
 			// An idle status does not mean an ended turn: the daemon can
 			// acknowledge turn/start before publishing the active status.
 			srv.Lag()
-			_, name, err := open(t, e, p, `{"agent":"codex","codexModel":"gpt-old","codexEffort":"high","codexSandbox":"read-only","intent":"work"}`)
+			_, name, err := open(t, e, p, `{"agent":"codex","codexModel":"gpt-old","codexEffort":"high","codexPermissionMode":"ask","intent":"work"}`)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,7 +65,7 @@ func TestACodexRestartKeepsItsPlaceAndClosesAfterTheCallingTurn(t *testing.T) {
 			}
 			cwd := p.Path
 			p.Path, p.ConfigDir, p.Parent = t.TempDir(), "/another/home", "stale-parent"
-			p.Launch = json.RawMessage(`{"agent":"codex","codexModel":"gpt-map","codexEffort":"low","codexSandbox":"workspace-write","codexTransport":"tmux","intent":"map message"}`)
+			p.Launch = json.RawMessage(`{"agent":"codex","codexModel":"gpt-map","codexEffort":"low","codexPermissionMode":"acceptEdits","codexTransport":"tmux","intent":"map message"}`)
 			r := action.Request{Kind: action.SessionRestart, Target: name, Project: p, Conversation: old.ID,
 				Agent: action.ResumeCodex, Text: "Read the saved handoff"}
 			detail, ownership, err := e.Restart(t.Context(), r)
@@ -190,7 +190,7 @@ func TestACodexRestartContinuesTheSameThread(t *testing.T) {
 			srv, e, p := onCodexContour(t)
 			newTmuxStub(t, nil, "")
 			p.Parent = parent
-			_, name, err := open(t, e, p, `{"agent":"codex","codexModel":"gpt-test","codexEffort":"high","codexSandbox":"read-only","intent":"work"}`)
+			_, name, err := open(t, e, p, `{"agent":"codex","codexModel":"gpt-test","codexEffort":"high","codexPermissionMode":"ask","intent":"work"}`)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -323,7 +323,7 @@ func TestACodexRestartUsesTheMapMessageOrWaits(t *testing.T) {
 func TestACodexRestartFallsBackToTheMapForUnknownSettings(t *testing.T) {
 	srv, e := onCodex(t, nil)
 	newTmuxStub(t, nil, "")
-	p := &action.Project{Path: "/map/root", Launch: json.RawMessage(`{"codexModel":"gpt-map","codexEffort":"high","codexSandbox":"read-only","codexApproval":"untrusted"}`)}
+	p := &action.Project{Path: "/map/root", Launch: json.RawMessage(`{"codexModel":"gpt-map","codexEffort":"high","codexPermissionMode":"ask","panelTools":false}`)}
 	if _, err := e.Execute(t.Context(), action.Request{Kind: action.SessionRestart, Target: codexName, Project: p}); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +334,8 @@ func TestACodexRestartFallsBackToTheMapForUnknownSettings(t *testing.T) {
 	got := paramsOf(t, starts[0])
 	config := got["config"].(map[string]any)
 	if got["cwd"] != "/srv/proj" || got["model"] != "gpt-test" || got["sandbox"] != "read-only" ||
-		got["approvalPolicy"] != "untrusted" || config["model_reasoning_effort"] != "high" {
+		got["approvalPolicy"] != "on-request" || got["approvalsReviewer"] != "user" || config["model_reasoning_effort"] != "high" ||
+		config["mcp_servers.aacpanel.command"] != nil {
 		t.Fatalf("unknown settings did not fall back to the map: %v", got)
 	}
 }

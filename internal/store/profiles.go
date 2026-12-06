@@ -75,6 +75,8 @@ type ProfileGroup struct {
 	ProfileID int              `json:"profileId"`
 	Name      string           `json:"name"`
 	Sort      int              `json:"sort"`
+	Launch    json.RawMessage  `json:"launch"`
+	Effective []schema.Value   `json:"effective"`
 	Projects  []ProfileProject `json:"projects"`
 	Bindings  map[string]int   `json:"bindings"`
 }
@@ -108,17 +110,22 @@ type ProfileEdit struct {
 	Launch    json.RawMessage `json:"launch"`
 	// LaunchSet and LaunchUnset change some keys of the launch and leave the
 	// rest as stored.
-	LaunchSet   map[string]any `json:"launchSet"`
-	LaunchUnset []string       `json:"launchUnset"`
+	LaunchSet   map[string]any  `json:"launchSet"`
+	LaunchUnset []string        `json:"launchUnset"`
+	Bindings    map[string]*int `json:"bindings"`
 }
 
 // GroupEdit holds the group's fields.
 type GroupEdit struct {
-	Name        *string `json:"name"`
-	ProfileID   *int    `json:"profileId"`
-	Sort        *int    `json:"sort"`
-	MoveProfile bool    `json:"moveProfile"`
-	MoveContour bool    `json:"moveContour"`
+	Name        *string         `json:"name"`
+	ProfileID   *int            `json:"profileId"`
+	Sort        *int            `json:"sort"`
+	MoveProfile bool            `json:"moveProfile"`
+	MoveContour bool            `json:"moveContour"`
+	Launch      json.RawMessage `json:"launch"`
+	LaunchSet   map[string]any  `json:"launchSet"`
+	LaunchUnset []string        `json:"launchUnset"`
+	Bindings    map[string]*int `json:"bindings"`
 }
 
 // Agreed reports whether consent to moving the group was given.
@@ -138,6 +145,7 @@ type ProjectEdit struct {
 	Launch        json.RawMessage `json:"launch"`
 	LaunchSet     map[string]any  `json:"launchSet"`
 	LaunchUnset   []string        `json:"launchUnset"`
+	Bindings      map[string]*int `json:"bindings"`
 }
 
 // Profiles returns the whole map: profiles, their groups and the projects inside.
@@ -166,7 +174,7 @@ func (s *Store) Profiles(ctx context.Context) (out []Profile, err error) {
 	}
 
 	rows, err = pool.Query(ctx, `
-		SELECT id, profile_id, name, sort FROM profile_groups ORDER BY profile_id, sort, id`)
+		SELECT id, profile_id, name, sort, launch FROM profile_groups ORDER BY profile_id, sort, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +236,7 @@ func scanProfile(r pgx.CollectableRow) (Profile, error) {
 
 func scanGroup(r pgx.CollectableRow) (ProfileGroup, error) {
 	var g ProfileGroup
-	err := r.Scan(&g.ID, &g.ProfileID, &g.Name, &g.Sort)
+	err := r.Scan(&g.ID, &g.ProfileID, &g.Name, &g.Sort, &g.Launch)
 	return g, err
 }
 
@@ -251,9 +259,9 @@ func (r rowOnly) Values() ([]any, error) {
 }
 func (r rowOnly) Conn() *pgx.Conn { return nil }
 
-// FillEffective puts on every contour and project of the map what it starts
-// with, laid the way a launch lays it. A launch that does not parse leaves its
-// entry without values rather than the whole map unreadable.
+// FillEffective puts on every contour, group and project of the map what it
+// starts with, laid the way a launch lays it. A launch that does not parse
+// leaves its entry without values rather than the whole map unreadable.
 func FillEffective(list []Profile) {
 	for i := range list {
 		contour, err := launchObject(list[i].Launch, "the profile")
@@ -261,12 +269,17 @@ func FillEffective(list []Profile) {
 			continue
 		}
 		account := accountOf(list[i])
-		list[i].Effective = schema.Effective(account, contour, nil)
+		list[i].Effective = schema.Effective(account, contour, nil, nil)
 		for g := range list[i].Groups {
+			group, err := launchObject(list[i].Groups[g].Launch, "the group")
+			if err != nil {
+				continue
+			}
+			list[i].Groups[g].Effective = schema.Effective(account, contour, group, nil)
 			for p := range list[i].Groups[g].Projects {
 				project := &list[i].Groups[g].Projects[p]
 				if own, err := launchObject(project.Launch, "the project"); err == nil {
-					project.Effective = schema.Effective(account, contour, own)
+					project.Effective = schema.Effective(account, contour, group, own)
 				}
 			}
 		}
@@ -274,10 +287,15 @@ func FillEffective(list []Profile) {
 }
 
 // EffectiveOf returns the effective values of a contour's launch parameters
-// with a project's laid over them — the given ones rather than the stored, so
-// a draft of either can be answered; nil where one does not parse.
-func EffectiveOf(contour Profile, launch, project json.RawMessage) []schema.Value {
+// with a group's and a project's laid over them — the given ones rather than
+// the stored, so a draft of any level can be answered; nil where one does not
+// parse.
+func EffectiveOf(contour Profile, launch, group, project json.RawMessage) []schema.Value {
 	base, err := launchObject(launch, "the profile")
+	if err != nil {
+		return nil
+	}
+	mid, err := launchObject(group, "the group")
 	if err != nil {
 		return nil
 	}
@@ -285,7 +303,7 @@ func EffectiveOf(contour Profile, launch, project json.RawMessage) []schema.Valu
 	if err != nil {
 		return nil
 	}
-	return schema.Effective(accountOf(contour), base, own)
+	return schema.Effective(accountOf(contour), base, mid, own)
 }
 
 func accountOf(p Profile) map[string]any {

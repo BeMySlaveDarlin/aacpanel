@@ -363,7 +363,7 @@ func codexSet(ctx context.Context, th codex.Thread, set *action.Setting) (string
 			"message that starts a turn of %s", modelText(set.Model, done.Effort), th.Name), nil
 	case set.Model != "" || set.Effort != "":
 		return fmt.Sprintf("%s runs %s from its next turn", th.Name, modelText(set.Model, done.Effort)), nil
-	case set.Plan != nil && *set.Plan:
+	case (set.Plan != nil && *set.Plan) || set.Mode == codex.ModePlan:
 		return fmt.Sprintf("%s plans from its next turn: it explores and asks, and changes nothing", th.Name), nil
 	case set.Plan != nil:
 		return fmt.Sprintf("%s acts again from its next turn", th.Name), nil

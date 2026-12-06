@@ -380,7 +380,7 @@ func (s *Server) restartGuard(ctx context.Context, row restartSession, list []st
 	if !ok {
 		return action.Guard{}, false, nil
 	}
-	launch, err := store.EffectiveLaunch(found.profile.Launch, found.project.Launch)
+	launch, err := store.EffectiveLaunch(found.profile.Launch, found.groupLaunch(), found.project.Launch)
 	if err != nil {
 		return action.Guard{}, false, err
 	}
@@ -388,7 +388,7 @@ func (s *Server) restartGuard(ctx context.Context, row restartSession, list []st
 	if !ok || (row.Agent != schema.AgentCodex && values["agent"] == schema.AgentCodex) {
 		return action.Guard{}, false, nil
 	}
-	return guardOf(found.project.Path, schema.Effective(nil, values, nil)), true, nil
+	return guardOf(found.project.Path, schema.Effective(nil, values, nil, nil)), true, nil
 }
 
 func (s *Server) apiRestartPolicy(w http.ResponseWriter, r *http.Request) {

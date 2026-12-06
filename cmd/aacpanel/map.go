@@ -271,6 +271,10 @@ func profileMap(list []store.Profile, home string) []profileNode {
 		groups := make([]groupNode, 0, len(profile.Groups))
 		for _, group := range profile.Groups {
 			projects := make([]projectNode, 0, len(group.Projects))
+			baseEff := group.Effective
+			if len(baseEff) == 0 {
+				baseEff = profile.Effective
+			}
 			for _, p := range group.Projects {
 				projects = append(projects, projectNode{
 					ID:            p.ID,
@@ -279,7 +283,7 @@ func profileMap(list []store.Profile, home string) []profileNode {
 					PreviousPaths: p.PreviousPaths,
 					Session:       sessionNameOf(p),
 					Line:          p.Line,
-					Own:           ownValues(profile.Effective, p.Effective),
+					Own:           ownValues(baseEff, p.Effective),
 					Agent:         agentOf(p.Effective),
 					CodexOff:      codexOff(profile, group, p),
 					ClaudeOff:     claudeOff(profile, group, p),
@@ -384,6 +388,15 @@ type mapProject struct {
 	at string
 	// previous is the former root that matched the conversation's directory.
 	previous string
+}
+
+func (m mapProject) groupLaunch() json.RawMessage {
+	for _, g := range m.profile.Groups {
+		if g.ID == m.project.GroupID || (m.project.GroupID == 0 && g.Name == m.group) {
+			return g.Launch
+		}
+	}
+	return nil
 }
 
 // launchProject finds the project of the map a session is opened or resumed
@@ -520,7 +533,7 @@ func (s *Server) launchOf(ctx context.Context, found mapProject) (*action.Projec
 	if err != nil {
 		return nil, fmt.Errorf("project %q cannot be opened: %w", found.project.Name, err)
 	}
-	launch, err := store.EffectiveLaunch(found.profile.Launch, found.project.Launch)
+	launch, err := store.EffectiveLaunch(found.profile.Launch, found.groupLaunch(), found.project.Launch)
 	if err != nil {
 		return nil, fmt.Errorf("project %q cannot be opened: %w", found.project.Name, err)
 	}

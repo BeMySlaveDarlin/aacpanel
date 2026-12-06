@@ -778,7 +778,7 @@ func TestAModelIsTakenByAliasOrByItsID(t *testing.T) {
 }
 
 // A pick changes one setting — a model of codex may bring its effort — and a
-// mode is one of claude's four or codex's three: the ones that stop a session
+// mode is one of claude's four or codex's four: the ones that stop a session
 // asking at all are not a tap away. Which models and efforts of codex exist
 // is the daemon's to say, and the executor asks it; here they are held to
 // their shape.
@@ -790,7 +790,7 @@ func TestASettingIsOneAtATime(t *testing.T) {
 	for _, set := range []*Setting{{Mode: "default"}, {Mode: "acceptEdits"}, {Mode: "plan"}, {Mode: "auto"},
 		{Model: "sonnet"}, {Model: "claude-opus-4-8"}, {Effort: "xhigh"}, {Effort: Ultracode},
 		{Model: "fable", Scope: ScopeDefault}, {Effort: "high", Scope: ScopeSession}, {Effort: Ultracode, Scope: ScopeSession},
-		{Mode: "read-only"}, {Mode: "ask"}, {Model: "gpt-6.1-sol"}, {Model: "gpt-5.6-luna", Effort: "low"},
+		{Mode: "ask"}, {Model: "gpt-6.1-sol"}, {Model: "gpt-5.6-luna", Effort: "low"},
 		{Effort: "ultra"}, {Plan: &on}, {Plan: &off}} {
 		if err := req(set).Validate(); err != nil {
 			t.Errorf("%+v is rejected: %v", *set, err)

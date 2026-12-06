@@ -151,6 +151,7 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("POST /api/profiles/{id}/groups", g.page(s.mapActor(s.apiCreateGroup)))
 	mux.Handle("PUT /api/profiles/{id}/groups/order", g.page(s.apiReorderGroups))
 	mux.Handle("PATCH /api/groups/{id}", g.page(s.mapActor(s.apiUpdateGroup)))
+	mux.Handle("POST /api/groups/{id}/preview", g.page(s.apiPreviewGroup))
 	mux.Handle("DELETE /api/groups/{id}", g.page(s.mapActor(s.apiDeleteGroup)))
 	mux.Handle("POST /api/groups/{id}/set", g.page(s.mapActor(s.apiSetForGroup)))
 	mux.Handle("POST /api/groups/{id}/move", g.page(s.mapActor(s.apiMoveShelf)))

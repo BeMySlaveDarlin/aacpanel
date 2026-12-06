@@ -171,7 +171,7 @@ export async function contourScene(root, hash) {
     await until(() => sent.length === 1 && !sheet("action confirmation"));
     out.sent = [...sent];
     await click('.pfpage .pfaction[aria-label="Profile"]');
-    await until(() => document.querySelector(".phead h2")?.textContent === "Acme" && document.querySelector(".pzwhere .pzcard"));
+    await until(() => document.querySelector(".phead h2")?.textContent === "Acme" && document.querySelector(".pzroster .pzrcard"));
     out.profile = requests.includes("/api/profiles");
     await click(".pback");
     await until(() => document.querySelector(".pflimitrow"));
@@ -572,7 +572,7 @@ async function foldedActions(out, mount) {
     await tuckToolbar();
     out.tuckedProfile = readToolbar();
     await click('.pfpage .pfaction[aria-label="Profile"]');
-    await until(() => document.querySelector(".phead h2")?.textContent === "Acme" && document.querySelector(".pzwhere .pzcard"));
+    await until(() => document.querySelector(".phead h2")?.textContent === "Acme" && document.querySelector(".pzroster .pzrcard"));
     out.foldedProfile = true;
     await click(".pback");
     await until(() => document.querySelector(".pflimitrow"));

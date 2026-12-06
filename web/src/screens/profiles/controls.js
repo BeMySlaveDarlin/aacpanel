@@ -1,8 +1,6 @@
-// The rows of a settings page, a contour's or a project's: one per launch
-// parameter, each drawn from the schema — options as chips, the model from a
-// sheet, the environment as KEY = value lines and the extra arguments as words.
-// A row shows what its owner gets when it says nothing, marks its own value and
-// the draft, and says when a running session takes the change.
+// Settings controls for contours, groups and projects: segmented pickers,
+// connected effort scale, unified 4-stop permissions scale, switches, model
+// picker sheet/popover, and environment/argument editors.
 import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
@@ -10,7 +8,8 @@ import { Icon } from "../../ui/icons.js";
 import { Sheet } from "../../ui/sheet.js";
 import { Popover } from "../../ui/popover.js";
 import { COMMANDS } from "../../actions/registry.js";
-import { label, liveOf, outcome, own, sourceOf, tokens, touched } from "./draft.js";
+import { label, sourceOf, tokens } from "./draft.js";
+import { EFFORT_LABELS, PERM_STOPS } from "./agents.js";
 
 const ALIASES = (COMMANDS.model.args || []).filter((value) => value !== "default");
 
@@ -31,9 +30,8 @@ export function catalogRows(catalog) {
     return (catalog && catalog.state === "ok" && catalog.models) || [];
 }
 
-// modelRows returns what the model sheet offers: the aliases first — they
-// follow the newest model of their family — then the catalogue's models, each
-// a version that stays put. Without a catalogue only the aliases are there.
+// modelRows returns what the Claude model picker offers: aliases first, then
+// pinned catalog versions. Without a catalog only aliases are shown.
 export function modelRows(catalog) {
     const rows = catalogRows(catalog);
     const out = ALIASES.map((alias) => {
@@ -42,6 +40,7 @@ export function modelRows(catalog) {
         return {
             value: alias,
             name: alias,
+            meta: wide,
             meaning: behind
                 ? `the newest ${titled(familyOf(alias))}: ${behind.name || behind.id}${wide ? ` · ${wide}` : ""}`
                 : "an alias: claude picks the model behind it",
@@ -49,7 +48,12 @@ export function modelRows(catalog) {
     });
     for (const row of rows) {
         const wide = windowShort(row.window);
-        out.push({ value: row.id, name: row.name || row.id, meaning: `this version and no other${wide ? ` · ${wide}` : ""}` });
+        out.push({
+            value: row.id,
+            name: row.name || row.id,
+            meta: wide,
+            meaning: `this version and no other${wide ? ` · ${wide}` : ""}`,
+        });
     }
     return out;
 }
@@ -58,8 +62,8 @@ function titled(word) {
     return word ? word[0].toUpperCase() + word.slice(1) : word;
 }
 
-// traitOf returns what a model takes — its efforts and whether it has Auto —
-// when a session on the stream has said so; null where nobody has.
+// traitOf returns what a Claude model takes — its efforts and whether it has
+// Auto — when a stream session has reported it; null otherwise.
 export function traitOf(traits, catalog, model) {
     if (!traits || !model) return null;
     if (traits[model]) return traits[model];
@@ -79,98 +83,129 @@ export function struck(param, value, trait, modelName) {
     return "";
 }
 
-// Row is the frame of one parameter: its name, when a running session takes
-// a change, the draft mark and the way back to what the layers below give.
-export function Row({ param, draft, owner, eff, transport, off, onUnset, children, foot }) {
-    const mine = own(draft, owner, param.key);
-    const live = liveOf(param, transport);
+export function ResetIcon() {
+    return Icon.resume();
+}
+
+export function AgentGlyph({ agent }) {
+    return html`<span class=${`pzglyph ${agent.id}`}>${agent.glyph()}</span>`;
+}
+
+// MetaAction renders quiet origin or always-visible one-click reset on a row:
+// - Set here -> always-visible reset button naming the fallback value.
+// - Inherited from intermediate ancestor (Group on Project, Account on Contour) -> plain text.
+// - Base contour or panel default -> silent.
+export function MetaAction({ isOwn, fallback, sourceLayer, sourceName, place, onReset, label: name }) {
+    if (isOwn && onReset) {
+        return html`
+            <button class="pzreset" type="button" onClick=${onReset}
+                    title=${`Reset ${name || ""} to ${fallback}`.trim()}
+                    aria-label=${`Reset ${name || "setting"} to ${fallback}`}>
+                <${ResetIcon} />${fallback}
+            </button>
+        `;
+    }
+    if (place === "project" && sourceLayer === "group" && sourceName) {
+        return html`<span class="pzfrom">${sourceName}</span>`;
+    }
+    if (place === "contour" && sourceLayer === "account") {
+        return html`<span class="pzfrom">${sourceName || "account"}</span>`;
+    }
+    if (sourceLayer === "none" && sourceName) {
+        return html`<span class="pzfrom">${sourceName}</span>`;
+    }
+    return null;
+}
+
+export function RowLabel({ label: name, isOwn, unsaved, fallback, sourceLayer, sourceName, place, onReset }) {
     return html`
-        <div class="pzrow" data-off=${off ? "1" : "0"} data-draft=${touched(draft, param.key) ? "1" : "0"}>
-            <div class="pzrowhead">
-                <span class="pzname">${param.label}</span>
-                ${touched(draft, param.key) && html`<span class="pzdraft">not saved</span>`}
-                ${live && !off && html`<span class="pzlive" data-live=${live}>${live}</span>`}
-                ${mine !== null && !off && html`
-                    <button class="pzback" type="button" onClick=${onUnset}
-                            aria-label=${`${param.label}: use the value from below`}>
-                        ${belowText(param, eff)}
-                    </button>
-                `}
-            </div>
-            ${off
-                ? html`
-                    <span class="pzhelp">${off}</span>
-                    ${mine !== null && html`<button class="btn" type="button" onClick=${onUnset}>Remove ${label(param, mine)}</button>`}
-                `
-                : html`
-                    ${children}
-                    ${foot}
-                `}
+        <div class="pzrowhead">
+            <span class="pzlblwrap">
+                <span class="pzname">${name}</span>
+                ${unsaved && html`<span class="pzdotdraft" title="Unsaved"></span>`}
+            </span>
+            <${MetaAction} isOwn=${isOwn} fallback=${fallback} sourceLayer=${sourceLayer}
+                           sourceName=${sourceName} place=${place} onReset=${onReset} label=${name} />
         </div>
     `;
 }
 
-const BACK = { account: "use the account's", contour: "use the contour's", panel: "use the default" };
-
-function belowText(param, eff) {
-    return (eff && eff.below && BACK[eff.below.layer]) || "use the default";
-}
-
-// Options renders an enum or a switch as chips: every value visible, the
-// chosen one filled when it is the owner's own and dashed when it comes
-// from below, a value the model does not take struck through with why.
-export function Options({ param, eff, mine, options, why, onPick }) {
-    const chosen = mine !== null ? mine : eff.value;
-    const inherited = mine === null;
+export function Segmented({ options, value, isOwn, compact = false, full = false, ariaLabel, onPick }) {
     return html`
-        <div class="pzopts" role="group" aria-label=${param.label}>
+        <div class=${`pzseg${compact ? " compact" : ""}${full ? " full" : ""}`} role="group" aria-label=${ariaLabel}>
             ${options.map((o) => {
-                const on = JSON.stringify(chosen) === JSON.stringify(o.value);
-                const strike = why ? why(o.value) : "";
+                const on = value === o.id;
                 return html`
-                    <button
-                        key=${String(o.value)}
-                        class="pzopt"
-                        type="button"
-                        aria-pressed=${on ? "true" : "false"}
-                        data-inherited=${on && inherited ? "1" : "0"}
-                        data-struck=${strike ? "1" : "0"}
-                        title=${strike || o.meaning || undefined}
-                        onClick=${() => onPick(on && !inherited ? null : o.value)}
-                    >${o.label}</button>
+                    <button key=${String(o.id)} type="button"
+                            class=${`pzsegbtn${on ? " on" : ""}${on && isOwn ? " own" : ""}`}
+                            aria-pressed=${on ? "true" : "false"}
+                            onClick=${() => onPick(o.id, on)}>
+                        ${o.icon && o.icon()}
+                        <span>${o.label}</span>
+                    </button>
                 `;
             })}
         </div>
     `;
 }
 
-// optionsOf returns the chips of a parameter: the schema's options, On and
-// Off for a switch.
-export function optionsOf(param) {
-    if (param.kind === "bool") return [{ value: true, label: "On" }, { value: false, label: "Off" }];
-    return param.options || [];
-}
-
-// Meaning says under the chips what the chosen option means.
-export function Meaning({ param, value }) {
-    const option = (param.options || []).find((o) => o.value === value);
-    if (!option || !option.meaning) return null;
-    return html`<span class="pzhelp">${option.label}: ${option.meaning}</span>`;
-}
-
-// ModelRow shows the model as its outcome and opens the sheet of choices:
-// claude's from the catalogue of the account, or the rows given — codex's.
-export function ModelRow({ param, eff, mine, catalog, rows, onOpen }) {
-    const value = mine !== null ? mine : eff.value;
-    const row = (rows || modelRows(catalog)).find((r) => r.value === value);
+export function EffortScale({ offers, value, isOwn, why, onPick }) {
+    const idx = offers.indexOf(value);
     return html`
-        <button class="pzpick" type="button" onClick=${onOpen}>
-            <span class="pzpickval" data-inherited=${mine === null ? "1" : "0"}>
-                ${mine !== null ? (row ? row.name : mine) : outcome(param, eff)}
-            </span>
-            ${mine !== null && row && html`<span class="pzhelp">${row.meaning}</span>`}
-            <span class="chev">${Icon.chevron()}</span>
-        </button>
+        <div class="pzscale" data-own=${isOwn ? "1" : "0"} role="radiogroup" aria-label="Effort">
+            ${offers.map((id, i) => {
+                const on = id === value;
+                const past = idx >= 0 && i < idx && id !== "ultra";
+                const strike = why ? why(id) : "";
+                return html`
+                    <button key=${id} type="button" role="radio" aria-checked=${on ? "true" : "false"}
+                            data-struck=${strike ? "1" : "0"}
+                            title=${strike || undefined}
+                            class=${`pzstep${on ? " on" : ""}${on && isOwn ? " own" : ""}${past ? " past" : ""}${id === "ultra" ? " ultra" : ""}`}
+                            onClick=${() => onPick(id, on)}>
+                        ${EFFORT_LABELS[id] || id}
+                    </button>
+                `;
+            })}
+        </div>
+    `;
+}
+
+export function PermScale({ value, isOwn, held = "", why, onPick, onUseScale }) {
+    return html`
+        <div class="pzpermwrap">
+            <div class="pzperm" role="radiogroup" aria-label="Permissions">
+                ${PERM_STOPS.map((p) => {
+                    const on = !held && value === p.id;
+                    const strike = why ? why(p.id) : "";
+                    return html`
+                        <button key=${p.id} type="button" role="radio" aria-checked=${on ? "true" : "false"}
+                                data-struck=${strike ? "1" : "0"}
+                                title=${strike || undefined}
+                                class=${`pzpstop${on ? " on" : ""}${on && isOwn ? " own" : ""}`}
+                                onClick=${() => onPick(p.id, on)}>
+                            ${p.icon()}<span>${p.label}</span>
+                        </button>
+                    `;
+                })}
+            </div>
+            ${held && html`
+                <div class="pzheld">
+                    <span>Map holds <code>${held}</code> (off-scale)</span>
+                    <button class="pzreset" type="button" onClick=${onUseScale}>
+                        <${ResetIcon} />Use scale
+                    </button>
+                </div>
+            `}
+        </div>
+    `;
+}
+
+export function Toggle({ checked, isOwn, label: name, onToggle }) {
+    return html`
+        <button class="pzsw" type="button" role="switch" aria-label=${name}
+                aria-checked=${checked ? "true" : "false"} data-own=${isOwn ? "1" : "0"}
+                onClick=${onToggle}></button>
     `;
 }
 
@@ -193,11 +228,6 @@ export function ModelPopover({ open, param, onClose, ...rest }) {
     `;
 }
 
-// ModelList is the list of models: a check, the name and what choosing it
-// means; the last row goes back to what the layers below give. The draft's
-// bar is at its foot: Save there saves the whole draft, not the model alone.
-// Claude's models come from the catalogue of the account; codex's are given
-// as rows, with what is said of where they came from.
 function ModelList({ param, eff, mine, catalog, contour, rows: given, note, onPick, bar }) {
     const rows = given || modelRows(catalog);
     const fromCatalogue = catalogRows(catalog).length > 0;
@@ -238,30 +268,8 @@ function ModelList({ param, eff, mine, catalog, contour, rows: given, note, onPi
     `;
 }
 
-// TextRow edits a text: empty is "+ Add"; a text the layers below give is
-// shown as what the owner gets.
-export function TextRow({ param, eff, mine, onSet }) {
-    const [editing, setEditing] = useState(false);
-    const text = mine === null ? "" : String(mine);
-    if (mine === null && !editing) {
-        return html`
-            <div class="pztextline">
-                <button class="pzadd" type="button" onClick=${() => setEditing(true)}>+ Add</button>
-            </div>
-        `;
-    }
-    return html`
-        <textarea class="search pztext" rows=${param.key === "quick" ? 5 : 2} spellcheck=${false} maxlength=${param.maxLen || undefined}
-                  aria-label=${param.label}
-                  placeholder=${outcome(param, eff)}
-                  value=${text}
-                  onInput=${(e) => onSet(e.target.value === "" ? null : e.target.value)}
-                  onBlur=${() => setEditing(false)}></textarea>
-    `;
-}
-
-// EnvRows are the variables as KEY = value lines: the owner's own with a
-// cross, the ones from below dashed; a key typed again here overrides it.
+// EnvRows renders KEY = value lines: own entries are removable, inherited
+// entries show their origin layer and can be overridden by adding the same key.
 export function EnvRows({ eff, mine, layer, onSet }) {
     const [key, setKey] = useState("");
     const [value, setValue] = useState("");
@@ -308,13 +316,13 @@ export function EnvRows({ eff, mine, layer, onSet }) {
                         <button class="btn" type="button" onClick=${add}>Add</button>
                     </div>
                 `
-                : html`<button class="pzadd" type="button" onClick=${() => setAdding(true)}>+ Add</button>`}
+                : html`<button class="pzadd" type="button" onClick=${() => setAdding(true)}>+ Add variable</button>`}
         </div>
     `;
 }
 
-// ArgTokens are the extra arguments a word each: the owner's list replaces
-// the one from below whole, so those words are shown dashed until then.
+// ArgTokens renders extra CLI arguments word by word: setting a list on this
+// level replaces the inherited list.
 export function ArgTokens({ eff, mine, layer, onSet }) {
     const [text, setText] = useState("");
     const list = Array.isArray(mine) ? mine : [];
@@ -339,61 +347,11 @@ export function ArgTokens({ eff, mine, layer, onSet }) {
             `)}
             ${below.map((word, i) => html`<span class="pztoken" data-inherited="1" key=${`b${i}`}><code>${word}</code></span>`)}
             <span class="pztokenadd">
-                <input class="search" spellcheck=${false} placeholder="+ Add" value=${text}
+                <input class="search" spellcheck=${false} placeholder="+ Add argument" value=${text}
                        onInput=${(e) => setText(e.target.value)}
                        onKeyDown=${(e) => { if (e.key === "Enter") add(); }} />
                 ${text.trim() && html`<button class="btn" type="button" onClick=${add}>Add</button>`}
             </span>
-        </div>
-    `;
-}
-
-const CAPS = [70, 80, 90];
-
-export function NumberRow({ param, eff, mine, onSet }) {
-    const value = mine !== null ? mine : eff.value;
-    return html`<div class="pzopts">
-        <input class="search pzpct" type="number" inputmode="numeric" min=${param.min} max=${param.max} step="1"
-            aria-label=${param.label} value=${value == null ? "" : String(value)}
-            onInput=${(e) => {
-                const raw = e.target.value.trim();
-                const n = Number(raw);
-                onSet(raw === "" ? null : Number.isInteger(n) ? n : raw);
-            }} />
-        <span>${param.unit || ""}</span>
-        <span class="pzhelp">${param.help}</span>
-    </div>`;
-}
-
-// CapChips offers the usual caps and a field for another.
-export function CapChips({ param, eff, mine, onSet }) {
-    const value = mine !== null ? mine : eff.value;
-    const [other, setOther] = useState(() => value !== null && !CAPS.includes(value));
-    const options = CAPS.map((n) => ({ value: n, label: `${n}%` }));
-    return html`
-        <div class="pzopts" role="group" aria-label=${param.label}>
-            ${options.map((o) => {
-                const on = !other && value === o.value;
-                return html`
-                    <button key=${o.value} class="pzopt" type="button"
-                            aria-pressed=${on ? "true" : "false"}
-                            data-inherited=${on && mine === null ? "1" : "0"}
-                            onClick=${() => { setOther(false); onSet(on && mine !== null ? null : o.value); }}>${o.label}</button>
-                `;
-            })}
-            <button class="pzopt" type="button" aria-pressed=${other ? "true" : "false"}
-                    data-inherited=${other && mine === null ? "1" : "0"}
-                    onClick=${() => setOther(true)}>other</button>
-            ${other && html`
-                <input class="search pzpct" type="number" inputmode="numeric" min=${param.min} max=${param.max} step="1"
-                       aria-label=${`${param.label}, percent`}
-                       value=${value === null ? "" : String(value)}
-                       onInput=${(e) => {
-                           const raw = e.target.value.trim();
-                           const n = Number(raw);
-                           onSet(raw === "" ? null : Number.isInteger(n) ? n : raw);
-                       }} />
-            `}
         </div>
     `;
 }

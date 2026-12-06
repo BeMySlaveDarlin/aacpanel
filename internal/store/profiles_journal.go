@@ -156,7 +156,7 @@ func contourFields(p Profile) map[string]any {
 }
 
 func groupFields(g ProfileGroup) map[string]any {
-	return map[string]any{"name": g.Name, "contour": float64(g.ProfileID)}
+	return fieldsWithLaunch(map[string]any{"name": g.Name, "contour": float64(g.ProfileID)}, g.Launch)
 }
 
 func projectFields(p ProfileProject) map[string]any {

@@ -1,38 +1,62 @@
 // After a Save: what of the saved values a running session of the project
-// can take right away, and by which action — the model, the effort, the mode
-// on the stream, Remote Control, a move between tmux and the stream — and
-// what it takes only at its next start, said in words. Nothing is applied
-// unasked: the page offers, the person presses.
-import { html } from "../../html.js";
+// can take right away (Claude and Codex alike) and by which action, and what
+// takes effect only at the next start. Nothing is applied unasked.
 import { useState } from "preact/hooks";
+
+import { html } from "../../html.js";
 import { useAction } from "../../actions/gate.js";
+import { isCodex } from "../../agent.js";
 import { label, valueOf } from "./draft.js";
 
-const SET = { model: "model", effort: "effort", permissionMode: "mode" };
+const CLAUDE_SET = { model: "model", effort: "effort", permissionMode: "mode" };
+const CODEX_SET = { codexModel: "model", codexEffort: "effort", codexPermissionMode: "mode" };
+const CODEX_LIVE_MODES = new Set(["plan", "ask", "acceptEdits", "auto"]);
 
 // offers returns, for one running session, what each saved key comes to.
 export function offers(keys, effective, params, session) {
+    const codex = isCodex(session);
     const onStream = session.transport === "stream";
     const out = [];
     for (const key of keys) {
         const param = params.find((p) => p.key === key);
-        // A running session is claude's: a key of codex reaches none of it.
-        if (!param || param.agent === "codex") continue;
+        if (!param) continue;
+        if (codex && param.agent === "claude") continue;
+        if (!codex && param.agent === "codex") continue;
         const value = valueOf(effective, key).value;
         const said = value === null ? param.unset : label(param, value);
-        const live = (param.live || {})[onStream ? "stream" : "tmux"];
+        const live = (param.live || {})[codex ? "stream" : (onStream ? "stream" : "tmux")];
+
+        if (codex) {
+            if (CODEX_SET[key] && live === "now" && value !== null) {
+                if (key === "codexPermissionMode" && !CODEX_LIVE_MODES.has(value)) {
+                    out.push({ key, text: `${param.label} ${said}`, later: "at the next start" });
+                } else {
+                    out.push({ key, text: `${param.label} ${said}`, action: "session.set", params: { [CODEX_SET[key]]: value } });
+                }
+            } else if (live === "now" && param.host) {
+                out.push({ key, text: `${param.label} ${said}`, later: "the host reads it already" });
+            } else {
+                out.push({ key, text: `${param.label} ${said}`, later: "at the next start" });
+            }
+            continue;
+        }
+
         if (key === "transport") {
             const to = value === "stream" ? "stream" : "console";
             if ((to === "stream") === onStream) continue;
-            out.push({ key, text: `${to === "stream" ? "Move to the stream" : "Move to tmux"}`,
-                action: "session.switch", params: { to } });
+            out.push({
+                key,
+                text: to === "stream" ? "Move to panel" : "Move to terminal",
+                action: "session.switch",
+                params: { to },
+            });
         } else if (key === "remoteControl" && live === "now") {
             if (Boolean(value) === Boolean(session.remote)) continue;
             out.push({ key, text: `Remote Control ${value ? "on" : "off"}`, action: "session.remote", params: { on: Boolean(value) } });
-        } else if (SET[key] && live === "now" && value !== null) {
+        } else if (CLAUDE_SET[key] && live === "now" && value !== null) {
             out.push({
-                key, text: `${param.label} ${said}`, action: "session.set", params: { [SET[key]]: value },
-                note: !onStream && key !== "permissionMode" ? "in tmux claude also keeps it as the account's default for new sessions" : "",
+                key, text: `${param.label} ${said}`, action: "session.set", params: { [CLAUDE_SET[key]]: value },
+                note: !onStream && key !== "permissionMode" ? "in terminal claude also keeps it as the account's default for new sessions" : "",
             });
         } else if (live === "now" && param.host) {
             out.push({ key, text: `${param.label} ${said}`, later: "the host reads it already" });
@@ -58,6 +82,7 @@ export function Apply({ saved, params, sessions, onDone, onClose }) {
                 const list = offers(saved.keys, saved.effective, params, s);
                 const now = list.filter((o) => o.action);
                 const later = list.filter((o) => !o.action);
+                if (now.length === 0 && later.length === 0) return null;
                 return html`
                     <div class="pzapplyrow" key=${s.session}>
                         ${sessions.length > 1 && html`<span class="pzapplywho">${s.session}</span>`}

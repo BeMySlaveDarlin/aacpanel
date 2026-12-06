@@ -1,15 +1,15 @@
 // The accounts of a contour as the map edits them: on the page of a contour
-// its accounts and the form of a new one; on the pages of a contour, a group
-// and a project the account each agent's sessions start on — its own, or the
-// one it inherits from above it; on the card of an account its pool, its
-// place and its deletion.
+// its accounts and the form of a new one; on the card of an account its pool,
+// its place and its deletion. Account bindings live in the unified settings
+// draft of each contour, group and project.
 import { useEffect, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
+import { Icon } from "../../ui/icons.js";
 import { useAction } from "../../actions/gate.js";
 import { serves } from "../../actions/registry.js";
 import { PERSONAL } from "../../contour.js";
-import { ACCOUNT_AGENTS, agentLabel, inherited, nameProblem, peersOf, poolProblem, tokenSigned } from "../../accounts.js";
+import { ACCOUNT_AGENTS, agentLabel, nameProblem, peersOf, poolProblem, tokenSigned } from "../../accounts.js";
 
 function signed(account) {
     if (account.auth === "token") return tokenSigned(account);
@@ -18,38 +18,54 @@ function signed(account) {
     return "sign-in not read yet";
 }
 
+function glyphOf(agent) {
+    if (agent === "claude") return html`<span class="pzglyph claude">${Icon.claude()}</span>`;
+    if (agent === "codex") return html`<span class="pzglyph codex">${Icon.openai()}</span>`;
+    if (agent === "agy") return html`<span class="pzglyph agy">${Icon.gemini()}</span>`;
+    return null;
+}
+
 // ContourAccounts lists the accounts of a contour and adds one. The personal
 // contour has none: its agents keep their sign-in in their own homes.
 export function ContourAccounts({ contour, onDone }) {
     const [adding, setAdding] = useState(false);
     if (contour.name === PERSONAL) {
-        return html`<p class="pfhelp">the personal contour has no accounts: its agents keep their sign-in in their own homes</p>`;
+        return html`
+            <div class="pzrow">
+                <span class="pzhelp">The personal contour has no accounts: its agents keep their sign-in in their own homes.</span>
+            </div>
+        `;
     }
     const accounts = ACCOUNT_AGENTS.flatMap((agent) => peersOf(contour, { agent: agent.id })
         .map((a) => ({ ...a, agentLabel: agent.label })));
     return html`
-        ${accounts.length === 0 && html`<p class="pfhelp">no accounts yet: an account is a sign-in of an agent with a home of its own</p>`}
-        ${accounts.length > 0 && html`
-            <div class="pfprops acmine">
-                ${accounts.map((a) => html`
-                    <div class="kv" key=${a.id}>
-                        <span class="k">${a.agentLabel} · ${a.name}</span>
-                        <span class="v">${signed(a)}${a.pool ? ` · ${a.pool}` : ""}</span>
-                    </div>
-                `)}
+        ${accounts.length === 0 && !adding && html`
+            <div class="pzrow">
+                <span class="pzhelp">No accounts yet: an account is a sign-in of an agent with a home of its own.</span>
             </div>
         `}
+        ${accounts.map((a) => html`
+            <div class="pzitem acmine" key=${a.id} data-agent=${a.agent}>
+                ${glyphOf(a.agent)}
+                <span class="pzitemname">${a.name}</span>
+                <span class="pzitemsub">${signed(a)}${a.pool ? ` · ${a.pool}` : ""}</span>
+            </div>
+        `)}
         ${adding
             ? html`<${AddAccount} contour=${contour} onDone=${(data) => { setAdding(false); onDone(data); }}
                 onCancel=${() => setAdding(false)} />`
-            : html`<div class="pzgroupfoot"><button class="pzadd acadd" type="button" onClick=${() => setAdding(true)}>+ Account</button></div>`}
+            : html`
+                <div class="pzaddrow">
+                    <button class="pzaddbtn acadd" type="button" onClick=${() => setAdding(true)}>
+                        ${Icon.plus()}Account
+                    </button>
+                </div>
+            `}
     `;
 }
 
-// AddAccount is the form of a new account: its agent, one the host serves —
-// the host makes no account of an agent its install left out — its name, the
-// name of its home by the host's rule, checked before it goes, and its pool.
-// What the host refuses comes back in its own words.
+// AddAccount is the form of a new account: its agent, one the host serves,
+// its name checked before it goes, and its optional pool.
 function AddAccount({ contour, onDone, onCancel }) {
     const run = useAction();
     const agents = ACCOUNT_AGENTS.filter((a) => serves(a.id));
@@ -61,7 +77,7 @@ function AddAccount({ contour, onDone, onCancel }) {
     const [busy, setBusy] = useState(false);
     if (agents.length === 0) {
         return html`
-            <div class="acform">
+            <div class="acform pzexpand">
                 <p class="pfhelp">this host serves no agent that keeps accounts</p>
                 <div class="btnrow"><button class="btn" type="button" onClick=${onCancel}>Cancel</button></div>
             </div>
@@ -85,12 +101,13 @@ function AddAccount({ contour, onDone, onCancel }) {
     };
 
     return html`
-        <div class="acform">
+        <div class="acform pzexpand">
             <div class="pffield">
                 <span class="pflabel">Agent</span>
-                <div class="pzopts" role="group" aria-label="agent">
+                <div class="pzseg compact" role="group" aria-label="agent">
                     ${agents.map((a) => html`
-                        <button key=${a.id} class="pzopt" type="button" aria-pressed=${a.id === agent ? "true" : "false"}
+                        <button key=${a.id} class=${`pzsegbtn${a.id === agent ? " on own" : ""}`} type="button"
+                                aria-pressed=${a.id === agent ? "true" : "false"}
                                 onClick=${() => setAgent(a.id)}>${a.label}</button>
                     `)}
                 </div>
@@ -115,53 +132,9 @@ function AddAccount({ contour, onDone, onCancel }) {
     `;
 }
 
-// Bindings picks, for every agent the contour has accounts of, the account the
-// sessions of the entry start on: inherit, or one of the contour's accounts.
-// A project inherits from its group, a group and a project from the contour;
-// a contour that binds none starts them on its own directory.
-export function Bindings({ level, owner, contour, group, onDone }) {
-    const run = useAction();
-    const agents = ACCOUNT_AGENTS.filter((a) => (contour.accounts || []).some((x) => x.agent === a.id));
-    if (agents.length === 0) {
-        return html`<p class="pfhelp">the contour has no accounts: its sessions start on its own directory</p>`;
-    }
-    return agents.map((agent) => {
-        const accounts = peersOf(contour, { agent: agent.id });
-        const own = (owner.bindings && owner.bindings[agent.id]) || 0;
-        const above = inherited(level, agent.id, contour, group);
-        const nameOf = (id) => (accounts.find((a) => a.id === id) || { name: `account ${id}` }).name;
-        const pick = async (account) => {
-            if (account === own) return;
-            const result = await run(account ? "account.bind" : "account.unbind", owner.name, {
-                level, id: owner.id, agent: agent.id, agentLabel: agent.label, account, name: account ? nameOf(account) : "",
-            });
-            if (result && result.ok) onDone(result.data);
-        };
-        const said = own
-            ? (above ? `bound here, over ${nameOf(above.id)} of the ${above.from} ${above.name}` : "bound here")
-            : above
-                ? `inherits ${nameOf(above.id)} from the ${above.from} ${above.name}`
-                : "inherits nothing: the sessions start on the contour's own directory";
-        return html`
-            <div class="pffield acbind" key=${agent.id} data-agent=${agent.id}>
-                <span class="pflabel">${agent.label}</span>
-                <div class="pzopts" role="group" aria-label=${`${agent.label} account`}>
-                    <button class="pzopt" type="button" aria-pressed=${own ? "false" : "true"} onClick=${() => pick(0)}>inherit</button>
-                    ${accounts.map((a) => html`
-                        <button key=${a.id} class="pzopt" type="button" aria-pressed=${own === a.id ? "true" : "false"}
-                                onClick=${() => pick(a.id)}>${a.name}</button>
-                    `)}
-                </div>
-                <span class="pfhelp acinherit">${said}</span>
-            </div>
-        `;
-    });
-}
-
 // AccountEdit is the map's part of the card of an account: its pool, its place
 // among the accounts of its agent in the contour, and its deletion, which
-// names the bindings that go with it. onDeleted takes the map's answer, which
-// names the home the host keeps.
+// names the bindings that go with it.
 export function AccountEdit({ row, bound, onDone, onDeleted }) {
     const { account, contour } = row;
     const run = useAction();
@@ -176,8 +149,6 @@ export function AccountEdit({ row, bound, onDone, onDeleted }) {
         const result = await run("account.save", account.name, { id: account.id, fields: { pool: pool.trim() } });
         if (result && result.ok) onDone(result.data);
     };
-    // The moved list is numbered anew, and each account whose number changed
-    // is saved with it.
     const move = async (by) => {
         const order = peers.slice();
         const [it] = order.splice(at, 1);
@@ -216,9 +187,11 @@ export function AccountEdit({ row, bound, onDone, onDeleted }) {
         `}
 
         <div class="pzdanger">
-            <span class="pzdangertitle">Delete the account</span>
-            <span class="pfhelp">the account leaves the map with its bindings; its home stays on the host, sign-in and all</span>
-            <button class="btn danger acdelete" type="button" onClick=${remove}>Delete account</button>
+            <div class="pzdangertext">
+                <span class="pzdangertitle">Delete the account</span>
+                <span class="pzdangersub">the account leaves the map with its bindings; its home stays on the host, sign-in and all</span>
+            </div>
+            <button class="pzdangerbtn acdelete" type="button" onClick=${remove}>Delete account</button>
         </div>
     `;
 }

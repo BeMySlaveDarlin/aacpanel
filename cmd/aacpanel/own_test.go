@@ -9,8 +9,8 @@ import (
 // A project row says what the project sets otherwise than its contour: a value
 // it repeats, or one it inherits, is not its own.
 func TestOwnValuesAreWhatDiffersFromTheContour(t *testing.T) {
-	contour := schema.Effective(nil, map[string]any{"remoteControl": true, "effort": "high"}, nil)
-	project := schema.Effective(nil, map[string]any{"remoteControl": true, "effort": "high"},
+	contour := schema.Effective(nil, map[string]any{"remoteControl": true, "effort": "high"}, nil, nil)
+	project := schema.Effective(nil, map[string]any{"remoteControl": true, "effort": "high"}, nil,
 		map[string]any{"remoteControl": true, "effort": "max", "transport": "stream", "autoRestart": false})
 	got := map[string]any{}
 	for _, v := range ownValues(contour, project) {
@@ -25,8 +25,8 @@ func TestOwnValuesAreWhatDiffersFromTheContour(t *testing.T) {
 // account's effort is a repeat, and the row stays quiet about it.
 func TestOwnValuesSkipWhatTheAccountSays(t *testing.T) {
 	account := map[string]any{"effort": "xhigh", "permissionMode": "auto"}
-	contour := schema.Effective(account, nil, nil)
-	project := schema.Effective(account, nil, map[string]any{"effort": "xhigh", "permissionMode": "plan"})
+	contour := schema.Effective(account, nil, nil, nil)
+	project := schema.Effective(account, nil, nil, map[string]any{"effort": "xhigh", "permissionMode": "plan"})
 	got := ownValues(contour, project)
 	if len(got) != 1 || got[0].Key != "permissionMode" {
 		t.Errorf("own values %+v — only the mode differs from the account", got)

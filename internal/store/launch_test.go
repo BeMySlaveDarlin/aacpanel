@@ -84,7 +84,7 @@ func TestEffectiveLaunchOverridesFieldByField(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.what, func(t *testing.T) {
-			got, err := EffectiveLaunch(json.RawMessage(c.profile), json.RawMessage(c.project))
+			got, err := EffectiveLaunch(json.RawMessage(c.profile), nil, json.RawMessage(c.project))
 			if err != nil {
 				t.Fatalf("the merge refused: %v", err)
 			}
@@ -95,16 +95,31 @@ func TestEffectiveLaunchOverridesFieldByField(t *testing.T) {
 	}
 }
 
+func TestEffectiveLaunchMergesContourGroupAndProject(t *testing.T) {
+	contour := json.RawMessage(`{"model":"opus","effort":"high","permissionMode":"plan","env":{"A":"1","B":"2","C":"3"}}`)
+	group := json.RawMessage(`{"effort":"medium","codexPermissionMode":"ask","env":{"B":"20","D":"4"}}`)
+	project := json.RawMessage(`{"permissionMode":"auto","env":{"C":"30"}}`)
+	got, err := EffectiveLaunch(contour, group, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"model":"opus","effort":"medium","permissionMode":"auto","codexPermissionMode":"ask","env":{"A":"1","B":"20","C":"30","D":"4"}}`
+	if !sameJSON(t, got, want) {
+		t.Errorf("got %s, expected %s", got, want)
+	}
+}
+
 func TestEffectiveLaunchIsStable(t *testing.T) {
 	profile := json.RawMessage(`{"model":"opus","effort":"high","env":{"B":"2","A":"1"}}`)
+	group := json.RawMessage(`{"codexEffort":"high","env":{"D":"4"}}`)
 	project := json.RawMessage(`{"effort":"high","env":{"C":"3"}}`)
 
-	first, err := EffectiveLaunch(profile, project)
+	first, err := EffectiveLaunch(profile, group, project)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range 5 {
-		again, err := EffectiveLaunch(profile, project)
+		again, err := EffectiveLaunch(profile, group, project)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,19 +130,21 @@ func TestEffectiveLaunchIsStable(t *testing.T) {
 }
 
 func TestEffectiveLaunchRefusesBrokenSide(t *testing.T) {
-	cases := map[string][2]string{
-		"a broken profile":        {`{"model":`, `{}`},
-		"a broken project":        {`{}`, `{"model":`},
-		"the profile is a number": {`5`, `{}`},
-		"the project is a list":   {`{}`, `[1,2]`},
+	cases := map[string][3]string{
+		"a broken profile":        {`{"model":`, `{}`, `{}`},
+		"a broken group":          {`{}`, `{"model":`, `{}`},
+		"a broken project":        {`{}`, `{}`, `{"model":`},
+		"the profile is a number": {`5`, `{}`, `{}`},
+		"the group is a list":     {`{}`, `[1]`, `{}`},
+		"the project is a list":   {`{}`, `{}`, `[1,2]`},
 	}
-	for what, pair := range cases {
+	for what, triple := range cases {
 		t.Run(what, func(t *testing.T) {
-			_, err := EffectiveLaunch(json.RawMessage(pair[0]), json.RawMessage(pair[1]))
+			_, err := EffectiveLaunch(json.RawMessage(triple[0]), json.RawMessage(triple[1]), json.RawMessage(triple[2]))
 			if err == nil {
 				t.Fatal("broken parameters merged without an error")
 			}
-			if !strings.Contains(err.Error(), "the profile") && !strings.Contains(err.Error(), "the project") {
+			if !strings.Contains(err.Error(), "the profile") && !strings.Contains(err.Error(), "the group") && !strings.Contains(err.Error(), "the project") {
 				t.Errorf("the error does not name the side: %v", err)
 			}
 		})
@@ -162,7 +179,7 @@ func TestEffectiveLaunchTellsEmptyIntentFromNoIntent(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			raw, err := EffectiveLaunch(json.RawMessage(c.profile), json.RawMessage(c.project))
+			raw, err := EffectiveLaunch(json.RawMessage(c.profile), nil, json.RawMessage(c.project))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -213,7 +230,7 @@ func TestEffectiveLaunchCarriesTheContextCap(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			raw, err := EffectiveLaunch(json.RawMessage(c.profile), json.RawMessage(c.project))
+			raw, err := EffectiveLaunch(json.RawMessage(c.profile), nil, json.RawMessage(c.project))
 			if err != nil {
 				t.Fatal(err)
 			}

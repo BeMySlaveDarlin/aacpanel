@@ -25,6 +25,8 @@ type Begin struct {
 	Approval string
 	Reviewer string
 	Sandbox  string
+	// Plan puts the new thread into plan collaboration mode before its first turn.
+	Plan bool
 	// Effort is the thread's from its start, and goes with the first turn.
 	Effort string
 	// Message is the first message; without one no turn starts.
@@ -146,9 +148,14 @@ func (l *Link) Ready(ctx context.Context) error {
 }
 
 // params carries the same launch overrides into a start and a recovery.
+// approvalPolicy "untrusted" is never sent: codex 0.174 rejects it.
 func (b Begin) params() map[string]any {
 	params := map[string]any{"cwd": b.CWD}
-	for key, value := range map[string]string{"model": b.Model, "approvalPolicy": b.Approval, "approvalsReviewer": b.Reviewer, "sandbox": b.Sandbox} {
+	approval := b.Approval
+	if approval == "untrusted" {
+		approval = ""
+	}
+	for key, value := range map[string]string{"model": b.Model, "approvalPolicy": approval, "approvalsReviewer": b.Reviewer, "sandbox": b.Sandbox} {
 		if value != "" {
 			params[key] = value
 		}
@@ -205,9 +212,37 @@ func (l *Link) Start(ctx context.Context, b Begin) (string, error) {
 	l.seen(out.Thread, time.Now())
 	// thread/start makes the caller a client of the thread, and its answer
 	// says the settings the thread starts with; a thread starts out of plan
-	// mode, which the answer does not say.
+	// mode, which the answer does not say, so a requested plan mode is applied
+	// right after thread/start and before the first turn.
 	settled := out.read()
 	settled.planKnown = true
+	if b.Plan {
+		model := out.Thread.Model
+		if model == "" {
+			model = b.Model
+		}
+		effort := out.Thread.Effort
+		if effort == "" {
+			effort = b.Effort
+		}
+		if model != "" {
+			planParams := map[string]any{
+				"threadId": id,
+				"collaborationMode": map[string]any{
+					"mode": "plan",
+					"settings": map[string]any{
+						"model":                  model,
+						"reasoning_effort":       nullable(effort),
+						"developer_instructions": nil,
+					},
+				},
+			}
+			if err := within(ctx, c, "thread/settings/update", planParams, nil); err != nil {
+				return id, fmt.Errorf("plan mode was not set on the new thread: %w", err)
+			}
+			settled.plan = true
+		}
+	}
 	l.set(id, func(t *thread) { t.subscribed, t.settings = true, settled })
 	if b.Hold {
 		// A helper inheriting the home's model still keeps that choice when

@@ -19,15 +19,12 @@ type codexBand struct {
 	Claude   []string `json:"claude"`
 }
 
-// On a phone the band of a codex thread says how it thinks — the model and
-// the effort, or the plan and the effort while it plans, since the header
-// names the model — and what it may do in a short word, beside the paperclip
-// and with nothing of claude's. The word of what it may do presses only for
-// one of the three modes the panel sets: settings of the thread's own and a
-// thread the panel only reads stand as they are, saying why. Behind the words
-// are the sheets: the plan, the models of the catalogue and the efforts the
-// model takes, with no ultracode; the three modes and the sandbox. Each press
-// sends one setting, and a model sent alone shows the effort it will run at.
+// On a phone the band of a codex thread says how it thinks (model and effort)
+// and what it may do across the unified four-stop permissions scale (Plan,
+// Ask, Accept edits, Auto), beside the paperclip and with nothing of claude's.
+// Custom and unknown permissions stand still and say why. Behind the words are
+// the sheets: models and efforts (with no duplicate plan switch and no
+// ultracode), and the four modes with the sandbox.
 func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 	if _, err := os.Stat(webPath("dist/bundle.css")); err != nil {
 		t.Skip("web/dist/bundle.css is not built — run make front first")
@@ -38,33 +35,28 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 		Off  bool   `json:"off"`
 	}
 	type thinkSheet struct {
-		Title  string   `json:"title"`
-		Plan   string   `json:"plan"`
-		Models []row    `json:"models"`
-		Effort string   `json:"effort"`
-		Stops  []string `json:"stops"`
-		StopOn string   `json:"stopOn"`
-		Ultra  bool     `json:"ultra"`
+		Title         string   `json:"title"`
+		HasPlanSwitch bool     `json:"hasPlanSwitch"`
+		Models        []row    `json:"models"`
+		Effort        string   `json:"effort"`
+		Stops         []string `json:"stops"`
+		StopOn        string   `json:"stopOn"`
+		Ultra         bool     `json:"ultra"`
 	}
 	var got struct {
-		Ask, Plan, ReadOnly, Auto, Custom, Unknown codexBand
-		AskedBeforeOpen                            int `json:"askedBeforeOpen"`
-		UnknownPlan                                struct {
-			Off     bool   `json:"off"`
-			Sub     string `json:"sub"`
-			Checked string `json:"checked"`
-		} `json:"unknownPlan"`
-		Think      thinkSheet       `json:"think"`
-		AfterModel thinkSheet       `json:"afterModel"`
-		PlanSent   []map[string]any `json:"planSent"`
-		ModelSent  []map[string]any `json:"modelSent"`
-		EffortSent []map[string]any `json:"effortSent"`
-		ChipAfter  string           `json:"chipAfter"`
-		Perm       struct {
+		Ask, Plan, AcceptEdits, Auto, Custom, Unknown codexBand
+		AskedBeforeOpen                               int              `json:"askedBeforeOpen"`
+		Think                                         thinkSheet       `json:"think"`
+		AfterModel                                    thinkSheet       `json:"afterModel"`
+		ModelSent                                     []map[string]any `json:"modelSent"`
+		EffortSent                                    []map[string]any `json:"effortSent"`
+		ChipAfter                                     string           `json:"chipAfter"`
+		Perm                                          struct {
 			Title   string   `json:"title"`
 			Rows    []row    `json:"rows"`
 			Sandbox []string `json:"sandbox"`
 		} `json:"perm"`
+		PlanModeSent []map[string]any `json:"planModeSent"`
 		ModeSent     []map[string]any `json:"modeSent"`
 		PermAfter    string           `json:"permAfter"`
 		Targets      []string         `json:"targets"`
@@ -85,9 +77,9 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 		}
 	}
 	pressable("ask", got.Ask, "gpt-6-astra · High", "Ask")
-	pressable("planning", got.Plan, "Plan · High", "Ask")
-	pressable("read only", got.ReadOnly, "gpt-6-astra · High", "Read")
-	pressable("approve for me", got.Auto, "gpt-6-astra · High", "Auto")
+	pressable("plan", got.Plan, "gpt-6-astra · High", "Plan")
+	pressable("accept edits", got.AcceptEdits, "gpt-6-astra · High", "Edits")
+	pressable("auto", got.Auto, "gpt-6-astra · High", "Auto")
 
 	still := func(where string, b codexBand, word, why string) {
 		t.Helper()
@@ -107,12 +99,9 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 	if got.AskedBeforeOpen != 0 {
 		t.Errorf("the catalogue of codex was asked %d times before a list was opened", got.AskedBeforeOpen)
 	}
-	if !got.UnknownPlan.Off || got.UnknownPlan.Checked != "false" || !strings.Contains(got.UnknownPlan.Sub, "not known") {
-		t.Errorf("the plan of a thread the panel only reads: %+v, expected a switch standing still that says it is not known", got.UnknownPlan)
-	}
 
-	if got.Think.Title != "How codex thinks" || got.Think.Plan != "false" {
-		t.Errorf("the sheet of how codex thinks is %q with the plan %q", got.Think.Title, got.Think.Plan)
+	if got.Think.Title != "How codex thinks" || got.Think.HasPlanSwitch {
+		t.Errorf("the sheet of how codex thinks is %q with plan switch %v", got.Think.Title, got.Think.HasPlanSwitch)
 	}
 	wantModels := []row{{Name: "gpt-6-astra", On: true}, {Name: "gpt-6-astra-mini"}}
 	if !reflect.DeepEqual(got.Think.Models, wantModels) {
@@ -128,28 +117,28 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 			t.Errorf("%s sent %v, expected one setting %v", what, sent, want)
 		}
 	}
-	one("the plan switch", got.PlanSent, map[string]any{"plan": true})
 	one("the press on a model", got.ModelSent, map[string]any{"model": "gpt-6-astra-mini"})
 	if strings.Join(got.AfterModel.Stops, ",") != "Minimal,Low,Medium" || got.AfterModel.StopOn != "Medium" ||
-		got.AfterModel.Effort != "Effort · Medium" || got.AfterModel.Plan != "true" {
+		got.AfterModel.Effort != "Effort · Medium" {
 		t.Errorf("after the model the sheet shows %+v, expected its efforts at its own default, since it does not take High", got.AfterModel)
 	}
 	one("the press on an effort", got.EffortSent, map[string]any{"effort": "minimal"})
-	if got.ChipAfter != "Plan · Minimal" {
+	if got.ChipAfter != "gpt-6-astra-mini · Minimal" {
 		t.Errorf("after the picks the band says %q", got.ChipAfter)
 	}
 
 	if got.Perm.Title != "What codex may do" {
 		t.Errorf("the sheet of the modes is titled %q", got.Perm.Title)
 	}
-	wantModes := []row{{Name: "Read only"}, {Name: "Ask", On: true}, {Name: "Approve for me"}}
+	wantModes := []row{{Name: "Plan"}, {Name: "Ask", On: true}, {Name: "Accept edits"}, {Name: "Auto"}}
 	if !reflect.DeepEqual(got.Perm.Rows, wantModes) {
-		t.Errorf("the sheet offers the modes %+v, expected the three the panel sets, the thread's own picked", got.Perm.Rows)
+		t.Errorf("the sheet offers the modes %+v, expected the four unified modes with Ask picked", got.Perm.Rows)
 	}
-	if strings.Join(got.Perm.Sandbox, "|") != "writes /srv/shop|beyond it codex asks you|full access only when a thread starts" {
+	if strings.Join(got.Perm.Sandbox, "|") != "writes nothing|beyond it codex asks you|full access only when a thread starts" {
 		t.Errorf("the sandbox of the thread reads %v", got.Perm.Sandbox)
 	}
-	one("the press on a mode", got.ModeSent, map[string]any{"mode": "auto"})
+	one("the press on Plan", got.PlanModeSent, map[string]any{"mode": "plan"})
+	one("the press on Auto", got.ModeSent, map[string]any{"mode": "auto"})
 	if got.PermAfter != "Auto" {
 		t.Errorf("after the pick the band says %q", got.PermAfter)
 	}

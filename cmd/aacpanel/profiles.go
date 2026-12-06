@@ -41,7 +41,7 @@ func (s *Server) apiProfilesSchema(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"params":  schema.Params(),
 		"retired": schema.RetiredKeys(),
-		"layers":  []string{schema.LayerClaude, schema.LayerPanel, schema.LayerAccount, schema.LayerContour, schema.LayerProject},
+		"layers":  []string{schema.LayerClaude, schema.LayerPanel, schema.LayerAccount, schema.LayerContour, schema.LayerGroup, schema.LayerProject},
 		// What each model takes: the efforts a screen offers for it and
 		// whether it has auto. Empty until a session on the stream says it.
 		"traits": traits,
@@ -78,6 +78,10 @@ func (s *Server) apiUpdateProfile(w http.ResponseWriter, r *http.Request) {
 			profilesError(w, err)
 			return
 		}
+	}
+	if err := s.checkBindingHomes(r.Context(), store.BindContour, id, body.Bindings); err != nil {
+		profilesError(w, err)
+		return
 	}
 	p, err := s.db.UpdateProfile(r.Context(), id, body)
 	if err != nil {
@@ -123,6 +127,10 @@ func (s *Server) apiUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	var body store.GroupEdit
 	if !decodeProfileBody(w, r, &body) {
+		return
+	}
+	if err := s.checkBindingHomes(r.Context(), store.BindGroup, id, body.Bindings); err != nil {
+		profilesError(w, err)
 		return
 	}
 	g, err := s.db.UpdateGroup(r.Context(), id, body)
@@ -216,6 +224,10 @@ func (s *Server) apiUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	var body store.ProjectEdit
 	if !decodeProfileBody(w, r, &body) {
+		return
+	}
+	if err := s.checkBindingHomes(r.Context(), store.BindProject, id, body.Bindings); err != nil {
+		profilesError(w, err)
 		return
 	}
 	p, err := s.db.UpdateProject(r.Context(), id, body)
@@ -424,7 +436,7 @@ func (s *Server) fillMap(list []store.Profile) {
 	for i := range list {
 		for g := range list[i].Groups {
 			for p := range list[i].Groups[g].Projects {
-				fillLine(list[i], &list[i].Groups[g].Projects[p])
+				fillLine(list[i], list[i].Groups[g], &list[i].Groups[g].Projects[p])
 			}
 		}
 	}
@@ -473,8 +485,8 @@ func (s *Server) unmappedAccounts(list []store.Profile) []hostAccount {
 // fillLine puts on a project the command its next launch runs, built by the
 // launcher's own code and started by nobody, each word marked with the layer
 // its parameter came from.
-func fillLine(contour store.Profile, project *store.ProfileProject) {
-	launch, err := store.EffectiveLaunch(contour.Launch, project.Launch)
+func fillLine(contour store.Profile, group store.ProfileGroup, project *store.ProfileProject) {
+	launch, err := store.EffectiveLaunch(contour.Launch, group.Launch, project.Launch)
 	if err != nil {
 		return
 	}
@@ -513,10 +525,18 @@ func (s *Server) apiPreviewProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fillMap(list)
-	contour, project := findProject(list, id)
+	contour, group, project := findProject(list, id)
 	if project == nil {
 		http.Error(w, fmt.Sprintf("there is no project %d", id), http.StatusNotFound)
 		return
+	}
+	if body.GroupID != nil {
+		for g := range contour.Groups {
+			if contour.Groups[g].ID == *body.GroupID {
+				group = &contour.Groups[g]
+				break
+			}
+		}
 	}
 	draft, problems, err := store.DraftLaunch(project.Launch, body.LaunchSet, body.LaunchUnset, schema.LevelProject)
 	if err != nil {
@@ -530,12 +550,56 @@ func (s *Server) apiPreviewProject(w http.ResponseWriter, r *http.Request) {
 	if body.Path != nil {
 		project.Path = *body.Path
 	}
-	project.Effective = store.EffectiveOf(*contour, contour.Launch, draft)
-	fillLine(*contour, project)
+	project.Effective = store.EffectiveOf(*contour, contour.Launch, group.Launch, draft)
+	fillLine(*contour, *group, project)
 	if problems == nil {
 		problems = []schema.Problem{}
 	}
 	writeJSON(w, map[string]any{"effective": project.Effective, "line": project.Line, "problems": problems})
+}
+
+// apiPreviewGroup answers what a group's projects would inherit if a draft of
+// the group's edit were saved, and what the launch would refuse of it.
+func (s *Server) apiPreviewGroup(w http.ResponseWriter, r *http.Request) {
+	if !s.profilesReady(w) {
+		return
+	}
+	id, ok := s.profileID(w, r, "group")
+	if !ok {
+		return
+	}
+	var body store.GroupEdit
+	if !decodeProfileBody(w, r, &body) {
+		return
+	}
+	list, err := s.db.Profiles(r.Context())
+	if err != nil {
+		profilesError(w, err)
+		return
+	}
+	s.fillMap(list)
+	contour, group := findGroup(list, id)
+	if group == nil {
+		http.Error(w, fmt.Sprintf("there is no group %d", id), http.StatusNotFound)
+		return
+	}
+	if body.ProfileID != nil {
+		for i := range list {
+			if list[i].ID == *body.ProfileID {
+				contour = &list[i]
+				break
+			}
+		}
+	}
+	draft, problems, err := store.DraftLaunch(group.Launch, body.LaunchSet, body.LaunchUnset, schema.LevelGroup)
+	if err != nil {
+		profilesError(w, err)
+		return
+	}
+	if problems == nil {
+		problems = []schema.Problem{}
+	}
+	writeJSON(w, map[string]any{"effective": store.EffectiveOf(*contour, contour.Launch, draft, nil), "problems": problems})
 }
 
 // apiPreviewContour answers what the projects of a contour would start with
@@ -577,7 +641,7 @@ func (s *Server) apiPreviewContour(w http.ResponseWriter, r *http.Request) {
 	if problems == nil {
 		problems = []schema.Problem{}
 	}
-	writeJSON(w, map[string]any{"effective": store.EffectiveOf(*contour, draft, nil), "problems": problems})
+	writeJSON(w, map[string]any{"effective": store.EffectiveOf(*contour, draft, nil, nil), "problems": problems})
 }
 
 type unpinBody struct {
@@ -649,17 +713,40 @@ func (s *Server) apiMoveShelf(w http.ResponseWriter, r *http.Request) {
 	s.writeProfiles(w, r, map[string]any{"moved": n})
 }
 
-func findProject(list []store.Profile, id int) (*store.Profile, *store.ProfileProject) {
+func findProject(list []store.Profile, id int) (*store.Profile, *store.ProfileGroup, *store.ProfileProject) {
 	for i := range list {
 		for g := range list[i].Groups {
 			for p := range list[i].Groups[g].Projects {
 				if list[i].Groups[g].Projects[p].ID == id {
-					return &list[i], &list[i].Groups[g].Projects[p]
+					return &list[i], &list[i].Groups[g], &list[i].Groups[g].Projects[p]
 				}
 			}
 		}
 	}
+	return nil, nil, nil
+}
+
+func findGroup(list []store.Profile, id int) (*store.Profile, *store.ProfileGroup) {
+	for i := range list {
+		for g := range list[i].Groups {
+			if list[i].Groups[g].ID == id {
+				return &list[i], &list[i].Groups[g]
+			}
+		}
+	}
 	return nil, nil
+}
+
+func (s *Server) checkBindingHomes(ctx context.Context, level string, id int, bindings map[string]*int) error {
+	for agent, account := range bindings {
+		if account == nil || *account <= 0 {
+			continue
+		}
+		if err := s.homeKept(ctx, level, id, agent); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // sameEntry returns the entry of the map an answer names beside it, as the

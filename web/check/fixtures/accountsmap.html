@@ -5,13 +5,11 @@
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
 <div class="shell no-nav"><main class="body" id="root"></main></div>
 <script type="module">
-// The accounts on the pages of the map. On a root laid out for accounts the
-// page of a contour lists its accounts and adds one — a name the host would
-// refuse is told before it goes, a refusal of the host comes back in its own
-// words — and the pages of a contour, a group and a project bind each agent's
-// sessions to an account or let them inherit, saying what they inherit and
-// from where. On any other root the pages read as they would without a single
-// account.
+// The accounts on the pages of the map: on a root laid out for accounts the
+// contour lists its accounts and adds one; contour, group and project bind
+// each agent to an account inside the unified draft so one Save sends both
+// bindings and launch parameters together. On layout 0 the pages show no
+// accounts or account rows.
 import { h, render } from "preact";
 import { useState } from "preact/hooks";
 import { html } from "/src/html.js";
@@ -28,6 +26,9 @@ const real = window.fetch.bind(window);
 const base = [
     ["transport", null, "claude"], ["model", "opus[1m]", "account"], ["effort", "xhigh", "account"],
     ["permissionMode", "auto", "account"], ["contextCap", 80, "panel"], ["autoRestart", false, "panel"],
+    ["panelTools", true, "panel"], ["reviveAfterReboot", true, "panel"], ["parentQuestions", true, "panel"],
+    ["parentQuestionWait", 5, "panel"], ["codexTransport", null, "claude"], ["codexModel", null, "claude"],
+    ["codexEffort", null, "claude"], ["codexPermissionMode", null, "claude"],
 ].map(([key, value, layer]) => ({ key, value, layer }));
 const project = (id, name, bindings) => ({
     id, groupId: 4, name, path: `/srv/${name}`, session: name, base: "", sort: id, launch: {}, effective: base,
@@ -45,17 +46,30 @@ const fresh = (bare = false) => {
             accounts: [], bindings: {}, groups: [] },
         { id: 7, name: "Evirma", configDir: "/home/u/.claude-profiles/evirma", prefix: "", auth: "token", launch: {},
             effective: base, accounts, bindings: bind({ claude: 21 }),
-            groups: [{ id: 4, profileId: 7, name: "parsers", sort: 0, bindings: bind({ claude: 22 }), projects: [
+            groups: [{ id: 4, profileId: 7, name: "parsers", sort: 0, launch: {}, effective: base, bindings: bind({ claude: 22 }), projects: [
                 project(41, "wb-parser", {}), project(42, "ozon", bind({ codex: 23 })),
             ] }] },
     ];
 };
 let profiles = fresh();
 const evirma = () => profiles.find((p) => p.id === 7);
-const owners = () => {
-    const c = evirma();
-    return { profiles: c, groups: c.groups[0], projects: c.groups[0].projects.find((p) => p.id === owners.project) };
-};
+
+function applyPatch(owner, body, layer) {
+    if (body.launchSet || body.launchUnset) {
+        const launch = { ...(owner.launch || {}), ...(body.launchSet || {}) };
+        for (const k of body.launchUnset || []) delete launch[k];
+        owner.launch = launch;
+        owner.effective = base.map((v) => (v.key in launch ? { key: v.key, value: launch[v.key], layer } : v));
+    }
+    if (body.bindings) {
+        const b = { ...(owner.bindings || {}) };
+        for (const [agent, id] of Object.entries(body.bindings)) {
+            if (id) b[agent] = id;
+            else delete b[agent];
+        }
+        owner.bindings = b;
+    }
+}
 
 const refusal = "the root of the panel on this host is not laid out for accounts: the installer lays it out";
 let refuse = true;
@@ -76,14 +90,18 @@ window.fetch = counted(async (url, init) => {
         evirma().accounts = [...evirma().accounts, account];
         return json({ profiles, account, home: { dir: "/home/u/.aacpanel/contours/Evirma/codex/accounts/lab-1" } });
     }
-    const bound = u.match(/^\/api\/(profiles|groups|projects)\/(\d+)\/bindings\/(\w+)$/);
-    if (bound) {
-        owners.project = Number(bound[2]);
-        const owner = owners()[bound[1]];
-        owner.bindings = { ...owner.bindings };
-        if (method === "PUT") owner.bindings[bound[3]] = body.account;
-        else delete owner.bindings[bound[3]];
-        return json({ profiles });
+    if (u === "/api/profiles/7" && method === "PATCH") {
+        applyPatch(evirma(), body, "contour");
+        return json({ profiles, profile: evirma() });
+    }
+    if (u === "/api/groups/4" && method === "PATCH") {
+        applyPatch(evirma().groups[0], body, "group");
+        return json({ profiles, group: evirma().groups[0] });
+    }
+    if (u === "/api/projects/41" && method === "PATCH") {
+        const p = evirma().groups[0].projects.find((x) => x.id === 41);
+        applyPatch(p, body, "project");
+        return json({ profiles, project: p });
     }
     return json({ profiles });
 });
@@ -101,6 +119,8 @@ const root = document.getElementById("root");
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const all = (sel, scope = root) => Array.from(scope.querySelectorAll(sel));
 const sheet = () => document.querySelector('.sheet.on[aria-label="action confirmation"]');
+const bar = () => root.querySelector(".pzbar");
+const tab = (name) => all(".pztab").find((b) => text(b) === name);
 const press = async (el) => {
     el.click();
     await quiet();
@@ -110,13 +130,20 @@ const type = async (el, value) => {
     el.dispatchEvent(new Event("input", { bubbles: true }));
     await quiet();
 };
-const binds = () => all(".acbind").map((b) => ({
-    agent: b.getAttribute("data-agent"),
-    options: all(".pzopt", b).map(text),
-    pressed: text(b.querySelector('.pzopt[aria-pressed="true"]')),
-    help: text(b.querySelector(".acinherit")),
-}));
-const option = (agent, name) => all(`.acbind[data-agent="${agent}"] .pzopt`).find((b) => text(b) === name);
+const accountRow = (agent) => root.querySelector(`.pzrow[data-key="account:${agent}"]`);
+const readAccount = async (agent) => {
+    await press(tab(agent === "codex" ? "Codex" : "Claude"));
+    const r = accountRow(agent);
+    return {
+        agent,
+        options: all(".pzsegbtn", r).map(text),
+        pressed: text(r.querySelector('.pzsegbtn[aria-pressed="true"]')),
+        own: r.dataset.own === "1",
+        reset: text(r.querySelector(".pzreset")),
+        from: text(r.querySelector(".pzfrom")),
+    };
+};
+const readBinds = async () => [await readAccount("claude"), await readAccount("codex")];
 const newer = (from) => sent.slice(from).map((s) => `${s.method} ${s.url}${s.body ? ` ${JSON.stringify(s.body)}` : ""}`);
 
 function Harness({ form }) {
@@ -152,23 +179,30 @@ window.done = (async () => {
     const out = {};
     setLayout({ host: { layout: 1 } });
 
-    // The page of a contour: its accounts, its bindings, a new account.
+    // Contour: accounts list, unified Save of bindings + launch, add account.
     await show("contour", () => root.querySelector(".acadd"));
-    out.accounts = all(".acmine .kv").map((kv) => `${text(kv.querySelector(".k"))} = ${text(kv.querySelector(".v"))}`);
-    out.contourBinds = binds();
+    out.accounts = all(".acmine").map((el) => `${el.dataset.agent} · ${text(el.querySelector(".pzitemname"))} = ${text(el.querySelector(".pzitemsub"))}`);
+    out.contourBinds = await readBinds();
+
     let from = sent.length;
-    await press(option("codex", "evirma"));
-    await press(option("claude", "inherit"));
+    await press(tab("Codex"));
+    await press(all(".pzsegbtn", accountRow("codex")).find((b) => text(b) === "evirma"));
+    await press(tab("Claude"));
+    await press(accountRow("claude").querySelector(".pzreset"));
+    await press(all('.pzrow[data-key="effort"] .pzstep').find((b) => text(b) === "Max"));
+    out.contourWhen = text(bar().querySelector(".pzsavewhen"));
+    await press(bar().querySelector(".btn.primary"));
+    await until(() => !bar());
     out.contourSent = newer(from);
     out.contourSheet = Boolean(sheet());
-    out.contourAfter = binds();
+    out.contourAfter = await readBinds();
 
     await press(root.querySelector(".acadd"));
     from = sent.length;
     await type(root.querySelector(".acnamein"), "bad/name");
     await press(root.querySelector(".acaddgo"));
     out.badName = { help: text(root.querySelector(".acnamein").parentNode.querySelector(".pfhelp")), sent: newer(from), sheet: Boolean(sheet()) };
-    await press(all(".acform .pzopt").find((b) => text(b) === "Codex"));
+    await press(all(".acform .pzsegbtn").find((b) => text(b) === "Codex"));
     await type(root.querySelector(".acnamein"), "lab-1");
     await type(root.querySelector(".acpoolin"), " lab ");
     await press(root.querySelector(".acaddgo"));
@@ -180,35 +214,43 @@ window.done = (async () => {
     await press((await until(sheet)).querySelector(".btn.primary"));
     await until(() => !root.querySelector(".acform"));
     out.added = newer(from);
-    out.accountsAfter = all(".acmine .kv .k").map(text);
+    out.accountsAfter = all(".acmine").map((el) => `${el.dataset.agent} · ${text(el.querySelector(".pzitemname"))}`);
 
-    // The page of a group: its own binding over the contour's, then inherited.
+    // Group: unified Save unbinding claude + setting contextCap together.
     profiles = fresh();
-    await show("group", () => root.querySelector(".acbind"));
-    out.groupBinds = binds();
+    await show("group", () => accountRow("claude"));
+    out.groupBinds = await readBinds();
     from = sent.length;
-    await press(option("claude", "inherit"));
+    await press(tab("Claude"));
+    await press(accountRow("claude").querySelector(".pzreset"));
+    await press(all('.pzrow[data-key="contextCap"] .pzsegbtn').find((b) => text(b) === "70%"));
+    await press(bar().querySelector(".btn.primary"));
+    await until(() => !bar());
     out.groupSent = newer(from);
-    out.groupAfter = binds();
+    out.groupAfter = await readBinds();
 
-    // The page of a project: inherited from its group, then its own.
+    // Project: inherited from group, then unified Save binding claude + setting autoRestart.
     profiles = fresh();
-    await show("project", () => root.querySelector(".acbind"));
-    out.projectBinds = binds();
+    await show("project", () => accountRow("claude"));
+    out.projectBinds = await readBinds();
     from = sent.length;
-    await press(option("claude", "evirma-1"));
+    await press(tab("Claude"));
+    await press(all(".pzsegbtn", accountRow("claude")).find((b) => text(b) === "evirma-1"));
+    await press(root.querySelector('.pzrow[data-key="autoRestart"] .pzsw'));
+    await press(bar().querySelector(".btn.primary"));
+    await until(() => !bar());
     out.projectSent = newer(from);
-    out.projectAfter = binds();
+    out.projectAfter = await readBinds();
 
     // A host that serves codex alone offers no other agent for a new account.
     setAgents(["codex"]);
     profiles = fresh();
     await show("contour", () => root.querySelector(".acadd"));
     await press(root.querySelector(".acadd"));
-    out.codexAlone = all(".acform .pzopt").map((b) => `${text(b)}=${b.getAttribute("aria-pressed")}`);
+    out.codexAlone = all(".acform .pzsegbtn").map((b) => `${text(b)}=${b.getAttribute("aria-pressed")}`);
     setAgents(null);
 
-    // On a root of another layout the pages read as they would with no account.
+    // On layout 0 the pages read identically with or without accounts in the map.
     setLayout({ host: { layout: 0 } });
     const read = async (form, bare) => {
         profiles = fresh(bare);
@@ -220,7 +262,12 @@ window.done = (async () => {
     for (const form of ["contour", "group", "project"]) {
         const withAccounts = await read(form, false);
         const without = await read(form, true);
-        out.flat[form] = { same: withAccounts === without, binds: all(".acbind").length, add: Boolean(root.querySelector(".acadd")), length: withAccounts.length };
+        out.flat[form] = {
+            same: withAccounts === without,
+            binds: all('.pzrow[data-key^="account:"]').length,
+            add: Boolean(root.querySelector(".acadd")),
+            length: withAccounts.length,
+        };
     }
     return out;
 })();

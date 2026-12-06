@@ -11,10 +11,14 @@ import (
 	"aacpanel/internal/schema"
 )
 
-// EffectiveLaunch merges the project's launch parameters on top of the profile's,
-// the way the schema lays one level over another.
-func EffectiveLaunch(profile, project json.RawMessage) (json.RawMessage, error) {
+// EffectiveLaunch merges a project's launch parameters over its group's and its
+// profile's, the way the schema lays one level over another.
+func EffectiveLaunch(profile, group, project json.RawMessage) (json.RawMessage, error) {
 	base, err := launchObject(profile, "the profile")
+	if err != nil {
+		return nil, err
+	}
+	mid, err := launchObject(group, "the group")
 	if err != nil {
 		return nil, err
 	}
@@ -22,7 +26,7 @@ func EffectiveLaunch(profile, project json.RawMessage) (json.RawMessage, error) 
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(schema.Launch(base, over))
+	return json.Marshal(schema.Launch(base, mid, over))
 }
 
 func launchObject(raw json.RawMessage, whose string) (map[string]any, error) {

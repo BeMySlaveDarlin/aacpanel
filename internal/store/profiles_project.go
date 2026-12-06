@@ -184,6 +184,9 @@ func (s *Store) UpdateProject(ctx context.Context, id int, e ProjectEdit) (p Pro
 			return ProfileProject{}, err
 		}
 	}
+	if err := applyBindings(ctx, tx, BindProject, p.ID, e.Bindings); err != nil {
+		return ProfileProject{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return ProfileProject{}, err
 	}

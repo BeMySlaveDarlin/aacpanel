@@ -6,11 +6,9 @@
 <div class="shell no-nav"><main class="body" id="root"></main></div>
 <script type="module">
 // The band under the field of a codex thread on a phone, in every state the
-// row of the session can carry: the word of how it thinks — the model and the
-// effort, or the plan and the effort — and the word of what it may do, which
-// presses only for one of the three modes the panel sets. Then the two sheets
-// behind them: the plan, the models of the catalogue and the scale of the
-// efforts the model takes; the three modes and the sandbox; and what each
+// row of the session can carry: how it thinks (model and effort) and what it
+// may do across the four unified modes (Plan, Ask, Accept edits, Auto), plus
+// custom and unknown states. Then the two sheets behind them and what each
 // press sends, one setting at a time.
 import { h, render } from "preact";
 import { html } from "/src/html.js";
@@ -66,8 +64,6 @@ const until = async (ok) => {
     return ok();
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
-// said reads a word of the band as it is seen: the pieces a margin keeps
-// apart are words of their own.
 const said = (el) => {
     if (!el) return "";
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -76,8 +72,6 @@ const said = (el) => {
     return parts.join(" ");
 };
 const chip = (what) => root.querySelector(`.composer .cstrip .pkchip[data-pick="${what}"]`);
-// band reads the band as a person does: what each word says, whether it
-// presses, and why not when it does not.
 const band = () => ({
     think: said(chip("think")),
     perm: said(chip("perm")),
@@ -102,8 +96,8 @@ window.done = (async () => {
     await document.fonts.ready;
     const out = {};
     out.ask = await show(thread);
-    out.plan = await show({ ...thread, plan: true });
-    out.readOnly = await show({ ...thread, mode: "read-only" });
+    out.plan = await show({ ...thread, mode: "plan", plan: true });
+    out.acceptEdits = await show({ ...thread, mode: "acceptEdits" });
     out.auto = await show({ ...thread, mode: "auto" });
     out.custom = await show({ ...thread, mode: "custom" });
     const unknown = { ...thread };
@@ -112,22 +106,13 @@ window.done = (async () => {
     out.unknown = await show(unknown);
     out.askedBeforeOpen = catalogAsked;
 
-    // A thread whose plan is not known: the switch stands still and says so.
-    chip("think").click();
-    if (!await until(() => sheet() && sheet().querySelector(".cxplan"))) throw new Error("the sheet did not open");
-    out.unknownPlan = {
-        off: sheet().querySelector(".cxplan").disabled,
-        sub: text(sheet().querySelector(".cxplan .nfsub")),
-        checked: sheet().querySelector(".cxplan").getAttribute("aria-checked"),
-    };
-
-    // The thread in Ask, with no plan: the sheet of how it thinks.
+    // The thread in Ask: the sheet of how it thinks (no duplicate plan switch).
     await show(thread);
     chip("think").click();
     if (!await until(() => sheet() && sheet().querySelectorAll(".pkrow").length === 2)) throw new Error("the models did not come");
     const think = () => ({
         title: text(sheet().querySelector(".stitle")),
-        plan: sheet().querySelector(".cxplan").getAttribute("aria-checked"),
+        hasPlanSwitch: Boolean(sheet().querySelector(".cxplan")),
         models: Array.from(sheet().querySelectorAll(".pklist .pkrow")).map((r) => ({
             name: text(r.querySelector(".pkname")), on: r.classList.contains("on"),
         })),
@@ -139,11 +124,6 @@ window.done = (async () => {
     out.think = think();
 
     let n = sent.length;
-    sheet().querySelector(".cxplan").click();
-    await until(() => since(n).length === 1);
-    out.planSent = since(n);
-
-    n = sent.length;
     Array.from(sheet().querySelectorAll(".pklist .pkrow")).find((r) => text(r.querySelector(".pkname")) === "gpt-6-astra-mini").click();
     await until(() => since(n).length === 1 && sheet().querySelectorAll(".pkstop").length === 3);
     out.modelSent = since(n);
@@ -155,7 +135,7 @@ window.done = (async () => {
     out.effortSent = since(n);
     out.chipAfter = said(chip("think"));
 
-    // The sheet of what codex may do.
+    // The sheet of what codex may do: unified 4-stop scale.
     render(null, root);
     await show(thread);
     chip("perm").click();
@@ -168,7 +148,12 @@ window.done = (async () => {
         sandbox: Array.from(sheet().querySelectorAll(".cxsandbox li")).map((li) => Array.from(li.children).map(text).join(" ")),
     };
     n = sent.length;
-    Array.from(sheet().querySelectorAll(".pklist .pkrow")).find((r) => text(r.querySelector(".pkname")) === "Approve for me").click();
+    Array.from(sheet().querySelectorAll(".pklist .pkrow")).find((r) => text(r.querySelector(".pkname")) === "Plan").click();
+    await until(() => since(n).length === 1 && said(chip("perm")) === "Plan");
+    out.planModeSent = since(n);
+
+    n = sent.length;
+    Array.from(sheet().querySelectorAll(".pklist .pkrow")).find((r) => text(r.querySelector(".pkname")) === "Auto").click();
     await until(() => since(n).length === 1 && said(chip("perm")) === "Auto");
     out.modeSent = since(n);
     out.permAfter = said(chip("perm"));

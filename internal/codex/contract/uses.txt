@@ -61,7 +61,7 @@ call thread/resume
   send excludeTurns
   send cwd
   send model
-  send approvalPolicy: on-request untrusted never
+  send approvalPolicy: on-request never
   send approvalsReviewer: auto_review
   send sandbox: read-only workspace-write danger-full-access
   send config
@@ -105,7 +105,7 @@ call thread/turns/list
 call thread/start
   send cwd
   send model
-  send approvalPolicy: untrusted on-request never
+  send approvalPolicy: on-request never
   send approvalsReviewer: user auto_review
   send sandbox: read-only workspace-write danger-full-access
   send config

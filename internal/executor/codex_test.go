@@ -540,7 +540,7 @@ func TestCodexSettingsGoThroughTheDaemon(t *testing.T) {
 	}{
 		{action.Setting{Model: "gpt-z"}, "codex offers no model"},
 		{action.Setting{Effort: "high"}, `gpt-other does not take the effort "high"`},
-		{action.Setting{Mode: "acceptEdits"}, "it has no acceptEdits mode; its modes are read-only, ask, auto"},
+		{action.Setting{Mode: "default"}, "it has no default mode; its modes are plan, ask, acceptEdits, auto"},
 		{action.Setting{Model: "gpt-test", Scope: action.ScopeDefault}, "config.toml"},
 	} {
 		if _, err := e.Execute(ctx, set(c.set)); err == nil || !strings.Contains(err.Error(), c.says) {

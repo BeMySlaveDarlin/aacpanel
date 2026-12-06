@@ -20,10 +20,10 @@ func TestTheBandOfACodexThreadSaysItsModes(t *testing.T) {
 	want := []struct {
 		state, think, perm, permLabel string
 	}{
-		{"auto", "gpt-6-astra · Extra", "Auto", "Approve for me"},
-		{"readOnly", "gpt-6-astra · Extra", "Read", "Read only"},
+		{"auto", "gpt-6-astra · Extra", "Auto", "Auto"},
+		{"acceptEdits", "gpt-6-astra · Extra", "Edits", "Accept edits"},
 		{"ask", "gpt-6-astra · Extra", "Ask", "Ask"},
-		{"plan", "Plan · Extra", "Auto", "Approve for me"},
+		{"plan", "gpt-6-astra · Extra", "Plan", "Plan"},
 		{"custom", "gpt-6-astra · Extra", "Custom", "Custom"},
 		{"unknown", "gpt-6-astra · Extra", "Unknown", "Unknown"},
 	}
@@ -59,7 +59,7 @@ func TestTheBandOfACodexThreadSaysItsModes(t *testing.T) {
 				w.state, thread.Said, thread.Label)
 		}
 	}
-	if strings.Join(got.Sheet, "|") != "Read only|Ask|Approve for me" {
+	if strings.Join(got.Sheet, "|") != "Plan|Ask|Accept edits|Auto" {
 		t.Errorf("the sheet of the modes names %v, expected the modes in full", got.Sheet)
 	}
 }

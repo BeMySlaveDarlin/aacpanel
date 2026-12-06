@@ -91,7 +91,7 @@ var ceremonies = map[string]ceremony{
 		methods: []string{"POST"},
 	},
 	"src/screens/profiles/kit.js": {
-		paths:   []string{"/api/projects/", "/api/profiles/"},
+		paths:   []string{"/api/projects/", "/api/groups/", "/api/profiles/"},
 		methods: []string{"POST"},
 	},
 }

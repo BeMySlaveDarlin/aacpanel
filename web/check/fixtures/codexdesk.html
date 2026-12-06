@@ -81,8 +81,8 @@ const key = (k) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k,
 window.done = (async () => {
     await document.fonts.ready;
     const out = {};
-    await show({ ...thread, plan: true });
-    out.planWord = said(chip("think"));
+    await show({ ...thread, mode: "plan", plan: true });
+    out.planWord = said(chip("perm"));
     await show({ ...thread, processes: 3 });
     out.procs = Array.from(box.querySelectorAll(".cstrip .wchips .wchip")).map((b) => b.getAttribute("aria-label"));
     const strip = box.querySelector(".composer .cstrip");
@@ -90,11 +90,11 @@ window.done = (async () => {
         .map((el) => el.dataset.pick || (el.classList.contains("pickfile") ? "clip" : "cwork"));
 
     chip("think").click();
-    if (!await until(() => menu() && menu().querySelectorAll(".pkrow:not(.cxplan)").length === 2)) throw new Error("the menu of how codex thinks did not open");
+    if (!await until(() => menu() && menu().querySelectorAll(".pkrow").length === 2)) throw new Error("the menu of how codex thinks did not open");
     out.think = {
         label: menu().getAttribute("aria-label"),
         plan: Boolean(menu().querySelector(".cxplan[role=switch]")),
-        models: Array.from(menu().querySelectorAll(".pkrow:not(.cxplan)")).map((r) => `${text(r.querySelector(".pknum"))} ${text(r.querySelector(".pkname"))}`),
+        models: Array.from(menu().querySelectorAll(".pkrow")).map((r) => `${text(r.querySelector(".pknum"))} ${text(r.querySelector(".pkname"))}`),
         stops: Array.from(menu().querySelectorAll(".pkstop")).map((s) => s.getAttribute("aria-label")),
     };
     // The keys are heard once the menu's effects are bound, after it is drawn.
@@ -113,7 +113,7 @@ window.done = (async () => {
         note: text(menu().querySelector(".cxnote")),
     };
     n = sent.length;
-    Array.from(menu().querySelectorAll(".pkrow")).find((r) => text(r.querySelector(".pkname")) === "Read only").click();
+    Array.from(menu().querySelectorAll(".pkrow")).find((r) => text(r.querySelector(".pkname")) === "Accept edits").click();
     await until(() => sets(n).length === 1 && !menu());
     out.byPress = sets(n);
     out.permWord = said(chip("perm"));

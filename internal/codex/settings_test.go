@@ -58,7 +58,7 @@ func TestASettingGoesToTheDaemonAndTheStateSaysIt(t *testing.T) {
 	srv, l, id := started(t, Begin{Model: "gpt-a", Effort: "low"})
 	ctx := context.Background()
 	stateSays(t, id, "the mode the thread starts in", func(st State) bool {
-		return st.Mode == ModeAsk && st.Plan != nil && !*st.Plan
+		return st.Mode == ModeAcceptEdits && st.Plan != nil && !*st.Plan
 	})
 
 	if _, err := l.Configure(ctx, id, Setting{Model: "gpt-b", Effort: "ultra"}); err != nil {
@@ -94,16 +94,16 @@ func TestASettingGoesToTheDaemonAndTheStateSaysIt(t *testing.T) {
 		t.Errorf("the auto mode went as %v, meant %v", got, want)
 	}
 	stateSays(t, id, "the auto mode", func(st State) bool { return st.Mode == ModeAuto })
-	if _, err := l.Configure(ctx, id, Setting{Mode: ModeReadOnly}); err != nil {
+	if _, err := l.Configure(ctx, id, Setting{Mode: ModeAsk}); err != nil {
 		t.Fatal(err)
 	}
 	if got := lastCall(t, srv, "thread/settings/update"); got["permissions"] != ":read-only" ||
 		got["approvalsReviewer"] != "user" {
-		t.Errorf("the read-only mode went as %v", got)
+		t.Errorf("the ask mode went as %v", got)
 	}
-	stateSays(t, id, "the read-only mode", func(st State) bool { return st.Mode == ModeReadOnly })
+	stateSays(t, id, "the ask mode", func(st State) bool { return st.Mode == ModeAsk })
 
-	if _, err := l.Configure(ctx, id, Setting{Plan: yes()}); err != nil {
+	if _, err := l.Configure(ctx, id, Setting{Mode: ModePlan}); err != nil {
 		t.Fatal(err)
 	}
 	want = map[string]any{"threadId": id, "collaborationMode": map[string]any{"mode": "plan",
@@ -114,11 +114,15 @@ func TestASettingGoesToTheDaemonAndTheStateSaysIt(t *testing.T) {
 	if th := srv.Settings(id); !th.Plan || th.Model != "gpt-a" || th.Effort != "low" {
 		t.Errorf("plan mode left the thread on %s at %s (plan %v)", th.Model, th.Effort, th.Plan)
 	}
-	stateSays(t, id, "the plan", func(st State) bool { return st.Plan != nil && *st.Plan && st.Mode == ModeReadOnly })
-	if _, err := l.Configure(ctx, id, Setting{Plan: no()}); err != nil {
+	stateSays(t, id, "the plan", func(st State) bool { return st.Plan != nil && *st.Plan && st.Mode == ModePlan })
+	if _, err := l.Configure(ctx, id, Setting{Mode: ModeAcceptEdits}); err != nil {
 		t.Fatal(err)
 	}
-	stateSays(t, id, "the plan left", func(st State) bool { return st.Plan != nil && !*st.Plan })
+	if got := lastCall(t, srv, "thread/settings/update"); got["permissions"] != ":workspace" ||
+		got["approvalsReviewer"] != "user" || got["collaborationMode"] == nil {
+		t.Errorf("leaving plan for acceptEdits went as %v", got)
+	}
+	stateSays(t, id, "the plan left for acceptEdits", func(st State) bool { return st.Plan != nil && !*st.Plan && st.Mode == ModeAcceptEdits })
 }
 
 // The daemon takes any model and any effort and fails only at the turn that
@@ -198,10 +202,12 @@ func TestTheModeOfAThreadIsReadFromItsStart(t *testing.T) {
 		begin Begin
 		mode  string
 	}{
-		{Begin{CWD: "/srv/proj", Sandbox: "read-only"}, ModeReadOnly},
-		{Begin{CWD: "/srv/proj", Sandbox: "workspace-write"}, ModeAsk},
+		{Begin{CWD: "/srv/proj", Sandbox: "read-only"}, ModeAsk},
+		{Begin{CWD: "/srv/proj", Sandbox: "workspace-write"}, ModeAcceptEdits},
+		{Begin{CWD: "/srv/proj", Sandbox: "workspace-write", Approval: "on-request", Reviewer: "auto_review"}, ModeAuto},
+		{Begin{CWD: "/srv/proj", Plan: true}, ModePlan},
 		{Begin{CWD: "/srv/proj", Sandbox: "danger-full-access", Approval: "never"}, ModeCustom},
-		{Begin{CWD: "/srv/proj", Approval: "untrusted"}, ModeCustom},
+		{Begin{CWD: "/srv/proj", Approval: "never"}, ModeCustom},
 	} {
 		id, err := l.Start(ctx, c.begin)
 		if err != nil {
@@ -253,12 +259,12 @@ func TestAThreadTheLinkJoinsShowsItsSettings(t *testing.T) {
 	srv.Ask(threadA, "item/commandExecution/requestApproval", map[string]any{"command": "ls"})
 	until(t, "the request", func() bool { return len(l.Pending(threadA)) == 1 })
 	stateSays(t, threadA, "the settings of the resume", func(st State) bool {
-		return st.Mode == ModeReadOnly && st.Plan != nil && *st.Plan
+		return st.Mode == ModePlan && st.Plan != nil && *st.Plan
 	})
 }
 
 func TestResumingAThreadKeepsItsApprovalReviewer(t *testing.T) {
-	for _, mode := range []string{ModeAsk, ModeAuto} {
+	for _, mode := range []string{ModeAcceptEdits, ModeAuto} {
 		t.Run(mode, func(t *testing.T) {
 			p := presets[mode]
 			th := idle(threadA)
@@ -289,7 +295,7 @@ func TestSettingsChangedElsewhereReachTheState(t *testing.T) {
 		th.Profile, th.Approval, th.Reviewer, th.Plan = ":workspace", "on-request", "auto_review", true
 	})
 	stateSays(t, id, "the auto mode and the plan", func(st State) bool {
-		return st.Mode == ModeAuto && st.Plan != nil && *st.Plan
+		return st.Mode == ModePlan && st.Plan != nil && *st.Plan
 	})
 }
 

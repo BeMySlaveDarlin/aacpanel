@@ -5,47 +5,53 @@
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
 <div class="shell no-nav"><main class="body" id="root"></main></div>
 <script type="module">
-// The page of a group, opened as the map opens it: its projects with what each
-// sets otherwise than the contour, the shelf summed up, a value set for all of
-// them through a sheet, the directories lying next to them offered and hidden,
-// its projects moved onto another shelf, a project's page laid over it. Where
-// the router picks the account by directory, another contour holds Save with
-// the way back; where it does not, the move goes through its sheet.
+// The settings page of a group: a full inheritance level between contour and
+// project with Who works here, agent tabs, unified Save, Reset all, quiet
+// override counts on its projects (no Set for all button), nearby disk
+// directories, contour move guard, project drag reorder and move-all before
+// delete.
 import { h, render } from "preact";
 import { useState } from "preact/hooks";
 import { html } from "/src/html.js";
 import { EditLayer } from "/src/screens/profiles/forms.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
+import { quiet } from "/check/fixtures/quiet.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const real = window.fetch.bind(window);
 const mode = await real("/mode").then((r) => (r.ok ? r.text() : ""));
 
 const base = [
-    ["transport", null, "claude"], ["model", "opus[1m]", "account"], ["effort", mode === "crowded" ? "high" : "xhigh", "account"],
+    ["reviveAfterReboot", true, "panel"],
+    ["parentQuestions", true, "panel"], ["parentQuestionWait", 5, "panel"],
+    ["panelTools", true, "panel"],
+    ["agent", null, "claude"],
+    ["transport", null, "claude"], ["model", "opus[1m]", "account"], ["effort", "xhigh", "account"],
     ["permissionMode", "auto", "account"], ["remoteControl", null, "claude"], ["intent", null, "claude"],
     ["contextCap", 80, "contour"], ["autoRestart", false, "panel"], ["restartIntent", null, "claude"],
-    ["env", null, "claude"], ["args", null, "claude"], ["codexEffort", null, "codex"],
+    ["quick", "Go on\nStatus", "panel"],
+    ["env", null, "claude"], ["args", null, "claude"],
+    ["codexTransport", null, "claude"], ["codexModel", null, "claude"],
+    ["codexEffort", null, "claude"], ["codexPermissionMode", null, "claude"],
 ].map(([key, value, layer]) => ({ key, value, layer }));
-const effectiveOf = (launch) => base.map((v) => (v.key in launch ? { key: v.key, value: launch[v.key], layer: "project" } : v));
+const effectiveOf = (launch, layer = "project", parent = base) => parent.map((v) => (v.key in launch ? { key: v.key, value: launch[v.key], layer } : v));
 const project = (id, name, launch) => ({
     id, groupId: 3, name, path: `/srv/proj/${name}`, session: name, base: "", sort: id, launch,
     effective: effectiveOf(launch), line: { words: [{ text: "claude" }, { text: "-n" }, { text: name }] },
 });
-const personal = {
+let groupLaunch = {};
+let personal = {
     id: 3, name: "personal", configDir: "/home/u/.claude", prefix: "", auth: "builtin",
     account: { model: "opus[1m]", effort: "xhigh", permissionMode: "auto" }, launch: { contextCap: 80 }, effective: base,
     ...(mode === "free" ? {} : { route: { prefix: "*" } }),
     groups: [
-        { id: 3, profileId: 3, name: "home", projects: mode === "crowded" ? [
-            project(11, "administration-console-with-a-long-project-name", {
-                effort: "xhigh", codexEffort: "xhigh", contextCap: 70, autoRestart: true, restartIntent: "Keep working",
-            }),
-        ] : [
-            project(11, "alpha", { remoteControl: true, transport: "stream" }), project(12, "beta", {}), project(13, "gamma", { effort: "high" }),
+        { id: 3, profileId: 3, name: "home", launch: groupLaunch, effective: effectiveOf(groupLaunch, "group"), projects: [
+            project(11, "alpha", { remoteControl: true, transport: "stream" }),
+            project(12, "beta", {}),
+            project(13, "gamma", { effort: "high" }),
         ] },
-        { id: 5, profileId: 3, name: "side", projects: [] },
+        { id: 5, profileId: 3, name: "side", launch: {}, effective: base, projects: [] },
     ],
 };
 const work = { id: 9, name: "work", configDir: "/home/u/.claude-profiles/work", prefix: "/srv/work", auth: "token", launch: {},
@@ -57,13 +63,31 @@ const disk = { state: "ok", roots: ["/srv/proj"], dirs: [
 ] };
 
 const sent = [];
+const previews = [];
 window.fetch = async (url, init) => {
     const u = String(url);
     const method = (init && init.method) || "GET";
     if (u === "/api/profiles/schema") return real(u);
     const body = init && init.body ? JSON.parse(init.body) : null;
-    if (method !== "GET" && !u.endsWith("/preview")) sent.push({ method, url: u, body });
+    if (u === "/api/groups/3/preview") {
+        previews.push(body);
+        const launch = { ...groupLaunch, ...(body.launchSet || {}) };
+        for (const k of body.launchUnset || []) delete launch[k];
+        return json({ effective: effectiveOf(launch, "group"), problems: [] });
+    }
     if (u.endsWith("/preview")) return json({ effective: base, line: { words: [{ text: "claude" }] }, problems: [] });
+    if (method !== "GET") sent.push({ method, url: u, body });
+    if (u === "/api/groups/3" && method === "PATCH") {
+        const launch = { ...groupLaunch, ...(body.launchSet || {}) };
+        for (const k of body.launchUnset || []) delete launch[k];
+        groupLaunch = launch;
+        personal = {
+            ...personal,
+            groups: personal.groups.map((g) => (g.id === 3
+                ? { ...g, name: body.name || g.name, launch, effective: effectiveOf(launch, "group") }
+                : g)),
+        };
+    }
     return json({ profiles: [personal, work] });
 };
 
@@ -100,7 +124,7 @@ const visible = (el) => Boolean(el) && !el.closest("[hidden]");
 const bar = () => all(".pzbar").find((b) => visible(b) && !b.closest(".sheet"));
 const button = (label, scope = document) => Array.from(scope.querySelectorAll("button")).find((b) => visible(b) && text(b) === label);
 const sheet = () => document.querySelector(".sheet.on");
-const field = (title) => all(".pffield").find((f) => visible(f) && text(f.querySelector(".pflabel")).startsWith(title));
+const row = (key) => all(`.pzrow[data-key="${key}"]`).find(visible);
 const confirm = async (label) => {
     const s = await until(() => all(".sheet.on").find((x) => button(label, x)));
     const said = text(s);
@@ -115,24 +139,11 @@ const typeInto = async (el, value) => {
     await sleep(60);
 };
 
-window.done = mode === "crowded" ? (async () => {
-    const settled = Boolean(await until(() => document.querySelector(".pzgroupmain .ownchip") && document.querySelector(".pzsummary")));
-    const row = document.querySelector(".pzgroupmain");
-    const name = row.querySelector(".pzgroupname");
-    const bounds = row.getBoundingClientRect();
-    const shown = name.getBoundingClientRect();
-    return {
-        settled, name: text(name),
-        nameVisible: name.checkVisibility() && shown.width > 0 && shown.height > 0
-            && shown.left >= bounds.left && shown.right <= bounds.right,
-        labels: Array.from(row.querySelectorAll(".ownchip"), text),
-        summary: text(document.querySelector(".pzsummary")),
-    };
-})() : mode === "free" ? (async () => {
-    await until(() => field("Contour"));
-    button("work", field("Contour")).click();
+window.done = mode === "free" ? (async () => {
+    await until(() => row("profileId"));
+    button("work", row("profileId")).click();
     await until(() => bar());
-    const out = { said: text(field("Contour").querySelector(".pfhelp")), bar: text(bar().querySelector(".pzbarsay")) };
+    const out = { said: text(row("profileId").querySelector(".pzhelp")), bar: text(bar().querySelector(".pzbarsay")) };
     button("Save", bar()).click();
     out.sheet = await confirm("Save");
     await until(() => sent.length > 0);
@@ -140,18 +151,30 @@ window.done = mode === "crowded" ? (async () => {
     return out;
 })() : (async () => {
     const out = {};
-    await until(() => all(".pzgroupname").length > 0);
-    out.rows = all(".pzgroup").map((r) => `${text(r.querySelector(".pzgroupname"))}:${all(".ownchip").filter((c) => r.contains(c)).map(text).join(",")}`);
-    out.summary = text(document.querySelector(".pzsummary"));
+    await until(() => all(".pzgroupname").length > 0 && row("effort"));
+    out.tabs = all(".pztab").filter(visible).map(text);
+    out.hasSetForAll = all("button").some((b) => text(b).includes("Set for all"));
+    out.rows = all(".pzgroup").map((r) => `${text(r.querySelector(".pzgroupname"))}:${text(r.querySelector(".pzitemcustom"))}`);
     out.nearby = all(".pznearpath").map(text);
     out.danger = text(document.querySelector(".pzdanger"));
 
-    button("work", field("Contour")).click();
+    // Routed contour move guard with one-click exit.
+    button("work", row("profileId")).click();
     await until(() => bar() && bar().dataset.blocked === "1");
     out.blocked = text(bar().querySelector(".pzbarsay"));
     button("Back to personal", bar()).click();
     await until(() => !bar());
     out.backClears = !bar();
+
+    // Group launch settings: Claude effort + Codex permissions + panelTools + rename + project drag order.
+    Array.from(row("effort").querySelectorAll(".pzstep")).find((b) => text(b) === "Max").click();
+    button("Codex").click();
+    await until(() => row("codexPermissionMode"));
+    Array.from(row("codexPermissionMode").querySelectorAll(".pzpstop")).find((b) => text(b) === "Accept edits").click();
+    row("panelTools").querySelector(".pzsw").click();
+    await until(() => previews.length > 0);
+    out.previews = previews.length;
+    out.customCount = text(document.querySelector(".pzcustomcount"));
 
     const handle = all(".pzgroup .pzhandle")[2];
     const box = handle.getBoundingClientRect();
@@ -160,24 +183,23 @@ window.done = mode === "crowded" ? (async () => {
     fire("pointerdown", 0);
     for (let step = 1; step <= 6; step++) fire("pointermove", -box.height * 0.4 * step);
     fire("pointerup", -box.height * 2.4);
-    await until(() => bar());
-    await typeInto(field("Name").querySelector("input"), "house");
-    await until(() => text(bar().querySelector(".pzbarsay")) === "2 changes");
+    await typeInto(document.querySelector('input[aria-label="Name"]'), "house");
+    await until(() => bar() && text(bar().querySelector(".pzbarsay")) === "5 changes");
     out.order = all(".pzgroupname").map(text);
     button("Save", bar()).click();
-    await until(() => sent.length >= 2);
+    await until(() => sent.length >= 2 && !bar());
     out.saved = sent.map((s) => `${s.method} ${s.url} ${JSON.stringify(s.body)}`);
     out.sheetOnSave = Boolean(sheet());
     sent.length = 0;
 
-    button("Set for all 3 projects…").click();
-    const s = await until(sheet);
-    button("Effort", s).click();
-    await until(() => button("Max", s));
-    button("Max", s).click();
-    out.setSheet = await confirm("Set for all");
-    out.set = sent.shift();
+    // Reset all clears every group launch override back to contour.
+    document.querySelector(".pzresetall").click();
+    await until(() => bar() && text(bar().querySelector(".pzbarsay")) === "3 changes");
+    button("Save", bar()).click();
+    await until(() => sent.length >= 1 && !bar());
+    out.resetSent = sent.shift().body;
 
+    // Nearby directories: Add & Hide.
     button("Add", document.querySelector(".pznear")).click();
     out.addSheet = await confirm("Add");
     out.add = sent.shift();
@@ -185,14 +207,15 @@ window.done = mode === "crowded" ? (async () => {
     await until(() => sent.length > 0);
     out.hide = sent.shift();
 
+    // Move projects onto another group.
     button("side", document.querySelector(".pzdanger")).click();
     out.moveSheet = await confirm("Move");
     out.move = sent.shift();
 
+    // Open a project over the group and return via back gesture.
     all(".pzgroupmain")[0].click();
     await until(() => document.querySelector(".pzstack[hidden]") && all(".pzrow").some(visible));
     out.projectOver = text(all(".phead h2").find(visible));
-    // A layer takes the back gesture a moment after it is drawn.
     await sleep(150);
     history.back();
     await until(() => !document.querySelector(".pzstack[hidden]"));

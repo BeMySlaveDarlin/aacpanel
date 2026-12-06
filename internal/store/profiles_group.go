@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+
+	"aacpanel/internal/schema"
 )
 
 // CreateGroup creates a group in a profile.
@@ -19,6 +21,10 @@ func (s *Store) CreateGroup(ctx context.Context, profileID int, e GroupEdit) (g 
 	if err != nil {
 		return g, err
 	}
+	launch, err := checkLaunch(e.Launch, schema.LevelGroup)
+	if err != nil {
+		return g, err
+	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return g, err
@@ -26,9 +32,9 @@ func (s *Store) CreateGroup(ctx context.Context, profileID int, e GroupEdit) (g 
 	defer tx.Rollback(ctx)
 
 	row := tx.QueryRow(ctx, `
-		INSERT INTO profile_groups (profile_id, name, sort)
-		VALUES ($1, $2, COALESCE($3, (SELECT COALESCE(MAX(sort), -1) + 1 FROM profile_groups WHERE profile_id = $1)))
-		RETURNING id, profile_id, name, sort`, profileID, name, e.Sort)
+		INSERT INTO profile_groups (profile_id, name, sort, launch)
+		VALUES ($1, $2, COALESCE($3, (SELECT COALESCE(MAX(sort), -1) + 1 FROM profile_groups WHERE profile_id = $1)), COALESCE($4, '{}'::jsonb))
+		RETURNING id, profile_id, name, sort, launch`, profileID, name, e.Sort, launch)
 	g, err = scanGroup(rowOnly{row})
 	if err != nil {
 		return g, groupNameTaken(noParent(err, "there is no profile %d", profileID))
@@ -60,6 +66,14 @@ func (s *Store) UpdateGroup(ctx context.Context, id int, e GroupEdit) (g Profile
 		}
 		name = &v
 	}
+	launch, err := checkLaunch(e.Launch, schema.LevelGroup)
+	if err != nil {
+		return g, err
+	}
+	ops, err := launchOps(e.Launch, e.LaunchSet, e.LaunchUnset)
+	if err != nil {
+		return g, err
+	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return g, err
@@ -72,9 +86,15 @@ func (s *Store) UpdateGroup(ctx context.Context, id int, e GroupEdit) (g Profile
 		}
 	}
 	before, err := scanGroup(rowOnly{tx.QueryRow(ctx,
-		`SELECT id, profile_id, name, sort FROM profile_groups WHERE id = $1 FOR UPDATE`, id)})
+		`SELECT id, profile_id, name, sort, launch FROM profile_groups WHERE id = $1 FOR UPDATE`, id)})
 	if err != nil {
 		return g, missing(err, "there is no group %d", id)
+	}
+	if ops {
+		launch, err = launchChange(ctx, tx, "profile_groups", id, e.LaunchSet, e.LaunchUnset, schema.LevelGroup)
+		if err != nil {
+			return g, err
+		}
 	}
 
 	row := tx.QueryRow(ctx, `
@@ -84,9 +104,10 @@ func (s *Store) UpdateGroup(ctx context.Context, id int, e GroupEdit) (g Profile
 			sort       = COALESCE($3, CASE
 				WHEN $4::int IS NULL OR $4 = profile_id THEN sort
 				ELSE (SELECT COALESCE(MAX(sort), -1) + 1 FROM profile_groups WHERE profile_id = $4)
-			END)
+			END),
+			launch     = COALESCE($5, launch)
 		WHERE id = $1
-		RETURNING id, profile_id, name, sort`, id, name, e.Sort, e.ProfileID)
+		RETURNING id, profile_id, name, sort, launch`, id, name, e.Sort, e.ProfileID, launch)
 	g, err = scanGroup(rowOnly{row})
 	if err != nil {
 		return g, groupNameTaken(missing(err, "there is no group %d", id))
@@ -96,6 +117,9 @@ func (s *Store) UpdateGroup(ctx context.Context, id int, e GroupEdit) (g Profile
 			changes: changes}); err != nil {
 			return ProfileGroup{}, err
 		}
+	}
+	if err := applyBindings(ctx, tx, BindGroup, g.ID, e.Bindings); err != nil {
+		return ProfileGroup{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return ProfileGroup{}, err
@@ -144,7 +168,7 @@ func (s *Store) DeleteGroup(ctx context.Context, id int, cascade bool) (err erro
 	defer tx.Rollback(ctx)
 
 	before, err := scanGroup(rowOnly{tx.QueryRow(ctx,
-		`SELECT id, profile_id, name, sort FROM profile_groups WHERE id = $1 FOR UPDATE`, id)})
+		`SELECT id, profile_id, name, sort, launch FROM profile_groups WHERE id = $1 FOR UPDATE`, id)})
 	if err != nil {
 		return missing(err, "there is no group %d", id)
 	}

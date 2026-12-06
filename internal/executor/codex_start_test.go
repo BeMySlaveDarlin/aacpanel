@@ -149,7 +149,7 @@ func TestNewOfACodexProjectStartsAThreadInTheDaemonOfItsContour(t *testing.T) {
 	srv, e, p := onCodexContour(t)
 
 	detail, name, err := open(t, e, p, `{"agent":"codex","codexModel":"gpt-5.5","codexEffort":"high",`+
-		`"codexApproval":"untrusted","codexSandbox":"read-only","intent":"run the tests"}`)
+		`"codexPermissionMode":"ask","intent":"run the tests"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestNewOfACodexProjectStartsAThreadInTheDaemonOfItsContour(t *testing.T) {
 		t.Errorf("New answered %q naming %q", detail, name)
 	}
 	starts := srv.Calls("thread/start")
-	want := map[string]any{"cwd": p.Path, "model": "gpt-5.5", "approvalPolicy": "untrusted", "sandbox": "read-only",
+	want := map[string]any{"cwd": p.Path, "model": "gpt-5.5", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": "read-only",
 		"config": withTools(map[string]any{"model_reasoning_effort": "high"})}
 	if len(starts) != 1 || !reflect.DeepEqual(paramsOf(t, starts[0]), want) {
 		t.Fatalf("thread/start went as %s", starts)
@@ -187,6 +187,40 @@ func TestNewOfACodexProjectStartsAThreadInTheDaemonOfItsContour(t *testing.T) {
 	}
 	if n := len(srv.Calls("turn/start")); n != 1 {
 		t.Errorf("a project with no first message started a turn: %d turns", n)
+	}
+}
+
+func TestCodexPanelToolsOffAndUnifiedPermissionsScale(t *testing.T) {
+	srv, e, p := onCodexContour(t)
+
+	// panelTools=false starts the thread without the panel's MCP server;
+	// codexPermissionMode=auto sets workspace-write + on-request + auto_review.
+	if _, _, err := open(t, e, p, `{"agent":"codex","panelTools":false,"codexPermissionMode":"auto"}`); err != nil {
+		t.Fatal(err)
+	}
+	got := paramsOf(t, srv.Calls("thread/start")[0])
+	if got["sandbox"] != "workspace-write" || got["approvalPolicy"] != "on-request" || got["approvalsReviewer"] != "auto_review" {
+		t.Errorf("auto mode started with %v", got)
+	}
+	if cfg, ok := got["config"].(map[string]any); ok && cfg["mcp_servers.aacpanel.command"] != nil {
+		t.Errorf("panelTools=false still attached the panel MCP server: %v", cfg)
+	}
+
+	// codexPermissionMode=plan enters plan collaboration mode before the first turn.
+	if _, name, err := open(t, e, p, `{"agent":"codex","codexPermissionMode":"plan","intent":"sketch it"}`); err != nil {
+		t.Fatal(err)
+	} else if th := srv.Settings(e.codex.Find(name)[0].ID); !th.Plan {
+		t.Errorf("plan mode thread did not enter plan collaboration mode: %+v", th)
+	}
+
+	// Held untrusted never reaches thread/start as approvalPolicy="untrusted".
+	detail, _, err := open(t, e, p, `{"agent":"codex","codexPermissionMode":"untrusted:read-only"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := paramsOf(t, srv.Calls("thread/start")[2])
+	if held["approvalPolicy"] != "on-request" || held["sandbox"] != "read-only" || !strings.Contains(detail, "untrusted") {
+		t.Errorf("held untrusted started with %v (detail %q)", held, detail)
 	}
 }
 
@@ -576,7 +610,7 @@ func TestNewInTmuxStartsTheThreadAndHandsItToTheLauncher(t *testing.T) {
 	task := fakeLauncher(t, launcher.Report{Session: "shop", Transport: launcher.TransportTmux})
 
 	detail, name, err := open(t, e, p, `{"agent":"codex","codexTransport":"tmux","codexModel":"gpt-5.5",`+
-		`"codexApproval":"untrusted","intent":"go"}`)
+		`"codexPermissionMode":"acceptEdits","intent":"go"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +624,7 @@ func TestNewInTmuxStartsTheThreadAndHandsItToTheLauncher(t *testing.T) {
 	if heldMark(t, id) {
 		t.Error("the panel holds a thread codex in a terminal holds")
 	}
-	if got := paramsOf(t, srv.Calls("thread/start")[0]); got["model"] != "gpt-5.5" || got["approvalPolicy"] != "untrusted" {
+	if got := paramsOf(t, srv.Calls("thread/start")[0]); got["model"] != "gpt-5.5" || got["approvalPolicy"] != "on-request" || got["sandbox"] != "workspace-write" {
 		t.Errorf("the thread started with %v", got)
 	}
 	if names := srv.Calls("thread/name/set"); len(names) != 1 || paramsOf(t, names[0])["name"] != "shop" ||
