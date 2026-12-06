@@ -19,10 +19,10 @@
 # their entry, linger, the state directory (AACP_STATE_DIR, /var/lib/aacpanel
 # by default), the panel's configuration (AACP_ROOT, ~/.aacpanel by default),
 # the directories of the executor and of the installer with their caches, the
-# .env of this clone, docker containers, volumes, networks and images, the
-# installed apt packages and the docker group. A network is listed with its
-# driver, not its id: docker makes its bridge anew every time the daemon
-# starts.
+# .env of this clone, docker containers, volumes, networks and images, those
+# without a name too, the installed apt packages and the docker group. A
+# network is listed with its driver, not its id: docker makes its bridge anew
+# every time the daemon starts.
 #
 # AACP_TRACES_ROOT puts every path under another root and prints it as it is
 # on the machine; docker, systemctl and getent still answer for this one.
@@ -119,7 +119,9 @@ dockers() {
 	"${docker[@]}" ps -a --no-trunc --format '{{.Names}}{{"\t"}}{{.Image}} {{.ID}}' | sed 's/^/docker-container\t/'
 	"${docker[@]}" volume ls --format '{{.Name}}{{"\t"}}{{.Driver}}' | sed 's/^/docker-volume\t/'
 	"${docker[@]}" network ls --format '{{.Name}}{{"\t"}}{{.Driver}}' | sed 's/^/docker-network\t/'
-	"${docker[@]}" image ls --no-trunc --format '{{.Repository}}:{{.Tag}}{{"\t"}}{{.ID}}' | sed 's/^/docker-image\t/'
+	# -a: docker 29 leaves an image without a name out of a plain ls, and an
+	# image a build left without its name is a trace like any other.
+	"${docker[@]}" image ls -a --no-trunc --format '{{.Repository}}:{{.Tag}}{{"\t"}}{{.ID}}' | sed 's/^/docker-image\t/'
 }
 
 packages() {

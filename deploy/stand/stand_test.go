@@ -112,7 +112,11 @@ case "$1 $2" in
 	*) printf 'bridge\t%s\n' "$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')" ;;
 	esac
 	;;
-"image ls") printf 'postgres:18-alpine\tsha256:abc\n' ;;
+"image ls")
+	# As docker 29 answers: an image without a name only with -a.
+	printf 'postgres:18-alpine\tsha256:abc\n'
+	case " $* " in *" -a "*) printf '<none>:<none>\tsha256:dead\n' ;; esac
+	;;
 "inspect --format") printf '/aacpanel\t2026-01-02T03:04:05Z\n' ;;
 *) echo "docker of the test: $*" >&2; exit 1 ;;
 esac
@@ -223,6 +227,9 @@ func TestTracesListAMachineUnderARoot(t *testing.T) {
 		"userdata\t/home/dev/.aacpanel/config/host/host.env\tfile 600 " + me.Username + " " + sum("AACP_HOST=lab\n"),
 		"docker-network\tbridge\tbridge",
 		"docker-image\tpostgres:18-alpine\tsha256:abc",
+		// An image a rebuild left without its name, which a plain ls of
+		// docker 29 does not show.
+		"docker-image\t<none>:<none>\tsha256:dead",
 		"pkg\ttmux\t3.4-1",
 		"group\tdocker\tgid 998",
 		"group\tdocker\tmember dev",
