@@ -68,11 +68,13 @@ if _reason:
     os._exit(1)
 
 # The live sessions of the machine are found by the files their holders and
-# the executor keep in the runtime directory, and codex or agy conversations by
-# their homes: a run looking there would put the machine's own sessions on the
-# list a test counts, and read their conversations. All point into the state
-# directory of the run, where nothing is; a test that needs them names its own.
+# the executor keep in the runtime directory, and working contours and codex or
+# agy conversations by their roots and homes: a run looking there would put the
+# machine's own contours and sessions on the list a test counts, and read their
+# conversations. All point into the state directory of the run, where nothing
+# is; a test that needs them names its own.
 os.environ["XDG_RUNTIME_DIR"] = os.path.join(os.environ["AACP_STATE_DIR"], "run")
+os.environ["AACP_ROOT"] = os.path.join(os.environ["AACP_STATE_DIR"], "root")
 os.environ["AACP_CODEX_HOMES"] = os.path.join(os.environ["AACP_STATE_DIR"], "codex")
 os.environ["AACP_AGY_HOMES"] = os.path.join(os.environ["AACP_STATE_DIR"], "agy")
 # A wrapper's token owner marks belong to live processes, never to the run.
@@ -118,6 +120,10 @@ class Reason(unittest.TestCase):
         said = reason({"AACP_STATE_DIR": self.directory,
                        "AACP_ASK_STORE": self.directory + "-x/asked.json"})
         self.assertIsNotNone(said)
+
+    def test_the_panel_root_points_inside_the_substituted_directory(self):
+        self.assertTrue(inside(paths.root(), os.environ["AACP_STATE_DIR"]),
+                        "AACP_ROOT must point inside AACP_STATE_DIR so live working contours do not leak into tests")
 
 
 class Confinement(unittest.TestCase):
