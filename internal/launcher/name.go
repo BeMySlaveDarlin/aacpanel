@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"aacpanel/internal/agy"
 	"aacpanel/internal/codex"
 	"aacpanel/internal/stream"
 )
@@ -28,16 +29,24 @@ func takenNames(exceptThread ...string) map[string]bool {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(stream.Dir(), entry.Name()))
-		var state codex.State
-		if err != nil || json.Unmarshal(raw, &state) != nil || state.Agent != codex.Agent ||
+		var state struct {
+			Agent     string `json:"agent"`
+			SessionID string `json:"sessionId"`
+			Name      string `json:"name"`
+			Title     string `json:"title"`
+		}
+		if err != nil || json.Unmarshal(raw, &state) != nil ||
+			(state.Agent != codex.Agent && state.Agent != agy.Agent) ||
 			slices.Contains(exceptThread, state.SessionID) {
 			continue
 		}
 		if _, live := stream.Held(state.SessionID, 0); !live {
 			continue
 		}
-		out[state.Name] = true
-		if state.Title != "" {
+		if state.Name != "" {
+			out[state.Name] = true
+		}
+		if state.Agent == codex.Agent && state.Title != "" {
 			out[state.Title] = true
 		}
 	}

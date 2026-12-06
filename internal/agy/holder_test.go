@@ -1,0 +1,1133 @@
+package agy
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"aacpanel/internal/stream"
+)
+
+const (
+	fakeNewSID     = "11111111-1111-4111-8111-111111111111"
+	fakeResumedSID = "22222222-2222-4222-8222-222222222222"
+)
+
+// TestMain lets the test binary play a faithful JSON-RPC 2.0 `agy acp` server
+// modeled after the live protocol captures without invoking the real agy binary.
+func TestMain(m *testing.M) {
+	if os.Getenv("AGY_FAKE_ACP") == "1" {
+		os.Exit(fakeACPServer())
+	}
+	os.Exit(m.Run())
+}
+
+func fakeACPServer() int {
+	if os.Getenv("FAKE_DIE") == "1" {
+		fmt.Fprintln(os.Stderr, "boom: binary failed")
+		return 3
+	}
+	logPath := os.Getenv("FAKE_LOG")
+	var logMu sync.Mutex
+	logf, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if logf != nil {
+		defer logf.Close()
+	}
+	logLine := func(line string) {
+		if logf == nil {
+			return
+		}
+		logMu.Lock()
+		fmt.Fprintln(logf, line)
+		logMu.Unlock()
+	}
+
+	var outMu sync.Mutex
+	send := func(obj any) {
+		b, _ := json.Marshal(obj)
+		outMu.Lock()
+		fmt.Println(string(b))
+		outMu.Unlock()
+	}
+
+	availModels := []map[string]any{
+		{"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+		{"modelId": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)"},
+		{"modelId": "gemini-4-neon-medium", "name": "Gemini 4 Neon (Medium)"},
+		{"modelId": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)"},
+		{"modelId": "gemini-4-carbon-medium", "name": "Gemini 4 Carbon (Medium)"},
+		{"modelId": "gemini-4-carbon-high", "name": "Gemini 4 Carbon (High)"},
+		{"modelId": "gemini-4-carbon-low", "name": "Gemini 4 Carbon (Low)"},
+		{"modelId": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+		{"modelId": "claude-opus-5-5-high", "name": "Claude Opus 5.5 (High)"},
+		{"modelId": "claude-sonnet-5-5-low", "name": "Claude Sonnet 5.5 (Low)"},
+	}
+	availModes := []map[string]any{
+		{"id": "default", "name": "Default", "description": "Ask before edits and commands."},
+		{"id": "accept-edits", "name": "Accept edits", "description": "Approve file edits without asking."},
+		{"id": "auto", "name": "Auto", "description": "Approve edits and safe commands."},
+		{"id": "plan", "name": "Plan", "description": "Plan before executing."},
+	}
+	modelChoices := []map[string]any{
+		{"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
+		{"value": "gemini-4-carbon", "name": "Gemini 4 Carbon"},
+		{"value": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+		{"value": "claude-opus-5-5", "name": "Claude Opus 5.5"},
+		{"value": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5"},
+	}
+
+	var mu sync.Mutex
+	curModel := "gemini-4-neon"
+	curEffort := "high"
+	curMode := "default"
+	curSID := fakeNewSID
+	pendingAskID := ""
+	permSeq := 0
+	permWaiters := map[string]chan string{}
+	var cancelCh chan struct{}
+
+	buildConfigOptions := func() []map[string]any {
+		opts := []map[string]any{
+			{
+				"id": "model", "name": "Model", "category": "model", "type": "select",
+				"currentValue": curModel, "options": modelChoices,
+			},
+		}
+		if curModel != "gemini-pro-orchestrator-neon" {
+			thoughtOpts := []map[string]any{
+				{"value": "low", "name": "Low"},
+				{"value": "medium", "name": "Medium"},
+				{"value": "high", "name": "High"},
+			}
+			if curModel == "gemini-4-neon" {
+				thoughtOpts = append(thoughtOpts, map[string]any{"value": "xhigh", "name": "Extra"})
+			}
+			opts = append(opts, map[string]any{
+				"id": "thought_level", "name": "Thinking Level", "category": "thought_level", "type": "select",
+				"currentValue": curEffort, "options": thoughtOpts,
+			})
+		}
+		opts = append(opts, map[string]any{
+			"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+			"currentValue": curMode, "options": availModes,
+		})
+		return opts
+	}
+
+	sessionPayload := func(sid string) map[string]any {
+		return map[string]any{
+			"sessionId": sid,
+			"models": map[string]any{
+				"availableModels": availModels,
+				"currentModelId":  "gemini-4-neon-high",
+			},
+			"modes": map[string]any{
+				"currentModeId":  curMode,
+				"availableModes": availModes,
+			},
+			"configOptions": buildConfigOptions(),
+		}
+	}
+
+	update := func(sid string, body map[string]any) {
+		send(map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "session/update",
+			"params":  map[string]any{"sessionId": sid, "update": body},
+		})
+	}
+
+	askPermission := func(sid string, tc map[string]any) string {
+		mu.Lock()
+		permSeq++
+		rid := fmt.Sprintf("%d", permSeq)
+		ch := make(chan string, 1)
+		permWaiters[rid] = ch
+		mu.Unlock()
+
+		send(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      rid,
+			"method":  "session/request_permission",
+			"params": map[string]any{
+				"sessionId": sid,
+				"toolCall":  tc,
+				"options": []map[string]any{
+					{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+					{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+				},
+			},
+		})
+		return <-ch
+	}
+
+	handlePrompt := func(id json.RawMessage, sid string, blocks []ContentBlock, slowCancel <-chan struct{}) {
+		var text string
+		for _, b := range blocks {
+			if b.Type == "text" {
+				text = b.Text
+				break
+			}
+		}
+
+		// If an ask_question was pending, complete it first just like agy acp.
+		mu.Lock()
+		askID := pendingAskID
+		pendingAskID = ""
+		mu.Unlock()
+		if askID != "" {
+			update(sid, map[string]any{
+				"sessionUpdate": "tool_call_update",
+				"toolCallId":    askID,
+				"name":          "ask_question",
+				"status":        "in_progress",
+			})
+			update(sid, map[string]any{
+				"sessionUpdate": "tool_call_update",
+				"toolCallId":    askID,
+				"name":          "ask_question",
+				"status":        "completed",
+			})
+			update(sid, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "ANSWERED: " + text},
+			})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+			return
+		}
+
+		switch text {
+		case "ok":
+			update(sid, map[string]any{
+				"sessionUpdate": "available_commands_update",
+				"availableCommands": []map[string]any{
+					{"name": "compact", "description": "Compact conversation"},
+					{"name": "goal", "description": "Run until goal is finished"},
+				},
+			})
+			update(sid, map[string]any{"sessionUpdate": "session_info_update", "title": "Acknowledge Only"})
+			update(sid, map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "secret internal thought"}})
+			update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "secret assistant prose"}})
+			update(sid, map[string]any{"sessionUpdate": "usage_update", "used": 9672, "size": 1048576})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "run_cmd":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_run_1",
+				"name":          "run_command",
+				"args":          map[string]any{"CommandLine": "ls"},
+				"status":        "pending",
+				"kind":          "execute",
+				"title":         "ls",
+			}
+			update(sid, tc)
+			choice := askPermission(sid, tc)
+			status := "completed"
+			if choice == "deny" {
+				status = "failed"
+			}
+			update(sid, map[string]any{
+				"sessionUpdate": "tool_call_update",
+				"toolCallId":    "call_run_1",
+				"name":          "run_command",
+				"status":        status,
+			})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "write_diff":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_write_1",
+				"name":          "write_file",
+				"args":          map[string]any{"Path": "/srv/proj/a.txt", "Content": "hello"},
+				"status":        "pending",
+				"kind":          "edit",
+				"title":         "File a.txt",
+				"locations":     []map[string]any{{"path": "/srv/proj/a.txt"}},
+				"content":       []map[string]any{{"type": "diff", "path": "/srv/proj/a.txt", "newText": "hello"}},
+			}
+			update(sid, tc)
+			choice := askPermission(sid, tc)
+			status := "completed"
+			if choice == "deny" {
+				status = "failed"
+			}
+			update(sid, map[string]any{
+				"sessionUpdate": "tool_call_update",
+				"toolCallId":    "call_write_1",
+				"name":          "write_file",
+				"status":        status,
+			})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "panel_mcp_call":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_mcp_1",
+				"name":          "call_mcp_tool",
+				"args":          map[string]any{"ServerName": "aacpanel", "ToolName": "checklist", "Arguments": map[string]any{}},
+				"status":        "pending",
+				"kind":          "execute",
+				"title":         "MCP Tool checklist",
+			}
+			choice := askPermission(sid, tc)
+			update(sid, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call_mcp_1", "name": "call_mcp_tool", "status": "completed"})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn", "choice": choice}})
+
+		case "panel_mcp_direct":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_mcp_2",
+				"name":          "mcp_aacpanel_session_ready",
+				"args":          map[string]any{},
+				"status":        "pending",
+				"kind":          "other",
+				"title":         "Run mcp_aacpanel_session_ready",
+			}
+			_ = askPermission(sid, tc)
+			update(sid, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call_mcp_2", "name": "mcp_aacpanel_session_ready", "status": "completed"})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "panel_mcp_disallowed":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_mcp_3",
+				"name":          "call_mcp_tool",
+				"args":          map[string]any{"ServerName": "aacpanel", "ToolName": "session_open", "Arguments": map[string]any{}},
+				"status":        "pending",
+				"kind":          "execute",
+				"title":         "MCP Tool session_open",
+			}
+			_ = askPermission(sid, tc)
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "other_mcp":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_mcp_4",
+				"name":          "call_mcp_tool",
+				"args":          map[string]any{"ServerName": "other", "ToolName": "checklist", "Arguments": map[string]any{}},
+				"status":        "pending",
+				"kind":          "execute",
+				"title":         "MCP Tool checklist",
+			}
+			_ = askPermission(sid, tc)
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "ask_one":
+			args := map[string]any{
+				"questions": []map[string]any{
+					{"question": "Pick fruit?", "options": []string{"Apple", "Pear"}, "is_multi_select": false},
+				},
+			}
+			update(sid, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_ask_1", "name": "ask_question", "args": args, "status": "in_progress"})
+			update(sid, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call_ask_1", "name": "ask_question", "args": args, "status": "pending"})
+			mu.Lock()
+			pendingAskID = "call_ask_1"
+			mu.Unlock()
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "ask_two":
+			args := map[string]any{
+				"questions": []map[string]any{
+					{"question": "Color?", "options": []string{"Red", "Blue"}, "is_multi_select": false},
+					{"question": "Tags?", "options": []string{"X", "Y", "Z"}, "is_multi_select": true},
+				},
+			}
+			update(sid, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_ask_2", "name": "ask_question", "args": args, "status": "in_progress"})
+			update(sid, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call_ask_2", "name": "ask_question", "args": args, "status": "pending"})
+			mu.Lock()
+			pendingAskID = "call_ask_2"
+			mu.Unlock()
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "slow":
+			select {
+			case <-slowCancel:
+				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "cancelled"}})
+			case <-time.After(10 * time.Second):
+				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+			}
+
+		case "/compact":
+			time.Sleep(150 * time.Millisecond)
+			update(sid, map[string]any{"sessionUpdate": "usage_update", "used": 2048, "size": 1048576})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "quota_error":
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"error":   map[string]any{"code": -32000, "message": "RESOURCE_EXHAUSTED: quota exceeded (429)"},
+			})
+
+		case "unknown_req":
+			send(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      "99",
+				"method":  "vendor/unknown",
+				"params":  map[string]any{},
+			})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		default:
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+		}
+	}
+
+	r := bufio.NewReaderSize(os.Stdin, 1<<16)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimSpace(string(line))
+			if trimmed != "" {
+				logLine(trimmed)
+				var msg rpcMessage
+				if json.Unmarshal([]byte(trimmed), &msg) == nil {
+					if msg.Method == "" && len(msg.ID) > 0 {
+						// Response to our server request (session/request_permission or vendor/unknown).
+						key := idKey(msg.ID)
+						mu.Lock()
+						ch := permWaiters[key]
+						delete(permWaiters, key)
+						mu.Unlock()
+						if ch != nil {
+							var ans struct {
+								Outcome struct {
+									OptionID string `json:"optionId"`
+								} `json:"outcome"`
+							}
+							_ = json.Unmarshal(msg.Result, &ans)
+							ch <- ans.Outcome.OptionID
+						}
+						continue
+					}
+					switch msg.Method {
+					case "initialize":
+						send(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      msg.ID,
+							"result": map[string]any{
+								"protocolVersion": 1,
+								"agentInfo":       map[string]any{"name": "Antigravity ACP Server", "version": "1.5.25"},
+							},
+						})
+					case "session/new":
+						if os.Getenv("FAKE_AUTH_FAIL") == "1" {
+							send(map[string]any{
+								"jsonrpc": "2.0",
+								"id":      msg.ID,
+								"error":   map[string]any{"code": -32000, "message": "Authentication required"},
+							})
+							continue
+						}
+						mu.Lock()
+						curSID = fakeNewSID
+						payload := sessionPayload(curSID)
+						mu.Unlock()
+						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": payload})
+					case "session/resume", "session/load":
+						var p struct {
+							SessionID string `json:"sessionId"`
+						}
+						_ = json.Unmarshal(msg.Params, &p)
+						mu.Lock()
+						curSID = p.SessionID
+						// Mirror real agy acp: resume resets model/effort/mode to defaults.
+						curModel, curEffort, curMode = "gemini-4-neon", "high", "default"
+						payload := sessionPayload(curSID)
+						mu.Unlock()
+						if msg.Method == "session/load" {
+							update(p.SessionID, map[string]any{
+								"sessionUpdate": "user_message_chunk",
+								"content":       map[string]any{"type": "text", "text": "replayed history"},
+							})
+						}
+						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": payload})
+					case "session/set_config_option":
+						var p struct {
+							ConfigID string `json:"configId"`
+							Value    string `json:"value"`
+						}
+						_ = json.Unmarshal(msg.Params, &p)
+						mu.Lock()
+						switch p.ConfigID {
+						case "model":
+							base, eff := SplitModelID(p.Value)
+							if base != "gemini-4-neon" && base != "gemini-4-carbon" && base != "gemini-pro-orchestrator-neon" {
+								mu.Unlock()
+								send(map[string]any{
+									"jsonrpc": "2.0", "id": msg.ID,
+									"error": map[string]any{"code": -32602, "message": "Unknown model ID: " + p.Value},
+								})
+								continue
+							}
+							curModel = base
+							if eff != "" {
+								curEffort = eff
+							} else if curModel == "gemini-4-carbon" {
+								curEffort = "medium"
+							} else if curModel == "gemini-pro-orchestrator-neon" {
+								curEffort = ""
+							}
+						case "thought_level":
+							curEffort = p.Value
+						case "mode":
+							curMode = p.Value
+						}
+						opts := buildConfigOptions()
+						sid := curSID
+						mode := curMode
+						mu.Unlock()
+						if p.ConfigID == "mode" {
+							update(sid, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": mode})
+						}
+						update(sid, map[string]any{"sessionUpdate": "config_option_update", "configOptions": opts})
+						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"configOptions": opts}})
+					case "session/prompt":
+						var p struct {
+							SessionID string         `json:"sessionId"`
+							Prompt    []ContentBlock `json:"prompt"`
+						}
+						_ = json.Unmarshal(msg.Params, &p)
+						var slowCancel chan struct{}
+						if len(p.Prompt) > 0 && p.Prompt[0].Text == "slow" {
+							slowCancel = make(chan struct{})
+							mu.Lock()
+							cancelCh = slowCancel
+							mu.Unlock()
+						}
+						go handlePrompt(msg.ID, p.SessionID, p.Prompt, slowCancel)
+					case "session/cancel":
+						mu.Lock()
+						ch := cancelCh
+						cancelCh = nil
+						mu.Unlock()
+						if ch != nil {
+							close(ch)
+						}
+					case "session/close":
+						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}})
+						return 0
+					}
+				}
+			}
+		}
+		if err != nil {
+			return 0
+		}
+	}
+}
+
+type testRig struct {
+	sid       string
+	home      string
+	dir       string
+	logPath   string
+	readyPath string
+	cancel    context.CancelFunc
+	done      chan error
+}
+
+func startFakeHolder(t *testing.T, modify func(*Spec), extraEnv ...string) *testRig {
+	t.Helper()
+	rt, err := os.MkdirTemp("/tmp", "agyrt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(rt) })
+	t.Setenv("XDG_RUNTIME_DIR", rt)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	home := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "acp.log")
+	readyPath := filepath.Join(t.TempDir(), "ready.json")
+
+	env := append(os.Environ(), "AGY_FAKE_ACP=1", "FAKE_LOG="+logPath)
+	env = append(env, extraEnv...)
+
+	spec := Spec{
+		Name:      "demo",
+		Dir:       dir,
+		Home:      home,
+		Contour:   "personal",
+		Argv:      []string{self},
+		Env:       env,
+		ReadyPath: readyPath,
+	}
+	if modify != nil {
+		modify(&spec)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, spec)
+		close(done)
+	}()
+
+	rig := &testRig{
+		home:      home,
+		dir:       dir,
+		logPath:   logPath,
+		readyPath: readyPath,
+		cancel:    cancel,
+		done:      done,
+	}
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	// Wait for ReadyPath to appear.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(readyPath); err == nil && len(raw) > 0 {
+			var r Ready
+			if json.Unmarshal(raw, &r) == nil {
+				if r.Error != "" {
+					t.Fatalf("holder failed to start: %s", r.Error)
+				}
+				rig.sid = r.SessionID
+				return rig
+			}
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("holder exited before ready: %v", err)
+		case <-time.After(15 * time.Millisecond):
+		}
+	}
+	t.Fatal("timed out waiting for agy holder ready file")
+	return rig
+}
+
+func waitState(t *testing.T, sid string, want func(State) bool) State {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var last State
+	for time.Now().Before(deadline) {
+		rep, err := Do(context.Background(), sid, Request{Op: OpState})
+		if err == nil && rep.OK && rep.State != nil {
+			last = *rep.State
+			if want(last) {
+				return last
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("condition not met; last state = %+v", last)
+	return last
+}
+
+func readFakeLog(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func TestHolderLifecycleUsageCommandsAndGeminiFilter(t *testing.T) {
+	rig := startFakeHolder(t, func(s *Spec) {
+		s.Model = "gemini-4-neon"
+		s.Effort = "low"
+		s.Mode = ModeAcceptEdits
+		s.Intent = "ok"
+	})
+
+	st := waitState(t, rig.sid, func(s State) bool {
+		return !s.Busy && s.Context != nil && s.Context.Tokens == 9672 && s.Title == "Acknowledge Only"
+	})
+
+	if st.Model != "gemini-4-neon" || st.Effort != "low" || st.Mode != ModeAcceptEdits {
+		t.Errorf("initial settings = model:%q effort:%q mode:%q", st.Model, st.Effort, st.Mode)
+	}
+	if st.Context.Window != 1048576 {
+		t.Errorf("context window = %d, want 1048576", st.Context.Window)
+	}
+	if st.AgentVersion != "1.5.25" {
+		t.Errorf("agentVersion = %q, want 1.5.25", st.AgentVersion)
+	}
+	if len(st.Commands) != 2 || st.Commands[0].Name != "compact" {
+		t.Errorf("commands = %+v", st.Commands)
+	}
+	for _, m := range st.Models {
+		if !IsGeminiModel(m.Model) {
+			t.Errorf("non-Gemini model %q leaked into State.Models", m.Model)
+		}
+	}
+	for _, opt := range st.ConfigOptions {
+		if opt.ID == "model" {
+			for _, c := range opt.Options {
+				if !IsGeminiModel(c.Value) {
+					t.Errorf("non-Gemini choice %q leaked into State.ConfigOptions", c.Value)
+				}
+			}
+		}
+	}
+
+	// Verify state file on disk carries agent="agy", valid summary, and zero conversation prose.
+	sum, ok := Held(rig.sid, st.PID)
+	if !ok || sum.Agent != Agent || sum.AgyHome != rig.home || sum.Transcript != TranscriptPath(rig.home, rig.sid) {
+		t.Fatalf("Held = %+v (ok=%v)", sum, ok)
+	}
+	rawSum, err := os.ReadFile(stream.StatePath(rig.sid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSum), "secret internal thought") || strings.Contains(string(rawSum), "secret assistant prose") {
+		t.Fatalf("state file leaked conversation text: %s", rawSum)
+	}
+
+	// Clean close removes socket and state file and sends session/close.
+	rep, err := Do(context.Background(), rig.sid, Request{Op: OpClose})
+	if err != nil || !rep.OK {
+		t.Fatalf("OpClose = %+v, err=%v", rep, err)
+	}
+	select {
+	case err := <-rig.done:
+		if err != nil {
+			t.Fatalf("holder returned error on clean close: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("holder did not exit after OpClose")
+	}
+	if _, err := os.Stat(stream.SocketPath(rig.sid)); !os.IsNotExist(err) {
+		t.Errorf("socket stayed behind after close")
+	}
+	if _, err := os.Stat(stream.StatePath(rig.sid)); !os.IsNotExist(err) {
+		t.Errorf("state file stayed behind after close")
+	}
+	if !strings.Contains(readFakeLog(t, rig.logPath), `"method":"session/close"`) {
+		t.Errorf("session/close was not sent to agy acp")
+	}
+}
+
+func TestHolderAutoApprovesAllowedPanelToolsOnly(t *testing.T) {
+	rig := startFakeHolder(t, func(s *Spec) {
+		// Provide Claude-qualified names as toolset.AllowedFor(dir) produces,
+		// plus a third-party entry that must be ignored.
+		s.AllowedTools = []string{
+			"mcp__aacpanel__checklist",
+			"mcp__aacpanel__session_ready",
+			"mcp__other__checklist",
+		}
+	})
+
+	// 1. call_mcp_tool (config/mcp_config.json shape) -> auto-approved.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "panel_mcp_call"}); err != nil || !rep.OK {
+		t.Fatalf("send panel_mcp_call: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Said })
+
+	// 2. mcp_aacpanel_<tool> (session/new mcpServers shape) -> auto-approved.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "panel_mcp_direct"}); err != nil || !rep.OK {
+		t.Fatalf("send panel_mcp_direct: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+	// Auto-approved panel tools must never write human permit records.
+	if raw, err := os.ReadFile(stream.PermitsPath(rig.sid)); err == nil && len(raw) > 0 {
+		t.Fatalf("auto-approved panel tools wrote human permits: %s", raw)
+	}
+
+	// 3. Disallowed panel tool (session_open) must wait for human approval.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "panel_mcp_disallowed"}); err != nil || !rep.OK {
+		t.Fatalf("send panel_mcp_disallowed: %+v %v", rep, err)
+	}
+	st := waitState(t, rig.sid, func(s State) bool { return len(s.Pending) == 1 })
+	if st.Pending[0].ToolUseID != "call_mcp_3" {
+		t.Fatalf("unexpected pending tool: %+v", st.Pending[0])
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: st.Pending[0].RequestID, OptionID: "deny"}); err != nil || !rep.OK {
+		t.Fatalf("respond deny to session_open: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+	// 4. Same tool name on a different MCP server must NOT be auto-approved.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "other_mcp"}); err != nil || !rep.OK {
+		t.Fatalf("send other_mcp: %+v %v", rep, err)
+	}
+	st = waitState(t, rig.sid, func(s State) bool { return len(s.Pending) == 1 })
+	if st.Pending[0].ToolUseID != "call_mcp_4" {
+		t.Fatalf("third-party MCP server call was not held for approval: %+v", st.Pending)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: st.Pending[0].RequestID, OptionID: "allow"}); err != nil || !rep.OK {
+		t.Fatalf("respond allow to other_mcp: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+}
+
+func TestHolderPermissionsAllowDenyAndPermitsFile(t *testing.T) {
+	rig := startFakeHolder(t, nil)
+
+	// Allow run_command.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "run_cmd"}); err != nil || !rep.OK {
+		t.Fatalf("send run_cmd: %+v %v", rep, err)
+	}
+	st := waitState(t, rig.sid, func(s State) bool { return len(s.Pending) == 1 })
+	if st.Pending[0].Tool != "run_command" || st.Pending[0].ToolUseID != "call_run_1" {
+		t.Fatalf("pending = %+v", st.Pending[0])
+	}
+	if !slices.Equal(st.Waiting, []string{"run_command"}) || !slices.Equal(st.WaitingUses, []string{"call_run_1"}) {
+		t.Errorf("waiting = %v / %v", st.Waiting, st.WaitingUses)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: st.Pending[0].RequestID, OptionID: "allow"}); err != nil || !rep.OK {
+		t.Fatalf("respond allow: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Pending) == 0 })
+
+	// Deny write_file (and check diff content + locations are preserved).
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "write_diff"}); err != nil || !rep.OK {
+		t.Fatalf("send write_diff: %+v %v", rep, err)
+	}
+	st = waitState(t, rig.sid, func(s State) bool { return len(s.Pending) == 1 })
+	if !strings.Contains(string(st.Pending[0].Content), `"type":"diff"`) || len(st.Pending[0].Locations) != 1 {
+		t.Errorf("write_file diff/locations lost: content=%s loc=%+v", st.Pending[0].Content, st.Pending[0].Locations)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: st.Pending[0].RequestID, OptionID: "deny"}); err != nil || !rep.OK {
+		t.Fatalf("respond deny: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Pending) == 0 })
+
+	raw, err := os.ReadFile(stream.PermitsPath(rig.sid))
+	if err != nil {
+		t.Fatalf("permits file missing: %v", err)
+	}
+	var permits []stream.Permit
+	if err := json.Unmarshal(raw, &permits); err != nil {
+		t.Fatal(err)
+	}
+	if len(permits) != 2 || permits[0].Decision != "allow" || permits[0].Use != "call_run_1" ||
+		permits[1].Decision != "deny" || permits[1].Use != "call_write_1" {
+		t.Fatalf("permits = %+v", permits)
+	}
+}
+
+func TestHolderAskQuestionAnswerMultiAndDismiss(t *testing.T) {
+	rig := startFakeHolder(t, nil)
+
+	// Single question + OpAnswer.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "ask_one"}); err != nil || !rep.OK {
+		t.Fatalf("send ask_one: %+v %v", rep, err)
+	}
+	st := waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Ask != nil })
+	if st.Ask.ToolUseID != "call_ask_1" || len(st.Ask.Questions) != 1 || st.Ask.Questions[0].Text != "Pick fruit?" {
+		t.Fatalf("ask = %+v", st.Ask)
+	}
+	if !slices.Equal(st.Waiting, []string{"AskUserQuestion"}) || !slices.Equal(st.WaitingUses, []string{"call_ask_1"}) {
+		t.Errorf("ask waiting = %v / %v", st.Waiting, st.WaitingUses)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{
+		Op: OpAnswer, ToolUseID: "call_ask_1", Answers: map[string][]string{"q1": {"Apple"}},
+	}); err != nil || !rep.OK {
+		t.Fatalf("OpAnswer single: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Ask == nil })
+	if !strings.Contains(readFakeLog(t, rig.logPath), `"text":"Apple"`) {
+		t.Errorf("single answer did not reach agy acp as Apple")
+	}
+
+	// Multi-question + numbered formatting.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "ask_two"}); err != nil || !rep.OK {
+		t.Fatalf("send ask_two: %+v %v", rep, err)
+	}
+	st = waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Ask != nil })
+	if len(st.Ask.Questions) != 2 || !st.Ask.Questions[1].Multi {
+		t.Fatalf("multi ask = %+v", st.Ask)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{
+		Op:      OpAnswer,
+		Answers: map[string][]string{"q1": {"Red"}, "q2": {"X", "Z"}},
+	}); err != nil || !rep.OK {
+		t.Fatalf("OpAnswer multi: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Ask == nil })
+	if !strings.Contains(readFakeLog(t, rig.logPath), `"text":"1: Red\n2: X, Z"`) {
+		t.Errorf("multi answer did not reach agy acp as numbered lines; log:\n%s", readFakeLog(t, rig.logPath))
+	}
+
+	// Dismiss sends Dismissed phrase and clears Ask.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "ask_one"}); err != nil || !rep.OK {
+		t.Fatalf("send ask_one for dismiss: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Ask != nil })
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpDismiss}); err != nil || !rep.OK {
+		t.Fatalf("OpDismiss: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Ask == nil })
+	if !strings.Contains(readFakeLog(t, rig.logPath), Dismissed) {
+		t.Errorf("dismiss phrase did not reach agy acp")
+	}
+}
+
+func TestHolderQueueUnqueueCancelAndLetter(t *testing.T) {
+	rig := startFakeHolder(t, nil)
+
+	// Start a slow turn.
+	rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "slow"})
+	if err != nil || !rep.OK || rep.Queued {
+		t.Fatalf("send slow: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return s.Busy })
+
+	// Queue two user messages and one panel letter while busy.
+	q1, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "drop me please"})
+	if err != nil || !q1.OK || !q1.Queued {
+		t.Fatalf("queue 1: %+v %v", q1, err)
+	}
+	q2, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "deliver_after_cancel"})
+	if err != nil || !q2.OK || !q2.Queued {
+		t.Fatalf("queue 2: %+v %v", q2, err)
+	}
+	if lr, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "panel_letter_body"}); err != nil || !lr.OK {
+		t.Fatalf("letter: %+v %v", lr, err)
+	}
+
+	// Verify state file has fingerprints only (no message text) and excludes the letter.
+	rawSum, err := os.ReadFile(stream.StatePath(rig.sid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSum), "drop me please") || strings.Contains(string(rawSum), "panel_letter_body") {
+		t.Fatalf("state file leaked queued text: %s", rawSum)
+	}
+	var sum Summary
+	if err := json.Unmarshal(rawSum, &sum); err != nil || sum.Queue != 2 || len(sum.Queued) != 2 {
+		t.Fatalf("summary queue = %+v (err=%v)", sum, err)
+	}
+
+	// Unqueue first message before cancel.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpUnqueue, UUID: q1.UUID}); err != nil || !rep.OK {
+		t.Fatalf("unqueue: %+v %v", rep, err)
+	}
+
+	// Cancel slow turn -> queued q2 and panel letter should drain cleanly.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpControl, Subtype: "cancel"}); err != nil || !rep.OK {
+		t.Fatalf("cancel: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+
+	// Wait briefly for the queued panel letter turn to also finish.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(readFakeLog(t, rig.logPath), "panel_letter_body") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+	log := readFakeLog(t, rig.logPath)
+	if !strings.Contains(log, `"method":"session/cancel"`) {
+		t.Errorf("session/cancel not logged")
+	}
+	if strings.Contains(log, "drop me please") {
+		t.Errorf("unqueued message was still sent to agy acp")
+	}
+	if !strings.Contains(log, "deliver_after_cancel") || !strings.Contains(log, "panel_letter_body") {
+		t.Errorf("remaining queue or letter did not drain after cancel:\n%s", log)
+	}
+}
+
+func TestHolderLiveConfigModelEffortModeAndOrchestrator(t *testing.T) {
+	rig := startFakeHolder(t, nil)
+
+	// Non-Gemini model must be rejected before calling agy acp.
+	rep, err := Do(context.Background(), rig.sid, Request{
+		Op: OpControl, Subtype: "set_model", Fields: map[string]any{"model": "claude-opus-5-5"},
+	})
+	if err != nil || rep.OK || !strings.Contains(rep.Error, "Gemini") {
+		t.Fatalf("claude model was not refused: %+v %v", rep, err)
+	}
+
+	// Switch to Orchestrator -> thought_level disappears, Effort clears to "".
+	rep, err = Do(context.Background(), rig.sid, Request{
+		Op: OpControl, Subtype: "set_model", Fields: map[string]any{"model": "gemini-pro-orchestrator-neon"},
+	})
+	if err != nil || !rep.OK {
+		t.Fatalf("set orchestrator: %+v %v", rep, err)
+	}
+	st := waitState(t, rig.sid, func(s State) bool { return s.Model == "gemini-pro-orchestrator-neon" })
+	if st.Effort != "" {
+		t.Errorf("orchestrator kept stale effort %q", st.Effort)
+	}
+	// Setting effort on Orchestrator must fail cleanly.
+	rep, err = Do(context.Background(), rig.sid, Request{
+		Op: OpControl, Subtype: "set_effort", Fields: map[string]any{"effort": "low"},
+	})
+	if err != nil || rep.OK {
+		t.Fatalf("set_effort on orchestrator should fail: %+v %v", rep, err)
+	}
+
+	// Switch to Carbon + low effort + plan mode.
+	for _, call := range []Request{
+		{Op: OpControl, Subtype: "set_model", Fields: map[string]any{"model": "gemini-4-carbon"}},
+		{Op: OpControl, Subtype: "set_effort", Fields: map[string]any{"effort": "low"}},
+		{Op: OpControl, Subtype: "set_mode", Fields: map[string]any{"mode": ModePlan}},
+	} {
+		if r, e := Do(context.Background(), rig.sid, call); e != nil || !r.OK {
+			t.Fatalf("control %+v failed: %+v %v", call, r, e)
+		}
+	}
+	st = waitState(t, rig.sid, func(s State) bool {
+		return s.Model == "gemini-4-carbon" && s.Effort == "low" && s.Mode == ModePlan
+	})
+	if st.Model != "gemini-4-carbon" || st.Effort != "low" || st.Mode != ModePlan {
+		t.Fatalf("live settings = %+v", st)
+	}
+}
+
+func TestHolderResumeAndLoadReapplySettings(t *testing.T) {
+	// session/resume resets model/effort/mode to defaults; holder must reapply them.
+	rig := startFakeHolder(t, func(s *Spec) {
+		s.Resumed = true
+		s.SessionID = fakeResumedSID
+		s.Model = "gemini-4-carbon"
+		s.Effort = "low"
+		s.Mode = ModeAuto
+	})
+	if rig.sid != fakeResumedSID {
+		t.Fatalf("resumed sid = %q, want %q", rig.sid, fakeResumedSID)
+	}
+	st := waitState(t, rig.sid, func(s State) bool { return s.Model == "gemini-4-carbon" })
+	if st.Effort != "low" || st.Mode != ModeAuto || !st.Said {
+		t.Errorf("resumed state did not restore settings: model=%q effort=%q mode=%q said=%v",
+			st.Model, st.Effort, st.Mode, st.Said)
+	}
+	log := readFakeLog(t, rig.logPath)
+	if !strings.Contains(log, `"method":"session/resume"`) {
+		t.Errorf("session/resume was not called:\n%s", log)
+	}
+
+	// Close first holder before starting session/load on the same conversation id.
+	_, _ = Do(context.Background(), rig.sid, Request{Op: OpClose})
+	<-rig.done
+
+	rigLoad := startFakeHolder(t, func(s *Spec) {
+		s.Resumed = true
+		s.Load = true
+		s.SessionID = fakeResumedSID
+		s.Mode = ModeAcceptEdits
+	})
+	stLoad := waitState(t, rigLoad.sid, func(s State) bool { return s.Mode == ModeAcceptEdits })
+	if stLoad.Mode != ModeAcceptEdits {
+		t.Errorf("loaded mode = %q, want %q", stLoad.Mode, ModeAcceptEdits)
+	}
+	if !strings.Contains(readFakeLog(t, rigLoad.logPath), `"method":"session/load"`) {
+		t.Errorf("session/load was not called")
+	}
+}
+
+func TestHolderCompactImageQuotaAndAuthFailure(t *testing.T) {
+	rig := startFakeHolder(t, nil)
+
+	// /compact sets Compacting while running and clears it on end_turn.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "/compact"}); err != nil || !rep.OK {
+		t.Fatalf("send /compact: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return s.Compacting != nil })
+	st := waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Compacting == nil })
+	if st.Context == nil || st.Context.Tokens != 2048 {
+		t.Errorf("context after compact = %+v", st.Context)
+	}
+
+	// Image attachment travels as an ACP image block.
+	if rep, err := Do(context.Background(), rig.sid, Request{
+		Op:     OpSend,
+		Text:   "inspect",
+		Images: []Image{{MIMEType: "image/png", Data: "iVBORw0KGgo="}},
+	}); err != nil || !rep.OK {
+		t.Fatalf("send image: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+	if !strings.Contains(readFakeLog(t, rig.logPath), `"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="`) {
+		t.Errorf("image block did not reach agy acp:\n%s", readFakeLog(t, rig.logPath))
+	}
+
+	// Quota error sets LimitHit; a subsequent good turn clears it.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "quota_error"}); err != nil || !rep.OK {
+		t.Fatalf("send quota_error: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.LimitHit != nil })
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "ok"}); err != nil || !rep.OK {
+		t.Fatalf("send ok after quota: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.LimitHit == nil })
+
+	// Auth failure on session/new writes Ready.Error and leaves no stale files.
+	self, _ := os.Executable()
+	readyPath := filepath.Join(t.TempDir(), "ready-fail.json")
+	err := Run(context.Background(), Spec{
+		Name:      "unauth",
+		Dir:       t.TempDir(),
+		Home:      t.TempDir(),
+		Argv:      []string{self},
+		Env:       append(os.Environ(), "AGY_FAKE_ACP=1", "FAKE_AUTH_FAIL=1"),
+		ReadyPath: readyPath,
+	})
+	if err == nil || !strings.Contains(err.Error(), "Authentication required") {
+		t.Fatalf("expected auth error, got %v", err)
+	}
+	rawReady, rerr := os.ReadFile(readyPath)
+	if rerr != nil || !strings.Contains(string(rawReady), "Authentication required") {
+		t.Fatalf("ready file did not capture auth error: %q (err=%v)", rawReady, rerr)
+	}
+}
+
+func TestHolderSurvivesPanicAndRefusesUnknownServerRequest(t *testing.T) {
+	rig := startFakeHolder(t, nil)
+
+	// Unknown server request gets -32601 reply without hanging the session.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "unknown_req"}); err != nil || !rep.OK {
+		t.Fatalf("send unknown_req: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(readFakeLog(t, rig.logPath), `-32601`) {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !strings.Contains(readFakeLog(t, rig.logPath), `-32601`) {
+		t.Errorf("unknown server request was not answered with -32601")
+	}
+
+	// A panic inside a socket request must return an error without crashing the holder.
+	was := faultInRequest
+	faultInRequest = func(req Request) {
+		if req.Op == OpUnqueue {
+			panic("injected request fault")
+		}
+	}
+	t.Cleanup(func() { faultInRequest = was })
+
+	rep, err := Do(context.Background(), rig.sid, Request{Op: OpUnqueue, UUID: fakeNewSID})
+	if err != nil || rep.OK || !strings.Contains(rep.Error, "session goes on") {
+		t.Fatalf("panic recovery reply = %+v, err=%v", rep, err)
+	}
+	// Holder must still serve subsequent requests cleanly.
+	if st, err := Do(context.Background(), rig.sid, Request{Op: OpState}); err != nil || !st.OK {
+		t.Fatalf("holder died after recovered panic: %+v %v", st, err)
+	}
+}

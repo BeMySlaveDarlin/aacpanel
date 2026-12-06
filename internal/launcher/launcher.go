@@ -51,6 +51,8 @@ type Spec struct {
 	Role *action.OpenRole `json:"role,omitempty"`
 	// Codex starts codex in tmux on a thread instead of claude.
 	Codex *CodexSpec `json:"codex,omitempty"`
+	// Agy starts an agy ACP session under its holder instead of claude.
+	Agy *AgySpec `json:"agy,omitempty"`
 }
 
 // Report describes what came out of a launch.
@@ -85,6 +87,9 @@ func Run(ctx context.Context, spec Spec) (Report, error) {
 	}
 	if spec.Codex != nil {
 		return runCodex(ctx, spec)
+	}
+	if spec.Agy != nil {
+		return runAgy(ctx, spec)
 	}
 
 	if err := carryTranscript(spec.RanIn, spec.Dir, spec.Resume); err != nil {

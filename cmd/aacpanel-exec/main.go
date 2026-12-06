@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/executor"
 	"aacpanel/internal/heavy"
@@ -82,6 +83,9 @@ func main() {
 	agyUsage := flag.Bool(strings.TrimPrefix(executor.AgyUsageFlag, "-"), false,
 		"print agy's quota as JSON, for the data directory named on stdin. Not a panel action: the executor "+
 			"calls itself here through systemd-run, because agy's sign-in is on the desktop's bus, which its namespace does not reach")
+	agyModels := flag.Bool(strings.TrimPrefix(agy.ModelsFlag, "-"), false,
+		"print available Gemini models as JSON, for the data directory named on stdin. Not a panel action: "+
+			"runs on the desktop's bus like "+executor.AgyUsageFlag)
 	window := flag.Bool("window", false,
 		"open a terminal window to a live tmux session from the task on stdin. "+
 			"Like -launch, it is called by the executor through systemd-run: otherwise the window "+
@@ -93,6 +97,9 @@ func main() {
 	hold := flag.Bool("hold", false,
 		"hold a claude session on the stream protocol from the task on stdin, until it ends. "+
 			"Not a panel action: the launcher starts it in place of a tmux server")
+	holdAgy := flag.Bool(strings.TrimPrefix(agy.HoldFlag, "-"), false,
+		"hold an agy session on the ACP protocol from the task on stdin, until it ends. "+
+			"Not a panel action: the launcher starts it in its own unit under the agents slice")
 	console := flag.String("console", "",
 		"move a live session on the stream to tmux, without the panel: the running executor "+
 			"starts it in tmux with what it was started with, and tmux attach reaches it")
@@ -135,6 +142,9 @@ func main() {
 	if *hold {
 		os.Exit(runHold())
 	}
+	if *holdAgy {
+		os.Exit(runHoldAgy())
+	}
 
 	if *list {
 		kinds := executor.New(executor.NewDocker(*dockerHost), *self).Kinds()
@@ -167,6 +177,9 @@ func main() {
 	}
 	if *agyUsage {
 		os.Exit(runAgyUsage(os.Stdin, os.Stdout, os.Stderr))
+	}
+	if *agyModels {
+		os.Exit(runAgyModels(os.Stdin, os.Stdout, os.Stderr))
 	}
 
 	if *window {
@@ -261,6 +274,27 @@ func runHold() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer stop()
 	if err := stream.Run(ctx, spec); err != nil {
+		fmt.Fprintf(os.Stderr, "aacpanel-exec: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// runHoldAgy keeps one agy ACP session until it ends. Signals trigger
+// session/cancel and session/close before closing agy's stdin.
+func runHoldAgy() int {
+	if os.Geteuid() == 0 {
+		fmt.Fprintln(os.Stderr, "aacpanel-exec: holding an agy session as root is not allowed")
+		return 2
+	}
+	var spec agy.Spec
+	if err := json.NewDecoder(os.Stdin).Decode(&spec); err != nil {
+		fmt.Fprintf(os.Stderr, "aacpanel-exec: the task for the agy holder was not parsed: %v\n", err)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	defer stop()
+	if err := agy.Run(ctx, spec); err != nil {
 		fmt.Fprintf(os.Stderr, "aacpanel-exec: %v\n", err)
 		return 1
 	}

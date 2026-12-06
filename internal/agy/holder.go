@@ -1,0 +1,1282 @@
+package agy
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"aacpanel/internal/stream"
+)
+
+var (
+	// How long agy acp may take to answer initialize and session/new.
+	initWait = 90 * time.Second
+	// How long a control request (set_config_option, set_mode) may wait.
+	controlWait = 30 * time.Second
+	// How long a closing session gets to finish session/close before SIGTERM.
+	closeWait = 20 * time.Second
+	// Largest request read on the Unix socket (covers inline base64 images).
+	maxRequest = int64(16 << 20)
+	stderrKeep = 4 << 10
+	startGrace = time.Minute
+)
+
+// Holder keeps one `agy acp` child process alive, manages its Unix socket and
+// state file, auto-approves allowed panel MCP tools, and serializes turns.
+type Holder struct {
+	spec         Spec
+	cmd          *exec.Cmd
+	client       *Client
+	allowedTools map[string]bool
+
+	runCtx    context.Context
+	runCancel context.CancelFunc
+
+	mu            sync.Mutex
+	state         State
+	runningPrompt bool
+	turnSent      chan struct{}
+	letters       []string
+	closing       bool
+	askArgs       map[string]json.RawMessage
+
+	// One writer of the state file at a time so two concurrent updates never
+	// race on the same temp file rename.
+	saveMu    sync.Mutex
+	statePath string
+	finished  bool
+
+	stderr *tail
+	log    *os.File
+	clean  bool
+}
+
+type turnInput struct {
+	text            string
+	images          []Image
+	answerToolUseID string
+}
+
+// Run starts `agy acp` under a holder, completes the ACP handshake and initial
+// configuration, serves its Unix control socket, and returns when the child
+// exits.
+func Run(ctx context.Context, spec Spec) error {
+	if err := checkSpec(spec); err != nil {
+		writeReady(spec.ReadyPath, Ready{Error: err.Error()})
+		return err
+	}
+	if err := os.MkdirAll(stream.Dir(), 0o700); err != nil {
+		err = fmt.Errorf("the directory of the held sessions was not made: %w", err)
+		writeReady(spec.ReadyPath, Ready{Error: err.Error()})
+		return err
+	}
+
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
+
+	h := &Holder{
+		spec:         spec,
+		allowedTools: panelToolAllowlist(spec.AllowedTools),
+		runCtx:       runCtx,
+		runCancel:    runCancel,
+		askArgs:      map[string]json.RawMessage{},
+		stderr:       &tail{limit: stderrKeep},
+		state: State{
+			Summary: Summary{
+				Summary: stream.Summary{
+					Protocol:    Protocol,
+					Name:        spec.Name,
+					SessionID:   spec.SessionID,
+					Holder:      os.Getpid(),
+					Started:     time.Now(),
+					Waiting:     []string{},
+					WaitingUses: []string{},
+					Queued:      []stream.QueueRef{},
+				},
+				Agent:   Agent,
+				CWD:     spec.Dir,
+				Contour: spec.Contour,
+				AgyHome: spec.Home,
+				Parent:  spec.Parent,
+			},
+			Pending:       []Pending{},
+			Queue:         []Queued{},
+			Models:        []Model{},
+			Modes:         []ModeOption{},
+			ConfigOptions: []ConfigOption{},
+			Commands:      []Command{},
+			Launched:      spec.Launched,
+			Said:          spec.Resumed,
+		},
+	}
+
+	if err := h.startChild(); err != nil {
+		writeReady(spec.ReadyPath, Ready{Error: err.Error()})
+		return err
+	}
+
+	exit := make(chan error, 1)
+	go func() { exit <- h.cmd.Wait() }()
+
+	if err := h.handshake(runCtx); err != nil {
+		if said := strings.TrimSpace(h.stderr.String()); said != "" {
+			err = fmt.Errorf("%w (stderr: %.300s)", err, said)
+		}
+		writeReady(spec.ReadyPath, Ready{Error: err.Error()})
+		h.stopChild(exit)
+		return err
+	}
+
+	sid := h.sessionID()
+	ln, err := listen(sid)
+	if err != nil {
+		writeReady(spec.ReadyPath, Ready{Error: err.Error()})
+		h.stopChild(exit)
+		return err
+	}
+	h.statePath = stream.StatePath(sid)
+	h.log, _ = os.OpenFile(stream.LogPath(sid), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	defer h.cleanup(ln)
+
+	h.logf("agy acp started, pid %d, session %s", h.cmd.Process.Pid, sid)
+	h.saveSummary()
+
+	go h.serve(ln)
+
+	writeReady(spec.ReadyPath, Ready{
+		SessionID: sid,
+		PID:       h.cmd.Process.Pid,
+		Holder:    os.Getpid(),
+	})
+
+	if strings.TrimSpace(spec.Intent) != "" {
+		if _, _, err := h.send(spec.Intent, nil, ""); err != nil {
+			h.logf("the opening message was not sent: %v", err)
+		}
+	}
+
+	select {
+	case err := <-exit:
+		h.exited(err)
+		return nil
+	case <-runCtx.Done():
+		h.shutdown(exit)
+		return nil
+	}
+}
+
+func checkSpec(spec Spec) error {
+	switch {
+	case strings.TrimSpace(spec.Name) == "":
+		return errors.New("the session has no name")
+	case !filepath.IsAbs(spec.Dir):
+		return fmt.Errorf("the project directory %q is not absolute", spec.Dir)
+	case !filepath.IsAbs(spec.Home):
+		return fmt.Errorf("the agy data directory %q is not absolute", spec.Home)
+	case len(spec.Argv) == 0:
+		return errors.New("there is no command to start")
+	case spec.Resumed && !uuidLike(spec.SessionID):
+		return fmt.Errorf("the resumed session id %q is not a uuid", spec.SessionID)
+	case spec.Model != "" && !IsGeminiModel(spec.Model):
+		return fmt.Errorf("model %q is not a Gemini model", spec.Model)
+	case spec.Mode != "" && !slices.Contains(Modes, spec.Mode):
+		return fmt.Errorf("agy has no mode %q; it has %s", spec.Mode, strings.Join(Modes, ", "))
+	}
+	return nil
+}
+
+func listen(sessionID string) (net.Listener, error) {
+	path := stream.SocketPath(sessionID)
+	if conn, err := net.DialTimeout("unix", path, time.Second); err == nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("the conversation %s is already held by a live session", sessionID)
+	}
+	_ = os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("the socket of the session was not opened: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = ln.Close()
+		return nil, fmt.Errorf("the socket of the session was not closed to others: %w", err)
+	}
+	return ln, nil
+}
+
+func (h *Holder) startChild() error {
+	cmd := exec.Command(h.spec.Argv[0], h.spec.Argv[1:]...)
+	cmd.Dir = h.spec.Dir
+	if len(h.spec.Env) > 0 {
+		cmd.Env = h.spec.Env
+	}
+	cmd.Stderr = h.stderr
+	// Its own process group so signals meant for the holder never terminate
+	// agy abruptly before session/close runs.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("agy acp did not start: %w", err)
+	}
+	h.cmd = cmd
+	h.mu.Lock()
+	h.state.PID = cmd.Process.Pid
+	h.mu.Unlock()
+	h.client = NewClient(stdin, stdout, h.onNotifySafely, h.onRequestSafely)
+	return nil
+}
+
+// handshake runs initialize, opens or resumes the ACP session, caches the
+// filtered Gemini catalog, and reapplies requested model/effort/mode (required
+// after session/resume too, because agy resets them to defaults on resume).
+func (h *Holder) handshake(ctx context.Context) error {
+	initCtx, cancel := context.WithTimeout(ctx, initWait)
+	defer cancel()
+
+	initRes, err := h.client.Initialize(initCtx)
+	if err != nil {
+		return fmt.Errorf("agy acp initialize failed: %w", err)
+	}
+
+	var sessRes SessionResult
+	switch {
+	case h.spec.Resumed && h.spec.Load:
+		sessRes, err = h.client.LoadSession(initCtx, h.spec.SessionID, h.spec.Dir, h.spec.MCPServers)
+	case h.spec.Resumed:
+		sessRes, err = h.client.ResumeSession(initCtx, h.spec.SessionID, h.spec.Dir, h.spec.MCPServers)
+	default:
+		sessRes, err = h.client.NewSession(initCtx, h.spec.Dir, h.spec.MCPServers)
+	}
+	if err != nil {
+		return fmt.Errorf("agy acp session open failed: %w", err)
+	}
+
+	sid := sessRes.SessionID
+	if sid == "" && h.spec.Resumed {
+		sid = h.spec.SessionID
+	}
+	if !uuidLike(sid) {
+		return fmt.Errorf("agy acp returned invalid session id %q", sid)
+	}
+
+	filteredOpts := FilterConfigOptions(sessRes.ConfigOptions)
+	var avail []AvailableModel
+	if sessRes.Models != nil {
+		avail = sessRes.Models.AvailableModels
+	}
+	models := ModelsFromSession(avail, filteredOpts)
+	modes := []ModeOption{}
+	if sessRes.Modes != nil && len(sessRes.Modes.AvailableModes) > 0 {
+		modes = slices.Clone(sessRes.Modes.AvailableModes)
+	}
+
+	h.mu.Lock()
+	h.state.SessionID = sid
+	h.state.Transcript = TranscriptPath(h.spec.Home, sid)
+	h.state.AgentVersion = initRes.AgentInfo.Version
+	h.state.Models = models
+	h.state.Modes = modes
+	h.applyConfigOptionsLocked(filteredOpts)
+	if h.state.Mode == "" && sessRes.Modes != nil {
+		h.state.Mode = sessRes.Modes.CurrentModeID
+	}
+	if h.state.Model == "" && sessRes.Models != nil && IsGeminiModel(sessRes.Models.CurrentModelID) {
+		base, eff := SplitModelID(sessRes.Models.CurrentModelID)
+		h.state.Model = base
+		if h.state.Effort == "" {
+			h.state.Effort = eff
+		}
+	}
+	h.mu.Unlock()
+
+	_ = KeepModels(models, time.Now())
+
+	// Apply requested initial model, effort and mode.
+	wantModel := strings.TrimSpace(h.spec.Model)
+	wantEffort := strings.TrimSpace(h.spec.Effort)
+	if wantModel != "" {
+		base, sufEffort := SplitModelID(wantModel)
+		if wantEffort == "" && sufEffort != "" {
+			wantEffort = sufEffort
+		}
+		if base != h.currentModel() {
+			opts, err := h.client.SetConfigOption(initCtx, sid, "model", base)
+			if err != nil {
+				return fmt.Errorf("agy acp could not set model %q: %w", base, err)
+			}
+			h.applyConfigOptions(opts)
+		}
+	}
+	if wantEffort != "" && h.hasConfigOption("thought_level") && wantEffort != h.currentEffort() {
+		opts, err := h.client.SetConfigOption(initCtx, sid, "thought_level", wantEffort)
+		if err != nil {
+			return fmt.Errorf("agy acp could not set thought_level %q: %w", wantEffort, err)
+		}
+		h.applyConfigOptions(opts)
+	}
+	if wantMode := strings.TrimSpace(h.spec.Mode); wantMode != "" && wantMode != h.currentMode() {
+		opts, err := h.client.SetConfigOption(initCtx, sid, "mode", wantMode)
+		if err != nil {
+			return fmt.Errorf("agy acp could not set mode %q: %w", wantMode, err)
+		}
+		h.applyConfigOptions(opts)
+	}
+	return nil
+}
+
+func (h *Holder) sessionID() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state.SessionID
+}
+
+func (h *Holder) currentModel() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state.Model
+}
+
+func (h *Holder) currentEffort() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state.Effort
+}
+
+func (h *Holder) currentMode() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state.Mode
+}
+
+func (h *Holder) hasConfigOption(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, opt := range h.state.ConfigOptions {
+		if opt.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Holder) applyConfigOptions(opts []ConfigOption) {
+	if len(opts) == 0 {
+		return
+	}
+	filtered := FilterConfigOptions(opts)
+	h.mu.Lock()
+	h.applyConfigOptionsLocked(filtered)
+	h.mu.Unlock()
+	h.saveSummary()
+}
+
+// applyConfigOptionsLocked updates Model, Effort, Mode and ConfigOptions from
+// a filtered ACP configOptions slice. Called under h.mu.
+func (h *Holder) applyConfigOptionsLocked(opts []ConfigOption) {
+	if len(opts) == 0 {
+		return
+	}
+	h.state.ConfigOptions = opts
+	hasThought := false
+	for _, opt := range opts {
+		switch opt.ID {
+		case "model":
+			if opt.CurrentValue != "" {
+				base, eff := SplitModelID(opt.CurrentValue)
+				h.state.Model = base
+				if eff != "" {
+					h.state.Effort = eff
+				}
+			}
+		case "thought_level":
+			hasThought = true
+			h.state.Effort = opt.CurrentValue
+		case "mode":
+			if opt.CurrentValue != "" {
+				h.state.Mode = opt.CurrentValue
+			}
+		}
+	}
+	// Models like Orchestrator drop thought_level from configOptions entirely.
+	if !hasThought {
+		h.state.Effort = ""
+	}
+}
+
+// ------------------------------------------------------------ reading agy acp
+
+var (
+	faultInNotify  = func(string, json.RawMessage) {}
+	faultInRequest = func(Request) {}
+)
+
+func (h *Holder) onNotifySafely(method string, params json.RawMessage) {
+	defer func() {
+		if p := recover(); p != nil {
+			h.logf("handling %s notification failed, skipped: %v\n%s", method, p, debug.Stack())
+		}
+	}()
+	faultInNotify(method, params)
+	h.onNotify(method, params)
+}
+
+func (h *Holder) onRequestSafely(req ServerRequest) {
+	defer func() {
+		if p := recover(); p != nil {
+			h.logf("handling %s server request failed: %v\n%s", req.Method, p, debug.Stack())
+		}
+	}()
+	h.onServerRequest(req)
+}
+
+func (h *Holder) onNotify(method string, params json.RawMessage) {
+	if method != "session/update" {
+		return
+	}
+	var up UpdateParams
+	if json.Unmarshal(params, &up) != nil {
+		return
+	}
+	// Ignore updates belonging to another conversation, if any.
+	sid := h.sessionID()
+	if sid != "" && up.SessionID != "" && up.SessionID != sid {
+		return
+	}
+	d := up.Update
+	changed := false
+
+	switch d.SessionUpdate {
+	case "config_option_update":
+		if len(d.ConfigOptions) > 0 {
+			h.mu.Lock()
+			h.applyConfigOptionsLocked(FilterConfigOptions(d.ConfigOptions))
+			h.mu.Unlock()
+			changed = true
+		}
+	case "current_mode_update":
+		if d.CurrentModeID != "" {
+			h.mu.Lock()
+			h.state.Mode = d.CurrentModeID
+			h.mu.Unlock()
+			changed = true
+		}
+	case "available_commands_update":
+		cmds := d.AvailableCommands
+		if cmds == nil {
+			cmds = []Command{}
+		}
+		h.mu.Lock()
+		h.state.Commands = cmds
+		h.mu.Unlock()
+		changed = true
+	case "session_info_update":
+		if d.Title != "" {
+			h.mu.Lock()
+			h.state.Title = d.Title
+			h.mu.Unlock()
+			changed = true
+		}
+	case "usage_update":
+		if d.Size > 0 || d.Used > 0 {
+			h.mu.Lock()
+			h.state.Context = &Context{Tokens: d.Used, Window: d.Size, At: time.Now()}
+			h.mu.Unlock()
+			changed = true
+		}
+	case "tool_call", "tool_call_update":
+		changed = h.onToolUpdate(d)
+	}
+
+	if changed {
+		h.saveSummary()
+	}
+}
+
+func (h *Holder) onToolUpdate(d UpdateDetail) bool {
+	if d.Name == "ask_question" {
+		raw := d.Args
+		if len(raw) == 0 {
+			raw = d.RawInput
+		}
+		switch d.Status {
+		case "in_progress":
+			if d.ToolCallID != "" && len(raw) > 0 {
+				h.mu.Lock()
+				h.askArgs[d.ToolCallID] = slices.Clone(raw)
+				h.mu.Unlock()
+			}
+		case "pending":
+			if len(raw) == 0 && d.ToolCallID != "" {
+				h.mu.Lock()
+				raw = h.askArgs[d.ToolCallID]
+				h.mu.Unlock()
+			}
+			ask := parseAsk(h.sessionID(), d.ToolCallID, h.spec.Dir, raw, time.Now())
+			if ask != nil {
+				h.mu.Lock()
+				h.state.Ask = ask
+				h.mu.Unlock()
+				return true
+			}
+		case "completed", "failed":
+			h.mu.Lock()
+			delete(h.askArgs, d.ToolCallID)
+			if h.state.Ask != nil && (d.ToolCallID == "" || h.state.Ask.ToolUseID == d.ToolCallID) {
+				h.state.Ask = nil
+				h.mu.Unlock()
+				return true
+			}
+			h.mu.Unlock()
+		}
+		return false
+	}
+	if d.ToolCallID != "" && (d.Status == "completed" || d.Status == "failed") {
+		h.mu.Lock()
+		before := len(h.state.Pending)
+		h.state.Pending = slices.DeleteFunc(h.state.Pending, func(p Pending) bool {
+			return p.ToolUseID == d.ToolCallID
+		})
+		after := len(h.state.Pending)
+		h.mu.Unlock()
+		return after != before
+	}
+	return false
+}
+
+func (h *Holder) onServerRequest(req ServerRequest) {
+	if req.Method != "session/request_permission" {
+		// Refuse unknown server requests immediately rather than hanging agy.
+		go func() {
+			_ = h.client.ReplyError(req.ID, -32601, fmt.Sprintf("the panel does not answer %s requests", req.Method))
+		}()
+		return
+	}
+	var params PermissionParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		go func() {
+			_ = h.client.ReplyError(req.ID, -32602, "invalid permission request parameters")
+		}()
+		return
+	}
+
+	// Auto-approve panel MCP tools on the allowlist without writing a human
+	// permit card or waiting for the person.
+	if _, ok := autoAllowedTool(params.ToolCall, h.allowedTools); ok {
+		if optID, found := pickAllowOption(params.Options); found {
+			go func() {
+				if err := h.client.ReplyPermission(req.ID, optID); err != nil {
+					h.logf("auto-approving panel tool %s failed: %v", params.ToolCall.Name, err)
+				}
+			}()
+			return
+		}
+	}
+
+	input := params.ToolCall.Args
+	if len(input) == 0 {
+		input = params.ToolCall.RawInput
+	}
+	opts := params.Options
+	if opts == nil {
+		opts = []PermissionOption{}
+	}
+	p := Pending{
+		RequestID: idKey(req.ID),
+		Tool:      params.ToolCall.Name,
+		ToolUseID: params.ToolCall.ToolCallID,
+		Kind:      params.ToolCall.Kind,
+		Title:     params.ToolCall.Title,
+		Input:     input,
+		Content:   params.ToolCall.Content,
+		Locations: params.ToolCall.Locations,
+		Options:   opts,
+		Since:     time.Now(),
+		rawID:     slices.Clone(req.ID),
+	}
+	h.mu.Lock()
+	h.state.Pending = append(h.state.Pending, p)
+	h.mu.Unlock()
+	h.saveSummary()
+}
+
+// ------------------------------------------------------------ turns and queue
+
+func (h *Holder) send(text string, images []Image, id string) (string, bool, error) {
+	if strings.TrimSpace(text) == "" && len(images) == 0 {
+		return "", false, errors.New("the message is empty")
+	}
+	if id == "" {
+		id = newUUID()
+	} else if !uuidLike(id) {
+		return "", false, fmt.Errorf("the message id %q is not a uuid", id)
+	}
+
+	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		return "", false, errors.New("the session is closing and takes no more input")
+	}
+	if !h.runningPrompt && len(h.state.Pending) == 0 {
+		askID := ""
+		if h.state.Ask != nil {
+			askID = h.state.Ask.ToolUseID
+		}
+		h.startTurnLocked(turnInput{text: text, images: images, answerToolUseID: askID})
+		h.mu.Unlock()
+		h.saveSummary()
+		return id, false, nil
+	}
+	h.state.Queue = append(h.state.Queue, Queued{
+		UUID:   id,
+		Text:   text,
+		Images: slices.Clone(images),
+		Since:  time.Now(),
+	})
+	h.mu.Unlock()
+	h.saveSummary()
+	return id, true, nil
+}
+
+func (h *Holder) letter(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("the letter is empty")
+	}
+	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		return errors.New("the session is closing and takes no more input")
+	}
+	if !h.runningPrompt && len(h.state.Pending) == 0 && h.state.Ask == nil {
+		h.startTurnLocked(turnInput{text: text})
+		h.mu.Unlock()
+		h.saveSummary()
+		return nil
+	}
+	h.letters = append(h.letters, text)
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *Holder) unqueue(id string) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("the message id is empty")
+	}
+	h.mu.Lock()
+	idx := slices.IndexFunc(h.state.Queue, func(q Queued) bool { return q.UUID == id })
+	if idx < 0 {
+		h.mu.Unlock()
+		return fmt.Errorf("message %s is not waiting in the queue", id)
+	}
+	h.state.Queue = append(h.state.Queue[:idx], h.state.Queue[idx+1:]...)
+	h.mu.Unlock()
+	h.saveSummary()
+	return nil
+}
+
+func (h *Holder) answerAsk(toolUseID string, answers map[string][]string, text string, dismiss bool) error {
+	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		return errors.New("the session is closing and takes no more input")
+	}
+	if h.state.Ask == nil {
+		h.mu.Unlock()
+		return errors.New("the session is not asking a question")
+	}
+	if toolUseID != "" && h.state.Ask.ToolUseID != toolUseID {
+		h.mu.Unlock()
+		return fmt.Errorf("the session is asking %q, not %q", h.state.Ask.ToolUseID, toolUseID)
+	}
+	if h.runningPrompt {
+		h.mu.Unlock()
+		return errors.New("the session is still finishing the turn that asked the question")
+	}
+	var promptText string
+	var err error
+	switch {
+	case dismiss:
+		promptText = Dismissed
+	case len(answers) > 0:
+		promptText, err = FormatAnswers(h.state.Ask, answers)
+	default:
+		promptText = strings.TrimSpace(text)
+		if promptText == "" {
+			err = errors.New("the answer is empty")
+		}
+	}
+	if err != nil {
+		h.mu.Unlock()
+		return err
+	}
+	askID := h.state.Ask.ToolUseID
+	h.startTurnLocked(turnInput{text: promptText, answerToolUseID: askID})
+	h.mu.Unlock()
+	h.saveSummary()
+	return nil
+}
+
+// startTurnLocked marks a turn active and launches its RPC goroutine. Called
+// under h.mu.
+func (h *Holder) startTurnLocked(in turnInput) {
+	h.runningPrompt = true
+	sent := make(chan struct{})
+	h.turnSent = sent
+	h.state.Busy = true
+	h.state.Said = true
+	if fields := strings.Fields(in.text); len(fields) > 0 && fields[0] == "/compact" {
+		now := time.Now()
+		h.state.Compacting = &now
+	}
+	go h.runTurn(in, sent)
+}
+
+func (h *Holder) runTurn(in turnInput, sent chan struct{}) {
+	blocks := make([]ContentBlock, 0, 1+len(in.images))
+	if in.text != "" {
+		blocks = append(blocks, ContentBlock{Type: "text", Text: in.text})
+	}
+	for _, img := range in.images {
+		if img.Data != "" {
+			blocks = append(blocks, ContentBlock{Type: "image", MIMEType: img.MIMEType, Data: img.Data})
+		}
+	}
+
+	wait, err := h.client.StartCall("session/prompt", map[string]any{
+		"sessionId": h.sessionID(),
+		"prompt":    blocks,
+	})
+	close(sent)
+	var res PromptResult
+	if err == nil {
+		err = wait(h.runCtx, &res)
+	}
+
+	h.mu.Lock()
+	h.runningPrompt = false
+	h.turnSent = nil
+	h.state.Busy = false
+	h.state.Compacting = nil
+	h.state.Pending = []Pending{}
+	if in.answerToolUseID != "" && h.state.Ask != nil && h.state.Ask.ToolUseID == in.answerToolUseID {
+		h.state.Ask = nil
+	}
+	if err == nil && res.StopReason == "cancelled" {
+		h.state.Ask = nil
+	}
+	quotaHit := isQuotaError(err)
+	if quotaHit {
+		now := time.Now()
+		h.state.LimitHit = &now
+	} else if err == nil {
+		h.state.LimitHit = nil
+	}
+	if err != nil && !h.closing {
+		h.logf("session/prompt ended with error: %v", err)
+	}
+
+	// Pump the next queued message or panel letter if the session is ready.
+	if !h.closing && !quotaHit && h.state.Ask == nil && len(h.state.Pending) == 0 {
+		switch {
+		case len(h.state.Queue) > 0:
+			next := h.state.Queue[0]
+			h.state.Queue = h.state.Queue[1:]
+			h.startTurnLocked(turnInput{text: next.Text, images: next.Images})
+		case len(h.letters) > 0:
+			next := h.letters[0]
+			h.letters = h.letters[1:]
+			h.startTurnLocked(turnInput{text: next})
+		}
+	}
+	h.mu.Unlock()
+	h.saveSummary()
+}
+
+// ------------------------------------------------------------ permissions
+
+func (h *Holder) respond(requestID, optionID string) error {
+	h.mu.Lock()
+	var asked *Pending
+	for i := range h.state.Pending {
+		if h.state.Pending[i].RequestID == requestID {
+			cp := h.state.Pending[i]
+			asked = &cp
+			break
+		}
+	}
+	h.mu.Unlock()
+	if asked == nil {
+		return fmt.Errorf("the session is not asking %q — it was answered or withdrawn", requestID)
+	}
+
+	resolvedOpt, decision, ok := resolvePermissionOption(asked.Options, optionID)
+	if !ok {
+		return fmt.Errorf("permission %q offers no option %q", requestID, optionID)
+	}
+
+	// Keep the person's answer on disk before replying to agy so the collector
+	// never reads the tool result before the permit card exists.
+	kept := false
+	if asked.ToolUseID != "" && (decision == "allow" || decision == "deny") {
+		permit := stream.Permit{Use: asked.ToolUseID, Tool: asked.Tool, Decision: decision}
+		if err := h.keepPermit(permit); err != nil {
+			h.logf("an answer to a permission was not kept for the feed: %v", err)
+		} else {
+			kept = true
+		}
+	}
+
+	if err := h.client.ReplyPermission(asked.rawID, resolvedOpt); err != nil {
+		if kept {
+			h.dropPermit(asked.ToolUseID)
+		}
+		return err
+	}
+
+	h.mu.Lock()
+	h.state.Pending = slices.DeleteFunc(h.state.Pending, func(p Pending) bool {
+		return p.RequestID == requestID
+	})
+	h.mu.Unlock()
+	h.saveSummary()
+	return nil
+}
+
+var keptMu sync.Mutex
+
+func (h *Holder) keepPermit(p stream.Permit) error {
+	return rewritePermits(stream.PermitsPath(h.sessionID()), func(list []stream.Permit) []stream.Permit {
+		return append(list, p)
+	})
+}
+
+func (h *Holder) dropPermit(use string) {
+	err := rewritePermits(stream.PermitsPath(h.sessionID()), func(list []stream.Permit) []stream.Permit {
+		return slices.DeleteFunc(list, func(p stream.Permit) bool { return p.Use == use })
+	})
+	if err != nil {
+		h.logf("a failed permission answer stayed on disk: %v", err)
+	}
+}
+
+func rewritePermits(path string, change func([]stream.Permit) []stream.Permit) error {
+	keptMu.Lock()
+	defer keptMu.Unlock()
+	var list []stream.Permit
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &list)
+	}
+	body, err := json.Marshal(change(list))
+	if err != nil {
+		return err
+	}
+	return stream.Keep(path, body)
+}
+
+// ------------------------------------------------------------ controls
+
+func (h *Holder) control(subtype string, fields map[string]any) error {
+	if !Controls[subtype] {
+		return fmt.Errorf("%q %s", subtype, stream.NoSuchControl)
+	}
+	sid := h.sessionID()
+	ctx, cancel := context.WithTimeout(h.runCtx, controlWait)
+	defer cancel()
+
+	strField := func(key string) string {
+		v, _ := fields[key].(string)
+		return strings.TrimSpace(v)
+	}
+
+	switch subtype {
+	case "cancel":
+		// Ensure an in-flight session/prompt has been written to stdin before
+		// session/cancel so the cancellation never overtakes the prompt.
+		h.mu.Lock()
+		sent := h.turnSent
+		h.mu.Unlock()
+		if sent != nil {
+			select {
+			case <-sent:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return h.client.Cancel(sid)
+	case "set_model":
+		model := strField("model")
+		if model == "" {
+			return errors.New("model is empty")
+		}
+		if !IsGeminiModel(model) {
+			return fmt.Errorf("model %q is not a Gemini model", model)
+		}
+		opts, err := h.client.SetConfigOption(ctx, sid, "model", model)
+		if err != nil {
+			return err
+		}
+		h.applyConfigOptions(opts)
+		return nil
+	case "set_effort":
+		effort := strField("effort")
+		if effort == "" {
+			return errors.New("effort is empty")
+		}
+		if !h.hasConfigOption("thought_level") {
+			return fmt.Errorf("model %s does not support a thinking level", h.currentModel())
+		}
+		opts, err := h.client.SetConfigOption(ctx, sid, "thought_level", effort)
+		if err != nil {
+			return err
+		}
+		h.applyConfigOptions(opts)
+		return nil
+	case "set_mode":
+		mode := strField("mode")
+		if !slices.Contains(Modes, mode) {
+			return fmt.Errorf("agy has no mode %q; it has %s", mode, strings.Join(Modes, ", "))
+		}
+		opts, err := h.client.SetConfigOption(ctx, sid, "mode", mode)
+		if err != nil {
+			return err
+		}
+		if len(opts) > 0 {
+			h.applyConfigOptions(opts)
+		} else {
+			h.mu.Lock()
+			h.state.Mode = mode
+			h.mu.Unlock()
+			h.saveSummary()
+		}
+		return nil
+	case "set_config_option":
+		configID := strField("configId")
+		value := strField("value")
+		if configID == "" || value == "" {
+			return errors.New("configId and value are required")
+		}
+		switch configID {
+		case "model":
+			return h.control("set_model", map[string]any{"model": value})
+		case "thought_level":
+			return h.control("set_effort", map[string]any{"effort": value})
+		case "mode":
+			return h.control("set_mode", map[string]any{"mode": value})
+		default:
+			return fmt.Errorf("config option %q is not one the panel changes", configID)
+		}
+	}
+	return fmt.Errorf("%q %s", subtype, stream.NoSuchControl)
+}
+
+// ------------------------------------------------------------ Unix socket
+
+func (h *Holder) serve(ln net.Listener) {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go h.answer(conn)
+	}
+}
+
+func (h *Holder) answer(conn net.Conn) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(controlWait + 5*time.Second))
+	var req Request
+	if err := json.NewDecoder(io.LimitReader(conn, maxRequest)).Decode(&req); err != nil {
+		_ = json.NewEncoder(conn).Encode(Reply{Error: "the request was not parsed: " + err.Error()})
+		return
+	}
+	_ = json.NewEncoder(conn).Encode(h.doSafely(req))
+}
+
+func (h *Holder) doSafely(req Request) (reply Reply) {
+	defer func() {
+		if p := recover(); p != nil {
+			h.logf("the %s request failed inside the holder: %v\n%s", req.Op, p, debug.Stack())
+			reply = Reply{Error: fmt.Sprintf("the holder failed on the %s request; the session goes on", req.Op)}
+		}
+	}()
+	faultInRequest(req)
+	return h.do(req)
+}
+
+func (h *Holder) do(req Request) Reply {
+	switch req.Op {
+	case OpState:
+		s := h.snapshot()
+		return Reply{OK: true, State: &s}
+	case OpSend:
+		id, queued, err := h.send(req.Text, req.Images, req.UUID)
+		if err != nil {
+			return Reply{Error: err.Error()}
+		}
+		return Reply{OK: true, UUID: id, Queued: queued}
+	case OpLetter:
+		if err := h.letter(req.Text); err != nil {
+			return Reply{Error: err.Error()}
+		}
+		return Reply{OK: true}
+	case OpUnqueue:
+		if err := h.unqueue(req.UUID); err != nil {
+			return Reply{Error: err.Error()}
+		}
+		return Reply{OK: true}
+	case OpRespond:
+		if err := h.respond(req.RequestID, req.OptionID); err != nil {
+			return Reply{Error: err.Error()}
+		}
+		return Reply{OK: true}
+	case OpAnswer:
+		if err := h.answerAsk(req.ToolUseID, req.Answers, req.Text, false); err != nil {
+			return Reply{Error: err.Error()}
+		}
+		return Reply{OK: true}
+	case OpDismiss:
+		if err := h.answerAsk(req.ToolUseID, nil, "", true); err != nil {
+			return Reply{Error: err.Error()}
+		}
+		return Reply{OK: true}
+	case OpControl:
+		if err := h.control(req.Subtype, req.Fields); err != nil {
+			return Reply{Error: err.Error()}
+		}
+		return Reply{OK: true}
+	case OpClose:
+		h.mu.Lock()
+		h.closing = true
+		h.mu.Unlock()
+		h.runCancel()
+		return Reply{OK: true}
+	}
+	return Reply{Error: fmt.Sprintf("%s: %q", stream.NoSuchOp, req.Op)}
+}
+
+func (h *Holder) snapshot() State {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.state
+	s.Pending = slices.Clone(h.state.Pending)
+	s.Queue = slices.Clone(h.state.Queue)
+	s.Models = slices.Clone(h.state.Models)
+	s.Modes = slices.Clone(h.state.Modes)
+	s.ConfigOptions = slices.Clone(h.state.ConfigOptions)
+	s.Commands = slices.Clone(h.state.Commands)
+	if h.state.Context != nil {
+		c := *h.state.Context
+		s.Context = &c
+	}
+	if h.state.Ask != nil {
+		a := *h.state.Ask
+		a.Questions = slices.Clone(h.state.Ask.Questions)
+		s.Ask = &a
+	}
+	if h.state.LimitHit != nil {
+		t := *h.state.LimitHit
+		s.LimitHit = &t
+	}
+	if h.state.Compacting != nil {
+		t := *h.state.Compacting
+		s.Compacting = &t
+	}
+	waiting := make([]string, 0, len(s.Pending)+1)
+	uses := make([]string, 0, len(s.Pending)+1)
+	if s.Ask != nil {
+		waiting = append(waiting, "AskUserQuestion")
+		uses = append(uses, s.Ask.ToolUseID)
+	}
+	for _, p := range s.Pending {
+		waiting = append(waiting, p.Tool)
+		uses = append(uses, p.ToolUseID)
+	}
+	queued := make([]stream.QueueRef, 0, len(s.Queue))
+	for _, q := range s.Queue {
+		queued = append(queued, stream.QueueRef{
+			MessageID:   q.UUID,
+			Fingerprint: stream.Fingerprint(q.Text),
+			Since:       q.Since,
+		})
+	}
+	s.Waiting = waiting
+	s.WaitingUses = uses
+	s.QueueCount(len(s.Queue))
+	s.Queued = queued
+	return s
+}
+
+// QueueCount sets the numeric queue count on Summary without clashing with
+// State.Queue slice field.
+func (s *State) QueueCount(n int) { s.Summary.Queue = n }
+
+// ------------------------------------------------------------ state file and shutdown
+
+func (h *Holder) saveSummary() {
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	if h.finished || h.statePath == "" {
+		return
+	}
+	s := h.snapshot()
+	sum := s.Summary
+	sum.Updated = time.Now()
+
+	body, err := json.Marshal(sum)
+	if err != nil {
+		return
+	}
+	tmp := h.statePath + ".tmp"
+	if os.WriteFile(tmp, body, 0o600) == nil {
+		_ = os.Rename(tmp, h.statePath)
+	}
+}
+
+func (h *Holder) shutdown(exit <-chan error) {
+	h.mu.Lock()
+	h.closing = true
+	busy := h.runningPrompt
+	sid := h.state.SessionID
+	h.mu.Unlock()
+
+	if busy && sid != "" {
+		_ = h.client.Cancel(sid)
+	}
+	if sid != "" {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = h.client.CloseSession(closeCtx, sid)
+		cancel()
+	}
+	h.stopChild(exit)
+}
+
+func (h *Holder) stopChild(exit <-chan error) {
+	if h.client != nil {
+		_ = h.client.Close()
+	}
+	select {
+	case err := <-exit:
+		h.exited(err)
+	case <-time.After(closeWait):
+		_ = h.cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case err := <-exit:
+			h.exited(err)
+		case <-time.After(5 * time.Second):
+			_ = h.cmd.Process.Kill()
+			h.exited(<-exit)
+		}
+	}
+}
+
+func (h *Holder) exited(err error) {
+	code := 0
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		code = exitErr.ExitCode()
+	}
+	h.logf("agy acp ended, exit %d", code)
+	failed := code != 0 && time.Since(h.state.Started) < startGrace && !h.isClosing()
+	h.clean = !failed
+	if failed {
+		if said := strings.TrimSpace(h.stderr.String()); said != "" {
+			h.logf("what it said on the way out:\n%s", said)
+		}
+	}
+}
+
+func (h *Holder) isClosing() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.closing
+}
+
+func (h *Holder) cleanup(ln net.Listener) {
+	h.saveMu.Lock()
+	h.finished = true
+	h.saveMu.Unlock()
+	_ = ln.Close()
+	sid := h.sessionID()
+	if sid != "" {
+		_ = os.Remove(stream.SocketPath(sid))
+	}
+	if h.statePath != "" {
+		_ = os.Remove(h.statePath)
+	}
+	if h.log != nil {
+		_ = h.log.Close()
+	}
+	if h.clean && sid != "" {
+		_ = os.Remove(stream.LogPath(sid))
+	}
+}
+
+func (h *Holder) logf(format string, args ...any) {
+	if h.log == nil {
+		return
+	}
+	fmt.Fprintf(h.log, "%s %s\n", time.Now().Format(time.RFC3339), fmt.Sprintf(format, args...))
+}
+
+func writeReady(path string, r Ready) {
+	if path == "" {
+		return
+	}
+	body, err := json.Marshal(r)
+	if err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, body, 0o600) == nil {
+		_ = os.Rename(tmp, path)
+	}
+}
+
+type tail struct {
+	mu    sync.Mutex
+	buf   []byte
+	limit int
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.limit; over > 0 {
+		t.buf = t.buf[over:]
+	}
+	return len(p), nil
+}
+
+func (t *tail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}
+
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
