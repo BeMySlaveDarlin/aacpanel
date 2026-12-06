@@ -98,7 +98,7 @@ func claimRecipient(rows []claimSession, name string) (claimSession, error) {
 	if found.SessionID == "" {
 		return found, fmt.Errorf("session %s is not live or sleeping", name)
 	}
-	if found.Outside && found.Agent == schema.AgentCodex {
+	if found.Outside && (found.Agent == schema.AgentCodex || found.Agent == schema.AgentAgy) {
 		return found, fmt.Errorf("session %s is outside the panel", name)
 	}
 	return found, nil
@@ -130,7 +130,7 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 		return
 	}
 	sender, ok := s.host.LiveSessionOf(from)
-	if !ok || sender.Name == "" || (sender.Outside && sender.Agent == schema.AgentCodex) {
+	if !ok || sender.Name == "" || (sender.Outside && (sender.Agent == schema.AgentCodex || sender.Agent == schema.AgentAgy)) {
 		http.Error(w, "the claim has no live sender", http.StatusConflict)
 		return
 	}

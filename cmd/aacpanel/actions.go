@@ -16,6 +16,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/auth"
 	"aacpanel/internal/chat"
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/host"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/session"
@@ -46,20 +47,28 @@ func (s *Server) apiRunAction(term bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { s.runAction(w, r, term) }
 }
 
-// codexOutOfReach refuses an action aimed at a codex the panel found by its
-// process alone — a run of codex exec no live session started, a codex in a
-// terminal of its own: no daemon the panel is a client of holds its thread,
-// and the executor knows no session by its name. Empty for any other target.
-func (s *Server) codexOutOfReach(target string) string {
+// agentOutOfReach refuses an action aimed at a codex or Gemini session the
+// panel found by its process alone — outside any daemon or holder the panel
+// controls: the panel reads its conversation and cannot act on it. Empty for
+// any other target.
+func (s *Server) agentOutOfReach(target string) string {
 	if s.host == nil || target == "" {
 		return ""
 	}
 	live, ok := s.host.LiveSession(target)
-	if !ok || live.Agent != schema.AgentCodex || !live.Outside {
+	if !ok || !live.Outside {
 		return ""
 	}
-	return fmt.Sprintf("%s is a codex running on its own, with no daemon the panel is a client of: "+
-		"the panel reads its conversation and cannot act on it", target)
+	switch live.Agent {
+	case schema.AgentCodex:
+		return fmt.Sprintf("%s is a codex running on its own, with no daemon the panel is a client of: "+
+			"the panel reads its conversation and cannot act on it", target)
+	case schema.AgentAgy:
+		return fmt.Sprintf("%s is a Gemini session running outside the panel, with no holder the panel controls: "+
+			"the panel reads its conversation and cannot act on it", target)
+	default:
+		return ""
+	}
 }
 
 func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
@@ -208,17 +217,18 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			req.Conversation = req.Caller
 		}
 	}
-	if why := s.codexOutOfReach(req.Target); why != "" && !req.Sleeping {
+	if why := s.agentOutOfReach(req.Target); why != "" && !req.Sleeping {
 		http.Error(w, why, http.StatusConflict)
 		return
 	}
 
 	var cwd, ranAs, parentNote string
-	var recorded int
+	var recorded, agyProjectID int
 	// A thread of codex is resumed in the daemon of its home, which knows where
 	// it ran. A former project directory supplies only a replacement cwd;
 	// the thread keeps its own launch settings and the contour of its home.
 	codexResume := req.Kind == action.SessionResume && body.Params["agent"] == action.ResumeCodex
+	agyResume := req.Kind == action.SessionResume && body.Params["agent"] == action.ResumeAgy
 	if codexResume {
 		if err := s.serves(schema.AgentCodex); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -242,13 +252,121 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			return
 		}
 		req.Parent, parentNote = parent, why
+	} else if agyResume {
+		if err := s.serves(schema.AgentAgy); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		req.Agent = action.ResumeAgy
+		req.Resume, _ = body.Params["session"].(string)
+		req.Resume = strings.TrimSpace(req.Resume)
+		if req.Resume == "" {
+			http.Error(w, "resuming a session without a conversation id", http.StatusBadRequest)
+			return
+		}
+		if s.host != nil {
+			if live, ok := s.host.LiveSessionOf(req.Resume); ok {
+				http.Error(w, fmt.Sprintf("conversation %s runs in live session %s: write to that session instead of "+
+					"resuming it", req.Resume, live.Name), http.StatusConflict)
+				return
+			}
+		}
+		reqContour, _ := body.Params["contour"].(string)
+		var accountName string
+		if raw, present := body.Params["account"]; present && raw != nil {
+			var ok bool
+			accountName, ok = raw.(string)
+			if !ok || strings.TrimSpace(accountName) == "" {
+				http.Error(w, "account must name an agy account of the contour", http.StatusBadRequest)
+				return
+			}
+			accountName = strings.TrimSpace(accountName)
+		}
+		dir, err := openDir(req.Kind, body.Params)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		parent, err := parentFromParams(req.Kind, body.Params)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		name, err := resumeName(req.Kind, body.Params)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		givenRole, err := roleFromParams(req.Kind, body.Params)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var waking *store.LivingSession
+		if saved, ok := r.Context().Value(sleepResumeKey{}).(store.LivingSession); ok {
+			waking = &saved
+		}
+		found, err := s.agyResumeProject(r.Context(), req.Resume, reqContour, accountName, dir, waking)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, errResumeUnavailable) {
+				status = http.StatusServiceUnavailable
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+		req.Contour, req.ResumeAt = found.contour, found.at
+		req.Project, req.Account, agyProjectID = found.want, found.account, found.projectID
+		target := name
+		if target == "" {
+			target = found.name
+		}
+		if target == "" && req.Project != nil {
+			target = req.Project.Session
+		}
+		if target == "" {
+			target = body.Target
+		}
+		if target != "" {
+			req.Target, body.Target = target, target
+		}
+		if req.Project != nil && req.Target != "" {
+			req.Project.Session = req.Target
+		}
+		opener := parent
+		if parent == "" {
+			parent, parentNote, err = s.archivedParent(r.Context(), req.Resume)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+		}
+		if parent != "" && waking == nil {
+			parent = s.openedUnder(r.Context(), parent)
+		}
+		if req.Project != nil {
+			if parent != "" {
+				req.Project.Parent = parent
+			}
+			if givenRole != nil {
+				req.Project.Role = &action.OpenRole{Text: *givenRole, Opener: opener}
+			}
+		} else {
+			if givenRole != nil {
+				http.Error(w, "a role is given only to a session of a project of the map: the panel knows no account "+
+					"to keep it under for a session the map does not hold", http.StatusBadRequest)
+				return
+			}
+			req.Parent = parent
+		}
 	} else if req.Kind == action.SessionResume {
 		// Any other conversation a resume goes on is claude's, whatever the
 		// project starts now: an agent named for it is refused before the
 		// archive is asked, rather than dropped without a word.
 		if _, named := body.Params["agent"]; named {
-			http.Error(w, "a resume goes on with a conversation of claude, or with a thread of codex as agent "+
-				action.ResumeCodex+": no other agent", http.StatusBadRequest)
+			http.Error(w, "a resume goes on with a conversation of claude, with a thread of codex as agent "+
+				action.ResumeCodex+", or with a Gemini conversation as agent "+action.ResumeAgy+": no other agent",
+				http.StatusBadRequest)
 			return
 		}
 		sessionID, dir, archived, project, err := s.resumeTarget(r, body.Target, body.Params)
@@ -277,6 +395,28 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		}
 		if req.Account != nil {
 			params["account"] = req.Account.Name
+		}
+	}
+	if agyResume {
+		params = map[string]any{"agent": req.Agent, "contour": req.Contour, "session": req.Resume}
+		if req.Project != nil {
+			params["project"], params["path"] = agyProjectID, req.Project.Path
+			if req.Project.Parent != "" {
+				params["parent"] = req.Project.Parent
+			}
+			if req.Project.Role != nil {
+				params["role"] = req.Project.Role.Text
+			}
+			if req.Project.Account != nil {
+				params["account"] = req.Project.Account.Name
+			}
+		} else {
+			if req.Parent != "" {
+				params["parent"] = req.Parent
+			}
+			if req.Account != nil {
+				params["account"] = req.Account.Name
+			}
 		}
 	}
 	if req.Kind == action.SessionAnswer {
@@ -585,7 +725,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	// opened is the project of the map a session.open or a session.resume
 	// starts in, which an automatic resume lays the kept account over.
 	var opened mapProject
-	if codexResume {
+	if codexResume || agyResume {
 		contour = req.Contour
 	} else if req.Kind == action.SessionOpen || req.Kind == action.SessionResume {
 		agent, err := agentFromParams(body.Params)
@@ -721,6 +861,10 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			http.Error(w, "codex starts only in a project of the map: its daemon is the one of the project's contour, "+
 				"and a session the map does not hold has no contour to take it from", http.StatusBadRequest)
 			return
+		} else if agent == schema.AgentAgy {
+			http.Error(w, "Gemini starts only in a project of the map: its home is the one of the project's contour, "+
+				"and a session the map does not hold has no contour to take it from", http.StatusBadRequest)
+			return
 		} else if givenRole != nil {
 			http.Error(w, "a role is given only to a session of a project of the map: the panel knows no account "+
 				"to keep it under for a session the map does not hold", http.StatusBadRequest)
@@ -845,31 +989,36 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 
 	deviceName := s.deviceName(r)
 	if saved, ok := r.Context().Value(sleepResumeKey{}).(store.LivingSession); ok && req.Kind == action.SessionResume && req.Project != nil {
-		launch := map[string]any{}
-		if err := json.Unmarshal(req.Project.Launch, &launch); err != nil {
-			historyError(w, err)
-			return
+		if saved.Agent != schema.AgentAgy {
+			launch := map[string]any{}
+			if err := json.Unmarshal(req.Project.Launch, &launch); err != nil {
+				historyError(w, err)
+				return
+			}
+			transport := saved.Transport
+			if transport == "" {
+				transport = schema.TransportTmux
+			}
+			launch["transport"], launch["agent"] = transport, schema.AgentClaude
+			raw, err := json.Marshal(launch)
+			if err != nil {
+				historyError(w, err)
+				return
+			}
+			req.Project.Launch = raw
 		}
-		transport := saved.Transport
-		if transport == "" {
-			transport = schema.TransportTmux
+		if saved.CWD != "" {
+			req.Project.Path = saved.CWD
 		}
-		launch["transport"], launch["agent"] = transport, schema.AgentClaude
-		raw, err := json.Marshal(launch)
-		if err != nil {
-			historyError(w, err)
-			return
-		}
-		req.Project.Launch = raw
-		req.Project.Path = saved.CWD
 		wokenOn(req.Project, saved.ConfigDir, opened.profile)
 		req.Project.OpenedBy = saved.OpenedBy
 		if saved.OpenedBy != "" {
 			params["openedBy"] = saved.OpenedBy
 		}
 	}
-	// An automatic resume of claude leaves out the map's opening message; a
-	// thread of codex goes on in its daemon with no message of the panel's.
+	// An automatic resume of claude or Gemini leaves out the map's opening
+	// message; a thread of codex goes on in its daemon with no message of the
+	// panel's.
 	if automatic, _ := r.Context().Value(automaticActionKey{}).(string); automatic != "" && req.Kind == action.SessionResume && req.Agent != action.ResumeCodex {
 		req.Silent = true
 		if params == nil {
@@ -879,22 +1028,25 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		// A wake or a revive brings back the session the name held, with
 		// the start it was given. A wake goes on the home it ran on, which
 		// wokenOn named: only the launch of the start is laid over it.
-		if _, waking := r.Context().Value(sleepResumeKey{}).(store.LivingSession); waking && req.Project != nil {
-			start, err := s.keptStart(r.Context(), req.Target)
-			if err == nil {
-				req.Project.Launch, err = withStart(req.Project.Launch, start)
+		// Gemini does not store starts in Claude's session_starts table.
+		if req.Agent != action.ResumeAgy {
+			if _, waking := r.Context().Value(sleepResumeKey{}).(store.LivingSession); waking && req.Project != nil {
+				start, err := s.keptStart(r.Context(), req.Target)
+				if err == nil {
+					req.Project.Launch, err = withStart(req.Project.Launch, start)
+				}
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusServiceUnavailable)
+					return
+				}
+			} else if req.Project != nil {
+				gone, err := s.startOver(r.Context(), req.Target, req.Project, opened)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusServiceUnavailable)
+					return
+				}
+				noteGone(params, gone)
 			}
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusServiceUnavailable)
-				return
-			}
-		} else if req.Project != nil {
-			gone, err := s.startOver(r.Context(), req.Target, req.Project, opened)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusServiceUnavailable)
-				return
-			}
-			noteGone(params, gone)
 		}
 	}
 
@@ -1142,10 +1294,33 @@ func (s *Server) apiSessionModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out["state"], out["session"] = "ok", models
-	if models.Agent == schema.AgentCodex {
+	if models.Agent == schema.AgentCodex || models.Agent == schema.AgentAgy {
 		delete(out, "catalog")
 	}
 	writeJSON(w, out)
+}
+
+// apiAgyModels says what Gemini offers to pick from: the filtered Gemini and
+// Orchestrator models the host's agy lists, with the efforts each takes.
+func (s *Server) apiAgyModels(w http.ResponseWriter, r *http.Request) {
+	if s.exec == nil {
+		writeJSON(w, map[string]any{"state": "unknown", "reason": "the executor is not configured"})
+		return
+	}
+	models, err := s.exec.AgyModels(r.Context())
+	if err != nil {
+		writeJSON(w, map[string]any{"state": "unknown", "reason": err.Error()})
+		return
+	}
+	if models == nil {
+		models = []action.CodexModel{}
+	}
+	for i := range models {
+		if models[i].Efforts == nil {
+			models[i].Efforts = []string{}
+		}
+	}
+	writeJSON(w, map[string]any{"state": "ok", "models": models})
 }
 
 // apiCodexModels says what codex offers to pick from: the models the daemon
@@ -1474,6 +1649,9 @@ func (s *Server) switchPlan(ctx context.Context, name string) (switchWay, error)
 		return switchWay{}, fmt.Errorf("session %q was started outside the panel: it lives on no stream and in "+
 			"no tmux the panel reaches, so there is no side to move it from", name)
 	}
+	if live.Agent == schema.AgentAgy {
+		return switchWay{}, fmt.Errorf("session %q is a Gemini session: it lives in the panel and cannot move to a terminal yet", name)
+	}
 	want, found, err := s.launchProject(ctx, nil, live.CWD, "")
 	if err != nil {
 		return switchWay{}, err
@@ -1608,6 +1786,11 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 	}
 	if ok && live.Agent == schema.AgentCodex {
 		way.Agent = schema.AgentCodex
+	} else if ok && live.Agent == schema.AgentAgy {
+		if err := s.serves(schema.AgentAgy); err != nil {
+			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
+		}
+		way.Agent = action.ResumeAgy
 	}
 	if resume {
 		if !ok || live.SessionID == "" {
@@ -1622,14 +1805,28 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 	if err != nil || want == nil {
 		return way, err
 	}
-	if way.Agent != schema.AgentCodex {
-		if err := restartsClaude(found.project.Name, want.Launch); err != nil {
-			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
-		}
-	} else {
+	switch way.Agent {
+	case schema.AgentCodex:
 		// A codex thread is replaced in the daemon that holds it, whatever
 		// the account its project is bound to now: no home is picked.
 		want.Account, want.ConfigDir = nil, found.profile.ConfigDir
+	case action.ResumeAgy:
+		if err := s.asAgy(ctx, want, found); err != nil {
+			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
+		}
+		if resume && live.AgyHome != "" {
+			// Continuing an agy conversation must stay in the account home that
+			// holds its SQLite database, as agy accounts do not share transcripts.
+			if c, a, n, parsed := contourhome.Parse(live.AgyHome); parsed && a == schema.AgentAgy && c == found.profile.Name {
+				if acc, exists := findAgyAccount([]store.Profile{found.profile}, c, n); exists {
+					want.Account, want.ConfigDir, want.Contour = startRef(c, acc), "", ""
+				}
+			}
+		}
+	default:
+		if err := restartsClaude(found.project.Name, want.Launch); err != nil {
+			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
+		}
 	}
 	want.Session, want.Parent = way.Name, live.OpenedBy()
 	launch, err := restartLaunch(want.Launch)
@@ -1648,10 +1845,14 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 		}
 	}
 	want.Launch = launch
-	if way.Agent != schema.AgentCodex {
+	if way.Agent == "" {
 		if way.AccountGone, err = s.startOver(ctx, way.Name, want, found); err != nil {
 			return restartWay{}, fmt.Errorf("session %s cannot be restarted with its start: %w", way.Name, err)
 		}
+		if err := homeless(want, found); err != nil {
+			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
+		}
+	} else if way.Agent == action.ResumeAgy {
 		if err := homeless(want, found); err != nil {
 			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
 		}
@@ -1722,6 +1923,20 @@ func (s *Server) asClaude(ctx context.Context, want *action.Project, found mapPr
 	}
 	want.Launch = launch
 	return s.startOn(ctx, want, found, schema.AgentClaude)
+}
+
+// asAgy puts a session that is Gemini's whatever its project starts now —
+// a live agy session restarted or recovered — on agy's home: the bound agy
+// account, or the personal contour alone.
+func (s *Server) asAgy(ctx context.Context, want *action.Project, found mapProject) error {
+	if action.LaunchAgent(want.Launch) != schema.AgentAgy {
+		launch, err := withAgent(want.Launch, schema.AgentAgy)
+		if err != nil {
+			return err
+		}
+		want.Launch = launch
+	}
+	return s.startOn(ctx, want, found, schema.AgentAgy)
 }
 
 // withAgent lays the agent a New asked for over the effective launch of its

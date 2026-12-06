@@ -19,3 +19,14 @@ func TestLiveCodexSessionIsFoundByTitleAndStableAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveAgySessionIsFoundByTitleAndReadsAgyHome(t *testing.T) {
+	const home = "/home/u/.aacpanel/contours/work/agy/accounts/g1"
+	r := readerWith(t, `{"sessions":[{"session":"agy-00000001","sessionId":"conv-one","agent":"agy","title":"planner","agyHome":"`+home+`"}]}`)
+	for _, name := range []string{"planner", "agy-00000001"} {
+		got, ok := r.LiveSession(name)
+		if !ok || got.SessionID != "conv-one" || got.Name != "agy-00000001" || got.AgyHome != home {
+			t.Errorf("%s resolved to %+v, %t", name, got, ok)
+		}
+	}
+}

@@ -103,7 +103,8 @@ func sessionsGuarded(payload []byte, list []store.Profile) []byte {
 	}
 	marked := false
 	for _, row := range snapshot.Sessions {
-		if textField(row, "agent") == schema.AgentCodex && textField(row, "transport") == schema.TransportTmux {
+		agent := textField(row, "agent")
+		if (agent == schema.AgentCodex || agent == schema.AgentAgy) && textField(row, "transport") == schema.TransportTmux {
 			continue
 		}
 		guard, ok := guards.Closest(body, textField(row, "cwd"))

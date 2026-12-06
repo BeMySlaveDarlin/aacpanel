@@ -325,11 +325,13 @@ func TestNewRefusesAnAgentItCannotStart(t *testing.T) {
 
 	for name, c := range map[string]struct{ body, says string }{
 		"a word that is no agent": {`{"kind":"session.open","target":"lab","params":{"agent":"gemini"}}`,
-			"did not arrive as claude or codex"},
+			"did not arrive as claude, codex or agy"},
 		"an agent that is no word": {`{"kind":"session.open","target":"lab","params":{"agent":7}}`,
-			"did not arrive as claude or codex"},
+			"did not arrive as claude, codex or agy"},
 		"codex off the map": {`{"kind":"session.open","target":"lab","params":{"agent":"codex"}}`,
 			"codex starts only in a project of the map"},
+		"agy off the map": {`{"kind":"session.open","target":"lab","params":{"agent":"agy"}}`,
+			"Gemini starts only in a project of the map"},
 		"a resume with an agent": {`{"kind":"session.resume","target":"lab","params":{"agent":"claude"}}`,
 			"no other agent"},
 		"a resume of codex without its contour": {`{"kind":"session.resume","target":"lab","params":{"agent":"codex",` +

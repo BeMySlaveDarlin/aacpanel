@@ -53,6 +53,13 @@ func helperStart(p *action.Project, params, journal map[string]any) error {
 		p.Codex = start
 		return nil
 	}
+	if agent == schema.AgentAgy {
+		if err := schema.CheckAgyStart(*start); err != nil {
+			return err
+		}
+		p.Codex = start
+		return nil
+	}
 	if err := schema.CheckClaudeStart(*start); err != nil {
 		return err
 	}
@@ -141,13 +148,13 @@ func (s *Server) keepStart(ctx context.Context, req action.Request, resp action.
 	switch {
 	case s.db == nil:
 		return nil
-	case req.Kind == action.SessionResume && (automatic || req.Agent == action.ResumeCodex):
+	case req.Kind == action.SessionResume && (automatic || req.Agent == action.ResumeCodex || req.Agent == action.ResumeAgy):
 		return nil
 	case req.Kind != action.SessionOpen && req.Kind != action.SessionResume:
 		return nil
 	}
 	if req.Project != nil {
-		if agent, err := launchAgent(req.Project.Launch); err != nil || agent == schema.AgentCodex {
+		if agent, err := launchAgent(req.Project.Launch); err != nil || agent == schema.AgentCodex || agent == schema.AgentAgy {
 			return err
 		}
 	}

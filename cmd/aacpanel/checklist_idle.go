@@ -53,7 +53,7 @@ func checklistChildWorking(children []action.ChildSession, rows []idleChecklistR
 		for _, row := range rows {
 			if (row.OpenedKey != "" && row.OpenedKey == child.Key) ||
 				(row.OpenedKey == "" && child.Conversation != "" && row.SessionID == child.Conversation) ||
-				(row.Agent == schema.AgentCodex && row.SessionID == child.Key) {
+				((row.Agent == schema.AgentCodex || row.Agent == schema.AgentAgy) && row.SessionID == child.Key) {
 				if row.working() {
 					return true
 				}

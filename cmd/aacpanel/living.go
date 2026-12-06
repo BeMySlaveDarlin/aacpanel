@@ -74,14 +74,19 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 		if row.SessionID == "" {
 			continue
 		}
-		if id := ids.accountOf(row.ConfigDir); id != 0 {
+		agent := row.Agent
+		if agent == "" {
+			agent = schema.AgentClaude
+		}
+		ranOn := row.ConfigDir
+		if agent == schema.AgentAgy && row.AgyHome != "" {
+			ranOn = row.AgyHome
+		}
+		if id := ids.accountOf(ranOn); id != 0 {
 			onAccounts = append(onAccounts, store.AccountSeen{Conversation: row.SessionID, Session: row.Name, AccountID: id})
 		}
 		item := store.LivingSession{Conversation: row.SessionID, Session: row.Name, CWD: row.CWD, Contour: row.Profile,
-			ConfigDir: row.ConfigDir, Transport: row.Transport, Agent: row.Agent, Outside: row.Outside}
-		if item.Agent == "" {
-			item.Agent = schema.AgentClaude
-		}
+			ConfigDir: ranOn, Transport: row.Transport, Agent: agent, Outside: row.Outside}
 		if row.Parent != nil {
 			item.Parent = row.Parent.Session
 			item.ParentConversation = parents[item.Parent]
@@ -94,7 +99,7 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 		}
 		if found, ok := projectAt(profiles, row.CWD, s.worktrees(), s.db.ProjectRoots()); ok {
 			item.ProjectID, item.Project = found.project.ID, found.project.Name
-			item.ConfigDir = keptOn(row.ConfigDir, found.profile)
+			item.ConfigDir = keptOnFor(item.Agent, ranOn, found.profile)
 			// A thread of codex keeps the contour its codex home is named by:
 			// the executor finds the daemon that resumes it by that name.
 			if item.Agent != schema.AgentCodex {

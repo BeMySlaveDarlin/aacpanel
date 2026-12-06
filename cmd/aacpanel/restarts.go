@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/contours"
 	"aacpanel/internal/guards"
 	"aacpanel/internal/host"
 	"aacpanel/internal/notify"
@@ -103,9 +104,29 @@ type restartSession struct {
 	LimitKnown    *bool           `json:"limitKnown"`
 	Work          json.RawMessage `json:"work"`
 	Pause         *pauseAlarm     `json:"pauseAlarm"`
-	LimitHit      *struct {
+	LimitHit      *limitHit       `json:"limitHit"`
+}
+
+// limitHit accepts both Claude's {"at": "..."} object and Gemini's (agy) plain
+// RFC3339 timestamp string so neither format breaks restartCensus decoding.
+type limitHit struct {
+	At string `json:"at"`
+}
+
+func (l *limitHit) UnmarshalJSON(data []byte) error {
+	var stamp string
+	if err := json.Unmarshal(data, &stamp); err == nil {
+		l.At = stamp
+		return nil
+	}
+	var obj struct {
 		At string `json:"at"`
-	} `json:"limitHit"`
+	}
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return err
+	}
+	l.At = obj.At
+	return nil
 }
 
 // refusedSince tells whether the subscription refused the session's last
@@ -373,7 +394,8 @@ func (s *Server) restartGuard(ctx context.Context, row restartSession, list []st
 	if _, paused := pauseConversation(pauses, row.SessionID); paused {
 		return action.Guard{}, false, nil
 	}
-	if row.Outside || row.Transport == "bg" || row.SessionID == "" || row.Pause != nil || (row.Agent == schema.AgentCodex && row.Transport == "tmux") {
+	if row.Outside || row.Transport == "bg" || row.SessionID == "" || row.Pause != nil ||
+		((row.Agent == schema.AgentCodex || row.Agent == schema.AgentAgy) && row.Transport == "tmux") {
 		return action.Guard{}, false, nil
 	}
 	found, ok := projectAt(list, row.CWD, s.worktreesFor(ctx, list, row.CWD, s.worktrees()), s.db.ProjectRoots())
@@ -385,7 +407,18 @@ func (s *Server) restartGuard(ctx context.Context, row restartSession, list []st
 		return action.Guard{}, false, err
 	}
 	values, ok := launchOf(launch)
-	if !ok || (row.Agent != schema.AgentCodex && values["agent"] == schema.AgentCodex) {
+	if !ok {
+		return action.Guard{}, false, nil
+	}
+	if row.Agent == schema.AgentAgy {
+		if values["panelTools"] == false || s.serves(schema.AgentAgy) != nil {
+			return action.Guard{}, false, nil
+		}
+		if found.profile.Name != contours.Personal && found.boundAgent(schema.AgentAgy) == 0 {
+			return action.Guard{}, false, nil
+		}
+	}
+	if row.Agent == "" && (values["agent"] == schema.AgentCodex || values["agent"] == schema.AgentAgy) {
 		return action.Guard{}, false, nil
 	}
 	return guardOf(found.project.Path, schema.Effective(nil, values, nil, nil)), true, nil
@@ -496,7 +529,7 @@ func (s *Server) restartAction(ctx context.Context, c store.RestartCycle, step r
 		if err == nil && plan.Project == nil {
 			err = errors.New("the automatic restart no longer has a project")
 		}
-		req.Project, req.Conversation, req.AutoRestart, req.Anyway = plan.Project, c.Conversation, true, step.Anyway
+		req.Project, req.Conversation, req.Agent, req.AutoRestart, req.Anyway = plan.Project, c.Conversation, plan.Agent, true, step.Anyway
 	}
 	_, err = s.restartDelivery(ctx, req, params, err)
 	return err

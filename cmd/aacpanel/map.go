@@ -34,8 +34,8 @@ type projectNode struct {
 	// Own is what the project sets otherwise than its contour would: the
 	// row of a project shows these and nothing it merely inherits.
 	Own []schema.Value `json:"own,omitempty"`
-	// Agent is what New of the project starts, claude or codex, said in
-	// full: the sheet of New offers it first and the other one beside it.
+	// Agent is what New of the project starts, claude, codex or agy, said in
+	// full: the sheet of New offers it first and the others beside it.
 	Agent string `json:"agent"`
 	// CodexOff says why codex cannot start in the project though its contour
 	// has a codex home: see codexOff. The sheet of New offers codex switched
@@ -46,6 +46,10 @@ type projectNode struct {
 	// project, as homeless would refuse it. The sheet of New offers claude
 	// switched off with it, as it does codex with CodexOff.
 	ClaudeOff string `json:"claudeOff,omitempty"`
+	// AgyOff says why agy cannot start in the project: its contour is a working
+	// contour and no agy account is bound to the project, as homeless would
+	// refuse it.
+	AgyOff string `json:"agyOff,omitempty"`
 	// Bound is the id of the account each agent of the project starts on by
 	// the binding — the project's own, else its group's, else its contour's —
 	// as startOn finds it. The sheet of New offers the accounts of the agent
@@ -287,6 +291,7 @@ func profileMap(list []store.Profile, home string) []profileNode {
 					Agent:         agentOf(p.Effective),
 					CodexOff:      codexOff(profile, group, p),
 					ClaudeOff:     claudeOff(profile, group, p),
+					AgyOff:        agyOff(profile, group, p),
 					Bound:         boundOf(profile, group, p),
 				})
 			}
@@ -310,10 +315,10 @@ func profileMap(list []store.Profile, home string) []profileNode {
 }
 
 // boundOf is the account each agent of a project starts on by the bindings
-// of the map, nil where none is bound to either.
+// of the map, nil where none is bound to any of them.
 func boundOf(profile store.Profile, group store.ProfileGroup, p store.ProfileProject) map[string]int {
 	var out map[string]int
-	for _, agent := range []string{schema.AgentClaude, schema.AgentCodex} {
+	for _, agent := range []string{schema.AgentClaude, schema.AgentCodex, schema.AgentAgy} {
 		for _, bound := range []map[string]int{p.Bindings, group.Bindings, profile.Bindings} {
 			if id := bound[agent]; id != 0 {
 				if out == nil {
@@ -325,6 +330,18 @@ func boundOf(profile store.Profile, group store.ProfileGroup, p store.ProfilePro
 		}
 	}
 	return out
+}
+
+// agyOff says why an agy start of the project would be refused: the contour is
+// a working contour and no agy account of it is bound to the project, by
+// itself, its group or its contour — the reason homeless gives. Empty for the
+// personal contour or where an agy account is bound.
+func agyOff(profile store.Profile, group store.ProfileGroup, p store.ProfileProject) string {
+	if profile.Name == contours.Personal || boundOf(profile, group, p)[schema.AgentAgy] != 0 {
+		return ""
+	}
+	return fmt.Sprintf("contour %s has no %s account bound to the project — add one to the contour and bind it",
+		profile.Name, schema.AgentAgy)
 }
 
 // claudeOff says why a claude start of the project would be refused: the
@@ -359,12 +376,18 @@ func codexOff(profile store.Profile, group store.ProfileGroup, p store.ProfilePr
 		"the contour — bind one", profile.Name)
 }
 
-// agentOf is the agent the effective values of a project start: codex where
-// they say so, and claude for anything else, as the executor reads the launch.
+// agentOf is the agent the effective values of a project start: codex or agy
+// where they say so, and claude for anything else, as the executor reads the
+// launch.
 func agentOf(values []schema.Value) string {
 	for _, v := range values {
-		if v.Key == "agent" && v.Value == schema.AgentCodex {
-			return schema.AgentCodex
+		if v.Key == "agent" {
+			if v.Value == schema.AgentCodex {
+				return schema.AgentCodex
+			}
+			if v.Value == schema.AgentAgy {
+				return schema.AgentAgy
+			}
 		}
 	}
 	return schema.AgentClaude
@@ -397,6 +420,15 @@ func (m mapProject) groupLaunch() json.RawMessage {
 		}
 	}
 	return nil
+}
+
+func (m mapProject) boundAgent(agent string) int {
+	for _, g := range m.profile.Groups {
+		if g.ID == m.project.GroupID || (m.project.GroupID == 0 && g.Name == m.group) {
+			return boundOf(m.profile, g, m.project)[agent]
+		}
+	}
+	return boundOf(m.profile, store.ProfileGroup{}, m.project)[agent]
 }
 
 // launchProject finds the project of the map a session is opened or resumed
@@ -569,6 +601,13 @@ func (s *Server) startOn(ctx context.Context, want *action.Project, found mapPro
 		want.Account, want.ConfigDir = startRef(found.profile.Name, a), ""
 		return nil
 	}
+	if agent == schema.AgentAgy {
+		// An agy session never inherits Claude's configDir; only the personal
+		// contour resolves by contour name, while homeless refuses working
+		// contours that lack a bound agy account.
+		want.ConfigDir, want.Contour = "", found.profile.Name
+		return nil
+	}
 	if cleanDir(found.profile.ConfigDir) == "" {
 		want.Contour = found.profile.Name
 	}
@@ -598,10 +637,20 @@ func startRef(contour string, a store.Account) *action.AccountRef {
 // thread restarted in the daemon that holds it, a background session adopted
 // on the home it runs on — nor is a look at a project's launch.
 func homeless(want *action.Project, found mapProject) error {
-	if want == nil || want.Account != nil || want.ConfigDir != "" || cleanDir(found.profile.ConfigDir) != "" {
+	if want == nil || want.Account != nil {
 		return nil
 	}
 	agent := action.LaunchAgent(want.Launch)
+	if agent == schema.AgentAgy {
+		if found.profile.Name == contours.Personal {
+			return nil
+		}
+		return fmt.Errorf("project %q cannot be opened: contour %s has no %s account bound to the project — "+
+			"add one to the contour and bind it", found.project.Name, found.profile.Name, agent)
+	}
+	if want.ConfigDir != "" || cleanDir(found.profile.ConfigDir) != "" {
+		return nil
+	}
 	if agent == schema.AgentCodex && want.Contour != "" {
 		return nil
 	}
@@ -644,10 +693,16 @@ func startOf(agent string, want *action.Project) string {
 // panel binds none while the host keeps that directory as its own, so a bound
 // one says the home moved into the panel's root, and what stayed in its old
 // place is a link to the home of an account. Started on the link, the session
-// would run outside the binding, on whatever sign-in a wrapper picks there.
+// would run outside the binding, on whatever sign-in a wrapper picks there. A
+// personal agy session keeps its contour name and leaves ConfigDir empty so
+// the executor resolves ~/.gemini.
 func wokenOn(want *action.Project, ranOn string, profile store.Profile) {
-	if contour, agent, name, ok := contourhome.Parse(ranOn); ok && agent == schema.AgentClaude {
-		want.Account, want.ConfigDir = &action.AccountRef{Contour: contour, Agent: agent, Name: name}, ""
+	if contour, agent, name, ok := contourhome.Parse(ranOn); ok && (agent == schema.AgentClaude || agent == schema.AgentAgy) {
+		want.Account, want.ConfigDir, want.Contour = &action.AccountRef{Contour: contour, Agent: agent, Name: name}, "", ""
+		return
+	}
+	if action.LaunchAgent(want.Launch) == schema.AgentAgy {
+		want.Account, want.ConfigDir = nil, ""
 		return
 	}
 	if want.Account != nil && cleanDir(ranOn) != "" && cleanDir(ranOn) == cleanDir(profile.ConfigDir) {
@@ -655,6 +710,15 @@ func wokenOn(want *action.Project, ranOn string, profile store.Profile) {
 		return
 	}
 	want.Account, want.ConfigDir = nil, ranOn
+}
+
+// keptOnFor is keptOn generalized across agents: an agy session stores its own
+// agy home rather than falling back to Claude's profile.ConfigDir.
+func keptOnFor(agent, ranOn string, profile store.Profile) string {
+	if agent == schema.AgentAgy {
+		return cleanDir(ranOn)
+	}
+	return keptOn(ranOn, profile)
 }
 
 // keptOn is the config directory the panel keeps a live or sleeping session
@@ -689,16 +753,21 @@ func ofContour(profile store.Profile, ranOn string) bool {
 }
 
 // restartsClaude refuses a restart of a claude session of a project whose
-// agent is codex: a restart starts the session again as the project says, and
-// a codex thread does not take the place of a claude conversation. A
+// agent is codex or agy: a restart starts the session again as the project
+// says, and another agent does not take the place of a claude conversation. A
 // conversation resumed from the archive is not asked: it is claude's whatever
 // the project says now.
 func restartsClaude(project string, launch json.RawMessage) error {
-	if action.LaunchAgent(launch) != schema.AgentCodex {
+	switch action.LaunchAgent(launch) {
+	case schema.AgentCodex:
+		return fmt.Errorf("the agent of project %q is codex, and a codex thread does not take the place of a claude "+
+			"conversation — close this session and start codex with New, or set the project's agent to Claude Code", project)
+	case schema.AgentAgy:
+		return fmt.Errorf("the agent of project %q is agy, and a Gemini session does not take the place of a claude "+
+			"conversation — close this session and start Gemini with New, or set the project's agent to Claude Code", project)
+	default:
 		return nil
 	}
-	return fmt.Errorf("the agent of project %q is codex, and a codex thread does not take the place of a claude "+
-		"conversation — close this session and start codex with New, or set the project's agent to Claude Code", project)
 }
 
 func (s *Server) worktrees() map[string]string {
@@ -920,6 +989,224 @@ func (s *Server) codexResumeProject(ctx context.Context, conversation, contour s
 	return out, nil
 }
 
+// agyResume is what a resume of a Gemini conversation takes from the map: the
+// mapped project (if any), relocated directory, account (when no project is
+// attached, satisfying request validation), session name, and resolved contour.
+type agyResume struct {
+	want      *action.Project
+	projectID int
+	at        *action.ResumeDirectory
+	account   *action.AccountRef
+	name      string
+	contour   string
+}
+
+var errResumeUnavailable = fmt.Errorf("resume metadata unavailable")
+
+func findAgyAccount(list []store.Profile, contour, name string) (store.Account, bool) {
+	for _, p := range list {
+		if p.Name != contour {
+			continue
+		}
+		for _, a := range p.Accounts {
+			if a.Agent == schema.AgentAgy && a.Name == name {
+				return a, true
+			}
+		}
+	}
+	return store.Account{}, false
+}
+
+func (s *Server) agyResumeProject(ctx context.Context, conversation, contour, accountName, dir string, waking *store.LivingSession) (agyResume, error) {
+	var cwd, ranAs, ranOn string
+	var recorded int
+	if waking != nil {
+		cwd, ranAs, ranOn, recorded = waking.CWD, waking.Session, waking.ConfigDir, waking.ProjectID
+		if contour == "" {
+			contour = waking.Contour
+		}
+	}
+
+	var list []store.Profile
+	if s.db != nil {
+		var err error
+		list, err = s.db.Profiles(ctx)
+		if err != nil {
+			return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, err)
+		}
+		if waking == nil {
+			hostID, err := s.db.HostID(ctx, s.hostName)
+			if err != nil {
+				return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, err)
+			}
+			var row *store.LivingSession
+			if pauses, pauseErr := s.sessionPauses(ctx); pauseErr != nil {
+				return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, pauseErr)
+			} else if p, ok := pauseConversation(pauses, conversation); ok {
+				row = &p.LivingSession
+			}
+			if row == nil {
+				living, readErr := s.db.LivingConversation(ctx, hostID, conversation)
+				if readErr != nil {
+					return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, readErr)
+				}
+				row = living
+			}
+			if row != nil {
+				cwd, ranAs, ranOn, recorded = row.CWD, row.Session, row.ConfigDir, row.ProjectID
+				if contour == "" {
+					contour = row.Contour
+				}
+			}
+			if cwd == "" && s.chat != nil && s.chat.Available() {
+				page, readErr := s.chat.Archive(ctx, chat.ArchiveReq{Conversations: []string{conversation}, Limit: 1})
+				if readErr != nil {
+					return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, readErr)
+				}
+				for _, archived := range page.Rows {
+					if archived.SessionID == conversation && archived.Agent == schema.AgentAgy {
+						cwd, ranAs = archived.CWD, archived.Name
+						if contour == "" {
+							contour = archived.Profile
+						}
+					}
+				}
+			}
+			if cwd == "" {
+				at, name, readErr := s.db.SessionResumeAt(ctx, hostID, conversation)
+				if readErr != nil {
+					return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, readErr)
+				}
+				cwd, ranAs = at, name
+			}
+		}
+	}
+
+	var found mapProject
+	var ok bool
+	var relocated *action.ResumeDirectory
+	if s.db != nil {
+		if cwd != "" {
+			found, ok = projectAt(list, cwd, s.worktreesFor(ctx, list, cwd, s.worktrees()), s.db.ProjectRoots())
+		}
+		if dir != "" {
+			_, named, err := s.projectIn(ctx, dir)
+			if err != nil {
+				return agyResume{}, err
+			}
+			if cwd != "" && (!ok || named.project.ID != found.project.ID) {
+				return agyResume{}, fmt.Errorf("the conversation ran in %s, outside project %q of %s: it goes on only in "+
+					"the project it ran in", cwd, named.project.Name, dir)
+			}
+			if !ok {
+				found, ok = named, true
+			}
+		}
+		if !ok && dir == "" && recorded > 0 {
+			if byID, has := projectByID(list, recorded); has {
+				found, ok = byID, true
+				if strings.TrimSpace(cwd) != "" {
+					relocated = &action.ResumeDirectory{Path: cwd, Root: found.project.Path}
+				}
+			}
+		}
+	}
+
+	if contour == "" && ok {
+		contour = found.profile.Name
+	}
+	if contour == "" && ranOn != "" {
+		if c, agent, _, parsed := contourhome.Parse(ranOn); parsed && agent == schema.AgentAgy {
+			contour = c
+		}
+	}
+	if contour == "" {
+		return agyResume{}, fmt.Errorf("resuming %s conversation %s needs its contour", schema.AgentAgy, conversation)
+	}
+
+	var account *action.AccountRef
+	switch {
+	case accountName != "":
+		a, has := findAgyAccount(list, contour, accountName)
+		if !has {
+			return agyResume{}, fmt.Errorf("account %q is not an %s account of contour %s", accountName, schema.AgentAgy, contour)
+		}
+		account = startRef(contour, a)
+	case waking != nil:
+		if c, agent, n, parsed := contourhome.Parse(waking.ConfigDir); parsed && agent == schema.AgentAgy {
+			account = &action.AccountRef{Contour: c, Agent: agent, Name: n}
+			contour = c
+		}
+	case ranOn != "":
+		if c, agent, n, parsed := contourhome.Parse(ranOn); parsed && agent == schema.AgentAgy && c == contour {
+			if a, has := findAgyAccount(list, contour, n); has {
+				account = startRef(contour, a)
+			}
+		}
+	}
+	if account == nil && s.db != nil && ok && found.profile.Name == contour {
+		a, bound, err := s.db.AccountFor(ctx, found.project.ID, schema.AgentAgy)
+		if err != nil {
+			return agyResume{}, fmt.Errorf("%w: the account of project %q is not known: %v", errResumeUnavailable, found.project.Name, err)
+		}
+		if bound {
+			account = startRef(contour, a)
+		}
+	}
+	if account == nil {
+		account = contourBound(list, contour, schema.AgentAgy)
+	}
+	// Working contours without an agy account never fall back to ~/.gemini.
+	if account == nil && contour != contours.Personal {
+		return agyResume{}, fmt.Errorf("contour %s has no %s account bound to resume conversation %s — "+
+			"add one to the contour and bind it", contour, schema.AgentAgy, conversation)
+	}
+
+	if ok && found.profile.Name == contour {
+		want, err := s.launchOf(ctx, found)
+		if err != nil {
+			return agyResume{}, err
+		}
+		if action.LaunchAgent(want.Launch) != schema.AgentAgy {
+			launch, err := withAgent(want.Launch, schema.AgentAgy)
+			if err != nil {
+				return agyResume{}, err
+			}
+			want.Launch = launch
+		}
+		if account != nil {
+			want.Account, want.ConfigDir, want.Contour = account, "", ""
+		} else {
+			want.Account, want.ConfigDir, want.Contour = nil, "", contour
+		}
+		at := relocated
+		if at == nil {
+			at = found.resumeDirectory()
+		}
+		targetName := ranAs
+		if targetName == "" {
+			targetName = sessionNameOf(found.project)
+		}
+		return agyResume{want: want, projectID: found.project.ID, at: at, name: targetName, contour: contour}, nil
+	}
+
+	var at *action.ResumeDirectory
+	targetName := ranAs
+	if ok {
+		at = found.resumeDirectory()
+		if targetName == "" {
+			targetName = sessionNameOf(found.project)
+		}
+	}
+	if at == nil && strings.TrimSpace(cwd) != "" {
+		at = &action.ResumeDirectory{Path: cwd, Root: cwd}
+	}
+	if targetName == "" && strings.TrimSpace(cwd) != "" {
+		targetName = filepath.Base(strings.TrimRight(cwd, "/"))
+	}
+	return agyResume{at: at, account: account, name: targetName, contour: contour}, nil
+}
+
 // contourBound is the account the contour itself binds the agent to, nil
 // where it binds none.
 func contourBound(list []store.Profile, contour, agent string) *action.AccountRef {
@@ -1129,8 +1416,9 @@ func agentFromParams(params map[string]any) (string, error) {
 		return "", nil
 	}
 	agent, _ := raw.(string)
-	if agent != schema.AgentClaude && agent != schema.AgentCodex {
-		return "", fmt.Errorf("the agent to start did not arrive as %s or %s", schema.AgentClaude, schema.AgentCodex)
+	if agent != schema.AgentClaude && agent != schema.AgentCodex && agent != schema.AgentAgy {
+		return "", fmt.Errorf("the agent to start did not arrive as %s, %s or %s",
+			schema.AgentClaude, schema.AgentCodex, schema.AgentAgy)
 	}
 	return agent, nil
 }

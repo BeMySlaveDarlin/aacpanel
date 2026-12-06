@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/heavy"
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/notify"
@@ -188,7 +189,7 @@ func (r *reviver) candidates(ctx context.Context, rows []store.LivingSession) ([
 		}
 		var contour, group, project map[string]any
 		for _, profile := range list {
-			if ofContour(profile, row.ConfigDir) || (row.ConfigDir == "" && row.Contour != "" && row.Contour == profile.Name) {
+			if ofContour(profile, row.ConfigDir) || ((row.ConfigDir == "" || row.Agent == schema.AgentAgy) && row.Contour != "" && row.Contour == profile.Name) {
 				if err := json.Unmarshal(profile.Launch, &contour); err != nil {
 					return nil, err
 				}
@@ -286,13 +287,22 @@ func (r *reviver) recover(ctx context.Context, rows []store.LivingSession) (tota
 	return total, raised, append(failed, more...)
 }
 
-// resumeParams resumes a conversation of claude by its id and name, and a
-// thread of codex through the daemon of its home, named by its contour.
+// resumeParams resumes a conversation of claude by its id and name, a thread
+// of codex through the daemon of its home named by its contour, and a Gemini
+// conversation by its id, contour, name and working-contour account (if any).
 func resumeParams(row store.LivingSession) map[string]any {
-	if row.Agent == schema.AgentCodex {
+	switch row.Agent {
+	case schema.AgentCodex:
 		return map[string]any{"session": row.Conversation, "agent": action.ResumeCodex, "contour": row.Contour}
+	case schema.AgentAgy:
+		out := map[string]any{"session": row.Conversation, "agent": action.ResumeAgy, "contour": row.Contour, "name": row.Session}
+		if _, agent, name, ok := contourhome.Parse(row.ConfigDir); ok && agent == schema.AgentAgy {
+			out["account"] = name
+		}
+		return out
+	default:
+		return map[string]any{"session": row.Conversation, "name": row.Session}
 	}
-	return map[string]any{"session": row.Conversation, "name": row.Session}
 }
 
 // Sleep and reboot recovery share admission and census confirmation. A group

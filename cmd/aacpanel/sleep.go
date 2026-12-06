@@ -46,11 +46,19 @@ func (s *Server) rememberPause(ctx context.Context, row pauseSession, until, com
 	if err != nil {
 		return err
 	}
+	agent := row.Agent
+	if agent == "" {
+		agent = schema.AgentClaude
+	}
+	ranOn := row.ConfigDir
+	if agent == schema.AgentAgy && row.AgyHome != "" {
+		ranOn = row.AgyHome
+	}
 	saved := store.LivingSession{Conversation: row.SessionID, Session: row.Name, CWD: row.CWD,
-		Contour: row.Profile, ConfigDir: row.ConfigDir, Transport: row.Transport, Agent: schema.AgentClaude}
+		Contour: row.Profile, ConfigDir: ranOn, Transport: row.Transport, Agent: agent}
 	if found, ok := projectAt(profiles, row.CWD, s.worktrees(), s.db.ProjectRoots()); ok {
 		saved.ProjectID, saved.Project = found.project.ID, found.project.Name
-		saved.Contour, saved.ConfigDir = found.profile.Name, keptOn(row.ConfigDir, found.profile)
+		saved.Contour, saved.ConfigDir = found.profile.Name, keptOnFor(agent, ranOn, found.profile)
 	}
 	saved.Parent, saved.ParentConversation, err = s.pauseParent(ctx, row.LiveSession)
 	if err != nil {

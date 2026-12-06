@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
 )
 
@@ -104,15 +105,15 @@ func (s *Server) reopenRestart(ctx context.Context, c *store.RestartCycle) error
 // opens in, with the start kept under its name, and why the account of that
 // start was not laid over the binding where it was not.
 func (s *Server) recoveryProject(ctx context.Context, c store.RestartCycle) (*action.Project, string, error) {
+	host, err := s.db.HostID(ctx, s.hostName)
+	if err != nil {
+		return nil, "", err
+	}
+	living, err := s.db.LivingConversation(ctx, host, c.Conversation)
+	if err != nil {
+		return nil, "", err
+	}
 	if c.CWD == "" {
-		host, err := s.db.HostID(ctx, s.hostName)
-		if err != nil {
-			return nil, "", err
-		}
-		living, err := s.db.LivingConversation(ctx, host, c.Conversation)
-		if err != nil {
-			return nil, "", err
-		}
 		if living != nil {
 			c.CWD, c.Parent = living.CWD, living.Parent
 		} else {
@@ -131,6 +132,16 @@ func (s *Server) recoveryProject(ctx context.Context, c store.RestartCycle) (*ac
 	}
 	if project == nil {
 		return nil, "", fmt.Errorf("the closed conversation no longer belongs to a project of the map")
+	}
+	if living != nil && living.Agent == schema.AgentAgy {
+		if err := s.serves(schema.AgentAgy); err != nil {
+			return nil, "", err
+		}
+		if err := s.asAgy(ctx, project, found); err != nil {
+			return nil, "", err
+		}
+		project.Session, project.Parent = c.Session, c.Parent
+		return project, "", homeless(project, found)
 	}
 	if err := restartsClaude(c.Session, project.Launch); err != nil {
 		return nil, "", err

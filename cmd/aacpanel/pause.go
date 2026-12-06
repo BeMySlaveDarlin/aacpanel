@@ -148,7 +148,8 @@ type pauseDelivery struct {
 }
 
 // Both a tap and reboot recovery use this action and its journal. Codex
-// cancels its process alarm before the message; Claude keeps its pause here.
+// cancels its process alarm before the message; Claude and Gemini keep their
+// pause here.
 func (s *Server) applyPause(r *http.Request, p action.Pause, targets []pauseSession, label string, params map[string]any, until time.Time) (pauseDelivery, error) {
 	id, err := s.logActionAttempt(r, string(action.ProjectPause), label, params)
 	if err != nil {

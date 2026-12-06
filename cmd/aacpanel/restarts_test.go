@@ -54,9 +54,7 @@ func TestRestartCycleDoesNotWaitForASessionRefusedByItsLimit(t *testing.T) {
 	now := time.Unix(2000, 0)
 	c := store.RestartCycle{Commanded: true, CommandAt: now.Add(-time.Minute), Intent: "Read the handoff"}
 	row := restartSession{Status: "idle", StatusAt: now.UnixMilli()}
-	row.LimitHit = &struct {
-		At string `json:"at"`
-	}{At: c.CommandAt.Add(-time.Second).UTC().Format(time.RFC3339Nano)}
+	row.LimitHit = &limitHit{At: c.CommandAt.Add(-time.Second).UTC().Format(time.RFC3339Nano)}
 	if step := nextRestart(c, row, now, now); step.Kind != action.SessionSend || step.Text != restartMessage(restartReminder) {
 		t.Fatalf("a limit from before the command skipped saving: %+v", step)
 	}

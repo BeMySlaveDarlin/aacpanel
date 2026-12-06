@@ -36,7 +36,7 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	live, ok := s.host.LiveSessionOf(body.Conversation)
-	if !ok || live.Outside || live.Name != body.Session || live.Agent == schema.AgentCodex {
+	if !ok || live.Outside || live.Name != body.Session || live.Agent == schema.AgentCodex || live.Agent == schema.AgentAgy {
 		answer("", "", false)
 		return
 	}

@@ -136,8 +136,11 @@ type LiveSession struct {
 	// it over. A codex outside runs on its own, with no daemon the panel is a
 	// client of.
 	Outside bool `json:"outside"`
-	// Agent is "codex" for a codex thread, empty for claude.
+	// Agent is "codex" for a codex thread, "agy" for a Gemini session, empty for claude.
 	Agent string `json:"agent"`
+	// AgyHome is the data directory of an agy session, where its conversations
+	// and state live.
+	AgyHome string `json:"agyHome,omitempty"`
 	// Parent is the session that started this one: the session a run of
 	// claude runs inside the work of, for a session Outside, or the session
 	// that had the panel open this one.
@@ -211,9 +214,9 @@ func (h *Reader) SessionsNamed(name string) []LiveSession {
 	return h.liveSessions(func(s LiveSession) bool { return s.MatchesName(name) })
 }
 
-// MatchesName keeps the stable Codex address usable after a panel rename.
+// MatchesName keeps the stable Codex or Gemini address usable after a panel rename.
 func (s LiveSession) MatchesName(name string) bool {
-	return s.Name == name || (s.Agent == "codex" && s.Title != "" && s.Title == name)
+	return s.Name == name || ((s.Agent == "codex" || s.Agent == "agy") && s.Title != "" && s.Title == name)
 }
 
 // LiveSessionOf returns the live session a conversation runs in. A session

@@ -377,6 +377,15 @@ func (w *watcher) readSnapshot(ctx context.Context, cur *notify.World) {
 				}
 				item.Shown = places.session(s.CWD, s.Name)
 			}
+		} else if s.Agent == schema.AgentAgy {
+			if s.Title != "" {
+				item.Shown = s.Title
+			} else if strings.HasPrefix(s.Name, "agy-") {
+				if places == nil {
+					places = w.mapPlaces(ctx)
+				}
+				item.Shown = places.session(s.CWD, s.Name)
+			}
 		}
 		if s.Ask != nil {
 			item.Ask = &notify.Ask{ID: s.Ask.ID, Header: s.Ask.Header, Text: s.Ask.Text, Count: s.Ask.Count, At: s.Ask.At}
