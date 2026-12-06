@@ -64,6 +64,14 @@ var own = map[string][]string{
 	"agy": {"*"},
 }
 
+// companions are the files SQLite keeps beside a database: the write-ahead
+// log, its index and the rollback journal. SQLite names them by the real path
+// of the database, not by the link a home opens it through, so a database of
+// shared/ has them in shared/ and no home reads them by its own path. A home
+// does not link them: the link would lead nowhere once SQLite drops the file,
+// and a home between two guards would look out of line with shared/.
+var companions = []string{"*-wal", "*-shm", "*-journal"}
+
 // journals are the files of an agent, by their name in a home, that the
 // daemon of every account appends lines of its own to and holds open while it
 // runs. shared/ has each before a daemon starts, empty if need be, so every
@@ -381,11 +389,16 @@ func (a Agent) guard(account string, apply, create bool) (Result, error) {
 	if apply {
 		tidy = shadow.Tidy
 	}
-	sr, err := tidy(a.Shared(), dir, keep...)
+	sr, err := tidy(a.Shared(), dir, append(slices.Clone(keep), companions...)...)
 	if err != nil {
 		return r, err
 	}
 	r.Linked, r.Unlinked = sr.Linked, sr.Unlinked
+	left, err := a.unlinkCompanions(dir, apply)
+	if err != nil {
+		return r, err
+	}
+	r.Unlinked = append(r.Unlinked, left...)
 	if !apply {
 		// A look seeds nothing, so the shadow saw no journal to link.
 		for _, name := range seeded {
@@ -455,6 +468,37 @@ func (a Agent) guard(account string, apply, create bool) (Result, error) {
 	}
 	slices.Sort(r.Linked)
 	return r, nil
+}
+
+// unlinkCompanions takes out of the home the links to companions of shared/
+// a guard made before it left them alone; a file of the name, or a link
+// leading elsewhere, stays.
+func (a Agent) unlinkCompanions(dir string, apply bool) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.Type()&fs.ModeSymlink == 0 || !slices.ContainsFunc(companions, func(p string) bool {
+			ok, _ := filepath.Match(p, name)
+			return ok
+		}) {
+			continue
+		}
+		at := filepath.Join(dir, name)
+		if to, err := os.Readlink(at); err != nil || to != filepath.Join(a.Shared(), name) {
+			continue
+		}
+		if apply {
+			if err := os.Remove(at); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return out, err
+			}
+		}
+		out = append(out, name)
+	}
+	return out, nil
 }
 
 // Mend points every link of shared/ that leads into an account's home, by an

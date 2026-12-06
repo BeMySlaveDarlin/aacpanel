@@ -180,6 +180,54 @@ func TestANewAccountLinksAllShared(t *testing.T) {
 	}
 }
 
+// TestSQLiteCompanionsStayWithTheirDatabase: SQLite writes the log of a
+// database of shared/ beside it in shared/, whatever link opened it. A home
+// links the database and not its companions, a link to one an older guard
+// made goes, and a companion of the account's own stays.
+func TestSQLiteCompanionsStayWithTheirDatabase(t *testing.T) {
+	_, a := contour(t, "codex")
+	for _, name := range []string{"state_5.sqlite", "state_5.sqlite-wal", "state_5.sqlite-shm", "logs_2.sqlite-journal"} {
+		write(t, filepath.Join(a.Shared(), name), "db", older)
+	}
+	r, err := a.Make("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc := a.Account("one")
+	if !linked(t, a, "one", "state_5.sqlite") {
+		t.Errorf("the database is not linked: %+v", r)
+	}
+	for _, name := range []string{"state_5.sqlite-wal", "state_5.sqlite-shm", "logs_2.sqlite-journal"} {
+		if _, err := os.Lstat(filepath.Join(acc, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s is in the home: %v", name, err)
+		}
+	}
+
+	if err := os.Symlink(filepath.Join(a.Shared(), "state_5.sqlite-wal"), filepath.Join(acc, "state_5.sqlite-wal")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(acc, "mine.db-wal"), "own", older)
+	look, err := a.Look("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(look.Unlinked, []string{"state_5.sqlite-wal"}) || len(look.Linked) > 0 {
+		t.Errorf("a look over an old link to a log says %+v", look)
+	}
+	if _, err := a.Guard("one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(acc, "state_5.sqlite-wal")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the old link to the log stays: %v", err)
+	}
+	if got := read(t, filepath.Join(acc, "mine.db-wal")); got != "own" {
+		t.Errorf("the account's own log reads %q", got)
+	}
+	if look, err := a.Look("one"); err != nil || !look.Clean() {
+		t.Errorf("after the guard a look says %+v (%v)", look, err)
+	}
+}
+
 // TestADetachedFileComesBack: a file claude wrote over a link by rename —
 // the same as the shared one, newer, older, or new to shared/ — becomes a
 // link again, and each copy that differs is either shared or in the backup.
