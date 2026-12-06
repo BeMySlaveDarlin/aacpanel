@@ -326,7 +326,11 @@ def sessions():
         account = contours.claude_account(pid, start)
         if account:
             accounts[sid] = account
-    readings = resources.of_sessions(live_files)
+    held_agy = held.agy_sessions()
+    agy_res_files = [{"sessionId": d["sessionId"], "pid": d["pid"]}
+                     for d in held_agy
+                     if isinstance(d.get("pid"), int) and not isinstance(d.get("pid"), bool) and d["pid"] > 0]
+    readings = resources.of_sessions(live_files + agy_res_files)
     held_by = observers.held_by_conversation()
     seen_transcripts = set()
     # The questions the holders still wait on, by session: the book keeps them
@@ -468,6 +472,13 @@ def sessions():
     # live session started stands on its own, only read.
     data.setdefault("sessions", []).extend(ctx.codex_sessions(held_by))
     data["sessions"].extend(data.pop("codex", None) or [])
+    agy_rows = ctx.agy_sessions(held_by)
+    for row in agy_rows:
+        sid = row.get("sessionId")
+        if sid in readings:
+            row["res"] = readings[sid]
+    data["sessions"].extend(agy_rows)
+    data["sessions"].extend(data.pop("agy", None) or [])
     # The service finds the project of a session by its directory and does
     # not see the disk. A worktree kept beside its repository may lie under a
     # directory the walk of the projects stops at, so the repository a session

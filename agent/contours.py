@@ -65,6 +65,57 @@ def _name_of(config_dir, own=".claude"):
 CODEX_ENV = "AACP_CODEX_HOMES"
 CODEX_HOME = "~/.codex"
 
+AGY_ENV = "AACP_AGY_HOMES"
+AGY_HOME = "~/.gemini"
+
+
+def agy_homes():
+    """Returns every agy home of the host as pairs of contour name and directory.
+
+    The homes of the contours the host lists come first, in the order named
+    (~/.gemini when none is named), then the home of every agy account of a
+    working contour, by contour and account, under the contour it lies in. A
+    host that does not serve agy has none.
+    """
+    out = listed_agy_homes()
+    listed = {d for _, d in out}
+    return out + [(c, d) for c, d in account_homes("agy") if d not in listed]
+
+
+def listed_agy_homes():
+    """Returns the agy homes of the contours the host lists, as pairs of contour name and directory.
+
+    A home is named the way a codex home is: ~/.gemini is the personal one,
+    any other by its last part without the leading dot, paired with the claude
+    contour of that name where one exists. A host that does not serve agy
+    lists none, ~/.gemini included.
+    """
+    if not served("agy"):
+        return []
+    raw = os.environ.get(AGY_ENV) or ""
+    out = []
+    for part in (raw.split(os.pathsep) if raw.strip() else [AGY_HOME]):
+        d = os.path.expanduser(part.strip())
+        if d and d not in out:
+            out.append(d)
+    return list(zip(_paired([_name_of(d, ".gemini") for d in out]), out))
+
+
+def agy_contour(home):
+    """Returns the contour an agy home belongs to: the working contour it lies
+    in or leads into, else the one it is listed under, else the name a listed
+    home of that directory would have."""
+    if not home or not home.strip():
+        return PERSONAL
+    home = os.path.normpath(os.path.expanduser(home.strip()))
+    working = _working_of(home)
+    if working:
+        return working
+    for contour, listed in listed_agy_homes():
+        if os.path.normpath(listed) == home:
+            return contour
+    return _name_of(home, ".gemini")
+
 
 def codex_homes():
     """Returns every codex home of the host as pairs of contour name and directory.

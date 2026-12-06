@@ -18,6 +18,7 @@ import pages
 import reviews
 import sesstate
 
+from . import agy as agy_chat
 from .codex import is_rollout
 from .disk import MAX_FILE, MAX_RAW, mentioned, read_file, read_raw, task_output
 from .locate import subagent_path, transcript_contour, transcript_cwd, transcript_path
@@ -359,6 +360,14 @@ def _answer(request):
         checklist = checklists.of_thread(session)
         if checklist:
             reply["state"]["checklist"] = checklist
+    elif request.get("state") and not sub and agy_chat.is_transcript(path):
+        reply["state"] = {"tasks": [], "agents": [], **held_by(session)}
+        ask = held.agy_ask(session)
+        if ask:
+            reply["state"]["ask"] = ask
+        checklist = agy_checklist(session, path)
+        if checklist:
+            reply["state"]["checklist"] = checklist
     elif request.get("state") and not sub:
         state = sesstate.SHARED.state(path)
         found = state.snapshot() if state else None
@@ -458,6 +467,22 @@ def read_in_place(reader, want, path, **window):
         if elsewhere:
             found = reader(elsewhere, cwd, **window)
     return found
+
+
+def agy_checklist(session, path):
+    """Returns the checklist of an agy conversation, live or closed, or None."""
+    data = held.summary(session)
+    if isinstance(data, dict) and data.get("agent") == agy_chat.AGENT:
+        home = data.get("agyHome") or agy_chat.home_of(path)
+        cwd = data.get("cwd") or transcript_cwd(path)
+        name = data.get("name") or None
+        if home and cwd:
+            return checklists.of(home, cwd, name, sid=session)
+    home = agy_chat.home_of(path)
+    cwd = transcript_cwd(path)
+    if home and cwd and session:
+        return checklists.of_conversation(home, cwd, session)
+    return None
 
 
 def conversation_checklist(session, path, place=None):

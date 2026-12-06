@@ -6,7 +6,7 @@ import held
 import sesstate
 from sesstate.feed import TURN_ENDS
 
-from . import codex, commands
+from . import agy, codex, commands
 from .cards import (BRIEF_TOOL, NOTIFY_TOOL, SECRET_TOOL, REQUEST_TOOL, request_card, artifact_card, ask_round, brief_card, call_card,
                     permit_card, permit_row, secret_call, secret_card, sent_card, wake_item)
 from .harness import (AGENT_STOPPED, classify, coordinator_letter, interrupted,
@@ -259,6 +259,8 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
     kind = record.get("type")
     if kind in codex.KINDS:
         return codex.rows(record, pos, asks, shelf)
+    if agy.is_record(record):
+        return agy.rows(record, pos, asks, shelf, permits)
     message = record.get("message") or {}
     at = record.get("timestamp") or ""
 

@@ -6,6 +6,7 @@ import json
 import os
 import re
 
+import agy_archive
 import archive
 import claude_bg
 import chat
@@ -13,9 +14,10 @@ import checklists
 import codex_archive
 import contours
 import held
+import models
 import pins
 import roles
-from chat import codex
+from chat import agy as agy_chat, codex
 from sesstate import ordered_agents
 from sesstate.background import ACTIVE
 from sesstate.limits import MAX_ITEMS
@@ -1125,18 +1127,347 @@ def codex_own_rows(procs):
     return [codex_own_row(proc) for proc in procs if not proc.get("parent")]
 
 
+# agy (Gemini) sessions: live sessions held by `-hold-agy` on ACP, plus external
+# agy processes found via /proc and presence/<uuid>.lock or open
+# conversations/<uuid>.db descriptors as read-only outside rows.
+AGY = "agy"
+AGY_DIR_FLAGS = ("--gemini_dir", "--gemini-dir")
+AGY_PRESENCE = ("antigravity-cli", "presence")
+AGY_CONVERSATIONS = ("antigravity-cli", "conversations")
+# Short-lived CLI subcommands that inspect or manage agy state rather than run a conversation.
+AGY_HELPERS = frozenset({
+    "usage", "models", "login", "logout", "update", "remote-control",
+    "conversations", "help", "version", "auth",
+})
+
+
+def _agy_fill(data, found, model):
+    """Returns the context fill fields of an agy row: fresher of holder usage_update and transcript."""
+    heard = _heard(data) if data else None
+    if heard and (not found["at"] or _epoch(heard["at"]) >= (_epoch(found["at"]) or 0)):
+        tokens, limit, known, at, stale = heard["tokens"], heard["limit"], heard["limit"] > 0, heard["at"], False
+    else:
+        tokens, limit, known, at = found["tokens"], found["limit"], found["limitKnown"], found["at"]
+        stale = bool(found.get("stale"))
+    if not limit and model:
+        mlimit, mknown = models.limit_for(model)
+        if mknown:
+            limit, known = mlimit, True
+    out = {
+        "tokens": tokens, "limit": limit,
+        "pct": round(tokens / limit * 100, 1) if limit else 0.0,
+        "limitKnown": known, "lastRequestAt": at or None,
+    }
+    if not at:
+        out["noRequests"] = True
+    if stale:
+        out["stale"] = True
+    if found.get("lastTurnAt"):
+        out["lastTurnAt"] = found["lastTurnAt"]
+    return out
+
+
+def agy_row(data, waits=None):
+    """Returns the snapshot row of an agy session held on ACP by a live holder."""
+    sid = data["sessionId"]
+    name = data.get("name") if isinstance(data.get("name"), str) and data["name"] else f"agy-{sid[-8:]}"
+    agy_home = data.get("agyHome") if isinstance(data.get("agyHome"), str) else ""
+    contour = (data.get("contour") if isinstance(data.get("contour"), str) and data["contour"]
+               else (contours.agy_contour(agy_home) if agy_home else ""))
+    transcript = data.get("transcript") if isinstance(data.get("transcript"), str) else ""
+    path = transcript if transcript and os.path.isfile(transcript) else agy_chat.transcript_path(sid, contour)
+    found = (agy_chat.context(path) if path else None) or {
+        "tokens": 0, "limit": 0, "limitKnown": False, "at": "", "lastTurnAt": "",
+        "model": "", "effort": "", "stale": False, "busy": False,
+    }
+    held_model = data.get("model") if isinstance(data.get("model"), str) and data["model"] else ""
+    held_effort = data.get("effort") if isinstance(data.get("effort"), str) and data["effort"] else ""
+    model = held_model or found["model"]
+    # Models like Orchestrator omit thought_level; do not inherit an old turn's effort
+    # when the holder explicitly names the active model without an effort.
+    effort = held_effort if held_effort else ("" if held_model else found["effort"])
+    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else ""
+
+    row = {
+        "session": name, "sessionId": sid, "cwd": cwd,
+        "profile": contour, "agent": AGY, "transport": "stream", "agyHome": agy_home,
+        "model": model, "effort": effort,
+        "startedAt": data.get("started") or None,
+        **_agy_fill(data, found, model),
+    }
+    pid = data.get("pid")
+    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+        start = proc_start(pid)
+        if start:
+            row["openedKey"] = f"process-{pid}-{start}"
+    parent = data.get("parent")
+    if isinstance(parent, str) and parent:
+        row["parent"] = {"session": parent}
+    if isinstance(data.get("mode"), str) and data["mode"]:
+        row["mode"] = data["mode"]
+    if isinstance(data.get("title"), str) and data["title"]:
+        row["title"] = data["title"]
+    if isinstance(data.get("agentVersion"), str) and data["agentVersion"]:
+        row["version"] = data["agentVersion"]
+    if isinstance(data.get("compacting"), str) and data["compacting"]:
+        row["compacting"] = data["compacting"]
+    if isinstance(data.get("limitHit"), str) and data["limitHit"]:
+        row["limitHit"] = data["limitHit"]
+    queued = data.get("queue")
+    if isinstance(queued, int) and not isinstance(queued, bool) and queued > 0:
+        row["queued"] = queued
+    config_dir = _account(contour, agy_home)
+    if config_dir:
+        row["configDir"] = config_dir
+    role = roles.of(agy_home, cwd, name)
+    if role:
+        row["role"] = role
+    pinned = pins.of(agy_home, cwd, name)
+    if pinned:
+        row["pinnedAt"] = pinned
+    checklist = checklists.of(agy_home, cwd, name, sid=sid)
+    if checklist:
+        row["checklist"] = checklist
+    ask = data.get("ask")
+    if isinstance(ask, dict) and isinstance(ask.get("questions"), list) and ask["questions"]:
+        first = ask["questions"][0] if isinstance(ask["questions"][0], dict) else {}
+        row["ask"] = {
+            "header": first.get("header") or "",
+            "text": first.get("text") or "",
+            "count": len(ask["questions"]),
+            "at": ask.get("at") or "",
+            "toolUseId": ask.get("toolUseId") or "",
+        }
+    wait = held.waiting_for(data)
+    if wait:
+        row["status"] = "waiting"
+        row["waitingFor"] = wait
+        asked = held.permission_of(data)
+        if asked:
+            row["permission"] = {"tool": agy_chat.permission_label(asked[0]), "head": ""}
+    else:
+        row["status"] = "busy" if data.get("busy") is True else "idle"
+    counts = {k: v for k, v in (waits or {}).items() if k in ("observers", "alarms") and v}
+    if counts:
+        row["work"] = {"tasks": 0, "agents": 0, **counts}
+    return row
+
+
+def agy_sessions(held_by=None):
+    """Returns the rows of the agy sessions live holders keep."""
+    return [agy_row(data, (held_by or {}).get(data["sessionId"])) for data in held.agy_sessions()]
+
+
+def _agy_dir_arg(args, cwd):
+    """Returns the --gemini_dir / --gemini-dir home of an agy process, defaulting to ~/.gemini."""
+    found = ""
+    for i, arg in enumerate(args):
+        for flag in AGY_DIR_FLAGS:
+            if arg.startswith(flag + "="):
+                found = arg[len(flag) + 1:]
+                break
+            if arg == flag and i + 1 < len(args):
+                found = args[i + 1]
+                break
+        if found:
+            break
+    if not found:
+        return os.path.normpath(os.path.expanduser(contours.AGY_HOME))
+    expanded = os.path.expanduser(found)
+    if not os.path.isabs(expanded) and cwd and os.path.isabs(cwd):
+        expanded = os.path.join(cwd, expanded)
+    return os.path.normpath(expanded)
+
+
+def _lock_has_pid(path, pid):
+    """Reports whether a presence lock file names pid as its owner."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            raw = f.read(1024).strip()
+    except OSError:
+        return False
+    if not raw:
+        return False
+    if raw.isdigit():
+        return int(raw) == pid
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("pid") == pid
+
+
+def _agy_subcommand(args):
+    """Returns the first positional subcommand of an agy invocation, or empty."""
+    skip_next = False
+    for arg in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in AGY_DIR_FLAGS:
+            skip_next = True
+            continue
+        if arg.startswith("-"):
+            continue
+        return arg
+    return ""
+
+
+def _agy_conversations(pid, home):
+    """Returns the conversation UUIDs held by an external agy process.
+
+    Interactive agy uses presence/<uuid>.lock, while agy acp keeps
+    conversations/<uuid>.db open without writing a presence lock; both are
+    recognised from /proc/<pid>/fd, with a fallback to pid-bearing lock files.
+    """
+    presence = os.path.join(home, *AGY_PRESENCE)
+    presence_dirs = {os.path.normpath(presence), os.path.realpath(presence)}
+    convs = os.path.join(home, *AGY_CONVERSATIONS)
+    conv_dirs = {os.path.normpath(convs), os.path.realpath(convs)}
+    found = []
+    for path in _open_files(pid):
+        folder, name = os.path.split(path)
+        folders = {os.path.normpath(folder), os.path.realpath(folder)}
+        sid = ""
+        if name.endswith(".lock") and folders & presence_dirs:
+            sid = name[:-len(".lock")]
+        elif name.endswith(".db") and folders & conv_dirs:
+            sid = name[:-len(".db")]
+        if sid and chat.UUID_RE.match(sid) and sid not in found:
+            found.append(sid)
+    if found:
+        return sorted(found)
+    try:
+        names = sorted(os.listdir(presence))
+    except OSError:
+        return []
+    for name in names:
+        if not name.endswith(".lock"):
+            continue
+        sid = name[:-len(".lock")]
+        if chat.UUID_RE.match(sid) and _lock_has_pid(os.path.join(presence, name), pid):
+            found.append(sid)
+    return found
+
+
+def _agy_process(pid, held_pids, held_sids):
+    """Returns descriptors of external agy conversations run by pid, empty for any other process."""
+    if pid in held_pids or _comm(pid) != AGY:
+        return []
+    try:
+        if os.stat(f"{PROC}/{pid}").st_uid != os.getuid():
+            return []
+    except OSError:
+        return []
+    args = proc_args(pid)[1:]
+    if _agy_subcommand(args) in AGY_HELPERS:
+        return []
+    p_cwd = proc_cwd(pid)
+    home = _agy_dir_arg(args, p_cwd)
+    out = []
+    for sid in _agy_conversations(pid, home):
+        if sid in held_sids:
+            continue
+        transcript = agy_chat.transcript_of(home, sid)
+        db = os.path.join(home, "antigravity-cli", "conversations", f"{sid}.db")
+        has_transcript = os.path.isfile(transcript)
+        has_db = os.path.isfile(db)
+        if not has_transcript and not has_db:
+            continue
+        meta = agy_archive.metadata(db) if has_db else {}
+        out.append({
+            "pid": pid, "home": home, "contour": contours.agy_contour(home),
+            "sessionId": sid, "transcript": transcript if has_transcript else "",
+            "cwd": meta.get("cwd") or p_cwd, "born": started_at(pid),
+        })
+    return out
+
+
+def agy_processes():
+    """Returns external agy conversations of the current user not held by any live holder."""
+    if not contours.served(AGY):
+        return []
+    try:
+        pids = [int(name) for name in os.listdir(PROC) if name.isdigit()]
+    except OSError:
+        return []
+    live_held = held.agy_sessions()
+    held_pids = {d.get("pid") for d in live_held if isinstance(d.get("pid"), int)}
+    held_sids = {d.get("sessionId") for d in live_held if isinstance(d.get("sessionId"), str)}
+    return [found for pid in sorted(pids) for found in _agy_process(pid, held_pids, held_sids)]
+
+
+def live_agy_transcript(sid, contour=None):
+    """Returns the transcript_full.jsonl of a live external agy process, empty for none."""
+    for proc in agy_processes():
+        if proc["sessionId"] == sid and (not contour or proc["contour"] == contour):
+            return proc["transcript"]
+    return ""
+
+
+def _outside_parent(pid, owners):
+    """Returns the nearest live session up pid's parent chain, or None."""
+    if not pid or not owners:
+        return None
+    seen = set()
+    at = parent_pid(pid)
+    while at and at > 1 and at not in seen:
+        seen.add(at)
+        owner = owners.get(at)
+        if owner:
+            return dict(owner)
+        at = parent_pid(at)
+    return None
+
+
+def agy_own_row(proc, owners=None):
+    """Returns a read-only outside row for an external agy process."""
+    sid = proc["sessionId"]
+    found = (agy_chat.context(proc["transcript"]) if proc["transcript"] else None) or {
+        "tokens": 0, "limit": 0, "limitKnown": False, "at": "", "lastTurnAt": "",
+        "model": "", "effort": "", "stale": False, "busy": False,
+    }
+    row = {
+        "session": f"agy-{sid[-8:]}", "sessionId": sid, "cwd": proc["cwd"],
+        "profile": proc["contour"], "agent": AGY, "outside": True, "agyHome": proc["home"],
+        "model": found["model"], "effort": found["effort"], "startedAt": _iso(proc["born"]),
+        "status": "busy" if found["busy"] else "idle",
+        **_agy_fill(None, found, found["model"]),
+    }
+    start = proc_start(proc["pid"])
+    if start:
+        row["openedKey"] = f"process-{proc['pid']}-{start}"
+    title = held.given_name(sid)
+    if title:
+        row["title"] = title
+    parent = _outside_parent(proc["pid"], owners)
+    if parent:
+        row["parent"] = parent
+    config_dir = _account(proc["contour"], proc["home"])
+    if config_dir:
+        row["configDir"] = config_dir
+    return row
+
+
+def agy_own_rows(procs, owners=None):
+    """Returns read-only outside rows for every external agy process."""
+    return [agy_own_row(proc, owners) for proc in procs]
+
+
 def sessions():
-    """Returns the live sessions as {"sessions": [...], "notes": [], "codex": [...]}, the fullest first.
+    """Returns the live sessions as {"sessions": [...], "notes": [], "codex": [...], "agy": [...]}, the fullest first.
 
     The codex processes no executor follows go along: the runs of codex a
     session started ride on its row under codexRuns, for the reader of its
-    state to take off, and the rest are rows of their own under codex.
+    state to take off, and the rest are rows of their own under codex. External
+    agy processes no holder keeps go under agy as read-only outside rows.
     """
     lives = live_sessions()
     owners = {live["pid"]: {"session": live["name"], "sessionId": live["sessionId"]}
               for live in lives if live.get("pid")}
     procs = codex_live(lives)
     runs = codex_runs(procs)
+    agy_procs = agy_processes()
     rows = []
     for live in lives:
         row = _row(live)
@@ -1147,4 +1478,5 @@ def sessions():
             row["codexRuns"] = runs[live["sessionId"]]
         rows.append(row)
     rows.sort(key=lambda r: -r["pct"])
-    return {"sessions": rows, "notes": [], "codex": codex_own_rows(procs)}
+    return {"sessions": rows, "notes": [], "codex": codex_own_rows(procs),
+            "agy": agy_own_rows(agy_procs, owners)}

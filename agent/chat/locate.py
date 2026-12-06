@@ -9,7 +9,7 @@ import contours
 
 import chat
 
-from . import codex
+from . import codex, agy
 
 
 def profile_dirs():
@@ -38,21 +38,34 @@ UUID_RE = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 
 
 def transcript_path(session_id, profile=None):
-    """Returns the conversation file found by its uuid: a claude transcript, else a codex rollout.
+    """Returns the conversation file found by its uuid: a claude transcript, a codex rollout or an agy transcript.
 
-    A live thread of a codex home no contour lists is found by the codex
-    that writes it.
+    A live thread or conversation of a home no contour lists is found by the
+    process that writes it.
     """
     if not UUID_RE.match(session_id or ""):
         return ""
     return (claude_path(session_id, profile) or codex.rollout_path(session_id, profile)
-            or _live_rollout(session_id, profile))
+            or _live_rollout(session_id, profile) or agy_path(session_id, profile))
+
+
+def agy_path(session_id, profile=None):
+    """Returns the agy transcript_full.jsonl found by its uuid, or empty."""
+    if not UUID_RE.match(session_id or ""):
+        return ""
+    return agy.transcript_path(session_id, profile) or _live_agy_transcript(session_id, profile)
 
 
 def _live_rollout(session_id, profile):
     # Imported here: the module of live sessions reads this package for its rows.
     import ctx
     return ctx.live_rollout(session_id, profile)
+
+
+def _live_agy_transcript(session_id, profile):
+    # Imported here: the module of live sessions reads this package for its rows.
+    import ctx
+    return ctx.live_agy_transcript(session_id, profile)
 
 
 def claude_path(session_id, profile=None):
@@ -95,7 +108,9 @@ def record_cwd(record):
 
 
 def transcript_cwd(path):
-    """Returns the directory the conversation ran in, taken from the transcript itself."""
+    """Returns the directory the conversation ran in, taken from the transcript or agy metadata."""
+    if agy.is_transcript(path):
+        return agy.cwd_of_transcript(path)
     try:
         with open(path, "rb") as f:
             for raw in f:

@@ -1,4 +1,4 @@
-"""Archive of sessions: claude's conversations straight from the transcripts, codex's threads beside them."""
+"""Archive of sessions: claude's conversations straight from the transcripts, codex's threads and agy's conversations beside them."""
 
 import datetime
 import glob
@@ -7,8 +7,10 @@ import os
 import re
 import threading
 
+import agy_archive
 import codex_archive
 import contours
+import held
 import models
 import paths
 
@@ -61,6 +63,9 @@ def _named(pick):
         return pick
     want = os.path.normpath(pick)
     for name, d in contours.profiles():
+        if os.path.normpath(d) == want:
+            return name
+    for name, d in contours.agy_homes():
         if os.path.normpath(d) == want:
             return name
     return contours.working_contour(os.path.realpath(want)) or pick
@@ -207,6 +212,14 @@ class Index:
                 if self.names.get(sid) != name:
                     self.names[sid] = name
                     self.dirty = True
+        for data in held.agy_sessions():
+            sid, name = data.get("sessionId"), data.get("name")
+            if not sid or not isinstance(name, str) or not name or name.startswith("tmp-"):
+                continue
+            with self.lock:
+                if self.names.get(sid) != name:
+                    self.names[sid] = name
+                    self.dirty = True
         self.save()
 
     def entry(self, path, size, mtime, profile):
@@ -266,6 +279,56 @@ class Index:
         from chat.locate import transcript_cwd
         return transcript_cwd(path)
 
+    def agy_entry(self, conv):
+        """Returns the parse of one agy conversation, from memory or from disk."""
+        sid, path, db_path, size, mtime, profile = (
+            conv["id"], conv["transcript"], conv["db"], conv["size"], conv["mtime"], conv["contour"],
+        )
+        with self.lock:
+            was = self.scanned.get(sid)
+            if (was and was.get("agent") == agy_archive.AGENT and was.get("size") == size
+                    and was.get("mtime") == mtime and "lastTurnAt" in was):
+                if was.get("profile") != profile:
+                    was["profile"] = profile
+                    self.dirty = True
+                return was
+        found = agy_archive.scan(path, db_path)
+        found.update({"sessionId": sid, "size": size, "mtime": mtime, "profile": profile, "slug": ""})
+        with self.lock:
+            self.scanned[sid] = found
+            self.stamps.pop(sid, None)
+            self.dirty = True
+        return found
+
+    def agy_when(self, conv):
+        """Returns when an agy conversation last spoke, in seconds."""
+        sid, path, size, mtime = conv["id"], conv["transcript"], conv["size"], conv["mtime"]
+        with self.lock:
+            was = self.scanned.get(sid)
+            if (was and was.get("agent") == agy_archive.AGENT
+                    and was.get("size") == size and was.get("mtime") == mtime):
+                at = seconds(was.get("lastAt"))
+                return mtime if at is None else at
+            seen = self.stamps.get(sid)
+            fresh = bool(seen) and seen.get("size") == size and seen.get("mtime") == mtime
+
+        if not fresh:
+            seen = {"size": size, "mtime": mtime, "lastAt": agy_archive.tail_stamp(path, size)}
+            with self.lock:
+                self.stamps[sid] = seen
+                self.dirty = True
+        at = seconds(seen.get("lastAt"))
+        return mtime if at is None else at
+
+    def agy_directory(self, conv):
+        sid, size, mtime = conv["id"], conv["size"], conv["mtime"]
+        with self.lock:
+            was = self.scanned.get(sid)
+            if (was and was.get("agent") == agy_archive.AGENT
+                    and was.get("size") == size and was.get("mtime") == mtime):
+                return was.get("cwd") or ""
+        return agy_archive.metadata(conv["db"]).get("cwd") or ""
+
     def page(self, limit=DEFAULT_LIMIT, offset=0, skip=(), profile=None, profiles=None, under=None, conversations=None,
              under_paths=None, exclude_paths=None, path_roots=None, project=None, q=""):
         """Returns a page of the archive for the named profiles, the freshest first.
@@ -317,6 +380,30 @@ class Index:
                 continue
             at = thread["updatedMs"] / 1000
             files.append((at, at, thread["rollout"], 0, thread["contour"], thread))
+        for conv in agy_archive.conversations({_named(p) for p in wanted}, skip):
+            sid = conv["id"]
+            if not wanted_id(sid):
+                continue
+            cwd = None
+            if ownership:
+                cwd = self.agy_directory(conv)
+                if not ownership.matches(sid, cwd):
+                    continue
+            elif directories:
+                cwd = self.agy_directory(conv).rstrip("/")
+                if not project_directory(cwd, under, directories, excluded, roots):
+                    continue
+            elif under:
+                cwd = self.agy_directory(conv)
+                if not agy_archive.matches_under(cwd, under):
+                    continue
+            if query:
+                if cwd is None:
+                    cwd = self.agy_directory(conv)
+                if query not in agy_archive.name_of(sid, cwd, self.names)[0].casefold():
+                    continue
+            files.append((self.agy_when(conv), conv["mtime"], conv["transcript"], conv["size"],
+                          conv["contour"], conv))
         for contour, root in picked:
             for path in glob.glob(os.path.join(root, "*", "*.jsonl")):
                 name = os.path.basename(path)
@@ -360,9 +447,11 @@ class Index:
         files.sort(key=lambda f: (f[0], f[1], f[2]), reverse=True)
 
         rows = []
-        for _, mtime, path, size, contour, thread in files[offset:]:
-            if thread:
-                rows.append(codex_archive.present(thread))
+        for _, mtime, path, size, contour, extra in files[offset:]:
+            if extra and "rollout" in extra:
+                rows.append(codex_archive.present(extra))
+            elif extra and "transcript" in extra:
+                rows.append(agy_archive.present(self.agy_entry(extra), self.names))
             else:
                 rows.append(present(self.entry(path, size, mtime, contour), self.names))
             if len(rows) >= limit:

@@ -210,6 +210,8 @@ MODEL_LIMITS = (
     ("claude-sonnet-5", 1_000_000),
     ("claude-haiku-4-5", 200_000),
     ("claude-opus-4-5", 200_000),
+    ("gemini-4-", 1_048_576),
+    ("gemini-pro-orchestrator", 1_048_576),
 )
 DEFAULT_LIMIT_TOKENS = 1_000_000
 

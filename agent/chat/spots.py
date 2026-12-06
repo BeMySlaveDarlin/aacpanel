@@ -1,7 +1,7 @@
 """Reading by address: an attachment and a whole tool call."""
 import json
 
-from . import codex
+from . import agy, codex
 from .limits import MAX_ARGS, MAX_RESULT, cut
 from .notices import hook_said
 
@@ -28,6 +28,8 @@ def image(path, pos, index, part=None):
         record = json.loads(raw.decode("utf-8", "replace"))
     except ValueError:
         return None
+    if agy.is_record(record):
+        return agy.image(path, record, index) if part is None else None
     content = blocks_of(record)
     if not (0 <= index < len(content)):
         return None
@@ -113,6 +115,8 @@ def call(path, pos, index):
             return hook_spot(record, index)
         if record.get("type") in codex.KINDS:
             return codex.details(record, index, f)
+        if agy.is_record(record):
+            return agy.details(record, index, f)
         content = ((record.get("message") or {}).get("content")) or []
         if not isinstance(content, list) or not (0 <= index < len(content)):
             return None

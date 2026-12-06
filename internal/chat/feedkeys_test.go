@@ -63,6 +63,18 @@ var notTheFeed = map[string]string{
 	"codex.py:_take":            "how full the context of a codex thread is, for its row in the snapshot",
 	"codex.py:_settings_before": "the model a codex thread last named before the tail of its rollout, for its row in the snapshot",
 
+	"agy.py:reader":              "the initial state a reader of an agy transcript starts with",
+	"agy.py:_cutoff:state":       "the reader state keeping pending agy tool calls",
+	"agy.py:_parse_ask_answers":  "temporary slot maps while parsing ask_question answers into an asked card",
+	"agy.py:_take_permit:state":  "the reader state tracking permits already matched to settled calls",
+	"agy.py:_planner_rows:entry": "an in-flight tool call descriptor queued for positional matching with GENERIC",
+	"agy.py:_planner_rows:state": "the reader state keeping pending agy tool calls",
+	"agy.py:_generic_rows:state": "the reader state keeping pending agy tool calls",
+	"agy.py:_generic_rows:mark":  "a mark of a result, for the fold: it sets what came on the call, in ToolCall",
+	"agy.py:details":             "the reply of one agy tool call opened from the feed, under Call",
+	"agy.py:_find_result":        "the matched GENERIC tool result merged into Call",
+	"agy.py:context":             "how full the context of an agy conversation is, for its row in the snapshot",
+
 	"mail.py::_PEER_NAMES":                 "the names of the sessions next door, by pid",
 	"queue.py:remember:texts":              "the texts the queue has drawn, by text",
 	"tail.py:view:_locks":                  "the locks of the parsed ends of transcripts, by file",

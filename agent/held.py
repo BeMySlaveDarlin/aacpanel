@@ -88,6 +88,43 @@ def codex_ask(sid):
     return ask
 
 
+def agy_sessions():
+    """Returns the state of every agy session a live holder keeps.
+
+    Each agy session runs under its own holder process, which writes a state
+    file beside the claude holders' files with agent "agy". A file whose
+    holder is gone is a session nobody holds any more.
+    """
+    try:
+        names = sorted(os.listdir(stream_dir()))
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        data = summary(name[:-len(".json")])
+        if data is not None and data.get("agent") == "agy":
+            out.append(data)
+    return out
+
+
+def agy_ask(sid):
+    """Returns the question an agy session waits on, as its holder keeps it, or None.
+
+    The holder writes an open ask_question into the state file in the shape the
+    panel keeps a question of claude's in: the questions with their options,
+    and the id an answer names.
+    """
+    data = summary(sid)
+    if not isinstance(data, dict) or data.get("agent") != "agy":
+        return None
+    ask = data.get("ask")
+    if not isinstance(ask, dict) or not isinstance(ask.get("questions"), list) or not ask["questions"]:
+        return None
+    return ask
+
+
 def codex_limits():
     """Returns the rate limits of the codex accounts, by contour, as live executors last heard them.
 

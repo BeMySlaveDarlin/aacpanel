@@ -18,7 +18,7 @@ from collections import deque
 
 import held
 
-from .codex import reader
+from . import agy, codex
 from .locate import record_cwd
 from .queue import Pending
 from .records import parse
@@ -83,6 +83,13 @@ def record_of(raw):
     return record if isinstance(record, dict) else None
 
 
+def _reader(path):
+    """Returns the initial parser state for the conversation file kind."""
+    if agy.is_transcript(path):
+        return agy.reader(path)
+    return codex.reader(path)
+
+
 def permits_of(path, sidechain):
     """Returns the answers to the permissions of the conversation of a transcript, by call.
 
@@ -92,8 +99,13 @@ def permits_of(path, sidechain):
     A side chain has none — the holder keeps the answers of the conversation
     it holds, and a piece remembers what it parsed.
     """
+    if sidechain:
+        return {}
+    if agy.is_transcript(path):
+        sid = agy.session_id(path)
+        return held.permits(sid) if sid else {}
     name = os.path.basename(path)
-    if sidechain or not name.endswith(".jsonl"):
+    if not name.endswith(".jsonl"):
         return {}
     return held.permits(name[:-len(".jsonl")])
 
@@ -120,10 +132,10 @@ class Stream:
         self.start = max(0, int(start))
         self.head = self.start == 0
         self.sidechain = sidechain
-        self.cwd = ""
+        self.cwd = agy.cwd_of_transcript(self.path) if agy.is_transcript(self.path) else ""
 
     def __iter__(self):
-        pending, asks, sent, briefs, calls, unanswered = Pending(), reader(self.path), set(), {}, {}, {}
+        pending, asks, sent, briefs, calls, unanswered = Pending(), _reader(self.path), set(), {}, {}, {}
         size = os.path.getsize(self.path)
         permits = permits_of(self.path, self.sidechain)
         with open(self.path, "rb") as f:
@@ -169,9 +181,9 @@ class Piece:
         self.stamp_at = start
         self.stamp = b""
         self.rows = deque()
-        self.cwd = ""
+        self.cwd = agy.cwd_of_transcript(self.path) if agy.is_transcript(self.path) else ""
         self.pending = Pending()
-        self.asks = reader(self.path)
+        self.asks = _reader(self.path)
         self.sent = set()
         self.briefs = {}
         self.calls = {}

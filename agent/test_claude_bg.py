@@ -62,7 +62,9 @@ class BackgroundSessions(unittest.TestCase):
                         "usage": {"input_tokens": 12, "output_tokens": 3}}}) + "\n")
         with patch.object(ctx.chat, "claude_path", return_value=str(transcript)), \
              patch.object(ctx, "codex_live", return_value=[]), \
-             patch.object(ctx, "codex_sessions", return_value=[]):
+             patch.object(ctx, "codex_sessions", return_value=[]), \
+             patch.object(ctx, "agy_processes", return_value=[]), \
+             patch.object(ctx, "agy_sessions", return_value=[]):
             found = ctx.live_sessions()
             self.assertEqual(len(found), 1)
             self.assertEqual(found[0]["transcript"], str(transcript))
