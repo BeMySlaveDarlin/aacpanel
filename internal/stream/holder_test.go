@@ -354,6 +354,14 @@ func fakeClaude() int {
 				out(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{
 					"status": "allowed", "rateLimitType": "seven_day", "unifiedWindows": map[string]any{
 						"seven_day": map[string]any{"utilization": 0.1, "resetsAt": 1790874000}}}})
+			case "refused":
+				// As claude -p 2.1.283 answers on a token the API refuses.
+				const refused = "Failed to authenticate. API Error: 401 OAuth access token is invalid."
+				out(map[string]any{"type": "assistant", "error": "authentication_failed", "message": map[string]any{
+					"model": "<synthetic>", "content": []any{map[string]any{"type": "text", "text": refused}}}})
+				out(map[string]any{"type": "result", "subtype": "success", "is_error": true,
+					"api_error_status": 401, "result": refused})
+				continue
 			}
 			out(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
 				map[string]any{"type": "text", "text": "ok"}}}})
@@ -1534,6 +1542,19 @@ func TestAProbeTellsTheWeekWithoutFiveHours(t *testing.T) {
 	}
 	if string(snap) != `{"at":1790000000,"sevenDay":{"pct":10,"resetsAt":1790874000}}`+"\n" {
 		t.Errorf("the snapshot reads %s", snap)
+	}
+}
+
+// A token claude refuses tells no limits: the probe says why in claude's
+// words, which the card of the account shows, not that the limits were left
+// out.
+func TestAProbeOnARefusedTokenSaysWhy(t *testing.T) {
+	t.Setenv("STREAM_FAKE_CLAUDE", "1")
+	t.Setenv("FAKE_LOG", filepath.Join(t.TempDir(), "claude.log"))
+	t.Setenv("FAKE_LIMITS", "refused")
+	_, err := ProbeLimits(context.Background(), Probe{Bin: os.Args[0], Dir: t.TempDir()}, time.Now())
+	if err == nil || err.Error() != "Failed to authenticate. API Error: 401 OAuth access token is invalid." {
+		t.Errorf("a probe on a refused token reads %v", err)
 	}
 }
 

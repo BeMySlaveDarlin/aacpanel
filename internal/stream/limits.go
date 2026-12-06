@@ -80,6 +80,8 @@ func ProbeLimits(ctx context.Context, p Probe, now time.Time) ([]byte, error) {
 	for sc.Scan() {
 		var ev struct {
 			Type     string `json:"type"`
+			IsError  bool   `json:"is_error"`
+			Result   string `json:"result"`
 			Response struct {
 				RequestID string `json:"request_id"`
 			} `json:"response"`
@@ -106,10 +108,15 @@ func ProbeLimits(ctx context.Context, p Probe, now time.Time) ([]byte, error) {
 				five, seven = w.Five, w.Seven
 			}
 		case "result":
-			if !five.told() && !seven.told() {
-				return nil, errors.New("claude answered and said nothing of the limits")
+			if five.told() || seven.told() {
+				return snapshotOf(five, seven, now), nil
 			}
-			return snapshotOf(five, seven, now), nil
+			// A token claude refuses ends the turn in an error of claude's
+			// own, and that error is what the card of the account says of it.
+			if msg := strings.TrimSpace(ev.Result); ev.IsError && msg != "" {
+				return nil, fmt.Errorf("%.300s", msg)
+			}
+			return nil, errors.New("claude answered and said nothing of the limits")
 		}
 	}
 	if ctx.Err() != nil {
