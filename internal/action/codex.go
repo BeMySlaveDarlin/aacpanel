@@ -190,6 +190,18 @@ func oneLine(s, what string, limit int) error {
 	return safeText(s)
 }
 
+// CodexSessionName is the name the panel gives a codex thread, and the
+// address the thread keeps whatever title it carries: codex- and the last
+// eight hex digits of its id. The head of a UUIDv7 is the time it was made,
+// and threads started together share it.
+func CodexSessionName(threadID string) string {
+	hex := strings.ReplaceAll(threadID, "-", "")
+	if len(hex) > 8 {
+		hex = hex[len(hex)-8:]
+	}
+	return "codex-" + hex
+}
+
 // CodexName says a session name is the one the panel gives a codex thread:
 // codex- and the last eight hex digits of its id.
 func CodexName(name string) bool {

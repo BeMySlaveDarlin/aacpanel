@@ -483,8 +483,15 @@ func (r Request) Validate() error {
 		if err := ValidParent(r.Parent); err != nil {
 			return err
 		}
-		if r.Parent == r.Target {
-			return badRequest("session %s does not stand under itself", r.Target)
+		// A resumed codex thread is the session of its address: its target is
+		// only the base of the title the executor gives it, and a helper
+		// resumed in its parent's project carries the parent's name there.
+		self := r.Target
+		if r.Kind == SessionResume {
+			self = CodexSessionName(r.Resume)
+		}
+		if r.Parent == self {
+			return badRequest("session %s does not stand under itself", self)
 		}
 	} else if r.Parent != "" {
 		return badRequest("action %s stands no session under another", r.Kind)

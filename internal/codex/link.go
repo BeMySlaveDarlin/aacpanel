@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/contours"
 	"aacpanel/internal/stream"
@@ -105,15 +106,9 @@ func SocketPath(home string) string { return contourhome.CodexSocket(home) }
 // socket (contourhome.CodexRunning): the guard of a home asks it too.
 func Running(home string) bool { return contourhome.CodexRunning(home) }
 
-// SessionName is what the panel calls a thread: the tail of its id. The head
-// of a UUIDv7 is the time it was made, and threads started together share it.
-func SessionName(threadID string) string {
-	hex := strings.ReplaceAll(threadID, "-", "")
-	if len(hex) > 8 {
-		hex = hex[len(hex)-8:]
-	}
-	return "codex-" + hex
-}
+// SessionName is what the panel calls a thread: the tail of its id, as
+// action.CodexSessionName makes it.
+func SessionName(threadID string) string { return action.CodexSessionName(threadID) }
 
 // State is the state file of a codex thread: the summary a claude holder
 // writes, with what the collector needs to find the rollout and the contour.

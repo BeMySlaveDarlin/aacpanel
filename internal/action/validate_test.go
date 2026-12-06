@@ -336,6 +336,23 @@ func TestAStandUnderNamesAnotherSession(t *testing.T) {
 	}
 }
 
+// A resumed codex thread stands under a parent by its address, the tail of
+// its id: the target is the base of the title it is given, and a helper that
+// ran in its parent's project is resumed with the parent's name there.
+func TestAResumedCodexThreadStandsUnderAParentByItsAddress(t *testing.T) {
+	const thread = "019a2000-0000-7000-8000-0000000000a1"
+	resume := func(target, parent string) Request {
+		return Request{ID: "1", Kind: SessionResume, Target: target, Resume: thread, Agent: ResumeCodex,
+			Contour: "acme", Parent: parent}
+	}
+	if err := resume("lead", "lead").Validate(); err != nil {
+		t.Errorf("a helper resumed in its parent's project is refused: %v", err)
+	}
+	if err := resume("lead", "codex-000000a1").Validate(); err == nil {
+		t.Error("a thread standing under itself is accepted")
+	}
+}
+
 // session.detach names the session alone: what it stands under is the
 // snapshot's, and a parent in the request would stand it under that one.
 func TestADetachNamesTheSessionAlone(t *testing.T) {
