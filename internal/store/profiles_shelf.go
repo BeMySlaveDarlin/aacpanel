@@ -2,73 +2,14 @@ package store
 
 import (
 	"context"
-	"encoding/json"
-	"reflect"
 
 	"github.com/jackc/pgx/v5"
-
-	"aacpanel/internal/schema"
 )
-
-// A group is a shelf, not a level of the launch: what is said for all of its
-// projects is written into each of them, and a project moved off it keeps what
-// it stores. Every project changed is journaled, all in one transaction.
-
-// SetForGroup gives every project of a group the same value of a launch key;
-// a nil value takes the key out of all of them, so they follow their contour
-// again. A project already storing the value is left as it is. The number of
-// projects changed is returned.
-func (s *Store) SetForGroup(ctx context.Context, groupID int, key string, value any) (n int, err error) {
-	defer func() { err = Unavailable(err) }()
-
-	p, ok := schema.Find(key)
-	if !ok || !p.At(schema.LevelProject) {
-		return 0, badRequest("%s is not a launch parameter of a project", key)
-	}
-	if value != nil {
-		if problems := schema.Check(schema.LevelProject, map[string]any{key: value}); len(problems) > 0 {
-			return 0, badRequest("the launch would not take it — %s", problems[0])
-		}
-	}
-	tx, projects, err := s.shelf(ctx, groupID)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-
-	for _, before := range projects {
-		own, err := launchObject(before.Launch, "the project")
-		if err != nil {
-			return 0, err
-		}
-		if own == nil {
-			own = map[string]any{}
-		}
-		got, has := own[key]
-		switch {
-		case value == nil && !has, value != nil && has && reflect.DeepEqual(got, value):
-			continue
-		case value == nil:
-			delete(own, key)
-		default:
-			own[key] = value
-		}
-		launch, err := json.Marshal(own)
-		if err != nil {
-			return 0, err
-		}
-		if err := rewrite(ctx, tx, before, `UPDATE profile_projects SET launch = $2 WHERE id = $1
-			RETURNING id, group_id, name, path, session_name, base_branch, sort, launch, previous_paths`, launch); err != nil {
-			return 0, err
-		}
-		n++
-	}
-	return n, tx.Commit(ctx)
-}
 
 // MoveShelf moves every project of a group onto another group of the same
 // contour, after the ones already there and in their order: an emptied group
-// is one that can be deleted. The number of projects moved is returned.
+// is one that can be deleted. Every project moved is journaled in the same
+// transaction. The number of projects moved is returned.
 func (s *Store) MoveShelf(ctx context.Context, from, to int) (n int, err error) {
 	defer func() { err = Unavailable(err) }()
 

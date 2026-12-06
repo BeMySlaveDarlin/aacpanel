@@ -786,8 +786,8 @@ starts the hour over; an empty host snapshot declines nothing. The person's
 without adding a host action. Reply delivery precedes closure under a row lock,
 so failed delivery leaves the claim open.
 
-Claims have no due unless the sender gives one or the recipient's project or
-contour sets `claimDue`. Without it there are no reminders. At the due the
+Claims have no due unless the sender gives one or the recipient's project,
+group or contour sets `claimDue`. Without it there are no reminders. At the due the
 panel mails the recipient; after `parentQuestionWait` it tells the sender and,
 when `parentQuestions` permits and the recipient has an opener, that opener.
 After another wait it pushes to the person. Without that parent stage the push
@@ -1396,11 +1396,13 @@ close the child by name with `session_close`.** The helper is held in the
 contour's daemon and takes a letter as soon as the open returns. It starts
 without the map's opening message; the task arrives in an envelope naming the
 opening session as its parent. Model and effort inherit the map unless the
-call overrides them. Helpers start and restart with `approvalPolicy: on-request`
-and `approvalsReviewer: auto_review`, taken from the Auto preset. The sandbox
+call overrides them. Helpers start and restart out of plan mode regardless of the map's
+`codexPermissionMode`, with `approvalPolicy: on-request` and
+`approvalsReviewer: auto_review`, taken from the Auto preset. The sandbox
 is the person's where they set one, and the panel's preset fills only what
-nothing says: the call's `sandbox`, else the map's `codexSandbox` of the project
-or contour, the held `danger-full-access` included, else the `sandbox_mode` that
+nothing says: the call's `sandbox`, else the sandbox of the effective
+`codexPermissionMode` (resolved across contour, group and project, the held
+`danger-full-access` included), else the `sandbox_mode` that
 `config/read` of the home gives the helper's directory, else `workspace-write`.
 The thread starts with that sandbox by name, so its mark carries it through a
 recovery, and a restart keeps the sandbox the replaced thread ran with.
@@ -1715,10 +1717,11 @@ answering round alone through `stop_hook_active`.
   starts a thread in the daemon of the project's contour**, the home paired
   with the contour; a contour without one is refused with that reason. The
   panel starts the thread with `thread/start` in the project's directory,
-  with the model, the effort, the approvals and
-  the sandbox of the map where it chose them, and the panel's MCP server
-  beside the servers of the home — the `config.toml` of the home
-  decides the rest — and New answers with the session's name, `codex-<8 hex>`,
+  with the model, the effort and the permissions of the map where it chose them
+  (entering plan collaboration mode via `thread/settings/update` when
+  `codexPermissionMode` is `plan`), and the panel's MCP server beside the
+  servers of the home unless `panelTools` is off — the `config.toml` of the
+  home decides the rest — and New answers with the session's name, `codex-<8 hex>`,
   so the screen opens it as it opens a claude session. Where it lives is the
   map's `codexTransport`:
   - *In the daemon* (the default) the panel is the thread's client and sends
@@ -1979,11 +1982,19 @@ answering round alone through `stop_hook_active`.
   change for its next turns** (`session.set`), with `thread/settings/update`.
   A model and an effort are held to the catalogue of the home's daemon first:
   the daemon takes any name and fails only at the turn that runs on it. The
-  permissions are three modes — read only, asking, and approval left to codex's
-  own reviewer — the presets codex's terminal offers, less full access, which
-  is chosen at the start or in codex itself; a thread whose settings match none
-  is shown as custom. Plan mode carries a model and an effort of its own, so
-  the ones the thread runs go with it. The method is experimental: a daemon
+  permissions follow one four-stop scale — `Plan`, `Ask`, `Accept edits` and
+  `Auto` — shared by the map (`codexPermissionMode`) and the live composer:
+  `Plan` enters plan collaboration mode (carrying the thread's current model
+  and effort); `Ask` sets `sandbox: read-only`, `approvalPolicy: on-request`
+  and `approvalsReviewer: user`; `Accept edits` sets `sandbox: workspace-write`,
+  `approvalPolicy: on-request` and `approvalsReviewer: user`; `Auto` sets
+  `sandbox: workspace-write`, `approvalPolicy: on-request` and
+  `approvalsReviewer: auto_review`. Off-scale map values (`never`,
+  `danger-full-access`, `danger-full-access:never`, `read-only:never`,
+  `untrusted`, `untrusted:read-only`) are held where a map stores them with an
+  amber warning and a reset onto the scale; `approvalPolicy: untrusted` is
+  never sent to `thread/start`. A running thread whose settings match none of
+  the scale stops is shown as custom. The method is experimental: a daemon
   that dropped it after updating itself still takes a model and an effort with
   the next turn the panel starts, and the answer says the pick waits for the
   next message that starts a turn; a mode and the plan are refused with the
@@ -2090,29 +2101,35 @@ answering round alone through `stop_hook_active`.
 The map is contours, their groups and the projects on them. What a session of a
 project starts with is not a set of form fields but a schema
 (`internal/schema/schema.go`): each launch parameter says where it may be kept
-(a contour, a project), what its options mean, what an absent value leaves to,
-how a project's value lies over the contour's, and when a running session takes
-a change — now, on a move between tmux and the stream, or at the next
+(contour, group, project), what its options mean, what an absent value leaves
+to, how lower levels lie over higher ones (nearest level wins across
+contour → group → project, with key-by-key merge for `env`), and when a running
+session takes a change — live (`model`, `effort`, `permissionMode` in panel,
+`remoteControl`, host settings, and Codex `codexModel`, `codexEffort`,
+`codexPermissionMode`), on a move between terminal and panel, or at the next
 start. The screens are drawn from it (`GET /api/profiles/schema`, answered
 without the database), the claude launcher reads exactly its common keys and
 claude's, and a test holds the two lists equal. Retired keys are named with the
 reason, not silently dropped.
 
 **Revive after reboot is on unless a place turns it off.** The common
-`reviveAfterReboot` switch belongs to a contour or a project; a project's
-explicit value overrides its contour's. It governs automatic recovery of root
+`reviveAfterReboot` switch belongs to a contour, a group or a project; the
+nearest level's explicit value wins. It governs automatic recovery of root
 sessions after the host reboots, independently of the context restart switch.
 It changes no agent flag and does not start anything when the setting is saved.
 
 **Every key is of an agent.** `agent` — Claude Code or Codex, Claude Code where
-nothing is said — is what New and a restart of a project start; it and the first
-message and reboot recovery are common; the agent-specific keys name claude
-or codex (`Param.Agent`), and
-a settings page lays each agent's keys out under a tab of its own. The codex
-keys — where codex lives, its model picked from what the codex daemon lists
-(the question `codex.models`), the effort, the approvals and the sandbox — are
-saved and checked like the rest, never asking and the sandbox off are held as
-`bypassPermissions` is, and an unset one leaves it to the `config.toml` of the
+nothing is said — is what New and a restart of a project start; it, the first
+message, `panelTools` and the session-life switches are common; the
+agent-specific keys name claude or codex (`Param.Agent`), and a settings page
+shows a top summary roster (`Who works here`) above declarative agent tabs with
+identical per-agent control rows. The codex keys — where codex lives
+(`In panel` or `In terminal`), its model picked from what the codex daemon
+lists (the question `codex.models`), the effort and the unified
+`codexPermissionMode` scale (`Plan`, `Ask`, `Accept edits`, `Auto`) — are saved
+and checked like the rest; off-scale values are held as `bypassPermissions` is
+with a warning to return to the scale, `approvalPolicy: untrusted` is never
+sent to `thread/start`, and an unset key leaves it to the `config.toml` of the
 codex home. New of a project whose agent is codex starts a codex session, as
 "Codex sessions" says. The sheet that confirms New offers both agents, the
 project's taken and marked, so Open alone starts what the map says; the other
@@ -2134,17 +2151,19 @@ claude conversation resumed or moved between tmux and the stream stays
 claude's and goes on.
 
 **Effective values carry their layer.** A project's value comes from the
-project, its contour, the account, the panel's own default or claude
+project, its group, its contour, the account, the panel's own default or claude
 (`internal/schema/effective.go`). The account layer is what the collector reads
 from the account's `settings.json` — the model, the effort and the default mode,
 never the environment — so a bare command is not read as "nothing set".
 
 **A save refuses what the launcher would refuse** (`internal/schema/check.go`);
-a change goes as `launchSet` and `launchUnset`, so two screens saving different
-keys keep each other's work. A draft is answered without being written:
-`POST /api/projects/{id}/preview` gives the command the next launch runs, built
-by the launcher's own code word by word, and `POST /api/profiles/{id}/preview`
-what a contour's projects would start with.
+a save (`PATCH` on `/api/profiles/{id}`, `/api/groups/{id}`, `/api/projects/{id}`)
+carries fields, `launchSet`/`launchUnset` and account `bindings` in one
+transaction, so two screens saving different keys keep each other's work. A
+draft is answered without being written: `POST /api/projects/{id}/preview` gives
+the command the next launch runs, built by the launcher's own code word by word,
+`POST /api/groups/{id}/preview` what a group's projects inherit from it, and
+`POST /api/profiles/{id}/preview` what a contour's projects would start with.
 
 **A session name is the machine's, not the contour's.** tmux keeps one
 namespace for every session, and a project with no session name of its own
@@ -2155,12 +2174,16 @@ come up as `name-2` while the panel waits for it under the name, and each
 project's screen would count the other's sessions as its own. A pair already in
 the map stays editable until one of them is renamed.
 
-**A group is a shelf, not a level of the launch.** What is said for all its
-projects is written into each (`POST /api/groups/{id}/set`), and a full group
-moves its projects onto another of the contour before it can be deleted
-(`/move`). A value raised to the contour can be taken out of the projects that
-store the same (`POST /api/profiles/{id}/unpin`). Each of these is one
-transaction.
+**A group is a level of the launch between its contour and its projects.** Its
+launch parameters and account bindings lie over the contour's and apply to
+every project in the group unless the project sets its own; a group's screen
+shows a quiet custom-override count beside each project. A full group moves its
+projects onto another group of the same contour before it can be deleted
+(`POST /api/groups/{id}/move`), keeping each project's own overrides in order.
+A value raised to the contour can be taken out of the projects that store the
+same value directly (`POST /api/profiles/{id}/unpin`), skipping projects whose
+group overrides that key so their effective value does not shift. Each of these
+is one transaction.
 
 **The map keeps a journal of its own** (`internal/store/profiles_journal.go`):
 every create, save and delete of a contour, a group or a project is written in
@@ -2223,7 +2246,9 @@ the map, and the home stays on the host, sign-in and all; the answer names it,
 or says why the executor could not, and an executor that does not answer does
 not keep the account on the map. `PUT` and `DELETE` on
 `/api/profiles/{id}/bindings/{agent}`, and the same under `/api/groups/{id}`
-and `/api/projects/{id}`, set and take off a binding. `POST
+and `/api/projects/{id}`, set and take off a binding; `PATCH` on the contour,
+group or project also saves `bindings` atomically alongside fields and launch
+parameters. `POST
 /api/accounts/{id}/login` signs an account in (`account.login`): the service
 names a terminal of the panel and sends the account by its names, and the
 answer gives the terminal back for the screen to open. No action on the home
@@ -3688,10 +3713,11 @@ open conversation follows the session by its conversation to the new name. A
 session in tmux is renamed on its own screen, `/rename` with keys.
 
 **A session gets the panel's tools from one MCP server.** Every session the
-launcher starts, in tmux or on the stream, gets the executor as the MCP
-server `aacpanel` (`aacpanel-exec -mcp`), and the tools the server marks
-allowed are allowed by name, so a call of one never waits on a person; the
-`panelTools` launch parameter turns them off for a contour or a project. A
+panel starts — Claude in terminal or in panel, and Codex threads — gets the
+executor as the MCP server `aacpanel` (`aacpanel-exec -mcp`), and the tools the
+server marks allowed are allowed by name, so a call of one never waits on a
+person; the shared `panelTools` launch parameter turns them off for a contour,
+a group or a project across both Claude and Codex. A
 session started by hand has them where its account names the same server at
 the user level (`claude mcp add`, INSTALL), with nothing allowed until the
 account allows it; a session the launcher starts in such an account still has
@@ -3982,7 +4008,7 @@ and grants no ownership through screen grouping.
 opened, through `session.answer` and the same opening check on the host. It
 accepts option labels or free text, and cannot answer a permission or MCP form.
 The panel first mails a child's AskUserQuestion to its live opener, signed as
-panel mail. The map's `parentQuestions` switch controls this at contour and project level; `parentQuestionWait` gives
+panel mail. The map's `parentQuestions` switch controls this at contour, group and project level; `parentQuestionWait` gives
 the parent's time in minutes, five by default. A durable claim permits one
 letter per question across service restarts. Only the push waits: the
 session lists show the question immediately, while permissions and requests go

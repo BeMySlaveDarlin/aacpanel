@@ -360,11 +360,9 @@ func TestContourUnpinsCopiesAndPreviewsItsDraftPG(t *testing.T) {
 	call(http.MethodPost, "/api/profiles/"+contour+"/unpin", `{"key":"nonsense"}`, http.StatusBadRequest)
 }
 
-// What is said for a whole group is written into each of its projects — a
-// project already storing it left alone, each change journaled — and taken out
-// of all of them the same way; a group's projects move onto another group of
-// the contour after the ones there, and not onto a foreign contour's.
-func TestAShelfSetsForAllAndMovesWholePG(t *testing.T) {
+// A group's projects move onto another group of the contour after the ones
+// there, keeping their own launch overrides, and not onto a foreign contour's.
+func TestAGroupMovesItsProjectsWholePG(t *testing.T) {
 	srv, root := profilesServer(t)
 	mux := profilesMux(srv)
 	call := func(method, path, body string, want int) map[string]any {
@@ -384,9 +382,10 @@ func TestAShelfSetsForAllAndMovesWholePG(t *testing.T) {
 	next := strconv.Itoa(idOf(t, call(http.MethodPost, "/api/profiles/"+contour+"/groups", `{"name":"b"}`, http.StatusOK), "group"))
 	foreign := strconv.Itoa(idOf(t, call(http.MethodPost, "/api/profiles/"+other+"/groups", `{"name":"c"}`, http.StatusOK), "group"))
 	call(http.MethodPost, "/api/groups/"+next+"/projects", `{"name":"z","path":"`+root+`/z"}`, http.StatusOK)
+	var body map[string]any
 	for i, launch := range []string{`{"effort":"high"}`, `{}`, `{"effort":"low"}`} {
 		n := strconv.Itoa(i)
-		call(http.MethodPost, "/api/groups/"+shelf+"/projects", `{"name":"p`+n+`","path":"`+root+`/p`+n+`","launch":`+launch+`}`, http.StatusOK)
+		body = call(http.MethodPost, "/api/groups/"+shelf+"/projects", `{"name":"p`+n+`","path":"`+root+`/p`+n+`","launch":`+launch+`}`, http.StatusOK)
 	}
 	launches := func(body map[string]any, group string) []string {
 		out := []string{}
@@ -404,21 +403,6 @@ func TestAShelfSetsForAllAndMovesWholePG(t *testing.T) {
 		return out
 	}
 
-	body := call(http.MethodPost, "/api/groups/"+shelf+"/set", `{"key":"effort","value":"high"}`, http.StatusOK)
-	if body["changed"] != float64(2) || strings.Join(launches(body, shelf), " ") != `p0{"effort":"high"} p1{"effort":"high"} p2{"effort":"high"}` {
-		t.Errorf("set for all changed %v: %v", body["changed"], launches(body, shelf))
-	}
-	body = call(http.MethodPost, "/api/groups/"+shelf+"/set", `{"key":"effort","value":null}`, http.StatusOK)
-	if body["changed"] != float64(3) || strings.Join(launches(body, shelf), " ") != `p0{} p1{} p2{}` {
-		t.Errorf("clear for all changed %v: %v", body["changed"], launches(body, shelf))
-	}
-	call(http.MethodPost, "/api/groups/"+shelf+"/set", `{"key":"effort","value":"ultra"}`, http.StatusBadRequest)
-	call(http.MethodPost, "/api/groups/"+shelf+"/set", `{"key":"room","value":"x"}`, http.StatusBadRequest)
-	journal := call(http.MethodGet, "/api/profiles/journal", "", http.StatusOK)["journal"].([]any)
-	if len(journal) < 5 || journal[0].(map[string]any)["op"] != "update" {
-		t.Errorf("the shelf's changes are not journaled a project each: %d entries", len(journal))
-	}
-
 	ids := []string{}
 	for _, g := range treeOf(t, body)[0].(map[string]any)["groups"].([]any) {
 		if gm := g.(map[string]any); strconv.Itoa(int(gm["id"].(float64))) == shelf {
@@ -432,8 +416,12 @@ func TestAShelfSetsForAllAndMovesWholePG(t *testing.T) {
 	call(http.MethodPost, "/api/groups/"+shelf+"/move", `{"to":`+shelf+`}`, http.StatusBadRequest)
 	body = call(http.MethodPost, "/api/groups/"+shelf+"/move", `{"to":`+next+`}`, http.StatusOK)
 	if body["moved"] != float64(3) || len(launches(body, shelf)) != 0 ||
-		strings.Join(launches(body, next), " ") != `z{} p2{} p0{} p1{}` {
+		strings.Join(launches(body, next), " ") != `z{} p2{"effort":"low"} p0{"effort":"high"} p1{}` {
 		t.Errorf("the move left %v and made %v", launches(body, shelf), launches(body, next))
+	}
+	journal := call(http.MethodGet, "/api/profiles/journal", "", http.StatusOK)["journal"].([]any)
+	if len(journal) < 3 || journal[0].(map[string]any)["op"] != "update" {
+		t.Errorf("the move's changes are not journaled a project each: %d entries", len(journal))
 	}
 	call(http.MethodDelete, "/api/groups/"+shelf, "", http.StatusOK)
 }

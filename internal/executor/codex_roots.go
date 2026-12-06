@@ -44,6 +44,9 @@ func prepareCodexLaunch(ctx context.Context, link *codex.Link, begin *codex.Begi
 	}
 	if helper {
 		begin.ReviewAutomatically()
+		// A helper carries out a delegated task, so it stays out of plan mode
+		// regardless of the project's codexPermissionMode.
+		begin.Plan = false
 	}
 	var warns []string
 	var home codex.HomeSandbox

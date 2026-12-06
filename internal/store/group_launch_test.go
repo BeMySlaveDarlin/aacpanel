@@ -22,37 +22,77 @@ func TestCodexPermissionsMigration088PG(t *testing.T) {
 
 	for _, ddl := range []string{
 		`CREATE TEMP TABLE profiles (id integer, launch jsonb NOT NULL) ON COMMIT DROP`,
-		`CREATE TEMP TABLE profile_groups (id integer, launch jsonb NOT NULL) ON COMMIT DROP`,
-		`CREATE TEMP TABLE profile_projects (id integer, launch jsonb NOT NULL) ON COMMIT DROP`,
+		`CREATE TEMP TABLE profile_groups (id integer, profile_id integer NOT NULL, launch jsonb NOT NULL) ON COMMIT DROP`,
+		`CREATE TEMP TABLE profile_projects (id integer, group_id integer NOT NULL, launch jsonb NOT NULL) ON COMMIT DROP`,
 	} {
 		if _, err := tx.Exec(t.Context(), ddl); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	cases := []struct {
+	type row struct {
 		id     int
+		parent int
 		table  string
 		before string
 		want   string
-	}{
-		{1, "profiles", `{"codexApproval":"on-request","codexSandbox":"read-only","effort":"high"}`, `{"codexPermissionMode":"ask","effort":"high"}`},
-		{2, "profiles", `{"codexApproval":"on-request","codexSandbox":"workspace-write"}`, `{"codexPermissionMode":"acceptEdits"}`},
-		{3, "profiles", `{"codexSandbox":"read-only"}`, `{"codexPermissionMode":"ask"}`},
-		{4, "profile_groups", `{"codexSandbox":"workspace-write"}`, `{"codexPermissionMode":"acceptEdits"}`},
-		{5, "profile_groups", `{"codexApproval":"on-request"}`, `{"codexPermissionMode":"acceptEdits"}`},
-		{6, "profile_projects", `{"codexApproval":"never","codexSandbox":"danger-full-access"}`, `{"codexPermissionMode":"danger-full-access:never"}`},
-		{7, "profile_projects", `{"codexSandbox":"danger-full-access"}`, `{"codexPermissionMode":"danger-full-access"}`},
-		{8, "profile_projects", `{"codexApproval":"never","codexSandbox":"read-only"}`, `{"codexPermissionMode":"read-only:never"}`},
-		{9, "profile_projects", `{"codexApproval":"never"}`, `{"codexPermissionMode":"never"}`},
-		{10, "profile_projects", `{"codexApproval":"untrusted","codexSandbox":"read-only"}`, `{"codexPermissionMode":"untrusted:read-only"}`},
-		{11, "profile_projects", `{"codexApproval":"untrusted"}`, `{"codexPermissionMode":"untrusted"}`},
-		{12, "profile_projects", `{"codexPermissionMode":"auto","codexApproval":"never"}`, `{"codexPermissionMode":"auto"}`},
-		{13, "profile_projects", `{"codexModel":"gpt-5.5"}`, `{"codexModel":"gpt-5.5"}`},
+	}
+	cases := []row{
+		// Standalone contours.
+		{1, 0, "profiles", `{"codexApproval":"on-request","codexSandbox":"read-only","effort":"high"}`, `{"codexPermissionMode":"ask","effort":"high"}`},
+		{2, 0, "profiles", `{"codexApproval":"on-request","codexSandbox":"workspace-write"}`, `{"codexPermissionMode":"acceptEdits"}`},
+		{3, 0, "profiles", `{"codexSandbox":"read-only"}`, `{"codexPermissionMode":"ask"}`},
+		{4, 0, "profiles", `{}`, `{}`},
+		// Contours holding one half for split-level inheritance cases below.
+		{5, 0, "profiles", `{"codexSandbox":"read-only"}`, `{"codexPermissionMode":"ask"}`},
+		{6, 0, "profiles", `{"codexApproval":"never"}`, `{"codexPermissionMode":"never"}`},
+		{7, 0, "profiles", `{"codexSandbox":"danger-full-access"}`, `{"codexPermissionMode":"danger-full-access"}`},
+		{8, 0, "profiles", `{"codexApproval":"untrusted"}`, `{"codexPermissionMode":"untrusted"}`},
+		// Groups (under plain contour 4 unless testing split inheritance).
+		{10, 4, "profile_groups", `{"codexSandbox":"workspace-write"}`, `{"codexPermissionMode":"acceptEdits"}`},
+		{11, 4, "profile_groups", `{"codexApproval":"on-request"}`, `{"codexPermissionMode":"acceptEdits"}`},
+		{12, 4, "profile_groups", `{}`, `{}`},
+		{13, 5, "profile_groups", `{}`, `{}`},
+		{14, 6, "profile_groups", `{}`, `{}`},
+		{15, 7, "profile_groups", `{}`, `{}`},
+		{16, 8, "profile_groups", `{}`, `{}`},
+		// Standalone projects under plain contour/group (4 -> 12).
+		{20, 12, "profile_projects", `{"codexApproval":"never","codexSandbox":"danger-full-access"}`, `{"codexPermissionMode":"danger-full-access:never"}`},
+		{21, 12, "profile_projects", `{"codexSandbox":"danger-full-access"}`, `{"codexPermissionMode":"danger-full-access"}`},
+		{22, 12, "profile_projects", `{"codexApproval":"never","codexSandbox":"read-only"}`, `{"codexPermissionMode":"read-only:never"}`},
+		{23, 12, "profile_projects", `{"codexApproval":"never"}`, `{"codexPermissionMode":"never"}`},
+		{24, 12, "profile_projects", `{"codexApproval":"untrusted","codexSandbox":"read-only"}`, `{"codexPermissionMode":"untrusted:read-only"}`},
+		{25, 12, "profile_projects", `{"codexApproval":"untrusted"}`, `{"codexPermissionMode":"untrusted"}`},
+		{26, 12, "profile_projects", `{"codexPermissionMode":"auto","codexApproval":"never"}`, `{"codexPermissionMode":"auto"}`},
+		{27, 12, "profile_projects", `{"codexModel":"gpt-5.5"}`, `{"codexModel":"gpt-5.5"}`},
+		// Split halves across contour and project: missing half resolves from contour.
+		// Contour read-only + project never -> read-only:never (not weakened to never).
+		{30, 13, "profile_projects", `{"codexApproval":"never"}`, `{"codexPermissionMode":"read-only:never"}`},
+		// Contour read-only + project on-request -> ask (not weakened to acceptEdits).
+		{31, 13, "profile_projects", `{"codexApproval":"on-request"}`, `{"codexPermissionMode":"ask"}`},
+		// Contour read-only + untouched project -> stays empty to inherit contour's ask.
+		{32, 13, "profile_projects", `{"codexModel":"gpt-5.5"}`, `{"codexModel":"gpt-5.5"}`},
+		// Contour never + project read-only -> read-only:never.
+		{33, 14, "profile_projects", `{"codexSandbox":"read-only"}`, `{"codexPermissionMode":"read-only:never"}`},
+		// Contour danger-full-access + project never -> danger-full-access:never.
+		{34, 15, "profile_projects", `{"codexApproval":"never"}`, `{"codexPermissionMode":"danger-full-access:never"}`},
+		// Contour untrusted + project read-only -> untrusted:read-only.
+		{35, 16, "profile_projects", `{"codexSandbox":"read-only"}`, `{"codexPermissionMode":"untrusted:read-only"}`},
 	}
 	for _, tc := range cases {
-		if _, err := tx.Exec(t.Context(), `INSERT INTO `+tc.table+` (id, launch) VALUES ($1, $2::jsonb)`, tc.id, tc.before); err != nil {
-			t.Fatal(err)
+		switch tc.table {
+		case "profiles":
+			if _, err := tx.Exec(t.Context(), `INSERT INTO profiles (id, launch) VALUES ($1, $2::jsonb)`, tc.id, tc.before); err != nil {
+				t.Fatal(err)
+			}
+		case "profile_groups":
+			if _, err := tx.Exec(t.Context(), `INSERT INTO profile_groups (id, profile_id, launch) VALUES ($1, $2, $3::jsonb)`, tc.id, tc.parent, tc.before); err != nil {
+				t.Fatal(err)
+			}
+		case "profile_projects":
+			if _, err := tx.Exec(t.Context(), `INSERT INTO profile_projects (id, group_id, launch) VALUES ($1, $2, $3::jsonb)`, tc.id, tc.parent, tc.before); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 

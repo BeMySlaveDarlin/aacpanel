@@ -456,3 +456,32 @@ func TestAnOrdinaryCodexRestartKeepsThePersonsNetworkAndRoots(t *testing.T) {
 		})
 	}
 }
+
+// A helper opened through session_open carries out a delegated task, so it
+// never starts or restarts in plan mode even when the project's map chooses
+// codexPermissionMode=plan.
+func TestHelperIgnoresPlanModeFromMap(t *testing.T) {
+	srv, e, p := onCodexContour(t)
+	onTheStream(t, true)
+	newTmuxStub(t, nil, "")
+	p.OpenedBy = streamSID
+
+	_, name, err := open(t, e, p, `{"agent":"codex","codexPermissionMode":"plan"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := e.codex.Find(name)[0]
+	if srv.Settings(old.ID).Plan || len(srv.Calls("thread/settings/update")) != 0 {
+		t.Fatalf("helper entered plan mode on start: settings=%+v updates=%s", srv.Settings(old.ID), srv.Calls("thread/settings/update"))
+	}
+
+	_, ownership, err := e.Restart(t.Context(), action.Request{
+		Kind: action.SessionRestart, Target: name, Conversation: old.ID, Project: p,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ownership == nil || srv.Settings(ownership.Conversation).Plan || len(srv.Calls("thread/settings/update")) != 0 {
+		t.Fatalf("helper entered plan mode on restart: ownership=%+v updates=%s", ownership, srv.Calls("thread/settings/update"))
+	}
+}
