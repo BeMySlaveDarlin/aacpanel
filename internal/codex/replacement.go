@@ -79,9 +79,11 @@ func (ls *Links) Children(parent string) []Thread {
 	return out
 }
 
-func (l *Link) closingPath(id string) string {
-	return filepath.Join(stream.Dir(), "codex-closing", l.name, id)
+func closingDir(home string) string {
+	return filepath.Join(stream.Dir(), "codex-closing", home)
 }
+
+func (l *Link) closingPath(id string) string { return filepath.Join(closingDir(l.name), id) }
 
 // CloseAfterTurn leaves the calling turn alive to receive the tool's reply.
 // The mark survives an executor restart; the poll closes only an idle thread.

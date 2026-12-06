@@ -445,6 +445,7 @@ type Links struct {
 // dials a daemon that runs: none is started here.
 func Start(ctx context.Context, homes []contours.CodexHome, terminals Terminals, report ...func(context.Context, TurnReport) error) *Links {
 	Sweep()
+	adoptRenamed(homes)
 	ls := &Links{ctx: ctx, terminals: terminals}
 	if len(report) > 0 {
 		ls.report = report[0]
