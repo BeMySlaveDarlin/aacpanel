@@ -60,6 +60,9 @@ func accountHome(ctx context.Context, req action.Request) (string, error) {
 		if r, err = agent.Make(req.Target); err == nil && agent.Name == "claude" {
 			err = supplyServer(ctx, agent.Account(req.Target), w)
 		}
+		if err == nil && req.Account.Auth == action.AuthToken {
+			err = tokenless(req.Account.Contour, req.Target)
+		}
 	case action.AccountGuard:
 		r, err = agent.Guard(req.Target)
 	default:

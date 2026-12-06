@@ -859,9 +859,9 @@ func (p Project) validate() error {
 }
 
 // validToken checks what an action on the token of an account carries: the
-// token itself for a put, whose refusal never quotes it, and what the account
-// runs on after for a take-off. The other actions on an account say nothing
-// of what it runs on.
+// token itself for a put, whose refusal never quotes it, what the account
+// runs on after for a take-off, and a token for a make whose account starts on
+// one. The other actions on an account say nothing of what it runs on.
 func validToken(r Request) error {
 	if TokenKind(r.Kind) && r.Account.Agent != accounttoken.Agent {
 		return badRequest("only an account of %s runs on a token, not one of %s", accounttoken.Agent, r.Account.Agent)
@@ -882,6 +882,12 @@ func validToken(r Request) error {
 	case AccountUntoken:
 		if r.Account.Auth != AuthHome && r.Account.Auth != AuthToken {
 			return badRequest("account.untoken names what the account runs on after: %s or %s", AuthToken, AuthHome)
+		}
+	case AccountMake:
+		// A new account goes on the sign-in of its home, or on a token with
+		// none yet: its sessions stand until one is put.
+		if r.Account.Auth != "" && r.Account.Auth != AuthToken {
+			return badRequest("account.make puts an account on a token or says nothing of what it runs on")
 		}
 	default:
 		if r.Account.Auth != "" {

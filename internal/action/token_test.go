@@ -17,14 +17,17 @@ func onToken(kind Kind, agent, auth string, secret *Secret) Request {
 }
 
 // The token goes with account.token alone and in its shape, a take-off names
-// what the account runs on after, and only a claude account runs on a token.
-// No refusal quotes the token.
+// what the account runs on after, a make may put a new account on a token
+// with none, and only a claude account runs on a token. No refusal quotes the
+// token.
 func TestATokenGoesWithItsActionAlone(t *testing.T) {
 	token := &Secret{Text: fakeToken}
 	for name, req := range map[string]Request{
 		"a put":                   onToken(AccountToken, "claude", "", token),
 		"a take-off on the token": onToken(AccountUntoken, "claude", AuthToken, nil),
 		"a take-off to the home":  onToken(AccountUntoken, "claude", AuthHome, nil),
+		"a make on a token":       onToken(AccountMake, "claude", AuthToken, nil),
+		"a make on its home":      onToken(AccountMake, "claude", "", nil),
 	} {
 		if err := req.Validate(); err != nil {
 			t.Errorf("%s is refused: %v", name, err)
@@ -38,7 +41,10 @@ func TestATokenGoesWithItsActionAlone(t *testing.T) {
 		"a put of the line around a token": onToken(AccountToken, "claude", "", &Secret{Text: accounttoken.Env + "=" + fakeToken}),
 		"a take-off naming nothing":        onToken(AccountUntoken, "claude", "", nil),
 		"a take-off carrying a token":      onToken(AccountUntoken, "claude", AuthToken, token),
-		"a make on a token":                onToken(AccountMake, "claude", AuthToken, nil),
+		"a make naming the home":           onToken(AccountMake, "claude", AuthHome, nil),
+		"a make carrying a token":          onToken(AccountMake, "claude", AuthToken, token),
+		"a make of codex on a token":       onToken(AccountMake, "codex", AuthToken, nil),
+		"a guard on a token":               onToken(AccountGuard, "claude", AuthToken, nil),
 		"a guard carrying a token":         onToken(AccountGuard, "claude", "", token),
 	} {
 		err := req.Validate()

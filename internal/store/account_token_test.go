@@ -57,6 +57,19 @@ func TestAnAccountRunsOnItsTokenPG(t *testing.T) {
 		t.Errorf("a token of no account gave %v", err)
 	}
 
+	claude, codexAgent, dawn, both := "claude", "codex", "dawn", "both"
+	made, _, err := m.s.CreateAccount(ctx, m.work.ID, AccountEdit{Agent: &claude, Name: &dawn, Auth: &token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.Auth != AuthToken || made.Token != nil {
+		t.Errorf("an account made on a token runs on %q with %+v: on a token with none", made.Auth, made.Token)
+	}
+	_, _, err = m.s.CreateAccount(ctx, m.work.ID, AccountEdit{Agent: &codexAgent, Name: &dawn, Auth: &token})
+	badRequestSaying(t, err, "only an account of claude")
+	_, _, err = m.s.CreateAccount(ctx, m.work.ID, AccountEdit{Agent: &claude, Name: &both, Auth: &both})
+	badRequestSaying(t, err, "not on \"both\"")
+
 	none, err := m.s.DropAccountToken(ctx, night.ID, AuthToken)
 	if err != nil {
 		t.Fatal(err)

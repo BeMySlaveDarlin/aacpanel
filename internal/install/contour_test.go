@@ -1373,36 +1373,44 @@ func TestUninstallAfterTheMoveOfAContour(t *testing.T) {
 }
 
 // A contour the wrapper's registry signs in with a token of its own moves
-// without it: the installer never reads or carries a token. The plan and the
-// result name the step the person takes — the token of the account goes in
-// on the Accounts screen before its sessions start — and print no token,
-// while a contour the registry signs in by its home is told nothing.
-func TestContourOnATokenNamesThePutOfTheToken(t *testing.T) {
-	g := newContourRig(t)
-	tokenFile := filepath.Join(g.home, ".claude-profiles", "work.token")
-	g.write(tokenFile, "fake-oat-Token_0123456789abcdefABCDEF-one\n", 0o600)
-	g.registryWas = "# profile|prefix|config|token\nwork|/home/u/work|~/.claude-work|~/.claude-profiles/work.token\n"
-	g.write(g.registry, g.registryWas, 0o644)
-	step := "put the token of account main on the Accounts screen before starting sessions"
-
+// without it: the installer never reads or carries a token. The account the
+// move makes goes on the map on a token with none, so its sessions stand
+// rather than start on the sign-in of the home, and the plan and the result
+// say so and name the put on the Accounts screen, printing no token. The
+// registry may name the old place or, pointed there by its owner before a
+// verify, the home of the account. A contour the registry signs in by its
+// home is told nothing, and its account goes on the map on its home.
+func TestAContourOnATokenMovesToAnAccountOnATokenWithNone(t *testing.T) {
+	onToken := func(t *testing.T, config string) *contourRig {
+		g := newContourRig(t)
+		g.write(filepath.Join(g.home, ".claude-profiles", "work.token"), "fake-oat-Token_0123456789abcdefABCDEF-one\n", 0o600)
+		g.registryWas = "# profile|prefix|config|token\nwork|/home/u/work|" + config + "|~/.claude-profiles/work.token\n"
+		g.write(g.registry, g.registryWas, 0o644)
+		return g
+	}
+	g := onToken(t, "~/.claude-work")
 	plan, err := g.contour("plan", "~/.claude-work")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := strings.Join(plan, "\n"); !strings.Contains(text, "put the token of account work on the Accounts screen") {
-		t.Errorf("the plan does not name the put of the token:\n%s", text)
+	if text := strings.Join(plan, "\n"); !strings.Contains(text, "account work goes on the map on a token, "+
+		"and the sessions of account work do not start until its token is put on the Accounts screen") {
+		t.Errorf("the plan does not say the sessions stand until the token is put:\n%s", text)
 	}
 	g.r.Answers = map[string]string{"--account": "main"}
 	said, err := g.contour("apply", "~/.claude-work")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
 	}
-	if text := strings.Join(said, "\n"); !strings.Contains(text, step) {
-		t.Errorf("the result does not name the put of the token:\n%s", text)
+	if text := strings.Join(said, "\n"); !strings.Contains(text, "the sessions of account main do not start until its token is put on the Accounts screen") {
+		t.Errorf("the result does not say the sessions stand until the token is put:\n%s", text)
+	}
+	if got := g.panel.changes(); !slices.Contains(got, `POST /api/profiles/2/accounts {"agent":"claude","auth":"token","name":"main"}`) {
+		t.Errorf("the map was asked %q: the account goes on a token", got)
 	}
 	later := g.r.Reminders()
 	if !slices.ContainsFunc(later, func(r string) bool {
-		return strings.Contains(r, "Put the token of account main on the Accounts screen")
+		return strings.Contains(r, "Put the token of account main on the Accounts screen: its sessions do not start until then")
 	}) {
 		t.Errorf("the end of the run does not remind of the token: %q", later)
 	}
@@ -1410,6 +1418,21 @@ func TestContourOnATokenNamesThePutOfTheToken(t *testing.T) {
 		if strings.Contains(out, "fake-oat-Token") {
 			t.Fatal("the installer printed the token")
 		}
+	}
+
+	late := onToken(t, "~/.claude-work")
+	late.panel.down = true
+	late.r.Yes = true
+	if said, err := late.contour("apply", late.claude); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	late.write(late.registry, "work|/home/u/work|~/.aacpanel/contours/work/claude/accounts/work|~/.claude-profiles/work.token\n", 0o644)
+	late.panel.down = false
+	if said, err := late.contour("verify", late.claude); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(said, "\n"))
+	}
+	if got := late.panel.changes(); !slices.Contains(got, `POST /api/profiles/2/accounts {"agent":"claude","auth":"token","name":"work"}`) {
+		t.Errorf("a verify after the registry was pointed at the home asked the map %q", got)
 	}
 
 	plain := newContourRig(t)

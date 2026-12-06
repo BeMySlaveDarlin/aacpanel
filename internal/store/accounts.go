@@ -83,8 +83,9 @@ type AccountEdit struct {
 	Name  *string `json:"name"`
 	Pool  *string `json:"pool"`
 	Sort  *int    `json:"sort"`
-	// Auth takes an account back to the sign-in of its home: the token is
-	// put by a call of its own, never set here. TokenUntil is until when the
+	// Auth takes an account back to the sign-in of its home, or makes a new
+	// claude account on a token with none yet: the token is put by a call of
+	// its own, never set here. TokenUntil is until when the
 	// token the account holds is good, in Unix seconds.
 	Auth       *string `json:"auth"`
 	TokenUntil *int64  `json:"tokenUntil"`
@@ -190,6 +191,16 @@ func (s *Store) CreateAccount(ctx context.Context, profileID int, e AccountEdit)
 	if label == nil {
 		label = new(string)
 	}
+	auth := AuthHome
+	if e.Auth != nil {
+		auth = *e.Auth
+	}
+	switch {
+	case auth != AuthHome && auth != AuthToken:
+		return a, "", badRequest("an account runs on the sign-in of its home or on a token, not on %q", auth)
+	case auth == AuthToken && *e.Agent != accounttoken.Agent:
+		return a, "", badRequest("only an account of %s runs on a token, not one of %s", accounttoken.Agent, *e.Agent)
+	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return a, "", err
@@ -206,9 +217,9 @@ func (s *Store) CreateAccount(ctx context.Context, profileID int, e AccountEdit)
 		return a, "", badRequest("contour %q holds no accounts under this name — %v", contour, err)
 	}
 	a, err = scanAccount(rowOnly{tx.QueryRow(ctx, `
-		INSERT INTO accounts (profile_id, agent, name, pool, sort)
-		VALUES ($1, $2, $3, $4, COALESCE($5, (SELECT COALESCE(MAX(sort), -1) + 1 FROM accounts WHERE profile_id = $1 AND agent = $2)))
-		RETURNING `+accountCols, profileID, *e.Agent, *e.Name, *label, e.Sort)})
+		INSERT INTO accounts (profile_id, agent, name, pool, sort, auth)
+		VALUES ($1, $2, $3, $4, COALESCE($5, (SELECT COALESCE(MAX(sort), -1) + 1 FROM accounts WHERE profile_id = $1 AND agent = $2)), $6)
+		RETURNING `+accountCols, profileID, *e.Agent, *e.Name, *label, e.Sort, auth)})
 	if err != nil {
 		return a, "", accountNameTaken(err)
 	}

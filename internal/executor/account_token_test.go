@@ -157,6 +157,46 @@ func TestATokenTakenOffLeavesTheAccountStanding(t *testing.T) {
 	}
 }
 
+// An account made on a token holds none: the host keeps its mark and no
+// token, not even one an earlier account of the name left, and a start on it
+// stands rather than start on the sign-in of its home.
+func TestAnAccountMadeOnATokenStandsUntilOneIsPut(t *testing.T) {
+	_, e := tokenStand(t)
+	if err := os.MkdirAll(accounttoken.Mark("work", "dawn"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(accounttoken.Path("work", "dawn"), []byte(fakeToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(nativeClaude()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nativeClaude(), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	mustExecute(t, e, tokenRequest(action.AccountMake, "dawn", action.AuthToken, ""))
+	if token, on, err := accounttoken.Of("work", "dawn"); token != "" || !on || !errors.Is(err, accounttoken.ErrMissing) {
+		t.Errorf("the account made on a token reads (on %v, %v, a token %v)", on, err, token != "")
+	}
+	if m := modeOf(t, accounttoken.Mark("work", "dawn")); m != 0o700 {
+		t.Errorf("the mark is %v", m)
+	}
+	_, err := e.StartHome(onAccount(t, "dawn"))
+	if !errors.Is(err, accounttoken.ErrMissing) {
+		t.Errorf("a start on the account made on a token gave %v", err)
+	}
+	mustExecute(t, e, tokenRequest(action.AccountMake, "dusk", action.AuthToken, ""))
+	if _, on, err := accounttoken.Of("work", "dusk"); !on || !errors.Is(err, accounttoken.ErrMissing) {
+		t.Errorf("an account made on a token with no mark before reads (%v, %v)", on, err)
+	}
+
+	mustExecute(t, e, accountRequest(action.AccountMake, "work", "claude", "day"))
+	if _, on, err := accounttoken.Of("work", "day"); on || err != nil {
+		t.Errorf("an account made on its home reads (%v, %v)", on, err)
+	}
+}
+
 // The token of a claude account the map lets go leaves the host with it: an
 // account made again under the name starts on the sign-in of its home.
 func TestADropOfAClaudeAccountTakesItsTokenAlong(t *testing.T) {

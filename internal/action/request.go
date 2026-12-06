@@ -207,7 +207,8 @@ type AccountRef struct {
 	// token, empty for the sign-in of its home. A start on an account the map
 	// says is on its token, and the host keeps no mark of, does not start; the
 	// host's mark decides the rest. account.untoken names what the account
-	// runs on once its token is off: AuthToken or AuthHome.
+	// runs on once its token is off: AuthToken or AuthHome; account.make
+	// names AuthToken for an account made on a token with none yet.
 	Auth string `json:"auth,omitempty"`
 }
 

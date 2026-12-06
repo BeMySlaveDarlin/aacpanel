@@ -237,3 +237,40 @@ func TestTheMapReadsTheProbesOfTokens(t *testing.T) {
 		t.Errorf("the account on its home reads signed in %v as %q", day.SignedIn, day.Who)
 	}
 }
+
+// A claude account made on a token goes on the map on a token with none, and
+// the executor is asked to make its home so: its sessions stand until the
+// token is put. A codex account is made on no token, and the executor never
+// hears of it.
+func TestAnAccountMadeOnATokenHoldsNonePG(t *testing.T) {
+	srv, root := profilesServer(t)
+	var fake *fakeExec
+	srv.exec, fake = startFakeExec(t, action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}})
+	mux := profilesMux(srv)
+	contour := strconv.Itoa(idOf(t, profilePost(t, mux, "/api/profiles", `{"name":"work","configDir":"`+root+`"}`), "profile"))
+
+	code, out := profileCode(t, mux, http.MethodPost, "/api/profiles/"+contour+"/accounts", `{"agent":"claude","name":"dawn","auth":"token"}`)
+	if code != http.StatusOK {
+		t.Fatalf("the make gave %d %s", code, out)
+	}
+	if req := asked(t, fake, action.AccountMake); req.Target != "dawn" || req.Account.Auth != action.AuthToken {
+		t.Errorf("the executor was asked to make %s as %+v", req.Target, req.Account)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(out), &body); err != nil {
+		t.Fatal(err)
+	}
+	if a := accountIn(t, body); a["auth"] != "token" || a["token"] != nil {
+		t.Errorf("the account came back as %v: on a token with none", a)
+	}
+
+	profilePost(t, mux, "/api/profiles/"+contour+"/accounts", `{"agent":"claude","name":"day"}`)
+	if req := asked(t, fake, action.AccountMake); req.Account.Auth != "" {
+		t.Errorf("an account of its home was made as %+v", req.Account)
+	}
+	if code, out := profileCode(t, mux, http.MethodPost, "/api/profiles/"+contour+"/accounts",
+		`{"agent":"codex","name":"cx","auth":"token"}`); code != http.StatusBadRequest {
+		t.Errorf("a codex account on a token gave %d %s", code, out)
+	}
+	notAsked(t, fake, action.AccountMake)
+}

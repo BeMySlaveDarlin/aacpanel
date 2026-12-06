@@ -48,11 +48,8 @@ func accountToken(req action.Request) (string, error) {
 	case a.Auth == action.AuthToken:
 		// The mark stays, and with it what the account runs on: a start
 		// finds no token and stands.
-		if err := markOf(mark); err != nil {
+		if err := tokenless(a.Contour, req.Target); err != nil {
 			return "", err
-		}
-		if err := os.Remove(accounttoken.Path(a.Contour, req.Target)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("the token of account %s was not removed: %w", req.Target, err)
 		}
 		said = fmt.Sprintf("the token of account %s of contour %s is off the host: its sessions do not start "+
 			"until another is put", req.Target, a.Contour)
@@ -67,6 +64,19 @@ func accountToken(req action.Request) (string, error) {
 	}
 	forgetSignIn(a.Contour, req.Target, agent.Account(req.Target))
 	return said, nil
+}
+
+// tokenless marks an account as on a token with none: its sessions stand
+// until one is put. A token some earlier account of the name left is no
+// token of this one.
+func tokenless(contour, account string) error {
+	if err := markOf(accounttoken.Mark(contour, account)); err != nil {
+		return err
+	}
+	if err := os.Remove(accounttoken.Path(contour, account)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("a token left of an earlier account %s was not removed: %w", account, err)
+	}
+	return nil
 }
 
 // markOf makes the mark of an account on its token, every directory on the

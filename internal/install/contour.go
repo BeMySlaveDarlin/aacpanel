@@ -480,7 +480,7 @@ func (in *Install) contourApplySteps(c *contourMove) []*Step {
 			}
 			if in.contourOnToken(c) {
 				r.Say(Warn, tokenStep(c.Contour, c.Account))
-				r.Remind("Put the token of account " + c.Account + " on the Accounts screen before starting its sessions: " +
+				r.Remind("Put the token of account " + c.Account + " on the Accounts screen: its sessions do not start until then — " +
 					"contour " + c.Contour + " ran on a token, and the move carries none.")
 			}
 			r.Say(Pass, "./install.sh contour verify "+in.short(c.Old)+" checks the move; contour rollback moves it back while the contour has no other account")
@@ -489,19 +489,27 @@ func (in *Install) contourApplySteps(c *contourMove) []*Step {
 }
 
 // contourOnToken says the wrapper's registry signs the claude home of the
-// move in with a token of its own. The installer never reads, carries or
-// prints a token: the account the move makes starts on the sign-in of its
-// home until the person puts the token on the panel's screen.
+// move in with a token of its own, at its old place or at the home of the
+// account, where its owner points it after the move. The installer never
+// reads, carries or prints a token: the account the move makes goes on the
+// map on a token with none, and its sessions stand until the person puts the
+// token on the panel's screen rather than start on the sign-in of the home.
 func (in *Install) contourOnToken(c *contourMove) bool {
-	if c.Agent != "claude" || c.Registry == "" {
+	if c.Agent != "claude" {
 		return false
 	}
-	raw, err := in.M.ReadFile(c.Registry)
+	host, _ := in.M.ReadFile(in.hostEnvPath())
+	reg := hostcfg.Parse(host)[contours.RegistryEnv]
+	if reg == "" {
+		return false
+	}
+	raw, err := in.M.ReadFile(Expand(reg, in.home()))
 	if err != nil {
 		return false
 	}
 	for _, row := range contours.ParseRegistry(raw, in.home()) {
-		if filepath.Clean(row.Config) == c.Old && row.Token != "" {
+		config := filepath.Clean(row.Config)
+		if row.Token != "" && (config == c.Old || c.Account != "" && config == c.home()) {
 			return true
 		}
 	}
@@ -511,9 +519,9 @@ func (in *Install) contourOnToken(c *contourMove) bool {
 // tokenStep is the step the person takes after the move of a home that ran
 // on a token.
 func tokenStep(contour, account string) string {
-	return "contour " + contour + " runs on a token in the wrapper's registry, and the move carries none: " +
-		"put the token of account " + account + " on the Accounts screen before starting sessions — " +
-		"until then they start on the sign-in of its home"
+	return "contour " + contour + " runs on a token in the wrapper's registry, and the move carries none: account " +
+		account + " goes on the map on a token, and the sessions of account " + account +
+		" do not start until its token is put on the Accounts screen"
 }
 
 // contourMoveStep moves the home into shared/, makes the home of the first
@@ -829,6 +837,9 @@ func (in *Install) contourMapStep(c *contourMove) *Step {
 				Account mapAccount `json:"account"`
 			}
 			body := map[string]any{"agent": c.Agent, "name": c.Account}
+			if in.contourOnToken(c) {
+				body["auth"] = "token"
+			}
 			if err := in.call(r, http.MethodPost, "/api/profiles/"+strconv.Itoa(p.ID)+"/accounts", body, &made); err != nil {
 				return mapFailed("account "+c.Account+" was not put on the map", err, "")
 			}

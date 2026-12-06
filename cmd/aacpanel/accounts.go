@@ -17,7 +17,8 @@ import (
 )
 
 // apiCreateAccount adds an account to a contour and has the executor make
-// its home. A home the host does not make — a host whose panel has no root of
+// its home; a claude account made on a token holds none until one is put. A
+// home the host does not make — a host whose panel has no root of
 // its own yet among the reasons — takes the account back out of the map.
 func (s *Server) apiCreateAccount(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.profileID(w, r, "profile")
@@ -64,10 +65,11 @@ func (s *Server) homeOf(ctx context.Context, kind action.Kind, contour string, a
 	if s.exec == nil {
 		return nil, fmt.Errorf("%w: the home of account %q has nobody to see to it", action.ErrUnavailable, a.Name)
 	}
-	resp, err := s.exec.Do(ctx, action.Request{
-		ID: requestID(0), Kind: kind, Target: a.Name,
-		Account: &action.AccountRef{Contour: contour, Agent: a.Agent},
-	})
+	ref := &action.AccountRef{Contour: contour, Agent: a.Agent}
+	if kind == action.AccountMake && a.Auth == store.AuthToken {
+		ref.Auth = action.AuthToken
+	}
+	resp, err := s.exec.Do(ctx, action.Request{ID: requestID(0), Kind: kind, Target: a.Name, Account: ref})
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("the home of account %q: %w", a.Name, err)
