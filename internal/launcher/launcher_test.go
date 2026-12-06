@@ -684,7 +684,7 @@ func TestRunPutsTheParentIntoTheSessionsEnvironment(t *testing.T) {
 			var got []string
 			for _, line := range strings.Split(env, "\n") {
 				if strings.Contains(line, ParentEnv+"=") {
-					got = append(got, strings.TrimSuffix(strings.TrimSpace(line), " \\"))
+					got = append(got, strings.TrimPrefix(strings.TrimSpace(line), "export "))
 				}
 			}
 			if c.want == "" && len(got) != 0 || c.want != "" && (len(got) != 1 || got[0] != c.want) {

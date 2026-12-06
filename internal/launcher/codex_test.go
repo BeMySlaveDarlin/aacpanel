@@ -151,8 +151,9 @@ func TestCodexStartsInTmuxOnTheThread(t *testing.T) {
 	}
 	var named []string
 	for _, line := range strings.Split(string(readFile(t, env)), "\n") {
+		line = strings.TrimPrefix(line, "export ")
 		if strings.HasPrefix(line, "'CODEX_HOME=") || strings.HasPrefix(line, "'CLAUDE") {
-			named = append(named, strings.TrimSuffix(line, " \\"))
+			named = append(named, line)
 		}
 	}
 	if want := []string{"'CODEX_HOME=/home/u/.codex-profiles/acme'"}; !slices.Equal(named, want) {
