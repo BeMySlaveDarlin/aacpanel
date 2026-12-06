@@ -353,6 +353,27 @@ func TestAResumedCodexThreadStandsUnderAParentByItsAddress(t *testing.T) {
 	}
 }
 
+// A resumed agy session comes up under a free name after its target (as a
+// project open does), never taking its parent's name: a helper resumed in its
+// parent's project carries the parent's name in target and must be accepted,
+// and CodexSessionName does not apply to agy.
+func TestAResumedAgySessionStandsUnderAParentFromTheSameProject(t *testing.T) {
+	const conv = "019a2000-0000-7000-8000-0000000000a1"
+	resume := func(target, parent string) Request {
+		return Request{ID: "1", Kind: SessionResume, Target: target, Resume: conv, Agent: ResumeAgy,
+			Contour: "acme", Parent: parent}
+	}
+	if err := resume("lead", "lead").Validate(); err != nil {
+		t.Errorf("an agy helper resumed in its parent's project is refused: %v", err)
+	}
+	if err := resume("lead", "codex-000000a1").Validate(); err != nil {
+		t.Errorf("an agy helper under a codex parent sharing the tail is refused: %v", err)
+	}
+	if err := resume("lead", "../bad").Validate(); err == nil {
+		t.Error("an agy resume with an invalid parent name is accepted")
+	}
+}
+
 // session.detach names the session alone: what it stands under is the
 // snapshot's, and a parent in the request would stand it under that one.
 func TestADetachNamesTheSessionAlone(t *testing.T) {

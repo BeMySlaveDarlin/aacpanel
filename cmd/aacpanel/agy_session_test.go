@@ -321,6 +321,27 @@ func TestAgyResumePG(t *testing.T) {
 		t.Fatalf("unmapped work resume sent %+v account=%+v at=%+v", got, got.Account, got.ResumeAt)
 	}
 
+	// Unmapped working-contour conversation WITHOUT an explicit or contour-bound
+	// agy account is refused (never falls back to ~/.gemini).
+	w = post(t, sc.srv, `{"kind":"session.resume","target":"extra","params":{"agent":"agy","session":"`+agyConvExtra+`","contour":"work"}}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "no agy account") {
+		t.Fatalf("unmapped unbound work resume: %d %q, want 400", w.Code, w.Body.String())
+	}
+	notAsked(t, sc.fake, action.SessionResume)
+
+	// Archive rows belonging to another agent (empty = claude) are ignored by agy resume lookup.
+	const claudeOnlyConv = "eeee5555-5555-4555-8555-555555555555"
+	sc.srv.chat = chat.New(startAgent(t, map[string]any{"ok": true, "archive": chat.ArchivePage{Rows: []chat.ArchiveRow{
+		{SessionID: claudeOnlyConv, Agent: "", CWD: sc.personalDir, Name: "personal-app", Profile: contours.Personal},
+		{SessionID: agyConvPersonal, Agent: schema.AgentAgy, CWD: sc.personalDir, Name: "personal-app", Profile: contours.Personal},
+		{SessionID: agyConvWork, Agent: schema.AgentAgy, CWD: sc.workDir, Name: "work-app", Profile: "work"},
+	}}}).path)
+	w = post(t, sc.srv, `{"kind":"session.resume","target":"","params":{"agent":"agy","session":"`+claudeOnlyConv+`"}}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "needs its contour") {
+		t.Fatalf("agy resume picked up claude archive row: %d %q", w.Code, w.Body.String())
+	}
+	notAsked(t, sc.fake, action.SessionResume)
+
 	// Resuming an already-live agy conversation returns 409 Conflict.
 	sc.srv.host = hostWith(t, `{"at":1,"sessions":[{"session":"work-app","sessionId":"`+agyConvWork+`","cwd":"`+sc.workDir+`","agent":"agy","transport":"stream"}]}`)
 	w = post(t, sc.srv, `{"kind":"session.resume","target":"work-app","params":{"agent":"agy","session":"`+agyConvWork+`","contour":"work"}}`)
@@ -336,6 +357,92 @@ func TestAgyResumePG(t *testing.T) {
 		t.Fatalf("unserved agy resume: %d %q", w.Code, w.Body.String())
 	}
 	notAsked(t, sc.fake, action.SessionResume)
+}
+
+// TestAgyHelperResumesInParentsProjectUnderParentPG verifies the scenario where
+// an agy helper opened from a session of the same project resumes with the
+// project/target name equal to its live parent's name — both inside a mapped
+// project (Project.Parent) and off the map (Request.Parent).
+func TestAgyHelperResumesInParentsProjectUnderParentPG(t *testing.T) {
+	sc := newAgyScene(t)
+	ctx := t.Context()
+	sc.bindWorkAgy(t, sc.workAgy1.ID)
+
+	const (
+		parentConvMapped   = "1111aaaa-1111-4111-8111-111111111111"
+		helperConvMapped   = "2222bbbb-2222-4222-8222-222222222222"
+		parentConvUnmapped = "3333cccc-3333-4333-8333-333333333333"
+		helperConvUnmapped = "4444dddd-4444-4444-8444-444444444444"
+	)
+	unmappedDir := filepath.Join(sc.root, "extra")
+	workAgyHome := filepath.Join(sc.root, ".aacpanel", "contours", "work", "agy", "accounts", "g1")
+
+	hostID, err := sc.srv.db.HostID(ctx, sc.srv.hostName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.srv.db.KeepLiving(ctx, hostID, "boot-1", time.Now(), []store.LivingSession{
+		{
+			Conversation: helperConvMapped, Session: "work-app", CWD: sc.workDir,
+			Contour: "work", ConfigDir: workAgyHome, ProjectID: sc.workProject,
+			Agent: schema.AgentAgy, Transport: "stream",
+			Parent: "work-app", ParentConversation: parentConvMapped,
+		},
+		{
+			Conversation: helperConvUnmapped, Session: "extra", CWD: unmappedDir,
+			Contour: "work", ConfigDir: workAgyHome,
+			Agent: schema.AgentAgy, Transport: "stream",
+			Parent: "extra", ParentConversation: parentConvUnmapped,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both parent sessions are currently live under the project/base names.
+	sc.srv.host = hostWith(t, `{"at":1,"sessions":[`+
+		`{"session":"work-app","sessionId":"`+parentConvMapped+`","cwd":"`+sc.workDir+`","profile":"work","agent":"agy","transport":"stream"},`+
+		`{"session":"extra","sessionId":"`+parentConvUnmapped+`","cwd":"`+unmappedDir+`","profile":"work","agent":"agy","transport":"stream"}`+
+		`]}`)
+
+	// 1. Mapped helper whose target/project name equals its live parent's name.
+	sc.fake.resp = action.Response{OK: true, Detail: "resumed", Session: "work-app-2"}
+	w := post(t, sc.srv, `{"kind":"session.resume","target":"work-app","params":{"agent":"agy","session":"`+helperConvMapped+`","contour":"work"}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("mapped helper resume in parent's project: %d %s", w.Code, w.Body.String())
+	}
+	got := asked(t, sc.fake, action.SessionResume)
+	wantG1 := action.AccountRef{Contour: "work", Agent: schema.AgentAgy, Name: "g1"}
+	if got.Agent != action.ResumeAgy || got.Target != "work-app" || got.Project == nil ||
+		got.Project.Session != "work-app" || got.Project.Parent != "work-app" || !on(got.Project, wantG1) {
+		t.Fatalf("mapped helper resume request = %+v project=%+v", got, got.Project)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["session"] != "work-app-2" {
+		t.Errorf("mapped helper HTTP response session = %v, want work-app-2", out["session"])
+	}
+
+	// 2. Unmapped helper whose target equals its live parent's name (Parent travels on req.Parent).
+	sc.fake.resp = action.Response{OK: true, Detail: "resumed", Session: "extra-2"}
+	w = post(t, sc.srv, `{"kind":"session.resume","target":"extra","params":{"agent":"agy","session":"`+helperConvUnmapped+`","contour":"work","account":"g2"}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("unmapped helper resume in parent's dir: %d %s", w.Code, w.Body.String())
+	}
+	got = asked(t, sc.fake, action.SessionResume)
+	wantG2 := action.AccountRef{Contour: "work", Agent: schema.AgentAgy, Name: "g2"}
+	if got.Agent != action.ResumeAgy || got.Project != nil || got.Target != "extra" || got.Parent != "extra" ||
+		got.Account == nil || *got.Account != wantG2 {
+		t.Fatalf("unmapped helper resume request = %+v account=%+v", got, got.Account)
+	}
+	out = nil
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["session"] != "extra-2" {
+		t.Errorf("unmapped helper HTTP response session = %v, want extra-2", out["session"])
+	}
 }
 
 func TestAgyModelsRoutingAndGuardsPG(t *testing.T) {

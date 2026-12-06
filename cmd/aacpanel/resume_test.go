@@ -48,6 +48,7 @@ func TestResumeRefusesAnArchiveWithoutTheConversationPG(t *testing.T) {
 		{"another conversation", []chat.ArchiveRow{{SessionID: conversation + "-other", CWD: "/srv/project"}}},
 		{"no directory", []chat.ArchiveRow{{SessionID: conversation}}},
 		{"a codex thread", []chat.ArchiveRow{{SessionID: conversation, Agent: "codex", CWD: "/srv/project"}}},
+		{"an agy conversation", []chat.ArchiveRow{{SessionID: conversation, Agent: "agy", CWD: "/srv/project"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			srv, _ := hostServer(t, `{"at":1}`)

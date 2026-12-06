@@ -599,7 +599,7 @@ func agyName(dir string) string {
 // own directory name.
 func AgyContour(dir string) string {
 	dir = filepath.Clean(dir)
-	if contour, ok := workingOf(dir); ok {
+	if contour, ok := WorkingOf(dir); ok {
 		return contour
 	}
 	for _, h := range listedAgyHomes() {

@@ -15,7 +15,6 @@ import (
 	"aacpanel/internal/act"
 	"aacpanel/internal/action"
 	"aacpanel/internal/auth"
-	"aacpanel/internal/chat"
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/host"
 	"aacpanel/internal/schema"
@@ -222,8 +221,12 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		return
 	}
 
-	var cwd, ranAs, parentNote string
-	var recorded, agyProjectID int
+	var origin resumeOrigin
+	var parentNote string
+	var waking *store.LivingSession
+	if saved, ok := r.Context().Value(sleepResumeKey{}).(store.LivingSession); ok {
+		waking = &saved
+	}
 	// A thread of codex is resumed in the daemon of its home, which knows where
 	// it ran. A former project directory supplies only a replacement cwd;
 	// the thread keeps its own launch settings and the contour of its home.
@@ -252,61 +255,20 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			return
 		}
 		req.Parent, parentNote = parent, why
-	} else if agyResume {
-		if err := s.serves(schema.AgentAgy); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+	} else if req.Kind == action.SessionResume {
+		if agyResume {
+			req.Agent = action.ResumeAgy
+		} else if _, named := body.Params["agent"]; named {
+			// Any other conversation a resume goes on is claude's, whatever the
+			// project starts now: an agent named for it is refused before the
+			// archive is asked, rather than dropped without a word.
+			http.Error(w, "a resume goes on with a conversation of claude, with a thread of codex as agent "+
+				action.ResumeCodex+", or with a Gemini conversation as agent "+action.ResumeAgy+": no other agent",
+				http.StatusBadRequest)
 			return
 		}
-		req.Agent = action.ResumeAgy
-		req.Resume, _ = body.Params["session"].(string)
-		req.Resume = strings.TrimSpace(req.Resume)
-		if req.Resume == "" {
-			http.Error(w, "resuming a session without a conversation id", http.StatusBadRequest)
-			return
-		}
-		if s.host != nil {
-			if live, ok := s.host.LiveSessionOf(req.Resume); ok {
-				http.Error(w, fmt.Sprintf("conversation %s runs in live session %s: write to that session instead of "+
-					"resuming it", req.Resume, live.Name), http.StatusConflict)
-				return
-			}
-		}
-		reqContour, _ := body.Params["contour"].(string)
-		var accountName string
-		if raw, present := body.Params["account"]; present && raw != nil {
-			var ok bool
-			accountName, ok = raw.(string)
-			if !ok || strings.TrimSpace(accountName) == "" {
-				http.Error(w, "account must name an agy account of the contour", http.StatusBadRequest)
-				return
-			}
-			accountName = strings.TrimSpace(accountName)
-		}
-		dir, err := openDir(req.Kind, body.Params)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		parent, err := parentFromParams(req.Kind, body.Params)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		name, err := resumeName(req.Kind, body.Params)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		givenRole, err := roleFromParams(req.Kind, body.Params)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		var waking *store.LivingSession
-		if saved, ok := r.Context().Value(sleepResumeKey{}).(store.LivingSession); ok {
-			waking = &saved
-		}
-		found, err := s.agyResumeProject(r.Context(), req.Resume, reqContour, accountName, dir, waking)
+		var err error
+		origin, err = s.resumeConversation(r.Context(), req.Agent, body.Target, body.Params, waking)
 		if err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, errResumeUnavailable) {
@@ -315,76 +277,19 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			http.Error(w, err.Error(), status)
 			return
 		}
-		req.Contour, req.ResumeAt = found.contour, found.at
-		req.Project, req.Account, agyProjectID = found.want, found.account, found.projectID
-		target := name
-		if target == "" {
-			target = found.name
-		}
-		if target == "" && req.Project != nil {
-			target = req.Project.Session
-		}
-		if target == "" {
-			target = body.Target
-		}
-		if target != "" {
-			req.Target, body.Target = target, target
-		}
-		if req.Project != nil && req.Target != "" {
-			req.Project.Session = req.Target
-		}
-		opener := parent
-		if parent == "" {
-			parent, parentNote, err = s.archivedParent(r.Context(), req.Resume)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusServiceUnavailable)
-				return
-			}
-		}
-		if parent != "" && waking == nil {
-			parent = s.openedUnder(r.Context(), parent)
-		}
-		if req.Project != nil {
-			if parent != "" {
-				req.Project.Parent = parent
-			}
-			if givenRole != nil {
-				req.Project.Role = &action.OpenRole{Text: *givenRole, Opener: opener}
-			}
-		} else {
-			if givenRole != nil {
-				http.Error(w, "a role is given only to a session of a project of the map: the panel knows no account "+
-					"to keep it under for a session the map does not hold", http.StatusBadRequest)
-				return
-			}
-			req.Parent = parent
-		}
-	} else if req.Kind == action.SessionResume {
-		// Any other conversation a resume goes on is claude's, whatever the
-		// project starts now: an agent named for it is refused before the
-		// archive is asked, rather than dropped without a word.
-		if _, named := body.Params["agent"]; named {
-			http.Error(w, "a resume goes on with a conversation of claude, with a thread of codex as agent "+
-				action.ResumeCodex+", or with a Gemini conversation as agent "+action.ResumeAgy+": no other agent",
-				http.StatusBadRequest)
-			return
-		}
-		sessionID, dir, archived, project, err := s.resumeTarget(r, body.Target, body.Params)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
 		// A conversation that lives is written to, not resumed: a second
 		// process on it would write into the same transcript.
 		if s.host != nil {
-			if live, ok := s.host.LiveSessionOf(sessionID); ok {
+			if live, ok := s.host.LiveSessionOf(origin.sessionID); ok {
 				http.Error(w, fmt.Sprintf("conversation %s runs in live session %s: write to that session instead of "+
-					"resuming it", sessionID, live.Name), http.StatusConflict)
+					"resuming it", origin.sessionID, live.Name), http.StatusConflict)
 				return
 			}
 		}
-		cwd, ranAs, recorded = dir, archived, project
-		req.Resume, req.Target = sessionID, filepath.Base(strings.TrimRight(dir, "/"))
+		req.Resume = origin.sessionID
+		if origin.cwd != "" {
+			req.Target = filepath.Base(strings.TrimRight(origin.cwd, "/"))
+		}
 	}
 
 	params := body.Params
@@ -395,28 +300,6 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		}
 		if req.Account != nil {
 			params["account"] = req.Account.Name
-		}
-	}
-	if agyResume {
-		params = map[string]any{"agent": req.Agent, "contour": req.Contour, "session": req.Resume}
-		if req.Project != nil {
-			params["project"], params["path"] = agyProjectID, req.Project.Path
-			if req.Project.Parent != "" {
-				params["parent"] = req.Project.Parent
-			}
-			if req.Project.Role != nil {
-				params["role"] = req.Project.Role.Text
-			}
-			if req.Project.Account != nil {
-				params["account"] = req.Project.Account.Name
-			}
-		} else {
-			if req.Parent != "" {
-				params["parent"] = req.Parent
-			}
-			if req.Account != nil {
-				params["account"] = req.Account.Name
-			}
 		}
 	}
 	if req.Kind == action.SessionAnswer {
@@ -725,13 +608,19 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	// opened is the project of the map a session.open or a session.resume
 	// starts in, which an automatic resume lays the kept account over.
 	var opened mapProject
-	if codexResume || agyResume {
+	if codexResume {
 		contour = req.Contour
 	} else if req.Kind == action.SessionOpen || req.Kind == action.SessionResume {
-		agent, err := agentFromParams(body.Params)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
+		var agent string
+		if req.Kind == action.SessionOpen {
+			var err error
+			agent, err = agentFromParams(body.Params)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		} else if agyResume {
+			agent = schema.AgentAgy
 		}
 		dir, err := openDir(req.Kind, body.Params)
 		if err != nil {
@@ -761,29 +650,52 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			return
 		}
 		opener := parent
+		if parent != "" && waking == nil {
+			// Waking keeps the saved parent even when that session is no
+			// longer live or sleeping.
+			parent = s.openedUnder(r.Context(), parent)
+		}
 		var want *action.Project
 		var found mapProject
 		switch {
 		case req.Kind == action.SessionResume:
-			want, found, err = s.resumeProject(r.Context(), body.Params, cwd, req.Target, dir)
+			projectTarget := req.Target
+			if agyResume && origin.cwd != "" {
+				projectTarget = ""
+			}
+			want, found, err = s.resumeProject(r.Context(), body.Params, origin.cwd, projectTarget, dir)
 			req.ResumeAt = found.resumeDirectory()
-			if err == nil && want == nil && dir == "" && recorded > 0 {
-				want, found, req.ResumeAt, err = s.recordedProject(r.Context(), recorded, cwd)
+			if err == nil && want == nil && dir == "" && origin.project > 0 {
+				want, found, req.ResumeAt, err = s.recordedProject(r.Context(), origin.project, origin.cwd)
 			}
 			if err == nil && want != nil {
-				err = s.asClaude(r.Context(), want, found)
+				if agyResume {
+					err = s.asAgy(r.Context(), want, found)
+				} else {
+					err = s.asClaude(r.Context(), want, found)
+				}
 			}
 		case dir != "":
 			want, found, err = s.projectIn(r.Context(), dir)
 		default:
-			want, found, err = s.launchProject(r.Context(), body.Params, cwd, req.Target)
+			want, found, err = s.launchProject(r.Context(), body.Params, origin.cwd, req.Target)
 		}
 		if err == nil {
 			err = s.serves(startOf(agent, want))
 		}
+		if err == nil && agyResume {
+			want, err = s.agyResumeBinding(r.Context(), &req, body.Params, origin, waking, want, found)
+		}
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			status := http.StatusBadRequest
+			if errors.Is(err, errResumeUnavailable) {
+				status = http.StatusServiceUnavailable
+			}
+			http.Error(w, err.Error(), status)
 			return
+		}
+		if req.Kind == action.SessionResume && name == "" {
+			name = origin.ranAs
 		}
 		if want != nil {
 			// The name a new session is asked under is its name, the
@@ -796,8 +708,8 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 				want.Session, body.Target = req.Target, req.Target
 			}
 			if req.Kind == action.SessionResume {
-				if name == "" {
-					name = ranAs
+				if name == "" && agyResume {
+					name = want.Session
 				}
 				if name != "" {
 					want.Session, req.Target, body.Target = name, name, name
@@ -805,20 +717,19 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			}
 			req.Project, contour, opened = want, found.profile.Name, found
 			params = map[string]any{"project": found.project.ID, "path": want.Path}
+			if agyResume {
+				params["agent"], params["contour"], params["session"] = req.Agent, req.Contour, req.Resume
+				if want.Account != nil {
+					params["account"] = want.Account.Name
+				}
+			}
 			if givenRole != nil {
 				want.Role, params["role"] = &action.OpenRole{Text: *givenRole, Opener: opener}, *givenRole
 			}
 			if parent != "" {
-				// Waking keeps the saved parent even when that session
-				// is no longer live or sleeping.
-				if _, waking := r.Context().Value(sleepResumeKey{}).(store.LivingSession); !waking {
-					parent = s.openedUnder(r.Context(), parent)
-				}
-			}
-			if parent != "" {
 				want.Parent, params["parent"] = parent, parent
 			}
-			if agent != "" {
+			if req.Kind == action.SessionOpen && agent != "" {
 				launch, err := withAgent(want.Launch, agent)
 				if err != nil {
 					http.Error(w, err.Error(), http.StatusBadRequest)
@@ -833,7 +744,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			}
 			if req.Kind == action.SessionOpen {
 				err = pickAccount(want, found, body.Params, params)
-			} else if body.Params["account"] != nil {
+			} else if !agyResume && body.Params["account"] != nil {
 				err = errors.New("an account is picked for a new session alone: a conversation resumed goes on on " +
 					"the account the map binds")
 			}
@@ -841,7 +752,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			if _, waking := r.Context().Value(sleepResumeKey{}).(store.LivingSession); !waking {
+			if waking == nil {
 				if err := homeless(want, found); err != nil {
 					http.Error(w, err.Error(), http.StatusBadRequest)
 					return
@@ -857,11 +768,11 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			if want.Codex != nil {
 				params["codex"] = want.Codex
 			}
-		} else if agent == schema.AgentCodex {
+		} else if req.Kind == action.SessionOpen && agent == schema.AgentCodex {
 			http.Error(w, "codex starts only in a project of the map: its daemon is the one of the project's contour, "+
 				"and a session the map does not hold has no contour to take it from", http.StatusBadRequest)
 			return
-		} else if agent == schema.AgentAgy {
+		} else if req.Kind == action.SessionOpen && agent == schema.AgentAgy {
 			http.Error(w, "Gemini starts only in a project of the map: its home is the one of the project's contour, "+
 				"and a session the map does not hold has no contour to take it from", http.StatusBadRequest)
 			return
@@ -869,6 +780,22 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			http.Error(w, "a role is given only to a session of a project of the map: the panel knows no account "+
 				"to keep it under for a session the map does not hold", http.StatusBadRequest)
 			return
+		} else if agyResume {
+			if name != "" {
+				req.Target, body.Target = name, name
+			} else if req.Target != "" {
+				body.Target = req.Target
+			} else if body.Target != "" {
+				req.Target = body.Target
+			}
+			contour = req.Contour
+			params = map[string]any{"agent": req.Agent, "contour": req.Contour, "session": req.Resume}
+			if parent != "" {
+				req.Parent, params["parent"] = parent, parent
+			}
+			if req.Account != nil {
+				params["account"] = req.Account.Name
+			}
 		} else if body.Params["account"] != nil {
 			http.Error(w, "an account is picked only for a session of a project of the map: its accounts are the "+
 				"ones of the project's contour", http.StatusBadRequest)
@@ -1989,66 +1916,57 @@ func (s *Server) apiExecStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"available": true, "kinds": kinds})
 }
 
-// resumeTarget finds the conversation a resume is about, where it ran, the
-// name it ran under and the project of the map a live or sleeping one was
-// recorded in. The screen knows which row was pressed and says so by its
-// identifier; the name is the older way in and cannot tell two conversations
-// apart when two contours hold a project of the same name.
-func (s *Server) resumeTarget(r *http.Request, name string, params map[string]any) (sessionID, cwd, ranAs string, project int, err error) {
-	if s.db == nil {
-		return "", "", "", 0, errors.New("the conversation cannot be resumed: the database is not configured")
-	}
-	hostID, err := s.db.HostID(r.Context(), s.hostName)
-	if err != nil {
-		return "", "", "", 0, err
-	}
-
-	if id, _ := params["session"].(string); strings.TrimSpace(id) != "" {
-		id = strings.TrimSpace(id)
-		row, readErr := s.db.LivingConversation(r.Context(), hostID, id)
-		if readErr != nil {
-			return "", "", "", 0, readErr
+// resumeConversation finds the conversation a resume is about using the single
+// lookupConversation cascade. Claude resumes may also fall back to the older
+// name-only lookup when no conversation identifier is supplied.
+func (s *Server) resumeConversation(ctx context.Context, agent, name string, params map[string]any, waking *store.LivingSession) (resumeOrigin, error) {
+	id, _ := params["session"].(string)
+	id = strings.TrimSpace(id)
+	if agent == action.ResumeAgy {
+		if id == "" {
+			return resumeOrigin{}, errors.New("resuming a session without a conversation id")
 		}
-		if pauses, pauseErr := s.sessionPauses(r.Context()); pauseErr != nil {
-			return "", "", "", 0, pauseErr
-		} else if p, ok := pauseConversation(pauses, id); ok {
-			row = &p.LivingSession
-		}
-		if row != nil {
-			return id, row.CWD, row.Session, row.ProjectID, nil
-		}
-		cwd, ranAs, err = s.db.SessionResumeAt(r.Context(), hostID, id)
+		origin, err := s.lookupConversation(ctx, schema.AgentAgy, id, waking)
 		if err != nil {
-			return "", "", "", 0, err
+			return resumeOrigin{}, fmt.Errorf("%w: %v", errResumeUnavailable, err)
 		}
-		if cwd == "" {
-			// The collector reads transcripts directly, before a short-lived
-			// conversation reaches the minute rollups.
-			if s.chat.Available() {
-				page, readErr := s.chat.Archive(r.Context(), chat.ArchiveReq{Limit: 1, Conversations: []string{id}})
-				if readErr != nil {
-					return "", "", "", 0, readErr
-				}
-				for _, archived := range page.Rows {
-					if archived.SessionID == id && archived.Agent == "" && archived.CWD != "" {
-						return id, archived.CWD, archived.Name, 0, nil
-					}
-				}
-			}
-			return "", "", "", 0, fmt.Errorf("conversation %q is not in the archive of this machine", id)
-		}
-		return id, cwd, ranAs, 0, nil
+		return origin, nil
 	}
-
-	sessionID, cwd, err = s.db.SessionResume(r.Context(), hostID, name)
+	if s.db == nil {
+		return resumeOrigin{}, errors.New("the conversation cannot be resumed: the database is not configured")
+	}
+	if id != "" {
+		origin, err := s.lookupConversation(ctx, schema.AgentClaude, id, waking)
+		if err != nil {
+			return resumeOrigin{}, err
+		}
+		if origin.cwd == "" {
+			return resumeOrigin{}, fmt.Errorf("conversation %q is not in the archive of this machine", id)
+		}
+		return origin, nil
+	}
+	hostID, err := s.db.HostID(ctx, s.hostName)
 	if err != nil {
-		return "", "", "", 0, err
+		return resumeOrigin{}, err
+	}
+	sessionID, cwd, err := s.db.SessionResume(ctx, hostID, name)
+	if err != nil {
+		return resumeOrigin{}, err
 	}
 	if sessionID == "" {
-		return "", "", "", 0, fmt.Errorf("there is no conversation of session %q to resume", name)
+		return resumeOrigin{}, fmt.Errorf("there is no conversation of session %q to resume", name)
 	}
 	if cwd == "" {
-		return "", "", "", 0, fmt.Errorf("the directory of session %q is not known — it cannot be resumed", name)
+		return resumeOrigin{}, fmt.Errorf("the directory of session %q is not known — it cannot be resumed", name)
 	}
-	return sessionID, cwd, name, 0, nil
+	return resumeOrigin{sessionID: sessionID, cwd: cwd, ranAs: name}, nil
+}
+
+// resumeTarget is the claude resume lookup entry point.
+func (s *Server) resumeTarget(r *http.Request, name string, params map[string]any) (sessionID, cwd, ranAs string, project int, err error) {
+	origin, err := s.resumeConversation(r.Context(), "", name, params, nil)
+	if err != nil {
+		return "", "", "", 0, err
+	}
+	return origin.sessionID, origin.cwd, origin.ranAs, origin.project, nil
 }

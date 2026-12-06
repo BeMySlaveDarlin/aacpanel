@@ -344,6 +344,42 @@ func TestTakenNamesReservesLiveAgySessions(t *testing.T) {
 	}
 }
 
+func TestRunAgyResumeHelperInParentsProjectTakesFreeName(t *testing.T) {
+	shortRuntime(t)
+	fakeProc(t)
+
+	const helperSID = "77777777-7777-4777-8777-777777777777"
+	agyExe := fakeExecutable(t, "agy", "exit 0")
+	proj := t.TempDir()
+	home := t.TempDir()
+
+	// Even when the parent has no live process in takenNames (e.g. sleeping
+	// parent), a resumed helper targeting the parent's project name must take
+	// a free suffix rather than standing under its own name.
+	specPath := fakeAgyHolder(t, "sleep 5")
+	playAgyHolder(t, specPath, helperSID, 710)
+	rep, err := Run(context.Background(), Spec{
+		Dir:     proj,
+		Session: "lead",
+		Resume:  helperSID,
+		Parent:  "lead",
+		Agy:     &AgySpec{Home: home, Contour: "personal", Bin: agyExe},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Session != "lead-2" {
+		t.Fatalf("resumed helper session = %q, want lead-2 (must not take parent's name)", rep.Session)
+	}
+	var got agy.Spec
+	if err := json.Unmarshal(readFile(t, specPath), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "lead-2" || got.Parent != "lead" || !got.Resumed || got.SessionID != helperSID {
+		t.Fatalf("holder spec = %+v, want name=lead-2 parent=lead resumed=%s", got, helperSID)
+	}
+}
+
 func TestAgyCallerMatchesMetaAndHome(t *testing.T) {
 	shortRuntime(t)
 	home := t.TempDir()

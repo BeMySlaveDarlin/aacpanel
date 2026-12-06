@@ -195,15 +195,16 @@ func (s *Server) applyPause(r *http.Request, p action.Pause, targets []pauseSess
 	for _, row := range targets {
 		err = nil
 		text := action.PauseMessage(until)
-		claude := row.Agent != schema.AgentCodex
-		if claude {
+		// Both claude and agy holders support panel sleep/freeze; codex uses process alarms.
+		panelSleep := row.Agent != schema.AgentCodex
+		if panelSleep {
 			text = action.SleepMessage(until)
 		}
 		if !p.Resume && row.Pause != nil && !strings.HasPrefix(row.Pause.ID, "panel:") {
 			err = call(action.Request{Kind: action.AlarmCancel, Target: row.Name, Work: &action.Work{ID: row.Pause.ID}})
 		}
 		if p.Resume {
-			if claude {
+			if panelSleep {
 				err = wakeErr
 				if err == nil && row.Pause != nil && !strings.HasPrefix(row.Pause.ID, "panel:") {
 					err = call(action.Request{Kind: action.AlarmCancel, Target: row.Name, Work: &action.Work{ID: row.Pause.ID}})
@@ -214,10 +215,10 @@ func (s *Server) applyPause(r *http.Request, p action.Pause, targets []pauseSess
 			text = action.PanelMessage("pause over", "The person has lifted the pause. Continue your work.")
 		}
 		commandAt := time.Now()
-		if err == nil && !(claude && row.Sleeping && !p.Resume) {
+		if err == nil && !(panelSleep && row.Sleeping && !p.Resume) {
 			err = call(action.Request{Kind: action.SessionSend, Target: row.Name, Text: text})
 		}
-		if err == nil && claude {
+		if err == nil && panelSleep {
 			if p.Resume {
 				var hostID int
 				hostID, err = s.db.HostID(ctx, s.hostName)

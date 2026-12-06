@@ -318,7 +318,13 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 		return Report{}, err
 	}
 
-	name, err := freeName(spec.Session, takenNames())
+	taken := takenNames()
+	if spec.Parent != "" {
+		// Reserve the parent's name so a helper never takes it even when the
+		// parent is sleeping without a live process on the host.
+		taken[spec.Parent] = true
+	}
+	name, err := freeName(spec.Session, taken)
 	if err != nil {
 		return Report{}, err
 	}

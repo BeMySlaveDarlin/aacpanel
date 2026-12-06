@@ -485,13 +485,19 @@ func (r Request) Validate() error {
 		}
 		// A resumed codex thread is the session of its address: its target is
 		// only the base of the title the executor gives it, and a helper
-		// resumed in its parent's project carries the parent's name there.
-		self := r.Target
-		if r.Kind == SessionResume {
-			self = CodexSessionName(r.Resume)
-		}
-		if r.Parent == self {
-			return badRequest("session %s does not stand under itself", self)
+		// resumed in its parent's project carries the parent's name there. A
+		// resumed agy session comes up under a free name after its target (as
+		// a project open or claude resume does) and never takes its parent's
+		// name, so target equal to parent is allowed there too.
+		switch {
+		case r.Kind == SessionParent:
+			if r.Parent == r.Target {
+				return badRequest("session %s does not stand under itself", r.Target)
+			}
+		case r.Kind == SessionResume && r.Agent == ResumeCodex:
+			if self := CodexSessionName(r.Resume); r.Parent == self {
+				return badRequest("session %s does not stand under itself", self)
+			}
 		}
 	} else if r.Parent != "" {
 		return badRequest("action %s stands no session under another", r.Kind)

@@ -108,7 +108,7 @@ def agy_contour(home):
     if not home or not home.strip():
         return PERSONAL
     home = os.path.normpath(os.path.expanduser(home.strip()))
-    working = _working_of(home)
+    working = working_of(home)
     if working:
         return working
     for contour, listed in listed_agy_homes():

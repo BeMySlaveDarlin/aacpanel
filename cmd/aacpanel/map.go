@@ -514,9 +514,12 @@ func (s *Server) resumeProject(ctx context.Context, params map[string]any, cwd, 
 	if err != nil || dir == "" {
 		return want, found, err
 	}
-	_, named, err := s.projectIn(ctx, dir)
+	namedWant, named, err := s.projectIn(ctx, dir)
 	if err != nil {
 		return nil, mapProject{}, err
+	}
+	if cwd == "" {
+		return namedWant, named, nil
 	}
 	if want == nil || named.project.ID != found.project.ID {
 		return nil, mapProject{}, fmt.Errorf("the conversation ran in %s, outside project %q of %s: it goes on only in "+
@@ -702,7 +705,9 @@ func wokenOn(want *action.Project, ranOn string, profile store.Profile) {
 		return
 	}
 	if action.LaunchAgent(want.Launch) == schema.AgentAgy {
-		want.Account, want.ConfigDir = nil, ""
+		if want.Contour == contours.Personal || want.Account == nil {
+			want.Account, want.ConfigDir = nil, ""
+		}
 		return
 	}
 	if want.Account != nil && cleanDir(ranOn) != "" && cleanDir(ranOn) == cleanDir(profile.ConfigDir) {
@@ -939,6 +944,101 @@ type codexResume struct {
 	account *action.AccountRef
 }
 
+// resumeOrigin is what the panel knows about a conversation being resumed:
+// where it ran, the name it ran under, its saved home directory, contour, and
+// recorded map project ID.
+type resumeOrigin struct {
+	sessionID string
+	cwd       string
+	ranAs     string
+	ranOn     string
+	contour   string
+	project   int
+}
+
+// lookupConversation resolves a conversation's saved origin for resume across
+// all agents in one canonical order:
+//  1. the sleeping row carried in sleepResumeKey (authoritative for a wake);
+//  2. session_pauses (most recent saved state of a paused or sleeping session,
+//     overriding an older live census row);
+//  3. session_living (last live census on this host, with ConfigDir, Contour
+//     and ProjectID);
+//  4. minute rollups via SessionResumeAt (local history of closed sessions);
+//  5. the collector archive filtered by agent (direct transcript scan for
+//     short-lived or unrolled conversations, also supplying contour).
+//
+// Missing metadata returns an empty resumeOrigin with a nil error; callers
+// decide whether an unknown directory or contour is fatal for their agent.
+func (s *Server) lookupConversation(ctx context.Context, agent, id string, waking *store.LivingSession) (resumeOrigin, error) {
+	if waking != nil {
+		return resumeOrigin{
+			sessionID: id,
+			cwd:       waking.CWD,
+			ranAs:     waking.Session,
+			ranOn:     waking.ConfigDir,
+			contour:   waking.Contour,
+			project:   waking.ProjectID,
+		}, nil
+	}
+	if s.db != nil {
+		hostID, err := s.db.HostID(ctx, s.hostName)
+		if err != nil {
+			return resumeOrigin{}, err
+		}
+		var row *store.LivingSession
+		if pauses, err := s.sessionPauses(ctx); err != nil {
+			return resumeOrigin{}, err
+		} else if p, ok := pauseConversation(pauses, id); ok {
+			row = &p.LivingSession
+		}
+		if row == nil {
+			living, err := s.db.LivingConversation(ctx, hostID, id)
+			if err != nil {
+				return resumeOrigin{}, err
+			}
+			row = living
+		}
+		if row != nil {
+			return resumeOrigin{
+				sessionID: id,
+				cwd:       row.CWD,
+				ranAs:     row.Session,
+				ranOn:     row.ConfigDir,
+				contour:   row.Contour,
+				project:   row.ProjectID,
+			}, nil
+		}
+		cwd, ranAs, err := s.db.SessionResumeAt(ctx, hostID, id)
+		if err != nil {
+			return resumeOrigin{}, err
+		}
+		if cwd != "" {
+			return resumeOrigin{sessionID: id, cwd: cwd, ranAs: ranAs}, nil
+		}
+	}
+	if s.chat != nil && s.chat.Available() {
+		wantAgent := agent
+		if wantAgent == schema.AgentClaude {
+			wantAgent = ""
+		}
+		page, err := s.chat.Archive(ctx, chat.ArchiveReq{Limit: 1, Conversations: []string{id}})
+		if err != nil {
+			return resumeOrigin{}, err
+		}
+		for _, archived := range page.Rows {
+			if archived.SessionID == id && archived.Agent == wantAgent && archived.CWD != "" {
+				return resumeOrigin{
+					sessionID: id,
+					cwd:       archived.CWD,
+					ranAs:     archived.Name,
+					contour:   archived.Profile,
+				}, nil
+			}
+		}
+	}
+	return resumeOrigin{sessionID: id}, nil
+}
+
 func (s *Server) codexResumeProject(ctx context.Context, conversation, contour string) (codexResume, error) {
 	if s.db == nil {
 		return codexResume{}, nil
@@ -989,18 +1089,6 @@ func (s *Server) codexResumeProject(ctx context.Context, conversation, contour s
 	return out, nil
 }
 
-// agyResume is what a resume of a Gemini conversation takes from the map: the
-// mapped project (if any), relocated directory, account (when no project is
-// attached, satisfying request validation), session name, and resolved contour.
-type agyResume struct {
-	want      *action.Project
-	projectID int
-	at        *action.ResumeDirectory
-	account   *action.AccountRef
-	name      string
-	contour   string
-}
-
 var errResumeUnavailable = fmt.Errorf("resume metadata unavailable")
 
 func findAgyAccount(list []store.Profile, contour, name string) (store.Account, bool) {
@@ -1017,14 +1105,42 @@ func findAgyAccount(list []store.Profile, contour, name string) (store.Account, 
 	return store.Account{}, false
 }
 
-func (s *Server) agyResumeProject(ctx context.Context, conversation, contour, accountName, dir string, waking *store.LivingSession) (agyResume, error) {
-	var cwd, ranAs, ranOn string
-	var recorded int
-	if waking != nil {
-		cwd, ranAs, ranOn, recorded = waking.CWD, waking.Session, waking.ConfigDir, waking.ProjectID
-		if contour == "" {
-			contour = waking.Contour
+// agyResumeBinding resolves the contour and agy account for a resumed Gemini
+// conversation after the shared lookup and project resolution have run:
+//   - contour comes from the request, origin, mapped project, or saved agy home;
+//   - a mapped project of another contour is detached so the conversation stays
+//     in its own contour;
+//   - account priority is waking home -> explicit params["account"] -> saved
+//     ranOn home -> mapped project binding -> contour binding;
+//   - working contours without an agy account are refused rather than falling
+//     back to ~/.gemini (which belongs to the personal contour alone);
+//   - the account travels on want.Account when a project is attached, or on
+//     req.Account (with req.ResumeAt carrying cwd) when unmapped.
+func (s *Server) agyResumeBinding(ctx context.Context, req *action.Request, reqParams map[string]any, origin resumeOrigin, waking *store.LivingSession, want *action.Project, found mapProject) (*action.Project, error) {
+	contour, _ := reqParams["contour"].(string)
+	if contour == "" {
+		contour = origin.contour
+	}
+	if contour == "" && want != nil {
+		contour = found.profile.Name
+	}
+	if contour == "" && origin.ranOn != "" {
+		if c, agent, _, ok := contourhome.Parse(origin.ranOn); ok && agent == schema.AgentAgy {
+			contour = c
 		}
+	}
+	if contour == "" {
+		return nil, fmt.Errorf("resuming %s conversation %s needs its contour", schema.AgentAgy, req.Resume)
+	}
+
+	var accountName string
+	if raw, present := reqParams["account"]; present && raw != nil {
+		var ok bool
+		accountName, ok = raw.(string)
+		if !ok || strings.TrimSpace(accountName) == "" {
+			return nil, fmt.Errorf("account must name an %s account of the contour", schema.AgentAgy)
+		}
+		accountName = strings.TrimSpace(accountName)
 	}
 
 	var list []store.Profile
@@ -1032,179 +1148,62 @@ func (s *Server) agyResumeProject(ctx context.Context, conversation, contour, ac
 		var err error
 		list, err = s.db.Profiles(ctx)
 		if err != nil {
-			return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, err)
-		}
-		if waking == nil {
-			hostID, err := s.db.HostID(ctx, s.hostName)
-			if err != nil {
-				return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, err)
-			}
-			var row *store.LivingSession
-			if pauses, pauseErr := s.sessionPauses(ctx); pauseErr != nil {
-				return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, pauseErr)
-			} else if p, ok := pauseConversation(pauses, conversation); ok {
-				row = &p.LivingSession
-			}
-			if row == nil {
-				living, readErr := s.db.LivingConversation(ctx, hostID, conversation)
-				if readErr != nil {
-					return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, readErr)
-				}
-				row = living
-			}
-			if row != nil {
-				cwd, ranAs, ranOn, recorded = row.CWD, row.Session, row.ConfigDir, row.ProjectID
-				if contour == "" {
-					contour = row.Contour
-				}
-			}
-			if cwd == "" && s.chat != nil && s.chat.Available() {
-				page, readErr := s.chat.Archive(ctx, chat.ArchiveReq{Conversations: []string{conversation}, Limit: 1})
-				if readErr != nil {
-					return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, readErr)
-				}
-				for _, archived := range page.Rows {
-					if archived.SessionID == conversation && archived.Agent == schema.AgentAgy {
-						cwd, ranAs = archived.CWD, archived.Name
-						if contour == "" {
-							contour = archived.Profile
-						}
-					}
-				}
-			}
-			if cwd == "" {
-				at, name, readErr := s.db.SessionResumeAt(ctx, hostID, conversation)
-				if readErr != nil {
-					return agyResume{}, fmt.Errorf("%w: %v", errResumeUnavailable, readErr)
-				}
-				cwd, ranAs = at, name
-			}
+			return nil, fmt.Errorf("%w: %v", errResumeUnavailable, err)
 		}
 	}
 
-	var found mapProject
-	var ok bool
-	var relocated *action.ResumeDirectory
-	if s.db != nil {
-		if cwd != "" {
-			found, ok = projectAt(list, cwd, s.worktreesFor(ctx, list, cwd, s.worktrees()), s.db.ProjectRoots())
-		}
-		if dir != "" {
-			_, named, err := s.projectIn(ctx, dir)
-			if err != nil {
-				return agyResume{}, err
-			}
-			if cwd != "" && (!ok || named.project.ID != found.project.ID) {
-				return agyResume{}, fmt.Errorf("the conversation ran in %s, outside project %q of %s: it goes on only in "+
-					"the project it ran in", cwd, named.project.Name, dir)
-			}
-			if !ok {
-				found, ok = named, true
-			}
-		}
-		if !ok && dir == "" && recorded > 0 {
-			if byID, has := projectByID(list, recorded); has {
-				found, ok = byID, true
-				if strings.TrimSpace(cwd) != "" {
-					relocated = &action.ResumeDirectory{Path: cwd, Root: found.project.Path}
-				}
-			}
-		}
-	}
-
-	if contour == "" && ok {
-		contour = found.profile.Name
-	}
-	if contour == "" && ranOn != "" {
-		if c, agent, _, parsed := contourhome.Parse(ranOn); parsed && agent == schema.AgentAgy {
-			contour = c
-		}
-	}
-	if contour == "" {
-		return agyResume{}, fmt.Errorf("resuming %s conversation %s needs its contour", schema.AgentAgy, conversation)
+	if want != nil && found.profile.Name != contour {
+		want = nil
 	}
 
 	var account *action.AccountRef
-	switch {
-	case accountName != "":
-		a, has := findAgyAccount(list, contour, accountName)
-		if !has {
-			return agyResume{}, fmt.Errorf("account %q is not an %s account of contour %s", accountName, schema.AgentAgy, contour)
-		}
-		account = startRef(contour, a)
-	case waking != nil:
-		if c, agent, n, parsed := contourhome.Parse(waking.ConfigDir); parsed && agent == schema.AgentAgy {
+	if waking != nil {
+		if c, agent, n, ok := contourhome.Parse(waking.ConfigDir); ok && agent == schema.AgentAgy {
 			account = &action.AccountRef{Contour: c, Agent: agent, Name: n}
 			contour = c
 		}
-	case ranOn != "":
-		if c, agent, n, parsed := contourhome.Parse(ranOn); parsed && agent == schema.AgentAgy && c == contour {
+	}
+	if account == nil && accountName != "" {
+		a, ok := findAgyAccount(list, contour, accountName)
+		if !ok {
+			return nil, fmt.Errorf("account %q is not an %s account of contour %s", accountName, schema.AgentAgy, contour)
+		}
+		account = startRef(contour, a)
+	}
+	if account == nil && origin.ranOn != "" {
+		if c, agent, n, ok := contourhome.Parse(origin.ranOn); ok && agent == schema.AgentAgy && c == contour {
 			if a, has := findAgyAccount(list, contour, n); has {
 				account = startRef(contour, a)
 			}
 		}
 	}
-	if account == nil && s.db != nil && ok && found.profile.Name == contour {
-		a, bound, err := s.db.AccountFor(ctx, found.project.ID, schema.AgentAgy)
-		if err != nil {
-			return agyResume{}, fmt.Errorf("%w: the account of project %q is not known: %v", errResumeUnavailable, found.project.Name, err)
-		}
-		if bound {
-			account = startRef(contour, a)
-		}
+	if account == nil && want != nil {
+		account = want.Account
 	}
 	if account == nil {
 		account = contourBound(list, contour, schema.AgentAgy)
 	}
 	// Working contours without an agy account never fall back to ~/.gemini.
 	if account == nil && contour != contours.Personal {
-		return agyResume{}, fmt.Errorf("contour %s has no %s account bound to resume conversation %s — "+
-			"add one to the contour and bind it", contour, schema.AgentAgy, conversation)
+		return nil, fmt.Errorf("contour %s has no %s account bound to resume conversation %s — "+
+			"add one to the contour and bind it", contour, schema.AgentAgy, req.Resume)
 	}
 
-	if ok && found.profile.Name == contour {
-		want, err := s.launchOf(ctx, found)
-		if err != nil {
-			return agyResume{}, err
-		}
-		if action.LaunchAgent(want.Launch) != schema.AgentAgy {
-			launch, err := withAgent(want.Launch, schema.AgentAgy)
-			if err != nil {
-				return agyResume{}, err
-			}
-			want.Launch = launch
-		}
+	req.Contour = contour
+	if want != nil {
+		req.Account = nil
 		if account != nil {
 			want.Account, want.ConfigDir, want.Contour = account, "", ""
 		} else {
 			want.Account, want.ConfigDir, want.Contour = nil, "", contour
 		}
-		at := relocated
-		if at == nil {
-			at = found.resumeDirectory()
-		}
-		targetName := ranAs
-		if targetName == "" {
-			targetName = sessionNameOf(found.project)
-		}
-		return agyResume{want: want, projectID: found.project.ID, at: at, name: targetName, contour: contour}, nil
+		return want, nil
 	}
-
-	var at *action.ResumeDirectory
-	targetName := ranAs
-	if ok {
-		at = found.resumeDirectory()
-		if targetName == "" {
-			targetName = sessionNameOf(found.project)
-		}
+	req.Account = account
+	if req.ResumeAt == nil && strings.TrimSpace(origin.cwd) != "" {
+		req.ResumeAt = &action.ResumeDirectory{Path: origin.cwd, Root: origin.cwd}
 	}
-	if at == nil && strings.TrimSpace(cwd) != "" {
-		at = &action.ResumeDirectory{Path: cwd, Root: cwd}
-	}
-	if targetName == "" && strings.TrimSpace(cwd) != "" {
-		targetName = filepath.Base(strings.TrimRight(cwd, "/"))
-	}
-	return agyResume{at: at, account: account, name: targetName, contour: contour}, nil
+	return nil, nil
 }
 
 // contourBound is the account the contour itself binds the agent to, nil
