@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/contours"
 	"aacpanel/internal/guards"
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/role"
@@ -77,9 +78,8 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 	if home, codex := codexHome(state, fields); codex {
 		limits = lineCodexLimits(state, home)
 	}
-	// The snapshot keeps no limits of agy's account, and claude's are not its.
 	if fromAgy() {
-		limits = ""
+		limits = lineAgyLimits(state, id, fields)
 	}
 	lines := stampLines(state, id, limits, g, unsure, now)
 	// The role belongs to the main conversation. A payload naming a subagent
@@ -469,6 +469,80 @@ func rowOfHome(rows []any, same func(string) bool) map[string]any {
 		}
 	}
 	return nil
+}
+
+// lineAgyLimits is the Gemini quota of the agy home a conversation runs in:
+// the matching account row for a working contour, or the gemini block of its
+// contour row. Claude's own windows are never read for agy.
+func lineAgyLimits(state map[string]any, id string, fields map[string]any) string {
+	limits := object(state["limits"])
+	if len(limits) == 0 {
+		return ""
+	}
+	sess := sessionOf(state, id)
+	home, _ := sess["agyHome"].(string)
+	if home == "" {
+		artifact, _ := fields["agy_artifact_dir"].(string)
+		home = agyHomeFromArtifact(artifact)
+	}
+	contour, _ := sess["profile"].(string)
+	var row map[string]any
+	if home != "" {
+		clean := filepath.Clean(home)
+		accounts := accountRows(limits, "agy")
+		for _, candidate := range accounts {
+			if dir, _ := object(candidate)["configDir"].(string); dir != "" && filepath.Clean(dir) == clean {
+				row = object(candidate)
+				break
+			}
+		}
+		if row == nil {
+			real := realPath(clean)
+			for _, candidate := range accounts {
+				if dir, _ := object(candidate)["configDir"].(string); dir != "" && realPath(dir) == real {
+					row = object(candidate)
+					break
+				}
+			}
+		}
+	}
+	if row == nil {
+		rows := []any{limits}
+		if list, ok := limits["contours"].([]any); ok && len(list) > 0 {
+			rows = list
+		}
+		wantContour := contour
+		if wantContour == "" {
+			personal := agyPersonalHome()
+			if home == "" || (personal != "" && (filepath.Clean(home) == filepath.Clean(personal) || realPath(home) == realPath(personal))) {
+				wantContour = contours.Personal
+			}
+		}
+		if wantContour != "" {
+			for _, candidate := range rows {
+				c := object(candidate)
+				profile, _ := c["profile"].(string)
+				if profile == wantContour || (profile == "" && wantContour == contours.Personal) {
+					if g := object(c["gemini"]); len(g) > 0 {
+						row = g
+						break
+					}
+				}
+			}
+		}
+	}
+	if row == nil {
+		return ""
+	}
+	parts := claudeWindows(row)
+	if len(parts) == 0 {
+		return ""
+	}
+	said := "Limits:   " + strings.Join(parts, " · ")
+	if age, ok := number(row["ageSec"]); ok && age > staleSec {
+		said += " (the snapshot is " + whole(age/60) + " min old)"
+	}
+	return said
 }
 
 // realPath is where a path leads, links resolved; one that leads nowhere is

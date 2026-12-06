@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/codex"
 )
 
@@ -15,6 +16,8 @@ func (e *Executor) parentQuestionLetter(ctx context.Context, req action.Request)
 	child := ""
 	if th, ok := e.codex.Thread(req.ParentQuestion); ok {
 		child = th.Name
+	} else if sum, ok := agy.ByConversation(req.ParentQuestion); ok {
+		child = sum.Name
 	} else if s, err := liveSessionOf(req.ParentQuestion); err == nil {
 		child = s.Name
 	}
@@ -31,6 +34,11 @@ func (e *Executor) parentQuestionLetter(ctx context.Context, req action.Request)
 	const sender = "panel question"
 	if th, ok := e.codex.Thread(opening.Conversation); ok {
 		_, err := th.Link.Send(ctx, th.ID, codex.Message{Text: "A letter of the panel about a question from your child. " +
+			"Your person did not type it.\n\n" + letterEnvelope("", sender, req.Text)})
+		return "the panel sent its child's question to " + opening.Name, err
+	}
+	if sum, ok := agy.ByConversation(opening.Conversation); ok {
+		_, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpLetter, Text: "A letter of the panel about a question from your child. " +
 			"Your person did not type it.\n\n" + letterEnvelope("", sender, req.Text)})
 		return "the panel sent its child's question to " + opening.Name, err
 	}

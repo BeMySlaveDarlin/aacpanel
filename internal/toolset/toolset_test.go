@@ -74,7 +74,7 @@ func TestTheLauncherIsGivenTheAllowedTools(t *testing.T) {
 
 func TestFileSendIsNamedInTheLeadAndUsesTheCallingThreadsDirectory(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	for _, first := range []string{lead, codexLead} {
+	for _, first := range []string{lead, codexLead, agyLead} {
 		if !strings.Contains(first, "a file to show: file_send") {
 			t.Errorf("the lead does not name file_send: %s", first)
 		}
@@ -727,5 +727,128 @@ func TestTheCodexRoleToolKeepsOnlyTheCallingThreadsRole(t *testing.T) {
 	other := role.Read(role.Dir(), b.Place, "another-thread")
 	if got == nil || got.Role != "the db split" || got.By != role.BySession || other == nil || other.Role != "reviews the split" {
 		t.Fatalf("the tool confused roles: mine %+v, other %+v", got, other)
+	}
+}
+
+const agyConversation = "33333333-4444-4555-8666-777777777777"
+
+func agyCaller(meta json.RawMessage) (mcp.Binding, error) {
+	var said struct {
+		Conversation string `json:"antigravity.google/conversation_id"`
+	}
+	_ = json.Unmarshal(meta, &said)
+	if said.Conversation != agyConversation {
+		return mcp.Binding{}, fmt.Errorf("agy holds no conversation %q", said.Conversation)
+	}
+	return mcp.Binding{
+		Place:     mcp.Place{ConfigDir: "/home/u/.gemini", Dir: "/srv/proj"},
+		Name:      "demo-agy",
+		SessionID: agyConversation,
+		PID:       900,
+		Agy:       true,
+	}, nil
+}
+
+func TestAnAgySessionIsToldOnlyOfWhatItHas(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if got, want := AgyAllowed(), CodexAllowed(); !slices.Equal(got, want) {
+		t.Errorf("agy allows %v, want %v", got, want)
+	}
+	replies := exchange(t, AgyServer(agyCaller),
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		toolCall(3, "brief_publish", `{}`, `{"antigravity.google/conversation_id":"`+agyConversation+`"}`),
+	)
+	hello, _ := replies[1]["result"].(map[string]any)
+	said, _ := hello["instructions"].(string)
+	listed, _ := replies[2]["result"].(map[string]any)
+	list, _ := listed["tools"].([]any)
+	var names []string
+	descriptions := ""
+	for _, tool := range list {
+		tool, _ := tool.(map[string]any)
+		names = append(names, tool["name"].(string))
+		descriptions += tool["description"].(string) + "\n"
+	}
+	if lines := strings.Split(said, "\n"); len(lines) != len(names)+1 || lines[0] != agyLead {
+		t.Errorf("agy instructions = %q", said)
+	}
+	for _, missing := range []string{"AskUserQuestion", "SendMessage"} {
+		if strings.Contains(said, missing) {
+			t.Errorf("agy instructions mention %s: %s", missing, said)
+		}
+	}
+	for _, missing := range []string{"AskUserQuestion", "CLAUDE.md"} {
+		if strings.Contains(descriptions, missing) {
+			t.Errorf("agy tool descriptions mention %s: %s", missing, descriptions)
+		}
+	}
+	rules, _ := replies[3]["result"].(map[string]any)
+	if content, _ := rules["content"].([]any); len(content) != 1 ||
+		!strings.HasPrefix(content[0].(map[string]any)["text"].(string), "This session is a Gemini (agy) session.") {
+		t.Errorf("agy brief rules = %v", rules)
+	}
+}
+
+func TestEveryToolOfAgyWorksOnlyForTheConversationItProves(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	secretActs := actsPanel(t)
+	briefs := collectorSocket(t, "AACP_BRIEF_SOCKET")
+	calls := collectorSocket(t, "AACP_NOTIFY_SOCKET")
+	acts := []struct{ tool, args string }{
+		{"checklist", `{"items":[{"text":"check agy","status":"active"}]}`},
+		{"brief_publish", `{"doc":{"id":"agy-brief","title":"A brief"}}`},
+		{"notify", `{"text":"ping from agy"}`},
+		{"secret_ask", `{"name":"api-key","title":"API key"}`},
+		{"session_close", `{}`},
+		{"session_open", `{"dir":"/srv/proj","agent":"codex"}`},
+		{"send_to_session", `{"to":"lab","text":"done"}`},
+	}
+	for _, meta := range []string{"", `{"antigravity.google/conversation_id":"00000000-0000-4000-8000-000000000000"}`} {
+		var lines []string
+		for i, act := range acts {
+			lines = append(lines, toolCall(i+1, act.tool, act.args, meta))
+		}
+		replies := exchange(t, AgyServer(agyCaller), lines...)
+		for i, act := range acts {
+			if res, _ := replies[float64(i+1)]["result"].(map[string]any); res == nil || res["isError"] != true {
+				t.Errorf("%s with _meta %s answered %v", act.tool, meta, replies[float64(i+1)])
+			}
+		}
+	}
+	validMeta := `{"antigravity.google/conversation_id":"` + agyConversation + `"}`
+	replies := exchange(t, AgyServer(agyCaller),
+		toolCall(1, "checklist", acts[0].args, validMeta),
+		toolCall(2, "brief_publish", acts[1].args, validMeta),
+		toolCall(3, "notify", acts[2].args, validMeta),
+		toolCall(4, "secret_ask", acts[3].args, validMeta),
+	)
+	for id := 1; id <= 4; id++ {
+		if res, _ := replies[float64(id)]["result"].(map[string]any); res == nil || res["isError"] != nil {
+			t.Errorf("valid agy call %d answered %v", id, replies[float64(id)])
+		}
+	}
+	kept := checklist.Read(checklist.Dir(), mcp.Place{ConfigDir: "/home/u/.gemini", Dir: "/srv/proj"}, "demo-agy")
+	if kept == nil || kept.SessionID != agyConversation || kept.PID != 900 || len(kept.Items) != 1 {
+		t.Fatalf("agy checklist on disk = %+v", kept)
+	}
+	for _, socket := range []<-chan map[string]any{briefs, calls, calls} {
+		select {
+		case got := <-socket:
+			if got["sessionId"] != agyConversation {
+				t.Errorf("collector got sessionId %v, want %s", got["sessionId"], agyConversation)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("agy call did not reach collector socket")
+		}
+	}
+	select {
+	case act := <-secretActs:
+		if act["conversation"] != agyConversation {
+			t.Errorf("secret act conversation = %v, want %s", act["conversation"], agyConversation)
+		}
+	default:
+		t.Error("secret_ask from agy kept no act")
 	}
 }

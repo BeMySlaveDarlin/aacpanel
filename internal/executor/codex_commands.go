@@ -316,6 +316,9 @@ func codexTaskStop(ctx context.Context, th codex.Thread, work *action.Work) (str
 // running. A claude session has none of codex's: its background work is in
 // its feed.
 func (e *Executor) Processes(ctx context.Context, target string) ([]action.Process, error) {
+	if err := e.notAgy(target); err != nil {
+		return nil, err
+	}
 	th, err := e.codexSession(target)
 	if err != nil {
 		return nil, err

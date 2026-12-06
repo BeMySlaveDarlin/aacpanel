@@ -17,6 +17,12 @@ func (e *Executor) Commands(ctx context.Context, target string) (*action.Session
 	if err := e.notCodex(target); err != nil {
 		return nil, err
 	}
+	if sum, err := e.agySession(target); err != nil || sum != nil {
+		if err != nil {
+			return nil, err
+		}
+		return agyCommandsView(ctx, *sum)
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return nil, err
@@ -59,6 +65,9 @@ func initCommands(init json.RawMessage) []action.SlashCommand {
 // question.
 func (e *Executor) Side(ctx context.Context, target, question string, history []action.SideTurn) (*action.Side, error) {
 	if err := e.notCodex(target); err != nil {
+		return nil, err
+	}
+	if err := e.notAgy(target); err != nil {
 		return nil, err
 	}
 	s, err := findOneLiveSession(target)

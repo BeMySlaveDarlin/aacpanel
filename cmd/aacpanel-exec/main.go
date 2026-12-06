@@ -318,16 +318,32 @@ func mcpFlags(set *flag.FlagSet) *bool {
 	return on
 }
 
-// runMCP serves the panel's tools to one claude or codex: its parent, which
-// started it as an MCP server. The place that process works in is found anew
-// on every call of a tool — for codex, the thread the call names — and the
-// checklists nobody has touched for a month are swept once at the start.
+// runMCP serves the panel's tools to one claude, codex or agy process: its
+// parent, which started it as an MCP server. When AACP_MCP_OFF=1 is set on a
+// session's environment (panelTools: false), the server still speaks the
+// handshake but exposes zero tools.
 func runMCP(in io.Reader, out io.Writer, parent int) int {
+	if os.Getenv(agy.MCPOffEnv) == "1" {
+		srv := &mcp.Server{
+			Bind: func() (mcp.Binding, error) {
+				return mcp.Binding{}, errors.New("panel tools are disabled for this session")
+			},
+		}
+		if err := srv.Serve(context.Background(), in, out); err != nil {
+			fmt.Fprintf(os.Stderr, "aacpanel-exec: the MCP server: %v\n", err)
+			return 1
+		}
+		return 0
+	}
 	checklist.Sweep(checklist.Dir(), time.Now())
 	srv := toolset.Server(func() (mcp.Binding, error) { return launcher.Where(parent) })
 	if launcher.IsCodex(parent) {
 		srv = toolset.CodexServer(func(meta json.RawMessage) (mcp.Binding, error) {
 			return launcher.CodexCaller(parent, meta)
+		}, mcpDirectory())
+	} else if launcher.IsAgy(parent) {
+		srv = toolset.AgyServer(func(meta json.RawMessage) (mcp.Binding, error) {
+			return launcher.AgyCaller(parent, meta)
 		}, mcpDirectory())
 	}
 	if err := srv.Serve(context.Background(), in, out); err != nil {
@@ -751,6 +767,15 @@ func (a audited) CodexModels(ctx context.Context, contour, account string) ([]ac
 		return nil, fmt.Errorf("this executor does not know the models of codex")
 	}
 	return asker.CodexModels(ctx, contour, account)
+}
+
+// AgyModels asks the wrapped executor for the Gemini models agy offers.
+func (a audited) AgyModels(ctx context.Context) ([]action.CodexModel, error) {
+	asker, ok := a.next.(action.AgyModelsAsker)
+	if !ok {
+		return nil, fmt.Errorf("this executor does not know the models of agy")
+	}
+	return asker.AgyModels(ctx)
 }
 
 // Processes asks the wrapped executor for the background terminals of a codex

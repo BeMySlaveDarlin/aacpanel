@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/hook"
 	"aacpanel/internal/mcp"
@@ -458,5 +459,84 @@ func TestTheServerClosesOnlyTheSessionItServes(t *testing.T) {
 			params["conversation"] != want {
 			t.Errorf("the panel was asked %v, meant the close of conversation %s", asked[i], want)
 		}
+	}
+}
+
+func fakeAgy(t *testing.T, proc, home string, pid int) {
+	t.Helper()
+	dir := filepath.Join(proc, fmt.Sprint(pid))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "comm"), []byte("agy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmdline := "agy\x00--gemini-dir=" + home + "\x00acp\x00"
+	if err := os.WriteFile(filepath.Join(dir, "cmdline"), []byte(cmdline), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheServerUnderAgyBindsByMetaAndHonorsMCPOff(t *testing.T) {
+	const conv = "44444444-5555-4666-8777-888888888888"
+	proc, home, dir, state := t.TempDir(), filepath.Join(t.TempDir(), ".gemini"), t.TempDir(), t.TempDir()
+	t.Setenv("AACP_PROC", proc)
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Chdir(dir)
+	fakeAgy(t, proc, home, 901)
+
+	artifacts := filepath.Join(home, "antigravity-cli", "brain", conv)
+	meta := fmt.Sprintf(`{"antigravity.google/conversation_id":%q,"antigravity.google/artifacts_dir":%q}`, conv, artifacts)
+	steps := `{"items":[{"text":"ship release","status":"active"}]}`
+
+	replies := talk(t, 901,
+		`{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"checklist","arguments":`+steps+`,"_meta":`+meta+`}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"checklist","arguments":`+steps+`}}`,
+	)
+	if len(replies) != 5 {
+		t.Fatalf("got %d replies, want 5: %v", len(replies), replies)
+	}
+	if errObj, _ := replies[0]["error"].(map[string]any); errObj == nil || errObj["code"] != float64(-32601) {
+		t.Errorf("server/discover reply = %v, want -32601", replies[0])
+	}
+	hello, _ := replies[1]["result"].(map[string]any)
+	if said, _ := hello["instructions"].(string); !strings.Contains(said, "ask_question") {
+		t.Errorf("agy instructions = %q, want ask_question", said)
+	}
+	list, _ := replies[2]["result"].(map[string]any)
+	if tools, _ := list["tools"].([]any); len(tools) == 0 {
+		t.Fatalf("agy tools/list was empty")
+	}
+	if res, _ := replies[3]["result"].(map[string]any); res == nil || res["isError"] != nil {
+		t.Fatalf("agy checklist call failed: %v", replies[3])
+	}
+	if res, _ := replies[4]["result"].(map[string]any); res == nil || res["isError"] != true {
+		t.Fatalf("agy checklist call without _meta succeeded: %v", replies[4])
+	}
+	kept := checklist.Read(filepath.Join(state, "aacpanel", "checklists"), mcp.Place{ConfigDir: home, Dir: dir}, "")
+	if kept == nil || kept.SessionID != conv || kept.PID != 901 {
+		t.Fatalf("agy checklist on disk = %+v", kept)
+	}
+
+	// AACP_MCP_OFF=1 disables all panel tools cleanly without breaking the handshake.
+	t.Setenv(agy.MCPOffEnv, "1")
+	offReplies := talk(t, 901,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"checklist","arguments":`+steps+`,"_meta":`+meta+`}}`,
+	)
+	if len(offReplies) != 3 {
+		t.Fatalf("AACP_MCP_OFF replies = %v", offReplies)
+	}
+	offList, _ := offReplies[1]["result"].(map[string]any)
+	if tools, _ := offList["tools"].([]any); len(tools) != 0 {
+		t.Errorf("AACP_MCP_OFF=1 exposed tools: %v", tools)
+	}
+	if offReplies[2]["error"] == nil {
+		t.Errorf("AACP_MCP_OFF=1 allowed checklist call: %v", offReplies[2])
 	}
 }

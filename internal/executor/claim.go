@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/codex"
 	"aacpanel/internal/stream"
 )
@@ -16,6 +17,13 @@ func (e *Executor) claimLetter(ctx context.Context, req action.Request) (string,
 			return "", fmt.Errorf("the claim recipient's name changed")
 		}
 		_, err := th.Link.Send(ctx, th.ID, codex.Message{ID: req.MessageID, Text: "A letter of the panel about a claim. Your person did not type it.\n\n" + text})
+		return "the panel sent claim mail to " + req.Target, err
+	}
+	if sum, ok := agy.ByConversation(req.Conversation); ok {
+		if sum.Name != req.Target {
+			return "", fmt.Errorf("the claim recipient's name changed")
+		}
+		_, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpLetter, UUID: req.MessageID, Text: "A letter of the panel about a claim. Your person did not type it.\n\n" + text})
 		return "the panel sent claim mail to " + req.Target, err
 	}
 	s, err := liveSessionOf(req.Conversation)

@@ -55,6 +55,17 @@ var codexPublishDescription = strings.Replace(publishDescription, "ask with AskU
 const codexRules = "This session is a thread of codex. Where the rules below name AskUserQuestion, read a " +
 	"question through the client's question tool; if unavailable, ask in the conversation and end the turn.\n\n"
 
+const agyPublishInstructions = "Use brief_publish for a task with decisions to answer later " +
+	`("send me a brief"; "бриф", "опросник", "скинь в панель", "отвечу потом"); long reading goes through file_send; a blocking choice goes to ask_question.`
+
+var agyPublishDescription = strings.Replace(publishDescription, "ask with AskUserQuestion instead",
+	"ask with ask_question instead", 1)
+
+// agyRules goes before the rules an agy session reads: they are written for
+// claude, whose blocking question tool has a different name.
+const agyRules = "This session is a Gemini (agy) session. Where the rules below name AskUserQuestion, " +
+	"use ask_question instead.\n\n"
+
 // deleteInstructions and deleteDescription are the removal's line and its own
 // word.
 const deleteInstructions = "Use brief_delete when the person asks to remove a published brief of this project."
@@ -138,6 +149,13 @@ func BriefPublish(socket, panel string) mcp.Tool {
 func CodexBriefPublish(socket, panel string) mcp.Tool {
 	return briefPublish(socket, codexPublishInstructions, codexPublishDescription,
 		func(ctx context.Context) string { return codexRules + panelRules(ctx, panel) })
+}
+
+// AgyBriefPublish is the same tool for an agy session, naming ask_question
+// where claude names AskUserQuestion.
+func AgyBriefPublish(socket, panel string) mcp.Tool {
+	return briefPublish(socket, agyPublishInstructions, agyPublishDescription,
+		func(ctx context.Context) string { return agyRules + panelRules(ctx, panel) })
 }
 
 func briefPublish(socket, instructions, description string, rules func(context.Context) string) mcp.Tool {

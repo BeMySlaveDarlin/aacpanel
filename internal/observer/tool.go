@@ -54,6 +54,7 @@ func startDescription(busy string) string {
 const (
 	claudeBusy     = "on the stream, a busy session reads it once its turn is over."
 	codexBusy      = "a busy thread reads it at the next step of the turn that runs."
+	agyBusy        = "a busy session reads it once its turn is over."
 	wakeTransports = "A stream session takes the letter through its holder, a codex thread through its daemon. " +
 		"In tmux it types the wake with its origin only into a ready composer; a dialog or unreadable screen " +
 		"refuses it, with bounded retries. A stream holder that cannot take letters needs a restart."
@@ -85,6 +86,11 @@ func Tools(path string) []mcp.Tool {
 // CodexTools are the same tools for a thread of codex.
 func CodexTools(path string) []mcp.Tool {
 	return tools(path, codexBusy)
+}
+
+// AgyTools are the same tools for an agy session.
+func AgyTools(path string) []mcp.Tool {
+	return tools(path, agyBusy)
 }
 
 // tools are the four tools of the observers and the three of the alarms. The
@@ -176,6 +182,9 @@ func callerOf(bind mcp.Bind) (Caller, mcp.Binding, error) {
 	c := Caller{Conversation: b.SessionID, PID: b.PID, Name: b.Name}
 	if b.Codex {
 		c.Codex, c.Home, c.Dir = true, b.Place.ConfigDir, b.Place.Dir
+	}
+	if b.Agy {
+		c.Agy, c.Home, c.Dir = true, b.Place.ConfigDir, b.Place.Dir
 	}
 	return c, b, nil
 }

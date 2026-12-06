@@ -84,7 +84,7 @@ func (r Request) Validate() error {
 		return badRequest("a helper report needs its child and recipient conversations and has no other sender")
 	}
 	if r.Silent && (r.Kind != SessionResume || r.Agent == ResumeCodex || r.Text != "") {
-		return badRequest("a silent resume takes a Claude conversation and no message")
+		return badRequest("a silent resume takes a Claude or Gemini conversation and no message")
 	}
 	if r.Clean && (r.Kind != SessionRestart || r.Resume != "" || r.Text != "" || r.AutoRestart) {
 		return badRequest("a clean restart starts a new conversation without a message or preparation cycle")
@@ -107,8 +107,8 @@ func (r Request) Validate() error {
 	if r.ParentQuestion != "" && (r.Kind != SessionLetter || !safeUUID(r.ParentQuestion) || !safeUUID(r.Conversation) || r.Caller != "" || r.From != "" || r.FromCodex != nil) {
 		return badRequest("a parent question needs its child and recipient conversations and has no agent sender")
 	}
-	if r.Contour != "" && r.Ask != AskCodexModels && r.Agent != ResumeCodex && r.Kind != TaskSummary {
-		return badRequest("only the question of the codex models and a resume of codex name a contour")
+	if r.Contour != "" && r.Ask != AskCodexModels && r.Agent != ResumeCodex && r.Agent != ResumeAgy && r.Kind != TaskSummary {
+		return badRequest("only the question of the codex models and a resume of codex or agy name a contour")
 	}
 	if r.Discover && r.Ask != AskMcp {
 		return badRequest("only the question of the MCP servers discovers them")
@@ -126,7 +126,7 @@ func (r Request) Validate() error {
 			}
 		}
 		switch r.Ask {
-		case AskKinds, AskTerms, AskSecrets, AskCodexModels, AskHeavy, AskHeadroom, AskSleepingAlarms:
+		case AskKinds, AskTerms, AskSecrets, AskCodexModels, AskAgyModels, AskHeavy, AskHeadroom, AskSleepingAlarms:
 			if r.Target != "" {
 				return badRequest("question %q has no target", r.Ask)
 			}
@@ -476,7 +476,7 @@ func (r Request) Validate() error {
 	} else if r.Role != nil {
 		return badRequest("action %s sets no role", r.Kind)
 	}
-	if r.Kind == SessionParent || (r.Kind == SessionResume && r.Agent == ResumeCodex && r.Parent != "") {
+	if r.Kind == SessionParent || (r.Kind == SessionResume && (r.Agent == ResumeCodex || r.Agent == ResumeAgy) && r.Parent != "") {
 		if r.Parent == "" {
 			return badRequest("action %s without the session to stand %s under", r.Kind, r.Target)
 		}
@@ -632,14 +632,24 @@ func (r Request) Validate() error {
 		if r.Kind != SessionResume && r.Kind != SessionRestart {
 			return badRequest("action %s names no agent", r.Kind)
 		}
-		if r.Agent != ResumeCodex {
-			return badRequest("a resume goes on with a conversation of claude or a thread of %s, not of %q", ResumeCodex, r.Agent)
+		if r.Agent != ResumeCodex && r.Agent != ResumeAgy {
+			return badRequest("a resume goes on with a conversation of claude, %s or %s, not of %q", ResumeCodex, ResumeAgy, r.Agent)
 		}
-		if r.Kind == SessionResume && (r.Contour == "" || !safeID(r.Contour)) {
-			return badRequest("a resume of a codex thread names the contour whose daemon keeps it, not %q", r.Contour)
+		if r.Kind == SessionResume && r.Agent == ResumeCodex {
+			if r.Contour == "" || !safeID(r.Contour) {
+				return badRequest("a resume of a codex thread names the contour whose daemon keeps it, not %q", r.Contour)
+			}
+			if r.Project != nil {
+				return badRequest("a resume of a codex thread takes no project: the daemon of its home knows where it ran")
+			}
 		}
-		if r.Kind == SessionResume && r.Project != nil {
-			return badRequest("a resume of a codex thread takes no project: the daemon of its home knows where it ran")
+		if r.Kind == SessionResume && r.Agent == ResumeAgy {
+			if r.Contour != "" && !safeID(r.Contour) {
+				return badRequest("the contour %q is not a name of one", r.Contour)
+			}
+			if r.Contour == "" && r.Project == nil {
+				return badRequest("a resume of an agy session names its contour or project")
+			}
 		}
 	}
 	if r.Resume != "" {
@@ -657,14 +667,14 @@ func (r Request) Validate() error {
 	} else if r.Secret != nil && r.Kind != AccountToken {
 		return badRequest("action %s saves no secret", r.Kind)
 	}
-	codexResume := r.Kind == SessionResume && r.Agent == ResumeCodex
-	if r.Account != nil && codexResume {
+	agentResume := r.Kind == SessionResume && (r.Agent == ResumeCodex || (r.Agent == ResumeAgy && r.Project == nil))
+	if r.Account != nil && agentResume {
 		if err := resumedOn(r); err != nil {
 			return err
 		}
 	} else if (r.Account != nil) != AccountKind(r.Kind) {
-		return badRequest("only the actions on the home or the token of an account and a resume of a codex " +
-			"thread name the contour and the agent of an account, and the actions on the account always do")
+		return badRequest("only the actions on the home or the token of an account and a resume of a codex or agy " +
+			"session name the contour and the agent of an account, and the actions on the account always do")
 	}
 	if r.Kind == SecretDrop {
 		return nil
@@ -686,7 +696,7 @@ func (r Request) Validate() error {
 		}
 		return nil
 	}
-	if r.Account != nil && !codexResume {
+	if r.Account != nil && !agentResume {
 		if r.Account.Name != "" {
 			return badRequest("action %s names the account in its target", r.Kind)
 		}
@@ -710,7 +720,7 @@ func (r Request) Validate() error {
 // goingOnWith keeps intent on manual restarts tied to a continued conversation.
 // The service's context cycle and a Codex restart can carry it into a fresh one.
 func goingOnWith(r Request) error {
-	if r.Resume == "" && !r.AutoRestart && r.Agent != ResumeCodex {
+	if r.Resume == "" && !r.AutoRestart && r.Agent != ResumeCodex && r.Agent != ResumeAgy {
 		return badRequest("a message to go on with is for a restart that goes on with the conversation; " +
 			"one that starts anew opens with the map's message after a restart")
 	}
@@ -906,17 +916,17 @@ func validToken(r Request) error {
 
 // validAccount checks the names of an account: an agent with homes of
 // accounts, and a contour and an account each one plain entry of a directory.
-// resumedOn checks the account a resume of a codex thread goes on in: one of
-// codex, of the contour the resume names, by all three names.
+// resumedOn checks the account a resume of a codex or agy session goes on in:
+// one of the same agent and contour, by all three names.
 func resumedOn(r Request) error {
-	if r.Account.Agent != ResumeCodex || r.Account.Contour != r.Contour {
-		return badRequest("a codex thread of contour %s resumes on an account of codex of the same contour, not %+v",
-			r.Contour, *r.Account)
+	if r.Account.Agent != r.Agent || r.Account.Contour != r.Contour {
+		return badRequest("a %s session of contour %s resumes on an account of %s of the same contour, not %+v",
+			r.Agent, r.Contour, r.Agent, *r.Account)
 	}
 	return validAccount(*r.Account)
 }
 
-// LaunchAgent is the agent a launch starts: codex where it says so, and
+// LaunchAgent is the agent a launch starts: codex or agy where it says so, and
 // claude for anything else.
 func LaunchAgent(launch []byte) string {
 	var l struct {
@@ -925,6 +935,9 @@ func LaunchAgent(launch []byte) string {
 	_ = json.Unmarshal(launch, &l)
 	if l.Agent == ResumeCodex {
 		return ResumeCodex
+	}
+	if l.Agent == ResumeAgy {
+		return ResumeAgy
 	}
 	return "claude"
 }

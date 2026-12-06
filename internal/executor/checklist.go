@@ -13,6 +13,14 @@ func (e *Executor) ChecklistCurrent(ctx context.Context, target, conversation st
 	if err := (action.Request{Ask: action.AskChecklist, Target: target, Conversation: conversation, Checklist: &input}).Validate(); err != nil {
 		return action.ChecklistVerdict{}, err
 	}
+	if sum, err := e.agySession(target); err != nil {
+		return action.ChecklistVerdict{}, err
+	} else if sum != nil {
+		if sum.SessionID != conversation {
+			return action.ChecklistVerdict{}, errors.New("the session runs another conversation")
+		}
+		return action.ChecklistVerdict{Current: false, Confidence: 1}, nil
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return action.ChecklistVerdict{}, err

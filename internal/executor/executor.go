@@ -176,10 +176,14 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 	if req.Report != nil {
 		return e.helperReportLetter(ctx, req)
 	}
-	// A resume of codex names a thread by its id, and the session it brings
-	// up is not there yet to be found by the target.
+	// A resume of codex or agy names a conversation by its id, and the session
+	// it brings up is not there yet to be found by the target.
 	if req.Kind == action.SessionResume && req.Agent == action.ResumeCodex {
 		detail, _, err := e.codexResume(ctx, req)
+		return detail, err
+	}
+	if req.Kind == action.SessionResume && req.Agent == action.ResumeAgy {
+		detail, _, err := e.agyResume(ctx, req)
 		return detail, err
 	}
 	if sessionTarget(req.Kind) && req.Kind != action.SessionBGAttach && req.Kind != action.SessionBGStop && req.Kind != action.SessionBGAdopt {
@@ -201,6 +205,13 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 				return "", fmt.Errorf("Codex threads do not sleep")
 			}
 			return e.codexAction(ctx, *th, req)
+		}
+		sum, err := e.agySession(req.Target)
+		if err != nil {
+			return "", err
+		}
+		if sum != nil {
+			return e.agyAction(ctx, *sum, req)
 		}
 	}
 	switch req.Kind {

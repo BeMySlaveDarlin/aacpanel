@@ -14,6 +14,12 @@ func (e *Executor) Status(ctx context.Context, target string) (*action.Status, e
 	if err := e.notCodex(target); err != nil {
 		return nil, err
 	}
+	if sum, err := e.agySession(target); err != nil || sum != nil {
+		if err != nil {
+			return nil, err
+		}
+		return agyStatusView(*sum), nil
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return nil, err

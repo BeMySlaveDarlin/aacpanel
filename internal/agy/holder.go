@@ -45,13 +45,14 @@ type Holder struct {
 	runCtx    context.Context
 	runCancel context.CancelFunc
 
-	mu            sync.Mutex
-	state         State
-	runningPrompt bool
-	turnSent      chan struct{}
-	letters       []string
-	closing       bool
-	askArgs       map[string]json.RawMessage
+	mu             sync.Mutex
+	state          State
+	runningPrompt  bool
+	turnSent       chan struct{}
+	letters        []string
+	closing        bool
+	closeAfterTurn bool
+	askArgs        map[string]json.RawMessage
 
 	// One writer of the state file at a time so two concurrent updates never
 	// race on the same temp file rename.
@@ -632,7 +633,7 @@ func (h *Holder) send(text string, images []Image, id string) (string, bool, err
 	}
 
 	h.mu.Lock()
-	if h.closing {
+	if h.closing || h.closeAfterTurn {
 		h.mu.Unlock()
 		return "", false, errors.New("the session is closing and takes no more input")
 	}
@@ -662,7 +663,7 @@ func (h *Holder) letter(text string) error {
 		return errors.New("the letter is empty")
 	}
 	h.mu.Lock()
-	if h.closing {
+	if h.closing || h.closeAfterTurn {
 		h.mu.Unlock()
 		return errors.New("the session is closing and takes no more input")
 	}
@@ -695,7 +696,7 @@ func (h *Holder) unqueue(id string) error {
 
 func (h *Holder) answerAsk(toolUseID string, answers map[string][]string, text string, dismiss bool) error {
 	h.mu.Lock()
-	if h.closing {
+	if h.closing || h.closeAfterTurn {
 		h.mu.Unlock()
 		return errors.New("the session is closing and takes no more input")
 	}
@@ -794,6 +795,11 @@ func (h *Holder) runTurn(in turnInput, sent chan struct{}) {
 		h.logf("session/prompt ended with error: %v", err)
 	}
 
+	closeNow := h.closeAfterTurn
+	if closeNow {
+		h.closing = true
+	}
+
 	// Pump the next queued message or panel letter if the session is ready.
 	if !h.closing && !quotaHit && h.state.Ask == nil && len(h.state.Pending) == 0 {
 		switch {
@@ -809,6 +815,9 @@ func (h *Holder) runTurn(in turnInput, sent chan struct{}) {
 	}
 	h.mu.Unlock()
 	h.saveSummary()
+	if closeNow {
+		h.runCancel()
+	}
 }
 
 // ------------------------------------------------------------ permissions
@@ -1063,8 +1072,29 @@ func (h *Holder) do(req Request) Reply {
 			return Reply{Error: err.Error()}
 		}
 		return Reply{OK: true}
+	case OpRename:
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			return Reply{Error: "the new session name is empty"}
+		}
+		h.mu.Lock()
+		h.state.Name = name
+		h.mu.Unlock()
+		h.saveSummary()
+		return Reply{OK: true}
+	case OpParent:
+		h.mu.Lock()
+		h.state.Parent = strings.TrimSpace(req.Parent)
+		h.mu.Unlock()
+		h.saveSummary()
+		return Reply{OK: true}
 	case OpClose:
 		h.mu.Lock()
+		if req.AfterTurn && h.runningPrompt && !h.closing {
+			h.closeAfterTurn = true
+			h.mu.Unlock()
+			return Reply{OK: true}
+		}
 		h.closing = true
 		h.mu.Unlock()
 		h.runCancel()

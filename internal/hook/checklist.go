@@ -3,7 +3,9 @@ package hook
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"iter"
 	"net/http"
@@ -20,6 +22,7 @@ import (
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/mcp"
+	"aacpanel/internal/rundir"
 )
 
 // The checklist reminder checks the work since the list was sent only when
@@ -103,6 +106,9 @@ func remindChecklist(_ string, payload []byte, _ time.Time) Reply {
 	if _, codex := codexHome(nil, p); codex {
 		return remindCodexChecklist(p)
 	}
+	if fromAgy() {
+		return remindAgyChecklist(p)
+	}
 	id := p["session_id"]
 	if !truthy(id) {
 		id = ""
@@ -181,6 +187,262 @@ func remindCodexChecklist(p map[string]any) Reply {
 		name = "codex-" + id[len(id)-8:]
 	}
 	return reviewIdleChecklist(idleChecklistRequest{Conversation: id, Session: name, Message: turn, Codex: true})
+}
+
+func remindAgyChecklist(p map[string]any) Reply {
+	// Subagents and sessions with active background work are not waiting for the person.
+	if agent, _ := p["agent_id"].(string); agent != "" {
+		return Reply{}
+	}
+	if idle, ok := p["fully_idle"].(bool); ok && !idle {
+		return Reply{}
+	}
+	id, _ := p["session_id"].(string)
+	if id == "" || notSession.MatchString(id) {
+		return Reply{}
+	}
+	var home, cwd, name, fallbackTranscript string
+	sum, held := heldAgySession(id)
+	if held {
+		home, cwd, name, fallbackTranscript = sum.AgyHome, sum.CWD, sum.Name, sum.Transcript
+	} else {
+		cwd, _ = p["cwd"].(string)
+		artifact, _ := p["agy_artifact_dir"].(string)
+		home = agyHomeFromArtifact(artifact)
+		if home == "" {
+			home = agyPersonalHome()
+		}
+	}
+	if home == "" || cwd == "" {
+		return Reply{}
+	}
+	var list map[string]any
+	var written float64
+	var ok bool
+	if held {
+		list, written, ok = readChecklist(home, cwd, name, id)
+		if ok && name == "" && !pyEqual(list["sessionId"], id) {
+			return Reply{}
+		}
+	} else {
+		list, written, ok = readPlaced(home, cwd, "")
+		if ok && !pyEqual(list["sessionId"], id) {
+			return Reply{}
+		}
+	}
+	if !ok || !unfinished(list) {
+		return Reply{}
+	}
+	transcript := agyChecklistTranscript(p, fallbackTranscript, home, id)
+	message, span, called := agyChecklistSpan(id, transcript, written)
+	if !called || strings.TrimSpace(span) == "" || message == "" {
+		return Reply{}
+	}
+	items, _ := list["items"].([]any)
+	steps := make([]checklist.Item, 0, len(items))
+	for _, value := range items {
+		item := object(value)
+		text, _ := item["text"].(string)
+		status, _ := item["status"].(string)
+		steps = append(steps, checklist.Item{Text: text, Status: status})
+	}
+	sessName := name
+	if sessName == "" && len(id) >= 8 {
+		sessName = "agy-" + id[len(id)-8:]
+	}
+	return reviewIdleChecklist(idleChecklistRequest{Conversation: id, Session: sessName, Message: message, Span: span, Checklist: steps})
+}
+
+func agyChecklistTranscript(p map[string]any, holderTranscript, home, id string) string {
+	if raw, _ := p["agy_transcript"].(string); raw != "" {
+		path := expandHome(raw)
+		if filepath.Base(path) == "transcript.jsonl" {
+			full := filepath.Join(filepath.Dir(path), "transcript_full.jsonl")
+			if _, err := os.Stat(full); err == nil {
+				return full
+			}
+		}
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	if holderTranscript != "" {
+		if _, err := os.Stat(holderTranscript); err == nil {
+			return holderTranscript
+		}
+	}
+	return filepath.Join(home, "antigravity-cli", "brain", id, ".system_generated", "logs", "transcript_full.jsonl")
+}
+
+// heldAgySummary is the subset of an agy holder's state file needed by the
+// checklist reminder. Reading it directly avoids an import cycle with stream.
+type heldAgySummary struct {
+	Agent      string `json:"agent"`
+	Name       string `json:"name"`
+	SessionID  string `json:"sessionId"`
+	Holder     int    `json:"holder"`
+	CWD        string `json:"cwd"`
+	AgyHome    string `json:"agyHome"`
+	Transcript string `json:"transcript"`
+}
+
+func heldAgySession(id string) (heldAgySummary, bool) {
+	raw, err := os.ReadFile(filepath.Join(rundir.Path("aacpanel-stream"), id+".json"))
+	if err != nil {
+		return heldAgySummary{}, false
+	}
+	var sum heldAgySummary
+	if json.Unmarshal(raw, &sum) != nil || sum.Agent != "agy" || sum.SessionID != id || sum.Holder <= 0 {
+		return heldAgySummary{}, false
+	}
+	if _, err := os.Stat(filepath.Join(procDir, strconv.Itoa(sum.Holder))); err != nil {
+		return heldAgySummary{}, false
+	}
+	return sum, true
+}
+
+func agyChecklistSpan(conversation, path string, written float64) (message, span string, called bool) {
+	var fragments []string
+	size := 0
+	var tipKey string
+	for record := range checklistRecords(path) {
+		at, known := agyStampOf(record)
+		if !known {
+			continue
+		}
+		if tipKey == "" {
+			tipKey = pyStr(record["step_index"]) + ":" + pyStr(record["created_at"])
+		}
+		if at <= written {
+			break
+		}
+		called = called || agyCalledTools(record)
+		if size < action.ChecklistLogMax {
+			fragment := strings.Join(agyChecklistRecordLines(record), "\n")
+			if fragment != "" {
+				fragments = append(fragments, fragment)
+				size += utf8.RuneCountInString(fragment) + 1
+			}
+		}
+	}
+	if tipKey != "" {
+		message = agyMessageUUID(conversation, tipKey)
+	}
+	slices.Reverse(fragments)
+	runes := []rune(strings.Join(fragments, "\n"))
+	if len(runes) > action.ChecklistLogMax {
+		const cut = "[earlier part cut]\n"
+		span = cut + string(runes[len(runes)-(action.ChecklistLogMax-len(cut)):])
+	} else {
+		span = string(runes)
+	}
+	return message, span, called
+}
+
+func agyStampOf(record map[string]any) (float64, bool) {
+	if at, ok := record["created_at"].(string); ok && at != "" {
+		return stampOf(map[string]any{"timestamp": at})
+	}
+	return stampOf(record)
+}
+
+// agyCalledTools reports whether a PLANNER_RESPONSE record called any tool
+// other than the panel's own checklist tool (ignoring checklist avoids false
+// triggers when created_at and checklist's second-resolution stamp tie).
+func agyCalledTools(record map[string]any) bool {
+	if record["type"] != "PLANNER_RESPONSE" {
+		return false
+	}
+	calls, _ := record["tool_calls"].([]any)
+	for _, v := range calls {
+		c := object(v)
+		name, _ := c["name"].(string)
+		if name == "" {
+			continue
+		}
+		if name == "call_mcp_tool" {
+			args := object(c["args"])
+			if args["ServerName"] == mcp.ServerName && args["ToolName"] == "checklist" {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func agyChecklistRecordLines(record map[string]any) []string {
+	var lines []string
+	switch record["type"] {
+	case "USER_INPUT":
+		if text, _ := record["content"].(string); strings.TrimSpace(text) != "" {
+			lines = append(lines, "USER: "+checklistExcerpt(text, 500))
+		}
+	case "PLANNER_RESPONSE":
+		if text, _ := record["content"].(string); strings.TrimSpace(text) != "" {
+			lines = append(lines, "ASSISTANT: "+checklistExcerpt(text, 1400))
+		}
+		calls, _ := record["tool_calls"].([]any)
+		for _, v := range calls {
+			c := object(v)
+			name, _ := c["name"].(string)
+			if name == "" {
+				continue
+			}
+			args := object(c["args"])
+			label := name
+			arg := ""
+			if name == "call_mcp_tool" {
+				srv, _ := args["ServerName"].(string)
+				tool, _ := args["ToolName"].(string)
+				if srv != "" && tool != "" {
+					label = srv + "/" + tool
+				}
+				raw, _ := json.Marshal(args["Arguments"])
+				arg = string(raw)
+			} else if cmd, ok := args["CommandLine"].(string); ok {
+				arg = cmd
+			} else {
+				raw, _ := json.Marshal(args)
+				arg = string(raw)
+			}
+			lines = append(lines, "CALL "+label+": "+checklistExcerpt(arg, 400))
+		}
+	case "GENERIC":
+		prefix := "  -> "
+		text := ""
+		if errText, _ := record["error"].(string); errText != "" {
+			prefix = "  ERR "
+			text = errText
+		} else {
+			if record["status"] == "ERROR" {
+				prefix = "  ERR "
+			}
+			content, _ := record["content"].(string)
+			for _, line := range strings.Split(content, "\n") {
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "" || strings.HasPrefix(trimmed, "Created At:") || strings.HasPrefix(trimmed, "Completed At:") {
+					continue
+				}
+				text = trimmed
+				break
+			}
+		}
+		if text != "" {
+			lines = append(lines, prefix+checklistExcerpt(text, 120))
+		}
+	}
+	return lines
+}
+
+// agyMessageUUID derives a deterministic RFC 4122 UUID from a conversation and
+// transcript tip key so repeated Stop hooks on the same step deduplicate in
+// /api/checklist/idle.
+func agyMessageUUID(conversation, tipKey string) string {
+	sum := sha256.Sum256([]byte(conversation + "\x00" + tipKey))
+	sum[6] = (sum[6] & 0x0f) | 0x40
+	sum[8] = (sum[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
 func reviewIdleChecklist(body idleChecklistRequest) Reply {

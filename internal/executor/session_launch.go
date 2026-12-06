@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"aacpanel/internal/agy"
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/launcher"
 )
@@ -143,7 +144,7 @@ func unitEnv(kv string) bool {
 func launchArgs(env []string, bin, mode, cores string, held hostcfg.Ceilings, tasks string) []string {
 	// A one-off run leaves nothing behind it: what it started goes with the
 	// unit, and the unit goes when the run outlives its time.
-	oneOff := map[string]string{summaryFlag: "120s", AgyUsageFlag: "90s"}
+	oneOff := map[string]string{summaryFlag: "120s", AgyUsageFlag: "90s", agy.ModelsFlag: "90s"}
 	killMode := "process"
 	if _, ok := oneOff[mode]; ok {
 		killMode = "control-group"

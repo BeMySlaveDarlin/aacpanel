@@ -155,10 +155,11 @@ func Guide(lead string, tools []Tool) string {
 }
 
 func (s *Server) instructions() string {
-	b, err := s.Bind()
 	var bound *Binding
-	if err == nil {
-		bound = &b
+	if s.Bind != nil {
+		if b, err := s.Bind(); err == nil {
+			bound = &b
+		}
 	}
 	return instructionText(s.Lead, s.available(), bound, s.StandingOnly)
 }

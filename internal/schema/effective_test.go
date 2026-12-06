@@ -23,8 +23,8 @@ func valueOf(t *testing.T, vs []Value, key string) Value {
 func TestEffectiveNamesTheLayerOfEveryValue(t *testing.T) {
 	account := map[string]any{"model": "opus[1m]", "effort": "xhigh", "permissionMode": "auto"}
 	contour := map[string]any{"remoteControl": true, "effort": "high", "contextCap": float64(70), "env": map[string]any{"A": "1", "B": "2", "C": "3"}}
-	group := map[string]any{"effort": "medium", "codexPermissionMode": "auto", "env": map[string]any{"B": "20", "D": "4"}}
-	project := map[string]any{"remoteControl": false, "intent": "", "env": map[string]any{"C": "30"}, "codexModel": "gpt-5.5"}
+	group := map[string]any{"effort": "medium", "codexPermissionMode": "auto", "agyPermissionMode": "acceptEdits", "env": map[string]any{"B": "20", "D": "4"}}
+	project := map[string]any{"remoteControl": false, "intent": "", "env": map[string]any{"C": "30"}, "codexModel": "gpt-5.5", "agyModel": "gemini-4-neon"}
 
 	got := Effective(account, contour, group, project)
 	if len(got) != len(Params()) {
@@ -55,6 +55,8 @@ func TestEffectiveNamesTheLayerOfEveryValue(t *testing.T) {
 		{"agent", nil, LayerClaude},
 		{"codexModel", "gpt-5.5", LayerProject},
 		{"codexPermissionMode", "auto", LayerGroup},
+		{"agyModel", "gemini-4-neon", LayerProject},
+		{"agyPermissionMode", "acceptEdits", LayerGroup},
 	}
 	for _, c := range cases {
 		v := valueOf(t, got, c.key)

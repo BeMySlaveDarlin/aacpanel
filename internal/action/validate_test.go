@@ -1042,3 +1042,88 @@ func TestTheNameOfACodexThreadIsWords(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyProtocolValidation(t *testing.T) {
+	const uuid = "e29e01f1-748c-4a99-9fd6-e3d8827ed5d1"
+
+	if got := LaunchAgent([]byte(`{"agent":"agy"}`)); got != ResumeAgy {
+		t.Fatalf("LaunchAgent(agy) = %q, want %q", got, ResumeAgy)
+	}
+
+	good := map[string]Request{
+		"ask agy models": {Ask: AskAgyModels},
+		"open on agy account": {
+			ID: "1", Kind: SessionOpen, Target: "site",
+			Project: &Project{
+				Path: "/srv/site", Session: "site",
+				Launch:  []byte(`{"agent":"agy"}`),
+				Account: &AccountRef{Contour: "work", Agent: ResumeAgy, Name: "one"},
+			},
+		},
+		"resume agy by contour": {
+			ID: "1", Kind: SessionResume, Target: "site", Resume: uuid,
+			Agent: ResumeAgy, Contour: "personal",
+		},
+		"resume agy silently with project and parent": {
+			ID: "1", Kind: SessionResume, Target: "site", Resume: uuid,
+			Agent: ResumeAgy, Contour: "work", Silent: true, Parent: "lead",
+			Project: &Project{
+				Path: "/srv/site", Session: "site",
+				Launch:  []byte(`{"agent":"agy"}`),
+				Account: &AccountRef{Contour: "work", Agent: ResumeAgy, Name: "one"},
+			},
+		},
+		"resume agy on account without project": {
+			ID: "1", Kind: SessionResume, Target: "site", Resume: uuid,
+			Agent: ResumeAgy, Contour: "work",
+			Account: &AccountRef{Contour: "work", Agent: ResumeAgy, Name: "one"},
+		},
+		"restart agy fresh with handoff": {
+			ID: "1", Kind: SessionRestart, Target: "site",
+			Agent: ResumeAgy, Conversation: uuid, Text: "Continue with the checklist",
+		},
+		"restart agy resume": {
+			ID: "1", Kind: SessionRestart, Target: "site",
+			Agent: ResumeAgy, Resume: uuid,
+		},
+		"set gemini model and effort": {
+			ID: "1", Kind: SessionSet, Target: "site",
+			Setting: &Setting{Model: "gemini-4-neon", Effort: "low"},
+		},
+		"set unified mode": {
+			ID: "1", Kind: SessionSet, Target: "site",
+			Setting: &Setting{Mode: "acceptEdits"},
+		},
+	}
+	for name, r := range good {
+		if err := r.Validate(); err != nil {
+			t.Errorf("%s rejected: %v", name, err)
+		}
+	}
+
+	bad := map[string]Request{
+		"ask agy models with target":  {Ask: AskAgyModels, Target: "site"},
+		"ask agy models with contour": {Ask: AskAgyModels, Contour: "work"},
+		"ask agy models with account": {Ask: AskAgyModels, Account: &AccountRef{Contour: "work", Agent: ResumeAgy, Name: "one"}},
+		"resume agy without contour or project": {
+			ID: "1", Kind: SessionResume, Target: "site", Resume: uuid, Agent: ResumeAgy,
+		},
+		"resume agy with wrong account agent": {
+			ID: "1", Kind: SessionResume, Target: "site", Resume: uuid, Agent: ResumeAgy, Contour: "work",
+			Account: &AccountRef{Contour: "work", Agent: ResumeCodex, Name: "one"},
+		},
+		"open agy on claude account": {
+			ID: "1", Kind: SessionOpen, Target: "site",
+			Project: &Project{
+				Path: "/srv/site", Session: "site",
+				Launch:  []byte(`{"agent":"agy"}`),
+				Account: &AccountRef{Contour: "work", Agent: "claude", Name: "one"},
+			},
+		},
+	}
+	for name, r := range bad {
+		if err := r.Validate(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

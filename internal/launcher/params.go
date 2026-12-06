@@ -103,8 +103,8 @@ func parseParams(raw json.RawMessage) (Params, []string) {
 		}
 		// A parameter the host reads is not the launch's: the service reads
 		// the restart policy, and the prompt stamp reads the published guards.
-		// A parameter of codex is not claude's launch to read.
-		if known.Host || known.Agent == schema.AgentCodex {
+		// Parameters of codex and agy are not claude's launch to read.
+		if known.Host || known.Agent == schema.AgentCodex || known.Agent == schema.AgentAgy {
 			continue
 		}
 		switch key {
@@ -128,9 +128,9 @@ func parseParams(raw json.RawMessage) (Params, []string) {
 			str(key, &p.Intent)
 		case keyAgent:
 			str(key, &p.Agent)
-			if p.Agent != schema.AgentClaude && p.Agent != schema.AgentCodex {
-				warns = append(warns, fmt.Sprintf("parameter agent is %q, neither %q nor %q — the session starts claude",
-					p.Agent, schema.AgentClaude, schema.AgentCodex))
+			if p.Agent != schema.AgentClaude && p.Agent != schema.AgentCodex && p.Agent != schema.AgentAgy {
+				warns = append(warns, fmt.Sprintf("parameter agent is %q, not one of %q, %q or %q — the session starts claude",
+					p.Agent, schema.AgentClaude, schema.AgentCodex, schema.AgentAgy))
 				p.Agent = ""
 			}
 		case keyTransport:

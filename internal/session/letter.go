@@ -28,6 +28,10 @@ const LetterInstructions = "Use send_to_session for another live or sleeping ses
 const codexLetterInstructions = "Use send_to_session for another Claude or Codex session on this host, including a sleeping Claude, " +
 	"across accounts too («напиши в соседнюю сессию», «передай сессии»)."
 
+// agyLetterInstructions is the same line to an agy session, which has no SendMessage.
+const agyLetterInstructions = "Use send_to_session for another live or sleeping session on this host, " +
+	"across accounts too («напиши в соседнюю сессию», «передай сессии»)."
+
 // LetterDescription is the tool's own word to the model.
 const LetterDescription = "Lists or writes to Claude and Codex sessions on this host, across accounts. " +
 	"Call without arguments to list names. A plain letter needs to and text (at most 50000 characters); use it when nothing is expected. " +
@@ -63,6 +67,13 @@ func Letter(h Host) mcp.Tool {
 func CodexLetter(h Host) mcp.Tool {
 	t := Letter(h)
 	t.Instructions = codexLetterInstructions
+	return t
+}
+
+// AgyLetter is the same tool for an agy session.
+func AgyLetter(h Host) mcp.Tool {
+	t := Letter(h)
+	t.Instructions = agyLetterInstructions
 	return t
 }
 
@@ -189,9 +200,9 @@ func listing(ctx context.Context, h Host, self string) (string, bool) {
 	}
 	var lines []string
 	for _, r := range s.Sessions {
-		// A codex running on its own, with no daemon the panel is a client
-		// of, is only read: a letter to it is refused.
-		if r.Name == "" || (self != "" && r.SessionID == self) || (r.Agent == agentCodex && r.Outside) {
+		// A codex or agy running on its own, outside panel control, is only
+		// read: a letter to it is refused.
+		if r.Name == "" || (self != "" && r.SessionID == self) || ((r.Agent == agentCodex || r.Agent == agentAgy) && r.Outside) {
 			continue
 		}
 		name := r.Name
@@ -222,8 +233,11 @@ func listing(ctx context.Context, h Host, self string) (string, bool) {
 		strings.Join(lines, "\n"), false
 }
 
-// agentCodex is what the snapshot calls the row of a codex thread.
-const agentCodex = "codex"
+// agentCodex and agentAgy are what the snapshot calls codex and agy rows.
+const (
+	agentCodex = "codex"
+	agentAgy   = "agy"
+)
 
 func recipientName(r row) string {
 	if r.Agent == agentCodex && r.Title != "" {

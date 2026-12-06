@@ -78,6 +78,9 @@ func (e *Executor) Open(ctx context.Context, req action.Request) (string, string
 		}
 		return detail + "; " + parent, name, nil
 	}
+	if req.Kind == action.SessionResume && req.Agent == action.ResumeAgy {
+		return e.agyResume(ctx, req)
+	}
 	return e.sessionOpen(ctx, req)
 }
 
@@ -106,6 +109,9 @@ func (e *Executor) sessionOpen(ctx context.Context, req action.Request) (string,
 
 	if c, warns := launcher.ParseCodex(p.Launch); c.Agent == schema.AgentCodex {
 		return e.codexOpen(ctx, p, c, warns)
+	}
+	if a, warns := launcher.ParseAgy(p.Launch); a.Agent == schema.AgentAgy {
+		return e.agyOpen(ctx, p, a, warns)
 	}
 	if err := served(schema.AgentClaude); err != nil {
 		return "", "", err

@@ -33,6 +33,7 @@ const (
 		"a task for their hands: request; another session: send_to_session; a command to watch: observer_start; a time to return: alarm_set."
 	lead      = leadStart + "AskUserQuestion; " + leadWays
 	codexLead = leadStart + "the client's question tool, or ask in the conversation and end the turn if unavailable; " + leadWays
+	agyLead   = leadStart + "ask_question; " + leadWays
 )
 
 // WordEnv and WordMax lift claude's default 2048 UTF-16 unit ceiling so long
@@ -135,6 +136,57 @@ func CodexServer(caller func(meta json.RawMessage) (mcp.Binding, error), directo
 	return srv
 }
 
+// agyTools are the tools the panel gives an agy (Gemini) session, each bound
+// to the conversation proven by its call's _meta.
+func agyTools() []mcp.Tool {
+	return append([]mcp.Tool{
+		checklist.Tool(checklist.Dir(), time.Now),
+		role.Tool(role.Dir(), time.Now),
+		collector.AgyBriefPublish(collector.BriefSocket(), session.Here().Panel),
+		collector.BriefDelete(collector.BriefSocket()),
+		collector.Notify(collector.NotifySocket()),
+		artifact.Tool(),
+		collector.SecretAsk(collector.NotifySocket(), session.Here().Panel),
+		request.Tool(session.Here().Panel),
+		session.AgyRestart(session.Here()),
+		session.Ready(session.Here()),
+		session.AgyClose(session.Here()),
+		session.Crew(session.Here()),
+		session.AgyAnswer(session.Here()),
+		session.AgyOpen(session.Here()),
+		session.AgyLetter(session.Here()),
+	}, observer.AgyTools(observer.SocketPath())...)
+}
+
+// AgyServer is the panel's MCP server for an agy process: caller binds each
+// call to its conversation using agy's _meta fields.
+func AgyServer(caller func(meta json.RawMessage) (mcp.Binding, error), directory ...string) *mcp.Server {
+	srv := &mcp.Server{Lead: agyLead, Tools: agyTools(),
+		Bind: func() (mcp.Binding, error) {
+			return mcp.Binding{}, errors.New("an agy conversation is known by its call alone")
+		},
+		Caller: func(meta json.RawMessage) mcp.Bind {
+			return func() (mcp.Binding, error) { return caller(meta) }
+		},
+	}
+	if len(directory) > 0 {
+		srv.More = registryTools(func() string { return directory[0] })
+	}
+	return srv
+}
+
+// AgyAllowed are the tools an agy session calls without asking, by their names
+// on the server: the same set a claude session is allowed.
+func AgyAllowed() []string {
+	var out []string
+	for _, t := range agyTools() {
+		if t.Allowed {
+			out = append(out, t.Name)
+		}
+	}
+	return out
+}
+
 // Restart is the tool a session restarts itself with. The kit allows it apart
 // from the other tools, as Self-restart: a restart with nobody at the screen
 // is the person's to permit.
@@ -199,6 +251,16 @@ func AllowedFor(directory string) []string {
 
 func CodexAllowedFor(directory string) []string {
 	out := CodexAllowed()
+	for _, tool := range registryTools(func() string { return directory })() {
+		if tool.Allowed {
+			out = append(out, tool.Name)
+		}
+	}
+	return out
+}
+
+func AgyAllowedFor(directory string) []string {
+	out := AgyAllowed()
 	for _, tool := range registryTools(func() string { return directory })() {
 		if tool.Allowed {
 			out = append(out, tool.Name)

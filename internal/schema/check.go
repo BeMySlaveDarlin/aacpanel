@@ -69,6 +69,31 @@ func CheckClaudeStart(start action.CodexLaunch) error {
 	return fmt.Errorf("%s", why)
 }
 
+// CheckAgyStart says why agy would not take what a call gives it for one
+// start. Like claude, agy takes only model and effort; sandbox and
+// writableRoots belong to codex alone.
+func CheckAgyStart(start action.CodexLaunch) error {
+	if start.Sandbox != "" || start.WritableRoots != nil {
+		return fmt.Errorf("sandbox and writableRoots are Codex options: agy takes only model and effort")
+	}
+	launch := map[string]any{}
+	if start.Model != "" {
+		launch["agyModel"] = start.Model
+	}
+	if start.Effort != "" {
+		launch["agyEffort"] = start.Effort
+	}
+	problems := Check(LevelProject, launch)
+	if len(problems) == 0 {
+		return nil
+	}
+	why := "for agy, " + problems[0].Key + " " + problems[0].Why
+	if p, _ := Find(problems[0].Key); p.Help != "" {
+		why += " (" + p.Help + ")"
+	}
+	return fmt.Errorf("%s", why)
+}
+
 func checkOne(level Level, key string, value any) string {
 	if why, ok := Retire(key); ok {
 		return "retired: " + why
@@ -104,6 +129,14 @@ func checkOne(level Level, key string, value any) string {
 		}
 		if !CodexModelName(s) {
 			return fmt.Sprintf("%q is not the name of a codex model", s)
+		}
+	case KindAgyModel:
+		s, ok := value.(string)
+		if !ok {
+			return fmt.Sprintf("a model name is expected, not %s", typeName(value))
+		}
+		if !AgyModelName(s) {
+			return fmt.Sprintf("%q is not the name of a Gemini model", s)
 		}
 	case KindBool:
 		if _, ok := value.(bool); !ok {

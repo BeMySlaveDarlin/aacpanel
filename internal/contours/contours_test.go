@@ -334,3 +334,38 @@ func TestOfTwoCodexHomesOfOneContourTheAccountsNameWins(t *testing.T) {
 		t.Errorf("the home of the account named work pairs with the contour the map calls work too: %+v", got)
 	}
 }
+
+func TestAgyHomesDefaultAndRefuseUnlistedWorkingContours(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(RegistryEnv, "")
+	t.Setenv(AgyHomesEnv, "")
+	t.Setenv(AgentsEnv, "")
+
+	got := AgyHomes()
+	if len(got) != 1 || got[0].Dir != filepath.Join(home, ".gemini") || got[0].Contour != Personal {
+		t.Fatalf("default AgyHomes = %+v, want personal ~/.gemini", got)
+	}
+	if h, ok := ListedAgyHome(Personal); !ok || h.Dir != filepath.Join(home, ".gemini") {
+		t.Errorf("ListedAgyHome(personal) = %+v, %v", h, ok)
+	}
+	// Working contour without an agy home never falls back to ~/.gemini.
+	if h, ok := ListedAgyHome("acme"); ok || h.Contour != "acme" || h.Dir != "" {
+		t.Errorf("unlisted working contour got %+v (%v), must refuse", h, ok)
+	}
+	if h, ok := ListedAgyHome(""); ok || h.Dir != "" {
+		t.Errorf("empty contour got %+v (%v), must refuse", h, ok)
+	}
+	if got := AgyContour(filepath.Join(home, ".gemini")); got != Personal {
+		t.Errorf("AgyContour(~/.gemini) = %q", got)
+	}
+
+	// Host not serving agy lists no agy homes.
+	t.Setenv(AgentsEnv, "claude,codex")
+	if got := AgyHomes(); len(got) != 0 {
+		t.Errorf("unserved agy still listed homes: %+v", got)
+	}
+	if _, ok := ListedAgyHome(Personal); ok {
+		t.Error("unserved agy still resolved personal home")
+	}
+}

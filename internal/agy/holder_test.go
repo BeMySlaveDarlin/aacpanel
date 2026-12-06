@@ -1131,3 +1131,73 @@ func TestHolderSurvivesPanicAndRefusesUnknownServerRequest(t *testing.T) {
 		t.Fatalf("holder died after recovered panic: %+v %v", st, err)
 	}
 }
+
+func TestHolderRenameParentLookupAndCloseAfterTurn(t *testing.T) {
+	rig := startFakeHolder(t, nil)
+
+	// List, ByName, and ByConversation find the live holder.
+	if got := ByName("demo"); len(got) != 1 || got[0].SessionID != rig.sid {
+		t.Fatalf("ByName(demo) = %+v", got)
+	}
+	if sum, ok := ByConversation(rig.sid); !ok || sum.Name != "demo" {
+		t.Fatalf("ByConversation = %+v, %v", sum, ok)
+	}
+
+	// Rename updates state file and lookup immediately; empty name is refused.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRename, Name: "   "}); err != nil || rep.OK {
+		t.Fatalf("empty rename = %+v, err=%v", rep, err)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRename, Name: "renamed-agy"}); err != nil || !rep.OK {
+		t.Fatalf("rename = %+v, err=%v", rep, err)
+	}
+	if got := ByName("demo"); len(got) != 0 {
+		t.Fatalf("old name still listed: %+v", got)
+	}
+	if got := ByName("renamed-agy"); len(got) != 1 || got[0].SessionID != rig.sid {
+		t.Fatalf("new name not listed: %+v", got)
+	}
+
+	// Parent sets and clears summary.Parent on disk.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpParent, Parent: "lead"}); err != nil || !rep.OK {
+		t.Fatalf("set parent = %+v, err=%v", rep, err)
+	}
+	if sum, ok := ByConversation(rig.sid); !ok || sum.Parent != "lead" {
+		t.Fatalf("parent after set = %+v, %v", sum, ok)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpParent, Parent: ""}); err != nil || !rep.OK {
+		t.Fatalf("clear parent = %+v, err=%v", rep, err)
+	}
+	if sum, ok := ByConversation(rig.sid); !ok || sum.Parent != "" {
+		t.Fatalf("parent after clear = %+v, %v", sum, ok)
+	}
+
+	// Close with AfterTurn waits until the running turn completes, refuses further input, then shuts down.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+		t.Fatalf("send slow = %+v, err=%v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return s.Busy })
+
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpClose, AfterTurn: true}); err != nil || !rep.OK {
+		t.Fatalf("close after turn = %+v, err=%v", rep, err)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "too late"}); err != nil || rep.OK {
+		t.Fatalf("send after close-after-turn = %+v, err=%v", rep, err)
+	}
+	select {
+	case err := <-rig.done:
+		t.Fatalf("holder closed before slow turn finished (err=%v)", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	// Cancel the slow turn so it returns cleanly and triggers the deferred close.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpControl, Subtype: "cancel"}); err != nil || !rep.OK {
+		t.Fatalf("cancel slow = %+v, err=%v", rep, err)
+	}
+	select {
+	case err := <-rig.done:
+		if err != nil {
+			t.Fatalf("holder returned error on deferred close: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("holder did not close after turn ended")
+	}
+}

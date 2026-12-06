@@ -1,0 +1,386 @@
+package executor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
+	registry "aacpanel/internal/contours"
+	"aacpanel/internal/launcher"
+	"aacpanel/internal/observer"
+	"aacpanel/internal/schema"
+	"aacpanel/internal/sessionintent"
+	"aacpanel/internal/stream"
+)
+
+// agyHomeOf resolves the agy data directory for a project: the bound account's
+// home when one is named, or the contour's listed home (including ~/.gemini
+// for the personal contour alone). Working contours without an agy account
+// never fall back to ~/.gemini.
+func agyHomeOf(p project) (registry.AgyHome, bool) {
+	if a := p.Account; a != nil {
+		return registry.AgyHome{Dir: p.ConfigDir, Contour: a.Contour, Account: a.Name}, true
+	}
+	if p.ConfigDir == "" {
+		return registry.ListedAgyHome(p.Contour)
+	}
+	return registry.AgyHomeOf(p.ConfigDir)
+}
+
+func agyHomeSaid(h registry.AgyHome) string {
+	if h.Account == "" {
+		return "contour " + h.Contour
+	}
+	return fmt.Sprintf("account %s of contour %s", h.Account, h.Contour)
+}
+
+func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams, warns []string) (string, string, error) {
+	if err := served(schema.AgentAgy); err != nil {
+		return "", "", err
+	}
+	owner, err := e.openingSession(p.OpenedBy)
+	if err != nil {
+		return "", "", err
+	}
+	if p.Codex != nil {
+		if err := schema.CheckAgyStart(*p.Codex); err != nil {
+			return "", "", err
+		}
+		if p.Codex.Model != "" {
+			a.Model = p.Codex.Model
+		}
+		if p.Codex.Effort != "" {
+			a.Effort = p.Codex.Effort
+		}
+	}
+	home, ok := agyHomeOf(p)
+	if !ok && home.Contour == "" {
+		return "", "", fmt.Errorf("the start of %s names no account, config directory or contour, so agy has no "+
+			"home to start it in: ~/.gemini stands for the personal contour alone", p.Path)
+	}
+	if !ok {
+		return "", "", fmt.Errorf("contour %s has no agy account or home — %s names none for it — so agy refuses "+
+			"to start a session of %s; ~/.gemini stands for the personal contour alone",
+			home.Contour, registry.AgyHomesEnv, p.Path)
+	}
+	if a.Transport != "" && a.Transport != launcher.TransportStream {
+		return "", "", fmt.Errorf("agy transport %q is not supported yet; use %s", a.Transport, launcher.TransportStream)
+	}
+	mode := a.ACPMode()
+	if a.PermissionMode != "" && mode == "" {
+		return "", "", fmt.Errorf("agy has no permission mode %q", a.PermissionMode)
+	}
+	if owner.Conversation != "" {
+		a.Intent = ""
+	}
+	bin, err := launcherPath()
+	if err != nil {
+		return "", "", err
+	}
+	name := p.RC
+	if name == "" {
+		name = p.Session
+	}
+	spec := launcher.Spec{
+		Dir:       p.Path,
+		Session:   name,
+		Launch:    p.Launch,
+		ConfigDir: home.Dir,
+		Parent:    p.Parent,
+		Role:      p.Role,
+		IntentKey: sessionintent.First,
+		Agy: &launcher.AgySpec{
+			Home:       home.Dir,
+			Contour:    home.Contour,
+			Model:      a.Model,
+			Effort:     a.Effort,
+			Mode:       mode,
+			Intent:     a.Intent,
+			PanelTools: a.PanelTools,
+		},
+	}
+	rep, err := e.runInUnit(ctx, bin, launchFlag, "starting agy session", e.memory.Session, spec)
+	if err != nil {
+		return "", "", err
+	}
+	if err := keepAgyOwner(rep, home.Contour, owner); err != nil {
+		return describeConsole(rep), rep.Session, err
+	}
+	detail := fmt.Sprintf("session %s started in agy (%s)", rep.Session, agyHomeSaid(home))
+	if rep.Intent != "" {
+		detail += "; opening message: " + shortIntent(rep.Intent)
+	}
+	for _, w := range append(warns, rep.Warnings...) {
+		detail += "; WARNING: " + w
+	}
+	return detail, rep.Session, nil
+}
+
+func keepAgyOwner(rep launcher.Report, contour string, owner stream.SessionOwner) error {
+	if owner.Conversation == "" || rep.Conversation == "" {
+		return nil
+	}
+	if err := stream.KeepOpened(rep.Conversation, stream.OpenedSession{
+		SessionOwner: owner,
+		Session:      rep.Session,
+		SessionID:    rep.Conversation,
+		Agent:        agy.Agent,
+		Profile:      contour,
+	}); err != nil {
+		return fmt.Errorf("session %s started, but its opening session was not recorded: %w", rep.Session, err)
+	}
+	return nil
+}
+
+func agyResumeHome(req action.Request, p *project) (registry.AgyHome, error) {
+	if a := req.Account; a != nil {
+		agent, err := agentOf(a.Contour, a.Agent)
+		if err != nil {
+			return registry.AgyHome{}, err
+		}
+		home := registry.AgyHome{Dir: agent.Account(a.Name), Contour: a.Contour, Account: a.Name}
+		if info, err := os.Stat(home.Dir); err != nil || !info.IsDir() {
+			return home, fmt.Errorf("the home of account %q of contour %s is not found: create the account again",
+				a.Name, a.Contour)
+		}
+		return home, nil
+	}
+	if p != nil {
+		home, ok := agyHomeOf(*p)
+		if ok {
+			return home, nil
+		}
+		if home.Contour == "" {
+			return home, fmt.Errorf("the resume of %s names no account, config directory or contour: ~/.gemini stands for the personal contour alone", p.Path)
+		}
+		return home, fmt.Errorf("contour %s has no agy account or home — %s names none for it — and ~/.gemini stands for the personal contour alone",
+			home.Contour, registry.AgyHomesEnv)
+	}
+	if home, ok := registry.ListedAgyHome(req.Contour); ok {
+		return home, nil
+	}
+	for _, h := range registry.AccountHomes(schema.AgentAgy) {
+		if h.Contour == req.Contour {
+			return registry.AgyHome{Contour: req.Contour}, fmt.Errorf("contour %s keeps agy in the homes of its accounts, and the map binds none "+
+				"to it or to the project conversation %s ran in: bind an account of agy there, then resume it", req.Contour, req.Resume)
+		}
+	}
+	return registry.AgyHome{Contour: req.Contour}, fmt.Errorf("contour %s has no agy home — %s names none for it — so the panel has no "+
+		"home to resume conversation %s in; ~/.gemini stands for the personal contour alone", req.Contour, registry.AgyHomesEnv, req.Resume)
+}
+
+func (e *Executor) agyResume(ctx context.Context, req action.Request) (string, string, error) {
+	if err := served(schema.AgentAgy); err != nil {
+		return "", "", err
+	}
+	e.projectMoves.Lock()
+	defer e.projectMoves.Unlock()
+
+	var (
+		p      *project
+		dir    string
+		name   = req.Target
+		parent = req.Parent
+		a      launcher.AgyParams
+		warns  []string
+		launch []byte
+		roleOp *action.OpenRole
+		opened string
+	)
+	if req.Project != nil {
+		want := *req.Project
+		if req.ResumeAt != nil {
+			reloc, err := resumeDirectory(req.ResumeAt)
+			if err != nil {
+				return "", "", err
+			}
+			want.Path = reloc
+		}
+		chosen, err := chooseProject(req.Target, &want)
+		if err != nil {
+			return "", "", err
+		}
+		p = &chosen
+		dir = chosen.Path
+		if chosen.Session != "" {
+			name = chosen.Session
+		}
+		if parent == "" {
+			parent = chosen.Parent
+		}
+		launch = chosen.Launch
+		roleOp = chosen.Role
+		opened = chosen.OpenedBy
+		a, warns = launcher.ParseAgy(chosen.Launch)
+	} else {
+		if req.ResumeAt != nil {
+			reloc, err := resumeDirectory(req.ResumeAt)
+			if err != nil {
+				return "", "", err
+			}
+			dir = reloc
+		}
+		if dir == "" {
+			if chosen, err := chooseProject(req.Target, nil); err == nil {
+				dir = chosen.Path
+				if name == "" {
+					name = chosen.Session
+				}
+				launch = chosen.Launch
+				a, warns = launcher.ParseAgy(chosen.Launch)
+			}
+		}
+	}
+	if dir == "" {
+		return "", "", fmt.Errorf("resuming agy conversation %s needs a project directory", req.Resume)
+	}
+	var dirErr error
+	dir, dirErr = checkProjectDir(dir)
+	if dirErr != nil {
+		return "", "", dirErr
+	}
+	dir = filepath.Clean(dir)
+
+	home, err := agyResumeHome(req, p)
+	if err != nil {
+		return "", "", err
+	}
+	owner, err := e.resumedOpening(req.Resume, opened)
+	if err != nil && opened != "" {
+		return "", "", err
+	}
+	if opened == "" {
+		owner = stream.SessionOwner{}
+	}
+
+	mode := a.ACPMode()
+	if a.PermissionMode != "" && mode == "" {
+		return "", "", fmt.Errorf("agy has no permission mode %q", a.PermissionMode)
+	}
+	intentKey := sessionintent.First
+	intent := a.Intent
+	if req.Silent {
+		intentKey = ""
+		intent = ""
+	}
+	if name == "" {
+		name = filepath.Base(dir)
+	}
+	bin, err := launcherPath()
+	if err != nil {
+		return "", "", err
+	}
+	spec := launcher.Spec{
+		Dir:       dir,
+		Session:   name,
+		Resume:    req.Resume,
+		Launch:    launch,
+		ConfigDir: home.Dir,
+		Parent:    parent,
+		Role:      roleOp,
+		IntentKey: intentKey,
+		Agy: &launcher.AgySpec{
+			Home:       home.Dir,
+			Contour:    home.Contour,
+			Model:      a.Model,
+			Effort:     a.Effort,
+			Mode:       mode,
+			Intent:     intent,
+			PanelTools: a.PanelTools,
+		},
+	}
+	rep, err := e.runInUnit(ctx, bin, launchFlag, "resuming agy session", e.memory.Session, spec)
+	if err != nil {
+		return "", "", err
+	}
+	if err := keepAgyOwner(rep, home.Contour, owner); err != nil {
+		return describeConsole(rep), rep.Session, err
+	}
+	detail := fmt.Sprintf("session %s resumed in agy (%s), conversation %s", rep.Session, agyHomeSaid(home), req.Resume)
+	for _, w := range append(warns, rep.Warnings...) {
+		detail += "; WARNING: " + w
+	}
+	return detail, rep.Session, nil
+}
+
+func (e *Executor) agyClose(ctx context.Context, sum agy.Summary, conversation string, sleeping bool, caller string) (detail string, err error) {
+	if conversation != "" && conversation != sum.SessionID {
+		return "", fmt.Errorf("session %s runs conversation %s, not %s: a close closes only the conversation it names",
+			sum.Name, sum.SessionID, conversation)
+	}
+	if sleeping {
+		start, present := procStart(sum.PID)
+		if !present {
+			return "", fmt.Errorf("the process of session %s is gone", sum.Name)
+		}
+		owner := observer.Owner{Session: sum.Name, Conversation: sum.SessionID, PID: sum.PID, Start: start, Agy: true}
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, e.Observers().SetAlarmsSleeping(owner, false))
+			}
+		}()
+		if err = e.Observers().SetAlarmsSleeping(owner, true); err != nil {
+			return "", err
+		}
+	}
+	if agyFrozen(sum) {
+		if _, err := e.agySleep(ctx, sum, sum.SessionID, false); err != nil {
+			return "", err
+		}
+	}
+	// Self-close from MCP session_close (names its own conversation, not sleeping,
+	// no parent caller) lets the current turn return the tool result before exit.
+	afterTurn := conversation != "" && !sleeping && caller == ""
+	if afterTurn {
+		if st, serr := agyState(ctx, sum); serr == nil && !st.Busy {
+			afterTurn = false
+		}
+	}
+	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpClose, AfterTurn: afterTurn}); err != nil {
+		return "", fmt.Errorf("session %s was not closed: %w", sum.Name, err)
+	}
+	if afterTurn {
+		return fmt.Sprintf("session %s closes at the end of this turn", sum.Name), nil
+	}
+	if err := e.waitAgyGone(ctx, sum.Holder, sum.PID); err != nil {
+		return "", fmt.Errorf("session %s did not finish closing: %w", sum.Name, err)
+	}
+	return fmt.Sprintf("session %s closed gracefully", sum.Name), nil
+}
+
+func (e *Executor) waitAgyGone(ctx context.Context, holderPID, childPID int) error {
+	poll := e.poll
+	if poll <= 0 {
+		poll = 50 * time.Millisecond
+	}
+	wait := e.soft
+	if wait <= 0 {
+		wait = softWait
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		holderGone := holderPID <= 0 || !procExists(holderPID)
+		childGone := childPID <= 0 || !procExists(childPID)
+		if holderGone && childGone {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("holder %d / agy %d still running after %s", holderPID, childPID, wait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}
+
+func procExists(pid int) bool {
+	_, err := os.Stat(filepath.Join(procDir(), fmt.Sprint(pid)))
+	return err == nil
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/stream"
 )
 
@@ -14,6 +15,9 @@ func (e *Executor) openingSession(conversation string) (stream.SessionOwner, err
 	}
 	if th, ok := e.codex.Thread(conversation); ok {
 		return stream.SessionOwner{Name: th.Name, Conversation: th.ID}, nil
+	}
+	if sum, ok := agy.ByConversation(conversation); ok {
+		return stream.SessionOwner{Name: sum.Name, Conversation: sum.SessionID}, nil
 	}
 	s, err := liveSessionOf(conversation)
 	if err != nil {
@@ -48,6 +52,9 @@ func (e *Executor) recoveredOpening(conversation string) (stream.SessionOwner, e
 		return stream.SessionOwner{}, nil
 	}
 	if _, live := e.codex.Thread(conversation); live {
+		return stream.SessionOwner{}, nil
+	}
+	if _, live := agy.ByConversation(conversation); live {
 		return stream.SessionOwner{}, nil
 	}
 	live, err := allLiveSessions()
@@ -104,6 +111,10 @@ func (e *Executor) openingRecord(target string) (string, stream.SessionOwner, er
 	var key, conversation string
 	if th != nil {
 		key, conversation = th.ID, th.ID
+	} else if sum, err := e.agySession(target); err != nil {
+		return "", stream.SessionOwner{}, err
+	} else if sum != nil {
+		key, conversation = sum.SessionID, sum.SessionID
 	} else {
 		s, err := findOneLiveSession(target)
 		if err != nil {
@@ -132,6 +143,10 @@ func (e *Executor) Opening(ctx context.Context, target, conversation string) (*a
 	opening := &action.Opening{Name: owner.Name, Conversation: owner.Conversation}
 	if th, ok := e.codex.Thread(owner.Conversation); ok {
 		opening.Name, opening.Letters = th.Name, true
+		return opening, nil
+	}
+	if sum, ok := agy.ByConversation(owner.Conversation); ok {
+		opening.Name, opening.Letters = sum.Name, true
 		return opening, nil
 	}
 	s, err := liveSessionOf(owner.Conversation)

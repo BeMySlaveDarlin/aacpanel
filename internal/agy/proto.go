@@ -50,6 +50,43 @@ const (
 // Modes lists the permission modes agy ACP accepts, in display order.
 var Modes = []string{ModeDefault, ModeAcceptEdits, ModeAuto, ModePlan}
 
+// PanelModes lists the panel's unified permission stops in scale order.
+var PanelModes = []string{"plan", "ask", "acceptEdits", "auto"}
+
+// PermissionToACP maps a panel permission stop (plan, ask, acceptEdits, auto)
+// to the ACP mode id agy takes (plan, default, accept-edits, auto). Native ACP
+// mode ids pass through unchanged. Launch parsing and live session.set both
+// translate modes through this single mapping.
+func PermissionToACP(mode string) (string, bool) {
+	switch mode {
+	case "plan":
+		return ModePlan, true
+	case "ask", ModeDefault:
+		return ModeDefault, true
+	case "acceptEdits", ModeAcceptEdits:
+		return ModeAcceptEdits, true
+	case "auto":
+		return ModeAuto, true
+	}
+	return "", false
+}
+
+// PermissionFromACP maps an agy ACP mode id to the panel's unified permission
+// stop (plan, ask, acceptEdits, auto), leaving unknown values unchanged.
+func PermissionFromACP(acpMode string) string {
+	switch acpMode {
+	case ModePlan:
+		return "plan"
+	case ModeDefault:
+		return "ask"
+	case ModeAcceptEdits:
+		return "acceptEdits"
+	case ModeAuto:
+		return "auto"
+	}
+	return acpMode
+}
+
 // Socket operations accepted by the agy holder.
 const (
 	OpState   = "state"
@@ -60,6 +97,8 @@ const (
 	OpAnswer  = "answer"
 	OpDismiss = "dismiss"
 	OpControl = "control"
+	OpRename  = "rename"
+	OpParent  = "parent"
 	OpClose   = "close"
 )
 
@@ -154,6 +193,9 @@ type Request struct {
 	Answers   map[string][]string `json:"answers,omitempty"`
 	Subtype   string              `json:"subtype,omitempty"`
 	Fields    map[string]any      `json:"fields,omitempty"`
+	Name      string              `json:"name,omitempty"`
+	Parent    string              `json:"parent,omitempty"`
+	AfterTurn bool                `json:"afterTurn,omitempty"`
 }
 
 // Reply is the holder's answer to a Request.

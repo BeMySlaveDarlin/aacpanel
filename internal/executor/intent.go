@@ -49,6 +49,11 @@ func (e *Executor) intentPlace(target string) (mcp.Place, string, error) {
 	if th != nil {
 		return codexPlace(*th), th.Name, nil
 	}
+	if sum, err := e.agySession(target); err != nil {
+		return mcp.Place{}, "", err
+	} else if sum != nil {
+		return agyPlace(*sum), sum.Name, nil
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return mcp.Place{}, "", err

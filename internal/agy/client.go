@@ -62,6 +62,44 @@ func Held(sessionID string, pid int) (Summary, bool) {
 	return sum, true
 }
 
+// List returns summaries for all live agy holders in stream.Dir().
+func List() []Summary {
+	entries, err := os.ReadDir(stream.Dir())
+	if err != nil {
+		return nil
+	}
+	var out []Summary
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		sid, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok || !uuidLike(sid) {
+			continue
+		}
+		if sum, ok := Held(sid, 0); ok {
+			out = append(out, sum)
+		}
+	}
+	return out
+}
+
+// ByName returns all live agy holders currently carrying name.
+func ByName(name string) []Summary {
+	var out []Summary
+	for _, sum := range List() {
+		if sum.Name == name {
+			out = append(out, sum)
+		}
+	}
+	return out
+}
+
+// ByConversation returns the live agy holder keeping sessionID, if any.
+func ByConversation(sessionID string) (Summary, bool) {
+	return Held(sessionID, 0)
+}
+
 func alive(pid int) bool {
 	_, err := os.Stat(fmt.Sprintf("/proc/%d", pid))
 	return err == nil

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/codex"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/launcher"
@@ -94,16 +95,20 @@ func (e *Executor) codexSession(target string) (*codex.Thread, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if found[0].Name != target && len(claude) > 0 {
+	gemini := agy.ByName(target)
+	if found[0].Name != target && (len(claude) > 0 || len(gemini) > 0) {
 		return nil, nil
 	}
-	if len(found)+len(claude) > 1 {
+	if len(found)+len(claude)+len(gemini) > 1 {
 		var names []string
 		for _, th := range found {
 			names = append(names, fmt.Sprintf("%s (Codex, %s, %s)", th.Name, th.ID, th.Link.Home()))
 		}
 		for _, s := range claude {
 			names = append(names, fmt.Sprintf("%s (Claude, pid %d)", s.Name, s.PID))
+		}
+		for _, sum := range gemini {
+			names = append(names, fmt.Sprintf("%s (Gemini, pid %d)", sum.Name, sum.PID))
 		}
 		slices.Sort(names)
 		return nil, fmt.Errorf("%w: sessions named %s: %s — it is unclear which one to take", action.ErrSessionAmbiguous,

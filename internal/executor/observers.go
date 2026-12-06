@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/codex"
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/observer"
@@ -39,7 +40,7 @@ type observerOwners struct{ e *Executor }
 
 func (o observerOwners) FindAll(ctx context.Context, conversations []string) (map[string]observer.Owner, error) {
 	all, err := allLiveSessions()
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	wanted := make(map[string]bool, len(conversations))
@@ -56,12 +57,21 @@ func (o observerOwners) FindAll(ctx context.Context, conversations []string) (ma
 			delete(wanted, s.SessionID)
 		}
 	}
+	for _, sum := range agy.List() {
+		if !wanted[sum.SessionID] {
+			continue
+		}
+		if start, ok := procStart(sum.PID); ok {
+			owners[sum.SessionID] = observer.Owner{Session: sum.Name, Conversation: sum.SessionID, PID: sum.PID, Start: start, Agy: true}
+			delete(wanted, sum.SessionID)
+		}
+	}
 	return owners, nil
 }
 
 func (o observerOwners) Find(ctx context.Context, conversation string) (observer.Owner, bool, error) {
 	all, err := allLiveSessions()
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return observer.Owner{}, false, err
 	}
 	for _, s := range all {
@@ -69,6 +79,10 @@ func (o observerOwners) Find(ctx context.Context, conversation string) (observer
 			owner, err := o.Resolve(ctx, observer.Caller{Conversation: conversation, PID: s.PID})
 			return owner, err == nil, err
 		}
+	}
+	if sum, ok := agy.ByConversation(conversation); ok {
+		owner, err := o.Resolve(ctx, observer.Caller{Conversation: conversation, PID: sum.PID, Agy: true})
+		return owner, err == nil, err
 	}
 	return observer.Owner{}, false, nil
 }
@@ -87,6 +101,17 @@ func (o observerOwners) Resolve(ctx context.Context, c observer.Caller) (observe
 				"the panel wakes a thread it reaches", c.Conversation)
 		}
 		return observer.Owner{Session: th.Name, Conversation: th.ID, Codex: true}, nil
+	}
+	if c.Agy {
+		sum, ok := agy.Held(c.Conversation, c.PID)
+		if !ok {
+			return observer.Owner{}, fmt.Errorf("no live agy holder keeps conversation %s in process %d", c.Conversation, c.PID)
+		}
+		start, ok := procStart(sum.PID)
+		if !ok {
+			return observer.Owner{}, fmt.Errorf("the process of session %s is gone", sum.Name)
+		}
+		return observer.Owner{Session: sum.Name, Conversation: sum.SessionID, PID: sum.PID, Start: start, Agy: true}, nil
 	}
 	all, err := allLiveSessions()
 	if err != nil {
@@ -137,6 +162,10 @@ func (o observerOwners) Alive(owner observer.Owner) (alive, known bool) {
 	if !ok || start != owner.Start {
 		return false, true
 	}
+	if owner.Agy {
+		_, held := agy.Held(owner.Conversation, owner.PID)
+		return held, true
+	}
 	if owner.Tmux {
 		_, live := liveSessionOfPID(owner.PID, owner.Conversation)
 		return live, true
@@ -157,6 +186,17 @@ func (o observerOwners) Wake(ctx context.Context, owner observer.Owner, from, te
 			return fmt.Errorf("no daemon holds thread %s", owner.Conversation)
 		}
 		_, err := th.Link.Send(ctx, th.ID, codex.Message{Text: wakeLetter(from, text)})
+		return err
+	}
+	if owner.Agy {
+		sum, ok := agy.Held(owner.Conversation, owner.PID)
+		if !ok {
+			return fmt.Errorf("session %s is not live", owner.Session)
+		}
+		if start, ok := procStart(owner.PID); !ok || start != owner.Start {
+			return fmt.Errorf("the process of session %s changed", owner.Session)
+		}
+		_, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpLetter, Text: wakeLetter(from, text)})
 		return err
 	}
 	s, ok := liveSessionOfPID(owner.PID, owner.Conversation)

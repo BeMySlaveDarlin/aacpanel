@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/role"
 	"aacpanel/internal/sessionintent"
@@ -34,7 +35,7 @@ func (e *Executor) sessionRename(ctx context.Context, target, name string) (stri
 	if err != nil {
 		return "", err
 	}
-	if len(namesakes) > 0 {
+	if len(namesakes) > 0 || len(agy.ByName(name)) > 0 {
 		return "", fmt.Errorf("a live session is called %s already: two sessions would answer to one name", name)
 	}
 	if _, err := streamAsk(ctx, s, stream.Request{Op: stream.OpControl, Subtype: "rename_session",

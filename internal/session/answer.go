@@ -30,6 +30,11 @@ func CodexAnswer(h Host) mcp.Tool {
 	return t
 }
 
+// AgyAnswer is the same tool for an agy session, avoiding Claude's AskUserQuestion name.
+func AgyAnswer(h Host) mcp.Tool {
+	return CodexAnswer(h)
+}
+
 // The same ownership gate as a child close confines the tool to work its
 // caller opened; it grants no permission on the host or another session.
 func Answer(h Host) mcp.Tool {

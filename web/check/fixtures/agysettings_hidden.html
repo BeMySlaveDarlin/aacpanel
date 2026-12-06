@@ -1,0 +1,124 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<div class="shell no-nav"><main class="body" id="root"></main></div>
+<script type="module">
+// Verifies that the contour, group and project settings screens render the
+// exact same tabs, roster and rows whether or not the schema carries agy keys
+// and the agy option of agent.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { EditLayer } from "/src/screens/profiles/forms.js";
+import { ProjectSettings } from "/src/screens/profiles/settings.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { quiet } from "/check/fixtures/quiet.js";
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const real = window.fetch.bind(window);
+
+const effective = [
+    ["reviveAfterReboot", true, "panel"],
+    ["parentQuestions", true, "panel"], ["parentQuestionWait", 5, "panel"],
+    ["panelTools", true, "panel"],
+    ["agent", null, "claude"],
+    ["transport", null, "claude"], ["model", "opus[1m]", "account"], ["effort", "xhigh", "account"],
+    ["permissionMode", "auto", "account"], ["remoteControl", null, "claude"], ["intent", null, "claude"],
+    ["contextCap", 80, "panel"], ["autoRestart", false, "panel"], ["restartIntent", null, "claude"],
+    ["codexTransport", null, "claude"], ["codexModel", null, "claude"],
+    ["codexEffort", null, "claude"], ["codexPermissionMode", null, "claude"],
+    ["agyTransport", null, "claude"], ["agyModel", null, "claude"],
+    ["agyEffort", null, "claude"], ["agyPermissionMode", null, "claude"],
+    ["quick", "Go on\nStatus", "panel"],
+    ["env", null, "claude"], ["args", null, "claude"],
+].map(([key, value, layer]) => ({ key, value, layer }));
+
+const project = {
+    id: 11, groupId: 3, name: "alpha", path: "/srv/proj/alpha", session: "alpha", base: "", sort: 0,
+    launch: {}, effective, line: { words: [{ text: "claude" }, { text: "-n" }, { text: "alpha" }] },
+};
+const group = { id: 3, name: "home", launch: {}, effective, projects: [project] };
+const contour = {
+    id: 1, name: "personal", configDir: "/home/u/.claude", prefix: "", claudeBin: "/srv/bin/claude",
+    auth: "builtin", account: { model: "opus[1m]", effort: "xhigh", permissionMode: "auto" },
+    contextGuard: false, route: { prefix: "*" }, launch: {}, effective, groups: [group],
+};
+
+window.fetch = async (url) => {
+    const u = String(url);
+    if (u === "/api/profiles/schema") return real(u);
+    if (u === "/api/exec") return json({ available: true, kinds: [] });
+    return json({});
+};
+
+const root = document.getElementById("root");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        const got = fn();
+        if (got) return got;
+        await sleep(30);
+    }
+    return fn();
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel) => Array.from(document.querySelectorAll(sel));
+const visible = (el) => Boolean(el) && !el.closest("[hidden]");
+
+async function snapshot(node) {
+    render(null, root);
+    render(h(ToastHost, null, h(GateHost, null, node)), root);
+    await until(() => all(".pztab").filter(visible).length > 0 && all(".pzrow").filter(visible).length > 0);
+    await quiet();
+    return {
+        tabs: all(".pztab").filter(visible).map(text),
+        rosterAgents: all(".pzrcard").filter(visible).map((c) => c.dataset.agent || ""),
+        rosterText: all(".pzrcard").filter(visible).map(text),
+        rows: all(".pzrow").filter(visible).map((r) => text(r.querySelector(".pzname"))),
+        bodyText: text(root),
+    };
+}
+
+window.done = (async () => {
+    const noop = () => {};
+    const noRemove = async () => ({ ok: false });
+    const contourView = await snapshot(html`<${EditLayer}
+        form=${{ kind: "profile", mode: "edit", profile: contour }}
+        profiles=${[contour]}
+        catalog=${null}
+        disk=${null}
+        accounts=${[]}
+        order=${null}
+        onClose=${noop}
+        onDone=${noop}
+        onRemove=${noRemove}
+    />`);
+    const groupView = await snapshot(html`<${EditLayer}
+        form=${{ kind: "group", mode: "edit", profile: contour, group }}
+        profiles=${[contour]}
+        catalog=${null}
+        disk=${null}
+        accounts=${[]}
+        order=${null}
+        onClose=${noop}
+        onDone=${noop}
+        onRemove=${noRemove}
+    />`);
+    const projectView = await snapshot(html`<${ProjectSettings}
+        project=${project}
+        contour=${contour}
+        group=${group}
+        profiles=${[contour]}
+        catalog=${null}
+        order=${null}
+        sessions=${[]}
+        onClose=${noop}
+        onDone=${noop}
+        onRemove=${noRemove}
+    />`);
+    return { contour: contourView, group: groupView, project: projectView };
+})();
+</script>

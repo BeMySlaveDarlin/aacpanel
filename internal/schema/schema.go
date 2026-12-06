@@ -23,11 +23,14 @@ const (
 	// KindCodexModel is a model of the codex catalogue: picked from the list
 	// the codex daemon gives, never typed.
 	KindCodexModel Kind = "codexModel"
-	KindBool       Kind = "bool"
-	KindInt        Kind = "int"
-	KindText       Kind = "text"
-	KindKV         Kind = "kv"
-	KindTokens     Kind = "tokens"
+	// KindAgyModel is a Gemini model of the agy catalogue: picked from the list
+	// agy gives, never typed.
+	KindAgyModel Kind = "agyModel"
+	KindBool     Kind = "bool"
+	KindInt      Kind = "int"
+	KindText     Kind = "text"
+	KindKV       Kind = "kv"
+	KindTokens   Kind = "tokens"
 )
 
 // The agents a project's sessions start as. A parameter names the one it is
@@ -92,8 +95,8 @@ type Param struct {
 	Label string `json:"label"`
 	Help  string `json:"help,omitempty"`
 	Kind  Kind   `json:"kind"`
-	// Agent is the agent the parameter is for: claude, codex, or empty for
-	// one both read. A screen lays the parameters of each agent out apart.
+	// Agent is the agent the parameter is for: claude, codex, agy, or empty for
+	// one every agent reads. A screen lays the parameters of each agent out apart.
 	Agent string `json:"agent,omitempty"`
 	// Levels are where a value may be stored.
 	Levels []Level `json:"levels"`
@@ -151,6 +154,7 @@ var params = []Param{
 		Options: []Option{
 			{Value: AgentClaude, Label: "Claude Code", Meaning: "claude, as the Claude tab says"},
 			{Value: AgentCodex, Label: "Codex", Meaning: "a thread of the codex daemon of the contour, as the Codex tab says"},
+			{Value: AgentAgy, Label: "Gemini", Meaning: "a session of agy on ACP, as the Gemini tab says"},
 		},
 		Unset: "Claude Code", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNextStart, TransportStream: LiveNextStart},
@@ -357,7 +361,59 @@ var params = []Param{
 		Unset: codexHome, Merge: MergeOverride,
 		Live: codexLiveNow,
 	},
+	{
+		Key: "agyTransport", Label: "Where it lives", Kind: KindEnum, Agent: AgentAgy,
+		Levels: allLevels,
+		Options: []Option{
+			{Value: TransportStream, Label: "In panel",
+				Meaning: "the panel holds agy on ACP; no window on the host"},
+		},
+		Unset: "In panel", Merge: MergeOverride,
+		Live: agyNextStart,
+	},
+	{
+		Key: "agyModel", Label: "Model", Kind: KindAgyModel, Agent: AgentAgy,
+		Levels: allLevels,
+		Help:   "picked from the Gemini models agy lists",
+		Unset:  agyDefault, Merge: MergeOverride,
+		Live: agyLiveNow,
+	},
+	{
+		Key: "agyEffort", Label: "Effort", Kind: KindEnum, Agent: AgentAgy,
+		Levels: allLevels,
+		Help:   "a model takes the thinking levels agy lists for it",
+		Options: []Option{
+			{Value: "low", Label: "Low"},
+			{Value: "medium", Label: "Medium"},
+			{Value: "high", Label: "High"},
+			{Value: "xhigh", Label: "Extra"},
+		},
+		Unset: agyDefault, Merge: MergeOverride,
+		Live: agyLiveNow,
+	},
+	{
+		Key: "agyPermissionMode", Label: "Permissions", Kind: KindEnum, Agent: AgentAgy,
+		Levels: allLevels,
+		Options: []Option{
+			{Value: "plan", Label: "Plan", Meaning: "plans first, changes nothing until you say go"},
+			{Value: "ask", Label: "Ask", Meaning: "asks before every change"},
+			{Value: "acceptEdits", Label: "Accept edits", Meaning: "file edits go through, the rest asks"},
+			{Value: "auto", Label: "Auto", Meaning: "agy decides what to ask"},
+		},
+		Unset: agyDefault, Merge: MergeOverride,
+		Live: agyLiveNow,
+	},
 }
+
+// What an agy key left unset comes to, and when a change of one reaches a
+// running session: the agy holder updates model, effort and permissions live
+// via session/set_config_option, while transport is chosen at start.
+const agyDefault = "what the agy account starts with"
+
+var (
+	agyLiveNow   = map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow}
+	agyNextStart = map[string]Live{TransportTmux: LiveNextStart, TransportStream: LiveNextStart}
+)
 
 // What a codex key left unset comes to, and when a change of one reaches a
 // running thread: the daemon updates model, effort and permissions live via
@@ -377,6 +433,16 @@ var codexModelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$`)
 // CodexModelName says whether a name has the shape of a codex model.
 func CodexModelName(name string) bool {
 	return codexModelName.MatchString(name)
+}
+
+// agyModelName is the shape of a Gemini model id agy takes: only Gemini models
+// (including Orchestrator) are admitted; third-party models agy exposes are
+// refused here as in the holder.
+var agyModelName = regexp.MustCompile(`^gemini-[a-z0-9][a-z0-9._-]{0,72}$`)
+
+// AgyModelName says whether a name has the shape of a Gemini model for agy.
+func AgyModelName(name string) bool {
+	return agyModelName.MatchString(name)
 }
 
 var retired = []Retired{

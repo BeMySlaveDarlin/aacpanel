@@ -120,7 +120,7 @@ func (s *Setting) validate() error {
 		return badRequest("one setting at a time: model, effort, mode or plan — only a model brings its effort along")
 	}
 	switch {
-	case s.Model != "" && !ModelName(s.Model) && !codexModel.MatchString(s.Model):
+	case s.Model != "" && !ModelName(s.Model) && !codexModel.MatchString(s.Model) && !agyModel.MatchString(s.Model):
 		return badRequest("there is no model %q", s.Model)
 	case s.Effort != "" && !slices.Contains(Commands["effort"], s.Effort) && !codexEffort.MatchString(s.Effort):
 		return badRequest("there is no effort %q; claude has %s, and codex names those of each model",
@@ -128,7 +128,7 @@ func (s *Setting) validate() error {
 	case codexWithheld[s.Mode] != "":
 		return badRequest("the %s mode is not set from the panel: %s — it is chosen at the start, in the map, "+
 			"or in codex itself", s.Mode, codexWithheld[s.Mode])
-	case s.Mode != "" && !slices.Contains(Modes, s.Mode) && !slices.Contains(CodexModes, s.Mode):
+	case s.Mode != "" && !slices.Contains(Modes, s.Mode) && !slices.Contains(CodexModes, s.Mode) && !slices.Contains(AgyModes, s.Mode):
 		return badRequest("there is no permission mode %q; claude has %s, codex has %s", s.Mode,
 			strings.Join(Modes, ", "), strings.Join(CodexModes, ", "))
 	case s.Scope != "" && s.Scope != ScopeSession && s.Scope != ScopeDefault:

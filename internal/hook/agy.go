@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"aacpanel/internal/hostcfg"
@@ -78,11 +79,14 @@ func fromAgy() bool { return os.Getenv(AgyEnv) == "1" }
 
 // agyPayload is what the hooks read of agy's payload.
 type agyPayload struct {
-	Conversation  string `json:"conversationId"`
-	Cwd           string `json:"cwd"`
-	LastUserInput string `json:"lastUserInput"`
-	Event         string `json:"hookEventName"`
-	ToolCall      struct {
+	Conversation     string `json:"conversationId"`
+	RootConversation string `json:"rootConversationId"`
+	Cwd              string `json:"cwd"`
+	LastUserInput    string `json:"lastUserInput"`
+	TranscriptPath   string `json:"transcriptPath"`
+	ArtifactDir      string `json:"artifactDirectoryPath"`
+	Event            string `json:"hookEventName"`
+	ToolCall         struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
 	} `json:"toolCall"`
@@ -91,8 +95,9 @@ type agyPayload struct {
 }
 
 // fromAgyPayload is agy's payload in claude's shape, and claude's event it
-// stands for. agy's transcript is no transcript of claude's and is not
-// passed on: a hook would misread it.
+// stands for. agy's transcript is no transcript of claude's and is never passed
+// under transcript_path: a hook of claude's would misread it. agy's own hook
+// paths read agy_transcript and agy_artifact_dir instead.
 func fromAgyPayload(raw []byte) (event string, payload []byte, p agyPayload, err error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return "", nil, p, err
@@ -107,6 +112,15 @@ func fromAgyPayload(raw []byte) (event string, payload []byte, p agyPayload, err
 		"hook_event_name":  event,
 		"prompt":           p.LastUserInput,
 		"stop_hook_active": p.ContinuationActive,
+	}
+	if p.RootConversation != "" && p.RootConversation != p.Conversation {
+		in["agent_id"] = p.Conversation
+	}
+	if p.TranscriptPath != "" {
+		in["agy_transcript"] = p.TranscriptPath
+	}
+	if p.ArtifactDir != "" {
+		in["agy_artifact_dir"] = p.ArtifactDir
 	}
 	if p.ToolCall.Name != "" {
 		tool := p.ToolCall.Name
@@ -186,6 +200,53 @@ func newInput(dir, conversation, input string) bool {
 		return false
 	}
 	return replaceFile(path, []byte(mark)) == nil
+}
+
+// expandHome resolves a leading ~/ in paths agy puts in its hook payloads.
+func expandHome(path string) string {
+	if path == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+		return path
+	}
+	if after, ok := strings.CutPrefix(path, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, after)
+		}
+	}
+	return path
+}
+
+// agyHomeFromArtifact derives agy's data directory from an artifactDirectoryPath
+// of the form <home>/antigravity-cli/brain/<id> or <home>/antigravity/brain/<id>.
+func agyHomeFromArtifact(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	clean := filepath.Clean(expandHome(dir))
+	brain := filepath.Dir(clean)
+	if filepath.Base(brain) != "brain" {
+		return ""
+	}
+	app := filepath.Dir(brain)
+	if base := filepath.Base(app); base != "antigravity-cli" && base != "antigravity" {
+		return ""
+	}
+	home := filepath.Dir(app)
+	if home == "" || home == "." || home == string(filepath.Separator) {
+		return ""
+	}
+	return home
+}
+
+// agyPersonalHome is the default ~/.gemini home of the user running the hook.
+func agyPersonalHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".gemini")
 }
 
 // remindAgyBackground reminds a conversation of agy of background work left

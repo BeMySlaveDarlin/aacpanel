@@ -25,6 +25,12 @@ func (e *Executor) Mcp(ctx context.Context, target string, discover bool) (*acti
 		}
 		return codexMcp(ctx, *th, discover)
 	}
+	if sum, err := e.agySession(target); err != nil || sum != nil {
+		if err != nil {
+			return nil, err
+		}
+		return agyMcpView(*sum)
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return nil, err

@@ -19,9 +19,83 @@ import (
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/hostproc"
 	"aacpanel/internal/mcp"
+	"aacpanel/internal/schema"
 	"aacpanel/internal/stream"
 	"aacpanel/internal/toolset"
 )
+
+// The keys of the map an agy session starts with.
+const (
+	keyAgyTransport      = "agyTransport"
+	keyAgyModel          = "agyModel"
+	keyAgyEffort         = "agyEffort"
+	keyAgyPermissionMode = "agyPermissionMode"
+)
+
+// AgyParams is what an agy session of a project starts with: the agy keys of
+// the map, whether the panel's MCP tools are attached, and the first message.
+type AgyParams struct {
+	Agent          string
+	Transport      string
+	Model          string
+	Effort         string
+	PermissionMode string
+	// PanelTools is off only where the map says so: the panel's default is on.
+	PanelTools *bool
+	Intent     string
+}
+
+// ACPMode resolves the map's unified agyPermissionMode into the ACP mode id
+// agy takes (plan, default, accept-edits, auto), or empty when unset.
+func (a AgyParams) ACPMode() string {
+	if a.PermissionMode == "" {
+		return ""
+	}
+	mode, _ := agy.PermissionToACP(a.PermissionMode)
+	return mode
+}
+
+// ParseAgy reads the launch of a project for agy. A value the schema does not
+// take is dropped with a warning so only checked values reach the holder.
+func ParseAgy(raw json.RawMessage) (AgyParams, []string) {
+	if len(raw) == 0 {
+		return AgyParams{Transport: TransportStream}, nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return AgyParams{Transport: TransportStream}, []string{"launch parameters were not parsed: " + err.Error()}
+	}
+	var warns []string
+	word := func(key string) string {
+		value, ok := obj[key]
+		if !ok {
+			return ""
+		}
+		if problems := schema.Check(schema.LevelProject, map[string]any{key: value}); len(problems) > 0 {
+			warns = append(warns, fmt.Sprintf("parameter %s is skipped: %s", key, problems[0].Why))
+			return ""
+		}
+		s, _ := value.(string)
+		return s
+	}
+	var tools *bool
+	if value, ok := obj[keyPanelTools]; ok {
+		if problems := schema.Check(schema.LevelProject, map[string]any{keyPanelTools: value}); len(problems) > 0 {
+			warns = append(warns, fmt.Sprintf("parameter %s is skipped: %s", keyPanelTools, problems[0].Why))
+		} else if on, ok := value.(bool); ok {
+			tools = &on
+		}
+	}
+	p := AgyParams{
+		Agent: word(keyAgent), Transport: word(keyAgyTransport), Model: word(keyAgyModel),
+		Effort: word(keyAgyEffort), PermissionMode: word(keyAgyPermissionMode),
+		PanelTools: tools, Intent: word(keyIntent),
+	}
+	if p.Transport == "" {
+		p.Transport = TransportStream
+	}
+	return p, warns
+}
 
 // agyProgramName is what agy calls its process in /proc/<pid>/comm.
 const agyProgramName = "agy"
@@ -170,13 +244,13 @@ func agyHasPanelMCP(home string) bool {
 }
 
 // agyPanelTools computes the holder's auto-approval allowlist from
-// toolset.AllowedFor(dir) and, when the home's config/mcp_config.json does not
-// already define the panel server, returns a fallback ACP MCPServer entry.
+// toolset.AgyAllowedFor(dir) and, when the home's config/mcp_config.json does
+// not already define the panel server, returns a fallback ACP MCPServer entry.
 func agyPanelTools(home, dir string, on bool) ([]agy.MCPServer, []string, string) {
 	if !on {
 		return nil, nil, ""
 	}
-	allowed := toolset.AllowedFor(dir)
+	allowed := toolset.AgyAllowedFor(dir)
 	if agyHasPanelMCP(home) {
 		return nil, allowed, ""
 	}
@@ -231,8 +305,12 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 	if a.Model != "" && !agy.IsGeminiModel(a.Model) {
 		return Report{}, fmt.Errorf("model %q is not a Gemini model", a.Model)
 	}
-	if a.Mode != "" && !slices.Contains(agy.Modes, a.Mode) {
-		return Report{}, fmt.Errorf("agy has no mode %q; it has %s", a.Mode, strings.Join(agy.Modes, ", "))
+	if a.Mode != "" {
+		mode, ok := agy.PermissionToACP(a.Mode)
+		if !ok {
+			return Report{}, fmt.Errorf("agy has no mode %q; it has %s", a.Mode, strings.Join(agy.Modes, ", "))
+		}
+		a.Mode = mode
 	}
 
 	bin, err := agyBin(a.Bin)
@@ -515,6 +593,7 @@ func AgyCaller(parent int, meta json.RawMessage) (mcp.Binding, error) {
 		Name:      name,
 		SessionID: said.ConversationID,
 		PID:       parent,
+		Agy:       true,
 	}, nil
 }
 

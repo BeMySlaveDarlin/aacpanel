@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/codex"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/stream"
@@ -112,6 +113,17 @@ func letterSenderOf(from string, fromCodex *action.CodexSender) (letterSender, e
 		contour := registry.CodexContour(fromCodex.Home)
 		return letterSender{Name: name, Signed: codexSigned(name, contour, fromCodex.Dir), Thread: from, Conversation: from,
 			About: fmt.Sprintf("%s, a Codex session of account %s in %s", name, contour, fromCodex.Dir)}, nil
+	}
+	if sum, ok := agy.ByConversation(from); ok {
+		contour := sum.Contour
+		if contour == "" {
+			contour = registry.AgyContour(sum.AgyHome)
+		}
+		about := fmt.Sprintf("%s, a Gemini session of account %s", sum.Name, contour)
+		if sum.CWD != "" {
+			about += " in " + sum.CWD
+		}
+		return letterSender{Name: sum.Name, Signed: sum.Name, About: about, Conversation: from}, nil
 	}
 	s, err := liveSessionOf(from)
 	if err != nil {

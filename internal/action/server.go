@@ -305,6 +305,18 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		return Response{ID: req.ID, OK: true, CodexModels: models}
 	}
 
+	if req.Ask == AskAgyModels {
+		asker, ok := s.exec.(AgyModelsAsker)
+		if !ok {
+			return Failed(req.ID, errors.New("this executor does not know the models of agy"), 0)
+		}
+		models, err := asker.AgyModels(ctx)
+		if err != nil {
+			return Failed(req.ID, err, 0)
+		}
+		return Response{ID: req.ID, OK: true, AgyModels: models}
+	}
+
 	if req.Ask == AskProcesses {
 		asker, ok := s.exec.(ProcessesAsker)
 		if !ok {
@@ -571,7 +583,7 @@ func (s *Server) startHome(p *Project) (*AccountHome, error) {
 func (s *Server) run(ctx context.Context, req Request) (detail, session string, ownership *OwnerTransfer, err error) {
 	if restarter, ok := s.exec.(Restarter); ok && req.Kind == SessionRestart {
 		detail, ownership, err = restarter.Restart(ctx, req)
-	} else if opener, ok := s.exec.(Opener); ok && (req.Kind == SessionOpen || req.Kind == SessionResume && req.Agent == ResumeCodex) {
+	} else if opener, ok := s.exec.(Opener); ok && (req.Kind == SessionOpen || req.Kind == SessionResume && (req.Agent == ResumeCodex || req.Agent == ResumeAgy)) {
 		detail, session, err = opener.Open(ctx, req)
 	} else {
 		detail, err = s.exec.Execute(ctx, req)

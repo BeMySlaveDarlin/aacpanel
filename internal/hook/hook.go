@@ -114,7 +114,7 @@ var handlers = map[string]handler{
 	"artifact-copy":       {Spec: Spec{Event: "PostToolUse", Matcher: copyTool, Timeout: 10}, Wait: copyWait, Answer: copyPage},
 	"ask-hook":            {Spec: Spec{Event: "PreToolUse", Matcher: relayTool, Timeout: 5, Codex: true}, Wait: relayWait, Answer: relayQuestion},
 	"background-reminder": {Spec: Spec{Event: "Stop", Timeout: 5, State: true, Codex: true, Agy: true}, Answer: remindBackground},
-	"checklist-reminder":  {Spec: Spec{Event: "Stop", Timeout: 20, Codex: true}, Wait: checklistWait, Answer: remindChecklist},
+	"checklist-reminder":  {Spec: Spec{Event: "Stop", Timeout: 20, Codex: true, Agy: true}, Wait: checklistWait, Answer: remindChecklist},
 	"context-guard":       {Spec: Spec{Event: "Stop"}, Answer: guardContext},
 	"heavy-gate":          {Spec: Spec{Event: "PreToolUse", Matcher: gateTool, Timeout: 5, Codex: true, Agy: true}, Answer: gateHeavy},
 	"prompt-stamp":        {Spec: Spec{Event: "UserPromptSubmit", Timeout: 5, State: true, Codex: true, Agy: true}, Answer: stampPrompt},

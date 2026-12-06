@@ -589,3 +589,40 @@ func TestAPlaceIsCleanedOrIsNone(t *testing.T) {
 		}
 	}
 }
+
+// agy probes stdio MCP servers with server/discover before initialize; the
+// server must answer -32601 and continue smoothly through initialize and tools/list.
+func TestAgyHandshakeRefusesServerDiscoverAndProceedsWithInitialize(t *testing.T) {
+	var calls []called
+	c := serve(t, &Server{Lead: "The panel is here.", Tools: []Tool{fake("checklist", &calls)}, Bind: placed})
+
+	disc := c.call("server/discover", map[string]any{
+		"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": "2026-07-28"},
+	})
+	if code := c.errorCode(disc); code != codeNoMethod {
+		t.Fatalf("server/discover answered code %d, want %d: %v", code, codeNoMethod, disc)
+	}
+
+	hello := c.result("initialize", map[string]any{
+		"protocolVersion": "2025-11-25",
+		"capabilities":    map[string]any{},
+		"clientInfo":      map[string]any{"name": "antigravity", "version": "1.5.25"},
+	})
+	if hello["protocolVersion"] != "2025-11-25" {
+		t.Errorf("protocolVersion = %v, want 2025-11-25", hello["protocolVersion"])
+	}
+	c.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	tools, _ := c.result("tools/list", map[string]any{})["tools"].([]any)
+	if len(tools) != 1 || tools[0].(map[string]any)["name"] != "checklist" {
+		t.Fatalf("tools/list after server/discover = %v", tools)
+	}
+
+	// An empty server (AACP_MCP_OFF=1) handles initialize with nil Bind and lists zero tools.
+	off := serve(t, &Server{})
+	if res := off.result("initialize", map[string]any{"protocolVersion": "2025-11-25"}); res["protocolVersion"] != "2025-11-25" {
+		t.Fatalf("disabled server initialize = %v", res)
+	}
+	if empty, _ := off.result("tools/list", nil)["tools"].([]any); len(empty) != 0 {
+		t.Fatalf("disabled server listed tools: %v", empty)
+	}
+}

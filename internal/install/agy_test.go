@@ -106,7 +106,7 @@ func TestAgyGetsTheServerAndTheRules(t *testing.T) {
 		t.Errorf("the server is %v, want %v", server, want)
 	}
 	var rules []any
-	for _, tool := range toolset.CodexAllowed() {
+	for _, tool := range toolset.AgyAllowed() {
 		rules = append(rules, "mcp(aacpanel/"+tool+")")
 	}
 	if got := jsonOf(t, g.read(settings))["permissions"]; len(rules) == 0 || !reflect.DeepEqual(got, map[string]any{"allow": rules}) {
@@ -171,7 +171,7 @@ func TestAgyKeepsWhatIsThere(t *testing.T) {
 	set := jsonOf(t, g.read(settings))
 	allow := set["permissions"].(map[string]any)["allow"].([]any)
 	if set["colorScheme"] != "tokyo night" || !reflect.DeepEqual(set["permissions"].(map[string]any)["deny"], []any{"command(sudo)"}) ||
-		allow[0] != "command(git status)" || len(allow) != 1+len(toolset.CodexAllowed()) {
+		allow[0] != "command(git status)" || len(allow) != 1+len(toolset.AgyAllowed()) {
 		t.Errorf("the settings are %v", set)
 	}
 	if st, err := os.Stat(settings); err != nil || st.Mode().Perm() != 0o600 {
@@ -284,7 +284,7 @@ func TestAgyIsThePersonalContourAndALinkOfTheCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	links := (agyAgent{}).links(g.in, g.r)
-	want := []chainLink{pass("agy tools in ~/.gemini: the server aacpanel listed, %s allowed", count(len(toolset.CodexAllowed()), "tool")),
+	want := []chainLink{pass("agy tools in ~/.gemini: the server aacpanel listed, %s allowed", count(len(toolset.AgyAllowed()), "tool")),
 		pass("agy hooks in ~/.gemini/config/hooks.json: %s of the kit", count(len(agyHooks(g.in.wiring().has)), "hook"))}
 	if len(agyHooks(g.in.wiring().has)) == 0 || !reflect.DeepEqual(links, want) {
 		t.Errorf("the check says %+v, want %+v", links, want)
@@ -328,9 +328,9 @@ const theirHooks = "{\n    \"my-linter-hook\": {\n        \"PostToolUse\": [{\"m
 
 // TestAgyHooksGoIntoTheirOwnGroup: the hooks of the kit agy runs go into the
 // panel's group of hooks.json, each on agy's event — the stamp before every
-// call of the model, the gate on run_command — and its command marked for
-// the executor to read agy's protocol; the checklist nudge, which agy cannot
-// serve, is not among them. The person's group stays as it was, a second run
+// call of the model, the gate on run_command, and both Stop reminders
+// (background and checklist) — with each command marked for the executor to
+// read agy's protocol. The person's group stays as it was, a second run
 // changes nothing, and taking agy off gives the file back byte for byte.
 func TestAgyHooksGoIntoTheirOwnGroup(t *testing.T) {
 	g := agyRig(t, answer("--agents", "claude,agy"), answer("--kit", "+stamp,+background,+heavy,+nudge"),
@@ -344,24 +344,41 @@ func TestAgyHooksGoIntoTheirOwnGroup(t *testing.T) {
 		t.Errorf("the groups are %v: the person's is not as it was", all)
 	}
 	group := all["aacpanel"].(map[string]any)
-	command := func(event string, matched bool) string {
-		entry := group[event].([]any)[0].(map[string]any)
-		if matched {
-			if entry["matcher"] != "run_command" {
-				t.Errorf("%s matches %v", event, entry["matcher"])
+	commands := func(event string, matched bool) []string {
+		var out []string
+		for _, raw := range group[event].([]any) {
+			entry := raw.(map[string]any)
+			if matched {
+				if entry["matcher"] != "run_command" {
+					t.Errorf("%s matches %v", event, entry["matcher"])
+				}
+				entry = entry["hooks"].([]any)[0].(map[string]any)
 			}
-			entry = entry["hooks"].([]any)[0].(map[string]any)
+			c, _ := entry["command"].(string)
+			out = append(out, c)
 		}
-		c, _ := entry["command"].(string)
-		return c
+		return out
 	}
-	for event, h := range map[string]string{"PreInvocation": "prompt-stamp", "Stop": "background-reminder", "PreToolUse": "heavy-gate", "SessionStart": "task-context"} {
-		c := command(event, event == "PreToolUse")
-		if !strings.HasPrefix(c, "AACP_HOOK_AGY=1 ") || !strings.HasSuffix(c, g.in.execPath()+" hook "+h) {
-			t.Errorf("%s runs %q, want %s marked for agy", event, c, h)
+	for event, wantHooks := range map[string][]string{
+		"PreInvocation": {"prompt-stamp"},
+		"Stop":          {"checklist-reminder", "background-reminder"},
+		"PreToolUse":    {"heavy-gate"},
+		"SessionStart":  {"task-context"},
+	} {
+		got := commands(event, event == "PreToolUse")
+		if len(got) != len(wantHooks) {
+			t.Errorf("%s runs %q, want %q", event, got, wantHooks)
+			continue
+		}
+		for _, h := range wantHooks {
+			if !slices.ContainsFunc(got, func(c string) bool {
+				return strings.HasPrefix(c, "AACP_HOOK_AGY=1 ") && strings.HasSuffix(c, g.in.execPath()+" hook "+h)
+			}) {
+				t.Errorf("%s runs %q, missing %s marked for agy", event, got, h)
+			}
 		}
 	}
-	if len(group) != 4 || strings.Contains(g.read(file), "checklist-reminder") {
+	if len(group) != 4 {
 		t.Errorf("the panel's group is %v", group)
 	}
 	wired := g.read(file)
@@ -430,7 +447,7 @@ func rowsUnder(rows []PlanRow, head string) (heading string, under []string) {
 func TestThePlanNamesAgysOwnDirectory(t *testing.T) {
 	g := agyRig(t, answer("--agents", "codex,agy"), homeFile(".codex/config.toml", ""))
 	rows := g.in.S.Plan()
-	approved := count(len(toolset.CodexAllowed()), "tool") + " approved"
+	approved := count(len(toolset.AgyAllowed()), "tool") + " approved"
 	heading, agy := rowsUnder(rows, "In agy settings")
 	if heading != "In agy settings — ~/.gemini" {
 		t.Errorf("the heading of agy's settings is %q", heading)

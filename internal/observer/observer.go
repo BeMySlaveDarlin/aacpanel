@@ -164,12 +164,13 @@ type Caller struct {
 	PID          int    `json:"pid,omitempty"`
 	Name         string `json:"name,omitempty"`
 	Codex        bool   `json:"codex,omitempty"`
+	Agy          bool   `json:"agy,omitempty"`
 	Home         string `json:"home,omitempty"`
 	Dir          string `json:"dir,omitempty"`
 }
 
-// Owner is the session an observer belongs to: a claude by its process and
-// the start of it, which no restart keeps, or a codex by its thread.
+// Owner is the session an observer belongs to: a claude or agy session by its
+// process and start tick (which no restart keeps), or a codex by its thread.
 type Owner struct {
 	// Session is the name the session goes by, for the log of the executor.
 	Session      string `json:"session"`
@@ -177,6 +178,7 @@ type Owner struct {
 	PID          int    `json:"pid,omitempty"`
 	Start        string `json:"procStart,omitempty"`
 	Codex        bool   `json:"codex,omitempty"`
+	Agy          bool   `json:"agy,omitempty"`
 	// A stream owner keeps requiring its holder if that holder disappears.
 	Tmux bool `json:"tmux,omitempty"`
 }
@@ -186,7 +188,7 @@ func (o Owner) Same(other Owner) bool {
 	if o.Codex || other.Codex {
 		return o.Codex && other.Codex && o.Conversation == other.Conversation
 	}
-	return o.PID == other.PID && o.Start == other.Start && o.Conversation == other.Conversation
+	return o.Agy == other.Agy && o.PID == other.PID && o.Start == other.Start && o.Conversation == other.Conversation
 }
 
 // Ending is how the command of an observer ended.

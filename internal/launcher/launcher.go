@@ -101,9 +101,9 @@ func Run(ctx context.Context, spec Spec) (Report, error) {
 
 	params, warns := parseParams(spec.Launch)
 	// A conversation that goes on is claude's whatever the project says now;
-	// a new one of a project whose agent is codex is not claude's to start.
-	if params.Agent == schema.AgentCodex && spec.Resume == "" {
-		return Report{}, fmt.Errorf("the project's agent is codex, and claude is not started in its place")
+	// a new one of a project whose agent is codex or agy is not claude's to start.
+	if (params.Agent == schema.AgentCodex || params.Agent == schema.AgentAgy) && spec.Resume == "" {
+		return Report{}, fmt.Errorf("the project's agent is %s, and claude is not started in its place", params.Agent)
 	}
 
 	choice, err := claudeBin(spec.ClaudeBin)

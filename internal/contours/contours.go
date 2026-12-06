@@ -490,6 +490,147 @@ func ListedCodexHome(contour string) (CodexHome, bool) {
 	return CodexHome{Contour: contour}, false
 }
 
+// AgyHomesEnv lists the --gemini_dir data directories of the agy contours,
+// separated by colons.
+const AgyHomesEnv = "AACP_AGY_HOMES"
+
+// AgyHome is the data directory of one agy contour or working-contour account.
+type AgyHome struct {
+	Dir     string
+	Contour string
+	// Account is the account of a working contour whose home this is; empty
+	// for a home the host lists.
+	Account string
+}
+
+// Name tells one agy home from the others: its contour, and for a working
+// contour's account home the account after it.
+func (h AgyHome) Name() string {
+	if h.Account == "" {
+		return h.Contour
+	}
+	return h.Contour + "/" + h.Account
+}
+
+// AgyHomes returns every agy home of the host: the homes the host lists
+// (~/.gemini by default for personal), then every agy account home of a
+// working contour. A host that does not serve agy lists none.
+func AgyHomes() []AgyHome {
+	out := listedAgyHomes()
+	for _, h := range AccountHomes("agy") {
+		if !slices.ContainsFunc(out, func(l AgyHome) bool { return l.Dir == h.Dir }) {
+			out = append(out, AgyHome{Dir: h.Dir, Contour: h.Contour, Account: h.Account})
+		}
+	}
+	return out
+}
+
+func listedAgyHomes() []AgyHome {
+	if !Serves("agy") {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	raw := strings.TrimSpace(os.Getenv(AgyHomesEnv))
+	if raw == "" {
+		if home == "" {
+			return nil
+		}
+		raw = filepath.Join(home, ".gemini")
+	}
+	var dirs []string
+	for _, dir := range strings.Split(raw, string(os.PathListSeparator)) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		dir = filepath.Clean(expand(dir, home))
+		if !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return pairedAgy(dirs, home)
+}
+
+func pairedAgy(dirs []string, home string) []AgyHome {
+	var accounts, suggested []string
+	for _, dir := range ContourDirs() {
+		accounts = append(accounts, ContourOf(dir))
+		suggested = append(suggested, SuggestedName(dir, home))
+	}
+	out := make([]AgyHome, len(dirs))
+	claimed := map[string]bool{}
+	for i, dir := range dirs {
+		out[i].Dir = dir
+		if name := agyName(dir); slices.Contains(accounts, name) && !claimed[name] {
+			out[i].Contour, claimed[name] = name, true
+		}
+	}
+	for i := range out {
+		if out[i].Contour != "" {
+			continue
+		}
+		name := agyName(out[i].Dir)
+		if at := slices.Index(suggested, name); at >= 0 && !claimed[accounts[at]] {
+			out[i].Contour, claimed[accounts[at]] = accounts[at], true
+			continue
+		}
+		out[i].Contour = name
+	}
+	return out
+}
+
+// NameOfAgyHome is the name of an agy data directory: ~/.gemini is personal,
+// any other its base name without leading dots.
+func NameOfAgyHome(dir string) string { return agyName(dir) }
+
+func agyName(dir string) string {
+	name := filepath.Base(dir)
+	if name == ".gemini" {
+		return Personal
+	}
+	return strings.TrimLeft(name, ".")
+}
+
+// AgyContour names the contour of an agy data directory: the working contour
+// it lies in or leads into, else the listed contour it pairs with, else its
+// own directory name.
+func AgyContour(dir string) string {
+	dir = filepath.Clean(dir)
+	if contour, ok := workingOf(dir); ok {
+		return contour
+	}
+	for _, h := range listedAgyHomes() {
+		if h.Dir == dir {
+			return h.Contour
+		}
+	}
+	return agyName(dir)
+}
+
+// AgyHomeOf is the listed agy home paired with the contour of a claude config
+// directory. A working contour with no listed agy home returns false: ~/.gemini
+// stands for the personal contour alone.
+func AgyHomeOf(configDir string) (AgyHome, bool) {
+	return ListedAgyHome(ContourOf(configDir))
+}
+
+// ListedAgyHome is the listed agy home paired with contour. Empty contour
+// returns false so it never falls back to ~/.gemini.
+func ListedAgyHome(contour string) (AgyHome, bool) {
+	if contour == "" {
+		return AgyHome{}, false
+	}
+	for _, h := range listedAgyHomes() {
+		if h.Contour == contour {
+			return h, true
+		}
+	}
+	return AgyHome{Contour: contour}, false
+}
+
 func expand(dir, home string) string {
 	if home != "" && strings.HasPrefix(dir, "~/") {
 		return filepath.Join(home, dir[2:])

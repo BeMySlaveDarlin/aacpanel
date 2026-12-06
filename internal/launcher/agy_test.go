@@ -13,8 +13,65 @@ import (
 
 	"aacpanel/internal/agy"
 	"aacpanel/internal/mcp"
+	"aacpanel/internal/schema"
 	"aacpanel/internal/stream"
 )
+
+// The agy launch reads its part of the schema whole: every key of agy and
+// every common one lands in what agy starts with, and none of claude's or
+// codex's — so a key added to the agy tab without a launch behind it fails
+// here.
+func TestTheAgyLaunchTakesEveryKeyOfAgy(t *testing.T) {
+	for _, p := range schema.Params() {
+		if p.Host {
+			continue
+		}
+		raw, err := json.Marshal(map[string]any{p.Key: sample(t, p)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, warns := ParseAgy(raw)
+		if len(warns) != 0 {
+			t.Errorf("%s: the agy launch complained about a value the schema accepts: %v", p.Key, warns)
+		}
+		// agyTransport currently offers only stream, which equals the default;
+		// verify it is still recognized explicitly by checking it parses clean
+		// and populates Transport.
+		took := got != AgyParams{Transport: TransportStream}
+		if p.Key == keyAgyTransport {
+			took = got.Transport == TransportStream
+		}
+		switch mine := p.Agent == schema.AgentAgy || p.Agent == ""; {
+		case mine && !took:
+			t.Errorf("%s: the agy launch read the key and kept nothing of it", p.Key)
+		case !mine && took:
+			t.Errorf("%s is not agy's, and the agy launch took it: %+v", p.Key, got)
+		}
+	}
+	got, warns := ParseAgy(json.RawMessage(`{"agent":"agy","agyPermissionMode":"yolo","agyModel":"claude-opus-4-7"}`))
+	if got.Agent != schema.AgentAgy || got.PermissionMode != "" || got.Model != "" || len(warns) != 2 {
+		t.Errorf("values the schema refuses read as %+v with %v", got, warns)
+	}
+	off, warns := ParseAgy(json.RawMessage(`{"agent":"agy","panelTools":false}`))
+	if len(warns) != 0 || off.PanelTools == nil || *off.PanelTools {
+		t.Errorf("panelTools=false read as %+v with %v", off, warns)
+	}
+	// Unified permission stops map through the single table to ACP modes.
+	for stop, want := range map[string]string{
+		"plan":        agy.ModePlan,
+		"ask":         agy.ModeDefault,
+		"acceptEdits": agy.ModeAcceptEdits,
+		"auto":        agy.ModeAuto,
+	} {
+		parsed, warns := ParseAgy(json.RawMessage(`{"agyPermissionMode":"` + stop + `"}`))
+		if len(warns) != 0 || parsed.ACPMode() != want {
+			t.Errorf("agyPermissionMode=%q -> ACPMode=%q (warns %v), want %q", stop, parsed.ACPMode(), warns, want)
+		}
+		if back := agy.PermissionFromACP(want); back != stop {
+			t.Errorf("PermissionFromACP(%q) = %q, want %q", want, back, stop)
+		}
+	}
+}
 
 func TestAgySessionEnvUsesDesktopBusAndDropsDesktopGUI(t *testing.T) {
 	// Open a real Unix socket so checkBus accepts the desktop bus address.
@@ -177,10 +234,10 @@ func TestRunAgyStartsHolderWithAllowedToolsAndFallbackMCP(t *testing.T) {
 	if len(got1.MCPServers) != 1 || got1.MCPServers[0].Name != mcp.ServerName {
 		t.Errorf("unwired home did not pass fallback panel MCP server: %+v", got1.MCPServers)
 	}
-	if !slices.Contains(got1.AllowedTools, "mcp__aacpanel__checklist") {
+	if !slices.Contains(got1.AllowedTools, "checklist") {
 		t.Errorf("AllowedTools lacks checklist: %v", got1.AllowedTools)
 	}
-	if slices.Contains(got1.AllowedTools, "mcp__aacpanel__session_open") {
+	if slices.Contains(got1.AllowedTools, "session_open") {
 		t.Errorf("AllowedTools must not auto-approve session_open: %v", got1.AllowedTools)
 	}
 
@@ -208,7 +265,7 @@ func TestRunAgyStartsHolderWithAllowedToolsAndFallbackMCP(t *testing.T) {
 	if len(got2.MCPServers) != 0 {
 		t.Errorf("wired home should not duplicate MCPServers: %+v", got2.MCPServers)
 	}
-	if !slices.Contains(got2.AllowedTools, "mcp__aacpanel__checklist") {
+	if !slices.Contains(got2.AllowedTools, "checklist") {
 		t.Errorf("wired home lost AllowedTools: %v", got2.AllowedTools)
 	}
 

@@ -21,6 +21,8 @@ func sample(t *testing.T, p schema.Param) any {
 		return "opus"
 	case schema.KindCodexModel:
 		return "gpt-5.5"
+	case schema.KindAgyModel:
+		return "gemini-4-neon"
 	case schema.KindBool:
 		return true
 	case schema.KindInt:
@@ -54,7 +56,7 @@ func TestTheLauncherTakesEveryKeyOfTheSchema(t *testing.T) {
 		if len(warns) != 0 {
 			t.Errorf("%s: the launcher complained about a value the schema accepts: %v", p.Key, warns)
 		}
-		passed := p.Host || p.Agent == schema.AgentCodex
+		passed := p.Host || p.Agent == schema.AgentCodex || p.Agent == schema.AgentAgy
 		switch empty := reflect.DeepEqual(got, Params{}); {
 		case passed && !empty:
 			t.Errorf("%s is not the claude launch's (host %v, agent %q), and the launch took it: %+v", p.Key, p.Host, p.Agent, got)
@@ -63,12 +65,12 @@ func TestTheLauncherTakesEveryKeyOfTheSchema(t *testing.T) {
 		}
 	}
 	for agent, n := range agents {
-		if agent != "" && agent != schema.AgentClaude && agent != schema.AgentCodex {
+		if agent != "" && agent != schema.AgentClaude && agent != schema.AgentCodex && agent != schema.AgentAgy {
 			t.Errorf("%d parameters name agent %q, which no launcher reads", n, agent)
 		}
 	}
-	if agents[""] == 0 || agents[schema.AgentClaude] == 0 || agents[schema.AgentCodex] == 0 {
-		t.Errorf("the parameters by agent are %v: common, claude's and codex's are each expected", agents)
+	if agents[""] == 0 || agents[schema.AgentClaude] == 0 || agents[schema.AgentCodex] == 0 || agents[schema.AgentAgy] == 0 {
+		t.Errorf("the parameters by agent are %v: common, claude's, codex's and agy's are each expected", agents)
 	}
 	for _, r := range schema.RetiredKeys() {
 		if _, warns := parseParams(json.RawMessage(`{"` + r.Key + `":"x"}`)); len(warns) != 0 {
@@ -108,11 +110,13 @@ func TestPreviewIsTheCommandTheLaunchRuns(t *testing.T) {
 		t.Errorf("a project with the panel's tools off previews them: %v", off)
 	}
 
-	// The keys of codex and the agent itself put no word into the command of
-	// claude: the line of a project that names them is the line without them.
+	// The keys of codex and agy and the agent itself put no word into the
+	// command of claude: the line of a project that names them is the line
+	// without them.
 	codex := json.RawMessage(`{"model":"opus","effort":"high","remoteControl":true,"intent":"go","args":["--verbose"],` +
 		`"agent":"claude","codexTransport":"tmux","codexModel":"gpt-5.5","codexEffort":"ultra",` +
-		`"codexPermissionMode":"danger-full-access:never"}`)
+		`"codexPermissionMode":"danger-full-access:never","agyTransport":"stream","agyModel":"gemini-4-neon",` +
+		`"agyEffort":"xhigh","agyPermissionMode":"auto"}`)
 	if got := Preview("panel", codex); !reflect.DeepEqual(got, line) {
 		t.Errorf("the keys of codex changed the claude line:\n%+v\nagainst\n%+v", got, line)
 	}
@@ -132,9 +136,11 @@ func TestPreviewIsTheCommandTheLaunchRuns(t *testing.T) {
 // reason before anything is looked for, while a conversation that goes on is
 // claude's and the agent of the project does not stand in its way.
 func TestANewConversationOfACodexProjectIsRefused(t *testing.T) {
-	_, err := Run(context.Background(), Spec{Dir: "/srv/proj", Session: "shop", Launch: json.RawMessage(`{"agent":"codex"}`)})
-	if err == nil || !strings.Contains(err.Error(), "claude is not started in its place") {
-		t.Fatalf("a new conversation of a codex project: %v", err)
+	for _, agent := range []string{"codex", "agy"} {
+		_, err := Run(context.Background(), Spec{Dir: "/srv/proj", Session: "shop", Launch: json.RawMessage(`{"agent":"` + agent + `"}`)})
+		if err == nil || !strings.Contains(err.Error(), "claude is not started in its place") {
+			t.Fatalf("a new conversation of a %s project: %v", agent, err)
+		}
 	}
 	p, warns := parseParams(json.RawMessage(`{"agent":"cursor"}`))
 	if p.Agent != "" || len(warns) != 1 || !strings.Contains(warns[0], "the session starts claude") {

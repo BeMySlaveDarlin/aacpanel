@@ -76,6 +76,10 @@ type Binding struct {
 	// SessionID is the thread, Place.ConfigDir its CODEX_HOME and Place.Dir
 	// the directory it works in, and PID the codex that holds the thread.
 	Codex bool
+	// Agy is a caller that is an agy session rather than a claude:
+	// SessionID is the conversation id, Place.ConfigDir its data directory
+	// (--gemini_dir), Place.Dir the directory it works in, and PID the agy process.
+	Agy bool
 }
 
 // Bind finds where the claude the server serves works and the conversation it

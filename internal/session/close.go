@@ -76,6 +76,12 @@ func CodexClose(h Host) mcp.Tool {
 	return t
 }
 
+// AgyClose is the same tool for an agy session, bound to the conversation the
+// call proves.
+func AgyClose(h Host) mcp.Tool {
+	return Close(h)
+}
+
 func closeSchema() map[string]any {
 	return map[string]any{
 		"type": "object",

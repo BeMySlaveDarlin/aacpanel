@@ -255,7 +255,7 @@ func TestAuditedAnswersEveryQuestionTheExecutorAnswers(t *testing.T) {
 		reflect.TypeFor[action.QuestionAsker](), reflect.TypeFor[action.SideAsker](), reflect.TypeFor[action.SetupAsker](), reflect.TypeFor[action.GuardKeeper](),
 		reflect.TypeFor[action.ChecklistAsker](), reflect.TypeFor[action.ChildrenAsker](),
 		reflect.TypeFor[action.Capable](), reflect.TypeFor[action.Opener](), reflect.TypeFor[action.Restarter](), reflect.TypeFor[action.CodexModelsAsker](),
-		reflect.TypeFor[action.TermsAsker](), reflect.TypeFor[action.SecretsAsker](),
+		reflect.TypeFor[action.AgyModelsAsker](), reflect.TypeFor[action.TermsAsker](), reflect.TypeFor[action.SecretsAsker](),
 	}
 	exec := reflect.TypeFor[*executor.Executor]()
 	wrap := reflect.TypeFor[audited]()
@@ -304,6 +304,7 @@ func TestTheWrapperPassesOnEveryQuestionOfTheExecutor(t *testing.T) {
 		"HeavyAsker":          reflect.TypeFor[action.HeavyAsker](),
 		"SecretsAsker":        reflect.TypeFor[action.SecretsAsker](),
 		"CodexModelsAsker":    reflect.TypeFor[action.CodexModelsAsker](),
+		"AgyModelsAsker":      reflect.TypeFor[action.AgyModelsAsker](),
 		"ProcessesAsker":      reflect.TypeFor[action.ProcessesAsker](),
 		"IntentAsker":         reflect.TypeFor[action.IntentAsker](),
 		"HeadroomAsker":       reflect.TypeFor[action.HeadroomAsker](),

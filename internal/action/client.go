@@ -113,6 +113,18 @@ func (c *Client) CodexModels(ctx context.Context, contour, account string) ([]Co
 	return resp.CodexModels, nil
 }
 
+// AgyModels asks for the Gemini models agy offers on this host.
+func (c *Client) AgyModels(ctx context.Context) ([]CodexModel, error) {
+	resp, err := c.Do(ctx, Request{Ask: AskAgyModels})
+	if err != nil {
+		return nil, err
+	}
+	if !resp.OK {
+		return nil, fmt.Errorf("%s", resp.Error)
+	}
+	return resp.AgyModels, nil
+}
+
 // Processes asks a codex session for the background terminals its turns left
 // running. The list crosses the socket with omitempty, so none arrives as nil.
 func (c *Client) Processes(ctx context.Context, target string) ([]Process, error) {

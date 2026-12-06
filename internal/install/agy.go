@@ -269,8 +269,8 @@ func (agyAgent) unwire(rm *Removal, r *Run) error {
 // antigravity-cli/settings.json, mcp(<server>/<tool>), lets it run. The
 // wiring puts the panel's server into the first with the command, the
 // arguments and the state directory of claude's, and into the second the
-// rules of the tools a thread of codex the panel starts calls without
-// asking. A server of the name already there is the panel's: its command,
+// rules of the panel's tools an agy session calls without asking. A server of
+// the name already there is the panel's: its command,
 // arguments and environment are put in place where they stand, the rest of
 // its entry stays. Both files are JSON the wiring edits keeping the order of
 // their keys, as it edits claude's settings; agy writes settings.json for its
@@ -290,7 +290,7 @@ func agyHooksFile(dir string) string { return filepath.Join(dir, "config", "hook
 // agyRules are the allow rules of the panel's tools in agy's settings.
 func agyRules() []string {
 	var out []string
-	for _, tool := range toolset.CodexAllowed() {
+	for _, tool := range toolset.AgyAllowed() {
 		out = append(out, "mcp("+mcp.ServerName+"/"+tool+")")
 	}
 	return out
@@ -497,9 +497,7 @@ func sameJSON(a, b []byte) bool {
 // in place as the kit has them, and the other keys of the group — enabled,
 // which the person may set false — and every other group stay as they are.
 // Each command carries hook.AgyEnv, which has the executor read agy's
-// protocol. The checklist nudge is not among them: it finds the checklist of
-// a session and the work since by the files of claude's or codex's sessions,
-// and agy keeps neither.
+// protocol, including the checklist reminder on Stop.
 
 // agyGroup is the name of the panel's group of hooks.
 const agyGroup = mcp.ServerName

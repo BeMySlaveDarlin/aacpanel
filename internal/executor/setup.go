@@ -33,6 +33,9 @@ func (e *Executor) Setup(ctx context.Context, target, part string) (*action.Setu
 		}
 		return codexSetup(ctx, *th, part)
 	}
+	if err := e.notAgy(target); err != nil {
+		return nil, err
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return nil, err

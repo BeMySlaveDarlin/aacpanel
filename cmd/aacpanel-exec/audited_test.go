@@ -13,6 +13,7 @@ import (
 // askedOfTheExecutor are the interfaces the server of actions asks its
 // executor for, by name as server.go names them.
 var askedOfTheExecutor = map[string]reflect.Type{
+	"AgyModelsAsker":      reflect.TypeFor[action.AgyModelsAsker](),
 	"Asker":               reflect.TypeFor[action.Asker](),
 	"Capable":             reflect.TypeFor[action.Capable](),
 	"ChecklistAsker":      reflect.TypeFor[action.ChecklistAsker](),

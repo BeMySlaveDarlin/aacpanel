@@ -578,6 +578,11 @@ func (e *Executor) sessionPermission(ctx context.Context, target string) (*actio
 	if th != nil {
 		return codexPermission(ctx, *th)
 	}
+	if sum, err := e.agySession(target); err != nil {
+		return nil, err
+	} else if sum != nil {
+		return agyPermission(ctx, *sum)
+	}
 	s, err := permSession(target)
 	if err != nil {
 		return nil, err

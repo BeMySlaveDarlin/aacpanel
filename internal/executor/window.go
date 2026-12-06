@@ -112,6 +112,9 @@ func (e *Executor) Window(ctx context.Context, target string) (*action.Window, e
 	if err := e.notCodex(target); err != nil {
 		return nil, err
 	}
+	if err := e.notAgy(target); err != nil {
+		return nil, err
+	}
 	pane, err := windowPane(ctx, target)
 	if err != nil {
 		return nil, err

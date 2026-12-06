@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/codex"
 	"aacpanel/internal/session"
 	"aacpanel/internal/stream"
@@ -48,9 +49,11 @@ func (e *Executor) reportCodexTurn(ctx context.Context, r codex.TurnReport) erro
 	}
 	from := codex.SessionName(r.Thread)
 	if _, held := e.codex.Thread(r.Owner.Conversation); !held {
-		if _, err := liveSessionOf(r.Owner.Conversation); err != nil {
-			h := session.Host{Panel: session.PanelURL()}
-			return h.Report(ctx, action.HelperReport{Thread: r.Thread, Parent: r.Owner.Conversation}, body)
+		if _, heldAgy := agy.ByConversation(r.Owner.Conversation); !heldAgy {
+			if _, err := liveSessionOf(r.Owner.Conversation); err != nil {
+				h := session.Host{Panel: session.PanelURL()}
+				return h.Report(ctx, action.HelperReport{Thread: r.Thread, Parent: r.Owner.Conversation}, body)
+			}
 		}
 	}
 	return e.deliverCodexReport(ctx, r.Owner.Conversation, "", from, body)
@@ -71,6 +74,14 @@ func (e *Executor) deliverCodexReport(ctx context.Context, parent, target, from,
 			return fmt.Errorf("the report's recipient now has another name")
 		}
 		_, err := th.Link.Send(ctx, th.ID, codex.Message{Text: "A turn report from your Codex helper, opened by you.\n\n" +
+			letterEnvelope("", from, body)})
+		return err
+	}
+	if sum, ok := agy.ByConversation(parent); ok {
+		if target != "" && sum.Name != target {
+			return fmt.Errorf("the report's recipient now has another name")
+		}
+		_, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpLetter, Text: "A turn report from your Codex helper, opened by you.\n\n" +
 			letterEnvelope("", from, body)})
 		return err
 	}

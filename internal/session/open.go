@@ -85,6 +85,12 @@ func CodexOpen(h Host) mcp.Tool {
 	return t
 }
 
+// AgyOpen requires each call to prove its conversation through _meta, as
+// CodexOpen requires a proven thread.
+func AgyOpen(h Host) mcp.Tool {
+	return CodexOpen(h)
+}
+
 // openSchema takes no first message: words the tool typed into the new
 // session would reach its model as its person's. The launch options belong to
 // this start alone, leaving the project's launch on the map intact. A resume needs

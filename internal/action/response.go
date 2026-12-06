@@ -101,6 +101,7 @@ type Response struct {
 	Secrets *Secrets `json:"secrets,omitempty"`
 
 	CodexModels []CodexModel `json:"codexModels,omitempty"`
+	AgyModels   []CodexModel `json:"agyModels,omitempty"`
 
 	Processes []Process   `json:"processes,omitempty"`
 	Heavy     *heavy.View `json:"heavy,omitempty"`

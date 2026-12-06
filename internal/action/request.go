@@ -172,8 +172,9 @@ type Request struct {
 	Contour string `json:"contour,omitempty"`
 
 	// Agent is whose conversation session.resume goes on or session.restart
-	// replaces: ResumeCodex for a codex thread, empty for claude. A resume
-	// names the daemon's Contour; a restart uses the live thread's home.
+	// replaces: ResumeCodex for a codex thread, ResumeAgy for an agy session,
+	// empty for claude. A resume names the contour (and project for agy); a
+	// restart uses the live session's home.
 	Agent string `json:"agent,omitempty"`
 }
 

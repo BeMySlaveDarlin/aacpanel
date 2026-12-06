@@ -136,6 +136,14 @@ func Restart(h Host) mcp.Tool {
 	}
 }
 
+// AgyRestart is the same tool for an agy session, supporting both fresh
+// restarts and continue+intent via ACP session/resume.
+func AgyRestart(h Host) mcp.Tool {
+	t := Restart(h)
+	t.Description = strings.ReplaceAll(t.Description, "CLAUDE.md", "project instructions")
+	return t
+}
+
 func restartSchema() map[string]any {
 	return map[string]any{
 		"type": "object",

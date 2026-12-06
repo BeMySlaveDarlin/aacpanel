@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"aacpanel/internal/action"
 )
 
 func launch(t *testing.T, raw string) map[string]any {
@@ -45,6 +47,11 @@ func TestCheckPassesWhatTheMapHolds(t *testing.T) {
 		`{"codexPermissionMode": "danger-full-access"}`,
 		`{"codexPermissionMode": "danger-full-access:never"}`,
 		`{"codexPermissionMode": "untrusted"}`,
+		`{"agent": "agy"}`,
+		`{"agent": "agy", "agyTransport": "stream", "agyModel": "gemini-4-neon", "agyEffort": "xhigh", "agyPermissionMode": "acceptEdits"}`,
+		`{"agyPermissionMode": "plan"}`,
+		`{"agyPermissionMode": "ask"}`,
+		`{"agyPermissionMode": "auto"}`,
 	} {
 		for _, level := range []Level{LevelContour, LevelGroup, LevelProject} {
 			if got := Check(level, launch(t, raw)); len(got) != 0 {
@@ -94,6 +101,14 @@ func TestCheckNamesWhatTheLaunchWouldNotTake(t *testing.T) {
 		"retired sandbox":         {`{"codexSandbox": "read-only"}`, "codexSandbox", "retired"},
 		"codex mode off the list": {`{"codexPermissionMode": "yolo"}`, "codexPermissionMode", "is not one of"},
 		"codex place off list":    {`{"codexTransport": "stream"}`, "codexTransport", "is not one of"},
+		"agy model non-gemini":    {`{"agyModel": "claude-opus-4-7"}`, "agyModel", "not the name of a Gemini model"},
+		"agy model spaced":        {`{"agyModel": "gemini 4"}`, "agyModel", "not the name of a Gemini model"},
+		"agy model a number":      {`{"agyModel": 4}`, "agyModel", "a model name is expected"},
+		"agy effort off list":     {`{"agyEffort": "ultra"}`, "agyEffort", "is not one of"},
+		"agy mode native hyphen":  {`{"agyPermissionMode": "accept-edits"}`, "agyPermissionMode", "is not one of"},
+		"agy mode off list":       {`{"agyPermissionMode": "yolo"}`, "agyPermissionMode", "is not one of"},
+		"agy transport tmux yet":  {`{"agyTransport": "tmux"}`, "agyTransport", "is not one of"},
+		"agy sandbox omitted":     {`{"agySandbox": true}`, "agySandbox", "does not know"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -150,6 +165,8 @@ func TestEveryParameterNamesItsAgent(t *testing.T) {
 			want = ""
 		case strings.HasPrefix(p.Key, "codex"):
 			want = AgentCodex
+		case strings.HasPrefix(p.Key, "agy"):
+			want = AgentAgy
 		}
 		if p.Agent != want {
 			t.Errorf("%s is for agent %q, meant %q", p.Key, p.Agent, want)
@@ -183,7 +200,54 @@ func TestCodexHoldsWhatAPhoneDoesNotChoose(t *testing.T) {
 		t.Errorf("codexTransport live timing is %v, expected %s", tr.Live, LiveNextStart)
 	}
 	agent, _ := Find("agent")
-	if agent.Unset != "Claude Code" || len(agent.Options) != 2 {
+	if agent.Unset != "Claude Code" || len(agent.Options) != 3 {
 		t.Errorf("an unset agent comes to %q among %v", agent.Unset, agent.Options)
+	}
+}
+
+func TestAgySchemaTimingsPermissionsAndStartCheck(t *testing.T) {
+	for _, key := range []string{"agyModel", "agyEffort", "agyPermissionMode"} {
+		param, ok := Find(key)
+		if !ok {
+			t.Fatalf("%s is missing from schema", key)
+		}
+		if param.Live[TransportStream] != LiveNow || param.Live[TransportTmux] != LiveNow {
+			t.Errorf("%s live timing is %v, expected %s", key, param.Live, LiveNow)
+		}
+	}
+	tr, ok := Find("agyTransport")
+	if !ok || tr.Live[TransportStream] != LiveNextStart || len(tr.Options) != 1 || tr.Options[0].Value != TransportStream {
+		t.Errorf("agyTransport = %+v, expected only stream with LiveNextStart", tr)
+	}
+	perm, ok := Find("agyPermissionMode")
+	if !ok {
+		t.Fatal("agyPermissionMode is missing from schema")
+	}
+	wantStops := []struct{ val, label string }{
+		{"plan", "Plan"},
+		{"ask", "Ask"},
+		{"acceptEdits", "Accept edits"},
+		{"auto", "Auto"},
+	}
+	if len(perm.Options) != len(wantStops) {
+		t.Fatalf("agyPermissionMode options = %+v", perm.Options)
+	}
+	for i, w := range wantStops {
+		if perm.Options[i].Value != w.val || perm.Options[i].Label != w.label {
+			t.Errorf("stop %d = %+v, want %+v", i, perm.Options[i], w)
+		}
+	}
+	if err := CheckAgyStart(action.CodexLaunch{Model: "gemini-4-neon", Effort: "high"}); err != nil {
+		t.Errorf("valid agy start refused: %v", err)
+	}
+	for name, start := range map[string]action.CodexLaunch{
+		"sandbox":        {Sandbox: "read-only"},
+		"writable roots": {WritableRoots: []string{"/tmp"}},
+		"claude model":   {Model: "claude-opus-4-7"},
+		"bad effort":     {Effort: "ultra"},
+	} {
+		if err := CheckAgyStart(start); err == nil {
+			t.Errorf("CheckAgyStart accepted %s (%+v)", name, start)
+		}
 	}
 }
