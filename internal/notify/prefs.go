@@ -73,6 +73,9 @@ func kindOf(key string) string {
 var kindsOff = []string{KindClaim, KindAsk, KindWait, KindBrief, KindDone, KindGone, KindStack, KindContainer,
 	KindBack, KindProbe, KindLimit, KindCodex, KindAgy, KindRelease, KindReboot, KindAccount}
 
+// KindsOff returns every notification kind that can be muted in Prefs.Off.
+func KindsOff() []string { return slices.Clone(kindsOff) }
+
 // Source is where an event comes from, as far as a push can be quieted by it.
 type Source struct {
 	// Contour is the configuration directory of the account a session or a

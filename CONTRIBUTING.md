@@ -398,6 +398,7 @@ for".
 | `TestSchemaIsWellFormed` | every parameter of the schema names its levels, what an absent value leaves to and when a live session takes a change |
 | `TestTheServersWordFitsWhatClaudeKeeps` | the MCP lead and standing fit the shorter handshake budget, even with the longest role, the longest checklist and three of the longest brief titles; tool guidance travels separately through Claude's start hook |
 | `TestTheContractNamesEveryMethodOfTheClient` | every ACP method `internal/agy` calls, notifies, hears or answers is declared in `internal/agy/contract/uses.txt` so an `agy` upgrade cannot break an unchecked call silently |
+| `TestEveryQuietKindHasASwitchOnNotifications` | every muteable push kind in `notify.KindsOff` has a switch on the Notifications screen so a kind muted from a push button can always be turned back on |
 | `TestAnEmptyListTravelsAsAnEmptyList` | a list that is empty is still sent: dropped by `omitempty` it reaches the screen as `undefined`, and a reader counting its length takes the panel down with it |
 
 ### A reply keeps its shape

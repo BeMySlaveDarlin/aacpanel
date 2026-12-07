@@ -288,6 +288,8 @@ function Choice({ prefs, sources, change }) {
                         />
                         <${Kind} title="Codex updated itself" sub="past the release its protocol was checked against"
                                  on=${heard("codex")} onFlip=${kind("codex")} />
+                        <${Kind} title="Gemini (agy) updated" sub="past the release its protocol was checked against"
+                                 on=${heard("agy")} onFlip=${kind("agy")} />
                         <${Kind} title="A new release of the panel" sub="once a release, from GitHub"
                                  on=${heard("release")} onFlip=${kind("release")} />
                         <${Kind} title="Sessions after a host reboot" sub="one report after automatic recovery"

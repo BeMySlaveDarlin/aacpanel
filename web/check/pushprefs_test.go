@@ -1,9 +1,12 @@
 package check
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"aacpanel/internal/notify"
 )
 
 type prefsRow struct {
@@ -66,6 +69,7 @@ type prefsShot struct {
 	LimitChips  []string `json:"limitChips"`
 	LimitKind   []string `json:"limitKind"`
 	CodexKind   []string `json:"codexKind"`
+	AgyKind     []string `json:"agyKind"`
 	ReleaseKind []string `json:"releaseKind"`
 	RebootKind  []string `json:"rebootKind"`
 	AccountKind []string `json:"accountKind"`
@@ -177,6 +181,7 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 		{Title: "Probes stop answering", Sub: "3 · API Anthropic, API Google, API Telegram", Role: "switch", On: "true"},
 		{Title: "A claude limit past 80%", Role: "switch", On: "true"},
 		{Title: "Codex updated itself", Sub: "past the release its protocol was checked against", Role: "switch", On: "true"},
+		{Title: "Gemini (agy) updated", Sub: "past the release its protocol was checked against", Role: "switch", On: "true"},
 		{Title: "A new release of the panel", Sub: "once a release, from GitHub", Role: "switch", On: "true"},
 		{Title: "Sessions after a host reboot", Sub: "one report after automatic recovery", Role: "switch", On: "true"},
 		{Title: "The home of an account drifted apart", Sub: "what came back into shared, and a copy kept aside", Role: "switch", On: "true"},
@@ -259,6 +264,9 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 	if !slices.Contains(got.CodexKind, "codex") {
 		t.Errorf("turning the updates of codex off sent off %v", got.CodexKind)
 	}
+	if !slices.Contains(got.AgyKind, "agy") {
+		t.Errorf("turning the updates of agy off sent off %v", got.AgyKind)
+	}
 	if !slices.Contains(got.ReleaseKind, "release") {
 		t.Errorf("turning the releases of the panel off sent off %v", got.ReleaseKind)
 	}
@@ -294,5 +302,35 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 		!strings.Contains(got.Refused.Toast, "The choice was not saved") || !got.Refused.Bad {
 		t.Errorf("a refused save: sent %v, the switch shows %q, the note %q (bad %v) — meant taken back with a note",
 			got.Refused.Sent, got.Refused.Shown, got.Refused.Toast, got.Refused.Bad)
+	}
+}
+
+// Every kind a person can mute (including via a push notification's Quiet
+// button) must have a switch on the Notifications screen so a muted kind can
+// always be turned back on, and the screen must not wire an unknown kind.
+func TestEveryQuietKindHasASwitchOnNotifications(t *testing.T) {
+	src := srcFiles(t)["src/screens/notifications.js"]
+	if src == "" {
+		t.Fatal("src/screens/notifications.js not found")
+	}
+	re := regexp.MustCompile(`on=\$\{heard\("([a-z]+)"\)\}\s+onFlip=\$\{kind\("([a-z]+)"\)\}`)
+	onScreen := map[string]bool{}
+	for _, m := range re.FindAllStringSubmatch(src, -1) {
+		if m[1] != m[2] {
+			t.Errorf("mismatched switch in notifications.js: heard(%q) vs kind(%q)", m[1], m[2])
+		}
+		onScreen[m[1]] = true
+	}
+	want := map[string]bool{}
+	for _, k := range notify.KindsOff() {
+		want[k] = true
+		if !onScreen[k] {
+			t.Errorf("notify kind %q can be muted (in kindsOff), but web/src/screens/notifications.js has no switch to turn it back on", k)
+		}
+	}
+	for k := range onScreen {
+		if !want[k] {
+			t.Errorf("notifications.js has a switch for %q, which is not in notify.KindsOff()", k)
+		}
 	}
 }
