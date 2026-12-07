@@ -109,6 +109,9 @@ func (e *Executor) streamReset(ctx context.Context, s liveSession, intent string
 		return "", nil, fmt.Errorf("session %s did not switch to a new conversation id after /clear", s.Name)
 	}
 	var warns []string
+	if reply.Warning != "" {
+		warns = append(warns, reply.Warning)
+	}
 	if key, err := processOwnerKey(s.PID); err == nil {
 		if err := stream.KeepOpenedConversation(key, newID); err != nil {
 			warns = append(warns, "the session's opening record kept its previous conversation: "+err.Error())
@@ -119,7 +122,7 @@ func (e *Executor) streamReset(ctx context.Context, s liveSession, intent string
 		warns = append(warns, "the children's opening records were not all transferred: "+err.Error())
 	}
 	detail := fmt.Sprintf("session %s context reset on the stream (conversation %s)", s.Name, newID)
-	if strings.TrimSpace(intent) != "" {
+	if strings.TrimSpace(intent) != "" && reply.Warning == "" {
 		detail += "; opening message: " + shortIntent(intent)
 	}
 	for _, w := range warns {
@@ -328,10 +331,11 @@ func (e *Executor) codexReset(ctx context.Context, th codex.Thread, req action.R
 	if err != nil {
 		warns = append(warns, "the children's opening records were not all transferred: "+err.Error())
 	}
-	if _, err := th.Link.Close(ctx, th.ID); err != nil {
-		return "", ownership, fmt.Errorf("replacement %s started, but old thread %s could not be unloaded: %w", name, th.Name, err)
-	}
 	detail := fmt.Sprintf("session %s context reset to %s in %s; the old thread was unloaded", th.Name, name, begin.CWD)
+	if _, err := th.Link.Close(ctx, th.ID); err != nil {
+		detail = fmt.Sprintf("session %s context reset to %s in %s", th.Name, name, begin.CWD)
+		warns = append(warns, fmt.Sprintf("old thread %s could not be unloaded: %v", th.Name, err))
+	}
 	for _, w := range warns {
 		detail += "; WARNING: " + w
 	}
@@ -362,6 +366,9 @@ func (e *Executor) agyReset(ctx context.Context, sum agy.Summary, req action.Req
 		return "", nil, fmt.Errorf("session %s did not switch to a new ACP session", sum.Name)
 	}
 	var warns []string
+	if reply.Warning != "" {
+		warns = append(warns, reply.Warning)
+	}
 	if opened := stream.OpenedOf(sum.SessionID); opened.Conversation != "" {
 		moved := stream.OpenedSession{
 			SessionOwner: opened.SessionOwner,
@@ -381,7 +388,7 @@ func (e *Executor) agyReset(ctx context.Context, sum agy.Summary, req action.Req
 		warns = append(warns, "the children's opening records were not all transferred: "+err.Error())
 	}
 	detail := fmt.Sprintf("session %s context reset in agy (conversation %s)", sum.Name, newID)
-	if strings.TrimSpace(req.Text) != "" {
+	if strings.TrimSpace(req.Text) != "" && reply.Warning == "" {
 		detail += "; opening message: " + shortIntent(req.Text)
 	}
 	for _, w := range warns {

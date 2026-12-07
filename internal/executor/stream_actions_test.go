@@ -32,8 +32,9 @@ type fakeHolder struct {
 	effects map[string]func(*stream.State, map[string]any)
 	// Next session ID returned by OpReset; when set, fakeHolder switches its socket
 	// and state file like a real stream holder.
-	resetSID string
-	ln       net.Listener
+	resetSID  string
+	resetWarn string
+	ln        net.Listener
 }
 
 func (f *fakeHolder) asked() []stream.Request {
@@ -85,6 +86,7 @@ func onTheStream(t *testing.T, busy bool, pending ...stream.Pending) *fakeHolder
 			failed := f.fails[r.Op]
 			answer := f.answers[r.Subtype]
 			nextSID := f.resetSID
+			warn := f.resetWarn
 			f.mu.Unlock()
 			reply := stream.Reply{OK: true}
 			if answer != "" {
@@ -126,6 +128,7 @@ func onTheStream(t *testing.T, busy bool, pending ...stream.Pending) *fakeHolder
 					}
 					_ = os.Remove(stream.SocketPath(oldSID))
 					reply.SessionID = nextSID
+					reply.Warning = warn
 				}
 			}
 			if failed != "" {

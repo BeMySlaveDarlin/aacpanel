@@ -27,6 +27,13 @@ const (
 	ReasonOwn = "own"
 )
 
+// HandoffIntent formats the opening message that points a new context at a
+// saved handoff. Restart, reset and conversion share this wording so every
+// transfer delivers the same handoff scheme through handoff_read.
+func HandoffIntent(title, key string) string {
+	return fmt.Sprintf("Continue from the handoff “%s”: read it with handoff_read key=%s, then take its next step.", title, key)
+}
+
 // TransferStamp records who wrote a handoff, where, when and why.
 type TransferStamp struct {
 	Session      string    `json:"session"`

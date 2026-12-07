@@ -439,3 +439,159 @@ func TestAgyTmuxResetIsRefused(t *testing.T) {
 		t.Fatalf("agy tmux reset = %v, want stream refusal", err)
 	}
 }
+
+func TestClaudeStreamResetWarningKeepsOwnershipTransfer(t *testing.T) {
+	f := onTheStream(t, false)
+	const nextSID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	const parentSID = "12121212-3434-4567-89ab-cdef01234567"
+	f.resetSID = nextSID
+	f.resetWarn = "the opening message was not sent: broken pipe"
+	f.state.Name = "demo"
+
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ownKey, err := processOwnerKey(5001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.KeepOpened(ownKey, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+		Session:      "demo",
+		SessionID:    streamSID,
+		Agent:        "claude",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.KeepOwner("child-warn", stream.SessionOwner{Name: "demo", Conversation: streamSID}); err != nil {
+		t.Fatal(err)
+	}
+
+	e, _ := newTest(t, "")
+	r := req(action.SessionReset, "demo")
+	r.Conversation = streamSID
+	r.Text = "Continue after reset"
+	detail, ownership, err := e.Restart(context.Background(), r)
+	if err != nil {
+		t.Fatalf("post-switch warning turned into total failure: %v", err)
+	}
+	if !strings.Contains(detail, "WARNING: the opening message was not sent") {
+		t.Errorf("detail = %q, want warning", detail)
+	}
+	if strings.Contains(detail, "opening message:") {
+		t.Errorf("detail falsely claims opening message was sent: %q", detail)
+	}
+	if ownership == nil || ownership.From != streamSID || ownership.Conversation != nextSID {
+		t.Fatalf("ownership = %+v, want transfer to %s", ownership, nextSID)
+	}
+	if rec := stream.OpenedOf(ownKey); rec.SessionID != nextSID {
+		t.Errorf("own opening record did not move: %+v", rec)
+	}
+	if childOwner := stream.OwnerOf("child-warn"); childOwner.Conversation != nextSID {
+		t.Errorf("child owner did not move: %+v", childOwner)
+	}
+}
+
+func TestCodexResetUnloadFailureIsSuccessWithWarning(t *testing.T) {
+	srv, e, p := onCodexContour(t)
+	newTmuxStub(t, nil, "")
+	p.Parent = "lead"
+	_, name, err := open(t, e, p, `{"agent":"codex","codexModel":"gpt-old","codexEffort":"high","codexPermissionMode":"ask","intent":"work"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := e.codex.Find(name)[0]
+	if _, err := role.Keep(role.Dir(), codexPlace(old), name, "codex worker", "person", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checklist.Keep(checklist.Dir(), mcp.Binding{
+		Place: codexPlace(old), Name: name, SessionID: old.ID, Codex: true,
+	}, []checklist.Item{{Text: "keep going", Status: checklist.Active}}, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.KeepOwner("codex-child", stream.SessionOwner{Name: name, Conversation: old.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Refuse thread/unsubscribe so unloading the old thread fails AFTER the replacement started.
+	srv.Refuse("thread/unsubscribe")
+
+	r := action.Request{
+		Kind:         action.SessionReset,
+		Target:       name,
+		Project:      p,
+		Conversation: old.ID,
+		Agent:        action.ResumeCodex,
+		Text:         "Continue from handoff.",
+	}
+	detail, ownership, err := e.Restart(t.Context(), r)
+	if err != nil {
+		t.Fatalf("unload failure after replacement started turned into hard error: %v", err)
+	}
+	if !strings.Contains(detail, "WARNING: old thread") || !strings.Contains(detail, "could not be unloaded") {
+		t.Errorf("detail = %q, want unload warning", detail)
+	}
+	if strings.Contains(detail, "old thread was unloaded") {
+		t.Errorf("detail falsely claims old thread was unloaded: %q", detail)
+	}
+	if ownership == nil || ownership.From != old.ID || ownership.Conversation == "" || ownership.Conversation == old.ID {
+		t.Fatalf("ownership = %+v", ownership)
+	}
+	newID := ownership.Conversation
+	newName := ownership.Name
+	if len(e.codex.Find(newName)) != 1 {
+		t.Fatalf("replacement thread %s is not live", newName)
+	}
+	if gotRole := role.Read(role.Dir(), codexPlace(e.codex.Find(newName)[0]), newName); gotRole == nil || gotRole.Role != "codex worker" {
+		t.Errorf("role lost on unload warning: %+v", gotRole)
+	}
+	if gotList := checklist.ReadThread(checklist.Dir(), newID); gotList == nil || len(gotList.Items) != 1 {
+		t.Errorf("checklist lost on unload warning: %+v", gotList)
+	}
+	if childOwner := stream.OwnerOf("codex-child"); childOwner.Conversation != newID || childOwner.Name != newName {
+		t.Errorf("child owner lost on unload warning: %+v", childOwner)
+	}
+}
+
+func TestAgyResetWarningKeepsOwnershipTransfer(t *testing.T) {
+	f := startFakeAgyHolder(t, testAgySID, "gem")
+	f.resetWarn = "the opening message was not sent: prompt refused"
+	f.writeSummary()
+
+	const parentSID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	if err := stream.KeepOpened(testAgySID, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+		Session:      "gem",
+		SessionID:    testAgySID,
+		Agent:        agy.Agent,
+		Profile:      "personal",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.KeepOwner("agy-child-warn", stream.SessionOwner{Name: "gem", Conversation: testAgySID}); err != nil {
+		t.Fatal(err)
+	}
+
+	e, _ := newTest(t, "")
+	r := req(action.SessionReset, "gem")
+	r.Agent = action.ResumeAgy
+	r.Conversation = testAgySID
+	r.Text = "Continue after reset"
+	detail, ownership, err := e.Restart(context.Background(), r)
+	if err != nil {
+		t.Fatalf("agy post-switch warning turned into total failure: %v", err)
+	}
+	if !strings.Contains(detail, "WARNING: the opening message was not sent") {
+		t.Errorf("detail = %q, want warning", detail)
+	}
+	if strings.Contains(detail, "opening message:") {
+		t.Errorf("detail falsely claims opening message was sent: %q", detail)
+	}
+	if ownership == nil || ownership.From != testAgySID || ownership.Conversation != testAgySID2 {
+		t.Fatalf("ownership = %+v", ownership)
+	}
+	if rec := stream.OpenedOf(testAgySID2); rec.SessionID != testAgySID2 || rec.Conversation != parentSID {
+		t.Errorf("agy opening record did not move: %+v", rec)
+	}
+	if childOwner := stream.OwnerOf("agy-child-warn"); childOwner.Conversation != testAgySID2 {
+		t.Errorf("agy child owner did not move: %+v", childOwner)
+	}
+}

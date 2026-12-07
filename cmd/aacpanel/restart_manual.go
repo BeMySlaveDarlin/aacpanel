@@ -29,7 +29,11 @@ func (s *Server) prepareRestart(w http.ResponseWriter, r *http.Request, target s
 
 // Close falls through to its ordinary executor path for conversations that
 // cannot answer readiness, and for an already saved, quiet conversation.
+// Holding pauseMu prevents an automatic cap restart in restartOnce from
+// racing with a manual preparation on the same conversation.
 func (s *Server) prepareSession(w http.ResponseWriter, r *http.Request, kind action.Kind, target string, params map[string]any) bool {
+	s.pauseMu.Lock()
+	defer s.pauseMu.Unlock()
 	if s.db == nil || s.host == nil || s.exec == nil {
 		http.Error(w, "the preparation cycle is unavailable", http.StatusServiceUnavailable)
 		return true

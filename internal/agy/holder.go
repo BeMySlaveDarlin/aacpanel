@@ -1213,11 +1213,11 @@ func (h *Holder) do(req Request) Reply {
 		h.saveSummary()
 		return Reply{OK: true}
 	case OpReset:
-		newID, err := h.reset(req.Text, req.Force)
+		newID, warn, err := h.reset(req.Text, req.Force)
 		if err != nil {
 			return Reply{Error: err.Error(), SessionID: newID}
 		}
-		return Reply{OK: true, SessionID: newID}
+		return Reply{OK: true, SessionID: newID, Warning: warn}
 	case OpClose:
 		h.mu.Lock()
 		if req.AfterTurn && h.runningPrompt && !h.closing {
@@ -1293,18 +1293,18 @@ func (s *State) QueueCount(n int) { s.Summary.Queue = n }
 // the current model/effort/mode, switches the holder's socket and state file
 // to the new session id, closes the old ACP session, and optionally sends
 // intent as the first prompt of the new context.
-func (h *Holder) reset(intent string, force bool) (string, error) {
+func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	h.resetMu.Lock()
 	defer h.resetMu.Unlock()
 
 	h.mu.Lock()
 	if h.closing {
 		h.mu.Unlock()
-		return "", errors.New("the session is closing")
+		return "", "", errors.New("the session is closing")
 	}
 	if h.runningPrompt && !force {
 		h.mu.Unlock()
-		return "", errors.New("the session is busy; wait for the turn to end or force the reset")
+		return "", "", errors.New("the session is busy; wait for the turn to end or force the reset")
 	}
 	oldSID := h.state.SessionID
 	wantModel, wantEffort, wantMode := h.state.Model, h.state.Effort, h.state.Mode
@@ -1353,14 +1353,14 @@ func (h *Holder) reset(intent string, force bool) (string, error) {
 
 	sessRes, err := h.client.NewSession(ctx, h.spec.Dir, h.spec.MCPServers)
 	if err != nil {
-		return "", fmt.Errorf("agy acp session/new failed: %w", err)
+		return "", "", fmt.Errorf("agy acp session/new failed: %w", err)
 	}
 	newSID := sessRes.SessionID
 	if !uuidLike(newSID) {
-		return "", fmt.Errorf("agy acp returned invalid session id %q", newSID)
+		return "", "", fmt.Errorf("agy acp returned invalid session id %q", newSID)
 	}
 	if newSID == oldSID {
-		return "", fmt.Errorf("agy acp returned the same session id %s", newSID)
+		return "", "", fmt.Errorf("agy acp returned the same session id %s", newSID)
 	}
 
 	filteredOpts := FilterConfigOptions(sessRes.ConfigOptions)
@@ -1409,7 +1409,7 @@ func (h *Holder) reset(intent string, force bool) (string, error) {
 		closeCtx, cancelClose := context.WithTimeout(context.Background(), 3*time.Second)
 		_ = h.client.CloseSession(closeCtx, newSID)
 		cancelClose()
-		return "", err
+		return "", "", err
 	}
 	go h.serve(newLn)
 
@@ -1418,7 +1418,7 @@ func (h *Holder) reset(intent string, force bool) (string, error) {
 		h.saveMu.Unlock()
 		_ = newLn.Close()
 		_ = os.Remove(stream.SocketPath(newSID))
-		return "", errors.New("the session ended during reset")
+		return "", "", errors.New("the session ended during reset")
 	}
 	h.mu.Lock()
 	oldLn := h.ln
@@ -1495,10 +1495,12 @@ func (h *Holder) reset(intent string, force bool) (string, error) {
 
 	if strings.TrimSpace(intent) != "" {
 		if _, _, err := h.send(intent, nil, ""); err != nil {
-			return newSID, fmt.Errorf("switched to session %s, but the opening message was not sent: %w", newSID, err)
+			// The ACP session already switched; report the opening message
+			// failure as a warning so ownership and service state still move.
+			return newSID, fmt.Sprintf("the opening message was not sent: %v", err), nil
 		}
 	}
-	return newSID, nil
+	return newSID, "", nil
 }
 
 func configValues(opts []ConfigOption, sessRes SessionResult) (model, effort, mode string, hasThought bool) {

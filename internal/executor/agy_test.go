@@ -35,19 +35,20 @@ const (
 )
 
 type fakeAgyHolder struct {
-	t        *testing.T
-	proc     string
-	home     string
-	cwd      string
-	sid      string
-	child    int
-	holder   int
-	ln       net.Listener
-	mu       sync.Mutex
-	state    agy.State
-	reqs     []agy.Request
-	onClose  func(agy.Request)
-	resetSID string
+	t         *testing.T
+	proc      string
+	home      string
+	cwd       string
+	sid       string
+	child     int
+	holder    int
+	ln        net.Listener
+	mu        sync.Mutex
+	state     agy.State
+	reqs      []agy.Request
+	onClose   func(agy.Request)
+	resetSID  string
+	resetWarn string
 }
 
 func startFakeAgyHolder(t *testing.T, sid, name string) *fakeAgyHolder {
@@ -254,6 +255,7 @@ func (f *fakeAgyHolder) handle(req agy.Request) agy.Reply {
 		if nextSID == "" {
 			nextSID = testAgySID2
 		}
+		warn := f.resetWarn
 		oldSID := f.sid
 		oldLn := f.ln
 		newLn, err := net.Listen("unix", stream.SocketPath(nextSID))
@@ -277,7 +279,7 @@ func (f *fakeAgyHolder) handle(req agy.Request) agy.Reply {
 			_ = oldLn.Close()
 		}
 		_ = os.Remove(stream.SocketPath(oldSID))
-		return agy.Reply{OK: true, SessionID: nextSID}
+		return agy.Reply{OK: true, SessionID: nextSID, Warning: warn}
 	case agy.OpParent:
 		f.state.Parent = req.Parent
 		f.mu.Unlock()

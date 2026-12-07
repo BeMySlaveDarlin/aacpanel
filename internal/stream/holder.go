@@ -798,20 +798,22 @@ func (h *Holder) send(text, id string) (string, error) {
 
 // reset runs /clear inside the running claude process, waits for the holder to
 // follow the new conversation id, and sends intent into the fresh context when
-// provided.
-func (h *Holder) reset(intent string, force bool) (string, error) {
+// provided. Once /clear has switched to a new conversation id, a failed
+// opening message is returned as a warning rather than a hard failure so the
+// caller still transfers ownership and live service state to the new id.
+func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	h.resetMu.Lock()
 	defer h.resetMu.Unlock()
 
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		return "", errors.New("the session is closing and takes no more input")
+		return "", "", errors.New("the session is closing and takes no more input")
 	}
 	wasBusy := h.state.Busy
 	if wasBusy && !force {
 		h.mu.Unlock()
-		return "", errors.New("the session is busy; wait for the turn to end or force the reset")
+		return "", "", errors.New("the session is busy; wait for the turn to end or force the reset")
 	}
 	h.mu.Unlock()
 
@@ -838,14 +840,14 @@ func (h *Holder) reset(intent string, force bool) (string, error) {
 			h.clearCmdID = ""
 		}
 		h.mu.Unlock()
-		return "", err
+		return "", "", err
 	}
 
 	var newID string
 	select {
 	case got, ok := <-waiter:
 		if !ok || got == "" {
-			return "", errors.New("claude ended before the conversation reset")
+			return "", "", errors.New("claude ended before the conversation reset")
 		}
 		newID = got
 	case <-time.After(resetWait):
@@ -858,7 +860,7 @@ func (h *Holder) reset(intent string, force bool) (string, error) {
 			h.clearCmdID = ""
 		}
 		h.mu.Unlock()
-		return "", fmt.Errorf("claude did not report a new conversation id after /clear in %s", resetWait)
+		return "", "", fmt.Errorf("claude did not report a new conversation id after /clear in %s", resetWait)
 	}
 
 	select {
@@ -876,10 +878,10 @@ func (h *Holder) reset(intent string, force bool) (string, error) {
 
 	if strings.TrimSpace(intent) != "" {
 		if _, err := h.say(intent, "", nil); err != nil {
-			return newID, fmt.Errorf("the conversation switched to %s, but the opening message was not sent: %w", newID, err)
+			return newID, fmt.Sprintf("the opening message was not sent: %v", err), nil
 		}
 	}
-	return newID, nil
+	return newID, "", nil
 }
 
 // say writes a message to claude and keeps it in the queue until claude reads
@@ -1285,11 +1287,11 @@ func (h *Holder) do(req Request) Reply {
 		}
 		return Reply{OK: true, Response: resp}
 	case OpReset:
-		newID, err := h.reset(req.Text, req.Force)
+		newID, warn, err := h.reset(req.Text, req.Force)
 		if err != nil {
 			return Reply{Error: err.Error(), SessionID: newID}
 		}
-		return Reply{OK: true, SessionID: newID}
+		return Reply{OK: true, SessionID: newID, Warning: warn}
 	case OpClose:
 		h.closeStdin()
 		return Reply{OK: true}

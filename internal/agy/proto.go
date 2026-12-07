@@ -204,6 +204,7 @@ type Request struct {
 type Reply struct {
 	OK        bool   `json:"ok"`
 	Error     string `json:"error,omitempty"`
+	Warning   string `json:"warning,omitempty"`
 	State     *State `json:"state,omitempty"`
 	UUID      string `json:"uuid,omitempty"`
 	SessionID string `json:"sessionId,omitempty"`

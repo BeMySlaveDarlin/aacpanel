@@ -74,6 +74,7 @@ func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 			const oldSID = switchSID
 			const newSID = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
 			const childSID = "88888888-9999-4aaa-8bbb-cccccccccccc"
+			const pausedChildSID = "99999999-aaaa-4bbb-8ccc-dddddddddddd"
 
 			srv, fake, dir := restartServer(t)
 			profiles, err := srv.db.Profiles(t.Context())
@@ -109,6 +110,7 @@ func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 			t.Cleanup(func() {
 				ctx := context.Background()
 				_, _ = pool.Exec(ctx, `DELETE FROM session_living WHERE host_id=$1`, hostID)
+				_, _ = pool.Exec(ctx, `DELETE FROM session_pauses WHERE host_id=$1`, hostID)
 				_, _ = pool.Exec(ctx, `DELETE FROM session_starts WHERE host_id=$1`, hostID)
 				_, _ = pool.Exec(ctx, `DELETE FROM parent_questions WHERE conversation IN ($1,$2,$3) OR parent IN ($1,$2)`, oldSID, newSID, childSID)
 				_, _ = pool.Exec(ctx, `DELETE FROM session_restarts WHERE conversation IN ($1,$2)`, oldSID, newSID)
@@ -124,6 +126,24 @@ func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 			if err := srv.db.KeepLiving(t.Context(), hostID, "boot-reset", now, []store.LivingSession{
 				{Conversation: oldSID, Session: sessName, ProjectID: project.ID, Project: project.Name, CWD: dir, Transport: tc.transport, Agent: tc.agent},
 				{Conversation: childSID, Session: "helper", ProjectID: project.ID, Project: project.Name, CWD: dir, Transport: "stream", Parent: sessName, ParentConversation: oldSID},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := srv.db.PutSessionPause(t.Context(), hostID, store.SessionPause{
+				LivingSession: store.LivingSession{
+					Conversation:       pausedChildSID,
+					Session:            "sleeping-helper",
+					ProjectID:          project.ID,
+					Project:            project.Name,
+					CWD:                dir,
+					Transport:          "stream",
+					Parent:             sessName,
+					ParentConversation: oldSID,
+					OpenedBy:           oldSID,
+				},
+				Snapshot:  json.RawMessage(`{"name":"sleeping-helper"}`),
+				Sleeping:  true,
+				CommandAt: started,
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -221,9 +241,10 @@ func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 				}
 			}
 
-			// 5. Verify DB state moved from oldSID to newSID via OwnerTransfer!
+			// 5. Verify DB state moved from oldSID to newSID via OwnerTransfer:
+			// living row, visual child, paused child (session_pauses), and parent_questions.
 			var oldLive, newLive bool
-			var movedSession, qParent string
+			var movedSession, childParent, childParentConv, qParent string
 			if err := pool.QueryRow(t.Context(), `SELECT live FROM session_living WHERE host_id=$1 AND conversation=$2`, hostID, oldSID).Scan(&oldLive); err != nil {
 				t.Fatal(err)
 			}
@@ -235,6 +256,19 @@ func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 			}
 			if !newLive || movedSession != newSessName {
 				t.Errorf("new session_living = (live=%v, session=%q), want (true, %q)", newLive, movedSession, newSessName)
+			}
+			if err := pool.QueryRow(t.Context(), `SELECT parent, parent_conversation FROM session_living WHERE host_id=$1 AND conversation=$2`, hostID, childSID).Scan(&childParent, &childParentConv); err != nil {
+				t.Fatal(err)
+			}
+			if childParent != newSessName || childParentConv != newSID {
+				t.Errorf("visual child parent = (%q, %q), want (%q, %q)", childParent, childParentConv, newSessName, newSID)
+			}
+			pauses, err := srv.db.SessionPauses(t.Context(), hostID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pauses) != 1 || pauses[0].OpenedBy != newSID || pauses[0].ParentConversation != newSID || pauses[0].Parent != newSessName {
+				t.Errorf("paused child after reset = %+v, want openedBy=%s parentConv=%s parent=%s", pauses, newSID, newSID, newSessName)
 			}
 			if err := pool.QueryRow(t.Context(), `SELECT parent FROM parent_questions WHERE question='q-1'`).Scan(&qParent); err != nil {
 				t.Fatal(err)
@@ -315,5 +349,74 @@ func TestClearCommandTransfersServiceConversationStatePG(t *testing.T) {
 	}
 	if oldLive || !newLive {
 		t.Fatalf("/clear did not migrate session_living: oldLive=%v newLive=%v", oldLive, newLive)
+	}
+}
+
+func TestResetAndRestartPreparationMutuallyRefuseAndRespectPauseMuPG(t *testing.T) {
+	srv, _, dir := restartServer(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	row := restartSession{
+		LiveSession: host.LiveSession{
+			Name:      "aacpanel-2",
+			SessionID: switchSID,
+			CWD:       dir,
+			Agent:     schema.AgentClaude,
+			Transport: "stream",
+			StartedAt: now.Add(-time.Minute).Format(time.RFC3339Nano),
+		},
+		Status: "idle",
+	}
+	restartSnapshot(t, srv, row, now)
+
+	postAction := func(kind action.Kind, params map[string]any) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{"kind": string(kind), "target": "aacpanel-2", "params": params})
+		req := httptest.NewRequest(http.MethodPost, "/api/actions", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		srv.apiRunAction(false).ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Holding pauseMu blocks prepareSession for session.reset until released,
+	// preventing an automatic cap restart in restartOnce from racing with it.
+	srv.pauseMu.Lock()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- postAction(action.SessionReset, map[string]any{})
+	}()
+	select {
+	case rec := <-done:
+		srv.pauseMu.Unlock()
+		t.Fatalf("prepareSession ran while pauseMu was held: status=%d body=%s", rec.Code, rec.Body.String())
+	case <-time.After(150 * time.Millisecond):
+	}
+	srv.pauseMu.Unlock()
+	rec := <-done
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST session.reset after pauseMu release = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. While a reset is pending, prepared restart is refused and finish stays "reset".
+	if rec := postAction(action.SessionRestart, map[string]any{"prepare": true}); rec.Code == http.StatusOK {
+		t.Fatalf("restart preparation succeeded while reset was pending: %s", rec.Body.String())
+	}
+	cycles, err := srv.db.RestartCycles(t.Context())
+	if err != nil || len(cycles) != 1 || cycles[0].Finish != store.PrepareReset || cycles[0].Done {
+		t.Fatalf("cycle after refused restart = %+v %v", cycles, err)
+	}
+
+	// 3. Reverse direction: when a prepared restart is pending, reset preparation is refused.
+	cycles[0].Done = true
+	if err := srv.db.KeepRestartCycle(t.Context(), cycles[0]); err != nil {
+		t.Fatal(err)
+	}
+	if rec := postAction(action.SessionRestart, map[string]any{"prepare": true}); rec.Code != http.StatusOK {
+		t.Fatalf("POST session.restart prepare = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := postAction(action.SessionReset, map[string]any{}); rec.Code == http.StatusOK {
+		t.Fatalf("reset preparation succeeded while restart was pending: %s", rec.Body.String())
+	}
+	cycles, err = srv.db.RestartCycles(t.Context())
+	if err != nil || len(cycles) != 1 || cycles[0].Finish != store.PrepareRestart || cycles[0].Done {
+		t.Fatalf("cycle after refused reset = %+v %v", cycles, err)
 	}
 }

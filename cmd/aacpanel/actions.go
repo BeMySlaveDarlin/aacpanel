@@ -21,6 +21,7 @@ import (
 	"aacpanel/internal/session"
 	"aacpanel/internal/sessionintent"
 	"aacpanel/internal/store"
+	"aacpanel/internal/taskreg"
 )
 
 func (s *Server) apiActions(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +153,8 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			return
 		}
 	}
-	if body.Kind == string(action.SessionRestart) || body.Kind == string(action.SessionReset) {
+	clearCmd := body.Kind == string(action.SessionCommand) && body.Params["command"] == "clear"
+	if body.Kind == string(action.SessionRestart) || body.Kind == string(action.SessionReset) || clearCmd {
 		s.pauseMu.Lock()
 		defer s.pauseMu.Unlock()
 	}
@@ -1933,7 +1935,7 @@ func (s *Server) restartWithHandoff(ctx context.Context, live host.LiveSession, 
 	if err != nil {
 		return nil, err
 	}
-	values["intent"] = fmt.Sprintf("Continue from the handoff “%s”: read it with handoff_read key=%s, then take its next step.", handoff.Title, handoff.Key)
+	values["intent"] = taskreg.HandoffIntent(handoff.Title, handoff.Key)
 	return json.Marshal(values)
 }
 

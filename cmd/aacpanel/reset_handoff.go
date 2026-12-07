@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -27,7 +26,7 @@ type ResetContextInput struct {
 }
 
 func formatResetHandoff(h taskreg.Handoff) string {
-	return fmt.Sprintf("Continue from the handoff “%s”: read it with handoff_read key=%s, then take its next step.", h.Title, h.Key)
+	return taskreg.HandoffIntent(h.Title, h.Key)
 }
 
 // composeResetMessage builds the first message delivered to a fresh context
