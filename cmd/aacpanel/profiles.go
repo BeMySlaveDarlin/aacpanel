@@ -1143,11 +1143,15 @@ func (ids contourIDs) of(dir string) int {
 // carries: the screens count the sessions of an account and find its limits
 // by it, and the path itself leaves with the contour's.
 func putAccount(row map[string]json.RawMessage, ids contourIDs) {
-	var dir string
+	var dir, agent string
 	if json.Unmarshal(row["configDir"], &dir) != nil {
 		return
 	}
-	if id := ids.accountOf(dir); id != 0 {
+	_ = json.Unmarshal(row["agent"], &agent)
+	if agent == "" {
+		agent = schema.AgentClaude
+	}
+	if id := ids.accountOfFor(dir, agent); id != 0 {
 		row["accountId"] = json.RawMessage(strconv.Itoa(id))
 	}
 }
@@ -1160,6 +1164,16 @@ func (ids contourIDs) accountOf(dir string) int {
 		return 0
 	}
 	return ids.byAccount[accountName{contour, agent, name}]
+}
+
+// accountOfFor is accountOf restricted to one agent so a session whose
+// fallback configDir names another agent's home is never billed to it.
+func (ids contourIDs) accountOfFor(dir, agent string) int {
+	contour, got, name, ok := contourhome.Parse(dir)
+	if !ok || got != agent {
+		return 0
+	}
+	return ids.byAccount[accountName{contour, got, name}]
 }
 
 func putContour(row map[string]json.RawMessage, ids contourIDs) {

@@ -8,11 +8,14 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"aacpanel/internal/schema"
 )
 
 // UsageSession is a directory row: whose session it is, where it ran and when.
 type UsageSession struct {
 	SessionID string
+	Agent     string
 	Contour   string
 	CWD       string
 	Checkout  string
@@ -251,18 +254,23 @@ func queueUsageClear(batch *pgx.Batch, f UsageFile, rows []UsageRow, events []Us
 }
 
 func queueUsageSession(batch *pgx.Batch, s UsageSession) {
+	agent := s.Agent
+	if agent == "" {
+		agent = schema.AgentClaude
+	}
 	batch.Queue(`
-		INSERT INTO usage_sessions (session_id, contour, cwd, checkout, git_branch, version, started_at, ended_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO usage_sessions (session_id, contour, agent, cwd, checkout, git_branch, version, started_at, ended_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (session_id) DO UPDATE SET
 			contour = excluded.contour,
+			agent = excluded.agent,
 			cwd = coalesce(nullif(excluded.cwd, ''), usage_sessions.cwd),
 			checkout = coalesce(nullif(excluded.checkout, ''), usage_sessions.checkout),
 			git_branch = coalesce(nullif(excluded.git_branch, ''), usage_sessions.git_branch),
 			version = coalesce(nullif(excluded.version, ''), usage_sessions.version),
 			started_at = least(usage_sessions.started_at, excluded.started_at),
 			ended_at = greatest(usage_sessions.ended_at, excluded.ended_at)`,
-		s.SessionID, s.Contour, s.CWD, s.Checkout, s.GitBranch, s.Version,
+		s.SessionID, s.Contour, agent, s.CWD, s.Checkout, s.GitBranch, s.Version,
 		nullTime(s.StartedAt), nullTime(s.EndedAt))
 }
 

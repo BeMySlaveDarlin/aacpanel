@@ -40,7 +40,7 @@ def apply(db, parsed, rewrite):
 def replay(path, cut, tmpdir):
     """Returns the batches that differ for one file and one cut, or an empty list."""
     full = parse_file(path)
-    tmp = os.path.join(tmpdir, "cut.jsonl")
+    tmp = os.path.join(tmpdir, os.path.basename(path))
     with open(path, "rb") as src, open(tmp, "wb") as dst:
         dst.write(src.read(cut))
     before = parse_file(tmp)

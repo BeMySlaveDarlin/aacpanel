@@ -2,6 +2,7 @@
 import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
+import { shownName } from "../../agent.js";
 import { pct, tokens } from "../../format.js";
 import * as usage from "../../data/usage.js";
 import { Layer, Trail } from "./layer.js";
@@ -21,7 +22,7 @@ const LEVEL_NAMES = {
 };
 
 // UsageLayer is the common entry: the view decides what to show.
-export function UsageLayer({ view, onClose }) {
+export function UsageLayer({ view, snapshot, onClose }) {
     const [period, setPeriod] = useState(view.period || "30d");
     const chips = view.pinned ? html`<span class="upinned">${view.pinned}</span>` : html`
         <span class="uchips">
@@ -38,10 +39,10 @@ export function UsageLayer({ view, onClose }) {
 
     if (view.kind === "tools") return html`<${ToolsLayer} period=${period} account=${view.account} chips=${chips} onClose=${onClose} />`;
     if (view.kind === "models") return html`<${ModelsLayer} period=${period} account=${view.account} chips=${chips} onClose=${onClose} />`;
-    return html`<${BreakdownLayer} view=${view} period=${period} chips=${chips} onClose=${onClose} />`;
+    return html`<${BreakdownLayer} view=${view} period=${period} sessions=${(snapshot && snapshot.sessions) || []} chips=${chips} onClose=${onClose} />`;
 }
 
-function BreakdownLayer({ view, period, chips, onClose }) {
+function BreakdownLayer({ view, period, sessions, chips, onClose }) {
     const [trail, setTrail] = useState(view.trail);
     const step = trail[trail.length - 1];
     const filter = { ...step.filter, period };
@@ -91,7 +92,7 @@ function BreakdownLayer({ view, period, chips, onClose }) {
                                             onClick=${down ? () => dive(row) : null}
                                         >
                                             <td>
-                                                <span class="usrname" title=${row.label}>${nameOf(row, step.by)}</span>
+                                                <span class="usrname" title=${row.label}>${nameOf(row, step.by, sessions)}</span>
                                                 ${row.contour && html`<span class="usrsub">${row.contour}</span>`}
                                                 ${step.by === usage.BY_SESSION && html`<span class="usrsub">${String(row.key).slice(0, 8)}</span>`}
                                             </td>
@@ -146,8 +147,13 @@ export function nextStep(step, row) {
     }
 }
 
-function nameOf(row, by) {
+function nameOf(row, by, sessions) {
     if (row.outside && by !== usage.BY_CWD) return "outside the map";
+    if (by === usage.BY_SESSION) {
+        const live = (sessions || []).find((s) => s.sessionId === row.key);
+        if (live) return shownName(live);
+        if (row.name) return row.name;
+    }
     return row.label || row.key || "—";
 }
 

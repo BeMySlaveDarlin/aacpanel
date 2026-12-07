@@ -458,7 +458,7 @@ def working_of(path):
 
 
 def account_home(config_dir):
-    """Returns the home of the claude account a config directory leads to, or the directory as it is.
+    """Returns the home of the account a config directory leads to, or the directory as it is.
 
     The old place of a home moved into a working contour is a link to the
     home of its account, and a session started there runs on that account:
@@ -470,7 +470,8 @@ def account_home(config_dir):
         return config_dir
     base = os.path.join(paths.root(), CONTOURS)
     parts = os.path.relpath(os.path.realpath(config_dir), os.path.realpath(base)).split(os.sep)
-    if len(parts) != 4 or parts[1:3] != ["claude", "accounts"] or not plain(parts[0]) or not plain(parts[3]):
+    if (len(parts) != 4 or parts[1] not in ACCOUNT_AGENTS or parts[2] != "accounts"
+            or not plain(parts[0]) or not plain(parts[3])):
         return config_dir
     return os.path.join(base, *parts)
 
@@ -515,6 +516,27 @@ def walked(name):
             continue
         seen.add(real)
         out.append((contour, d, path))
+    return out
+
+
+def codex_walked(name):
+    """Returns the named directory of every codex home as triples of contour, home and path, each directory once.
+
+    The accounts of a working contour share their sessions directory through
+    links to shared/sessions: walked through each account, one rollout would
+    be seen once an account, under as many paths. A directory is told by its
+    real path, and the first home leading to it keeps it.
+    """
+    out, seen = [], set()
+    for contour, d in codex_homes():
+        if not os.path.isdir(d):
+            continue
+        path = os.path.join(d, name)
+        real = os.path.realpath(path)
+        if real in seen:
+            continue
+        seen.add(real)
+        out.append((working_of(d) or contour, d, path))
     return out
 
 
