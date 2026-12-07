@@ -524,9 +524,13 @@ func TestPassOwnersTransfersAgyChildrenAcrossRestarts(t *testing.T) {
 	if !landedOnNew {
 		t.Fatalf("report did not land on new codex parent %s", newID)
 	}
+	// The old thread may already be gone from the daemon's list when the close
+	// is asked: then the caller is refused as not live before ownership is
+	// read. Either refusal keeps the child; the transfer itself is held by
+	// OwnerOf above and by the new parent's close below.
 	if _, err := ce.Execute(t.Context(), action.Request{
 		ID: "cl-old", Kind: action.SessionClose, Target: "gem-child", Caller: oldID,
-	}); err == nil || !strings.Contains(err.Error(), "not opened") {
+	}); err == nil || !(strings.Contains(err.Error(), "not opened") || strings.Contains(err.Error(), "is not live")) {
 		t.Fatalf("old codex parent closed transferred child: %v", err)
 	}
 	if _, err := ce.Execute(t.Context(), action.Request{
