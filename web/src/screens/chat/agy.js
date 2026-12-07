@@ -12,7 +12,8 @@ import { Icon } from "../../ui/icons.js";
 import { useAction } from "../../actions/gate.js";
 import { AGY_CLOSE, AGY_NOTE, AGY_RESTART, AGY_STOP, agyRestartWhy, noTurn } from "../../agent.js";
 import { Conversation } from "./conversation.js";
-import { AgyCommandsPane, AgySheets, AgyStrip, useAgyCatalog, useAgyCommands, useAgyPick } from "./agypick.js";
+import { useCatalog } from "./catalog.js";
+import { AgyCommandsPane, AgySheets, AgyStrip, useAgyCommands, useAgyPick } from "./agypick.js";
 import { LOOK_NAMES } from "./look.js";
 import { AgentsChip, HeldChip } from "./work.js";
 import { McpSheet } from "./mcp.js";
@@ -49,7 +50,7 @@ export function AgyChat(props) {
     const term = useTermAvailable();
     const run = useAction();
     const [open, setOpen] = useState("");
-    const catalog = useAgyCatalog(name, open);
+    const catalog = useCatalog(name, open);
     const commands = useAgyCommands(name, open === "commands");
     const pick = useAgyPick(name, live, catalog);
     const canCompact = knows(exec, "session.command");

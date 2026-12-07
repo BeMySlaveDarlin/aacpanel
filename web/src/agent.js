@@ -56,13 +56,15 @@ export function isAgy(s) {
 }
 
 // agentKey and agentName say who runs a live session: the key its word is
-// painted by, and the word that opens the line of its model.
+// painted by, and the word that opens the line of its model. agentName also
+// accepts a bare agent id ("claude", "codex", "agy").
 export function agentKey(s) {
     return isCodex(s) ? "codex" : isAgy(s) ? "agy" : "claude";
 }
 
 export function agentName(s) {
-    return isCodex(s) ? "Codex" : isAgy(s) ? "Gemini" : "Claude";
+    const id = typeof s === "string" ? s : s && s.agent;
+    return id === "codex" ? "Codex" : id === "agy" ? "Gemini" : "Claude";
 }
 
 // shownName is the name a person reads for a live session. A codex thread

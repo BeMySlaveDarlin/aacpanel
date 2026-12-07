@@ -12,6 +12,7 @@ import { knows, whyNot } from "../../exec.js";
 import { Icon } from "../../ui/icons.js";
 import { Sheet } from "../../ui/sheet.js";
 import { useToast } from "../../ui/toasts.js";
+import { activeModelOf, catalogNote, levelsOf, modelsOf } from "./catalog.js";
 import { EffortScale, effortName, PickRow } from "./picker.js";
 
 // The four permission modes a Gemini session takes, aligned with the panel's
@@ -51,28 +52,6 @@ export function agyModeOf(mode) {
     const preset = AGY_MODES.find((m) => m.value === normalized) || null;
     if (preset) return { preset, value: preset.value, word: preset.name, short: preset.short };
     return { preset: null, value: "", word: mode || "Mode", short: mode || "Mode" };
-}
-
-function modelsOf(catalog) {
-    return (catalog && catalog.state === "ok" && catalog.models) || [];
-}
-
-function activeModelOf(catalog, model) {
-    return modelsOf(catalog).find((m) => m.model === model) || null;
-}
-
-// levelsOf returns the thinking levels the model supports; an empty array means
-// the model exposes no thought_level option (such as Orchestrator), so the
-// effort scale is hidden rather than disabled.
-function levelsOf(catalog, model) {
-    const found = activeModelOf(catalog, model);
-    return found && Array.isArray(found.efforts) ? found.efforts : [];
-}
-
-function catalogNote(catalog) {
-    if (!catalog) return "asking Gemini for its models…";
-    if (catalog.state === "ok") return modelsOf(catalog).length ? "" : "Gemini lists no models";
-    return `the models of Gemini were not read: ${catalog.reason || "the panel did not answer"}`;
 }
 
 // commandsList merges /compact with the slash commands the session advertised,
@@ -220,7 +199,7 @@ export function AgyStrip({ wide, exec, now, open, onOpen, onCompact, onCommand, 
             ${menu === "think" && html`
                 <div class="pkmenu left cxmenu agymenu" role="menu" aria-label="Gemini model and effort">
                     <div class="pkmenuhead">Model<span class="cxwhen">from the next message</span></div>
-                    ${catalogNote(catalog) && html`<p class="pknote cxnote">${catalogNote(catalog)}</p>`}
+                    ${catalogNote(catalog, "Gemini") && html`<p class="pknote cxnote">${catalogNote(catalog, "Gemini")}</p>`}
                     ${models.map((m, i) => html`
                         <${PickRow} key=${m.model} on=${m.model === now.model} name=${m.name || m.model} number=${i + 1}
                                 onPick=${() => choose({ model: m.model }, `Model: ${m.name || m.model}`)} />
@@ -309,7 +288,7 @@ export function AgySheets({ wide, exec, open, onClose, onCompact, onCommand, now
                         <span class="ssub">From the next message</span>
                     </div>
                 </div>
-                ${catalogNote(catalog) && html`<p class="hint pknote">${catalogNote(catalog)}</p>`}
+                ${catalogNote(catalog, "Gemini") && html`<p class="hint pknote">${catalogNote(catalog, "Gemini")}</p>`}
                 ${models.length > 0 && html`
                     <div class="pklist">
                         ${models.map((m) => html`
@@ -347,49 +326,6 @@ export function AgySheets({ wide, exec, open, onClose, onCompact, onCommand, now
             `}
         <//>
     `;
-}
-
-// useAgyCatalog fetches /api/session/models lazily whenever the model picker
-// opens, guarding empty slices omitted by Go JSON encoding.
-export function useAgyCatalog(name, open) {
-    const [got, setGot] = useState(null);
-    const wanted = open === "think";
-    useEffect(() => { setGot(null); }, [name]);
-    useEffect(() => {
-        if (!wanted || !name) return undefined;
-        let alive = true;
-        (async () => {
-            let body;
-            try {
-                const r = await fetch(`/api/session/models?name=${encodeURIComponent(name)}`, { credentials: "same-origin" });
-                body = r.ok ? await r.json() : { state: "unknown", reason: `the server answered ${r.status}` };
-            } catch {
-                body = { state: "unknown", reason: "the network is unavailable" };
-            }
-            if (alive) setGot(catalogOf(body));
-        })();
-        return () => { alive = false; };
-    }, [name, wanted]);
-    return got;
-}
-
-function catalogOf(body) {
-    if (!body || body.state !== "ok" || !body.session) {
-        return { state: "unknown", reason: (body && body.reason) || "the panel did not answer" };
-    }
-    const list = Array.isArray(body.session.list) ? body.session.list : [];
-    return {
-        state: "ok",
-        picked: body.session.picked || "",
-        effort: body.session.effort || "",
-        mode: body.session.mode || "",
-        models: list.map((m) => ({
-            model: m.value,
-            name: m.name || m.value,
-            efforts: Array.isArray(m.efforts) ? m.efforts : [],
-            effort: m.effort || "",
-        })),
-    };
 }
 
 // useAgyCommands fetches /api/session/commands lazily when the commands menu or

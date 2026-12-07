@@ -1,6 +1,6 @@
 // Registry of state-changing actions: what to tell the person before it happens.
 
-import { AGY_RESTART, CODEX_RESTART, isAgy, isCodex } from "../agent.js";
+import { AGY_RESTART, CODEX_RESTART, agentName, isAgy, isCodex } from "../agent.js";
 import { stopsOf } from "../screens/chat/head.js";
 import { openedBy } from "../screens/sessions/kin.js";
 
@@ -122,7 +122,7 @@ function accountChoice(found, agent) {
     const options = accounts.map((a) => ({ value: a.name, label: a.name, mark: a === bound ? "bound" : "" }));
     return {
         param: "account",
-        label: `${agent === "agy" ? "gemini" : agent} account to start on`,
+        label: `${agentName(agent).toLowerCase()} account to start on`,
         when: { param: "agent", value: agent },
         value: bound ? bound.name : CONTOUR,
         options: bound ? options : [{ value: CONTOUR, label: "contour home", mark: "map" }, ...options],

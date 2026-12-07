@@ -17,6 +17,7 @@ import { Icon } from "../../ui/icons.js";
 import { Sheet } from "../../ui/sheet.js";
 import { useToast } from "../../ui/toasts.js";
 import { shortPath } from "./head.js";
+import { catalogNote, levelsOf, modelsOf } from "./catalog.js";
 import { EffortScale, effortName, PickRow } from "./picker.js";
 import { GoalPane, RenamePane, ReviewPane, ThreadMenu, ThreadPane } from "./codexthread.js";
 
@@ -92,22 +93,6 @@ export function useCodexPick(name, live, catalog) {
         return result;
     };
     return { now, set };
-}
-
-function modelsOf(catalog) {
-    return (catalog && catalog.state === "ok" && catalog.models) || [];
-}
-
-// levelsOf names the efforts the model takes, as the catalogue lists them.
-function levelsOf(catalog, model) {
-    const found = modelsOf(catalog).find((m) => m.model === model);
-    return found ? found.efforts || [] : [];
-}
-
-function catalogNote(catalog) {
-    if (!catalog) return "asking codex for its models…";
-    if (catalog.state === "ok") return modelsOf(catalog).length ? "" : "codex lists no models";
-    return `the models of codex were not read: ${catalog.reason || "the panel did not answer"}`;
 }
 
 // ThinkWord is how the thread thinks, in the band: the model and the effort.
@@ -191,7 +176,7 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
             ${menu === "think" && html`
                 <div class="pkmenu left cxmenu" role="menu" aria-label="how codex thinks">
                     <div class="pkmenuhead">How codex thinks<span class="cxwhen">from the next message</span></div>
-                    ${catalogNote(catalog) && html`<p class="pknote cxnote">${catalogNote(catalog)}</p>`}
+                    ${catalogNote(catalog, "codex") && html`<p class="pknote cxnote">${catalogNote(catalog, "codex")}</p>`}
                     ${models.map((m, i) => html`
                         <${PickRow} key=${m.model} on=${m.model === now.model} name=${m.name || m.model} number=${i + 1}
                                 onPick=${() => choose({ model: m.model }, `Model: ${m.name || m.model}`)} />
@@ -225,7 +210,7 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
 function Effort({ catalog, now, set }) {
     const levels = levelsOf(catalog, now.model);
     if (!levels.length) {
-        const note = catalogNote(catalog) || `codex lists no efforts for ${now.model || "this model"}`;
+        const note = catalogNote(catalog, "codex") || `codex lists no efforts for ${now.model || "this model"}`;
         return html`<p class="pknote cxnote">${note}</p>`;
     }
     return html`<${EffortScale} levels=${levels} value=${now.effort} ultra=${false}
@@ -267,7 +252,7 @@ export function CodexSheets({ wide, name, live, exec, pct, open, onOpen, onClose
                     </div>
                 </div>
                 <div class="pkgroup">Model</div>
-                ${catalogNote(catalog) && html`<p class="hint pknote">${catalogNote(catalog)}</p>`}
+                ${catalogNote(catalog, "codex") && html`<p class="hint pknote">${catalogNote(catalog, "codex")}</p>`}
                 ${modelsOf(catalog).length > 0 && html`
                     <div class="pklist">
                         ${modelsOf(catalog).map((m) => html`
@@ -305,40 +290,4 @@ export function CodexSheets({ wide, name, live, exec, pct, open, onOpen, onClose
             `}
         <//>
     `;
-}
-
-// useCatalog asks for what the thread can be switched to each time the list of
-// how it thinks opens: the catalogue of the daemon of its own contour, which
-// updates codex apart from the others. Nothing is asked while the list is
-// shut, and another thread starts with nothing.
-export function useCatalog(name, open) {
-    const [got, setGot] = useState(null);
-    const wanted = open === "think";
-    useEffect(() => { setGot(null); }, [name]);
-    useEffect(() => {
-        if (!wanted || !name) return undefined;
-        let alive = true;
-        (async () => {
-            let body;
-            try {
-                const r = await fetch(`/api/session/models?name=${encodeURIComponent(name)}`, { credentials: "same-origin" });
-                body = r.ok ? await r.json() : { state: "unknown", reason: `the server answered ${r.status}` };
-            } catch {
-                body = { state: "unknown", reason: "the network is unavailable" };
-            }
-            if (alive) setGot(catalogOf(body));
-        })();
-        return () => { alive = false; };
-    }, [name, wanted]);
-    return got;
-}
-
-// catalogOf reads the models of a session's answer in the shape the lists
-// draw from: the name codex takes, the one a person reads, the efforts.
-function catalogOf(body) {
-    if (!body || body.state !== "ok" || !body.session) {
-        return { state: "unknown", reason: (body && body.reason) || "the panel did not answer" };
-    }
-    const list = body.session.list || [];
-    return { state: "ok", models: list.map((m) => ({ model: m.value, name: m.name || m.value, efforts: m.efforts || [], effort: m.effort || "" })) };
 }
