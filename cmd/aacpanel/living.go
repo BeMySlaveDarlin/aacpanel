@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/host"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
@@ -19,6 +20,7 @@ type livingRow struct {
 	host.LiveSession
 	Profile       string          `json:"profile"`
 	ConfigDir     string          `json:"configDir"`
+	CodexHome     string          `json:"codexHome"`
 	Pause         *pauseAlarm     `json:"pauseAlarm"`
 	Status        string          `json:"status,omitempty"`
 	StatusAt      int64           `json:"statusUpdatedAt,omitempty"`
@@ -27,16 +29,22 @@ type livingRow struct {
 	Work          json.RawMessage `json:"work,omitempty"`
 }
 
+type accountRun struct {
+	SessionID string `json:"sessionId"`
+	ConfigDir string `json:"configDir"`
+}
+
 type livingSnapshot struct {
-	BootID   string      `json:"bootId"`
-	At       int64       `json:"sessionsAt"`
-	Notes    []string    `json:"sessionNotes"`
-	Sessions []livingRow `json:"sessions"`
+	BootID      string       `json:"bootId"`
+	At          int64        `json:"sessionsAt"`
+	Notes       []string     `json:"sessionNotes"`
+	Sessions    []livingRow  `json:"sessions"`
+	AccountRuns []accountRun `json:"accountRuns,omitempty"`
 }
 
 func (s *Server) livingSnapshot(now time.Time) (livingSnapshot, error) {
 	var snap livingSnapshot
-	raw, err := s.host.JSON()
+	raw, err := s.host.Raw()
 	if err != nil {
 		return snap, err
 	}
@@ -48,6 +56,21 @@ func (s *Server) livingSnapshot(now time.Time) (livingSnapshot, error) {
 		return snap, fmt.Errorf("a complete fresh host census with its boot identity is not available")
 	}
 	return snap, nil
+}
+
+// codexShownName returns the name a codex thread reads by across the panel,
+// matching shownName in web/src/agent.js: the title the panel gave the thread,
+// else the project's session name, else the internal codex-<tail> address.
+func codexShownName(title string, found mapProject, inMap bool, fallback string) string {
+	if title != "" {
+		return title
+	}
+	if inMap {
+		if name := sessionNameOf(found.project); name != "" {
+			return name
+		}
+	}
+	return fallback
 }
 
 func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
@@ -82,8 +105,19 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 		if agent == schema.AgentAgy && row.AgyHome != "" {
 			ranOn = row.AgyHome
 		}
-		if id := ids.accountOf(ranOn); id != 0 {
-			onAccounts = append(onAccounts, store.AccountSeen{Conversation: row.SessionID, Session: row.Name, AccountID: id})
+		accountDir := ranOn
+		if agent == schema.AgentCodex && row.CodexHome != "" {
+			if _, parsedAgent, _, ok := contourhome.Parse(row.CodexHome); ok && parsedAgent == schema.AgentCodex {
+				accountDir = row.CodexHome
+			}
+		}
+		found, inMap := projectAt(profiles, row.CWD, s.worktrees(), s.db.ProjectRoots())
+		if id := ids.accountOfFor(accountDir, agent); id != 0 {
+			spanSession := row.Name
+			if agent == schema.AgentCodex {
+				spanSession = codexShownName(row.Title, found, inMap, row.Name)
+			}
+			onAccounts = append(onAccounts, store.AccountSeen{Conversation: row.SessionID, Session: spanSession, AccountID: id})
 		}
 		item := store.LivingSession{Conversation: row.SessionID, Session: row.Name, CWD: row.CWD, Contour: row.Profile,
 			ConfigDir: ranOn, Transport: row.Transport, Agent: agent, Outside: row.Outside}
@@ -97,7 +131,7 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 				return err
 			}
 		}
-		if found, ok := projectAt(profiles, row.CWD, s.worktrees(), s.db.ProjectRoots()); ok {
+		if inMap {
 			item.ProjectID, item.Project = found.project.ID, found.project.Name
 			item.ConfigDir = keptOnFor(item.Agent, ranOn, found.profile)
 			// A thread of codex keeps the contour its codex home is named by:
@@ -107,6 +141,14 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 			}
 		}
 		live = append(live, item)
+	}
+	for _, run := range snap.AccountRuns {
+		if run.SessionID == "" {
+			continue
+		}
+		if id := ids.accountOfFor(run.ConfigDir, schema.AgentCodex); id != 0 {
+			onAccounts = append(onAccounts, store.AccountSeen{Conversation: run.SessionID, Session: "", AccountID: id})
+		}
 	}
 	at := time.Unix(snap.At, 0)
 	liveIDs := make(map[string]bool, len(snap.Sessions))

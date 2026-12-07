@@ -213,3 +213,25 @@ func TestBrokenFileStillGetsAScanPoint(t *testing.T) {
 		t.Errorf("the scan point is %+v, expected it without a session", got.Scan)
 	}
 }
+
+func TestCodexAgentReachesTheStore(t *testing.T) {
+	f := File{Path: "/cx/2026/10/09/rollout-2026-10-09-child.jsonl", Contour: "work", Inode: 9, Size: 100, Head: head("cx")}
+	got, err := toStore(Result{
+		Path: f.Path,
+		Session: Session{
+			SessionID: "parent-thread",
+			Agent:     "codex",
+			Contour:   "work",
+			Agents:    []string{"child-thread"},
+		},
+	}, f, 0)
+	if err != nil {
+		t.Fatalf("the conversion: %v", err)
+	}
+	if got.Session.Agent != "codex" {
+		t.Errorf("session agent = %q, want codex", got.Session.Agent)
+	}
+	if len(got.Agents) != 1 || got.Agents[0] != "child-thread" {
+		t.Errorf("agents = %v, want [child-thread]", got.Agents)
+	}
+}

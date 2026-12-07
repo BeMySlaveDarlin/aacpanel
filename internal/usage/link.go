@@ -113,6 +113,7 @@ type Idle struct {
 // main checkout of the git worktree the session ran in, empty anywhere else.
 type Session struct {
 	SessionID string   `json:"sessionId"`
+	Agent     string   `json:"agent,omitempty"`
 	Contour   string   `json:"contour"`
 	CWD       string   `json:"cwd"`
 	Checkout  string   `json:"checkout"`

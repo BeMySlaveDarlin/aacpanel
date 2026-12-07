@@ -92,8 +92,8 @@ func (r Request) Validate() error {
 	if r.AutoRestart && ((r.Kind != SessionRestart && r.Kind != SessionReset) || r.Resume != "" || !safeUUID(r.Conversation)) {
 		return badRequest("an automatic restart needs its conversation and starts with an empty context")
 	}
-	if r.Anyway && !r.AutoRestart {
-		return badRequest("only an automatic restart can end unfinished work after its reminder")
+	if r.Anyway && !r.AutoRestart && r.Kind != SessionConvert {
+		return badRequest("only an automatic restart or conversion can end unfinished work after its reminder")
 	}
 	if r.Move != nil && r.Kind != ProjectMove {
 		return badRequest("only a project move carries a move specification")
@@ -194,13 +194,17 @@ func (r Request) Validate() error {
 		return badRequest("the target is longer than %d characters", targetLimit)
 	}
 	switch {
-	case r.Kind == SessionFreeze || r.Kind == SessionThaw:
+	case r.Kind == SessionFreeze || r.Kind == SessionThaw || r.Kind == SessionConvert:
 		if !safeUUID(r.Conversation) {
 			return badRequest("action %s needs the conversation the session must still run", r.Kind)
 		}
 	case r.Kind == SessionReset && r.Conversation != "":
 		if !safeUUID(r.Conversation) {
 			return badRequest("the conversation id does not look like a uuid")
+		}
+	case r.Kind == SessionKill && r.Conversation != "":
+		if !safeUUID(r.Conversation) {
+			return badRequest("action %s conversation id does not look like a uuid", r.Kind)
 		}
 	case r.Kind == CodexUpdate || r.Kind == ClaudeUpdate:
 		if r.Target != "host" {
@@ -564,8 +568,11 @@ func (r Request) Validate() error {
 	if r.Kind == SessionBGAdopt && r.Project == nil {
 		return badRequest("a background adoption needs its mapped project")
 	}
+	if r.Kind == SessionConvert && r.Project == nil {
+		return badRequest("a session conversion needs its mapped project")
+	}
 	if r.Project != nil {
-		if r.Kind != SessionOpen && r.Kind != SessionResume && r.Kind != SessionSwitch && r.Kind != SessionRestart && r.Kind != SessionReset && r.Kind != SessionBGAdopt && r.Kind != TaskSummary {
+		if r.Kind != SessionOpen && r.Kind != SessionResume && r.Kind != SessionSwitch && r.Kind != SessionRestart && r.Kind != SessionReset && r.Kind != SessionConvert && r.Kind != SessionBGAdopt && r.Kind != TaskSummary {
 			return badRequest("action %s takes no project", r.Kind)
 		}
 		if err := r.Project.validate(); err != nil {

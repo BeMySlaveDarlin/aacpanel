@@ -1,6 +1,6 @@
 import { Icon } from "../../ui/icons.js";
 import { knows, whyNot } from "../../exec.js";
-import { hostLabel } from "../../actions/registry.js";
+import { convertTargets, hostLabel } from "../../actions/registry.js";
 import { AGY_STOP, CODEX_STOP, isAgy, isCodex, noTurn } from "../../agent.js";
 import { closeSession, resetSession, restartSession } from "../sessions/controls.js";
 import { openedBy } from "../sessions/kin.js";
@@ -80,8 +80,12 @@ export function sessionSectors({ name, live, exec, snapshot, cwd, run, toast, on
         tools.parent, tools.detach, tools.id, tools.resume].filter(Boolean);
 }
 
-export function sessionEndSectors({ name, live, exec, run, ends }) {
+const AGENT_ICONS = { claude: Icon.claude, codex: Icon.openai, agy: Icon.gemini };
+
+export function sessionEndSectors({ name, live, exec, snapshot = null, run, ends }) {
     const turn = isCodex(live) || isAgy(live) ? noTurn(live) : live.status === "busy" ? "" : "No turn is running";
+    const convertHostOff = knows(exec, "session.convert") ? "" : whyNot(exec, "session.convert");
+    const convertInfo = convertTargets(live, snapshot, convertHostOff);
     return {
         close: { key: "close", icon: Icon.close, word: "Close", title: "Close the session", note: ends.closeNote,
             off: ends.closeWhy, danger: true, pick: () => closeSession(run, { ...live, session: name }) },
@@ -89,6 +93,18 @@ export function sessionEndSectors({ name, live, exec, run, ends }) {
             off: ends.resetWhy, pick: () => resetSession(run, { ...live, session: name }) },
         restart: { key: "restart", icon: Icon.refresh, word: "Restart", title: "Restart the session", note: ends.restartNote,
             off: ends.restartWhy, pick: () => restartSession(run, { ...live, session: name }) },
+        convert: { key: "convert", icon: Icon.refresh, word: "Convert", title: "Convert session",
+            note: "Save a handoff and switch this session to another agent",
+            off: convertInfo.why,
+            items: convertInfo.targets.map((t) => ({
+                key: `convert-${t.value}`,
+                icon: AGENT_ICONS[t.value] || Icon.refresh,
+                word: t.label,
+                title: `Convert to ${t.label}`,
+                note: `Save a handoff and switch to ${t.label}`,
+                off: t.off,
+                pick: () => run("session.convert", name, { agent: t.value }),
+            })) },
         stop: { key: "stop", icon: Icon.stopsquare, word: "Stop", title: "Stop the turn",
             note: isCodex(live) ? CODEX_STOP : isAgy(live) ? AGY_STOP : "breaks off the answer it is writing; the session stays",
             off: turn || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop")), short: turn ? "no turn" : "", danger: true,

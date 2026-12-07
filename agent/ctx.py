@@ -421,11 +421,14 @@ def _account(contour, home=None):
     carries that directory, and the service puts it on the contour the
     claude sessions of the same name are on. A home no claude account is
     named like has none, and lands where a session of no known contour does.
-    The home of an account of a working contour is said by its own path, as
-    a claude session on an account is: the service reads the contour off it.
+    The home of an account of a working contour (or a link to one) is said by
+    its own path, as a claude session on an account is: the service reads the
+    contour and account off it.
     """
-    if home and contours.working_contour(home):
-        return os.path.normpath(home)
+    if home:
+        resolved = contours.account_home(home)
+        if contours.working_contour(resolved):
+            return os.path.normpath(resolved)
     return dict(contours.profiles()).get(contour) if contour else None
 
 
@@ -1136,6 +1139,18 @@ def codex_own_rows(procs):
     return [codex_own_row(proc) for proc in procs if not proc.get("parent")]
 
 
+def codex_account_runs(procs):
+    """Returns live parent-driven codex runs on working contour account homes, for account spans."""
+    out = []
+    for proc in procs:
+        if not proc.get("parent") or not proc.get("thread"):
+            continue
+        home = contours.account_home(proc.get("home") or "")
+        if home and contours.working_contour(home):
+            out.append({"sessionId": proc["thread"], "configDir": os.path.normpath(home)})
+    return out
+
+
 # agy (Gemini) sessions: live sessions held by `-hold-agy` on ACP, panel-launched
 # interactive agy sessions in tmux (identified via /proc/<pid>/environ and
 # presence/<uuid>.lock without writing into the agy home), plus external agy
@@ -1662,4 +1677,5 @@ def sessions():
         rows.append(row)
     rows.sort(key=lambda r: -r["pct"])
     return {"sessions": rows, "notes": [], "codex": codex_own_rows(procs),
-            "agy": agy_own_rows(agy_procs, owners)}
+            "agy": agy_own_rows(agy_procs, owners),
+            "accountRuns": codex_account_runs(procs)}

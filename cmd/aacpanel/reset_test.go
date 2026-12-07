@@ -529,6 +529,126 @@ func TestResetAndRestartPreparationMutuallyRefuseAndBlockCapRestartRacePG(t *tes
 	}
 }
 
+func TestResetAndConvertPreparationMutuallyExclusivePG(t *testing.T) {
+	ctx := t.Context()
+	sc := newAgyScene(t)
+	if _, err := sc.srv.db.Bind(ctx, store.BindProject, sc.workProject, schema.AgentAgy, sc.workAgy1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.srv.db.UpdateProject(ctx, sc.workProject, store.ProjectEdit{Launch: json.RawMessage(`{"agent":"claude"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	row := restartSession{
+		LiveSession: host.LiveSession{
+			Name:           "work-app",
+			SessionID:      agyConvWork,
+			CWD:            sc.workDir,
+			Transport:      "stream",
+			HolderProtocol: stream.ResetSince,
+			StartedAt:      now.Add(-time.Minute).Format(time.RFC3339Nano),
+		},
+		Status: "idle",
+	}
+	restartSnapshot(t, sc.srv, row, now)
+
+	postAction := func(kind action.Kind, params map[string]any) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{"kind": string(kind), "target": "work-app", "params": params})
+		req := httptest.NewRequest(http.MethodPost, "/api/actions", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		sc.srv.apiRunAction(false).ServeHTTP(rec, req)
+		return rec
+	}
+
+	pool, err := sc.srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean := func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM session_converts WHERE conversation = $1`, agyConvWork)
+		_, _ = pool.Exec(bg, `DELETE FROM session_restarts WHERE conversation = $1`, agyConvWork)
+	}
+	clean()
+	t.Cleanup(clean)
+
+	cycleFor := func(conv string) store.RestartCycle {
+		t.Helper()
+		cycles, err := sc.srv.db.RestartCycles(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cycles {
+			if c.Conversation == conv {
+				return c
+			}
+		}
+		t.Fatalf("no restart cycle for %s in %+v", conv, cycles)
+		return store.RestartCycle{}
+	}
+
+	// 1. Convert active -> reset preparation refused, and BeginCapRestart cannot overwrite it.
+	if rec := postAction(action.SessionConvert, map[string]any{"agent": schema.AgentAgy}); rec.Code != http.StatusOK {
+		t.Fatalf("POST session.convert = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := postAction(action.SessionReset, map[string]any{}); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("POST session.reset while convert active = %d %q, want 500 from preparation refusal", rec.Code, rec.Body.String())
+	}
+	var resetErr string
+	if err := pool.QueryRow(ctx, `SELECT error FROM actions WHERE kind = $1 ORDER BY id DESC LIMIT 1`, string(action.SessionReset)).Scan(&resetErr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resetErr, "already preparing for another action") {
+		t.Fatalf("journaled reset error = %q, want already preparing for another action", resetErr)
+	}
+	started, err := sc.srv.db.BeginCapRestart(ctx, store.RestartCycle{
+		Conversation: agyConvWork,
+		Session:      "work-app",
+		CommandAt:    now.Add(time.Second),
+		Finish:       store.PrepareRestart,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started {
+		t.Fatal("BeginCapRestart overwrote an active convert cycle")
+	}
+	c := cycleFor(agyConvWork)
+	if c.Finish != store.PrepareConvert || c.Done {
+		t.Fatalf("cycle after refused reset and cap restart = %+v", c)
+	}
+	converts, err := sc.srv.db.ConvertTargets(ctx)
+	if err != nil || converts[agyConvWork].TargetAgent != schema.AgentAgy {
+		t.Fatalf("session_converts after refused reset = %+v %v", converts, err)
+	}
+
+	// 2. Finish convert, start reset -> convert preparation refused.
+	c.Done = true
+	if err := sc.srv.db.KeepRestartCycle(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.srv.db.ClearConvert(ctx, agyConvWork); err != nil {
+		t.Fatal(err)
+	}
+	if rec := postAction(action.SessionReset, map[string]any{}); rec.Code != http.StatusOK {
+		t.Fatalf("POST session.reset = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := postAction(action.SessionConvert, map[string]any{"agent": schema.AgentAgy}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already preparing for another action") {
+		t.Fatalf("POST session.convert while reset active = %d %q, want 409 for active preparation", rec.Code, rec.Body.String())
+	}
+	c = cycleFor(agyConvWork)
+	if c.Finish != store.PrepareReset || c.Done {
+		t.Fatalf("cycle after refused convert = %+v", c)
+	}
+	converts, err = sc.srv.db.ConvertTargets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := converts[agyConvWork]; exists {
+		t.Fatalf("refused convert left session_converts row for %s: %+v", agyConvWork, converts[agyConvWork])
+	}
+}
+
 func TestResetPreparationRefusesOldHolderProtocolBeforeSaveCyclePG(t *testing.T) {
 	cases := []struct {
 		name  string

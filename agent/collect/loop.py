@@ -49,7 +49,7 @@ def main():
     disk = projects.scan()
     disk_at = time.monotonic()
 
-    sess = {"at": 0, "sessions": [], "notes": []}
+    sess = {"at": 0, "sessions": [], "notes": [], "accountRuns": []}
     sess_lock = threading.Lock()
     publish = threading.Event()
     threading.Thread(target=sessions_worker, args=(sess, sess_lock, publish), daemon=True).start()
@@ -145,6 +145,7 @@ def main():
             "sessions": sess_snapshot["sessions"],
             "sessionNotes": sess_snapshot["notes"],
             "sessionsAt": sess_snapshot["at"],
+            "accountRuns": sess_snapshot["accountRuns"],
             "projects": disk,
             "procs": procs,
             "limits": limits(),

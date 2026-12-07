@@ -16,11 +16,21 @@ import (
 const maxOrdinal = 99
 
 func takenNames(exceptThread ...string) map[string]bool {
+	return takenNamesExcept(exceptThread, "")
+}
+
+func takenNamesExcept(exceptConvs []string, exceptTmux string) map[string]bool {
 	out := map[string]bool{}
 	for _, session := range Open() {
+		if session.Conversation != "" && slices.Contains(exceptConvs, session.Conversation) {
+			continue
+		}
 		out[session.Session] = true
 	}
 	for _, name := range tmuxSessions() {
+		if exceptTmux != "" && name == exceptTmux {
+			continue
+		}
 		out[name] = true
 	}
 	entries, _ := os.ReadDir(stream.Dir())
@@ -37,7 +47,7 @@ func takenNames(exceptThread ...string) map[string]bool {
 		}
 		if err != nil || json.Unmarshal(raw, &state) != nil ||
 			(state.Agent != codex.Agent && state.Agent != agy.Agent) ||
-			slices.Contains(exceptThread, state.SessionID) {
+			slices.Contains(exceptConvs, state.SessionID) {
 			continue
 		}
 		if _, live := stream.Held(state.SessionID, 0); !live {
@@ -56,6 +66,16 @@ func takenNames(exceptThread ...string) map[string]bool {
 // FreeName shares the launcher's naming rule with daemon threads. Their
 // summaries carry the titles a launcher in another process must reserve too.
 func FreeName(base string) (string, error) { return freeName(base, takenNames()) }
+
+// FreeNameExcept is FreeName excluding a live session being replaced in place
+// so a replacement can open under the same name before the old session closes.
+func FreeNameExcept(base, exceptConv, exceptTmux string) (string, error) {
+	var convs []string
+	if exceptConv != "" {
+		convs = []string{exceptConv}
+	}
+	return freeName(base, takenNamesExcept(convs, exceptTmux))
+}
 
 // oneShot says whether a claude process is a run of its own rather than a
 // session; the rule is the stream's, since only a holder knows its sessions.

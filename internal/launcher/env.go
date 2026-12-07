@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,7 +21,30 @@ var routeVars = []string{"CLAUDE_PROFILE", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAU
 
 func isRouteVar(name string) bool { return slices.Contains(routeVars, name) }
 
-var grantedVars = append(append([]string{}, routeVars...), "CLAUDE_CODE_TMPDIR", toolset.WordEnv)
+var grantedVars = append(append([]string{}, routeVars...), "CLAUDE_CODE_TMPDIR", AutoCompactEnv, toolset.WordEnv)
+
+// AutoCompactEnv is the size at which claude summarizes a conversation. Its
+// auto size folds a 1M window at about 40%, below any context cap the panel
+// allows, so the cap's restart with a handoff never came. A session the panel
+// starts summarizes at 80% of a 1M window instead: claude takes the model's
+// own window where that is smaller, and summarizing stays the fallback past
+// the cap. A launch whose env names the variable keeps its own value.
+const AutoCompactEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+const autoCompactWindow = "800000"
+
+func withAutoCompact(p Params) Params {
+	if _, own := p.Env[AutoCompactEnv]; own {
+		return p
+	}
+	env := maps.Clone(p.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env[AutoCompactEnv] = autoCompactWindow
+	p.Env = env
+	return p
+}
 
 func isGrantedVar(name string) bool { return slices.Contains(grantedVars, name) }
 

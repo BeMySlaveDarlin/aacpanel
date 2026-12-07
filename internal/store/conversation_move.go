@@ -19,9 +19,10 @@ import (
 //   - open ask acts raised by the cleared context are withdrawn, open calls
 //     and claims follow into the new conversation, and open requests of the
 //     person (do, secret) stay as they are on the old conversation;
-//   - active close/finalize preparation cycles (session_restarts) move to the
-//     new conversation, while an active restart/reset cycle on the old
-//     conversation is marked done so it does not re-trigger on the fresh context;
+//   - active close, finalize and convert preparation cycles (session_restarts,
+//     plus session_converts for convert) move to the new conversation, while an
+//     active restart/reset cycle on the old conversation is marked done so it
+//     does not re-trigger on the fresh context;
 //   - seen marks (session_seen) carry over when the new conversation has none;
 //   - the switch is recorded persistently in session_switches so census healing
 //     does not replay the transfer after a service restart.
@@ -205,16 +206,31 @@ func moveConversationTx(ctx context.Context, tx pgx.Tx, host int, from, to, sess
 		return fmt.Errorf("moving open claims for peer %s: %w", from, err)
 	}
 
-	// An active close or finalize cycle follows the live session; an active
-	// restart or reset cycle on the old conversation has achieved its clear.
+	// An active close, finalize or convert cycle follows the live session; an
+	// active restart or reset cycle on the old conversation has achieved its clear.
 	if _, err := tx.Exec(ctx, `
 		UPDATE session_restarts r
 		SET conversation = $2,
 		    session = CASE WHEN $3 <> '' THEN $3 ELSE r.session END
-		WHERE r.conversation = $1 AND NOT r.done AND r.finish IN ('close', 'finalize')
+		WHERE r.conversation = $1 AND NOT r.done AND r.finish IN ('close', 'finalize', 'convert')
 		  AND NOT EXISTS (SELECT 1 FROM session_restarts existing WHERE existing.conversation = $2)`,
 		from, to, session); err != nil {
 		return fmt.Errorf("moving preparation cycle from %s to %s: %w", from, to, err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE session_converts c
+		SET conversation = $2
+		WHERE c.conversation = $1
+		  AND EXISTS (
+			SELECT 1 FROM session_restarts r
+			WHERE r.conversation = $2 AND NOT r.done AND r.finish = 'convert'
+		  )
+		  AND NOT EXISTS (SELECT 1 FROM session_converts existing WHERE existing.conversation = $2)`,
+		from, to); err != nil {
+		return fmt.Errorf("moving conversion target from %s to %s: %w", from, to, err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM session_converts WHERE conversation = $1`, from); err != nil {
+		return fmt.Errorf("dropping previous conversion target %s: %w", from, err)
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE session_restarts SET done = true, attempted_at = NULL

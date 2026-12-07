@@ -151,15 +151,19 @@ export function stateOf(row, limits = null, { viewed = false } = {}) {
     }
     const phase = s.restartPhase;
     if (phase && phase.phase === "saving") {
-        return make("busy", "saving", phase.finish === "close" ? "saving before close"
+        const word = phase.finish === "close" ? "saving before close"
             : phase.finish === "finalize" ? "wrapping up"
             : phase.finish === "reset" ? "saving for reset"
-            : "saving for restart", { until: Date.parse(phase.forceAt || "") || 0 });
+            : phase.finish === "convert" ? "saving to convert"
+            : "saving for restart";
+        return make("busy", "saving", word, { until: Date.parse(phase.forceAt || "") || 0 });
     }
     if (s.restarting || (phase && phase.phase === "forcing")) {
-        return make("busy", "restarting", phase?.finish === "close" ? "closing"
+        const word = phase?.finish === "close" ? "closing"
             : phase?.finish === "reset" ? "resetting"
-            : "restarting", { until: phase ? Date.parse(phase.forceAt || "") || 0 : 0 });
+            : phase?.finish === "convert" ? "converting"
+            : "restarting";
+        return make("busy", "restarting", word, { until: phase ? Date.parse(phase.forceAt || "") || 0 : 0 });
     }
     const limit = limitOf(s, limits);
     if (limit && limit.over) return make("wait", "limit", "stopped by the limit");

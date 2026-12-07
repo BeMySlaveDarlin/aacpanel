@@ -22,3 +22,9 @@ func (p OwnerTransfer) Validate() error {
 type Restarter interface {
 	Restart(context.Context, Request) (string, *OwnerTransfer, error)
 }
+
+// Converter closes a live session and opens its replacement under another
+// agent, returning the new session's name alongside any ownership transfer.
+type Converter interface {
+	Convert(context.Context, Request) (detail, session string, ownership *OwnerTransfer, err error)
+}

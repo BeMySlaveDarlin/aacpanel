@@ -215,6 +215,13 @@ func autoAllowedTool(tc ToolCall, allowed map[string]bool) (string, bool) {
 	return "", false
 }
 
+// mcpCall says whether a permission request is for a tool of any MCP server:
+// agy asks through call_mcp_tool for servers of its config and names tools of
+// servers from session/new mcp_<server>_<tool>.
+func mcpCall(tc ToolCall) bool {
+	return tc.Name == "call_mcp_tool" || strings.HasPrefix(tc.Name, "mcp_")
+}
+
 // pickAllowOption finds the allow optionId offered by session/request_permission.
 func pickAllowOption(options []PermissionOption) (string, bool) {
 	for _, opt := range options {

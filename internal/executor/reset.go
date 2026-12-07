@@ -329,13 +329,7 @@ func (e *Executor) codexReset(ctx context.Context, th codex.Thread, req action.R
 	if err := checklist.MoveThread(checklist.Dir(), th.ID, id); err != nil {
 		warns = append(warns, "the checklist stayed under the old thread: "+err.Error())
 	}
-	for _, child := range e.codex.Children(th.Name) {
-		if err := child.Link.SetParent(child.ID, name); err != nil {
-			warns = append(warns, fmt.Sprintf("child %s stays under %s: %v", child.Name, th.Name, err))
-		}
-	}
-	warns = append(warns, e.moveClaudeChildren(th, name)...)
-	warns = append(warns, moveAgyChildren(ctx, th.Name, name)...)
+	warns = append(warns, e.moveChildren(ctx, th.ID, th.Name, name)...)
 	ownership, err := stream.PassOwners(th.ID, stream.SessionOwner{Name: name, Conversation: id})
 	if err != nil {
 		warns = append(warns, "the children's opening records were not all transferred: "+err.Error())

@@ -232,3 +232,136 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 		t.Errorf("seen mark was not copied to %s", newID)
 	}
 }
+
+func TestMoveAndHealConversationMoveActiveConvertCyclePG(t *testing.T) {
+	s := requestStore(t)
+	pool, err := s.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostID, err := s.HostID(t.Context(), t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		convA = "aaaaaaaa-1111-4111-8111-111111111111"
+		convB = "bbbbbbbb-2222-4222-8222-222222222222"
+		convC = "cccccccc-3333-4333-8333-333333333333"
+		convD = "dddddddd-4444-4444-8444-444444444444"
+		convE = "eeeeeeee-5555-4555-8555-555555555555"
+		convF = "ffffffff-6666-4666-8666-666666666666"
+	)
+	all := []string{convA, convB, convC, convD, convE, convF}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = pool.Exec(ctx, `DELETE FROM session_switches WHERE host_id = $1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_living WHERE host_id = $1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_converts WHERE conversation = ANY($1)`, all)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_restarts WHERE conversation = ANY($1)`, all)
+	})
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	movedAt := now.Add(time.Minute)
+
+	// 1. MoveConversation: active convert cycle and session_converts row follow A -> B.
+	if err := s.BeginConvert(t.Context(), convA, "shop", "codex", true, now); err != nil {
+		t.Fatalf("BeginConvert(A): %v", err)
+	}
+	if err := s.MoveConversation(t.Context(), hostID, convA, convB, "shop-renamed", movedAt); err != nil {
+		t.Fatalf("MoveConversation(A->B): %v", err)
+	}
+	var session, finish string
+	var done bool
+	if err := pool.QueryRow(t.Context(), `SELECT session, finish, done FROM session_restarts WHERE conversation=$1`, convB).Scan(&session, &finish, &done); err != nil {
+		t.Fatalf("moved convert cycle missing on B: %v", err)
+	}
+	if session != "shop-renamed" || finish != PrepareConvert || done {
+		t.Errorf("B cycle = (session=%q, finish=%q, done=%v), want (shop-renamed, %q, false)", session, finish, done, PrepareConvert)
+	}
+	var leftoverA int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM session_restarts WHERE conversation=$1`, convA).Scan(&leftoverA); err != nil {
+		t.Fatal(err)
+	}
+	if leftoverA != 0 {
+		t.Errorf("session_restarts left %d row(s) on A", leftoverA)
+	}
+	converts, err := s.ConvertTargets(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := converts[convA]; ok {
+		t.Errorf("session_converts still has row on A: %+v", converts[convA])
+	}
+	gotB, ok := converts[convB]
+	if !ok {
+		t.Fatalf("session_converts missing row on B: %+v", converts)
+	}
+	if gotB.TargetAgent != "codex" || !gotB.Anyway {
+		t.Errorf("B session_converts = %+v, want target_agent=codex anyway=true", gotB)
+	}
+
+	// 2. Collision: if target already has a session_converts row, keep target's row,
+	// drop source's row, and do not fail the move.
+	if err := s.BeginConvert(t.Context(), convC, "shop", "codex", true, now); err != nil {
+		t.Fatalf("BeginConvert(C): %v", err)
+	}
+	if err := s.BeginConvert(t.Context(), convD, "shop", "agy", false, now); err != nil {
+		t.Fatalf("BeginConvert(D): %v", err)
+	}
+	if err := s.MoveConversation(t.Context(), hostID, convC, convD, "shop", movedAt); err != nil {
+		t.Fatalf("MoveConversation(C->D) on existing target convert failed: %v", err)
+	}
+	converts, err = s.ConvertTargets(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := converts[convC]; ok {
+		t.Errorf("source session_converts on C was not deleted: %+v", converts[convC])
+	}
+	gotD, ok := converts[convD]
+	if !ok || gotD.TargetAgent != "agy" || gotD.Anyway {
+		t.Errorf("existing target session_converts on D = (%+v, %v), want agy anyway=false", gotD, ok)
+	}
+
+	// 3. HealConversationSwitch: active convert cycle and session_converts row follow E -> F.
+	if err := s.KeepLiving(t.Context(), hostID, "boot-heal", now, []LivingSession{
+		{Conversation: convE, Session: "billing", ProjectID: 42, Project: "Lab", Contour: "personal", CWD: "/srv/lab", Transport: "stream"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BeginConvert(t.Context(), convE, "billing", "agy", true, now); err != nil {
+		t.Fatalf("BeginConvert(E): %v", err)
+	}
+	switchedAt := now.Add(30 * time.Second)
+	healed, err := s.HealConversationSwitch(t.Context(), hostID, convE, convF, "billing", switchedAt, movedAt)
+	if err != nil || !healed {
+		t.Fatalf("HealConversationSwitch(E->F) = (%v, %v), want (true, nil)", healed, err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT session, finish, done FROM session_restarts WHERE conversation=$1`, convF).Scan(&session, &finish, &done); err != nil {
+		t.Fatalf("healed convert cycle missing on F: %v", err)
+	}
+	if session != "billing" || finish != PrepareConvert || done {
+		t.Errorf("F cycle = (session=%q, finish=%q, done=%v), want (billing, %q, false)", session, finish, done, PrepareConvert)
+	}
+	var leftoverE int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM session_restarts WHERE conversation=$1`, convE).Scan(&leftoverE); err != nil {
+		t.Fatal(err)
+	}
+	if leftoverE != 0 {
+		t.Errorf("session_restarts left %d row(s) on E after heal", leftoverE)
+	}
+	converts, err = s.ConvertTargets(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := converts[convE]; ok {
+		t.Errorf("session_converts still has row on E after heal: %+v", converts[convE])
+	}
+	gotF, ok := converts[convF]
+	if !ok {
+		t.Fatalf("session_converts missing row on F after heal: %+v", converts)
+	}
+	if gotF.TargetAgent != "agy" || !gotF.Anyway {
+		t.Errorf("F session_converts = %+v, want target_agent=agy anyway=true", gotF)
+	}
+}

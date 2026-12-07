@@ -140,6 +140,11 @@ func (e *Executor) sessionSleep(ctx context.Context, target, conversation string
 	if err != nil {
 		return "", err
 	}
+	return e.sessionSleepLive(ctx, s, conversation, sleeping)
+}
+
+func (e *Executor) sessionSleepLive(ctx context.Context, s liveSession, conversation string, sleeping bool) (detail string, err error) {
+	target := s.Name
 	if conversation == "" || s.SessionID != conversation {
 		return "", fmt.Errorf("session %s runs conversation %s, not %s: sleep changes only the conversation it names", target, s.SessionID, conversation)
 	}

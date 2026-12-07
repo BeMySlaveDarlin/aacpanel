@@ -25,8 +25,8 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 	}
 	passed := resp.Ownership
 	clearCmd := req.Kind == action.SessionCommand && req.Command != nil && req.Command.Name == "clear"
-	if req.Kind != action.SessionRestart && req.Kind != action.SessionReset && !clearCmd {
-		return resp, fmt.Errorf("an ownership transfer came from an action other than restart or reset")
+	if req.Kind != action.SessionRestart && req.Kind != action.SessionConvert && req.Kind != action.SessionReset && !clearCmd {
+		return resp, fmt.Errorf("an ownership transfer came from an action other than restart, convert or reset")
 	}
 	if err := passed.Validate(); err != nil {
 		return resp, err

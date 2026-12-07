@@ -325,6 +325,19 @@ func fakeACPServer() int {
 			_ = askPermission(sid, tc)
 			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 
+		case "other_mcp_direct":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_mcp_5",
+				"name":          "mcp_other_lookup",
+				"args":          map[string]any{},
+				"status":        "pending",
+				"kind":          "other",
+				"title":         "Run mcp_other_lookup",
+			}
+			_ = askPermission(sid, tc)
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
 		case "ask_one":
 			args := map[string]any{
 				"questions": []map[string]any{
@@ -837,6 +850,42 @@ func TestHolderAutoApprovesAllowedPanelToolsOnly(t *testing.T) {
 	}
 	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: st.Pending[0].RequestID, OptionID: "allow"}); err != nil || !rep.OK {
 		t.Fatalf("respond allow to other_mcp: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+}
+
+func TestHolderAutoModeApprovesEveryMCPTool(t *testing.T) {
+	rig := startFakeHolder(t, func(s *Spec) {
+		s.Mode = ModeAuto
+		s.AllowedTools = []string{"mcp__aacpanel__checklist"}
+	})
+	waitState(t, rig.sid, func(s State) bool { return s.Mode == ModeAuto && !s.Busy })
+
+	// In auto a panel tool off the allowlist and another server's tool both go through.
+	for _, script := range []string{"panel_mcp_disallowed", "other_mcp", "other_mcp_direct"} {
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: script}); err != nil || !rep.OK {
+			t.Fatalf("send %s: %+v %v", script, rep, err)
+		}
+		st := waitState(t, rig.sid, func(s State) bool { return !s.Busy || len(s.Pending) > 0 })
+		if len(st.Pending) > 0 {
+			t.Fatalf("%s waits for the person in auto: %+v", script, st.Pending)
+		}
+	}
+	if raw, err := os.ReadFile(stream.PermitsPath(rig.sid)); err == nil && len(raw) > 0 {
+		t.Fatalf("auto-approved MCP tools wrote human permits: %s", raw)
+	}
+
+	// Out of auto the allowlist rules again.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpControl, Subtype: "set_mode", Fields: map[string]any{"mode": ModeDefault}}); err != nil || !rep.OK {
+		t.Fatalf("set mode default: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return s.Mode == ModeDefault })
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "panel_mcp_disallowed"}); err != nil || !rep.OK {
+		t.Fatalf("send panel_mcp_disallowed: %+v %v", rep, err)
+	}
+	st := waitState(t, rig.sid, func(s State) bool { return len(s.Pending) == 1 })
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: st.Pending[0].RequestID, OptionID: "deny"}); err != nil || !rep.OK {
+		t.Fatalf("respond deny: %+v %v", rep, err)
 	}
 	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
 }

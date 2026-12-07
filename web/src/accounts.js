@@ -158,23 +158,35 @@ export function contourAccounts(entry, limits) {
         .map((account) => ({ account, limits: rows.find((r) => r.accountId === account.id) || null }));
 }
 
-// usageAccounts are the accounts Usage can be narrowed to: claude's, whose
-// transcripts the usage is read from, in the order of the contours and of
-// each contour's accounts, each named by its name, with its contour where
-// another contour has an account of that name. None on a root not laid out
-// for accounts.
+// usageAccounts are the accounts Usage can be narrowed to: claude's and
+// codex's, whose transcripts and rollouts the usage is read from, ordered by
+// agent then contour and sort order. Each is named by its name, qualified by
+// its contour and/or agent when another account shares that name. None on a
+// root not laid out for accounts.
+const USAGE_AGENTS = ["claude", "codex"];
+
 export function usageAccounts(snapshot) {
     if (!accountsOn(snapshot)) return [];
     const all = [];
-    for (const entry of (snapshot && snapshot.profileMap) || []) {
-        const own = (entry.accounts || []).filter((a) => a.agent === "claude")
-            .sort((a, b) => a.sort - b.sort || a.id - b.id);
-        for (const a of own) all.push({ id: a.id, name: a.name, contour: entry.profile });
+    for (const agent of USAGE_AGENTS) {
+        for (const entry of (snapshot && snapshot.profileMap) || []) {
+            const own = (entry.accounts || []).filter((a) => a.agent === agent)
+                .sort((a, b) => a.sort - b.sort || a.id - b.id);
+            for (const a of own) all.push({ id: a.id, agent, name: a.name, contour: entry.profile });
+        }
     }
-    return all.map((a) => ({
-        id: a.id,
-        label: all.some((b) => b !== a && b.name === a.name) ? `${a.contour} · ${a.name}` : a.name,
-    }));
+    return all.map((a) => {
+        const peers = all.filter((b) => b !== a && b.name === a.name);
+        let label = a.name;
+        if (peers.length > 0) {
+            const otherContour = peers.some((b) => b.contour !== a.contour);
+            const otherAgent = peers.some((b) => b.agent !== a.agent);
+            if (otherContour && otherAgent) label = `${a.contour} · ${agentLabel(a.agent)} · ${a.name}`;
+            else if (otherContour) label = `${a.contour} · ${a.name}`;
+            else label = `${agentLabel(a.agent)} · ${a.name}`;
+        }
+        return { id: a.id, agent: a.agent, label };
+    });
 }
 
 // sessionAccount is the account of the snapshot's map a session runs on, with

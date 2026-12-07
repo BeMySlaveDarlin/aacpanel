@@ -132,6 +132,17 @@ func TestCrewStatusNamesEveryHumanAndOwnWait(t *testing.T) {
 	}
 }
 
+// A gemini child on the stream is recorded under its session id, while the
+// collector stamps its live row with the process key it runs under.
+func TestCrewStatusFindsAGeminiChildRecordedUnderItsSessionID(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	keepCrew(t, "gem-sid", "gem-helper", "gem-sid", mine, "agy")
+	said, failed := call(t, Crew(crewPanel(t, `[{"session":"gem-helper","sessionId":"gem-sid","openedKey":"process-41-400","agent":"agy","profile":"personal","status":"busy"}]`)), bound(mine), map[string]any{})
+	if failed || !strings.HasPrefix(said, "gem-helper | agy | personal | working") {
+		t.Fatalf("the gemini child is not seen at work:\n%s", said)
+	}
+}
+
 func TestCrewStatusHandlesNoChildrenAndRefusesAnUnknownCaller(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	h := crewPanel(t, `[]`)

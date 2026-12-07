@@ -79,11 +79,21 @@ def reset_roots():
     _roots_memo = None
 
 
+def claude_roots():
+    """Returns the claude transcript roots as a pair of contour and directory per contour."""
+    return [(name, path) for name, _, path in contours.walked("projects")]
+
+
+def codex_roots():
+    """Returns the codex rollout roots as a pair of contour and directory per contour."""
+    return [(name, path) for name, _, path in contours.codex_walked("sessions")]
+
+
 def roots():
-    """Returns the transcript roots as a pair of contour and directory per contour."""
+    """Returns every transcript and rollout root as a pair of contour and directory."""
     global _roots_memo
     if _roots_memo is None:
-        _roots_memo = [(name, path) for name, _, path in contours.walked("projects")]
+        _roots_memo = claude_roots() + codex_roots()
     return _roots_memo
 
 
@@ -103,9 +113,13 @@ def locate(path):
 
 
 def listing():
-    """Returns the transcripts of every contour, one row per file."""
+    """Returns the transcripts and codex rollouts of every contour, one row per file."""
     out = []
-    for item in _usage("scan_list")(roots(), heads=True):
+    for item in _usage("scan_list")(claude_roots(), heads=True):
+        item = dict(item)
+        item["head"] = item.get("head", b"").hex()
+        out.append(item)
+    for item in _usage("scan_codex")(codex_roots(), heads=True):
         item = dict(item)
         item["head"] = item.get("head", b"").hex()
         out.append(item)
@@ -139,7 +153,8 @@ def parse_one(task):
     rows, tools, events = rows or [], tools or [], events or []
     session = dict(session or {})
     session["contour"] = contour
-    session["agents"] = agents_of(real, rows, tools)
+    if "agents" not in session:
+        session["agents"] = agents_of(real, rows, tools)
     # A worktree is on no map and may be gone by the time anyone asks: the
     # repository it belongs to is noted while the disk can still tell.
     session["checkout"] = projects.checkout_of(session.get("cwd") or "")

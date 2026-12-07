@@ -5,15 +5,17 @@
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
 <div id="frame"></div>
 <div id="codex"></div>
+<div id="agy"></div>
 <div id="weekly"></div>
 <script type="module">
 // Who ate the windows of an account, on its card: the page of the accounts
 // on a phone with the card of evirma-1 in its sheet, the panel on a desk with
 // the card in its row's place. The card asks Usage for the account's spend
 // since each window began, by project and by session, and draws the strip of
-// the projects, their legend and the sessions; a tab a window. A codex
-// account says its usage is not collected, asking nothing. The card is left
-// open on its five hours: it is the picture of it.
+// the projects, their legend and the sessions; a tab a window. Both claude and
+// codex accounts show who ate their windows, listing codex threads by their
+// shown names; an unsupported agent (agy) says its usage is not collected,
+// asking nothing. The card is left open on its five hours: it is the picture of it.
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { Accounts } from "/src/screens/accounts.js";
@@ -38,7 +40,10 @@ const accounts = {
             fiveHour: { pct: 60, resetsAt: reset5h, forecast: { pace: 18, pct: 117, runsOutAt: now + 2 * 3600 + 15 * 60, tone: "out" } },
             sevenDay: { pct: 71, resetsAt: reset7d, forecast: { pace: 0.35, pct: 88, tone: "fine" } } } },
     two: { id: 22, profileId: 7, agent: "claude", name: "evirma-2", pool: "office", sort: 1, signedIn: true },
-    cx: { id: 23, profileId: 7, agent: "codex", name: "evirma", pool: "", sort: 0, signedIn: true },
+    cx: { id: 23, profileId: 7, agent: "codex", name: "evirma", pool: "", sort: 0, signedIn: true,
+        limits: { at: now - 30, ageSec: 30, profile: "Evirma", agent: "codex", account: "evirma",
+            fiveHour: { pct: 40, resetsAt: reset5h }, sevenDay: { pct: 55, resetsAt: reset7d } } },
+    agy: { id: 25, profileId: 7, agent: "agy", name: "evirma-agy", pool: "", sort: 0, signedIn: true },
     weekly: { id: 24, profileId: 7, agent: "claude", name: "evirma-3", pool: "", sort: 2, signedIn: true,
         limits: { at: now - 30, ageSec: 30, profile: "Evirma", agent: "claude", account: "evirma-3",
             sevenDay: { pct: 40, resetsAt: reset7d } } },
@@ -54,6 +59,10 @@ const snapshot = {
     sessions: [
         { session: "wb-parser", sessionId: "c1", accountId: 21, contour: 7, status: "busy", cwd: "/srv/wb-parser" },
         { session: "infra", sessionId: "c9", accountId: 22, contour: 7, status: "idle", cwd: "/srv/infra" },
+        { session: "codex-1111aaaa", title: "refactor-auth", sessionId: "cx1", agent: "codex", accountId: 23, contour: 7,
+          status: "busy", cwd: "/srv/wb-parser", project: { name: "wb-parser", session: "wb-parser" } },
+        { session: "codex-2222bbbb", sessionId: "cx2", agent: "codex", accountId: 23, contour: 7,
+          status: "idle", cwd: "/srv/infra", project: { name: "infra", session: "infra" } },
     ],
 };
 
@@ -85,6 +94,18 @@ const spend = () => ({
             row("c3", "infra", 1000, { project: "/srv/infra", name: "infra" })],
     },
 });
+const codexSpend = {
+    [fiveFrom]: {
+        project: [row("/srv/wb-parser", "wb-parser", 600), row("/srv/infra", "infra", 250), row("", "", 150, { outside: true })],
+        session: [
+            row("cx1", "wb-parser", 450, { project: "/srv/wb-parser", name: "refactor-auth", agent: "codex", subInbound: 50 }),
+            row("cx4", "wb-parser", 150, { project: "/srv/wb-parser", name: "codex-worker", agent: "codex", movedTo: "evirma-cx-2", movedAt: now - 30 * 60 }),
+            row("cx2", "infra", 250, { project: "/srv/infra", name: "codex-2222bbbb", agent: "codex" }),
+            row("cx5", "/tmp/cx-old", 100, { name: "old-codex", agent: "codex" }),
+            row("cx6", "/tmp/cx-run", 50, { agent: "codex" }),
+        ],
+    },
+};
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const asked = [];
@@ -111,9 +132,10 @@ window.fetch = counted(async (url, init) => {
     }
     if (u.pathname === "/api/usage/breakdown") {
         const by = u.searchParams.get("by");
+        const acc = u.searchParams.get("account") || "";
         const from = u.searchParams.get("from") || "";
-        asked.push({ by, account: u.searchParams.get("account") || "", from, to: u.searchParams.get("to") || "" });
-        const got = spend()[from];
+        asked.push({ by, account: acc, from, to: u.searchParams.get("to") || "" });
+        const got = (acc === "23" ? codexSpend : spend())[from];
         return json({ by, rows: got ? got[by] || [] : [] });
     }
     if (u.pathname.startsWith("/api/usage/")) return json({ error: "not here" }, 404);
@@ -196,12 +218,22 @@ window.done = (async () => {
     await quiet();
     out.collected = started.length - startedBefore;
 
-    // A codex account asks nothing and says why.
-    const before = asked.length;
+    // A codex account lists its codex sessions by their shown names.
+    const beforeCodex = asked.length;
     render(wrap(html`<${WhoAte} account=${accounts.cx} sessions=${snapshot.sessions} />`), document.getElementById("codex"));
+    const codexEl = () => document.querySelector("#codex .aceaten");
+    await until(() => codexEl() && all(".aceatenproj", codexEl()).length > 0);
     await quiet();
-    out.codex = { text: text(document.querySelector("#codex .aceaten")), asked: asked.length - before };
+    out.codex = read(codexEl());
+    out.askedCodex = asked.slice(beforeCodex);
     render(null, document.getElementById("codex"));
+
+    // An unsupported agent (agy) asks nothing and says why.
+    const beforeAgy = asked.length;
+    render(wrap(html`<${WhoAte} account=${accounts.agy} sessions=${snapshot.sessions} />`), document.getElementById("agy"));
+    await quiet();
+    out.agy = { text: text(document.querySelector("#agy .aceaten")), asked: asked.length - beforeAgy };
+    render(null, document.getElementById("agy"));
 
     // An account with no window of five hours opens on the window it has.
     render(wrap(html`<${WhoAte} account=${accounts.weekly} sessions=${snapshot.sessions} />`), document.getElementById("weekly"));

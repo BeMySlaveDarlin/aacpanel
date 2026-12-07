@@ -228,6 +228,12 @@ receives a user prompt, and the feed draws a panel card. The session calls
 `session_ready` and ends its turn; it does not call `session_restart` or tell
 the person about the context or restart.
 Paused sessions, sessions outside the map and projects without `autoRestart` are excluded.
+Claude summarizes a conversation on its own once it nears its auto-compact
+window, and its auto window folds a 1M context at about 40%, below any cap the
+map allows, so the cap would never be reached. Every Claude session the panel
+starts therefore carries `CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000`: claude takes
+the model's own window where that is smaller, and summarizing stays the fallback
+past the cap. A launch whose `env` names the variable keeps its own value.
 Codex receives the command through its daemon's message path, without terminal
 keystrokes, and its `session_ready` call is bound to the calling thread.
 The cycle excludes Codex in tmux, and the prompt stamp gives it no automatic restart instruction.
@@ -312,6 +318,34 @@ panel instructions; a later input removes the mark. Tool results, compact
 summaries and model requests do not advance it, so the final model response
 after `session_ready` cannot undo its own readiness. A restart makes a new
 conversation and needs no mark on the one it replaces.
+
+**Agent conversion rides the same save-ready cycle.** A managed live session
+can switch between Claude, Codex and Gemini through `session.convert` (from the
+session tools, conversation pie, desktop menu or the `session_convert` MCP
+tool), queued under the same `pauseMu` lock as automatic restarts with
+`finish='convert'` in `session_restarts` and its target agent in
+`session_converts`. After the session writes a handoff and answers
+`session_ready`, the service resolves the target agent's contour account and
+model from the map, points the replacement's first message at that handoff
+through `handoff_read`, and calls `session.convert` on the executor. The
+executor opens the replacement first — always on the stream or Codex daemon so
+it reports a real conversation id, excluding the outgoing conversation from
+free-name checks so it keeps the session name — carries over the directory,
+name, visual parent, opener, role and checklist across agent config
+directories, moves live children's visual parents and transfers their opening
+records (`PassOwners` and `PassPauseOwners`), and only then closes the old
+session and removes its old role and checklist. A pre-existing role at the
+target key is saved before pre-writing and restored if opening fails or the
+replacement takes another name. If the replacement does not come up — including
+an incomplete, unheld Codex thread or a Codex replacement whose opening handoff
+message fails all retries, either of which is closed — the old session remains
+open untouched. Once the replacement is live, the outgoing conversation is
+marked superseded on disk so name-addressed actions resolve to the replacement
+while conversation-addressed close and kill still reach the old session; a
+failed close escalates to kill and keeps the conversion cycle open for retries
+on later ticks until the old session is gone. Non-fatal post-start errors (such
+as recording the opener) complete carry-over with a warning so conversion never
+leaves zero sessions.
 
 **A project pause belongs to the panel.** The `project.pause` service action
 resolves a project, its map group or one session. Project and group scopes
@@ -2159,7 +2193,9 @@ and `multi_edit_file`); the executor answers each call with `allow_once` or
 `reject_once`. Allowed panel MCP tools (`toolset.AgyAllowedFor`) are
 auto-approved directly in the holder without prompting the person or recording
 human permits; disallowed panel tools (`session_open`, `send_to_session`) and
-third-party MCP servers wait for explicit approval. Blocking `ask_question`
+third-party MCP servers wait for explicit approval, except in `auto`: there the
+person has let the session act on its own, and the holder approves every MCP
+tool, the panel's and other servers' alike. Blocking `ask_question`
 calls end the ACP turn (`stopReason: end_turn`) while leaving the pending
 question in the holder; answering (`OpAnswer`) formats the picks and starts the
 next `session/prompt` turn, and dismissing (`OpDismiss`) sends the panel's
@@ -2445,7 +2481,8 @@ every session, the conversations no session names, the projects past the
 colours of the strip. The card starts a round of what is new as it opens where
 the usage was collected before, and another on Collect, and reads the shares
 again once a round brought something; its foot says when the usage was last
-collected. A codex account says its usage is not collected.
+collected. Accounts of agents without usage collection (such as agy) say so in
+its place.
 The page of a contour adds an account, checking the
 name by the host's rule before it goes and showing a refusal in the host's own
 words; every page picks, by agent, the account its sessions start on or lets
@@ -4398,19 +4435,25 @@ the card says who ate a window of five hours. A round that finds little new
 costs the walk of the heads of every transcript — about a third of a second of
 a core for twenty thousand of them.
 
-The usage of an account of a working contour cannot be read off the transcripts:
-those of a contour's accounts lie in one shared `projects/`. The census of the
-live sessions records in `account_spans` when each conversation ran on the home
-of an account of the map, by the home its `CLAUDE_CONFIG_DIR` names; a span
+The usage of an account of a working contour cannot be read off the transcripts
+or rollouts alone: those of a contour's accounts lie in one shared `projects/`
+or `sessions/`. The census of the live sessions records in `account_spans` when
+each conversation ran on the home of an account of the map, by the home its
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` names (storing the shown name for codex
+threads and empty session names for parent-driven `codex exec` runs); a span
 grows while the conversation stays, and one that goes on on another account
-starts a span there. Every question of Usage takes `account`, and keeps the
-hours each conversation ran on the account in: a conversation resumed on
-another account leaves the old one its hours of before, and the hour of the
-move counts for both, the hour being the finest the tokens are kept by. The
-breakdown by conversation carries what of its inbound the subagents took, and
-under an account the session each ran under on the account and the account the
-session went to. The phone's page of Usage offers the accounts of claude beside
-the contours, its limits then the account's own, and the desktop's home a
+starts a span there. Codex rollouts write cumulative `token_count` totals, so
+the collector tracks deltas between consecutive totals and looks back before the
+incremental offset to avoid double counting; subagent rollouts attach to their
+parent thread's `session_id` under their own `agent` id. Every question of Usage
+takes `account`, and keeps the hours each conversation ran on the account in: a
+conversation resumed on another account leaves the old one its hours of before,
+and the hour of the move counts for both, the hour being the finest the tokens
+are kept by. The breakdown by conversation carries what of its inbound the
+subagents took, and under an account the session each ran under on the account
+and the account the session went to (matching moved sessions only within the
+same agent). The phone's page of Usage offers the accounts of claude and codex
+beside the contours, its limits then the account's own, and the desktop's home a
 switch beside the period's over its four tiles and the layers they open; an
 account taken off the map leaves either on every account.
 

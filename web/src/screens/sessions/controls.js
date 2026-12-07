@@ -3,6 +3,7 @@
 // buttons of a card at a desk and the pie of a card on a phone both come here,
 // so the two cannot part.
 import { knows, whyNot } from "../../exec.js";
+import { closeParams } from "../../actions/registry.js";
 import { AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESET, AGY_RESTART, CODEX_CLOSE, CODEX_RESET, CODEX_RESTART, agyResetWhy, agyRestartWhy, canCloseOutside, claudeResetWhy, codexResetWhy, codexRestartWhy, isAgy, isCodex } from "../../agent.js";
 import { stopsOf } from "../chat/head.js";
 
@@ -39,6 +40,6 @@ export function endsOf({ s, exec, pin, busy }) {
 // The presses, each through the gate and its confirmation.
 export const resetSession = (run, s) => run("session.reset", s.session, {});
 export const restartSession = (run, s) => run("session.restart", s.session, {});
-export const closeSession = (run, s) => run("session.close", s.session, {});
+export const closeSession = (run, s) => run("session.close", s.session, closeParams(s));
 // pinGroup pins or unpins the whole group of a session, at its root.
 export const pinGroup = (run, pin) => run("session.pin", pin.root.session, { on: !pin.on });

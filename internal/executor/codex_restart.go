@@ -137,13 +137,7 @@ func (e *Executor) codexRestart(ctx context.Context, th codex.Thread, req action
 	if err := sessionintent.Move(sessionintent.Dir(), codexPlace(th), th.Name, name); err != nil {
 		warns = append(warns, "the messages stayed under the old name: "+err.Error())
 	}
-	for _, child := range e.codex.Children(th.Name) {
-		if err := child.Link.SetParent(child.ID, name); err != nil {
-			warns = append(warns, fmt.Sprintf("child %s stays under %s: %v", child.Name, th.Name, err))
-		}
-	}
-	warns = append(warns, e.moveClaudeChildren(th, name)...)
-	warns = append(warns, moveAgyChildren(ctx, th.Name, name)...)
+	warns = append(warns, e.moveChildren(ctx, th.ID, th.Name, name)...)
 	ownership, err := stream.PassOwners(th.ID, stream.SessionOwner{Name: name, Conversation: id})
 	if err != nil {
 		warns = append(warns, "the children's opening records were not all transferred: "+err.Error())
@@ -166,36 +160,73 @@ func (e *Executor) codexRestart(ctx context.Context, th codex.Thread, req action
 	return detail, ownership, nil
 }
 
-func (e *Executor) moveClaudeChildren(from codex.Thread, to string) []string {
+// moveChildren updates the visual parent of every live child standing under
+// from when its parent's session address changes to to. Must run before
+// stream.PassOwners rewrites opening records so claudeChildOf still sees oldConv.
+func (e *Executor) moveChildren(ctx context.Context, oldConv, from, to string) []string {
+	if from == "" || to == "" || from == to {
+		return nil
+	}
+	var warns []string
+	if e.codex != nil {
+		for _, child := range e.codex.Children(from) {
+			if err := child.Link.SetParent(child.ID, to); err != nil {
+				warns = append(warns, fmt.Sprintf("child %s stays under %s: %v", child.Name, from, err))
+			}
+		}
+	}
+	warns = append(warns, e.moveClaudeChildren(oldConv, from, to)...)
+	warns = append(warns, moveAgyChildren(ctx, from, to)...)
+	warns = append(warns, moveAgyTmuxChildren(from, to)...)
+	return warns
+}
+
+func (e *Executor) moveClaudeChildren(oldConv, oldName, to string) []string {
 	sessions, err := allLiveSessions()
 	if err != nil {
 		return []string{"Claude children were not read: " + err.Error()}
 	}
 	var warns []string
 	for _, s := range sessions {
-		if !claudeChildOf(s.PID, from) {
+		if !claudeChildOf(s.PID, oldConv, oldName) {
 			continue
 		}
 		if _, err := e.sessionParent(s.Name, to); err != nil {
-			warns = append(warns, fmt.Sprintf("Claude child %s stays under %s: %v", s.Name, from.Name, err))
+			warns = append(warns, fmt.Sprintf("Claude child %s stays under %s: %v", s.Name, oldName, err))
 		}
 	}
 	return warns
 }
 
-// claudeChildOf says whether a live claude session stands under a thread. The
+// claudeChildOf says whether a live claude session stands under oldName. The
 // sandbox of the executor does not let it read the environment the session
-// was given its parent in, so a child is the session the thread opened, by
+// was given its parent in, so a child is the session oldConv opened, by
 // the opening record of its process, unless it was stood elsewhere since; or
-// one stood under the thread later.
-func claudeChildOf(pid int, th codex.Thread) bool {
+// one stood under oldName later.
+func claudeChildOf(pid int, oldConv, oldName string) bool {
 	key, err := processOwnerKey(pid)
 	if err != nil {
 		return false
 	}
 	opened := ""
-	if stream.OwnerOf(key).Conversation == th.ID {
-		opened = th.Name
+	if oldConv != "" && stream.OwnerOf(key).Conversation == oldConv {
+		opened = oldName
 	}
-	return keptParent(pid, opened) == th.Name
+	return keptParent(pid, opened) == oldName
+}
+
+func moveAgyTmuxChildren(from, to string) []string {
+	if from == "" || to == "" || from == to {
+		return nil
+	}
+	var warns []string
+	for _, ts := range allAgyTmuxSessions() {
+		if ts.Parent != from {
+			continue
+		}
+		if _, err := agyTmuxParent(ts, to); err != nil {
+			warns = append(warns, fmt.Sprintf("Gemini tmux child %s stays under %s: %v", ts.Name, from, err))
+		}
+	}
+	return warns
 }

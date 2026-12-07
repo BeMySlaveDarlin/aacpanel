@@ -52,27 +52,42 @@ const saveWorkCommand = savePreparation +
 const closeCommand = "The person has asked the panel to save and close this session. " + saveWorkCommand
 const finalizeCommand = "The person has asked the panel to wrap up this session and leave it open. " + saveWorkCommand
 
-func preparationReminder(c store.RestartCycle, work string) string {
-	text := "The panel is waiting for session_ready. Finish saving the task registry and handoff, commit completed work, " +
-		"and stop your background commands, agents, workflows and panel observers. Call session_ready and end the turn."
-	if work != "" {
-		text = "Readiness was accepted, but this session still has " + work + " at work. Cleanly stop that work, then end the turn and wait."
-	}
-	if c.Finish == store.PrepareClose {
-		text += " The panel will close this session even if preparation is unfinished five minutes after this reminder."
-	}
-	return text + " Do not close or restart this session yourself."
+func cycleWaitingReminder(lead, call, force, doNot string) string {
+	return lead + " Finish saving the task registry and handoff, commit completed work, " +
+		"and stop your background commands, agents, workflows and panel observers. " + call +
+		force + " " + doNot
 }
 
-const restartReminder = "The panel is waiting for session_ready. Finish saving the task registry and handoff, commit completed work, " +
-	"and stop your background commands, agents, workflows and panel observers. Call session_ready, optionally with intent, and end the turn. " +
-	"The panel will restart this session even if preparation is unfinished five minutes after this reminder. " +
-	"Do not call session_restart or tell the person about the context, the cap or the restart."
+func cycleWorkReminder(work, force, doNot string) string {
+	return "Readiness was accepted, but this session still has " + work + " at work. " +
+		"Cleanly stop that work, then end the turn and wait." + force + " " + doNot
+}
+
+func preparationReminder(c store.RestartCycle, work string) string {
+	force := ""
+	if c.Finish == store.PrepareClose {
+		force = " The panel will close this session even if preparation is unfinished five minutes after this reminder."
+	}
+	if work != "" {
+		return cycleWorkReminder(work, force, "Do not close or restart this session yourself.")
+	}
+	return cycleWaitingReminder("The panel is waiting for session_ready.", "Call session_ready and end the turn.",
+		force, "Do not close or restart this session yourself.")
+}
+
+var restartReminder = cycleWaitingReminder(
+	"The panel is waiting for session_ready.",
+	"Call session_ready, optionally with intent, and end the turn.",
+	" The panel will restart this session even if preparation is unfinished five minutes after this reminder.",
+	"Do not call session_restart or tell the person about the context, the cap or the restart.",
+)
 
 func restartWorkReminder(work string) string {
-	return "Readiness was accepted, but this session still has " + work + " at work. Cleanly stop that work, then end the turn and wait. " +
-		"The panel will restart this session even if that work is unfinished five minutes after this reminder. " +
-		"Do not call session_restart or tell the person about the context, the cap or the restart."
+	return cycleWorkReminder(
+		work,
+		" The panel will restart this session even if that work is unfinished five minutes after this reminder.",
+		"Do not call session_restart or tell the person about the context, the cap or the restart.",
+	)
 }
 
 const resetReminder = "The panel is waiting for session_ready. Finish saving the task registry and handoff, commit completed work, " +
@@ -91,13 +106,16 @@ func restartMessage(text string) string {
 }
 
 func preparationOrigin(c store.RestartCycle) string {
-	if c.Finish == store.PrepareClose {
+	switch c.Finish {
+	case store.PrepareClose:
 		return "session close"
-	}
-	if c.Finish == store.PrepareFinalize {
+	case store.PrepareFinalize:
 		return "session wrap up"
+	case store.PrepareConvert:
+		return action.PanelSessionConvert
+	default:
+		return action.PanelContextRestart
 	}
-	return action.PanelContextRestart
 }
 
 func preparationMessage(c store.RestartCycle, text string) string {
@@ -172,78 +190,91 @@ type restartCensus struct {
 	Sessions []restartSession `json:"sessions"`
 }
 
-// A snapshot from before readiness cannot prove the tool's turn has ended.
-// For a missing reply, the status timestamp proves an intervening turn even
-// when the collector did not catch its running state.
-func nextRestart(c store.RestartCycle, s restartSession, snapshotAt, now time.Time) restartStep {
+// cycleSpec parameterizes the shared save-ready state machine across restart,
+// close, wrap-up and agent conversion without duplicating its timing rules.
+type cycleSpec struct {
+	finish   action.Kind
+	command  string
+	reminder func(work string) string
+	canForce bool
+	anyway   bool
+}
+
+func nextCycleStep(c store.RestartCycle, spec cycleSpec, s restartSession, snapshotAt, now time.Time) restartStep {
 	if c.Done || (c.AttemptedAt != nil && now.Before(c.AttemptedAt.Add(restartGrace))) {
 		return restartStep{}
 	}
 	if !c.Commanded {
 		if s.idle() {
-			command := restartCommand
-			if c.Manual {
-				command = manualRestartCommand
-			}
-			if c.Finish == store.PrepareClose {
-				command = closeCommand
-			}
-			if c.Finish == store.PrepareFinalize {
-				command = finalizeCommand
-			}
-			if c.Finish == store.PrepareReset {
-				command = resetCommand
-			}
-			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, command)}
+			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, spec.command)}
 		}
 		return restartStep{}
 	}
-	finish := action.SessionRestart
-	if c.Finish == store.PrepareClose {
-		finish = action.SessionClose
-	}
-	if c.Finish == store.PrepareFinalize {
-		finish = action.SessionReady
-	}
-	if c.Finish == store.PrepareReset {
-		finish = action.SessionReset
-	}
 	// A session that answered the command with its limit will not save
-	// before the window starts over: the grace would only hold the restart.
-	if c.Finish != store.PrepareFinalize && s.refusedSince(c.CommandAt) {
-		return restartStep{Kind: finish, Text: c.Intent, Anyway: true}
+	// before the window starts over: the grace would only hold the action.
+	if spec.canForce && s.refusedSince(c.CommandAt) {
+		return restartStep{Kind: spec.finish, Text: c.Intent, Anyway: true}
 	}
 	busy, work := session.BackgroundWork(s.Work)
 	readyIdle := c.ReadyAt != nil && snapshotAt.After(*c.ReadyAt) && s.idle()
-	if readyIdle && !busy {
-		return restartStep{Kind: finish, Text: c.Intent}
+	if readyIdle && (!busy || spec.anyway) {
+		return restartStep{Kind: spec.finish, Text: c.Intent, Anyway: spec.anyway}
 	}
 	if c.RemindedAt != nil {
-		if c.Finish != store.PrepareFinalize && !now.Before(c.RemindedAt.Add(restartGrace)) {
-			return restartStep{Kind: finish, Text: c.Intent, Anyway: true}
+		if spec.canForce && !now.Before(c.RemindedAt.Add(restartGrace)) {
+			return restartStep{Kind: spec.finish, Text: c.Intent, Anyway: true}
 		}
 		return restartStep{}
 	}
 	if readyIdle && busy {
-		if c.Finish == store.PrepareClose || c.Finish == store.PrepareFinalize {
-			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, preparationReminder(c, work))}
-		}
-		if c.Finish == store.PrepareReset {
-			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, resetWorkReminder(work))}
-		}
-		return restartStep{Kind: action.SessionSend, Text: restartMessage(restartWorkReminder(work))}
+		return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, spec.reminder(work))}
 	}
 	requestAt, _ := time.Parse(time.RFC3339Nano, s.LastRequestAt)
 	if c.ReadyAt == nil && s.idle() && (s.StatusAt > c.CommandAt.UnixMilli() || requestAt.After(c.CommandAt)) && snapshotAt.After(c.CommandAt) {
-		if c.Finish == store.PrepareClose || c.Finish == store.PrepareFinalize {
-			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, preparationReminder(c, ""))}
-		}
-		if c.Finish == store.PrepareReset {
-			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, resetReminder)}
-		}
-		return restartStep{Kind: action.SessionSend, Text: restartMessage(restartReminder)}
+		return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, spec.reminder(""))}
 	}
 	return restartStep{}
+}
+
+// A snapshot from before readiness cannot prove the tool's turn has ended.
+// For a missing reply, the status timestamp proves an intervening turn even
+// when the collector did not catch its running state.
+func nextRestart(c store.RestartCycle, s restartSession, snapshotAt, now time.Time) restartStep {
+	command := restartCommand
+	if c.Manual {
+		command = manualRestartCommand
+	}
+	finish := action.SessionRestart
+	if c.Finish == store.PrepareClose {
+		command, finish = closeCommand, action.SessionClose
+	}
+	if c.Finish == store.PrepareFinalize {
+		command, finish = finalizeCommand, action.SessionReady
+	}
+	if c.Finish == store.PrepareReset {
+		command, finish = resetCommand, action.SessionReset
+	}
+	spec := cycleSpec{
+		finish:   finish,
+		command:  command,
+		canForce: c.Finish != store.PrepareFinalize,
+		reminder: func(work string) string {
+			if c.Finish == store.PrepareClose || c.Finish == store.PrepareFinalize {
+				return preparationReminder(c, work)
+			}
+			if c.Finish == store.PrepareReset {
+				if work != "" {
+					return resetWorkReminder(work)
+				}
+				return resetReminder
+			}
+			if work != "" {
+				return restartWorkReminder(work)
+			}
+			return restartReminder
+		},
+	}
+	return nextCycleStep(c, spec, s, snapshotAt, now)
 }
 
 // restartPhase is where a cycle stands for the cards: saving while the
@@ -258,11 +289,11 @@ type restartPhase struct {
 }
 
 func restartPhaseOf(c store.RestartCycle) *restartPhase {
-	if c.Done || !c.Commanded {
+	if c.Done || !c.Commanded || (c.Finish == store.PrepareConvert && c.RecoveredSession != "") {
 		return nil
 	}
 	finish := ""
-	if c.Finish == store.PrepareClose || c.Finish == store.PrepareFinalize || c.Finish == store.PrepareReset {
+	if c.Finish == store.PrepareClose || c.Finish == store.PrepareFinalize || c.Finish == store.PrepareReset || c.Finish == store.PrepareConvert {
 		finish = c.Finish
 	}
 	if c.RemindedAt == nil || c.Finish == store.PrepareFinalize {
@@ -316,6 +347,10 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	converts, err := s.db.ConvertTargets(ctx)
+	if err != nil {
+		return err
+	}
 	live := make([]string, 0, len(snap.Sessions))
 	for _, row := range snap.Sessions {
 		live = append(live, row.SessionID)
@@ -324,6 +359,9 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		return err
 	}
 	if err := s.db.PruneRestartCycles(ctx, live, now.Add(-restartKeep)); err != nil {
+		return err
+	}
+	if err := s.db.PruneConverts(ctx, live, now.Add(-restartKeep)); err != nil {
 		return err
 	}
 	byID := make(map[string]store.RestartCycle, len(cycles))
@@ -339,6 +377,17 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		return err
 	}
 	for _, row := range snap.Sessions {
+		if c, exists := byID[row.SessionID]; exists && !c.Done && c.Finish == store.PrepareConvert {
+			if conv, ok := converts[row.SessionID]; ok {
+				if _, paused := pauseConversation(pauses, row.SessionID); !paused && row.Pause == nil && managedLiveSession(row.LiveSession) {
+					acted, err := s.stepConvert(ctx, c, conv, row, snap.Sessions, at, now)
+					if acted || err != nil {
+						return err
+					}
+				}
+			}
+			continue
+		}
 		guard, ok, err := s.restartGuard(ctx, row, list, pauses)
 		if err != nil {
 			return err
@@ -377,54 +426,88 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		if step.Kind == "" {
 			continue
 		}
-		// Persist before delivery: readiness may arrive immediately, and a
-		// service failure must not make a failed restart retry without a delay.
-		// Starting a cap cycle uses an atomic conditional insert so a concurrent
-		// manual preparation (reset, restart, close, finalize) cannot be
-		// overwritten without holding pauseMu in prepareSession.
-		c.AttemptedAt = &now
-		if step.Kind == action.SessionRestart || step.Kind == action.SessionReset {
-			c.Attempts++
-			c.CWD, c.Parent = row.CWD, row.OpenedBy()
-		}
-		if startingCap {
-			started, err := s.db.BeginCapRestart(ctx, c)
-			if err != nil {
-				return err
-			}
-			if !started {
-				continue
-			}
-		} else if err := s.db.KeepRestartCycle(ctx, c); err != nil {
+		acted, err := s.runCycleStep(ctx, c, row, step, now, startingCap, "context restart", func(ctx context.Context, c store.RestartCycle, step restartStep) (string, error) {
+			return "", s.restartAction(ctx, c, step)
+		})
+		if err != nil {
 			return err
 		}
-		deliveryBegan := time.Now()
-		err = s.restartAction(ctx, c, step)
-		if err != nil {
-			log.Printf("context restart of %s: %v", c.Session, err)
-			if (step.Kind == action.SessionRestart || step.Kind == action.SessionReset) && c.Attempts >= restartAttempts {
-				return s.finishRestart(ctx, c, "attempt limit reached")
-			}
+		if acted {
 			return nil
 		}
-		c.AttemptedAt = nil
-		if step.Kind == action.SessionRestart || step.Kind == action.SessionReset || step.Kind == action.SessionClose || step.Kind == action.SessionReady {
-			c.Done = true
-		} else if !c.Commanded {
-			c.Commanded = true
-			c.CommandAt = now
-		} else {
-			deliveredAt := now.Add(time.Since(deliveryBegan))
-			c.RemindedAt = &deliveredAt
-		}
-		if err := s.db.KeepRestartCycle(ctx, c); err != nil {
-			return err
-		}
-		// Delivery can wait for a process to exit. Other sessions must be
-		// considered from the next snapshot, not from the one it began with.
-		return nil
 	}
 	return nil
+}
+
+// runCycleStep persists a cycle step before delivery, updates the cycle state
+// on success, and finishes the cycle once its attempt budget is spent. A
+// conversion whose replacement is already live stays open across failed close
+// or kill retries until the old conversation is gone. Starting a cap cycle uses
+// an atomic conditional insert so a concurrent manual preparation cannot be
+// overwritten without holding pauseMu in prepareSession.
+func (s *Server) runCycleStep(ctx context.Context, c store.RestartCycle, row restartSession, step restartStep, now time.Time, startingCap bool, label string, deliver func(context.Context, store.RestartCycle, restartStep) (string, error)) (bool, error) {
+	// Persist before delivery: readiness may arrive immediately, and a
+	// service failure must not make a failed attempt retry without a delay.
+	replacing := step.Kind == action.SessionRestart || step.Kind == action.SessionReset || step.Kind == action.SessionConvert
+	retryingClose := c.Finish == store.PrepareConvert && c.RecoveredSession != ""
+	c.AttemptedAt = &now
+	if replacing || retryingClose {
+		c.Attempts++
+	}
+	if replacing {
+		c.CWD, c.Parent = row.CWD, row.OpenedBy()
+	}
+	if startingCap {
+		started, err := s.db.BeginCapRestart(ctx, c)
+		if err != nil {
+			return false, err
+		}
+		if !started {
+			return false, nil
+		}
+	} else if err := s.db.KeepRestartCycle(ctx, c); err != nil {
+		return false, err
+	}
+	deliveryBegan := time.Now()
+	if recovered, err := deliver(ctx, c, step); err != nil {
+		log.Printf("%s of %s: %v", label, c.Session, err)
+		if c.Finish == store.PrepareConvert && recovered != "" && c.RecoveredSession == "" {
+			c.RecoveredSession = recovered
+			return true, s.db.KeepRestartCycle(ctx, c)
+		}
+		if retryingClose {
+			return true, nil
+		}
+		if replacing && c.Attempts >= restartAttempts {
+			return true, s.finishRestart(ctx, c, "attempt limit reached")
+		}
+		return true, nil
+	}
+	c.AttemptedAt = nil
+	if replacing || step.Kind == action.SessionClose || step.Kind == action.SessionKill || step.Kind == action.SessionReady {
+		c.Done = true
+	} else if !c.Commanded {
+		c.Commanded = true
+		c.CommandAt = now
+	} else {
+		deliveredAt := now.Add(time.Since(deliveryBegan))
+		c.RemindedAt = &deliveredAt
+	}
+	if err := s.db.KeepRestartCycle(ctx, c); err != nil {
+		return true, err
+	}
+	if c.Done && c.Finish == store.PrepareConvert {
+		return true, s.db.ClearConvert(ctx, c.Conversation)
+	}
+	return true, nil
+}
+
+// managedLiveSession reports whether a live session can participate in a
+// save-ready cycle: managed by the panel, not a background run, with a known
+// conversation and a messageable transport.
+func managedLiveSession(live host.LiveSession) bool {
+	return !live.Outside && live.Transport != "bg" && live.SessionID != "" &&
+		!((live.Agent == schema.AgentCodex || live.Agent == schema.AgentAgy) && live.Transport == "tmux")
 }
 
 // The cycle and the prompt stamp must agree on which conversations can be
@@ -433,8 +516,7 @@ func (s *Server) restartGuard(ctx context.Context, row restartSession, list []st
 	if _, paused := pauseConversation(pauses, row.SessionID); paused {
 		return action.Guard{}, false, nil
 	}
-	if row.Outside || row.Transport == "bg" || row.SessionID == "" || row.Pause != nil ||
-		((row.Agent == schema.AgentCodex || row.Agent == schema.AgentAgy) && row.Transport == "tmux") {
+	if row.Pause != nil || !managedLiveSession(row.LiveSession) {
 		return action.Guard{}, false, nil
 	}
 	found, ok := projectAt(list, row.CWD, s.worktreesFor(ctx, list, row.CWD, s.worktrees()), s.db.ProjectRoots())
@@ -544,23 +626,31 @@ func resumedAfter(c store.RestartCycle, now time.Time) bool {
 	return now.Sub(last) > restartResumed
 }
 
+func cycleRequest(c store.RestartCycle, step restartStep) (action.Request, map[string]any) {
+	params := map[string]any{"conversation": c.Conversation, "automatic": true}
+	if step.Kind == action.SessionSend || step.Kind == action.SessionRestart || step.Kind == action.SessionClose {
+		params["chars"] = len([]rune(step.Text))
+	}
+	if step.Anyway {
+		params["anyway"] = true
+	}
+	req := action.Request{Kind: step.Kind, Target: c.Session, Device: preparationOrigin(c)}
+	if step.Kind == action.SessionSend || step.Kind == action.SessionRestart {
+		req.Text = step.Text
+	}
+	return req, params
+}
+
 // The cycle uses the same executor protocol and append-only action journal
 // as a message or restart from the phone. No host access is added to the service.
 func (s *Server) restartAction(ctx context.Context, c store.RestartCycle, step restartStep) error {
 	if step.Kind == action.SessionReady {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, action.Timeout(step.Kind, execTimeout))
-	defer cancel()
-	params := map[string]any{"conversation": c.Conversation, "automatic": true, "chars": len([]rune(step.Text))}
-	if step.Anyway {
-		params["anyway"] = true
-	}
-	device := preparationOrigin(c)
-	req := action.Request{Kind: step.Kind, Target: c.Session, Text: step.Text, Device: device}
+	req, params := cycleRequest(c, step)
 	var err error
 	if step.Kind == action.SessionClose {
-		req.Conversation, req.Text = c.Conversation, ""
+		req.Conversation = c.Conversation
 	}
 	if step.Kind == action.SessionRestart {
 		plan, planErr := s.restartPlan(ctx, c.Session, map[string]any{"conversation": c.Conversation})

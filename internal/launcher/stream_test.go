@@ -138,6 +138,33 @@ func playHolder(t *testing.T, proc, specPath string) {
 	}()
 }
 
+func TestRunLeavesClaudesSummarizingPastTheContextCap(t *testing.T) {
+	for _, c := range []struct{ name, launch, want string }{
+		{"the panel's size", `{"transport":"stream"}`, "800000"},
+		{"the map's own", `{"transport":"stream","env":{"` + AutoCompactEnv + `":"auto"}}`, "auto"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			shortRuntime(t)
+			proc := fakeProc(t)
+			specPath := fakeHolder(t, "sleep 5")
+			machineClaude(t)
+			playHolder(t, proc, specPath)
+			if _, err := Run(context.Background(), Spec{
+				Dir: t.TempDir(), Session: "demo", ConfigDir: t.TempDir(), Launch: json.RawMessage(c.launch),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var spec stream.Spec
+			if err := json.Unmarshal(readFile(t, specPath), &spec); err != nil {
+				t.Fatal(err)
+			}
+			if got := envValue(spec.Env, AutoCompactEnv); got != c.want {
+				t.Errorf("%s = %q, want %q", AutoCompactEnv, got, c.want)
+			}
+		})
+	}
+}
+
 func TestRunStartsAStreamSessionUnderAHolder(t *testing.T) {
 	shortRuntime(t)
 	proc := fakeProc(t)

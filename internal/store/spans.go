@@ -77,6 +77,7 @@ func (s *Store) AccountSessions(ctx context.Context, account int, conversations 
 	rows, err := pool.Query(ctx, `
 		SELECT c.conversation, own.session, coalesce(moved.name, ''), moved.since
 		  FROM unnest($2::text[]) c(conversation)
+		  JOIN accounts self ON self.id = $1
 		  JOIN LATERAL (
 		       SELECT session FROM account_spans
 		        WHERE conversation = c.conversation AND account_id = $1
@@ -86,6 +87,7 @@ func (s *Store) AccountSessions(ctx context.Context, account int, conversations 
 		       SELECT a.name, s.since, s.account_id
 		         FROM account_spans s JOIN accounts a ON a.id = s.account_id
 		        WHERE own.session <> '' AND s.session = own.session
+		          AND a.agent = self.agent
 		        ORDER BY s.until DESC LIMIT 1
 		  ) moved ON moved.account_id <> $1`, account, conversations)
 	if err != nil {
@@ -106,6 +108,42 @@ func (s *Store) AccountSessions(ctx context.Context, account int, conversations 
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("the sessions of the account: %w", Unavailable(err))
+	}
+	return out, nil
+}
+
+// LatestConversationSessions returns the latest non-empty session name recorded
+// in account_spans for each conversation, across accounts.
+func (s *Store) LatestConversationSessions(ctx context.Context, conversations []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(conversations) == 0 {
+		return out, nil
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT c.conversation, last.session
+		  FROM unnest($1::text[]) c(conversation)
+		  JOIN LATERAL (
+		       SELECT session FROM account_spans
+		        WHERE conversation = c.conversation AND session <> ''
+		        ORDER BY until DESC LIMIT 1
+		  ) last ON true`, conversations)
+	if err != nil {
+		return nil, fmt.Errorf("conversation session names: %w", Unavailable(err))
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var conv, name string
+		if err := rows.Scan(&conv, &name); err != nil {
+			return nil, fmt.Errorf("conversation session names: %w", Unavailable(err))
+		}
+		out[conv] = name
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("conversation session names: %w", Unavailable(err))
 	}
 	return out, nil
 }

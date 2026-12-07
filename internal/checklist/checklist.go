@@ -367,6 +367,95 @@ func Move(dir string, place mcp.Place, from, to string) error {
 	return nil
 }
 
+// Copy writes an existing checklist under another session binding — across
+// agent config directories and between name-keyed (Claude/Agy) and thread-keyed
+// (Codex) storage — keeping every step's status, text, timestamp and note intact.
+func Copy(dir string, src *Checklist, dst mcp.Binding) (*Checklist, error) {
+	if src == nil || len(src.Items) == 0 {
+		return nil, nil
+	}
+	where, ok := dst.Place.Clean()
+	if !ok {
+		return nil, fmt.Errorf("the place of the session is not known: %q under the account %q", dst.Place.Dir, dst.Place.ConfigDir)
+	}
+	if dst.SessionID != "" && !conversationID.MatchString(dst.SessionID) {
+		return nil, fmt.Errorf("%q does not look like a conversation id", dst.SessionID)
+	}
+	file, err := fileOf(where, dst)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]Item, len(src.Items))
+	copy(items, src.Items)
+	copied := &Checklist{
+		ConfigDir: where.ConfigDir,
+		Dir:       where.Dir,
+		Name:      dst.Name,
+		SessionID: dst.SessionID,
+		PID:       dst.PID,
+		At:        src.At,
+		Note:      src.Note,
+		Items:     items,
+	}
+	if !dst.Codex {
+		copied.Repo = role.Repo(where.Dir)
+	}
+	if err := write(dir, filepath.Join(dir, file), copied); err != nil {
+		return nil, err
+	}
+	if byDir := byDirOf(dir, where, dst); byDir != "" {
+		os.Remove(byDir)
+	}
+	return copied, nil
+}
+
+// FileFor returns the filename a binding stores its checklist under, or empty
+// if the binding has no valid key.
+func FileFor(b mcp.Binding) string {
+	where, ok := b.Place.Clean()
+	if !ok {
+		return ""
+	}
+	file, err := fileOf(where, b)
+	if err != nil {
+		return ""
+	}
+	return file
+}
+
+// Remove deletes the checklist file(s) belonging to binding b.
+func Remove(dir string, b mcp.Binding) error {
+	where, ok := b.Place.Clean()
+	if !ok {
+		return nil
+	}
+	if b.Codex {
+		file := ThreadFile(b.SessionID)
+		if file == "" {
+			return nil
+		}
+		if err := os.Remove(filepath.Join(dir, file)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("the checklist was not removed: %w", err)
+		}
+		return nil
+	}
+	for _, k := range Keys(where, b.Name) {
+		path := filepath.Join(dir, k.File)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var p Checklist
+		if json.Unmarshal(raw, &p) != nil || p.ConfigDir != where.ConfigDir || p.Name != b.Name || !k.holds(&p) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("the checklist was not removed: %w", err)
+		}
+	}
+	return nil
+}
+
 // find returns the checklist of a session, the key it was found under and its
 // file: the first of its keys whose file is the session's.
 func find(dir string, place mcp.Place, name string) (*Checklist, int, string) {

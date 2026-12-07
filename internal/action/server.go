@@ -214,7 +214,7 @@ func (s *Server) serve(ctx, launchCtx context.Context, conn net.Conn) {
 	}
 
 	switch req.Kind {
-	case SessionOpen, SessionResume, SessionRestart, SessionReset, SessionSwitch, SessionBGAdopt:
+	case SessionOpen, SessionResume, SessionRestart, SessionReset, SessionConvert, SessionSwitch, SessionBGAdopt:
 		ctx = launchCtx
 	}
 	resp := s.handle(ctx, req)
@@ -537,7 +537,6 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		log.Printf("aacpanel-exec: %s %s (%s): %v", req.Kind, req.Target, took.Round(time.Millisecond), err)
 	} else {
 		cur.resp = Done(req.ID, detail, took)
-		cur.resp.Session = session
 		if AccountKind(req.Kind) && req.Kind != AccountLogin && !TokenKind(req.Kind) {
 			var home AccountHome
 			if err := json.Unmarshal([]byte(detail), &home); err != nil {
@@ -557,6 +556,9 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 			}
 		}
 		log.Printf("aacpanel-exec: %s %s done in %s", req.Kind, req.Target, took.Round(time.Millisecond))
+	}
+	if session != "" {
+		cur.resp.Session = session
 	}
 	cur.resp.Ownership = ownership
 	if guard != nil {
@@ -581,7 +583,9 @@ func (s *Server) startHome(p *Project) (*AccountHome, error) {
 
 // run hands the request to the executor by what it is.
 func (s *Server) run(ctx context.Context, req Request) (detail, session string, ownership *OwnerTransfer, err error) {
-	if restarter, ok := s.exec.(Restarter); ok && (req.Kind == SessionRestart || req.Kind == SessionReset ||
+	if converter, ok := s.exec.(Converter); ok && req.Kind == SessionConvert {
+		detail, session, ownership, err = converter.Convert(ctx, req)
+	} else if restarter, ok := s.exec.(Restarter); ok && (req.Kind == SessionRestart || req.Kind == SessionReset ||
 		(req.Kind == SessionCommand && req.Command != nil && req.Command.Name == "clear")) {
 		detail, ownership, err = restarter.Restart(ctx, req)
 		if req.Kind == SessionReset && ownership != nil && ownership.Name != "" && ownership.Name != req.Target {

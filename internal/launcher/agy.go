@@ -350,7 +350,11 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 		return Report{}, fmt.Errorf("agy transport %q is neither %q nor %q", a.Transport, TransportStream, TransportTmux)
 	}
 
-	taken := takenNames()
+	var except []string
+	if spec.ReplaceConversation != "" {
+		except = []string{spec.ReplaceConversation}
+	}
+	taken := takenNamesExcept(except, spec.ReplaceTmux)
 	if spec.Parent != "" {
 		// Reserve the parent's name so a helper never takes it even when the
 		// parent is sleeping without a live process on the host.

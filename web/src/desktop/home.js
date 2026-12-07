@@ -214,7 +214,7 @@ export function Home({ snapshot, tree, exec, wait, theme, onSection, onSession, 
                 <${ScanLayer} scan=${scan} onClose=${() => setLayer(null)} />
             `}
             ${layer && layer.kind !== "scan" && html`
-                <${UsageLayer} view=${layer} onClose=${() => setLayer(null)} />
+                <${UsageLayer} view=${layer} snapshot=${snapshot} onClose=${() => setLayer(null)} />
             `}
         </section>
     `;

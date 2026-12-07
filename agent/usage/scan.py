@@ -20,12 +20,36 @@ def roots():
     return [(name, path) for name, _, path in contours.walked("projects")]
 
 
+def codex_roots():
+    """Returns pairs of contour and codex sessions directory, each real directory once."""
+    return [(name, path) for name, _, path in contours.codex_walked("sessions")]
+
+
 def scan_list(pairs=None, heads=False):
     """Returns every transcript of every contour: path, contour, inode and size."""
     out = []
     for contour, root in (pairs if pairs is not None else roots()):
         found = glob.glob(os.path.join(root, "*", "*.jsonl"))
         found += glob.glob(os.path.join(root, "*", "*", "subagents", "*.jsonl"))
+        for path in found:
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            row = {"path": path, "contour": contour,
+                   "inode": st.st_ino, "size": st.st_size}
+            if heads:
+                row["head"] = head_sum(path)
+                row["first"] = first_stamp(path)
+            out.append(row)
+    return out
+
+
+def scan_codex(pairs=None, heads=False):
+    """Returns every codex rollout of every contour: path, contour, inode and size."""
+    out = []
+    for contour, root in (pairs if pairs is not None else codex_roots()):
+        found = glob.glob(os.path.join(glob.escape(root), "*", "*", "*", "rollout-*.jsonl"))
         for path in found:
             try:
                 st = os.stat(path)

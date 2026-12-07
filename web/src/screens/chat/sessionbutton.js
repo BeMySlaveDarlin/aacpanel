@@ -49,13 +49,14 @@ function SessionPie({ name, live, exec, snapshot, cwd, way, win, work, onWindow,
     const ends = endsOf({ s: live, exec, pin: {}, busy: Boolean(live.restarting) });
     const tools = sessionSectors({ name, live, exec, snapshot, cwd, run, toast, remote, way, win, work,
         onWindow, onLook, desktop: true });
-    const end = sessionEndSectors({ name, live, exec, run, ends });
+    const end = sessionEndSectors({ name, live, exec, snapshot, run, ends });
     const items = live.transport === "bg"
         ? backgroundItems({ live, exec, run, onTerm }).map((it) => ({ ...it, title: it.label, pick: it.act }))
         : [...tools, ...(!live.outside ? [
             (codex || agy) && end.stop,
             end.reset,
             (codex || agy || live.home) && end.restart,
+            end.convert,
             !live.home && end.close,
         ].filter(Boolean) : canCloseOutside(live) ? [end.close] : [])];
     const place = live.transport === "bg" ? "Claude Code background session" : live.outside ? "Outside the panel"

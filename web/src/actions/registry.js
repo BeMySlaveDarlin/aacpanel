@@ -47,22 +47,40 @@ export function setLiveSessions(list) {
     liveSessions = Array.isArray(list) ? list : [];
 }
 
+function liveTarget(target, params) {
+    if (params && params.conversation) {
+        const byConv = liveSessions.find((s) => s.sessionId === params.conversation);
+        if (byConv) return byConv;
+    }
+    return liveSessions.find((s) => s.session === target);
+}
+
+// closeParams includes conversation only when another live session shares the
+// same name (such as a conversion whose outgoing session has not ended yet),
+// so close and kill reach the specific session while single-session closes
+// keep empty params.
+export function closeParams(s, state = null) {
+    if (!s || !s.sessionId) return {};
+    const list = state && Array.isArray(state.sessions) ? state.sessions : liveSessions;
+    return list.filter((row) => row.session === s.session).length > 1 ? { conversation: s.sessionId } : {};
+}
+
 // codexTarget reports whether the live session an action names is a codex
 // thread.
-function codexTarget(target) {
-    return isCodex(liveSessions.find((s) => s.session === target));
+function codexTarget(target, params) {
+    return isCodex(liveTarget(target, params));
 }
 
 // agyTarget reports whether the live session an action names is a Gemini
 // session.
-function agyTarget(target) {
-    return isAgy(liveSessions.find((s) => s.session === target));
+function agyTarget(target, params) {
+    return isAgy(liveTarget(target, params));
 }
 
 // agyOutsideTarget reports whether the live session an action names is a
 // Gemini session started outside the panel.
-function agyOutsideTarget(target) {
-    return canCloseOutside(liveSessions.find((s) => s.session === target));
+function agyOutsideTarget(target, params) {
+    return canCloseOutside(liveTarget(target, params));
 }
 
 // parentOf names the session the live session an action names stands under.
@@ -163,8 +181,9 @@ function restartChoice(target) {
     };
 }
 
-function closeChoice(target) {
-    const live = liveSessions.find((s) => s.session === target);
+function closeChoice(target, params) {
+    if (params && params.conversation) return null;
+    const live = liveTarget(target, params);
     if (!live?.prepareAvailable || isCodex(live) || live.outside) return null;
     return {
         label: "close mode", layout: "list", value: "prepare",
@@ -177,15 +196,105 @@ function closeChoice(target) {
 }
 
 // onTheMap finds a project of the map by its id, with its contour.
-function onTheMap(id) {
+function onTheMap(id, map = profileMap) {
     if (!id) return null;
-    for (const contour of profileMap || []) {
+    for (const contour of map || []) {
         for (const group of contour.groups || []) {
             const project = (group.projects || []).find((p) => p.id === id);
             if (project) return { contour, project };
         }
     }
     return null;
+}
+
+// projectForLive finds a live session's project and contour on the map, first
+// by the project id the service attached and then by longest matching path.
+function projectForLive(live, map = profileMap) {
+    if (!live) return null;
+    if (live.project && live.project.id) return onTheMap(live.project.id, map);
+    if (live.project === null || !live.cwd) return null;
+    let best = null;
+    for (const contour of map || []) {
+        for (const group of contour.groups || []) {
+            for (const project of group.projects || []) {
+                if (!project.path) continue;
+                const clean = project.path.replace(/\/+$/, "");
+                if (live.cwd === clean || live.cwd.startsWith(`${clean}/`)) {
+                    if (!best || clean.length > best.len) best = { contour, project, len: clean.length };
+                }
+            }
+        }
+    }
+    return best ? { contour: best.contour, project: best.project } : null;
+}
+
+// convertTargets lists the target agents a live session can convert to, with
+// the reason each unavailable target is disabled (missing account or home in
+// the contour, agent not installed on the host, or a session-level blocker).
+export function convertTargets(live, state = null, hostOff = "") {
+    const cur = isCodex(live) ? "codex" : isAgy(live) ? "agy" : "claude";
+    const map = (state && state.profileMap) || profileMap || [];
+    const served = state && state.host && Array.isArray(state.host.agents)
+        ? state.host.agents : servedAgents;
+    const hasAgent = (agent) => !served || served.includes(agent);
+    const found = projectForLive(live, map);
+
+    let sessionWhy = "";
+    if (!live) sessionWhy = "the session is not live";
+    else if (live.sleeping) sessionWhy = "sleeping";
+    else if (live.outside) sessionWhy = "the panel did not start this session and cannot convert it";
+    else if (live.transport === "bg") sessionWhy = "background sessions cannot be converted";
+    else if (live.restarting) sessionWhy = "the session is already restarting or converting";
+    else if (cur === "codex" && live.transport === "tmux") sessionWhy = "Codex in tmux cannot be converted from the panel";
+    else if (cur === "agy" && live.transport === "tmux") sessionWhy = "Gemini in tmux must move to the stream before converting";
+    else if (!live.sessionId) sessionWhy = "the conversation is not known yet";
+    else if (hostOff) sessionWhy = hostOff;
+
+    const targets = AGENTS.filter(([value]) => value !== cur).map(([value, label]) => {
+        let off = sessionWhy;
+        if (!off && !hasAgent(value)) {
+            off = `${label} is not installed or served on this host`;
+        } else if (!off && !found) {
+            off = "the session is not in a project of the map";
+        } else if (!off && value === "codex") {
+            const bound = Boolean(found.project.bound && found.project.bound.codex);
+            if (!bound && !found.contour.codexHome) {
+                off = `contour ${found.contour.profile} has no codex account or home`;
+            } else if (!bound && found.project.codexOff) {
+                off = found.project.codexOff;
+            }
+        } else if (!off && value === "agy") {
+            off = found.project.agyOff || "";
+        } else if (!off && value === "claude") {
+            off = found.project.claudeOff || "";
+        }
+        return { value, label, off };
+    });
+
+    const why = sessionWhy
+        || (targets.every((t) => t.off) ? targets.map((t) => `${t.label}: ${t.off}`).join("; ") : "");
+    return { current: cur, sessionWhy, targets, why };
+}
+
+function convertChoice(target, params) {
+    const live = liveSessions.find((s) => s.session === target);
+    const info = convertTargets(live);
+    const wanted = params && params.agent;
+    const picked = info.targets.find((t) => t.value === wanted && !t.off)?.value
+        || info.targets.find((t) => !t.off)?.value
+        || wanted
+        || (info.targets[0] && info.targets[0].value)
+        || "";
+    return {
+        param: "agent",
+        label: "target agent",
+        value: picked,
+        options: info.targets.map((t) => ({
+            value: t.value,
+            label: t.label,
+            off: t.off,
+        })),
+    };
 }
 
 function count(n, one, many) {
@@ -543,21 +652,21 @@ export const ACTIONS = {
         watch: "close",
         choice: closeChoice,
         title: (target) => `Close session ${target}?`,
-        effect: (params, target) => (codexTarget(target)
+        effect: (params, target) => (codexTarget(target, params)
             ? "The turn codex is running breaks off, and the panel lets the thread go: the daemon unloads it "
                 + "once no client is left, and codex resume brings it back. A codex started in tmux closes "
                 + "with its tmux session."
-            : closeChoice(target) ? "Choose whether the session saves its work before closing. The transcript stays in the archive."
-            : agyOutsideTarget(target)
+            : closeChoice(target, params) ? "Choose whether the session saves its work before closing. The transcript stays in the archive."
+            : agyOutsideTarget(target, params)
                 ? "Sends SIGTERM to the agy process started outside the panel and waits for it to exit; "
                     + "the conversation stays in the archive and can be resumed."
-            : agyTarget(target)
+            : agyTarget(target, params)
                 ? "The turn Gemini is running breaks off and the panel closes the session: the conversation stays in the archive and can be resumed."
                 : "We wait up to 15 seconds for the agent to finish writing the transcript."),
         done: (target) => `Session ${target} is closing`,
-        ok: (params, target) => (codexTarget(target) || agyTarget(target) || closeChoice(target) ? "Close" : "Close gently"),
+        ok: (params, target) => (codexTarget(target, params) || agyTarget(target, params) || closeChoice(target, params) ? "Close" : "Close gently"),
         danger: true,
-        escalate: (target) => (codexTarget(target) || agyTarget(target) ? null : "session.kill"),
+        escalate: (target, params) => (codexTarget(target, params) || (agyTarget(target, params) && !(params && params.conversation)) ? null : "session.kill"),
         escalateLabel: "Kill right now (kill -9)",
     },
     "session.finalize": {
@@ -591,6 +700,14 @@ export const ACTIONS = {
             : "Ask the session to save its work and handoff, wait for readiness, then clear the context inside the same process and send the restart intent. After a reminder, unfinished preparation has five minutes."),
         done: (target) => `Context reset queued for ${target}`,
         ok: "Reset context",
+    },
+    "session.convert": {
+        choice: convertChoice,
+        title: (target, params) => (params && params.agent ? `Convert ${target} to ${agentName(params.agent)}?` : `Convert ${target}?`),
+        effect: "Ask the session to save a handoff and stop background work, close it, and open the target agent in the same directory under the same name with its role and checklist. Account and model come from the map.",
+        done: (target, params) => (params && params.agent ? `Converting ${target} to ${agentName(params.agent)}` : `Converting ${target}`),
+        ok: "Convert",
+        danger: true,
     },
     "session.bgattach": {
         instant: true,
@@ -1421,6 +1538,7 @@ const NAMES = {
     "session.finalize": "Wrap up session",
     "session.restart": "Restart session",
     "session.reset": "Reset session context",
+    "session.convert": "Convert session",
     "session.kill": "Kill session",
     "session.open": "Open session",
     "session.resume": "Resume session",
