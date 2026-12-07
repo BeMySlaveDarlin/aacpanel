@@ -22,7 +22,16 @@ export function QuickCommands({ name, live, exec, lift, press, spot, keyboard, o
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const sent = useRef(false);
+    // A session outside the panel takes no phrase, and the host keeps no
+    // messages for it: asking would only put its refusal on the ring.
+    const outside = Boolean(live.outside);
     useEffect(() => {
+        if (outside) {
+            setPhrases([]);
+            setError("");
+            setLoading(false);
+            return undefined;
+        }
         let active = true;
         fetch(`/api/session/intent?name=${encodeURIComponent(name)}`, { credentials: "same-origin" })
             .then(async (r) => {
@@ -37,8 +46,8 @@ export function QuickCommands({ name, live, exec, lift, press, spot, keyboard, o
             })
             .catch((err) => { if (active) { setError(String(err.message || err)); setLoading(false); } });
         return () => { active = false; };
-    }, [name]);
-    const sendWhy = live.outside ? "The session is outside the panel" : knows(exec, "session.send") ? "" : whyNot(exec, "session.send");
+    }, [name, outside]);
+    const sendWhy = outside ? "The session is outside the panel" : knows(exec, "session.send") ? "" : whyNot(exec, "session.send");
     const phraseWhy = loading ? "Loading quick phrases…" : error || sendWhy;
     const send = (text) => {
         if (sent.current) return;

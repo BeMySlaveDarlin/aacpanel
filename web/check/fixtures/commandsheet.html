@@ -32,6 +32,8 @@ window.fetch = counted(async (url, init) => {
         return json({ state: "ok", transport: "stream", hooks: { events: [], hooks: [] } });
     }
     if (u.startsWith("/api/session/models")) return json({ state: "ok", session: { list: [] } });
+    // The host keeps no messages for a session outside the panel and refuses.
+    if (u.startsWith("/api/session/intent?name=far")) return new Response("there is no live session far; live ones are: lab", { status: 502 });
     if (u.startsWith("/api/session/intent?")) return json({ own: { quick: messages.quick }, inherited: [{ key: "quick", value: messages.inherited }] });
     if (u.startsWith("/api/session/")) return json({ to: "" });
     if (u === "/api/actions") {

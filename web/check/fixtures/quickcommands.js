@@ -130,6 +130,17 @@ export async function quickCommands({ show, live, sent, messages }) {
         tap(sector("commands"));
         await until(() => document.querySelector(".sheet.on .cmdhead"), "Codex all commands");
         out.codex = document.querySelector(".sheet.on .cmdhead").textContent;
+        await closePie();
+
+        // A session started outside the panel opens the ring with its name,
+        // and every phrase says why it cannot go.
+        show({ ...live, session: "far", sessionId: "s9", agent: "agy", outside: true, project: null, title: "A Gemini session of its own" });
+        await until(() => chip() && document.getElementById("root").textContent.includes("A Gemini session of its own"), "the outside conversation");
+        await settled();
+        tap(chip());
+        await until(() => pie() && plate(), "the outside ring");
+        await frame();
+        out.outside = { plate: plate(), hub: document.querySelector(".pie .piehub")?.textContent.replace(/\s+/g, " ").trim() || "" };
     } catch (err) {
         out.error = String(err.stack || err);
     }

@@ -24,6 +24,7 @@ func TestQuickCommandsSendPhrasesAndKeepActionsBehindATap(t *testing.T) {
 				Quick struct {
 					Elapsed                            float64
 					Error, Draft, Keyboard, All, Codex string
+					Outside                            struct{ Plate, Hub string }
 					Initial                            struct {
 						Selected bool
 						Phrases  []string
@@ -71,6 +72,10 @@ func TestQuickCommandsSendPhrasesAndKeepActionsBehindATap(t *testing.T) {
 			}
 			if got.All != "Commands" || got.Codex != "Commands" {
 				t.Errorf("all commands: Claude %q, Codex %q", got.All, got.Codex)
+			}
+			if o := got.Outside; !strings.Contains(o.Plate, "A Gemini session of its own") ||
+				strings.Contains(o.Plate+o.Hub, "no live session") {
+				t.Errorf("the ring of a session outside the panel reads %q, its hub %q", o.Plate, o.Hub)
 			}
 			for _, list := range []struct {
 				got, want []string
