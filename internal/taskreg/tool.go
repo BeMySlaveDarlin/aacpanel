@@ -57,7 +57,7 @@ func Tools(panel string) []mcp.Tool {
 		{"task_create", "create", "Create a project task", "Creates a task in this session's project and assigns the next number atomically. Give title and optional status, priority, order, tags, blockedBy, external and markdown. Body markdown appends under Notes by default; use replace=true for a complete document. The event records this conversation and session name. Use task_list to check for existing work first.", "Use task_create for new work.", editSchema(false)},
 		{"task_update", "update", "Update a project task", "Changes only supplied fields of this project's task. Status is open, deferred, done or cancelled; open reopens a closed task. Tags and blockedBy replace their arrays; empty arrays clear them. Markdown appends a section (Notes by default); replace=true replaces the whole body. Each effective edit records the author and exact time. Read with task_show first, then report what changed.", "Use task_update for fields, status and notes.", editSchema(true)},
 		{"handoff_write", "handoff_write", "Write a project handoff", "Saves a title, markdown and next step for this project. Created, closed and touched tasks are derived from this conversation's events since its previous handoff; do not supply task lists. Use when saving progress or ending a session, after updating the tasks. The reply includes the key used by handoff_read.", "Use handoff_write to save progress and the next step.", schema(map[string]any{"title": text("Short handoff title."), "markdown": text("Progress, remaining work and useful context."), "next": text("The next concrete step.")}, "title", "markdown")},
-		{"handoff_read", "handoff_read", "Read a project handoff", "Reads this project's latest handoff, or the one named by key. Contains its title, markdown, next step and recorded task groups. Use at session start or to recover saved context; no handoff is reported as an error, not invented context.", "Use handoff_read for saved context.", schema(map[string]any{"key": text("Handoff key; omitted reads the latest.")})},
+		{"handoff_read", "handoff_read", "Read a project handoff", "Reads this project's latest handoff, or the one named by key. Contains its title, markdown, next step and recorded task groups, followed by the transfer stamp and trimmed session journal when captured. Use at session start or to recover saved context; no handoff is reported as an error, not invented context.", "Use handoff_read for saved context.", schema(map[string]any{"key": text("Handoff key; omitted reads the latest.")})},
 	}
 	out := make([]mcp.Tool, 0, len(specs))
 	for _, spec := range specs {
@@ -278,23 +278,29 @@ func toolReply(operation string, raw json.RawMessage) (string, error) {
 			detail.Handoffs = append(detail.Handoffs, handoffRef(handoff))
 		}
 		out = detail
-	case "handoff_read", "handoff_write":
+	case "handoff_read":
 		var reply Handoff
 		if err := json.Unmarshal(raw, &reply); err != nil {
 			return "", err
 		}
-		var tasks map[string][]int64
-		if len(reply.Tasks) > 0 {
-			if err := json.Unmarshal(reply.Tasks, &tasks); err != nil {
-				return "", err
-			}
+		composed, err := ComposeHandoff(reply)
+		if err != nil {
+			return "", err
 		}
-		out = struct {
-			toolHandoffRef
-			Next     string             `json:"next,omitempty"`
-			Markdown string             `json:"markdown"`
-			Tasks    map[string][]int64 `json:"tasks"`
-		}{toolHandoffRef: handoffRef(reply), Next: reply.Next, Markdown: Markdown(reply.Body), Tasks: tasks}
+		out = composed
+	case "handoff_write":
+		var reply Handoff
+		if err := json.Unmarshal(raw, &reply); err != nil {
+			return "", err
+		}
+		// Keep the write confirmation small; the writer already holds its own conversation.
+		reply.Stamp = nil
+		reply.Journal = ""
+		composed, err := ComposeHandoff(reply)
+		if err != nil {
+			return "", err
+		}
+		out = composed
 	default:
 		return "", fmt.Errorf("unknown task tool operation %q", operation)
 	}

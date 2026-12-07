@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path"
 
+	"aacpanel/internal/host"
 	"aacpanel/internal/store"
 	"aacpanel/internal/taskreg"
 )
@@ -57,6 +58,7 @@ func (s *Server) apiTaskRegistry(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := taskreg.Actor{Conversation: "person", Name: "person"}
 	cwd := in.CWD
+	var caller *host.LiveSession
 	if in.Conversation != "" {
 		if s.host == nil {
 			http.Error(w, "the caller needs a live session snapshot", http.StatusServiceUnavailable)
@@ -67,6 +69,7 @@ func (s *Server) apiTaskRegistry(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "the caller has no named live session", http.StatusConflict)
 			return
 		}
+		caller = &live
 		actor = taskreg.Actor{Conversation: live.SessionID, Name: live.Name}
 		cwd = live.CWD
 	}
@@ -106,6 +109,10 @@ func (s *Server) apiTaskRegistry(w http.ResponseWriter, r *http.Request) {
 			out["queue"] = queue
 			handoff, e := s.db.Handoff(r.Context(), id, "")
 			if e == nil {
+				// The SessionStart hook points the agent at handoff_read rather
+				// than shipping the full stamp and journal in its small payload.
+				handoff.Stamp = nil
+				handoff.Journal = ""
 				out["handoff"] = handoff
 			} else if !errors.Is(e, store.ErrNotFound) {
 				profilesError(w, e)
@@ -184,7 +191,12 @@ func (s *Server) apiTaskRegistry(w http.ResponseWriter, r *http.Request) {
 			out = detail.Task
 		}
 	case "handoff_write":
-		out, err = s.db.WriteHandoff(r.Context(), id, actor, cwd, in.Handoff)
+		var stamp *taskreg.TransferStamp
+		var journal string
+		stamp, journal, err = s.captureHandoffContext(r.Context(), caller, actor, project, cwd)
+		if err == nil {
+			out, err = s.db.WriteHandoffWithContext(r.Context(), id, actor, cwd, in.Handoff, stamp, journal)
+		}
 	case "handoff_read":
 		out, err = s.db.Handoff(r.Context(), id, in.Key)
 	default:

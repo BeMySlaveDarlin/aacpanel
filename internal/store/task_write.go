@@ -2,13 +2,10 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"aacpanel/internal/taskreg"
@@ -153,11 +150,19 @@ func (s *Store) WriteTask(ctx context.Context, project int, number int64, actor 
 	return out, tx.Commit(ctx)
 }
 
-const handoffColumns = `file,key,session,kind,at,date,title,cwd,git,tasks,task_numbers,body,source_json,deleted_at,session_name,next_step`
+const handoffColumns = `file,key,session,kind,at,date,title,cwd,git,tasks,task_numbers,body,source_json,deleted_at,session_name,next_step,stamp,journal`
 
 func scanHandoff(row pgx.CollectableRow) (h taskreg.Handoff, err error) {
-	err = row.Scan(&h.File, &h.Key, &h.Session, &h.Kind, &h.At, &h.Date, &h.Title, &h.CWD, &h.Git, &h.Tasks, &h.TaskNumbers, &h.Body, &h.Source, &h.DeletedAt, &h.SessionName, &h.Next)
+	var rawStamp []byte
+	err = row.Scan(&h.File, &h.Key, &h.Session, &h.Kind, &h.At, &h.Date, &h.Title, &h.CWD, &h.Git, &h.Tasks, &h.TaskNumbers, &h.Body, &h.Source, &h.DeletedAt, &h.SessionName, &h.Next, &rawStamp, &h.Journal)
 	taskTimesUTC(h.At, h.DeletedAt)
+	if err == nil && len(rawStamp) > 0 && string(rawStamp) != "null" {
+		var stamp taskreg.TransferStamp
+		if uerr := json.Unmarshal(rawStamp, &stamp); uerr == nil {
+			stamp.WrittenAt = stamp.WrittenAt.UTC()
+			h.Stamp = &stamp
+		}
+	}
 	return h, err
 }
 
@@ -191,73 +196,5 @@ func (s *Store) SessionHandoff(ctx context.Context, project int, conversation st
 }
 
 func (s *Store) WriteHandoff(ctx context.Context, project int, actor taskreg.Actor, cwd string, in taskreg.HandoffInput) (h taskreg.Handoff, err error) {
-	defer func() { err = Unavailable(err) }()
-	if strings.TrimSpace(in.Title) == "" || strings.TrimSpace(in.Markdown) == "" || actor.Conversation == "" || actor.Name == "" {
-		return h, badRequest("a handoff needs a title, markdown and author")
-	}
-	pool, err := s.Pool()
-	if err != nil {
-		return h, err
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return h, err
-	}
-	defer tx.Rollback(ctx)
-	if err = lockTaskProject(ctx, tx, project); err != nil {
-		return h, err
-	}
-	rows, err := tx.Query(ctx, `SELECT e.task_number,e.kind FROM task_events e WHERE e.project_id=$1 AND e.actor=$2
-        AND e.at > COALESCE((SELECT max(at) FROM project_handoffs WHERE project_id=$1 AND session=$2 AND deleted_at IS NULL),'-infinity'::timestamptz)
-        ORDER BY e.task_number,e.id`, project, actor.Conversation)
-	if err != nil {
-		return h, err
-	}
-	groups := map[string][]int64{"created": {}, "closed": {}, "touched": {}}
-	numbers := []int64{}
-	_, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (struct{}, error) {
-		var n int64
-		var kind string
-		if e := row.Scan(&n, &kind); e != nil {
-			return struct{}{}, e
-		}
-		group := "touched"
-		if kind == "created" || kind == "closed" {
-			group = kind
-		}
-		if !slices.Contains(groups[group], n) {
-			groups[group] = append(groups[group], n)
-		}
-		if !slices.Contains(numbers, n) {
-			numbers = append(numbers, n)
-		}
-		return struct{}{}, nil
-	})
-	if err != nil {
-		return h, err
-	}
-	token := make([]byte, 16)
-	if _, err = rand.Read(token); err != nil {
-		return h, err
-	}
-	var at time.Time
-	if err = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
-		return h, err
-	}
-	at = at.UTC()
-	key := hex.EncodeToString(token)
-	body, _ := json.Marshal(in.Markdown)
-	tasks, _ := json.Marshal(groups)
-	h = taskreg.Handoff{File: "panel-" + key, Key: key, Session: actor.Conversation, SessionName: actor.Name, Kind: "session", At: &at, Date: at.Format(time.DateOnly), Title: in.Title, CWD: cwd, Git: json.RawMessage(`null`), Tasks: tasks, TaskNumbers: numbers, Body: body, Next: in.Next}
-	raw, err := json.Marshal(h)
-	if err != nil {
-		return h, err
-	}
-	h.Source = raw
-	_, err = tx.Exec(ctx, `INSERT INTO project_handoffs(project_id,file,key,session,session_name,kind,at,date,title,cwd,tasks,task_numbers,body,source,source_json,next_step)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, project, h.File, key, h.Session, h.SessionName, h.Kind, at, h.Date, h.Title, cwd, tasks, numbers, body, string(raw), raw, in.Next)
-	if err != nil {
-		return h, err
-	}
-	return h, tx.Commit(ctx)
+	return s.WriteHandoffWithContext(ctx, project, actor, cwd, in, nil, "")
 }

@@ -94,6 +94,8 @@ type Handoff struct {
 	Body        json.RawMessage `json:"body"`
 	Source      json.RawMessage `json:"source"`
 	DeletedAt   *time.Time      `json:"deletedAt"`
+	Stamp       *TransferStamp  `json:"stamp,omitempty"`
+	Journal     string          `json:"journal,omitempty"`
 }
 
 type Detail struct {

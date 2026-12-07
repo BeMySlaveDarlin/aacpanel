@@ -1,0 +1,120 @@
+package store
+
+import (
+	"testing"
+	"time"
+
+	"aacpanel/internal/taskreg"
+)
+
+func TestWriteAndReadHandoffWithStampAndJournalPG(t *testing.T) {
+	s, root := profileStore(t)
+	p := panelTaskProject(t, s, root, "handoff-ctx")
+	actor := taskreg.Actor{Conversation: "11111111-2222-4333-8444-555555555555", Name: "worker"}
+
+	stamp := &taskreg.TransferStamp{
+		Session:      "worker",
+		Conversation: actor.Conversation,
+		Agent:        "codex",
+		Contour:      "work",
+		Account:      "night",
+		Model:        "gpt-5.4",
+		Role:         "reviewer",
+		CWD:          p.Path,
+		Branch:       "feat/test",
+		Reason:       "reset",
+	}
+	journal := "[2026-12-07T10:00:00Z] person: Review the diff\n\n[2026-12-07T10:02:00Z] assistant: Looks clean."
+
+	written, err := s.WriteHandoffWithContext(t.Context(), p.ID, actor, p.Path, taskreg.HandoffInput{
+		Title:    "Review saved",
+		Markdown: "Finished checking edge cases.",
+		Next:     "Merge the branch",
+	}, stamp, journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Handoff(t.Context(), p.ID, written.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Stamp == nil {
+		t.Fatal("stored handoff lost its transfer stamp")
+	}
+	if got.Stamp.Session != "worker" || got.Stamp.Conversation != actor.Conversation ||
+		got.Stamp.Agent != "codex" || got.Stamp.Contour != "work" || got.Stamp.Account != "night" ||
+		got.Stamp.Model != "gpt-5.4" || got.Stamp.Role != "reviewer" ||
+		got.Stamp.CWD != p.Path || got.Stamp.Branch != "feat/test" || got.Stamp.Reason != "reset" {
+		t.Fatalf("read stamp = %+v", got.Stamp)
+	}
+	if got.At == nil || !got.Stamp.WrittenAt.Equal(*got.At) {
+		t.Fatalf("stamp writtenAt = %v, want handoff at %v", got.Stamp.WrittenAt, got.At)
+	}
+	if got.Journal != journal {
+		t.Fatalf("read journal = %q, want %q", got.Journal, journal)
+	}
+
+	// Plain WriteHandoff leaves stamp nil and journal empty.
+	plain, err := s.WriteHandoff(t.Context(), p.ID, actor, p.Path, taskreg.HandoffInput{
+		Title:    "Plain",
+		Markdown: "Legacy path",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPlain, err := s.Handoff(t.Context(), p.ID, plain.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPlain.Stamp != nil || gotPlain.Journal != "" {
+		t.Fatalf("plain handoff unexpectedly got stamp=%+v journal=%q", gotPlain.Stamp, gotPlain.Journal)
+	}
+}
+
+func TestPendingSaveReasonPG(t *testing.T) {
+	s, _ := profileStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	const conv = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	got, err := s.PendingSaveReason(t.Context(), conv)
+	if err != nil || got != taskreg.ReasonOwn {
+		t.Fatalf("no active cycle: got %q, %v; want %q", got, err, taskreg.ReasonOwn)
+	}
+
+	for i, finish := range []string{PrepareRestart, PrepareReset, PrepareClose, PrepareFinalize} {
+		id := conv[:len(conv)-1] + string(rune('1'+i))
+		if err := s.KeepRestartCycle(t.Context(), RestartCycle{
+			Conversation: id, Session: "worker", CommandAt: now, Manual: true, Finish: finish, Done: false,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err = s.PendingSaveReason(t.Context(), id)
+		if err != nil || got != finish {
+			t.Fatalf("active %s cycle: got %q, %v; want %q", finish, got, err, finish)
+		}
+	}
+
+	// A finished cycle no longer counts as a pending save request.
+	if err := s.KeepRestartCycle(t.Context(), RestartCycle{
+		Conversation: conv, Session: "worker", CommandAt: now, Manual: true, Finish: PrepareReset, Done: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.PendingSaveReason(t.Context(), conv)
+	if err != nil || got != taskreg.ReasonOwn {
+		t.Fatalf("done cycle: got %q, %v; want %q", got, err, taskreg.ReasonOwn)
+	}
+
+	for in, want := range map[string]string{
+		"":                 taskreg.ReasonOwn,
+		"restart":          "restart",
+		"reset":            "reset",
+		"convert to codex": "convert to codex",
+		"convert:agy":      "convert to agy",
+		"convert_claude":   "convert to claude",
+	} {
+		if got := SaveReason(in); got != want {
+			t.Errorf("SaveReason(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

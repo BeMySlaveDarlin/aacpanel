@@ -140,13 +140,51 @@ type LiveSession struct {
 	Outside bool `json:"outside"`
 	// Agent is "codex" for a codex thread, "agy" for a Gemini session, empty for claude.
 	Agent string `json:"agent"`
+	// Profile is the contour name as the collector saw it.
+	Profile string `json:"profile,omitempty"`
+	// ConfigDir is the account or contour home directory of the session.
+	ConfigDir string `json:"configDir,omitempty"`
+	// CodexHome is the data directory of a codex thread.
+	CodexHome string `json:"codexHome,omitempty"`
 	// AgyHome is the data directory of an agy session, where its conversations
 	// and state live.
 	AgyHome string `json:"agyHome,omitempty"`
+	// Account names the credential owner when a session borrows another account.
+	Account *SessionAccount `json:"account,omitempty"`
+	// Model is the session's active model id.
+	Model string `json:"model,omitempty"`
+	// Role is the session's assigned role in its repository.
+	Role string `json:"role,omitempty"`
 	// Parent is the session that started this one: the session a run of
 	// claude runs inside the work of, for a session Outside, or the session
 	// that had the panel open this one.
 	Parent *SessionRef `json:"parent"`
+}
+
+// SessionAccount is the account owner on a live session snapshot row: either a
+// plain account name or the collector's {profile, configDir, codexHome} object.
+type SessionAccount struct {
+	Profile   string `json:"profile,omitempty"`
+	ConfigDir string `json:"configDir,omitempty"`
+	CodexHome string `json:"codexHome,omitempty"`
+}
+
+func (a *SessionAccount) UnmarshalJSON(raw []byte) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var name string
+	if err := json.Unmarshal(raw, &name); err == nil {
+		a.Profile = name
+		return nil
+	}
+	type alias SessionAccount
+	var obj alias
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return err
+	}
+	*a = SessionAccount(obj)
+	return nil
 }
 
 // SessionRef names a live session the way the snapshot names one session from
