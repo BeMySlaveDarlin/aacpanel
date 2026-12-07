@@ -509,6 +509,13 @@ window.done = codexMode ? (async () => {
     button("side", rowKey("groupId")).click();
     await until(() => bar() && text(bar().querySelector(".pzbarsay")) === "2 changes");
     out.pathSays = text(path.parentElement.querySelector(".pzhelp.warn"));
+    // The Project section folded says in its title that it holds the edits.
+    const own = all(".pzsec").find((s) => text(s.querySelector(".pzsectitle")) === "Project").querySelector(".pzsecfold");
+    own.click();
+    await until(() => path.closest("[hidden]"));
+    out.projectFolded = { open: own.getAttribute("aria-expanded"), dot: Boolean(own.querySelector(".pzdotdraft")) };
+    own.click();
+    await until(() => !path.closest("[hidden]"));
     // Check transfer is disabled while draft is dirty.
     rowKey("transfer").querySelector(".pzlinkbtn").click();
     await until(() => document.querySelector("select[aria-label='destination contour and group']"));

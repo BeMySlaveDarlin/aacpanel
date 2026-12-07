@@ -7,10 +7,18 @@ import (
 	"testing"
 )
 
+// foldSaid is what the title of a settings section says: whether it stands
+// open and whether it marks an unsaved edit.
+type foldSaid struct {
+	Open string `json:"open"`
+	Dot  bool   `json:"dot"`
+}
+
 // The settings page of a contour: Who works here roster, Claude/Codex tabs
 // with identical 8-row skeleton, Session life, raise/copy hints, group drag
 // reorder with quiet custom counts, collapsible Paths & routing, Map journal
-// undo, and Codex terminal restart visibility.
+// undo, Codex terminal restart visibility, and sections that fold by their
+// titles and stay folded on the device.
 func TestTheContourSettingsPage(t *testing.T) {
 	var got struct {
 		Restart              restartSettings `json:"restart"`
@@ -52,6 +60,27 @@ func TestTheContourSettingsPage(t *testing.T) {
 		AgyEfforts           []string       `json:"agyEfforts"`
 		AgyTmuxRows          []string       `json:"agyTmuxRows"`
 		AgySaved             map[string]any `json:"agySaved"`
+		Folds                struct {
+			Reset struct {
+				foldSaid
+				Roster int  `json:"roster"`
+				Bar    bool `json:"bar"`
+			} `json:"reset"`
+			Edited struct {
+				foldSaid
+				Row bool `json:"row"`
+			} `json:"edited"`
+			Discarded foldSaid `json:"discarded"`
+			Other     struct {
+				Life foldSaid `json:"life"`
+				Row  bool     `json:"row"`
+				Who  foldSaid `json:"who"`
+			} `json:"other"`
+			Opened struct {
+				foldSaid
+				Row bool `json:"row"`
+			} `json:"opened"`
+		} `json:"folds"`
 	}
 	runFixtureServing(t, "contoursettings.html", phoneScreen, phonePointer, schemaAnswer(map[string]any{}), &got)
 	checkRestartSettings(t, got.Restart)
@@ -130,6 +159,28 @@ func TestTheContourSettingsPage(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(got.AgySaved, wantAgy) {
 		t.Errorf("contour Gemini save sent %v, want %v", got.AgySaved, wantAgy)
+	}
+
+	folds := got.Folds
+	if r := folds.Reset; r.Open != "true" || r.Roster != 3 || r.Bar {
+		t.Errorf("the reset in the title of Who works here left it open=%s with %d agents and a bar %v: a reset neither folds nor stays unsaved",
+			r.Open, r.Roster, r.Bar)
+	}
+	if e := folds.Edited; e.Open != "false" || e.Row {
+		t.Errorf("Session life pressed by its title stands open=%s with its rows shown %v", e.Open, e.Row)
+	}
+	if !folds.Edited.Dot {
+		t.Error("a folded Session life holding an unsaved Context cap says nothing in its title")
+	}
+	if folds.Discarded.Dot {
+		t.Error("a folded Session life still marks an edit that was discarded")
+	}
+	if o := folds.Other; o.Life.Open != "false" || o.Row || o.Who.Open != "true" {
+		t.Errorf("another contour opened after the fold shows Session life open=%s (rows %v) and Who works here open=%s: the fold is kept by the kind of a section",
+			o.Life.Open, o.Row, o.Who.Open)
+	}
+	if o := folds.Opened; o.Open != "true" || !o.Row {
+		t.Errorf("Session life pressed again stands open=%s with its rows shown %v", o.Open, o.Row)
 	}
 }
 

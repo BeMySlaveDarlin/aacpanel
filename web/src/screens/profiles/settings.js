@@ -21,12 +21,15 @@ import { paramOf, useSchema } from "./schema.js";
 import { bridgeless, useAccountsOn } from "../../accounts.js";
 import { effortOffer, pickList, useAgentModels } from "./codex.js";
 import {
-    AgentSettingsCard, AgentTabs, Bar, HeaderSubline, Layer, LeaveSheet, SessionLife, WhoWorksHere,
+    AgentSettingsCard, AgentTabs, AgentsSection, Bar, HeaderSubline, Layer, LeaveSheet, Section, SessionLife, WhoWorksHere,
     launchAsk, modelHolds, problemOf, useAgentTab, useDraft, usePreview,
 } from "./kit.js";
 
 // The button says what the confirmation sheet will say: project.remove.
 const DELETE = "Delete project";
+
+// PROJECT_FIELDS are the fields the Project section holds.
+const PROJECT_FIELDS = ["name", "path", "session", "groupId", "base"];
 
 // tools, when given, stand at the right of the heading: the columns of a desk
 // put the start of a new session of the project there.
@@ -192,7 +195,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
                 onResetDefault=${() => set("agent", null)}
             />
 
-            <section class="pzsec">
+            <${AgentsSection} draft=${draft}>
                 <${AgentTabs} open=${tab} onOpen=${setTab} draft=${draft} />
                 <${AgentSettingsCard}
                     place="project"
@@ -221,7 +224,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
                     picker=${modelPicker}
                     preview=${preview}
                 />
-            </section>
+            <//>
 
             <${SessionLife}
                 place="project"
@@ -236,8 +239,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
                 onSet=${set}
             />
 
-            <section class="pzsec">
-                <div class="pzsechead"><span class="pzsectitle">Project</span></div>
+            <${Section} kind="project" title="Project" unsaved=${PROJECT_FIELDS.some((name) => touched(draft, name))}>
                 <div class="pzcard">
                     <div class="pzinputrow" data-unsaved=${touched(draft, "name") ? "1" : "0"}>
                         <span class="pzlblwrap">
@@ -318,7 +320,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
                         `}
                     </div>
                 </div>
-            </section>
+            <//>
 
             <div class="pzdanger">
                 <div class="pzdangertext">

@@ -81,7 +81,8 @@ func TestTheProjectSettingsPageStrikesWhatTheModelDoesNotTake(t *testing.T) {
 // off-preset Context cap shown selected, In panel / In terminal labels, single
 // timing line in Save bar (no per-row timing badges), collapsed Process & env
 // with LaunchLine, inline Questions to parent, Revive after reboot, plain and
-// weighty Saves, live Apply, leave guard, transfer and Quick phrases.
+// weighty Saves, live Apply, leave guard, transfer, Quick phrases and a
+// folded Project section that marks its unsaved edits.
 func TestTheProjectSettingsPageKeepsADraft(t *testing.T) {
 	var got struct {
 		Restart restartSettings `json:"restart"`
@@ -124,6 +125,7 @@ func TestTheProjectSettingsPageKeepsADraft(t *testing.T) {
 		Applied                map[string]any `json:"applied"`
 		Moved                  map[string]any `json:"moved"`
 		PathSays               string         `json:"pathSays"`
+		ProjectFolded          foldSaid       `json:"projectFolded"`
 		PathSheet              string         `json:"pathSheet"`
 		GestureAsks            bool           `json:"gestureAsks"`
 		ClosedByGesture        int            `json:"closedByGesture"`
@@ -216,6 +218,9 @@ func TestTheProjectSettingsPageKeepsADraft(t *testing.T) {
 	if !strings.Contains(got.PathSays, "stay in the archive") || !strings.Contains(got.PathSheet, "stay in the archive") ||
 		!strings.Contains(got.PathSheet, `moves to group "side"`) {
 		t.Errorf("weighty save: pathSays=%q sheet=%q", got.PathSays, got.PathSheet)
+	}
+	if f := got.ProjectFolded; f.Open != "false" || !f.Dot {
+		t.Errorf("the Project section folded over an unsaved directory stands open=%s, marked %v", f.Open, f.Dot)
 	}
 	if got.Leave != "2 changes not saved" || got.ClosedBeforeDiscard != 0 || got.ClosedAfterDiscard != 1 {
 		t.Errorf("leave sheet=%q closed=%d->%d", got.Leave, got.ClosedBeforeDiscard, got.ClosedAfterDiscard)

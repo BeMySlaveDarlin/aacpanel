@@ -51,6 +51,12 @@ type accountsShot struct {
 
 	Sessions1, Home1, Home0, Sessions0 []string
 	Inline                             bool
+	Rail1, Rail0                       []string
+	Page                               struct {
+		Rows   []string
+		Column bool
+		Card   string
+	}
 }
 
 // The rows of the accounts count the sessions on their homes and do not name
@@ -199,11 +205,23 @@ func TestTheAccountsPage(t *testing.T) {
 	}
 }
 
-// The accounts on a desk: the panel stands beside the sessions and on home on
-// a root laid out for accounts alone, and the card opens in its row's place.
+// The accounts on a desk: the rail offers their page and the panel stands
+// beside the sessions and on home, on a root laid out for accounts alone; the
+// page lists them over the whole width with the card in a sheet, the panel
+// opens the card in its row's place.
 func TestTheAccountsPanel(t *testing.T) {
 	var got accountsShot
 	runWideFixture(t, "accounts.html", &got)
+
+	if !slices.Contains(got.Rail1, "Accounts") || slices.Contains(got.Rail0, "Accounts") || len(got.Rail0) == 0 {
+		t.Errorf("the rail reads %v on layout 1 and %v on layout 0: the page of the accounts is offered on layout 1 alone",
+			got.Rail1, got.Rail0)
+	}
+	if !slices.Equal(got.Page.Rows, []string{"mine", "evirma-1", "evirma-2", "algo", "mine", "evirma", "mine"}) ||
+		got.Page.Column || got.Page.Card != "Claude · evirma-2" {
+		t.Errorf("the page of the accounts lists %v (a column of sessions beside it: %v) and opened the card %q",
+			got.Page.Rows, got.Page.Column, got.Page.Card)
+	}
 
 	if !slices.Contains(got.Sessions1, "Accounts") || !slices.Contains(got.Home1, "Accounts") {
 		t.Errorf("on layout 1 the panels read %v beside the sessions and %v on home", got.Sessions1, got.Home1)

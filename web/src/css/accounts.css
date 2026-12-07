@@ -42,6 +42,8 @@ button.acrow { cursor: pointer; }
 .acrow[data-tone="tight"], .accard[data-tone="tight"] { box-shadow: var(--gloss), inset 3px 0 0 var(--tone); }
 .acpanel .accard { border-color: var(--accent); gap: .45rem; }
 .sheet .accard { padding: 0; background: none; border: 0; box-shadow: none; gap: .5rem; }
+/* In a sheet the head of the card leaves the corner to the sheet's close. */
+.sheet .achead { padding-right: 2.2rem; }
 
 .achead { display: flex; align-items: center; gap: .4rem; min-width: 0; }
 .acvendor { display: inline-flex; flex: none; }
@@ -109,6 +111,16 @@ button.acrow { cursor: pointer; }
 .acout[data-tone="crit"], .actokenleft[data-tone="crit"] { color: var(--crit); }
 .actokenleft[data-tone="warn"] { color: var(--warn); }
 .actoken { display: flex; flex-direction: column; gap: .6rem; }
+/* A fact of the token says more than a phone's width holds: it wraps under
+   its own name rather than pushing the name out. */
+.actoken .kv .k { flex: none; }
+.actoken .kv .v { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: right; }
+/* The ways off a token stand one under another, each its say beside its
+   button, the buttons one column of one width. */
+.pzdanger.actokenways { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem .75rem; }
+.actokenways .pzdangertitle { grid-column: 1 / -1; }
+.actokenway { display: contents; }
+.actokenway .btn { white-space: nowrap; }
 .acsignin { align-self: flex-start; }
 .acpoolrow { display: flex; gap: .4rem; }
 .acpoolrow .search { flex: 1; min-width: 0; }

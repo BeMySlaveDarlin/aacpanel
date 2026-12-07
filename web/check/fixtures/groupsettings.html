@@ -211,6 +211,24 @@ window.done = mode === "free" ? (async () => {
     await until(() => sent.length >= 1 && !bar());
     out.resetSent = sent.shift().body;
 
+    // The agents' section folded over the open Claude says it holds an
+    // unsaved edit of Codex.
+    button("Codex").click();
+    await until(() => row("codexPermissionMode"));
+    Array.from(row("codexPermissionMode").querySelectorAll(".pzpstop")).find((b) => text(b) === "Accept edits").click();
+    await until(() => bar());
+    button("Claude").click();
+    await until(() => row("effort"));
+    const agents = all(".pzsec").find((s) => text(s.querySelector(".pzsectitle")) === "How they work").querySelector(".pzsecfold");
+    agents.click();
+    await until(() => !row("effort"));
+    out.agentsFolded = { open: agents.getAttribute("aria-expanded"), dot: Boolean(agents.querySelector(".pzdotdraft")),
+        tabs: all(".pztab").filter(visible).length };
+    agents.click();
+    await until(() => row("effort"));
+    button("Discard", bar()).click();
+    await until(() => !bar());
+
     // Gemini tab on group: /api/agy/models stays quiet until opened, RC says
     // Terminal mode only while In panel, and Save writes agy* keys.
     out.agyAsksBefore = agyAsks;

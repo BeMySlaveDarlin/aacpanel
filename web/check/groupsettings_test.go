@@ -11,7 +11,8 @@ import (
 // The settings page of a group: a full inheritance level between contour and
 // project with agent tabs, preview, unified Save, Reset all, quiet override
 // counts on projects (no Set for all button), nearby directories, contour move
-// guard, drag reorder, move-all and project overlay.
+// guard, drag reorder, move-all, project overlay and a folded agents'
+// section that marks an unsaved edit of an agent not open.
 func TestTheGroupPageIsALaunchLevel(t *testing.T) {
 	var got struct {
 		Tabs             []string       `json:"tabs"`
@@ -42,6 +43,10 @@ func TestTheGroupPageIsALaunchLevel(t *testing.T) {
 		AgyModels        []string       `json:"agyModels"`
 		AgyEfforts       []string       `json:"agyEfforts"`
 		AgySaved         map[string]any `json:"agySaved"`
+		AgentsFolded     struct {
+			foldSaid
+			Tabs int `json:"tabs"`
+		} `json:"agentsFolded"`
 	}
 	runFixtureServing(t, "groupsettings.html", phoneScreen, phonePointer, schemaAnswer(map[string]any{}), &got)
 
@@ -109,6 +114,10 @@ func TestTheGroupPageIsALaunchLevel(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(got.AgySaved, wantAgy) {
 		t.Errorf("group Gemini save sent %v, want %v", got.AgySaved, wantAgy)
+	}
+	if f := got.AgentsFolded; f.Open != "false" || f.Tabs != 0 || !f.Dot {
+		t.Errorf("the agents' section folded over Claude with Codex edited stands open=%s with %d tabs shown, marked %v",
+			f.Open, f.Tabs, f.Dot)
 	}
 }
 

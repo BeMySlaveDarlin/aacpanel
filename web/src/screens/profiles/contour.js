@@ -23,8 +23,8 @@ import { effortOffer, pickList, useAgentModels } from "./codex.js";
 import { ContourAccounts } from "./accounts.js";
 import { bridgeless, useAccountsOn } from "../../accounts.js";
 import {
-    AgentSettingsCard, AgentTabs, Bar, DragRows, HeaderSubline, Layer, LeaveSheet, SessionLife, WhoWorksHere,
-    launchAsk, modelHolds, problemOf, useAgentTab, useDraft, usePreview,
+    AgentSettingsCard, AgentTabs, AgentsSection, Bar, DragRows, HeaderSubline, Layer, LeaveSheet, Section, SessionLife,
+    WhoWorksHere, launchAsk, modelHolds, problemOf, useAgentTab, useDraft, usePreview,
 } from "./kit.js";
 
 // The button says what the confirmation sheet will say: profile.remove.
@@ -366,7 +366,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
                 onResetDefault=${() => set("agent", null)}
             />
 
-            <section class="pzsec">
+            <${AgentsSection} draft=${draft}>
                 <${AgentTabs} open=${tab} onOpen=${setTab} draft=${draft} />
                 <${AgentSettingsCard}
                     place="contour"
@@ -395,7 +395,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
                     picker=${modelPicker}
                     preview=${preview}
                 />
-            </section>
+            <//>
 
             <${SessionLife}
                 place="contour"
@@ -410,11 +410,8 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
                 onSet=${set}
             />
 
-            <section class="pzsec">
-                <div class="pzsechead">
-                    <span class="pzsectitle">Groups</span>
-                    <span class="pzsecmeta">${groups.length} ${plural(groups.length, "group", "groups")}</span>
-                </div>
+            <${Section} kind="groups" title="Groups" meta=${`${groups.length} ${plural(groups.length, "group", "groups")}`}
+                    unsaved=${touched(draft, "order")}>
                 <div class="pzcard">
                     ${groups.length === 0 && html`
                         <div class="pzrow"><span class="pzhelp">No groups yet: a group holds projects and their shared launch defaults.</span></div>
@@ -446,24 +443,18 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
                         </button>
                     </div>
                 </div>
-            </section>
+            <//>
 
             ${accountsOn && html`
-                <section class="pzsec">
-                    <div class="pzsechead">
-                        <span class="pzsectitle">Accounts</span>
-                        ${contour.name !== PERSONAL && html`
-                            <span class="pzsecmeta">${signedAccounts} ${plural(signedAccounts, "account", "accounts")}</span>
-                        `}
-                    </div>
+                <${Section} kind="accounts" title="Accounts"
+                        meta=${contour.name !== PERSONAL && `${signedAccounts} ${plural(signedAccounts, "account", "accounts")}`}>
                     <div class="pzcard">
                         <${ContourAccounts} contour=${contour} onDone=${onDone} />
                     </div>
-                </section>
+                <//>
             `}
 
-            <section class="pzsec">
-                <div class="pzsechead"><span class="pzsectitle">Host & map</span></div>
+            <${Section} kind="host" title="Host & map" unsaved=${filesHasTouch}>
                 <div class="pzcard">
                     <div class=${`pzrow${showFiles ? " expanded" : " inline"}`} data-key="paths">
                         <div class="pzdischead">
@@ -506,7 +497,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
                         </div>
                     `}
                 </div>
-            </section>
+            <//>
 
             <div class="pzdanger">
                 <div class="pzdangertext">

@@ -16,6 +16,7 @@ import { HeadLoad } from "./load.js";
 import { Devices } from "../screens/devices.js";
 import { Settings } from "../screens/settings.js";
 import { Tasks } from "../screens/tasks.js";
+import { Accounts } from "../screens/accounts.js";
 import { ContourLimits, SessionColumn } from "./sessions.js";
 import { TermsDesk } from "./terms.js";
 import { useTermAvailable } from "../screens/chat/term.js";
@@ -41,7 +42,11 @@ export const SECTIONS = [
 
 // The pages stand over a section rather than beside it: each has a way back,
 // and it leads to the section the page was opened over.
-const PAGES = ["devices", "alerts"];
+const PAGES = ["devices", "alerts", "accounts"];
+
+// The page of the accounts stands in the rail beside the sections on a root
+// laid out for accounts alone, as the phone's host menu offers it.
+const ACCOUNTS_PAGE = { id: "accounts", label: "Accounts", icon: Icon.key };
 
 // Every section the shell can stand on. A kept section that is not among them
 // opens home.
@@ -268,6 +273,11 @@ export function DesktopShell({
     // no longer holds.
     const withAccounts = accountsOn(snapshot);
     useEffect(() => { if (!withAccounts) setPanel((cur) => (cur === "accounts" ? null : cur)); }, [withAccounts]);
+    // So does it take the page of the accounts: it goes back to the section
+    // under it once a snapshot says so.
+    useEffect(() => {
+        if (section === "accounts" && snapshot && !withAccounts) goSection(from || "home");
+    }, [section, snapshot, withAccounts, from, goSection]);
     const openAccount = useCallback((id) => {
         if (!(PANELS[section] || []).some((p) => p.id === "accounts")) goSection("sessions");
         setPanel("accounts");
@@ -398,6 +408,13 @@ export function DesktopShell({
                 : null;
         }
         if (section === "devices") return html`<div class="dkpage"><${Devices} onBack=${goBack} /></div>`;
+        // The card of an account opens in a sheet: like the registry's, it
+        // keeps the whole window rather than the width of the page.
+        if (section === "accounts") {
+            return html`<div class="dkpage"><div>
+                <${Accounts} snapshot=${snapshot} onBack=${goBack} onTerm=${term.route ? openTerm : null} />
+            </div></div>`;
+        }
         if (section === "alerts") {
             return html`<div class="dkpage"><${Alerts} alerts=${alerts} onAction=${alerts.reload} onBack=${goBack} /></div>`;
         }
@@ -449,7 +466,7 @@ export function DesktopShell({
         ? contourAccounts(((snapshot && snapshot.profileMap) || []).find((p) => p.profile === shown), snapshot && snapshot.limits)
         : [];
     const panelTitle = ([...panels, JOURNAL].find((p) => p.id === panel) || {}).label || "";
-    const wide = section === "home" || section === "devices" || section === "alerts" || section === "terminals";
+    const wide = section === "home" || section === "terminals" || PAGES.includes(section);
 
     // The menu of the right click stands inside the shell, where the tips of
     // its items are read.
@@ -471,6 +488,9 @@ export function DesktopShell({
                             ${SECTIONS.filter((it) => it.id !== "terminals" || term.route).map((it) => html`
                                 <${NavButton} key=${it.id} item=${it} active=${section === it.id} onClick=${() => goSection(it.id)} />
                             `)}
+                            ${withAccounts && html`
+                                <${NavButton} item=${ACCOUNTS_PAGE} active=${section === "accounts"} onClick=${() => goSection("accounts")} />
+                            `}
                             <div class="dkrailstatus">
                                 ${route && route.here && html`
                                     <button class=${`dkroute${chip.near ? " on" : ""}`} type="button" data-tip=${chip.tip}

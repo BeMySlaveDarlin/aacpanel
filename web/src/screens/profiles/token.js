@@ -125,14 +125,18 @@ export function TokenPart({ account, onDone }) {
             ${open || !account.token ? form : html`
                 <div class="btnrow"><button class="btn actokenopen" type="button" onClick=${() => setOpen(true)}>Replace the token</button></div>
             `}
-            <div class="pzdanger">
+            <div class="pzdanger actokenways">
                 <span class="pzdangertitle">Token</span>
                 ${account.token && html`
-                    <span class="pfhelp">taken off, the token leaves the host and the account stays on a token: its sessions do not start until another is put</span>
-                    <button class="btn danger actokendrop" type="button" onClick=${drop}>Take the token off</button>
+                    <div class="actokenway">
+                        <span class="pfhelp">taken off, the token leaves the host and the account stays on a token: its sessions do not start until another is put</span>
+                        <button class="btn danger actokendrop" type="button" onClick=${drop}>Take off</button>
+                    </div>
                 `}
-                <span class="pfhelp">back on the sign-in of its home, the account starts its sessions on what its home holds; the token leaves the host</span>
-                <button class="btn actokenhome" type="button" onClick=${home}>Back to the sign-in of its home</button>
+                <div class="actokenway">
+                    <span class="pfhelp">back on the sign-in of its home, the account starts its sessions on what its home holds; the token leaves the host</span>
+                    <button class="btn actokenhome" type="button" onClick=${home}>Back to sign-in</button>
+                </div>
             </div>
         </div>
     `;

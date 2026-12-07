@@ -20,8 +20,8 @@ import { paramOf, useSchema } from "./schema.js";
 import { marks } from "./disk.js";
 import { effortOffer, pickList, useAgentModels } from "./codex.js";
 import {
-    AgentSettingsCard, AgentTabs, Bar, DragRows, HeaderSubline, Layer, LeaveSheet, SessionLife, WhoWorksHere,
-    launchAsk, modelHolds, problemOf, useAgentTab, useDraft, usePreview,
+    AgentSettingsCard, AgentTabs, AgentsSection, Bar, DragRows, HeaderSubline, Layer, LeaveSheet, Section, SessionLife,
+    WhoWorksHere, launchAsk, modelHolds, problemOf, useAgentTab, useDraft, usePreview,
 } from "./kit.js";
 import { bridgeless, useAccountsOn } from "../../accounts.js";
 
@@ -232,7 +232,7 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
                 onResetDefault=${() => set("agent", null)}
             />
 
-            <section class="pzsec">
+            <${AgentsSection} draft=${draft}>
                 <${AgentTabs} open=${tab} onOpen=${setTab} draft=${draft} />
                 <${AgentSettingsCard}
                     place="group"
@@ -261,7 +261,7 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
                     picker=${modelPicker}
                     preview=${preview}
                 />
-            </section>
+            <//>
 
             <${SessionLife}
                 place="group"
@@ -276,11 +276,8 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
                 onSet=${set}
             />
 
-            <section class="pzsec">
-                <div class="pzsechead">
-                    <span class="pzsectitle">Projects</span>
-                    <span class="pzsecmeta">${projects.length} ${plural(projects.length, "project", "projects")}</span>
-                </div>
+            <${Section} kind="projects" title="Projects" meta=${`${projects.length} ${plural(projects.length, "project", "projects")}`}
+                    unsaved=${touched(draft, "order")}>
                 <div class="pzcard">
                     ${projects.length === 0 && html`
                         <div class="pzrow"><span class="pzhelp">No projects in this group yet.</span></div>
@@ -312,11 +309,10 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
                         </button>
                     </div>
                 </div>
-            </section>
+            <//>
 
             ${found.length > 0 && html`
-                <section class="pzsec">
-                    <div class="pzsechead"><span class="pzsectitle">Found on disk</span></div>
+                <${Section} kind="found" title="Found on disk">
                     <div class="pzcard">
                         ${found.map((d) => html`
                             <div class="pznear" key=${d.path}>
@@ -329,11 +325,10 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
                             </div>
                         `)}
                     </div>
-                </section>
+                <//>
             `}
 
-            <section class="pzsec">
-                <div class="pzsechead"><span class="pzsectitle">Group</span></div>
+            <${Section} kind="group" title="Group" unsaved=${touched(draft, "name") || touched(draft, "profileId")}>
                 <div class="pzcard">
                     <div class="pzinputrow" data-unsaved=${touched(draft, "name") ? "1" : "0"}>
                         <span class="pzlblwrap">
@@ -366,7 +361,7 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
                         </div>
                     `}
                 </div>
-            </section>
+            <//>
 
             <div class="pzdanger">
                 <div class="pzdangertext">

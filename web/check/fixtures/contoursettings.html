@@ -357,6 +357,35 @@ window.done = mode === "paths" ? (async () => {
     button("Save", bar()).click();
     await until(() => sent.some((s) => s.method === "PATCH" && s.body.launchSet?.agyModel === "gemini-4-neon") && !bar());
     out.agySaved = sent.filter((s) => s.method === "PATCH").at(-1).body;
+
+    // Sections fold by their titles and stay folded on the device by their
+    // kind, on another contour too; a reset in a title row resets without
+    // folding, and a folded section says in its title that it holds an
+    // unsaved edit.
+    const sec = (title) => all(".pzsec").find((s) => text(s.querySelector(".pzsectitle")) === title);
+    const fold = (title) => sec(title).querySelector(".pzsecfold");
+    const said = (title) => ({ open: fold(title).getAttribute("aria-expanded"), dot: Boolean(fold(title).querySelector(".pzdotdraft")) });
+    out.folds = {};
+    button("Set default", sec("Who works here").querySelector('.pzrcard[data-agent="codex"]')).click();
+    const reset = await until(() => sec("Who works here").querySelector(".pzsechead .pzreset"));
+    reset.click();
+    await until(() => !bar());
+    out.folds.reset = { ...said("Who works here"), roster: all(".pzrcard").filter(visible).length, bar: Boolean(bar()) };
+    button("70%", row("Context cap")).click();
+    await until(() => bar());
+    fold("Session life").click();
+    await until(() => !row("Context cap"));
+    out.folds.edited = { ...said("Session life"), row: Boolean(row("Context cap")) };
+    button("Discard", bar()).click();
+    await until(() => !bar());
+    out.folds.discarded = said("Session life");
+    contour = { ...contour, id: 8, name: "team" };
+    mount(2);
+    await until(() => all("h2").some((h2) => visible(h2) && text(h2) === "team") && sec("Session life"));
+    out.folds.other = { life: said("Session life"), row: Boolean(row("Context cap")), who: said("Who works here") };
+    fold("Session life").click();
+    await until(() => row("Context cap"));
+    out.folds.opened = { ...said("Session life"), row: Boolean(row("Context cap")) };
     return out;
 })();
 </script>

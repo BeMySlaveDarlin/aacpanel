@@ -1,5 +1,6 @@
 // Shared blocks of the contour, group and project settings screens:
-// header with inheritance trail, Who works here roster, declarative agent tabs
+// header with inheritance trail, sections that fold by their titles, Who
+// works here roster, declarative agent tabs
 // and unified 8-row agent settings card, Session life section, live draft
 // preview, unified Save bar, leave guard, modal frame and drag reorder list.
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -23,8 +24,52 @@ import {
 } from "./agents.js";
 import { paramOf } from "./schema.js";
 import { hasModelList, pickList } from "./codex.js";
+import { useFold } from "../sessions/folds.js";
 
 const CAP_PRESETS = [50, 60, 70, 80, 90];
+
+// SECTION_FOLDS keeps the kinds of settings sections the person folded.
+const SECTION_FOLDS = "aacpanel.settings.folds";
+
+// LIFE_KEYS are the settings Session life holds.
+const LIFE_KEYS = [
+    "contextCap", "autoRestart", "reviveAfterReboot", "parentQuestions", "parentQuestionWait", "claimDue",
+    "intent", "restartIntent", "quick",
+];
+
+// Section is a titled section of a settings page that folds by its title.
+// The fold is kept on the device by the kind of the section, not by the
+// place: a section folded on one contour stands folded on every other. The
+// title marks the section that holds unsaved edits, so a fold never hides
+// one; tools stand in the title row beside the title and keep their own
+// presses. The body stays mounted while folded and keeps its own state.
+export function Section({ kind, title, meta, unsaved = false, tools, children }) {
+    const [folded, toggle] = useFold(SECTION_FOLDS, kind);
+    return html`
+        <section class="pzsec" data-kind=${kind}>
+            <div class="pzsechead">
+                <button class="pzsecfold" type="button" aria-expanded=${folded ? "false" : "true"} onClick=${toggle}>
+                    <span class="pzsectitle">${title}</span>
+                    <span class="chev">${Icon.chevron()}</span>
+                    ${unsaved && html`<span class="pzdotdraft" title="Unsaved"></span>`}
+                    ${meta && html`<span class="pzsecmeta">${meta}</span>`}
+                </button>
+                ${tools}
+            </div>
+            <div class="pzsecbody" hidden=${folded}>${children}</div>
+        </section>
+    `;
+}
+
+// AgentsSection is the agent tabs and the settings card of the open agent:
+// its title marks an unsaved edit of any agent, not only of the open one.
+export function AgentsSection({ draft, children }) {
+    return html`
+        <${Section} kind="agents" title="How they work" unsaved=${LAUNCH_AGENTS.some((ag) => agentUnsaved(ag, draft))}>
+            ${children}
+        <//>
+    `;
+}
 
 // useAgentTab tracks which agent tab is open. It opens on the place's default
 // agent and stays where the user switches it while editing the same place.
@@ -215,22 +260,17 @@ export function WhoWorksHere({
     const agentParam = paramOf(schema, "agent");
 
     return html`
-        <section class="pzsec">
-            <div class="pzsechead">
-                <span class="pzlblwrap">
-                    <span class="pzsectitle">Who works here</span>
-                    ${defUnsaved && html`<span class="pzdotdraft" title="Unsaved"></span>`}
-                </span>
-                <${MetaAction}
-                    isOwn=${defOwn}
-                    fallback=${fallbackText(agentParam, defBelow, agentDescriptor("claude"), catalog, models)}
-                    sourceLayer=${defEff.layer}
-                    sourceName=${groupName}
-                    place=${place}
-                    onReset=${onResetDefault}
-                    label="Default agent"
-                />
-            </div>
+        <${Section} kind="who" title="Who works here" unsaved=${defUnsaved} tools=${html`
+            <${MetaAction}
+                isOwn=${defOwn}
+                fallback=${fallbackText(agentParam, defBelow, agentDescriptor("claude"), catalog, models)}
+                sourceLayer=${defEff.layer}
+                sourceName=${groupName}
+                place=${place}
+                onReset=${onResetDefault}
+                label="Default agent"
+            />
+        `}>
             <div class="pzroster" style=${`--pz-agents:${LAUNCH_AGENTS.length}`}>
                 ${LAUNCH_AGENTS.map((ag) => {
                     const isDef = defValue === ag.id;
@@ -268,7 +308,7 @@ export function WhoWorksHere({
                     `;
                 })}
             </div>
-        </section>
+        <//>
     `;
 }
 
@@ -801,10 +841,7 @@ export function SessionLife({ place, schema, draft, owner, effective, below, tab
     };
 
     return html`
-        <section class="pzsec">
-            <div class="pzsechead">
-                <span class="pzsectitle">Session life</span>
-            </div>
+        <${Section} kind="life" title="Session life" unsaved=${LIFE_KEYS.some((key) => touched(draft, key))}>
             <div class="pzcard">
                 <div class="pzrow" data-key="contextCap" data-own=${capOwn ? "1" : "0"}
                      data-unsaved=${touched(draft, "contextCap") ? "1" : "0"}>
@@ -926,7 +963,7 @@ export function SessionLife({ place, schema, draft, owner, effective, below, tab
                 ${!hideAutoRestart && textRow("restartIntent", "After restart", 2)}
                 ${textRow("quick", "Quick phrases", 5)}
             </div>
-        </section>
+        <//>
     `;
 }
 
