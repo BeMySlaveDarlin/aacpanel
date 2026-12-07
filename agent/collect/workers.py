@@ -34,6 +34,7 @@ def sessions_worker(shared, lock, publish):
             shared["at"] = started
             shared["sessions"] = data.get("sessions", [])
             shared["notes"] = data.get("notes", [])
+            shared["accountRuns"] = data.get("accountRuns", [])
         publish.set()
         seen.SESSIONS_WAKE.wait(agent.SESSIONS_EVERY)
 

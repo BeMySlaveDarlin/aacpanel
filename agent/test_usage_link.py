@@ -32,9 +32,12 @@ class Boundary(unittest.TestCase):
         self.dir = test_barrier.tmp_dir()
         self.addCleanup(self.dir.cleanup)
         self.was_home = contours.HOME
+        self.was_codex = os.environ.get(contours.CODEX_ENV)
         contours.HOME = os.path.join(self.dir.name, "home")
+        self.codex = os.path.join(self.dir.name, "codex-work")
         os.environ["AACP_CLAUDE_HOME"] = contours.HOME
         os.environ["AACP_CLAUDE_REGISTRY"] = os.path.join(self.dir.name, "missing.conf")
+        os.environ[contours.CODEX_ENV] = self.codex
         contours.REGISTRY = os.environ["AACP_CLAUDE_REGISTRY"]
         self.addCleanup(self.restore)
 
@@ -49,6 +52,10 @@ class Boundary(unittest.TestCase):
         contours.HOME = self.was_home
         os.environ.pop("AACP_CLAUDE_HOME", None)
         os.environ.pop("AACP_CLAUDE_REGISTRY", None)
+        if self.was_codex is None:
+            os.environ.pop(contours.CODEX_ENV, None)
+        else:
+            os.environ[contours.CODEX_ENV] = self.was_codex
         usage_link.OVERRIDE.clear()
         usage_link.reset_roots()
 
@@ -116,6 +123,40 @@ class Boundary(unittest.TestCase):
         self.assertEqual(reply["session"]["checkout"], repo,
                          "the usage of a worktree session goes out without its repository")
         self.assertEqual(reply["session"]["cwd"], cwd, "the directory of the session was replaced")
+
+    def test_codex_rollout_is_listed_and_subagent_agents_are_preserved(self):
+        parent_id = "019a0000-0000-7000-8000-000000001111"
+        child_id = "019a0000-0000-7000-8000-000000002222"
+        day = os.path.join(self.codex, "sessions", "2026", "10", "09")
+        os.makedirs(day)
+        rollout = os.path.join(day, f"rollout-2026-10-09T10-00-00-{child_id}.jsonl")
+        with open(rollout, "w", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "timestamp": "2026-10-09T10:00:00.000Z", "type": "session_meta",
+                "payload": {"id": child_id, "cwd": "/srv/demo", "cli_version": "0.162.0",
+                            "source": {"subagent": {"thread_spawn": {"parent_thread_id": parent_id, "agent_role": "worker"}}}},
+            }) + "\n")
+            f.write(json.dumps({"timestamp": "2026-10-09T10:00:01.000Z", "type": "turn_context",
+                                "payload": {"model": "gpt-5.4"}}) + "\n")
+            f.write(json.dumps({
+                "timestamp": "2026-10-09T10:00:02.000Z", "type": "event_msg",
+                "payload": {"type": "token_count", "info": {
+                    "total_token_usage": {"input_tokens": 500, "cached_input_tokens": 100,
+                                          "output_tokens": 40, "reasoning_output_tokens": 0, "total_tokens": 540},
+                }},
+            }) + "\n")
+        usage_link.reset_roots()
+        listed = [item["path"] for item in usage_link.listing()]
+        self.assertIn(rollout, listed)
+
+        reply = usage_link.parse_one({"path": rollout, "offset": 0})
+        self.assertNotIn("error", reply)
+        self.assertEqual(reply["session"]["agent"], "codex")
+        self.assertEqual(reply["session"]["sessionId"], parent_id)
+        self.assertEqual(reply["session"]["agents"], [child_id],
+                         "codex subagent rollout must keep its own agent id instead of wiping parent rows")
+        self.assertEqual(reply["rows"][0]["inputTokens"], 400)
+        self.assertEqual(reply["rows"][0]["cacheRead"], 100)
 
 
 class WhoseRows(unittest.TestCase):

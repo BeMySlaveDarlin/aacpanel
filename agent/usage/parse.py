@@ -41,6 +41,11 @@ IDLE_BUCKETS = (("under30s", 30_000), ("under2m", 120_000),
 
 def parse_file(path, offset=0, contour=""):
     """Parses the file from byte offset to its end."""
+    name = os.path.basename(path or "")
+    if name.startswith("rollout-") and name.endswith(".jsonl"):
+        from .codex import parse_codex_file
+        return parse_codex_file(path, offset=offset, contour=contour)
+
     rows, tools, answers = {}, {}, {}
     hours = {}
     tool_at = {}
@@ -48,7 +53,7 @@ def parse_file(path, offset=0, contour=""):
     seen_agents = set()
     kinds = {}
     events = {}
-    session = {"sessionId": "", "contour": contour, "cwd": "",
+    session = {"sessionId": "", "agent": "claude", "contour": contour, "cwd": "",
                "gitBranch": "", "version": "", "startedAt": "",
                "endedAt": "", "agents": []}
     last_user_ms = None

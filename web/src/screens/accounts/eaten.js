@@ -10,10 +10,13 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { ago, plural } from "../../format.js";
+import { isCodex, shownName } from "../../agent.js";
 import { Chips } from "../../ui/chips.js";
 import { BY_PROJECT, BY_SESSION, inboundOf, useUsageBreakdown, useUsageScan } from "../../data/usage.js";
 import { Blank, Row, SEG_COLORS, SEG_REST, ShareBar, pctText, troubleOf } from "../../desktop/usage/parts.js";
-import { windowsOf } from "../../accounts.js";
+import { agentLabel, windowsOf } from "../../accounts.js";
+
+const EATEN_AGENTS = new Set(["claude", "codex"]);
 
 const SPANS = [
     { id: "5h", label: "5h window", sec: 5 * 3600 },
@@ -54,9 +57,11 @@ export function eaters(projectRows, sessionRows, live, accountId) {
             runs += inbound - sub;
             continue;
         }
-        const key = `${r.project || ""}\n${r.name}`;
+        const match = live.find((l) => l.sessionId === r.key);
+        const name = match && isCodex(match) ? shownName(match) : r.name;
+        const key = `${r.project || ""}\n${name}`;
         const at = sessions.get(key) || {
-            key, name: r.name, project: r.project || "", label: r.project ? r.label : OUTSIDE,
+            key, name, project: r.project || "", label: r.project ? r.label : OUTSIDE,
             inbound: 0, movedTo: "", movedAt: 0,
         };
         at.inbound += inbound - sub;
@@ -71,7 +76,7 @@ export function eaters(projectRows, sessionRows, live, accountId) {
     const closed = [];
     for (const s of sessions.values()) {
         if (s.inbound <= 0) continue;
-        const here = live.some((l) => l.session === s.name && l.accountId === accountId);
+        const here = live.some((l) => shownName(l) === s.name && l.accountId === accountId);
         if (!here && !s.movedTo) {
             closed.push(s);
             continue;
@@ -110,14 +115,14 @@ export function eaters(projectRows, sessionRows, live, accountId) {
 }
 
 // WhoAte is the part of the card of an account that says who ate its
-// windows, a tab a window. The usage of codex's sessions is not collected,
-// and the card of a codex account says so in its place.
+// windows, a tab a window. Usage is collected for claude and codex accounts;
+// any other agent says so in its place.
 export function WhoAte({ account, sessions }) {
-    if (account.agent !== "claude") {
+    if (!EATEN_AGENTS.has(account.agent)) {
         return html`
             <div class="aceaten">
                 <div class="aceatenhead"><span>who ate it</span></div>
-                <p class="acnone">The panel collects the usage of claude's sessions alone, so it cannot say who ate the windows of a codex account.</p>
+                <p class="acnone">The panel collects usage for claude and codex sessions alone, so it cannot say who ate the windows of a ${agentLabel(account.agent)} account.</p>
             </div>
         `;
     }

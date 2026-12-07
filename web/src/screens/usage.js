@@ -2,6 +2,7 @@
 import { useCallback, useLayoutEffect, useMemo, useState } from "preact/hooks";
 
 import { html } from "../html.js";
+import { shownName } from "../agent.js";
 import { area, Chart } from "../chart.js";
 import { ago, bytes, plural, share, tokens } from "../format.js";
 import { BackHead } from "../ui/back.js";
@@ -82,7 +83,7 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
     const open = useCallback((row) => {
         const live = ((snapshot && snapshot.sessions) || [])
             .find((s) => s.sessionId === row.key) || null;
-        setChat({ id: row.key, name: live ? live.session : row.label, live });
+        setChat({ id: row.key, name: live ? live.session : (row.name || row.label), live });
     }, [snapshot]);
 
     if (chat) {
@@ -100,8 +101,8 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
     const chips = [{ id: ANY, label: "all" }].concat(
         ((names.kind === "ready" && names.data.contours) || []).map((c) => ({ id: c, label: c })),
     );
-    // The accounts of claude narrow every number of the page to the hours
-    // each conversation ran on the account's home, beside the contour.
+    // The accounts of claude and codex narrow every number of the page to the
+    // hours each conversation ran on the account's home, beside the contour.
     const accountChips = accounts.length > 0 ? [{ id: 0, label: "any account" }, ...accounts] : [];
 
     return html`
@@ -136,6 +137,7 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
             title="Sessions"
             state=${sessions}
             contour=${contour}
+            live=${snapshot && snapshot.sessions}
             empty="There are no conversations in this period."
             onOpen=${open}
         />
@@ -151,7 +153,12 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
 // under its name, and none where its home told none yet.
 function Limits({ limits, account }) {
     const own = account && limits && (limits.accounts || []).find((r) => r.accountId === account.id);
-    const known = account ? (own ? [{ ...own, profile: account.label, codex: null }] : [])
+    const pickedRow = own
+        ? (own.agent === "codex" || account.agent === "codex"
+            ? { profile: account.label, codex: own }
+            : { ...own, profile: account.label, codex: null })
+        : null;
+    const known = account ? (pickedRow ? [pickedRow] : [])
         : !limits ? []
         : limits.contours && limits.contours.length ? limits.contours
         : limits.fiveHour || limits.sevenDay || limits.codex ? [limits] : [];
@@ -190,8 +197,10 @@ function Limits({ limits, account }) {
 // the account ran into its limit.
 function CodexLine({ codex }) {
     const old = staleLimits(codex);
+    const hasFive = Boolean(codex.fiveHour);
     return html`
-        <div class=${`limits ulhalf${old ? " ulold" : ""}`} title=${old ? `the numbers are from ${agoText(codex.ageSec)}` : undefined}>
+        <div class=${`limits${hasFive ? "" : " ulhalf"}${old ? " ulold" : ""}`} title=${old ? `the numbers are from ${agoText(codex.ageSec)}` : undefined}>
+            ${hasFive && html`<${Limit} name="5 hours" data=${codex.fiveHour} agent="codex" />`}
             <${CodexWeek} codex=${codex} name="7 days" />
         </div>
         ${codex.reached && html`<span></span><p class="lsub crit ulreached">${CODEX_REACHED}</p>`}
@@ -280,7 +289,16 @@ export function plot(points, step) {
     return [t, v];
 }
 
-function Slices({ title, state, empty, contour, onOpen }) {
+function sliceName(row, live) {
+    if (row.outside) return OUTSIDE_LABEL;
+    if (live) {
+        const match = live.find((s) => s.sessionId === row.key);
+        if (match) return shownName(match);
+    }
+    return row.name || row.label;
+}
+
+function Slices({ title, state, empty, contour, live, onOpen }) {
     const rows = state.kind === "ready" ? state.data.rows : [];
     const total = rows.reduce((sum, row) => sum + inboundOf(row), 0);
 
@@ -297,7 +315,7 @@ function Slices({ title, state, empty, contour, onOpen }) {
                 const body = html`
                     <div class="uline">
                         <span class="nm">
-                            ${row.outside ? OUTSIDE_LABEL : row.label}
+                            ${sliceName(row, live)}
                             ${where && html`<span class="uwhere">${where}</span>`}
                         </span>
                         <span class="topval">${tokens(value)}</span>

@@ -50,12 +50,15 @@ func (f UsageFilter) zone() (string, error) {
 // group called Common, and they are two groups.
 const sessionCTE = `
 	sess AS (
-		SELECT s.session_id, s.contour, s.cwd, s.started_at, s.ended_at,
-		       m.project, m.grp, m.grp_id, m.path
+		SELECT s.session_id, s.contour, s.agent, s.cwd, s.started_at, s.ended_at,
+		       m.project, m.project_session, m.grp, m.grp_id, m.path
 		  FROM usage_sessions s
 		  CROSS JOIN LATERAL (SELECT coalesce(nullif(s.checkout, ''), s.cwd) AS dir) d
 		  LEFT JOIN LATERAL (
-		       SELECT p.name AS project, g.name AS grp, g.id AS grp_id, p.path AS path
+		       SELECT p.name AS project,
+		              CASE WHEN btrim(p.session_name) <> '' THEN btrim(p.session_name)
+		                   ELSE regexp_replace(rtrim(p.path, '/'), '^.*/', '') END AS project_session,
+		              g.name AS grp, g.id AS grp_id, p.path AS path
 		         FROM profile_projects p
 		         JOIN profile_groups g ON g.id = p.group_id
 		         JOIN profiles pr ON pr.id = g.profile_id
@@ -324,11 +327,15 @@ type UsageSlice struct {
 	Key      string `json:"key"`
 	Label    string `json:"label"`
 	Contour  string `json:"contour,omitempty"`
+	Agent    string `json:"agent,omitempty"`
 	Outside  bool   `json:"outside,omitempty"`
 	Sessions int64  `json:"sessions"`
 	// Project is the key of the project row a conversation's row is of, in
 	// the breakdown by session; empty outside the map.
 	Project string `json:"project,omitempty"`
+	// ProjectSession is the mapped project's session name for a session row,
+	// used to name codex sessions without exposing internal codex-<tail> ids.
+	ProjectSession string `json:"-"`
 	// Name, MovedTo and MovedAt are what the spans of an account say of a
 	// conversation's row under the account's filter: the session it ran under
 	// there, and the account the session runs on now where it went to another
@@ -391,7 +398,8 @@ func (s *Store) UsageBreakdownFor(ctx context.Context, f UsageFilter, by string,
 		       sum(per.cache_read)::bigint, sum(per.cache_creation)::bigint,
 		       sum(per.cache_1h)::bigint, sum(per.cache_5m)::bigint, sum(per.thinking)::bigint,
 		       sum(per.inbound)::bigint,
-		       count(*)::bigint, coalesce(min(sess.path), ''), sum(per.sub_inbound)::bigint
+		       count(*)::bigint, coalesce(min(sess.path), ''), sum(per.sub_inbound)::bigint,
+		       min(sess.agent), coalesce(min(sess.project_session), '')
 		  FROM per JOIN sess USING (session_id)
 		 GROUP BY 1
 		 ORDER BY sum(per.inbound) DESC, 1
@@ -404,14 +412,17 @@ func (s *Store) UsageBreakdownFor(ctx context.Context, f UsageFilter, by string,
 	out := []UsageSlice{}
 	for rows.Next() {
 		var sl UsageSlice
-		var project string
+		var project, agent, projectSession string
 		if err := rows.Scan(&sl.Key, &sl.Label, &sl.Contour, &sl.Outside,
 			&sl.Answers, &sl.Input, &sl.Output, &sl.CacheRead, &sl.CacheCreation,
-			&sl.Cache1h, &sl.Cache5m, &sl.Thinking, &sl.Inbound, &sl.Sessions, &project, &sl.SubInbound); err != nil {
+			&sl.Cache1h, &sl.Cache5m, &sl.Thinking, &sl.Inbound, &sl.Sessions, &project, &sl.SubInbound,
+			&agent, &projectSession); err != nil {
 			return nil, fmt.Errorf("usage breakdown: %w", Unavailable(err))
 		}
 		if by == UsageBySession {
 			sl.Project = project
+			sl.Agent = agent
+			sl.ProjectSession = projectSession
 		}
 		sl.fillHit()
 		out = append(out, sl)

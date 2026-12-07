@@ -335,6 +335,7 @@ func toStore(res Result, f File, offset int64) (store.UsageFile, error) {
 	out := store.UsageFile{
 		Session: store.UsageSession{
 			SessionID: res.Session.SessionID,
+			Agent:     res.Session.Agent,
 			Contour:   res.Session.Contour,
 			CWD:       res.Session.CWD,
 			Checkout:  res.Session.Checkout,

@@ -35,10 +35,20 @@ const profileMap = [
 const host = { home: "/home/u", layout: 1, cpuPct: 7, mem: { pct: 41 }, uptime: 200000 };
 const limits = {
     contours: [{ profile: "Evirma", contour: 7, ageSec: 20, fiveHour: { pct: 10, resetsAt: now + 3600 }, sevenDay: { pct: 5, resetsAt: now + 86400 } }],
-    accounts: [{ contour: 7, agent: "claude", account: "evirma-1", accountId: 21, ageSec: 20,
-        fiveHour: { pct: 60, resetsAt: now + 3 * 3600 }, sevenDay: { pct: 71, resetsAt: now + 2 * 86400 } }],
+    accounts: [
+        { contour: 7, agent: "claude", account: "evirma-1", accountId: 21, ageSec: 20,
+          fiveHour: { pct: 60, resetsAt: now + 3 * 3600 }, sevenDay: { pct: 71, resetsAt: now + 2 * 86400 } },
+        { contour: 7, agent: "codex", account: "cx", accountId: 23, ageSec: 20,
+          fiveHour: { pct: 25, resetsAt: now + 3 * 3600 }, sevenDay: { pct: 48, resetsAt: now + 2 * 86400 } },
+    ],
 };
-const snapshot = { at: now, hostName: "helios", host, profileMap, sessions: [], limits };
+const snapshot = {
+    at: now, hostName: "helios", host, profileMap, limits,
+    sessions: [
+        { session: "codex-1111aaaa", title: "codex-audit", sessionId: "cx-1", agent: "codex", accountId: 23, contour: 7,
+          cwd: "/srv/wb-parser", project: { name: "wb-parser", session: "wb-parser" } },
+    ],
+};
 // The map after evirma-1 left it.
 const without = { ...snapshot, profileMap: profileMap.map((c) => ({ ...c, accounts: c.accounts.filter((a) => a.id !== 21) })) };
 
@@ -54,10 +64,19 @@ window.fetch = counted(async (url) => {
     if (kind === "summary") return json({ inbound: 1000, hit: 0.9, subShareIn: 0.3, subShareOut: 0.2,
         summary: { output: 10, answers: 3, sessions: 2, cacheRead: 900, cacheCreation: 50, agents: 2, kinds: 1 } });
     if (kind === "series") return json({ step: "hour", points: [{ at: iso(90), inbound: 600, output: 4 }, { at: iso(30), inbound: 400, output: 6 }] });
-    if (kind === "breakdown") return json({ rows: [
-        { key: "/srv/wb-parser", label: "wb-parser", contour: "evirma", inbound: 700, output: 5, answers: 2, sessions: 1, hit: 0.9 },
-        { key: "/srv/algo", label: "algo-bot", contour: "algo", inbound: 300, output: 5, answers: 1, sessions: 1, hit: 0.9 },
-        { key: "", label: "", inbound: 0, outside: true, sessions: 0 }] });
+    if (kind === "breakdown") {
+        if (u.searchParams.get("by") === "session") {
+            return json({ rows: [
+                { key: "cx-1", label: "wb-parser", contour: "evirma", agent: "codex", name: "codex-audit", inbound: 700, output: 5, answers: 2, sessions: 1, hit: 0.9 },
+                { key: "cx-2", label: "algo-bot", contour: "algo", agent: "codex", name: "algo-bot", inbound: 300, output: 5, answers: 1, sessions: 1, hit: 0.9 },
+            ] });
+        }
+        return json({ rows: [
+            { key: "/srv/wb-parser", label: "wb-parser", contour: "evirma", inbound: 700, output: 5, answers: 2, sessions: 1, hit: 0.9 },
+            { key: "/srv/algo", label: "algo-bot", contour: "algo", inbound: 300, output: 5, answers: 1, sessions: 1, hit: 0.9 },
+            { key: "", label: "", inbound: 0, outside: true, sessions: 0 },
+        ] });
+    }
     if (kind === "models") return json({ models: [{ model: "claude-opus-5-5", inbound: 1000, output: 9, answers: 3, hit: 0.9 }] });
     if (kind === "tools") return json({ top: [{ tool: "Bash", calls: 10, errors: 1 }], calls: 10, errors: 1, restNames: 0, restCalls: 0 });
     return json({});
@@ -108,6 +127,14 @@ window.done = (async () => {
         out.on = all(".ufilters .chip[aria-pressed=true]", app).map(text);
         out.limitsPicked = limitsRead();
         mark = asked.length;
+        all(".ufilters .chip", app).find((c) => text(c) === "cx").click();
+        await quiet();
+        out.codexAsked = since(mark);
+        out.codexLimits = all(".ulimit", app).map((l) => `${text(l.querySelector(".ulimitname"))} [${text(l.querySelector(".agentword"))}]: ${all(".limit", l).map(text).join(" | ")}`);
+        out.codexSessions = all(".uslices", app)[1] ? all(".urow .nm", all(".uslices", app)[1]).map(text) : [];
+        all(".ufilters .chip", app).find((c) => text(c) === "evirma-1").click();
+        await quiet();
+        mark = asked.length;
         render(page(without), app);
         await quiet();
         out.gone = { asked: since(mark), on: all(".ufilters .chip[aria-pressed=true]", app).map(text), limits: limitsRead() };
@@ -150,6 +177,10 @@ window.done = (async () => {
     await quiet();
     out.switch = all(".dkhmaccount .uchip", app).map(text);
     let mark = asked.length;
+    all(".dkhmaccount .uchip", app).find((c) => text(c) === "cx").click();
+    await quiet();
+    out.codexAsked = since(mark);
+    mark = asked.length;
     all(".dkhmaccount .uchip", app).find((c) => text(c) === "evirma-1").click();
     await quiet();
     out.asked = since(mark);
@@ -163,6 +194,15 @@ window.done = (async () => {
         await until(() => app.querySelector(".uslayer"));
         await quiet();
         out[`layer_${name}`] = since(mark);
+        if (name === "projects") {
+            const first = app.querySelector(".uslayer .ustable tbody tr.open");
+            if (first) {
+                first.click();
+                await until(() => all(".uslayer .ustable tbody .usrname", app).some((el) => text(el) === "codex-audit"));
+                await quiet();
+                out.deskSessions = all(".uslayer .ustable tbody .usrname", app).map(text);
+            }
+        }
         app.querySelector(".uslayer .dkclose").click();
         await until(() => !app.querySelector(".uslayer"));
     }

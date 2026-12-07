@@ -5,13 +5,17 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
 	"aacpanel/internal/usage"
 )
+
+var codexInternalNameRe = regexp.MustCompile(`^codex-[0-9a-fA-F]{8}$`)
 
 var usageAll = time.Unix(0, 0)
 
@@ -120,8 +124,12 @@ func (s *Server) apiUsageBreakdown(w http.ResponseWriter, r *http.Request) {
 		by = store.UsageByProject
 	}
 	rows, err := s.db.UsageBreakdownFor(r.Context(), f, by, intParam(r, "limit", 0))
-	if err == nil && by == store.UsageBySession && f.Account != 0 {
-		err = s.nameAccountRows(r.Context(), f.Account, rows)
+	if err == nil && by == store.UsageBySession {
+		if f.Account != 0 {
+			err = s.nameAccountRows(r.Context(), f.Account, rows)
+		} else {
+			err = s.nameCodexRows(r.Context(), rows)
+		}
 	}
 	if err != nil {
 		historyError(w, err)
@@ -149,8 +157,63 @@ func (s *Server) nameAccountRows(ctx context.Context, account int, rows []store.
 		if !got.MovedAt.IsZero() {
 			rows[i].MovedAt = got.MovedAt.Unix()
 		}
+		if rows[i].Agent == schema.AgentCodex {
+			s.upgradeCodexName(&rows[i])
+		}
 	}
 	return nil
+}
+
+// nameCodexRows resolves shown names for codex sessions on unfiltered session
+// breakdowns: live title, else latest span session name, else project session.
+func (s *Server) nameCodexRows(ctx context.Context, rows []store.UsageSlice) error {
+	var keys []string
+	for _, row := range rows {
+		if row.Agent == schema.AgentCodex {
+			keys = append(keys, row.Key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	spans, err := s.db.LatestConversationSessions(ctx, keys)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		if rows[i].Agent != schema.AgentCodex {
+			continue
+		}
+		if s.host != nil {
+			if live, ok := s.host.LiveSessionOf(rows[i].Key); ok && live.Title != "" {
+				rows[i].Name = live.Title
+				continue
+			}
+		}
+		if span := spans[rows[i].Key]; span != "" && !codexInternalNameRe.MatchString(span) {
+			rows[i].Name = span
+			continue
+		}
+		if rows[i].ProjectSession != "" {
+			rows[i].Name = rows[i].ProjectSession
+		}
+	}
+	return nil
+}
+
+// upgradeCodexName keeps a codex account row showing its panel title or project
+// session instead of an internal codex-<tail> id, leaving empty run rows empty
+// so they stay grouped under runs.
+func (s *Server) upgradeCodexName(row *store.UsageSlice) {
+	if s.host != nil {
+		if live, ok := s.host.LiveSessionOf(row.Key); ok && live.Title != "" {
+			row.Name = live.Title
+			return
+		}
+	}
+	if codexInternalNameRe.MatchString(row.Name) && row.ProjectSession != "" {
+		row.Name = row.ProjectSession
+	}
 }
 
 func (s *Server) apiUsageModels(w http.ResponseWriter, r *http.Request) {

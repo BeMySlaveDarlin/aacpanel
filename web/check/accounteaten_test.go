@@ -67,8 +67,9 @@ func checkEaten(t *testing.T, what string, got eatenRead, tabs []string, parts [
 // reset less its length. As it opens it starts a round of what is new, and
 // reads the shares again once the round brought something; Collect starts
 // one more. Another tab asks another window, and the card of an account
-// opens on the first window it has. A codex account asks nothing and says
-// its usage is not collected.
+// opens on the first window it has. Codex accounts show who ate their windows
+// too, listing codex sessions by their shown names rather than internal
+// codex-<tail> ids. Unsupported agents (agy) ask nothing and say why.
 func TestTheCardOfAnAccountSaysWhoAteItsWindows(t *testing.T) {
 	parallel(t)
 	for _, screen := range []struct {
@@ -77,10 +78,11 @@ func TestTheCardOfAnAccountSaysWhoAteItsWindows(t *testing.T) {
 	}{{"phone", runFixture}, {"desk", runWideFixture}} {
 		t.Run(screen.name, func(t *testing.T) {
 			var got struct {
-				Five, Fresh, Seven, Weekly eatenRead
-				Asked5, AskedFresh, Asked7 []eatenAsk
-				StartedAtOpen, Collected   int
-				Codex                      struct {
+				Five, Fresh, Seven, Weekly, Codex eatenRead
+				Asked5, AskedFresh, Asked7        []eatenAsk
+				AskedCodex                        []eatenAsk
+				StartedAtOpen, Collected          int
+				Agy                               struct {
 					Text  string
 					Asked int
 				}
@@ -138,8 +140,24 @@ func TestTheCardOfAnAccountSaysWhoAteItsWindows(t *testing.T) {
 			checkEaten(t, "an account with no window of five hours", got.Weekly, []string{"5h window", "7d window *"}, []eatenPart{
 				part("other", "100%", 100, "2 closed sessions · 100%"),
 			})
-			if got.Codex.Asked != 0 || !strings.Contains(got.Codex.Text, "collects the usage of claude's sessions alone") {
-				t.Errorf("the card of a codex account asked %d times and says %q", got.Codex.Asked, got.Codex.Text)
+			var codexBy []string
+			for _, a := range got.AskedCodex {
+				codexBy = append(codexBy, a.By)
+				if a.Account != "23" || a.From != strconv.FormatInt(got.Resets.Five, 10) || a.To != "" {
+					t.Errorf("codex five hours: the card asked %+v, meant account 23 from %d", a, got.Resets.Five)
+				}
+			}
+			if strings.Join(codexBy, ",") != "project,session" {
+				t.Errorf("codex five hours: the card asked by %v, meant by project and by session", codexBy)
+			}
+			checkEaten(t, "a codex account", got.Codex, five, []eatenPart{
+				part("wb-parser", "55%", 55, "refactor-auth · on this account · 40%",
+					"codex-worker · moved to evirma-cx-2 · 30 min ago · 15%"),
+				part("infra", "25%", 25, "infra · on this account · 25%"),
+				part("other", "20%", 20, "1 closed session · 10%", "subagents and runs · 10%"),
+			})
+			if got.Agy.Asked != 0 || !strings.Contains(got.Agy.Text, "claude and codex sessions alone") {
+				t.Errorf("the card of an agy account asked %d times and says %q", got.Agy.Asked, got.Agy.Text)
 			}
 		})
 	}

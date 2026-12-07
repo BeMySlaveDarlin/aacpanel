@@ -26,15 +26,16 @@ func checkAskedFor(t *testing.T, what string, asked []string, account string, ki
 	}
 }
 
-// Usage on a phone narrows to an account of claude with a row of chips under
-// the contours: each account by its name, its contour before it where another
-// contour has one of that name, codex's none, and none at all on a root not
-// laid out for accounts. A pick goes with every question the page asks.
+// Usage on a phone narrows to an account of claude or codex with a row of chips
+// under the contours: each account by its name, qualified when another account
+// shares that name, and none on a root not laid out for accounts. A pick goes
+// with every question the page asks, and codex sessions render by shown names.
 func TestUsageOnAPhoneNarrowsToAnAccount(t *testing.T) {
 	var got struct {
-		Rows0, Rows                        [][]string
-		Asked, On, LimitsAll, LimitsPicked []string
-		Gone                               struct{ Asked, On, Limits []string }
+		Rows0, Rows                            [][]string
+		Asked, On, LimitsAll, LimitsPicked     []string
+		CodexAsked, CodexLimits, CodexSessions []string
+		Gone                                   struct{ Asked, On, Limits []string }
 	}
 	runFixture(t, "usageaccount.html", &got)
 	periods := []string{"today", "7 days", "30 days", "all time"}
@@ -42,9 +43,9 @@ func TestUsageOnAPhoneNarrowsToAnAccount(t *testing.T) {
 	if !reflect.DeepEqual(got.Rows0, [][]string{contours, periods}) {
 		t.Errorf("on a root not laid out for accounts the filters read %v", got.Rows0)
 	}
-	accounts := []string{"any account", "evirma-1", "Evirma · main", "Algo · main"}
+	accounts := []string{"any account", "evirma-1", "Evirma · main", "Algo · main", "cx"}
 	if !reflect.DeepEqual(got.Rows, [][]string{contours, accounts, periods}) {
-		t.Errorf("the filters read %v, meant the accounts of claude between the contours and the periods", got.Rows)
+		t.Errorf("the filters read %v, meant the accounts of claude and codex between the contours and the periods", got.Rows)
 	}
 	checkAskedFor(t, "a pick of evirma-1", got.Asked, "21", "summary", "series", "breakdown:project", "breakdown:session")
 	if !slices.Contains(got.On, "evirma-1") {
@@ -57,6 +58,15 @@ func TestUsageOnAPhoneNarrowsToAnAccount(t *testing.T) {
 		!strings.Contains(got.LimitsPicked[0], "60") || !strings.Contains(got.LimitsPicked[0], "71") {
 		t.Errorf("with evirma-1 picked the limits read %v, meant its own windows, 60%% and 71%%", got.LimitsPicked)
 	}
+	checkAskedFor(t, "a pick of codex cx", got.CodexAsked, "23", "summary", "series", "breakdown:project", "breakdown:session")
+	if len(got.CodexLimits) != 1 || !strings.HasPrefix(got.CodexLimits[0], "cx [Codex]: ") ||
+		!strings.Contains(got.CodexLimits[0], "25") || !strings.Contains(got.CodexLimits[0], "48") {
+		t.Errorf("with codex cx picked the limits read %v, meant Codex badge with 25%% and 48%%", got.CodexLimits)
+	}
+	if len(got.CodexSessions) != 2 || !strings.HasPrefix(got.CodexSessions[0], "codex-audit") ||
+		!strings.HasPrefix(got.CodexSessions[1], "algo-bot") {
+		t.Errorf("codex sessions read %v, meant shown names codex-audit and algo-bot", got.CodexSessions)
+	}
 	checkAskedFor(t, "the account gone from the map", got.Gone.Asked, "-", "summary", "series", "breakdown:project",
 		"breakdown:session")
 	if !slices.Contains(got.Gone.On, "any account") || slices.Contains(got.Gone.On, "evirma-1") {
@@ -68,10 +78,10 @@ func TestUsageOnAPhoneNarrowsToAnAccount(t *testing.T) {
 }
 
 // Usage on a desk narrows the four tiles of the period to an account of claude
-// with a switch beside the one of the period, and a layer opened from a tile
-// asks for the account picked. A root not laid out for accounts has no switch.
+// or codex with a switch beside the one of the period, and a layer opened from
+// a tile asks for the account picked. A root not laid out for accounts has no switch.
 func TestUsageOnADeskNarrowsToAnAccount(t *testing.T) {
-	var got struct{ Switch0, Switch, Asked, On []string }
+	var got struct{ Switch0, Switch, Asked, CodexAsked, On []string }
 	var raw map[string]any
 	runWideFixture(t, "usageaccount.html", &raw)
 	pick := func(key string) []string {
@@ -82,18 +92,22 @@ func TestUsageOnADeskNarrowsToAnAccount(t *testing.T) {
 		}
 		return out
 	}
-	got.Switch0, got.Switch, got.Asked, got.On = pick("switch0"), pick("switch"), pick("asked"), pick("on")
+	got.Switch0, got.Switch, got.Asked, got.CodexAsked, got.On = pick("switch0"), pick("switch"), pick("asked"), pick("codexAsked"), pick("on")
 	if len(got.Switch0) != 0 {
 		t.Errorf("on a root not laid out for accounts the switch reads %v", got.Switch0)
 	}
-	if want := []string{"any account", "evirma-1", "Evirma · main", "Algo · main"}; !reflect.DeepEqual(got.Switch, want) {
+	if want := []string{"any account", "evirma-1", "Evirma · main", "Algo · main", "cx"}; !reflect.DeepEqual(got.Switch, want) {
 		t.Errorf("the switch reads %v, meant %v", got.Switch, want)
 	}
+	checkAskedFor(t, "a pick of codex cx", got.CodexAsked, "23", "series", "breakdown:project", "models", "summary", "tools")
 	checkAskedFor(t, "a pick of evirma-1", got.Asked, "21", "series", "breakdown:project", "models", "summary", "tools")
 	if !reflect.DeepEqual(got.On, []string{"evirma-1"}) {
 		t.Errorf("after the pick the switch stands on %v", got.On)
 	}
 	checkAskedFor(t, "the layer of the projects", pick("layer_projects"), "21", "breakdown:project")
+	if want := []string{"codex-audit", "algo-bot"}; !reflect.DeepEqual(pick("deskSessions"), want) {
+		t.Errorf("desktop breakdown sessions read %v, meant %v", pick("deskSessions"), want)
+	}
 	checkAskedFor(t, "the layer of the models", pick("layer_models"), "21", "models", "summary")
 	checkAskedFor(t, "the layer of the tools", pick("layer_tools"), "21", "tools")
 	gone, _ := raw["gone"].(map[string]any)

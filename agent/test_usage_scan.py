@@ -3,10 +3,12 @@ import json
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import test_barrier  # noqa: E402,F401
+import contours  # noqa: E402
 from usage import scan  # noqa: E402
 
 SESSION_A = "11111111-1111-4111-8111-111111111111"
@@ -141,6 +143,44 @@ class Head(Tree):
 
     def test_a_missing_file_answers_with_emptiness(self):
         self.assertEqual(scan.head_sum(os.path.join(self.root, "missing.jsonl")), b"")
+
+
+class CodexListing(unittest.TestCase):
+    def setUp(self):
+        self.dir = test_barrier.tmp_dir()
+        self.addCleanup(self.dir.cleanup)
+
+    def test_shared_sessions_symlink_across_accounts_lists_each_rollout_once(self):
+        panel = os.path.join(self.dir.name, "panel")
+        shared = os.path.join(panel, "contours", "Work", "codex", "shared", "sessions")
+        rollout_dir = os.path.join(shared, "2026", "10", "09")
+        os.makedirs(rollout_dir)
+        rollout = os.path.join(rollout_dir, f"rollout-2026-10-09T10-00-00-{SESSION_A}.jsonl")
+        with open(rollout, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"timestamp": "2026-10-09T10:00:00.000Z", "type": "session_meta",
+                                "payload": {"id": SESSION_A}}) + "\n")
+        with open(os.path.join(rollout_dir, "notes.txt"), "w", encoding="utf-8") as f:
+            f.write("ignore\n")
+        for acc in ("cx1", "cx2"):
+            home = os.path.join(panel, "contours", "Work", "codex", "accounts", acc)
+            os.makedirs(home)
+            os.symlink(shared, os.path.join(home, "sessions"))
+        with open(os.path.join(panel, "layout"), "w", encoding="utf-8") as f:
+            f.write("1")
+
+        env = patch.dict(os.environ, {
+            "AACP_ROOT": panel,
+            contours.CODEX_ENV: os.path.join(self.dir.name, "no-such-codex"),
+        })
+        with env:
+            roots = scan.codex_roots()
+            self.assertEqual(len(roots), 1, f"shared sessions must be walked once, got {roots}")
+            self.assertEqual(roots[0][0], "Work")
+            found = scan.scan_codex(roots, heads=True)
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0]["contour"], "Work")
+            self.assertEqual(found[0]["first"], "2026-10-09T10:00:00.000Z")
+            self.assertEqual(found[0]["head"], scan.head_sum(rollout))
 
 
 if __name__ == "__main__":

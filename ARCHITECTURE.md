@@ -2445,7 +2445,8 @@ every session, the conversations no session names, the projects past the
 colours of the strip. The card starts a round of what is new as it opens where
 the usage was collected before, and another on Collect, and reads the shares
 again once a round brought something; its foot says when the usage was last
-collected. A codex account says its usage is not collected.
+collected. Accounts of agents without usage collection (such as agy) say so in
+its place.
 The page of a contour adds an account, checking the
 name by the host's rule before it goes and showing a refusal in the host's own
 words; every page picks, by agent, the account its sessions start on or lets
@@ -4398,19 +4399,25 @@ the card says who ate a window of five hours. A round that finds little new
 costs the walk of the heads of every transcript — about a third of a second of
 a core for twenty thousand of them.
 
-The usage of an account of a working contour cannot be read off the transcripts:
-those of a contour's accounts lie in one shared `projects/`. The census of the
-live sessions records in `account_spans` when each conversation ran on the home
-of an account of the map, by the home its `CLAUDE_CONFIG_DIR` names; a span
+The usage of an account of a working contour cannot be read off the transcripts
+or rollouts alone: those of a contour's accounts lie in one shared `projects/`
+or `sessions/`. The census of the live sessions records in `account_spans` when
+each conversation ran on the home of an account of the map, by the home its
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` names (storing the shown name for codex
+threads and empty session names for parent-driven `codex exec` runs); a span
 grows while the conversation stays, and one that goes on on another account
-starts a span there. Every question of Usage takes `account`, and keeps the
-hours each conversation ran on the account in: a conversation resumed on
-another account leaves the old one its hours of before, and the hour of the
-move counts for both, the hour being the finest the tokens are kept by. The
-breakdown by conversation carries what of its inbound the subagents took, and
-under an account the session each ran under on the account and the account the
-session went to. The phone's page of Usage offers the accounts of claude beside
-the contours, its limits then the account's own, and the desktop's home a
+starts a span there. Codex rollouts write cumulative `token_count` totals, so
+the collector tracks deltas between consecutive totals and looks back before the
+incremental offset to avoid double counting; subagent rollouts attach to their
+parent thread's `session_id` under their own `agent` id. Every question of Usage
+takes `account`, and keeps the hours each conversation ran on the account in: a
+conversation resumed on another account leaves the old one its hours of before,
+and the hour of the move counts for both, the hour being the finest the tokens
+are kept by. The breakdown by conversation carries what of its inbound the
+subagents took, and under an account the session each ran under on the account
+and the account the session went to (matching moved sessions only within the
+same agent). The phone's page of Usage offers the accounts of claude and codex
+beside the contours, its limits then the account's own, and the desktop's home a
 switch beside the period's over its four tiles and the layers they open; an
 account taken off the map leaves either on every account.
 

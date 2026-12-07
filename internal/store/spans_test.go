@@ -203,3 +203,107 @@ func TestABreakdownRowTellsTheSubagentsApartPG(t *testing.T) {
 		t.Errorf("the conversation reads %+v, meant 140 inbound of which the subagents took 40", rows)
 	}
 }
+
+func seedAgentAccount(t *testing.T, ctx context.Context, pool *pgxpool.Pool, agent, name string) int {
+	t.Helper()
+	var id int
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO accounts (profile_id, agent, name)
+		SELECT id, $1, $2 FROM profiles WHERE name = 'probe' RETURNING id`, agent, name).Scan(&id); err != nil {
+		t.Fatalf("the %s account %s: %v", agent, name, err)
+	}
+	return id
+}
+
+// Codex conversations store agent="codex" in usage_sessions, count tokens per
+// thread and per codex account through account_spans, and do not cross-match
+// moved sessions against claude accounts that share a session name.
+func TestCodexAccountUsageAndCrossAgentIsolationPG(t *testing.T) {
+	ctx, s, pool := showcase(t)
+	seedMap(t, ctx, pool)
+	cl1 := seedAgentAccount(t, ctx, pool, "claude", "cl1")
+	cx1 := seedAgentAccount(t, ctx, pool, "codex", "cx1")
+	cx2 := seedAgentAccount(t, ctx, pool, "codex", "cx2")
+
+	const (
+		cxStay  = "7c1f0e2d-0000-4000-8000-0000000000a1"
+		cxMoved = "7c1f0e2d-0000-4000-8000-0000000000a2"
+		clSame  = "7c1f0e2d-0000-4000-8000-0000000000a3"
+	)
+	for _, f := range []UsageFile{
+		{
+			Session: UsageSession{SessionID: cxStay, Agent: "codex", Contour: "probe", CWD: "/opt/probe/panel"},
+			Rows: []UsageRow{
+				{Bucket: at("10:00"), Model: "gpt-5.4", Agent: "", Answers: 1, InputTokens: 300, CacheRead: 100, OutputTokens: 40},
+				{Bucket: at("10:00"), Model: "gpt-5.4", Agent: "sub-1", AgentKind: "explorer", Answers: 1, InputTokens: 50, CacheRead: 50, OutputTokens: 10},
+			},
+			Scan:    UsageScanPoint{Path: "/cx/stay.jsonl", Contour: "probe", Inode: 1, Size: 10},
+			Rewrite: true,
+			Agents:  []string{"", "sub-1"},
+		},
+		{
+			Session: UsageSession{SessionID: cxMoved, Agent: "codex", Contour: "probe", CWD: "/opt/probe/panel/web"},
+			Rows: []UsageRow{
+				{Bucket: at("10:00"), Model: "gpt-5.4", Agent: "", Answers: 1, InputTokens: 200, OutputTokens: 20},
+				{Bucket: at("11:00"), Model: "gpt-5.4", Agent: "", Answers: 1, InputTokens: 600, OutputTokens: 60},
+			},
+			Scan:    UsageScanPoint{Path: "/cx/moved.jsonl", Contour: "probe", Inode: 2, Size: 10},
+			Rewrite: true,
+			Agents:  []string{""},
+		},
+	} {
+		if err := s.WriteUsageFile(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedSession(t, ctx, pool, clSame, "probe", "/opt/probe/panel", 999, 0)
+
+	census := func(hm string, seen ...AccountSeen) {
+		t.Helper()
+		if err := s.KeepAccountSpans(ctx, at(hm), at(hm).Add(5*time.Second), seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Both claude (cl1) and codex (cx1) run a session named "panel", with claude
+	// seen later than codex: codex's "panel" must NOT look moved to cl1.
+	census("10:05", AccountSeen{cxStay, "panel", cx1}, AccountSeen{cxMoved, "web-refactor", cx1})
+	census("11:05", AccountSeen{cxMoved, "web-refactor", cx2})
+	census("11:30", AccountSeen{clSame, "panel", cl1})
+
+	rows, err := s.UsageBreakdownFor(ctx, UsageFilter{From: at("09:00"), To: at("13:00"), Account: cx1}, UsageBySession, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]UsageSlice{}
+	for _, r := range rows {
+		byKey[r.Key] = r
+	}
+	if got := byKey[cxStay]; got.Agent != "codex" || got.Inbound != 500 || got.SubInbound != 100 || got.ProjectSession != "panel" {
+		t.Errorf("cx1 stay row = %+v, want codex inbound 500 sub 100 projectSession panel", got)
+	}
+	if got := byKey[cxMoved]; got.Agent != "codex" || got.Inbound != 200 {
+		t.Errorf("cx1 moved row = %+v, want codex inbound 200 (hour 10 only)", got)
+	}
+	if _, ok := byKey[clSame]; ok {
+		t.Errorf("claude session leaked into codex account breakdown: %+v", byKey[clSame])
+	}
+
+	named, err := s.AccountSessions(ctx, cx1, []string{cxStay, cxMoved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := named[cxStay]; got.Name != "panel" || got.MovedTo != "" {
+		t.Errorf("codex stay session named %+v, must not treat claude session of same name as moved", got)
+	}
+	if got := named[cxMoved]; got.Name != "web-refactor" || got.MovedTo != "cx2" {
+		t.Errorf("codex moved session named %+v, want web-refactor moved to cx2", got)
+	}
+
+	latest, err := s.LatestConversationSessions(ctx, []string{cxStay, cxMoved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest[cxStay] != "panel" || latest[cxMoved] != "web-refactor" {
+		t.Errorf("latest conversation sessions = %v", latest)
+	}
+}
