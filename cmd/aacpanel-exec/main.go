@@ -476,6 +476,7 @@ func run(socket, dockerHost, self string, readCores func() (string, error)) erro
 	go executor.WatchStalls(ctx, memory.Agents.High)
 	go keepLimits(ctx, exec.AgyPoll())
 	exec.StartCodex(ctx)
+	exec.StartAgyReports(ctx)
 	go exec.KeepPrograms(ctx)
 	startObservers(ctx, exec)
 

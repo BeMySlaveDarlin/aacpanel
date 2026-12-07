@@ -163,6 +163,14 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 		if err := checklist.Move(checklist.Dir(), place, sum.Name, rep.Session); err != nil {
 			warns = append(warns, "the checklist stayed under the old name: "+err.Error())
 		}
+		warns = append(warns, moveAgyChildren(ctx, sum.Name, rep.Session)...)
+		if e.codex != nil {
+			for _, child := range e.codex.Children(sum.Name) {
+				if err := child.Link.SetParent(child.ID, rep.Session); err != nil {
+					warns = append(warns, fmt.Sprintf("child %s stays under %s: %v", child.Name, sum.Name, err))
+				}
+			}
+		}
 	}
 
 	detail := fmt.Sprintf("session %s restarted in agy", rep.Session)
@@ -175,4 +183,23 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 		detail += "; WARNING: " + w
 	}
 	return detail, ownership, nil
+}
+
+// moveAgyChildren updates the visual parent of live Gemini children whose
+// parent restarted under a new name (such as a Codex parent whose address
+// tracks its thread id).
+func moveAgyChildren(ctx context.Context, from, to string) []string {
+	if from == "" || to == "" || from == to {
+		return nil
+	}
+	var warns []string
+	for _, child := range agy.List() {
+		if child.Parent != from {
+			continue
+		}
+		if _, err := agyAsk(ctx, child, agy.Request{Op: agy.OpParent, Parent: to}); err != nil {
+			warns = append(warns, fmt.Sprintf("Gemini child %s stays under %s: %v", child.Name, from, err))
+		}
+	}
+	return warns
 }

@@ -117,7 +117,8 @@ type UpdateParams struct {
 }
 
 // UpdateDetail decodes the subset of ACP sessionUpdate variants the holder
-// tracks. Message and thought chunks carry conversation text and are ignored.
+// tracks. Content stays raw because tool_call_update encodes it as an array
+// while agent_message_chunk encodes it as a single ContentBlock object.
 type UpdateDetail struct {
 	SessionUpdate     string          `json:"sessionUpdate"`
 	ConfigOptions     []ConfigOption  `json:"configOptions,omitempty"`
@@ -132,6 +133,7 @@ type UpdateDetail struct {
 	Status            string          `json:"status,omitempty"`
 	Kind              string          `json:"kind,omitempty"`
 	RawInput          json.RawMessage `json:"rawInput,omitempty"`
+	Content           json.RawMessage `json:"content,omitempty"`
 }
 
 // ServerRequest is an incoming JSON-RPC request from `agy acp` that requires a

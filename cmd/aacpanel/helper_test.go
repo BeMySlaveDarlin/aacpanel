@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +12,9 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/auth"
+	"aacpanel/internal/host"
+	"aacpanel/internal/schema"
+	"aacpanel/internal/session"
 	"aacpanel/internal/store"
 )
 
@@ -146,5 +151,113 @@ func TestAStartTakesItsOptionsForTheAgentThatStartsPG(t *testing.T) {
 	}
 	if journal["codex"] == nil || journal["model"] != nil {
 		t.Errorf("the journal holds %v: it does not say what codex started with", journal)
+	}
+}
+
+func TestAnAgyHelperChannelAndSleepingParentWakePG(t *testing.T) {
+	srv, root := hostServer(t, `{"at":1}`)
+	fillMap(t, srv, root)
+	client, fake := startFakeExec(t, action.Response{OK: true, Detail: "started"})
+	srv.exec, srv.auth = client, &auth.Service{}
+
+	// 1. session.open for an agy helper carries openedBy and Gemini start options,
+	// and refuses non-Gemini models, unsupported efforts, and Codex sandbox options.
+	base := `{"kind":"session.open","params":{"path":"` + filepath.Join(root, "aacpanel") +
+		`","agent":"agy","openedBy":"` + closeThread + `","codex":{"model":"gemini-4-neon-low","effort":"low"}}}`
+	if w := post(t, srv, base); w.Code != http.StatusOK {
+		t.Fatalf("agy helper open: %d %s", w.Code, w.Body.String())
+	}
+	got := <-fake.got
+	var launch map[string]any
+	if err := json.Unmarshal(got.Project.Launch, &launch); err != nil || launch["agent"] != schema.AgentAgy {
+		t.Fatalf("agy helper launch lost agent: %s", got.Project.Launch)
+	}
+	if got.Project.OpenedBy != closeThread || got.Project.Codex == nil ||
+		got.Project.Codex.Model != "gemini-4-neon-low" || got.Project.Codex.Effort != "low" {
+		t.Fatalf("agy helper lost caller or options: %+v", got.Project)
+	}
+	for _, bad := range []string{
+		`{"model":"gpt-6.1-sol"}`,
+		`{"effort":"ultra"}`,
+		`{"effort":"max"}`,
+		`{"sandbox":"read-only"}`,
+		`{"writableRoots":["/srv"]}`,
+	} {
+		body := `{"kind":"session.open","params":{"path":"` + filepath.Join(root, "aacpanel") +
+			`","agent":"agy","openedBy":"` + closeThread + `","codex":` + bad + `}}`
+		if w := post(t, srv, body); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid agy helper option %s was accepted: %d %s", bad, w.Code, w.Body.String())
+		}
+	}
+	select {
+	case req := <-fake.got:
+		t.Fatalf("refused agy option reached executor: %+v", req)
+	default:
+	}
+
+	// 2. Child close and answer for an agy helper carry Caller through the panel without waiting for a snapshot.
+	if w := post(t, srv, `{"kind":"session.close","target":"gem-helper","params":{"caller":"`+closeThread+`"}}`); w.Code != http.StatusOK {
+		t.Fatalf("agy child close: %d %s", w.Code, w.Body.String())
+	}
+	got = <-fake.got
+	if got.Kind != action.SessionClose || got.Target != "gem-helper" || got.Caller != closeThread || got.Conversation != closeThread {
+		t.Fatalf("agy child close lost ownership scope: %+v", got)
+	}
+	if w := post(t, srv, `{"kind":"session.answer","target":"gem-helper","params":{"caller":"`+closeThread+`","ask":"call_ask_1","picks":[[1]]}}`); w.Code != http.StatusOK {
+		t.Fatalf("agy child answer: %d %s", w.Code, w.Body.String())
+	}
+	got = <-fake.got
+	if got.Kind != action.SessionAnswer || got.Target != "gem-helper" || got.Caller != closeThread ||
+		got.Conversation != closeThread || got.Answer == nil || got.Answer.AskID != "call_ask_1" {
+		t.Fatalf("agy child answer lost ownership gate: %+v", got)
+	}
+
+	// 3. A Gemini helper report wakes a sleeping agy parent via SessionThaw + SessionLetter,
+	// lifts the pause, and logs the helper identity without private report text.
+	s, p := pausedScene(t, true)
+	p.Agent = schema.AgentAgy
+	s.snap.Sessions = []livingRow{{
+		LiveSession: host.LiveSession{
+			Name: p.Session, SessionID: p.Conversation, CWD: s.dir,
+			Agent: schema.AgentAgy, Transport: "stream",
+		},
+		Profile: "personal", Status: "idle", StatusAt: time.Now().Add(-time.Minute).UnixMilli(),
+	}}
+	s.publish()
+	p = sleepTurn(t, s, p)
+
+	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.srv.runAction(w, r.WithContext(context.WithValue(r.Context(), localKey{}, true)), true)
+	}))
+	t.Cleanup(panel.Close)
+
+	report := action.HelperReport{Thread: s.row(9).Conversation, Parent: p.Conversation}
+	h := session.Host{Panel: panel.URL}
+	before := len(s.requests)
+	const body = "The Gemini helper's complete final report"
+	if err := h.Report(t.Context(), report, body); err != nil {
+		t.Fatalf("agy helper report wake: %v", err)
+	}
+	s.drain()
+	s.publish()
+	sent := s.requests[before:]
+	if len(sent) != 2 || sent[0].Kind != action.SessionThaw || sent[0].Conversation != p.Conversation || s.frozen[p.Conversation] {
+		t.Fatalf("sleeping agy parent wake-up = %+v", sent)
+	}
+	delivered := sent[1]
+	if delivered.Kind != action.SessionLetter || delivered.Target != p.Session || delivered.Text != body ||
+		delivered.Report == nil || *delivered.Report != report || delivered.Conversation != p.Conversation {
+		t.Fatalf("sleeping agy parent report delivery = %+v", delivered)
+	}
+	if rows, err := s.srv.sessionPauses(t.Context()); err != nil || len(rows) != 0 {
+		t.Fatalf("report left agy parent paused: %+v %v", rows, err)
+	}
+	pool, _ := s.srv.db.Pool()
+	var params json.RawMessage
+	if err := pool.QueryRow(t.Context(), `SELECT params FROM actions WHERE kind='session.letter' AND device_name='helper reports' ORDER BY id DESC LIMIT 1`).Scan(&params); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(params), body) || !strings.Contains(string(params), report.Thread) {
+		t.Fatalf("report journal leaked private text or lost helper id: %s", params)
 	}
 }

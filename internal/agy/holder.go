@@ -45,10 +45,15 @@ type Holder struct {
 	runCtx    context.Context
 	runCancel context.CancelFunc
 
-	mu             sync.Mutex
-	state          State
-	runningPrompt  bool
-	turnSent       chan struct{}
+	mu            sync.Mutex
+	state         State
+	runningPrompt bool
+	turnSent      chan struct{}
+	turnDone      chan struct{}
+	turnSeq       int
+	// turnMsg accumulates text chunks for the active turn in memory only so
+	// conversation text never enters the holder's Summary state file.
+	turnMsg        strings.Builder
 	letters        []string
 	closing        bool
 	closeAfterTurn bool
@@ -172,10 +177,24 @@ func Run(ctx context.Context, spec Spec) error {
 	select {
 	case err := <-exit:
 		h.exited(err)
+		h.waitTurnDone()
 		return nil
 	case <-runCtx.Done():
 		h.shutdown(exit)
 		return nil
+	}
+}
+
+func (h *Holder) waitTurnDone() {
+	h.mu.Lock()
+	turnDone := h.turnDone
+	h.mu.Unlock()
+	if turnDone == nil {
+		return
+	}
+	select {
+	case <-turnDone:
+	case <-time.After(2 * time.Second):
 	}
 }
 
@@ -504,7 +523,21 @@ func (h *Holder) onNotify(method string, params json.RawMessage) {
 			h.mu.Unlock()
 			changed = true
 		}
-	case "tool_call", "tool_call_update":
+	case "agent_message_chunk":
+		var block ContentBlock
+		if len(d.Content) > 0 && json.Unmarshal(d.Content, &block) == nil && block.Type == "text" && block.Text != "" {
+			h.mu.Lock()
+			h.turnMsg.WriteString(block.Text)
+			h.mu.Unlock()
+		}
+	case "tool_call":
+		// Reset accumulated assistant prose when a tool runs so a helper turn
+		// report carries only the final message rather than earlier progress.
+		h.mu.Lock()
+		h.turnMsg.Reset()
+		h.mu.Unlock()
+		changed = h.onToolUpdate(d)
+	case "tool_call_update":
 		changed = h.onToolUpdate(d)
 	}
 
@@ -740,18 +773,25 @@ func (h *Holder) answerAsk(toolUseID string, answers map[string][]string, text s
 // under h.mu.
 func (h *Holder) startTurnLocked(in turnInput) {
 	h.runningPrompt = true
+	h.turnSeq++
+	turnID := fmt.Sprintf("turn-%d", h.turnSeq)
+	h.turnMsg.Reset()
 	sent := make(chan struct{})
+	done := make(chan struct{})
 	h.turnSent = sent
+	h.turnDone = done
 	h.state.Busy = true
 	h.state.Said = true
 	if fields := strings.Fields(in.text); len(fields) > 0 && fields[0] == "/compact" {
 		now := time.Now()
 		h.state.Compacting = &now
 	}
-	go h.runTurn(in, sent)
+	go h.runTurn(in, turnID, sent, done)
 }
 
-func (h *Holder) runTurn(in turnInput, sent chan struct{}) {
+func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) {
+	defer close(done)
+
 	blocks := make([]ContentBlock, 0, 1+len(in.images))
 	if in.text != "" {
 		blocks = append(blocks, ContentBlock{Type: "text", Text: in.text})
@@ -795,6 +835,16 @@ func (h *Holder) runTurn(in turnInput, sent chan struct{}) {
 		h.logf("session/prompt ended with error: %v", err)
 	}
 
+	sid := h.state.SessionID
+	name := h.state.Name
+	transcript := h.state.Transcript
+	replyText := strings.TrimSpace(h.turnMsg.String())
+	h.turnMsg.Reset()
+	hasAsk := h.state.Ask != nil
+	wasClosing := h.closing || h.closeAfterTurn
+
+	status, errText := turnOutcome(res.StopReason, err, wasClosing)
+
 	closeNow := h.closeAfterTurn
 	if closeNow {
 		h.closing = true
@@ -815,8 +865,53 @@ func (h *Holder) runTurn(in turnInput, sent chan struct{}) {
 	}
 	h.mu.Unlock()
 	h.saveSummary()
+	h.emitTurnReport(sid, name, turnID, status, errText, replyText, transcript, hasAsk)
 	if closeNow {
 		h.runCancel()
+	}
+}
+
+func turnOutcome(stopReason string, err error, closing bool) (status, errText string) {
+	if err != nil {
+		if errors.Is(err, context.Canceled) || closing {
+			return "interrupted", ""
+		}
+		return "failed", err.Error()
+	}
+	if stopReason == "cancelled" || closing {
+		return "interrupted", ""
+	}
+	return "completed", ""
+}
+
+// emitTurnReport spools a helper turn report for the executor when this
+// session has an opening owner. A completed turn that stopped on a blocking
+// ask_question is omitted: the panel routes the question to the parent so it
+// can reply through session_answer instead of treating the turn as finished.
+func (h *Holder) emitTurnReport(sid, name, turnID, status, errText, text, transcript string, hasAsk bool) {
+	if sid == "" || (status == "completed" && hasAsk) {
+		return
+	}
+	owner := stream.OwnerOf(sid)
+	if owner.Conversation == "" {
+		return
+	}
+	// Only fall back to transcript_full.jsonl on completed turns; a failed turn
+	// (such as an immediate quota error) may never have written a new USER_INPUT
+	// and would otherwise pick up the previous turn's reply.
+	if text == "" && status == "completed" && transcript != "" {
+		text = lastTranscriptReply(transcript)
+	}
+	if err := SubmitReport(TurnReport{
+		Session: sid,
+		Name:    name,
+		Owner:   owner,
+		Turn:    turnID,
+		Status:  status,
+		Error:   errText,
+		Text:    text,
+	}); err != nil {
+		h.logf("helper turn report %s was not spooled: %v", turnID, err)
 	}
 }
 
@@ -1197,6 +1292,9 @@ func (h *Holder) shutdown(exit <-chan error) {
 		cancel()
 	}
 	h.stopChild(exit)
+	// Wait briefly for an interrupted turn's goroutine to spool its helper
+	// report before the holder process exits.
+	h.waitTurnDone()
 }
 
 func (h *Holder) stopChild(exit <-chan error) {

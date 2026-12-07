@@ -25,7 +25,7 @@ const LetterInstructions = "Use send_to_session for another live or sleeping ses
 
 // codexLetterInstructions is the same line to a thread of codex, which has
 // no SendMessage to turn to it from.
-const codexLetterInstructions = "Use send_to_session for another Claude or Codex session on this host, including a sleeping Claude, " +
+const codexLetterInstructions = "Use send_to_session for another live or sleeping session on this host, " +
 	"across accounts too («напиши в соседнюю сессию», «передай сессии»)."
 
 // agyLetterInstructions is the same line to an agy session, which has no SendMessage.
@@ -33,16 +33,16 @@ const agyLetterInstructions = "Use send_to_session for another live or sleeping 
 	"across accounts too («напиши в соседнюю сессию», «передай сессии»)."
 
 // LetterDescription is the tool's own word to the model.
-const LetterDescription = "Lists or writes to Claude and Codex sessions on this host, across accounts. " +
+const LetterDescription = "Lists or writes to Claude, Codex and Gemini (agy) sessions on this host, across accounts. " +
 	"Call without arguments to list names. A plain letter needs to and text (at most 50000 characters); use it when nothing is expected. " +
 	"For an answer or work, add expects (reply or done), optional due (1–1440 minutes) and subject (at most 120 characters). " +
 	"There is no default due unless the recipient's project sets one. Answer a claim with re and outcome (reply, done or cant); " +
 	"to may be omitted. Only the recipient answers; the sender may withdraw with re and outcome withdraw. " +
 	"A reply to a done claim is progress and leaves it open. A letter wakes a sleeping recipient and lifts its pause. " +
-	"A busy Claude reads it after its turn, a busy Codex at the next step. Claude without crossSessionInbound may need permission. " +
+	"A busy Claude or Gemini reads it after its turn, a busy Codex at the next step. Claude without crossSessionInbound may need permission. " +
 	"Self, ambiguous names and recipients without a letter input are refused; delivery does not mean the work is done. " +
 	"Continue independent work or end the turn for a reply; do not resend uncertain delivery blindly. " +
-	"For a subagent use the client's agent messaging; for the person use a question or notify." + helperCycle
+	"For a subagent use client agent messaging; for the person use a question or notify." + helperCycle
 
 // letterWait bounds the wait for the panel's answer: a letter is written to a
 // socket, which takes a moment, and a panel that takes longer is stuck.
@@ -206,11 +206,18 @@ func listing(ctx context.Context, h Host, self string) (string, bool) {
 			continue
 		}
 		name := r.Name
-		if r.Agent == agentCodex {
+		switch r.Agent {
+		case agentCodex:
 			if r.Title != "" {
 				name = r.Title + " (Codex, " + r.Name + ")"
 			} else {
 				name += " (Codex, " + orUnknown(codexTitle(r)) + ")"
+			}
+		case agentAgy:
+			if r.Title != "" && r.Title != r.Name {
+				name += " (Gemini, " + r.Title + ")"
+			} else {
+				name += " (Gemini)"
 			}
 		}
 		line := fmt.Sprintf("- %s — %s — %s", name, orUnknown(r.Profile), orUnknown(r.CWD))

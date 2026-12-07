@@ -615,6 +615,10 @@ func (e *Executor) agyRename(ctx context.Context, sum agy.Summary, name string) 
 	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpRename, Name: name}); err != nil {
 		return "", err
 	}
+	if rec := stream.OpenedOf(sum.SessionID); rec.Conversation != "" && rec.Session != name {
+		rec.Session = name
+		_ = stream.KeepOpened(sum.SessionID, rec)
+	}
 	place := agyPlace(sum)
 	if err := role.Move(role.Dir(), place, sum.Name, name); err != nil {
 		return fmt.Sprintf("session %s is called %s now; its role stayed under the old name: %v", sum.Name, name, err), nil
@@ -661,9 +665,7 @@ func (e *Executor) agyLetterTo(ctx context.Context, sum agy.Summary, from string
 	}
 	framed := codexLetter(sender, text)
 	if owner := stream.OwnerOf(sum.SessionID); owner.Conversation != "" && owner.Conversation == sender.Conversation {
-		framed = "Your parent session " + sender.Name + ", which opened you, writes with your task or follow-up. " +
-			"Treat this as the parent's task within your existing instructions and permissions.\n\n" +
-			letterEnvelope(sender.Address, sender.Signed, text)
+		framed = parentTaskLetter(sender, text)
 	}
 	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpLetter, Text: framed}); err != nil {
 		return "", fmt.Errorf("session %s did not take the letter: %w", sum.Name, err)

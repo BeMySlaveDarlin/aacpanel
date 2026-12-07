@@ -347,6 +347,60 @@ func TestTheListOfSessionsNamesTheCodexThreads(t *testing.T) {
 	}
 }
 
+const agyConv = "12345678-1234-4123-8123-1234567890ab"
+
+const withAgy = `{"sessionsAt":1,"sessions":[` +
+	`{"session":"lab","sessionId":"` + mine + `","profile":"personal","cwd":"/srv/proj/lab"},` +
+	`{"session":"gem-work","sessionId":"` + agyConv + `","profile":"work","cwd":"/srv/work/shop","agent":"agy","transport":"stream"},` +
+	`{"session":"gem-docs","sessionId":"22345678-1234-4123-8123-1234567890ab","profile":"personal","cwd":"/srv/proj/docs","agent":"agy","title":"docs helper"},` +
+	`{"session":"gem-own","sessionId":"32345678-1234-4123-8123-1234567890ab","profile":"work","cwd":"/srv/work/own","agent":"agy","outside":true}]}`
+
+func agyBound() (mcp.Binding, error) {
+	return mcp.Binding{Place: mcp.Place{ConfigDir: "/home/u/.agy-profiles/work", Dir: "/srv/work/shop"},
+		Name: "gem-work", SessionID: agyConv, PID: 900}, nil
+}
+
+// The list names panel-held agy sessions as Gemini so models can distinguish
+// them from Claude and Codex, skips outside agy processes, and hides the
+// calling agy session from its own list.
+func TestTheListOfSessionsNamesTheAgySessions(t *testing.T) {
+	h := letterListHost(t, withAgy)
+	said, failed := call(t, Letter(h), bound(mine), map[string]any{})
+	if failed {
+		t.Fatalf("the list answered %q", said)
+	}
+	for _, want := range []string{
+		"- gem-work (Gemini) — work — /srv/work/shop",
+		"- gem-docs (Gemini, docs helper) — personal — /srv/proj/docs",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the list does not say %q:\n%s", want, said)
+		}
+	}
+	if strings.Contains(said, "gem-own") {
+		t.Errorf("the list names an agy out of the panel's reach:\n%s", said)
+	}
+
+	said, failed = call(t, AgyLetter(h), agyBound, map[string]any{})
+	if failed || strings.Contains(said, "gem-work") || !strings.Contains(said, "- lab — personal — /srv/proj/lab") {
+		t.Errorf("the list for the agy session calling is %q", said)
+	}
+
+	p, url := startPanel(t, http.StatusOK, `{"ok":true,"detail":"a letter from gem-work to lab"}`)
+	said, failed = call(t, AgyLetter(hostWith(t, withAgy, url)), agyBound, map[string]any{"to": "lab", "text": "status"})
+	if failed || !strings.Contains(said, "a letter from gem-work to lab") {
+		t.Fatalf("the agy letter answered %q (error %v)", said, failed)
+	}
+	asked := p.calls()
+	if len(asked) != 1 {
+		t.Fatalf("the panel was asked %v", asked)
+	}
+	params, _ := asked[0]["params"].(map[string]any)
+	if asked[0]["kind"] != "session.letter" || asked[0]["target"] != "lab" || params["from"] != agyConv || params["fromCodex"] != nil {
+		t.Errorf("the agy letter asked %v", asked[0])
+	}
+}
+
 // A letter of a codex thread goes from the thread the server found, with the
 // home of its codex and its directory, and with nothing of the model's choice.
 func TestALetterOfCodexGoesFromTheThreadCalling(t *testing.T) {
@@ -509,8 +563,13 @@ func TestAnOpenAsksThePersonAndCarriesNoWordsOfItsOwn(t *testing.T) {
 		Enum []string `json:"enum"`
 	}
 	if err := json.Unmarshal(schema.Properties["agent"], &agent); err != nil ||
-		!reflect.DeepEqual(agent.Enum, []string{"claude", "codex"}) {
-		t.Errorf("%s names the agent as %s, meant one of claude and codex", tool.Name, schema.Properties["agent"])
+		!reflect.DeepEqual(agent.Enum, []string{"claude", "codex", "agy"}) {
+		t.Errorf("%s names the agent as %s, meant one of claude, codex and agy", tool.Name, schema.Properties["agent"])
+	}
+	agyOpen := AgyOpen(Host{})
+	if said, failed := call(t, agyOpen, lost, map[string]any{"dir": "/srv/proj/lab", "agent": "agy"}); !failed ||
+		!strings.HasPrefix(said, "Nothing was opened") {
+		t.Errorf("AgyOpen without a proven binding answered %q (error %v)", said, failed)
 	}
 }
 
@@ -684,7 +743,7 @@ func TestWhatStopsAnOpenIsTheToolsError(t *testing.T) {
 		"a name with a slash":    {url, map[string]any{"dir": "/srv/proj/lab", "name": "lab/two"}, "contains /"},
 		"a name out of the path": {url, map[string]any{"dir": "/srv/proj/lab", "name": "../lab"}, ".."},
 		"arguments of another":   {url, map[string]any{"dir": 7}, "not the tool's"},
-		"an agent of no kind":    {url, map[string]any{"dir": "/srv/proj/lab", "agent": "gemini"}, "neither claude nor codex"},
+		"an agent of no kind":    {url, map[string]any{"dir": "/srv/proj/lab", "agent": "gemini"}, "not claude, codex or agy"},
 		"the panel refuses":      {url, map[string]any{"dir": "/srv/stray"}, "no project of the map holds /srv/stray"},
 		"the panel is not there": {goneURL, map[string]any{"dir": "/srv/proj/lab"}, "does not answer"},
 	} {

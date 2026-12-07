@@ -358,6 +358,32 @@ func fakeACPServer() int {
 				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 			}
 
+		case "helper_tool":
+			update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "earlier progress"}})
+			update(sid, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_read_1", "name": "read_file", "status": "in_progress"})
+			update(sid, map[string]any{
+				"sessionUpdate": "tool_call_update",
+				"toolCallId":    "call_read_1",
+				"name":          "read_file",
+				"status":        "completed",
+				"content":       []map[string]any{{"type": "text", "text": "file body"}},
+			})
+			update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "final "}})
+			update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "answer"}})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "helper_transcript":
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "helper_slow_msg":
+			update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "partial before stop"}})
+			select {
+			case <-slowCancel:
+				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "cancelled"}})
+			case <-time.After(10 * time.Second):
+				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+			}
+
 		case "/compact":
 			time.Sleep(150 * time.Millisecond)
 			update(sid, map[string]any{"sessionUpdate": "usage_update", "used": 2048, "size": 1048576})
@@ -500,7 +526,7 @@ func fakeACPServer() int {
 						}
 						_ = json.Unmarshal(msg.Params, &p)
 						var slowCancel chan struct{}
-						if len(p.Prompt) > 0 && p.Prompt[0].Text == "slow" {
+						if len(p.Prompt) > 0 && (p.Prompt[0].Text == "slow" || p.Prompt[0].Text == "helper_slow_msg") {
 							slowCancel = make(chan struct{})
 							mu.Lock()
 							cancelCh = slowCancel
@@ -1199,5 +1225,158 @@ func TestHolderRenameParentLookupAndCloseAfterTurn(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("holder did not close after turn ended")
+	}
+}
+
+func readSpooledReports(t *testing.T) []TurnReport {
+	t.Helper()
+	entries, err := os.ReadDir(ReportsDir())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			names = append(names, e.Name())
+		}
+	}
+	slices.Sort(names)
+	var out []TurnReport
+	for _, name := range names {
+		path := filepath.Join(ReportsDir(), name)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("report spool %s has mode %o, want 0600", name, info.Mode().Perm())
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r TurnReport
+		if err := json.Unmarshal(raw, &r); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func TestHolderSpoolsHelperTurnReportsWithoutLeakingText(t *testing.T) {
+	rig := startFakeHolder(t, nil)
+
+	// Unowned sessions spool no turn reports.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "ok"}); err != nil || !rep.OK {
+		t.Fatalf("send ok: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Said })
+	if got := readSpooledReports(t); len(got) != 0 {
+		t.Fatalf("unowned session spooled reports: %+v", got)
+	}
+
+	// Register an opening parent so subsequent turns emit helper reports.
+	parentSID := "99999999-9999-4999-8999-999999999999"
+	if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+		Session:      "demo",
+		Agent:        Agent,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Pre-tool progress chunk is discarded; only post-tool final chunks are reported,
+	// and conversation prose never leaks into the holder's Summary state file.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "helper_tool"}); err != nil || !rep.OK {
+		t.Fatalf("send helper_tool: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+	got := readSpooledReports(t)
+	if len(got) != 1 || got[0].Status != "completed" || got[0].Text != "final answer" ||
+		got[0].Owner.Conversation != parentSID || got[0].Name != "demo" {
+		t.Fatalf("helper_tool report = %+v", got)
+	}
+	rawSum, err := os.ReadFile(stream.StatePath(rig.sid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSum), "final answer") || strings.Contains(string(rawSum), "earlier progress") {
+		t.Fatalf("state file leaked helper report text: %s", rawSum)
+	}
+
+	// 2. When no agent_message_chunk arrives, fall back to the latest PLANNER_RESPONSE in transcript_full.jsonl.
+	tp := TranscriptPath(rig.home, rig.sid)
+	if err := os.MkdirAll(filepath.Dir(tp), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Join([]string{
+		`{"type":"USER_INPUT","content":"first"}`,
+		`{"type":"PLANNER_RESPONSE","content":"old reply"}`,
+		`{"type":"USER_INPUT","content":"second"}`,
+		`{"type":"PLANNER_RESPONSE","content":"from transcript"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(tp, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "helper_transcript"}); err != nil || !rep.OK {
+		t.Fatalf("send helper_transcript: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+	got = readSpooledReports(t)
+	if len(got) != 2 || got[1].Status != "completed" || got[1].Text != "from transcript" {
+		t.Fatalf("transcript fallback report = %+v", got)
+	}
+
+	// 3. Failed turn reports status="failed" with the JSON-RPC error and does not
+	// repeat the previous turn's transcript text.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "quota_error"}); err != nil || !rep.OK {
+		t.Fatalf("send quota_error: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.LimitHit != nil })
+	got = readSpooledReports(t)
+	if len(got) != 3 || got[2].Status != "failed" || !strings.Contains(got[2].Error, "RESOURCE_EXHAUSTED") || got[2].Text != "" {
+		t.Fatalf("failed turn report = %+v", got)
+	}
+
+	// 4. A blocking ask_question suppresses a premature end_turn report until answered.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "ask_one"}); err != nil || !rep.OK {
+		t.Fatalf("send ask_one: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Ask != nil })
+	if got = readSpooledReports(t); len(got) != 3 {
+		t.Fatalf("blocking ask_question emitted a premature turn report: %+v", got)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpAnswer, ToolUseID: "call_ask_1", Answers: map[string][]string{"q1": {"Apple"}}}); err != nil || !rep.OK {
+		t.Fatalf("answer ask_one: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Ask == nil })
+	got = readSpooledReports(t)
+	if len(got) != 4 || got[3].Status != "completed" || !strings.Contains(got[3].Text, "ANSWERED:") {
+		t.Fatalf("post-answer turn report = %+v", got)
+	}
+
+	// 5. Closing mid-turn flushes an interrupted report before the holder exits.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "helper_slow_msg"}); err != nil || !rep.OK {
+		t.Fatalf("send helper_slow_msg: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return s.Busy })
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpClose}); err != nil || !rep.OK {
+		t.Fatalf("close mid-turn: %+v %v", rep, err)
+	}
+	select {
+	case err := <-rig.done:
+		if err != nil {
+			t.Fatalf("holder returned error on close: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("holder did not exit after close")
+	}
+	got = readSpooledReports(t)
+	if len(got) != 5 || got[4].Status != "interrupted" || got[4].Text != "partial before stop" {
+		t.Fatalf("interrupted turn report = %+v", got)
 	}
 }

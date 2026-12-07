@@ -36,6 +36,8 @@ type Executor struct {
 
 	// codex holds the links to the codex daemons of the contours.
 	codex *codex.Links
+	// agyReports drains turn reports spooled by independent agy holder units.
+	agyReports *agyReportWatcher
 
 	// keeper keeps the observers and the alarms of the sessions: made once,
 	// so the actions that end one reach the keeper that holds it.

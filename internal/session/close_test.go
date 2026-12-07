@@ -18,7 +18,7 @@ import (
 // says its turn is interrupted,
 // since a thread is not closed at the end of one.
 func TestACloseIsAllowedAndSaysWhenToReachForIt(t *testing.T) {
-	for _, tool := range []mcp.Tool{Close(Host{}), CodexClose(Host{})} {
+	for _, tool := range []mcp.Tool{Close(Host{}), CodexClose(Host{}), AgyClose(Host{})} {
 		if !tool.Allowed {
 			t.Errorf("%s asks the person: a session done with its job would wait on a prompt to close", tool.Name)
 		}
@@ -49,8 +49,9 @@ func TestACloseIsAllowedAndSaysWhenToReachForIt(t *testing.T) {
 			t.Errorf("%s takes %s: anyway and nothing more, never a session to close", tool.Name, raw)
 		}
 	}
-	if !strings.Contains(CloseInstructions, "session_open") || !strings.Contains(codexCloseInstructions, "session_open") {
-		t.Error("both agents must know the helper cycle")
+	if !strings.Contains(CloseInstructions, "session_open") || !strings.Contains(codexCloseInstructions, "session_open") ||
+		!strings.Contains(agyCloseInstructions, "session_open") {
+		t.Error("all agents must know the helper cycle")
 	}
 	if !strings.Contains(CloseDescription, "at the end of the current turn") ||
 		!strings.Contains(codexCloseDescription, "is interrupted") {

@@ -24,7 +24,7 @@ const OpenInstructions = "Use session_open only when asked for a new session or 
 	"(«открой сессию в …», «подними сессию»); send its task with send_to_session after it opens."
 
 // helperCycle is shared by the three tools so each names the whole channel.
-const helperCycle = " Open with agent codex, then send the task with send_to_session: its last message comes back " +
+const helperCycle = " Open with agent codex or agy, then send the task with send_to_session: its last message comes back " +
 	"as a letter after every turn, including failure or interruption. Reply by letter to continue with the same " +
 	"agent; session_close with its name closes it."
 
@@ -37,16 +37,16 @@ const openRole = " role, at most 500 characters, is told to the session as its r
 
 const openDescription = "Opens only on the person's request: another session spends its account's limits. " +
 	"Give absolute dir in a mapped project or its worktree; outside the map it is not opened. Optional name " +
-	"overrides the map's; a busy name gets a free one. To resume a closed Claude conversation, give resume, " +
-	"its id; dir may be omitted or belong to that project, and agent and launch options are forbidden. A " +
+	"overrides the map's; a busy name gets a free one. To resume a closed Claude conversation, give resume (its id); " +
+	"dir is optional and agent/launch options are forbidden. A " +
 	"same-project session opens under the caller. Account and launch come from the map; agent, account, model " +
 	"and effort override them. Codex uses on-request + auto_review; sandbox: call, map, config.toml, else " +
-	"workspace-write. Workspace-write: config.toml's network (else on) and roots, writableRoots (absolute), git " +
-	"metadata, Go caches. For an existing session use send_to_session, for an internal subagent use the " +
-	"client's agent tools. Tell the person the returned name and account, then send the task: immediately " +
-	"for Codex, after Claude appears in send_to_session's list. Check that list before retrying an unknown outcome. " +
-	"Continue independent work or end the turn for the report. Reports reach stream or daemon " +
-	"parents and wake sleeping parents. Live tmux or closed parents get none. Long reports arrive as file paths."
+	"workspace-write (network, roots, writableRoots, git metadata, Go caches). Gemini (agy) runs on its ACP " +
+	"holder and defaults to auto mode. For an existing session use send_to_session, for a subagent use client " +
+	"agent tools. Tell the person the returned name and account, then send the task: immediately for Codex or " +
+	"agy, after Claude appears in send_to_session's list. Check that list before retrying an unknown outcome. " +
+	"Continue independent work or end the turn for the report. Reports reach stream, daemon or agy parents and " +
+	"wake sleeping ones. Live tmux or closed parents get none. Long reports arrive as file paths."
 
 // openWait bounds the wait for the panel's answer. The panel answers once the
 // claude of the new session is up: the launcher waits a quarter of a minute
@@ -111,14 +111,14 @@ func openSchema() map[string]any {
 					"Left out, a session keeps the role its name has; empty, it clears it."},
 			"account": map[string]any{"type": "string",
 				"description": "Account to start on, by name: one of the agent's in the project's contour; otherwise the map's binding. Claude keeps it through restarts."},
-			"agent": map[string]any{"type": "string", "enum": []string{schema.AgentClaude, schema.AgentCodex},
-				"description": "The agent to start: claude or codex. Left out, the project's agent from the map. codex starts only where the project's account has a codex home on this machine."},
+			"agent": map[string]any{"type": "string", "enum": []string{schema.AgentClaude, schema.AgentCodex, schema.AgentAgy},
+				"description": "The agent to start: claude, codex or agy (Gemini). Left out, the project's agent from the map."},
 			"model": map[string]any{"type": "string",
-				"description": "Model for this start of either agent; otherwise the map's. Claude takes an alias or a claude model id."},
+				"description": "Model for this start; otherwise the map's. Claude takes an alias or claude id; agy takes a Gemini id."},
 			"effort": map[string]any{"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max", "ultra"},
-				"description": "Effort for this start of either agent; otherwise the map's. ultra is Codex only."},
+				"description": "Effort for this start; otherwise the map's. ultra is Codex only; max is Claude only."},
 			"sandbox": map[string]any{"type": "string", "enum": []string{"workspace-write", "read-only"},
-				"description": "Codex sandbox for this start; Claude takes none."},
+				"description": "Codex sandbox for this start; Claude and agy take none."},
 			"writableRoots": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 				"description": "Extra absolute host directories writable by this Codex helper; only with workspace-write."},
 		},
@@ -152,6 +152,8 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 		invalid = args.CodexLaunch.Validate()
 	case schema.AgentClaude:
 		invalid = schema.CheckClaudeStart(args.CodexLaunch)
+	case schema.AgentAgy:
+		invalid = schema.CheckAgyStart(args.CodexLaunch)
 	}
 	if invalid != nil {
 		return "Nothing was opened: " + invalid.Error() + ".", true
@@ -194,9 +196,9 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 			return "Nothing was opened: " + err.Error() + ".", true
 		}
 	}
-	if args.Agent != "" && args.Agent != schema.AgentClaude && args.Agent != schema.AgentCodex {
-		return fmt.Sprintf("Nothing was opened: agent %q is neither %s nor %s.", args.Agent, schema.AgentClaude,
-			schema.AgentCodex), true
+	if args.Agent != "" && args.Agent != schema.AgentClaude && args.Agent != schema.AgentCodex && args.Agent != schema.AgentAgy {
+		return fmt.Sprintf("Nothing was opened: agent %q is not %s, %s or %s.", args.Agent, schema.AgentClaude,
+			schema.AgentCodex, schema.AgentAgy), true
 	}
 	params := map[string]any{}
 	if args.Dir != "" {
@@ -242,9 +244,9 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 		what = "resumed conversation " + args.Resume
 	}
 	return "The panel " + what + ", account " + orUnknown(got.Contour) + ": " + got.Said +
-		". Tell the person its name and account. A Codex thread can take send_to_session immediately; for Claude " +
-		"wait until it shows in that tool's list. Reports go only to the opening conversation, while it lives " +
-		"on the Claude stream or in a Codex daemon; tmux and gone parents get none." + helperCycle, false
+		". Tell the person its name and account. A Codex or Gemini (agy) session can take send_to_session immediately; " +
+		"for Claude wait until it shows in that tool's list. Reports go only to the opening conversation, while it lives " +
+		"on the Claude stream, in a Codex daemon or in an agy holder; tmux and gone parents get none." + helperCycle, false
 }
 
 // callerName is the name of the session that calls the tool, the parent the

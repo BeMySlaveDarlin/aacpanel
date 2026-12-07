@@ -22,12 +22,15 @@ const CloseInstructions = "Use session_close when asked («закройся», �
 const codexCloseInstructions = "Use session_close when asked to close this thread or a child from session_open; " +
 	"a Codex helper stays open for follow-ups until its parent or person asks it to close."
 
+const agyCloseInstructions = "Use session_close when asked to close this session or a child from session_open; " +
+	"a Gemini helper stays open for follow-ups until its parent or person asks it to close."
+
 // closeRules are what the tool says to a claude session and to a thread of
 // codex alike: whose word a close waits for, and what of the session's work
 // holds it.
 const closeRules = " Without name it closes only this session; with name, only a child this conversation opened " +
 	"through session_open. Close when asked or when a one-job Claude session has finished. " +
-	"A Codex helper stays open for follow-up turns until its parent or person explicitly asks it to close. " +
+	"A Codex or Gemini helper stays open for follow-up turns until its parent or person explicitly asks it to close. " +
 	"Save the work and give the report first. Agents, workflows, background commands and observers hold the " +
 	"close: wait for them or report what is running. anyway: true ends that work too, only on the person's word. " +
 	"Alarms do not hold this close and end with it; Claude's panel sleep keeps them. Do not close just to await a reply; end the turn. " +
@@ -79,7 +82,9 @@ func CodexClose(h Host) mcp.Tool {
 // AgyClose is the same tool for an agy session, bound to the conversation the
 // call proves.
 func AgyClose(h Host) mcp.Tool {
-	return Close(h)
+	t := Close(h)
+	t.Instructions = agyCloseInstructions
+	return t
 }
 
 func closeSchema() map[string]any {

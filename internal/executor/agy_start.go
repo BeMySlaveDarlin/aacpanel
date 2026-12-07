@@ -68,6 +68,14 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 			"to start a session of %s; ~/.gemini stands for the personal contour alone",
 			home.Contour, registry.AgyHomesEnv, p.Path)
 	}
+	intentKey := sessionintent.First
+	if owner.Conversation != "" {
+		// A Gemini helper always runs on its ACP holder (stream) and waits for
+		// its parent's letter rather than a map or saved opening message.
+		a.Transport = launcher.TransportStream
+		a.Intent = ""
+		intentKey = ""
+	}
 	if a.Transport != "" && a.Transport != launcher.TransportStream {
 		return "", "", fmt.Errorf("agy transport %q is not supported yet; use %s", a.Transport, launcher.TransportStream)
 	}
@@ -75,8 +83,10 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	if a.PermissionMode != "" && mode == "" {
 		return "", "", fmt.Errorf("agy has no permission mode %q", a.PermissionMode)
 	}
-	if owner.Conversation != "" {
-		a.Intent = ""
+	if owner.Conversation != "" && mode == "" {
+		// A Gemini helper starts in auto mode by default when the map leaves
+		// agyPermissionMode unset so it can work autonomously for its parent.
+		mode = agy.ModeAuto
 	}
 	bin, err := launcherPath()
 	if err != nil {
@@ -93,7 +103,7 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 		ConfigDir: home.Dir,
 		Parent:    p.Parent,
 		Role:      p.Role,
-		IntentKey: sessionintent.First,
+		IntentKey: intentKey,
 		Agy: &launcher.AgySpec{
 			Home:       home.Dir,
 			Contour:    home.Contour,

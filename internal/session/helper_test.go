@@ -91,6 +91,65 @@ func TestTheOpenToolChecksStartOptionsForTheAgentItNames(t *testing.T) {
 	}
 }
 
+func TestTheOpenToolChecksAgyStartOptionsAndHelperCallers(t *testing.T) {
+	p, url := startPanel(t, http.StatusOK, `{"ok":true,"detail":"session gem-2 started","contour":"work"}`)
+	h := hostWith(t, "", url)
+	said, failed := call(t, Open(h), boundAs("lead", mine), map[string]any{
+		"dir": "/srv/proj/lab", "name": "gem-helper", "agent": "agy",
+		"model": "gemini-4-neon-low", "effort": "low",
+	})
+	if failed || !strings.Contains(said, "immediately") {
+		t.Fatalf("claude opening agy helper: %s", said)
+	}
+	said, failed = call(t, AgyOpen(h), agyBound, map[string]any{
+		"dir": "/srv/proj/lab", "agent": "agy", "model": "gemini-4-neon-high", "effort": "high",
+	})
+	if failed {
+		t.Fatalf("agy opening agy helper: %s", said)
+	}
+	if len(p.calls()) != 2 {
+		t.Fatalf("expected 2 open calls, got %d", len(p.calls()))
+	}
+	p0 := p.calls()[0]["params"].(map[string]any)
+	c0 := p0["codex"].(map[string]any)
+	if p.calls()[0]["target"] != "gem-helper" || p0["agent"] != "agy" || p0["openedBy"] != mine ||
+		p0["parent"] != "lead" || c0["model"] != "gemini-4-neon-low" || c0["effort"] != "low" {
+		t.Fatalf("open lost agy options or caller: %v", p.calls()[0])
+	}
+	p1 := p.calls()[1]["params"].(map[string]any)
+	c1 := p1["codex"].(map[string]any)
+	if p1["agent"] != "agy" || p1["openedBy"] != agyConv || p1["parent"] != "gem-work" ||
+		c1["model"] != "gemini-4-neon-high" || c1["effort"] != "high" {
+		t.Fatalf("agy caller open lost identity or options: %v", p.calls()[1])
+	}
+	for args, reason := range map[string]string{
+		`{"dir":"/srv/proj","agent":"agy","model":"gpt-6.1-sol"}`:      "Gemini model",
+		`{"dir":"/srv/proj","agent":"agy","effort":"ultra"}`:           "not one of low, medium, high, xhigh",
+		`{"dir":"/srv/proj","agent":"agy","effort":"max"}`:             "not one of low, medium, high, xhigh",
+		`{"dir":"/srv/proj","agent":"agy","sandbox":"read-only"}`:      "Codex options",
+		`{"dir":"/srv/proj","agent":"agy","writableRoots":["/srv/x"]}`: "Codex options",
+		`{"resume":"` + other + `","agent":"agy"}`:                     "for a new session",
+	} {
+		said, failed := Open(h).Call(t.Context(), boundAs("lead", mine), []byte(args))
+		if !failed || !strings.Contains(said, reason) {
+			t.Errorf("%s: %q (failed=%v), want %q", args, said, failed, reason)
+		}
+	}
+	if len(p.calls()) != 2 {
+		t.Fatalf("invalid agy options reached the panel: %d calls", len(p.calls()))
+	}
+	said, failed = call(t, AgyClose(h), agyBound, map[string]any{"name": "gem-helper"})
+	if failed || strings.Contains(said, "End the turn") {
+		t.Fatalf("agy closing child: %s", said)
+	}
+	closeCall := p.calls()[2]
+	closeParams := closeCall["params"].(map[string]any)
+	if closeCall["kind"] != "session.close" || closeCall["target"] != "gem-helper" ||
+		closeParams["caller"] != agyConv || closeParams["conversation"] != nil {
+		t.Fatalf("agy child close asked %v", closeCall)
+	}
+}
+
 // session_open names an account for a new session alone, by name, and the
 // panel checks it against the project's contour; a resume takes none.
 func TestTheOpenToolCarriesTheAccountOfANewSession(t *testing.T) {

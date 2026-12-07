@@ -143,6 +143,7 @@ func (e *Executor) codexRestart(ctx context.Context, th codex.Thread, req action
 		}
 	}
 	warns = append(warns, e.moveClaudeChildren(th, name)...)
+	warns = append(warns, moveAgyChildren(ctx, th.Name, name)...)
 	ownership, err := stream.PassOwners(th.ID, stream.SessionOwner{Name: name, Conversation: id})
 	if err != nil {
 		warns = append(warns, "the children's opening records were not all transferred: "+err.Error())

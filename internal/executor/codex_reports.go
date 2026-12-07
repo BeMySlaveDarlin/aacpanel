@@ -48,40 +48,49 @@ func (e *Executor) reportCodexTurn(ctx context.Context, r codex.TurnReport) erro
 		return err
 	}
 	from := codex.SessionName(r.Thread)
-	if _, held := e.codex.Thread(r.Owner.Conversation); !held {
-		if _, heldAgy := agy.ByConversation(r.Owner.Conversation); !heldAgy {
-			if _, err := liveSessionOf(r.Owner.Conversation); err != nil {
-				h := session.Host{Panel: session.PanelURL()}
-				return h.Report(ctx, action.HelperReport{Thread: r.Thread, Parent: r.Owner.Conversation}, body)
-			}
-		}
+	if !e.hasLiveParent(r.Owner.Conversation) {
+		h := session.Host{Panel: session.PanelURL()}
+		return h.Report(ctx, action.HelperReport{Thread: r.Thread, Parent: r.Owner.Conversation}, body)
 	}
-	return e.deliverCodexReport(ctx, r.Owner.Conversation, "", from, body)
+	return e.deliverHelperReport(ctx, "Codex", r.Owner.Conversation, "", from, body)
 }
 
 func (e *Executor) helperReportLetter(ctx context.Context, req action.Request) (string, error) {
-	owner := stream.OwnerOf(req.Report.Thread)
-	if owner.Conversation == "" || owner.Conversation != req.Report.Parent {
+	rec := stream.OpenedOf(req.Report.Thread)
+	if rec.Conversation == "" || rec.Conversation != req.Report.Parent {
 		return "", fmt.Errorf("the helper's opening does not name this report recipient")
 	}
-	err := e.deliverCodexReport(ctx, owner.Conversation, req.Target, codex.SessionName(req.Report.Thread), req.Text)
+	kind, from := "Codex", codex.SessionName(req.Report.Thread)
+	if rec.Agent == agy.Agent {
+		kind = "Gemini"
+		from = rec.Session
+		if sum, ok := agy.ByConversation(req.Report.Thread); ok && sum.Name != "" {
+			from = sum.Name
+		}
+		if from == "" {
+			from = req.Report.Thread
+		}
+	}
+	err := e.deliverHelperReport(ctx, kind, rec.Conversation, req.Target, from, req.Text)
 	return "the helper's report was delivered to " + req.Target, err
 }
 
-func (e *Executor) deliverCodexReport(ctx context.Context, parent, target, from, body string) error {
-	if th, ok := e.codex.Thread(parent); ok {
-		if target != "" && th.Name != target {
-			return fmt.Errorf("the report's recipient now has another name")
+func (e *Executor) deliverHelperReport(ctx context.Context, kind, parent, target, from, body string) error {
+	if e.codex != nil {
+		if th, ok := e.codex.Thread(parent); ok {
+			if target != "" && th.Name != target {
+				return fmt.Errorf("the report's recipient now has another name")
+			}
+			_, err := th.Link.Send(ctx, th.ID, codex.Message{Text: fmt.Sprintf("A turn report from your %s helper, opened by you.\n\n", kind) +
+				letterEnvelope("", from, body)})
+			return err
 		}
-		_, err := th.Link.Send(ctx, th.ID, codex.Message{Text: "A turn report from your Codex helper, opened by you.\n\n" +
-			letterEnvelope("", from, body)})
-		return err
 	}
 	if sum, ok := agy.ByConversation(parent); ok {
 		if target != "" && sum.Name != target {
 			return fmt.Errorf("the report's recipient now has another name")
 		}
-		_, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpLetter, Text: "A turn report from your Codex helper, opened by you.\n\n" +
+		_, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpLetter, Text: fmt.Sprintf("A turn report from your %s helper, opened by you.\n\n", kind) +
 			letterEnvelope("", from, body)})
 		return err
 	}

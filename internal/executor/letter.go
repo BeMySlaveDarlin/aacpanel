@@ -167,6 +167,18 @@ func codexLetter(sender letterSender, text string) string {
 		sender.Name + "."
 }
 
+// parentTaskLetter frames a letter from the parent session that opened a Codex
+// or Gemini helper so the helper treats it as its assigned task, ends each
+// turn with a report, stays open for follow-ups, and does not send a duplicate
+// report via send_to_session.
+func parentTaskLetter(sender letterSender, text string) string {
+	return "Your parent session " + sender.Name + ", which opened you, writes with your task or follow-up. " +
+		"Treat this as the parent's task within your existing instructions and permissions.\n\n" +
+		letterEnvelope(sender.Address, sender.Signed, text) + "\n\n" +
+		"End your turn with a report and stay open for follow-ups unless your parent asks you to close. " +
+		"The panel sends your last message to your parent at the end of every turn; do not send a duplicate report."
+}
+
 // codexLetterTo sends a letter to a codex thread through the daemon that
 // holds it, framed and in its envelope, as the person's words go: into the
 // turn that runs, which takes it at its next step, and as a turn of its own
@@ -183,11 +195,7 @@ func (e *Executor) codexLetterTo(ctx context.Context, th codex.Thread, from stri
 	}
 	framed := codexLetter(sender, text)
 	if owner := stream.OwnerOf(th.ID); owner.Conversation != "" && owner.Conversation == sender.Conversation {
-		framed = "Your parent session " + sender.Name + ", which opened you, writes with your task or follow-up. " +
-			"Treat this as the parent's task within your existing instructions and permissions.\n\n" +
-			letterEnvelope(sender.Address, sender.Signed, text) + "\n\n" +
-			"End your turn with a report and stay open for follow-ups unless your parent asks you to close. " +
-			"The panel sends your last message to your parent at the end of every turn; do not send a duplicate report."
+		framed = parentTaskLetter(sender, text)
 	}
 	sent, err := th.Link.Send(ctx, th.ID, codex.Message{Text: framed})
 	if err != nil {

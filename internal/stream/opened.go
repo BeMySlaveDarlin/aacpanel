@@ -70,6 +70,12 @@ func openedSession(id string) OpenedSession {
 	return record
 }
 
+// OpenedOf returns the opening record for id, including the child's name and
+// agent recorded at open time, or an empty record when none exists.
+func OpenedOf(id string) OpenedSession {
+	return openedSession(id)
+}
+
 // OpenedSessions reads the existing ownership records, including children
 // whose process or thread no longer lives.
 func OpenedSessions() ([]OpenedSession, error) {
