@@ -50,7 +50,6 @@ type Holder struct {
 	runningPrompt bool
 	turnSent      chan struct{}
 	turnDone      chan struct{}
-	turnSeq       int
 	// turnMsg accumulates text chunks for the active turn in memory only so
 	// conversation text never enters the holder's Summary state file.
 	turnMsg        strings.Builder
@@ -773,8 +772,9 @@ func (h *Holder) answerAsk(toolUseID string, answers map[string][]string, text s
 // under h.mu.
 func (h *Holder) startTurnLocked(in turnInput) {
 	h.runningPrompt = true
-	h.turnSeq++
-	turnID := fmt.Sprintf("turn-%d", h.turnSeq)
+	// Each turn gets a fresh UUID so resumed or woken holder processes for the
+	// same SessionID never collide on turn IDs or >32 KiB report filenames.
+	turnID := newUUID()
 	h.turnMsg.Reset()
 	sent := make(chan struct{})
 	done := make(chan struct{})
@@ -812,6 +812,24 @@ func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) 
 		err = wait(h.runCtx, &res)
 	}
 
+	// Capture the finished turn's payload while keeping Busy/runningPrompt set
+	// so the report file is safely on disk in ReportsDir before any observer
+	// (OpState, state file, or a pumped next turn) can see the turn as ended.
+	h.mu.Lock()
+	sid := h.state.SessionID
+	name := h.state.Name
+	transcript := h.state.Transcript
+	replyText := strings.TrimSpace(h.turnMsg.String())
+	h.turnMsg.Reset()
+	willClearAsk := (in.answerToolUseID != "" && h.state.Ask != nil && h.state.Ask.ToolUseID == in.answerToolUseID) ||
+		(err == nil && res.StopReason == "cancelled")
+	hasAsk := h.state.Ask != nil && !willClearAsk
+	wasClosing := h.closing || h.closeAfterTurn
+	h.mu.Unlock()
+
+	status, errText := turnOutcome(res.StopReason, err, wasClosing)
+	spooled := h.spoolTurnReport(sid, name, turnID, status, errText, replyText, transcript, hasAsk)
+
 	h.mu.Lock()
 	h.runningPrompt = false
 	h.turnSent = nil
@@ -835,16 +853,6 @@ func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) 
 		h.logf("session/prompt ended with error: %v", err)
 	}
 
-	sid := h.state.SessionID
-	name := h.state.Name
-	transcript := h.state.Transcript
-	replyText := strings.TrimSpace(h.turnMsg.String())
-	h.turnMsg.Reset()
-	hasAsk := h.state.Ask != nil
-	wasClosing := h.closing || h.closeAfterTurn
-
-	status, errText := turnOutcome(res.StopReason, err, wasClosing)
-
 	closeNow := h.closeAfterTurn
 	if closeNow {
 		h.closing = true
@@ -865,7 +873,9 @@ func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) 
 	}
 	h.mu.Unlock()
 	h.saveSummary()
-	h.emitTurnReport(sid, name, turnID, status, errText, replyText, transcript, hasAsk)
+	if spooled {
+		WakeReportWorker()
+	}
 	if closeNow {
 		h.runCancel()
 	}
@@ -884,17 +894,17 @@ func turnOutcome(stopReason string, err error, closing bool) (status, errText st
 	return "completed", ""
 }
 
-// emitTurnReport spools a helper turn report for the executor when this
+// spoolTurnReport writes a helper turn report into ReportsDir when this
 // session has an opening owner. A completed turn that stopped on a blocking
 // ask_question is omitted: the panel routes the question to the parent so it
 // can reply through session_answer instead of treating the turn as finished.
-func (h *Holder) emitTurnReport(sid, name, turnID, status, errText, text, transcript string, hasAsk bool) {
+func (h *Holder) spoolTurnReport(sid, name, turnID, status, errText, text, transcript string, hasAsk bool) bool {
 	if sid == "" || (status == "completed" && hasAsk) {
-		return
+		return false
 	}
 	owner := stream.OwnerOf(sid)
 	if owner.Conversation == "" {
-		return
+		return false
 	}
 	// Only fall back to transcript_full.jsonl on completed turns; a failed turn
 	// (such as an immediate quota error) may never have written a new USER_INPUT
@@ -902,7 +912,7 @@ func (h *Holder) emitTurnReport(sid, name, turnID, status, errText, text, transc
 	if text == "" && status == "completed" && transcript != "" {
 		text = lastTranscriptReply(transcript)
 	}
-	if err := SubmitReport(TurnReport{
+	wrote, err := SpoolReport(TurnReport{
 		Session: sid,
 		Name:    name,
 		Owner:   owner,
@@ -910,9 +920,12 @@ func (h *Holder) emitTurnReport(sid, name, turnID, status, errText, text, transc
 		Status:  status,
 		Error:   errText,
 		Text:    text,
-	}); err != nil {
+	})
+	if err != nil {
 		h.logf("helper turn report %s was not spooled: %v", turnID, err)
+		return false
 	}
+	return wrote
 }
 
 // ------------------------------------------------------------ permissions

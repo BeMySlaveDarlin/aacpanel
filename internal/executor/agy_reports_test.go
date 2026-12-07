@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -134,10 +135,6 @@ func TestAnAgyHelperStartsInAutoStreamModeAndReportsEveryTurnToItsOpeningSession
 		if err := agy.SubmitReport(rep); err != nil {
 			t.Fatal(err)
 		}
-		// A duplicate submission of the same turn must not generate a second letter.
-		if err := agy.SubmitReport(rep); err != nil {
-			t.Fatal(err)
-		}
 		waitFor(t, "report "+turn, func() bool { return len(parent.asked()) >= i+1 })
 		got := parent.asked()[i]
 		if got.Op != stream.OpLetter || !strings.Contains(got.Text, "Gemini helper gem-helper") ||
@@ -163,7 +160,7 @@ func TestAnAgyHelperStartsInAutoStreamModeAndReportsEveryTurnToItsOpeningSession
 		}
 	}
 	if len(parent.asked()) != 4 {
-		t.Fatalf("duplicate turn produced extra letters: %d", len(parent.asked()))
+		t.Fatalf("expected 4 helper letters, got %d", len(parent.asked()))
 	}
 
 	// Owner can answer the helper's ask_question; a live foreign caller is refused by checkChild.
@@ -559,5 +556,282 @@ func TestPassOwnersTransfersAgyChildrenAcrossRestarts(t *testing.T) {
 	}
 	if got := stream.OpenedOf(testAgySID2); got.Conversation != streamSID || got.Agent != agy.Agent {
 		t.Fatalf("agy helper restart lost opening parent: %+v", got)
+	}
+}
+
+// fakeExecACP plays a minimal JSON-RPC 2.0 ACP server for real agy.Run holder
+// tests inside package executor.
+func fakeExecACP() int {
+	send := func(obj any) {
+		raw, _ := json.Marshal(obj)
+		fmt.Println(string(raw))
+	}
+	sessionResult := func(sid string) map[string]any {
+		return map[string]any{
+			"sessionId": sid,
+			"models": map[string]any{
+				"currentModelId": "gemini-4-neon-low",
+				"availableModels": []map[string]any{
+					{"modelId": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)"},
+				},
+			},
+			"modes": map[string]any{
+				"currentModeId": "auto",
+				"availableModes": []map[string]any{
+					{"id": "auto", "name": "Auto"},
+				},
+			},
+		}
+	}
+	r := bufio.NewReaderSize(os.Stdin, 1<<16)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			var msg struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params json.RawMessage `json:"params"`
+			}
+			if json.Unmarshal(line, &msg) == nil && msg.Method != "" {
+				switch msg.Method {
+				case "initialize":
+					send(map[string]any{
+						"jsonrpc": "2.0", "id": msg.ID,
+						"result": map[string]any{
+							"protocolVersion": 1,
+							"agentInfo":       map[string]any{"name": "Antigravity ACP Server", "version": "1.5.25"},
+						},
+					})
+				case "session/new":
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": sessionResult(testAgySID)})
+				case "session/resume":
+					var p struct {
+						SessionID string `json:"sessionId"`
+					}
+					_ = json.Unmarshal(msg.Params, &p)
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": sessionResult(p.SessionID)})
+				case "session/set_config_option":
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"configOptions": []any{}}})
+				case "session/prompt":
+					var p struct {
+						SessionID string             `json:"sessionId"`
+						Prompt    []agy.ContentBlock `json:"prompt"`
+					}
+					_ = json.Unmarshal(msg.Params, &p)
+					text := ""
+					if len(p.Prompt) > 0 {
+						text = p.Prompt[0].Text
+					}
+					reply := "reply: " + text
+					if strings.HasPrefix(text, "large-") {
+						reply = strings.Repeat(text+" Unicode λ\n", 2500)
+					}
+					send(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{
+							"sessionId": p.SessionID,
+							"update": map[string]any{
+								"sessionUpdate": "agent_message_chunk",
+								"content":       map[string]any{"type": "text", "text": reply},
+							},
+						},
+					})
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"stopReason": "end_turn"}})
+				case "session/close":
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}})
+					return 0
+				}
+			}
+		}
+		if err != nil {
+			return 0
+		}
+	}
+}
+
+func startRealAgyHolder(t *testing.T, dir, home, sid string, resumed bool) (context.CancelFunc, <-chan error) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	readyPath := filepath.Join(t.TempDir(), "ready.json")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- agy.Run(ctx, agy.Spec{
+			Name:      "gem-helper",
+			Dir:       dir,
+			Home:      home,
+			Contour:   "personal",
+			SessionID: sid,
+			Resumed:   resumed,
+			Argv:      []string{self},
+			Env:       append(os.Environ(), "EXEC_FAKE_ACP=1"),
+			ReadyPath: readyPath,
+		})
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(readyPath); err == nil && len(raw) > 0 {
+			var r agy.Ready
+			if json.Unmarshal(raw, &r) == nil {
+				if r.Error != "" {
+					t.Fatalf("real agy holder failed to start: %s", r.Error)
+				}
+				if r.SessionID != testAgySID {
+					t.Fatalf("real agy holder started with sid %q, want %q", r.SessionID, testAgySID)
+				}
+				return cancel, done
+			}
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("real agy holder exited before ready: %v", err)
+		case <-time.After(15 * time.Millisecond):
+		}
+	}
+	t.Fatal("timed out waiting for real agy holder ready file")
+	return cancel, done
+}
+
+func extractReportTurnID(t *testing.T, letter string) string {
+	t.Helper()
+	_, tail, ok := strings.Cut(letter, "ended turn ")
+	if !ok {
+		t.Fatalf("letter missing turn id: %s", letter)
+	}
+	id, _, ok := strings.Cut(tail, ":")
+	if !ok || id == "" {
+		t.Fatalf("letter malformed turn id: %s", letter)
+	}
+	return id
+}
+
+func extractReportPath(t *testing.T, letter string) string {
+	t.Helper()
+	_, tail, ok := strings.Cut(letter, "Read the full report at ")
+	if !ok {
+		t.Fatalf("letter missing report path: %s", letter)
+	}
+	path, _, _ := strings.Cut(tail, "\n")
+	if path == "" {
+		t.Fatalf("empty report path in letter: %s", letter)
+	}
+	return path
+}
+
+// Two real agy.Run holder processes for the same SessionID (initial start and
+// resumed start) deliver their first turns and >32 KiB reports through the real
+// spool and Unix wake socket into one running executor without colliding on
+// turn IDs or overwriting each other's saved report files.
+func TestAResumedAgyHelperDeliversReportsAcrossHolderRuns(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	parent := onTheStream(t, true)
+	dir := t.TempDir()
+	home := t.TempDir()
+
+	if err := stream.KeepOpened(testAgySID, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "demo", Conversation: streamSID},
+		Session:      "gem-helper", SessionID: testAgySID, Agent: agy.Agent,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	e := New(nil, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	wasSweep := agyReportSweep
+	agyReportSweep = 20 * time.Millisecond
+	t.Cleanup(func() {
+		agyReportSweep = wasSweep
+		cancel()
+		e.WaitAgyReports()
+	})
+	e.StartAgyReports(ctx)
+
+	// Run 1: fresh holder process for testAgySID.
+	_, done1 := startRealAgyHolder(t, dir, home, "", false)
+	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpLetter, Text: "first-holder-task"}); err != nil || !rep.OK {
+		t.Fatalf("run 1 letter: %+v %v", rep, err)
+	}
+	waitFor(t, "run 1 inline report", func() bool { return len(parent.asked()) >= 1 })
+	letter1 := parent.asked()[0].Text
+	if !strings.Contains(letter1, "reply: first-holder-task") {
+		t.Fatalf("run 1 letter = %s", letter1)
+	}
+	turnID1 := extractReportTurnID(t, letter1)
+
+	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpLetter, Text: "large-run-1"}); err != nil || !rep.OK {
+		t.Fatalf("run 1 large letter: %+v %v", rep, err)
+	}
+	waitFor(t, "run 1 large report", func() bool { return len(parent.asked()) >= 2 })
+	path1 := extractReportPath(t, parent.asked()[1].Text)
+
+	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpClose}); err != nil || !rep.OK {
+		t.Fatalf("run 1 close: %+v %v", rep, err)
+	}
+	select {
+	case err := <-done1:
+		if err != nil {
+			t.Fatalf("run 1 holder exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run 1 holder did not exit")
+	}
+
+	// Run 2: resumed holder process for the SAME SessionID on the SAME executor.
+	_, done2 := startRealAgyHolder(t, dir, home, testAgySID, true)
+	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpLetter, Text: "resumed-holder-task"}); err != nil || !rep.OK {
+		t.Fatalf("run 2 letter: %+v %v", rep, err)
+	}
+	waitFor(t, "run 2 inline report", func() bool { return len(parent.asked()) >= 3 })
+	letter2 := parent.asked()[2].Text
+	if !strings.Contains(letter2, "reply: resumed-holder-task") {
+		t.Fatalf("run 2 letter = %s", letter2)
+	}
+	turnID2 := extractReportTurnID(t, letter2)
+
+	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpLetter, Text: "large-run-2"}); err != nil || !rep.OK {
+		t.Fatalf("run 2 large letter: %+v %v", rep, err)
+	}
+	waitFor(t, "run 2 large report", func() bool { return len(parent.asked()) >= 4 })
+	path2 := extractReportPath(t, parent.asked()[3].Text)
+
+	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpClose}); err != nil || !rep.OK {
+		t.Fatalf("run 2 close: %+v %v", rep, err)
+	}
+	select {
+	case err := <-done2:
+		if err != nil {
+			t.Fatalf("run 2 holder exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run 2 holder did not exit")
+	}
+
+	if turnID1 == turnID2 {
+		t.Fatalf("resumed holder reused turn id %q across holder processes", turnID1)
+	}
+	if path1 == path2 {
+		t.Fatalf("resumed holder reused large report path %q across holder processes", path1)
+	}
+	body1, err := os.ReadFile(path1)
+	if err != nil || !strings.Contains(string(body1), "large-run-1") || strings.Contains(string(body1), "large-run-2") {
+		t.Fatalf("run 1 large report file was lost or overwritten: err=%v len=%d", err, len(body1))
+	}
+	body2, err := os.ReadFile(path2)
+	if err != nil || !strings.Contains(string(body2), "large-run-2") {
+		t.Fatalf("run 2 large report file invalid: err=%v len=%d", err, len(body2))
+	}
+	if len(parent.asked()) != 4 {
+		t.Fatalf("expected 4 delivered reports across both holder runs, got %d", len(parent.asked()))
 	}
 }

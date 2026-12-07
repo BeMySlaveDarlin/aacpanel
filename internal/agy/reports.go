@@ -47,20 +47,31 @@ func ReportSocketPath() string {
 	return rundir.Path("aacpanel-agy-reports", "sock")
 }
 
-// SubmitReport persists a helper turn report privately in ReportsDir and wakes
-// the executor's report worker if it is currently listening. If the executor
-// is restarting, the spool file stays on disk until it starts and drains it.
-func SubmitReport(r TurnReport) error {
+// SpoolReport persists a helper turn report privately in ReportsDir without
+// waking the executor yet. Callers that must publish the spool file before
+// clearing busy state call SpoolReport first and WakeReportWorker after.
+func SpoolReport(r TurnReport) (bool, error) {
 	if r.Session == "" || r.Turn == "" || r.Owner.Conversation == "" {
-		return nil
+		return false, nil
 	}
 	body, err := json.Marshal(r)
 	if err != nil {
-		return err
+		return false, err
 	}
 	name := fmt.Sprintf("%020d-%s-%s.json", time.Now().UnixNano(), r.Session, r.Turn)
 	path := filepath.Join(ReportsDir(), name)
 	if err := stream.Keep(path, body); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// SubmitReport persists a helper turn report privately in ReportsDir and wakes
+// the executor's report worker if it is currently listening. If the executor
+// is restarting, the spool file stays on disk until it starts and drains it.
+func SubmitReport(r TurnReport) error {
+	wrote, err := SpoolReport(r)
+	if err != nil || !wrote {
 		return err
 	}
 	WakeReportWorker()

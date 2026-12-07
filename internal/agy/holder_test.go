@@ -377,6 +377,7 @@ func fakeACPServer() int {
 
 		case "helper_slow_msg":
 			update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "partial before stop"}})
+			update(sid, map[string]any{"sessionUpdate": "session_info_update", "title": "Partial Ready"})
 			select {
 			case <-slowCancel:
 				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "cancelled"}})
@@ -1363,7 +1364,7 @@ func TestHolderSpoolsHelperTurnReportsWithoutLeakingText(t *testing.T) {
 	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "helper_slow_msg"}); err != nil || !rep.OK {
 		t.Fatalf("send helper_slow_msg: %+v %v", rep, err)
 	}
-	waitState(t, rig.sid, func(s State) bool { return s.Busy })
+	waitState(t, rig.sid, func(s State) bool { return s.Busy && s.Title == "Partial Ready" })
 	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpClose}); err != nil || !rep.OK {
 		t.Fatalf("close mid-turn: %+v %v", rep, err)
 	}

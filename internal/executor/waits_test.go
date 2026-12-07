@@ -22,6 +22,9 @@ import (
 // whole wait costs a send that goes through nothing, and a test that waits
 // one out takes a short one with quickWaits.
 func TestMain(m *testing.M) {
+	if os.Getenv("EXEC_FAKE_ACP") == "1" {
+		os.Exit(fakeExecACP())
+	}
 	for _, wait := range []*time.Duration{
 		&fieldWait, &freeWait, &seenTimeout, &workOpenWait,
 		&sendTimeout, &softWait, &pollEvery, &windowWait, &tmuxTimeout, &remoteWait, &remoteStepWait,

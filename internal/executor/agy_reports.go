@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"aacpanel/internal/action"
@@ -34,21 +33,18 @@ const agyReportTimeout = 2 * time.Minute
 // Codex delivers turn reports over its long-lived shared daemon connection
 // directly into the executor. By contrast, each agy session runs under its own
 // transient holder unit (`aacpanel-exec -hold-agy`) that outlives executor
-// restarts; the holder writes a private 0600 spool file in agy.ReportsDir and
-// pings agy.ReportSocketPath, and this worker drains, deduplicates, and
-// delivers each turn report once.
+// restarts; the holder writes one private 0600 spool file per turn (with a
+// fresh UUID turn id) in agy.ReportsDir and pings agy.ReportSocketPath, and
+// this single serial worker unlinks each spool file before delivering it.
 type agyReportWatcher struct {
-	mu       sync.Mutex
-	reported map[string]bool
-	done     chan struct{}
+	done chan struct{}
 }
 
 // StartAgyReports listens for agy helper turn reports and drains any spooled
 // reports left while the executor was down, until ctx ends.
 func (e *Executor) StartAgyReports(ctx context.Context) {
 	w := &agyReportWatcher{
-		reported: map[string]bool{},
-		done:     make(chan struct{}),
+		done: make(chan struct{}),
 	}
 	e.agyReports = w
 
@@ -93,15 +89,15 @@ func (e *Executor) StartAgyReports(ctx context.Context) {
 		defer close(w.done)
 		tick := time.NewTicker(agyReportSweep)
 		defer tick.Stop()
-		e.drainAgyReports(ctx, w)
+		e.drainAgyReports(ctx)
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-wake:
-				e.drainAgyReports(ctx, w)
+				e.drainAgyReports(ctx)
 			case <-tick.C:
-				e.drainAgyReports(ctx, w)
+				e.drainAgyReports(ctx)
 			}
 		}
 	}()
@@ -115,7 +111,7 @@ func (e *Executor) WaitAgyReports() {
 	}
 }
 
-func (e *Executor) drainAgyReports(ctx context.Context, w *agyReportWatcher) {
+func (e *Executor) drainAgyReports(ctx context.Context) {
 	dir := agy.ReportsDir()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -138,19 +134,11 @@ func (e *Executor) drainAgyReports(ctx context.Context, w *agyReportWatcher) {
 		if err != nil {
 			continue
 		}
-		_ = os.Remove(path)
-		var r agy.TurnReport
-		if err := json.Unmarshal(raw, &r); err != nil || r.Session == "" || r.Turn == "" {
+		if err := os.Remove(path); err != nil {
 			continue
 		}
-		key := r.Session + "/" + r.Turn
-		w.mu.Lock()
-		dup := w.reported[key]
-		if !dup {
-			w.reported[key] = true
-		}
-		w.mu.Unlock()
-		if dup {
+		var r agy.TurnReport
+		if err := json.Unmarshal(raw, &r); err != nil || r.Session == "" || r.Turn == "" {
 			continue
 		}
 		wctx, cancel := context.WithTimeout(ctx, agyReportTimeout)
