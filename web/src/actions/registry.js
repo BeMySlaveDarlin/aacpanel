@@ -47,22 +47,40 @@ export function setLiveSessions(list) {
     liveSessions = Array.isArray(list) ? list : [];
 }
 
+function liveTarget(target, params) {
+    if (params && params.conversation) {
+        const byConv = liveSessions.find((s) => s.sessionId === params.conversation);
+        if (byConv) return byConv;
+    }
+    return liveSessions.find((s) => s.session === target);
+}
+
+// closeParams includes conversation only when another live session shares the
+// same name (such as a conversion whose outgoing session has not ended yet),
+// so close and kill reach the specific session while single-session closes
+// keep empty params.
+export function closeParams(s, state = null) {
+    if (!s || !s.sessionId) return {};
+    const list = state && Array.isArray(state.sessions) ? state.sessions : liveSessions;
+    return list.filter((row) => row.session === s.session).length > 1 ? { conversation: s.sessionId } : {};
+}
+
 // codexTarget reports whether the live session an action names is a codex
 // thread.
-function codexTarget(target) {
-    return isCodex(liveSessions.find((s) => s.session === target));
+function codexTarget(target, params) {
+    return isCodex(liveTarget(target, params));
 }
 
 // agyTarget reports whether the live session an action names is a Gemini
 // session.
-function agyTarget(target) {
-    return isAgy(liveSessions.find((s) => s.session === target));
+function agyTarget(target, params) {
+    return isAgy(liveTarget(target, params));
 }
 
 // agyOutsideTarget reports whether the live session an action names is a
 // Gemini session started outside the panel.
-function agyOutsideTarget(target) {
-    return canCloseOutside(liveSessions.find((s) => s.session === target));
+function agyOutsideTarget(target, params) {
+    return canCloseOutside(liveTarget(target, params));
 }
 
 // parentOf names the session the live session an action names stands under.
@@ -163,8 +181,9 @@ function restartChoice(target) {
     };
 }
 
-function closeChoice(target) {
-    const live = liveSessions.find((s) => s.session === target);
+function closeChoice(target, params) {
+    if (params && params.conversation) return null;
+    const live = liveTarget(target, params);
     if (!live?.prepareAvailable || isCodex(live) || live.outside) return null;
     return {
         label: "close mode", layout: "list", value: "prepare",
@@ -636,21 +655,21 @@ export const ACTIONS = {
         watch: "close",
         choice: closeChoice,
         title: (target) => `Close session ${target}?`,
-        effect: (params, target) => (codexTarget(target)
+        effect: (params, target) => (codexTarget(target, params)
             ? "The turn codex is running breaks off, and the panel lets the thread go: the daemon unloads it "
                 + "once no client is left, and codex resume brings it back. A codex started in tmux closes "
                 + "with its tmux session."
-            : closeChoice(target) ? "Choose whether the session saves its work before closing. The transcript stays in the archive."
-            : agyOutsideTarget(target)
+            : closeChoice(target, params) ? "Choose whether the session saves its work before closing. The transcript stays in the archive."
+            : agyOutsideTarget(target, params)
                 ? "Sends SIGTERM to the agy process started outside the panel and waits for it to exit; "
                     + "the conversation stays in the archive and can be resumed."
-            : agyTarget(target)
+            : agyTarget(target, params)
                 ? "The turn Gemini is running breaks off and the panel closes the session: the conversation stays in the archive and can be resumed."
                 : "We wait up to 15 seconds for the agent to finish writing the transcript."),
         done: (target) => `Session ${target} is closing`,
-        ok: (params, target) => (codexTarget(target) || agyTarget(target) || closeChoice(target) ? "Close" : "Close gently"),
+        ok: (params, target) => (codexTarget(target, params) || agyTarget(target, params) || closeChoice(target, params) ? "Close" : "Close gently"),
         danger: true,
-        escalate: (target) => (codexTarget(target) || agyTarget(target) ? null : "session.kill"),
+        escalate: (target, params) => (codexTarget(target, params) || (agyTarget(target, params) && !(params && params.conversation)) ? null : "session.kill"),
         escalateLabel: "Kill right now (kill -9)",
     },
     "session.finalize": {

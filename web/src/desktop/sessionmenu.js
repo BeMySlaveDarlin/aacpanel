@@ -8,7 +8,7 @@
 import { html } from "../html.js";
 import { knows, whyNot } from "../exec.js";
 import { useAction } from "../actions/gate.js";
-import { convertTargets, hostLabel } from "../actions/registry.js";
+import { closeParams, convertTargets, hostLabel } from "../actions/registry.js";
 import { useToast } from "../ui/toasts.js";
 import { MenuItem, MenuList, useMenuLayer, useMenuSheet } from "../ui/menu.js";
 import { AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESTART, CODEX_CLOSE, CODEX_RESTART, agyRestartWhy, canCloseOutside, codexRestartWhy, isAgy, isCodex, noTurn, shownName } from "../agent.js";
@@ -177,7 +177,7 @@ function ThreadMenu({ s, exec, snapshot, wait, onOpen, closing, restarting, prof
                               onPick=${() => run("session.restart", s.session, {})} />`,
             convertItem(s, exec, snapshot, run, closing, restarting),
             html`<${MenuItem} key="close" label="Close the session" off=${closeWhy} tip=${CODEX_CLOSE}
-                              onPick=${() => run("session.close", s.session, {})} />`,
+                              onPick=${() => run("session.close", s.session, closeParams(s, snapshot))} />`,
         ],
     ]} />`;
 }
@@ -235,7 +235,7 @@ function AgyMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarting,
                               onPick=${() => run("session.restart", s.session, {})} />`,
             convertItem(s, exec, snapshot, run, closing, restarting),
             html`<${MenuItem} key="close" label="Close the session" off=${closeWhy} tip=${AGY_CLOSE}
-                              onPick=${() => run("session.close", s.session, {})} />`,
+                              onPick=${() => run("session.close", s.session, closeParams(s, snapshot))} />`,
         ],
     ]} />`;
 }
@@ -303,7 +303,7 @@ function ClaudeMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarti
                               onPick=${() => run("session.restart", s.session, {})} />`,
             convertItem(s, exec, snapshot, run, closing, restarting),
             !s.home && html`<${MenuItem} key="close" label="Close the session" note=${stops} off=${closeWhy}
-                                         onPick=${() => run("session.close", s.session, {})} />`,
+                                         onPick=${() => run("session.close", s.session, closeParams(s, snapshot))} />`,
         ],
     ]} />`;
 }

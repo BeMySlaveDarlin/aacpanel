@@ -330,12 +330,16 @@ directories, moves live children's visual parents and transfers their opening
 records (`PassOwners` and `PassPauseOwners`), and only then closes the old
 session and removes its old role and checklist. A pre-existing role at the
 target key is saved before pre-writing and restored if opening fails or the
-replacement takes another name. If the replacement does not come up (including
-an incomplete, unheld Codex thread, which is closed), the old session remains
-open untouched; if the replacement is already live when a non-fatal step fails
-(such as the opening turn, recording the opener, or closing the old session),
-carry-over completes and the failure is surfaced as a warning so conversion
-never leaves zero sessions.
+replacement takes another name. If the replacement does not come up — including
+an incomplete, unheld Codex thread or a Codex replacement whose opening handoff
+message fails all retries, either of which is closed — the old session remains
+open untouched. Once the replacement is live, the outgoing conversation is
+marked superseded on disk so name-addressed actions resolve to the replacement
+while conversation-addressed close and kill still reach the old session; a
+failed close escalates to kill and keeps the conversion cycle open for retries
+on later ticks until the old session is gone. Non-fatal post-start errors (such
+as recording the opener) complete carry-over with a warning so conversion never
+leaves zero sessions.
 
 **A project pause belongs to the panel.** The `project.pause` service action
 resolves a project, its map group or one session. Project and group scopes

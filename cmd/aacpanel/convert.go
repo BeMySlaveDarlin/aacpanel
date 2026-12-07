@@ -268,7 +268,19 @@ func (s *Server) prepareConvert(w http.ResponseWriter, r *http.Request, target s
 		})
 }
 
+var convertCloseRetry = 30 * time.Second
+
 func nextConvert(c store.RestartCycle, conv store.ConvertTarget, s restartSession, snapshotAt, now time.Time) restartStep {
+	if c.RecoveredSession != "" {
+		if c.Done || (c.AttemptedAt != nil && now.Before(c.AttemptedAt.Add(convertCloseRetry))) {
+			return restartStep{}
+		}
+		kind := action.SessionKill
+		if s.Agent == schema.AgentCodex {
+			kind = action.SessionClose
+		}
+		return restartStep{Kind: kind}
+	}
 	spec := cycleSpec{
 		finish:   action.SessionConvert,
 		command:  convertCommand(conv.TargetAgent),
@@ -284,23 +296,43 @@ func nextConvert(c store.RestartCycle, conv store.ConvertTarget, s restartSessio
 	return nextCycleStep(c, spec, s, snapshotAt, now)
 }
 
-func (s *Server) stepConvert(ctx context.Context, c store.RestartCycle, conv store.ConvertTarget, row restartSession, snapshotAt, now time.Time) (bool, error) {
+func findLiveConvertReplacement(c store.RestartCycle, conv store.ConvertTarget, old restartSession, sessions []restartSession) string {
+	wantName := convertSessionName(old.LiveSession)
+	for _, row := range sessions {
+		if row.SessionID == c.Conversation || row.CWD != old.CWD || currentAgent(row.LiveSession) != conv.TargetAgent {
+			continue
+		}
+		if row.Name == wantName || (row.Title != "" && row.Title == wantName) {
+			return row.Name
+		}
+	}
+	return ""
+}
+
+func (s *Server) stepConvert(ctx context.Context, c store.RestartCycle, conv store.ConvertTarget, row restartSession, sessions []restartSession, snapshotAt, now time.Time) (bool, error) {
 	c.Session = row.Name
+	if c.RecoveredSession == "" && c.Attempts > 0 {
+		if rep := findLiveConvertReplacement(c, conv, row, sessions); rep != "" {
+			c.RecoveredSession = rep
+		}
+	}
 	step := nextConvert(c, conv, row, snapshotAt, now)
 	if step.Kind == "" {
 		return false, nil
 	}
-	err := s.runCycleStep(ctx, c, row, step, now, "session convert", func(ctx context.Context, c store.RestartCycle, step restartStep) error {
+	err := s.runCycleStep(ctx, c, row, step, now, "session convert", func(ctx context.Context, c store.RestartCycle, step restartStep) (string, error) {
 		return s.convertAction(ctx, c, conv, row, step)
 	})
 	return true, err
 }
 
-func (s *Server) convertAction(ctx context.Context, c store.RestartCycle, conv store.ConvertTarget, row restartSession, step restartStep) error {
+func (s *Server) convertAction(ctx context.Context, c store.RestartCycle, conv store.ConvertTarget, row restartSession, step restartStep) (string, error) {
 	req, params := cycleRequest(c, step)
 	params["agent"] = conv.TargetAgent
 	var err error
-	if step.Kind == action.SessionConvert {
+	if step.Kind == action.SessionClose || step.Kind == action.SessionKill {
+		req.Conversation = c.Conversation
+	} else if step.Kind == action.SessionConvert {
 		plan, planErr := s.convertPlan(ctx, row.LiveSession, conv.TargetAgent)
 		err = planErr
 		if err == nil {
@@ -326,6 +358,6 @@ func (s *Server) convertAction(ctx context.Context, c store.RestartCycle, conv s
 			req.Anyway = step.Anyway
 		}
 	}
-	_, err = s.restartDelivery(ctx, req, params, err)
-	return err
+	resp, err := s.restartDelivery(ctx, req, params, err)
+	return resp.Session, err
 }

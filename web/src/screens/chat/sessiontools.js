@@ -12,7 +12,7 @@ import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { useToast } from "../../ui/toasts.js";
 import { useAction } from "../../actions/gate.js";
-import { convertTargets, hostLabel } from "../../actions/registry.js";
+import { closeParams, convertTargets, hostLabel } from "../../actions/registry.js";
 import { knows, whyNot } from "../../exec.js";
 import { share, tokens } from "../../format.js";
 import { isAgy, isCodex } from "../../agent.js";
@@ -427,7 +427,7 @@ function EndLine({ name, live, exec, work, run, onDone }) {
         <${ToolRow} icon=${live.home ? Icon.refresh : Icon.stop} stop
                     label=${live.home ? "Restart the session" : "Close the session"}
                     note=${lost ? `stops ${lost} · ${note}` : note} off=${why}
-                    onPress=${() => { onDone(); run(kind, name, {}); }} />
+                    onPress=${() => { onDone(); run(kind, name, kind === "session.close" ? closeParams(live) : {}); }} />
     `;
 }
 

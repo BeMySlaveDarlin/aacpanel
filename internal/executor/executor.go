@@ -201,6 +201,12 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		detail, _, _, err := e.Convert(ctx, req)
 		return detail, err
 	}
+	if (req.Kind == action.SessionClose || req.Kind == action.SessionKill) && req.Conversation != "" &&
+		!(req.Kind == action.SessionClose && req.Agent == action.ResumeAgy) {
+		if detail, handled, err := e.stopByConversation(ctx, req); handled {
+			return detail, err
+		}
+	}
 	if sessionTarget(req.Kind) && !(req.Kind == action.SessionClose && req.Agent == action.ResumeAgy) {
 		th, err := e.codexSession(req.Target)
 		if err != nil {

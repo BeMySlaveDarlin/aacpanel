@@ -362,6 +362,7 @@ func (e *Executor) resumeChosen(ctx context.Context, p project, req action.Reque
 	if err != nil {
 		return "", err
 	}
+	clearSuperseded(req.Resume)
 	detail := describeConsole(rep) + ", resumed conversation " + req.Resume
 	return detail, keepOwner(rep, owner)
 }

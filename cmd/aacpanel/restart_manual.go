@@ -126,7 +126,7 @@ func (s *Server) sessionsRestarting(ctx context.Context, payload []byte, list []
 	pending := map[string]bool{}
 	phases := map[string]*restartPhase{}
 	for _, c := range cycles {
-		if c.Manual && !c.Done && (c.Finish == store.PrepareRestart || c.Finish == "" || c.Finish == store.PrepareConvert) {
+		if c.Manual && !c.Done && c.RecoveredSession == "" && (c.Finish == store.PrepareRestart || c.Finish == "" || c.Finish == store.PrepareConvert) {
 			pending[c.Conversation] = true
 		}
 		if phase := restartPhaseOf(c); phase != nil {

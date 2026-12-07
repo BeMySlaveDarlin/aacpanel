@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -126,6 +127,11 @@ func findNamedSession(target string) (liveSession, error) {
 	found, known, err := liveSessionsByName(target)
 	if err != nil {
 		return liveSession{}, err
+	}
+	if len(found) > 1 {
+		if kept := slices.DeleteFunc(slices.Clone(found), func(s liveSession) bool { return isSuperseded(s.SessionID) }); len(kept) > 0 {
+			found = kept
+		}
 	}
 	switch {
 	case len(found) == 0:

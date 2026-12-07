@@ -19,6 +19,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
+	"aacpanel/internal/codex"
 	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/launcher"
 	"aacpanel/internal/mcp"
@@ -41,15 +42,27 @@ func (e *Executor) agySession(target string) (*agy.Summary, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	var codexMatches []string
+	var codexThreads []codex.Thread
 	if e.codex != nil {
 		for _, th := range e.codex.Find(target) {
 			if th.Name == target {
-				codexMatches = append(codexMatches, fmt.Sprintf("%s (Codex, %s, %s)", th.Name, th.ID, th.Link.Home()))
+				codexThreads = append(codexThreads, th)
 			}
 		}
 	}
-	if len(found)+len(tmuxAgy)+len(claude)+len(codexMatches) > 1 {
+	if len(found)+len(tmuxAgy)+len(claude)+len(codexThreads) > 1 {
+		nonSupAgy := slices.DeleteFunc(slices.Clone(found), func(s agy.Summary) bool { return isSuperseded(s.SessionID) })
+		nonSupTmux := slices.DeleteFunc(slices.Clone(tmuxAgy), func(ts agyTmux) bool { return isSuperseded(ts.SessionID) })
+		nonSupClaude := slices.DeleteFunc(slices.Clone(claude), func(s liveSession) bool { return isSuperseded(s.SessionID) })
+		nonSupCodex := slices.DeleteFunc(slices.Clone(codexThreads), func(th codex.Thread) bool { return isSuperseded(th.ID) })
+		if len(nonSupAgy)+len(nonSupTmux)+len(nonSupClaude)+len(nonSupCodex) > 0 {
+			found, tmuxAgy, claude, codexThreads = nonSupAgy, nonSupTmux, nonSupClaude, nonSupCodex
+			if len(found) == 0 {
+				return nil, nil
+			}
+		}
+	}
+	if len(found)+len(tmuxAgy)+len(claude)+len(codexThreads) > 1 {
 		var names []string
 		for _, sum := range found {
 			names = append(names, fmt.Sprintf("%s (Gemini, pid %d)", sum.Name, sum.PID))
@@ -60,7 +73,9 @@ func (e *Executor) agySession(target string) (*agy.Summary, error) {
 		for _, s := range claude {
 			names = append(names, fmt.Sprintf("%s (Claude, pid %d)", s.Name, s.PID))
 		}
-		names = append(names, codexMatches...)
+		for _, th := range codexThreads {
+			names = append(names, fmt.Sprintf("%s (Codex, %s, %s)", th.Name, th.ID, th.Link.Home()))
+		}
 		slices.Sort(names)
 		return nil, fmt.Errorf("%w: sessions named %s: %s — it is unclear which one to take", action.ErrSessionAmbiguous,
 			target, strings.Join(names, "; "))
@@ -183,6 +198,8 @@ func (e *Executor) agyAction(ctx context.Context, sum agy.Summary, req action.Re
 		return e.agySleep(ctx, sum, req.Conversation, req.Kind == action.SessionFreeze)
 	case action.SessionClose:
 		return e.agyClose(ctx, sum, req.Conversation, req.Sleeping, req.Caller)
+	case action.SessionKill:
+		return e.agyKill(ctx, sum)
 	case action.SessionRestart:
 		detail, _, err := e.agyRestart(ctx, sum, req)
 		return detail, err

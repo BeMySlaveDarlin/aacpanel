@@ -265,7 +265,7 @@ type restartPhase struct {
 }
 
 func restartPhaseOf(c store.RestartCycle) *restartPhase {
-	if c.Done || !c.Commanded {
+	if c.Done || !c.Commanded || (c.Finish == store.PrepareConvert && c.RecoveredSession != "") {
 		return nil
 	}
 	finish := ""
@@ -356,7 +356,7 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		if c, exists := byID[row.SessionID]; exists && !c.Done && c.Finish == store.PrepareConvert {
 			if conv, ok := converts[row.SessionID]; ok {
 				if _, paused := pauseConversation(pauses, row.SessionID); !paused && row.Pause == nil && managedLiveSession(row.LiveSession) {
-					acted, err := s.stepConvert(ctx, c, conv, row, at, now)
+					acted, err := s.stepConvert(ctx, c, conv, row, snap.Sessions, at, now)
 					if acted || err != nil {
 						return err
 					}
@@ -401,35 +401,49 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		if step.Kind == "" {
 			continue
 		}
-		return s.runCycleStep(ctx, c, row, step, now, "context restart", s.restartAction)
+		return s.runCycleStep(ctx, c, row, step, now, "context restart", func(ctx context.Context, c store.RestartCycle, step restartStep) (string, error) {
+			return "", s.restartAction(ctx, c, step)
+		})
 	}
 	return nil
 }
 
 // runCycleStep persists a cycle step before delivery, updates the cycle state
-// on success, and finishes the cycle once its attempt budget is spent.
-func (s *Server) runCycleStep(ctx context.Context, c store.RestartCycle, row restartSession, step restartStep, now time.Time, label string, deliver func(context.Context, store.RestartCycle, restartStep) error) error {
+// on success, and finishes the cycle once its attempt budget is spent. A
+// conversion whose replacement is already live stays open across failed close
+// or kill retries until the old conversation is gone.
+func (s *Server) runCycleStep(ctx context.Context, c store.RestartCycle, row restartSession, step restartStep, now time.Time, label string, deliver func(context.Context, store.RestartCycle, restartStep) (string, error)) error {
 	// Persist before delivery: readiness may arrive immediately, and a
 	// service failure must not make a failed attempt retry without a delay.
 	replacing := step.Kind == action.SessionRestart || step.Kind == action.SessionConvert
+	retryingClose := c.Finish == store.PrepareConvert && c.RecoveredSession != ""
 	c.AttemptedAt = &now
-	if replacing {
+	if replacing || retryingClose {
 		c.Attempts++
+	}
+	if replacing {
 		c.CWD, c.Parent = row.CWD, row.OpenedBy()
 	}
 	if err := s.db.KeepRestartCycle(ctx, c); err != nil {
 		return err
 	}
 	deliveryBegan := time.Now()
-	if err := deliver(ctx, c, step); err != nil {
+	if recovered, err := deliver(ctx, c, step); err != nil {
 		log.Printf("%s of %s: %v", label, c.Session, err)
+		if c.Finish == store.PrepareConvert && recovered != "" && c.RecoveredSession == "" {
+			c.RecoveredSession = recovered
+			return s.db.KeepRestartCycle(ctx, c)
+		}
+		if retryingClose {
+			return nil
+		}
 		if replacing && c.Attempts >= restartAttempts {
 			return s.finishRestart(ctx, c, "attempt limit reached")
 		}
 		return nil
 	}
 	c.AttemptedAt = nil
-	if replacing || step.Kind == action.SessionClose || step.Kind == action.SessionReady {
+	if replacing || step.Kind == action.SessionClose || step.Kind == action.SessionKill || step.Kind == action.SessionReady {
 		c.Done = true
 	} else if !c.Commanded {
 		c.Commanded = true

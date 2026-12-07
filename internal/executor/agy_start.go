@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"aacpanel/internal/action"
@@ -351,6 +352,7 @@ func (e *Executor) agyResume(ctx context.Context, req action.Request) (string, s
 	if err := keepAgyOwner(rep, home.Contour, owner); err != nil {
 		return describeConsole(rep), rep.Session, err
 	}
+	clearSuperseded(req.Resume)
 	detail := fmt.Sprintf("session %s resumed in agy (%s), conversation %s", rep.Session, agyHomeSaid(home), req.Resume)
 	for _, w := range append(warns, rep.Warnings...) {
 		detail += "; WARNING: " + w
@@ -385,7 +387,9 @@ func (e *Executor) agyClose(ctx context.Context, sum agy.Summary, conversation s
 	}
 	// Self-close from MCP session_close (names its own conversation, not sleeping,
 	// no parent caller) lets the current turn return the tool result before exit.
-	afterTurn := conversation != "" && !sleeping && caller == ""
+	// A superseded source being closed from the panel passes its conversation only
+	// to disambiguate it from the replacement, so it must close right away.
+	afterTurn := conversation != "" && !sleeping && caller == "" && !isSuperseded(sum.SessionID)
 	if afterTurn {
 		if st, serr := agyState(ctx, sum); serr == nil && !st.Busy {
 			afterTurn = false
@@ -400,7 +404,34 @@ func (e *Executor) agyClose(ctx context.Context, sum agy.Summary, conversation s
 	if err := e.waitAgyGone(ctx, sum.Holder, sum.PID); err != nil {
 		return "", fmt.Errorf("session %s did not finish closing: %w", sum.Name, err)
 	}
+	clearSuperseded(sum.SessionID)
 	return fmt.Sprintf("session %s closed gracefully", sum.Name), nil
+}
+
+func (e *Executor) agyKill(ctx context.Context, sum agy.Summary) (string, error) {
+	if agyFrozen(sum) {
+		_, _ = e.agySleep(ctx, sum, sum.SessionID, false)
+	}
+	if sum.PID > 0 {
+		if err := e.signal(sum.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return "", fmt.Errorf("could not send KILL to agy %d of session %s: %w", sum.PID, sum.Name, err)
+		}
+	}
+	if sum.Holder > 0 && sum.Holder != sum.PID {
+		if err := e.signal(sum.Holder, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return "", fmt.Errorf("could not send KILL to holder %d of session %s: %w", sum.Holder, sum.Name, err)
+		}
+	}
+	wait := func(pid int) bool {
+		return pid <= 0 || e.waitGone(ctx, pid, 5*time.Second)
+	}
+	if !wait(sum.PID) || !wait(sum.Holder) {
+		return "", fmt.Errorf("session %s: holder %d / agy %d survived KILL — look on the host", sum.Name, sum.Holder, sum.PID)
+	}
+	_ = os.Remove(stream.StatePath(sum.SessionID))
+	_ = os.Remove(stream.SocketPath(sum.SessionID))
+	clearSuperseded(sum.SessionID)
+	return fmt.Sprintf("session %s killed", sum.Name), nil
 }
 
 func (e *Executor) waitAgyGone(ctx context.Context, holderPID, childPID int) error {

@@ -96,6 +96,17 @@ func (e *Executor) codexSession(target string) (*codex.Thread, error) {
 		return nil, err
 	}
 	gemini := agy.ByName(target)
+	if len(found)+len(claude)+len(gemini) > 1 {
+		nonSupCodex := slices.DeleteFunc(slices.Clone(found), func(th codex.Thread) bool { return isSuperseded(th.ID) })
+		nonSupClaude := slices.DeleteFunc(slices.Clone(claude), func(s liveSession) bool { return isSuperseded(s.SessionID) })
+		nonSupAgy := slices.DeleteFunc(slices.Clone(gemini), func(sum agy.Summary) bool { return isSuperseded(sum.SessionID) })
+		if len(nonSupCodex)+len(nonSupClaude)+len(nonSupAgy) > 0 {
+			found, claude, gemini = nonSupCodex, nonSupClaude, nonSupAgy
+			if len(found) == 0 {
+				return nil, nil
+			}
+		}
+	}
 	if found[0].Name != target && (len(claude) > 0 || len(gemini) > 0) {
 		return nil, nil
 	}

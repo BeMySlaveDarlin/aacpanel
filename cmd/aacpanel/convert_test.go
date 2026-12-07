@@ -469,6 +469,203 @@ func TestConvertPrepareSerializesWithPauseMuPG(t *testing.T) {
 	}
 }
 
+func TestConvertFailedCloseRetriesUntilOldSessionGonePG(t *testing.T) {
+	prevRetry := convertCloseRetry
+	convertCloseRetry = 5 * time.Second
+	t.Cleanup(func() { convertCloseRetry = prevRetry })
+
+	ctx := t.Context()
+	sc := newAgyScene(t)
+	if _, err := sc.srv.db.Bind(ctx, store.BindProject, sc.workProject, schema.AgentAgy, sc.workAgy1.ID); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := sc.srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeTwo := func(t *testing.T, at time.Time, rows ...restartSession) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"at":         at.Unix(),
+			"sessionsAt": at.Unix(),
+			"host":       map[string]any{"agents": []string{schema.AgentClaude, schema.AgentCodex, schema.AgentAgy}},
+			"sessions":   rows,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc.srv.host = host.NewReader(snapshotWith(t, string(raw)))
+	}
+
+	t.Run("close fails once then retry kill succeeds", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, "DELETE FROM session_converts; DELETE FROM session_restarts; DELETE FROM session_pauses"); err != nil {
+			t.Fatal(err)
+		}
+		const oldConv = "40000000-0000-4000-8000-000000000001"
+		const newConv = "50000000-0000-4000-8000-000000000001"
+		now := time.Now().Truncate(time.Millisecond)
+		oldRow := restartSession{
+			LiveSession: host.LiveSession{Name: "work-app", SessionID: oldConv, CWD: sc.workDir, Transport: "stream"},
+			Status:      "idle",
+			StatusAt:    now.Add(-time.Minute).UnixMilli(),
+		}
+		newRow := restartSession{
+			LiveSession: host.LiveSession{Name: "work-app", SessionID: newConv, CWD: sc.workDir, Agent: schema.AgentAgy, Transport: "stream"},
+			Status:      "idle",
+			StatusAt:    now.UnixMilli(),
+		}
+		writeTwo(t, now, oldRow)
+
+		if err := sc.srv.db.BeginConvert(ctx, oldConv, "work-app", schema.AgentAgy, false, now); err != nil {
+			t.Fatal(err)
+		}
+		readyAt := now.Add(time.Second)
+		if err := sc.srv.db.KeepRestartCycle(ctx, store.RestartCycle{
+			Conversation: oldConv, Session: "work-app", CommandAt: now, Commanded: true,
+			ReadyAt: &readyAt, Manual: true, Finish: store.PrepareConvert,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// First attempt: replacement starts under "work-app", but closing old session fails.
+		sc.fake.resp = action.Response{
+			OK:        false,
+			Error:     "replacement work-app (agy) started, but old session work-app could not be closed",
+			Session:   "work-app",
+			Ownership: &action.OwnerTransfer{From: oldConv, Conversation: newConv, Name: "work-app"},
+		}
+		t1 := now.Add(2 * time.Second)
+		writeTwo(t, t1, oldRow)
+		if err := sc.srv.restartOnce(ctx, t1); err != nil {
+			t.Fatal(err)
+		}
+		_ = asked(t, sc.fake, action.SessionConvert)
+
+		// Cycle must NOT be done while old session is still alive, and old session
+		// must NOT be flagged restarting so the person can still close/kill it.
+		cycles, err := sc.srv.db.RestartCycles(ctx)
+		if err != nil || len(cycles) != 1 || cycles[0].Done || cycles[0].RecoveredSession != "work-app" {
+			t.Fatalf("after failed close, cycles = %+v (%v); want Done=false RecoveredSession=work-app", cycles, err)
+		}
+		if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 1 {
+			t.Fatalf("ConvertTargets should stay populated until old session is gone: %+v %v", targets, err)
+		}
+		snapRaw, err := sc.srv.hostSnapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(snapRaw), `"restarting":true`) {
+			t.Errorf("stuck old session should not be flagged restarting=true: %s", snapRaw)
+		}
+
+		// Next retry tick after cooldown sends SessionKill for oldConv and finishes once it succeeds.
+		sc.fake.resp = action.Response{OK: true, Detail: "session work-app killed"}
+		t2 := t1.Add(convertCloseRetry + time.Second)
+		writeTwo(t, t2, oldRow, newRow)
+		if err := sc.srv.restartOnce(ctx, t2); err != nil {
+			t.Fatal(err)
+		}
+		killReq := asked(t, sc.fake, action.SessionKill)
+		if killReq.Target != "work-app" || killReq.Conversation != oldConv {
+			t.Fatalf("retry kill request = %+v, want Target=work-app Conversation=%s", killReq, oldConv)
+		}
+		cycles, err = sc.srv.db.RestartCycles(ctx)
+		if err != nil || len(cycles) != 1 || !cycles[0].Done {
+			t.Fatalf("after retry kill succeeded, cycles = %+v (%v); want Done=true", cycles, err)
+		}
+		if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 0 {
+			t.Fatalf("ConvertTargets not cleared after retry kill succeeded: %+v %v", targets, err)
+		}
+	})
+
+	t.Run("close never succeeds on retries until panel kill removes old session", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, "DELETE FROM session_converts; DELETE FROM session_restarts; DELETE FROM session_pauses"); err != nil {
+			t.Fatal(err)
+		}
+		const oldConv = "40000000-0000-4000-8000-000000000002"
+		const newConv = "50000000-0000-4000-8000-000000000002"
+		now := time.Now().Truncate(time.Millisecond)
+		oldRow := restartSession{
+			LiveSession: host.LiveSession{Name: "work-app", SessionID: oldConv, CWD: sc.workDir, Transport: "stream"},
+			Status:      "idle",
+			StatusAt:    now.Add(-time.Minute).UnixMilli(),
+		}
+		newRow := restartSession{
+			LiveSession: host.LiveSession{Name: "work-app", SessionID: newConv, CWD: sc.workDir, Agent: schema.AgentAgy, Transport: "stream"},
+			Status:      "idle",
+			StatusAt:    now.UnixMilli(),
+		}
+
+		if err := sc.srv.db.BeginConvert(ctx, oldConv, "work-app", schema.AgentAgy, false, now); err != nil {
+			t.Fatal(err)
+		}
+		readyAt := now.Add(time.Second)
+		if err := sc.srv.db.KeepRestartCycle(ctx, store.RestartCycle{
+			Conversation: oldConv, Session: "work-app", CommandAt: now, Commanded: true,
+			ReadyAt: &readyAt, Manual: true, Finish: store.PrepareConvert,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Initial conversion fails to close old session.
+		sc.fake.resp = action.Response{OK: false, Error: "close failed", Session: "work-app"}
+		cur := now.Add(2 * time.Second)
+		writeTwo(t, cur, oldRow)
+		if err := sc.srv.restartOnce(ctx, cur); err != nil {
+			t.Fatal(err)
+		}
+		_ = asked(t, sc.fake, action.SessionConvert)
+
+		// Four consecutive kill retries all fail (> restartAttempts): cycle must
+		// stay open and keep retrying kill without ever opening a second replacement.
+		sc.fake.resp = action.Response{OK: false, Error: "agent survived KILL"}
+		for i := 0; i < 4; i++ {
+			cur = cur.Add(convertCloseRetry + time.Second)
+			writeTwo(t, cur, oldRow, newRow)
+			if err := sc.srv.restartOnce(ctx, cur); err != nil {
+				t.Fatal(err)
+			}
+			req := asked(t, sc.fake, action.SessionKill)
+			if req.Conversation != oldConv {
+				t.Fatalf("retry %d sent %+v, want Conversation=%s", i, req, oldConv)
+			}
+		}
+		cycles, err := sc.srv.db.RestartCycles(ctx)
+		if err != nil || len(cycles) != 1 || cycles[0].Done {
+			t.Fatalf("cycle finished while old session still alive: %+v (%v)", cycles, err)
+		}
+		if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 1 {
+			t.Fatalf("ConvertTargets dropped while old session still alive: %+v %v", targets, err)
+		}
+
+		// Person kills the stuck old session from the panel by conversation.
+		sc.fake.resp = action.Response{OK: true, Detail: "session work-app killed"}
+		w := post(t, sc.srv, `{"kind":"session.kill","target":"work-app","params":{"conversation":"`+oldConv+`"}}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("panel kill of stuck old session: %d %s", w.Code, w.Body.String())
+		}
+		panelKill := asked(t, sc.fake, action.SessionKill)
+		if panelKill.Target != "work-app" || panelKill.Conversation != oldConv {
+			t.Fatalf("panel kill forwarded %+v, want work-app/%s", panelKill, oldConv)
+		}
+
+		// Once old session leaves the snapshot, next tick completes the cycle.
+		cur = cur.Add(time.Second)
+		writeTwo(t, cur, newRow)
+		if err := sc.srv.restartOnce(ctx, cur); err != nil {
+			t.Fatal(err)
+		}
+		cycles, err = sc.srv.db.RestartCycles(ctx)
+		if err != nil || len(cycles) != 1 || !cycles[0].Done {
+			t.Fatalf("cycle did not finish once old session disappeared: %+v (%v)", cycles, err)
+		}
+		if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 0 {
+			t.Fatalf("ConvertTargets not cleared once old session disappeared: %+v %v", targets, err)
+		}
+	})
+}
+
 func jsonInt(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)

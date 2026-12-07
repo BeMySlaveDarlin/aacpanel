@@ -3,7 +3,9 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -622,7 +624,7 @@ func TestConvertLiveReplacementErrorSucceedsWithWarnings(t *testing.T) {
 		newClaudeSID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 	)
 
-	t.Run("Codex turn start fails on live thread", func(t *testing.T) {
+	t.Run("Codex thread naming fails on held thread", func(t *testing.T) {
 		srv, e, p := onCodexContour(t)
 		claudeCfg := p.ConfigDir
 		t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -637,7 +639,7 @@ func TestConvertLiveReplacementErrorSucceedsWithWarnings(t *testing.T) {
 		sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{pid: 5001, name: "demo", start: "5555", sid: streamSID, cwd: p.Path})
 		withSignals(t, e, map[int]bool{5001: true}, map[int]int{5001: 1})
 		oldPlace := mcp.Place{ConfigDir: claudeCfg, Dir: p.Path}
-		if _, err := role.Keep(role.Dir(), oldPlace, "demo", "Carry despite turn error", "person", time.Now()); err != nil {
+		if _, err := role.Keep(role.Dir(), oldPlace, "demo", "Carry despite name error", "person", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := checklist.Keep(checklist.Dir(), mcp.Binding{Place: oldPlace, Name: "demo", SessionID: streamSID, PID: 5001},
@@ -648,25 +650,25 @@ func TestConvertLiveReplacementErrorSucceedsWithWarnings(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		srv.Refuse("turn/start")
+		srv.Refuse("thread/name/set")
 		detail, newName, ownership, err := e.Convert(context.Background(), action.Request{
 			ID: "warn-cx", Kind: action.SessionConvert, Target: "demo", Conversation: streamSID,
 			Project: &action.Project{
 				Path: p.Path, Session: "demo", ConfigDir: claudeCfg,
-				Launch: json.RawMessage(`{"agent":"codex","intent":"Continue from handoff"}`),
+				Launch: json.RawMessage(`{"agent":"codex"}`),
 			},
 		})
 		if err != nil {
-			t.Fatalf("live codex replacement with turn/start failure should succeed with warning, got err: %v", err)
+			t.Fatalf("live codex replacement with thread/name/set failure should succeed with warning, got err: %v", err)
 		}
-		if !strings.Contains(detail, "WARNING:") || !strings.Contains(detail, "first message did not go") {
-			t.Errorf("detail missing turn/start warning: %s", detail)
+		if !strings.Contains(detail, "WARNING:") || !strings.Contains(detail, "thread was not named") {
+			t.Errorf("detail missing thread/name/set warning: %s", detail)
 		}
 		if asked := f.asked(); len(asked) != 1 || asked[0].Op != stream.OpClose {
 			t.Errorf("old Claude was not closed after live codex replacement: %+v", asked)
 		}
 		th := e.codex.Find(newName)[0]
-		if got := role.Read(role.Dir(), codexPlace(th), newName); got == nil || got.Role != "Carry despite turn error" {
+		if got := role.Read(role.Dir(), codexPlace(th), newName); got == nil || got.Role != "Carry despite name error" {
 			t.Errorf("role not carried on live codex replacement: %+v", got)
 		}
 		if got := checklist.ReadThread(checklist.Dir(), th.ID); got == nil || len(got.Items) != 1 {
@@ -976,6 +978,528 @@ func TestConvertPreservesExistingTargetRole(t *testing.T) {
 			t.Errorf("old role under Gemini was not removed: %+v", got)
 		}
 	})
+}
+
+func TestConvertCodexFirstMessageRetryAndRollback(t *testing.T) {
+	prevBackoff := convertIntentBackoff
+	convertIntentBackoff = time.Millisecond
+	t.Cleanup(func() { convertIntentBackoff = prevBackoff })
+
+	const handoffText = "Continue from the handoff “Retry”: read it with handoff_read key=retry-1, then take its next step."
+
+	t.Run("retries and succeeds when turn start recovers", func(t *testing.T) {
+		srv, e, p := onCodexContour(t)
+		claudeCfg := p.ConfigDir
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+		f := onTheStream(t, false)
+		procFS(t, fakeProc{
+			pid: 5001, comm: "claude", ppid: 1, cwd: p.Path, start: "5555",
+			args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "demo", "--session-id", streamSID},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+		})
+		t.Setenv(sessionsEnv, "")
+		sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{pid: 5001, name: "demo", start: "5555", sid: streamSID, cwd: p.Path})
+		withSignals(t, e, map[int]bool{5001: true}, map[int]int{5001: 1})
+		oldPlace := mcp.Place{ConfigDir: claudeCfg, Dir: p.Path}
+		if _, err := role.Keep(role.Dir(), oldPlace, "demo", "Retry role", "person", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		// Initial turn/start and first retry fail; second retry succeeds.
+		srv.RefuseTimes("turn/start", 2)
+		detail, newName, _, err := e.Convert(context.Background(), action.Request{
+			ID: "cx-retry-ok", Kind: action.SessionConvert, Target: "demo", Conversation: streamSID,
+			Project: &action.Project{
+				Path: p.Path, Session: "demo", ConfigDir: claudeCfg,
+				Launch: json.RawMessage(`{"agent":"codex","intent":` + convertJSON(t, handoffText) + `}`),
+			},
+		})
+		if err != nil {
+			t.Fatalf("expected Codex intent retry to succeed, got %v", err)
+		}
+		if !strings.HasPrefix(newName, "codex-") || !strings.Contains(detail, "opening message:") {
+			t.Errorf("unexpected result: name=%q detail=%q", newName, detail)
+		}
+		if calls := srv.Calls("turn/start"); len(calls) != 3 {
+			t.Errorf("turn/start calls = %d, want 3 (initial + 2 retries)", len(calls))
+		}
+		if len(srv.Calls("thread/unsubscribe")) != 0 {
+			t.Errorf("recovered codex thread should not have been closed")
+		}
+		if asked := f.asked(); len(asked) != 1 || asked[0].Op != stream.OpClose {
+			t.Errorf("old Claude was not closed after recovered codex intent: %+v", asked)
+		}
+		th := e.codex.Find(newName)[0]
+		if got := role.Read(role.Dir(), codexPlace(th), newName); got == nil || got.Role != "Retry role" {
+			t.Errorf("role not carried after codex intent retry: %+v", got)
+		}
+		if isSuperseded(streamSID) {
+			t.Errorf("superseded mark was not cleared after successful close")
+		}
+	})
+
+	t.Run("exhausted retries close incomplete thread and keep old session", func(t *testing.T) {
+		srv, e, p := onCodexContour(t)
+		claudeCfg := p.ConfigDir
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+		f := onTheStream(t, false)
+		procFS(t, fakeProc{
+			pid: 5001, comm: "claude", ppid: 1, cwd: p.Path, start: "5555",
+			args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "demo", "--session-id", streamSID},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+		})
+		t.Setenv(sessionsEnv, "")
+		sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{pid: 5001, name: "demo", start: "5555", sid: streamSID, cwd: p.Path})
+		oldPlace := mcp.Place{ConfigDir: claudeCfg, Dir: p.Path}
+		if _, err := role.Keep(role.Dir(), oldPlace, "demo", "Keep untouched", "person", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := checklist.Keep(checklist.Dir(), mcp.Binding{Place: oldPlace, Name: "demo", SessionID: streamSID, PID: 5001},
+			[]checklist.Item{{Text: "Still mine", Status: checklist.Active}}, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		srv.Refuse("turn/start")
+		_, _, _, err := e.Convert(context.Background(), action.Request{
+			ID: "cx-retry-fail", Kind: action.SessionConvert, Target: "demo", Conversation: streamSID,
+			Project: &action.Project{
+				Path: p.Path, Session: "demo", ConfigDir: claudeCfg,
+				Launch: json.RawMessage(`{"agent":"codex","intent":` + convertJSON(t, handoffText) + `}`),
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "stays open") {
+			t.Fatalf("expected failed open keeping old session alive, got %v", err)
+		}
+		if calls := srv.Calls("turn/start"); len(calls) != 1+convertIntentRetries {
+			t.Errorf("turn/start calls = %d, want %d", len(calls), 1+convertIntentRetries)
+		}
+		if len(srv.Calls("thread/unsubscribe")) == 0 {
+			t.Errorf("incomplete codex thread was not closed after intent retries failed")
+		}
+		if asked := f.asked(); len(asked) != 0 {
+			t.Errorf("old Claude session was closed despite codex intent failure: %+v", asked)
+		}
+		if got := role.Read(role.Dir(), oldPlace, "demo"); got == nil || got.Role != "Keep untouched" {
+			t.Errorf("old Claude role lost after codex intent failure: %+v", got)
+		}
+		if got := checklist.Read(checklist.Dir(), oldPlace, "demo"); got == nil || len(got.Items) != 1 {
+			t.Errorf("old Claude checklist lost after codex intent failure: %+v", got)
+		}
+		if isSuperseded(streamSID) {
+			t.Errorf("old session should not be marked superseded when open failed")
+		}
+	})
+}
+
+func TestConvertCloseEscalationAndSupersededRouting(t *testing.T) {
+	const (
+		newAgySID    = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+		newClaudeSID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+		childConv    = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	)
+
+	t.Run("gentle close fails and escalates to kill inside Convert", func(t *testing.T) {
+		root, dir := launchDir(t, "shop")
+		t.Setenv(projectRootsEnv, root)
+		claudeCfg := t.TempDir()
+		agyHome := filepath.Join(t.TempDir(), "acme")
+		if err := os.MkdirAll(agyHome, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(registry.AgyHomesEnv, agyHome)
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+		_ = onTheStream(t, false)
+		procFS(t, fakeProc{
+			pid: 5001, comm: "claude", ppid: 1, cwd: dir, start: "5555",
+			args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "shop", "--session-id", streamSID},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+		})
+		t.Setenv(sessionsEnv, filepath.Join(claudeCfg, "sessions"))
+		sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{pid: 5001, name: "shop", start: "5555", sid: streamSID, cwd: dir})
+
+		e, _ := newTest(t, "")
+		e.soft = 40 * time.Millisecond
+		e.poll = 5 * time.Millisecond
+		alive := true
+		var gotSigs []syscall.Signal
+		e.sendSignal = func(pid int, sig syscall.Signal) error {
+			if pid != 5001 {
+				return syscall.ESRCH
+			}
+			if sig == 0 {
+				if alive {
+					return nil
+				}
+				return syscall.ESRCH
+			}
+			gotSigs = append(gotSigs, sig)
+			// Ignore SIGTERM; only SIGKILL ends the stuck process.
+			if sig == syscall.SIGKILL {
+				alive = false
+			}
+			return nil
+		}
+
+		fakeLauncher(t, launcher.Report{Session: "shop", Conversation: newAgySID, Agent: 7701, Transport: launcher.TransportStream})
+		detail, newName, _, err := e.Convert(context.Background(), action.Request{
+			ID: "esc-kill", Kind: action.SessionConvert, Target: "shop", Conversation: streamSID,
+			Project: &action.Project{Path: dir, Session: "shop", Contour: "acme", Launch: json.RawMessage(`{"agent":"agy"}`)},
+		})
+		if err != nil {
+			t.Fatalf("Convert should succeed after escalating failed close to kill, got %v", err)
+		}
+		if newName != "shop" || !strings.Contains(detail, "escalated to kill") {
+			t.Errorf("unexpected escalation detail: name=%q detail=%q", newName, detail)
+		}
+		if len(gotSigs) < 2 || gotSigs[0] != syscall.SIGTERM || gotSigs[len(gotSigs)-1] != syscall.SIGKILL {
+			t.Errorf("signals = %v, want SIGTERM then SIGKILL escalation", gotSigs)
+		}
+		if isSuperseded(streamSID) {
+			t.Errorf("superseded mark should be cleared once escalated kill succeeds")
+		}
+	})
+
+	t.Run("stuck old Claude after failed close+kill keeps replacement reachable by name and old killable by conversation", func(t *testing.T) {
+		root, dir := launchDir(t, "shop")
+		t.Setenv(projectRootsEnv, root)
+		claudeCfg := t.TempDir()
+		agyHome := filepath.Join(t.TempDir(), "acme")
+		if err := os.MkdirAll(agyHome, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(registry.AgyHomesEnv, agyHome)
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+		_ = onTheStream(t, false)
+		procFS(t, fakeProc{
+			pid: 5001, comm: "claude", ppid: 1, cwd: dir, start: "5555",
+			args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "shop", "--session-id", streamSID},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+		})
+		t.Setenv(sessionsEnv, filepath.Join(claudeCfg, "sessions"))
+		sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{pid: 5001, name: "shop", start: "5555", sid: streamSID, cwd: dir})
+
+		// Launch a fake live Gemini replacement holder under the SAME name "shop"
+		// after Convert opens it and fails to close the old Claude session.
+		proc := os.Getenv("AACP_PROC")
+		fakeLauncher(t, launcher.Report{Session: "shop", Conversation: newAgySID, Agent: 7702, Transport: launcher.TransportStream})
+
+		e, _ := newTest(t, "")
+		e.soft = 30 * time.Millisecond
+		e.poll = 5 * time.Millisecond
+		allowKill := false
+		alive := true
+		var killedPIDs []int
+		e.sendSignal = func(pid int, sig syscall.Signal) error {
+			if pid != 5001 {
+				return syscall.ESRCH
+			}
+			if sig == 0 {
+				if alive {
+					return nil
+				}
+				return syscall.ESRCH
+			}
+			if sig == syscall.SIGKILL {
+				if !allowKill {
+					return syscall.EPERM
+				}
+				killedPIDs = append(killedPIDs, pid)
+				alive = false
+				return nil
+			}
+			return nil
+		}
+
+		_, newName, _, err := e.Convert(context.Background(), action.Request{
+			ID: "stuck-cl", Kind: action.SessionConvert, Target: "shop", Conversation: streamSID,
+			Project: &action.Project{Path: dir, Session: "shop", Contour: "acme", Launch: json.RawMessage(`{"agent":"agy"}`)},
+		})
+		if err == nil || newName != "shop" {
+			t.Fatalf("expected failed close with live replacement shop, got name=%q err=%v", newName, err)
+		}
+		if !isSuperseded(streamSID) {
+			t.Fatalf("old Claude conversation should remain marked superseded")
+		}
+		repAgy := addFakeAgyHolder(t, proc, agyHome, dir, newAgySID, "shop", 7702)
+
+		// Name-addressed send, role, and child letter all reach the live Gemini replacement.
+		if _, err := e.Execute(context.Background(), action.Request{
+			ID: "send-rep", Kind: action.SessionSend, Target: "shop", Text: "hello replacement",
+		}); err != nil {
+			t.Fatalf("name-addressed send failed while old session stuck: %v", err)
+		}
+		repAgy.mu.Lock()
+		gotSend := len(repAgy.reqs) > 0 && repAgy.reqs[len(repAgy.reqs)-1].Op == agy.OpSend
+		repAgy.mu.Unlock()
+		if !gotSend {
+			t.Errorf("send did not reach Gemini replacement: %+v", repAgy.reqs)
+		}
+
+		roleText := "Updated replacement role"
+		if _, err := e.Execute(context.Background(), action.Request{
+			ID: "role-rep", Kind: action.SessionRole, Target: "shop", Role: &roleText,
+		}); err != nil {
+			t.Fatalf("name-addressed role failed while old session stuck: %v", err)
+		}
+		if got := role.Read(role.Dir(), mcp.Place{ConfigDir: agyHome, Dir: dir}, "shop"); got == nil || got.Role != roleText {
+			t.Errorf("role update did not land on Gemini replacement: %+v", got)
+		}
+
+		_ = addFakeAgyHolder(t, proc, agyHome, dir, childConv, "child", 7703)
+		if _, err := e.Execute(context.Background(), action.Request{
+			ID: "letter-rep", Kind: action.SessionLetter, Target: "shop", From: childConv, Text: "child report",
+		}); err != nil {
+			t.Fatalf("name-addressed letter failed while old session stuck: %v", err)
+		}
+		repAgy.mu.Lock()
+		gotLetter := len(repAgy.reqs) > 0 && repAgy.reqs[len(repAgy.reqs)-1].Op == agy.OpLetter
+		repAgy.mu.Unlock()
+		if !gotLetter {
+			t.Errorf("letter did not reach Gemini replacement: %+v", repAgy.reqs)
+		}
+
+		// Conversation-addressed kill reaches the stuck OLD Claude session without
+		// touching the Gemini replacement.
+		allowKill = true
+		if _, err := e.Execute(context.Background(), action.Request{
+			ID: "kill-old", Kind: action.SessionKill, Target: "shop", Conversation: streamSID,
+		}); err != nil {
+			t.Fatalf("conversation-addressed kill of stuck old Claude failed: %v", err)
+		}
+		if len(killedPIDs) != 1 || killedPIDs[0] != 5001 {
+			t.Errorf("killedPIDs = %v, want [5001]", killedPIDs)
+		}
+		if isSuperseded(streamSID) {
+			t.Errorf("superseded mark should be cleared once old Claude is killed")
+		}
+		repAgy.mu.Lock()
+		for _, r := range repAgy.reqs {
+			if r.Op == agy.OpClose {
+				t.Errorf("replacement Gemini received OpClose when killing old Claude")
+			}
+		}
+		repAgy.mu.Unlock()
+	})
+
+	t.Run("stuck old Gemini after failed close+kill keeps Claude replacement reachable and old Gemini killable", func(t *testing.T) {
+		f := startFakeAgyHolder(t, testAgySID, "shop")
+		root, dir := launchDir(t, "shop")
+		t.Setenv(projectRootsEnv, root)
+		claudeCfg := t.TempDir()
+		t.Setenv(registry.HomeEnv, t.TempDir())
+		t.Setenv(registry.RegistryEnv, "")
+		// Give the fake holder a real non-ancestor PID so /proc/<pid> exists for
+		// agy.List() while e.signal allows SIGKILL (not self/ancestor).
+		dummyHolder := exec.Command("sleep", "60")
+		if err := dummyHolder.Start(); err != nil {
+			t.Fatal(err)
+		}
+		holderPID := dummyHolder.Process.Pid
+		t.Cleanup(func() {
+			_ = dummyHolder.Process.Kill()
+			_ = dummyHolder.Wait()
+		})
+		writeFakeProcStat(t, f.proc, holderPID, "aacpanel-exec", "12340")
+		f.mu.Lock()
+		f.holder = holderPID
+		f.state.Summary.Holder = holderPID
+		f.state.Summary.CWD = dir
+		f.onClose = func(agy.Request) {}
+		f.mu.Unlock()
+		f.writeSummary()
+
+		fakeLauncher(t, launcher.Report{Session: "shop", Conversation: newClaudeSID, Agent: 7801, Transport: launcher.TransportStream})
+
+		e, _ := newTest(t, "")
+		e.soft = 30 * time.Millisecond
+		e.poll = 5 * time.Millisecond
+		allowKill := false
+		alive := map[int]bool{holderPID: true, 4201: true}
+		var killed []int
+		e.sendSignal = func(pid int, sig syscall.Signal) error {
+			if sig == 0 {
+				if alive[pid] {
+					return nil
+				}
+				return syscall.ESRCH
+			}
+			if sig == syscall.SIGKILL {
+				if !allowKill {
+					return syscall.EPERM
+				}
+				killed = append(killed, pid)
+				alive[pid] = false
+				return nil
+			}
+			return nil
+		}
+
+		_, newName, _, err := e.Convert(context.Background(), action.Request{
+			ID: "stuck-agy", Kind: action.SessionConvert, Target: "shop", Conversation: testAgySID,
+			Project: &action.Project{Path: dir, Session: "shop", ConfigDir: claudeCfg, Launch: json.RawMessage(`{"agent":"claude"}`)},
+		})
+		if err == nil || newName != "shop" {
+			t.Fatalf("expected failed close with live Claude replacement shop, got name=%q err=%v", newName, err)
+		}
+
+		// Stand up the live Claude stream replacement under the SAME name "shop"
+		// in the same runtime and proc directories as the stuck Gemini holder.
+		writeFakeProcStat(t, f.proc, 7801, "claude", "88888")
+		if err := os.WriteFile(filepath.Join(f.proc, "7801", "cmdline"),
+			[]byte("claude\x00-p\x00--input-format\x00stream-json\x00-n\x00shop\x00--session-id\x00"+newClaudeSID+"\x00"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.proc, "7801", "environ"),
+			[]byte("CLAUDE_CONFIG_DIR="+claudeCfg+"\x00"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(dir, filepath.Join(f.proc, "7801", "cwd")); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(sessionsEnv, filepath.Join(claudeCfg, "sessions"))
+		sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{pid: 7801, name: "shop", start: "88888", sid: newClaudeSID, cwd: dir})
+		repState, _ := json.Marshal(stream.Summary{Protocol: stream.Protocol, SessionID: newClaudeSID, PID: 7801, Holder: os.Getpid()})
+		if err := os.WriteFile(stream.StatePath(newClaudeSID), repState, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		repClaude := listenFakeClaudeHolder(t, newClaudeSID, 7801)
+
+		// Name-addressed send reaches new Claude replacement without ErrSessionAmbiguous.
+		if _, err := e.Execute(context.Background(), action.Request{
+			ID: "send-cl-rep", Kind: action.SessionSend, Target: "shop", Text: "hello claude replacement",
+		}); err != nil {
+			t.Fatalf("name-addressed send to Claude replacement failed while old Gemini stuck: %v", err)
+		}
+		if asked := repClaude.asked(); len(asked) != 1 || asked[0].Op != stream.OpSend {
+			t.Errorf("send did not reach Claude replacement: %+v", asked)
+		}
+
+		// Conversation-addressed kill reaches stuck old Gemini holder and clears superseded.
+		allowKill = true
+		if _, err := e.Execute(context.Background(), action.Request{
+			ID: "kill-old-agy", Kind: action.SessionKill, Target: "shop", Conversation: testAgySID,
+		}); err != nil {
+			t.Fatalf("conversation-addressed kill of stuck old Gemini failed: %v", err)
+		}
+		if len(killed) != 2 {
+			t.Errorf("killed PIDs = %v, want child 4201 and holder %d", killed, holderPID)
+		}
+		if isSuperseded(testAgySID) {
+			t.Errorf("superseded mark should be cleared once old Gemini is killed")
+		}
+	})
+
+	t.Run("stuck old Claude after failed close+kill keeps titled Codex replacement reachable by name", func(t *testing.T) {
+		srv, e, p := onCodexContour(t)
+		claudeCfg := p.ConfigDir
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+		f := onTheStream(t, false)
+		procFS(t, fakeProc{
+			pid: 5001, comm: "claude", ppid: 1, cwd: p.Path, start: "5555",
+			args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "demo", "--session-id", streamSID},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+		})
+		t.Setenv(sessionsEnv, filepath.Join(claudeCfg, "sessions"))
+		sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{pid: 5001, name: "demo", start: "5555", sid: streamSID, cwd: p.Path})
+		e.soft = 30 * time.Millisecond
+		e.poll = 5 * time.Millisecond
+		allowKill := false
+		alive := true
+		var killedPIDs []int
+		e.sendSignal = func(pid int, sig syscall.Signal) error {
+			if pid != 5001 {
+				return syscall.ESRCH
+			}
+			if sig == 0 {
+				if alive {
+					return nil
+				}
+				return syscall.ESRCH
+			}
+			if sig == syscall.SIGKILL {
+				if !allowKill {
+					return syscall.EPERM
+				}
+				killedPIDs = append(killedPIDs, pid)
+				alive = false
+				return nil
+			}
+			return nil
+		}
+
+		_, newName, _, err := e.Convert(context.Background(), action.Request{
+			ID: "stuck-cl-codex", Kind: action.SessionConvert, Target: "demo", Conversation: streamSID,
+			Project: &action.Project{Path: p.Path, Session: "demo", Contour: "acme", Launch: json.RawMessage(`{"agent":"codex","intent":"Continue"}`)},
+		})
+		if err == nil || newName == "" {
+			t.Fatalf("expected failed close with live Codex replacement, got name=%q err=%v", newName, err)
+		}
+
+		// Name-addressed send by the kept title "demo" must reach the Codex
+		// replacement rather than falling through to the stuck old Claude session.
+		beforeCalls := len(srv.Calls("turn/start")) + len(srv.Calls("turn/steer"))
+		beforeOld := len(f.asked())
+		if _, err := e.Execute(context.Background(), action.Request{
+			ID: "send-codex-rep", Kind: action.SessionSend, Target: "demo", Text: "hello codex replacement",
+		}); err != nil {
+			t.Fatalf("name-addressed send to titled Codex replacement failed: %v", err)
+		}
+		if got := len(srv.Calls("turn/start")) + len(srv.Calls("turn/steer")); got != beforeCalls+1 {
+			t.Errorf("Codex turn/start+turn/steer calls = %d, want %d (send did not reach Codex replacement)", got, beforeCalls+1)
+		}
+		if asked := f.asked()[beforeOld:]; len(asked) != 0 {
+			t.Errorf("stuck old Claude holder received requests %+v, want none", asked)
+		}
+
+		allowKill = true
+		if _, err := e.Execute(context.Background(), action.Request{
+			ID: "kill-old-cl-codex", Kind: action.SessionKill, Target: "demo", Conversation: streamSID,
+		}); err != nil {
+			t.Fatalf("conversation-addressed kill of stuck old Claude failed: %v", err)
+		}
+		if len(killedPIDs) != 1 || killedPIDs[0] != 5001 {
+			t.Errorf("killedPIDs = %v, want [5001]", killedPIDs)
+		}
+	})
+}
+
+func listenFakeClaudeHolder(t *testing.T, sid string, pid int) *fakeHolder {
+	t.Helper()
+	f := &fakeHolder{state: stream.State{Protocol: stream.Protocol, SessionID: sid, PID: pid,
+		Queue: []stream.Queued{}, Tasks: []stream.Task{}}}
+	ln, err := net.Listen("unix", stream.SocketPath(sid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var r stream.Request
+			_ = json.NewDecoder(conn).Decode(&r)
+			f.mu.Lock()
+			if r.Op != stream.OpState {
+				f.got = append(f.got, r)
+			}
+			st := f.state
+			f.mu.Unlock()
+			rep := stream.Reply{OK: true}
+			if r.Op == stream.OpState {
+				rep.State = &st
+			}
+			_ = json.NewEncoder(conn).Encode(rep)
+			_ = conn.Close()
+		}
+	}()
+	return f
 }
 
 func convertJSON(t *testing.T, v any) string {

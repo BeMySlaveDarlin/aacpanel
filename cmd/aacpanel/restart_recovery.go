@@ -26,6 +26,14 @@ func (s *Server) recoverRestarts(ctx context.Context, cycles []store.RestartCycl
 				(c.Finish == store.PrepareConvert && row.Title != "" && row.Title == c.Session) ||
 				(c.RecoveredSession != "" && row.Name == c.RecoveredSession)
 		}
+		// A conversion whose replacement is already live stays open until its
+		// old conversation actually leaves the host; retries escalate to kill.
+		if c.Finish == store.PrepareConvert && c.RecoveredSession != "" {
+			if !old {
+				return true, s.finishRestart(ctx, c, "converted session is gone")
+			}
+			continue
+		}
 		if c.RecoveredSession == "" && !old && replacement {
 			return true, s.finishRestart(ctx, c, "replacement is live")
 		}

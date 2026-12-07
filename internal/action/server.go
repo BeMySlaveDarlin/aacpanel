@@ -537,7 +537,6 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		log.Printf("aacpanel-exec: %s %s (%s): %v", req.Kind, req.Target, took.Round(time.Millisecond), err)
 	} else {
 		cur.resp = Done(req.ID, detail, took)
-		cur.resp.Session = session
 		if AccountKind(req.Kind) && req.Kind != AccountLogin && !TokenKind(req.Kind) {
 			var home AccountHome
 			if err := json.Unmarshal([]byte(detail), &home); err != nil {
@@ -557,6 +556,9 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 			}
 		}
 		log.Printf("aacpanel-exec: %s %s done in %s", req.Kind, req.Target, took.Round(time.Millisecond))
+	}
+	if session != "" {
+		cur.resp.Session = session
 	}
 	cur.resp.Ownership = ownership
 	if guard != nil {

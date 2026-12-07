@@ -292,6 +292,7 @@ func (e *Executor) codexResume(ctx context.Context, req action.Request) (string,
 			return "", name, fmt.Errorf("session %s resumed, but its name was not set: %w", name, err)
 		}
 	}
+	clearSuperseded(threadID)
 	return fmt.Sprintf("session %s resumed in the codex daemon of %s, in %s: the panel holds the thread "+
 		"until it closes it", name, homeSaid(home), cwd), name, nil
 }
@@ -456,6 +457,7 @@ func (e *Executor) codexClose(ctx context.Context, th codex.Thread) (string, err
 	for _, name := range closed {
 		detail += "; tmux session " + name + " closed with codex in it"
 	}
+	clearSuperseded(th.ID)
 	return detail, nil
 }
 

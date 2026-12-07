@@ -70,9 +70,58 @@ func (e *Executor) sessionClose(ctx context.Context, target, conversation string
 		}
 	}
 	if s, err := findOneLiveSession(target); err == nil {
-		return e.closeClaudeSession(ctx, s, p, true)
+		detail, err = e.closeClaudeSession(ctx, s, p, true)
+		if err == nil {
+			clearSuperseded(s.SessionID)
+		}
+		return detail, err
 	}
-	return e.closeAgent(ctx, p)
+	detail, err = e.closeAgent(ctx, p)
+	if err == nil && conversation != "" {
+		clearSuperseded(conversation)
+	}
+	return detail, err
+}
+
+func (e *Executor) sessionCloseLive(ctx context.Context, s liveSession, p agentProc, conversation string, sleeping bool) (detail string, err error) {
+	if p.Home && !isSuperseded(s.SessionID) {
+		return "", fmt.Errorf(
+			"session %s runs in the home directory — it is the host's main session, and it is not closed from here",
+			p.Session)
+	}
+	if conversation != "" {
+		if s.SessionID != conversation {
+			return "", fmt.Errorf("session %s runs conversation %s, not %s: a close closes only the conversation it names",
+				s.Name, s.SessionID, conversation)
+		}
+		key, err := processOwnerKey(p.Agent)
+		if err != nil {
+			return "", err
+		}
+		if err := stream.KeepOpenedConversation(key, conversation); err != nil {
+			return "", fmt.Errorf("the closing session's opening could not be saved: %w", err)
+		}
+	}
+	if sleeping {
+		start, present := procStart(p.Agent)
+		if !present {
+			return "", fmt.Errorf("the process of session %s is gone", s.Name)
+		}
+		owner := observer.Owner{Session: s.Name, Conversation: conversation, PID: p.Agent, Start: start}
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, e.Observers().SetAlarmsSleeping(owner, false))
+			}
+		}()
+		if err = e.Observers().SetAlarmsSleeping(owner, true); err != nil {
+			return "", err
+		}
+	}
+	detail, err = e.closeClaudeSession(ctx, s, p, true)
+	if err == nil {
+		clearSuperseded(s.SessionID)
+	}
+	return detail, err
 }
 
 func (e *Executor) closeClaudeSession(ctx context.Context, s liveSession, proc agentProc, gentle bool) (string, error) {
@@ -314,7 +363,10 @@ func (e *Executor) sessionKill(ctx context.Context, target string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	return e.killAgentProc(ctx, p)
+}
 
+func (e *Executor) killAgentProc(ctx context.Context, p agentProc) (string, error) {
 	if p.Konsole > 0 {
 		_ = e.signal(p.Konsole, syscall.SIGKILL)
 	}
@@ -325,6 +377,24 @@ func (e *Executor) sessionKill(ctx context.Context, target string) (string, erro
 		return fmt.Sprintf("session %s killed; the transcript may have stayed incomplete", p.Session), nil
 	}
 	return "", fmt.Errorf("session %s: agent %d survived KILL — look on the host", p.Session, p.Agent)
+}
+
+func lookupAgentPID(pid int, target string) (agentProc, error) {
+	if isAncestor(pid) {
+		return agentProc{}, fmt.Errorf(
+			"session %s is the one the executor itself runs in: closing it would leave it unable to report the result",
+			target)
+	}
+	home, _ := os.UserHomeDir()
+	pids, _ := claudePIDs()
+	dir := procCwd(pid)
+	if dir == "" {
+		dir = sessionFileCwd(pid)
+	}
+	return agentProc{
+		Session: target, Agent: pid, Konsole: konsoleOf(pid), Dir: dir,
+		Home: home != "" && dir == strings.TrimRight(home, "/") && mainAt(pids, home, target),
+	}, nil
 }
 
 func (e *Executor) waitGone(ctx context.Context, pid int, limit time.Duration) bool {

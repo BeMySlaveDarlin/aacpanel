@@ -198,6 +198,10 @@ func (r Request) Validate() error {
 		if !safeUUID(r.Conversation) {
 			return badRequest("action %s needs the conversation the session must still run", r.Kind)
 		}
+	case r.Kind == SessionKill && r.Conversation != "":
+		if !safeUUID(r.Conversation) {
+			return badRequest("action %s conversation id does not look like a uuid", r.Kind)
+		}
 	case r.Kind == CodexUpdate || r.Kind == ClaudeUpdate:
 		if r.Target != "host" {
 			return badRequest("agent updates target the host")

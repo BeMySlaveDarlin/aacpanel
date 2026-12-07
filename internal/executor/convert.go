@@ -3,10 +3,15 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
+	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/codex"
 	registry "aacpanel/internal/contours"
@@ -16,6 +21,11 @@ import (
 	"aacpanel/internal/role"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/stream"
+)
+
+var (
+	convertIntentRetries = 3
+	convertIntentBackoff = 250 * time.Millisecond
 )
 
 type convertSource struct {
@@ -28,12 +38,16 @@ type convertSource struct {
 	owner     stream.SessionOwner
 	isCodex   bool
 	closeFunc func(context.Context) (string, error)
+	killFunc  func(context.Context) (string, error)
 }
 
 // Convert opens the target agent on a stream/daemon transport first, carries
 // over the session's name, parent, opener, role, checklist and children across
 // agent config dirs, and closes the old session only once the replacement is
-// live so a failed open never leaves zero sessions.
+// live so a failed open never leaves zero sessions. While the old session is
+// shutting down (or if close and kill both fail), its conversation is marked
+// superseded on disk so name-addressed actions resolve to the replacement while
+// conversation-addressed close and kill still reach the old session.
 func (e *Executor) Convert(ctx context.Context, req action.Request) (string, string, *action.OwnerTransfer, error) {
 	if req.Kind != action.SessionConvert {
 		return "", "", nil, fmt.Errorf("Convert handles only %s, not %s", action.SessionConvert, req.Kind)
@@ -174,7 +188,19 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 		if openErr == nil {
 			live = true
 		} else if newConv != "" && link != nil {
-			if link.Held(newConv) {
+			if errors.Is(openErr, codex.ErrFirstMessage) && link.Held(newConv) && codexParams.Intent != "" {
+				if retryErr := deliverCodexIntent(ctx, link, newConv, codexParams.Intent); retryErr == nil {
+					live = true
+					openErr = nil
+					openDetail = fmt.Sprintf("session %s started in the codex daemon; opening message: %s", newName, shortIntent(codexParams.Intent))
+					warns = append(warns, codexWarns...)
+				} else {
+					openErr = fmt.Errorf("the opening handoff message did not reach %s after retries: %w", newName, retryErr)
+					if _, closeErr := link.Close(ctx, newConv); closeErr != nil {
+						openErr = fmt.Errorf("%w; incomplete replacement %s could not be closed: %v", openErr, newName, closeErr)
+					}
+				}
+			} else if link.Held(newConv) {
 				live = true
 				if openDetail == "" {
 					openDetail = fmt.Sprintf("session %s started in the codex daemon", newName)
@@ -210,6 +236,13 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 			openErr = fmt.Errorf("%w; existing target role could not be restored: %v", openErr, err)
 		}
 		return "", "", nil, fmt.Errorf("session %s stays open: the new %s session did not start: %w", src.name, targetAgent, openErr)
+	}
+
+	// Mark the outgoing conversation superseded immediately so name-addressed
+	// actions resolve to the live replacement throughout gentle close and after
+	// any close failure or executor restart.
+	if err := markSuperseded(src.conv); err != nil {
+		warns = append(warns, "the outgoing session could not be marked superseded: "+err.Error())
 	}
 
 	newPlace := mcp.Place{ConfigDir: newCfgDir, Dir: p.Path}
@@ -251,19 +284,30 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 	}
 
 	closedDetail, closeErr := src.closeFunc(ctx)
-	if closeErr != nil {
-		closedDetail = fmt.Sprintf("old session %s stays open", src.name)
-		warns = append(warns, fmt.Sprintf("the old session %s could not be closed: %v", src.name, closeErr))
-	} else {
-		if oldRole != nil && role.File(src.place, src.name) != role.File(newPlace, newName) {
-			if err := role.Remove(role.Dir(), src.place, src.name); err != nil {
-				warns = append(warns, "the role under the old agent was not removed: "+err.Error())
-			}
+	if closeErr != nil && src.killFunc != nil {
+		gentleErr := closeErr
+		killDetail, killErr := src.killFunc(ctx)
+		if killErr == nil {
+			closedDetail, closeErr = killDetail, nil
+			warns = append(warns, fmt.Sprintf("gentle close of %s failed (%v); escalated to kill", src.name, gentleErr))
+		} else {
+			closeErr = fmt.Errorf("close failed (%w); kill escalation also failed (%v)", gentleErr, killErr)
 		}
-		if oldChecklist != nil && checklist.FileFor(oldChecklistBinding) != checklist.FileFor(dstChecklistBinding) {
-			if err := checklist.Remove(checklist.Dir(), oldChecklistBinding); err != nil {
-				warns = append(warns, "the checklist under the old agent was not removed: "+err.Error())
-			}
+	}
+	if closeErr != nil {
+		return "", newName, ownership, fmt.Errorf("replacement %s (%s) started, but old session %s could not be closed: %w",
+			newName, targetAgent, src.name, closeErr)
+	}
+
+	clearSuperseded(src.conv)
+	if oldRole != nil && role.File(src.place, src.name) != role.File(newPlace, newName) {
+		if err := role.Remove(role.Dir(), src.place, src.name); err != nil {
+			warns = append(warns, "the role under the old agent was not removed: "+err.Error())
+		}
+	}
+	if oldChecklist != nil && checklist.FileFor(oldChecklistBinding) != checklist.FileFor(dstChecklistBinding) {
+		if err := checklist.Remove(checklist.Dir(), oldChecklistBinding); err != nil {
+			warns = append(warns, "the checklist under the old agent was not removed: "+err.Error())
 		}
 	}
 
@@ -272,6 +316,145 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 		detail += "; WARNING: " + w
 	}
 	return detail, newName, ownership, nil
+}
+
+func deliverCodexIntent(ctx context.Context, link *codex.Link, threadID, text string) error {
+	err := codex.ErrFirstMessage
+	for attempt := 0; attempt < convertIntentRetries; attempt++ {
+		if convertIntentBackoff > 0 {
+			timer := time.NewTimer(convertIntentBackoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+		_, err = link.Send(ctx, threadID, codex.Message{Text: text})
+		if err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+func supersededPath(conv string) string {
+	if conv == "" || filepath.Base(conv) != conv || conv == "." || conv == ".." {
+		return ""
+	}
+	return filepath.Join(stream.Dir(), "superseded", conv)
+}
+
+func markSuperseded(conv string) error {
+	p := supersededPath(conv)
+	if p == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(p, nil, 0o600)
+}
+
+func clearSuperseded(conv string) {
+	if p := supersededPath(conv); p != "" {
+		_ = os.Remove(p)
+	}
+}
+
+func isSuperseded(conv string) bool {
+	p := supersededPath(conv)
+	if p == "" {
+		return false
+	}
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// stopByConversation handles SessionClose and SessionKill naming a specific
+// conversation id across all agents, including superseded conversion sources
+// that name-based lookups skip in favor of their replacement.
+func (e *Executor) stopByConversation(ctx context.Context, req action.Request) (string, bool, error) {
+	conv := req.Conversation
+	if e.codex != nil {
+		if th, ok := e.codex.Thread(conv); ok {
+			if req.Target != "" && req.Target != th.Name &&
+				!slices.ContainsFunc(e.codex.Find(req.Target), func(t codex.Thread) bool { return t.ID == th.ID }) {
+				return "", true, fmt.Errorf("conversation %s runs in session %s, not %s", conv, th.Name, req.Target)
+			}
+			if req.Kind == action.SessionKill && !isSuperseded(th.ID) {
+				return "", true, codexRefusal(th.Name)
+			}
+			if req.Sleeping {
+				return "", true, fmt.Errorf("Codex threads do not sleep")
+			}
+			detail, err := e.codexClose(ctx, th)
+			return detail, true, err
+		}
+	}
+	for _, sum := range agy.List() {
+		if sum.SessionID != conv {
+			continue
+		}
+		if req.Target != "" && req.Target != sum.Name {
+			return "", true, fmt.Errorf("conversation %s runs in session %s, not %s", conv, sum.Name, req.Target)
+		}
+		if req.Kind == action.SessionKill {
+			detail, err := e.agyKill(ctx, sum)
+			return detail, true, err
+		}
+		detail, err := e.agyClose(ctx, sum, conv, req.Sleeping, req.Caller)
+		return detail, true, err
+	}
+	for _, ts := range allAgyTmuxSessions() {
+		if ts.SessionID != conv {
+			continue
+		}
+		if req.Target != "" && req.Target != ts.Name {
+			return "", true, fmt.Errorf("conversation %s runs in session %s, not %s", conv, ts.Name, req.Target)
+		}
+		if req.Kind == action.SessionKill {
+			detail, err := e.killAgyTmux(ctx, ts)
+			return detail, true, err
+		}
+		detail, err := e.agyTmuxClose(ctx, ts, conv, req.Sleeping)
+		return detail, true, err
+	}
+	if sessions, err := allLiveSessions(); err == nil {
+		for _, s := range sessions {
+			if s.SessionID != conv {
+				continue
+			}
+			if s.Kind == "bg" {
+				return "", true, backgroundReadOnly(s.Name)
+			}
+			if req.Target != "" && req.Target != s.Name {
+				return "", true, fmt.Errorf("conversation %s runs in session %s, not %s", conv, s.Name, req.Target)
+			}
+			proc, err := lookupAgentPID(s.PID, s.Name)
+			if err != nil {
+				return "", true, err
+			}
+			if req.Kind == action.SessionKill {
+				if proc.Home && !isSuperseded(s.SessionID) {
+					return "", true, fmt.Errorf(
+						"session %s runs in the home directory — it is the host's main session, and it is not closed from here",
+						proc.Session)
+				}
+				if onStream(s) && streamFrozen(s) {
+					_, _ = e.sessionSleep(ctx, s.Name, s.SessionID, false)
+				}
+				detail, err := e.killAgentProc(ctx, proc)
+				if err == nil {
+					clearSuperseded(s.SessionID)
+				}
+				return detail, true, err
+			}
+			detail, err := e.sessionCloseLive(ctx, s, proc, conv, req.Sleeping)
+			return detail, true, err
+		}
+	}
+	return "", false, nil
 }
 
 func forceLaunchTransport(raw json.RawMessage, transport string) (json.RawMessage, error) {
@@ -349,6 +532,9 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 			closeFunc: func(ctx context.Context) (string, error) {
 				return e.agyClose(ctx, held, held.SessionID, false, "convert")
 			},
+			killFunc: func(ctx context.Context) (string, error) {
+				return e.agyKill(ctx, held)
+			},
 		}, nil
 	}
 
@@ -385,6 +571,9 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 			owner:    owner,
 			closeFunc: func(ctx context.Context) (string, error) {
 				return e.closeAgyTmux(ctx, tmuxSess)
+			},
+			killFunc: func(ctx context.Context) (string, error) {
+				return e.killAgyTmux(ctx, tmuxSess)
 			},
 		}, nil
 	}
@@ -425,6 +614,12 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 		owner:    openerOf(proc.Agent),
 		closeFunc: func(ctx context.Context) (string, error) {
 			return e.closeClaudeSession(ctx, s, proc, !req.Anyway)
+		},
+		killFunc: func(ctx context.Context) (string, error) {
+			if onStream(s) && streamFrozen(s) {
+				_, _ = e.sessionSleep(ctx, s.Name, s.SessionID, false)
+			}
+			return e.killAgentProc(ctx, proc)
 		},
 	}, nil
 }

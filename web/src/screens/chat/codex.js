@@ -14,6 +14,7 @@ import { html } from "../../html.js";
 import { knows, whyNot } from "../../exec.js";
 import { Icon } from "../../ui/icons.js";
 import { useAction } from "../../actions/gate.js";
+import { closeParams } from "../../actions/registry.js";
 import { CODEX_CLOSE, CODEX_NOTE, CODEX_RESTART, CODEX_STOP, codexRestartWhy, noTurn } from "../../agent.js";
 import { Conversation } from "./conversation.js";
 import { useCatalog } from "./catalog.js";
@@ -171,7 +172,7 @@ export function CodexSections({ name, live, exec, snapshot, onDone, onLook }) {
                             onPress=${() => { onDone(); run("session.restart", name, {}); }} />
                 <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot} onDone=${onDone} />
                 <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${CODEX_CLOSE}
-                            onPress=${() => { onDone(); run("session.close", name, {}); }} />
+                            onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
             </ul>
         </section>
     `;

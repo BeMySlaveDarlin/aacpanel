@@ -206,7 +206,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			req.Conversation = req.Caller
 		}
 	}
-	if req.Kind == action.SessionClose {
+	if req.Kind == action.SessionClose || req.Kind == action.SessionKill {
 		name, conversation, err := s.closeTarget(body.Target, body.Params)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
