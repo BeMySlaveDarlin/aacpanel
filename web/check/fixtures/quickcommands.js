@@ -130,7 +130,9 @@ export async function quickCommands({ show, live, sent, messages }) {
         tap(sector("commands"));
         await until(() => document.querySelector(".sheet.on .cmdhead"), "Codex all commands");
         out.codex = document.querySelector(".sheet.on .cmdhead").textContent;
-        await closePie();
+        document.querySelector(".sheet.on .sheetclose").click();
+        await until(() => !document.querySelector(".sheet.on"), "the Codex commands to close");
+        await settled();
 
         // A session started outside the panel opens the ring with its name,
         // and every phrase says why it cannot go.
