@@ -25,7 +25,7 @@ import { useHold } from "../../ui/pie.js";
 import { alarmTime, bytes, fill, pct, tokens } from "../../format.js";
 import { useAction } from "../../actions/gate.js";
 import { knows, whyNot } from "../../exec.js";
-import { AGY_NOTE, CODEX_NOTE, agentKey, agentName, agyRestartWhy, codexRestartWhy, isAgy, isCodex, resumeParams, shownName } from "../../agent.js";
+import { AGY_NOTE, CODEX_NOTE, agentKey, agentName, agyRestartWhy, canCloseOutside, codexRestartWhy, isAgy, isCodex, resumeParams, shownName } from "../../agent.js";
 import { accountTone, sessionAccount, useAccountsOn } from "../../accounts.js";
 import { checklistOf } from "../chat/checklist.js";
 import { modelTitle } from "../chat/head.js";
@@ -347,7 +347,7 @@ export function SessionCard({ s, limits, wait, exec, profile = null, profiles = 
     // none either way, and at a desk keeps the menu of what it can do.
     const pie = useCardPie();
     const card = useRef(null);
-    const own = Boolean(pie) && !s.outside;
+    const own = Boolean(pie) && (!s.outside || canCloseOutside(s));
     const pies = !desk && own;
     const hold = useHold(card, pies ? (press) => pie.open({ name: s.session, profile, card: card.current, press }) : null);
     const onContextMenu = desk && own

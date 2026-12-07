@@ -197,7 +197,7 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 			}
 		}
 	}
-	if sessionTarget(req.Kind) {
+	if sessionTarget(req.Kind) && !(req.Kind == action.SessionClose && req.Agent == action.ResumeAgy) {
 		th, err := e.codexSession(req.Target)
 		if err != nil {
 			return "", err
@@ -235,6 +235,15 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 	case action.SessionResume:
 		return e.sessionResume(ctx, req)
 	case action.SessionClose:
+		if req.Agent == action.ResumeAgy {
+			if req.Caller != "" {
+				return "", fmt.Errorf("only a person from the panel can close an outside Gemini session")
+			}
+			if req.Sleeping {
+				return "", fmt.Errorf("outside Gemini sessions do not sleep")
+			}
+			return e.agyOutsideClose(ctx, req.Target, req.Conversation)
+		}
 		return e.sessionClose(ctx, req.Target, req.Conversation, req.Sleeping)
 	case action.SessionFreeze, action.SessionThaw:
 		return e.sessionSleep(ctx, req.Target, req.Conversation, req.Kind == action.SessionFreeze)

@@ -79,6 +79,32 @@ class AboutAProcess(unittest.TestCase):
             with self.subTest(request=request):
                 self.assertFalse(seen.answer({"ask": "cwd", **request})["ok"])
 
+    def test_agy_conversations_reads_presence_lock_and_checks_comm_and_start(self):
+        home = test_barrier.tmp_path()
+        self.addCleanup(shutil.rmtree, home)
+        presence = os.path.join(home, "antigravity-cli", "presence")
+        os.makedirs(presence)
+        lock = os.path.join(presence, f"{TALK}.lock")
+        open(lock, "w").close()
+
+        agy_dir = os.path.join(self.proc, "5151")
+        os.makedirs(os.path.join(agy_dir, "fd"))
+        with open(os.path.join(agy_dir, "stat"), "w") as f:
+            f.write("5151 (agy) S 1 " + " ".join(["0"] * 17) + " 888 0 0\n")
+        with open(os.path.join(agy_dir, "comm"), "w") as f:
+            f.write("agy\n")
+        with open(os.path.join(agy_dir, "cmdline"), "wb") as f:
+            f.write(f"agy\0--gemini_dir={home}\0".encode("utf-8"))
+        os.symlink(lock, os.path.join(agy_dir, "fd", "7"))
+
+        self.assertEqual(seen.answer({"ask": "agy_conversations", "pid": 5151, "start": "888"}),
+                         {"ok": True, "found": True, "values": [TALK]})
+        self.assertEqual(seen.answer({"ask": "agy_conversations", "pid": 5151, "start": "889"}),
+                         {"ok": True, "found": False, "values": []})
+        # A non-agy process returns no agy conversations even if queried.
+        self.assertEqual(seen.answer({"ask": "agy_conversations", "pid": 4242, "start": "777"}),
+                         {"ok": True, "found": False, "values": []})
+
 
 def user_line(text):
     return json.dumps({"type": "user", "message": {"role": "user",

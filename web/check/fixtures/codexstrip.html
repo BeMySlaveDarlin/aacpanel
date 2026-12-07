@@ -13,9 +13,12 @@
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { Chat } from "/src/screens/chat.js";
+import { CardPieHost } from "/src/screens/sessions/cardpie.js";
+import { SessionCard } from "/src/screens/sessions/sessioncard.js";
 import { GateHost } from "/src/actions/gate.js";
 import { setLiveSessions } from "/src/actions/registry.js";
 import { ToastHost } from "/src/ui/toasts.js";
+import { openPie, ring, sector, underPies } from "/check/fixtures/pie.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const at = new Date(Date.now() - 60000).toISOString();
@@ -54,7 +57,7 @@ let catalogAsked = 0;
 window.fetch = async (url, init) => {
     const u = String(url);
     if (u.startsWith("/api/chat?")) {
-        if (u.includes("session=gem")) {
+        if (u.includes("session=gem") || u.includes("session=agy-")) {
             return json({ items: agyItems, first: 1, last: agyItems.length, total: agyItems.length, moreBefore: false, state: agyState });
         }
         return json({ items, first: 1, last: 2, total: 2, moreBefore: false, state: null });
@@ -404,6 +407,72 @@ window.done = (async () => {
     sheet().querySelector(".mcpacts button").click();
     await until(() => sent.slice(n).some((s) => s.kind === "session.mcp"));
     agy.mcpSent = sent.slice(n).find((s) => s.kind === "session.mcp");
+
+    // Outside agy on phone: chat tools sheet has Close the session (and no
+    // other control), and phone card pie opens with Close alone.
+    const agyOutside = {
+        ...agyBase, session: "agy-99999999", sessionId: "99999999-9999-4999-8999-999999999999",
+        outside: true, transport: "",
+    };
+    const codexOutside = {
+        ...thread, session: "codex-000000e1", sessionId: "01a12600-0000-7000-8000-0000000000e1",
+        outside: true, transport: "",
+    };
+    render(null, root);
+    setLiveSessions([agyOutside, codexOutside]);
+    render(page(agyOutside, { sessions: [agyOutside, codexOutside], host: { home: "/home/u" }, profileMap: [] }), root);
+    if (!await until(() => root.querySelector(".pmore") && root.querySelector(".chatfeed .msg.ai"))) {
+        throw new Error("Outside AgyChat did not render on phone");
+    }
+    agy.outsideHasComposer = Boolean(root.querySelector(".composer"));
+    root.querySelector(".pmore").click();
+    if (!await until(() => sheet() && sheet().querySelector(".tools"))) {
+        throw new Error("Outside Agy tools sheet did not open");
+    }
+    agy.outsideToolLabels = Array.from(sheet().querySelectorAll(".toollabel")).map(text);
+    agy.outsideCloseNote = text(Array.from(sheet().querySelectorAll(".toolrow"))
+        .find((b) => text(b.querySelector(".toollabel")) === "Close the session")?.querySelector(".toolnote"));
+    n = sent.length;
+    Array.from(sheet().querySelectorAll(".toolrow"))
+        .find((b) => text(b.querySelector(".toollabel")) === "Close the session").click();
+    if (!await until(() => document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.danger'))) {
+        throw new Error("Outside Agy close confirmation did not open from phone tools");
+    }
+    const outGate = document.querySelector('.sheet.on[aria-label="action confirmation"]');
+    agy.outsideGateEffect = text(outGate.querySelector(".warnline"));
+    agy.outsideGateHarsher = Array.from(outGate.querySelectorAll("button.item")).map(text);
+    agy.outsideGateChoices = outGate.querySelectorAll(".choiceopt").length;
+    outGate.querySelector(".btnrow .btn.danger").click();
+    await until(() => sent.slice(n).some((s) => s.kind === "session.close") && !document.querySelector(".sheet.on"));
+    agy.outsideToolsCloseSent = sent.slice(n).find((s) => s.kind === "session.close");
+
+    // Phone session cards: outside agy opens CardPie with Close alone; outside codex has no pie.
+    render(null, root);
+    await underPies(0);
+    const phoneSnap = { sessions: [agyOutside, codexOutside], profileMap: [], limits: null };
+    setLiveSessions(phoneSnap.sessions);
+    render(h(ToastHost, null, h(GateHost, null, h(CardPieHost, { snapshot: phoneSnap, exec, wait: null }, html`
+        <div id="phone-cards">
+            <${SessionCard} s=${agyOutside} exec=${exec} onOpen=${() => {}} />
+            <${SessionCard} s=${codexOutside} exec=${exec} onOpen=${() => {}} />
+        </div>
+    `))), root);
+    if (!await until(() => root.querySelectorAll("#phone-cards .sc").length === 2)) {
+        throw new Error("Phone outside cards did not render");
+    }
+    const agyOutCard = root.querySelector('#phone-cards .sc[data-name="agy-99999999"]');
+    const codexOutCard = root.querySelector('#phone-cards .sc[data-name="codex-000000e1"]');
+    agy.outsideCodexHasPie = codexOutCard.classList.contains("scpie");
+    await openPie(agyOutCard);
+    agy.outsidePhoneCardPie = ring().map((it) => it.label);
+    n = sent.length;
+    sector("close").click();
+    if (!await until(() => document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.danger'))) {
+        throw new Error("Outside Agy close confirmation did not open from phone card pie");
+    }
+    document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.danger').click();
+    await until(() => sent.slice(n).some((s) => s.kind === "session.close") && !document.querySelector(".sheet.on"));
+    agy.outsidePhoneCardCloseSent = sent.slice(n).find((s) => s.kind === "session.close");
 
     out.agy = agy;
     return out;

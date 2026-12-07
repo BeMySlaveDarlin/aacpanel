@@ -6,7 +6,7 @@ import { Pie } from "../../ui/pie.js";
 import { useToast } from "../../ui/toasts.js";
 import { useAction } from "../../actions/gate.js";
 import { hostLabel } from "../../actions/registry.js";
-import { AGY_NOTE, CODEX_NOTE, isAgy, isCodex } from "../../agent.js";
+import { AGY_NOTE, CODEX_NOTE, canCloseOutside, isAgy, isCodex } from "../../agent.js";
 import { endsOf } from "../sessions/controls.js";
 import { outsideNote, placeOf } from "../sessions/kin.js";
 import { backgroundItems } from "./claudebg.js";
@@ -56,7 +56,7 @@ function SessionPie({ name, live, exec, snapshot, cwd, way, win, work, onWindow,
             (codex || agy) && end.stop,
             (codex || agy || live.home) && end.restart,
             !live.home && end.close,
-        ].filter(Boolean) : [])];
+        ].filter(Boolean) : canCloseOutside(live) ? [end.close] : [])];
     const place = live.transport === "bg" ? "Claude Code background session" : live.outside ? "Outside the panel"
         : codex ? "With codex" : agy ? "With Gemini"
         : live.transport === "stream" ? "On the stream" : `In tmux${win.kind === "open" ? " · a window shows it" : ""}`;

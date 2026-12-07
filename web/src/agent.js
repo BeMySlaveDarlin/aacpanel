@@ -34,6 +34,12 @@ export const AGY_NOTE = "a Gemini session: the panel writes to it, sets its mode
 export const AGY_CLOSE = "the turn at work breaks off and the panel closes the Gemini holder; "
     + "the conversation stays in the archive and can be resumed";
 
+// AGY_OUTSIDE_CLOSE says what closing a Gemini session started outside the
+// panel does: it ends that external process and leaves the conversation in
+// the archive.
+export const AGY_OUTSIDE_CLOSE = "ends the agy process started outside the panel; "
+    + "the conversation stays in the archive and can be resumed";
+
 export const AGY_RESTART = "Choose a fresh conversation in the same directory and under the same parent, "
     + "or reload this conversation. Preparation saves work before a fresh conversation gets its restart message.";
 
@@ -53,6 +59,12 @@ export function isCodex(s) {
 // isAgy reports whether a live session is a Gemini (agy) session.
 export function isAgy(s) {
     return Boolean(s) && s.agent === "agy";
+}
+
+// canCloseOutside reports whether a session started outside the panel offers
+// the single panel action to close its process.
+export function canCloseOutside(s) {
+    return Boolean(s && s.outside && isAgy(s));
 }
 
 // agentKey and agentName say who runs a live session: the key its word is

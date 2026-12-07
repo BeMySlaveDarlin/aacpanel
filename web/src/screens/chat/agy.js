@@ -10,7 +10,7 @@ import { html } from "../../html.js";
 import { knows, whyNot } from "../../exec.js";
 import { Icon } from "../../ui/icons.js";
 import { useAction } from "../../actions/gate.js";
-import { AGY_CLOSE, AGY_NOTE, AGY_RESTART, AGY_STOP, agyRestartWhy, noTurn } from "../../agent.js";
+import { AGY_CLOSE, AGY_NOTE, AGY_OUTSIDE_CLOSE, AGY_RESTART, AGY_STOP, agyRestartWhy, noTurn } from "../../agent.js";
 import { Conversation } from "./conversation.js";
 import { useCatalog } from "./catalog.js";
 import { AgyCommandsPane, AgySheets, AgyStrip, useAgyCommands, useAgyPick } from "./agypick.js";
@@ -123,6 +123,7 @@ export function AgySections({ name, live, exec, snapshot, cwd, onDone, onLook })
     const run = useAction();
     const lines = (keep = null) => html`<${SessionLines} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
                                                         cwd=${cwd} keep=${keep} onDone=${onDone} onLook=${onLook} />`;
+    const closeWhy = knows(exec, "session.close") ? "" : whyNot(exec, "session.close");
     if (live.outside) {
         return html`
             <section class="toolsec">
@@ -133,10 +134,15 @@ export function AgySections({ name, live, exec, snapshot, cwd, onDone, onLook })
                 <div class="cmdsechead"><span>Session</span></div>
                 <ul class="mcplist toollist">${lines(["id", "resume"])}</ul>
             </section>
+            <section class="toolsec toolend">
+                <ul class="mcplist toollist">
+                    <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_OUTSIDE_CLOSE}
+                                onPress=${() => { onDone(); run("session.close", name, {}); }} />
+                </ul>
+            </section>
         `;
     }
     const stopWhy = noTurn(live) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
-    const closeWhy = knows(exec, "session.close") ? "" : whyNot(exec, "session.close");
     const restartWhy = agyRestartWhy(live) || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
     return html`

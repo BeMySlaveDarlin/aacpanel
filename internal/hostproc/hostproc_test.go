@@ -189,3 +189,42 @@ func TestACollectorThatDoesNotAnswerLeavesTheReadingAsItWas(t *testing.T) {
 		t.Errorf("the journal did not say the collector is back:\n%s", out)
 	}
 }
+
+func TestAgyConversationsReadsDirectOrViaCollector(t *testing.T) {
+	const conv = "6b0a0f2c-3d1e-4a5b-8c7d-9e0f1a2b3c4d"
+	home := t.TempDir()
+	presence := filepath.Join(home, "antigravity-cli", "presence")
+	if err := os.MkdirAll(presence, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(presence, conv+".lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	process(t, root, 4244, "777", nil, "")
+	fdDir := filepath.Join(root, "4244", "fd")
+	if err := os.MkdirAll(fdDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(lock, filepath.Join(fdDir, "9")); err != nil {
+		t.Fatal(err)
+	}
+	if got := AgyConversations(root, 4244, home); !slices.Equal(got, []string{conv}) {
+		t.Errorf("direct AgyConversations = %v, want [%s]", got, conv)
+	}
+
+	confinedRoot := t.TempDir()
+	hostproctest.Confine(t, confinedRoot)
+	process(t, confinedRoot, 4245, "779", nil, "")
+	c := hostproctest.Start(t)
+	c.AgyConversations(4245, conv)
+	if got := AgyConversations(confinedRoot, 4245, home); !slices.Equal(got, []string{conv}) {
+		t.Errorf("confined AgyConversations = %v, want [%s]", got, conv)
+	}
+	want := []hostproctest.Ask{{Ask: "agy_conversations", PID: 4245, Start: "779"}}
+	if got := c.Asks(); !slices.Equal(got, want) {
+		t.Errorf("collector asks = %+v, want %+v", got, want)
+	}
+}

@@ -535,12 +535,29 @@ func TestAgyModelsRoutingAndGuardsPG(t *testing.T) {
 		}
 	}
 
-	// Outside agy refuses actions with 409 Conflict and never calls the executor.
+	// Outside agy accepts ONLY a human session.close from the panel (no caller,
+	// no self-close conversation, no prepare), forwarding its full conversation
+	// UUID and ResumeAgy so the executor verifies the process.
+	w = post(t, sc.srv, `{"kind":"session.close","target":"agy-44444444"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("human close on outside agy: %d %s", w.Code, w.Body.String())
+	}
+	gotClose := asked(t, sc.fake, action.SessionClose)
+	if gotClose.Target != "agy-44444444" || gotClose.Conversation != agyConvOutside || gotClose.Agent != action.ResumeAgy || gotClose.Caller != "" {
+		t.Fatalf("outside agy close request = %+v, want target=agy-44444444 conv=%s agent=agy", gotClose, agyConvOutside)
+	}
+
+	// Outside agy refuses every other action — including MCP child close
+	// (caller), MCP self-close (conversation), and prepared close — with 409
+	// Conflict and never calls the executor.
 	for _, body := range []string{
 		`{"kind":"session.send","target":"agy-44444444","params":{"text":"hi"}}`,
 		`{"kind":"session.stop","target":"agy-44444444"}`,
 		`{"kind":"session.set","target":"agy-44444444","params":{"mode":"plan"}}`,
-		`{"kind":"session.close","target":"agy-44444444"}`,
+		`{"kind":"session.restart","target":"agy-44444444"}`,
+		`{"kind":"session.close","target":"agy-44444444","params":{"caller":"` + agyConvPersonal + `"}}`,
+		`{"kind":"session.close","target":"","params":{"conversation":"` + agyConvOutside + `"}}`,
+		`{"kind":"session.close","target":"agy-44444444","params":{"prepare":true}}`,
 	} {
 		w := post(t, sc.srv, body)
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "outside the panel") {
@@ -548,6 +565,7 @@ func TestAgyModelsRoutingAndGuardsPG(t *testing.T) {
 		}
 	}
 	notAsked(t, sc.fake, action.SessionSend)
+	notAsked(t, sc.fake, action.SessionClose)
 
 	// switchPlan refuses agy (ACP-only for now).
 	if _, err := sc.srv.switchPlan(t.Context(), "work-gem"); err == nil || !strings.Contains(err.Error(), "Gemini") {

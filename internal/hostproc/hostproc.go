@@ -20,9 +20,11 @@
 package hostproc
 
 import (
+	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -134,6 +136,106 @@ func OpenFiles(root string, pid int) []string {
 	return out
 }
 
+var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// AgyConversations returns the conversation UUIDs held open by an agy process.
+// A reader confined to a user namespace asks the collector, which reads the
+// process's open file descriptors from the host namespace; otherwise it reads
+// /proc/<pid>/fd and falls back to pid-bearing presence lock files directly.
+func AgyConversations(root string, pid int, home string) []string {
+	if confined(root) {
+		if values, _, answered := askValues(root, pid, request{Ask: "agy_conversations"}); answered {
+			return values
+		}
+	}
+	if home == "" {
+		return nil
+	}
+	presence := filepath.Join(home, "antigravity-cli", "presence")
+	convs := filepath.Join(home, "antigravity-cli", "conversations")
+	presenceDirs := dirVariants(presence)
+	convDirs := dirVariants(convs)
+
+	var found []string
+	add := func(id string) {
+		if uuidRE.MatchString(id) && !slices.Contains(found, id) {
+			found = append(found, id)
+		}
+	}
+	for _, path := range OpenFiles(root, pid) {
+		folder, name := filepath.Split(path)
+		folder = strings.TrimRight(folder, string(filepath.Separator))
+		if folder == "" {
+			continue
+		}
+		folders := dirVariants(folder)
+		switch {
+		case strings.HasSuffix(name, ".lock") && intersects(folders, presenceDirs):
+			add(strings.TrimSuffix(name, ".lock"))
+		case strings.HasSuffix(name, ".db") && intersects(folders, convDirs):
+			add(strings.TrimSuffix(name, ".db"))
+		}
+	}
+	if len(found) > 0 {
+		slices.Sort(found)
+		return found
+	}
+	entries, err := os.ReadDir(presence)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".lock") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".lock")
+		if uuidRE.MatchString(id) && lockHasPID(filepath.Join(presence, name), pid) {
+			add(id)
+		}
+	}
+	slices.Sort(found)
+	return found
+}
+
+func dirVariants(dir string) []string {
+	clean := filepath.Clean(dir)
+	if real, err := filepath.EvalSymlinks(clean); err == nil && real != clean {
+		return []string{clean, real}
+	}
+	return []string{clean}
+}
+
+func intersects(a, b []string) bool {
+	for _, x := range a {
+		if slices.Contains(b, x) {
+			return true
+		}
+	}
+	return false
+}
+
+func lockHasPID(path string, pid int) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	if len(raw) > 1024 {
+		raw = raw[:1024]
+	}
+	s := strings.TrimSpace(string(raw))
+	if s == "" {
+		return false
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		return n == pid
+	}
+	var obj struct {
+		PID int `json:"pid"`
+	}
+	return json.Unmarshal([]byte(s), &obj) == nil && obj.PID == pid
+}
+
 // confined tells whether the reader runs in a user namespace below the first
 // one, where the whole range of ids maps onto itself.
 func confined(root string) bool {
@@ -154,9 +256,35 @@ type request struct {
 }
 
 type reply struct {
-	OK    bool   `json:"ok"`
-	Value string `json:"value"`
-	Error string `json:"error"`
+	OK     bool     `json:"ok"`
+	Value  string   `json:"value"`
+	Values []string `json:"values"`
+	Error  string   `json:"error"`
+}
+
+func askValues(root string, pid int, req request) (values []string, read, answered bool) {
+	start, alive := procStart(root, pid)
+	if !alive {
+		return nil, false, true
+	}
+	req.PID, req.Start = pid, start
+	socket := seen.Socket()
+	var got reply
+	if err := seen.Ask(socket, askTimeout, req, &got); err != nil {
+		if !unanswered.Swap(true) {
+			log.Printf("the collector does not answer on %s (%v): the environment and the working directory "+
+				"of processes outside this namespace go unread until it does", socket, err)
+		}
+		return nil, false, false
+	}
+	if unanswered.Swap(false) {
+		log.Printf("the collector answers on %s again", socket)
+	}
+	if !got.OK {
+		log.Printf("the collector would not read %s of process %d: %s", req.Ask, pid, got.Error)
+		return nil, false, true
+	}
+	return got.Values, true, true
 }
 
 // ask puts a question about a process to the collector. answered is whether

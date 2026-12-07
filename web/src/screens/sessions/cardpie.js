@@ -21,7 +21,7 @@ import { Sheet } from "../../ui/sheet.js";
 import { useToast } from "../../ui/toasts.js";
 import { useAction } from "../../actions/gate.js";
 import { whyNot } from "../../exec.js";
-import { isAgy, isCodex, shownName } from "../../agent.js";
+import { canCloseOutside, isAgy, isCodex, shownName } from "../../agent.js";
 import { LOOK_NAMES } from "../chat/look.js";
 import { IntentSheet } from "../chat/intent.js";
 import { ParentSheet } from "../chat/parent.js";
@@ -117,6 +117,10 @@ export function CardPieHost({ snapshot, exec, wait, onTerm, children }) {
                             snapshot=${snapshot} exec=${exec} wait=${wait} onTerm=${onTerm} onClose=${close}
                             onSheet=${(kind) => setSheet({ kind, name: s.session, profile: pie.profile })} />
             `}
+            ${pie && s && canCloseOutside(s) && html`
+                <${OutsideCardPie} key=${pie.key} s=${s} card=${pie.card} press=${pie.press} spot=${pie.spot}
+                                   exec=${exec} wait=${wait} onClose=${close} />
+            `}
             ${shown && html`
                 <${Sheet} open tall=${Boolean(shown.tall)} onClose=${closeSheet} label=${shown.label}>${shown.node}<//>
             `}
@@ -184,4 +188,15 @@ function CardPie({ s, profile, card, press, spot, snapshot, exec, wait, onTerm, 
         ? { ...item, off: "sleeping", items: item.items?.map((sub) => ({ ...sub, off: "sleeping" })) } : item) : first;
     return html`<${Pie} label=${`session ${shownName(s)}`} name=${shownName(s)} items=${items} lift=${card} press=${press}
                         spot=${spot} focusFirst=${!press && !spot} crown=${pause.crown} bar=${pause.bar} layer=${pause.layer} onClose=${onClose} />`;
+}
+
+// OutsideCardPie is the single-action pie for a Gemini session started outside
+// the panel: only Close stands in its usual top slot, with no host queries.
+function OutsideCardPie({ s, card, press, spot, exec, wait, onClose }) {
+    const run = useAction();
+    const ends = endsOf({ s, exec, pin: {}, busy: Boolean(busyOf(s, wait) || s.restarting) });
+    const end = sessionEndSectors({ name: s.session, live: s, exec, run, ends });
+    const items = [{ ...end.close, tap: true }, null, null, null, null, null];
+    return html`<${Pie} label=${`session ${shownName(s)}`} name=${shownName(s)} items=${items} lift=${card} press=${press}
+                        spot=${spot} focusFirst=${!press && !spot} onClose=${onClose} />`;
 }

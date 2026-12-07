@@ -635,11 +635,14 @@ func (r Request) Validate() error {
 		return badRequest("resuming a session without a conversation id")
 	}
 	if r.Agent != "" {
-		if r.Kind != SessionResume && r.Kind != SessionRestart {
+		if r.Kind != SessionResume && r.Kind != SessionRestart && !(r.Kind == SessionClose && r.Agent == ResumeAgy) {
 			return badRequest("action %s names no agent", r.Kind)
 		}
 		if r.Agent != ResumeCodex && r.Agent != ResumeAgy {
 			return badRequest("a resume goes on with a conversation of claude, %s or %s, not of %q", ResumeCodex, ResumeAgy, r.Agent)
+		}
+		if r.Kind == SessionClose && (!safeUUID(r.Conversation) || r.Caller != "" || r.Sleeping || r.Contour != "") {
+			return badRequest("closing an outside Gemini session needs its conversation uuid and no caller, sleep or contour")
 		}
 		if r.Kind == SessionResume && r.Agent == ResumeCodex {
 			if r.Contour == "" || !safeID(r.Contour) {

@@ -1,6 +1,6 @@
 // Registry of state-changing actions: what to tell the person before it happens.
 
-import { AGY_RESTART, CODEX_RESTART, agentName, isAgy, isCodex } from "../agent.js";
+import { AGY_RESTART, CODEX_RESTART, agentName, canCloseOutside, isAgy, isCodex } from "../agent.js";
 import { stopsOf } from "../screens/chat/head.js";
 import { openedBy } from "../screens/sessions/kin.js";
 
@@ -57,6 +57,12 @@ function codexTarget(target) {
 // session.
 function agyTarget(target) {
     return isAgy(liveSessions.find((s) => s.session === target));
+}
+
+// agyOutsideTarget reports whether the live session an action names is a
+// Gemini session started outside the panel.
+function agyOutsideTarget(target) {
+    return canCloseOutside(liveSessions.find((s) => s.session === target));
 }
 
 // parentOf names the session the live session an action names stands under.
@@ -544,6 +550,9 @@ export const ACTIONS = {
                 + "once no client is left, and codex resume brings it back. A codex started in tmux closes "
                 + "with its tmux session."
             : closeChoice(target) ? "Choose whether the session saves its work before closing. The transcript stays in the archive."
+            : agyOutsideTarget(target)
+                ? "Sends SIGTERM to the agy process started outside the panel and waits for it to exit; "
+                    + "the conversation stays in the archive and can be resumed."
             : agyTarget(target)
                 ? "The turn Gemini is running breaks off and the panel closes its holder: the conversation stays in the archive and can be resumed."
                 : "We wait up to 15 seconds for the agent to finish writing the transcript."),

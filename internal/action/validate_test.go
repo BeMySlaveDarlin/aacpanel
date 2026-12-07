@@ -1107,6 +1107,10 @@ func TestAgyProtocolValidation(t *testing.T) {
 			ID: "1", Kind: SessionRestart, Target: "site",
 			Agent: ResumeAgy, Resume: uuid,
 		},
+		"close outside agy": {
+			ID: "1", Kind: SessionClose, Target: "agy-11111111",
+			Agent: ResumeAgy, Conversation: uuid,
+		},
 		"set gemini model and effort": {
 			ID: "1", Kind: SessionSet, Target: "site",
 			Setting: &Setting{Model: "gemini-4-neon", Effort: "low"},
@@ -1140,6 +1144,25 @@ func TestAgyProtocolValidation(t *testing.T) {
 				Launch:  []byte(`{"agent":"agy"}`),
 				Account: &AccountRef{Contour: "work", Agent: "claude", Name: "one"},
 			},
+		},
+		"close outside agy without conversation": {
+			ID: "1", Kind: SessionClose, Target: "agy-11111111", Agent: ResumeAgy,
+		},
+		"close outside agy with caller": {
+			ID: "1", Kind: SessionClose, Target: "agy-11111111",
+			Agent: ResumeAgy, Conversation: uuid, Caller: uuid,
+		},
+		"close outside agy sleeping": {
+			ID: "1", Kind: SessionClose, Target: "agy-11111111",
+			Agent: ResumeAgy, Conversation: uuid, Sleeping: true,
+		},
+		"close outside agy with contour": {
+			ID: "1", Kind: SessionClose, Target: "agy-11111111",
+			Agent: ResumeAgy, Conversation: uuid, Contour: "work",
+		},
+		"close outside codex rejected": {
+			ID: "1", Kind: SessionClose, Target: "codex-11111111",
+			Agent: ResumeCodex, Conversation: uuid,
 		},
 	}
 	for name, r := range bad {

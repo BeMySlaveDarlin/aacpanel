@@ -228,7 +228,7 @@ def locate(session):
 
 
 def about_process(request):
-    """Returns a variable or the working directory of the process the request names by its pid and start.
+    """Returns a variable, working directory or agy conversations of the process the request names by its pid and start.
 
     The start is checked after the reading: a pid another process took
     meanwhile is not read for the one named.
@@ -239,7 +239,18 @@ def about_process(request):
     start = request.get("start")
     if not isinstance(start, str) or not start:
         return {"ok": False, "error": "the start of the process is not named"}
-    if request.get("ask") == "environ":
+    ask = request.get("ask")
+    if ask == "agy_conversations":
+        convs = []
+        if ctx._comm(pid) == ctx.AGY:
+            args = ctx.proc_args(pid)[1:]
+            if ctx._agy_subcommand(args) not in ctx.AGY_HELPERS:
+                home = ctx._agy_dir_arg(args, ctx.proc_cwd(pid))
+                convs = ctx._agy_conversations(pid, home)
+        if ctx.proc_start(pid) != start:
+            return {"ok": True, "found": False, "values": []}
+        return {"ok": True, "found": bool(convs), "values": convs}
+    if ask == "environ":
         name = request.get("name")
         if name not in PROCESS_VARS:
             return {"ok": False, "error": f"{name!r} is not a variable the collector reads"}
@@ -253,7 +264,7 @@ def about_process(request):
 
 def answer(request):
     """Returns the reply to one request: the fact and nothing but the fact."""
-    if request.get("ask") in ("environ", "cwd"):
+    if request.get("ask") in ("environ", "cwd", "agy_conversations"):
         return about_process(request)
     if "wake" in request:
         if request != {"wake": "sessions"}:

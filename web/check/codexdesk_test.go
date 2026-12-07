@@ -79,18 +79,29 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 				Target string         `json:"target"`
 				Params map[string]any `json:"params"`
 			} `json:"compactSent"`
-			SessionPie []string `json:"sessionPie"`
+			SessionPie        []string `json:"sessionPie"`
+			OutsideSessionPie []string `json:"outsideSessionPie"`
 		} `json:"agyDesk"`
 		AgyCards struct {
-			Live           cardInfo `json:"live"`
-			Sleep          cardInfo `json:"sleep"`
-			Ask            cardInfo `json:"ask"`
-			Perm           cardInfo `json:"perm"`
-			Outside        cardInfo `json:"outside"`
-			Pie            []string `json:"pie"`
-			CloseEffect    string   `json:"closeEffect"`
-			CloseHarsher   []string `json:"closeHarsher"`
-			ForbiddenAsked []string `json:"forbiddenAsked"`
+			Live                cardInfo `json:"live"`
+			Sleep               cardInfo `json:"sleep"`
+			Ask                 cardInfo `json:"ask"`
+			Perm                cardInfo `json:"perm"`
+			Outside             cardInfo `json:"outside"`
+			Pie                 []string `json:"pie"`
+			CloseEffect         string   `json:"closeEffect"`
+			CloseHarsher        []string `json:"closeHarsher"`
+			OutsidePie          []string `json:"outsidePie"`
+			OutsideCloseEffect  string   `json:"outsideCloseEffect"`
+			OutsideCloseHarsher []string `json:"outsideCloseHarsher"`
+			OutsideCloseSent    *struct {
+				Kind   string         `json:"kind"`
+				Target string         `json:"target"`
+				Params map[string]any `json:"params"`
+			} `json:"outsideCloseSent"`
+			OutsideCodexPie  bool     `json:"outsideCodexPie"`
+			OutsideCodexMenu []string `json:"outsideCodexMenu"`
+			ForbiddenAsked   []string `json:"forbiddenAsked"`
 		} `json:"agyCards"`
 	}
 	runWideFixture(t, "codexdesk.html", &got)
@@ -168,6 +179,9 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 			t.Errorf("Agy desktop SessionPie leaked %q in %v", banned, ad.SessionPie)
 		}
 	}
+	if want := "Copy the session ID|Copy the resume command|Close the session"; strings.Join(ad.OutsideSessionPie, "|") != want {
+		t.Errorf("Outside Agy desktop SessionPie = %v, want %s", ad.OutsideSessionPie, want)
+	}
 
 	ac := got.AgyCards
 	if ac.Live.Agent != "Gemini" || ac.Live.AgentKey != "agy" || ac.Live.Mode != "Edits" || ac.Live.Place != "stream" {
@@ -190,6 +204,18 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 	}
 	if !strings.Contains(ac.CloseEffect, "Gemini") || len(ac.CloseHarsher) != 0 {
 		t.Errorf("Agy close confirmation: effect=%q harsher=%v (must have no kill escalation)", ac.CloseEffect, ac.CloseHarsher)
+	}
+	if strings.Join(ac.OutsidePie, "|") != "Close the session" {
+		t.Errorf("Outside Agy desktop card pie = %v, want only [Close the session]", ac.OutsidePie)
+	}
+	if !strings.Contains(ac.OutsideCloseEffect, "outside the panel") || !strings.Contains(ac.OutsideCloseEffect, "archive") || len(ac.OutsideCloseHarsher) != 0 {
+		t.Errorf("Outside Agy desktop close gate: effect=%q harsher=%v", ac.OutsideCloseEffect, ac.OutsideCloseHarsher)
+	}
+	if ac.OutsideCloseSent == nil || ac.OutsideCloseSent.Kind != "session.close" || ac.OutsideCloseSent.Target != "agy-88888888" {
+		t.Errorf("Outside Agy desktop card close sent %+v", ac.OutsideCloseSent)
+	}
+	if ac.OutsideCodexPie || strings.Contains(strings.Join(ac.OutsideCodexMenu, "|"), "Close") {
+		t.Errorf("Outside Codex desktop card leaked close/pie: pie=%v menu=%v", ac.OutsideCodexPie, ac.OutsideCodexMenu)
 	}
 	if len(ac.ForbiddenAsked) != 0 {
 		t.Errorf("Agy desktop UI probed Claude-only endpoints: %v", ac.ForbiddenAsked)

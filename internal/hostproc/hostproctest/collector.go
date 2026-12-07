@@ -40,6 +40,7 @@ type Collector struct {
 	mu      sync.Mutex
 	env     map[int]map[string]string
 	cwd     map[int]string
+	agyConv map[int][]string
 	refused map[string]bool
 	asks    []Ask
 }
@@ -64,7 +65,12 @@ func Start(t *testing.T) *Collector {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	c := &Collector{env: map[int]map[string]string{}, cwd: map[int]string{}, refused: map[string]bool{}}
+	c := &Collector{
+		env:     map[int]map[string]string{},
+		cwd:     map[int]string{},
+		agyConv: map[int][]string{},
+		refused: map[string]bool{},
+	}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -94,6 +100,13 @@ func (c *Collector) Cwd(pid int, dir string) {
 	c.cwd[pid] = dir
 }
 
+// AgyConversations tells the collector which conversation UUIDs an agy process holds.
+func (c *Collector) AgyConversations(pid int, convs ...string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.agyConv[pid] = append([]string(nil), convs...)
+}
+
 // Refuse has the collector refuse to read a variable, as one that does not
 // know the question does.
 func (c *Collector) Refuse(name string) {
@@ -117,6 +130,12 @@ func (c *Collector) answer(conn net.Conn) {
 	}
 	c.mu.Lock()
 	c.asks = append(c.asks, q)
+	if q.Ask == "agy_conversations" {
+		vals := append([]string(nil), c.agyConv[q.PID]...)
+		c.mu.Unlock()
+		_ = json.NewEncoder(conn).Encode(map[string]any{"ok": true, "found": len(vals) > 0, "values": vals})
+		return
+	}
 	value := c.cwd[q.PID]
 	if q.Ask == "environ" {
 		value = c.env[q.PID][q.Name]

@@ -11,7 +11,7 @@ import { useAction } from "../actions/gate.js";
 import { hostLabel } from "../actions/registry.js";
 import { useToast } from "../ui/toasts.js";
 import { MenuItem, MenuList, useMenuLayer, useMenuSheet } from "../ui/menu.js";
-import { AGY_CLOSE, AGY_RESTART, CODEX_CLOSE, CODEX_RESTART, agyRestartWhy, codexRestartWhy, isAgy, isCodex, noTurn, shownName } from "../agent.js";
+import { AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESTART, CODEX_CLOSE, CODEX_RESTART, agyRestartWhy, canCloseOutside, codexRestartWhy, isAgy, isCodex, noTurn, shownName } from "../agent.js";
 import { agyResumeOf, codexResumeOf, copyId, copyResume, DETACH, detach, detachWhy, renameWhy, resumeOf } from "../screens/chat/sessiontools.js";
 import { LOOK_NAMES } from "../screens/chat/look.js";
 import { RenameSheet, takenNames } from "../screens/chat/rename.js";
@@ -111,11 +111,15 @@ function pinItem(s, snapshot, exec, run, wait) {
                             onPick=${() => run("session.pin", pin.root.session, { on: !pin.on })} />`;
 }
 
-function OutsideMenu({ s, onOpen, snapshot }) {
+function OutsideMenu({ s, exec, onOpen, snapshot, closing, restarting }) {
+    const run = useAction();
     const toast = useToast();
+    const { closeWhy } = endsOf(exec, closing, restarting);
     return html`<${MenuList} groups=${[
         [html`<${MenuItem} key="open" label="Open" onPick=${onOpen} />`],
         copies(s, toast, snapshot),
+        canCloseOutside(s) ? [html`<${MenuItem} key="close" label="Close the session" off=${closeWhy} tip=${AGY_OUTSIDE_CLOSE}
+                                               onPick=${() => run("session.close", s.session, {})} />`] : [],
     ]} />`;
 }
 

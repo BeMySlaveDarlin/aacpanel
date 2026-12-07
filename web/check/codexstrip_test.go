@@ -74,40 +74,50 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 		Targets      []string         `json:"targets"`
 		CustomOpened bool             `json:"customOpened"`
 		Agy          struct {
-			AskedModelsBefore int              `json:"askedModelsBefore"`
-			Band              []string         `json:"band"`
-			InitialThink      string           `json:"initialThink"`
-			InitialPerm       string           `json:"initialPerm"`
-			Mind              string           `json:"mind"`
-			Note              string           `json:"note"`
-			Checklist         string           `json:"checklist"`
-			RailLabels        []string         `json:"railLabels"`
-			ThinkInitial      agyThink         `json:"thinkInitial"`
-			EffortSent        []map[string]any `json:"effortSent"`
-			OrchSent          []map[string]any `json:"orchSent"`
-			ThinkOrch         agyThink         `json:"thinkOrch"`
-			ChipOrch          string           `json:"chipOrch"`
-			ThinkBack         agyThink         `json:"thinkBack"`
-			Modes             []row            `json:"modes"`
-			ModeSent          []map[string]any `json:"modeSent"`
-			PermAfter         string           `json:"permAfter"`
-			Commands          []string         `json:"commands"`
-			InsertedGoal      string           `json:"insertedGoal"`
-			SlashHints        []string         `json:"slashHints"`
-			BangLabel         string           `json:"bangLabel"`
-			CompactSent       *actionSent      `json:"compactSent"`
-			PermitTool        string           `json:"permitTool"`
-			PermitAction      string           `json:"permitAction"`
-			PermitOptions     []string         `json:"permitOptions"`
-			PermitSent        *actionSent      `json:"permitSent"`
-			AskSent           *actionSent      `json:"askSent"`
-			QueueButtons      []string         `json:"queueButtons"`
-			UnqueueSent       *actionSent      `json:"unqueueSent"`
-			ToolLabels        []string         `json:"toolLabels"`
-			ToolResumeNote    string           `json:"toolResumeNote"`
-			McpHasDiscover    bool             `json:"mcpHasDiscover"`
-			McpButtons        []string         `json:"mcpButtons"`
-			McpSent           *actionSent      `json:"mcpSent"`
+			AskedModelsBefore         int              `json:"askedModelsBefore"`
+			Band                      []string         `json:"band"`
+			InitialThink              string           `json:"initialThink"`
+			InitialPerm               string           `json:"initialPerm"`
+			Mind                      string           `json:"mind"`
+			Note                      string           `json:"note"`
+			Checklist                 string           `json:"checklist"`
+			RailLabels                []string         `json:"railLabels"`
+			ThinkInitial              agyThink         `json:"thinkInitial"`
+			EffortSent                []map[string]any `json:"effortSent"`
+			OrchSent                  []map[string]any `json:"orchSent"`
+			ThinkOrch                 agyThink         `json:"thinkOrch"`
+			ChipOrch                  string           `json:"chipOrch"`
+			ThinkBack                 agyThink         `json:"thinkBack"`
+			Modes                     []row            `json:"modes"`
+			ModeSent                  []map[string]any `json:"modeSent"`
+			PermAfter                 string           `json:"permAfter"`
+			Commands                  []string         `json:"commands"`
+			InsertedGoal              string           `json:"insertedGoal"`
+			SlashHints                []string         `json:"slashHints"`
+			BangLabel                 string           `json:"bangLabel"`
+			CompactSent               *actionSent      `json:"compactSent"`
+			PermitTool                string           `json:"permitTool"`
+			PermitAction              string           `json:"permitAction"`
+			PermitOptions             []string         `json:"permitOptions"`
+			PermitSent                *actionSent      `json:"permitSent"`
+			AskSent                   *actionSent      `json:"askSent"`
+			QueueButtons              []string         `json:"queueButtons"`
+			UnqueueSent               *actionSent      `json:"unqueueSent"`
+			ToolLabels                []string         `json:"toolLabels"`
+			ToolResumeNote            string           `json:"toolResumeNote"`
+			McpHasDiscover            bool             `json:"mcpHasDiscover"`
+			McpButtons                []string         `json:"mcpButtons"`
+			McpSent                   *actionSent      `json:"mcpSent"`
+			OutsideHasComposer        bool             `json:"outsideHasComposer"`
+			OutsideToolLabels         []string         `json:"outsideToolLabels"`
+			OutsideCloseNote          string           `json:"outsideCloseNote"`
+			OutsideGateEffect         string           `json:"outsideGateEffect"`
+			OutsideGateHarsher        []string         `json:"outsideGateHarsher"`
+			OutsideGateChoices        int              `json:"outsideGateChoices"`
+			OutsideToolsCloseSent     *actionSent      `json:"outsideToolsCloseSent"`
+			OutsideCodexHasPie        bool             `json:"outsideCodexHasPie"`
+			OutsidePhoneCardPie       []string         `json:"outsidePhoneCardPie"`
+			OutsidePhoneCardCloseSent *actionSent      `json:"outsidePhoneCardCloseSent"`
 		} `json:"agy"`
 	}
 	runFixture(t, "codexstrip.html", &got)
@@ -272,5 +282,30 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 	if a.McpHasDiscover || strings.Join(a.McpButtons, ",") != "Reconnect" ||
 		a.McpSent == nil || a.McpSent.Params["server"] != "aacpanel" || a.McpSent.Params["do"] != "reconnect" {
 		t.Errorf("Agy MCP sheet: discover=%v buttons=%v sent=%+v", a.McpHasDiscover, a.McpButtons, a.McpSent)
+	}
+	if a.OutsideHasComposer {
+		t.Error("Outside AgyChat on phone rendered a composer")
+	}
+	if want := "Find in the conversation|Outside the panel|Copy the session ID|Copy the resume command|Close the session"; strings.Join(a.OutsideToolLabels, "|") != want {
+		t.Errorf("Outside Agy phone tools = %v, want %s", a.OutsideToolLabels, want)
+	}
+	if !strings.Contains(a.OutsideCloseNote, "outside the panel") || !strings.Contains(a.OutsideCloseNote, "archive") {
+		t.Errorf("Outside Agy close note = %q", a.OutsideCloseNote)
+	}
+	if !strings.Contains(a.OutsideGateEffect, "outside the panel") || !strings.Contains(a.OutsideGateEffect, "archive") ||
+		len(a.OutsideGateHarsher) != 0 || a.OutsideGateChoices != 0 {
+		t.Errorf("Outside Agy close gate: effect=%q harsher=%v choices=%d", a.OutsideGateEffect, a.OutsideGateHarsher, a.OutsideGateChoices)
+	}
+	if a.OutsideToolsCloseSent == nil || a.OutsideToolsCloseSent.Kind != "session.close" || a.OutsideToolsCloseSent.Target != "agy-99999999" {
+		t.Errorf("Outside Agy phone tools close sent %+v", a.OutsideToolsCloseSent)
+	}
+	if a.OutsideCodexHasPie {
+		t.Error("Outside Codex card on phone unexpectedly enabled CardPie")
+	}
+	if strings.Join(a.OutsidePhoneCardPie, "|") != "Close the session" {
+		t.Errorf("Outside Agy phone card pie = %v, want only [Close the session]", a.OutsidePhoneCardPie)
+	}
+	if a.OutsidePhoneCardCloseSent == nil || a.OutsidePhoneCardCloseSent.Kind != "session.close" || a.OutsidePhoneCardCloseSent.Target != "agy-99999999" {
+		t.Errorf("Outside Agy phone card close sent %+v", a.OutsidePhoneCardCloseSent)
 	}
 }

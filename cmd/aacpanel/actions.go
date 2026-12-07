@@ -216,9 +216,20 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			req.Conversation = req.Caller
 		}
 	}
-	if why := s.agentOutOfReach(req.Target); why != "" && !req.Sleeping {
-		http.Error(w, why, http.StatusConflict)
-		return
+	outsideAgy := false
+	if req.Kind == action.SessionClose && req.Caller == "" && req.Conversation == "" && !req.Sleeping && body.Params["prepare"] == nil && s.host != nil {
+		if live, ok := s.host.LiveSession(req.Target); ok && live.Outside && live.Agent == schema.AgentAgy && live.SessionID != "" {
+			req.Target, body.Target = live.Name, live.Name
+			req.Conversation = live.SessionID
+			req.Agent = action.ResumeAgy
+			outsideAgy = true
+		}
+	}
+	if !outsideAgy {
+		if why := s.agentOutOfReach(req.Target); why != "" && !req.Sleeping {
+			http.Error(w, why, http.StatusConflict)
+			return
+		}
 	}
 
 	var origin resumeOrigin
@@ -293,6 +304,9 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	}
 
 	params := body.Params
+	if outsideAgy {
+		params = map[string]any{"conversation": req.Conversation, "outside": true}
+	}
 	if codexResume {
 		params = map[string]any{"agent": req.Agent, "contour": req.Contour, "session": req.Resume}
 		if req.Parent != "" {
