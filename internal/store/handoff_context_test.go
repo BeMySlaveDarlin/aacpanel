@@ -81,7 +81,7 @@ func TestPendingSaveReasonPG(t *testing.T) {
 		t.Fatalf("no active cycle: got %q, %v; want %q", got, err, taskreg.ReasonOwn)
 	}
 
-	for i, finish := range []string{PrepareRestart, PrepareReset, PrepareClose, PrepareFinalize} {
+	for i, finish := range []string{PrepareRestart, PrepareReset, PrepareClose, PrepareFinalize, "convert"} {
 		id := conv[:len(conv)-1] + string(rune('1'+i))
 		if err := s.KeepRestartCycle(t.Context(), RestartCycle{
 			Conversation: id, Session: "worker", CommandAt: now, Manual: true, Finish: finish, Done: false,
