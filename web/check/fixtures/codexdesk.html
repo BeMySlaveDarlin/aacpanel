@@ -40,6 +40,8 @@ const agyModels = [
 const agyCommands = [
     { name: "compact", description: "Compact the context" },
     { name: "goal", description: "Work towards a goal" },
+    // Past the ninth row a command has no key of its own.
+    ...Array.from({ length: 8 }, (_, i) => ({ name: `skill-${String(i + 3).padStart(2, "0")}`, description: "A skill" })),
 ];
 const sent = [];
 const askedUrls = [];
@@ -263,10 +265,14 @@ window.done = (async () => {
     agyDesk.permWord = said(chip("perm"));
 
     chip("commands").click();
-    if (!await until(() => menu() && menu().querySelectorAll(".pkrow").length === 2)) {
+    if (!await until(() => menu() && menu().querySelectorAll(".pkrow").length === agyCommands.length)) {
         throw new Error("Agy desktop commands menu did not open");
     }
-    agyDesk.commands = Array.from(menu().querySelectorAll(".pkrow")).map((r) => `${text(r.querySelector(".pknum"))} ${text(r.querySelector(".pkname"))}`);
+    // What a row reads beside its name and description is its number key, in
+    // whatever node it is drawn.
+    const beside = (r) => Array.from(r.childNodes).filter((n) => !n.classList || !n.classList.contains("pkbody"))
+        .map((n) => n.textContent).join("").trim();
+    agyDesk.commands = Array.from(menu().querySelectorAll(".pkrow")).map((r) => `${beside(r)} ${text(r.querySelector(".pkname"))}`);
     await settled();
     n = sent.length;
     key("1");

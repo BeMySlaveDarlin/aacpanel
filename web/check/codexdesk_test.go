@@ -176,7 +176,9 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 		!reflect.DeepEqual(ad.ModeSent, []map[string]any{{"mode": "auto"}}) || ad.PermWord != "Auto" {
 		t.Errorf("Agy desktop mode menu: rows=%v sent=%v word=%q", ad.Modes, ad.ModeSent, ad.PermWord)
 	}
-	if strings.Join(ad.Commands, "|") != "1 /compact|2 /goal" ||
+	// The tenth command has no number key, and its row shows none.
+	if strings.Join(ad.Commands, "|") != "1 /compact|2 /goal|3 /skill-03|4 /skill-04|5 /skill-05|6 /skill-06|"+
+		"7 /skill-07|8 /skill-08|9 /skill-09| /skill-10" ||
 		ad.CompactSent == nil || ad.CompactSent.Target != "gem-desk" || ad.CompactSent.Params["command"] != "compact" {
 		t.Errorf("Agy desktop commands menu: rows=%v sent=%+v", ad.Commands, ad.CompactSent)
 	}

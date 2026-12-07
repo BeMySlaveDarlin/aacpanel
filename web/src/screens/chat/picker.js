@@ -233,7 +233,7 @@ export function PickRow({ on, icon, tone, name, desc, onPick, disabled, number }
                 ${desc && html`<span class="pkdesc">${desc}</span>`}
             </span>
             ${on && html`<span class="pkcheck">${Icon.check()}</span>`}
-            ${number && html`<span class="pknum">${number}</span>`}
+            ${number > 0 && html`<span class="pknum">${number}</span>`}
         </button>
     `;
 }
