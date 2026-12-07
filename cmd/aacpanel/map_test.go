@@ -645,3 +645,103 @@ func TestTheMapCarriesTheCodexHomeTheCollectorFoundPG(t *testing.T) {
 		t.Errorf("a project that names no agent went out as %q", got)
 	}
 }
+
+// A contour whose claude home moved into the panel's root keeps on the map
+// the link the move left at the old place, while the host's registry may
+// name the home of its account, the collector listing that home under the
+// contour's name: the row is the contour's all the same. The map carries its
+// codex home, so New offers codex where an account of codex is bound; the
+// home is no account of the host the map lacks; and it is not the host's own,
+// so an account of claude is bound at the contour. A row of the name whose
+// directory is no home of the contour's account stays apart. The start goes
+// as the sheet offers it: codex on the account of codex the contour binds,
+// and agy refused for want of an account of its own.
+func TestAContourWhoseHomeMovedKeepsItsRowOfTheHostPG(t *testing.T) {
+	srv, root := hostServer(t, `{"at":1}`)
+	var fake *fakeExec
+	srv.exec, fake = startFakeExec(t, action.Response{OK: true, Account: &action.AccountHome{Dir: homeOnHost}})
+	srv.auth = &auth.Service{}
+	mux := profilesMux(srv)
+	home := func(contour, agent string) string {
+		return "/home/u/.aacpanel/contours/" + contour + "/" + agent + "/accounts/" + contour
+	}
+	// A contour named in Cyrillic: its name is a directory of the panel's root
+	// all the same.
+	const algo = "\u0410\u043b\u0433\u043e"
+	contours, projects, claude := map[string]int{}, map[string]int{}, map[string]int{}
+	for name, old := range map[string]string{"Evirma": "evirma", algo: "algo"} {
+		if err := os.MkdirAll(filepath.Join(root, old), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		contour := idOf(t, profilePost(t, mux, "/api/profiles",
+			`{"name":"`+name+`","configDir":"/home/u/.claude-profiles/`+old+`"}`), "profile")
+		group := idOf(t, profilePost(t, mux, "/api/profiles/"+strconv.Itoa(contour)+"/groups", `{"name":"Work"}`), "group")
+		projects[name] = idOf(t, profilePost(t, mux, "/api/groups/"+strconv.Itoa(group)+"/projects",
+			`{"name":"`+old+`","path":"`+root+"/"+old+`"}`), "project")
+		at := "/api/profiles/" + strconv.Itoa(contour)
+		codex := idOf(t, profilePost(t, mux, at+"/accounts", `{"agent":"codex","name":"`+name+`"}`), "account")
+		if code, body := profileCode(t, mux, http.MethodPut, at+"/bindings/codex", `{"account":`+strconv.Itoa(codex)+`}`); code != http.StatusOK {
+			t.Fatalf("binding codex at %s gave %d %s", name, code, body)
+		}
+		contours[name] = contour
+		claude[name] = idOf(t, profilePost(t, mux, at+"/accounts", `{"agent":"claude","name":"`+name+`"}`), "account")
+	}
+	row := func(name, dir string) string {
+		return `{"name":"` + name + `","configDir":"` + dir + `","auth":"token","codexHome":"` + home(name, "codex") + `"}`
+	}
+
+	srv.host = host.NewReader(snapshotWith(t, `{"at":1,"profiles":[`+
+		row("Evirma", home("Evirma", "claude"))+`,`+row(algo, home(algo, "claude"))+`]}`))
+	served := map[string]profileNode{}
+	for _, c := range hostMap(t, srv) {
+		served[c.Profile] = c
+	}
+	for name := range contours {
+		c := served[name]
+		if c.CodexHome != home(name, "codex") {
+			t.Errorf("contour %s went out with the codex home %q, meant %q", name, c.CodexHome, home(name, "codex"))
+		}
+		for _, g := range c.Groups {
+			for _, p := range g.Projects {
+				if p.CodexOff != "" || p.Bound["codex"] == 0 {
+					t.Errorf("project %s of %s went out with codex off (%q), bound %v", p.Name, name, p.CodexOff, p.Bound)
+				}
+			}
+		}
+	}
+	if accounts := profileGet(t, mux, "/api/profiles")["accounts"].([]any); len(accounts) != 0 {
+		t.Errorf("the moved homes went out as accounts of the host the map lacks: %v", accounts)
+	}
+	for name, contour := range contours {
+		if code, body := profileCode(t, mux, http.MethodPut, "/api/profiles/"+strconv.Itoa(contour)+"/bindings/claude",
+			`{"account":`+strconv.Itoa(claude[name])+`}`); code != http.StatusOK {
+			t.Errorf("the claude account of %s was refused at its moved contour: %d %s", name, code, body)
+		}
+	}
+	for name, project := range projects {
+		open := func(agent string) *httptest.ResponseRecorder {
+			return post(t, srv, `{"kind":"session.open","target":"`+agent+`","params":{"project":`+strconv.Itoa(project)+
+				`,"agent":"`+agent+`"}}`)
+		}
+		if w := open("codex"); w.Code != http.StatusOK {
+			t.Errorf("codex of %s was refused: %d %s", name, w.Code, w.Body.String())
+		} else if got := asked(t, fake, action.SessionOpen).Project; got == nil || got.Account == nil ||
+			*got.Account != (action.AccountRef{Contour: name, Agent: "codex", Name: name}) {
+			t.Errorf("codex of %s went as %+v", name, got)
+		}
+		if w := open("agy"); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "no agy account bound") {
+			t.Errorf("agy of %s with no account of its own gave %d %s", name, w.Code, w.Body.String())
+		}
+	}
+	notAsked(t, fake, action.SessionOpen)
+
+	srv.host = host.NewReader(snapshotWith(t, `{"at":1,"profiles":[`+row("Evirma", "/home/u/.claude-other")+`]}`))
+	for _, c := range hostMap(t, srv) {
+		if c.CodexHome != "" {
+			t.Errorf("contour %s took the codex home %q of a row whose directory is none of its homes", c.Profile, c.CodexHome)
+		}
+	}
+	if accounts := profileGet(t, mux, "/api/profiles")["accounts"].([]any); len(accounts) != 1 {
+		t.Errorf("a row of the name whose directory is none of the contour's homes went out as %v", accounts)
+	}
+}

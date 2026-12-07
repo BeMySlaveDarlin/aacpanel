@@ -459,18 +459,23 @@ func (s *Server) unmappedAccounts(list []store.Profile) []hostAccount {
 		return out
 	}
 	// A contour with no directory of its own stands for the account of its
-	// name, as the map reads the host.
-	mapped, named := map[string]bool{}, map[string]bool{}
+	// name, as the map reads the host, and one whose home moved into the
+	// panel's root for the home the host lists of it.
+	mapped, named, byName := map[string]bool{}, map[string]bool{}, map[string]store.Profile{}
 	for _, p := range list {
 		if dir := cleanDir(p.ConfigDir); dir != "" {
 			mapped[dir] = true
 		} else {
 			named[p.Name] = true
 		}
+		byName[p.Name] = p
 	}
 	for _, c := range s.host.Contours() {
 		dir := cleanDir(c.ConfigDir)
 		if dir == "" || mapped[dir] || named[c.Name] {
+			continue
+		}
+		if p, ok := byName[c.Name]; ok && movedHere(p, c) {
 			continue
 		}
 		a := hostAccount{Name: c.Name, ConfigDir: c.ConfigDir, Auth: c.Auth}
@@ -812,11 +817,35 @@ type contourMap struct {
 	byName map[string]host.ContourState
 }
 
+// of is the host's row of a contour of the map: the one that lists its
+// directory, and the one of its name for a contour with none. A directory the
+// host lists no more may be the old place of a home moved into the panel's
+// root, while the host lists the home itself: see movedHere. That row is the
+// contour's, marked moved — the home is in the panel's root, not the host's
+// own.
 func (c contourMap) of(p store.Profile) host.ContourState {
-	if dir := cleanDir(p.ConfigDir); dir != "" && len(c.byDir) > 0 {
-		return c.byDir[dir]
+	dir := cleanDir(p.ConfigDir)
+	if dir == "" || len(c.byDir) == 0 {
+		return c.byName[p.Name]
 	}
-	return c.byName[p.Name]
+	if st, ok := c.byDir[dir]; ok {
+		return st
+	}
+	if st, ok := c.byName[p.Name]; ok && movedHere(p, st) {
+		st.Moved = true
+		return st
+	}
+	return host.ContourState{}
+}
+
+// movedHere tells whether a row of the host is a contour of the map whose
+// claude home moved into the panel's root: the host's registry names the home
+// of one of the contour's claude accounts, and the collector names the row by
+// the contour, while the map keeps the link the move left at the old place.
+// The service reads none of the host's links, so the path of the home says it.
+func movedHere(p store.Profile, row host.ContourState) bool {
+	contour, agent, _, ok := contourhome.Parse(row.ConfigDir)
+	return ok && agent == schema.AgentClaude && contour == p.Name && row.Name == p.Name
 }
 
 // codexOf is the codex home the host lists for a contour of the map: the one
