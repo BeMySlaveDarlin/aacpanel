@@ -11,7 +11,7 @@ import { fill, share } from "../../format.js";
 import { useAsOf } from "../../ui/asof.js";
 import { modelTitle, shortPath, stateOf } from "./head.js";
 import { HeadName } from "./headname.js";
-import { CODEX_NOTE, agentKey, agentName, isCodex } from "../../agent.js";
+import { AGY_NOTE, CODEX_NOTE, agentKey, agentName, isAgy, isCodex } from "../../agent.js";
 import { outsideNote } from "../sessions/kin.js";
 
 // DeskHead renders the conversation header on the wide screen; the tools come
@@ -31,7 +31,7 @@ export function DeskHead({ name, live, archive, pct, spent, move, tools, exec, t
                     <div class="dkwhosub">
                         ${live && html`
                             <span class="agentword" data-agent=${agentKey(live)}
-                                  data-tip=${isCodex(live) ? (live.outside ? outsideNote(live) : CODEX_NOTE) : undefined}>${agentName(live)}</span>
+                                  data-tip=${isCodex(live) ? (live.outside ? outsideNote(live) : CODEX_NOTE) : isAgy(live) ? (live.outside ? outsideNote(live) : AGY_NOTE) : undefined}>${agentName(live)}</span>
                             ${live.model && html`<span class="dkheadsep">·</span><span class="dkword">${modelTitle(live.model, { withWindow: false })}</span>`}
                             <span class="dkheadsep">·</span>
                         `}

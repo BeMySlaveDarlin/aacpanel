@@ -18,6 +18,7 @@ setProfileMap([
         { name: "Services", projects: [
             { id: 10, name: "api", path: "/srv/proj/api", session: "api", agent: "claude" },
             { id: 11, name: "shop", path: "/srv/proj/shop", session: "shop", agent: "codex" },
+            { id: 12, name: "gem", path: "/srv/proj/gem", session: "gem", agent: "agy" },
         ] },
     ] },
     { id: 2, profile: "acme", groups: [
@@ -31,7 +32,8 @@ setProfileMap([
     { id: 3, profile: "team", codexHome: "/home/u/.aacpanel/contours/team/codex/accounts/c1", groups: [
         { name: "Lab", projects: [
             { id: 30, name: "loose", path: "/srv/proj/loose", session: "loose", agent: "claude",
-              codexOff: "no codex account of contour team is bound to the project, and the host lists no codex home for the contour — bind one" },
+              codexOff: "no codex account of contour team is bound to the project, and the host lists no codex home for the contour — bind one",
+              agyOff: "contour team has no agy account bound to the project — add one to the contour and bind it" },
             { id: 31, name: "bound", path: "/srv/proj/bound", session: "bound", agent: "claude" },
         ] },
     ] },
@@ -40,7 +42,7 @@ setProfileMap([
     // is bound.
     { id: 4, profile: "Evirma", codexHome: "/home/u/.aacpanel/contours/Evirma/codex/accounts/cx1", groups: [
         { name: "Parsers", projects: [
-            { id: 40, name: "wb", path: "/srv/proj/wb", session: "wb", agent: "claude", bound: { claude: 42, codex: 43 } },
+            { id: 40, name: "wb", path: "/srv/proj/wb", session: "wb", agent: "claude", bound: { claude: 42, codex: 43, agy: 45 } },
             { id: 45, name: "free", path: "/srv/proj/free", session: "free", agent: "claude", bound: { codex: 43 } },
         ] },
     ], accounts: [
@@ -48,13 +50,16 @@ setProfileMap([
         { id: 41, agent: "claude", name: "evirma-1", sort: 0 },
         { id: 43, agent: "codex", name: "cx1", sort: 0 },
         { id: 44, agent: "codex", name: "cx2", sort: 1 },
+        { id: 45, agent: "agy", name: "g1", sort: 0 },
+        { id: 46, agent: "agy", name: "g2", sort: 1 },
     ] },
     // A contour of accounts with none of claude bound: claude has nowhere to
     // start, and its accounts are not asked.
     { id: 5, profile: "Lab", groups: [
         { name: "Tools", projects: [
             { id: 50, name: "nodir", path: "/srv/proj/nodir", session: "nodir", agent: "claude",
-              claudeOff: "contour Lab has no configuration directory of its own, and no claude account of it is bound to the project — bind one" },
+              claudeOff: "contour Lab has no configuration directory of its own, and no claude account of it is bound to the project — bind one",
+              agyOff: "contour Lab has no agy account bound to the project — add one to the contour and bind it" },
         ] },
     ], accounts: [
         { id: 51, agent: "claude", name: "l1", sort: 0 },
@@ -173,15 +178,20 @@ window.done = (async () => {
     cases.gone = await press("ghost", { project: 999 });
     cases.unbound = await press("loose", { project: 30 }, "Codex");
     cases.bound = await press("bound", { project: 31 }, "Codex");
+    cases.agyPicked = await press("api", { project: 10 }, "Gemini");
+    cases.agyLeft = await press("gem", { project: 12 });
+    cases.agyUnbound = await press("loose", { project: 30 }, "Gemini");
 
-    // A host that serves one agent offers it alone, a project of the other
-    // starting it, and a host that serves neither offers no choice at all.
+    // A host that serves one agent offers it alone, a project of another
+    // starting it, and a host that serves none offers no choice at all.
     const served = {};
     setAgents(["claude"]);
     served.claudeOfCodex = await press("shop", { project: 11 });
     setAgents(["codex"]);
     served.codexOfClaude = await press("api", { project: 10 });
     setAgents(["agy"]);
+    served.agyOfClaude = await press("api", { project: 10 });
+    setAgents(["other"]);
     const bare = run("session.open", "infra", { project: 20 });
     await until(() => root.querySelector(".btnrow .btn.primary"));
     await sleep(0);
@@ -206,6 +216,7 @@ window.done = (async () => {
         bound: await pressAccount("wb", { project: 40 }),
         picked: await pressAccount("wb", { project: 40 }, ["evirma-1"]),
         codex: await pressAccount("wb", { project: 40 }, ["Codex", "cx2"]),
+        agy: await pressAccount("wb", { project: 40 }, ["Gemini", "g2"]),
         unbound: await pressAccount("free", { project: 45 }),
         single: await pressAccount("api", { project: 10 }),
         nowhere: await pressAccount("nodir", { project: 50 }),

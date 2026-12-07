@@ -77,12 +77,13 @@ func TestNewAsksTheAgentOnItsSheet(t *testing.T) {
 func checkAgentSheets(t *testing.T, cases map[string]agentSheet) {
 	t.Helper()
 	const noHome = "Codex is off — contour acme has no codex home: AACP_CODEX_HOMES names none for it"
-	const noMap = "Codex is off — the project is not on the map"
+	const noMap = "Codex is off — the project is not on the map|Gemini is off — the project is not on the map"
 	const unbound = "Codex is off — no codex account of contour team is bound to the project, and the host lists no " +
-		"codex home for the contour — bind one"
+		"codex home for the contour — bind one|" +
+		"Gemini is off — contour team has no agy account bound to the project — add one to the contour and bind it"
 	for name, want := range map[string]struct {
 		on, mark, reason, sent string
-		codexOff               bool
+		codexOff, agyOff       bool
 		after                  string
 		project                float64
 	}{
@@ -92,12 +93,16 @@ func checkAgentSheets(t *testing.T, cases map[string]agentSheet) {
 			after: "Claude Code", sent: "claude", project: 20},
 		"codexNoHome": {on: "Codex", mark: "Codex", reason: noHome, codexOff: true,
 			after: "Codex", sent: "codex", project: 21},
-		"offTheMap": {on: "Claude Code", reason: noMap, codexOff: true, after: "Claude Code", sent: "claude"},
-		"gone": {on: "Claude Code", reason: noMap, codexOff: true, after: "Claude Code", sent: "claude",
+		"offTheMap": {on: "Claude Code", reason: noMap, codexOff: true, agyOff: true, after: "Claude Code", sent: "claude"},
+		"gone": {on: "Claude Code", reason: noMap, codexOff: true, agyOff: true, after: "Claude Code", sent: "claude",
 			project: 999},
-		"unbound": {on: "Claude Code", mark: "Claude Code", reason: unbound, codexOff: true,
+		"unbound": {on: "Claude Code", mark: "Claude Code", reason: unbound, codexOff: true, agyOff: true,
 			after: "Claude Code", sent: "claude", project: 30},
-		"bound": {on: "Claude Code", mark: "Claude Code", after: "Codex", sent: "codex", project: 31},
+		"bound":     {on: "Claude Code", mark: "Claude Code", after: "Codex", sent: "codex", project: 31},
+		"agyPicked": {on: "Claude Code", mark: "Claude Code", after: "Gemini", sent: "agy", project: 10},
+		"agyLeft":   {on: "Gemini", mark: "Gemini", after: "Gemini", sent: "agy", project: 12},
+		"agyUnbound": {on: "Claude Code", mark: "Claude Code", reason: unbound, codexOff: true, agyOff: true,
+			after: "Claude Code", sent: "claude", project: 30},
 	} {
 		got, ok := cases[name]
 		if !ok {
@@ -108,8 +113,9 @@ func checkAgentSheets(t *testing.T, cases map[string]agentSheet) {
 			t.Errorf("%s: %s", name, got.Trouble)
 			continue
 		}
-		if len(got.Segments) != 2 || got.Segments[0].Label != "Claude Code" || got.Segments[1].Label != "Codex" {
-			t.Errorf("%s: the sheet offers %+v, meant Claude Code and Codex", name, got.Segments)
+		if len(got.Segments) != 3 || got.Segments[0].Label != "Claude Code" ||
+			got.Segments[1].Label != "Codex" || got.Segments[2].Label != "Gemini" {
+			t.Errorf("%s: the sheet offers %+v, meant Claude Code, Codex and Gemini", name, got.Segments)
 			continue
 		}
 		for _, seg := range got.Segments {
@@ -127,6 +133,9 @@ func checkAgentSheets(t *testing.T, cases map[string]agentSheet) {
 		}
 		if got.Segments[1].Off != want.codexOff {
 			t.Errorf("%s: Codex switched off %v, meant %v", name, got.Segments[1].Off, want.codexOff)
+		}
+		if got.Segments[2].Off != want.agyOff {
+			t.Errorf("%s: Gemini switched off %v, meant %v", name, got.Segments[2].Off, want.agyOff)
 		}
 		var reasons []string
 		for _, r := range got.Reasons {
@@ -212,12 +221,13 @@ func TestNewAsksTheAccountOfTheAgent(t *testing.T) {
 				}
 				return out
 			}
-			const agents = "agent to start: Claude Code (project) * | Codex"
+			const agents = "agent to start: Claude Code (project) * | Codex | Gemini"
 			const claude = "claude account to start on: evirma-1 | evirma-2 (bound) *"
-			const nowhere = "agent to start: Claude Code (project) * [off] | Codex [off]" +
+			const nowhere = "agent to start: Claude Code (project) * [off] | Codex [off] | Gemini [off]" +
 				" — Claude Code is off — contour Lab has no configuration directory of its own, and no claude account of" +
 				" it is bound to the project — bind one — Codex is off — contour Lab has no codex home: AACP_CODEX_HOMES" +
-				" names none for it"
+				" names none for it — Gemini is off — contour Lab has no agy account bound to the project — add one to" +
+				" the contour and bind it"
 			for name, want := range map[string]struct {
 				before, after []string
 				agent         string
@@ -227,8 +237,10 @@ func TestNewAsksTheAccountOfTheAgent(t *testing.T) {
 					account: "evirma-2"},
 				"picked": {before: []string{agents, claude}, after: []string{agents,
 					"claude account to start on: evirma-1 * | evirma-2 (bound)"}, agent: "claude", account: "evirma-1"},
-				"codex": {before: []string{agents, claude}, after: []string{"agent to start: Claude Code (project) | Codex *",
+				"codex": {before: []string{agents, claude}, after: []string{"agent to start: Claude Code (project) | Codex * | Gemini",
 					"codex account to start on: cx1 (bound) | cx2 *"}, agent: "codex", account: "cx2"},
+				"agy": {before: []string{agents, claude}, after: []string{"agent to start: Claude Code (project) | Codex | Gemini *",
+					"gemini account to start on: g1 (bound) | g2 *"}, agent: "agy", account: "g2"},
 				"unbound": {before: []string{agents,
 					"claude account to start on: contour home (map) * | evirma-1 | evirma-2"},
 					after: []string{agents, "claude account to start on: contour home (map) * | evirma-1 | evirma-2"},
@@ -267,6 +279,7 @@ func checkServedSheets(t *testing.T, cases map[string]agentSheet) {
 	}{
 		"claudeOfCodex": {label: "Claude Code", sent: "claude", project: 11},
 		"codexOfClaude": {label: "Codex", sent: "codex", project: 10},
+		"agyOfClaude":   {label: "Gemini", sent: "agy", project: 10},
 	} {
 		got, ok := cases[name]
 		if !ok {

@@ -21,7 +21,7 @@ import { Sheet } from "../../ui/sheet.js";
 import { useToast } from "../../ui/toasts.js";
 import { useAction } from "../../actions/gate.js";
 import { whyNot } from "../../exec.js";
-import { isCodex, shownName } from "../../agent.js";
+import { isAgy, isCodex, shownName } from "../../agent.js";
 import { LOOK_NAMES } from "../chat/look.js";
 import { IntentSheet } from "../chat/intent.js";
 import { ParentSheet } from "../chat/parent.js";
@@ -131,6 +131,7 @@ function CardPie({ s, profile, card, press, spot, snapshot, exec, wait, onTerm, 
     const run = useAction();
     const toast = useToast();
     const codex = isCodex(s);
+    const agy = isAgy(s);
     const name = s.session;
     const sessions = (snapshot && snapshot.sessions) || [s];
 
@@ -141,8 +142,8 @@ function CardPie({ s, profile, card, press, spot, snapshot, exec, wait, onTerm, 
     const pause = usePauseDial({ project, profile, sessions, session: s, exec, onClose });
     const end = sessionEndSectors({ name, live: s, exec, run, ends });
 
-    const way = useSwitchWay(codex ? "" : name, s.transport);
-    const [win] = useWindow(codex ? "" : name, s.transport);
+    const way = useSwitchWay(codex || agy ? "" : name, s.transport);
+    const [win] = useWindow(codex || agy ? "" : name, s.transport);
     const remote = useRemote({ name, live: s, exec, snapshot });
     const place = (s.project && s.project.path) || s.cwd || "";
     const jump = useTermJump(place, exec, onTerm);

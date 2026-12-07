@@ -18,7 +18,7 @@ import { Marquee } from "./head.js";
 import { contextSay } from "./work.js";
 import { useToast } from "../../ui/toasts.js";
 import * as codecopy from "./copy.js";
-import { agentKey, agentName, isCodex } from "../../agent.js";
+import { agentKey, agentName, isAgy, isCodex } from "../../agent.js";
 
 const KIND_NAMES = {
     teammate: "teammate",
@@ -79,7 +79,7 @@ export function SubChat({ session, id, agent, live, onBack }) {
                     <${Marquee} text=${agent.name} />
                 </h2>
                 <div class="chatsub">
-                    ${isCodex(agent)
+                    ${isCodex(agent) || isAgy(agent)
                         ? html`<span class="agentword" data-agent=${agentKey(agent)}>${agentName(agent)}</span>`
                         : html`<span>${kind}</span>`}
                     ${agent.model && html`<span class="sep">·</span><span>${agent.model}</span>`}

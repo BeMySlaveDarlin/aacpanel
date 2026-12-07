@@ -35,6 +35,9 @@ export function statusOf(server) {
     const tools = (server.tools || []).length;
     switch (server.status) {
     case "connected":
+        if (server.source === "mcp_config.json" && tools === 0) {
+            return { tone: "ok", word: "connected", note: "configured" };
+        }
         return { tone: "ok", word: "connected", note: `${tools} ${plural(tools, "tool", "tools")}` };
     case "needs-auth":
         return { tone: "warn", word: "needs authentication", note: "needs authentication" };
@@ -135,7 +138,7 @@ export function McpSheet({ name, exec }) {
     const chosen = open && servers.find((s) => s.name === open);
     if (chosen) {
         return html`<${McpServer} name=${name} exec=${exec} server=${chosen} codex=${data.agent === "codex"}
-                                  onBack=${() => setOpen("")} onDone=${again} />`;
+                                  agy=${data.agent === "agy"} onBack=${() => setOpen("")} onDone=${again} />`;
     }
     return html`
         <div class="cmdsheet">
@@ -169,6 +172,7 @@ export function McpSheet({ name, exec }) {
                     <button type="button" class="btn mcpcheck" onClick=${check}>Check against config</button>
                 </div>`}
             ${data.agent === "codex" && html`<p class="cmdnote">Codex's servers are set in config.toml. Open aacpanel to reconnect the thread's servers.</p>`}
+            ${data.agent === "agy" && html`<p class="cmdnote">Gemini's servers are configured in config/mcp_config.json. Open any server to reconnect them all by reloading the session.</p>`}
         </div>
     `;
 }
@@ -176,7 +180,7 @@ export function McpSheet({ name, exec }) {
 // McpServer is one server: how it stands, where it lives, and what can be
 // done to it. Authentication goes through a browser that comes back to the
 // host, and a phone is not that browser — it is left to the host.
-function McpServer({ name, exec, server, codex, onBack, onDone }) {
+function McpServer({ name, exec, server, codex, agy, onBack, onDone }) {
     const run = useAction();
     const toast = useToast();
     const [busy, setBusy] = useState("");
@@ -184,7 +188,7 @@ function McpServer({ name, exec, server, codex, onBack, onDone }) {
     const can = knows(exec, "session.mcp");
     const why = can ? "" : whyNot(exec, "session.mcp");
     const off = server.status === "disabled";
-    const reconnect = codex ? server.name === "aacpanel" : !off;
+    const reconnect = codex ? server.name === "aacpanel" : agy ? true : !off;
 
     // The list is asked again whatever the answer: claude refuses to turn on a
     // server it cannot reach, and has turned it on all the same.
@@ -193,7 +197,7 @@ function McpServer({ name, exec, server, codex, onBack, onDone }) {
         setBusy(what);
         const result = await run("session.mcp", name, { server: server.name, do: what });
         setBusy("");
-        if (codex && result && result.ok) toast("MCP servers reconnected", result.data && result.data.detail);
+        if ((codex || agy) && result && result.ok) toast("MCP servers reconnected", result.data && result.data.detail);
         if (!result || !result.cancelled) onDone();
     };
     const where = server.url || server.command || "";
@@ -226,11 +230,13 @@ function McpServer({ name, exec, server, codex, onBack, onDone }) {
                     as configured now.</p>`}
             ${codex && reconnect && html`<p class="cmdnote">Reconnect starts every MCP server of this thread anew, including aacpanel.
                 The thread must be idle, with no background work, and held by the panel.</p>`}
-            ${(reconnect || !codex) && html`<div class="mcpacts">
+            ${agy && reconnect && html`<p class="cmdnote">Reconnect reloads this Gemini session to start every MCP server anew from config/mcp_config.json.
+                The session must be idle.</p>`}
+            ${(reconnect || (!codex && !agy)) && html`<div class="mcpacts">
                 ${reconnect && html`
                     <button type="button" class="btn" disabled=${!can || Boolean(busy)} title=${why || undefined}
                             onClick=${() => act("reconnect")}>${busy === "reconnect" ? "Reconnecting…" : "Reconnect"}</button>`}
-                ${!codex && html`<button type="button" class="btn" disabled=${!can || Boolean(busy)} title=${why || undefined}
+                ${!codex && !agy && html`<button type="button" class="btn" disabled=${!can || Boolean(busy)} title=${why || undefined}
                         onClick=${() => act(off ? "enable" : "disable")}>${off ? "Enable" : "Disable"}</button>`}
             </div>`}
             ${tools.length > 0 && html`

@@ -6,7 +6,7 @@ import { Pie } from "../../ui/pie.js";
 import { useToast } from "../../ui/toasts.js";
 import { useAction } from "../../actions/gate.js";
 import { hostLabel } from "../../actions/registry.js";
-import { CODEX_NOTE, isCodex } from "../../agent.js";
+import { AGY_NOTE, CODEX_NOTE, isAgy, isCodex } from "../../agent.js";
 import { endsOf } from "../sessions/controls.js";
 import { outsideNote, placeOf } from "../sessions/kin.js";
 import { backgroundItems } from "./claudebg.js";
@@ -45,6 +45,7 @@ function SessionPie({ name, live, exec, snapshot, cwd, way, win, work, onWindow,
             y: box ? box.bottom + 240 : window.innerHeight / 2, centered: true };
     });
     const codex = isCodex(live);
+    const agy = isAgy(live);
     const ends = endsOf({ s: live, exec, pin: {}, busy: Boolean(live.restarting) });
     const tools = sessionSectors({ name, live, exec, snapshot, cwd, run, toast, remote, way, win, work,
         onWindow, onLook, desktop: true });
@@ -52,14 +53,14 @@ function SessionPie({ name, live, exec, snapshot, cwd, way, win, work, onWindow,
     const items = live.transport === "bg"
         ? backgroundItems({ live, exec, run, onTerm }).map((it) => ({ ...it, title: it.label, pick: it.act }))
         : [...tools, ...(!live.outside ? [
-            codex && end.stop,
-            (codex || live.home) && end.restart,
+            (codex || agy) && end.stop,
+            (codex || agy || live.home) && end.restart,
             !live.home && end.close,
         ].filter(Boolean) : [])];
     const place = live.transport === "bg" ? "Claude Code background session" : live.outside ? "Outside the panel"
-        : codex ? "With codex"
+        : codex ? "With codex" : agy ? "With Gemini"
         : live.transport === "stream" ? "On the stream" : `In tmux${win.kind === "open" ? " · a window shows it" : ""}`;
-    const note = live.outside ? outsideNote(live) : codex ? CODEX_NOTE
+    const note = live.outside ? outsideNote(live) : codex ? CODEX_NOTE : agy ? AGY_NOTE
         : live.transport === "stream" ? `claude -p held by the panel: no terminal and no window on ${hostLabel()}`
         : `a terminal on ${hostLabel()}`;
     return html`<${Pie} label=${`session ${name}`} name=${place} note=${note} items=${items} spot=${spot} tabCycle onClose=${onClose} />`;

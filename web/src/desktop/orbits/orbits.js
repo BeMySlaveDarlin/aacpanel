@@ -27,7 +27,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { html } from "../../html.js";
 import { plural } from "../../format.js";
 import { ownName } from "../../catchup.js";
-import { isCodex, shownName } from "../../agent.js";
+import { isAgy, isCodex, shownName } from "../../agent.js";
 import { kinOf } from "../../screens/sessions/kin.js";
 import { liveBlocksOf, stateOf, useAnswers } from "../../screens/sessions/blocks.js";
 import { contourOfLive } from "../../screens/sessions/map.js";
@@ -184,7 +184,9 @@ export function graphOf(snapshot, before = null) {
             s,
             p,
             name: shownName(s),
-            label: isCodex(s) && p.parent ? `codex · ${shownName(byName.get(p.parent))}` : shownName(s),
+            label: isCodex(s) && p.parent ? `codex · ${shownName(byName.get(p.parent))}`
+                : isAgy(s) && p.parent && shownName(s) === shownName(byName.get(p.parent))
+                    ? `gemini · ${shownName(byName.get(p.parent))}` : shownName(s),
             contour: contourOf(s),
             orbit: nameOfOrbit(p),
             // A planet with background work is drawn as an idle one: the work

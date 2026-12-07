@@ -27,15 +27,65 @@ const models = [
     { model: "gpt-6-astra", name: "gpt-6-astra", efforts: ["low", "medium", "high", "xhigh"], effort: "medium" },
     { model: "gpt-6-astra-mini", name: "gpt-6-astra-mini", efforts: ["minimal", "low", "medium"], effort: "medium" },
 ];
+const agyModels = [
+    { value: "gemini-4-pro", name: "Gemini 4 Pro", efforts: ["low", "medium", "high", "xhigh"], effort: "medium" },
+    { value: "gemini-pro-orchestrator", name: "Orchestrator", efforts: [], effort: "" },
+];
+const agyCommands = [
+    { name: "compact", description: "Compact the context" },
+    { name: "goal", description: "Work towards a goal" },
+    { name: "review-skill", description: "Run review skill" },
+];
+const agyItems = [
+    { role: "me", pos: 1, at, text: "Update the router and track steps." },
+    { role: "mind", pos: 2, at, text: "Checking the router file first." },
+    { role: "tools", kind: "files", run: 3, pos: 3, at, calls: [{ name: "Read", arg: "/srv/shop/router.go", pos: 3, index: 0 }] },
+    { role: "tools", kind: "other", run: 3, pos: 4, at, calls: [{ name: "TodoWrite", arg: "Edit router (1/2)", pos: 4, index: 0 }] },
+    { role: "note", pos: 5, at, text: "Compacted the conversation" },
+    { role: "ai", pos: 6, at, text: "Router checked and plan updated." },
+];
+let agyState = {
+    checklist: { at, items: [{ text: "Read router", status: "done" }, { text: "Edit router", status: "active" }] },
+    tasks: [], agents: [],
+};
+let agyModelsAsked = 0;
 const sent = [];
 let catalogAsked = 0;
 window.fetch = async (url, init) => {
     const u = String(url);
-    if (u.startsWith("/api/chat?")) return json({ items, first: 1, last: 2, total: 2, moreBefore: false, state: null });
+    if (u.startsWith("/api/chat?")) {
+        if (u.includes("session=gem")) {
+            return json({ items: agyItems, first: 1, last: agyItems.length, total: agyItems.length, moreBefore: false, state: agyState });
+        }
+        return json({ items, first: 1, last: 2, total: 2, moreBefore: false, state: null });
+    }
     if (u.startsWith("/api/session/models")) {
+        if (u.includes("name=gem")) {
+            agyModelsAsked += 1;
+            return json({ state: "ok", session: { agent: "agy", transport: "stream", mode: "acceptEdits",
+                picked: "gemini-4-pro", effort: "high", list: agyModels } });
+        }
         catalogAsked += 1;
         return json({ state: "ok", session: { agent: "codex", transport: "stream",
             list: models.map((m) => ({ value: m.model, name: m.name, efforts: m.efforts, effort: m.effort })) } });
+    }
+    if (u.startsWith("/api/session/commands")) {
+        return json({ state: "ok", transport: "stream", list: agyCommands });
+    }
+    if (u.startsWith("/api/session/permission")) {
+        return json({ state: "ok", permission: {
+            tool: "write_file",
+            action: ["/srv/shop/router.go", "- old route", "+ new route"],
+            note: ["Write router.go"],
+            options: [{ n: 1, text: "Allow once", lasting: false }, { n: 2, text: "Reject once", lasting: false }],
+            fingerprint: "perm-agy-1",
+            raw: [],
+        } });
+    }
+    if (u.startsWith("/api/session/mcp")) {
+        return json({ state: "ok", transport: "stream", agent: "agy", servers: [
+            { name: "aacpanel", status: "connected", source: "mcp_config.json", command: "aacpanel-mcp" },
+        ] });
     }
     if (u.startsWith("/api/term")) return json({ available: false });
     if (u === "/api/actions") {
@@ -46,17 +96,18 @@ window.fetch = async (url, init) => {
 };
 window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() { this.readyState = 2; } };
 
-const exec = { available: true, kinds: ["session.send", "session.stop", "session.permit", "session.set", "session.file",
-    "session.unqueue", "session.close"] };
+const exec = { available: true, kinds: ["session.send", "session.stop", "session.permit", "session.answer",
+    "session.dismiss", "session.set", "session.command", "session.file", "session.unqueue", "session.mcp",
+    "session.rename", "session.role", "session.intent", "session.restart", "session.close"] };
 const thread = {
     session: "codex-5afc361b", sessionId: "0199c3a2-7f10-7b2e-9c41-6e1d5afc361b", profile: "acme", agent: "codex",
     transport: "stream", status: "idle", model: "gpt-6-astra", effort: "high", mode: "ask", plan: false,
     tokens: 41000, limit: 272000, pct: 15, cwd: "/srv/shop",
 };
 const root = document.getElementById("root");
-const page = (live) => h(ToastHost, null, h(GateHost, null,
+const page = (live, snapshot = null) => h(ToastHost, null, h(GateHost, null,
     html`<${Chat} name=${live.session} id=${live.sessionId} live=${live} exec=${exec}
-                  onBack=${() => {}} onUsage=${() => {}} />`));
+                  snapshot=${snapshot} onBack=${() => {}} onUsage=${() => {}} />`));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok) => {
@@ -164,6 +215,197 @@ window.done = (async () => {
     chip("perm").click();
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     out.customOpened = Boolean(sheet());
+
+    // Mobile AgyChat scene: feed, model + dynamic effort hiding, 4 modes,
+    // commands & /compact, permission diff, ask_question, queue take-back,
+    // AgySections tools and MCP reconnect.
+    const agyBase = {
+        session: "gem", sessionId: "33333333-3333-4333-8333-333333333333", profile: "acme", agent: "agy",
+        transport: "stream", status: "idle", model: "gemini-4-pro", effort: "high", mode: "accept-edits",
+        agyHome: "/home/u/.aacpanel/contours/acme/agy/accounts/g1",
+        tokens: 25000, limit: 1000000, pct: 2.5, cwd: "/srv/shop",
+    };
+    const agySnapshot = { sessions: [agyBase], host: { home: "/home/u" }, profileMap: [] };
+    const showAgy = async (live) => {
+        render(null, root);
+        setLiveSessions([live]);
+        render(page(live, agySnapshot), root);
+        if (!await until(() => chip("think") && root.querySelector(".chatfeed .msg.ai"))) {
+            throw new Error("AgyChat did not render");
+        }
+    };
+    const type = (area, words) => {
+        area.value = words;
+        area.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    const agy = {};
+    await showAgy(agyBase);
+    agy.askedModelsBefore = agyModelsAsked;
+    agy.band = Array.from(root.querySelectorAll(".composer .cstrip .pickfile, .composer .cstrip [data-pick]"))
+        .map((el) => el.dataset.pick || "clip");
+    agy.initialThink = said(chip("think"));
+    agy.initialPerm = said(chip("perm"));
+    agy.mind = text(root.querySelector(".chatfeed .mmind"));
+    agy.note = text(root.querySelector(".chatfeed .mnote"));
+    agy.checklist = text(root.querySelector(".ckline"));
+    agy.railLabels = Array.from(root.querySelectorAll(".rail .railbadge")).map((b) => b.getAttribute("aria-label") || "");
+
+    // Model + dynamic effort scale hiding on Orchestrator.
+    chip("think").click();
+    if (!await until(() => sheet() && sheet().querySelectorAll(".pklist .pkrow").length === 2)) {
+        throw new Error("Agy model sheet did not load");
+    }
+    const readAgyThink = () => ({
+        models: Array.from(sheet().querySelectorAll(".pklist .pkrow")).map((r) => ({
+            name: text(r.querySelector(".pkname")), on: r.classList.contains("on"),
+        })),
+        stops: Array.from(sheet().querySelectorAll(".pkstop")).map((s) => s.getAttribute("aria-label")),
+        stopOn: (sheet().querySelector(".pkstop.on") || { getAttribute: () => "" }).getAttribute("aria-label"),
+        ultra: Boolean(sheet().querySelector(".pkultra")),
+        hasEffortHead: Array.from(sheet().querySelectorAll(".pkgroup")).some((g) => text(g).startsWith("Effort")),
+    });
+    agy.thinkInitial = readAgyThink();
+    n = sent.length;
+    sheet().querySelector('.pkstop[aria-label="Low"]').click();
+    await until(() => since(n).length === 1 && said(chip("think")).includes("Low"));
+    agy.effortSent = since(n);
+
+    n = sent.length;
+    Array.from(sheet().querySelectorAll(".pklist .pkrow")).find((r) => text(r.querySelector(".pkname")) === "Orchestrator").click();
+    await until(() => since(n).length === 1 && sheet().querySelectorAll(".pkstop").length === 0);
+    agy.orchSent = since(n);
+    agy.thinkOrch = readAgyThink();
+    agy.chipOrch = said(chip("think"));
+
+    n = sent.length;
+    Array.from(sheet().querySelectorAll(".pklist .pkrow")).find((r) => text(r.querySelector(".pkname")) === "Gemini 4 Pro").click();
+    await until(() => since(n).length === 1 && sheet().querySelectorAll(".pkstop").length === 4);
+    agy.thinkBack = readAgyThink();
+
+    // Mode sheet.
+    await showAgy(agyBase);
+    chip("perm").click();
+    if (!await until(() => sheet() && sheet().querySelectorAll(".pklist .pkrow").length === 4)) {
+        throw new Error("Agy mode sheet did not open");
+    }
+    agy.modes = Array.from(sheet().querySelectorAll(".pklist .pkrow")).map((r) => ({
+        name: text(r.querySelector(".pkname")), on: r.classList.contains("on"),
+    }));
+    n = sent.length;
+    Array.from(sheet().querySelectorAll(".pklist .pkrow")).find((r) => text(r.querySelector(".pkname")) === "Plan").click();
+    await until(() => since(n).length === 1 && said(chip("perm")) === "Plan");
+    agy.modeSent = since(n);
+    agy.permAfter = said(chip("perm"));
+
+    // Commands sheet + composer slash hints + /compact + no !shell.
+    await showAgy(agyBase);
+    chip("commands").click();
+    if (!await until(() => sheet() && sheet().querySelectorAll(".mcplist .cmdname").length === 3)) {
+        throw new Error("Agy commands sheet did not load");
+    }
+    agy.commands = Array.from(sheet().querySelectorAll(".mcplist .cmdname")).map(text);
+    Array.from(sheet().querySelectorAll(".mcplist .mcprow")).find((b) => text(b.querySelector(".cmdname")) === "/goal").click();
+    await until(() => !sheet() && root.querySelector(".composer textarea").value === "/goal ");
+    const area = root.querySelector(".composer textarea");
+    agy.insertedGoal = area.value;
+
+    type(area, "/");
+    if (!await until(() => root.querySelectorAll(".slashlist .slashname").length >= 3)) {
+        throw new Error("Agy slash hints did not open");
+    }
+    agy.slashHints = Array.from(root.querySelectorAll(".slashlist .slashname")).map(text);
+
+    type(area, "!ls");
+    await until(() => root.querySelector(".sendbtn"));
+    agy.bangLabel = root.querySelector(".sendbtn").getAttribute("aria-label");
+
+    type(area, "/compact");
+    await until(() => root.querySelector(".sendbtn") && !root.querySelector(".sendbtn").disabled);
+    n = sent.length;
+    root.querySelector(".sendbtn").click();
+    if (!await until(() => document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.danger'))) {
+        throw new Error("Compact confirmation gate did not open");
+    }
+    document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.danger').click();
+    await until(() => sent.slice(n).some((s) => s.kind === "session.command"));
+    agy.compactSent = sent.slice(n).find((s) => s.kind === "session.command");
+
+    // Permission with write_file diff.
+    await showAgy({ ...agyBase, status: "waiting", waitingFor: "dialog open", permission: { tool: "Edit", head: "" } });
+    if (!await until(() => root.querySelector(".permit .permitaction"))) {
+        throw new Error("Agy permission card did not load");
+    }
+    agy.permitTool = text(root.querySelector(".permit .permittool"));
+    agy.permitAction = text(root.querySelector(".permit .permitaction"));
+    agy.permitOptions = Array.from(root.querySelectorAll(".permit .askname")).map(text);
+    n = sent.length;
+    root.querySelector(".permit .askpick").click();
+    await until(() => sent.slice(n).some((s) => s.kind === "session.permit"));
+    agy.permitSent = sent.slice(n).find((s) => s.kind === "session.permit");
+
+    // ask_question round.
+    agyState = {
+        ...agyState,
+        ask: {
+            toolUseId: "ask-agy-1",
+            at,
+            questions: [{
+                id: "q1", header: "Layout", text: "Which layout?", multi: false, other: true,
+                options: [{ label: "Compact" }, { label: "Wide" }],
+            }],
+        },
+    };
+    await showAgy({ ...agyBase, status: "waiting", ask: { header: "Layout", text: "Which layout?", count: 1, at, toolUseId: "ask-agy-1" } });
+    if (!await until(() => root.querySelector(".askround .askpick"))) {
+        throw new Error("Agy ask card did not appear");
+    }
+    n = sent.length;
+    root.querySelector(".askround .askpick").click();
+    await until(() => sent.slice(n).some((s) => s.kind === "session.answer"));
+    agy.askSent = sent.slice(n).find((s) => s.kind === "session.answer");
+
+    // Queued message take-back.
+    agyState = {
+        checklist: agyState.checklist, tasks: [], agents: [],
+        queue: { messages: [{ messageId: "msg-agy-q1", text: "Queued follow-up", since: at }], withdrawn: [] },
+    };
+    await showAgy({ ...agyBase, status: "busy", queued: 1 });
+    if (!await until(() => root.querySelector(".mqueue button"))) {
+        throw new Error("Agy queue take-back buttons did not appear");
+    }
+    agy.queueButtons = Array.from(root.querySelectorAll(".mqueue button")).map(text);
+    n = sent.length;
+    Array.from(root.querySelectorAll(".mqueue button")).find((b) => text(b) === "take back").click();
+    await until(() => sent.slice(n).some((s) => s.kind === "session.unqueue"));
+    agy.unqueueSent = sent.slice(n).find((s) => s.kind === "session.unqueue");
+
+    // Mobile tools sheet (AgySections) + MCP reconnect.
+    agyState = { checklist: agyState.checklist, tasks: [], agents: [] };
+    await showAgy(agyBase);
+    root.querySelector(".pmore").click();
+    if (!await until(() => sheet() && sheet().querySelector(".tools"))) {
+        throw new Error("Agy tools sheet did not open");
+    }
+    agy.toolLabels = Array.from(sheet().querySelectorAll(".toollabel")).map(text);
+    agy.toolResumeNote = text(Array.from(sheet().querySelectorAll(".toolrow"))
+        .find((b) => text(b.querySelector(".toollabel")) === "Copy the resume command")?.querySelector(".toolnote"));
+    Array.from(sheet().querySelectorAll(".toolrow")).find((b) => text(b.querySelector(".toollabel")) === "MCP servers").click();
+    if (!await until(() => sheet() && sheet().querySelector(".mcplist .cmdname"))) {
+        throw new Error("Agy MCP sheet did not load");
+    }
+    agy.mcpHasDiscover = Boolean(sheet().querySelector(".mcpcheck"));
+    sheet().querySelector(".mcplist .mcprow").click();
+    if (!await until(() => sheet() && sheet().querySelector(".mcpacts button"))) {
+        throw new Error("Agy MCP server detail did not open");
+    }
+    agy.mcpButtons = Array.from(sheet().querySelectorAll(".mcpacts button")).map(text);
+    n = sent.length;
+    sheet().querySelector(".mcpacts button").click();
+    await until(() => sent.slice(n).some((s) => s.kind === "session.mcp"));
+    agy.mcpSent = sent.slice(n).find((s) => s.kind === "session.mcp");
+
+    out.agy = agy;
     return out;
 })();
 </script>

@@ -11,8 +11,8 @@ import { useAction } from "../actions/gate.js";
 import { hostLabel } from "../actions/registry.js";
 import { useToast } from "../ui/toasts.js";
 import { MenuItem, MenuList, useMenuLayer, useMenuSheet } from "../ui/menu.js";
-import { CODEX_CLOSE, CODEX_RESTART, codexRestartWhy, isCodex, noTurn, shownName } from "../agent.js";
-import { codexResumeOf, copyId, copyResume, DETACH, detach, detachWhy, renameWhy, resumeOf } from "../screens/chat/sessiontools.js";
+import { AGY_CLOSE, AGY_RESTART, CODEX_CLOSE, CODEX_RESTART, agyRestartWhy, codexRestartWhy, isAgy, isCodex, noTurn, shownName } from "../agent.js";
+import { agyResumeOf, codexResumeOf, copyId, copyResume, DETACH, detach, detachWhy, renameWhy, resumeOf } from "../screens/chat/sessiontools.js";
 import { LOOK_NAMES } from "../screens/chat/look.js";
 import { RenameSheet, takenNames } from "../screens/chat/rename.js";
 import { RoleSheet, roleWhy } from "../screens/chat/role.js";
@@ -58,6 +58,7 @@ export function SessionMenu(props) {
     if (props.s.sleeping) return html`<${SleepingMenu} ...${props} />`;
     if (props.s.outside) return html`<${OutsideMenu} ...${props} />`;
     if (isCodex(props.s)) return html`<${ThreadMenu} ...${props} />`;
+    if (isAgy(props.s)) return html`<${AgyMenu} ...${props} />`;
     return html`<${ClaudeMenu} ...${props} />`;
 }
 
@@ -78,7 +79,8 @@ function SleepingMenu({ s, exec, snapshot, profile }) {
 function copies(row, toast, snapshot) {
     const id = row.sessionId;
     const codex = isCodex(row);
-    const resumeLine = codex ? codexResumeOf(row, snapshot) : resumeOf(id, row.cwd);
+    const agy = isAgy(row);
+    const resumeLine = codex ? codexResumeOf(row, snapshot) : agy ? agyResumeOf(row, snapshot) : resumeOf(id, row.cwd);
     return [
         id && html`<${MenuItem} key="id" label=${codex ? "Copy the thread ID" : "Copy the session ID"}
                                 onPick=${() => copyId(id, toast)} />`,
@@ -162,6 +164,47 @@ function ThreadMenu({ s, exec, snapshot, wait, onOpen, closing, restarting, prof
             html`<${MenuItem} key="restart" label="Restart the session" off=${codexRestartWhy(s) || restartWhy} tip=${CODEX_RESTART}
                               onPick=${() => run("session.restart", s.session, {})} />`,
             html`<${MenuItem} key="close" label="Close the session" off=${closeWhy} tip=${CODEX_CLOSE}
+                              onPick=${() => run("session.close", s.session, {})} />`,
+        ],
+    ]} />`;
+}
+
+function AgyMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarting, profile }) {
+    const run = useAction();
+    const sheet = useMenuSheet();
+    const layer = useMenuLayer();
+    const toast = useToast();
+    const { closeWhy, restartWhy } = endsOf(exec, closing, restarting);
+    const stopWhy = noTurn(s) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
+    const place = (s.project && s.project.path) || s.cwd || "";
+    const jump = useTermJump(place, exec, onTerm);
+    const rename = () => sheet(LOOK_NAMES.rename, (close) => html`
+        <${RenameSheet} name=${s.session} exec=${exec} onDone=${close} taken=${takenNames(snapshot)} />
+    `);
+    return html`<${MenuList} groups=${[
+        [
+            html`<${MenuItem} key="open" label="Open" onPick=${onOpen} />`,
+            onTerm && place && html`<${MenuItem} key="term" label="Terminal of the project" off=${whyNot(exec, "term.start")}
+                                                 onPick=${jump.press} />`,
+        ],
+        [
+            html`<${MenuItem} key="rename" label="Rename…" off=${renameWhy(s, exec)} onPick=${rename} />`,
+            html`<${MenuItem} key="role" label="Role…" off=${roleWhy(exec)}
+                onPick=${() => sheet(LOOK_NAMES.role, (close) => html`
+                    <${RoleSheet} name=${s.session} live=${s} exec=${exec} onDone=${close} />`)} />`,
+            html`<${MenuItem} key="intent" label="Session messages…" off=${intentWhy(exec)}
+                onPick=${() => sheet(LOOK_NAMES.intent, (close) => html`
+                    <${IntentSheet} name=${s.session} exec=${exec} onDone=${close} />`)} />`,
+        ],
+        [detachItem(s, exec, run), parentItem(s, snapshot, exec, sheet), pinItem(s, snapshot, exec, run, wait)],
+        copies(s, toast, snapshot),
+        [
+            s.status === "busy" && html`<${MenuItem} key="stop" label="Stop the turn" off=${stopWhy}
+                                                     onPick=${() => run("session.stop", s.session, {})} />`,
+            pauseItem(s, { exec, snapshot, profile, layer }),
+            html`<${MenuItem} key="restart" label="Restart the session" off=${agyRestartWhy(s) || restartWhy} tip=${AGY_RESTART}
+                              onPick=${() => run("session.restart", s.session, {})} />`,
+            html`<${MenuItem} key="close" label="Close the session" off=${closeWhy} tip=${AGY_CLOSE}
                               onPick=${() => run("session.close", s.session, {})} />`,
         ],
     ]} />`;

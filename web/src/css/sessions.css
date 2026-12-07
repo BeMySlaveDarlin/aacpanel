@@ -853,6 +853,7 @@ button.scstub { cursor: pointer; }
 .agentword { font-weight: 600; color: var(--ink-dim); }
 .agentword:not([data-agent]), .agentword[data-agent="claude"] { color: var(--word-claude); }
 .agentword[data-agent="codex"] { color: var(--word-codex); }
+.agentword[data-agent="agy"] { color: var(--word-gemini); }
 
 .pjlink {
     display: flex;

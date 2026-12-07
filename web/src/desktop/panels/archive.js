@@ -4,7 +4,7 @@ import { useEffect, useState } from "preact/hooks";
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { pct, plural, tokens } from "../../format.js";
-import { agentKey, agentName, isCodex } from "../../agent.js";
+import { agentKey, agentName, isAgy, isCodex } from "../../agent.js";
 import { knows, whyNot } from "../../exec.js";
 import { useAction } from "../../actions/gate.js";
 import { useMenu } from "../../ui/menu.js";
@@ -70,7 +70,7 @@ function Row({ r, exec, onOpen, run, snapshot }) {
             <span class="dkarchsub">
                 <span class="dkgroup">${r.project ? r.project.group : "off the map"}</span>
                 <span class="dklast">${r.project ? r.project.name : r.cwd}</span>
-                <span class="dkarchmodel">${codex && html`<span class="agentword" data-agent=${agentKey(r)}>${agentName(r)}</span> `}${modelShort(r.model)}</span>
+                <span class="dkarchmodel">${(codex || isAgy(r)) && html`<span class="agentword" data-agent=${agentKey(r)}>${agentName(r)}</span> `}${modelShort(r.model)}</span>
             </span>
             <span class="dkacts" onClick=${(e) => e.stopPropagation()}>
                 ${r.sessionId && html`

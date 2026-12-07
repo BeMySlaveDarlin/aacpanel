@@ -15,7 +15,7 @@ import { Icon } from "../../ui/icons.js";
 import { useHold } from "../../ui/pie.js";
 import { WIDE } from "../../ui/wide.js";
 import { modelTitle } from "./head.js";
-import { isCodex } from "../../agent.js";
+import { isAgy, isCodex } from "../../agent.js";
 import { freshPages } from "./work.js";
 import { effortName, modeName } from "./picker.js";
 
@@ -86,7 +86,7 @@ export function CommandsSheet({ name, live, exec, onScreen, onPicker, onSide, on
     const canSend = knows(exec, "session.command");
     const why = canSend ? "" : whyNot(exec, "session.command");
     const fresh = freshPages(work, pages);
-    const groups = isCodex(live) ? [] : panelCommands({ stream, live, pick: Boolean(onPicker), side: Boolean(onSide) });
+    const groups = isCodex(live) || isAgy(live) ? [] : panelCommands({ stream, live, pick: Boolean(onPicker), side: Boolean(onSide) });
 
     if (onWork) groups.unshift({ title: "Work", rows: [
         { id: "arts", line: "Pages", note: fresh ? `${fresh} unread` : "All opened", kind: "work" },

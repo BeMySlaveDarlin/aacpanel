@@ -1,7 +1,7 @@
 import { Icon } from "../../ui/icons.js";
 import { knows, whyNot } from "../../exec.js";
 import { hostLabel } from "../../actions/registry.js";
-import { CODEX_STOP, isCodex, noTurn } from "../../agent.js";
+import { AGY_STOP, CODEX_STOP, isAgy, isCodex, noTurn } from "../../agent.js";
 import { closeSession, restartSession } from "../sessions/controls.js";
 import { openedBy } from "../sessions/kin.js";
 import { sessionItems } from "./sessiontools.js";
@@ -24,6 +24,7 @@ const SECTORS = {
 export function sessionSectors({ name, live, exec, snapshot, cwd, run, toast, onLook, remote, way, win,
     lost = "", work, onWindow, desktop = false }) {
     const codex = isCodex(live);
+    const agy = isAgy(live);
     const tools = Object.fromEntries(sessionItems({ name, live, exec, snapshot, cwd, run, toast }).map((it) => {
         const { note, ...sector } = SECTORS[it.key];
         return [it.key, {
@@ -31,7 +32,7 @@ export function sessionSectors({ name, live, exec, snapshot, cwd, run, toast, on
             pick: it.look ? () => onLook(it.look) : it.act || it.copy,
         }];
     }));
-    if (live.outside) return codex ? [tools.id, tools.resume].filter(Boolean) : Object.values(tools);
+    if (live.outside) return codex || agy ? [tools.id, tools.resume].filter(Boolean) : Object.values(tools);
 
     // Keep the move's slot dimmed while the panel answers, so it never
     // appears under a pointer already choosing another sector.
@@ -39,7 +40,7 @@ export function sessionSectors({ name, live, exec, snapshot, cwd, run, toast, on
     const to = way.pending || !sides.moves ? (live.transport === "stream" ? "console" : "stream") : sides.moves;
     const gone = work === undefined ? lost : stops(work);
     const note = gone ? (desktop ? `Stops ${gone} — they do not come back after the move` : `stops ${gone}`) : "";
-    const move = !codex && {
+    const move = !codex && !agy && {
         key: "move", icon: Icon.terminal, word: to === "console" ? "To tmux" : "To stream",
         title: to === "console" ? "Move to tmux" : "Move to the stream", note,
         off: way.pending ? way.reason : sides.moves ? sides.why : (sides.tip || way.reason || "the session cannot move from where it lives"),
@@ -55,13 +56,13 @@ export function sessionSectors({ name, live, exec, snapshot, cwd, run, toast, on
                 pick: () => moveSession({ run, exec, name, to, lost: gone, withWindow: true }) },
         ];
     }
-    const rc = !codex && {
+    const rc = !codex && !agy && {
         key: "remote", icon: Icon.remote, word: "RC", on: remote.shown,
         title: remote.shown ? "Turn Remote Control off" : "Turn Remote Control on",
         note: remote.shown ? (desktop && live.remote ? `on: ${live.remote}` : "on: the session is open on claude.ai too") : "off",
         off: remote.why || (desktop && remote.off ? "waiting for Remote Control to change" : ""), pick: remote.press,
     };
-    const window = desktop && !codex && live.transport !== "stream" && windowOf({ name, live, exec, win, way, run, work, onChange: onWindow });
+    const window = desktop && !codex && !agy && live.transport !== "stream" && windowOf({ name, live, exec, win, way, run, work, onChange: onWindow });
     return [tools.rename, tools.role, tools.intent, tools.status, move, rc,
         desktop && rc && remote.shown && live.remote && {
             key: "remote-open", icon: Icon.globe, word: "claude.ai", title: "Open in claude.ai", note: live.remote,
@@ -74,18 +75,20 @@ export function sessionSectors({ name, live, exec, snapshot, cwd, run, toast, on
             note: "what codex can reach, as it reports it", pick: () => onLook("mcp") },
         desktop && codex && { key: "skills", icon: Icon.skill, word: "Skills", title: "Skills",
             note: "read-only: set in codex's config", pick: () => onLook("skills") },
+        desktop && agy && { key: "mcp", icon: Icon.plug, word: "MCP", title: "MCP servers",
+            note: "from config/mcp_config.json; reconnect reloads the session", pick: () => onLook("mcp") },
         tools.parent, tools.detach, tools.id, tools.resume].filter(Boolean);
 }
 
 export function sessionEndSectors({ name, live, exec, run, ends }) {
-    const turn = isCodex(live) ? noTurn(live) : live.status === "busy" ? "" : "No turn is running";
+    const turn = isCodex(live) || isAgy(live) ? noTurn(live) : live.status === "busy" ? "" : "No turn is running";
     return {
         close: { key: "close", icon: Icon.close, word: "Close", title: "Close the session", note: ends.closeNote,
             off: ends.closeWhy, danger: true, pick: () => closeSession(run, { ...live, session: name }) },
         restart: { key: "restart", icon: Icon.refresh, word: "Restart", title: "Restart the session", note: ends.restartNote,
             off: ends.restartWhy, pick: () => restartSession(run, { ...live, session: name }) },
         stop: { key: "stop", icon: Icon.stopsquare, word: "Stop", title: "Stop the turn",
-            note: isCodex(live) ? CODEX_STOP : "breaks off the answer it is writing; the session stays",
+            note: isCodex(live) ? CODEX_STOP : isAgy(live) ? AGY_STOP : "breaks off the answer it is writing; the session stays",
             off: turn || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop")), short: turn ? "no turn" : "", danger: true,
             pick: () => run("session.stop", name, {}) },
     };

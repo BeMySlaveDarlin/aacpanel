@@ -8,17 +8,19 @@
 // shown in a window. A claude typed into a terminal of the panel is not among
 // them: the panel reaches the tmux of its terminals.
 
-import { isCodex } from "../../agent.js";
+import { isAgy, isCodex } from "../../agent.js";
 
 // placeOf names where a live session lives, for its mark. A codex thread
 // lives on the app-server daemon of its codex home, not on the panel's
 // stream, or on its own, out of the panel's reach; one with codex open on it
 // in tmux is marked tmux, since that terminal is where the person goes on
-// with it and where it is restarted. Who runs it is said by the line of its
-// model.
+// with it and where it is restarted. A Gemini session held on ACP lives on the
+// stream, or outside when started on its own. Who runs it is said by the line
+// of its model.
 export function placeOf(s) {
     if (s.transport === "bg") return "background";
     if (isCodex(s)) return s.outside ? "outside" : s.transport === "tmux" ? "tmux" : "daemon";
+    if (isAgy(s)) return s.outside ? "outside" : s.transport === "tmux" ? "tmux" : "stream";
     if (s.transport === "stream") return "stream";
     if (s.outside) return "outside";
     return "tmux";
@@ -170,6 +172,7 @@ export function outsideNote(s) {
     const only = "the panel reads this conversation and cannot write to it";
     if (isCodex(s)) return `a codex running on its own, with no daemon the panel is a client of — ${only}`;
     if (s.parent && s.parent.session) return `started by ${s.parent.session}, inside its work — ${only}`;
+    if (isAgy(s)) return `a Gemini session running on its own, without a panel holder — ${only}`;
     if (s.tmuxServer) return `started in a tmux of its own (tmux ${s.tmuxServer}), which the panel does not reach — ${only}`;
     return `started outside the panel, in a terminal of its own — ${only}`;
 }

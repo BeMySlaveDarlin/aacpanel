@@ -1,6 +1,6 @@
 // Registry of state-changing actions: what to tell the person before it happens.
 
-import { CODEX_RESTART, isCodex } from "../agent.js";
+import { AGY_RESTART, CODEX_RESTART, isAgy, isCodex } from "../agent.js";
 import { stopsOf } from "../screens/chat/head.js";
 import { openedBy } from "../screens/sessions/kin.js";
 
@@ -53,37 +53,42 @@ function codexTarget(target) {
     return isCodex(liveSessions.find((s) => s.session === target));
 }
 
+// agyTarget reports whether the live session an action names is a Gemini
+// session.
+function agyTarget(target) {
+    return isAgy(liveSessions.find((s) => s.session === target));
+}
+
 // parentOf names the session the live session an action names stands under.
 function parentOf(target) {
     return openedBy(liveSessions.find((s) => s.session === target));
 }
 
-const AGENTS = [["claude", "Claude Code"], ["codex", "Codex"]];
+const AGENTS = [["claude", "Claude Code"], ["codex", "Codex"], ["agy", "Gemini"]];
 
 // agentChoice is what the sheet of New offers: the agent the project starts,
-// marked as the project's and picked already, and the other one beside it for
-// this start alone. Codex runs in the daemon of the project's contour, so it
-// is offered switched off, with the reason, where there is none to run in —
-// a project the map does not hold has no contour at all, and one whose
-// contour runs codex on its accounts alone has none while no account of codex
-// is bound to it, as the service says of the project. Claude is switched off
-// alike where its contour has no directory of its own and no account of
-// claude is bound. An agent the host does not serve is not offered at all,
-// and a project of such an agent starts the one it serves: left to the map,
-// the start would be refused. The accounts of an agent switched off are not
-// asked.
+// marked as the project's and picked already, and the other ones beside it for
+// this start alone. Codex runs in the daemon of the project's contour, and
+// Gemini in its contour home or bound account, so each is offered switched off
+// with the reason where none is available. Claude is switched off alike where
+// its contour has no directory of its own and no account of claude is bound.
+// An agent the host does not serve is not offered at all, and a project of
+// such an agent starts the first one it serves. The accounts of an agent
+// switched off are not asked.
 function agentChoice(target, params) {
     const offered = AGENTS.filter(([value]) => serves(value));
     if (offered.length === 0) return null;
     const found = onTheMap(params && params.project);
-    const mapped = found && found.project.agent === "codex" ? "codex" : "claude";
+    const mapped = found && (found.project.agent === "codex" || found.project.agent === "agy")
+        ? found.project.agent : "claude";
     const own = offered.some(([value]) => value === mapped) ? mapped : offered[0][0];
     const noCodex = !found
         ? "the project is not on the map"
         : !found.contour.codexHome
             ? `contour ${found.contour.profile} has no codex home: AACP_CODEX_HOMES names none for it`
             : found.project.codexOff || "";
-    const off = { codex: noCodex, claude: found ? found.project.claudeOff || "" : "" };
+    const noAgy = !found ? "the project is not on the map" : found.project.agyOff || "";
+    const off = { codex: noCodex, claude: found ? found.project.claudeOff || "" : "", agy: noAgy };
     const agent = {
         param: "agent",
         label: "agent to start",
@@ -117,7 +122,7 @@ function accountChoice(found, agent) {
     const options = accounts.map((a) => ({ value: a.name, label: a.name, mark: a === bound ? "bound" : "" }));
     return {
         param: "account",
-        label: `${agent} account to start on`,
+        label: `${agent === "agy" ? "gemini" : agent} account to start on`,
         when: { param: "agent", value: agent },
         value: bound ? bound.name : CONTOUR,
         options: bound ? options : [{ value: CONTOUR, label: "contour home", mark: "map" }, ...options],
@@ -128,6 +133,7 @@ function accountChoice(found, agent) {
 function restartChoice(target) {
     const live = liveSessions.find((s) => s.session === target);
     const codex = isCodex(live);
+    const agy = isAgy(live);
     const lost = stopsOf(live);
     const stops = lost ? ` Stops ${lost}.` : "";
     return {
@@ -136,9 +142,13 @@ function restartChoice(target) {
         options: [
             { value: "clean", label: "Clean restart", note: codex
                 ? "A fresh thread in the same directory and under the same parent, with an empty context and no first message; the old thread stays in the archive. Interrupts the running turn; background terminals end when the daemon unloads the old thread."
+                : agy
+                ? "A fresh Gemini conversation in the same directory and under the same parent, with an empty context and no first message; the old transcript stays in the archive." + stops
                 : "A new conversation with an empty context and no first message; the old transcript stays in the archive." + stops },
             { value: "continue", label: "Restart and continue", note: codex
                 ? "Unload and reload this same thread with its conversation intact, without a first message. Interrupts the running turn and ends background terminals; the shared daemon keeps running."
+                : agy
+                ? "Restart the holder and reload this same Gemini conversation intact, without a first message." + stops
                 : "Restart the process and resume this same conversation." + stops },
             { value: "prepare", label: "Restart as auto-restart", note: "Ask the session to save its work and stop background work, wait for readiness, then start a fresh "
                 + (codex ? "thread with its restart message. After a reminder, unfinished preparation has five minutes."
@@ -319,13 +329,19 @@ export function commandLine(params) {
 
 // parseCommand reads what is typed in the composer as a slash command. On the
 // stream a command that holds in tmux only is never ready: sent as a
-// plain message it would be run all the same.
-export function parseCommand(text, stream = false) {
+// plain message it would be run all the same. A Gemini session routes only
+// /compact through session.command; its other slash commands go as messages.
+export function parseCommand(text, stream = false, agy = false) {
     const line = String(text || "").trim();
     if (!line.startsWith("/")) return null;
     const space = line.search(/\s/);
     const name = space < 0 ? line.slice(1) : line.slice(1, space);
     if (REFUSED[name.toLowerCase()]) return { command: name, arg: "", ready: false, refused: true };
+    if (agy) {
+        if (name !== "compact") return null;
+        const arg = space < 0 ? "" : line.slice(space + 1).trim();
+        return { command: "compact", arg: "", ready: arg === "" };
+    }
     if (SCREENS[name]) {
         const here = stream || Boolean(SCREENS[name].console);
         return { command: name, arg: "", ready: false, screen: here, keys: !here };
@@ -340,13 +356,20 @@ export function parseCommand(text, stream = false) {
 }
 
 // commandHints returns the suggestions to show under the line being typed.
-export function commandHints(text, stream = false) {
+export function commandHints(text, stream = false, agy = false) {
     const line = String(text || "");
     if (!line.startsWith("/")) return [];
     const space = line.search(/\s/);
     const name = space < 0 ? line.slice(1) : line.slice(1, space);
     if (REFUSED[name.toLowerCase()]) {
         return [{ value: line, label: `/${name}`, hint: REFUSED[name.toLowerCase()] }];
+    }
+    if (agy) {
+        if (space >= 0) return [];
+        const typed = name.toLowerCase();
+        return "compact".startsWith(typed)
+            ? [{ value: "/compact", label: "/compact", hint: COMMANDS.compact.name }]
+            : [];
     }
     if (SCREENS[name] && !stream && !SCREENS[name].console) {
         return [{ value: line, label: `/${name}`, hint: "on the stream only: in tmux it is a screen driven by keys" }];
@@ -407,18 +430,20 @@ function ownCommands() {
 // typed — the names that start with it first, then the ones that hold it. A
 // command the panel answers with a screen stays a screen; one the panel does
 // not send is listed and cannot be picked, with the reason in its place.
-export function sessionHints(text, list) {
+export function sessionHints(text, list, agy = false) {
     const line = String(text || "");
     if (!line.startsWith("/")) return [];
     const space = line.search(/\s/);
     if (space >= 0) {
+        if (agy) return [];
         const name = line.slice(1, space);
         return COMMANDS[name] && COMMANDS[name].args ? commandHints(line, true) : [];
     }
     const typed = line.slice(1).toLowerCase();
     const seen = new Set();
     const all = [];
-    for (const one of (list || []).concat(ownCommands())) {
+    const extras = agy ? [{ name: "compact", description: COMMANDS.compact.name }] : ownCommands();
+    for (const one of (list || []).concat(extras)) {
         const key = String(one && one.name || "").toLowerCase();
         if (!key || seen.has(key)) continue;
         seen.add(key);
@@ -427,7 +452,16 @@ export function sessionHints(text, list) {
     const low = (one) => one.name.toLowerCase();
     const first = all.filter((one) => low(one).startsWith(typed));
     const then = typed ? all.filter((one) => !low(one).startsWith(typed) && low(one).includes(typed)) : [];
-    return first.concat(then).map(sessionHint);
+    return first.concat(then).map((one) => (agy ? agySessionHint(one) : sessionHint(one)));
+}
+
+function agySessionHint(one) {
+    const name = one.name;
+    const label = `/${name}`;
+    const refused = REFUSED[name.toLowerCase()];
+    if (refused) return { value: label, label, hint: refused, off: true };
+    if (name === "compact") return { value: "/compact", label, hint: one.description || COMMANDS.compact.name };
+    return { value: `${label} `, label, hint: one.description || "", arg: one.hint || "" };
 }
 
 function sessionHint(one) {
@@ -499,9 +533,8 @@ export const ACTIONS = {
         ok: "Bring down",
         danger: true,
     },
-    // A codex thread is no process of the panel's: the close lets the daemon's
-    // thread go and has no transcript to wait for, and there is nothing to
-    // kill — the host refuses a kill of codex.
+    // A codex thread and a Gemini holder have no claude kill escalation on the
+    // host: the close handles their shutdown directly.
     "session.close": {
         watch: "close",
         choice: closeChoice,
@@ -511,11 +544,13 @@ export const ACTIONS = {
                 + "once no client is left, and codex resume brings it back. A codex started in tmux closes "
                 + "with its tmux session."
             : closeChoice(target) ? "Choose whether the session saves its work before closing. The transcript stays in the archive."
+            : agyTarget(target)
+                ? "The turn Gemini is running breaks off and the panel closes its holder: the conversation stays in the archive and can be resumed."
                 : "We wait up to 15 seconds for the agent to finish writing the transcript."),
         done: (target) => `Session ${target} is closing`,
-        ok: (params, target) => (codexTarget(target) || closeChoice(target) ? "Close" : "Close gently"),
+        ok: (params, target) => (codexTarget(target) || agyTarget(target) || closeChoice(target) ? "Close" : "Close gently"),
         danger: true,
-        escalate: (target) => (codexTarget(target) ? null : "session.kill"),
+        escalate: (target) => (codexTarget(target) || agyTarget(target) ? null : "session.kill"),
         escalateLabel: "Kill right now (kill -9)",
     },
     "session.finalize": {
@@ -534,6 +569,7 @@ export const ACTIONS = {
         choice: restartChoice,
         title: (target) => `Restart ${target}?`,
         effect: (params, target) => (codexTarget(target) ? CODEX_RESTART
+            : agyTarget(target) ? AGY_RESTART
             : "Choose what happens to the conversation and its work before restarting."),
         done: (target) => `Session ${target} is restarting`,
         ok: "Restart",
@@ -623,12 +659,14 @@ export const ACTIONS = {
     },
     "session.dismiss": {
         title: (target) => `Dismiss the question in ${target}?`,
-        // Codex is told what became of its question: a question of its plan
-        // learns the answer comes in the conversation, and a form is declined
-        // to the server that sent it.
+        // Codex and Gemini are told what became of their question: the answer
+        // comes in the conversation instead of through the question card.
         effect: (params, target) => (codexTarget(target)
             ? "the question goes unanswered: a question of codex's plan is told you will answer in the conversation, "
                 + "and a form is declined to the server that sent it. There is nothing to bring the question back with"
+            : agyTarget(target)
+                ? "the question goes unanswered: Gemini is told you will answer in the conversation, "
+                    + "and the session waits for an ordinary message. There is nothing to bring the question back with"
             : "the question disappears unanswered: the model gets neither a choice nor words, "
                 + "and the session goes back to waiting for an ordinary message. There is nothing to bring the question back with"),
         done: (target) => `Question dismissed in ${target}`,
@@ -906,6 +944,9 @@ export const ACTIONS = {
         effect: (params) => (params && params.agent === "codex"
             ? "The panel joins the thread in the codex daemon of its contour and holds it: it is a live session again, "
                 + "and nothing runs until it is written to."
+            : params && params.agent === "agy"
+                ? "The panel starts a Gemini holder for the conversation in its contour and resumes it: "
+                    + "it is a live session again, and nothing runs until it is written to."
             : "A terminal window comes up with the previous conversation: the context returns in full and takes its share of the limit right away."),
         done: (target) => `Conversation ${target} resumed`,
         ok: "Resume",

@@ -237,7 +237,7 @@ export function asksSend(e, wide) {
 // list, a command for the shell after a leading "!", a name on each message
 // it can be taken back from the queue by, and what the field says while a
 // busy session would only queue it. Without them the words go as they are.
-export function Composer({ name, id, exec, busy, stream, commands = false, shell = false, ids = false, waits = "", hold, files, onFiles, onDropFile, onDropFiles, onLocal, onLocalDone, insert, focus, onAsk, onPicker, onScreen, onSide, strip, beforeSend, hint: askedHint = "" }) {
+export function Composer({ name, id, exec, busy, stream, commands = false, shell = false, ids = false, agy = false, waits = "", hold, files, onFiles, onDropFile, onDropFiles, onLocal, onLocalDone, insert, focus, onAsk, onPicker, onScreen, onSide, strip, beforeSend, hint: askedHint = "" }) {
     watchKeyboard();
     const run = useAction();
     const toast = useToast();
@@ -304,7 +304,7 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
     const canShell = canRunShell(exec, stream, shell);
     const pack = files || [];
     useEffect(() => { taken.current = false; }, [text, place, pack.length, sending]);
-    const cmd = canCmd && !pack.length && !place ? parseCommand(text, stream) : null;
+    const cmd = canCmd && !pack.length && !place ? parseCommand(text, stream, agy) : null;
     // /model and /effort with nothing after them are a request for the list,
     // as they are in a terminal: sending them opens it instead.
     const lists = cmd && !cmd.arg && onPicker && (cmd.command === "model" || cmd.command === "effort")
@@ -325,7 +325,7 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
     const at = completionAt(text, selection?.text === text ? selection.start : text.length,
         selection?.text === text ? selection.end : text.length);
     const completions = useCompletions(name, at);
-    const hints = at ? completions : listing ? (stream && theirs ? sessionHints(text, theirs) : commandHints(text, stream)) : [];
+    const hints = at ? completions : listing ? (stream && theirs ? sessionHints(text, theirs, agy) : commandHints(text, stream, agy)) : [];
     const [hot, setHot] = useState(0);
     useEffect(() => { setHot(0); }, [text, at?.from, at?.query]);
     const wideNow = typeof window !== "undefined" && window.matchMedia(WIDE).matches;

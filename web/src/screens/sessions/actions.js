@@ -2,15 +2,15 @@
 // in the same project.
 
 import { knows } from "../../exec.js";
-import { codexResume } from "../../agent.js";
+import { resumeParams } from "../../agent.js";
 
 // resume brings an archived conversation back by its id rather than its
 // name — two contours may hold a project of the same name — and a thread of
-// codex in the daemon of its contour. A host that does not know the action is
-// not asked.
+// codex or Gemini session in its contour. A host that does not know the action
+// is not asked.
 export function resume(run, row, exec) {
     if (!knows(exec, "session.resume")) return undefined;
-    return run("session.resume", row.name, { session: row.sessionId, ...codexResume(row) });
+    return run("session.resume", row.name, { session: row.sessionId, ...resumeParams(row) });
 }
 
 // startIn starts a new session in the project an archived conversation ran

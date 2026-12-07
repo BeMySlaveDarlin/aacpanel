@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
-import { isCodex, shownName } from "../../agent.js";
+import { isAgy, isCodex, shownName } from "../../agent.js";
 import { Icon } from "../../ui/icons.js";
 import { MidName } from "./head.js";
 import { renameTrouble } from "./codexthread.js";
@@ -15,7 +15,8 @@ import { renameWhy } from "./sessiontools.js";
 
 export function HeadName({ name, live, exec, taken }) {
     const codex = Boolean(live) && isCodex(live);
-    const title = codex ? shownName(live, name) : name;
+    const agy = Boolean(live) && isAgy(live);
+    const title = codex || agy ? shownName(live, name) : name;
     const [editing, setEditing] = useState(false);
     const [saved, setSaved] = useState(title);
     // A title given on another device reaches the header with the snapshot.
@@ -30,7 +31,7 @@ export function HeadName({ name, live, exec, taken }) {
     return html`
         <span class="headrename">
             ${editing
-                ? html`<${HeadRename} name=${codex ? live.session : saved} current=${saved}
+                ? html`<${HeadRename} name=${codex || agy ? live.session : saved} current=${saved}
                                      check=${codex ? renameTrouble : undefined} exec=${exec} taken=${taken}
                                      onCancel=${close} onDone=${(next) => { setSaved(next); close(); }} />`
                 : html`<button class="headrename-open" type="button" ref=${button} aria-label="rename the session"

@@ -25,7 +25,7 @@ import { useHold } from "../../ui/pie.js";
 import { alarmTime, bytes, fill, pct, tokens } from "../../format.js";
 import { useAction } from "../../actions/gate.js";
 import { knows, whyNot } from "../../exec.js";
-import { CODEX_NOTE, agentKey, agentName, codexRestartWhy, codexResume, isCodex, shownName } from "../../agent.js";
+import { AGY_NOTE, CODEX_NOTE, agentKey, agentName, agyRestartWhy, codexRestartWhy, isAgy, isCodex, resumeParams, shownName } from "../../agent.js";
 import { accountTone, sessionAccount, useAccountsOn } from "../../accounts.js";
 import { checklistOf } from "../chat/checklist.js";
 import { modelTitle } from "../chat/head.js";
@@ -48,7 +48,8 @@ const GLYPHS = {
 
 // The short words of the modes, each fitting the place the mode keeps.
 const MODES = {
-    default: "Manual", acceptEdits: "Edits", plan: "Plan", auto: "Auto", bypassPermissions: "Bypass", dontAsk: "No ask",
+    default: "Manual", acceptEdits: "Edits", "accept-edits": "Edits", plan: "Plan", auto: "Auto",
+    bypassPermissions: "Bypass", dontAsk: "No ask",
 };
 
 // Glyph is the mark of a state, drawn beside its word.
@@ -220,9 +221,10 @@ function pastSteps(last, about) {
 // conversation keeps the time of its state at the right, a live one says it
 // on the line of its state.
 function Agent({ who, model, effort, queued = 0, compacts = 0, spent = "", time, tone }) {
+    const tip = isCodex(who) ? CODEX_NOTE : isAgy(who) ? AGY_NOTE : undefined;
     return html`
         <div class="scl4">
-            <span class="scagent"><span class="agentword" data-agent=${agentKey(who)} data-tip=${isCodex(who) ? CODEX_NOTE : undefined}>${agentName(who)}</span>${model && html` ${model}`}${effort && html` <span class="sceffort">${effort}</span>`}</span>
+            <span class="scagent"><span class="agentword" data-agent=${agentKey(who)} data-tip=${tip}>${agentName(who)}</span>${model && html` ${model}`}${effort && html` <span class="sceffort">${effort}</span>`}</span>
             ${spent && html`<span class="scmore">${spent}</span>`}
             ${queued > 0 && html`<span class="scmore">${queued} queued</span>`}
             ${compacts > 0 && html`<span class="scmore">${compacts} ${compacts === 1 ? "compaction" : "compactions"}</span>`}
@@ -386,7 +388,8 @@ export function PastCard({ row, about = "", exec, known = "", contour = "", curr
     const steps = pastSteps(row.last, about ? `«${about}»` : "");
     const ready = knows(exec, "session.resume");
     const codex = isCodex(who);
-    const place = last.transport || (codex ? "daemon" : row.transport || "");
+    const agy = isAgy(who);
+    const place = last.transport || (codex ? "daemon" : agy ? "stream" : row.transport || "");
     return html`
         <div class=${`sc scpast${current ? " sccur" : ""}${desk ? " scdesk" : ""}`} data-name=${row.name} data-tone="closed" data-kind="closed"
              onContextMenu=${menuOn(onMenu)}>
@@ -399,7 +402,7 @@ export function PastCard({ row, about = "", exec, known = "", contour = "", curr
                         <button class="scresume" type="button" aria-label=${`resume conversation of ${row.name}`}
                                 aria-disabled=${ready ? undefined : "true"} title=${ready ? undefined : whyNot(exec, "session.resume")}
                                 data-tip=${ready ? undefined : whyNot(exec, "session.resume")} data-tipside="left"
-                                onClick=${(e) => { e.stopPropagation(); if (ready) run("session.resume", row.name, { session: row.sessionId, ...codexResume(row) }); }}>Resume</button>
+                                onClick=${(e) => { e.stopPropagation(); if (ready) run("session.resume", row.name, { session: row.sessionId, ...resumeParams(row) }); }}>Resume</button>
                     </span>
                 `}
             </div>
@@ -443,7 +446,8 @@ export function GhostCard({ task, known = "" }) {
 // restartable lists the sessions of a heading a restart of them all reaches:
 // what the panel started and can restart, and is not closing or restarting.
 export function restartable(rows, wait) {
-    return rows.filter((s) => !s.outside && !s.restarting && !(isCodex(s) && codexRestartWhy(s))
+    return rows.filter((s) => !s.outside && !s.restarting
+        && !(isCodex(s) && codexRestartWhy(s)) && !(isAgy(s) && agyRestartWhy(s))
         && !(wait && (wait.of("close", s.session) || wait.of("restart", s.session))));
 }
 

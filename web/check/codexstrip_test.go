@@ -43,6 +43,18 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 		StopOn        string   `json:"stopOn"`
 		Ultra         bool     `json:"ultra"`
 	}
+	type actionSent struct {
+		Kind   string         `json:"kind"`
+		Target string         `json:"target"`
+		Params map[string]any `json:"params"`
+	}
+	type agyThink struct {
+		Models        []row    `json:"models"`
+		Stops         []string `json:"stops"`
+		StopOn        string   `json:"stopOn"`
+		Ultra         bool     `json:"ultra"`
+		HasEffortHead bool     `json:"hasEffortHead"`
+	}
 	var got struct {
 		Ask, Plan, AcceptEdits, Auto, Custom, Unknown codexBand
 		AskedBeforeOpen                               int              `json:"askedBeforeOpen"`
@@ -61,6 +73,42 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 		PermAfter    string           `json:"permAfter"`
 		Targets      []string         `json:"targets"`
 		CustomOpened bool             `json:"customOpened"`
+		Agy          struct {
+			AskedModelsBefore int              `json:"askedModelsBefore"`
+			Band              []string         `json:"band"`
+			InitialThink      string           `json:"initialThink"`
+			InitialPerm       string           `json:"initialPerm"`
+			Mind              string           `json:"mind"`
+			Note              string           `json:"note"`
+			Checklist         string           `json:"checklist"`
+			RailLabels        []string         `json:"railLabels"`
+			ThinkInitial      agyThink         `json:"thinkInitial"`
+			EffortSent        []map[string]any `json:"effortSent"`
+			OrchSent          []map[string]any `json:"orchSent"`
+			ThinkOrch         agyThink         `json:"thinkOrch"`
+			ChipOrch          string           `json:"chipOrch"`
+			ThinkBack         agyThink         `json:"thinkBack"`
+			Modes             []row            `json:"modes"`
+			ModeSent          []map[string]any `json:"modeSent"`
+			PermAfter         string           `json:"permAfter"`
+			Commands          []string         `json:"commands"`
+			InsertedGoal      string           `json:"insertedGoal"`
+			SlashHints        []string         `json:"slashHints"`
+			BangLabel         string           `json:"bangLabel"`
+			CompactSent       *actionSent      `json:"compactSent"`
+			PermitTool        string           `json:"permitTool"`
+			PermitAction      string           `json:"permitAction"`
+			PermitOptions     []string         `json:"permitOptions"`
+			PermitSent        *actionSent      `json:"permitSent"`
+			AskSent           *actionSent      `json:"askSent"`
+			QueueButtons      []string         `json:"queueButtons"`
+			UnqueueSent       *actionSent      `json:"unqueueSent"`
+			ToolLabels        []string         `json:"toolLabels"`
+			ToolResumeNote    string           `json:"toolResumeNote"`
+			McpHasDiscover    bool             `json:"mcpHasDiscover"`
+			McpButtons        []string         `json:"mcpButtons"`
+			McpSent           *actionSent      `json:"mcpSent"`
+		} `json:"agy"`
 	}
 	runFixture(t, "codexstrip.html", &got)
 
@@ -144,5 +192,85 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 	}
 	if strings.Join(got.Targets, ",") != "codex-5afc361b" {
 		t.Errorf("the settings went to %v", got.Targets)
+	}
+
+	// Mobile AgyChat checks.
+	a := got.Agy
+	if a.AskedModelsBefore != 0 {
+		t.Errorf("Agy models asked %d times before opening picker", a.AskedModelsBefore)
+	}
+	if strings.Join(a.Band, ",") != "clip,think,perm,commands" {
+		t.Errorf("Agy phone band = %v, want clip,think,perm,commands", a.Band)
+	}
+	if a.InitialThink != "gemini-4-pro · High" || a.InitialPerm != "Edits" {
+		t.Errorf("Agy initial chips = %q / %q, want gemini-4-pro · High / Edits", a.InitialThink, a.InitialPerm)
+	}
+	if !strings.Contains(a.Mind, "Checking the router") || a.Note != "Compacted the conversation" ||
+		!strings.Contains(a.Checklist, "Edit router") || len(a.RailLabels) == 0 {
+		t.Errorf("Agy feed missing thinking/note/checklist/rail: mind=%q note=%q checklist=%q rail=%v",
+			a.Mind, a.Note, a.Checklist, a.RailLabels)
+	}
+	if strings.Join(a.ThinkInitial.Stops, ",") != "Low,Medium,High,Extra" || a.ThinkInitial.StopOn != "High" ||
+		a.ThinkInitial.Ultra || !a.ThinkInitial.HasEffortHead {
+		t.Errorf("Agy initial effort scale = %+v", a.ThinkInitial)
+	}
+	one("Agy effort pick", a.EffortSent, map[string]any{"effort": "low"})
+	one("Agy orchestrator pick", a.OrchSent, map[string]any{"model": "gemini-pro-orchestrator"})
+	if len(a.ThinkOrch.Stops) != 0 || a.ThinkOrch.HasEffortHead || a.ChipOrch != "Orchestrator" {
+		t.Errorf("Agy orchestrator did not hide effort scale: %+v chip=%q", a.ThinkOrch, a.ChipOrch)
+	}
+	if strings.Join(a.ThinkBack.Stops, ",") != "Low,Medium,High,Extra" || !a.ThinkBack.HasEffortHead {
+		t.Errorf("Agy switching back to Gemini 4 Pro did not restore effort scale: %+v", a.ThinkBack)
+	}
+	wantAgyModes := []row{{Name: "Plan"}, {Name: "Ask"}, {Name: "Accept edits", On: true}, {Name: "Auto"}}
+	if !reflect.DeepEqual(a.Modes, wantAgyModes) {
+		t.Errorf("Agy mode sheet rows = %+v, want %+v", a.Modes, wantAgyModes)
+	}
+	one("Agy mode pick", a.ModeSent, map[string]any{"mode": "plan"})
+	if a.PermAfter != "Plan" {
+		t.Errorf("Agy mode chip after Plan = %q", a.PermAfter)
+	}
+	if strings.Join(a.Commands, ",") != "/compact,/goal,/review-skill" || a.InsertedGoal != "/goal " {
+		t.Errorf("Agy commands = %v insertedGoal = %q", a.Commands, a.InsertedGoal)
+	}
+	if strings.Join(a.SlashHints, ",") != "/compact,/goal,/review-skill" {
+		t.Errorf("Agy slash hints = %v (leaked Claude commands?)", a.SlashHints)
+	}
+	if a.BangLabel != "send to session gem" {
+		t.Errorf("Agy !ls button label = %q, want plain send (no !shell)", a.BangLabel)
+	}
+	if a.CompactSent == nil || a.CompactSent.Target != "gem" || a.CompactSent.Params["command"] != "compact" {
+		t.Errorf("Agy /compact sent %+v", a.CompactSent)
+	}
+	if a.PermitTool != "write_file" || !strings.Contains(a.PermitAction, "- old route") ||
+		!strings.Contains(a.PermitAction, "+ new route") || strings.Join(a.PermitOptions, "|") != "Allow once|Reject once" ||
+		a.PermitSent == nil || a.PermitSent.Params["dialog"] != "perm-agy-1" || a.PermitSent.Params["option"] != float64(1) {
+		t.Errorf("Agy permission flow: tool=%q action=%q opts=%v sent=%+v",
+			a.PermitTool, a.PermitAction, a.PermitOptions, a.PermitSent)
+	}
+	if a.AskSent == nil || a.AskSent.Target != "gem" || a.AskSent.Params["ask"] != "ask-agy-1" {
+		t.Errorf("Agy ask_question sent %+v", a.AskSent)
+	}
+	if strings.Join(a.QueueButtons, ",") != "edit,take back" || a.UnqueueSent == nil ||
+		a.UnqueueSent.Params["messageId"] != "msg-agy-q1" {
+		t.Errorf("Agy queue take-back: buttons=%v sent=%+v", a.QueueButtons, a.UnqueueSent)
+	}
+	toolsJoined := strings.Join(a.ToolLabels, "|")
+	for _, want := range []string{"With Gemini", "MCP servers", "Rename…", "Role…", "Session messages…", "Stop the turn", "Restart the session", "Close the session"} {
+		if !strings.Contains(toolsJoined, want) {
+			t.Errorf("Agy tools sheet missing %q in %v", want, a.ToolLabels)
+		}
+	}
+	for _, banned := range []string{"Move to tmux", "Remote Control", "Session info"} {
+		if strings.Contains(toolsJoined, banned) {
+			t.Errorf("Agy tools sheet leaked Claude-only %q in %v", banned, a.ToolLabels)
+		}
+	}
+	if !strings.Contains(a.ToolResumeNote, "agy --gemini_dir=/home/u/.aacpanel/contours/acme/agy/accounts/g1 --conversation 33333333-3333-4333-8333-333333333333") {
+		t.Errorf("Agy resume command note = %q", a.ToolResumeNote)
+	}
+	if a.McpHasDiscover || strings.Join(a.McpButtons, ",") != "Reconnect" ||
+		a.McpSent == nil || a.McpSent.Params["server"] != "aacpanel" || a.McpSent.Params["do"] != "reconnect" {
+		t.Errorf("Agy MCP sheet: discover=%v buttons=%v sent=%+v", a.McpHasDiscover, a.McpButtons, a.McpSent)
 	}
 }

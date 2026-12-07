@@ -15,7 +15,7 @@ import { useAction } from "../../actions/gate.js";
 import { hostLabel } from "../../actions/registry.js";
 import { knows, whyNot } from "../../exec.js";
 import { share, tokens } from "../../format.js";
-import { isCodex } from "../../agent.js";
+import { isAgy, isCodex } from "../../agent.js";
 import { copyText } from "./copy.js";
 import { shortPath } from "./head.js";
 import { useRemote } from "./remote.js";
@@ -281,6 +281,16 @@ export function codexResumeOf(row, snapshot) {
     return `${row.cwd ? `cd ${shellPath(row.cwd)} && ` : ""}${env}codex resume ${shellWord(row.sessionId)}`;
 }
 
+// agyResumeOf is the command that resumes a Gemini conversation in a terminal,
+// naming its --gemini_dir whenever it lives outside ~/.gemini.
+export function agyResumeOf(row, snapshot) {
+    if (!row.sessionId) return "";
+    const home = row.agyHome || "";
+    const personal = snapshot?.host?.home ? `${snapshot.host.home}/.gemini` : "~/.gemini";
+    const dir = home && home !== personal && home !== "~/.gemini" ? `--gemini_dir=${shellPath(home)} ` : "";
+    return `${row.cwd ? `cd ${shellPath(row.cwd)} && ` : ""}agy ${dir}--conversation ${shellWord(row.sessionId)}`;
+}
+
 function shellPath(path) {
     return path.startsWith("~/") ? `"$HOME"/${shellWord(path.slice(2))}` : shellWord(path);
 }
@@ -329,19 +339,20 @@ export const ROLE_NONE = "none: a sentence that tells this session from the othe
 // a session the panel did not start stands under nobody.
 export function sessionItems({ name, live, exec, snapshot, cwd = "", run, toast }) {
     const codex = isCodex(live);
+    const agy = isAgy(live);
     const id = live.sessionId || "";
-    const resume = codex ? codexResumeOf(live, snapshot) : resumeOf(id, cwd);
+    const resume = codex ? codexResumeOf(live, snapshot) : agy ? agyResumeOf(live, snapshot) : resumeOf(id, cwd);
     const parent = openedBy(live);
     return [
         !codex && { key: "rename", icon: Icon.pencil, label: "Rename…", off: renameWhy(live, exec), look: "rename" },
         { key: "role", icon: Icon.badge, label: "Role…", note: live.role || ROLE_NONE, clamp: true, off: roleWhy(exec), look: "role" },
         { key: "intent", icon: Icon.pencil, label: "Session messages…", note: "the first message and the message after a restart",
           off: intentWhy(exec), look: "intent" },
-        !codex && { key: "status", icon: Icon.info, label: "Session info", note: "the model, the context, the tokens in and out",
-                    aside: "/status", look: "status" },
+        !codex && !agy && { key: "status", icon: Icon.info, label: "Session info", note: "the model, the context, the tokens in and out",
+                            aside: "/status", look: "status" },
         id && { key: "id", icon: Icon.copy, label: "Copy the session ID", aside: id.slice(0, 8), copy: () => copyId(id, toast) },
         resume && { key: "resume", icon: Icon.copy, label: "Copy the resume command",
-                    note: codex ? resume : `claude --resume ${id.slice(0, 8)}…`, copy: () => copyResume(resume, toast) },
+                    note: codex || agy ? resume : `claude --resume ${id.slice(0, 8)}…`, copy: () => copyResume(resume, toast) },
         parent && { key: "detach", icon: Icon.flow, label: "Detach from parent", note: `under ${parent} · ${DETACH}`,
                     off: detachWhy(exec), act: () => detach(run, name) },
         !live.outside && { key: "parent", icon: Icon.flow, label: PARENT_LABEL, note: PARENT_NOTE, more: true,

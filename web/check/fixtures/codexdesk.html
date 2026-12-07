@@ -4,6 +4,7 @@
 <style>html,body{margin:0} .deskshell{position:static;height:800px} .dkbody{height:800px} #chat{height:800px;display:flex;flex-direction:column}</style>
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
 <div class="deskshell"><div class="dkbody"><aside class="dkleft"></aside><section class="dkcenter dkchat" id="chat"></section></div></div>
+<div class="deskshell"><div class="dkbody" id="cards"></div></div>
 <script type="module">
 // The band of a codex thread at a desk: the paperclip, how it thinks with the
 // model named even while it plans, what it may do, and what the turn made at
@@ -13,9 +14,14 @@
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { Chat } from "/src/screens/chat.js";
+import { SessionColumn } from "/src/desktop/sessions.js";
+import { MenuHost } from "/src/desktop/menu.js";
+import { CardPieHost } from "/src/screens/sessions/cardpie.js";
 import { GateHost } from "/src/actions/gate.js";
 import { setLiveSessions } from "/src/actions/registry.js";
 import { ToastHost } from "/src/ui/toasts.js";
+import { ownLabel } from "/src/ui/own.js";
+import { closePie, openPie, pie, ring, sector, underPies } from "/check/fixtures/pie.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const at = new Date(Date.now() - 60000).toISOString();
@@ -27,12 +33,31 @@ const models = [
     { model: "gpt-6-astra", name: "gpt-6-astra", efforts: ["low", "medium", "high", "xhigh"], effort: "medium" },
     { model: "gpt-6-astra-mini", name: "gpt-6-astra-mini", efforts: ["low", "medium"], effort: "medium" },
 ];
+const agyModels = [
+    { value: "gemini-4-pro", name: "Gemini 4 Pro", efforts: ["low", "medium", "high", "xhigh"], effort: "medium" },
+    { value: "gemini-pro-orchestrator", name: "Orchestrator", efforts: [], effort: "" },
+];
+const agyCommands = [
+    { name: "compact", description: "Compact the context" },
+    { name: "goal", description: "Work towards a goal" },
+];
 const sent = [];
+const askedUrls = [];
 window.fetch = async (url, init) => {
     const u = String(url);
+    askedUrls.push(u.split("?")[0]);
     if (u.startsWith("/api/chat?")) return json({ items, first: 1, last: 2, total: 2, moreBefore: false, state: null });
-    if (u.startsWith("/api/session/models")) return json({ state: "ok", session: { agent: "codex", transport: "stream",
+    if (u.startsWith("/api/session/models")) {
+        if (u.includes("name=gem-desk")) {
+            return json({ state: "ok", session: { agent: "agy", transport: "stream", mode: "ask",
+                picked: "gemini-4-pro", effort: "high", list: agyModels } });
+        }
+        return json({ state: "ok", session: { agent: "codex", transport: "stream",
             list: models.map((m) => ({ value: m.model, name: m.name, efforts: m.efforts, effort: m.effort })) } });
+    }
+    if (u.startsWith("/api/session/commands")) {
+        return json({ state: "ok", transport: "stream", list: agyCommands });
+    }
     if (u.startsWith("/api/term")) return json({ available: false });
     if (u === "/api/actions") {
         sent.push(JSON.parse((init && init.body) || "{}"));
@@ -42,7 +67,9 @@ window.fetch = async (url, init) => {
 };
 window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() { this.readyState = 2; } };
 
-const exec = { available: true, kinds: ["session.send", "session.stop", "session.set", "session.file", "session.unqueue", "session.close"] };
+const exec = { available: true, kinds: ["session.send", "session.stop", "session.set", "session.command",
+    "session.file", "session.unqueue", "session.close", "session.restart", "session.rename", "session.role",
+    "session.intent", "session.pin", "project.pause", "term.start"] };
 const thread = {
     session: "codex-5afc361b", sessionId: "0199c3a2-7f10-7b2e-9c41-6e1d5afc361b", profile: "acme", agent: "codex",
     transport: "stream", status: "idle", model: "gpt-6-astra", effort: "high", mode: "ask", plan: false,
@@ -145,6 +172,156 @@ window.done = (async () => {
     box.querySelector(".chatfeed").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     await until(() => !menu());
     out.away = { closed: !menu(), sent: sent.length - n };
+
+    // Desktop AgyChat menus + SessionButton pie + session cards (live,
+    // sleeping, waiting on ask/permission, outside) + ownLabel.
+    out.ownLabels = [
+        ownLabel({ key: "agent", value: "agy" }),
+        ownLabel({ key: "agyModel", value: "gemini-4-pro" }),
+        ownLabel({ key: "agyPermissionMode", value: "acceptEdits" }),
+    ];
+
+    const agyLive = {
+        session: "gem-desk", sessionId: "44444444-4444-4444-8444-444444444444", profile: "acme", contour: 4,
+        agent: "agy", transport: "stream", status: "busy", model: "gemini-4-pro", effort: "high",
+        mode: "accept-edits", tokens: 30000, limit: 1000000, pct: 3, cwd: "/srv/shop",
+        project: { id: 1, name: "Shop", session: "shop" },
+    };
+    const agySleep = {
+        ...agyLive, session: "gem-sleep", sessionId: "55555555-5555-4555-8555-555555555555",
+        status: "idle", sleeping: true, pauseAlarm: { id: "p1", next: new Date(Date.now() + 3600e3).toISOString() },
+    };
+    const agyAsk = {
+        ...agyLive, session: "gem-ask", sessionId: "66666666-6666-4666-8666-666666666666",
+        status: "waiting", ask: { header: "Layout", text: "Which?", count: 1, at, toolUseId: "a1" },
+    };
+    const agyPerm = {
+        ...agyLive, session: "gem-perm", sessionId: "77777777-7777-4777-8777-777777777777",
+        status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "" },
+    };
+    const agyOutside = {
+        ...agyLive, session: "agy-88888888", sessionId: "88888888-8888-4888-8888-888888888888",
+        status: "idle", outside: true, transport: "",
+    };
+
+    const agyDesk = {};
+    await show(agyLive);
+    const agyWord = box.querySelector(".dkwhosub .agentword");
+    agyDesk.headAgent = agyWord ? { text: text(agyWord), agent: agyWord.dataset.agent || "", tip: agyWord.dataset.tip || "" } : null;
+    agyDesk.tabs = Array.from(box.querySelectorAll(".dktabs .dktab")).map(text);
+    agyDesk.band = Array.from(box.querySelectorAll(".composer .cstrip .pickfile, .composer .cstrip [data-pick]"))
+        .map((el) => el.dataset.pick || "clip");
+
+    chip("think").click();
+    if (!await until(() => menu() && menu().querySelectorAll(".pkrow").length === 2)) {
+        throw new Error("Agy desktop model menu did not open");
+    }
+    agyDesk.think = {
+        models: Array.from(menu().querySelectorAll(".pkrow")).map((r) => `${text(r.querySelector(".pknum"))} ${text(r.querySelector(".pkname"))}`),
+        stops: Array.from(menu().querySelectorAll(".pkstop")).map((s) => s.getAttribute("aria-label")),
+    };
+    await settled();
+    n = sent.length;
+    key("2");
+    await until(() => sets(n).length === 1 && !menu());
+    agyDesk.orchSent = sets(n);
+
+    chip("think").click();
+    if (!await until(() => menu() && menu().querySelectorAll(".pkrow").length === 2)) {
+        throw new Error("Agy desktop model menu did not reopen");
+    }
+    agyDesk.orchStops = Array.from(menu().querySelectorAll(".pkstop")).map((s) => s.getAttribute("aria-label"));
+    key("Escape");
+    await until(() => !menu());
+
+    chip("perm").click();
+    if (!await until(() => menu() && menu().querySelectorAll(".pkrow").length === 4)) {
+        throw new Error("Agy desktop mode menu did not open");
+    }
+    agyDesk.modes = Array.from(menu().querySelectorAll(".pkrow")).map((r) => `${text(r.querySelector(".pknum"))} ${text(r.querySelector(".pkname"))}`);
+    n = sent.length;
+    Array.from(menu().querySelectorAll(".pkrow")).find((r) => text(r.querySelector(".pkname")) === "Auto").click();
+    await until(() => sets(n).length === 1 && !menu());
+    agyDesk.modeSent = sets(n);
+    agyDesk.permWord = said(chip("perm"));
+
+    chip("commands").click();
+    if (!await until(() => menu() && menu().querySelectorAll(".pkrow").length === 2)) {
+        throw new Error("Agy desktop commands menu did not open");
+    }
+    agyDesk.commands = Array.from(menu().querySelectorAll(".pkrow")).map((r) => `${text(r.querySelector(".pknum"))} ${text(r.querySelector(".pkname"))}`);
+    await settled();
+    n = sent.length;
+    key("1");
+    if (!await until(() => !menu() && document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.danger'))) {
+        throw new Error("Agy desktop compact confirmation did not open");
+    }
+    document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.danger').click();
+    await until(() => sent.slice(n).some((s) => s.kind === "session.command"));
+    agyDesk.compactSent = sent.slice(n).find((s) => s.kind === "session.command");
+    await until(() => !document.querySelector(".sheet.on"));
+
+    // Desktop SessionButton pie on AgyChat.
+    const askedBeforePie = askedUrls.length;
+    await underPies(1);
+    box.querySelector(".dkplace").click();
+    if (!await until(() => pie())) {
+        throw new Error("Agy SessionButton pie did not open");
+    }
+    agyDesk.sessionPie = ring().map((it) => it.label);
+    await closePie();
+    out.agyDesk = agyDesk;
+
+    // Session cards (live, sleeping, waiting ask, waiting permission, outside) + CardPie + close gate.
+    const cardList = [agyLive, agySleep, agyAsk, agyPerm, agyOutside];
+    setLiveSessions(cardList);
+    const snap = {
+        at: 1,
+        sessions: cardList,
+        profileMap: [{ id: 4, profile: "acme", name: "acme", groups: [{ name: "Work", projects: [{ id: 1, name: "Shop", session: "shop", path: "/srv/shop" }] }] }],
+        limits: null,
+    };
+    const cardsBox = document.getElementById("cards");
+    render(h(ToastHost, null, h(GateHost, null, h(MenuHost, null, h(CardPieHost, { snapshot: snap, exec, wait: null },
+        h(SessionColumn, { snapshot: snap, limits: null, current: "", onPick() {}, onNames() {}, onOrder() {}, exec, wait: null }))))), cardsBox);
+    if (!await until(() => cardsBox.querySelectorAll(".sc").length === 5)) {
+        throw new Error("Agy session cards did not render");
+    }
+    const cardInfo = (name) => {
+        const el = cardsBox.querySelector(`.sc[data-name="${name}"]`);
+        const aw = el.querySelector(".agentword");
+        return {
+            name: text(el.querySelector(".scname")),
+            tone: el.dataset.tone || "",
+            say: text(el.querySelector(".scsay")),
+            agent: aw ? text(aw) : "",
+            agentKey: aw ? aw.dataset.agent || "" : "",
+            mode: text(el.querySelector(".scl5 .scb:nth-child(1)")),
+            place: text(el.querySelector(".scl5 .scb:nth-child(2)")),
+        };
+    };
+    const agyCards = {
+        live: cardInfo("gem-desk"),
+        sleep: cardInfo("gem-sleep"),
+        ask: cardInfo("gem-ask"),
+        perm: cardInfo("gem-perm"),
+        outside: cardInfo("agy-88888888"),
+    };
+    await openPie(cardsBox.querySelector('.sc[data-name="gem-desk"]'));
+    agyCards.pie = ring().map((it) => it.label);
+    // Press Close on the card pie to inspect the Gemini close confirmation (no session.kill escalation).
+    sector("close").click();
+    if (!await until(() => document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow'))) {
+        throw new Error("Agy close confirmation did not open");
+    }
+    const gate = document.querySelector('.sheet.on[aria-label="action confirmation"]');
+    agyCards.closeEffect = text(gate.querySelector(".warnline"));
+    agyCards.closeHarsher = Array.from(gate.querySelectorAll("button.item")).map(text);
+    gate.querySelector(".btnrow .btn").click();
+    await until(() => !document.querySelector(".sheet.on"));
+    agyCards.forbiddenAsked = askedUrls.slice(askedBeforePie).filter((u) => u.includes("/switch") || u.includes("/window"));
+    out.agyCards = agyCards;
+
     return out;
 })();
 </script>
