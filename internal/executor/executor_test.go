@@ -1486,6 +1486,13 @@ func TestNoLeftoverMutations(t *testing.T) {
 			if name := d.Name(); name == ".git" || name == "node_modules" || name == "dist" {
 				return filepath.SkipDir
 			}
+			// A nested checkout (a git worktree keeps a .git file) is another
+			// tree with its own mutations in flight, not this one's leftover.
+			if path != root {
+				if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+					return filepath.SkipDir
+				}
+			}
 			return nil
 		}
 		if filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
