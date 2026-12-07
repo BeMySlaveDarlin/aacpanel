@@ -41,6 +41,38 @@ func TestEveryToolHasANameOfItsOwn(t *testing.T) {
 	}
 }
 
+// Gemini refuses the whole request when one tool offers an empty string among
+// its choices, so a single such tool leaves a Gemini session unable to answer.
+func TestNoToolOffersAnEmptyChoice(t *testing.T) {
+	var walk func(tool, at string, node any)
+	walk = func(tool, at string, node any) {
+		switch v := node.(type) {
+		case map[string]any:
+			if choices, ok := v["enum"].([]any); ok && slices.Contains(choices, any("")) {
+				t.Errorf("%s offers an empty choice at %s: %v", tool, at, choices)
+			}
+			for key, inner := range v {
+				walk(tool, at+"/"+key, inner)
+			}
+		case []any:
+			for i, inner := range v {
+				walk(tool, fmt.Sprintf("%s/%d", at, i), inner)
+			}
+		}
+	}
+	for _, tool := range append(tools(), taskreg.Tools("http://127.0.0.1:1")...) {
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema any
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		walk(tool.Name, "", schema)
+	}
+}
+
 // What the launcher allows is what the tools mark allowed, under the names
 // claude gives them and a permission rule knows them by: none of them waits
 // on the person, and the letter to another session and the start of an

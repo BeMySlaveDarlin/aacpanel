@@ -19,7 +19,9 @@ func Tools(panel string) []mcp.Tool {
 	number := map[string]any{"type": "integer", "minimum": 1, "description": "Task number within this project."}
 	properties := map[string]any{
 		"title": text("Task title."), "status": map[string]any{"type": "string", "enum": []string{"open", "deferred", "done", "cancelled"}},
-		"priority":  map[string]any{"type": "string", "enum": []string{"HIGH", "MEDIUM", "LOW", ""}},
+		// The values stay in the description: an empty string among enum
+		// choices makes Gemini refuse every tool of the session.
+		"priority":  text("HIGH, MEDIUM or LOW; empty clears it."),
 		"order":     map[string]any{"type": "number", "description": "Position within the priority group."},
 		"tags":      map[string]any{"type": "array", "items": text("Tag.")},
 		"blockedBy": map[string]any{"type": "array", "items": number},
