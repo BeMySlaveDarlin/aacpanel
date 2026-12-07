@@ -289,14 +289,33 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	converts, err := s.db.ConvertTargets(ctx)
+	if err != nil {
+		return err
+	}
 	live := make([]string, 0, len(snap.Sessions))
 	for _, row := range snap.Sessions {
 		live = append(live, row.SessionID)
 	}
-	if acted, err := s.recoverRestarts(ctx, cycles, snap, now); acted || err != nil {
+	if acted, err := s.recoverConverts(ctx, cycles, converts, snap, now); acted || err != nil {
+		return err
+	}
+	restartCycles := cycles
+	if len(converts) > 0 {
+		restartCycles = make([]store.RestartCycle, 0, len(cycles))
+		for _, c := range cycles {
+			if _, ok := converts[c.Conversation]; !ok {
+				restartCycles = append(restartCycles, c)
+			}
+		}
+	}
+	if acted, err := s.recoverRestarts(ctx, restartCycles, snap, now); acted || err != nil {
 		return err
 	}
 	if err := s.db.PruneRestartCycles(ctx, live, now.Add(-restartKeep)); err != nil {
+		return err
+	}
+	if err := s.db.PruneConverts(ctx, live, now.Add(-restartKeep)); err != nil {
 		return err
 	}
 	byID := make(map[string]store.RestartCycle, len(cycles))
@@ -312,6 +331,19 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		return err
 	}
 	for _, row := range snap.Sessions {
+		if conv, converting := converts[row.SessionID]; converting {
+			if _, paused := pauseConversation(pauses, row.SessionID); !paused &&
+				!row.Outside && row.Transport != "bg" && row.SessionID != "" && row.Pause == nil &&
+				!((row.Agent == schema.AgentCodex || row.Agent == schema.AgentAgy) && row.Transport == "tmux") {
+				if c, exists := byID[row.SessionID]; exists && !c.Done {
+					acted, err := s.stepConvert(ctx, c, conv, row, at, now)
+					if acted || err != nil {
+						return err
+					}
+				}
+			}
+			continue
+		}
 		guard, ok, err := s.restartGuard(ctx, row, list, pauses)
 		if err != nil {
 			return err

@@ -197,6 +197,10 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 			}
 		}
 	}
+	if req.Kind == action.SessionConvert {
+		detail, _, _, err := e.Convert(ctx, req)
+		return detail, err
+	}
 	if sessionTarget(req.Kind) && !(req.Kind == action.SessionClose && req.Agent == action.ResumeAgy) {
 		th, err := e.codexSession(req.Target)
 		if err != nil {

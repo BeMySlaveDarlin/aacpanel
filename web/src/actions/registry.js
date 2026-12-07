@@ -177,15 +177,105 @@ function closeChoice(target) {
 }
 
 // onTheMap finds a project of the map by its id, with its contour.
-function onTheMap(id) {
+function onTheMap(id, map = profileMap) {
     if (!id) return null;
-    for (const contour of profileMap || []) {
+    for (const contour of map || []) {
         for (const group of contour.groups || []) {
             const project = (group.projects || []).find((p) => p.id === id);
             if (project) return { contour, project };
         }
     }
     return null;
+}
+
+// projectForLive finds a live session's project and contour on the map, first
+// by the project id the service attached and then by longest matching path.
+function projectForLive(live, map = profileMap) {
+    if (!live) return null;
+    if (live.project && live.project.id) return onTheMap(live.project.id, map);
+    if (live.project === null || !live.cwd) return null;
+    let best = null;
+    for (const contour of map || []) {
+        for (const group of contour.groups || []) {
+            for (const project of group.projects || []) {
+                if (!project.path) continue;
+                const clean = project.path.replace(/\/+$/, "");
+                if (live.cwd === clean || live.cwd.startsWith(`${clean}/`)) {
+                    if (!best || clean.length > best.len) best = { contour, project, len: clean.length };
+                }
+            }
+        }
+    }
+    return best ? { contour: best.contour, project: best.project } : null;
+}
+
+// convertTargets lists the target agents a live session can convert to, with
+// the reason each unavailable target is disabled (missing account or home in
+// the contour, agent not installed on the host, or a session-level blocker).
+export function convertTargets(live, state = null, hostOff = "") {
+    const cur = isCodex(live) ? "codex" : isAgy(live) ? "agy" : "claude";
+    const map = (state && state.profileMap) || profileMap || [];
+    const served = state && state.host && Array.isArray(state.host.agents)
+        ? state.host.agents : servedAgents;
+    const hasAgent = (agent) => !served || served.includes(agent);
+    const found = projectForLive(live, map);
+
+    let sessionWhy = "";
+    if (!live) sessionWhy = "the session is not live";
+    else if (live.sleeping) sessionWhy = "sleeping";
+    else if (live.outside) sessionWhy = "the panel did not start this session and cannot convert it";
+    else if (live.transport === "bg") sessionWhy = "background sessions cannot be converted";
+    else if (live.restarting) sessionWhy = "the session is already restarting or converting";
+    else if (cur === "codex" && live.transport === "tmux") sessionWhy = "Codex in tmux cannot be converted from the panel";
+    else if (cur === "agy" && live.transport === "tmux") sessionWhy = "Gemini in tmux must move to the stream before converting";
+    else if (!live.sessionId) sessionWhy = "the conversation is not known yet";
+    else if (hostOff) sessionWhy = hostOff;
+
+    const targets = AGENTS.filter(([value]) => value !== cur).map(([value, label]) => {
+        let off = sessionWhy;
+        if (!off && !hasAgent(value)) {
+            off = `${label} is not installed or served on this host`;
+        } else if (!off && !found) {
+            off = "the session is not in a project of the map";
+        } else if (!off && value === "codex") {
+            const bound = Boolean(found.project.bound && found.project.bound.codex);
+            if (!bound && !found.contour.codexHome) {
+                off = `contour ${found.contour.profile} has no codex account or home`;
+            } else if (!bound && found.project.codexOff) {
+                off = found.project.codexOff;
+            }
+        } else if (!off && value === "agy") {
+            off = found.project.agyOff || "";
+        } else if (!off && value === "claude") {
+            off = found.project.claudeOff || "";
+        }
+        return { value, label, off };
+    });
+
+    const why = sessionWhy
+        || (targets.every((t) => t.off) ? targets.map((t) => `${t.label}: ${t.off}`).join("; ") : "");
+    return { current: cur, sessionWhy, targets, why };
+}
+
+function convertChoice(target, params) {
+    const live = liveSessions.find((s) => s.session === target);
+    const info = convertTargets(live);
+    const wanted = params && params.agent;
+    const picked = info.targets.find((t) => t.value === wanted && !t.off)?.value
+        || info.targets.find((t) => !t.off)?.value
+        || wanted
+        || (info.targets[0] && info.targets[0].value)
+        || "";
+    return {
+        param: "agent",
+        label: "target agent",
+        value: picked,
+        options: info.targets.map((t) => ({
+            value: t.value,
+            label: t.label,
+            off: t.off,
+        })),
+    };
 }
 
 function count(n, one, many) {
@@ -583,6 +673,14 @@ export const ACTIONS = {
             : "Choose what happens to the conversation and its work before restarting."),
         done: (target) => `Session ${target} is restarting`,
         ok: "Restart",
+        danger: true,
+    },
+    "session.convert": {
+        choice: convertChoice,
+        title: (target, params) => (params && params.agent ? `Convert ${target} to ${agentName(params.agent)}?` : `Convert ${target}?`),
+        effect: "Ask the session to save a handoff and stop background work, close it, and open the target agent in the same directory under the same name with its role and checklist. Account and model come from the map.",
+        done: (target, params) => (params && params.agent ? `Converting ${target} to ${agentName(params.agent)}` : `Converting ${target}`),
+        ok: "Convert",
         danger: true,
     },
     "session.bgattach": {
@@ -1413,6 +1511,7 @@ const NAMES = {
     "session.close": "Close session",
     "session.finalize": "Wrap up session",
     "session.restart": "Restart session",
+    "session.convert": "Convert session",
     "session.kill": "Kill session",
     "session.open": "Open session",
     "session.resume": "Resume session",

@@ -761,6 +761,21 @@ func (a audited) Restart(ctx context.Context, req action.Request) (string, *acti
 	return detail, ownership, err
 }
 
+func (a audited) Convert(ctx context.Context, req action.Request) (string, string, *action.OwnerTransfer, error) {
+	converter, ok := a.next.(action.Converter)
+	if !ok {
+		detail, err := a.Execute(ctx, req)
+		return detail, "", nil, err
+	}
+	var ownership *action.OwnerTransfer
+	detail, session, err := a.audit(req, func() (string, string, error) {
+		detail, session, passed, err := converter.Convert(ctx, req)
+		ownership = passed
+		return detail, session, err
+	})
+	return detail, session, ownership, err
+}
+
 // CodexModels asks the wrapped executor for the models codex offers.
 func (a audited) CodexModels(ctx context.Context, contour, account string) ([]action.CodexModel, error) {
 	asker, ok := a.next.(action.CodexModelsAsker)

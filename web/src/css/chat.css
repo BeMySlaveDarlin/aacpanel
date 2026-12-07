@@ -154,8 +154,8 @@
 .intentfield { display: grid; gap: .4rem; min-width: 0; }
 .intentfield .inherited { white-space: pre-wrap; overflow-wrap: anywhere; }
 .toolbtn { flex: none; min-width: 5.5rem; min-height: 44px; }
-.toolsegs { flex: none; display: flex; gap: .4rem; margin-left: auto; }
-.toolseg {
+.toolsegs, .convertsegs { flex: none; display: flex; gap: .4rem; margin-left: auto; }
+.toolseg, .convertseg {
     display: flex;
     align-items: center;
     gap: .35rem;
@@ -169,7 +169,8 @@
     font-size: var(--t-sm);
     cursor: pointer;
 }
-.toolseg svg { width: var(--i-sm); height: var(--i-sm); }
+.toolseg svg, .convertseg svg { width: var(--i-sm); height: var(--i-sm); }
+.toolseg:disabled, .convertseg:disabled { opacity: .45; cursor: not-allowed; }
 .toolseg.on {
     background: var(--accent-bg);
     border-color: color-mix(in srgb, var(--accent) 45%, transparent);

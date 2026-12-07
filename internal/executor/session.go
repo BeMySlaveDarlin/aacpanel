@@ -127,6 +127,11 @@ func (e *Executor) sessionOpen(ctx context.Context, req action.Request) (string,
 		return "", "", err
 	}
 
+	detail, rep, err := e.openClaude(ctx, p, owner, sessionintent.First)
+	return detail, rep.Session, err
+}
+
+func (e *Executor) openClaude(ctx context.Context, p project, owner stream.SessionOwner, intentKey string) (string, launcher.Report, error) {
 	trusted, err := projectTrustedFor(p)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -140,7 +145,7 @@ func (e *Executor) sessionOpen(ctx context.Context, req action.Request) (string,
 	if !trusted {
 		if !p.FromMap {
 			if claudecfg.AsksForTrust(p.Path) {
-				return "", "", fmt.Errorf(
+				return "", launcher.Report{}, fmt.Errorf(
 					"%s has never been opened in Claude Code: it is a repository, and a session started here "+
 						"would stop at the directory trust question, which cannot be answered from the phone. "+
 						"The panel grants trust only to projects from the map — add this directory as a "+
@@ -150,25 +155,25 @@ func (e *Executor) sessionOpen(ctx context.Context, req action.Request) (string,
 		} else {
 			ok, err := trustProjectFor(p)
 			if err != nil {
-				return "", "", fmt.Errorf("%s is not trusted, and granting trust failed: %w", p.Path, err)
+				return "", launcher.Report{}, fmt.Errorf("%s is not trusted, and granting trust failed: %w", p.Path, err)
 			}
 			granted = ok
 		}
 	}
 
-	p.IntentKey = sessionintent.First
+	p.IntentKey = intentKey
 	rep, err := e.runLauncher(ctx, p, "")
 	if err != nil {
-		return "", "", err
+		return "", launcher.Report{}, err
 	}
 	detail := describeConsole(rep)
 	if err := keepOwner(rep, owner); err != nil {
-		return detail, rep.Session, err
+		return detail, rep, err
 	}
 	if granted {
 		detail += "; trust for directory " + p.Path + " was granted by the panel — claude itself never asked about it"
 	}
-	return detail, rep.Session, nil
+	return detail, rep, nil
 }
 
 // keepOwner records the conversation that asked for the session just

@@ -1,0 +1,462 @@
+package executor
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
+	"aacpanel/internal/checklist"
+	registry "aacpanel/internal/contours"
+	"aacpanel/internal/launcher"
+	"aacpanel/internal/mcp"
+	"aacpanel/internal/role"
+	"aacpanel/internal/schema"
+	"aacpanel/internal/stream"
+)
+
+func readLauncherSpec(t *testing.T, logPath string) launcher.Spec {
+	t.Helper()
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("launcher log has no spec payload: %q", string(raw))
+	}
+	var spec launcher.Spec
+	if err := json.Unmarshal([]byte(lines[1]), &spec); err != nil {
+		t.Fatalf("parse launcher spec %q: %v", lines[1], err)
+	}
+	return spec
+}
+
+func TestConvertClaudeToCodex(t *testing.T) {
+	const (
+		leadConv    = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+		childConv   = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		handoffText = "Continue from the handoff “Sprint 1”: read it with handoff_read key=sprint-1, then take its next step."
+	)
+
+	srv, e, p := onCodexContour(t)
+	claudeCfg := p.ConfigDir
+	stateDir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateDir)
+
+	// Set up a live Claude stream session "demo" in p.Path with role, checklist,
+	// parent, opener, and a child Codex thread + owned record.
+	f := onTheStream(t, false)
+	procFS(t, fakeProc{
+		pid: 5001, comm: "claude", ppid: 1, cwd: p.Path, start: "5555",
+		args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "demo", "--session-id", streamSID},
+		env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg, "AACP_PARENT=lead"},
+	})
+	t.Setenv(sessionsEnv, "")
+	sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{pid: 5001, name: "demo", start: "5555", sid: streamSID, cwd: p.Path})
+	f.mu.Lock()
+	f.state.Said = true
+	f.mu.Unlock()
+	signals := withSignals(t, e, map[int]bool{5001: true}, map[int]int{5001: 1})
+	prevSend := e.sendSignal
+	e.sendSignal = func(pid int, sig syscall.Signal) error {
+		err := prevSend(pid, sig)
+		if pid == 5001 && err != nil {
+			_ = os.RemoveAll(filepath.Join(os.Getenv("AACP_PROC"), "5001"))
+			_ = os.Remove(stream.StatePath(streamSID))
+		}
+		return err
+	}
+	_ = signals
+
+	// Seed role and checklist under Claude's configDir.
+	oldPlace := mcp.Place{ConfigDir: claudeCfg, Dir: p.Path}
+	if _, err := role.Keep(role.Dir(), oldPlace, "demo", "Lead backend engineer", "person", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checklist.Keep(checklist.Dir(), mcp.Binding{Place: oldPlace, Name: "demo", SessionID: streamSID, PID: 5001},
+		[]checklist.Item{{Text: "Migrate auth", Status: checklist.Active}}, "waiting on review", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// Seed opener of the Claude session and a child owned by it.
+	if err := stream.KeepOwner("process-5001-5555", stream.SessionOwner{Name: "lead", Conversation: leadConv}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.KeepOwner(childConv, stream.SessionOwner{Name: "demo", Conversation: streamSID}); err != nil {
+		t.Fatal(err)
+	}
+	// Also open a Codex child thread standing under "demo".
+	_, childCodexName, err := open(t, e, &action.Project{
+		Path: p.Path, Session: "helper", ConfigDir: claudeCfg, Parent: "demo",
+		Launch: json.RawMessage(`{"agent":"codex"}`),
+	}, `{"agent":"codex"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := action.Request{
+		ID:           "conv-1",
+		Kind:         action.SessionConvert,
+		Target:       "demo",
+		Conversation: streamSID,
+		Project: &action.Project{
+			Path:      p.Path,
+			Session:   "demo",
+			ConfigDir: claudeCfg,
+			Parent:    "lead",
+			Launch:    json.RawMessage(`{"agent":"codex","codexModel":"gpt-5.5","intent":` + convertJSON(t, handoffText) + `}`),
+		},
+	}
+	detail, newName, ownership, err := e.Convert(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Convert Claude->Codex failed: %v", err)
+	}
+	if !strings.HasPrefix(newName, "codex-") {
+		t.Fatalf("expected new codex session name, got %q (%s)", newName, detail)
+	}
+	// Old Claude stream holder received OpClose.
+	if asked := f.asked(); len(asked) != 1 || asked[0].Op != stream.OpClose {
+		t.Errorf("old Claude stream holder was asked %+v, expected OpClose", asked)
+	}
+	// New Codex thread exists with title "demo", model from launch, parent "lead", and handoff turn.
+	threads := e.codex.Find(newName)
+	if len(threads) != 1 {
+		t.Fatalf("new Codex thread %q not found: %+v", newName, threads)
+	}
+	newThread := threads[0]
+	if names := srv.Calls("thread/name/set"); len(names) == 0 || !strings.Contains(string(names[len(names)-1]), `"demo"`) {
+		t.Errorf("new Codex thread was not titled demo: %s", names)
+	}
+	settings, err := newThread.Link.RestartSettings(newThread.ID)
+	if err != nil || settings.Parent != "lead" {
+		t.Errorf("new Codex parent = %+v (%v), want lead", settings, err)
+	}
+	if got := stream.OwnerOf(newThread.ID); got.Conversation != leadConv || got.Name != "lead" {
+		t.Errorf("new Codex opener = %+v, want lead/%s", got, leadConv)
+	}
+	turns := srv.Calls("turn/start")
+	if len(turns) == 0 || !strings.Contains(string(turns[len(turns)-1]), "handoff_read key=sprint-1") {
+		t.Errorf("new Codex first turn did not receive handoff intent: %s", turns)
+	}
+	// Role carried to Codex home and removed from old Claude configDir.
+	newPlace := codexPlace(newThread)
+	gotRole := role.Read(role.Dir(), newPlace, newName)
+	if gotRole == nil || gotRole.Role != "Lead backend engineer" {
+		t.Fatalf("role was not carried to Codex: %+v", gotRole)
+	}
+	if old := role.Read(role.Dir(), oldPlace, "demo"); old != nil {
+		t.Errorf("old Claude role was not removed: %+v", old)
+	}
+	// Checklist carried to codex-<threadID>.json and removed from old Claude configDir.
+	gotList := checklist.ReadThread(checklist.Dir(), newThread.ID)
+	if gotList == nil || len(gotList.Items) != 1 || gotList.Items[0].Text != "Migrate auth" || gotList.Note != "waiting on review" {
+		t.Fatalf("checklist was not carried to Codex thread: %+v", gotList)
+	}
+	if old := checklist.Read(checklist.Dir(), oldPlace, "demo"); old != nil {
+		t.Errorf("old Claude checklist was not removed: %+v", old)
+	}
+	// Child opening record transferred and visual parent of Codex child updated.
+	if ownership == nil || ownership.From != streamSID || ownership.Conversation != newThread.ID || ownership.Name != newName {
+		t.Fatalf("ownership transfer = %+v, want from=%s to=%s/%s", ownership, streamSID, newName, newThread.ID)
+	}
+	if got := stream.OwnerOf(childConv); got.Conversation != newThread.ID || got.Name != newName {
+		t.Errorf("child opener = %+v, want %s/%s", got, newName, newThread.ID)
+	}
+	if childThreads := e.codex.Find(childCodexName); len(childThreads) == 1 {
+		if st, err := childThreads[0].Link.RestartSettings(childThreads[0].ID); err != nil || st.Parent != newName {
+			t.Errorf("Codex child parent = %+v (%v), want %s", st, err, newName)
+		}
+	}
+}
+
+func TestConvertCodexToGemini(t *testing.T) {
+	const (
+		leadConv    = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+		childConv   = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+		newAgySID   = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+		handoffText = "Continue from the handoff “API rewrite”: read it with handoff_read key=api-rewrite, then take its next step."
+	)
+
+	srv, e, p := onCodexContour(t)
+	stateDir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateDir)
+	agyHome := filepath.Join(t.TempDir(), "acme")
+	if err := os.MkdirAll(agyHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(registry.AgyHomesEnv, agyHome)
+
+	// Open a live Codex thread titled "shop" with parent "lead".
+	_, codexName, err := open(t, e, &action.Project{
+		Path: p.Path, Session: "shop", ConfigDir: p.ConfigDir, Parent: "lead",
+		Launch: json.RawMessage(`{"agent":"codex"}`),
+	}, `{"agent":"codex"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	th := e.codex.Find(codexName)[0]
+	// Seed opener, child, role, and thread checklist.
+	if err := stream.KeepOwner(th.ID, stream.SessionOwner{Name: "lead", Conversation: leadConv}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.KeepOwner(childConv, stream.SessionOwner{Name: codexName, Conversation: th.ID}); err != nil {
+		t.Fatal(err)
+	}
+	_, childCodexName, err := open(t, e, &action.Project{
+		Path: p.Path, Session: "worker", ConfigDir: p.ConfigDir, Parent: codexName,
+		Launch: json.RawMessage(`{"agent":"codex"}`),
+	}, `{"agent":"codex"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPlace := codexPlace(th)
+	if _, err := role.Keep(role.Dir(), oldPlace, codexName, "Payments reviewer", "person", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checklist.Keep(checklist.Dir(), mcp.Binding{Place: oldPlace, Name: codexName, SessionID: th.ID, Codex: true},
+		[]checklist.Item{{Text: "Verify webhooks", Status: checklist.Pending}}, "from codex", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	log := fakeLauncher(t, launcher.Report{Session: "shop", Conversation: newAgySID, Agent: 7101, Transport: launcher.TransportStream})
+	req := action.Request{
+		ID:           "conv-2",
+		Kind:         action.SessionConvert,
+		Target:       codexName,
+		Conversation: th.ID,
+		Project: &action.Project{
+			Path:    p.Path,
+			Session: "shop",
+			Contour: "acme",
+			Parent:  "lead",
+			Launch:  json.RawMessage(`{"agent":"agy","agyModel":"gemini-4-pro","intent":` + convertJSON(t, handoffText) + `}`),
+		},
+	}
+	_, newName, ownership, err := e.Convert(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Convert Codex->Gemini failed: %v", err)
+	}
+	if newName != "shop" {
+		t.Fatalf("newName = %q, want shop", newName)
+	}
+	if len(srv.Calls("thread/unsubscribe")) == 0 {
+		t.Error("old Codex thread was not unsubscribed/closed")
+	}
+	spec := readLauncherSpec(t, log)
+	if spec.Session != "shop" || spec.Parent != "lead" || spec.IntentKey != "" ||
+		spec.Agy == nil || spec.Agy.Home != agyHome || spec.Agy.Model != "gemini-4-pro" || spec.Agy.Intent != handoffText {
+		t.Fatalf("agy launch spec mismatch: %+v agy=%+v", spec, spec.Agy)
+	}
+	// Opener preserved for the new Agy helper session.
+	if got := stream.OwnerOf(newAgySID); got.Conversation != leadConv || got.Name != "lead" {
+		t.Errorf("new Agy opener = %+v, want lead/%s", got, leadConv)
+	}
+	// Role carried to Agy home under "shop" and removed from Codex home.
+	newPlace := mcp.Place{ConfigDir: agyHome, Dir: p.Path}
+	if got := role.Read(role.Dir(), newPlace, "shop"); got == nil || got.Role != "Payments reviewer" {
+		t.Fatalf("role was not carried to Gemini: %+v", got)
+	}
+	if old := role.Read(role.Dir(), oldPlace, codexName); old != nil {
+		t.Errorf("old Codex role was not removed: %+v", old)
+	}
+	// Checklist carried from codex-<threadID>.json to Agy home under "shop" and old file removed.
+	if got := checklist.Read(checklist.Dir(), newPlace, "shop"); got == nil || len(got.Items) != 1 || got.Items[0].Text != "Verify webhooks" || got.Note != "from codex" {
+		t.Fatalf("checklist was not carried to Gemini: %+v", got)
+	}
+	if old := checklist.ReadThread(checklist.Dir(), th.ID); old != nil {
+		t.Errorf("old Codex thread checklist was not removed: %+v", old)
+	}
+	// Child ownership & visual parent moved from codexName to "shop".
+	if ownership == nil || ownership.From != th.ID || ownership.Conversation != newAgySID || ownership.Name != "shop" {
+		t.Fatalf("ownership = %+v", ownership)
+	}
+	if got := stream.OwnerOf(childConv); got.Conversation != newAgySID || got.Name != "shop" {
+		t.Errorf("child opener = %+v, want shop/%s", got, newAgySID)
+	}
+	if childThreads := e.codex.Find(childCodexName); len(childThreads) == 1 {
+		if st, err := childThreads[0].Link.RestartSettings(childThreads[0].ID); err != nil || st.Parent != "shop" {
+			t.Errorf("Codex child parent = %+v (%v), want shop", st, err)
+		}
+	}
+}
+
+func TestConvertGeminiToClaude(t *testing.T) {
+	const (
+		leadConv     = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+		childConv    = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+		newClaudeSID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+		handoffText  = "Continue from the handoff “Frontend pass”: read it with handoff_read key=frontend-pass, then take its next step."
+	)
+
+	f := startFakeAgyHolder(t, testAgySID, "shop")
+	root, dir := launchDir(t, "shop")
+	t.Setenv(projectRootsEnv, root)
+	claudeCfg := t.TempDir()
+	// Make directory trusted for Claude so openClaude proceeds cleanly.
+	t.Setenv(registry.HomeEnv, t.TempDir())
+	t.Setenv(registry.RegistryEnv, "")
+
+	f.mu.Lock()
+	f.state.Summary.CWD = dir
+	f.state.Summary.Parent = "lead"
+	f.mu.Unlock()
+	f.writeSummary()
+
+	oldPlace := mcp.Place{ConfigDir: f.home, Dir: dir}
+	if _, err := role.Keep(role.Dir(), oldPlace, "shop", "UI polish owner", "person", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checklist.Keep(checklist.Dir(), mcp.Binding{Place: oldPlace, Name: "shop", SessionID: testAgySID, Agy: true},
+		[]checklist.Item{{Text: "Check mobile drawer", Status: checklist.Done}}, "all green", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.KeepOwner(testAgySID, stream.SessionOwner{Name: "lead", Conversation: leadConv}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.KeepOwner(childConv, stream.SessionOwner{Name: "shop", Conversation: testAgySID}); err != nil {
+		t.Fatal(err)
+	}
+
+	log := fakeLauncher(t, launcher.Report{Session: "shop", Conversation: newClaudeSID, Agent: 7201, Transport: launcher.TransportStream})
+	writeFakeProcStat(t, f.proc, 7201, "claude", "99999")
+	e, _ := newTest(t, "")
+
+	req := action.Request{
+		ID:           "conv-3",
+		Kind:         action.SessionConvert,
+		Target:       "shop",
+		Conversation: testAgySID,
+		Project: &action.Project{
+			Path:      dir,
+			Session:   "shop",
+			ConfigDir: claudeCfg,
+			Parent:    "lead",
+			Launch:    json.RawMessage(`{"agent":"claude","model":"opus","intent":` + convertJSON(t, handoffText) + `}`),
+		},
+	}
+	_, newName, ownership, err := e.Convert(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Convert Gemini->Claude failed: %v", err)
+	}
+	if newName != "shop" {
+		t.Fatalf("newName = %q, want shop", newName)
+	}
+	// Old Agy holder received OpClose.
+	f.mu.Lock()
+	gotClose := len(f.reqs) > 0 && f.reqs[len(f.reqs)-1].Op == agy.OpClose
+	f.mu.Unlock()
+	if !gotClose {
+		t.Errorf("old Gemini holder did not receive OpClose: %+v", f.reqs)
+	}
+	// New Claude session launched with target configDir, parent, no IntentKey override, and handoff intent.
+	spec := readLauncherSpec(t, log)
+	if spec.Session != "shop" || spec.ConfigDir != claudeCfg || spec.Parent != "lead" || spec.IntentKey != "" {
+		t.Fatalf("Claude launch spec mismatch: %+v", spec)
+	}
+	var launchMap map[string]any
+	if err := json.Unmarshal(spec.Launch, &launchMap); err != nil || launchMap["intent"] != handoffText || launchMap["model"] != "opus" {
+		t.Fatalf("Claude launch payload lost intent or model: %s", spec.Launch)
+	}
+	// Opener preserved for the new Claude helper session.
+	if got := stream.OwnerOf("process-7201-99999"); got.Conversation != leadConv || got.Name != "lead" {
+		t.Errorf("new Claude opener = %+v, want lead/%s", got, leadConv)
+	}
+	// Role carried to Claude configDir and removed from Agy home.
+	newPlace := mcp.Place{ConfigDir: claudeCfg, Dir: dir}
+	if got := role.Read(role.Dir(), newPlace, "shop"); got == nil || got.Role != "UI polish owner" {
+		t.Fatalf("role was not carried to Claude: %+v", got)
+	}
+	if old := role.Read(role.Dir(), oldPlace, "shop"); old != nil {
+		t.Errorf("old Gemini role was not removed: %+v", old)
+	}
+	// Checklist carried to Claude configDir and removed from Agy home.
+	if got := checklist.Read(checklist.Dir(), newPlace, "shop"); got == nil || len(got.Items) != 1 || got.Items[0].Text != "Check mobile drawer" || got.Note != "all green" {
+		t.Fatalf("checklist was not carried to Claude: %+v", got)
+	}
+	if old := checklist.Read(checklist.Dir(), oldPlace, "shop"); old != nil {
+		t.Errorf("old Gemini checklist was not removed: %+v", old)
+	}
+	// Child ownership transferred.
+	if ownership == nil || ownership.From != testAgySID || ownership.Conversation != newClaudeSID || ownership.Name != "shop" {
+		t.Fatalf("ownership = %+v", ownership)
+	}
+	if got := stream.OwnerOf(childConv); got.Conversation != newClaudeSID || got.Name != "shop" {
+		t.Errorf("child opener = %+v, want shop/%s", got, newClaudeSID)
+	}
+}
+
+func TestConvertRefusesBeforeClosingOldSession(t *testing.T) {
+	f := startFakeAgyHolder(t, testAgySID, "shop")
+	root, dir := launchDir(t, "shop")
+	t.Setenv(projectRootsEnv, root)
+	f.mu.Lock()
+	f.state.Summary.CWD = dir
+	f.mu.Unlock()
+	f.writeSummary()
+
+	oldPlace := mcp.Place{ConfigDir: f.home, Dir: dir}
+	if _, err := role.Keep(role.Dir(), oldPlace, "shop", "Keep me intact", "person", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := newTest(t, "")
+
+	t.Run("same agent", func(t *testing.T) {
+		_, _, _, err := e.Convert(context.Background(), action.Request{
+			ID: "bad-same", Kind: action.SessionConvert, Target: "shop", Conversation: testAgySID,
+			Project: &action.Project{
+				Path: dir, Session: "shop", ConfigDir: f.home,
+				Account: &action.AccountRef{Contour: "acme", Agent: schema.AgentAgy, Name: "g1"},
+				Launch:  json.RawMessage(`{"agent":"agy"}`),
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "already runs agy") {
+			t.Fatalf("expected same-agent refusal, got %v", err)
+		}
+	})
+
+	t.Run("target agent not served", func(t *testing.T) {
+		t.Setenv(registry.AgentsEnv, schema.AgentAgy)
+		_, _, _, err := e.Convert(context.Background(), action.Request{
+			ID: "bad-served", Kind: action.SessionConvert, Target: "shop", Conversation: testAgySID,
+			Project: &action.Project{Path: dir, Session: "shop", ConfigDir: t.TempDir(), Launch: json.RawMessage(`{"agent":"claude"}`)},
+		})
+		if err == nil || !strings.Contains(err.Error(), "not among the agents") {
+			t.Fatalf("expected unserved refusal, got %v", err)
+		}
+	})
+
+	t.Run("wrong conversation", func(t *testing.T) {
+		_, _, _, err := e.Convert(context.Background(), action.Request{
+			ID: "bad-conv", Kind: action.SessionConvert, Target: "shop", Conversation: testAgySID2,
+			Project: &action.Project{Path: dir, Session: "shop", ConfigDir: t.TempDir(), Launch: json.RawMessage(`{"agent":"claude"}`)},
+		})
+		if err == nil || !strings.Contains(err.Error(), "runs conversation") {
+			t.Fatalf("expected conversation mismatch refusal, got %v", err)
+		}
+	})
+
+	f.mu.Lock()
+	reqs := len(f.reqs)
+	f.mu.Unlock()
+	if reqs != 0 {
+		t.Fatalf("old session was contacted/closed despite refusal: %+v", f.reqs)
+	}
+	if got := role.Read(role.Dir(), oldPlace, "shop"); got == nil || got.Role != "Keep me intact" {
+		t.Fatalf("old role was modified after refused conversion: %+v", got)
+	}
+}
+
+func convertJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

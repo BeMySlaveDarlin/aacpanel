@@ -25,7 +25,7 @@ import { McpSheet } from "./mcp.js";
 import { RoleSheet } from "./role.js";
 import { IntentSheet } from "./intent.js";
 import { SetupSheet } from "./setup.js";
-import { PlaceLine, SessionLines, ToolRow } from "./sessiontools.js";
+import { ConvertLine, PlaceLine, SessionLines, ToolRow } from "./sessiontools.js";
 import { outsideNote } from "../sessions/kin.js";
 import { useTermAvailable } from "./term.js";
 
@@ -169,6 +169,7 @@ export function CodexSections({ name, live, exec, snapshot, onDone, onLook }) {
                             onPress=${() => { onDone(); run("session.stop", name, {}); }} />
                 <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${CODEX_RESTART}
                             onPress=${() => { onDone(); run("session.restart", name, {}); }} />
+                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot} onDone=${onDone} />
                 <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${CODEX_CLOSE}
                             onPress=${() => { onDone(); run("session.close", name, {}); }} />
             </ul>

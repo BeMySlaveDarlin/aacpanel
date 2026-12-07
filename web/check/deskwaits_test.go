@@ -198,6 +198,9 @@ func TestSessionActionsDeclareWhatToWaitFor(t *testing.T) {
 		"session.resume":  "open",
 		"session.close":   "close",
 		"session.restart": "restart",
+		// Conversion runs through the save-ready cycle and may switch the
+		// session's address to codex-<tail>; progress is shown via restartPhase.
+		"session.convert": "",
 		// A wrap up leaves the session open where it stood: the saving phase
 		// shows in its state line, not as a wait of the list.
 		"session.finalize": "",

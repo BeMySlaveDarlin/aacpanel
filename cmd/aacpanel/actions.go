@@ -123,6 +123,10 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		s.prepareSession(w, r, action.SessionFinalize, body.Target, body.Params)
 		return
 	}
+	if body.Kind == string(action.SessionConvert) {
+		s.prepareConvert(w, r, body.Target, body.Params)
+		return
+	}
 	if body.Kind == string(action.SessionClose) && body.Params["prepare"] != nil {
 		prepare, ok := body.Params["prepare"].(bool)
 		if !ok || body.Params["caller"] != nil || body.Params["sleeping"] != nil {

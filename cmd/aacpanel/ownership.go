@@ -24,8 +24,8 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 		return resp, err
 	}
 	passed := resp.Ownership
-	if req.Kind != action.SessionRestart {
-		return resp, fmt.Errorf("an ownership transfer came from an action other than restart")
+	if req.Kind != action.SessionRestart && req.Kind != action.SessionConvert {
+		return resp, fmt.Errorf("an ownership transfer came from an action other than restart or convert")
 	}
 	if err := passed.Validate(); err != nil {
 		return resp, err

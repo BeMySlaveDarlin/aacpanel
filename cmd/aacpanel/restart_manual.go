@@ -115,6 +115,10 @@ func (s *Server) sessionsRestarting(ctx context.Context, payload []byte, list []
 		log.Printf("restart status: %v", err)
 		return payload
 	}
+	converts, err := s.db.ConvertTargets(ctx)
+	if err != nil {
+		log.Printf("convert status: %v", err)
+	}
 	pending := map[string]bool{}
 	phases := map[string]*restartPhase{}
 	for _, c := range cycles {
@@ -122,6 +126,9 @@ func (s *Server) sessionsRestarting(ctx context.Context, payload []byte, list []
 			pending[c.Conversation] = true
 		}
 		if phase := restartPhaseOf(c); phase != nil {
+			if _, converting := converts[c.Conversation]; converting {
+				phase.Finish = "convert"
+			}
 			phases[c.Conversation] = phase
 		}
 	}

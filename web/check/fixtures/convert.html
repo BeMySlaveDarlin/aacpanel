@@ -1,0 +1,214 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{margin:0} #root{width:390px} #menu{width:320px}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<div id="root"></div>
+<div id="menu"></div>
+<script type="module">
+// Session conversion tools and desktop menu across Claude, Codex and Gemini
+// sessions: target picker right next to Restart, confirmation sheet sending
+// session.convert, and disabled targets with explicit reasons when an account
+// is missing from the contour or an agent is not installed on the host.
+import { h, render } from "preact";
+import { GateHost } from "/src/actions/gate.js";
+import { setAgents, setLiveSessions, setProfileMap } from "/src/actions/registry.js";
+import { SessionTools, SessionSections } from "/src/screens/chat/sessiontools.js";
+import { CodexSections } from "/src/screens/chat/codex.js";
+import { AgySections } from "/src/screens/chat/agy.js";
+import { SessionMenu } from "/src/desktop/sessionmenu.js";
+import { ToastHost } from "/src/ui/toasts.js";
+
+const profileMap = [
+    {
+        id: 1, profile: "personal", default: true, codexHome: "/home/u/.codex",
+        groups: [{
+            name: "Apps",
+            projects: [
+                { id: 10, name: "shop", path: "/srv/proj/shop", session: "shop", agent: "claude" },
+            ],
+        }],
+    },
+    {
+        id: 2, profile: "team", codexHome: "/home/u/.aacpanel/contours/team/codex/accounts/c1",
+        groups: [{
+            name: "Services",
+            projects: [
+                {
+                    id: 20, name: "billing", path: "/srv/proj/billing", session: "billing", agent: "codex",
+                    bound: { codex: 21 },
+                    agyOff: "contour team has no agy account bound to the project — add one to the contour and bind it",
+                },
+            ],
+        }],
+    },
+    {
+        id: 3, profile: "acme",
+        groups: [{
+            name: "Infra",
+            projects: [
+                {
+                    id: 30, name: "edge", path: "/srv/proj/edge", session: "edge", agent: "agy",
+                    bound: { agy: 31 },
+                },
+            ],
+        }],
+    },
+];
+
+const sessions = [
+    {
+        session: "shop", sessionId: "11111111-1111-4111-8111-111111111111",
+        cwd: "/srv/proj/shop", transport: "stream", status: "idle", home: true,
+        project: { id: 10, path: "/srv/proj/shop" },
+    },
+    {
+        session: "codex-2222bbbb", title: "billing", agent: "codex",
+        sessionId: "22222222-2222-4222-8222-222222222222",
+        cwd: "/srv/proj/billing", transport: "stream", status: "idle",
+        project: { id: 20, path: "/srv/proj/billing" },
+    },
+    {
+        session: "edge", agent: "agy",
+        sessionId: "33333333-3333-4333-8333-333333333333",
+        cwd: "/srv/proj/edge", transport: "stream", status: "idle",
+        project: { id: 30, path: "/srv/proj/edge" },
+    },
+];
+
+const exec = {
+    available: true,
+    kinds: ["session.close", "session.restart", "session.convert", "session.stop", "session.role", "session.intent", "session.rename", "session.parent", "session.pin"],
+};
+
+const sent = [];
+window.fetch = async (url, init) => {
+    if (String(url) === "/api/actions" && init && init.method === "POST") {
+        sent.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ ok: true, detail: "queued", logged: true }), {
+            status: 200, headers: { "Content-Type": "application/json" },
+        });
+    }
+    return new Response(JSON.stringify({ state: "none" }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+    });
+};
+
+const root = document.getElementById("root");
+const menu = document.getElementById("menu");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !ok()) await sleep(15);
+    return ok();
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const noop = () => {};
+
+const mountTools = (live, sections, agents) => {
+    setProfileMap(profileMap);
+    setLiveSessions(sessions);
+    setAgents(agents);
+    const snapshot = { sessions, profileMap, host: agents ? { agents } : {} };
+    render(h(ToastHost, null, h(GateHost, null, h(SessionTools, {
+        name: live.session,
+        live,
+        exec,
+        snapshot,
+        cwd: live.cwd,
+        pct: 25,
+        spent: null,
+        view: "feed",
+        sides: { view: "feed", pair: false, moves: "", tip: "", why: "" },
+        win: { kind: "none" },
+        way: { to: "" },
+        work: null,
+        sections,
+        onDone: noop,
+        onWindow: noop,
+        onLook: noop,
+        onTerm: noop,
+    }))), root);
+};
+
+const readTools = () => {
+    const line = root.querySelector(".toolconvert");
+    const endLabels = Array.from(root.querySelectorAll(".toolend .toollabel")).map(text);
+    const buttons = line ? Array.from(line.querySelectorAll("button.convertseg")).map((b) => ({
+        target: b.dataset.target || "",
+        label: text(b),
+        disabled: b.disabled,
+        title: b.getAttribute("title") || "",
+    })) : [];
+    const note = line ? text(line.querySelector(".toolnote")) : "";
+    const noteWhy = line ? Boolean(line.querySelector(".toolnote.why")) : false;
+    return { endLabels, buttons, note, noteWhy };
+};
+
+const clickAndConfirm = async (targetAttr) => {
+    const before = sent.length;
+    const btn = root.querySelector(`.toolconvert button.convertseg[data-target="${targetAttr}"]`);
+    if (!btn || btn.disabled) return { error: `button ${targetAttr} missing or disabled` };
+    btn.click();
+    const gate = () => root.querySelector('.sheet.on[aria-label="action confirmation"]');
+    if (!await until(() => gate() && gate().querySelector(".btnrow .btn:last-child"))) {
+        return { error: "confirmation sheet did not open" };
+    }
+    const title = text(gate().querySelector(".shead"));
+    const choices = Array.from(gate().querySelectorAll(".gtchoice [role=radio]")).map((b) => ({
+        label: text(b),
+        disabled: b.disabled,
+        checked: b.getAttribute("aria-checked") === "true",
+    }));
+    const reasons = Array.from(gate().querySelectorAll(".gtchoice .hint")).map(text);
+    gate().querySelector(".btnrow .btn:last-child").click();
+    await until(() => sent.length > before);
+    return { title, choices, reasons, sent: sent[sent.length - 1] };
+};
+
+const readMenu = async (live, agents) => {
+    setProfileMap(profileMap);
+    setLiveSessions(sessions);
+    setAgents(agents);
+    const snapshot = { sessions, profileMap, host: agents ? { agents } : {} };
+    render(h(ToastHost, null, h(GateHost, null, h(SessionMenu, {
+        s: live, exec, snapshot, wait: null, onOpen: noop, onTerm: noop,
+        closing: "", restarting: "", lost: "", profile: null,
+    }))), menu);
+    await until(() => menu.querySelector('button[role="menuitem"]'));
+    const items = Array.from(menu.querySelectorAll('button[role="menuitem"]')).map((b) => ({
+        label: text(b.querySelector(".pkname")),
+        disabled: b.getAttribute("aria-disabled") === "true",
+        note: text(b.querySelector(".pkdesc")),
+        tip: b.getAttribute("data-tip") || "",
+    }));
+    return items;
+};
+
+window.done = (async () => {
+    const out = {};
+
+    // 1. Claude session on personal contour with all three agents installed.
+    mountTools(sessions[0], SessionSections, ["claude", "codex", "agy"]);
+    await until(() => root.querySelector(".toolconvert"));
+    out.claudeTools = readTools();
+    out.claudeConfirm = await clickAndConfirm("codex");
+
+    // 2. Codex session on team contour where agy has no bound account.
+    mountTools(sessions[1], CodexSections, ["claude", "codex", "agy"]);
+    await until(() => root.querySelector(".toolconvert button[data-target='claude']"));
+    out.codexTools = readTools();
+    out.codexConfirm = await clickAndConfirm("claude");
+
+    // 3. Gemini session on acme contour with no codex home and claude not served.
+    mountTools(sessions[2], AgySections, ["codex", "agy"]);
+    await until(() => root.querySelector(".toolconvert button[data-target='claude']"));
+    out.agyTools = readTools();
+
+    // 4. Desktop context menu: enabled when targets available, disabled with reason when none are.
+    out.menuEnabled = await readMenu(sessions[0], ["claude", "codex", "agy"]);
+    out.menuDisabled = await readMenu(sessions[2], ["codex", "agy"]);
+
+    return out;
+})();
+</script>

@@ -1171,3 +1171,40 @@ func TestAgyProtocolValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionConvertValidation(t *testing.T) {
+	const uuid = "11111111-1111-4111-8111-111111111111"
+	good := map[string]Request{
+		"convert to codex": {
+			ID: "1", Kind: SessionConvert, Target: "site", Conversation: uuid,
+			Project: &Project{Path: "/srv/site", Session: "site", Launch: []byte(`{"agent":"codex"}`)},
+		},
+		"convert with anyway": {
+			ID: "2", Kind: SessionConvert, Target: "site", Conversation: uuid, Anyway: true,
+			Project: &Project{Path: "/srv/site", Session: "site", Launch: []byte(`{"agent":"agy"}`)},
+		},
+	}
+	for name, r := range good {
+		if err := r.Validate(); err != nil {
+			t.Errorf("%s rejected: %v", name, err)
+		}
+	}
+	bad := map[string]Request{
+		"missing conversation": {
+			ID: "1", Kind: SessionConvert, Target: "site",
+			Project: &Project{Path: "/srv/site", Session: "site", Launch: []byte(`{"agent":"codex"}`)},
+		},
+		"missing project": {
+			ID: "1", Kind: SessionConvert, Target: "site", Conversation: uuid,
+		},
+		"unexpected text": {
+			ID: "1", Kind: SessionConvert, Target: "site", Conversation: uuid, Text: "hi",
+			Project: &Project{Path: "/srv/site", Session: "site", Launch: []byte(`{"agent":"codex"}`)},
+		},
+	}
+	for name, r := range bad {
+		if err := r.Validate(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

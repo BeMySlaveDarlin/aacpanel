@@ -47,9 +47,17 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	if err != nil {
 		return "", "", err
 	}
+	detail, rep, _, err := e.openAgy(ctx, p, a, warns, owner, sessionintent.First, false)
+	return detail, rep.Session, err
+}
+
+func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams, warns []string, owner stream.SessionOwner, intentKey string, keepIntent bool) (string, launcher.Report, string, error) {
+	if err := served(schema.AgentAgy); err != nil {
+		return "", launcher.Report{}, "", err
+	}
 	if p.Codex != nil {
 		if err := schema.CheckAgyStart(*p.Codex); err != nil {
-			return "", "", err
+			return "", launcher.Report{}, "", err
 		}
 		if p.Codex.Model != "" {
 			a.Model = p.Codex.Model
@@ -60,28 +68,30 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	}
 	home, ok := agyHomeOf(p)
 	if !ok && home.Contour == "" {
-		return "", "", fmt.Errorf("the start of %s names no account, config directory or contour, so agy has no "+
+		return "", launcher.Report{}, "", fmt.Errorf("the start of %s names no account, config directory or contour, so agy has no "+
 			"home to start it in: ~/.gemini stands for the personal contour alone", p.Path)
 	}
 	if !ok {
-		return "", "", fmt.Errorf("contour %s has no agy account or home — %s names none for it — so agy refuses "+
+		return "", launcher.Report{}, "", fmt.Errorf("contour %s has no agy account or home — %s names none for it — so agy refuses "+
 			"to start a session of %s; ~/.gemini stands for the personal contour alone",
 			home.Contour, registry.AgyHomesEnv, p.Path)
 	}
-	intentKey := sessionintent.First
 	if owner.Conversation != "" {
-		// A Gemini helper always runs on its ACP holder (stream) and waits for
-		// its parent's letter rather than a map or saved opening message.
+		// A Gemini helper always runs on its ACP holder (stream); a fresh open
+		// waits for its parent's letter rather than a map or saved opening message,
+		// while a conversion keeps its composed handoff intent.
 		a.Transport = launcher.TransportStream
 		a.RemoteControl = nil
-		a.Intent = ""
-		intentKey = ""
+		if !keepIntent {
+			a.Intent = ""
+			intentKey = ""
+		}
 	}
 	if a.Transport == "" {
 		a.Transport = launcher.TransportStream
 	}
 	if a.Transport != launcher.TransportStream && a.Transport != launcher.TransportTmux {
-		return "", "", fmt.Errorf("agy transport %q is neither %s nor %s", a.Transport, launcher.TransportStream, launcher.TransportTmux)
+		return "", launcher.Report{}, "", fmt.Errorf("agy transport %q is neither %s nor %s", a.Transport, launcher.TransportStream, launcher.TransportTmux)
 	}
 	var rc *bool
 	if a.Transport == launcher.TransportTmux {
@@ -89,7 +99,7 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	}
 	mode := a.ACPMode()
 	if a.PermissionMode != "" && mode == "" {
-		return "", "", fmt.Errorf("agy has no permission mode %q", a.PermissionMode)
+		return "", launcher.Report{}, "", fmt.Errorf("agy has no permission mode %q", a.PermissionMode)
 	}
 	if owner.Conversation != "" && mode == "" {
 		// A Gemini helper starts in auto mode by default when the map leaves
@@ -98,7 +108,7 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	}
 	bin, err := launcherPath()
 	if err != nil {
-		return "", "", err
+		return "", launcher.Report{}, "", err
 	}
 	name := p.RC
 	if name == "" {
@@ -126,10 +136,10 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	}
 	rep, err := e.runInUnit(ctx, bin, launchFlag, "starting agy session", e.memory.Session, spec)
 	if err != nil {
-		return "", "", err
+		return "", launcher.Report{}, "", err
 	}
 	if err := keepAgyOwner(rep, home.Contour, owner); err != nil {
-		return describeConsole(rep), rep.Session, err
+		return describeConsole(rep), rep, home.Dir, err
 	}
 	detail := fmt.Sprintf("session %s started in agy (%s)", rep.Session, agyHomeSaid(home))
 	if rep.Intent != "" {
@@ -138,7 +148,7 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	for _, w := range append(warns, rep.Warnings...) {
 		detail += "; WARNING: " + w
 	}
-	return detail, rep.Session, nil
+	return detail, rep, home.Dir, nil
 }
 
 func keepAgyOwner(rep launcher.Report, contour string, owner stream.SessionOwner) error {
