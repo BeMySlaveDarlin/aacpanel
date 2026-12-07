@@ -368,6 +368,35 @@ window.done = (async () => {
     draw({ ...session, outside: true }); await quiet();
     out.outsideDeck = !document.querySelector(".cstrip") && Boolean(document.querySelector(".deck .pkcmds"));
     out.outsideCard = docks && !form() && Boolean(rowCard("request", late.id)) && !rowCard("request", late.id).querySelector("button");
+    // A sent answer goes when the transcript draws its card. Claude's card
+    // names the question, so only the card of that question takes it away.
+    // A Gemini transcript names none: the first card past where the feed
+    // ended as the answer went takes it, and a card already there does not.
+    const sentCard = () => Boolean(document.querySelector(".chatfeed .actsent"));
+    const answerAsk = async (live, id) => {
+        state = { ask: { toolUseId: id, at, questions: [{ text: "Ship it?", options: [{ label: "Ship" }, { label: "Hold" }] }] } };
+        draw(live);
+        await until(() => form()?.querySelector(".askpick"));
+        form().querySelector(".askpick").click();
+        await until(sentCard);
+        state = {};
+    };
+    const land = async (use) => {
+        const pos = items.at(-1).pos + 1;
+        items = [...items, { role: "asked", use, pos, at, asked: [{ text: "Ship it?", answer: ["Ship"] }] }];
+        stream.listeners.chat({ data: JSON.stringify({ items, state, first: 10, last: pos, total: items.length }) });
+        await quiet();
+    };
+    await land("agy-earlier-0");
+    await answerAsk({ ...session, agent: "agy", model: "gemini-4-pro" }, "acp-call-ship");
+    const agyWaits = sent.at(-1).kind === "session.answer" && sent.at(-1).params.ask === "acp-call-ship" && sentCard();
+    await land("agy-later-0");
+    out.sentAgyLands = agyWaits && !sentCard();
+    await answerAsk(session, "toolu-ship");
+    await land("toolu-other");
+    const claudeWaits = sentCard();
+    await land("toolu-ship");
+    out.sentClaudeByUse = claudeWaits && !sentCard();
     return out;
 })();
 </script>

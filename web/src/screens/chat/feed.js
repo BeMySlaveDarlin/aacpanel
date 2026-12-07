@@ -339,6 +339,15 @@ export function closed(items, use) {
     return Boolean(use) && items.some((item) => item.role === "asked" && item.use === use);
 }
 
+// landed reports whether the card of an answer sent from the panel is in the
+// feed. A card that names its question is found by the question's id. A
+// Gemini transcript keeps no id of the call, so an answer sent with after —
+// where the feed ended as it went — takes the first card past that place.
+export function landed(items, sent) {
+    if (sent.after === undefined) return closed(items, sent.use);
+    return items.some((item) => item.role === "asked" && item.pos > sent.after);
+}
+
 function tail(items) {
     const out = [];
     for (let i = items.length - 1; i >= 0; i--) {

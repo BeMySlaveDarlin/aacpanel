@@ -23,7 +23,7 @@ import { Ask } from "../ask.js";
 import { Permit } from "./permit.js";
 import { ago, tokens } from "../../format.js";
 import { Icon } from "../../ui/icons.js";
-import { closed, lastPos, outboxRows, queuedLocal, queuedRows, rows, runCalls, turnCalls, unarrived, weld } from "./feed.js";
+import { closed, landed, lastPos, outboxRows, queuedLocal, queuedRows, rows, runCalls, turnCalls, unarrived, weld } from "./feed.js";
 import { JumpToEnd, JumpToPrevious, useFeedWindow } from "./feedwindow.js";
 import { FindBar, useFeedFind } from "./find.js";
 import { agentFeedId, SubChat } from "./subchat.js";
@@ -70,7 +70,7 @@ import { TermJump } from "../terms/jump.js";
 import { useViewing } from "../../viewing.js";
 import { useWide } from "../../ui/wide.js";
 import { useAsOf } from "../../ui/asof.js";
-import { agentKey, agentName, isCodex, shownName, spoke } from "../../agent.js";
+import { agentKey, agentName, isAgy, isCodex, shownName, spoke } from "../../agent.js";
 import { PlaceContext } from "./place.js";
 
 // Conversation draws the screen; parts carry what its agent brings:
@@ -176,10 +176,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
         } catch (err) { toast("Could not open the card", String(err.message || err), true); }
     };
     const [selected, setSelected] = useState("");
-    // An answer to a question of claude, from the moment it went until the
+    // An answer to a question of the agent, from the moment it went until the
     // transcript draws its card; a minute at most, if the card never comes.
     const [sentAsk, setSentAsk] = useState(null);
-    const sentShown = Boolean(sentAsk && !closed(state.items, sentAsk.use));
+    const sentShown = Boolean(sentAsk && !landed(state.items, sentAsk));
     useEffect(() => {
         if (!sentAsk) return undefined;
         if (!sentShown) { setSentAsk(null); return undefined; }
@@ -568,7 +568,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
     }, [toAct, state.kind, feedShown, acts]);
     const nativeAnswered = (use, text, summary) => {
         if (goesOn) sentAnswer(use, text);
-        else if (summary && summary.length) setSentAsk({ use, summary });
+        else if (summary && summary.length) setSentAsk({ use, summary, ...(isAgy(live) ? { after: lastPos(state.items) } : {}) });
         mark(answered(live, use, Date.now(), ask.at, goesOn));
     };
     const dismissBeforeSend = asksTurn && !goesOn && !(isCodex(live) && (ask.server || ask.message)) ? async () => {
