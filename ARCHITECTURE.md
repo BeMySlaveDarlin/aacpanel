@@ -228,6 +228,12 @@ receives a user prompt, and the feed draws a panel card. The session calls
 `session_ready` and ends its turn; it does not call `session_restart` or tell
 the person about the context or restart.
 Paused sessions, sessions outside the map and projects without `autoRestart` are excluded.
+Claude summarizes a conversation on its own once it nears its auto-compact
+window, and its auto window folds a 1M context at about 40%, below any cap the
+map allows, so the cap would never be reached. Every Claude session the panel
+starts therefore carries `CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000`: claude takes
+the model's own window where that is smaller, and summarizing stays the fallback
+past the cap. A launch whose `env` names the variable keeps its own value.
 Codex receives the command through its daemon's message path, without terminal
 keystrokes, and its `session_ready` call is bound to the calling thread.
 The cycle excludes Codex in tmux, and the prompt stamp gives it no automatic restart instruction.
