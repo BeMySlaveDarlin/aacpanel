@@ -21,6 +21,14 @@ func (e *Executor) ChecklistCurrent(ctx context.Context, target, conversation st
 		}
 		return action.ChecklistVerdict{Current: false, Confidence: 1}, nil
 	}
+	if ts, err := e.agyTmuxSession(target); err != nil {
+		return action.ChecklistVerdict{}, err
+	} else if ts != nil {
+		if ts.SessionID != conversation {
+			return action.ChecklistVerdict{}, errors.New("the session runs another conversation")
+		}
+		return action.ChecklistVerdict{Current: false, Confidence: 1}, nil
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return action.ChecklistVerdict{}, err

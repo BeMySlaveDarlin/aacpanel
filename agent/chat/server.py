@@ -362,7 +362,7 @@ def _answer(request):
             reply["state"]["checklist"] = checklist
     elif request.get("state") and not sub and agy_chat.is_transcript(path):
         reply["state"] = {"tasks": [], "agents": [], **held_by(session)}
-        ask = held.agy_ask(session)
+        ask = held.agy_ask(session) or agy_chat.pending_ask(path)
         if ask:
             reply["state"]["ask"] = ask
         checklist = agy_checklist(session, path)
@@ -476,6 +476,13 @@ def agy_checklist(session, path):
         home = data.get("agyHome") or agy_chat.home_of(path)
         cwd = data.get("cwd") or transcript_cwd(path)
         name = data.get("name") or None
+        if home and cwd:
+            return checklists.of(home, cwd, name, sid=session)
+    tmux_agy = ctx.agy_tmux_by_session(session)
+    if tmux_agy:
+        home = tmux_agy.get("home") or agy_chat.home_of(path)
+        cwd = tmux_agy.get("cwd") or transcript_cwd(path)
+        name = tmux_agy.get("name") or None
         if home and cwd:
             return checklists.of(home, cwd, name, sid=session)
     home = agy_chat.home_of(path)

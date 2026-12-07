@@ -330,6 +330,9 @@ def sessions():
     agy_res_files = [{"sessionId": d["sessionId"], "pid": d["pid"]}
                      for d in held_agy
                      if isinstance(d.get("pid"), int) and not isinstance(d.get("pid"), bool) and d["pid"] > 0]
+    for proc in ctx.agy_tmux_processes():
+        if proc.get("sessionId") and proc.get("pid", 0) > 0:
+            agy_res_files.append({"sessionId": proc["sessionId"], "pid": proc["pid"]})
     readings = resources.of_sessions(live_files + agy_res_files)
     held_by = observers.held_by_conversation()
     seen_transcripts = set()

@@ -27,7 +27,7 @@ export function SessionButton(props) {
                     onClick=${() => onOpen(!open)}>
                 <span class="dkplaceicon">${Icon.pin()}</span><span>${placeOf(live)}</span>
                 ${live.transport !== "stream" && win.kind === "open" && html`<span class="dkplacewin">window</span>`}
-                ${live.remote && html`<span class="dkrc">RC</span>`}
+                ${(live.remote || live.remoteControl) && html`<span class="dkrc">RC</span>`}
                 <span class="dkplacechev">${Icon.chevron()}</span>
             </button>
             ${open && html`<${SessionPie} key=${props.name} ...${props} button=${button} onClose=${close} />`}
@@ -58,9 +58,13 @@ function SessionPie({ name, live, exec, snapshot, cwd, way, win, work, onWindow,
             !live.home && end.close,
         ].filter(Boolean) : canCloseOutside(live) ? [end.close] : [])];
     const place = live.transport === "bg" ? "Claude Code background session" : live.outside ? "Outside the panel"
-        : codex ? "With codex" : agy ? "With Gemini"
+        : codex ? "With codex"
+        : agy ? (live.transport === "tmux" ? `In tmux${win.kind === "open" ? " · a window shows it" : ""}` : "With Gemini")
         : live.transport === "stream" ? "On the stream" : `In tmux${win.kind === "open" ? " · a window shows it" : ""}`;
-    const note = live.outside ? outsideNote(live) : codex ? CODEX_NOTE : agy ? AGY_NOTE
+    const note = live.outside ? outsideNote(live) : codex ? CODEX_NOTE
+        : agy ? (live.transport === "tmux"
+            ? `a Gemini terminal on ${hostLabel()}${live.remoteControl ? " · Remote Control on" : ""}`
+            : AGY_NOTE)
         : live.transport === "stream" ? `claude -p held by the panel: no terminal and no window on ${hostLabel()}`
         : `a terminal on ${hostLabel()}`;
     return html`<${Pie} label=${`session ${name}`} name=${place} note=${note} items=${items} spot=${spot} tabCycle onClose=${onClose} />`;

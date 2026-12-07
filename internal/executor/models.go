@@ -31,6 +31,12 @@ func (e *Executor) Models(ctx context.Context, target string) (*action.Models, e
 		}
 		return agyModelsView(ctx, *sum)
 	}
+	if ts, err := e.agyTmuxSession(target); err != nil || ts != nil {
+		if err != nil {
+			return nil, err
+		}
+		return e.agyTmuxModelsView(ctx, *ts)
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return nil, err

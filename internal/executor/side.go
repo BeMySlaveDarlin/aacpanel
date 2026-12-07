@@ -23,6 +23,12 @@ func (e *Executor) Commands(ctx context.Context, target string) (*action.Session
 		}
 		return agyCommandsView(ctx, *sum)
 	}
+	if ts, err := e.agyTmuxSession(target); err != nil || ts != nil {
+		if err != nil {
+			return nil, err
+		}
+		return agyTmuxCommandsView(), nil
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return nil, err

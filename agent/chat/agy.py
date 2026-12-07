@@ -923,3 +923,108 @@ def context(path):
     if raw_model:
         out["limit"], out["limitKnown"] = models.limit_for(raw_model)
     return out
+
+
+def _normalize_ask_questions(raw_questions):
+    """Normalizes ask_question tool call args into the panel's Ask sheet shape."""
+    if not isinstance(raw_questions, list):
+        return []
+    out = []
+    for index, q in enumerate(raw_questions):
+        if not isinstance(q, dict):
+            continue
+        text = q.get("question") or q.get("text") or ""
+        if not isinstance(text, str) or not text.strip():
+            continue
+        raw_opts = q.get("options") if isinstance(q.get("options"), list) else []
+        opts = []
+        for opt in raw_opts:
+            if isinstance(opt, str) and opt.strip():
+                opts.append({"label": opt.strip()})
+            elif isinstance(opt, dict) and isinstance(opt.get("label"), str) and opt["label"].strip():
+                item = {"label": opt["label"].strip()}
+                if isinstance(opt.get("description"), str) and opt["description"].strip():
+                    item["description"] = opt["description"].strip()
+                opts.append(item)
+        header = q.get("header") if isinstance(q.get("header"), str) else ""
+        out.append({
+            "id": q.get("id") if isinstance(q.get("id"), str) and q["id"] else f"q{index + 1}",
+            "text": text.strip(),
+            "header": header.strip(),
+            "multi": bool(q.get("is_multi_select") or q.get("multi")),
+            "options": opts,
+            "other": True,
+        })
+    return out
+
+
+def pending_ask(path):
+    """Returns an unanswered ask_question from an agy transcript tail, or None.
+
+    Interactive tmux agy writes the PLANNER_RESPONSE with ask_question into
+    transcript_full.jsonl as soon as it displays the Question dialog, and writes
+    its GENERIC result once answered or skipped. Reading the tail lets the panel
+    show the interactive Ask card without installing hooks into the agy home.
+    """
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return None
+    start = max(0, size - TAIL_STEPS[1])
+    pending = None
+    pending_index = -1
+    pending_id = ""
+    seen_generics = 0
+    try:
+        with open(path, "rb") as f:
+            if start:
+                f.seek(start)
+                f.readline()
+            for raw in f:
+                try:
+                    rec = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                kind = rec.get("type")
+                if kind in ("USER_INPUT", "CHECKPOINT"):
+                    pending = None
+                    continue
+                if kind == "PLANNER_RESPONSE":
+                    pending = None
+                    pending_index = -1
+                    pending_id = ""
+                    seen_generics = 0
+                    if rec.get("status") in ("CANCELED", "ERROR"):
+                        continue
+                    calls = rec.get("tool_calls") if isinstance(rec.get("tool_calls"), list) else []
+                    for idx, tc in enumerate(calls):
+                        if not isinstance(tc, dict) or tc.get("name") != "ask_question":
+                            continue
+                        args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                        questions = _normalize_ask_questions(args.get("questions"))
+                        if not questions:
+                            continue
+                        explicit_id = tc.get("id") or tc.get("tool_call_id") or ""
+                        step = rec.get("step_index")
+                        tool_use_id = explicit_id if isinstance(explicit_id, str) and explicit_id else f"agy-ask-{step}"
+                        pending = {
+                            "sessionId": session_id(path),
+                            "toolUseId": tool_use_id,
+                            "cwd": cwd_of_transcript(path),
+                            "at": rec.get("created_at") if isinstance(rec.get("created_at"), str) else "",
+                            "questions": questions,
+                        }
+                        pending_index = idx
+                        pending_id = explicit_id if isinstance(explicit_id, str) else ""
+                        break
+                elif kind == "GENERIC" and pending is not None:
+                    rec_id = rec.get("tool_call_id") or rec.get("call_id") or ""
+                    matched = (bool(pending_id) and rec_id == pending_id) or (not pending_id and seen_generics == pending_index)
+                    seen_generics += 1
+                    if matched:
+                        pending = None
+    except OSError:
+        return None
+    return pending

@@ -567,10 +567,21 @@ func TestAgyModelsRoutingAndGuardsPG(t *testing.T) {
 	notAsked(t, sc.fake, action.SessionSend)
 	notAsked(t, sc.fake, action.SessionClose)
 
-	// switchPlan refuses agy (ACP-only for now).
-	if _, err := sc.srv.switchPlan(t.Context(), "work-gem"); err == nil || !strings.Contains(err.Error(), "Gemini") {
-		t.Errorf("switchPlan on agy: %v, want refusal", err)
+	// switchPlan supports agy in both directions (stream -> console and tmux -> stream).
+	if way, err := sc.srv.switchPlan(t.Context(), "work-gem"); err != nil || way.To != action.SwitchConsole {
+		t.Errorf("switchPlan on stream agy: %+v, %v — want To=%q", way, err, action.SwitchConsole)
 	}
+	sc.srv.host = hostWith(t, `{"at":1,"sessions":[`+
+		`{"session":"work-gem-tmux","sessionId":"`+agyConvWork+`","cwd":"`+sc.workDir+`","profile":"work","agent":"agy","transport":"tmux","agyHome":"`+agyHome+`","status":"idle"},`+
+		`{"session":"agy-44444444","sessionId":"`+agyConvOutside+`","cwd":"`+sc.workDir+`","profile":"work","agent":"agy","outside":true,"agyHome":"`+agyHome+`","status":"idle"}`+
+		`]}`)
+	if way, err := sc.srv.switchPlan(t.Context(), "work-gem-tmux"); err != nil || way.To != action.SwitchStream {
+		t.Errorf("switchPlan on tmux agy: %+v, %v — want To=%q", way, err, action.SwitchStream)
+	}
+	if _, err := sc.srv.switchPlan(t.Context(), "agy-44444444"); err == nil {
+		t.Errorf("switchPlan on outside agy unexpectedly succeeded")
+	}
+	sc.srv.host = hostWith(t, snapJSON)
 
 	// Claims refuse outside agy as both recipient and sender.
 	w = post(t, sc.srv, `{"kind":"session.letter","target":"agy-44444444","params":{"from":"`+agyConvPersonal+`","text":"please check","expects":"reply"}}`)

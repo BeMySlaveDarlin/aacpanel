@@ -20,6 +20,12 @@ func (e *Executor) Status(ctx context.Context, target string) (*action.Status, e
 		}
 		return agyStatusView(*sum), nil
 	}
+	if ts, err := e.agyTmuxSession(target); err != nil || ts != nil {
+		if err != nil {
+			return nil, err
+		}
+		return agyTmuxStatusView(), nil
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return nil, err

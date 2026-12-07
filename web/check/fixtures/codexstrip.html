@@ -76,6 +76,12 @@ window.fetch = async (url, init) => {
         return json({ state: "ok", transport: "stream", list: agyCommands });
     }
     if (u.startsWith("/api/session/permission")) {
+        if (u.includes("name=gem-tmux")) {
+            return json({ state: "ok", permission: {
+                unknown: true,
+                raw: ["  Animation Speed              medium", "  Sandbox Mode                 off"],
+            } });
+        }
         return json({ state: "ok", permission: {
             tool: "write_file",
             action: ["/srv/shop/router.go", "- old route", "+ new route"],
@@ -85,12 +91,21 @@ window.fetch = async (url, init) => {
             raw: [],
         } });
     }
+    if (u.startsWith("/api/session/switch")) {
+        if (u.includes("name=gem-tmux")) return json({ to: "stream" });
+        if (u.includes("name=gem")) return json({ to: "console" });
+        return json({ to: "" });
+    }
+    if (u.startsWith("/api/session/window")) {
+        if (u.includes("name=gem-tmux")) return json({ state: "closed" });
+        return json({ state: "none" });
+    }
     if (u.startsWith("/api/session/mcp")) {
         return json({ state: "ok", transport: "stream", agent: "agy", servers: [
             { name: "aacpanel", status: "connected", source: "mcp_config.json", command: "aacpanel-mcp" },
         ] });
     }
-    if (u.startsWith("/api/term")) return json({ available: false });
+    if (u.startsWith("/api/term")) return json({ available: true });
     if (u === "/api/actions") {
         sent.push(JSON.parse((init && init.body) || "{}"));
         return json({ logged: true, ok: true });
@@ -101,7 +116,8 @@ window.EventSource = class { constructor() { this.readyState = 1; } addEventList
 
 const exec = { available: true, kinds: ["session.send", "session.stop", "session.permit", "session.answer",
     "session.dismiss", "session.set", "session.command", "session.file", "session.unqueue", "session.mcp",
-    "session.rename", "session.role", "session.intent", "session.restart", "session.close"] };
+    "session.rename", "session.role", "session.intent", "session.restart", "session.close",
+    "session.switch", "window.open", "window.close"] };
 const thread = {
     session: "codex-5afc361b", sessionId: "0199c3a2-7f10-7b2e-9c41-6e1d5afc361b", profile: "acme", agent: "codex",
     transport: "stream", status: "idle", model: "gpt-6-astra", effort: "high", mode: "ask", plan: false,
@@ -383,14 +399,15 @@ window.done = (async () => {
     await until(() => sent.slice(n).some((s) => s.kind === "session.unqueue"));
     agy.unqueueSent = sent.slice(n).find((s) => s.kind === "session.unqueue");
 
-    // Mobile tools sheet (AgySections) + MCP reconnect.
+    // Mobile tools sheet (AgySections) + Move to tmux + MCP reconnect.
     agyState = { checklist: agyState.checklist, tasks: [], agents: [] };
     await showAgy(agyBase);
     root.querySelector(".pmore").click();
-    if (!await until(() => sheet() && sheet().querySelector(".tools"))) {
+    if (!await until(() => sheet() && sheet().querySelector(".tools .toolgo"))) {
         throw new Error("Agy tools sheet did not open");
     }
     agy.toolLabels = Array.from(sheet().querySelectorAll(".toollabel")).map(text);
+    agy.toolMoveText = text(sheet().querySelector(".toolgo"));
     agy.toolResumeNote = text(Array.from(sheet().querySelectorAll(".toolrow"))
         .find((b) => text(b.querySelector(".toollabel")) === "Copy the resume command")?.querySelector(".toolnote"));
     Array.from(sheet().querySelectorAll(".toolrow")).find((b) => text(b.querySelector(".toollabel")) === "MCP servers").click();
@@ -407,6 +424,30 @@ window.done = (async () => {
     sheet().querySelector(".mcpacts button").click();
     await until(() => sent.slice(n).some((s) => s.kind === "session.mcp"));
     agy.mcpSent = sent.slice(n).find((s) => s.kind === "session.mcp");
+
+    // Mobile tmux agy: unknown permission dialog raw fallback + tools sheet with
+    // Watch with (Feed/Terminal), In tmux (Remote Control on), host Window, and Move to the stream.
+    const agyTmux = {
+        ...agyBase, session: "gem-tmux", sessionId: "77777777-7777-4777-8777-777777777777",
+        transport: "tmux", remoteControl: true, status: "waiting", waitingFor: "dialog open",
+    };
+    await showAgy(agyTmux);
+    if (!await until(() => root.querySelector(".permit .permitaction"))) {
+        throw new Error("Agy tmux unknown dialog raw fallback did not render");
+    }
+    agy.tmuxUnknownRaw = text(root.querySelector(".permit .permitaction"));
+    agy.tmuxUnknownPicks = Array.from(root.querySelectorAll(".permit .askpick .askname")).map(text);
+    root.querySelector(".pmore").click();
+    if (!await until(() => sheet() && sheet().querySelector(".tools .toolgo") && sheet().querySelector(".toolsegs"))) {
+        throw new Error("Agy tmux tools sheet did not open");
+    }
+    agy.tmuxToolLabels = Array.from(sheet().querySelectorAll(".toollabel")).map(text);
+    agy.tmuxWatchSegs = Array.from(sheet().querySelectorAll(".toolsegs .toolseg")).map(text);
+    agy.tmuxPlaceNote = text(Array.from(sheet().querySelectorAll(".toolline"))
+        .find((li) => text(li.querySelector(".toollabel")) === "In tmux")?.querySelector(".toolnote"));
+    agy.tmuxMoveText = text(sheet().querySelector(".toolgo"));
+    agy.tmuxRestartDisabled = Array.from(sheet().querySelectorAll(".toolrow"))
+        .find((b) => text(b.querySelector(".toollabel")) === "Restart the session")?.disabled;
 
     // Outside agy on phone: chat tools sheet has Close the session (and no
     // other control), and phone card pie opens with Close alone.

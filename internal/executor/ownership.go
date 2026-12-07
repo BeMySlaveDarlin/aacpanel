@@ -23,6 +23,11 @@ func (e *Executor) Restart(ctx context.Context, req action.Request) (string, *ac
 	} else if sum != nil {
 		return e.agyRestart(ctx, *sum, req)
 	}
+	if ts, err := e.agyTmuxSession(req.Target); err != nil {
+		return "", nil, err
+	} else if ts != nil {
+		return e.agyTmuxRestart(ctx, *ts, req)
+	}
 	if !e.restarting.take(req.Target) {
 		return "", nil, fmt.Errorf("session %s is being restarted already: a second restart would bring up a second session, so this one does nothing", req.Target)
 	}

@@ -3,6 +3,7 @@
 
 const ON_OFF = {
     remoteControl: ["RC", "no RC"],
+    agyRemoteControl: ["gemini RC", "no gemini RC"],
     autoRestart: ["auto restart", "no auto restart"],
     panelTools: ["panel tools", "no panel tools"],
 };

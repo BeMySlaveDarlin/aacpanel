@@ -1127,11 +1127,16 @@ def codex_own_rows(procs):
     return [codex_own_row(proc) for proc in procs if not proc.get("parent")]
 
 
-# agy (Gemini) sessions: live sessions held by `-hold-agy` on ACP, plus external
-# agy processes found via /proc and presence/<uuid>.lock or open
-# conversations/<uuid>.db descriptors as read-only outside rows.
+# agy (Gemini) sessions: live sessions held by `-hold-agy` on ACP, panel-launched
+# interactive agy sessions in tmux (identified via /proc/<pid>/environ and
+# presence/<uuid>.lock without writing into the agy home), plus external agy
+# processes as read-only outside rows.
 AGY = "agy"
 AGY_DIR_FLAGS = ("--gemini_dir", "--gemini-dir")
+AGY_CONV_FLAGS = ("--conversation", "-r", "--resume")
+AGY_SESSION_VAR = "AACP_SESSION"
+AGY_CONTOUR_VAR = "AACP_CONTOUR"
+AGY_VARS = (AGY_SESSION_VAR, AGY_CONTOUR_VAR, PARENT_VAR)
 AGY_PRESENCE = ("antigravity-cli", "presence")
 AGY_CONVERSATIONS = ("antigravity-cli", "conversations")
 # Short-lived CLI subcommands that inspect or manage agy state rather than run a conversation.
@@ -1253,9 +1258,168 @@ def agy_row(data, waits=None):
     return row
 
 
+def _agy_flag(args, *flags):
+    """Returns the value of the first matching flag in args, or empty."""
+    for i, arg in enumerate(args):
+        for flag in flags:
+            if arg.startswith(flag + "="):
+                return arg[len(flag) + 1:]
+            if arg == flag and i + 1 < len(args):
+                return args[i + 1]
+    return ""
+
+
+def _agy_panel_tmux_proc(pid, held_pids):
+    """Returns the descriptor of a panel-launched interactive agy running in tmux, or None.
+
+    Panel tmux launches exec agy directly from tmux's pane command, so agy is a
+    direct child of a panel-reachable tmux server and carries AACP_SESSION in its
+    environment. Requiring the direct tmux server parent prevents a child agy
+    spawned by a shell tool inside a session from hijacking its parent's name.
+    """
+    if pid in held_pids or _comm(pid) != AGY:
+        return None
+    try:
+        if os.stat(f"{PROC}/{pid}").st_uid != os.getuid():
+            return None
+    except OSError:
+        return None
+    args = proc_args(pid)[1:]
+    sub = _agy_subcommand(args)
+    if sub in AGY_HELPERS or sub == "acp":
+        return None
+    ppid = parent_pid(pid)
+    if not ppid or _comm(ppid) != TMUX_SERVER or tmux_server(ppid) not in PANEL_SERVERS:
+        return None
+    env = _environ(pid, AGY_VARS)
+    name = (env.get(AGY_SESSION_VAR) or "").strip()
+    if not name:
+        return None
+    p_cwd = proc_cwd(pid)
+    home = _agy_dir_arg(args, p_cwd)
+    contour = (env.get(AGY_CONTOUR_VAR) or "").strip() or contours.agy_contour(home)
+    convs = _agy_conversations(pid, home)
+    sid = convs[0] if convs else ""
+    if not sid:
+        cand = _agy_flag(args, *AGY_CONV_FLAGS)
+        if chat.UUID_RE.match(cand):
+            sid = cand
+    transcript = agy_chat.transcript_of(home, sid) if sid else ""
+    has_transcript = bool(transcript) and os.path.isfile(transcript)
+    db = os.path.join(home, "antigravity-cli", "conversations", f"{sid}.db") if sid else ""
+    meta = agy_archive.metadata(db) if db and os.path.isfile(db) else {}
+    return {
+        "pid": pid, "procStart": proc_start(pid), "name": name,
+        "home": home, "contour": contour, "sessionId": sid,
+        "transcript": transcript if has_transcript else "",
+        "cwd": meta.get("cwd") or p_cwd, "born": started_at(pid),
+        "startModel": _agy_flag(args, "--model"),
+        "startEffort": _agy_flag(args, "--effort"),
+        "startMode": _agy_flag(args, "--mode"),
+        "remoteControl": "--remote-control" in args,
+        "envParent": (env.get(PARENT_VAR) or "").strip(),
+    }
+
+
+def agy_tmux_processes():
+    """Returns panel-launched interactive agy sessions running in tmux."""
+    if not contours.served(AGY):
+        return []
+    try:
+        pids = [int(name) for name in os.listdir(PROC) if name.isdigit()]
+    except OSError:
+        return []
+    held_pids = {d.get("pid") for d in held.agy_sessions() if isinstance(d.get("pid"), int)}
+    out = []
+    for pid in sorted(pids):
+        found = _agy_panel_tmux_proc(pid, held_pids)
+        if found is not None:
+            out.append(found)
+    return out
+
+
+def agy_tmux_by_session(sid):
+    """Returns the panel tmux agy descriptor matching conversation sid, or None."""
+    if not sid:
+        return None
+    for proc in agy_tmux_processes():
+        if proc["sessionId"] == sid:
+            return proc
+    return None
+
+
+def agy_tmux_row(proc, waits=None):
+    """Returns the snapshot row of a panel-launched agy session running in tmux."""
+    sid = proc["sessionId"]
+    name = proc["name"]
+    agy_home = proc["home"]
+    contour = proc["contour"]
+    cwd = proc["cwd"]
+    transcript = proc["transcript"]
+    found = (agy_chat.context(transcript) if transcript else None) or {
+        "tokens": 0, "limit": 0, "limitKnown": False, "at": "", "lastTurnAt": "",
+        "model": "", "effort": "", "stale": False, "busy": False,
+    }
+    start_model, start_effort = agy_chat.split_model(proc["startModel"])
+    model = found["model"] or start_model
+    effort = found["effort"] or proc["startEffort"] or start_effort
+
+    row = {
+        "session": name, "sessionId": sid, "cwd": cwd,
+        "profile": contour, "agent": AGY, "transport": "tmux", "agyHome": agy_home,
+        "model": model, "effort": effort,
+        "startedAt": _iso(proc["born"]),
+        **_agy_fill(None, found, model),
+    }
+    if proc["procStart"]:
+        row["openedKey"] = f"process-{proc['pid']}-{proc['procStart']}"
+    if proc["startMode"]:
+        row["mode"] = proc["startMode"]
+    if proc["remoteControl"]:
+        row["remoteControl"] = True
+    parent = held.process_parent(proc["pid"], proc["procStart"])
+    if parent is None:
+        parent = proc["envParent"]
+    if parent:
+        row["parent"] = {"session": parent}
+    config_dir = _account(contour, agy_home)
+    if config_dir:
+        row["configDir"] = config_dir
+    role = roles.of(agy_home, cwd, name)
+    if role:
+        row["role"] = role
+    pinned = pins.of(agy_home, cwd, name)
+    if pinned:
+        row["pinnedAt"] = pinned
+    checklist = checklists.of(agy_home, cwd, name, sid=sid)
+    if checklist:
+        row["checklist"] = checklist
+    ask = agy_chat.pending_ask(transcript) if transcript else None
+    if ask and ask.get("questions"):
+        first = ask["questions"][0]
+        row["ask"] = {
+            "header": first.get("header") or "",
+            "text": first.get("text") or "",
+            "count": len(ask["questions"]),
+            "at": ask.get("at") or "",
+            "toolUseId": ask.get("toolUseId") or "",
+        }
+        row["status"] = "waiting"
+        row["waitingFor"] = "input needed"
+    else:
+        row["status"] = "busy" if found["busy"] else "idle"
+    counts = {k: v for k, v in (waits or {}).items() if k in ("observers", "alarms") and v}
+    if counts:
+        row["work"] = {"tasks": 0, "agents": 0, **counts}
+    return row
+
+
 def agy_sessions(held_by=None):
-    """Returns the rows of the agy sessions live holders keep."""
-    return [agy_row(data, (held_by or {}).get(data["sessionId"])) for data in held.agy_sessions()]
+    """Returns the rows of live panel agy sessions (ACP holders and panel tmux)."""
+    rows = [agy_row(data, (held_by or {}).get(data["sessionId"])) for data in held.agy_sessions()]
+    for proc in agy_tmux_processes():
+        rows.append(agy_tmux_row(proc, (held_by or {}).get(proc["sessionId"])))
+    return rows
 
 
 def _agy_dir_arg(args, cwd):
@@ -1384,7 +1548,7 @@ def _agy_process(pid, held_pids, held_sids):
 
 
 def agy_processes():
-    """Returns external agy conversations of the current user not held by any live holder."""
+    """Returns external agy conversations of the current user not held by any live holder or panel tmux."""
     if not contours.served(AGY):
         return []
     try:
@@ -1394,12 +1558,16 @@ def agy_processes():
     live_held = held.agy_sessions()
     held_pids = {d.get("pid") for d in live_held if isinstance(d.get("pid"), int)}
     held_sids = {d.get("sessionId") for d in live_held if isinstance(d.get("sessionId"), str)}
+    for proc in agy_tmux_processes():
+        held_pids.add(proc["pid"])
+        if proc["sessionId"]:
+            held_sids.add(proc["sessionId"])
     return [found for pid in sorted(pids) for found in _agy_process(pid, held_pids, held_sids)]
 
 
 def live_agy_transcript(sid, contour=None):
-    """Returns the transcript_full.jsonl of a live external agy process, empty for none."""
-    for proc in agy_processes():
+    """Returns the transcript_full.jsonl of a live tmux or external agy process, empty for none."""
+    for proc in agy_tmux_processes() + agy_processes():
         if proc["sessionId"] == sid and (not contour or proc["contour"] == contour):
             return proc["transcript"]
     return ""

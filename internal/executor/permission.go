@@ -583,6 +583,11 @@ func (e *Executor) sessionPermission(ctx context.Context, target string) (*actio
 	} else if sum != nil {
 		return agyPermission(ctx, *sum)
 	}
+	if ts, err := e.agyTmuxSession(target); err != nil {
+		return nil, err
+	} else if ts != nil {
+		return agyTmuxPermission(ctx, *ts)
+	}
 	s, err := permSession(target)
 	if err != nil {
 		return nil, err

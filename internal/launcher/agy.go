@@ -30,6 +30,14 @@ const (
 	keyAgyModel          = "agyModel"
 	keyAgyEffort         = "agyEffort"
 	keyAgyPermissionMode = "agyPermissionMode"
+	keyAgyRemoteControl  = "agyRemoteControl"
+)
+
+// Environment variables carried by panel-launched agy tmux sessions so the
+// collector and executor recognize them without writing into the agy home.
+const (
+	AgySessionEnvName = "AACP_SESSION"
+	AgyContourEnvName = "AACP_CONTOUR"
 )
 
 // AgyParams is what an agy session of a project starts with: the agy keys of
@@ -40,6 +48,8 @@ type AgyParams struct {
 	Model          string
 	Effort         string
 	PermissionMode string
+	// RemoteControl starts interactive tmux agy with --remote-control when true.
+	RemoteControl *bool
 	// PanelTools is off only where the map says so: the panel's default is on.
 	PanelTools *bool
 	Intent     string
@@ -86,10 +96,18 @@ func ParseAgy(raw json.RawMessage) (AgyParams, []string) {
 			tools = &on
 		}
 	}
+	var rc *bool
+	if value, ok := obj[keyAgyRemoteControl]; ok {
+		if problems := schema.Check(schema.LevelProject, map[string]any{keyAgyRemoteControl: value}); len(problems) > 0 {
+			warns = append(warns, fmt.Sprintf("parameter %s is skipped: %s", keyAgyRemoteControl, problems[0].Why))
+		} else if on, ok := value.(bool); ok {
+			rc = &on
+		}
+	}
 	p := AgyParams{
 		Agent: word(keyAgent), Transport: word(keyAgyTransport), Model: word(keyAgyModel),
 		Effort: word(keyAgyEffort), PermissionMode: word(keyAgyPermissionMode),
-		PanelTools: tools, Intent: word(keyIntent),
+		RemoteControl: rc, PanelTools: tools, Intent: word(keyIntent),
 	}
 	if p.Transport == "" {
 		p.Transport = TransportStream
@@ -107,17 +125,22 @@ var agyDirFlags = []string{"--gemini_dir", "--gemini-dir"}
 // session/new (or session/resume) before reporting back to the launcher.
 var agyStartWait = 45 * time.Second
 
-// AgySpec describes an agy ACP session started under its holder.
+// AgySpec describes an agy session started either under its ACP holder
+// (TransportStream, the default) or interactively in tmux (TransportTmux).
 type AgySpec struct {
 	// Home is the --gemini_dir data directory of the account. Required: never
 	// falls back silently to ~/.gemini.
 	Home    string `json:"home"`
 	Contour string `json:"contour,omitempty"`
+	// Transport is "stream" (empty defaults to stream) or "tmux".
+	Transport string `json:"transport,omitempty"`
 	// Bin overrides AgyProgram when set (primarily for wrappers and tests).
 	Bin    string `json:"bin,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	Mode   string `json:"mode,omitempty"`
+	// RemoteControl starts interactive tmux agy with --remote-control. Ignored on ACP.
+	RemoteControl *bool `json:"remoteControl,omitempty"`
 	// PanelTools enables the panel's MCP tools and holder auto-approval of
 	// toolset.AllowedFor; nil means enabled.
 	PanelTools *bool  `json:"panelTools,omitempty"`
@@ -166,6 +189,8 @@ func AgySessionEnv(own []string, display, lang, parent string, panelTools bool) 
 			slices.Contains(unitVars, name) ||
 			slices.Contains(graphicalVars, name) ||
 			name == ParentEnv ||
+			name == AgySessionEnvName ||
+			name == AgyContourEnvName ||
 			name == hook.HeldEnv ||
 			name == hook.PIDEnv ||
 			name == agy.MCPOffEnv ||
@@ -316,6 +341,13 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 	bin, err := agyBin(a.Bin)
 	if err != nil {
 		return Report{}, err
+	}
+
+	if a.Transport == TransportTmux {
+		return runAgyTmux(ctx, spec, bin)
+	}
+	if a.Transport != "" && a.Transport != TransportStream {
+		return Report{}, fmt.Errorf("agy transport %q is neither %q nor %q", a.Transport, TransportStream, TransportTmux)
 	}
 
 	taken := takenNames()
@@ -592,6 +624,13 @@ func AgyCaller(parent int, meta json.RawMessage) (mcp.Binding, error) {
 		name = sum.Name
 		if sum.CWD != "" {
 			dir = sum.CWD
+		}
+	} else {
+		if envName := hostproc.Getenv(procRoot(), parent, AgySessionEnvName); envName != "" {
+			name = envName
+		}
+		if pCwd := hostproc.Cwd(procRoot(), parent); pCwd != "" {
+			dir = pCwd
 		}
 	}
 	return mcp.Binding{

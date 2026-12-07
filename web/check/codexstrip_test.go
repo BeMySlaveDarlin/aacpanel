@@ -104,10 +104,18 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 			QueueButtons              []string         `json:"queueButtons"`
 			UnqueueSent               *actionSent      `json:"unqueueSent"`
 			ToolLabels                []string         `json:"toolLabels"`
+			ToolMoveText              string           `json:"toolMoveText"`
 			ToolResumeNote            string           `json:"toolResumeNote"`
 			McpHasDiscover            bool             `json:"mcpHasDiscover"`
 			McpButtons                []string         `json:"mcpButtons"`
 			McpSent                   *actionSent      `json:"mcpSent"`
+			TmuxUnknownRaw            string           `json:"tmuxUnknownRaw"`
+			TmuxUnknownPicks          []string         `json:"tmuxUnknownPicks"`
+			TmuxToolLabels            []string         `json:"tmuxToolLabels"`
+			TmuxWatchSegs             []string         `json:"tmuxWatchSegs"`
+			TmuxPlaceNote             string           `json:"tmuxPlaceNote"`
+			TmuxMoveText              string           `json:"tmuxMoveText"`
+			TmuxRestartDisabled       bool             `json:"tmuxRestartDisabled"`
 			OutsideHasComposer        bool             `json:"outsideHasComposer"`
 			OutsideToolLabels         []string         `json:"outsideToolLabels"`
 			OutsideCloseNote          string           `json:"outsideCloseNote"`
@@ -271,10 +279,13 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 			t.Errorf("Agy tools sheet missing %q in %v", want, a.ToolLabels)
 		}
 	}
-	for _, banned := range []string{"Move to tmux", "Remote Control", "Session info"} {
+	for _, banned := range []string{"Remote Control", "Session info"} {
 		if strings.Contains(toolsJoined, banned) {
 			t.Errorf("Agy tools sheet leaked Claude-only %q in %v", banned, a.ToolLabels)
 		}
+	}
+	if a.ToolMoveText != "Move to tmux" {
+		t.Errorf("Agy ACP tools move button = %q, want Move to tmux", a.ToolMoveText)
 	}
 	if !strings.Contains(a.ToolResumeNote, "agy --gemini_dir=/home/u/.aacpanel/contours/acme/agy/accounts/g1 --conversation 33333333-3333-4333-8333-333333333333") {
 		t.Errorf("Agy resume command note = %q", a.ToolResumeNote)
@@ -282,6 +293,20 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 	if a.McpHasDiscover || strings.Join(a.McpButtons, ",") != "Reconnect" ||
 		a.McpSent == nil || a.McpSent.Params["server"] != "aacpanel" || a.McpSent.Params["do"] != "reconnect" {
 		t.Errorf("Agy MCP sheet: discover=%v buttons=%v sent=%+v", a.McpHasDiscover, a.McpButtons, a.McpSent)
+	}
+	if !strings.Contains(a.TmuxUnknownRaw, "Animation Speed") || strings.Join(a.TmuxUnknownPicks, "|") != "Close the dialog — Esc" {
+		t.Errorf("Agy tmux unknown dialog: raw=%q picks=%v (must show raw with Esc-only fallback)", a.TmuxUnknownRaw, a.TmuxUnknownPicks)
+	}
+	tmuxToolsJoined := strings.Join(a.TmuxToolLabels, "|")
+	for _, want := range []string{"Watch with", "In tmux", "Window on this machine", "MCP servers", "Restart the session", "Close the session"} {
+		if !strings.Contains(tmuxToolsJoined, want) {
+			t.Errorf("Agy tmux phone tools missing %q in %v", want, a.TmuxToolLabels)
+		}
+	}
+	if strings.Join(a.TmuxWatchSegs, "|") != "Feed|Terminal" || !strings.Contains(a.TmuxPlaceNote, "Remote Control on") ||
+		a.TmuxMoveText != "Move to the stream" || a.TmuxRestartDisabled {
+		t.Errorf("Agy tmux tools: watch=%v note=%q move=%q restartDisabled=%v",
+			a.TmuxWatchSegs, a.TmuxPlaceNote, a.TmuxMoveText, a.TmuxRestartDisabled)
 	}
 	if a.OutsideHasComposer {
 		t.Error("Outside AgyChat on phone rendered a composer")

@@ -930,7 +930,24 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 
 	deviceName := s.deviceName(r)
 	if saved, ok := r.Context().Value(sleepResumeKey{}).(store.LivingSession); ok && req.Kind == action.SessionResume && req.Project != nil {
-		if saved.Agent != schema.AgentAgy {
+		if saved.Agent == schema.AgentAgy {
+			if saved.Transport != "" {
+				launch := map[string]any{}
+				if len(req.Project.Launch) > 0 {
+					if err := json.Unmarshal(req.Project.Launch, &launch); err != nil {
+						historyError(w, err)
+						return
+					}
+				}
+				launch["agyTransport"], launch["agent"] = saved.Transport, schema.AgentAgy
+				raw, err := json.Marshal(launch)
+				if err != nil {
+					historyError(w, err)
+					return
+				}
+				req.Project.Launch = raw
+			}
+		} else {
 			launch := map[string]any{}
 			if err := json.Unmarshal(req.Project.Launch, &launch); err != nil {
 				historyError(w, err)
@@ -1591,7 +1608,31 @@ func (s *Server) switchPlan(ctx context.Context, name string) (switchWay, error)
 			"no tmux the panel reaches, so there is no side to move it from", name)
 	}
 	if live.Agent == schema.AgentAgy {
-		return switchWay{}, fmt.Errorf("session %q is a Gemini session: it lives in the panel and cannot move to a terminal yet", name)
+		want, found, err := s.launchProject(ctx, nil, live.CWD, "")
+		if err != nil {
+			return switchWay{}, err
+		}
+		if want == nil {
+			return switchWay{}, fmt.Errorf("session %q runs in %s, which is not a project from the map: "+
+				"the panel does not know how to start it again", name, live.CWD)
+		}
+		if err := s.asAgy(ctx, want, found); err != nil {
+			return switchWay{}, err
+		}
+		if live.AgyHome != "" {
+			// Switching keeps the conversation in the account home holding its SQLite database.
+			if c, a, n, parsed := contourhome.Parse(live.AgyHome); parsed && a == schema.AgentAgy && c == found.profile.Name {
+				if acc, exists := findAgyAccount([]store.Profile{found.profile}, c, n); exists {
+					want.Account, want.ConfigDir, want.Contour = startRef(c, acc), "", ""
+				}
+			}
+		}
+		want.Session, want.Parent = name, live.OpenedBy()
+		to := action.SwitchStream
+		if live.Transport == action.SwitchStream {
+			to = action.SwitchConsole
+		}
+		return switchWay{To: to, Project: want, ProjectID: found.project.ID}, nil
 	}
 	want, found, err := s.launchProject(ctx, nil, live.CWD, "")
 	if err != nil {

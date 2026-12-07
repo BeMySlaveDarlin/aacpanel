@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -34,12 +35,9 @@ func TestTheAgyLaunchTakesEveryKeyOfAgy(t *testing.T) {
 		if len(warns) != 0 {
 			t.Errorf("%s: the agy launch complained about a value the schema accepts: %v", p.Key, warns)
 		}
-		// agyTransport currently offers only stream, which equals the default;
-		// verify it is still recognized explicitly by checking it parses clean
-		// and populates Transport.
-		took := got != AgyParams{Transport: TransportStream}
+		took := !reflect.DeepEqual(got, AgyParams{Transport: TransportStream})
 		if p.Key == keyAgyTransport {
-			took = got.Transport == TransportStream
+			took = got.Transport == TransportTmux
 		}
 		switch mine := p.Agent == schema.AgentAgy || p.Agent == ""; {
 		case mine && !took:

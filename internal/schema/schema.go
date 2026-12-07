@@ -154,7 +154,7 @@ var params = []Param{
 		Options: []Option{
 			{Value: AgentClaude, Label: "Claude Code", Meaning: "claude, as the Claude tab says"},
 			{Value: AgentCodex, Label: "Codex", Meaning: "a thread of the codex daemon of the contour, as the Codex tab says"},
-			{Value: AgentAgy, Label: "Gemini", Meaning: "a session of agy on ACP, as the Gemini tab says"},
+			{Value: AgentAgy, Label: "Gemini", Meaning: "a session of agy on ACP or in terminal, as the Gemini tab says"},
 		},
 		Unset: "Claude Code", Merge: MergeOverride,
 		Live: map[string]Live{TransportTmux: LiveNextStart, TransportStream: LiveNextStart},
@@ -367,9 +367,11 @@ var params = []Param{
 		Options: []Option{
 			{Value: TransportStream, Label: "In panel",
 				Meaning: "the panel holds agy on ACP; no window on the host"},
+			{Value: TransportTmux, Label: "In terminal",
+				Meaning: "a terminal session on the host; the panel types keys and reads the screen"},
 		},
 		Unset: "In panel", Merge: MergeOverride,
-		Live: agyNextStart,
+		Live: agyOnMove,
 	},
 	{
 		Key: "agyModel", Label: "Model", Kind: KindAgyModel, Agent: AgentAgy,
@@ -403,15 +405,23 @@ var params = []Param{
 		Unset: agyDefault, Merge: MergeOverride,
 		Live: agyLiveNow,
 	},
+	{
+		Key: "agyRemoteControl", Label: "Remote Control", Kind: KindBool, Agent: AgentAgy,
+		Levels: allLevels,
+		Help:   "in terminal mode, starts agy with --remote-control so the session is reachable from web and mobile",
+		Unset:  "Off", Merge: MergeOverride,
+		Live: agyNextStart,
+	},
 }
 
 // What an agy key left unset comes to, and when a change of one reaches a
-// running session: the agy holder updates model, effort and permissions live
-// via session/set_config_option, while transport is chosen at start.
+// running session: model, effort and permissions apply live, transport follows
+// a move between ACP and tmux, and Remote Control is chosen at tmux start.
 const agyDefault = "what the agy account starts with"
 
 var (
 	agyLiveNow   = map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow}
+	agyOnMove    = map[string]Live{TransportTmux: LiveOnMove, TransportStream: LiveOnMove}
 	agyNextStart = map[string]Live{TransportTmux: LiveNextStart, TransportStream: LiveNextStart}
 )
 

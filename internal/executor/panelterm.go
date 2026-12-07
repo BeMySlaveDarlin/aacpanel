@@ -360,6 +360,14 @@ func tmuxTerms(ctx context.Context) ([]listedTerm, error) {
 			}
 		}
 	}
+	for _, ts := range allAgyTmuxSessions() {
+		if target, found := paneUp(panes, ts.PID); found {
+			i, _ := strconv.Atoi(target)
+			if list[i].Session == "" {
+				list[i].Session, list[i].SessionID = ts.Name, ts.SessionID
+			}
+		}
+	}
 	return list, nil
 }
 
@@ -424,7 +432,8 @@ func refuseClaudeTerm(ctx context.Context, server tmuxServer, name string) error
 	if err != nil {
 		return err
 	}
-	if len(sessions) == 0 {
+	agySessions := allAgyTmuxSessions()
+	if len(sessions) == 0 && len(agySessions) == 0 {
 		return nil
 	}
 	panes, err := server.panes(ctx)
@@ -434,6 +443,11 @@ func refuseClaudeTerm(ctx context.Context, server tmuxServer, name string) error
 	for _, session := range sessions {
 		if target, found := paneUp(panes, session.PID); found && tmuxSessionOf(target) == name {
 			return fmt.Errorf("Claude session %s must be closed through session.close", session.Name)
+		}
+	}
+	for _, ts := range agySessions {
+		if target, found := paneUp(panes, ts.PID); found && tmuxSessionOf(target) == name {
+			return fmt.Errorf("Gemini session %s must be closed through session.close", ts.Name)
 		}
 	}
 	return nil

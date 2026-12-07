@@ -40,7 +40,7 @@ export function sessionSectors({ name, live, exec, snapshot, cwd, run, toast, on
     const to = way.pending || !sides.moves ? (live.transport === "stream" ? "console" : "stream") : sides.moves;
     const gone = work === undefined ? lost : stops(work);
     const note = gone ? (desktop ? `Stops ${gone} — they do not come back after the move` : `stops ${gone}`) : "";
-    const move = !codex && !agy && {
+    const move = !codex && {
         key: "move", icon: Icon.terminal, word: to === "console" ? "To tmux" : "To stream",
         title: to === "console" ? "Move to tmux" : "Move to the stream", note,
         off: way.pending ? way.reason : sides.moves ? sides.why : (sides.tip || way.reason || "the session cannot move from where it lives"),
@@ -62,7 +62,7 @@ export function sessionSectors({ name, live, exec, snapshot, cwd, run, toast, on
         note: remote.shown ? (desktop && live.remote ? `on: ${live.remote}` : "on: the session is open on claude.ai too") : "off",
         off: remote.why || (desktop && remote.off ? "waiting for Remote Control to change" : ""), pick: remote.press,
     };
-    const window = desktop && !codex && !agy && live.transport !== "stream" && windowOf({ name, live, exec, win, way, run, work, onChange: onWindow });
+    const window = desktop && !codex && live.transport !== "stream" && windowOf({ name, live, exec, win, way, run, work, onChange: onWindow });
     return [tools.rename, tools.role, tools.intent, tools.status, move, rc,
         desktop && rc && remote.shown && live.remote && {
             key: "remote-open", icon: Icon.globe, word: "claude.ai", title: "Open in claude.ai", note: live.remote,

@@ -36,6 +36,7 @@ func (e *Executor) agySession(target string) (*agy.Summary, error) {
 	if len(found) == 0 {
 		return nil, nil
 	}
+	tmuxAgy := agyTmuxByName(target)
 	claude, _, err := liveSessionsByName(target)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -48,10 +49,13 @@ func (e *Executor) agySession(target string) (*agy.Summary, error) {
 			}
 		}
 	}
-	if len(found)+len(claude)+len(codexMatches) > 1 {
+	if len(found)+len(tmuxAgy)+len(claude)+len(codexMatches) > 1 {
 		var names []string
 		for _, sum := range found {
 			names = append(names, fmt.Sprintf("%s (Gemini, pid %d)", sum.Name, sum.PID))
+		}
+		for _, ts := range tmuxAgy {
+			names = append(names, fmt.Sprintf("%s (Gemini tmux, pid %d)", ts.Name, ts.PID))
 		}
 		for _, s := range claude {
 			names = append(names, fmt.Sprintf("%s (Claude, pid %d)", s.Name, s.PID))
@@ -182,6 +186,8 @@ func (e *Executor) agyAction(ctx context.Context, sum agy.Summary, req action.Re
 	case action.SessionRestart:
 		detail, _, err := e.agyRestart(ctx, sum, req)
 		return detail, err
+	case action.SessionSwitch:
+		return e.agySwitchFromStream(ctx, sum, req.Switch, req.Project)
 	case action.SessionMcp:
 		return e.agyMcpChange(ctx, sum, req.Mcp)
 	}

@@ -115,8 +115,8 @@ func TestPreviewIsTheCommandTheLaunchRuns(t *testing.T) {
 	// without them.
 	codex := json.RawMessage(`{"model":"opus","effort":"high","remoteControl":true,"intent":"go","args":["--verbose"],` +
 		`"agent":"claude","codexTransport":"tmux","codexModel":"gpt-5.5","codexEffort":"ultra",` +
-		`"codexPermissionMode":"danger-full-access:never","agyTransport":"stream","agyModel":"gemini-4-neon",` +
-		`"agyEffort":"xhigh","agyPermissionMode":"auto"}`)
+		`"codexPermissionMode":"danger-full-access:never","agyTransport":"tmux","agyModel":"gemini-4-neon",` +
+		`"agyEffort":"xhigh","agyPermissionMode":"auto","agyRemoteControl":true}`)
 	if got := Preview("panel", codex); !reflect.DeepEqual(got, line) {
 		t.Errorf("the keys of codex changed the claude line:\n%+v\nagainst\n%+v", got, line)
 	}

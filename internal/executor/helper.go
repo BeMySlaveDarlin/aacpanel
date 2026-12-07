@@ -19,6 +19,9 @@ func (e *Executor) openingSession(conversation string) (stream.SessionOwner, err
 	if sum, ok := agy.ByConversation(conversation); ok {
 		return stream.SessionOwner{Name: sum.Name, Conversation: sum.SessionID}, nil
 	}
+	if ts, ok := agyTmuxByConversation(conversation); ok {
+		return stream.SessionOwner{Name: ts.Name, Conversation: ts.SessionID}, nil
+	}
 	s, err := liveSessionOf(conversation)
 	if err != nil {
 		return stream.SessionOwner{}, fmt.Errorf("the session opening a helper is not live: %w", err)
@@ -55,6 +58,9 @@ func (e *Executor) recoveredOpening(conversation string) (stream.SessionOwner, e
 		return stream.SessionOwner{}, nil
 	}
 	if _, live := agy.ByConversation(conversation); live {
+		return stream.SessionOwner{}, nil
+	}
+	if _, live := agyTmuxByConversation(conversation); live {
 		return stream.SessionOwner{}, nil
 	}
 	live, err := allLiveSessions()
@@ -115,6 +121,13 @@ func (e *Executor) openingRecord(target string) (string, stream.SessionOwner, er
 		return "", stream.SessionOwner{}, err
 	} else if sum != nil {
 		key, conversation = sum.SessionID, sum.SessionID
+	} else if ts, err := e.agyTmuxSession(target); err != nil {
+		return "", stream.SessionOwner{}, err
+	} else if ts != nil {
+		key, conversation = ts.SessionID, ts.SessionID
+		if key == "" {
+			key = fmt.Sprintf("process-%d-%s", ts.PID, ts.ProcStart)
+		}
 	} else {
 		s, err := findOneLiveSession(target)
 		if err != nil {

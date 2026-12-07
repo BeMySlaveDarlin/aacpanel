@@ -29,6 +29,17 @@ func NewTermOpener() *TermOpener { return &TermOpener{} }
 // Open attaches to the tmux pane of the named session, on the server the pane
 // lives on.
 func (o *TermOpener) Open(ctx context.Context, target string, cols, rows uint16) (termlink.Terminal, error) {
+	if agyFound := agyTmuxByName(target); len(agyFound) > 0 {
+		if len(agyFound) > 1 {
+			return nil, fmt.Errorf("%w: there are two Gemini sessions named %s right now — it is unclear which one to open", action.ErrSessionAmbiguous, target)
+		}
+		ts := agyFound[0]
+		pane, err := tmuxPaneFor(ctx, ts.PID)
+		if err != nil {
+			return nil, fmt.Errorf("session %s does not live in tmux — there is nothing to attach to (%v)", ts.Name, err)
+		}
+		return bridge(ctx, pane.Server, pane.Target, fmt.Sprintf("%s (pane %s)", ts.Name, pane.Target), cols, rows)
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return nil, err

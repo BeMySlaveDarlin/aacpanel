@@ -54,6 +54,11 @@ func (e *Executor) intentPlace(target string) (mcp.Place, string, error) {
 	} else if sum != nil {
 		return agyPlace(*sum), sum.Name, nil
 	}
+	if ts, err := e.agyTmuxSession(target); err != nil {
+		return mcp.Place{}, "", err
+	} else if ts != nil {
+		return ts.place(), ts.Name, nil
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return mcp.Place{}, "", err

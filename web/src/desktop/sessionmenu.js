@@ -173,13 +173,19 @@ function ThreadMenu({ s, exec, snapshot, wait, onOpen, closing, restarting, prof
     ]} />`;
 }
 
-function AgyMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarting, profile }) {
+function AgyMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarting, lost, profile }) {
     const run = useAction();
     const sheet = useMenuSheet();
     const layer = useMenuLayer();
     const toast = useToast();
     const { closeWhy, restartWhy } = endsOf(exec, closing, restarting);
     const stopWhy = noTurn(s) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
+    const way = useSwitchWay(s.session, s.transport);
+    const [win, askWindow] = useWindow(s.session, s.transport);
+    const sides = sidesOf({ live: s, way, held: win.kind === "open", picked: "feed", canTerm: false, exec });
+    const to = way.pending ? (s.transport === "stream" ? "console" : "stream") : sides.moves;
+    const onHost = windowOf({ name: s.session, live: s, work: null, exec, win, way, run, onChange: askWindow });
+    const stops = lost ? `stops ${lost}` : "";
     const place = (s.project && s.project.path) || s.cwd || "";
     const jump = useTermJump(place, exec, onTerm);
     const rename = () => sheet(LOOK_NAMES.rename, (close) => html`
@@ -200,11 +206,21 @@ function AgyMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarting,
                 onPick=${() => sheet(LOOK_NAMES.intent, (close) => html`
                     <${IntentSheet} name=${s.session} exec=${exec} onDone=${close} />`)} />`,
         ],
-        [detachItem(s, exec, run), parentItem(s, snapshot, exec, sheet), pinItem(s, snapshot, exec, run, wait)],
-        copies(s, toast, snapshot),
         [
             s.status === "busy" && html`<${MenuItem} key="stop" label="Stop the turn" off=${stopWhy}
                                                      onPick=${() => run("session.stop", s.session, {})} />`,
+            to && html`<${MenuItem} key="move" label=${to === "console" ? "Move to tmux" : "Move to the stream"}
+                                    note=${way.pending ? "asking…" : stops} off=${way.pending ? way.reason : sides.why}
+                                    onPick=${() => moveSession({ run, exec, name: s.session, to, lost })} />`,
+            !onHost.moves && s.transport !== "stream" && html`
+                <${MenuItem} key="window" label=${`${onHost.open ? "Close the window" : "Open a window"} on ${hostLabel()}`}
+                             off=${onHost.why} onPick=${onHost.press} />`,
+            detachItem(s, exec, run),
+            parentItem(s, snapshot, exec, sheet),
+            pinItem(s, snapshot, exec, run, wait),
+        ],
+        copies(s, toast, snapshot),
+        [
             pauseItem(s, { exec, snapshot, profile, layer }),
             html`<${MenuItem} key="restart" label="Restart the session" off=${agyRestartWhy(s) || restartWhy} tip=${AGY_RESTART}
                               onPick=${() => run("session.restart", s.session, {})} />`,

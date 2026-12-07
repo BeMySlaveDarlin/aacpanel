@@ -49,6 +49,8 @@ func TestCheckPassesWhatTheMapHolds(t *testing.T) {
 		`{"codexPermissionMode": "untrusted"}`,
 		`{"agent": "agy"}`,
 		`{"agent": "agy", "agyTransport": "stream", "agyModel": "gemini-4-neon", "agyEffort": "xhigh", "agyPermissionMode": "acceptEdits"}`,
+		`{"agent": "agy", "agyTransport": "tmux", "agyRemoteControl": true}`,
+		`{"agyRemoteControl": false}`,
 		`{"agyPermissionMode": "plan"}`,
 		`{"agyPermissionMode": "ask"}`,
 		`{"agyPermissionMode": "auto"}`,
@@ -107,7 +109,8 @@ func TestCheckNamesWhatTheLaunchWouldNotTake(t *testing.T) {
 		"agy effort off list":     {`{"agyEffort": "ultra"}`, "agyEffort", "is not one of"},
 		"agy mode native hyphen":  {`{"agyPermissionMode": "accept-edits"}`, "agyPermissionMode", "is not one of"},
 		"agy mode off list":       {`{"agyPermissionMode": "yolo"}`, "agyPermissionMode", "is not one of"},
-		"agy transport tmux yet":  {`{"agyTransport": "tmux"}`, "agyTransport", "is not one of"},
+		"agy transport off list":  {`{"agyTransport": "screen"}`, "agyTransport", "is not one of"},
+		"agy remote as a word":    {`{"agyRemoteControl": "yes"}`, "agyRemoteControl", "on or off"},
 		"agy sandbox omitted":     {`{"agySandbox": true}`, "agySandbox", "does not know"},
 	}
 	for name, c := range cases {
@@ -216,8 +219,13 @@ func TestAgySchemaTimingsPermissionsAndStartCheck(t *testing.T) {
 		}
 	}
 	tr, ok := Find("agyTransport")
-	if !ok || tr.Live[TransportStream] != LiveNextStart || len(tr.Options) != 1 || tr.Options[0].Value != TransportStream {
-		t.Errorf("agyTransport = %+v, expected only stream with LiveNextStart", tr)
+	if !ok || tr.Live[TransportStream] != LiveOnMove || tr.Live[TransportTmux] != LiveOnMove ||
+		len(tr.Options) != 2 || tr.Options[0].Value != TransportStream || tr.Options[1].Value != TransportTmux {
+		t.Errorf("agyTransport = %+v, expected stream and tmux with LiveOnMove", tr)
+	}
+	rc, ok := Find("agyRemoteControl")
+	if !ok || rc.Kind != KindBool || rc.Live[TransportTmux] != LiveNextStart || rc.Live[TransportStream] != LiveNextStart {
+		t.Errorf("agyRemoteControl = %+v, expected KindBool with LiveNextStart", rc)
 	}
 	perm, ok := Find("agyPermissionMode")
 	if !ok {

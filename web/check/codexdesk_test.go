@@ -26,6 +26,7 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 		AgentKey string `json:"agentKey"`
 		Mode     string `json:"mode"`
 		Place    string `json:"place"`
+		RCOn     bool   `json:"rcOn"`
 	}
 	var got struct {
 		PlanWord string   `json:"planWord"`
@@ -79,11 +80,22 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 				Target string         `json:"target"`
 				Params map[string]any `json:"params"`
 			} `json:"compactSent"`
-			SessionPie        []string `json:"sessionPie"`
+			SessionPie      []string `json:"sessionPie"`
+			TmuxTabs        []string `json:"tmuxTabs"`
+			TmuxPlace       string   `json:"tmuxPlace"`
+			TmuxTermMounted bool     `json:"tmuxTermMounted"`
+			TmuxSessionPie  []string `json:"tmuxSessionPie"`
+			TmuxSwitchTitle string   `json:"tmuxSwitchTitle"`
+			TmuxSwitchSent  *struct {
+				Kind   string         `json:"kind"`
+				Target string         `json:"target"`
+				Params map[string]any `json:"params"`
+			} `json:"tmuxSwitchSent"`
 			OutsideSessionPie []string `json:"outsideSessionPie"`
 		} `json:"agyDesk"`
 		AgyCards struct {
 			Live                cardInfo `json:"live"`
+			Tmux                cardInfo `json:"tmux"`
 			Sleep               cardInfo `json:"sleep"`
 			Ask                 cardInfo `json:"ask"`
 			Perm                cardInfo `json:"perm"`
@@ -138,7 +150,7 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 		t.Errorf("a press outside the menu left it %v and sent %d requests", !got.Away.Closed, got.Away.Sent)
 	}
 
-	if strings.Join(got.OwnLabels, "|") != "Gemini|gemini gemini-4-pro|gemini acceptEdits" {
+	if strings.Join(got.OwnLabels, "|") != "Gemini|gemini gemini-4-pro|gemini acceptEdits|gemini RC" {
 		t.Errorf("ownLabel for agy = %v", got.OwnLabels)
 	}
 
@@ -147,8 +159,8 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 		!strings.Contains(ad.HeadAgent.Tip, "Gemini session") {
 		t.Errorf("Agy desktop header agent = %+v", ad.HeadAgent)
 	}
-	if strings.Join(ad.Tabs, ",") != "Feed" {
-		t.Errorf("Agy desktop tabs = %v, want Feed alone", ad.Tabs)
+	if strings.Join(ad.Tabs, ",") != "Feed,Terminal⇢" {
+		t.Errorf("Agy stream desktop tabs = %v, want Feed,Terminal⇢", ad.Tabs)
 	}
 	if strings.Join(ad.Band, ",") != "clip,think,perm,commands" {
 		t.Errorf("Agy desktop band = %v", ad.Band)
@@ -169,15 +181,36 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 		t.Errorf("Agy desktop commands menu: rows=%v sent=%+v", ad.Commands, ad.CompactSent)
 	}
 	pieJoined := strings.Join(ad.SessionPie, "|")
-	for _, want := range []string{"Rename…", "Role…", "Session messages…", "MCP servers", "Stop the turn", "Restart the session", "Close the session"} {
+	for _, want := range []string{"Rename…", "Role…", "Session messages…", "Move to tmux", "MCP servers", "Stop the turn", "Restart the session", "Close the session"} {
 		if !strings.Contains(pieJoined, want) {
 			t.Errorf("Agy desktop SessionPie missing %q in %v", want, ad.SessionPie)
 		}
 	}
-	for _, banned := range []string{"Move to tmux", "Remote Control", "Open the window", "Session info"} {
+	for _, banned := range []string{"Remote Control", "Open the window", "Session info"} {
 		if strings.Contains(pieJoined, banned) {
 			t.Errorf("Agy desktop SessionPie leaked %q in %v", banned, ad.SessionPie)
 		}
+	}
+	if strings.Join(ad.TmuxTabs, ",") != "Feed,Terminal" || !ad.TmuxTermMounted {
+		t.Errorf("Agy tmux desktop tabs = %v termMounted = %v", ad.TmuxTabs, ad.TmuxTermMounted)
+	}
+	if !strings.Contains(ad.TmuxPlace, "tmux") || !strings.Contains(ad.TmuxPlace, "RC") {
+		t.Errorf("Agy tmux header button = %q, want tmux + RC", ad.TmuxPlace)
+	}
+	tmuxPieJoined := strings.Join(ad.TmuxSessionPie, "|")
+	for _, want := range []string{"Move to the stream", "Open the window", "MCP servers", "Restart the session", "Close the session"} {
+		if !strings.Contains(tmuxPieJoined, want) {
+			t.Errorf("Agy tmux SessionPie missing %q in %v", want, ad.TmuxSessionPie)
+		}
+	}
+	for _, banned := range []string{"Remote Control", "Session info"} {
+		if strings.Contains(tmuxPieJoined, banned) {
+			t.Errorf("Agy tmux SessionPie leaked %q in %v", banned, ad.TmuxSessionPie)
+		}
+	}
+	if !strings.Contains(ad.TmuxSwitchTitle, "Move gem-tmux to the stream") || ad.TmuxSwitchSent == nil ||
+		ad.TmuxSwitchSent.Kind != "session.switch" || ad.TmuxSwitchSent.Target != "gem-tmux" || ad.TmuxSwitchSent.Params["to"] != "stream" {
+		t.Errorf("Agy tmux switch: title=%q sent=%+v", ad.TmuxSwitchTitle, ad.TmuxSwitchSent)
 	}
 	if want := "Copy the session ID|Copy the resume command|Close the session"; strings.Join(ad.OutsideSessionPie, "|") != want {
 		t.Errorf("Outside Agy desktop SessionPie = %v, want %s", ad.OutsideSessionPie, want)
@@ -186,6 +219,9 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 	ac := got.AgyCards
 	if ac.Live.Agent != "Gemini" || ac.Live.AgentKey != "agy" || ac.Live.Mode != "Edits" || ac.Live.Place != "stream" {
 		t.Errorf("Agy live card = %+v", ac.Live)
+	}
+	if ac.Tmux.Agent != "Gemini" || ac.Tmux.Place != "tmux" || !ac.Tmux.RCOn {
+		t.Errorf("Agy tmux card = %+v, want Gemini + tmux + RC on", ac.Tmux)
 	}
 	if ac.Sleep.Tone != "paused" || !strings.Contains(ac.Sleep.Say, "sleeping") {
 		t.Errorf("Agy sleeping card = %+v", ac.Sleep)

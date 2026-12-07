@@ -112,6 +112,12 @@ func (e *Executor) Window(ctx context.Context, target string) (*action.Window, e
 	if err := e.notCodex(target); err != nil {
 		return nil, err
 	}
+	if ts, err := e.agyTmuxSession(target); err != nil || ts != nil {
+		if err != nil {
+			return nil, err
+		}
+		return agyTmuxWindow(ctx, *ts)
+	}
 	if err := e.notAgy(target); err != nil {
 		return nil, err
 	}

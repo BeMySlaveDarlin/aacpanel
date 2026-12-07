@@ -48,8 +48,8 @@ window.fetch = async (url, init) => {
     askedUrls.push(u.split("?")[0]);
     if (u.startsWith("/api/chat?")) return json({ items, first: 1, last: 2, total: 2, moreBefore: false, state: null });
     if (u.startsWith("/api/session/models")) {
-        if (u.includes("name=gem-desk")) {
-            return json({ state: "ok", session: { agent: "agy", transport: "stream", mode: "ask",
+        if (u.includes("name=gem-")) {
+            return json({ state: "ok", session: { agent: "agy", transport: u.includes("gem-tmux") ? "tmux" : "stream", mode: "ask",
                 picked: "gemini-4-pro", effort: "high", list: agyModels } });
         }
         return json({ state: "ok", session: { agent: "codex", transport: "stream",
@@ -58,7 +58,16 @@ window.fetch = async (url, init) => {
     if (u.startsWith("/api/session/commands")) {
         return json({ state: "ok", transport: "stream", list: agyCommands });
     }
-    if (u.startsWith("/api/term")) return json({ available: false });
+    if (u.startsWith("/api/session/switch")) {
+        if (u.includes("name=gem-tmux")) return json({ to: "stream" });
+        if (u.includes("name=gem-desk")) return json({ to: "console" });
+        return json({ to: "" });
+    }
+    if (u.startsWith("/api/session/window")) {
+        if (u.includes("name=gem-tmux")) return json({ state: "closed" });
+        return json({ state: "none" });
+    }
+    if (u.startsWith("/api/term")) return json({ available: true });
     if (u === "/api/actions") {
         sent.push(JSON.parse((init && init.body) || "{}"));
         return json({ logged: true, ok: true });
@@ -69,7 +78,7 @@ window.EventSource = class { constructor() { this.readyState = 1; } addEventList
 
 const exec = { available: true, kinds: ["session.send", "session.stop", "session.set", "session.command",
     "session.file", "session.unqueue", "session.close", "session.restart", "session.rename", "session.role",
-    "session.intent", "session.pin", "project.pause", "term.start"] };
+    "session.intent", "session.pin", "session.switch", "window.open", "window.close", "project.pause", "term.start"] };
 const thread = {
     session: "codex-5afc361b", sessionId: "0199c3a2-7f10-7b2e-9c41-6e1d5afc361b", profile: "acme", agent: "codex",
     transport: "stream", status: "idle", model: "gpt-6-astra", effort: "high", mode: "ask", plan: false,
@@ -179,6 +188,7 @@ window.done = (async () => {
         ownLabel({ key: "agent", value: "agy" }),
         ownLabel({ key: "agyModel", value: "gemini-4-pro" }),
         ownLabel({ key: "agyPermissionMode", value: "acceptEdits" }),
+        ownLabel({ key: "agyRemoteControl", value: true }),
     ];
 
     const agyLive = {
@@ -186,6 +196,10 @@ window.done = (async () => {
         agent: "agy", transport: "stream", status: "busy", model: "gemini-4-pro", effort: "high",
         mode: "accept-edits", tokens: 30000, limit: 1000000, pct: 3, cwd: "/srv/shop",
         project: { id: 1, name: "Shop", session: "shop" },
+    };
+    const agyTmux = {
+        ...agyLive, session: "gem-tmux", sessionId: "45555555-4444-4444-8444-444444444444",
+        transport: "tmux", status: "idle", remoteControl: true,
     };
     const agySleep = {
         ...agyLive, session: "gem-sleep", sessionId: "55555555-5555-4555-8555-555555555555",
@@ -206,6 +220,9 @@ window.done = (async () => {
 
     const agyDesk = {};
     await show(agyLive);
+    if (!await until(() => box.querySelectorAll(".dktabs .dktab").length === 2)) {
+        throw new Error("Agy stream desktop tabs did not settle");
+    }
     const agyWord = box.querySelector(".dkwhosub .agentword");
     agyDesk.headAgent = agyWord ? { text: text(agyWord), agent: agyWord.dataset.agent || "", tip: agyWord.dataset.tip || "" } : null;
     agyDesk.tabs = Array.from(box.querySelectorAll(".dktabs .dktab")).map(text);
@@ -270,6 +287,43 @@ window.done = (async () => {
     }
     agyDesk.sessionPie = ring().map((it) => it.label);
     await closePie();
+
+    // Desktop tmux AgyChat: opens on Terminal (.termwrap) by default on wide screens,
+    // Feed/Terminal tabs switch cleanly, tmux + RC badge, SessionButton pie with
+    // Move to the stream + Open the window, switch confirmation.
+    render(null, box);
+    setLiveSessions([agyTmux]);
+    render(h(ToastHost, null, h(GateHost, null, html`<${Chat} name=${agyTmux.session} id=${agyTmux.sessionId} live=${agyTmux}
+        exec=${exec} onBack=${() => {}} onUsage=${() => {}} />`)), box);
+    if (!await until(() => Boolean(box.querySelector(".termwrap"))
+        && box.querySelectorAll(".dktabs .dktab").length === 2
+        && text(box.querySelector(".dkplace")).includes("tmux"))) {
+        throw new Error("Agy tmux desktop Terminal view did not settle");
+    }
+    agyDesk.tmuxTabs = Array.from(box.querySelectorAll(".dktabs .dktab")).map(text);
+    agyDesk.tmuxPlace = text(box.querySelector(".dkplace"));
+    agyDesk.tmuxTermMounted = Boolean(box.querySelector(".termwrap"));
+    box.querySelectorAll(".dktabs .dktab")[0].click();
+    if (!await until(() => Boolean(box.querySelector(".chatfeed .msg.ai")))) {
+        throw new Error("Agy tmux Feed tab did not render");
+    }
+    await underPies(1);
+    box.querySelector(".dkplace").click();
+    if (!await until(() => pie() && ring().some((it) => it.label.includes("Move to the stream")))) {
+        throw new Error("Agy tmux SessionButton pie did not open");
+    }
+    agyDesk.tmuxSessionPie = ring().map((it) => it.label);
+    n = sent.length;
+    sector("move").click();
+    if (!await until(() => document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.primary'))) {
+        throw new Error("Agy tmux switch confirmation did not open");
+    }
+    const swGate = document.querySelector('.sheet.on[aria-label="action confirmation"]');
+    agyDesk.tmuxSwitchTitle = text(swGate.querySelector(".stitle"));
+    swGate.querySelector(".btnrow .btn.primary").click();
+    await until(() => sent.slice(n).some((s) => s.kind === "session.switch") && !document.querySelector(".sheet.on"));
+    agyDesk.tmuxSwitchSent = sent.slice(n).find((s) => s.kind === "session.switch");
+
     // Desktop SessionButton pie on outside AgyChat: only copy helpers + Close the session.
     render(null, box);
     setLiveSessions([agyOutside]);
@@ -292,7 +346,7 @@ window.done = (async () => {
         ...thread, session: "codex-000000e1", sessionId: "01a12600-0000-7000-8000-0000000000e1",
         status: "idle", outside: true, transport: "", profile: "acme", contour: 4,
     };
-    const cardList = [agyLive, agySleep, agyAsk, agyPerm, agyOutside, codexOutside];
+    const cardList = [agyLive, agyTmux, agySleep, agyAsk, agyPerm, agyOutside, codexOutside];
     setLiveSessions(cardList);
     const snap = {
         at: 1,
@@ -303,7 +357,7 @@ window.done = (async () => {
     const cardsBox = document.getElementById("cards");
     render(h(ToastHost, null, h(GateHost, null, h(MenuHost, null, h(CardPieHost, { snapshot: snap, exec, wait: null },
         h(SessionColumn, { snapshot: snap, limits: null, current: "", onPick() {}, onNames() {}, onOrder() {}, exec, wait: null }))))), cardsBox);
-    if (!await until(() => cardsBox.querySelectorAll(".sc").length === 6)) {
+    if (!await until(() => cardsBox.querySelectorAll(".sc").length === 7)) {
         throw new Error("Agy session cards did not render");
     }
     const cardInfo = (name) => {
@@ -317,10 +371,12 @@ window.done = (async () => {
             agentKey: aw ? aw.dataset.agent || "" : "",
             mode: text(el.querySelector(".scl5 .scb:nth-child(1)")),
             place: text(el.querySelector(".scl5 .scb:nth-child(2)")),
+            rcOn: Boolean(el.querySelector(".scl5 .scb:nth-child(4).scon")),
         };
     };
     const agyCards = {
         live: cardInfo("gem-desk"),
+        tmux: cardInfo("gem-tmux"),
         sleep: cardInfo("gem-sleep"),
         ask: cardInfo("gem-ask"),
         perm: cardInfo("gem-perm"),
@@ -366,7 +422,7 @@ window.done = (async () => {
     key("Escape");
     await until(() => !document.querySelector('[role="menu"]'));
 
-    agyCards.forbiddenAsked = askedUrls.slice(askedBeforePie).filter((u) => u.includes("/switch") || u.includes("/window"));
+    agyCards.forbiddenAsked = askedUrls.slice(askedBeforePie).filter((u) => u.includes("/remote") || u.includes("/setup"));
     out.agyCards = agyCards;
 
     return out;

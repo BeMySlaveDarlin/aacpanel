@@ -1,15 +1,17 @@
 // The conversation of a Gemini (agy) session: the shared Conversation screen
-// with the parts Gemini supports on ACP — feed view, queue take-back,
+// with the parts Gemini supports on ACP and in tmux — feed and terminal views,
+// ACP <-> tmux switching, host window control, queue take-back on ACP,
 // structured ask/permission dialogs, model/effort/mode/commands pickers, MCP
-// servers (reconnect via reload), rename, role, session messages, stop,
-// restart and close.
+// servers, rename, role, session messages, stop, restart and close.
 
 import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { knows, whyNot } from "../../exec.js";
 import { Icon } from "../../ui/icons.js";
+import { useWide } from "../../ui/wide.js";
 import { useAction } from "../../actions/gate.js";
+import { hostLabel } from "../../actions/registry.js";
 import { AGY_CLOSE, AGY_NOTE, AGY_OUTSIDE_CLOSE, AGY_RESTART, AGY_STOP, agyRestartWhy, noTurn } from "../../agent.js";
 import { Conversation } from "./conversation.js";
 import { useCatalog } from "./catalog.js";
@@ -20,22 +22,12 @@ import { McpSheet } from "./mcp.js";
 import { RenameSheet, takenNames } from "./rename.js";
 import { RoleSheet } from "./role.js";
 import { IntentSheet } from "./intent.js";
-import { PlaceLine, SessionLines, ToolRow } from "./sessiontools.js";
+import { Move, PlaceLine, SessionLines, ToolRow, WindowLine } from "./sessiontools.js";
+import { sidesOf, useMove, useSwitchWay } from "./switch.js";
+import { useWindow } from "./window.js";
+import { useViewPick } from "./viewpick.js";
 import { outsideNote } from "../sessions/kin.js";
 import { useTermAvailable } from "./term.js";
-
-// On ACP a Gemini session is watched as a feed alone; nothing about tmux
-// switching or desktop windows is asked of the host.
-const PLACE = {
-    view: "feed",
-    sides: { view: "feed", pair: false, moves: "", tip: "", why: "" },
-    win: { kind: "none" },
-    way: { to: "" },
-    move: null,
-    canTerm: false,
-    pickView: () => {},
-    onWindow: () => {},
-};
 
 const OWN_LOOKS = {
     mcp: LOOK_NAMES.mcp,
@@ -46,7 +38,8 @@ const OWN_LOOKS = {
 };
 
 export function AgyChat(props) {
-    const { name, live, exec, snapshot } = props;
+    const { name, live, exec, snapshot, wait } = props;
+    const wide = useWide();
     const term = useTermAvailable();
     const run = useAction();
     const [open, setOpen] = useState("");
@@ -56,6 +49,18 @@ export function AgyChat(props) {
     const canCompact = knows(exec, "session.command");
     const compact = () => (canCompact ? run("session.command", name, { command: "compact", arg: "" }) : Promise.resolve({ ok: false }));
 
+    const canTerm = term.ok && Boolean(live) && !live.outside;
+    const [picked, pickView] = useViewPick(name, canTerm, wide);
+    const transport = (live && live.transport) || "";
+    const managed = Boolean(live) && !live.outside;
+    const way = useSwitchWay(managed ? name : "", transport);
+    const [win, askWindow] = useWindow(managed ? name : "", transport);
+    const sides = live
+        ? sidesOf({ live, way, held: win.kind === "open", picked, canTerm, exec })
+        : { view: picked, pair: false, moves: "", tip: "", why: "" };
+    const move = useMove(wait, name, live, way);
+    const onStream = Boolean(live) && live.transport === "stream";
+
     const insertCommand = (setInsert) => (cmd) => {
         if (setInsert && cmd && cmd.name) {
             setInsert({ command: true, text: `/${cmd.name} `, key: Date.now() });
@@ -64,13 +69,13 @@ export function AgyChat(props) {
 
     const parts = {
         term,
-        place: PLACE,
+        place: { view: sides.view, sides, win, way, move, canTerm, pickView, onWindow: askWindow },
         toBackground: null,
-        takesBack: true,
-        askStream: true,
+        takesBack: onStream,
+        askStream: onStream,
         work: ({ work, setLook }) => html`<${AgyWork} work=${work} onOpen=${setLook} />`,
         sections: AgySections,
-        composer: () => ({ ids: true, commands: true, agy: true, busy: live.status === "busy" }),
+        composer: () => ({ ids: onStream, commands: true, agy: true, busy: live.status === "busy" }),
         strip: ({ wide, setInsert }) => html`<${AgyStrip} wide=${wide} exec=${exec} now=${pick.now}
                                                           open=${open} onOpen=${setOpen} onCompact=${compact}
                                                           onCommand=${insertCommand(setInsert)}
@@ -118,8 +123,9 @@ function AgyWork({ work, onOpen }) {
 }
 
 // AgySections fills the session tools sheet on phones: where the session lives,
-// its MCP servers, identity and lineage lines, and Stop / Restart / Close.
-export function AgySections({ name, live, exec, snapshot, cwd, onDone, onLook }) {
+// host window and ACP <-> tmux switching, MCP servers, identity and lineage
+// lines, and Stop / Restart / Close.
+export function AgySections({ name, live, exec, snapshot, cwd, sides, win, way, work, onDone, onWindow, onLook }) {
     const run = useAction();
     const lines = (keep = null) => html`<${SessionLines} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
                                                         cwd=${cwd} keep=${keep} onDone=${onDone} onLook=${onLook} />`;
@@ -142,13 +148,24 @@ export function AgySections({ name, live, exec, snapshot, cwd, onDone, onLook })
             </section>
         `;
     }
+    const inTmux = live.transport === "tmux";
+    const placeLabel = inTmux ? "In tmux" : "With Gemini";
+    const placeNote = inTmux
+        ? `a Gemini terminal on ${hostLabel()}${win && win.kind === "open" ? " · a window shows it" : ""}${live.remoteControl ? " · Remote Control on" : ""}`
+        : AGY_NOTE;
     const stopWhy = noTurn(live) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
     const restartWhy = agyRestartWhy(live) || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
     return html`
         <section class="toolsec">
             <div class="cmdsechead"><span>Where it lives</span></div>
-            <ul class="mcplist toollist"><${PlaceLine} label="With Gemini" note=${AGY_NOTE} /></ul>
+            <ul class="mcplist toollist">
+                <${PlaceLine} label=${placeLabel} note=${placeNote} />
+                ${inTmux && html`<${WindowLine} name=${name} live=${live} work=${work} exec=${exec} win=${win} way=${way}
+                                                run=${run} onDone=${onDone} onChange=${onWindow} />`}
+            </ul>
+            ${sides && sides.moves && html`<${Move} name=${name} live=${live} exec=${exec} sides=${sides} work=${work}
+                                                    win=${win} way=${way} run=${run} onDone=${onDone} />`}
         </section>
         <section class="toolsec">
             <div class="cmdsechead"><span>What it has</span></div>

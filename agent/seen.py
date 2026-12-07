@@ -46,7 +46,10 @@ CHIPS = ("[Image#", "[Pastedtext#")
 # reader it would let trace it (internal/hostproc). Only the variables the
 # executor places sessions and daemons by are read; the rest of an environment
 # carries keys.
-PROCESS_VARS = ("CLAUDE_CONFIG_DIR", "CLAUDE_JOB_DIR", "CODEX_HOME", "HOME")
+PROCESS_VARS = (
+    "CLAUDE_CONFIG_DIR", "CLAUDE_JOB_DIR", "CODEX_HOME", "HOME",
+    "AACP_SESSION", "AACP_CONTOUR", "AACP_PARENT", "AACP_MCP_OFF",
+)
 
 _paths = {}
 _paths_lock = threading.Lock()

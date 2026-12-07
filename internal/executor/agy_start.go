@@ -73,11 +73,19 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 		// A Gemini helper always runs on its ACP holder (stream) and waits for
 		// its parent's letter rather than a map or saved opening message.
 		a.Transport = launcher.TransportStream
+		a.RemoteControl = nil
 		a.Intent = ""
 		intentKey = ""
 	}
-	if a.Transport != "" && a.Transport != launcher.TransportStream {
-		return "", "", fmt.Errorf("agy transport %q is not supported yet; use %s", a.Transport, launcher.TransportStream)
+	if a.Transport == "" {
+		a.Transport = launcher.TransportStream
+	}
+	if a.Transport != launcher.TransportStream && a.Transport != launcher.TransportTmux {
+		return "", "", fmt.Errorf("agy transport %q is neither %s nor %s", a.Transport, launcher.TransportStream, launcher.TransportTmux)
+	}
+	var rc *bool
+	if a.Transport == launcher.TransportTmux {
+		rc = a.RemoteControl
 	}
 	mode := a.ACPMode()
 	if a.PermissionMode != "" && mode == "" {
@@ -105,13 +113,15 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 		Role:      p.Role,
 		IntentKey: intentKey,
 		Agy: &launcher.AgySpec{
-			Home:       home.Dir,
-			Contour:    home.Contour,
-			Model:      a.Model,
-			Effort:     a.Effort,
-			Mode:       mode,
-			Intent:     a.Intent,
-			PanelTools: a.PanelTools,
+			Home:          home.Dir,
+			Contour:       home.Contour,
+			Transport:     a.Transport,
+			Model:         a.Model,
+			Effort:        a.Effort,
+			Mode:          mode,
+			RemoteControl: rc,
+			Intent:        a.Intent,
+			PanelTools:    a.PanelTools,
 		},
 	}
 	rep, err := e.runInUnit(ctx, bin, launchFlag, "starting agy session", e.memory.Session, spec)
@@ -285,6 +295,14 @@ func (e *Executor) agyResume(ctx context.Context, req action.Request) (string, s
 	if err != nil {
 		return "", "", err
 	}
+	transport := a.Transport
+	if transport == "" {
+		transport = launcher.TransportStream
+	}
+	var rc *bool
+	if transport == launcher.TransportTmux {
+		rc = a.RemoteControl
+	}
 	spec := launcher.Spec{
 		Dir:       dir,
 		Session:   name,
@@ -295,13 +313,15 @@ func (e *Executor) agyResume(ctx context.Context, req action.Request) (string, s
 		Role:      roleOp,
 		IntentKey: intentKey,
 		Agy: &launcher.AgySpec{
-			Home:       home.Dir,
-			Contour:    home.Contour,
-			Model:      a.Model,
-			Effort:     a.Effort,
-			Mode:       mode,
-			Intent:     intent,
-			PanelTools: a.PanelTools,
+			Home:          home.Dir,
+			Contour:       home.Contour,
+			Transport:     transport,
+			Model:         a.Model,
+			Effort:        a.Effort,
+			Mode:          mode,
+			RemoteControl: rc,
+			Intent:        intent,
+			PanelTools:    a.PanelTools,
 		},
 	}
 	rep, err := e.runInUnit(ctx, bin, launchFlag, "resuming agy session", e.memory.Session, spec)

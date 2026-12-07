@@ -215,6 +215,13 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		if sum != nil {
 			return e.agyAction(ctx, *sum, req)
 		}
+		ts, err := e.agyTmuxSession(req.Target)
+		if err != nil {
+			return "", err
+		}
+		if ts != nil {
+			return e.agyTmuxAction(ctx, *ts, req)
+		}
 	}
 	switch req.Kind {
 	case action.TaskSummary:

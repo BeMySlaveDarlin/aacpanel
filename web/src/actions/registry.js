@@ -298,11 +298,12 @@ export const REFUSED = {
 
 // switchEffect tells what a switch keeps and what it ends. The conversation
 // comes up on the other side whole; what ran inside the process does not.
-function switchEffect(params) {
+function switchEffect(params, target) {
+    const agent = agyTarget(target) ? "Gemini" : "claude";
     const tmux = params.window
         ? "A window shows a session in tmux, not on the stream: the session comes up in a terminal on " + hostLabel()
             + " and a window attaches to it there. While the window is open the session stays in tmux. "
-        : "The session comes up in a terminal on " + hostLabel() + ", with every screen claude has there. ";
+        : "The session comes up in a terminal on " + hostLabel() + ", with every screen " + agent + " has there. ";
     const where = params.to === "console"
         ? tmux
         : "The session leaves tmux and comes up on the stream, answered with structure. "
@@ -554,7 +555,7 @@ export const ACTIONS = {
                 ? "Sends SIGTERM to the agy process started outside the panel and waits for it to exit; "
                     + "the conversation stays in the archive and can be resumed."
             : agyTarget(target)
-                ? "The turn Gemini is running breaks off and the panel closes its holder: the conversation stays in the archive and can be resumed."
+                ? "The turn Gemini is running breaks off and the panel closes the session: the conversation stays in the archive and can be resumed."
                 : "We wait up to 15 seconds for the agent to finish writing the transcript."),
         done: (target) => `Session ${target} is closing`,
         ok: (params, target) => (codexTarget(target) || agyTarget(target) || closeChoice(target) ? "Close" : "Close gently"),
@@ -608,7 +609,7 @@ export const ACTIONS = {
             if (params && params.window) return `Open a window to ${target} on ${hostLabel()}?`;
             return params && params.to === "console" ? `Move ${target} to tmux?` : `Move ${target} to the stream?`;
         },
-        effect: (params) => switchEffect(params || {}),
+        effect: (params, target) => switchEffect(params || {}, target),
         done: (target, params) => (params && params.to === "console"
             ? `${target} is moving to tmux${params.window ? ", a window follows" : ""}`
             : `${target} is moving to the stream`),

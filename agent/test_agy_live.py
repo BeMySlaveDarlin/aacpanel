@@ -349,5 +349,115 @@ class OutsideProcesses(AgyLiveBase):
         self.assertEqual(ctx.agy_processes(), [])
 
 
+class TmuxPanelSessions(AgyLiveBase):
+    TMUX_PID = 5100600
+    FOREIGN_TMUX_PID = 5100601
+    TMUX_AGY_PID = 5100610
+    CHILD_SH_PID = 5100611
+    CHILD_AGY_PID = 5100612
+    TMUX_SID = "99999999-9999-4999-8999-999999999999"
+
+    def test_panel_tmux_agy_builds_transport_tmux_row_and_is_not_outside(self):
+        self.process(self.TMUX_PID, "tmux: server", ["tmux", "new-session", "-d"])
+        tpath, lock = self.make_conv(self.work, self.TMUX_SID, cwd="/srv/proj", lines=[
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+             "created_at": "2026-10-10T12:00:00Z", "content": "<USER_REQUEST>\nPick one\n</USER_REQUEST>"},
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T12:00:04Z", "model": "gemini-4-neon-low",
+             "input_tokens": 10_000, "cache_read_tokens": 5_000, "output_tokens": 120,
+             "tool_calls": [{"name": "ask_question", "args": {"questions": [
+                 {"question": "Pick a color", "options": ["Red", "Blue"], "is_multi_select": False},
+             ]}}]},
+        ])
+        with open(lock, "w", encoding="utf-8") as f:
+            f.write("")
+        self.process(
+            self.TMUX_AGY_PID, "agy",
+            ["agy", f"--gemini_dir={self.work}", "--model", "gemini-4-neon", "--effort", "low",
+             "--mode", "accept-edits", "--remote-control"],
+            env={"AACP_SESSION": "gem-tmux", "AACP_CONTOUR": "work", "AACP_PARENT": "lead"},
+            ppid=self.TMUX_PID, files=[lock], cwd="/srv/proj",
+        )
+        os.makedirs(roles.roles_dir(), exist_ok=True)
+        with open(os.path.join(roles.roles_dir(), roles.file_name(self.work, "/srv/proj", "gem-tmux")),
+                  "w", encoding="utf-8") as f:
+            json.dump({"configDir": self.work, "repo": "/srv/proj", "name": "gem-tmux", "role": "terminal helper"}, f)
+
+        rows = live.sessions()["sessions"]
+        self.assertEqual(len(rows), 1, "panel tmux agy must not be duplicated as outside")
+        row = rows[0]
+        self.assertEqual((row["agent"], row["transport"], row["session"], row["sessionId"]),
+                         ("agy", "tmux", "gem-tmux", self.TMUX_SID))
+        self.assertNotIn("outside", row)
+        self.assertEqual((row["profile"], row["agyHome"], row["cwd"]), ("work", self.work, "/srv/proj"))
+        self.assertEqual((row["model"], row["effort"], row["mode"]), ("gemini-4-neon", "low", "accept-edits"))
+        self.assertTrue(row["remoteControl"])
+        self.assertEqual(row["parent"], {"session": "lead"})
+        self.assertEqual(row["role"], "terminal helper")
+        self.assertEqual((row["status"], row["waitingFor"]), ("waiting", "input needed"))
+        self.assertEqual(row["ask"]["text"], "Pick a color")
+        self.assertEqual(row["ask"]["toolUseId"], "agy-ask-1")
+        # Transcript lookup finds tmux agy transcript even if outside AACP_AGY_HOMES.
+        self.assertEqual(ctx.live_agy_transcript(self.TMUX_SID), tpath)
+
+        # Pending ask clears once a matching GENERIC result lands.
+        with open(tpath, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                "created_at": "2026-10-10T12:00:10Z", "content": "A1: Blue",
+            }) + "\n")
+        self.assertIsNone(agy.pending_ask(tpath))
+
+    def test_fresh_panel_tmux_agy_before_first_turn_still_appears(self):
+        self.process(self.TMUX_PID, "tmux: server", ["tmux", "new-session", "-d"])
+        proj = os.path.join(self.root, "proj")
+        os.makedirs(proj)
+        self.process(
+            self.TMUX_AGY_PID, "agy",
+            ["agy", f"--gemini_dir={self.personal}", "--model", "gemini-4-neon", "--effort", "high", "--mode", "plan"],
+            env={"AACP_SESSION": "gem-fresh", "AACP_CONTOUR": "personal"},
+            ppid=self.TMUX_PID, files=[], cwd=proj,
+        )
+        rows = live.sessions()["sessions"]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["agent"], row["transport"], row["session"], row["sessionId"]),
+                         ("agy", "tmux", "gem-fresh", ""))
+        self.assertEqual((row["model"], row["effort"], row["mode"], row["status"]),
+                         ("gemini-4-neon", "high", "plan", "idle"))
+        self.assertTrue(row["noRequests"])
+
+    def test_nested_child_foreign_tmux_and_unmarked_agy_stay_outside(self):
+        self.process(self.TMUX_PID, "tmux: server", ["tmux", "new-session", "-d"])
+        self.process(self.FOREIGN_TMUX_PID, "tmux: server", ["tmux", "-L", "other-sock", "new-session", "-d"])
+
+        # 1. Nested agy inside a shell inheriting AACP_SESSION must stay outside.
+        _, lock1 = self.make_conv(self.personal, OUTSIDE_SID, cwd="/srv/a")
+        with open(lock1, "w", encoding="utf-8") as f:
+            f.write("")
+        self.process(self.CHILD_SH_PID, "bash", ["bash"], ppid=self.TMUX_PID)
+        self.process(self.CHILD_AGY_PID, "agy", ["agy", f"--gemini_dir={self.personal}"],
+                     env={"AACP_SESSION": "gem-tmux"}, ppid=self.CHILD_SH_PID, files=[lock1], cwd="/srv/a")
+
+        # 2. agy on a foreign tmux socket even with AACP_SESSION must stay outside.
+        _, lock2 = self.make_conv(self.personal, PIDLOCK_SID, cwd="/srv/b")
+        with open(lock2, "w", encoding="utf-8") as f:
+            f.write("")
+        self.process(self.TMUX_AGY_PID, "agy", ["agy", f"--gemini_dir={self.personal}"],
+                     env={"AACP_SESSION": "gem-foreign"}, ppid=self.FOREIGN_TMUX_PID, files=[lock2], cwd="/srv/b")
+
+        # 3. Hand-started agy in user's tmux without AACP_SESSION must stay outside.
+        _, lock3 = self.make_conv(self.personal, self.TMUX_SID, cwd="/srv/c")
+        with open(lock3, "w", encoding="utf-8") as f:
+            f.write("")
+        self.process(AGY_PID, "agy", ["agy", f"--gemini_dir={self.personal}"],
+                     env={}, ppid=self.TMUX_PID, files=[lock3], cwd="/srv/c")
+
+        self.assertEqual(ctx.agy_tmux_processes(), [])
+        rows = live.sessions()["sessions"]
+        self.assertEqual({r["sessionId"]: r.get("outside") for r in rows},
+                         {OUTSIDE_SID: True, PIDLOCK_SID: True, self.TMUX_SID: True})
+
+
 if __name__ == "__main__":
     unittest.main()

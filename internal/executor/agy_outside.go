@@ -33,6 +33,9 @@ func (e *Executor) agyOutsideClose(ctx context.Context, target, conversation str
 	if sum, ok := agy.ByConversation(conversation); ok {
 		return "", fmt.Errorf("conversation %s is held by panel session %s, not outside the panel", conversation, sum.Name)
 	}
+	if ts, ok := agyTmuxByConversation(conversation); ok {
+		return "", fmt.Errorf("conversation %s runs in panel tmux session %s, not outside the panel", conversation, ts.Name)
+	}
 	pids, err := findOutsideAgy(conversation)
 	if err != nil {
 		return "", err
@@ -73,6 +76,11 @@ func findOutsideAgy(conversation string) ([]int, error) {
 			heldPIDs[s.Holder] = true
 		}
 	}
+	for _, ts := range allAgyTmuxSessions() {
+		if ts.PID > 0 {
+			heldPIDs[ts.PID] = true
+		}
+	}
 	uid := uint32(os.Getuid())
 	var matches []int
 	for _, entry := range entries {
@@ -107,21 +115,6 @@ func findOutsideAgy(conversation string) ([]int, error) {
 	}
 	slices.Sort(matches)
 	return matches, nil
-}
-
-// agySubcommand is the first word of the arguments of agy that is neither a
-// flag nor the directory a data-directory flag hands it.
-func agySubcommand(args []string) string {
-	for i := 0; i < len(args); i++ {
-		if slices.Contains(agyDirFlags, args[i]) {
-			i++
-			continue
-		}
-		if !strings.HasPrefix(args[i], "-") {
-			return args[i]
-		}
-	}
-	return ""
 }
 
 // agyDirArg is the data directory of an agy process: the one its arguments

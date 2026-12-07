@@ -146,8 +146,8 @@ function CardPie({ s, profile, card, press, spot, snapshot, exec, wait, onTerm, 
     const pause = usePauseDial({ project, profile, sessions, session: s, exec, onClose });
     const end = sessionEndSectors({ name, live: s, exec, run, ends });
 
-    const way = useSwitchWay(codex || agy ? "" : name, s.transport);
-    const [win] = useWindow(codex || agy ? "" : name, s.transport);
+    const way = useSwitchWay(codex ? "" : name, s.transport);
+    const [win] = useWindow(codex ? "" : name, s.transport);
     const remote = useRemote({ name, live: s, exec, snapshot });
     const place = (s.project && s.project.path) || s.cwd || "";
     const jump = useTermJump(place, exec, onTerm);

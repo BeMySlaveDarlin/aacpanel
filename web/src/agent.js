@@ -31,7 +31,7 @@ export const AGY_NOTE = "a Gemini session: the panel writes to it, sets its mode
 
 // AGY_CLOSE says what a close does to a Gemini session, beside every button
 // that closes one.
-export const AGY_CLOSE = "the turn at work breaks off and the panel closes the Gemini holder; "
+export const AGY_CLOSE = "the turn at work breaks off and the panel closes the Gemini session; "
     + "the conversation stays in the archive and can be resumed";
 
 // AGY_OUTSIDE_CLOSE says what closing a Gemini session started outside the
@@ -48,7 +48,7 @@ export const AGY_STOP = "Gemini breaks off the turn it is running; the session s
 
 export function agyRestartWhy(s) {
     if (s.outside) return "the panel did not start this session and cannot restart it";
-    return s.transport !== "stream" ? "restart from the Gemini terminal: this session runs in tmux" : "";
+    return "";
 }
 
 // isCodex reports whether a live session is a codex thread.

@@ -387,7 +387,7 @@ func TestAgyActionsSendFileUnqueueSetStopEscapeAndCommand(t *testing.T) {
 	}
 
 	// Unsupported actions return clean refusal.
-	for _, kind := range []action.Kind{action.SessionShell, action.SessionSwitch, action.SessionRemote, action.WindowOpen, action.TaskStop} {
+	for _, kind := range []action.Kind{action.SessionShell, action.SessionRemote, action.WindowOpen, action.TaskStop} {
 		if _, err := e.Execute(ctx, action.Request{ID: "u-" + string(kind), Kind: kind, Target: "gem"}); err == nil || !strings.Contains(err.Error(), "Gemini session") {
 			t.Errorf("%s: got %v, want Gemini refusal", kind, err)
 		}

@@ -192,7 +192,7 @@ export function PlaceLine({ label, note }) {
 
 // WindowLine opens and closes the window on the host. A session on the
 // stream has no window of its own: that way goes through the move.
-function WindowLine({ name, live, work, exec, win, way, run, onDone, onChange }) {
+export function WindowLine({ name, live, work, exec, win, way, run, onDone, onChange }) {
     const it = windowOf({ name, live, work, exec, win, way, run, onChange });
     if (it.moves || live.transport === "stream") return null;
     const state = win.kind === "open" ? "open" : win.kind === "unknown" ? "" : "closed";
@@ -404,7 +404,7 @@ function EndLine({ name, live, exec, work, run, onDone }) {
 // ends with it, and the line names it before the press, not after. A window on
 // the host comes with a move to tmux, or not at all: on the stream there is
 // nothing for it to show.
-function Move({ name, live, exec, sides, work, win, way, run, onDone }) {
+export function Move({ name, live, exec, sides, work, win, way, run, onDone }) {
     const [withWindow, setWithWindow] = useState(false);
     const to = sides.moves;
     const lost = stops(work);

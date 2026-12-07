@@ -31,6 +31,12 @@ func (e *Executor) Mcp(ctx context.Context, target string, discover bool) (*acti
 		}
 		return agyMcpView(*sum)
 	}
+	if ts, err := e.agyTmuxSession(target); err != nil || ts != nil {
+		if err != nil {
+			return nil, err
+		}
+		return agyTmuxMcpView(*ts)
+	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
 		return nil, err

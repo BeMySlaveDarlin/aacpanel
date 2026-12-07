@@ -2096,21 +2096,61 @@ answering round alone through `stop_hook_active`.
 
 ### Gemini (agy) sessions
 
-A Gemini (`agy`) conversation runs under its own transient systemd holder unit
-(`aacpanel-exec -hold-agy`), unlike Codex's single shared daemon per home. The
-holder spawns `agy acp --gemini_dir=<home>` over newline-delimited JSON-RPC 2.0
-stdio, binds a local Unix control socket and writes a metadata-only state file
-(`Summary`, never conversation prose) into the stream runtime directory. Live
-holders outlive executor restarts and are re-discovered through their runtime
-state files and sockets.
+A Gemini (`agy`) conversation runs on either of two transports:
+
+- **ACP stream (`transport: "stream"`, default):** each session runs under its
+  own transient systemd holder unit (`aacpanel-exec -hold-agy`), unlike Codex's
+  single shared daemon per home. The holder spawns `agy acp --gemini_dir=<home>`
+  over newline-delimited JSON-RPC 2.0 stdio, binds a local Unix control socket
+  and writes a metadata-only state file (`Summary`, never conversation prose)
+  into the stream runtime directory. Live holders outlive executor restarts and
+  are re-discovered through their runtime state files and sockets.
+- **Interactive tmux (`transport: "tmux"`):** when a place sets
+  `agyTransport: "tmux"` or a live session is moved to tmux, the launcher runs
+  interactive `agy` inside a panel tmux pane in its own systemd unit, tagging
+  the process with `AACP_SESSION`, `AACP_CONTOUR` and `AACP_PARENT` without
+  writing hooks or settings into `agy`'s home directory. Both the collector
+  (`agent/ctx.py`) and the executor (`internal/executor/agy_tmux.go`) discover
+  panel tmux sessions from live processes whose direct parent is a panel
+  `tmux: server` and resolve their conversation id through `presence/<id>.lock`
+  and open conversation stores (`hostproc.AgyConversations`, proxied over
+  `seen.sock` when the executor runs inside a user namespace). Outside `agy`
+  sessions started away from the panel remain read-only except for a human
+  `session.close`, which sends `SIGTERM` (never `SIGKILL`) only to a verified
+  non-panel `agy` process holding that conversation id.
 
 **Strict contour isolation and bus environment.** `~/.gemini` stands for the
 personal contour alone; working contours require an explicit bound `agy`
-account home and never fall back to `~/.gemini`. The launcher strips graphical
-display and desktop session variables (`DISPLAY`, `WAYLAND_DISPLAY`,
+account home and never fall back to `~/.gemini`. `XDG_CONFIG_HOME` is left
+untouched because `agy` shares a single host-wide sign-in in desktop Secret
+Service while `--gemini_dir` isolates contour state. The launcher strips
+graphical display and desktop session variables (`DISPLAY`, `WAYLAND_DISPLAY`,
 `KDE_FULL_SESSION`, `XDG_CURRENT_DESKTOP`) while passing
-`DBUS_SESSION_BUS_ADDRESS` so `agy` reaches Secret Service for sign-in without
-opening a browser (`BROWSER=true`, `AGY_CLI_DISABLE_AUTO_UPDATE=true`).
+`DBUS_SESSION_BUS_ADDRESS` so `agy` reaches Secret Service without opening a
+browser (`BROWSER=true`, `AGY_CLI_DISABLE_AUTO_UPDATE=true`).
+
+**Remote Control and startup delivery (tmux only).** Enabling
+`agyRemoteControl` in the map passes `--remote-control` to interactive `agy` in
+tmux (the map decides which contours, groups or projects enable it; the code
+hardcodes no contour policy). Because `agy` races `-i "<prompt>"` against
+`--remote-control`, the launcher never combines those two flags: when Remote
+Control is enabled, the opening message is delivered into the tmux composer
+only after the TUI reaches its idle prompt. `ModeDefault` (`ask`) is likewise
+applied through `--mode plan` followed by a screen-verified `Shift+Tab` cycle
+when interactive `agy` rejects `default` on the command line.
+
+**Screen-driven TUI dialogs and bidirectional `ACP ↔ tmux` switching.** On tmux
+sessions the executor never sends dialog keypresses blind: it captures the
+pane, verifies whether the bottom composer is active or a dialog occupies the
+screen, and parses known `agy` dialogs (workspace trust, command/file
+confirmation, single and multi-select questions) directly from the rendered
+screen. Any unrecognised dialog is returned with `Unknown: true` and the raw
+screen lines (`Raw`), presenting an Esc-only fallback in the feed alongside the
+live `Terminal` tab. Live `agy` sessions switch in both directions between ACP
+and tmux (`session.switch`) while keeping the same conversation id and carrying
+over model, effort, permission mode, visual parent and opener ownership; host
+window attach/detach (`window.open` / `window.close`) works on tmux `agy`
+sessions just as on tmux Claude sessions.
 
 **Permissions, questions and MCP tools.** Incoming `session/request_permission`
 requests wait in the holder's pending list and appear in the same permission
@@ -2189,15 +2229,17 @@ to run `make agy-contract`.
 
 **What Gemini (`agy`) sessions deliberately do not have:**
 
-- **No Remote Control on ACP:** the ACP protocol offers no Remote Control
-  switch.
-- **No `Allow always` from the permission dock:** permissions are answered per
-  call (`allow_once` or `reject_once`); broader autonomy is chosen through the
-  session's ACP permission mode (`accept-edits` or `auto`).
-- **No `session.kill` escalation, `!shell` bar, `/btw` side chat, tmux
-  transport or `agy.update` action:** closing stops the holder cleanly without
-  a kill escalation, `agy` sessions run only on the ACP holder (`stream`), and
-  updating the `agy` binary stays outside the panel's Machine screen.
+- **No Remote Control on ACP or live RC toggle:** Remote Control for `agy`
+  exists only as a launch-time `--remote-control` flag on tmux sessions
+  (`agyRemoteControl` in the map); ACP exposes no Remote Control switch and
+  running sessions do not toggle RC live.
+- **No `Allow always` from the ACP permission dock:** ACP permissions are
+  answered per call (`allow_once` or `reject_once`); broader autonomy is chosen
+  through the session's permission mode (`accept-edits` or `auto`).
+- **No `session.kill` escalation, `!shell` bar, `/btw` side chat or
+  `agy.update` action:** closing stops the holder or tmux session cleanly
+  without a kill escalation, and updating the `agy` binary stays outside the
+  panel's Machine screen.
 
 ---
 
