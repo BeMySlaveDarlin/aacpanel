@@ -29,6 +29,9 @@ const base = [
     ["panelTools", true, "panel"], ["reviveAfterReboot", true, "panel"], ["parentQuestions", true, "panel"],
     ["parentQuestionWait", 5, "panel"], ["codexTransport", null, "claude"], ["codexModel", null, "claude"],
     ["codexEffort", null, "claude"], ["codexPermissionMode", null, "claude"],
+    ["agyTransport", null, "claude"], ["agyModel", null, "claude"],
+    ["agyEffort", null, "claude"], ["agyPermissionMode", null, "claude"],
+    ["agyRemoteControl", null, "claude"],
 ].map(([key, value, layer]) => ({ key, value, layer }));
 const project = (id, name, bindings) => ({
     id, groupId: 4, name, path: `/srv/${name}`, session: name, base: "", sort: id, launch: {}, effective: base,
@@ -39,6 +42,7 @@ const fresh = (bare = false) => {
         { id: 21, profileId: 7, agent: "claude", name: "evirma-1", pool: "", sort: 0, signedIn: true, who: "ops@evirma.example" },
         { id: 22, profileId: 7, agent: "claude", name: "evirma-2", pool: "office", sort: 1, signedIn: false },
         { id: 23, profileId: 7, agent: "codex", name: "evirma", pool: "", sort: 0, signedIn: true },
+        { id: 25, profileId: 7, agent: "agy", name: "gemini-1", pool: "", sort: 0, signedIn: true },
     ];
     const bind = (b) => (bare ? {} : b);
     return [
@@ -46,7 +50,7 @@ const fresh = (bare = false) => {
             accounts: [], bindings: {}, groups: [] },
         { id: 7, name: "Evirma", configDir: "/home/u/.claude-profiles/evirma", prefix: "", auth: "token", launch: {},
             effective: base, accounts, bindings: bind({ claude: 21 }),
-            groups: [{ id: 4, profileId: 7, name: "parsers", sort: 0, launch: {}, effective: base, bindings: bind({ claude: 22 }), projects: [
+            groups: [{ id: 4, profileId: 7, name: "parsers", sort: 0, launch: {}, effective: base, bindings: bind({ claude: 22, agy: 25 }), projects: [
                 project(41, "wb-parser", {}), project(42, "ozon", bind({ codex: 23 })),
             ] }] },
     ];
@@ -132,7 +136,7 @@ const type = async (el, value) => {
 };
 const accountRow = (agent) => root.querySelector(`.pzrow[data-key="account:${agent}"]`);
 const readAccount = async (agent) => {
-    await press(tab(agent === "codex" ? "Codex" : "Claude"));
+    await press(tab(agent === "codex" ? "Codex" : agent === "agy" ? "Gemini" : "Claude"));
     const r = accountRow(agent);
     return {
         agent,
@@ -143,7 +147,7 @@ const readAccount = async (agent) => {
         from: text(r.querySelector(".pzfrom")),
     };
 };
-const readBinds = async () => [await readAccount("claude"), await readAccount("codex")];
+const readBinds = async () => [await readAccount("claude"), await readAccount("codex"), await readAccount("agy")];
 const newer = (from) => sent.slice(from).map((s) => `${s.method} ${s.url}${s.body ? ` ${JSON.stringify(s.body)}` : ""}`);
 
 function Harness({ form }) {

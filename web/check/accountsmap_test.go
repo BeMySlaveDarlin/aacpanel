@@ -48,6 +48,7 @@ func TestTheAccountsOnTheMap(t *testing.T) {
 		"claude · evirma-1 = ops@evirma.example",
 		"claude · evirma-2 = signed out · office",
 		"codex · evirma = signed in",
+		"agy · gemini-1 = signed in",
 	}) {
 		t.Errorf("the contour lists its accounts as %v", got.Accounts)
 	}
@@ -55,6 +56,7 @@ func TestTheAccountsOnTheMap(t *testing.T) {
 	wantContourBefore := []accountRowState{
 		{Agent: "claude", Options: []string{"evirma-1", "evirma-2"}, Pressed: "evirma-1", Own: true, Reset: "Contour home"},
 		{Agent: "codex", Options: []string{"evirma"}, Pressed: "", Own: false, From: "Contour home"},
+		{Agent: "agy", Options: []string{"gemini-1"}, Pressed: "", Own: false, From: "Contour home"},
 	}
 	if !reflect.DeepEqual(got.ContourBinds, wantContourBefore) {
 		t.Errorf("contour binds before = %+v, want %+v", got.ContourBinds, wantContourBefore)
@@ -72,6 +74,7 @@ func TestTheAccountsOnTheMap(t *testing.T) {
 	wantContourAfter := []accountRowState{
 		{Agent: "claude", Options: []string{"evirma-1", "evirma-2"}, Pressed: "", Own: false, From: "Contour home"},
 		{Agent: "codex", Options: []string{"evirma"}, Pressed: "evirma", Own: true, Reset: "Contour home"},
+		{Agent: "agy", Options: []string{"gemini-1"}, Pressed: "", Own: false, From: "Contour home"},
 	}
 	if !reflect.DeepEqual(got.ContourAfter, wantContourAfter) {
 		t.Errorf("contour binds after = %+v, want %+v", got.ContourAfter, wantContourAfter)
@@ -95,6 +98,7 @@ func TestTheAccountsOnTheMap(t *testing.T) {
 	wantGroupBefore := []accountRowState{
 		{Agent: "claude", Options: []string{"evirma-1", "evirma-2"}, Pressed: "evirma-2", Own: true, Reset: "evirma-1"},
 		{Agent: "codex", Options: []string{"evirma"}, Pressed: "", Own: false, From: "Contour home"},
+		{Agent: "agy", Options: []string{"gemini-1"}, Pressed: "gemini-1", Own: true, Reset: "Contour home"},
 	}
 	if !reflect.DeepEqual(got.GroupBinds, wantGroupBefore) {
 		t.Errorf("group binds before = %+v, want %+v", got.GroupBinds, wantGroupBefore)
@@ -106,6 +110,7 @@ func TestTheAccountsOnTheMap(t *testing.T) {
 	wantGroupAfter := []accountRowState{
 		{Agent: "claude", Options: []string{"evirma-1", "evirma-2"}, Pressed: "evirma-1", Own: false},
 		{Agent: "codex", Options: []string{"evirma"}, Pressed: "", Own: false, From: "Contour home"},
+		{Agent: "agy", Options: []string{"gemini-1"}, Pressed: "gemini-1", Own: true, Reset: "Contour home"},
 	}
 	if !reflect.DeepEqual(got.GroupAfter, wantGroupAfter) {
 		t.Errorf("group binds after = %+v, want %+v", got.GroupAfter, wantGroupAfter)
@@ -114,6 +119,7 @@ func TestTheAccountsOnTheMap(t *testing.T) {
 	wantProjectBefore := []accountRowState{
 		{Agent: "claude", Options: []string{"evirma-1", "evirma-2"}, Pressed: "evirma-2", Own: false, From: "parsers"},
 		{Agent: "codex", Options: []string{"evirma"}, Pressed: "", Own: false, From: "Contour home"},
+		{Agent: "agy", Options: []string{"gemini-1"}, Pressed: "gemini-1", Own: false, From: "parsers"},
 	}
 	if !reflect.DeepEqual(got.ProjectBinds, wantProjectBefore) {
 		t.Errorf("project binds before = %+v, want %+v", got.ProjectBinds, wantProjectBefore)
@@ -125,6 +131,7 @@ func TestTheAccountsOnTheMap(t *testing.T) {
 	wantProjectAfter := []accountRowState{
 		{Agent: "claude", Options: []string{"evirma-1", "evirma-2"}, Pressed: "evirma-1", Own: true, Reset: "evirma-2"},
 		{Agent: "codex", Options: []string{"evirma"}, Pressed: "", Own: false, From: "Contour home"},
+		{Agent: "agy", Options: []string{"gemini-1"}, Pressed: "gemini-1", Own: false, From: "parsers"},
 	}
 	if !reflect.DeepEqual(got.ProjectAfter, wantProjectAfter) {
 		t.Errorf("project binds after = %+v, want %+v", got.ProjectAfter, wantProjectAfter)

@@ -254,33 +254,52 @@ func TestTheProjectSettingsPageKeepsADraft(t *testing.T) {
 // running Codex thread.
 func TestTheProjectSettingsPageLaysTheAgentsOutInTabs(t *testing.T) {
 	var got struct {
-		Restart            restartSettings `json:"restart"`
-		TmuxRows           []string        `json:"tmuxRows"`
-		Tabs               []string        `json:"tabs"`
-		OpenAtStart        string          `json:"openAtStart"`
-		Rows               []string        `json:"rows"`
-		Roster             []string        `json:"roster"`
-		RemoteReason       string          `json:"remoteReason"`
-		ProcessReason      string          `json:"processReason"`
-		Perms              []string        `json:"perms"`
-		PermHeld           string          `json:"permHeld"`
-		PlacesOfCodex      []string        `json:"placesOfCodex"`
-		EffortsBefore      []string        `json:"effortsBefore"`
-		PerRowTimingBadges int             `json:"perRowTimingBadges"`
-		TabAfterRoster     string          `json:"tabAfterRosterClick"`
-		Models             []string        `json:"models"`
-		ModelsSaid         string          `json:"modelsSaid"`
-		ModelNow           string          `json:"modelNow"`
-		EffortsOfModel     []string        `json:"effortsOfModel"`
-		CodexLiveWhen      string          `json:"codexLiveWhen"`
-		HeldAfterUseScale  bool            `json:"heldAfterUseScale"`
-		ClaudeRows         []string        `json:"claudeRows"`
-		ClaudeDrafted      []string        `json:"claudeDrafted"`
-		CodexAsks          int             `json:"codexAsks"`
-		TabAfterDefault    string          `json:"tabAfterDefault"`
-		Patch              map[string]any  `json:"patch"`
-		ApplyNow           []string        `json:"applyNow"`
-		ApplyLater         []string        `json:"applyLater"`
+		Restart             restartSettings  `json:"restart"`
+		TmuxRows            []string         `json:"tmuxRows"`
+		Tabs                []string         `json:"tabs"`
+		RosterAgents        []string         `json:"rosterAgents"`
+		OpenAtStart         string           `json:"openAtStart"`
+		Rows                []string         `json:"rows"`
+		Roster              []string         `json:"roster"`
+		RemoteReason        string           `json:"remoteReason"`
+		ProcessReason       string           `json:"processReason"`
+		Perms               []string         `json:"perms"`
+		PermHeld            string           `json:"permHeld"`
+		PlacesOfCodex       []string         `json:"placesOfCodex"`
+		EffortsBefore       []string         `json:"effortsBefore"`
+		PerRowTimingBadges  int              `json:"perRowTimingBadges"`
+		TabAfterRoster      string           `json:"tabAfterRosterClick"`
+		Models              []string         `json:"models"`
+		ModelsSaid          string           `json:"modelsSaid"`
+		ModelNow            string           `json:"modelNow"`
+		EffortsOfModel      []string         `json:"effortsOfModel"`
+		CodexLiveWhen       string           `json:"codexLiveWhen"`
+		HeldAfterUseScale   bool             `json:"heldAfterUseScale"`
+		ClaudeRows          []string         `json:"claudeRows"`
+		ClaudeDrafted       []string         `json:"claudeDrafted"`
+		CodexAsks           int              `json:"codexAsks"`
+		TabAfterDefault     string           `json:"tabAfterDefault"`
+		Patch               map[string]any   `json:"patch"`
+		ApplyNow            []string         `json:"applyNow"`
+		ApplyLater          []string         `json:"applyLater"`
+		AgyAsksBefore       int              `json:"agyAsksBefore"`
+		AgyAsksAfter        int              `json:"agyAsksAfter"`
+		AgyRows             []string         `json:"agyRows"`
+		AgyRcPanelReason    string           `json:"agyRcPanelReason"`
+		AgyProcessReason    string           `json:"agyProcessReason"`
+		AgyModels           []string         `json:"agyModels"`
+		AgyModelsSaid       string           `json:"agyModelsSaid"`
+		AgyNeonEfforts      []string         `json:"agyNeonEfforts"`
+		AgyNeonStrike       string           `json:"agyNeonStrike"`
+		AgyOrchStruck       []string         `json:"agyOrchStruck"`
+		AgyLiveWhen         string           `json:"agyLiveWhen"`
+		AgyTmuxRows         []string         `json:"agyTmuxRows"`
+		AgyPatch            map[string]any   `json:"agyPatch"`
+		AgyStreamOffers     []map[string]any `json:"agyStreamOffers"`
+		AgyTmuxToPanel      []map[string]any `json:"agyTmuxToPanel"`
+		AgyTmuxUnsetToPanel []map[string]any `json:"agyTmuxUnsetToPanel"`
+		ClaudeIgnoresAgy    []map[string]any `json:"claudeIgnoresAgy"`
+		CodexIgnoresAgy     []map[string]any `json:"codexIgnoresAgy"`
 	}
 	serve := schemaAnswer(map[string]any{})
 	serve["/mode"] = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("codex")) })
@@ -288,8 +307,8 @@ func TestTheProjectSettingsPageLaysTheAgentsOutInTabs(t *testing.T) {
 	checkRestartSettings(t, got.Restart)
 	checkCodexTmuxSettings(t, got.TmuxRows)
 
-	if strings.Join(got.Tabs, "|") != "Claude|Codex" || got.OpenAtStart != "Codex" {
-		t.Errorf("tabs=%v open=%q, want Claude|Codex with Codex open", got.Tabs, got.OpenAtStart)
+	if strings.Join(got.Tabs, "|") != "Claude|Codex|Gemini" || strings.Join(got.RosterAgents, "|") != "claude|codex|agy" || got.OpenAtStart != "Codex" {
+		t.Errorf("tabs=%v roster=%v open=%q, want Claude|Codex|Gemini with Codex open", got.Tabs, got.RosterAgents, got.OpenAtStart)
 	}
 	if got.TabAfterRoster != "Codex" {
 		t.Errorf("clicking roster card switched tab to %q, want Codex", got.TabAfterRoster)
@@ -338,5 +357,57 @@ func TestTheProjectSettingsPageLaysTheAgentsOutInTabs(t *testing.T) {
 	}
 	if strings.Join(got.ApplyNow, "|") != "Model gpt-5.5|Effort High" {
 		t.Errorf("running Codex thread live Apply = %v, want Model + Effort live actions", got.ApplyNow)
+	}
+
+	// Gemini tab + lazy /api/agy/models + effort narrowing/strike + RC gating + Save + offers().
+	if got.AgyAsksBefore != 0 || got.AgyAsksAfter != 1 {
+		t.Errorf("project /api/agy/models asks: before=%d after=%d, want 0 -> 1", got.AgyAsksBefore, got.AgyAsksAfter)
+	}
+	if strings.Join(got.AgyRows, "|") != strings.Join(got.ClaudeRows, "|") {
+		t.Errorf("Gemini and Claude skeletons differ:\ngemini: %v\nclaude: %v", got.AgyRows, got.ClaudeRows)
+	}
+	if got.AgyRcPanelReason != "Terminal mode only" || got.AgyProcessReason != "Not configurable in Gemini" {
+		t.Errorf("project Gemini muted reasons: rc=%q process=%q", got.AgyRcPanelReason, got.AgyProcessReason)
+	}
+	if strings.Join(got.AgyModels, "|") != "Gemini 4 Pro|Gemini 4 Neon|Orchestrator|Leave it to Gemini" ||
+		got.AgyModelsSaid != "the Gemini models agy lists" {
+		t.Errorf("project Gemini models=%v said=%q", got.AgyModels, got.AgyModelsSaid)
+	}
+	if strings.Join(got.AgyNeonEfforts, "|") != "Low|High" || got.AgyNeonStrike != "Gemini 4 Neon does not take xhigh" {
+		t.Errorf("project Gemini Neon effort narrowing: efforts=%v strike=%q", got.AgyNeonEfforts, got.AgyNeonStrike)
+	}
+	if strings.Join(got.AgyOrchStruck, "|") != "Low|Medium|High|Extra" {
+		t.Errorf("project Gemini Orchestrator struck efforts = %v, want all four", got.AgyOrchStruck)
+	}
+	if got.AgyLiveWhen != "Applies live" {
+		t.Errorf("project Gemini live keys timing = %q, want Applies live", got.AgyLiveWhen)
+	}
+	checkCodexTmuxSettings(t, got.AgyTmuxRows)
+	wantAgyPatch := map[string]any{"launchSet": map[string]any{
+		"agyModel": "gemini-4-neon", "agyEffort": "high", "agyPermissionMode": "acceptEdits",
+		"agyTransport": "tmux", "agyRemoteControl": true,
+	}}
+	if !reflect.DeepEqual(got.AgyPatch, wantAgyPatch) {
+		t.Errorf("project Gemini save sent %v, want %v", got.AgyPatch, wantAgyPatch)
+	}
+	wantStreamOffers := []map[string]any{
+		{"key": "agyModel", "text": "Model gemini-4-neon", "action": "session.set", "params": map[string]any{"model": "gemini-4-neon"}},
+		{"key": "agyEffort", "text": "Effort High", "action": "session.set", "params": map[string]any{"effort": "high"}},
+		{"key": "agyPermissionMode", "text": "Permissions Accept edits", "action": "session.set", "params": map[string]any{"mode": "acceptEdits"}},
+		{"key": "agyTransport", "text": "Move to terminal", "action": "session.switch", "params": map[string]any{"to": "console"}},
+		{"key": "agyRemoteControl", "text": "Remote Control On", "later": "at the next start"},
+		{"key": "contextCap", "text": "Context cap 90%", "later": "the host reads it already"},
+	}
+	if !reflect.DeepEqual(got.AgyStreamOffers, wantStreamOffers) {
+		t.Errorf("offers() for stream agy session:\ngot:  %#v\nwant: %#v", got.AgyStreamOffers, wantStreamOffers)
+	}
+	wantToPanel := []map[string]any{
+		{"key": "agyTransport", "text": "Move to panel", "action": "session.switch", "params": map[string]any{"to": "stream"}},
+	}
+	if !reflect.DeepEqual(got.AgyTmuxToPanel, wantToPanel) || !reflect.DeepEqual(got.AgyTmuxUnsetToPanel, wantToPanel) {
+		t.Errorf("offers() for tmux agy move to panel: explicit=%#v unset=%#v", got.AgyTmuxToPanel, got.AgyTmuxUnsetToPanel)
+	}
+	if len(got.ClaudeIgnoresAgy) != 0 || len(got.CodexIgnoresAgy) != 0 {
+		t.Errorf("non-agy sessions received agy offers: claude=%#v codex=%#v", got.ClaudeIgnoresAgy, got.CodexIgnoresAgy)
 	}
 }

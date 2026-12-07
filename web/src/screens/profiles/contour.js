@@ -19,7 +19,7 @@ import { ModelPopover, ModelSheet, catalogRows, traitOf } from "./controls.js";
 import { paramOf, useSchema } from "./schema.js";
 import { authState } from "./pick.js";
 import { hooksWarning } from "./page.js";
-import { effortOffer, pickList, useCodexModels } from "./codex.js";
+import { effortOffer, pickList, useAgentModels } from "./codex.js";
 import { ContourAccounts } from "./accounts.js";
 import { bridgeless, useAccountsOn } from "../../accounts.js";
 import {
@@ -208,7 +208,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
     const preview = usePreview("contour", contour.id, JSON.stringify(contour.launch || {}), launchAsk(draft));
     const changes = count(draft);
     const [tab, setTab] = useAgentTab(own(draft, contour, "agent") || "claude", contour.id);
-    const codex = useCodexModels(tab === "codex");
+    const models = useAgentModels(tab);
     const groups = (contour.groups || []).filter((g) => g && g.id);
     const baseOrder = groups.map((g) => g.id);
     const groupOrder = fieldOf(draft, { order: baseOrder }, "order") || baseOrder;
@@ -301,7 +301,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
         mine: own(draft, contour, key),
         catalog,
         contour: contour.name,
-        ...pickList(key, codex),
+        ...pickList(key, models),
         onPick: (value) => set(key, value),
         onClose: () => setPicking(""),
         bar: bar(),
@@ -311,7 +311,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
     const bar = () => html`<${Bar} changes=${changes} when=${when} problem=${problem} busy=${busy}
         onSave=${save} onDiscard=${() => { setConflict(""); setDraft(emptyDraft()); }} onExit=${runExit} />`;
 
-    const offer = effortOffer(codex, effective);
+    const offer = effortOffer(tab, models, effective);
     const raised = raises(params, contour, effective);
     const copied = copies(params, contour).filter((c) => !touched(draft, c.key));
     const pinned = pins(params, draft, contour, below);
@@ -360,7 +360,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
                 effective=${effective}
                 below=${below}
                 catalog=${catalog}
-                codex=${codex}
+                models=${models}
                 accountsOn=${accountsOn}
                 onDefault=${(id) => set("agent", id)}
                 onResetDefault=${() => set("agent", null)}
@@ -379,7 +379,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
                     effective=${effective}
                     below=${below}
                     catalog=${catalog}
-                    codex=${codex}
+                    models=${models}
                     trait=${trait}
                     model=${model}
                     strikes=${strikes}

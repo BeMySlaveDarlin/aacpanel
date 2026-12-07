@@ -18,6 +18,7 @@ func TestTheContourSettingsPage(t *testing.T) {
 		TmuxRows             []string        `json:"tmuxRows"`
 		Rows                 []string        `json:"rows"`
 		Tabs                 []string        `json:"tabs"`
+		RosterAgents         []string        `json:"rosterAgents"`
 		OpenTab              string          `json:"openTab"`
 		Groups               []string        `json:"groups"`
 		Raise                []string        `json:"raise"`
@@ -42,6 +43,15 @@ func TestTheContourSettingsPage(t *testing.T) {
 		Closed               int             `json:"closed"`
 		QuickSummary         string          `json:"quickSummary"`
 		QuickSet, QuickUnset map[string]any
+		AgyAsksBefore        int            `json:"agyAsksBefore"`
+		AgyAsksAfter         int            `json:"agyAsksAfter"`
+		AgyRows              []string       `json:"agyRows"`
+		AgyRcPanelReason     string         `json:"agyRcPanelReason"`
+		AgyProcessReason     string         `json:"agyProcessReason"`
+		AgyModels            []string       `json:"agyModels"`
+		AgyEfforts           []string       `json:"agyEfforts"`
+		AgyTmuxRows          []string       `json:"agyTmuxRows"`
+		AgySaved             map[string]any `json:"agySaved"`
 	}
 	runFixtureServing(t, "contoursettings.html", phoneScreen, phonePointer, schemaAnswer(map[string]any{}), &got)
 	checkRestartSettings(t, got.Restart)
@@ -61,8 +71,8 @@ func TestTheContourSettingsPage(t *testing.T) {
 		!reflect.DeepEqual(got.QuickUnset, map[string]any{"launchUnset": []any{"quick"}}) {
 		t.Errorf("contour quick phrases: summary %q, set %v, unset %v", got.QuickSummary, got.QuickSet, got.QuickUnset)
 	}
-	if strings.Join(got.Tabs, "|") != "Claude|Codex" || got.OpenTab != "Claude" {
-		t.Errorf("tabs = %v with %q open, want Claude|Codex with Claude open", got.Tabs, got.OpenTab)
+	if strings.Join(got.Tabs, "|") != "Claude|Codex|Gemini" || strings.Join(got.RosterAgents, "|") != "claude|codex|agy" || got.OpenTab != "Claude" {
+		t.Errorf("tabs = %v roster = %v with %q open, want Claude|Codex|Gemini with Claude open", got.Tabs, got.RosterAgents, got.OpenTab)
 	}
 	if strings.Join(got.Groups, " ") != "home:1 custom side:" {
 		t.Errorf("groups read %v", got.Groups)
@@ -100,6 +110,26 @@ func TestTheContourSettingsPage(t *testing.T) {
 	}
 	if !got.BackToPage || got.Closed != 0 {
 		t.Errorf("back from journal: onPage=%v, closed=%d", got.BackToPage, got.Closed)
+	}
+	if got.AgyAsksBefore != 0 || got.AgyAsksAfter != 1 {
+		t.Errorf("contour /api/agy/models asks: before=%d after=%d, want 0 -> 1", got.AgyAsksBefore, got.AgyAsksAfter)
+	}
+	if strings.Join(got.AgyRows, "|") != wantRows {
+		t.Errorf("contour Gemini rows = %v, want identical skeleton %s", got.AgyRows, wantRows)
+	}
+	if got.AgyRcPanelReason != "Terminal mode only" || got.AgyProcessReason != "Not configurable in Gemini" {
+		t.Errorf("contour Gemini reasons: rc=%q process=%q", got.AgyRcPanelReason, got.AgyProcessReason)
+	}
+	if strings.Join(got.AgyModels, "|") != "Gemini 4 Pro|Gemini 4 Neon|Leave it to Gemini" || strings.Join(got.AgyEfforts, "|") != "Low|High" {
+		t.Errorf("contour Gemini models=%v efforts=%v", got.AgyModels, got.AgyEfforts)
+	}
+	checkCodexTmuxSettings(t, got.AgyTmuxRows)
+	wantAgy := map[string]any{"launchSet": map[string]any{
+		"agyModel": "gemini-4-neon", "agyEffort": "high", "agyPermissionMode": "acceptEdits",
+		"agyTransport": "tmux", "agyRemoteControl": true,
+	}}
+	if !reflect.DeepEqual(got.AgySaved, wantAgy) {
+		t.Errorf("contour Gemini save sent %v, want %v", got.AgySaved, wantAgy)
 	}
 }
 

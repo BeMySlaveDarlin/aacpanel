@@ -9,7 +9,7 @@ import { Sheet } from "../../ui/sheet.js";
 import { Popover } from "../../ui/popover.js";
 import { COMMANDS } from "../../actions/registry.js";
 import { label, sourceOf, tokens } from "./draft.js";
-import { EFFORT_LABELS, PERM_STOPS } from "./agents.js";
+import { EFFORT_LABELS, PERM_STOPS, agentDescriptor } from "./agents.js";
 
 const ALIASES = (COMMANDS.model.args || []).filter((value) => value !== "default");
 
@@ -232,7 +232,7 @@ function ModelList({ param, eff, mine, catalog, contour, rows: given, note, onPi
     const rows = given || modelRows(catalog);
     const fromCatalogue = catalogRows(catalog).length > 0;
     const below = eff.below || { layer: "claude", value: null };
-    const agent = param.agent === "codex" ? "codex" : "claude";
+    const agent = agentDescriptor(param.agent || "claude").leaveToName;
     return html`
         <div class="pzsheet">
             <h3>${param.label}</h3>

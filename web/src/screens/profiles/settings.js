@@ -19,7 +19,7 @@ import { ProjectTransfer } from "./transfer.js";
 import { sessionsOf } from "../sessions/of.js";
 import { paramOf, useSchema } from "./schema.js";
 import { bridgeless, useAccountsOn } from "../../accounts.js";
-import { effortOffer, pickList, useCodexModels } from "./codex.js";
+import { effortOffer, pickList, useAgentModels } from "./codex.js";
 import {
     AgentSettingsCard, AgentTabs, Bar, HeaderSubline, Layer, LeaveSheet, SessionLife, WhoWorksHere,
     launchAsk, modelHolds, problemOf, useAgentTab, useDraft, usePreview,
@@ -55,7 +55,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
         : (contour.effective || []);
     const effectiveNow = (preview && preview.effective) || overlay(project.effective, draft, below, "project");
     const [tab, setTab] = useAgentTab(valueOf(effectiveNow, "agent").value || "claude", project.id);
-    const codex = useCodexModels(tab === "codex");
+    const models = useAgentModels(tab);
 
     const title = fieldOf(draft, project, "name") || project.name;
     const crumb = `${contour.name} · ${(activeGroup && activeGroup.name) || ""}`;
@@ -142,7 +142,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
         mine: own(draft, project, key),
         catalog,
         contour: contour.name,
-        ...pickList(key, codex),
+        ...pickList(key, models),
         onPick: (value) => set(key, value),
         onClose: () => setPicking(""),
         bar: bar(),
@@ -152,7 +152,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
     const bar = () => html`<${Bar} changes=${changes} when=${when} problem=${problem} busy=${busy}
         onSave=${save} onDiscard=${() => { setConflict(""); setDraft(emptyDraft()); }} onExit=${runExit} />`;
 
-    const offer = effortOffer(codex, effective);
+    const offer = effortOffer(tab, models, effective);
     const hints = pins(params, draft, project, below);
     const pathNow = String(fieldOf(draft, project, "path") || "");
     const dirName = pathNow.split("/").filter(Boolean).pop() || "";
@@ -186,7 +186,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
                 effective=${effective}
                 below=${below}
                 catalog=${catalog}
-                codex=${codex}
+                models=${models}
                 accountsOn=${accountsOn}
                 onDefault=${(id) => set("agent", id)}
                 onResetDefault=${() => set("agent", null)}
@@ -205,7 +205,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
                     effective=${effective}
                     below=${below}
                     catalog=${catalog}
-                    codex=${codex}
+                    models=${models}
                     trait=${trait}
                     model=${model}
                     strikes=${strikes}

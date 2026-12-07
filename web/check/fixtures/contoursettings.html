@@ -32,6 +32,9 @@ const layered = (launch) => [
     ["contextCap", 80, "panel"], ["autoRestart", false, "panel"], ["restartIntent", null, "claude"],
     ["codexTransport", null, "claude"], ["codexModel", null, "claude"],
     ["codexEffort", null, "claude"], ["codexPermissionMode", null, "claude"],
+    ["agyTransport", null, "claude"], ["agyModel", null, "claude"],
+    ["agyEffort", null, "claude"], ["agyPermissionMode", null, "claude"],
+    ["agyRemoteControl", null, "claude"],
     ["quick", "AskUserQuestion\nGo on\nStatus", "panel"],
     ["env", null, "claude"], ["args", null, "claude"],
 ].map(([key, value, layer]) => (key in launch ? { key, value: launch[key], layer: "contour" } : { key, value, layer }));
@@ -54,10 +57,18 @@ if (mode === "nodir") contour.configDir = "";
 if (mode === "accounts") setLayout({ host: { layout: 1 } });
 
 const sent = [];
+let agyAsks = 0;
 window.fetch = async (url, init) => {
     const u = String(url);
     const method = (init && init.method) || "GET";
     if (u === "/api/profiles/schema") return real(u);
+    if (u === "/api/agy/models") {
+        agyAsks += 1;
+        return json({ state: "ok", models: [
+            { model: "gemini-4-pro", name: "Gemini 4 Pro", efforts: ["low", "medium", "high", "xhigh"], effort: "medium" },
+            { model: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "high"], effort: "low" },
+        ] });
+    }
     const body = init && init.body ? JSON.parse(init.body) : null;
     if (method !== "GET") sent.push({ method, url: u, body });
     if (u === "/api/profiles/3/preview") {
@@ -221,6 +232,7 @@ window.done = mode === "paths" ? (async () => {
     await until(() => all(".pzrow").length > 0 && row("Model"));
     out.rows = all(".pzrow").filter(visible).map((r) => text(r.querySelector(".pzname")));
     out.tabs = all(".pztab").filter(visible).map(text);
+    out.rosterAgents = all(".pzrcard").filter(visible).map((c) => c.dataset.agent || "");
     out.openTab = text(document.querySelector(".pztab[aria-selected='true']"));
     out.groups = all(".pzgroup").map((g) => `${text(g.querySelector(".pzgroupname"))}:${text(g.querySelector(".pzitemcustom"))}`);
     out.raise = all(".pzhint span").map(text);
@@ -313,6 +325,38 @@ window.done = mode === "paths" ? (async () => {
     button("In terminal", row("Where it lives")).click();
     await quiet();
     out.tmuxRows = all(".pzrow").filter(visible).map((r) => text(r.querySelector(".pzname")));
+    row("Where it lives").querySelector(".pzreset").click();
+    await quiet();
+
+    // Gemini tab: /api/agy/models is not fetched until the tab opens, RC explains
+    // Terminal mode only when In panel, and Save writes agy* keys.
+    out.agyAsksBefore = agyAsks;
+    button("Gemini").click();
+    await until(() => agyAsks > 0 && row("Remote Control").querySelector(".pzreason"));
+    out.agyAsksAfter = agyAsks;
+    out.agyRows = all(".pzrow").filter(visible).map((r) => text(r.querySelector(".pzname")));
+    out.agyRcPanelReason = text(row("Remote Control").querySelector(".pzreason"));
+    out.agyProcessReason = text(row("Process & env").querySelector(".pzreason"));
+    row("Model").querySelector(".pzpick").click();
+    const agySheet = await until(() => document.querySelector(".sheet.on .pzlist"));
+    await until(() => agySheet.querySelectorAll(".pzline").length > 1);
+    out.agyModels = all(".pzlinename", agySheet).map(text);
+    all(".pzline", agySheet).find((b) => text(b.querySelector(".pzlinename")) === "Gemini 4 Neon").click();
+    await until(() => bar());
+    document.querySelector(".sheet.on .sheetclose").click();
+    await until(() => !sheet());
+    await until(() => all(".pzstep", row("Effort")).length === 2);
+    out.agyEfforts = all(".pzstep", row("Effort")).map(text);
+    button("High", row("Effort")).click();
+    button("Accept edits", row("Permissions")).click();
+    button("In terminal", row("Where it lives")).click();
+    await until(() => row("Remote Control").querySelector(".pzsw"));
+    out.agyTmuxRows = all(".pzrow").filter(visible).map((r) => text(r.querySelector(".pzname")));
+    row("Remote Control").querySelector(".pzsw").click();
+    await quiet();
+    button("Save", bar()).click();
+    await until(() => sent.some((s) => s.method === "PATCH" && s.body.launchSet?.agyModel === "gemini-4-neon") && !bar());
+    out.agySaved = sent.filter((s) => s.method === "PATCH").at(-1).body;
     return out;
 })();
 </script>

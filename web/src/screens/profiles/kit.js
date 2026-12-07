@@ -22,7 +22,7 @@ import {
     LAUNCH_AGENTS, WHERE_STOPS, agentDescriptor, effortLabel, permShort, permStop, whereShort, whereStop,
 } from "./agents.js";
 import { paramOf } from "./schema.js";
-import { pickList } from "./codex.js";
+import { hasModelList, pickList } from "./codex.js";
 
 const CAP_PRESETS = [50, 60, 70, 80, 90];
 
@@ -137,40 +137,34 @@ function effectiveAccount({ place, agentId, draft, owner, contour, group }) {
     };
 }
 
-function modelDisplay(key, value, catalog, codex) {
+function modelDisplay(key, value, catalog, models) {
     if (!value) return { name: "Default", meta: "" };
-    if (key === "codexModel") {
-        const rows = pickList(key, codex).rows || [];
-        const found = rows.find((r) => r.value === value);
+    const picked = pickList(key, models);
+    if (picked.rows) {
+        const found = picked.rows.find((r) => r.value === value);
         return { name: found ? found.name : String(value), meta: "" };
     }
     const found = modelRows(catalog).find((r) => r.value === value);
     return { name: found ? found.name : String(value), meta: found ? found.meta || "" : "" };
 }
 
-function fallbackText(param, belowVal, agent, catalog, codex) {
+function fallbackText(param, belowVal, agent, catalog, models) {
     if (!param) return "Default";
     const v = belowVal ? belowVal.value : null;
     if (param.key === "agent") return agentDescriptor(v || "claude").name;
-    if (param.kind === "model" || param.kind === "codexModel") {
-        return v ? modelDisplay(param.key, v, catalog, codex).name : "Default";
+    if (agent && param.key === agent.keys.model) {
+        return v ? modelDisplay(param.key, v, catalog, models).name : "Default";
     }
-    if (param.key === "effort" || param.key === "codexEffort") {
+    if (agent && param.key === agent.keys.effort) {
         return v ? effortLabel(v) : "Default";
     }
-    if (param.key === "permissionMode") {
-        if (!v) return "Ask";
+    if (agent && param.key === agent.keys.permissions) {
+        if (!v) return agent.unsetPermLabel || "Default";
         const stop = permStop(agent, param, v);
         if (!stop) return String(v);
         return stop === "acceptEdits" ? "Accept edits" : permShort(agent, param, v);
     }
-    if (param.key === "codexPermissionMode") {
-        if (!v) return "Config";
-        const stop = permStop(agent, param, v);
-        if (!stop) return String(v);
-        return stop === "acceptEdits" ? "Accept edits" : permShort(agent, param, v);
-    }
-    if (param.key === "transport" || param.key === "codexTransport") {
+    if (agent && param.key === agent.keys.transport) {
         return whereShort(agent, v);
     }
     if (param.kind === "bool") return v ? "On" : "Off";
@@ -210,7 +204,7 @@ export function HeaderSubline({ crumb, ownCount, onResetAll }) {
 // its Default selector and one-line effective summary. Clicking a card does
 // not switch agent tabs; the tabs below control the active settings card.
 export function WhoWorksHere({
-    place, draft, owner, contour, group, schema, effective, below, catalog, codex, accountsOn, onDefault, onResetDefault,
+    place, draft, owner, contour, group, schema, effective, below, catalog, models, accountsOn, onDefault, onResetDefault,
 }) {
     const defEff = valueOf(effective, "agent");
     const defBelow = valueOf(below, "agent");
@@ -229,7 +223,7 @@ export function WhoWorksHere({
                 </span>
                 <${MetaAction}
                     isOwn=${defOwn}
-                    fallback=${fallbackText(agentParam, defBelow, agentDescriptor("claude"), catalog, codex)}
+                    fallback=${fallbackText(agentParam, defBelow, agentDescriptor("claude"), catalog, models)}
                     sourceLayer=${defEff.layer}
                     sourceName=${groupName}
                     place=${place}
@@ -244,7 +238,7 @@ export function WhoWorksHere({
                         ? effectiveAccount({ place, agentId: ag.id, draft, owner, contour, group })
                         : null;
                     const modelVal = valueOf(effective, ag.keys.model).value;
-                    const modelWord = modelDisplay(ag.keys.model, modelVal, catalog, codex).name;
+                    const modelWord = modelDisplay(ag.keys.model, modelVal, catalog, models).name;
                     const effortVal = valueOf(effective, ag.keys.effort).value;
                     const effortWord = effortVal ? effortLabel(effortVal) : "";
                     const permParam = paramOf(schema, ag.keys.permissions);
@@ -306,7 +300,7 @@ export function AgentTabs({ open, onOpen, draft }) {
 // AgentSettingsCard draws the identical 8-row settings skeleton for whichever
 // agent descriptor is active under the tabs.
 export function AgentSettingsCard({
-    place, agentId, schema, draft, owner, contour, group, effective, below, catalog, codex,
+    place, agentId, schema, draft, owner, contour, group, effective, below, catalog, models,
     trait, model, strikes, offer, accountsOn, wide, offOf, line, followersOf,
     onSet, onBind, onModel, picker, preview,
 }) {
@@ -330,20 +324,23 @@ export function AgentSettingsCard({
     const modelParam = paramOf(schema, modelKey);
     const modelEff = effOf(modelKey);
     const modelOwn = own(draft, owner, modelKey) !== null;
-    const modelView = modelDisplay(modelKey, modelEff.value, catalog, codex);
+    const modelView = modelDisplay(modelKey, modelEff.value, catalog, models);
 
     // 3. Effort
     const effortKey = ag.keys.effort;
     const effortParam = paramOf(schema, effortKey);
     const effortEff = effOf(effortKey);
     const effortOwn = own(draft, owner, effortKey) !== null;
-    const effortOffers = effortKey === "codexEffort" && offer && offer.efforts && offer.efforts.length > 0
+    const listed = hasModelList(ag.id);
+    const effortOffers = listed && offer && offer.efforts && offer.efforts.length > 0
         ? offer.efforts
         : (effortParam && effortParam.options ? effortParam.options.map((o) => o.value) : []);
-    const effortStrike = effortKey === "codexEffort" ? (offer ? offer.strike : "") : (strikes ? strikes[effortKey] : "");
+    const effortStrike = listed ? (offer ? offer.strike : "") : (strikes ? strikes[effortKey] : "");
     const effortWhy = effortKey === "effort" && effortParam
         ? (v) => struck(effortParam, v, trait, model.value)
-        : null;
+        : listed && offer && Array.isArray(offer.efforts) && offer.efforts.length === 0
+            ? () => offer.noEffort || ""
+            : null;
 
     // 4. Permissions
     const permKey = ag.keys.permissions;
@@ -386,10 +383,18 @@ export function AgentSettingsCard({
     };
 
     // 7. Remote Control
-    const rcParam = ag.supportsRemoteControl ? paramOf(schema, ag.keys.remoteControl) : null;
-    const rcEff = ag.supportsRemoteControl ? effOf(ag.keys.remoteControl) : null;
-    const rcOwn = ag.supportsRemoteControl && own(draft, owner, ag.keys.remoteControl) !== null;
-    const rcOff = ag.supportsRemoteControl ? (offOf && offOf.remoteControl) || "" : ag.remoteNote;
+    const rcKey = ag.keys.remoteControl;
+    const rcParam = ag.supportsRemoteControl ? paramOf(schema, rcKey) : null;
+    const rcEff = ag.supportsRemoteControl ? effOf(rcKey) : null;
+    const rcOwn = ag.supportsRemoteControl && own(draft, owner, rcKey) !== null;
+    const rcTransportOff = Boolean(ag.remoteControlOnlyIn && whereVal !== ag.remoteControlOnlyIn);
+    const rcOff = !ag.supportsRemoteControl
+        ? ag.remoteNote
+        : rcTransportOff
+            ? ag.remoteNote
+            : ag.id === "claude"
+                ? (offOf && offOf.remoteControl) || ""
+                : "";
     const rcVal = Boolean(rcEff && rcEff.value);
 
     // 8. Process & env
@@ -451,7 +456,7 @@ export function AgentSettingsCard({
                     label="Model"
                     isOwn=${modelOwn}
                     unsaved=${touched(draft, modelKey)}
-                    fallback=${fallbackText(modelParam, modelEff.below, ag, catalog, codex)}
+                    fallback=${fallbackText(modelParam, modelEff.below, ag, catalog, models)}
                     sourceLayer=${modelEff.layer}
                     sourceName=${groupName}
                     place=${place}
@@ -478,7 +483,7 @@ export function AgentSettingsCard({
                     label="Effort"
                     isOwn=${effortOwn}
                     unsaved=${touched(draft, effortKey)}
-                    fallback=${fallbackText(effortParam, effortEff.below, ag, catalog, codex)}
+                    fallback=${fallbackText(effortParam, effortEff.below, ag, catalog, models)}
                     sourceLayer=${effortEff.layer}
                     sourceName=${groupName}
                     place=${place}
@@ -503,7 +508,7 @@ export function AgentSettingsCard({
                     label="Permissions"
                     isOwn=${permOwn}
                     unsaved=${touched(draft, permKey)}
-                    fallback=${fallbackText(permParam, permEff.below, ag, catalog, codex)}
+                    fallback=${fallbackText(permParam, permEff.below, ag, catalog, models)}
                     sourceLayer=${permEff.layer}
                     sourceName=${groupName}
                     place=${place}
@@ -529,7 +534,7 @@ export function AgentSettingsCard({
                     label="Where it lives"
                     isOwn=${whereOwn}
                     unsaved=${touched(draft, whereKey)}
-                    fallback=${fallbackText(whereParam, whereEff.below, ag, catalog, codex)}
+                    fallback=${fallbackText(whereParam, whereEff.below, ag, catalog, models)}
                     sourceLayer=${whereEff.layer}
                     sourceName=${groupName}
                     place=${place}
@@ -554,7 +559,7 @@ export function AgentSettingsCard({
                     label="Panel tools"
                     isOwn=${toolsOwn}
                     unsaved=${touched(draft, "panelTools")}
-                    fallback=${fallbackText(toolsParam, toolsEff.below, ag, catalog, codex)}
+                    fallback=${fallbackText(toolsParam, toolsEff.below, ag, catalog, models)}
                     sourceLayer=${toolsEff.layer}
                     sourceName=${groupName}
                     place=${place}
@@ -567,27 +572,27 @@ export function AgentSettingsCard({
                 ${noteOf("panelTools") && html`<span class="pzhelp pznote pzrowfoot">${noteOf("panelTools")}</span>`}
             </div>
 
-            <div class=${`pzrow inline${rcOff ? " muted" : ""}`} data-key="remoteControl"
+            <div class=${`pzrow inline${rcOff ? " muted" : ""}`} data-key=${rcKey || "remoteControl"}
                  data-own=${rcOwn ? "1" : "0"}
-                 data-unsaved=${ag.supportsRemoteControl && touched(draft, ag.keys.remoteControl) ? "1" : "0"}>
+                 data-unsaved=${ag.supportsRemoteControl && touched(draft, rcKey) ? "1" : "0"}>
                 <${RowLabel}
                     label="Remote Control"
                     isOwn=${rcOwn}
-                    unsaved=${ag.supportsRemoteControl && touched(draft, ag.keys.remoteControl)}
-                    fallback=${rcParam ? fallbackText(rcParam, rcEff.below, ag, catalog, codex) : ""}
+                    unsaved=${ag.supportsRemoteControl && touched(draft, rcKey)}
+                    fallback=${rcParam ? fallbackText(rcParam, rcEff.below, ag, catalog, models) : ""}
                     sourceLayer=${rcEff ? rcEff.layer : ""}
                     sourceName=${groupName}
                     place=${place}
-                    onReset=${ag.supportsRemoteControl ? () => onSet(ag.keys.remoteControl, null) : null}
+                    onReset=${ag.supportsRemoteControl ? () => onSet(rcKey, null) : null}
                 />
                 <div class="pzrowright">
                     ${rcOff
                         ? html`<span class="pzreason" title=${rcOff}>${rcOff}</span>`
                         : html`<${Toggle} checked=${rcVal} isOwn=${rcOwn} label="Remote Control"
-                                          onToggle=${() => toggleBool(ag.keys.remoteControl, rcVal, rcOwn, rcEff.below)} />`}
+                                          onToggle=${() => toggleBool(rcKey, rcVal, rcOwn, rcEff.below)} />`}
                 </div>
-                ${ag.supportsRemoteControl && noteOf(ag.keys.remoteControl) && html`
-                    <span class="pzhelp pznote pzrowfoot">${noteOf(ag.keys.remoteControl)}</span>
+                ${ag.supportsRemoteControl && noteOf(rcKey) && html`
+                    <span class="pzhelp pznote pzrowfoot">${noteOf(rcKey)}</span>
                 `}
             </div>
 
@@ -667,9 +672,12 @@ export function SessionLife({ place, schema, draft, owner, effective, below, tab
     const effOf = (key) => ({ ...valueOf(effective, key), below: valueOf(below, key) });
     const noteOf = (key) => (followersOf && touched(draft, key) ? followersOf(key) : "");
     const ag = agentDescriptor("claude");
+    const tabAgent = agentDescriptor(tab);
 
-    // Codex in a terminal cannot be auto-restarted by the panel.
-    const hideAutoRestart = tab === "codex" && valueOf(effective, "codexTransport").value === "tmux";
+    // Only Claude supports context-cap auto-restart in terminal mode; Codex and
+    // Gemini in tmux cannot be auto-restarted by the panel.
+    const hideAutoRestart = !tabAgent.terminalAutoRestart
+        && whereStop(tabAgent, valueOf(effective, tabAgent.keys.transport).value) === "terminal";
 
     // Context cap presets: 50/60/70/80/90 plus any off-preset numeric value in the map.
     const capParam = paramOf(schema, "contextCap");

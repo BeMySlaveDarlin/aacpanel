@@ -3,6 +3,7 @@
 // only what changed, and putting a value back to what is stored takes it out
 // of the draft. A launch key set to null removes the place's own value; a
 // binding set to 0 removes the place's own account binding.
+import { agentDescriptor, whereStop } from "./agents.js";
 
 const EMPTY = {};
 
@@ -240,20 +241,20 @@ export function liveOf(param, transport) {
     return live[transport || "tmux"] || "";
 }
 
+function liveTransportOf(agentId, effective) {
+    const ag = agentDescriptor(agentId || "claude");
+    return whereStop(ag, valueOf(effective, ag.keys.transport).value) === "terminal" ? "tmux" : "stream";
+}
+
 // saveWhen summarizes once for the Save bar when the drafted changes take
 // effect, replacing per-row timing badges.
 export function saveWhen(draft, params, effective) {
-    const claudeTransport = valueOf(effective, "transport").value || "tmux";
-    const codexTransport = valueOf(effective, "codexTransport").value || "daemon";
     let hasLive = false;
     let hasNext = false;
     for (const key of Object.keys(draft.launch || EMPTY)) {
         const param = (params || []).find((p) => p.key === key);
         if (!param) continue;
-        const transport = param.agent === "codex"
-            ? (codexTransport === "tmux" ? "tmux" : "stream")
-            : claudeTransport;
-        const timing = liveOf(param, transport);
+        const timing = liveOf(param, liveTransportOf(param.agent, effective));
         if (timing === "now") hasLive = true;
         else hasNext = true;
     }

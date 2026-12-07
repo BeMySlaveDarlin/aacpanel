@@ -14,6 +14,7 @@ import { h, render } from "preact";
 import { useState } from "preact/hooks";
 import { html } from "/src/html.js";
 import { ProjectSettings } from "/src/screens/profiles/settings.js";
+import { offers } from "/src/screens/profiles/apply.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { quiet } from "/check/fixtures/quiet.js";
@@ -47,6 +48,11 @@ const contourEff = [
     { key: "codexModel", value: null, layer: "claude" },
     { key: "codexEffort", value: null, layer: "claude" },
     { key: "codexPermissionMode", value: null, layer: "claude" },
+    { key: "agyTransport", value: null, layer: "claude" },
+    { key: "agyModel", value: null, layer: "claude" },
+    { key: "agyEffort", value: null, layer: "claude" },
+    { key: "agyPermissionMode", value: null, layer: "claude" },
+    { key: "agyRemoteControl", value: null, layer: "claude" },
 ];
 
 // Group home overrides contextCap to off-preset 75% in the default test so we
@@ -98,15 +104,30 @@ const transfers = [];
 let refuseTransfer = true;
 const destination = { id: 8, name: "work", groups: [{ id: 9, name: "services", projects: [] }] };
 let codexAsks = 0;
+let agyAsks = 0;
+let schemaParams = [];
 window.fetch = async (url, init) => {
     const u = String(url);
-    if (u === "/api/profiles/schema") return real(u);
+    if (u === "/api/profiles/schema") {
+        const res = await real(u);
+        const clone = res.clone();
+        clone.json().then((d) => { schemaParams = d.params || []; }).catch(() => {});
+        return res;
+    }
     if (u === "/api/exec") return json({ available: true, kinds: ["project.move"] });
     if (u === "/api/codex/models") {
         codexAsks += 1;
         return json({ state: "ok", models: [
             { model: "gpt-5.5-codex", name: "GPT-5.5 Codex", efforts: ["low", "medium", "high", "xhigh"], effort: "medium" },
             { model: "gpt-5.5", name: "GPT-5.5", efforts: ["low", "high"], effort: "low" },
+        ] });
+    }
+    if (u === "/api/agy/models") {
+        agyAsks += 1;
+        return json({ state: "ok", models: [
+            { model: "gemini-4-pro", name: "Gemini 4 Pro", efforts: ["low", "medium", "high", "xhigh"], effort: "medium" },
+            { model: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "high"], effort: "low" },
+            { model: "gemini-pro-orchestrator", name: "Orchestrator", efforts: [], effort: "" },
         ] });
     }
     if (u === "/api/projects/4/preview") {
@@ -223,6 +244,7 @@ window.done = codexMode ? (async () => {
     const out = {};
     await until(() => all(".pzrow").length > 0 && tab("Codex"));
     out.tabs = all(".pztab").map(text);
+    out.rosterAgents = all(".pzrcard").map((c) => c.dataset.agent || "");
     out.openAtStart = openTab();
     out.rows = names();
     out.roster = all(".pzrcard").map(text);
@@ -297,6 +319,78 @@ window.done = codexMode ? (async () => {
     await quiet();
     out.applyNow = all(".pzapply .pzopt").map(text);
     out.applyLater = all(".pzapply .pzhelp").map(text);
+
+    // Gemini tab on project: /api/agy/models stays quiet across Codex and Claude
+    // tabs, loads on Gemini tab open, offers efforts by model with strike/warning,
+    // gates RC to terminal mode, hides Auto restart in tmux, and saves agy* keys.
+    out.agyAsksBefore = agyAsks;
+    tab("Gemini").click();
+    await until(() => agyAsks > 0 && row("Remote Control").querySelector(".pzreason"));
+    out.agyAsksAfter = agyAsks;
+    out.agyRows = names();
+    out.agyRcPanelReason = text(row("Remote Control").querySelector(".pzreason"));
+    out.agyProcessReason = text(row("Process & env").querySelector(".pzreason"));
+
+    const pickAgyModel = async (name) => {
+        row("Model").querySelector(".pzpick").click();
+        const s = await until(() => document.querySelector(".sheet.on .pzlist"));
+        await until(() => s.querySelectorAll(".pzline").length > 1);
+        const list = all(".pzlinename", s).map(text);
+        const said = text(document.querySelector(".sheet.on .pzsheet > .pzhelp"));
+        all(".pzline", s).find((b) => text(b.querySelector(".pzlinename")) === name).click();
+        await quiet();
+        document.querySelector(".sheet.on .sheetclose").click();
+        await until(() => !document.querySelector(".sheet.on"));
+        return { list, said };
+    };
+
+    const firstPick = await pickAgyModel("Gemini 4 Pro");
+    out.agyModels = firstPick.list;
+    out.agyModelsSaid = firstPick.said;
+    button("Extra", row("Effort")).click();
+    await quiet();
+
+    // Switching to Gemini 4 Neon narrows Effort to Low|High and flags xhigh.
+    await pickAgyModel("Gemini 4 Neon");
+    await until(() => all(".pzstep", row("Effort")).length === 2);
+    out.agyNeonEfforts = all(".pzstep", row("Effort")).map(text);
+    out.agyNeonStrike = text(row("Effort").querySelector(".pzhelp.warn"));
+
+    // Switching to Orchestrator (efforts: []) strikes every effort stop.
+    await pickAgyModel("Orchestrator");
+    await until(() => all(".pzstep[data-struck='1']", row("Effort")).length === 4);
+    out.agyOrchStruck = all(".pzstep[data-struck='1']", row("Effort")).map(text);
+
+    // Pick Gemini 4 Neon + High + Accept edits (Applies live), then In terminal + RC.
+    await pickAgyModel("Gemini 4 Neon");
+    await until(() => all(".pzstep", row("Effort")).length === 2);
+    button("High", row("Effort")).click();
+    button("Accept edits", row("Permissions")).click();
+    await quiet();
+    out.agyLiveWhen = text(bar().querySelector(".pzsavewhen"));
+
+    button("In terminal", row("Where it lives")).click();
+    await until(() => row("Remote Control").querySelector(".pzsw"));
+    out.agyTmuxRows = names();
+    row("Remote Control").querySelector(".pzsw").click();
+    await quiet();
+    bar().querySelector(".btn.primary").click();
+    await until(() => patches.at(-1)?.launchSet?.agyModel === "gemini-4-neon" && !bar());
+    out.agyPatch = patches.at(-1);
+
+    // Direct apply.js offers() checks for Gemini (stream & tmux), Claude and Codex.
+    const agyEff = effectiveOf({
+        model: "opus", codexModel: "gpt-5.5",
+        agyModel: "gemini-4-neon", agyEffort: "high", agyPermissionMode: "acceptEdits",
+        agyTransport: "tmux", agyRemoteControl: true, contextCap: 90,
+    });
+    const mixedKeys = ["model", "codexModel", "agyModel", "agyEffort", "agyPermissionMode", "agyTransport", "agyRemoteControl", "contextCap"];
+    out.agyStreamOffers = offers(mixedKeys, agyEff, schemaParams, { session: "gem-1", agent: "agy", transport: "stream" });
+    out.agyTmuxToPanel = offers(["agyTransport"], effectiveOf({ agyTransport: "stream" }), schemaParams, { session: "gem-2", agent: "agy", transport: "tmux" });
+    out.agyTmuxUnsetToPanel = offers(["agyTransport"], effectiveOf({}), schemaParams, { session: "gem-2", agent: "agy", transport: "tmux" });
+    const agyOnlyKeys = ["agyModel", "agyEffort", "agyPermissionMode", "agyTransport", "agyRemoteControl"];
+    out.claudeIgnoresAgy = offers(agyOnlyKeys, agyEff, schemaParams, { session: "helios", agent: "claude", transport: "stream" });
+    out.codexIgnoresAgy = offers(agyOnlyKeys, agyEff, schemaParams, { session: "codex-1", agent: "codex", transport: "stream" });
     return out;
 })() : mode === "haiku" ? (async () => {
     await until(() => all(".pzrow").length > 0 && row("Effort"));

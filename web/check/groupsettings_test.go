@@ -2,6 +2,7 @@ package check
 
 import (
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,32 +14,39 @@ import (
 // guard, drag reorder, move-all and project overlay.
 func TestTheGroupPageIsALaunchLevel(t *testing.T) {
 	var got struct {
-		Tabs         []string       `json:"tabs"`
-		HasSetForAll bool           `json:"hasSetForAll"`
-		Rows         []string       `json:"rows"`
-		Nearby       []string       `json:"nearby"`
-		Danger       string         `json:"danger"`
-		Blocked      string         `json:"blocked"`
-		BackClears   bool           `json:"backClears"`
-		Previews     int            `json:"previews"`
-		CustomCount  string         `json:"customCount"`
-		Order        []string       `json:"order"`
-		Saved        []string       `json:"saved"`
-		SheetOnSave  bool           `json:"sheetOnSave"`
-		ResetSent    map[string]any `json:"resetSent"`
-		AddSheet     string         `json:"addSheet"`
-		Add          map[string]any `json:"add"`
-		Hide         map[string]any `json:"hide"`
-		MoveSheet    string         `json:"moveSheet"`
-		Move         map[string]any `json:"move"`
-		ProjectOver  string         `json:"projectOver"`
-		BackToShelf  bool           `json:"backToShelf"`
-		Closed       int            `json:"closed"`
+		Tabs             []string       `json:"tabs"`
+		RosterAgents     []string       `json:"rosterAgents"`
+		HasSetForAll     bool           `json:"hasSetForAll"`
+		Rows             []string       `json:"rows"`
+		Nearby           []string       `json:"nearby"`
+		Danger           string         `json:"danger"`
+		Blocked          string         `json:"blocked"`
+		BackClears       bool           `json:"backClears"`
+		Previews         int            `json:"previews"`
+		CustomCount      string         `json:"customCount"`
+		Order            []string       `json:"order"`
+		Saved            []string       `json:"saved"`
+		SheetOnSave      bool           `json:"sheetOnSave"`
+		ResetSent        map[string]any `json:"resetSent"`
+		AddSheet         string         `json:"addSheet"`
+		Add              map[string]any `json:"add"`
+		Hide             map[string]any `json:"hide"`
+		MoveSheet        string         `json:"moveSheet"`
+		Move             map[string]any `json:"move"`
+		ProjectOver      string         `json:"projectOver"`
+		BackToShelf      bool           `json:"backToShelf"`
+		Closed           int            `json:"closed"`
+		AgyAsksBefore    int            `json:"agyAsksBefore"`
+		AgyAsksAfter     int            `json:"agyAsksAfter"`
+		AgyRcPanelReason string         `json:"agyRcPanelReason"`
+		AgyModels        []string       `json:"agyModels"`
+		AgyEfforts       []string       `json:"agyEfforts"`
+		AgySaved         map[string]any `json:"agySaved"`
 	}
 	runFixtureServing(t, "groupsettings.html", phoneScreen, phonePointer, schemaAnswer(map[string]any{}), &got)
 
-	if strings.Join(got.Tabs, "|") != "Claude|Codex" {
-		t.Errorf("group tabs = %v, want Claude|Codex", got.Tabs)
+	if strings.Join(got.Tabs, "|") != "Claude|Codex|Gemini" || strings.Join(got.RosterAgents, "|") != "claude|codex|agy" {
+		t.Errorf("group tabs = %v roster = %v, want Claude|Codex|Gemini", got.Tabs, got.RosterAgents)
 	}
 	if got.HasSetForAll {
 		t.Error("group page still shows Set for all button")
@@ -88,6 +96,19 @@ func TestTheGroupPageIsALaunchLevel(t *testing.T) {
 	}
 	if got.ProjectOver != "alpha" || !got.BackToShelf || got.Closed != 0 {
 		t.Errorf("project over group read %q, back=%v, closed=%d", got.ProjectOver, got.BackToShelf, got.Closed)
+	}
+	if got.AgyAsksBefore != 0 || got.AgyAsksAfter != 1 || got.AgyRcPanelReason != "Terminal mode only" {
+		t.Errorf("group Gemini: asks=%d->%d rcReason=%q", got.AgyAsksBefore, got.AgyAsksAfter, got.AgyRcPanelReason)
+	}
+	if strings.Join(got.AgyModels, "|") != "Gemini 4 Pro|Gemini 4 Neon|Leave it to Gemini" || strings.Join(got.AgyEfforts, "|") != "Low|High" {
+		t.Errorf("group Gemini models=%v efforts=%v", got.AgyModels, got.AgyEfforts)
+	}
+	wantAgy := map[string]any{"launchSet": map[string]any{
+		"agyModel": "gemini-4-neon", "agyEffort": "high", "agyPermissionMode": "plan",
+		"agyTransport": "tmux", "agyRemoteControl": true,
+	}}
+	if !reflect.DeepEqual(got.AgySaved, wantAgy) {
+		t.Errorf("group Gemini save sent %v, want %v", got.AgySaved, wantAgy)
 	}
 }
 

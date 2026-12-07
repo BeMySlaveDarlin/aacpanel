@@ -34,6 +34,9 @@ const base = [
     ["env", null, "claude"], ["args", null, "claude"],
     ["codexTransport", null, "claude"], ["codexModel", null, "claude"],
     ["codexEffort", null, "claude"], ["codexPermissionMode", null, "claude"],
+    ["agyTransport", null, "claude"], ["agyModel", null, "claude"],
+    ["agyEffort", null, "claude"], ["agyPermissionMode", null, "claude"],
+    ["agyRemoteControl", null, "claude"],
 ].map(([key, value, layer]) => ({ key, value, layer }));
 const effectiveOf = (launch, layer = "project", parent = base) => parent.map((v) => (v.key in launch ? { key: v.key, value: launch[v.key], layer } : v));
 const project = (id, name, launch) => ({
@@ -64,10 +67,18 @@ const disk = { state: "ok", roots: ["/srv/proj"], dirs: [
 
 const sent = [];
 const previews = [];
+let agyAsks = 0;
 window.fetch = async (url, init) => {
     const u = String(url);
     const method = (init && init.method) || "GET";
     if (u === "/api/profiles/schema") return real(u);
+    if (u === "/api/agy/models") {
+        agyAsks += 1;
+        return json({ state: "ok", models: [
+            { model: "gemini-4-pro", name: "Gemini 4 Pro", efforts: ["low", "medium", "high", "xhigh"], effort: "medium" },
+            { model: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "high"], effort: "low" },
+        ] });
+    }
     const body = init && init.body ? JSON.parse(init.body) : null;
     if (u === "/api/groups/3/preview") {
         previews.push(body);
@@ -153,6 +164,7 @@ window.done = mode === "free" ? (async () => {
     const out = {};
     await until(() => all(".pzgroupname").length > 0 && row("effort"));
     out.tabs = all(".pztab").filter(visible).map(text);
+    out.rosterAgents = all(".pzrcard").filter(visible).map((c) => c.dataset.agent || "");
     out.hasSetForAll = all("button").some((b) => text(b).includes("Set for all"));
     out.rows = all(".pzgroup").map((r) => `${text(r.querySelector(".pzgroupname"))}:${text(r.querySelector(".pzitemcustom"))}`);
     out.nearby = all(".pznearpath").map(text);
@@ -198,6 +210,39 @@ window.done = mode === "free" ? (async () => {
     button("Save", bar()).click();
     await until(() => sent.length >= 1 && !bar());
     out.resetSent = sent.shift().body;
+
+    // Gemini tab on group: /api/agy/models stays quiet until opened, RC says
+    // Terminal mode only while In panel, and Save writes agy* keys.
+    out.agyAsksBefore = agyAsks;
+    button("Gemini").click();
+    await until(() => agyAsks > 0 && row("agyRemoteControl")?.querySelector(".pzreason"));
+    out.agyAsksAfter = agyAsks;
+    out.agyRcPanelReason = text(row("agyRemoteControl").querySelector(".pzreason"));
+    row("agyModel").querySelector(".pzpick").click();
+    const agySheet = await until(() => document.querySelector(".sheet.on .pzlist"));
+    await until(() => agySheet.querySelectorAll(".pzline").length > 1);
+    out.agyModels = all(".pzlinename", agySheet).map(text);
+    all(".pzline", agySheet).find((b) => text(b.querySelector(".pzlinename")) === "Gemini 4 Neon").click();
+    await until(() => bar());
+    document.querySelector(".sheet.on .sheetclose").click();
+    await until(() => !sheet());
+    await until(() => all(".pzstep", row("agyEffort")).length === 2);
+    out.agyEfforts = all(".pzstep", row("agyEffort")).map(text);
+    button("High", row("agyEffort")).click();
+    button("Plan", row("agyPermissionMode")).click();
+    button("In terminal", row("agyTransport")).click();
+    await until(() => row("agyRemoteControl").querySelector(".pzsw"));
+    row("agyRemoteControl").querySelector(".pzsw").click();
+    await quiet();
+    button("Save", bar()).click();
+    await until(() => sent.some((s) => s.method === "PATCH" && s.body.launchSet?.agyModel === "gemini-4-neon") && !bar());
+    out.agySaved = sent.shift().body;
+    // Clear group agy overrides so nearby/move checks run on clean state.
+    document.querySelector(".pzresetall").click();
+    await until(() => bar());
+    button("Save", bar()).click();
+    await until(() => sent.length >= 1 && !bar());
+    sent.shift();
 
     // Nearby directories: Add & Hide.
     button("Add", document.querySelector(".pznear")).click();

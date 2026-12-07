@@ -18,7 +18,7 @@ import {
 import { ModelPopover, ModelSheet, Segmented, traitOf } from "./controls.js";
 import { paramOf, useSchema } from "./schema.js";
 import { marks } from "./disk.js";
-import { effortOffer, pickList, useCodexModels } from "./codex.js";
+import { effortOffer, pickList, useAgentModels } from "./codex.js";
 import {
     AgentSettingsCard, AgentTabs, Bar, DragRows, HeaderSubline, Layer, LeaveSheet, SessionLife, WhoWorksHere,
     launchAsk, modelHolds, problemOf, useAgentTab, useDraft, usePreview,
@@ -77,7 +77,7 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
     const below = contour.effective || [];
     const effectiveNow = (preview && preview.effective) || overlay(group.effective, draft, below, "group");
     const [tab, setTab] = useAgentTab(valueOf(effectiveNow, "agent").value || "claude", group.id);
-    const codex = useCodexModels(tab === "codex");
+    const models = useAgentModels(tab);
 
     const projects = group.projects || [];
     const baseOrder = projects.map((p) => p.id);
@@ -198,7 +198,7 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
         mine: own(draft, group, key),
         catalog,
         contour: contour.name,
-        ...pickList(key, codex),
+        ...pickList(key, models),
         onPick: (value) => set(key, value),
         onClose: () => setPicking(""),
         bar: bar(),
@@ -208,7 +208,7 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
     const bar = () => html`<${Bar} changes=${changes} when=${when} problem=${problem} busy=${busy}
         onSave=${save} onDiscard=${() => { setConflict(""); setDraft(emptyDraft()); }} onExit=${runExit} />`;
 
-    const offer = effortOffer(codex, effective);
+    const offer = effortOffer(tab, models, effective);
     const found = nearby(disk, projects);
     const others = (contour.groups || []).filter((g) => g.id !== group.id);
 
@@ -226,7 +226,7 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
                 effective=${effective}
                 below=${below}
                 catalog=${catalog}
-                codex=${codex}
+                models=${models}
                 accountsOn=${accountsOn}
                 onDefault=${(id) => set("agent", id)}
                 onResetDefault=${() => set("agent", null)}
@@ -245,7 +245,7 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
                     effective=${effective}
                     below=${below}
                     catalog=${catalog}
-                    codex=${codex}
+                    models=${models}
                     trait=${trait}
                     model=${model}
                     strikes=${strikes}
