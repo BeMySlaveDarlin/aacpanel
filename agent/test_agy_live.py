@@ -213,7 +213,7 @@ class HeldSessions(AgyLiveBase):
         self.assertEqual((row["tokens"], row["limit"], row["pct"], row["limitKnown"]),
                          (104_858, 1_048_576, 10.0, True))
         self.assertEqual(row["lastTurnAt"], "2026-10-10T12:00:00Z")
-        self.assertEqual(row["title"], "Gemini helper")
+        self.assertNotIn("title", row, "the title agy made up is not the session's name")
         self.assertEqual(row["parent"], {"session": "lead"})
         self.assertEqual(row["version"], "1.5.25")
         self.assertEqual(row["queued"], 2)

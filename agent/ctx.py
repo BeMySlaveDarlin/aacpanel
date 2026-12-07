@@ -1210,8 +1210,8 @@ def agy_row(data, waits=None):
         row["parent"] = {"session": parent}
     if isinstance(data.get("mode"), str) and data["mode"]:
         row["mode"] = data["mode"]
-    if isinstance(data.get("title"), str) and data["title"]:
-        row["title"] = data["title"]
+    # The holder's title is the one agy makes up from the first prompt, not a
+    # name: the session reads by the name the panel gave it, as a claude one does.
     if isinstance(data.get("agentVersion"), str) and data["agentVersion"]:
         row["version"] = data["agentVersion"]
     if isinstance(data.get("compacting"), str) and data["compacting"]:
