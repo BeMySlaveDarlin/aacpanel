@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"aacpanel/internal/action"
@@ -371,90 +372,132 @@ func isSuperseded(conv string) bool {
 	return err == nil
 }
 
-// stopByConversation handles SessionClose and SessionKill naming a specific
-// conversation id across all agents, including superseded conversion sources
-// that name-based lookups skip in favor of their replacement.
-func (e *Executor) stopByConversation(ctx context.Context, req action.Request) (string, bool, error) {
+// stopByConversation handles every SessionClose and SessionKill that names a
+// conversation id across all agents (codex thread, agy stream, agy tmux, and
+// Claude stream, frozen/sleeping stream, tmux and bg). It never falls back to a
+// lookup by name: a lookup error is returned, and a conversation live nowhere
+// succeeds as already stopped without touching any same-name session.
+func (e *Executor) stopByConversation(ctx context.Context, req action.Request) (string, error) {
 	conv := req.Conversation
 	if e.codex != nil {
 		if th, ok := e.codex.Thread(conv); ok {
 			if req.Target != "" && req.Target != th.Name &&
 				!slices.ContainsFunc(e.codex.Find(req.Target), func(t codex.Thread) bool { return t.ID == th.ID }) {
-				return "", true, fmt.Errorf("conversation %s runs in session %s, not %s", conv, th.Name, req.Target)
+				return "", fmt.Errorf("conversation %s runs in session %s, not %s", conv, th.Name, req.Target)
 			}
 			if req.Kind == action.SessionKill && !isSuperseded(th.ID) {
-				return "", true, codexRefusal(th.Name)
+				return "", codexRefusal(th.Name)
 			}
 			if req.Sleeping {
-				return "", true, fmt.Errorf("Codex threads do not sleep")
+				return "", fmt.Errorf("Codex threads do not sleep")
 			}
-			detail, err := e.codexClose(ctx, th)
-			return detail, true, err
+			return e.codexClose(ctx, th)
 		}
 	}
-	for _, sum := range agy.List() {
-		if sum.SessionID != conv {
-			continue
-		}
+	if _, err := os.ReadDir(stream.Dir()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("reading stream state directory: %w", err)
+	}
+	if sum, ok := agy.ByConversation(conv); ok {
 		if req.Target != "" && req.Target != sum.Name {
-			return "", true, fmt.Errorf("conversation %s runs in session %s, not %s", conv, sum.Name, req.Target)
+			return "", fmt.Errorf("conversation %s runs in session %s, not %s", conv, sum.Name, req.Target)
 		}
 		if req.Kind == action.SessionKill {
-			detail, err := e.agyKill(ctx, sum)
-			return detail, true, err
+			return e.agyKill(ctx, sum)
 		}
-		detail, err := e.agyClose(ctx, sum, conv, req.Sleeping, req.Caller)
-		return detail, true, err
+		return e.agyClose(ctx, sum, conv, req.Sleeping, req.Caller)
 	}
-	for _, ts := range allAgyTmuxSessions() {
+	tmuxSessions, err := readAgyTmuxSessions()
+	if err != nil {
+		return "", err
+	}
+	for _, ts := range tmuxSessions {
 		if ts.SessionID != conv {
 			continue
 		}
 		if req.Target != "" && req.Target != ts.Name {
-			return "", true, fmt.Errorf("conversation %s runs in session %s, not %s", conv, ts.Name, req.Target)
+			return "", fmt.Errorf("conversation %s runs in session %s, not %s", conv, ts.Name, req.Target)
 		}
 		if req.Kind == action.SessionKill {
-			detail, err := e.killAgyTmux(ctx, ts)
-			return detail, true, err
+			return e.killAgyTmux(ctx, ts)
 		}
-		detail, err := e.agyTmuxClose(ctx, ts, conv, req.Sleeping)
-		return detail, true, err
+		return e.agyTmuxClose(ctx, ts, conv, req.Sleeping)
 	}
-	if sessions, err := allLiveSessions(); err == nil {
-		for _, s := range sessions {
-			if s.SessionID != conv {
-				continue
-			}
-			if s.Kind == "bg" {
-				return "", true, backgroundReadOnly(s.Name)
-			}
-			if req.Target != "" && req.Target != s.Name {
-				return "", true, fmt.Errorf("conversation %s runs in session %s, not %s", conv, s.Name, req.Target)
-			}
-			proc, err := lookupAgentPID(s.PID, s.Name)
-			if err != nil {
-				return "", true, err
-			}
-			if req.Kind == action.SessionKill {
-				if proc.Home && !isSuperseded(s.SessionID) {
-					return "", true, fmt.Errorf(
-						"session %s runs in the home directory — it is the host's main session, and it is not closed from here",
-						proc.Session)
-				}
-				if onStream(s) && streamFrozen(s) {
-					_, _ = e.sessionSleep(ctx, s.Name, s.SessionID, false)
-				}
-				detail, err := e.killAgentProc(ctx, proc)
-				if err == nil {
-					clearSuperseded(s.SessionID)
-				}
-				return detail, true, err
-			}
-			detail, err := e.sessionCloseLive(ctx, s, proc, conv, req.Sleeping)
-			return detail, true, err
+	sessions, err := allLiveSessions()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	for _, s := range sessions {
+		if s.SessionID != conv {
+			continue
+		}
+		return e.stopLiveClaude(ctx, req, s)
+	}
+	// A Claude stream or tmux process started with --session-id may already be
+	// running (or held) before its sessions/<pid>.json file appears.
+	pids, err := claudePIDs()
+	if err != nil {
+		return "", err
+	}
+	for _, pid := range pids {
+		args, aerr := procArgs(pid)
+		if aerr != nil || stream.OneShot(pid, args) {
+			continue
+		}
+		sum, held := stream.Held(conv, pid)
+		if !held && claudeSessionIDArg(args) != conv {
+			continue
+		}
+		name, _ := sessionName(pid)
+		if name == "" && held {
+			name = sum.Name
+		}
+		if name == "" {
+			name = req.Target
+		}
+		return e.stopLiveClaude(ctx, req, liveSession{PID: pid, Name: name, SessionID: conv})
+	}
+	return fmt.Sprintf("conversation %s is not running", conv), nil
+}
+
+func (e *Executor) stopLiveClaude(ctx context.Context, req action.Request, s liveSession) (string, error) {
+	if s.Kind == "bg" {
+		return "", backgroundReadOnly(s.Name)
+	}
+	if req.Target != "" && req.Target != s.Name {
+		return "", fmt.Errorf("conversation %s runs in session %s, not %s", req.Conversation, s.Name, req.Target)
+	}
+	proc, err := lookupAgentPID(s.PID, s.Name)
+	if err != nil {
+		return "", err
+	}
+	if req.Kind == action.SessionKill {
+		if proc.Home && !isSuperseded(s.SessionID) {
+			return "", fmt.Errorf(
+				"session %s runs in the home directory — it is the host's main session, and it is not closed from here",
+				proc.Session)
+		}
+		if onStream(s) && streamFrozen(s) {
+			_, _ = e.sessionSleepLive(ctx, s, s.SessionID, false)
+		}
+		detail, err := e.killAgentProc(ctx, proc)
+		if err == nil {
+			clearSuperseded(s.SessionID)
+		}
+		return detail, err
+	}
+	return e.sessionCloseLive(ctx, s, proc, req.Conversation, req.Sleeping)
+}
+
+func claudeSessionIDArg(args []string) string {
+	for i, a := range args {
+		if a == "--session-id" && i+1 < len(args) {
+			return args[i+1]
+		}
+		if v, ok := strings.CutPrefix(a, "--session-id="); ok {
+			return v
 		}
 	}
-	return "", false, nil
+	return ""
 }
 
 func forceLaunchTransport(raw json.RawMessage, transport string) (json.RawMessage, error) {
@@ -617,7 +660,7 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 		},
 		killFunc: func(ctx context.Context) (string, error) {
 			if onStream(s) && streamFrozen(s) {
-				_, _ = e.sessionSleep(ctx, s.Name, s.SessionID, false)
+				_, _ = e.sessionSleepLive(ctx, s, s.SessionID, false)
 			}
 			return e.killAgentProc(ctx, proc)
 		},

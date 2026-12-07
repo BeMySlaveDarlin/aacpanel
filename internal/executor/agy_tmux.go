@@ -65,9 +65,17 @@ func (s agyTmux) place() mcp.Place {
 // ------------------------------------------------------------ discovery
 
 func allAgyTmuxSessions() []agyTmux {
-	entries, err := os.ReadDir(procDir())
+	out, err := readAgyTmuxSessions()
 	if err != nil {
 		return nil
+	}
+	return out
+}
+
+func readAgyTmuxSessions() ([]agyTmux, error) {
+	entries, err := os.ReadDir(procDir())
+	if err != nil {
+		return nil, fmt.Errorf("reading /proc: %w", err)
 	}
 	var out []agyTmux
 	for _, entry := range entries {
@@ -80,7 +88,7 @@ func allAgyTmuxSessions() []agyTmux {
 		}
 	}
 	slices.SortFunc(out, func(a, b agyTmux) int { return a.PID - b.PID })
-	return out
+	return out, nil
 }
 
 func readAgyTmuxProc(pid int) (agyTmux, bool) {

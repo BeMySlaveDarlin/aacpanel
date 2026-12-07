@@ -84,6 +84,10 @@ func sessionTarget(k action.Kind) bool {
 // stay reachable by it. Titles alone that several sessions share are refused,
 // across agents as well as across codex homes.
 func (e *Executor) codexSession(target string) (*codex.Thread, error) {
+	return e.codexSessionFor(target, false)
+}
+
+func (e *Executor) codexSessionFor(target string, stop bool) (*codex.Thread, error) {
 	found := e.codex.Find(target)
 	if len(found) == 0 {
 		return nil, nil
@@ -96,21 +100,27 @@ func (e *Executor) codexSession(target string) (*codex.Thread, error) {
 		return nil, err
 	}
 	gemini := agy.ByName(target)
-	if len(found)+len(claude)+len(gemini) > 1 {
+	tmuxAgy := agyTmuxByName(target)
+	// Superseded filtering applies only to routing actions (send, letter and the
+	// like). Close and kill by name preserve exact-name precedence over a codex
+	// title match so stopping an old Claude or Gemini row never jumps to its
+	// codex replacement.
+	if !stop && len(found)+len(claude)+len(gemini)+len(tmuxAgy) > 1 {
 		nonSupCodex := slices.DeleteFunc(slices.Clone(found), func(th codex.Thread) bool { return isSuperseded(th.ID) })
 		nonSupClaude := slices.DeleteFunc(slices.Clone(claude), func(s liveSession) bool { return isSuperseded(s.SessionID) })
 		nonSupAgy := slices.DeleteFunc(slices.Clone(gemini), func(sum agy.Summary) bool { return isSuperseded(sum.SessionID) })
-		if len(nonSupCodex)+len(nonSupClaude)+len(nonSupAgy) > 0 {
-			found, claude, gemini = nonSupCodex, nonSupClaude, nonSupAgy
+		nonSupTmux := slices.DeleteFunc(slices.Clone(tmuxAgy), func(ts agyTmux) bool { return isSuperseded(ts.SessionID) })
+		if len(nonSupCodex)+len(nonSupClaude)+len(nonSupAgy)+len(nonSupTmux) > 0 {
+			found, claude, gemini, tmuxAgy = nonSupCodex, nonSupClaude, nonSupAgy, nonSupTmux
 			if len(found) == 0 {
 				return nil, nil
 			}
 		}
 	}
-	if found[0].Name != target && (len(claude) > 0 || len(gemini) > 0) {
+	if found[0].Name != target && (len(claude) > 0 || len(gemini) > 0 || len(tmuxAgy) > 0) {
 		return nil, nil
 	}
-	if len(found)+len(claude)+len(gemini) > 1 {
+	if len(found)+len(claude)+len(gemini)+len(tmuxAgy) > 1 {
 		var names []string
 		for _, th := range found {
 			names = append(names, fmt.Sprintf("%s (Codex, %s, %s)", th.Name, th.ID, th.Link.Home()))
@@ -120,6 +130,9 @@ func (e *Executor) codexSession(target string) (*codex.Thread, error) {
 		}
 		for _, sum := range gemini {
 			names = append(names, fmt.Sprintf("%s (Gemini, pid %d)", sum.Name, sum.PID))
+		}
+		for _, ts := range tmuxAgy {
+			names = append(names, fmt.Sprintf("%s (Gemini tmux, pid %d)", ts.Name, ts.PID))
 		}
 		slices.Sort(names)
 		return nil, fmt.Errorf("%w: sessions named %s: %s — it is unclear which one to take", action.ErrSessionAmbiguous,

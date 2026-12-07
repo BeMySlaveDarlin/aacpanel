@@ -127,7 +127,7 @@ func (e *Executor) sessionCloseLive(ctx context.Context, s liveSession, p agentP
 func (e *Executor) closeClaudeSession(ctx context.Context, s liveSession, proc agentProc, gentle bool) (string, error) {
 	if onStream(s) {
 		if streamFrozen(s) {
-			if _, err := e.sessionSleep(ctx, s.Name, s.SessionID, false); err != nil {
+			if _, err := e.sessionSleepLive(ctx, s, s.SessionID, false); err != nil {
 				return "", err
 			}
 		}

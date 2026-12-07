@@ -188,6 +188,10 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		detail, _, err := e.agyResume(ctx, req)
 		return detail, err
 	}
+	if (req.Kind == action.SessionClose || req.Kind == action.SessionKill) && req.Conversation != "" &&
+		!(req.Kind == action.SessionClose && req.Agent == action.ResumeAgy) {
+		return e.stopByConversation(ctx, req)
+	}
 	if sessionTarget(req.Kind) && req.Kind != action.SessionBGAttach && req.Kind != action.SessionBGStop && req.Kind != action.SessionBGAdopt {
 		if found, _, err := liveSessionsByName(req.Target); err == nil {
 			for _, s := range found {
@@ -201,14 +205,9 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		detail, _, _, err := e.Convert(ctx, req)
 		return detail, err
 	}
-	if (req.Kind == action.SessionClose || req.Kind == action.SessionKill) && req.Conversation != "" &&
-		!(req.Kind == action.SessionClose && req.Agent == action.ResumeAgy) {
-		if detail, handled, err := e.stopByConversation(ctx, req); handled {
-			return detail, err
-		}
-	}
 	if sessionTarget(req.Kind) && !(req.Kind == action.SessionClose && req.Agent == action.ResumeAgy) {
-		th, err := e.codexSession(req.Target)
+		stop := req.Kind == action.SessionClose || req.Kind == action.SessionKill
+		th, err := e.codexSessionFor(req.Target, stop)
 		if err != nil {
 			return "", err
 		}

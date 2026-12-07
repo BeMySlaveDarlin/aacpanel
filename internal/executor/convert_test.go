@@ -1468,6 +1468,344 @@ func TestConvertCloseEscalationAndSupersededRouting(t *testing.T) {
 	})
 }
 
+func TestStopByConversationNeverFallsBackToName(t *testing.T) {
+	const deadConv = "99999999-9999-4999-8999-999999999999"
+
+	t.Run("kill and close with non-live conversation leave same-name Gemini untouched", func(t *testing.T) {
+		f := startFakeAgyHolder(t, testAgySID, "shop")
+		e, _ := newTest(t, "")
+		var signaled []int
+		e.sendSignal = func(pid int, sig syscall.Signal) error {
+			signaled = append(signaled, pid)
+			return nil
+		}
+
+		for _, kind := range []action.Kind{action.SessionKill, action.SessionClose} {
+			detail, err := e.Execute(context.Background(), action.Request{
+				ID: "stop-" + string(kind), Kind: kind, Target: "shop", Conversation: deadConv,
+			})
+			if err != nil {
+				t.Fatalf("%s of non-live conversation returned error: %v", kind, err)
+			}
+			if !strings.Contains(detail, "not running") || !strings.Contains(detail, deadConv) {
+				t.Errorf("%s detail = %q, want %q and 'not running'", kind, detail, deadConv)
+			}
+		}
+		if len(signaled) != 0 {
+			t.Errorf("signals went to same-name Gemini replacement: %v", signaled)
+		}
+		f.mu.Lock()
+		for _, r := range f.reqs {
+			if r.Op == agy.OpClose {
+				t.Errorf("same-name Gemini replacement received OpClose")
+			}
+		}
+		f.mu.Unlock()
+	})
+
+	t.Run("kill and close with non-live conversation leave same-name Claude untouched", func(t *testing.T) {
+		f := onTheStream(t, false)
+		e, _ := newTest(t, "")
+		var signaled []int
+		e.sendSignal = func(pid int, sig syscall.Signal) error {
+			signaled = append(signaled, pid)
+			return nil
+		}
+
+		for _, kind := range []action.Kind{action.SessionKill, action.SessionClose} {
+			detail, err := e.Execute(context.Background(), action.Request{
+				ID: "stop-cl-" + string(kind), Kind: kind, Target: "demo", Conversation: deadConv,
+			})
+			if err != nil {
+				t.Fatalf("%s of non-live conversation returned error: %v", kind, err)
+			}
+			if !strings.Contains(detail, "not running") || !strings.Contains(detail, deadConv) {
+				t.Errorf("%s detail = %q, want %q and 'not running'", kind, detail, deadConv)
+			}
+		}
+		if len(signaled) != 0 {
+			t.Errorf("signals went to same-name Claude session: %v", signaled)
+		}
+		if asked := f.asked(); len(asked) != 0 {
+			t.Errorf("same-name Claude holder received requests: %+v", asked)
+		}
+	})
+
+	t.Run("failing lookup returns error instead of not running", func(t *testing.T) {
+		_ = startFakeAgyHolder(t, testAgySID, "shop")
+		e, _ := newTest(t, "")
+
+		// Point AACP_SESSIONS at a regular file so allLiveSessions fails with ENOTDIR.
+		notDir := filepath.Join(t.TempDir(), "not-a-dir")
+		if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(sessionsEnv, notDir)
+		for _, kind := range []action.Kind{action.SessionKill, action.SessionClose} {
+			if detail, err := e.Execute(context.Background(), action.Request{
+				ID: "fail-sess-" + string(kind), Kind: kind, Target: "shop", Conversation: deadConv,
+			}); err == nil {
+				t.Fatalf("%s with failing allLiveSessions returned nil (detail=%q), want error", kind, detail)
+			}
+		}
+
+		// Point AACP_PROC at a regular file so procDir scan fails.
+		t.Setenv(sessionsEnv, t.TempDir())
+		t.Setenv("AACP_PROC", notDir)
+		for _, kind := range []action.Kind{action.SessionKill, action.SessionClose} {
+			if detail, err := e.Execute(context.Background(), action.Request{
+				ID: "fail-proc-" + string(kind), Kind: kind, Target: "shop", Conversation: deadConv,
+			}); err == nil {
+				t.Fatalf("%s with failing /proc scan returned nil (detail=%q), want error", kind, detail)
+			}
+		}
+	})
+
+	t.Run("frozen Claude stream is found and thawed by conversation beside same-name Gemini", func(t *testing.T) {
+		s := newFreezeScene(t)
+		if err := s.act(action.SessionFreeze); err != nil {
+			t.Fatal(err)
+		}
+		// Stand a live Gemini replacement under the same name "demo" while Claude is frozen & superseded.
+		if err := markSuperseded(streamSID); err != nil {
+			t.Fatal(err)
+		}
+		repAgy := addFakeAgyHolder(t, procDir(), t.TempDir(), "/opt/x", testAgySID, "demo", 7755)
+		signals := withSignals(t, s.e, map[int]bool{5001: true}, map[int]int{5001: 1})
+
+		if _, err := s.e.Execute(context.Background(), action.Request{
+			ID: "kill-frozen", Kind: action.SessionKill, Target: "demo", Conversation: streamSID,
+		}); err != nil {
+			t.Fatalf("kill of frozen superseded Claude failed: %v", err)
+		}
+		if len(signals.sent) == 0 || !strings.Contains(strings.Join(signals.sent, ","), "5001:killed") {
+			t.Errorf("signals = %v, want 5001:killed", signals.sent)
+		}
+		if frozen, err := frozenGroup(s.dir); err != nil || frozen {
+			t.Errorf("frozen Claude cgroup was not thawed before kill: frozen=%t err=%v", frozen, err)
+		}
+		repAgy.mu.Lock()
+		for _, r := range repAgy.reqs {
+			if r.Op == agy.OpClose {
+				t.Errorf("same-name Gemini replacement received OpClose when killing frozen Claude")
+			}
+		}
+		repAgy.mu.Unlock()
+	})
+}
+
+func TestCloseByNameStopsOldRowNotCodexReplacement(t *testing.T) {
+	for _, stopKind := range []action.Kind{action.SessionClose, action.SessionKill} {
+		t.Run("Claude to Codex "+string(stopKind), func(t *testing.T) {
+			srv, e, p := onCodexContour(t)
+			claudeCfg := p.ConfigDir
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+			f := onTheStream(t, false)
+			procFS(t, fakeProc{
+				pid: 5001, comm: "claude", ppid: 1, cwd: p.Path, start: "5555",
+				args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "lead", "--session-id", streamSID},
+				env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+			})
+			t.Setenv(sessionsEnv, filepath.Join(claudeCfg, "sessions"))
+			sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{pid: 5001, name: "lead", start: "5555", sid: streamSID, cwd: p.Path})
+			e.soft = 30 * time.Millisecond
+			e.poll = 5 * time.Millisecond
+			allowStop := false
+			alive := true
+			var gotSigs []syscall.Signal
+			e.sendSignal = func(pid int, sig syscall.Signal) error {
+				if pid != 5001 {
+					return syscall.ESRCH
+				}
+				if sig == 0 {
+					if alive {
+						return nil
+					}
+					return syscall.ESRCH
+				}
+				if !allowStop {
+					if sig == syscall.SIGKILL {
+						return syscall.EPERM
+					}
+					return nil
+				}
+				gotSigs = append(gotSigs, sig)
+				alive = false
+				return nil
+			}
+
+			_, newName, _, err := e.Convert(context.Background(), action.Request{
+				ID: "conv-cl-cx", Kind: action.SessionConvert, Target: "lead", Conversation: streamSID,
+				Project: &action.Project{Path: p.Path, Session: "lead", Contour: "acme", Launch: json.RawMessage(`{"agent":"codex","intent":"Continue"}`)},
+			})
+			if err == nil || newName == "" {
+				t.Fatalf("expected failed close leaving old Claude alive beside Codex %q, got err=%v", newName, err)
+			}
+			codexID := e.codex.Find(newName)[0].ID
+
+			// Sending to "lead" still routes to the Codex replacement.
+			beforeCodex := len(srv.Calls("turn/start")) + len(srv.Calls("turn/steer"))
+			beforeOld := len(f.asked())
+			if _, err := e.Execute(context.Background(), action.Request{
+				ID: "send-lead", Kind: action.SessionSend, Target: "lead", Text: "hello codex",
+			}); err != nil {
+				t.Fatalf("send to lead failed: %v", err)
+			}
+			if got := len(srv.Calls("turn/start")) + len(srv.Calls("turn/steer")); got != beforeCodex+1 {
+				t.Errorf("Codex turn calls = %d, want %d", got, beforeCodex+1)
+			}
+			if extra := f.asked()[beforeOld:]; len(extra) != 0 {
+				t.Errorf("old Claude received send requests: %+v", extra)
+			}
+
+			// Close or kill on "lead" by name (no conversation) stops the old Claude
+			// row and leaves the titled Codex replacement untouched.
+			allowStop = true
+			beforeClose := len(f.asked())
+			if _, err := e.Execute(context.Background(), action.Request{
+				ID: "stop-lead", Kind: stopKind, Target: "lead",
+			}); err != nil {
+				t.Fatalf("%s lead by name failed: %v", stopKind, err)
+			}
+			if !srv.Subscribed(codexID) || len(srv.Calls("thread/unsubscribe")) != 0 {
+				t.Errorf("Codex replacement %s was closed instead of old Claude (unsub=%d)", codexID, len(srv.Calls("thread/unsubscribe")))
+			}
+			if stopKind == action.SessionClose {
+				extra := f.asked()[beforeClose:]
+				if len(extra) == 0 || extra[len(extra)-1].Op != stream.OpClose {
+					t.Errorf("old Claude holder did not receive OpClose: %+v", extra)
+				}
+			} else if len(gotSigs) == 0 || gotSigs[len(gotSigs)-1] != syscall.SIGKILL {
+				t.Errorf("old Claude signals = %v, want SIGKILL", gotSigs)
+			}
+		})
+
+		t.Run("Gemini to Codex "+string(stopKind), func(t *testing.T) {
+			srv, e, p := onCodexContour(t)
+			rt, err := os.MkdirTemp("/tmp", "agyex")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(rt) })
+			t.Setenv("XDG_RUNTIME_DIR", rt)
+			proc := t.TempDir()
+			t.Setenv("AACP_PROC", proc)
+
+			dummyHolder := exec.Command("sleep", "60")
+			if err := dummyHolder.Start(); err != nil {
+				t.Fatal(err)
+			}
+			holderPID := dummyHolder.Process.Pid
+			t.Cleanup(func() {
+				_ = dummyHolder.Process.Kill()
+				_ = dummyHolder.Wait()
+			})
+			agyHome := t.TempDir()
+			f := addFakeAgyHolder(t, proc, agyHome, p.Path, testAgySID, "lead", 4201)
+			writeFakeProcStat(t, proc, holderPID, "aacpanel-exec", "12340")
+			f.mu.Lock()
+			f.holder = holderPID
+			f.state.Summary.Holder = holderPID
+			f.onClose = func(agy.Request) {}
+			f.mu.Unlock()
+			f.writeSummary()
+
+			e.soft = 30 * time.Millisecond
+			e.poll = 5 * time.Millisecond
+			allowKill := false
+			alive := map[int]bool{holderPID: true, 4201: true}
+			var killed []int
+			e.sendSignal = func(pid int, sig syscall.Signal) error {
+				if sig == 0 {
+					if alive[pid] {
+						return nil
+					}
+					return syscall.ESRCH
+				}
+				if sig == syscall.SIGKILL {
+					if !allowKill {
+						return syscall.EPERM
+					}
+					killed = append(killed, pid)
+					alive[pid] = false
+					return nil
+				}
+				return nil
+			}
+
+			_, newName, _, err := e.Convert(context.Background(), action.Request{
+				ID: "conv-agy-cx", Kind: action.SessionConvert, Target: "lead", Conversation: testAgySID,
+				Project: &action.Project{Path: p.Path, Session: "lead", Contour: "acme", Launch: json.RawMessage(`{"agent":"codex","intent":"Continue"}`)},
+			})
+			if err == nil || newName == "" {
+				t.Fatalf("expected failed close leaving old Gemini alive beside Codex %q, got err=%v", newName, err)
+			}
+			codexID := e.codex.Find(newName)[0].ID
+
+			// Sending to "lead" still routes to the Codex replacement.
+			beforeCodex := len(srv.Calls("turn/start")) + len(srv.Calls("turn/steer"))
+			f.mu.Lock()
+			beforeAgyReqs := len(f.reqs)
+			f.mu.Unlock()
+			if _, err := e.Execute(context.Background(), action.Request{
+				ID: "send-lead-agy", Kind: action.SessionSend, Target: "lead", Text: "hello codex",
+			}); err != nil {
+				t.Fatalf("send to lead failed: %v", err)
+			}
+			if got := len(srv.Calls("turn/start")) + len(srv.Calls("turn/steer")); got != beforeCodex+1 {
+				t.Errorf("Codex turn calls = %d, want %d", got, beforeCodex+1)
+			}
+			f.mu.Lock()
+			extraReqs := append([]agy.Request{}, f.reqs[beforeAgyReqs:]...)
+			f.mu.Unlock()
+			for _, r := range extraReqs {
+				if r.Op == agy.OpSend {
+					t.Errorf("old Gemini received OpSend: %+v", extraReqs)
+				}
+			}
+
+			// Close or kill on "lead" by name (no conversation) stops the old Gemini
+			// row and leaves the titled Codex replacement untouched.
+			if stopKind == action.SessionClose {
+				f.mu.Lock()
+				f.onClose = nil
+				beforeClose := len(f.reqs)
+				f.mu.Unlock()
+				if _, err := e.Execute(context.Background(), action.Request{
+					ID: "close-lead-agy", Kind: action.SessionClose, Target: "lead",
+				}); err != nil {
+					t.Fatalf("close lead by name failed: %v", err)
+				}
+				f.mu.Lock()
+				gotClose := false
+				for _, r := range f.reqs[beforeClose:] {
+					if r.Op == agy.OpClose {
+						gotClose = true
+					}
+				}
+				f.mu.Unlock()
+				if !gotClose {
+					t.Errorf("old Gemini did not receive OpClose")
+				}
+			} else {
+				allowKill = true
+				if _, err := e.Execute(context.Background(), action.Request{
+					ID: "kill-lead-agy", Kind: action.SessionKill, Target: "lead",
+				}); err != nil {
+					t.Fatalf("kill lead by name failed: %v", err)
+				}
+				if len(killed) != 2 {
+					t.Errorf("killed PIDs = %v, want child 4201 and holder %d", killed, holderPID)
+				}
+			}
+			if !srv.Subscribed(codexID) || len(srv.Calls("thread/unsubscribe")) != 0 {
+				t.Errorf("Codex replacement %s was closed instead of old Gemini (unsub=%d)", codexID, len(srv.Calls("thread/unsubscribe")))
+			}
+		})
+	}
+}
+
 func listenFakeClaudeHolder(t *testing.T, sid string, pid int) *fakeHolder {
 	t.Helper()
 	f := &fakeHolder{state: stream.State{Protocol: stream.Protocol, SessionID: sid, PID: pid,
