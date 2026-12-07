@@ -13,7 +13,7 @@ import { Icon } from "../../ui/icons.js";
 import { Sheet } from "../../ui/sheet.js";
 import { useToast } from "../../ui/toasts.js";
 import { activeModelOf, catalogNote, levelsOf, modelsOf } from "./catalog.js";
-import { EffortScale, effortName, PickRow } from "./picker.js";
+import { EffortScale, effortName, PickRow, useMenuRoom } from "./picker.js";
 
 // The four permission modes a Gemini session takes, aligned with the panel's
 // unified permission scale (action.AgyModes) and mapped to ACP modes on the
@@ -177,6 +177,7 @@ export function AgyStrip({ wide, exec, now, open, onOpen, onCompact, onCommand, 
             document.removeEventListener("keydown", keys);
         };
     }, [menu, catalog, commands, now.model, now.effort, now.mode, canCompact]);
+    useMenuRoom(box, Boolean(menu));
 
     const toggle = (which) => onOpen(open === which ? "" : which);
     const chips = html`
@@ -200,10 +201,12 @@ export function AgyStrip({ wide, exec, now, open, onOpen, onCompact, onCommand, 
                 <div class="pkmenu left cxmenu agymenu" role="menu" aria-label="Gemini model and effort">
                     <div class="pkmenuhead">Model<span class="cxwhen">from the next message</span></div>
                     ${catalogNote(catalog, "Gemini") && html`<p class="pknote cxnote">${catalogNote(catalog, "Gemini")}</p>`}
-                    ${models.map((m, i) => html`
-                        <${PickRow} key=${m.model} on=${m.model === now.model} name=${m.name || m.model} number=${i + 1}
-                                onPick=${() => choose({ model: m.model }, `Model: ${m.name || m.model}`)} />
-                    `)}
+                    <div class="pkmenurows">
+                        ${models.map((m, i) => html`
+                            <${PickRow} key=${m.model} on=${m.model === now.model} name=${m.name || m.model} number=${i + 1}
+                                    onPick=${() => choose({ model: m.model }, `Model: ${m.name || m.model}`)} />
+                        `)}
+                    </div>
                     ${levels.length > 0 && html`
                         <div class="pkmenusep"></div>
                         <div class="pkmenuhead"><span>Effort</span><b>${effortName(now.effort)}</b></div>
@@ -217,23 +220,27 @@ export function AgyStrip({ wide, exec, now, open, onOpen, onCompact, onCommand, 
             ${menu === "perm" && html`
                 <div class="pkmenu left cxmenu agymenu" role="menu" aria-label="Gemini permission mode">
                     <div class="pkmenuhead">Permission mode</div>
-                    ${AGY_MODES.map((m, i) => html`
-                        <${PickRow} key=${m.value} on=${m.value === mode.value} name=${m.name} desc=${m.desc} number=${i + 1}
-                                onPick=${() => choose({ mode: m.value }, `Mode: ${m.name}`)} />
-                    `)}
+                    <div class="pkmenurows">
+                        ${AGY_MODES.map((m, i) => html`
+                            <${PickRow} key=${m.value} on=${m.value === mode.value} name=${m.name} desc=${m.desc} number=${i + 1}
+                                    onPick=${() => choose({ mode: m.value }, `Mode: ${m.name}`)} />
+                        `)}
+                    </div>
                 </div>
             `}
             ${menu === "commands" && html`
                 <div class="pkmenu left cxmenu agymenu" role="menu" aria-label="Gemini commands">
                     <div class="pkmenuhead">Commands</div>
                     ${commandsNote(commands) && html`<p class="pknote cxnote">${commandsNote(commands)}</p>`}
-                    ${cmds.map((c, i) => {
-                        const off = c.name === "compact" && !canCompact;
-                        return html`
-                            <${PickRow} key=${c.name} name=${`/${c.name}`} desc=${off ? whyNot(exec, "session.command") : c.description}
-                                    number=${i < 9 ? i + 1 : 0} disabled=${off} onPick=${() => pickCommand(c)} />
-                        `;
-                    })}
+                    <div class="pkmenurows">
+                        ${cmds.map((c, i) => {
+                            const off = c.name === "compact" && !canCompact;
+                            return html`
+                                <${PickRow} key=${c.name} name=${`/${c.name}`} desc=${off ? whyNot(exec, "session.command") : c.description}
+                                        number=${i < 9 ? i + 1 : 0} disabled=${off} onPick=${() => pickCommand(c)} />
+                            `;
+                        })}
+                    </div>
                 </div>
             `}
         </div>

@@ -96,10 +96,12 @@ export function ThreadMenu({ live, pct, onPick }) {
     return html`
         <div class="pkmenu left cxmenu" role="menu" aria-label="the thread">
             <div class="pkmenuhead">The thread</div>
-            ${threadRows(live, pct).map((row, i) => html`
-                <${PickRow} key=${row.kind} name=${row.name} desc=${row.desc} number=${i + 1} disabled=${Boolean(row.off)}
-                            onPick=${() => onPick(row.kind)} />
-            `)}
+            <div class="pkmenurows">
+                ${threadRows(live, pct).map((row, i) => html`
+                    <${PickRow} key=${row.kind} name=${row.name} desc=${row.desc} number=${i + 1} disabled=${Boolean(row.off)}
+                                onPick=${() => onPick(row.kind)} />
+                `)}
+            </div>
         </div>
     `;
 }

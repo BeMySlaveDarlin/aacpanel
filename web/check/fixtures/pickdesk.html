@@ -100,9 +100,12 @@ const openEffort = async () => {
 
     await tap(pick("model"));
     await until(() => beside("More models"));
-    out.modelMenu = text(`${model} > .pkrow .pkname`);
-    out.numbers = text(`${model} > .pkrow .pknum`);
-    out.marked = text(`${model} > .pkrow.on .pkname`);
+    // The rows of the model's menu itself, not of a list beside it: the
+    // models in the box they scroll in, then the rows that open a list.
+    const own = (tail) => `${model} > .pkmenurows > .pkrow${tail}, ${model} > .pkrow${tail}`;
+    out.modelMenu = text(own(" .pkname"));
+    out.numbers = text(own(" .pknum"));
+    out.marked = text(own(".on .pkname"));
     out.effortRow = text(`${model} > .pkmorerow .pkrowval`);
 
     // The older models open beside the menu, the effort takes their place,

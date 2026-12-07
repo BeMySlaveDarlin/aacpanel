@@ -1918,7 +1918,8 @@
     .deskshell .dklogs,
     .deskshell .dkpage,
     .deskshell .dkhm,
-    .deskshell .chatfeed {
+    .deskshell .chatfeed,
+    .deskshell .pkmenurows {
         scrollbar-width: thin;
         scrollbar-color: var(--edge) transparent;
     }
@@ -1929,7 +1930,8 @@
     .deskshell .dklogs:hover,
     .deskshell .dkpage:hover,
     .deskshell .dkhm:hover,
-    .deskshell .chatfeed:hover { scrollbar-color: var(--ink-faint) transparent; }
+    .deskshell .chatfeed:hover,
+    .deskshell .pkmenurows:hover { scrollbar-color: var(--ink-faint) transparent; }
 
 .deskshell .dkscroll::-webkit-scrollbar,
     .deskshell .dktable::-webkit-scrollbar,

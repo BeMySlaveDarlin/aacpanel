@@ -18,7 +18,7 @@ import { Sheet } from "../../ui/sheet.js";
 import { useToast } from "../../ui/toasts.js";
 import { shortPath } from "./head.js";
 import { catalogNote, levelsOf, modelsOf } from "./catalog.js";
-import { EffortScale, effortName, PickRow } from "./picker.js";
+import { EffortScale, effortName, PickRow, useMenuRoom } from "./picker.js";
 import { GoalPane, RenamePane, ReviewPane, ThreadMenu, ThreadPane } from "./codexthread.js";
 
 // The permission modes the panel sets a thread to, in the order the lists
@@ -150,6 +150,7 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
             document.removeEventListener("keydown", keys);
         };
     }, [menu, catalog, now.model, now.effort, now.mode]);
+    useMenuRoom(box, Boolean(menu));
 
     const toggle = (which) => onOpen(open === which ? "" : which);
     // A phone's band has the width of the screen for the paperclip and the
@@ -177,10 +178,12 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
                 <div class="pkmenu left cxmenu" role="menu" aria-label="how codex thinks">
                     <div class="pkmenuhead">How codex thinks<span class="cxwhen">from the next message</span></div>
                     ${catalogNote(catalog, "codex") && html`<p class="pknote cxnote">${catalogNote(catalog, "codex")}</p>`}
-                    ${models.map((m, i) => html`
-                        <${PickRow} key=${m.model} on=${m.model === now.model} name=${m.name || m.model} number=${i + 1}
-                                onPick=${() => choose({ model: m.model }, `Model: ${m.name || m.model}`)} />
-                    `)}
+                    <div class="pkmenurows">
+                        ${models.map((m, i) => html`
+                            <${PickRow} key=${m.model} on=${m.model === now.model} name=${m.name || m.model} number=${i + 1}
+                                    onPick=${() => choose({ model: m.model }, `Model: ${m.name || m.model}`)} />
+                        `)}
+                    </div>
                     <div class="pkmenusep"></div>
                     <div class="pkmenuhead"><span>Effort</span><b>${effortName(now.effort)}</b></div>
                     <div class="cxscale"><${Effort} catalog=${catalog} now=${now} set=${choose} /></div>
@@ -193,10 +196,12 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
             ${menu === "perm" && html`
                 <div class="pkmenu left cxmenu" role="menu" aria-label="what codex may do">
                     <div class="pkmenuhead">What codex may do</div>
-                    ${CODEX_MODES.map((m, i) => html`
-                        <${PickRow} key=${m.value} on=${m.value === now.mode} name=${m.name} desc=${m.desc} number=${i + 1}
-                                onPick=${() => choose({ mode: m.value }, `Permissions: ${m.name}`)} />
-                    `)}
+                    <div class="pkmenurows">
+                        ${CODEX_MODES.map((m, i) => html`
+                            <${PickRow} key=${m.value} on=${m.value === now.mode} name=${m.name} desc=${m.desc} number=${i + 1}
+                                    onPick=${() => choose({ mode: m.value }, `Permissions: ${m.name}`)} />
+                        `)}
+                    </div>
                     <div class="pkmenusep"></div>
                     <p class="pknote cxnote">${sandboxOf(now.mode, cwd).map(([what, how]) => `${what} ${how}`).join(" · ")}</p>
                 </div>

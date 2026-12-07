@@ -7,7 +7,7 @@
 // account. The catalogue also gives the models no alias reaches — the older
 // ones, taken by id.
 
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { useAction } from "../../actions/gate.js";
@@ -405,6 +405,23 @@ export function PickWords({ live, exec, onPick, lead = null }) {
     `;
 }
 
+// useMenuRoom keeps the menus of a band inside the window. A menu opens upward
+// from the band, so its room is what stands between the band and the top of
+// the window; the band stands higher than its usual place when the tools
+// beside it wrap to a line of their own. So the band says how far down it
+// stands as --pkroom, measured as a menu opens and whenever the window
+// changes size.
+export function useMenuRoom(box, open) {
+    useLayoutEffect(() => {
+        const bar = box.current;
+        if (!open || !bar) return undefined;
+        const measure = () => bar.style.setProperty("--pkroom", `${bar.getBoundingClientRect().top}px`);
+        measure();
+        window.addEventListener("resize", measure);
+        return () => window.removeEventListener("resize", measure);
+    }, [open]);
+}
+
 // PickBar is the wide screen's way in: inside the frame of the composer, the
 // model with its effort and the mode on the left, each opening its menu above
 // it, after what leads the row. The effort is changed from a row of the
@@ -463,6 +480,7 @@ export function PickBar({ name, live, exec, lead = null }) {
             document.removeEventListener("keydown", keys);
         };
     }, [menu, data, terminal, scope]);
+    useMenuRoom(box, Boolean(menu));
 
     const toggle = (which) => { setSub(""); setMenu(menu === which ? "" : which); };
     const beside = (which) => setSub(sub === which ? "" : which);
@@ -488,21 +506,25 @@ export function PickBar({ name, live, exec, lead = null }) {
                 <div class="pkmenu left" role="menu" aria-label="mode">
                     <div class="pkmenuhead">Mode</div>
                     ${terminal && html`<p class="pknote">In a terminal the mode is switched on its own screen with shift+tab.</p>`}
-                    ${modes.map((m, i) => html`
-                        <${PickRow} key=${m.value} on=${m.value === mode} name=${m.name} desc=${m.desc}
-                                number=${i + 1} disabled=${terminal}
-                                onPick=${() => choose({ mode: m.value }, `Mode: ${m.name}`)} />
-                    `)}
+                    <div class="pkmenurows">
+                        ${modes.map((m, i) => html`
+                            <${PickRow} key=${m.value} on=${m.value === mode} name=${m.name} desc=${m.desc}
+                                    number=${i + 1} disabled=${terminal}
+                                    onPick=${() => choose({ mode: m.value }, `Mode: ${m.name}`)} />
+                        `)}
+                    </div>
                 </div>
             `}
             ${menu === "model" && html`
                 <div class="pkmenu left" role="menu" aria-label="model">
                     ${data && data.state !== "ok" && html`<p class="pknote">${data.reason}</p>`}
                     <${Scope} transport=${transport} value=${scope} onChange=${setScope} />
-                    ${choices.main.map((m, i) => html`
-                        <${PickRow} key=${m.value} on=${m.value === model} name=${m.title} number=${i + 1}
-                                onPick=${() => choose({ model: m.value, ...where }, `Model: ${m.title}`)} />
-                    `)}
+                    <div class="pkmenurows">
+                        ${choices.main.map((m, i) => html`
+                            <${PickRow} key=${m.value} on=${m.value === model} name=${m.title} number=${i + 1}
+                                    onPick=${() => choose({ model: m.value, ...where }, `Model: ${m.title}`)} />
+                        `)}
+                    </div>
                     ${choices.other.length > 0 && html`
                         <div class="pkmenusep"></div>
                         <button type="button" class=${`pkrow pkmorerow${sub === "more" ? " open" : ""}`}
@@ -520,10 +542,12 @@ export function PickBar({ name, live, exec, lead = null }) {
                     </button>
                     ${sub === "more" && html`
                         <div class="pkmenu pksub" role="menu" aria-label="more models">
-                            ${choices.other.map((m) => html`
-                                <${PickRow} key=${m.value} on=${m.value === model} name=${m.title}
-                                        onPick=${() => choose({ model: m.value, ...where }, `Model: ${m.title}`)} />
-                            `)}
+                            <div class="pkmenurows">
+                                ${choices.other.map((m) => html`
+                                    <${PickRow} key=${m.value} on=${m.value === model} name=${m.title}
+                                            onPick=${() => choose({ model: m.value, ...where }, `Model: ${m.title}`)} />
+                                `)}
+                            </div>
                         </div>
                     `}
                     ${sub === "effort" && html`
