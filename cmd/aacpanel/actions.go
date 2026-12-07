@@ -153,7 +153,8 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			return
 		}
 	}
-	if body.Kind == string(action.SessionRestart) || body.Kind == string(action.SessionReset) {
+	clearCmd := body.Kind == string(action.SessionCommand) && body.Params["command"] == "clear"
+	if body.Kind == string(action.SessionRestart) || body.Kind == string(action.SessionReset) || clearCmd {
 		s.pauseMu.Lock()
 		defer s.pauseMu.Unlock()
 	}

@@ -477,6 +477,14 @@ func fakeACPServer() int {
 							if d, err := time.ParseDuration(os.Getenv("FAKE_AGY_NEW_DELAY")); err == nil && d > 0 {
 								time.Sleep(d)
 							}
+							if os.Getenv("FAKE_AGY_FAIL_NEW") == "1" {
+								send(map[string]any{
+									"jsonrpc": "2.0",
+									"id":      msg.ID,
+									"error":   map[string]any{"code": -32000, "message": "session/new refused by fake"},
+								})
+								continue
+							}
 						}
 						mu.Lock()
 						payload := sessionPayload(curSID)
@@ -1604,4 +1612,87 @@ func TestHolderResetHoldsInputAndLettersDuringNewSessionAndDeliversIntentFirst(t
 	}
 	_, _ = Do(context.Background(), fakeResetSID, Request{Op: OpClose})
 	<-rig.done
+}
+
+func TestHolderResetRefusesConcurrentResetAndRespectsQuotaHitOnPump(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failNew bool
+	}{
+		{"aborted reset keeps quota hit", true},
+		{"empty-intent reset keeps quota hit", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "new-entered")
+			t.Setenv("FAKE_AGY_NEW_ENTERED", marker)
+			t.Setenv("FAKE_AGY_NEW_DELAY", "200ms")
+			if tc.failNew {
+				t.Setenv("FAKE_AGY_FAIL_NEW", "1")
+			}
+
+			rig := startFakeHolder(t, nil)
+			oldSID := rig.sid
+			waitState(t, oldSID, func(s State) bool { return s.SessionID == oldSID && !s.Busy })
+
+			// Hit quota on the previous turn so LimitHit != nil.
+			if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "quota_error"}); err != nil || !rep.OK {
+				t.Fatalf("send quota_error: %+v %v", rep, err)
+			}
+			waitState(t, oldSID, func(s State) bool { return !s.Busy && s.LimitHit != nil })
+
+			resetDone := make(chan Reply, 1)
+			go func() {
+				rep, _ := Do(context.Background(), oldSID, Request{Op: OpReset})
+				resetDone <- rep
+			}()
+
+			waitDeadline := time.Now().Add(3 * time.Second)
+			for {
+				if _, err := os.Stat(marker); err == nil {
+					break
+				}
+				if time.Now().After(waitDeadline) {
+					t.Fatal("session/new did not start")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+
+			// While resetting, a concurrent OpReset is refused immediately and user input queues.
+			stacked, err := Do(context.Background(), oldSID, Request{Op: OpReset})
+			if err != nil || stacked.OK || !strings.Contains(stacked.Error, "a reset is still pending") {
+				t.Fatalf("concurrent OpReset = (%+v, %v), want refusal with 'a reset is still pending'", stacked, err)
+			}
+			sendRep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "HELD_UNDER_QUOTA"})
+			if err != nil || !sendRep.OK || !sendRep.Queued {
+				t.Fatalf("mid-reset OpSend = (%+v, %v), want OK+Queued", sendRep, err)
+			}
+
+			rep := <-resetDone
+			activeSID := fakeResetSID
+			if tc.failNew {
+				if rep.OK {
+					t.Fatalf("expected failed reset when session/new fails, got %+v", rep)
+				}
+				activeSID = oldSID
+			} else if !rep.OK || rep.SessionID != fakeResetSID {
+				t.Fatalf("OpReset = %+v, want OK with %s", rep, fakeResetSID)
+			}
+
+			// Because the previous turn hit quota, pumpLocked must NOT auto-send HELD_UNDER_QUOTA.
+			time.Sleep(150 * time.Millisecond)
+			st, err := Do(context.Background(), activeSID, Request{Op: OpState})
+			if err != nil || !st.OK || st.State == nil {
+				t.Fatalf("OpState(%s) = (%+v, %v)", activeSID, st, err)
+			}
+			if len(st.State.Queue) != 1 || st.State.Queue[0].Text != "HELD_UNDER_QUOTA" {
+				t.Errorf("queued message was pumped despite quota hit: queue=%+v", st.State.Queue)
+			}
+			raw, _ := os.ReadFile(rig.logPath)
+			if strings.Contains(string(raw), "HELD_UNDER_QUOTA") {
+				t.Errorf("HELD_UNDER_QUOTA was sent to ACP despite quota hit:\n%s", raw)
+			}
+			_, _ = Do(context.Background(), activeSID, Request{Op: OpClose})
+			<-rig.done
+		})
+	}
 }

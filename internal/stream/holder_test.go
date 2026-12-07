@@ -228,6 +228,9 @@ func fakeClaude() int {
 			case "/clear":
 				// /clear starts a fresh conversation id in the same process.
 				newSID := os.Getenv("FAKE_CLEAR_SID")
+				if newSID == "none" {
+					continue
+				}
 				if newSID == "" {
 					newSID = "99999999-8888-4777-8666-555555555555"
 				}
@@ -1082,6 +1085,82 @@ func TestResetDeadlinesNestAndLateSwitchStillHealsAndDeliversIntent(t *testing.T
 	}
 	if got := OpenedOf("process-late"); got.SessionID != nextSID {
 		t.Errorf("process-late opening record = %+v, want sessionId %s", got, nextSID)
+	}
+}
+
+func TestLateResetWindowExpiresClearsPendingAndRefusesStackedReset(t *testing.T) {
+	// The late-switch window must end strictly before the service's 5m restartGrace.
+	if resetWait+resetLateWait >= 5*time.Minute {
+		t.Fatalf("resetWait (%s) + resetLateWait (%s) must end before 5m restartGrace", resetWait, resetLateWait)
+	}
+
+	const rogueSID = "77777777-6666-4555-8444-333333333333"
+	t.Setenv("FAKE_CLEAR_SID", "none")
+	t.Setenv("FAKE_ROGUE_SID", rogueSID)
+
+	oldWait, oldLate := resetWait, resetLateWait
+	resetWait = 40 * time.Millisecond
+	resetLateWait = 120 * time.Millisecond
+	t.Cleanup(func() {
+		resetWait = oldWait
+		resetLateWait = oldLate
+	})
+
+	r := start(t, nil)
+	r.waitFor("the handshake", func(s State) bool { return len(s.Init) > 0 })
+	oldSID := r.spec.SessionID
+
+	// 1. First OpReset times out waiting on /clear; late-switch window is now armed.
+	rep := r.ask(Request{Op: OpReset, Text: "Stale late intent"})
+	if rep.OK {
+		t.Fatalf("expected timeout on silent /clear, got %+v", rep)
+	}
+
+	// 2. While armed, a second OpReset is refused rather than stacked.
+	stacked := r.ask(Request{Op: OpReset, Text: "Stacked intent"})
+	if stacked.OK || !strings.Contains(stacked.Error, "a reset is still pending") {
+		t.Fatalf("stacked OpReset = %+v, want refusal with 'a reset is still pending'", stacked)
+	}
+
+	// 3. Wait for the late-switch window to expire and verify the holder logged it.
+	logPath := LogPath(oldSID)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		raw, _ := os.ReadFile(logPath)
+		if strings.Contains(string(raw), "late reset window expired") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("holder never logged late reset expiry; log:\n%s", raw)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// 4. After expiry, foreign session_id events neither switch nor send the stale intent,
+	// and the same foreign id is logged only once across multiple events.
+	r.ask(Request{Op: OpSend, Text: "rogue-sid"})
+	r.eventually("rogue-sid")
+	r.ask(Request{Op: OpSend, Text: "rogue-sid"})
+	time.Sleep(150 * time.Millisecond)
+
+	if _, err := os.Stat(SocketPath(rogueSID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired reset still switched to rogue session %s: %v", rogueSID, err)
+	}
+	if st := r.state(); st.SessionID != oldSID {
+		t.Fatalf("SessionID = %s after expired reset, want %s", st.SessionID, oldSID)
+	}
+	if got := r.received(); strings.Contains(got, "Stale late intent") {
+		t.Fatalf("stale intent was delivered after late reset expiry:\n%s", got)
+	}
+	logRaw, _ := os.ReadFile(logPath)
+	if count := strings.Count(string(logRaw), "ignoring unexpected session_id "+rogueSID); count != 1 {
+		t.Errorf("foreign session_id %s logged %d times, want 1:\n%s", rogueSID, count, logRaw)
+	}
+
+	// 5. After expiry, a new OpReset is no longer refused as pending (times out on resetWait).
+	after := r.ask(Request{Op: OpReset, Force: true})
+	if strings.Contains(after.Error, "a reset is still pending") {
+		t.Fatalf("OpReset after expiry still refused as pending: %+v", after)
 	}
 }
 

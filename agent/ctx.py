@@ -213,6 +213,12 @@ def _iso(ts):
 
 def live_sessions():
     """Returns the live claude sessions of every contour: name, uuid, directory, transcript."""
+    with held.snapshot():
+        return _live_sessions()
+
+
+def _live_sessions():
+    holders = held.claude_by_pid()
     out = []
     files = []
     for root in archive.live_dirs():
@@ -232,7 +238,7 @@ def live_sessions():
         start = proc_start(pid)
         if start is None or (data.get("procStart") and str(data["procStart"]) != start):
             continue
-        hold = held.summary_by_pid(pid)
+        hold = holders.get(pid)
         if hold is not None and isinstance(hold.get("sessionId"), str) and hold["sessionId"]:
             sid = hold["sessionId"]
         if _oneshot(pid, sid) or data.get("kind") not in (None, "", "interactive", "bg"):
@@ -1207,6 +1213,8 @@ def agy_row(data, waits=None):
     }
     if isinstance(data.get("switchedFrom"), str) and data["switchedFrom"]:
         row["switchedFrom"] = data["switchedFrom"]
+    if isinstance(data.get("switchedAt"), str) and data["switchedAt"]:
+        row["switchedAt"] = data["switchedAt"]
     pid = data.get("pid")
     if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
         start = proc_start(pid)

@@ -670,3 +670,72 @@ func TestStreamResetPartialPassOwnersFailureStillReturnsOwnershipTransfer(t *tes
 		t.Errorf("child-ok did not move despite partial error: %+v", got)
 	}
 }
+
+func TestAllLiveSessionsReadsHolderDirOnce(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	cwd := t.TempDir()
+	sessionsDir := t.TempDir()
+	t.Setenv(sessionsEnv, sessionsDir)
+
+	specs := []struct {
+		pid          int
+		name         string
+		oldID, newID string
+	}{
+		{6101, "s1", "11111111-1111-4111-8111-111111111101", "aaaaaaaa-1111-4111-8111-111111111101"},
+		{6102, "s2", "11111111-1111-4111-8111-111111111102", "aaaaaaaa-1111-4111-8111-111111111102"},
+		{6103, "s3", "11111111-1111-4111-8111-111111111103", "aaaaaaaa-1111-4111-8111-111111111103"},
+	}
+	procs := make([]fakeProc, 0, len(specs))
+	files := make([]fakeSession, 0, len(specs))
+	if err := os.MkdirAll(stream.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, sp := range specs {
+		procs = append(procs, fakeProc{pid: sp.pid, comm: "claude", ppid: 1, cwd: cwd, start: "5555", args: []string{"claude", "-p", "--session-id", sp.oldID}})
+		files = append(files, fakeSession{pid: sp.pid, name: sp.name, start: "5555", sid: sp.oldID, cwd: cwd})
+		raw, _ := json.Marshal(stream.Summary{
+			Protocol: stream.Protocol, Name: sp.name, SessionID: sp.newID, PID: sp.pid, Holder: os.Getpid(),
+		})
+		if err := os.WriteFile(stream.StatePath(sp.newID), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	procFS(t, procs...)
+	sessionFilesIn(t, sessionsDir, files...)
+
+	origAll, origSingle := allHeldByPID, heldByPID
+	t.Cleanup(func() {
+		allHeldByPID = origAll
+		heldByPID = origSingle
+	})
+	var batchCalls, singleCalls int
+	allHeldByPID = func() map[int]stream.Summary {
+		batchCalls++
+		return origAll()
+	}
+	heldByPID = func(pid int) (stream.Summary, bool) {
+		singleCalls++
+		return origSingle(pid)
+	}
+
+	got, err := allLiveSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(specs) {
+		t.Fatalf("allLiveSessions() = %d sessions, want %d", len(got), len(specs))
+	}
+	byName := map[string]string{}
+	for _, s := range got {
+		byName[s.Name] = s.SessionID
+	}
+	for _, sp := range specs {
+		if byName[sp.name] != sp.newID {
+			t.Errorf("session %s id = %q, want switched holder id %q", sp.name, byName[sp.name], sp.newID)
+		}
+	}
+	if batchCalls != 1 || singleCalls != 0 {
+		t.Fatalf("holder dir reads: batchCalls=%d singleCalls=%d, want (1, 0)", batchCalls, singleCalls)
+	}
+}

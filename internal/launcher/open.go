@@ -27,10 +27,11 @@ type Console struct {
 
 // Open reports what is open right now.
 func Open() []Console {
+	holders := stream.AllHeldByPID()
 	var out []Console
 	for _, pid := range claudePIDs() {
 		args := procArgs(pid)
-		if oneShot(pid, args) {
+		if stream.OneShotWithHeld(pid, args, holders) {
 			continue
 		}
 		file, _ := liveFile(pid)
@@ -48,11 +49,11 @@ func Open() []Console {
 		transport := TransportTmux
 		if file.Kind == "bg" {
 			transport = "bg"
-		} else if _, held := stream.Held(conversation, pid); held {
+		} else if sum, held := holders[pid]; held {
 			transport = TransportStream
-		} else if sum, held := stream.HeldByPID(pid); held {
-			transport = TransportStream
-			conversation = sum.SessionID
+			if sum.SessionID != "" {
+				conversation = sum.SessionID
+			}
 		}
 		dir := file.Cwd
 		if dir == "" {

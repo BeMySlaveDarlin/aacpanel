@@ -255,7 +255,13 @@ func liveSessionsByName(target string) (found []liveSession, known []string, err
 	return found, known, nil
 }
 
+var (
+	allHeldByPID = stream.AllHeldByPID
+	heldByPID    = stream.HeldByPID
+)
+
 func allLiveSessions() ([]liveSession, error) {
+	holders := allHeldByPID()
 	var out []liveSession
 	var lastErr error
 	seen := 0
@@ -266,7 +272,7 @@ func allLiveSessions() ([]liveSession, error) {
 			continue
 		}
 		seen++
-		out = append(out, sessionsFromDir(dir, entries)...)
+		out = append(out, sessionsFromDir(dir, entries, holders)...)
 	}
 	if seen == 0 && lastErr != nil {
 		return nil, fmt.Errorf("the list of live sessions was not read: %w", lastErr)
@@ -274,7 +280,7 @@ func allLiveSessions() ([]liveSession, error) {
 	return out, nil
 }
 
-func sessionsFromDir(dir string, entries []os.DirEntry) []liveSession {
+func sessionsFromDir(dir string, entries []os.DirEntry, holders map[int]stream.Summary) []liveSession {
 	var out []liveSession
 	for _, entry := range entries {
 		name := entry.Name()
@@ -285,7 +291,7 @@ func sessionsFromDir(dir string, entries []os.DirEntry) []liveSession {
 		if err != nil {
 			continue
 		}
-		if s, ok := readSessionFile(dir, pid); ok {
+		if s, ok := readSessionFileWithHolders(dir, pid, holders); ok {
 			out = append(out, s)
 		}
 	}
@@ -293,6 +299,10 @@ func sessionsFromDir(dir string, entries []os.DirEntry) []liveSession {
 }
 
 func readSessionFile(dir string, pid int) (liveSession, bool) {
+	return readSessionFileWithHolders(dir, pid, nil)
+}
+
+func readSessionFileWithHolders(dir string, pid int, holders map[int]stream.Summary) (liveSession, bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(pid)+".json"))
 	if err != nil {
 		return liveSession{}, false
@@ -326,7 +336,11 @@ func readSessionFile(dir string, pid int) (liveSession, bool) {
 	}
 	config, placed := ownConfig(dir, pid, file.JobID)
 	sid := file.SessionID
-	if sum, held := stream.HeldByPID(pid); held && sum.SessionID != "" {
+	if holders != nil {
+		if sum, held := holders[pid]; held && sum.SessionID != "" {
+			sid = sum.SessionID
+		}
+	} else if sum, held := heldByPID(pid); held && sum.SessionID != "" {
 		sid = sum.SessionID
 	}
 	return liveSession{

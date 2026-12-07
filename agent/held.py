@@ -7,12 +7,16 @@ the stream instead of in a terminal. The holder's state file names the
 conversation and the pid of its claude, and says what a person is waited for
 by the names of the tools, never by their text.
 """
+import contextlib
 import hashlib
 import json
 import os
+import threading
 
 import contours
 import paths
+
+_snapshot = threading.local()
 
 
 def stream_dir():
@@ -26,12 +30,8 @@ def named(sid):
     return isinstance(sid, str) and bool(sid) and "/" not in sid and not sid.startswith(".")
 
 
-def summary(sid, pid=None):
-    """Returns the holder's state of a conversation, or None when no live holder keeps it.
-
-    With a pid, the claude the holder keeps has to be that one: another
-    process claiming the conversation is not its session.
-    """
+def _read_summary(sid, pid=None):
+    """Reads one holder state file from disk, or returns None when not live."""
     if not named(sid):
         return None
     try:
@@ -51,8 +51,8 @@ def summary(sid, pid=None):
     return data
 
 
-def claude_by_pid():
-    """Returns live claude stream holders keyed by child pid."""
+def _scan_stream_dir():
+    """Reads every live holder state file in stream_dir() once, keyed by sessionId."""
     try:
         names = sorted(os.listdir(stream_dir()))
     except OSError:
@@ -61,8 +61,51 @@ def claude_by_pid():
     for name in names:
         if not name.endswith(".json"):
             continue
-        data = summary(name[:-len(".json")])
-        if data is None or data.get("agent"):
+        sid = name[:-len(".json")]
+        data = summary(sid)
+        if data is not None:
+            out[sid] = data
+    return out
+
+
+@contextlib.contextmanager
+def snapshot():
+    """Reads stream_dir() once and serves holder lookups from memory for one census tick."""
+    if getattr(_snapshot, "holders", None) is not None:
+        yield
+        return
+    _snapshot.holders = _scan_stream_dir()
+    try:
+        yield
+    finally:
+        _snapshot.holders = None
+
+
+def summary(sid, pid=None):
+    """Returns the holder's state of a conversation, or None when no live holder keeps it.
+
+    With a pid, the claude the holder keeps has to be that one: another
+    process claiming the conversation is not its session.
+    """
+    holders = getattr(_snapshot, "holders", None)
+    if holders is not None:
+        data = holders.get(sid) if named(sid) else None
+        if data is None:
+            return None
+        if pid and data.get("pid") != pid:
+            return None
+        return data
+    return _read_summary(sid, pid)
+
+
+def claude_by_pid():
+    """Returns live claude stream holders keyed by child pid."""
+    holders = getattr(_snapshot, "holders", None)
+    if holders is None:
+        holders = _scan_stream_dir()
+    out = {}
+    for data in holders.values():
+        if data.get("agent"):
             continue
         pid = data.get("pid")
         if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
@@ -78,7 +121,23 @@ def summary_by_pid(pid):
     """
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return None
-    return claude_by_pid().get(pid)
+    holders = getattr(_snapshot, "holders", None)
+    if holders is not None:
+        for data in holders.values():
+            if not data.get("agent") and data.get("pid") == pid:
+                return data
+        return None
+    try:
+        names = sorted(os.listdir(stream_dir()))
+    except OSError:
+        return None
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        data = summary(name[:-len(".json")], pid)
+        if data is not None and not data.get("agent"):
+            return data
+    return None
 
 
 def codex_threads():
@@ -88,18 +147,10 @@ def codex_threads():
     no process of its own: the holder it names is the executor, and a file
     whose executor is gone is a thread nobody follows any more.
     """
-    try:
-        names = sorted(os.listdir(stream_dir()))
-    except OSError:
-        return []
-    out = []
-    for name in names:
-        if not name.endswith(".json"):
-            continue
-        data = summary(name[:-len(".json")])
-        if data is not None and data.get("agent") == "codex":
-            out.append(data)
-    return out
+    holders = getattr(_snapshot, "holders", None)
+    if holders is None:
+        holders = _scan_stream_dir()
+    return [data for data in holders.values() if data.get("agent") == "codex"]
 
 
 def codex_ask(sid):
@@ -125,18 +176,10 @@ def agy_sessions():
     file beside the claude holders' files with agent "agy". A file whose
     holder is gone is a session nobody holds any more.
     """
-    try:
-        names = sorted(os.listdir(stream_dir()))
-    except OSError:
-        return []
-    out = []
-    for name in names:
-        if not name.endswith(".json"):
-            continue
-        data = summary(name[:-len(".json")])
-        if data is not None and data.get("agent") == "agy":
-            out.append(data)
-    return out
+    holders = getattr(_snapshot, "holders", None)
+    if holders is None:
+        holders = _scan_stream_dir()
+    return [data for data in holders.values() if data.get("agent") == "agy"]
 
 
 def agy_ask(sid):

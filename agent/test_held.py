@@ -218,6 +218,91 @@ class LiveStream(Runtime):
         self.assertIn(new_sid, seen_res_sids)
         self.assertNotIn(SID, seen_res_sids)
 
+    def test_snapshot_and_live_sessions_read_holder_dir_once(self):
+        # Three live stream sessions with switched holder ids: both a full
+        # live.sessions() snapshot and a standalone ctx.live_sessions() call
+        # must scan stream_dir() once and read each holder file once.
+        procs = [self.proc]
+        old_sids = [SID, "11111111-1111-4111-8111-111111111112", "11111111-1111-4111-8111-111111111113"]
+        new_sids = [
+            "66666666-6666-4666-8666-666666666661",
+            "66666666-6666-4666-8666-666666666662",
+            "66666666-6666-4666-8666-666666666663",
+        ]
+        for idx in (1, 2):
+            p = subprocess.Popen(
+                ["python3", "-c", "import time; time.sleep(60)", "-p", "--session-id", old_sids[idx]],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            self.addCleanup(p.wait)
+            self.addCleanup(p.terminate)
+            deadline = time.monotonic() + 5
+            def read_cmd(pid=p.pid):
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    return f.read()
+            while old_sids[idx].encode() not in read_cmd():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            with open(os.path.join(self.sessions_dir, f"{p.pid}.json"), "w", encoding="utf-8") as f:
+                json.dump({"pid": p.pid, "sessionId": old_sids[idx], "cwd": f"/opt/x{idx}", "name": f"held-{idx}",
+                           "procStart": ctx.proc_start(p.pid), "kind": "interactive"}, f)
+            procs.append(p)
+        for p, new_sid, old_sid in zip(procs, new_sids, old_sids):
+            self.hold(new_sid, p.pid, protocol=3, switchedFrom=old_sid)
+
+        import agent as agent_mod
+        old_claude_sessions = agent_mod.CLAUDE_SESSIONS
+        agent_mod.CLAUDE_SESSIONS = self.sessions_dir
+        self.addCleanup(setattr, agent_mod, "CLAUDE_SESSIONS", old_claude_sessions)
+        old_sources = live.sessions_sources
+        live.sessions_sources = lambda: [("work", "/srv/work/.claude", self.sessions_dir)]
+        self.addCleanup(setattr, live, "sessions_sources", old_sources)
+        old_ctx_sessions = live.ctx.sessions
+        live.ctx.sessions = lambda: {
+            "sessions": [{"session": s["name"], "sessionId": s["sessionId"], "cwd": s["cwd"]}
+                         for s in ctx.live_sessions()]
+        }
+        self.addCleanup(setattr, live.ctx, "sessions", old_ctx_sessions)
+        notes_dir = test_barrier.tmp_dir()
+        self.addCleanup(notes_dir.cleanup)
+        self.addCleanup(setattr, notes, "BOARD", notes.BOARD)
+        notes.BOARD = notes.Board(os.path.join(notes_dir.name, "notes.json"))
+        self.addCleanup(setattr, live.resources, "of_sessions", live.resources.of_sessions)
+        live.resources.of_sessions = lambda files: {}
+
+        sdir = held.stream_dir()
+        counts = {"listdir": 0, "reads": 0}
+        orig_listdir = os.listdir
+        orig_read = held._read_summary
+
+        def counted_listdir(path="."):
+            if path == sdir:
+                counts["listdir"] += 1
+            return orig_listdir(path)
+
+        def counted_read(sid, pid=None):
+            counts["reads"] += 1
+            return orig_read(sid, pid)
+
+        self.addCleanup(setattr, os, "listdir", orig_listdir)
+        self.addCleanup(setattr, held, "_read_summary", orig_read)
+        os.listdir = counted_listdir
+        held._read_summary = counted_read
+
+        # 1. Full live.sessions() snapshot scans stream_dir() once and reads each holder file once.
+        snap = live.sessions()["sessions"]
+        self.assertEqual(sorted(r["sessionId"] for r in snap), sorted(new_sids))
+        self.assertEqual(counts["listdir"], 1, f"expected 1 stream_dir listdir per snapshot, got {counts}")
+        self.assertEqual(counts["reads"], len(new_sids), f"expected 1 read per holder file per snapshot, got {counts}")
+
+        # 2. Standalone ctx.live_sessions() also scans stream_dir() once across all 3 sessions.
+        counts["listdir"] = 0
+        counts["reads"] = 0
+        found = ctx.live_sessions()
+        self.assertEqual(sorted(s["sessionId"] for s in found), sorted(new_sids))
+        self.assertEqual(counts["listdir"], 1, f"expected 1 stream_dir listdir per live_sessions(), got {counts}")
+        self.assertEqual(counts["reads"], len(new_sids), f"expected 1 read per holder file per live_sessions(), got {counts}")
+
 
 class OnTheCard(Runtime):
     """What the holder knows reaches the snapshot the screen reads."""

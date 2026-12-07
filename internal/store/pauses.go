@@ -63,6 +63,13 @@ func (s *Store) DropSessionPause(ctx context.Context, host int, conversation str
 	return err
 }
 
+const passPauseOwnersSQL = `UPDATE session_pauses SET saved=saved || jsonb_build_object(
+	'OpenedBy', CASE WHEN saved->>'OpenedBy'=$2 THEN $3::text ELSE coalesce(saved->>'OpenedBy','') END,
+	'ParentConversation', CASE WHEN saved->>'ParentConversation'=$2 THEN $3::text ELSE coalesce(saved->>'ParentConversation','') END,
+	'Parent', CASE WHEN saved->>'ParentConversation'=$2 THEN $4::text ELSE coalesce(saved->>'Parent','') END),
+	commanded_at=CASE WHEN sleeping THEN greatest(commanded_at,$5::timestamptz) ELSE commanded_at END
+	WHERE host_id=$1 AND (saved->>'OpenedBy'=$2 OR saved->>'ParentConversation'=$2)`
+
 // The host's ownership transfer and the visual parent are independent:
 // manual grouping never grants ownership of another session's child.
 // Sleeping children need the census after the handover to find their new
@@ -75,11 +82,6 @@ func (s *Store) PassPauseOwners(ctx context.Context, host int, from, conversatio
 	if err != nil {
 		return err
 	}
-	_, err = pool.Exec(ctx, `UPDATE session_pauses SET saved=saved || jsonb_build_object(
-		'OpenedBy', CASE WHEN saved->>'OpenedBy'=$2 THEN $3::text ELSE coalesce(saved->>'OpenedBy','') END,
-		'ParentConversation', CASE WHEN saved->>'ParentConversation'=$2 THEN $3::text ELSE coalesce(saved->>'ParentConversation','') END,
-		'Parent', CASE WHEN saved->>'ParentConversation'=$2 THEN $4::text ELSE coalesce(saved->>'Parent','') END),
-		commanded_at=CASE WHEN sleeping THEN greatest(commanded_at,$5::timestamptz) ELSE commanded_at END
-		WHERE host_id=$1 AND (saved->>'OpenedBy'=$2 OR saved->>'ParentConversation'=$2)`, host, from, conversation, name, at)
+	_, err = pool.Exec(ctx, passPauseOwnersSQL, host, from, conversation, name, at)
 	return err
 }

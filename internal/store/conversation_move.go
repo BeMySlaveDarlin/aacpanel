@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // MoveConversation transfers live, conversation-keyed service state from an old
@@ -20,7 +22,9 @@ import (
 //   - active close/finalize preparation cycles (session_restarts) move to the
 //     new conversation, while an active restart/reset cycle on the old
 //     conversation is marked done so it does not re-trigger on the fresh context;
-//   - seen marks (session_seen) carry over when the new conversation has none.
+//   - seen marks (session_seen) carry over when the new conversation has none;
+//   - the switch is recorded persistently in session_switches so census healing
+//     does not replay the transfer after a service restart.
 func (s *Store) MoveConversation(ctx context.Context, host int, from, to, session string, at time.Time) error {
 	if from == "" || to == "" || from == to {
 		return nil
@@ -35,6 +39,97 @@ func (s *Store) MoveConversation(ctx context.Context, host int, from, to, sessio
 	}
 	defer tx.Rollback(context.Background())
 
+	if err := moveConversationTx(ctx, tx, host, from, to, session, at); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO session_switches (host_id, from_conversation, to_conversation, switched_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (host_id, from_conversation, to_conversation) DO NOTHING`,
+		host, from, to, at); err != nil {
+		return fmt.Errorf("recording switch %s -> %s: %w", from, to, err)
+	}
+	return tx.Commit(ctx)
+}
+
+// HealConversationSwitch idempotently repairs pauses and conversation-keyed
+// rows when a live holder reports SwitchedFrom after a late or interrupted
+// reset whose executor reply did not reach doAction. Handled switches persist
+// in session_switches across service restarts, and from is never touched if it
+// already ran again after the switch.
+func (s *Store) HealConversationSwitch(ctx context.Context, host int, from, to, session string, switchedAt, at time.Time) (bool, error) {
+	if from == "" || to == "" || from == to {
+		return false, nil
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return false, err
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(context.Background())
+
+	recordedAt := at
+	if !switchedAt.IsZero() {
+		recordedAt = switchedAt
+	}
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO session_switches (host_id, from_conversation, to_conversation, switched_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (host_id, from_conversation, to_conversation) DO NOTHING`,
+		host, from, to, recordedAt)
+	if err != nil {
+		return false, fmt.Errorf("checking switch %s -> %s: %w", from, to, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return false, tx.Commit(ctx)
+	}
+
+	ranAfter, err := conversationRanAfterSwitch(ctx, tx, host, from, to, switchedAt)
+	if err != nil {
+		return false, err
+	}
+	if ranAfter {
+		return false, tx.Commit(ctx)
+	}
+
+	if _, err := tx.Exec(ctx, passPauseOwnersSQL, host, from, to, session, at); err != nil {
+		return false, fmt.Errorf("moving paused children from %s to %s: %w", from, to, err)
+	}
+	if err := moveConversationTx(ctx, tx, host, from, to, session, at); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func conversationRanAfterSwitch(ctx context.Context, tx pgx.Tx, host int, from, to string, switchedAt time.Time) (bool, error) {
+	var ran bool
+	if !switchedAt.IsZero() {
+		err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM session_living WHERE host_id = $1 AND conversation = $2 AND seen_at > $3
+			) OR EXISTS (
+				SELECT 1 FROM session_restarts WHERE conversation = $2 AND commanded_at > $3
+			) OR EXISTS (
+				SELECT 1 FROM acts WHERE conversation = $2 AND created_at > $3
+			)`, host, from, switchedAt).Scan(&ran)
+		return ran, err
+	}
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM session_living f
+			WHERE f.host_id = $1 AND f.conversation = $2
+			  AND f.seen_at >= (SELECT min(t.seen_at) FROM session_living t WHERE t.host_id = $1 AND t.conversation = $3)
+		)`, host, from, to).Scan(&ran)
+	return ran, err
+}
+
+func moveConversationTx(ctx context.Context, tx pgx.Tx, host int, from, to, session string, at time.Time) error {
 	// Copy active session_living rows for this host to the new conversation and
 	// retire the old row so reboot revival never revives the cleared context.
 	if _, err := tx.Exec(ctx, `
@@ -136,6 +231,5 @@ func (s *Store) MoveConversation(ctx context.Context, host int, from, to, sessio
 		from, to); err != nil {
 		return fmt.Errorf("moving seen mark from %s to %s: %w", from, to, err)
 	}
-
-	return tx.Commit(ctx)
+	return nil
 }

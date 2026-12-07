@@ -48,9 +48,11 @@ const (
 
 var (
 	// How long OpReset waits for claude to report a new conversation id after
-	// /clear, and how long it waits for the /clear turn to settle before
-	// sending the fresh context's intent.
+	// /clear, how long a late switch remains armed after resetWait expires
+	// (strictly below the service's 5m restartGrace retry window), and how long
+	// it waits for the /clear turn to settle before sending the fresh intent.
 	resetWait       = 25 * time.Second
+	resetLateWait   = 2 * time.Minute
 	resetSettleWait = 2 * time.Second
 )
 
@@ -110,10 +112,15 @@ type Holder struct {
 	// the calling RPC; pendingIntent delivers the opening message even if claude
 	// switches after resetWait expires; clearDone closes when /clear completes.
 	resetPending  bool
+	resetExpires  time.Time
+	resetTimer    *time.Timer
+	resetGen      uint64
 	resetWaiter   chan string
 	pendingIntent string
 	clearDone     chan struct{}
 	clearCmdID    string
+	// Foreign session_ids already logged outside reset, so each is logged once.
+	ignoredIDs map[string]bool
 	// The output of the shell command claude has just ended, until the end
 	// of the command that comes right after it names which one it was.
 	printed string
@@ -451,10 +458,14 @@ func (h *Holder) switchSession(newID string) {
 		return
 	}
 	h.mu.Lock()
+	expired := h.expireResetLocked(time.Now())
 	oldID := h.state.SessionID
-	if !h.resetPending || oldID == newID {
+	if expired || !h.resetPending || oldID == newID {
 		h.mu.Unlock()
 		h.saveMu.Unlock()
+		if expired {
+			h.logf("late reset window expired after %s; clearing pending reset", resetLateWait)
+		}
 		_ = newLn.Close()
 		_ = os.Remove(SocketPath(newID))
 		return
@@ -463,8 +474,10 @@ func (h *Holder) switchSession(newID string) {
 	oldSocket := h.socketPath
 	oldState := h.statePath
 	name := h.state.Name
+	switchedAt := time.Now().UTC()
 	h.state.SessionID = newID
 	h.state.SwitchedFrom = oldID
+	h.state.SwitchedAt = &switchedAt
 	h.state.Pending = []Pending{}
 	h.state.Foreground = []Task{}
 	h.state.Compacting = nil
@@ -482,11 +495,17 @@ func (h *Holder) switchSession(newID string) {
 	h.ln = newLn
 	h.socketPath = SocketPath(newID)
 	h.resetPending = false
+	h.resetExpires = time.Time{}
+	if h.resetTimer != nil {
+		h.resetTimer.Stop()
+		h.resetTimer = nil
+	}
 	waiter := h.resetWaiter
 	h.resetWaiter = nil
 	lateIntent := h.pendingIntent
 	h.pendingIntent = ""
 	done := h.clearDone
+	h.ignoredIDs = nil
 	h.mu.Unlock()
 
 	h.statePath = StatePath(newID)
@@ -545,10 +564,63 @@ func (h *Holder) deliverLateIntent(done chan struct{}, intent string) {
 	}
 }
 
+// expireResetLocked clears an armed late-switch reset once its deadline has
+// passed, reporting whether it expired one. Called under h.mu.
+func (h *Holder) expireResetLocked(now time.Time) bool {
+	if !h.resetPending || h.resetExpires.IsZero() || now.Before(h.resetExpires) {
+		return false
+	}
+	h.resetPending = false
+	h.pendingIntent = ""
+	h.resetExpires = time.Time{}
+	if h.resetTimer != nil {
+		h.resetTimer.Stop()
+		h.resetTimer = nil
+	}
+	h.clearDone = nil
+	h.clearCmdID = ""
+	return true
+}
+
+func (h *Holder) expireReset(gen uint64) {
+	h.mu.Lock()
+	expired := h.resetPending && h.resetGen == gen && h.resetWaiter == nil
+	if expired {
+		h.resetPending = false
+		h.pendingIntent = ""
+		h.resetExpires = time.Time{}
+		h.resetTimer = nil
+		h.clearDone = nil
+		h.clearCmdID = ""
+	}
+	h.mu.Unlock()
+	if expired {
+		h.logf("late reset window expired after %s; clearing pending reset", resetLateWait)
+	}
+}
+
 func (h *Holder) awaitingReset() bool {
 	h.mu.Lock()
+	expired := h.expireResetLocked(time.Now())
+	pending := h.resetPending
+	h.mu.Unlock()
+	if expired {
+		h.logf("late reset window expired after %s; clearing pending reset", resetLateWait)
+	}
+	return pending
+}
+
+func (h *Holder) noteIgnoredID(id string) bool {
+	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.resetPending
+	if h.ignoredIDs == nil {
+		h.ignoredIDs = map[string]bool{}
+	}
+	if h.ignoredIDs[id] {
+		return false
+	}
+	h.ignoredIDs[id] = true
+	return true
 }
 
 func (h *Holder) signalClearDoneLocked() {
@@ -565,7 +637,7 @@ func (h *Holder) handle(ev event) {
 		case "system", "result", "command_lifecycle", "assistant", "user":
 			if h.awaitingReset() {
 				h.switchSession(ev.SessionID)
-			} else {
+			} else if h.noteIgnoredID(ev.SessionID) {
 				h.logf("ignoring unexpected session_id %s on %s event outside reset (staying on %s)", ev.SessionID, ev.Type, h.sessionID())
 			}
 		}
@@ -864,13 +936,20 @@ func (h *Holder) send(text, id string) (string, error) {
 // opening message is returned as a warning rather than a hard failure so the
 // caller still transfers ownership and live service state to the new id.
 func (h *Holder) reset(intent string, force bool) (string, string, error) {
-	h.resetMu.Lock()
+	if !h.resetMu.TryLock() {
+		return "", "", errors.New("a reset is still pending")
+	}
 	defer h.resetMu.Unlock()
 
 	h.mu.Lock()
+	expired := h.expireResetLocked(time.Now())
 	if h.closed {
 		h.mu.Unlock()
 		return "", "", errors.New("the session is closing and takes no more input")
+	}
+	if h.resetPending {
+		h.mu.Unlock()
+		return "", "", errors.New("a reset is still pending")
 	}
 	wasBusy := h.state.Busy
 	if wasBusy && !force {
@@ -878,6 +957,9 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 		return "", "", errors.New("the session is busy; wait for the turn to end or force the reset")
 	}
 	h.mu.Unlock()
+	if expired {
+		h.logf("late reset window expired after %s; clearing pending reset", resetLateWait)
+	}
 
 	if wasBusy && force {
 		_, _ = h.control(context.Background(), "interrupt", nil, controlWait)
@@ -887,7 +969,14 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	waiter := make(chan string, 1)
 	done := make(chan struct{})
 	h.mu.Lock()
+	h.resetGen++
+	gen := h.resetGen
 	h.resetPending = true
+	h.resetExpires = time.Time{}
+	if h.resetTimer != nil {
+		h.resetTimer.Stop()
+		h.resetTimer = nil
+	}
 	h.resetWaiter = waiter
 	h.pendingIntent = intent
 	h.clearDone = done
@@ -898,6 +987,7 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 		h.mu.Lock()
 		if h.resetWaiter == waiter {
 			h.resetPending = false
+			h.resetExpires = time.Time{}
 			h.resetWaiter = nil
 			h.pendingIntent = ""
 		}
@@ -917,12 +1007,16 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 		}
 		newID = got
 	case <-time.After(resetWait):
-		// Keep resetPending and pendingIntent armed because /clear was already
-		// sent to claude: if claude finishes switching late, switchSession
-		// still moves socket/records, records SwitchedFrom, and sends intent.
+		// Keep resetPending and pendingIntent armed for a bounded late-switch
+		// window (resetLateWait, ending well before the service's restartGrace
+		// retry) because /clear was already sent to claude.
 		h.mu.Lock()
 		if h.resetWaiter == waiter {
 			h.resetWaiter = nil
+			if h.resetPending && h.resetGen == gen {
+				h.resetExpires = time.Now().Add(resetLateWait)
+				h.resetTimer = time.AfterFunc(resetLateWait, func() { h.expireReset(gen) })
+			}
 		}
 		h.mu.Unlock()
 		return "", "", fmt.Errorf("claude did not report a new conversation id after /clear in %s", resetWait)
@@ -1405,7 +1499,7 @@ func (h *Holder) writeSummaryLocked() {
 	sum := Summary{
 		Protocol: s.Protocol, Name: s.Name, SessionID: s.SessionID, PID: s.PID, Holder: s.Holder,
 		Started: s.Started, Busy: s.Busy, Model: s.Model, Mode: s.Mode, Effort: s.Effort, Waiting: []string{}, WaitingUses: []string{},
-		Queue: len(s.Queue), Tasks: len(s.Tasks), Compacting: s.Compacting, SwitchedFrom: s.SwitchedFrom, Updated: time.Now(),
+		Queue: len(s.Queue), Tasks: len(s.Tasks), Compacting: s.Compacting, SwitchedFrom: s.SwitchedFrom, SwitchedAt: s.SwitchedAt, Updated: time.Now(),
 		Queued: []QueueRef{},
 	}
 	for _, q := range s.Queue {
@@ -1470,6 +1564,10 @@ func (h *Holder) cleanup() {
 	ln := h.ln
 	socketPath := h.socketPath
 	logPath := h.logPath
+	if h.resetTimer != nil {
+		h.resetTimer.Stop()
+		h.resetTimer = nil
+	}
 	h.mu.Unlock()
 	if ln != nil {
 		_ = ln.Close()

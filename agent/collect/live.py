@@ -312,6 +312,11 @@ def permission_of(s, hold, state):
 
 def sessions():
     """Returns the live sessions for the snapshot."""
+    with held.snapshot():
+        return _collect_sessions()
+
+
+def _collect_sessions():
     try:
         data = ctx.sessions()
     except Exception as e:  # noqa: BLE001
@@ -415,6 +420,8 @@ def sessions():
             s["holderProtocol"] = proto if isinstance(proto, int) and not isinstance(proto, bool) and proto > 0 else 0
             if isinstance(hold.get("switchedFrom"), str) and hold["switchedFrom"]:
                 s["switchedFrom"] = hold["switchedFrom"]
+            if isinstance(hold.get("switchedAt"), str) and hold["switchedAt"]:
+                s["switchedAt"] = hold["switchedAt"]
             wait = held.waiting_for(hold)
             if wait:
                 s["status"] = "waiting"

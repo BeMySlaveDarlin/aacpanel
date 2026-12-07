@@ -343,6 +343,8 @@ type State struct {
 	// an in-process context reset, so the service can idempotently heal live
 	// records and pauses even if the reset reply timed out or was interrupted.
 	SwitchedFrom string `json:"switchedFrom,omitempty"`
+	// SwitchedAt is when the holder switched from SwitchedFrom.
+	SwitchedAt *time.Time `json:"switchedAt,omitempty"`
 }
 
 // Summary is the state file: what the collector reads to place the session on
@@ -372,9 +374,10 @@ type Summary struct {
 	// Compacting is when a compaction started, while it runs.
 	Compacting *time.Time `json:"compacting,omitempty"`
 	// SwitchedFrom names the previous conversation id after an in-process
-	// context reset.
-	SwitchedFrom string    `json:"switchedFrom,omitempty"`
-	Updated      time.Time `json:"updated"`
+	// context reset, and SwitchedAt is when the switch happened.
+	SwitchedFrom string     `json:"switchedFrom,omitempty"`
+	SwitchedAt   *time.Time `json:"switchedAt,omitempty"`
+	Updated      time.Time  `json:"updated"`
 }
 
 type QueueRef struct {

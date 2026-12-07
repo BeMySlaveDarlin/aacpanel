@@ -379,6 +379,7 @@ func ownedTmuxEntry(info os.FileInfo) bool {
 // An absent sessions directory means no sessions; an unreadable one must not
 // turn a Claude session into a terminal that can be killed without its close.
 func terminalSessions() ([]liveSession, error) {
+	holders := allHeldByPID()
 	var list []liveSession
 	for _, dir := range sessionsDirs() {
 		entries, err := os.ReadDir(dir)
@@ -388,7 +389,7 @@ func terminalSessions() ([]liveSession, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, session := range sessionsFromDir(dir, entries) {
+		for _, session := range sessionsFromDir(dir, entries, holders) {
 			if !onStream(session) {
 				list = append(list, session)
 			}

@@ -676,3 +676,290 @@ func TestKeepLivingHealsSwitchedFromConversationIdempotentlyPG(t *testing.T) {
 		t.Error("old reset cycle was not closed during switchedFrom healing")
 	}
 }
+
+func TestKeepLivingHealIsPersistentAcrossRestartsAndSkipsLiveOrResumedSourcePG(t *testing.T) {
+	const (
+		oldSID        = switchSID
+		newSID        = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+		liveOldSID    = "11111111-aaaa-4111-8111-aaaaaaaaaaaa"
+		liveNewSID    = "22222222-bbbb-4222-8222-bbbbbbbbbbbb"
+		resumedOldSID = "33333333-cccc-4333-8333-cccccccccccc"
+		resumedNewSID = "44444444-dddd-4444-8444-dddddddddddd"
+		peerSID       = "55555555-eeee-4555-8555-eeeeeeeeeeee"
+		pausedA       = "66666666-ffff-4666-8666-ffffffffffff"
+		pausedAfter   = "66666666-ffff-4666-8666-fffffffffffe"
+		actAskA       = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1"
+		actCallA      = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2"
+		actAskLive    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb3"
+		actCallLive   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb4"
+		actAskResumed = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb5"
+		actCallResume = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb6"
+	)
+
+	srv, _, dir := restartServer(t)
+	srv.hostName = t.Name()
+	hostID, err := srv.db.HostID(t.Context(), srv.hostName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = pool.Exec(ctx, `DELETE FROM session_switches WHERE host_id=$1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_living WHERE host_id=$1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_pauses WHERE host_id=$1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM parent_questions WHERE conversation IN ($1,$2,$3,$4,$5,$6)`,
+			oldSID, newSID, liveOldSID, liveNewSID, resumedOldSID, resumedNewSID)
+		_, _ = pool.Exec(ctx, `DELETE FROM acts WHERE id IN ($1,$2,$3,$4,$5,$6)`,
+			actAskA, actCallA, actAskLive, actCallLive, actAskResumed, actCallResume)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_restarts WHERE conversation IN ($1,$2,$3,$4,$5,$6)`,
+			oldSID, newSID, liveOldSID, liveNewSID, resumedOldSID, resumedNewSID)
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	switchedAt := now.Add(-time.Minute)
+
+	// 1. Heal oldSID -> newSID once, recording the switch persistently in session_switches.
+	// Also seed liveOldSID BEFORE switchedAt so only the live-in-snapshot check protects it.
+	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-persist", switchedAt.Add(-time.Minute), []store.LivingSession{
+		{Conversation: oldSID, Session: "aacpanel-2", CWD: dir, Transport: "stream"},
+		{Conversation: liveOldSID, Session: "live-a", CWD: dir, Transport: "stream"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.db.PutSessionPause(t.Context(), hostID, store.SessionPause{
+		LivingSession: store.LivingSession{
+			Conversation: pausedA, Session: "child-a", CWD: dir, Transport: "stream",
+			Parent: "aacpanel-2", ParentConversation: oldSID, OpenedBy: oldSID,
+		},
+		Snapshot: json.RawMessage(`{"session":"child-a"}`), Sleeping: true, CommandAt: switchedAt.Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapOf := func(at time.Time, rows []map[string]any) *host.Reader {
+		raw, err := json.Marshal(map[string]any{
+			"bootId": "boot-persist", "at": at.Unix(), "sessionsAt": at.Unix(), "sessions": rows,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return host.NewReader(snapshotWith(t, string(raw)))
+	}
+	srv.host = snapOf(now, []map[string]any{{
+		"session": "aacpanel-2", "sessionId": newSID, "switchedFrom": oldSID,
+		"switchedAt": switchedAt.Format(time.RFC3339Nano), "cwd": dir, "transport": "stream", "status": "idle",
+	}})
+	if err := srv.keepLiving(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Simulate service restart (brand-new Server with empty memory):
+	// - oldSID is already healed in session_switches (no switchedAt on the replay
+	//   snapshot so only persistent session_switches protects its acts/questions/pauses);
+	// - liveOldSID has acts/living strictly BEFORE switchedAt (never healed), so only
+	//   its presence as live in the same snapshot protects it;
+	// - resumedOldSID is absent from the snapshot and never healed, but ran AFTER
+	//   switchedAt, so only the ran-after-switch check protects it.
+	freshSrv := &Server{db: srv.db, hostName: srv.hostName}
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO acts (id, conversation, session, kind, state, title, body, created_at)
+		VALUES ($1, $3, 'resumed-a', 'ask',  'open', 'Fresh ask',  '{}', $4),
+		       ($2, $3, 'resumed-a', 'call', 'open', 'Fresh call', '{}', $4)`,
+		actAskA, actCallA, oldSID, switchedAt.Add(-10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO parent_questions (conversation, question, parent, due, answered)
+		VALUES ($1, 'q-fresh-a', $2, $3, false)`, oldSID, peerSID, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.db.PutSessionPause(t.Context(), hostID, store.SessionPause{
+		LivingSession: store.LivingSession{
+			Conversation: pausedAfter, Session: "child-after", CWD: dir, Transport: "stream",
+			Parent: "resumed-a", ParentConversation: oldSID, OpenedBy: oldSID,
+		},
+		Snapshot: json.RawMessage(`{"session":"child-after"}`), Sleeping: true, CommandAt: switchedAt.Add(-10 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-persist", now.Add(10*time.Second), []store.LivingSession{
+		{Conversation: resumedOldSID, Session: "resumed-b", CWD: dir, Transport: "stream"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO acts (id, conversation, session, kind, state, title, body, created_at)
+		VALUES ($1, $5, 'live-a',    'ask',  'open', 'Live ask',     '{}', $7),
+		       ($2, $5, 'live-a',    'call', 'open', 'Live call',    '{}', $7),
+		       ($3, $6, 'resumed-b', 'ask',  'open', 'Resumed ask',  '{}', $8),
+		       ($4, $6, 'resumed-b', 'call', 'open', 'Resumed call', '{}', $8)`,
+		actAskLive, actCallLive, actAskResumed, actCallResume, liveOldSID, resumedOldSID,
+		switchedAt.Add(-30*time.Second), now.Add(10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO parent_questions (conversation, question, parent, due, answered)
+		VALUES ($1, 'q-live-a', $2, $3, false)`, liveOldSID, peerSID, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	afterRestart := now.Add(20 * time.Second)
+	freshSrv.host = snapOf(afterRestart, []map[string]any{
+		{
+			"session": "aacpanel-2", "sessionId": newSID, "switchedFrom": oldSID,
+			"cwd": dir, "transport": "stream", "status": "idle",
+		},
+		{
+			"session": "live-a", "sessionId": liveOldSID, "cwd": dir, "transport": "stream", "status": "idle",
+		},
+		{
+			"session": "live-b", "sessionId": liveNewSID, "switchedFrom": liveOldSID,
+			"switchedAt": switchedAt.Format(time.RFC3339Nano), "cwd": dir, "transport": "stream", "status": "idle",
+		},
+		{
+			"session": "resumed-new", "sessionId": resumedNewSID, "switchedFrom": resumedOldSID,
+			"switchedAt": switchedAt.Format(time.RFC3339Nano), "cwd": dir, "transport": "stream", "status": "idle",
+		},
+	})
+	if err := freshSrv.keepLiving(t.Context(), afterRestart); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify none of the three sources had their acts, questions, pauses or live state touched.
+	for label, want := range map[string]struct {
+		id    string
+		conv  string
+		state string
+	}{
+		"healed oldSID ask":  {actAskA, oldSID, "open"},
+		"healed oldSID call": {actCallA, oldSID, "open"},
+		"liveOldSID ask":     {actAskLive, liveOldSID, "open"},
+		"liveOldSID call":    {actCallLive, liveOldSID, "open"},
+		"resumedOldSID ask":  {actAskResumed, resumedOldSID, "open"},
+		"resumedOldSID call": {actCallResume, resumedOldSID, "open"},
+	} {
+		var conv, state string
+		if err := pool.QueryRow(t.Context(), `SELECT conversation, state FROM acts WHERE id=$1`, want.id).Scan(&conv, &state); err != nil {
+			t.Fatalf("%s query: %v", label, err)
+		}
+		if conv != want.conv || state != want.state {
+			t.Errorf("%s = (%q, %q), want (%q, %q)", label, conv, state, want.conv, want.state)
+		}
+	}
+	for label, q := range map[string]string{"healed oldSID question": "q-fresh-a", "liveOldSID question": "q-live-a"} {
+		var answered bool
+		if err := pool.QueryRow(t.Context(), `SELECT answered FROM parent_questions WHERE question=$1`, q).Scan(&answered); err != nil {
+			t.Fatal(err)
+		}
+		if answered {
+			t.Errorf("%s was closed by replay/live heal", label)
+		}
+	}
+	pauses, err := srv.db.SessionPauses(t.Context(), hostID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range pauses {
+		if p.Conversation == pausedAfter && (p.OpenedBy != oldSID || p.ParentConversation != oldSID) {
+			t.Errorf("paused child created after heal was moved across restart: %+v", p)
+		}
+	}
+	var liveOldAlive bool
+	if err := pool.QueryRow(t.Context(), `SELECT live FROM session_living WHERE host_id=$1 AND conversation=$2`, hostID, liveOldSID).Scan(&liveOldAlive); err != nil {
+		t.Fatal(err)
+	}
+	if !liveOldAlive {
+		t.Error("liveOldSID present in the same snapshot was marked live=false")
+	}
+}
+
+func TestDirectClearCommandHoldsPauseMuThroughTransferPG(t *testing.T) {
+	const oldSID = switchSID
+	const newSID = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+	const pausedChildSID = "99999999-aaaa-4bbb-8ccc-dddddddddddd"
+
+	srv, _, dir := restartServer(t)
+	srv.hostName = t.Name()
+	hostID, err := srv.db.HostID(t.Context(), srv.hostName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = pool.Exec(ctx, `DELETE FROM session_switches WHERE host_id=$1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_living WHERE host_id=$1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_pauses WHERE host_id=$1`, hostID)
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := srv.db.PutSessionPause(t.Context(), hostID, store.SessionPause{
+		LivingSession: store.LivingSession{
+			Conversation: pausedChildSID, Session: "sleeping-child", CWD: dir, Transport: "stream",
+			Parent: "aacpanel-2", ParentConversation: oldSID, OpenedBy: oldSID,
+		},
+		Snapshot: json.RawMessage(`{"session":"sleeping-child"}`), Sleeping: true, CommandAt: now.Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clearClient, clearFake := startFakeExec(t, action.Response{
+		OK:        true,
+		Detail:    "cleared",
+		Ownership: &action.OwnerTransfer{From: oldSID, Name: "aacpanel-2", Conversation: newSID},
+	})
+	srv.exec = clearClient
+
+	srv.pauseMu.Lock()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		body, _ := json.Marshal(map[string]any{
+			"kind":   string(action.SessionCommand),
+			"target": "aacpanel-2",
+			"params": map[string]any{"command": "clear"},
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/actions", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		srv.apiRunAction(false).ServeHTTP(rec, req)
+		done <- rec
+	}()
+
+	select {
+	case req := <-clearFake.got:
+		srv.pauseMu.Unlock()
+		t.Fatalf("direct /clear reached executor while pauseMu was held: %+v", req)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	srv.pauseMu.Unlock()
+	select {
+	case req := <-clearFake.got:
+		if req.Kind != action.SessionCommand || req.Command == nil || req.Command.Name != "clear" {
+			t.Fatalf("unexpected executor request: %+v", req)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("direct /clear never reached executor after pauseMu unlock")
+	}
+	select {
+	case rec := <-done:
+		if rec.Code != http.StatusOK {
+			t.Fatalf("direct /clear HTTP = %d %s", rec.Code, rec.Body.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("direct /clear HTTP handler did not return")
+	}
+
+	pauses, err := srv.db.SessionPauses(t.Context(), hostID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pauses) != 1 || pauses[0].OpenedBy != newSID || pauses[0].ParentConversation != newSID {
+		t.Errorf("paused child did not move after direct /clear: %+v, want %s", pauses, newSID)
+	}
+}

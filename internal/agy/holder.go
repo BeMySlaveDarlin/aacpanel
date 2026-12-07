@@ -1278,6 +1278,10 @@ func (h *Holder) snapshot() State {
 		t := *h.state.Compacting
 		s.Compacting = &t
 	}
+	if h.state.SwitchedAt != nil {
+		t := *h.state.SwitchedAt
+		s.SwitchedAt = &t
+	}
 	waiting := make([]string, 0, len(s.Pending)+1)
 	uses := make([]string, 0, len(s.Pending)+1)
 	if s.Ask != nil {
@@ -1312,7 +1316,9 @@ func (s *State) QueueCount(n int) { s.Summary.Queue = n }
 // to the new session id, closes the old ACP session, and optionally sends
 // intent as the first prompt of the new context.
 func (h *Holder) reset(intent string, force bool) (string, string, error) {
-	h.resetMu.Lock()
+	if !h.resetMu.TryLock() {
+		return "", "", errors.New("a reset is still pending")
+	}
 	defer h.resetMu.Unlock()
 
 	h.mu.Lock()
@@ -1336,7 +1342,7 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 		h.mu.Lock()
 		if h.resetting {
 			h.resetting = false
-			h.pumpLocked(false)
+			h.pumpLocked(h.state.LimitHit != nil)
 		}
 		h.mu.Unlock()
 		h.saveSummary()
@@ -1446,8 +1452,11 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	oldLn := h.ln
 	oldSocket := h.socketPath
 	oldStatePath := h.statePath
+	switchedAt := time.Now().UTC()
+	quotaHit := h.state.LimitHit != nil
 	h.state.SessionID = newSID
 	h.state.SwitchedFrom = oldSID
+	h.state.SwitchedAt = &switchedAt
 	h.state.Transcript = TranscriptPath(h.spec.Home, newSID)
 	h.state.Models = models
 	h.state.Modes = modes
@@ -1530,7 +1539,7 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 			h.startTurnLocked(turnInput{text: intent})
 		}
 	} else {
-		h.pumpLocked(false)
+		h.pumpLocked(quotaHit)
 	}
 	h.mu.Unlock()
 	h.saveSummary()
