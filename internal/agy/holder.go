@@ -276,6 +276,7 @@ func (h *Holder) handshake(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("agy acp initialize failed: %w", err)
 	}
+	recordRelease(h.spec.Contour, h.spec.Home, initRes.AgentInfo.Version)
 
 	var sessRes SessionResult
 	switch {
@@ -821,9 +822,9 @@ func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) 
 	transcript := h.state.Transcript
 	replyText := strings.TrimSpace(h.turnMsg.String())
 	h.turnMsg.Reset()
-	willClearAsk := (in.answerToolUseID != "" && h.state.Ask != nil && h.state.Ask.ToolUseID == in.answerToolUseID) ||
+	clearAsk := (in.answerToolUseID != "" && h.state.Ask != nil && h.state.Ask.ToolUseID == in.answerToolUseID) ||
 		(err == nil && res.StopReason == "cancelled")
-	hasAsk := h.state.Ask != nil && !willClearAsk
+	hasAsk := h.state.Ask != nil && !clearAsk
 	wasClosing := h.closing || h.closeAfterTurn
 	h.mu.Unlock()
 
@@ -836,10 +837,7 @@ func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) 
 	h.state.Busy = false
 	h.state.Compacting = nil
 	h.state.Pending = []Pending{}
-	if in.answerToolUseID != "" && h.state.Ask != nil && h.state.Ask.ToolUseID == in.answerToolUseID {
-		h.state.Ask = nil
-	}
-	if err == nil && res.StopReason == "cancelled" {
+	if clearAsk {
 		h.state.Ask = nil
 	}
 	quotaHit := isQuotaError(err)

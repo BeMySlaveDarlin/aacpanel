@@ -486,6 +486,46 @@ class CodexReleases(unittest.TestCase):
         self.assertEqual(held.codex_releases(), [])
 
 
+class AgyReleases(unittest.TestCase):
+    """agy releases read from the holder's kept agy-release files."""
+
+    def setUp(self):
+        self.state = test_barrier.tmp_path(prefix="agy-releases-")
+        self.addCleanup(shutil.rmtree, self.state, True)
+        self.old = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = self.state
+        self.addCleanup(lambda: os.environ.pop("XDG_STATE_HOME", None) if self.old is None
+                        else os.environ.__setitem__("XDG_STATE_HOME", self.old))
+        self.old_agents = os.environ.get(contours.AGENTS_ENV)
+        os.environ[contours.AGENTS_ENV] = "claude,codex,agy"
+        self.addCleanup(lambda: os.environ.pop(contours.AGENTS_ENV, None) if self.old_agents is None
+                        else os.environ.__setitem__(contours.AGENTS_ENV, self.old_agents))
+        self.dir = os.path.join(held.kept_dir(), "agy-release")
+
+    def keep(self, name, body):
+        os.makedirs(self.dir, exist_ok=True)
+        with open(os.path.join(self.dir, name), "w", encoding="utf-8") as f:
+            f.write(body if isinstance(body, str) else json.dumps(body))
+
+    def test_reads_contour_and_account_agy_releases(self):
+        self.assertEqual(held.agy_releases(), [])
+        personal = {"at": 1791548000, "contour": "personal", "agyHome": "/home/u/.gemini",
+                    "release": "1.5.25", "reference": "1.5.25"}
+        account = {"at": 1791548001, "contour": "work",
+                   "agyHome": "/home/u/.aacpanel/contours/work/agy/accounts/one",
+                   "release": "1.6.0", "reference": "1.5.25"}
+        self.keep("personal.json", personal)
+        os.makedirs(os.path.join(self.dir, "work"))
+        self.keep(os.path.join("work", "one.json"), account)
+        self.assertEqual(held.agy_releases(), [personal, account])
+
+    def test_host_not_serving_agy_reports_no_agy_releases(self):
+        self.keep("personal.json", {"at": 1791548000, "contour": "personal", "agyHome": "/home/u/.gemini",
+                                    "release": "1.6.0", "reference": "1.5.25"})
+        os.environ[contours.AGENTS_ENV] = "claude,codex"
+        self.assertEqual(held.agy_releases(), [])
+
+
 class AgyLimits(Runtime):
     """agy's quota, read from the file the executor keeps of the host's sign-in."""
 

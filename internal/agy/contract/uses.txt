@@ -1,0 +1,111 @@
+# What the panel reads and sends of the ACP protocol of agy.
+#
+# A message line names a method and what the panel does with it:
+#   call    a request the panel sends; send lines are its params, read lines its result
+#   answer  a request of agy the panel answers; read lines are its params, send lines its result
+#   hear    a notification the panel reads; read lines are its params
+#   tell    a notification the panel sends
+# The indented lines under a message are its places. A path goes by properties
+# with dots; [] steps into the items of a list, <id> into the item whose id
+# field matches that word. The words after a colon are the values the panel
+# compares, maps or sends there.
+
+call initialize
+  send protocolVersion: 1
+  send clientCapabilities.fs.readTextFile
+  send clientCapabilities.fs.writeTextFile
+  send clientCapabilities.terminal
+  send clientInfo.name
+  send clientInfo.version
+  read protocolVersion: 1
+  read agentInfo.name
+  read agentInfo.version
+  read agentCapabilities.loadSession: true
+  read agentCapabilities.promptCapabilities.image: true
+  read agentCapabilities.sessionCapabilities.resume
+  read agentCapabilities.sessionCapabilities.close
+  read agentCapabilities.sessionCapabilities.load
+  read agentCapabilities.sessionCapabilities.list
+
+call session/new
+  send cwd
+  send mcpServers[]
+  read models.currentModelId
+  read models.availableModels[].modelId
+  read models.availableModels[].name
+  read modes.currentModeId: default
+  read modes.availableModes[].id: default accept-edits auto plan
+  read modes.availableModes[].name
+  read configOptions[].id: model thought_level mode
+  read configOptions[].type: select
+  read configOptions[].currentValue
+  read configOptions[].options[].value
+  read configOptions[].options[].name
+  read configOptions<thought_level>.options[].value: low medium high
+  read configOptions<mode>.options[].value: default accept-edits auto plan
+
+call session/resume
+  send sessionId
+  send cwd
+  send mcpServers[]
+  read sessionId
+  read models.availableModels[].modelId
+  read modes.currentModeId
+  read configOptions[].id
+
+call session/load
+  send sessionId
+  send cwd
+  send mcpServers[]
+  read sessionId
+
+call session/prompt
+  send sessionId
+  send prompt[].type: text image
+  read stopReason: end_turn cancelled
+
+call session/set_config_option
+  send sessionId
+  send configId: model thought_level mode
+  send value
+  read configOptions[].id
+  read configOptions[].currentValue
+
+call session/set_mode
+  send sessionId
+  send modeId: default accept-edits auto plan
+
+call session/close
+  send sessionId
+
+call session/list
+  send cwd
+  read sessions[].sessionId
+  read sessions[].cwd
+  read sessions[].title
+  read sessions[].updatedAt
+
+tell session/cancel
+  send sessionId
+
+hear session/update
+  read sessionId
+  read update.sessionUpdate: usage_update available_commands_update session_info_update current_mode_update config_option_update tool_call tool_call_update agent_message_chunk
+  read update.used
+  read update.size
+  read update.availableCommands[].name
+  read update.title
+  read update.currentModeId
+  read update.toolCallId
+  read update.name
+  read update.status
+  read update.content
+
+answer session/request_permission
+  read sessionId
+  read toolCall.toolCallId
+  read toolCall.name
+  read options[].optionId
+  read options[].kind: allow_once allow_always reject_once reject_always
+  send outcome.outcome: selected cancelled
+  send outcome.optionId

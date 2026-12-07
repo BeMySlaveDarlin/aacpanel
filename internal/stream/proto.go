@@ -135,6 +135,13 @@ func CodexReleasePath(home string) string {
 	return filepath.Join(keptDir(), "codex-release", home+".json")
 }
 
+// AgyReleasePath keeps the release of agy a holder of one home ran at its last
+// handshake, beside the contract reference release. It outlives the holder and
+// a restart of the machine and holds only the two release numbers and identity.
+func AgyReleasePath(home string) string {
+	return filepath.Join(keptDir(), "agy-release", home+".json")
+}
+
 // ProgramPath holds an installed agent version and the last update verdict.
 // It outlives the executor so a failed update stays visible after a restart.
 func ProgramPath(name string) string { return filepath.Join(keptDir(), "programs", name+".json") }

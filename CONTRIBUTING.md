@@ -134,6 +134,7 @@ Separately, outside `check`, because they need what not every machine has — li
 make usage-replay    # incremental usage collection against a straight pass over live transcripts
 make stream-contract # the stream protocol of the installed claude, before sessions move to a new version
 make codex-contract  # the app-server protocol of the installed codex against what the panel reads and sends
+make agy-contract    # the ACP protocol of the installed agy against what the panel reads and sends
 ```
 
 `make stream-contract` runs `cmd/stream-contract`: one stream session on haiku,
@@ -173,6 +174,23 @@ The panel asks for this check itself: a daemon that updated itself past the
 reference is a push, once a release. The reference it compares with is the
 one the executor was built with, so a reference written again counts once the
 executor is rebuilt.
+
+`make agy-contract` runs `cmd/agy-contract`. By default it spends no tokens: it
+starts `agy acp` on a clean temporary `--gemini_dir`, runs `initialize`,
+`session/new`, `session/set_config_option` and `session/close`, and compares
+the advertised protocol version, capabilities, modes, `configOptions` and
+Gemini models with `internal/agy/contract/uses.txt` and
+`internal/agy/contract/reference.json`. A required field, type or value gone or
+changed is red; added or retired Gemini models are warnings. Once the report is
+read, `make agy-contract CONTRACT_ARGS=-write` replaces `reference.json` with
+the pruned snapshot (refusing `-snapshot` files and failing checks). Passing
+`CONTRACT_ARGS=-live` also runs one low-cost turn on `gemini-4-neon-low` (which
+spends tokens) to verify `agent_message_chunk`, `usage_update`, permission
+rejection and `session/resume`; `-live` never runs during `make check`. Every
+ACP method `internal/agy` calls, notifies, hears or answers must appear in
+`internal/agy/contract/uses.txt` (`TestTheContractNamesEveryMethodOfTheClient`).
+When a holder sees an `agy` release past the embedded reference, the panel
+pushes once per release to prompt running `make agy-contract`.
 
 The delivery hooks run only as `aacpanel-exec hook <name>`. Their Go tests
 read the fixtures in `deploy/claude/testdata` directly, without Python.
@@ -379,6 +397,7 @@ for".
 | `TestProfilesSchemaNeedsNoDatabase` | the schema is answered with the database down: the screens are drawn from it |
 | `TestSchemaIsWellFormed` | every parameter of the schema names its levels, what an absent value leaves to and when a live session takes a change |
 | `TestTheServersWordFitsWhatClaudeKeeps` | the MCP lead and standing fit the shorter handshake budget, even with the longest role, the longest checklist and three of the longest brief titles; tool guidance travels separately through Claude's start hook |
+| `TestTheContractNamesEveryMethodOfTheClient` | every ACP method `internal/agy` calls, notifies, hears or answers is declared in `internal/agy/contract/uses.txt` so an `agy` upgrade cannot break an unchecked call silently |
 | `TestAnEmptyListTravelsAsAnEmptyList` | a list that is empty is still sent: dropped by `omitempty` it reaches the screen as `undefined`, and a reader counting its length takes the panel down with it |
 
 ### A reply keeps its shape

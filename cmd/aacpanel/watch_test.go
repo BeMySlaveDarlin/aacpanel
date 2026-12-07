@@ -248,6 +248,28 @@ func TestWatcherReadsTheReleasesOfCodex(t *testing.T) {
 	}
 }
 
+func TestWatcherReadsTheReleasesOfAgy(t *testing.T) {
+	read := func(body string) notify.World {
+		w := newWatcher(&Server{host: host.NewReader(snapshotWith(t, body))}, nil)
+		var cur notify.World
+		w.readSnapshot(t.Context(), &cur)
+		return cur
+	}
+	cur := read(`{"at": 1788814000, "sessionsAt": 1788814000, "agyReleases": [
+		{"at": 1788813000, "contour": "personal", "agyHome": "/home/u/.gemini", "release": "1.6.0", "reference": "1.5.25"}
+	]}`)
+	want := []notify.Agy{{Contour: "personal", Release: "1.6.0", Reference: "1.5.25"}}
+	if !cur.AgySeen || !slices.Equal(cur.Agy, want) {
+		t.Errorf("agy releases read as %+v (seen %v), want %+v", cur.Agy, cur.AgySeen, want)
+	}
+	if cur := read(`{"at": 1788814000, "sessionsAt": 1788814000, "agyReleases": []}`); !cur.AgySeen {
+		t.Error("an empty list of agy releases was not seen")
+	}
+	if cur := read(`{"at": 1788814000, "sessionsAt": 1788814000}`); cur.AgySeen {
+		t.Error("a snapshot without agyReleases set AgySeen")
+	}
+}
+
 func TestWatcherTellsBlindnessFromEmptiness(t *testing.T) {
 	w := newWatcher(&Server{host: host.NewReader(snapshotWith(t, "") + ".missing")}, nil)
 	var cur notify.World

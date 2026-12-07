@@ -64,7 +64,7 @@ class SnapshotWake(unittest.TestCase):
             "paths": SimpleNamespace(layout=lambda: 1),
             "models_snapshot": lambda *args: None,
             "probes_snapshot": lambda *args: {},
-            "held": SimpleNamespace(codex_releases=lambda: [], programs=lambda: []),
+            "held": SimpleNamespace(codex_releases=lambda: [], agy_releases=lambda: [], programs=lambda: []),
             "write_state": write,
         }
         with patch.multiple(loop, **replacements), patch.object(publish, "wait", wait):

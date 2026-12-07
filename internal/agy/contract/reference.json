@@ -1,0 +1,185 @@
+{
+  "version": "1.5.25",
+  "initialize": {
+    "agentCapabilities": {
+      "loadSession": true,
+      "promptCapabilities": {
+        "image": true
+      },
+      "sessionCapabilities": {
+        "close": {},
+        "list": {},
+        "load": {},
+        "resume": {}
+      }
+    },
+    "agentInfo": {
+      "name": "Antigravity ACP Server",
+      "version": "1.5.25"
+    },
+    "protocolVersion": 1
+  },
+  "sessionNew": {
+    "configOptions": [
+      {
+        "currentValue": "gemini-4-neon",
+        "id": "model",
+        "options": [
+          {
+            "name": "Gemini 4 Neon",
+            "value": "gemini-4-neon"
+          },
+          {
+            "name": "Gemini 4 Carbon",
+            "value": "gemini-4-carbon"
+          },
+          {
+            "name": "Gemini 4 Hydrogen",
+            "value": "gemini-4-hydrogen"
+          },
+          {
+            "name": "Orchestrator (Neon)",
+            "value": "gemini-pro-orchestrator-neon"
+          },
+          {
+            "name": "Orchestrator (Carbon)",
+            "value": "gemini-pro-orchestrator"
+          },
+          {
+            "name": "Orchestrator (Argon)",
+            "value": "gemini-pro-orchestrator-argon"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "currentValue": "high",
+        "id": "thought_level",
+        "options": [
+          {
+            "name": "Low",
+            "value": "low"
+          },
+          {
+            "name": "Medium",
+            "value": "medium"
+          },
+          {
+            "name": "High",
+            "value": "high"
+          },
+          {
+            "name": "Extra",
+            "value": "xhigh"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "currentValue": "default",
+        "id": "mode",
+        "options": [
+          {
+            "name": "Default",
+            "value": "default"
+          },
+          {
+            "name": "Accept edits",
+            "value": "accept-edits"
+          },
+          {
+            "name": "Auto",
+            "value": "auto"
+          },
+          {
+            "name": "Plan",
+            "value": "plan"
+          }
+        ],
+        "type": "select"
+      }
+    ],
+    "models": {
+      "availableModels": [
+        {
+          "modelId": "gemini-4-neon-high",
+          "name": "Gemini 4 Neon (High)"
+        },
+        {
+          "modelId": "gemini-4-neon-xhigh",
+          "name": "Gemini 4 Neon (XHigh)"
+        },
+        {
+          "modelId": "gemini-4-neon-medium",
+          "name": "Gemini 4 Neon (Medium)"
+        },
+        {
+          "modelId": "gemini-4-neon-low",
+          "name": "Gemini 4 Neon (Low)"
+        },
+        {
+          "modelId": "gemini-4-carbon-medium",
+          "name": "Gemini 4 Carbon (Medium)"
+        },
+        {
+          "modelId": "gemini-4-carbon-high",
+          "name": "Gemini 4 Carbon (High)"
+        },
+        {
+          "modelId": "gemini-4-carbon-low",
+          "name": "Gemini 4 Carbon (Low)"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-high",
+          "name": "Gemini 4 Hydrogen (High)"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-xhigh",
+          "name": "Gemini 4 Hydrogen (XHigh)"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-medium",
+          "name": "Gemini 4 Hydrogen (Medium)"
+        },
+        {
+          "modelId": "gemini-4-hydrogen-low",
+          "name": "Gemini 4 Hydrogen (Low)"
+        },
+        {
+          "modelId": "gemini-pro-orchestrator-neon",
+          "name": "Orchestrator (Neon)"
+        },
+        {
+          "modelId": "gemini-pro-orchestrator",
+          "name": "Orchestrator (Carbon)"
+        },
+        {
+          "modelId": "gemini-pro-orchestrator-argon",
+          "name": "Orchestrator (Argon)"
+        }
+      ],
+      "currentModelId": "gemini-4-neon-high"
+    },
+    "modes": {
+      "availableModes": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "accept-edits",
+          "name": "Accept edits"
+        },
+        {
+          "id": "auto",
+          "name": "Auto"
+        },
+        {
+          "id": "plan",
+          "name": "Plan"
+        }
+      ],
+      "currentModeId": "default"
+    }
+  }
+}

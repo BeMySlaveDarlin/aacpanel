@@ -22,6 +22,7 @@ const (
 	DomainVision    = "vision"
 	domainLimit     = "limit"
 	domainCodex     = "codex"
+	domainAgy       = "agy"
 	domainRelease   = "release"
 )
 
@@ -69,6 +70,10 @@ type World struct {
 	// CodexSeen says the snapshot carried them.
 	Codex     []Codex
 	CodexSeen bool
+	// Agy is the release each agy home's holder saw at its last ACP handshake,
+	// beside the contract reference release; AgySeen says the snapshot carried them.
+	Agy     []Agy
+	AgySeen bool
 	// Release is a release of the panel newer than the one the service was
 	// built from; ReleaseSeen says GitHub answered since the start, so that
 	// no release means none is out rather than nobody asked yet.
@@ -251,6 +256,14 @@ type Codex struct {
 	Detail    string
 }
 
+// Agy is the release of agy a holder ran on a contour, beside the release the
+// ACP contract was last checked against.
+type Agy struct {
+	Contour   string
+	Release   string
+	Reference string
+}
+
 // PanelRelease is a release of the panel out on GitHub, newer than the one
 // the service runs.
 type PanelRelease struct {
@@ -297,6 +310,10 @@ func Look(prev, cur World) Report {
 	if !agentBlind && cur.CodexSeen {
 		r.Seen = append(r.Seen, domainCodex)
 		codexReleases(&r, cur)
+	}
+	if !agentBlind && cur.AgySeen {
+		r.Seen = append(r.Seen, domainAgy)
+		agyReleases(&r, cur)
 	}
 	if cur.ReleaseSeen {
 		r.Seen = append(r.Seen, domainRelease)
@@ -926,6 +943,24 @@ func updated(c Codex) Event {
 		Body: "Codex moved to " + c.Release + ", and the protocol was checked against " + c.Reference +
 			" — run make codex-contract.",
 		Severity: Warning,
+	}
+}
+
+// agyReleases warns once per agy release that differs from the ACP contract
+// reference this binary was built with, prompting a make agy-contract check.
+func agyReleases(r *Report, cur World) {
+	for _, a := range cur.Agy {
+		if a.Contour == "" || a.Release == "" || a.Reference == "" || a.Release == a.Reference {
+			continue
+		}
+		r.raise(Event{
+			Key:    domainAgy + ":" + a.Contour + ":" + a.Release,
+			Domain: domainAgy,
+			Title:  "Gemini (agy) updated · " + a.Contour,
+			Body: "agy moved to " + a.Release + ", and the protocol was checked against " + a.Reference +
+				" — run make agy-contract.",
+			Severity: Warning,
+		})
 	}
 }
 

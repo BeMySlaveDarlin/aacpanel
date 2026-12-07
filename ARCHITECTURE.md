@@ -2094,6 +2094,111 @@ answering round alone through `stop_hook_active`.
   daemon has unloaded the thread, a minute after its last client left. So the
   way back is the command without `-c`.
 
+### Gemini (agy) sessions
+
+A Gemini (`agy`) conversation runs under its own transient systemd holder unit
+(`aacpanel-exec -hold-agy`), unlike Codex's single shared daemon per home. The
+holder spawns `agy acp --gemini_dir=<home>` over newline-delimited JSON-RPC 2.0
+stdio, binds a local Unix control socket and writes a metadata-only state file
+(`Summary`, never conversation prose) into the stream runtime directory. Live
+holders outlive executor restarts and are re-discovered through their runtime
+state files and sockets.
+
+**Strict contour isolation and bus environment.** `~/.gemini` stands for the
+personal contour alone; working contours require an explicit bound `agy`
+account home and never fall back to `~/.gemini`. The launcher strips graphical
+display and desktop session variables (`DISPLAY`, `WAYLAND_DISPLAY`,
+`KDE_FULL_SESSION`, `XDG_CURRENT_DESKTOP`) while passing
+`DBUS_SESSION_BUS_ADDRESS` so `agy` reaches Secret Service for sign-in without
+opening a browser (`BROWSER=true`, `AGY_CLI_DISABLE_AUTO_UPDATE=true`).
+
+**Permissions, questions and MCP tools.** Incoming `session/request_permission`
+requests wait in the holder's pending list and appear in the same permission
+dock as Claude and Codex (including file diffs from `write_file`, `edit_file`
+and `multi_edit_file`); the executor answers each call with `allow_once` or
+`reject_once`. Allowed panel MCP tools (`toolset.AgyAllowedFor`) are
+auto-approved directly in the holder without prompting the person or recording
+human permits; disallowed panel tools (`session_open`, `send_to_session`) and
+third-party MCP servers wait for explicit approval. Blocking `ask_question`
+calls end the ACP turn (`stopReason: end_turn`) while leaving the pending
+question in the holder; answering (`OpAnswer`) formats the picks and starts the
+next `session/prompt` turn, and dismissing (`OpDismiss`) sends the panel's
+dismissal marker. Every panel MCP tool call from `agy` proves its conversation
+through `_meta` (`antigravity.google/conversation_id` and
+`antigravity.google/artifacts_dir`) cross-checked against the caller process's
+`--gemini_dir` argument (`launcher.AgyCaller`).
+
+**Gemini-only model catalog and controls.** `agy acp` advertises both Gemini
+and third-party models; the panel filters `availableModels`, `configOptions`,
+`agy models` and launch validation strictly to `gemini-*` models
+(`agy.IsGeminiModel`) and refuses non-Gemini ids on launch and live changes.
+Thinking levels (`low`, `medium`, `high`, `xhigh`) follow each model's
+advertised `thought_level` choices, hiding the effort selector for models that
+omit it (such as Orchestrator). Permission modes map between the panel's
+unified scale (`plan`, `ask`, `acceptEdits`, `auto`) and ACP's native ids
+(`plan`, `default`, `accept-edits`, `auto`). `/compact` routes through
+`session.command` with confirmation; other commands and skills travel as
+ordinary `session.send` turns.
+
+**Sleep, restarts and MCP reload.** Because each `agy` session lives in its own
+dedicated cgroup v2 unit, panel pause puts it to sleep via `session.freeze`
+(cgroup freeze, best-effort `memory.reclaim` and sleeping alarms) and wakes it
+via `session.thaw`, falling back to silent `session.resume` (`session/resume`)
+if the holder disappeared while sleeping or after a host reboot. Restarts
+(`session.restart`) close the holder cleanly and launch a replacement with the
+same home, parent, model, effort and mode; fresh restarts transfer live
+children's opening records through `PassOwners`, update visual parents via
+`moveAgyChildren` when a parent changes name, and preserve a helper's own
+opener through `keepAgyOwner`. MCP reconnect (`session.mcp` with `reconnect`)
+requires an idle session and reloads the holder via `session/resume` keeping
+conversation id, model, effort and mode; per-server enable/disable is refused
+because `agy` reads its servers from `mcp_config.json`. The collector reads
+`transcript_full.jsonl` incrementally (`agent/chat/agy.py`), and `agy` shares
+the panel's context-cap auto-restart cycle and `session_ready` readiness gate.
+
+**Helper sessions and spooled turn reports.** A Claude, Codex or `agy` session
+opens a Gemini helper through `session_open` (`agent: "agy"`). A helper always
+starts on its ACP holder (`stream`), suppresses map and saved opening messages
+to wait for its parent's letter, and defaults to `mode: "auto"` when
+`agyPermissionMode` is unset. Parent letters arrive via `OpLetter` framed as
+the parent's task (`parentTaskLetter`). Because each `agy` holder is an
+independent process that outlives executor restarts, turn reports do not travel
+over a shared daemon stream as Codex's do: the holder keeps the active turn's
+final assistant reply only in memory (reset on `tool_call`, never entering
+`Summary`), falls back to `transcript_full.jsonl` only on `completed` turns
+without chunks, suppresses premature reports while a blocking `ask_question`
+waits for `session_answer`, and assigns each turn a fresh UUIDv4 so resumed or
+woken holders never collide on turn ids or large-report filenames. Before
+clearing `Busy` or writing `Summary`, the holder atomically writes a private
+`0600` spool file into `<stateDir>/agy-reports/` and then pings the executor's
+serial worker (`StartAgyReports`) on a local Unix socket (with a periodic sweep
+for reports spooled during executor restarts). The worker unlinks each file
+before delivery, re-reads `stream.OwnerOf` (following `PassOwners`), spills
+reports larger than `32 KiB` into `0600` files under
+`reports/<sid>/<sha256(turn)>.txt`, and delivers to live Claude stream, Codex
+daemon or `agy` ACP parents — or routes absent and cgroup-frozen parents
+through the panel's `session.letter` helper-report path so the panel wakes them
+first.
+
+**Release tracking and protocol contract.** At each ACP `initialize`, the
+holder writes `<stateDir>/agy-release/<contour>[/<account>].json` with the
+running `agentInfo.version` beside the embedded
+`internal/agy/contract/reference.json` release. The collector publishes
+`agyReleases` in the host snapshot, and the service warns once per new release
+to run `make agy-contract`.
+
+**What Gemini (`agy`) sessions deliberately do not have:**
+
+- **No Remote Control on ACP:** the ACP protocol offers no Remote Control
+  switch.
+- **No `Allow always` from the permission dock:** permissions are answered per
+  call (`allow_once` or `reject_once`); broader autonomy is chosen through the
+  session's ACP permission mode (`accept-edits` or `auto`).
+- **No `session.kill` escalation, `!shell` bar, `/btw` side chat, tmux
+  transport or `agy.update` action:** closing stops the holder cleanly without
+  a kill escalation, `agy` sessions run only on the ACP holder (`stream`), and
+  updating the `agy` binary stays outside the panel's Machine screen.
+
 ---
 
 ## The map

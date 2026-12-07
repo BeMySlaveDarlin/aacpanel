@@ -315,6 +315,11 @@ type snapshot struct {
 		Release   string `json:"release"`
 		Reference string `json:"reference"`
 	} `json:"codexReleases"`
+	AgyReleases []struct {
+		Contour   string `json:"contour"`
+		Release   string `json:"release"`
+		Reference string `json:"reference"`
+	} `json:"agyReleases"`
 }
 
 type limitsBlock struct {
@@ -407,6 +412,12 @@ func (w *watcher) readSnapshot(ctx context.Context, cur *notify.World) {
 	if p := snap.Programs.Codex; p.Verdict == "failed" && !slices.ContainsFunc(cur.Codex, func(c notify.Codex) bool { return c.Release == p.CheckedVersion }) {
 		cur.CodexSeen = true
 		cur.Codex = append(cur.Codex, notify.Codex{Contour: "host", Release: p.CheckedVersion, Verdict: p.Verdict, Detail: p.Detail})
+	}
+	if snap.AgyReleases != nil {
+		cur.AgySeen = true
+		for _, a := range snap.AgyReleases {
+			cur.Agy = append(cur.Agy, notify.Agy{Contour: a.Contour, Release: a.Release, Reference: a.Reference})
+		}
 	}
 	if snap.Limits == nil {
 		return

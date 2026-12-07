@@ -33,6 +33,7 @@ type state struct {
 	// checked against.
 	Programs      json.RawMessage `json:"programs"`
 	CodexReleases json.RawMessage `json:"codexReleases"`
+	AgyReleases   json.RawMessage `json:"agyReleases"`
 }
 
 // Reader reads the state written by the agent and caches it for a second.
@@ -110,6 +111,7 @@ func (h *Reader) JSON() ([]byte, error) {
 		"tokenSignIns":   st.TokenSignIns,
 		"models":         st.Models,
 		"codexReleases":  st.CodexReleases,
+		"agyReleases":    st.AgyReleases,
 		"programs":       st.Programs,
 	}
 	payload, err := json.Marshal(out)

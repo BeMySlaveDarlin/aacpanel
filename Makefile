@@ -1,7 +1,7 @@
 GOVULNCHECK_VERSION ?= v1.7.0
 GOVULNCHECK ?= go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 
-.PHONY: check fmt vet test test-go test-web vuln build image front agent-import agent-test agent-confined usage-replay stream-contract codex-contract shellcheck release release-notes
+.PHONY: check fmt vet test test-go test-web vuln build image front agent-import agent-test agent-confined usage-replay stream-contract codex-contract agy-contract shellcheck release release-notes
 
 # check — everything that runs before a commit. front is here as a check, not for
 # the bundle: an error in the screen markup is caught by no test. It goes first,
@@ -162,6 +162,15 @@ stream-contract:
 # the reference once the report is read.
 codex-contract:
 	go run ./cmd/codex-contract $(CONTRACT_ARGS)
+
+# The ACP protocol of the installed agy against what the panel reads and sends
+# of it. Not in check: agy is not on every machine. The default run spends no
+# tokens — initialize, session/new, session/set_config_option and session/close
+# on a clean temporary --gemini_dir. CONTRACT_ARGS=-write takes the release as
+# the reference once the report is read; CONTRACT_ARGS=-live runs one low-cost
+# turn to verify streaming updates and session/resume.
+agy-contract:
+	go run ./cmd/agy-contract $(CONTRACT_ARGS)
 
 # Shell scripts have no tests, and static analysis is all that checks them before
 # the stand. A missing shellcheck is reported aloud rather than skipped quietly.

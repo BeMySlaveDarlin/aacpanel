@@ -201,6 +201,26 @@ def codex_releases():
     return out
 
 
+def agy_releases():
+    """Returns the release of agy each home's holder ran at its last ACP handshake.
+
+    Mirrors codex_releases: each entry names its contour, running release and
+    the contract reference release the holder was built with.
+    """
+    if not contours.served("agy"):
+        return []
+    root = os.path.join(kept_dir(), "agy-release")
+    out = by_contour(root)
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return out
+    for name in names:
+        if named(name) and os.path.isdir(os.path.join(root, name)):
+            out += by_contour(os.path.join(root, name))
+    return out
+
+
 def by_contour(root):
     """Returns the files the executor keeps a contour each in a directory, every one naming its contour."""
     try:

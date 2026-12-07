@@ -23,6 +23,7 @@ const (
 	KindProbe     = "probe"
 	KindLimit     = "limit"
 	KindCodex     = "codex"
+	KindAgy       = "agy"
 	KindRelease   = "release"
 	KindReboot    = "reboot"
 	KindAccount   = "account"
@@ -48,6 +49,7 @@ var keyKinds = []struct{ prefix, kind string }{
 	{"probe:", KindProbe},
 	{"limit:", KindLimit},
 	{"codex:", KindCodex},
+	{"agy:", KindAgy},
 	{"release:", KindRelease},
 	{"reboot:", KindReboot},
 	{"account:", KindAccount},
@@ -69,7 +71,7 @@ func kindOf(key string) string {
 // fetch the person and a blind panel is a failure that would pass in silence:
 // neither is on the list, so neither is ever held back.
 var kindsOff = []string{KindClaim, KindAsk, KindWait, KindBrief, KindDone, KindGone, KindStack, KindContainer,
-	KindBack, KindProbe, KindLimit, KindCodex, KindRelease, KindReboot, KindAccount}
+	KindBack, KindProbe, KindLimit, KindCodex, KindAgy, KindRelease, KindReboot, KindAccount}
 
 // Source is where an event comes from, as far as a push can be quieted by it.
 type Source struct {
@@ -206,6 +208,8 @@ func quietOf(kind string, s Source) *Quiet {
 		return &Quiet{What: "off", Key: KindProbe, Label: "Quiet: probes"}
 	case KindCodex:
 		return &Quiet{What: "off", Key: KindCodex, Label: "Quiet: codex updates"}
+	case KindAgy:
+		return &Quiet{What: "off", Key: KindAgy, Label: "Quiet: agy updates"}
 	case KindRelease:
 		return &Quiet{What: "off", Key: KindRelease, Label: "Quiet: panel releases"}
 	case KindReboot:
