@@ -231,11 +231,24 @@ func fakeClaude() int {
 				if newSID == "" {
 					newSID = "99999999-8888-4777-8666-555555555555"
 				}
+				if d, err := time.ParseDuration(os.Getenv("FAKE_CLEAR_DELAY")); err == nil && d > 0 {
+					time.Sleep(d)
+				}
 				lifecycle(msg["uuid"], "queued")
 				lifecycle(msg["uuid"], "started")
 				out(map[string]any{"type": "system", "subtype": "init", "session_id": newSID, "model": model})
 				out(map[string]any{"type": "result", "subtype": "success", "session_id": newSID, "result": ""})
 				lifecycle(msg["uuid"], "completed")
+				continue
+			case "rogue-sid":
+				// Simulate a top-level event carrying another session_id outside OpReset.
+				rogue := os.Getenv("FAKE_ROGUE_SID")
+				if rogue == "" {
+					rogue = "77777777-6666-4555-8444-333333333333"
+				}
+				out(map[string]any{"type": "system", "subtype": "init", "session_id": rogue, "model": model})
+				out(map[string]any{"type": "assistant", "session_id": rogue, "message": map[string]any{
+					"content": []any{map[string]any{"type": "text", "text": "rogue"}}}})
 				continue
 			case "/plugins":
 				// A command claude runs itself: no echo of the message, only
@@ -958,6 +971,117 @@ func TestResetFollowsNewConversationIDAndDeliversIntent(t *testing.T) {
 	got = r.eventually("after reset")
 	if !strings.Contains(got, `"session_id":"`+nextSID+`"`) {
 		t.Errorf("follow-up message did not carry new session_id:\n%s", got)
+	}
+	if st.State.SwitchedFrom != oldSID {
+		t.Errorf("SwitchedFrom = %q, want %q", st.State.SwitchedFrom, oldSID)
+	}
+}
+
+func TestSendRefusesClearingCommandsAndPointsToReset(t *testing.T) {
+	r := start(t, nil)
+	r.waitFor("the handshake", func(s State) bool { return len(s.Init) > 0 })
+	oldSID := r.spec.SessionID
+	for _, cmd := range []string{"/clear", "/new", "/reset", "/clear now", "  /reset  "} {
+		rep := r.ask(Request{Op: OpSend, Text: cmd})
+		if rep.OK {
+			t.Errorf("OpSend(%q) succeeded, want refusal", cmd)
+		}
+		if !strings.Contains(rep.Error, "Reset context") {
+			t.Errorf("OpSend(%q) error = %q, want pointer to Reset context", cmd, rep.Error)
+		}
+	}
+	if got := r.received(); strings.Contains(got, "/clear") || strings.Contains(got, "/new") || strings.Contains(got, "/reset") {
+		t.Fatalf("a refused clearing command reached claude:\n%s", got)
+	}
+	if s := r.state(); s.SessionID != oldSID {
+		t.Fatalf("session switched to %s after refused sends", s.SessionID)
+	}
+}
+
+func TestUnexpectedSessionIDOutsideResetDoesNotSwitchOrWipeState(t *testing.T) {
+	const rogueSID = "77777777-6666-4555-8444-333333333333"
+	t.Setenv("FAKE_ROGUE_SID", rogueSID)
+	r := start(t, nil)
+	r.waitFor("the handshake", func(s State) bool { return len(s.Init) > 0 })
+	oldSID := r.spec.SessionID
+
+	// Put a pending permission and Said=true in state before the rogue event arrives.
+	r.ask(Request{Op: OpSend, Text: "bash"})
+	r.waitFor("pending bash permission", func(s State) bool { return len(s.Pending) == 1 && s.Said })
+
+	r.ask(Request{Op: OpSend, Text: "rogue-sid"})
+	r.eventually("rogue-sid")
+	time.Sleep(150 * time.Millisecond)
+
+	if _, err := os.Stat(SocketPath(rogueSID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("holder unexpectedly opened socket for rogue session id %s: %v", rogueSID, err)
+	}
+	st := r.state()
+	if st.SessionID != oldSID {
+		t.Fatalf("holder switched outside reset to %s, want %s", st.SessionID, oldSID)
+	}
+	if len(st.Pending) != 1 || !st.Said {
+		t.Fatalf("rogue session_id wiped holder state: pending=%d said=%v", len(st.Pending), st.Said)
+	}
+}
+
+func TestResetDeadlinesNestAndLateSwitchStillHealsAndDeliversIntent(t *testing.T) {
+	// Verify deadline nesting: OpReset wait covers forced interrupt + resetWait + resetSettleWait.
+	if got, min := requestWait(Request{Op: OpReset}), controlWait+resetWait+resetSettleWait; got <= min {
+		t.Fatalf("requestWait(OpReset) = %s, must exceed forced reset sum %s", got, min)
+	}
+
+	const nextSID = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
+	t.Setenv("FAKE_CLEAR_SID", nextSID)
+	t.Setenv("FAKE_CLEAR_DELAY", "200ms")
+
+	oldWait := resetWait
+	resetWait = 60 * time.Millisecond
+	t.Cleanup(func() { resetWait = oldWait })
+
+	r := start(t, nil)
+	r.waitFor("the handshake", func(s State) bool { return len(s.Init) > 0 })
+	oldSID := r.spec.SessionID
+	if err := KeepOwner("late-child", SessionOwner{Name: r.spec.Name, Conversation: oldSID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := KeepOpened("process-late", OpenedSession{
+		SessionOwner: SessionOwner{Name: "lead", Conversation: "12121212-3434-4567-89ab-cdef01234567"},
+		Session:      r.spec.Name,
+		SessionID:    oldSID,
+		Agent:        "claude",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// OpReset times out waiting for claude to switch.
+	rep := r.ask(Request{Op: OpReset, Text: "Late handoff intent"})
+	if rep.OK {
+		t.Fatalf("expected timeout on slow /clear, got %+v", rep)
+	}
+
+	// When claude switches late, the holder still follows nextSID, records
+	// SwitchedFrom, transfers host opening records, and sends the intent.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		st, err := Ask(context.Background(), nextSID, Request{Op: OpState})
+		if err == nil && st.OK && st.State != nil && st.State.SessionID == nextSID {
+			if st.State.SwitchedFrom != oldSID {
+				t.Errorf("SwitchedFrom = %q, want %q", st.State.SwitchedFrom, oldSID)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("holder did not switch to %s after late /clear", nextSID)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	r.eventually("Late handoff intent")
+	if got := OwnerOf("late-child"); got.Conversation != nextSID {
+		t.Errorf("late-child owner = %+v, want conversation %s", got, nextSID)
+	}
+	if got := OpenedOf("process-late"); got.SessionID != nextSID {
+		t.Errorf("process-late opening record = %+v, want sessionId %s", got, nextSID)
 	}
 }
 

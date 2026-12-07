@@ -78,6 +78,32 @@ func (s *Store) KeepRestartCycle(ctx context.Context, c RestartCycle) error {
 	return err
 }
 
+// BeginCapRestart atomically inserts a new automatic cap restart cycle only
+// when no active cycle already exists for the conversation (either no row at
+// all, or an already done row). It returns false when an active manual or
+// automatic preparation already owns the conversation.
+func (s *Store) BeginCapRestart(ctx context.Context, c RestartCycle) (bool, error) {
+	if c.Finish == "" {
+		c.Finish = PrepareRestart
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return false, err
+	}
+	tag, err := pool.Exec(ctx, `INSERT INTO session_restarts
+		(conversation, session, commanded_at, commanded, reminded_at, ready_at, intent, attempted_at, done, manual, finish,
+		 attempts, cwd, parent, recovered_session)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,$11,$12,$13,$14)
+		ON CONFLICT (conversation) DO UPDATE SET
+			session=$2, commanded_at=$3, commanded=$4, reminded_at=$5, ready_at=$6,
+			intent=$7, attempted_at=$8, done=$9, manual=false, finish=$10,
+			attempts=$11, cwd=$12, parent=$13, recovered_session=$14
+		WHERE session_restarts.done`,
+		c.Conversation, c.Session, c.CommandAt, c.Commanded, c.RemindedAt, c.ReadyAt, c.Intent, c.AttemptedAt, c.Done, c.Finish,
+		c.Attempts, c.CWD, c.Parent, c.RecoveredSession)
+	return tag.RowsAffected() > 0, err
+}
+
 // Keep live conversations even when old: their finished cycle tells a
 // resumed conversation from one on its way out. Absent conversations outlive transient gaps
 // in the collector and are eventually pruned, their finalization marks too:

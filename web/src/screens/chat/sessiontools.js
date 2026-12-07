@@ -15,7 +15,7 @@ import { useAction } from "../../actions/gate.js";
 import { hostLabel } from "../../actions/registry.js";
 import { knows, whyNot } from "../../exec.js";
 import { share, tokens } from "../../format.js";
-import { isAgy, isCodex } from "../../agent.js";
+import { claudeResetWhy, isAgy, isCodex } from "../../agent.js";
 import { copyText } from "./copy.js";
 import { shortPath } from "./head.js";
 import { useRemote } from "./remote.js";
@@ -385,7 +385,8 @@ export function SessionLines({ name, live, exec, snapshot, cwd, keep = null, onD
 
 // ResetLine clears the session's context with a handoff inside the same process.
 function ResetLine({ name, live, exec, run, onDone }) {
-    const why = (live.restarting ? "The session is already restarting" : "")
+    const why = claudeResetWhy(live)
+        || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.reset") ? "" : whyNot(exec, "session.reset"));
     return html`
         <${ToolRow} icon=${Icon.resume} label="Reset context"

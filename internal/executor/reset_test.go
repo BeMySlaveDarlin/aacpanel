@@ -595,3 +595,78 @@ func TestAgyResetWarningKeepsOwnershipTransfer(t *testing.T) {
 		t.Errorf("agy child owner did not move: %+v", childOwner)
 	}
 }
+
+func TestStreamAndAgyResetRefuseOldHolderProtocol(t *testing.T) {
+	t.Run("claude stream protocol 2", func(t *testing.T) {
+		f := onTheStream(t, false)
+		// Overwrite the holder state file with protocol 2 (pre-OpReset deployed holder).
+		sum := stream.Summary{Protocol: 2, Name: "demo", SessionID: streamSID, PID: 5001, Holder: os.Getpid()}
+		raw, _ := json.Marshal(sum)
+		if err := os.WriteFile(stream.StatePath(streamSID), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := newTest(t, "")
+		r := req(action.SessionReset, "demo")
+		r.Conversation = streamSID
+		_, _, err := e.Restart(context.Background(), r)
+		if err == nil || !strings.Contains(err.Error(), "older stream holder") {
+			t.Fatalf("protocol 2 stream reset = %v, want older stream holder refusal", err)
+		}
+		if len(f.asked()) != 0 {
+			t.Errorf("holder was called despite protocol < ResetSince: %+v", f.asked())
+		}
+	})
+
+	t.Run("agy protocol 1", func(t *testing.T) {
+		f := startFakeAgyHolder(t, testAgySID, "gem")
+		f.mu.Lock()
+		f.state.Protocol = 1
+		f.mu.Unlock()
+		f.writeSummary()
+
+		e, _ := newTest(t, "")
+		r := req(action.SessionReset, "gem")
+		r.Agent = action.ResumeAgy
+		r.Conversation = testAgySID
+		_, _, err := e.Restart(context.Background(), r)
+		if err == nil || !strings.Contains(err.Error(), "older Gemini holder") {
+			t.Fatalf("protocol 1 agy reset = %v, want older Gemini holder refusal", err)
+		}
+	})
+}
+
+func TestStreamResetPartialPassOwnersFailureStillReturnsOwnershipTransfer(t *testing.T) {
+	f := onTheStream(t, false)
+	const nextSID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	f.resetSID = nextSID
+	f.state.Name = "demo"
+
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := stream.KeepOwner("child-blocked", stream.SessionOwner{Name: "demo", Conversation: streamSID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.KeepOwner("child-ok", stream.SessionOwner{Name: "demo", Conversation: streamSID}); err != nil {
+		t.Fatal(err)
+	}
+	// Block renaming child-blocked.json.tmp so PassOwners returns a partial error.
+	if err := os.MkdirAll(filepath.Join(stream.OpenedPath("child-blocked")+".tmp", "keep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	e, _ := newTest(t, "")
+	r := req(action.SessionReset, "demo")
+	r.Conversation = streamSID
+	detail, ownership, err := e.Restart(context.Background(), r)
+	if err != nil {
+		t.Fatalf("partial PassOwners error failed reset: %v", err)
+	}
+	if !strings.Contains(detail, "WARNING:") {
+		t.Errorf("detail = %q, want WARNING for failed child record", detail)
+	}
+	if ownership == nil || ownership.From != streamSID || ownership.Conversation != nextSID || ownership.Name != "demo" {
+		t.Fatalf("ownership = %+v, want non-nil transfer so doAction still updates DB", ownership)
+	}
+	if got := stream.OwnerOf("child-ok"); got.Conversation != nextSID {
+		t.Errorf("child-ok did not move despite partial error: %+v", got)
+	}
+}

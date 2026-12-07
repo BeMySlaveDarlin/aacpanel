@@ -65,13 +65,15 @@ type Server struct {
 	endpoints endpoints
 	// guards is poked when the map changes, so the host learns the context
 	// guard of every place; nil where there is no map.
-	guards       chan struct{}
-	briefGuideMu sync.Mutex
-	taskImportMu sync.Mutex
-	pauseMu      sync.Mutex
-	raiseMu      sync.Mutex
-	sleepConfig  reviveConfig
-	sleeper      *reviver
+	guards         chan struct{}
+	briefGuideMu   sync.Mutex
+	taskImportMu   sync.Mutex
+	pauseMu        sync.Mutex
+	raiseMu        sync.Mutex
+	healedMu       sync.Mutex
+	healedSwitches map[string]string
+	sleepConfig    reviveConfig
+	sleeper        *reviver
 	// releases asks GitHub whether a newer release of the panel is out.
 	releases *release.Check
 

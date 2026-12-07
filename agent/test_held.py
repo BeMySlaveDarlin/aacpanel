@@ -152,9 +152,11 @@ class LiveStream(Runtime):
     def test_live_session_follows_switched_holder_after_clear(self):
         # After /clear on the stream, the holder moves its state file to the new
         # conversation id while claude's cmdline and <pid>.json may still carry
-        # the old id. The collector follows the live holder by pid.
+        # the old id. The collector follows the live holder by pid everywhere:
+        # ctx.live_sessions, live_session_places, session_profiles, openedKey,
+        # holderProtocol, switchedFrom, and resource readings.
         new_sid = "66666666-6666-4666-8666-666666666666"
-        self.hold(new_sid, self.proc.pid)
+        self.hold(new_sid, self.proc.pid, protocol=3, switchedFrom=SID)
         by_pid = held.summary_by_pid(self.proc.pid)
         self.assertIsNotNone(by_pid)
         self.assertEqual(by_pid["sessionId"], new_sid)
@@ -162,6 +164,59 @@ class LiveStream(Runtime):
         self.assertEqual(len(sessions), 1)
         self.assertEqual(sessions[0]["sessionId"], new_sid)
         self.assertEqual(sessions[0]["name"], "held")
+
+        import agent as agent_mod
+        old_claude_sessions = agent_mod.CLAUDE_SESSIONS
+        agent_mod.CLAUDE_SESSIONS = self.sessions_dir
+        self.addCleanup(setattr, agent_mod, "CLAUDE_SESSIONS", old_claude_sessions)
+
+        places = live.live_session_places()
+        self.assertIn(new_sid, places)
+        self.assertNotIn(SID, places)
+        self.assertEqual(places[new_sid][1:], ("/opt/x", "held"))
+
+        old_sources = live.sessions_sources
+        live.sessions_sources = lambda: [("work", "/srv/work/.claude", self.sessions_dir)]
+        self.addCleanup(setattr, live, "sessions_sources", old_sources)
+        profiles = live.session_profiles()
+        self.assertIn(new_sid, profiles)
+        self.assertNotIn(SID, profiles)
+        self.assertEqual(profiles[new_sid][0], "work")
+
+        old_ctx_sessions = live.ctx.sessions
+        live.ctx.sessions = lambda: {"sessions": [{"session": "held", "sessionId": new_sid, "cwd": "/opt/x"}]}
+        self.addCleanup(setattr, live.ctx, "sessions", old_ctx_sessions)
+        notes_dir = test_barrier.tmp_dir()
+        self.addCleanup(notes_dir.cleanup)
+        self.addCleanup(setattr, notes, "BOARD", notes.BOARD)
+        notes.BOARD = notes.Board(os.path.join(notes_dir.name, "notes.json"))
+        self.addCleanup(setattr, live.roles, "of", live.roles.of)
+        live.roles.of = lambda cfg, cwd, name: f"role:{name}" if (cfg, cwd, name) == ("/srv/work/.claude", "/opt/x", "held") else None
+        self.addCleanup(setattr, live.checklists, "of", live.checklists.of)
+        live.checklists.of = lambda cfg, cwd, name, sid="": {"items": [{"text": "step", "status": "active"}]} if sid == new_sid else None
+        self.addCleanup(setattr, live.pins, "of", live.pins.of)
+        live.pins.of = lambda cfg, cwd, name: "2026-12-07T00:00:00Z" if name == "held" else None
+        seen_res_sids = []
+        self.addCleanup(setattr, live.resources, "of_sessions", live.resources.of_sessions)
+        def fake_resources(files):
+            seen_res_sids.extend(f.get("sessionId") for f in files)
+            return {f["sessionId"]: {"mem": 12345} for f in files if f.get("sessionId")}
+        live.resources.of_sessions = fake_resources
+        snap = live.sessions()["sessions"]
+        self.assertEqual(len(snap), 1)
+        row = snap[0]
+        self.assertEqual(row["sessionId"], new_sid)
+        self.assertEqual(row["transport"], "stream")
+        self.assertEqual(row["holderProtocol"], 3)
+        self.assertEqual(row["switchedFrom"], SID)
+        self.assertEqual(row["profile"], "work")
+        self.assertEqual(row["role"], "role:held")
+        self.assertEqual(row["checklist"]["items"][0]["text"], "step")
+        self.assertEqual(row["pinnedAt"], "2026-12-07T00:00:00Z")
+        self.assertEqual(row["openedKey"], f"process-{self.proc.pid}-{ctx.proc_start(self.proc.pid)}")
+        self.assertEqual(row["res"], {"mem": 12345})
+        self.assertIn(new_sid, seen_res_sids)
+        self.assertNotIn(SID, seen_res_sids)
 
 
 class OnTheCard(Runtime):

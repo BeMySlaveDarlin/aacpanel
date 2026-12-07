@@ -24,7 +24,7 @@ func Do(ctx context.Context, sessionID string, req Request) (Reply, error) {
 		return Reply{}, fmt.Errorf("the agy session is not held: %w", err)
 	}
 	defer conn.Close()
-	deadline := time.Now().Add(controlWait + 10*time.Second)
+	deadline := time.Now().Add(agyRequestWait(req) + 15*time.Second)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
 		deadline = dl
 	}

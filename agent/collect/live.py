@@ -60,7 +60,14 @@ def sessions_sources():
 
 
 def session_files():
-    """Returns the parsed <pid>.json of every contour as (contour, config directory, content)."""
+    """Returns the parsed <pid>.json of every contour as (contour, config directory, content).
+
+    For a live claude session kept on the stream, the holder's current
+    sessionId overrides the file's sessionId so profiles, places, checklists,
+    roles, pins, accounts, opened keys and resource readings follow /clear
+    even when claude does not rewrite sessions/<pid>.json.
+    """
+    holders = held.claude_by_pid()
     out = []
     for profile, config_dir, root in sessions_sources():
         try:
@@ -75,6 +82,10 @@ def session_files():
                     data = json.load(f)
             except (OSError, json.JSONDecodeError):
                 continue
+            if _alive(data) and data.get("kind") != "bg":
+                hold = holders.get(data.get("pid"))
+                if hold is not None and isinstance(hold.get("sessionId"), str) and hold["sessionId"]:
+                    data = {**data, "sessionId": hold["sessionId"]}
             own = ctx.own_config(data, config_dir, root)
             if own != config_dir:
                 out.append((contours.contour_of(own), own, data))
@@ -400,6 +411,10 @@ def sessions():
             # holds no request for is dropped, with the moment it names: the
             # session is busy while the holder's turn runs and idle otherwise.
             s["transport"] = "stream"
+            proto = hold.get("protocol")
+            s["holderProtocol"] = proto if isinstance(proto, int) and not isinstance(proto, bool) and proto > 0 else 0
+            if isinstance(hold.get("switchedFrom"), str) and hold["switchedFrom"]:
+                s["switchedFrom"] = hold["switchedFrom"]
             wait = held.waiting_for(hold)
             if wait:
                 s["status"] = "waiting"

@@ -21,7 +21,9 @@ const (
 	Agent = "agy"
 
 	// Protocol is the version of the agy holder socket protocol.
-	Protocol = 1
+	// From ResetSince on a holder takes OpReset and switches ACP sessions in place.
+	Protocol   = 2
+	ResetSince = 2
 
 	// HoldFlag starts the executor binary as the holder of one agy ACP session.
 	HoldFlag = "-hold-agy"

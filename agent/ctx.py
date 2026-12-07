@@ -1196,13 +1196,17 @@ def agy_row(data, waits=None):
     effort = held_effort if held_effort else ("" if held_model else found["effort"])
     cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else ""
 
+    proto = data.get("protocol")
     row = {
         "session": name, "sessionId": sid, "cwd": cwd,
         "profile": contour, "agent": AGY, "transport": "stream", "agyHome": agy_home,
+        "holderProtocol": proto if isinstance(proto, int) and not isinstance(proto, bool) and proto > 0 else 0,
         "model": model, "effort": effort,
         "startedAt": data.get("started") or None,
         **_agy_fill(data, found, model),
     }
+    if isinstance(data.get("switchedFrom"), str) and data["switchedFrom"]:
+        row["switchedFrom"] = data["switchedFrom"]
     pid = data.get("pid")
     if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
         start = proc_start(pid)

@@ -133,6 +133,13 @@ type LiveSession struct {
 	// Transport is "stream" for a session its holder keeps on the stream, and
 	// "bg" for Claude Code background sessions, and empty for a terminal.
 	Transport string `json:"transport"`
+	// HolderProtocol is the live stream or agy holder's protocol version, used
+	// to gate operations an older deployed holder cannot perform.
+	HolderProtocol int `json:"holderProtocol,omitempty"`
+	// SwitchedFrom is the previous conversation id after an in-process context
+	// reset, allowing the service to heal ownership and DB rows idempotently if
+	// the reset reply timed out or was interrupted.
+	SwitchedFrom string `json:"switchedFrom,omitempty"`
 	// Outside is a claude out of the panel's reach: on no stream and in no pane
 	// of the user's tmux or of a terminal of the panel, so neither side can take
 	// it over. A codex outside runs on its own, with no daemon the panel is a

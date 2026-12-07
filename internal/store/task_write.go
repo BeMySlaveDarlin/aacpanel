@@ -150,7 +150,10 @@ func (s *Store) WriteTask(ctx context.Context, project int, number int64, actor 
 	return out, tx.Commit(ctx)
 }
 
-const handoffColumns = `file,key,session,kind,at,date,title,cwd,git,tasks,task_numbers,body,source_json,deleted_at,session_name,next_step,stamp,journal`
+const (
+	handoffSummaryColumns = `file,key,session,kind,at,date,title,cwd,git,tasks,task_numbers,body,source_json,deleted_at,session_name,next_step,'null'::jsonb,''`
+	handoffColumns        = `file,key,session,kind,at,date,title,cwd,git,tasks,task_numbers,body,source_json,deleted_at,session_name,next_step,stamp,journal`
+)
 
 func scanHandoff(row pgx.CollectableRow) (h taskreg.Handoff, err error) {
 	var rawStamp []byte
@@ -167,12 +170,22 @@ func scanHandoff(row pgx.CollectableRow) (h taskreg.Handoff, err error) {
 }
 
 func (s *Store) Handoff(ctx context.Context, project int, key string) (h taskreg.Handoff, err error) {
+	return s.readHandoff(ctx, project, key, handoffColumns)
+}
+
+// HandoffSummary reads a handoff without its transfer stamp or session journal,
+// for hook and UI payloads that only need the handoff key and metadata.
+func (s *Store) HandoffSummary(ctx context.Context, project int, key string) (h taskreg.Handoff, err error) {
+	return s.readHandoff(ctx, project, key, handoffSummaryColumns)
+}
+
+func (s *Store) readHandoff(ctx context.Context, project int, key, cols string) (h taskreg.Handoff, err error) {
 	defer func() { err = Unavailable(err) }()
 	pool, err := s.Pool()
 	if err != nil {
 		return h, err
 	}
-	h, err = scanHandoff(rowOnly{pool.QueryRow(ctx, `SELECT `+handoffColumns+` FROM project_handoffs
+	h, err = scanHandoff(rowOnly{pool.QueryRow(ctx, `SELECT `+cols+` FROM project_handoffs
         WHERE project_id=$1 AND deleted_at IS NULL AND ($2='' OR key=$2) ORDER BY at DESC NULLS LAST,file DESC LIMIT 1`, project, key)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return h, ErrNotFound
@@ -186,7 +199,7 @@ func (s *Store) SessionHandoff(ctx context.Context, project int, conversation st
 	if err != nil {
 		return h, err
 	}
-	h, err = scanHandoff(rowOnly{pool.QueryRow(ctx, `SELECT `+handoffColumns+` FROM project_handoffs
+	h, err = scanHandoff(rowOnly{pool.QueryRow(ctx, `SELECT `+handoffSummaryColumns+` FROM project_handoffs
         WHERE project_id=$1 AND session=$2 AND at>$3 AND deleted_at IS NULL
         ORDER BY at DESC,file DESC LIMIT 1`, project, conversation, after)})
 	if errors.Is(err, pgx.ErrNoRows) {

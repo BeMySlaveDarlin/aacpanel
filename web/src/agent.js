@@ -2,6 +2,19 @@
 // Gemini (agy) sessions stand on the same lists and their conversations are
 // read the same way, while each is offered only the controls its host supports.
 
+// Stream and agy holder protocol floors for OpReset. Holders started before a
+// deploy stay on an older protocol and cannot switch conversation ids in place.
+export const STREAM_RESET_SINCE = 3;
+export const AGY_RESET_SINCE = 2;
+
+export function claudeResetWhy(s) {
+    if (s.outside) return "the panel did not start this session and cannot reset it";
+    if (s.transport === "stream" && (s.holderProtocol || 0) < STREAM_RESET_SINCE) {
+        return "this session runs on an older stream holder; restart the session once to enable context reset";
+    }
+    return "";
+}
+
 // CODEX_NOTE says what the panel does to a codex thread, for its mark and
 // for the line that says where it lives.
 export const CODEX_NOTE = "a codex thread: the panel writes to it, sets how it thinks and what it may do, "
@@ -64,7 +77,11 @@ export function agyRestartWhy(s) {
 
 export function agyResetWhy(s) {
     if (s.outside) return "the panel did not start this session and cannot reset it";
-    return s.transport !== "stream" ? "move to the stream to reset context, or restart the session" : "";
+    if (s.transport !== "stream") return "move to the stream to reset context, or restart the session";
+    if ((s.holderProtocol || 0) < AGY_RESET_SINCE) {
+        return "this session runs on an older Gemini holder; restart the session once to enable context reset";
+    }
+    return "";
 }
 
 // isCodex reports whether a live session is a codex thread.

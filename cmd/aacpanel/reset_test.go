@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/host"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
+	"aacpanel/internal/stream"
 	"aacpanel/internal/taskreg"
 )
 
@@ -154,14 +156,23 @@ func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			holderProto := 0
+			if tc.transport == "stream" {
+				if tc.agent == schema.AgentAgy {
+					holderProto = agy.ResetSince
+				} else if tc.agent == "" || tc.agent == schema.AgentClaude {
+					holderProto = stream.ResetSince
+				}
+			}
 			row := restartSession{
 				LiveSession: host.LiveSession{
-					Name:      sessName,
-					SessionID: oldSID,
-					CWD:       dir,
-					Agent:     tc.agent,
-					Transport: tc.transport,
-					StartedAt: started.Format(time.RFC3339Nano),
+					Name:           sessName,
+					SessionID:      oldSID,
+					CWD:            dir,
+					Agent:          tc.agent,
+					Transport:      tc.transport,
+					HolderProtocol: holderProto,
+					StartedAt:      started.Format(time.RFC3339Nano),
 				},
 				Status: "idle",
 			}
@@ -352,17 +363,106 @@ func TestClearCommandTransfersServiceConversationStatePG(t *testing.T) {
 	}
 }
 
-func TestResetAndRestartPreparationMutuallyRefuseAndRespectPauseMuPG(t *testing.T) {
+func TestPausedSaveAndCloseDoesNotDeadlockAndPrepareSkipsPauseMuPG(t *testing.T) {
+	srv, _, dir := restartServer(t)
+	srv.hostName = t.Name()
+	hostID, err := srv.db.HostID(t.Context(), srv.hostName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM session_pauses WHERE host_id=$1`, hostID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM session_restarts WHERE conversation=$1`, switchSID)
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	row := restartSession{
+		LiveSession: host.LiveSession{
+			Name:           "aacpanel-2",
+			SessionID:      switchSID,
+			CWD:            dir,
+			Agent:          schema.AgentClaude,
+			Transport:      "stream",
+			HolderProtocol: stream.ResetSince,
+			StartedAt:      now.Add(-time.Minute).Format(time.RFC3339Nano),
+		},
+		Status: "idle",
+	}
+	restartSnapshot(t, srv, row, now)
+
+	// Put the live stream session in session_pauses (paused, not sleeping yet):
+	// pausedAction acquires pauseMu and calls runAction -> prepareSession for
+	// session.close(prepare:true). Taking pauseMu inside prepareSession would deadlock.
+	if err := srv.db.PutSessionPause(t.Context(), hostID, store.SessionPause{
+		LivingSession: store.LivingSession{
+			Conversation: switchSID,
+			Session:      "aacpanel-2",
+			CWD:          dir,
+			Transport:    "stream",
+		},
+		Snapshot:  json.RawMessage(`{"session":"aacpanel-2"}`),
+		Sleeping:  false,
+		CommandAt: now.Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	post := func(kind action.Kind, params map[string]any) <-chan *httptest.ResponseRecorder {
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			body, _ := json.Marshal(map[string]any{"kind": string(kind), "target": "aacpanel-2", "params": params})
+			req := httptest.NewRequest(http.MethodPost, "/api/actions", bytes.NewReader(body))
+			rec := httptest.NewRecorder()
+			srv.apiRunAction(false).ServeHTTP(rec, req)
+			done <- rec
+		}()
+		return done
+	}
+
+	select {
+	case rec := <-post(action.SessionClose, map[string]any{"prepare": true}):
+		if rec.Code != http.StatusOK {
+			t.Fatalf("paused Save and close = %d %s", rec.Code, rec.Body.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("paused Save and close deadlocked on pauseMu")
+	}
+
+	// Mark close cycle done, then hold pauseMu (simulating a long restartOnce delivery)
+	// and prove prepareSession for session.reset still responds immediately without 504.
+	if _, err := pool.Exec(t.Context(), `UPDATE session_restarts SET done=true WHERE conversation=$1`, switchSID); err != nil {
+		t.Fatal(err)
+	}
+	srv.pauseMu.Lock()
+	resetCh := post(action.SessionReset, map[string]any{})
+	select {
+	case rec := <-resetCh:
+		srv.pauseMu.Unlock()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("prepareSession while pauseMu held = %d %s", rec.Code, rec.Body.String())
+		}
+	case <-time.After(2 * time.Second):
+		srv.pauseMu.Unlock()
+		t.Fatal("prepareSession blocked behind pauseMu")
+	}
+}
+
+func TestResetAndRestartPreparationMutuallyRefuseAndBlockCapRestartRacePG(t *testing.T) {
 	srv, _, dir := restartServer(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	row := restartSession{
 		LiveSession: host.LiveSession{
-			Name:      "aacpanel-2",
-			SessionID: switchSID,
-			CWD:       dir,
-			Agent:     schema.AgentClaude,
-			Transport: "stream",
-			StartedAt: now.Add(-time.Minute).Format(time.RFC3339Nano),
+			Name:           "aacpanel-2",
+			SessionID:      switchSID,
+			CWD:            dir,
+			Agent:          schema.AgentClaude,
+			Transport:      "stream",
+			HolderProtocol: stream.ResetSince,
+			StartedAt:      now.Add(-time.Minute).Format(time.RFC3339Nano),
 		},
 		Status: "idle",
 	}
@@ -376,23 +476,23 @@ func TestResetAndRestartPreparationMutuallyRefuseAndRespectPauseMuPG(t *testing.
 		return rec
 	}
 
-	// 1. Holding pauseMu blocks prepareSession for session.reset until released,
-	// preventing an automatic cap restart in restartOnce from racing with it.
-	srv.pauseMu.Lock()
-	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		done <- postAction(action.SessionReset, map[string]any{})
-	}()
-	select {
-	case rec := <-done:
-		srv.pauseMu.Unlock()
-		t.Fatalf("prepareSession ran while pauseMu was held: status=%d body=%s", rec.Code, rec.Body.String())
-	case <-time.After(150 * time.Millisecond):
+	if rec := postAction(action.SessionReset, map[string]any{}); rec.Code != http.StatusOK {
+		t.Fatalf("POST session.reset = %d %s", rec.Code, rec.Body.String())
 	}
-	srv.pauseMu.Unlock()
-	rec := <-done
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST session.reset after pauseMu release = %d %s", rec.Code, rec.Body.String())
+
+	// 1. Atomic DB mutual exclusion: a concurrent cap restart in restartOnce must
+	// not overwrite or start on top of the active manual reset preparation.
+	started, err := srv.db.BeginCapRestart(t.Context(), store.RestartCycle{
+		Conversation: switchSID,
+		Session:      "aacpanel-2",
+		CommandAt:    now,
+		Finish:       store.PrepareRestart,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started {
+		t.Fatal("BeginCapRestart overwrote an active manual reset preparation")
 	}
 
 	// 2. While a reset is pending, prepared restart is refused and finish stays "reset".
@@ -409,14 +509,170 @@ func TestResetAndRestartPreparationMutuallyRefuseAndRespectPauseMuPG(t *testing.
 	if err := srv.db.KeepRestartCycle(t.Context(), cycles[0]); err != nil {
 		t.Fatal(err)
 	}
-	if rec := postAction(action.SessionRestart, map[string]any{"prepare": true}); rec.Code != http.StatusOK {
-		t.Fatalf("POST session.restart prepare = %d %s", rec.Code, rec.Body.String())
+	// Once done, BeginCapRestart can claim the conversation again.
+	started, err = srv.db.BeginCapRestart(t.Context(), store.RestartCycle{
+		Conversation: switchSID,
+		Session:      "aacpanel-2",
+		CommandAt:    now.Add(time.Second),
+		Finish:       store.PrepareRestart,
+	})
+	if err != nil || !started {
+		t.Fatalf("BeginCapRestart on done row = (%v, %v), want (true, nil)", started, err)
 	}
+	// While that automatic cap restart is active, a manual reset preparation is refused.
 	if rec := postAction(action.SessionReset, map[string]any{}); rec.Code == http.StatusOK {
-		t.Fatalf("reset preparation succeeded while restart was pending: %s", rec.Body.String())
+		t.Fatalf("reset preparation succeeded while cap restart was pending: %s", rec.Body.String())
 	}
 	cycles, err = srv.db.RestartCycles(t.Context())
 	if err != nil || len(cycles) != 1 || cycles[0].Finish != store.PrepareRestart || cycles[0].Done {
 		t.Fatalf("cycle after refused reset = %+v %v", cycles, err)
+	}
+}
+
+func TestResetPreparationRefusesOldHolderProtocolBeforeSaveCyclePG(t *testing.T) {
+	cases := []struct {
+		name  string
+		agent string
+		proto int
+		want  string
+	}{
+		{"claude protocol 2", schema.AgentClaude, 2, "older stream holder"},
+		{"claude protocol missing", schema.AgentClaude, 0, "older stream holder"},
+		{"agy protocol 1", schema.AgentAgy, 1, "older Gemini holder"},
+		{"agy protocol missing", schema.AgentAgy, 0, "older Gemini holder"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, dir := restartServer(t)
+			now := time.Now().UTC().Truncate(time.Second)
+			row := restartSession{
+				LiveSession: host.LiveSession{
+					Name:           "aacpanel-2",
+					SessionID:      switchSID,
+					CWD:            dir,
+					Agent:          tc.agent,
+					Transport:      "stream",
+					HolderProtocol: tc.proto,
+					StartedAt:      now.Add(-time.Minute).Format(time.RFC3339Nano),
+				},
+				Status: "idle",
+			}
+			restartSnapshot(t, srv, row, now)
+
+			body, _ := json.Marshal(map[string]any{"kind": string(action.SessionReset), "target": "aacpanel-2", "params": map[string]any{}})
+			req := httptest.NewRequest(http.MethodPost, "/api/actions", bytes.NewReader(body))
+			rec := httptest.NewRecorder()
+			srv.apiRunAction(false).ServeHTTP(rec, req)
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), tc.want) {
+				t.Fatalf("POST session.reset = %d %q, want 409 containing %q", rec.Code, rec.Body.String(), tc.want)
+			}
+			cycles, err := srv.db.RestartCycles(t.Context())
+			if err != nil || len(cycles) != 0 {
+				t.Fatalf("refused old-holder reset still queued a save cycle: %+v %v", cycles, err)
+			}
+		})
+	}
+}
+
+func TestKeepLivingHealsSwitchedFromConversationIdempotentlyPG(t *testing.T) {
+	const oldSID = switchSID
+	const newSID = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+	const pausedChildSID = "99999999-aaaa-4bbb-8ccc-dddddddddddd"
+
+	srv, _, dir := restartServer(t)
+	srv.hostName = t.Name()
+	hostID, err := srv.db.HostID(t.Context(), srv.hostName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = pool.Exec(ctx, `DELETE FROM session_living WHERE host_id=$1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_pauses WHERE host_id=$1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_restarts WHERE conversation IN ($1,$2)`, oldSID, newSID)
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-heal", now.Add(-time.Minute), []store.LivingSession{
+		{Conversation: oldSID, Session: "aacpanel-2", CWD: dir, Transport: "stream"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.db.PutSessionPause(t.Context(), hostID, store.SessionPause{
+		LivingSession: store.LivingSession{
+			Conversation:       pausedChildSID,
+			Session:            "sleeping-child",
+			CWD:                dir,
+			Transport:          "stream",
+			Parent:             "aacpanel-2",
+			ParentConversation: oldSID,
+			OpenedBy:           oldSID,
+		},
+		Snapshot:  json.RawMessage(`{"session":"sleeping-child"}`),
+		Sleeping:  true,
+		CommandAt: now.Add(-time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.db.BeginPreparation(t.Context(), oldSID, "aacpanel-2", store.PrepareReset, now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Host snapshot shows the holder switched to newSID with SwitchedFrom=oldSID
+	// (e.g. after a late switch whose executor reply timed out).
+	raw, err := json.Marshal(map[string]any{
+		"bootId":     "boot-heal",
+		"at":         now.Unix(),
+		"sessionsAt": now.Unix(),
+		"sessions": []map[string]any{{
+			"session":        "aacpanel-2",
+			"sessionId":      newSID,
+			"switchedFrom":   oldSID,
+			"cwd":            dir,
+			"transport":      "stream",
+			"holderProtocol": stream.ResetSince,
+			"status":         "idle",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.host = host.NewReader(snapshotWith(t, string(raw)))
+
+	if err := srv.keepLiving(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	// Second tick is an idempotent no-op.
+	if err := srv.keepLiving(t.Context(), now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	var oldLive, newLive bool
+	if err := pool.QueryRow(t.Context(), `SELECT live FROM session_living WHERE host_id=$1 AND conversation=$2`, hostID, oldSID).Scan(&oldLive); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT live FROM session_living WHERE host_id=$1 AND conversation=$2`, hostID, newSID).Scan(&newLive); err != nil {
+		t.Fatal(err)
+	}
+	if oldLive || !newLive {
+		t.Errorf("session_living not healed: oldLive=%v newLive=%v", oldLive, newLive)
+	}
+	pauses, err := srv.db.SessionPauses(t.Context(), hostID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pauses) != 1 || pauses[0].OpenedBy != newSID || pauses[0].ParentConversation != newSID {
+		t.Errorf("paused child not healed: %+v, want openedBy/parentConv=%s", pauses, newSID)
+	}
+	var resetDone bool
+	if err := pool.QueryRow(t.Context(), `SELECT done FROM session_restarts WHERE conversation=$1`, oldSID).Scan(&resetDone); err != nil {
+		t.Fatal(err)
+	}
+	if !resetDone {
+		t.Error("old reset cycle was not closed during switchedFrom healing")
 	}
 }

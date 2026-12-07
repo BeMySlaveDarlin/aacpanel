@@ -49,7 +49,7 @@ const profileMap = [{ id: 3, profile: "personal", name: "personal", codexHome: "
     { name: "Host", projects: [projects[14]] },
 ] }];
 const S = (o) => ({
-    profile: "personal", contour: 3, transport: "stream", model: "claude-opus-5-5", limit: 1000000, limitKnown: true,
+    profile: "personal", contour: 3, transport: "stream", holderProtocol: 3, model: "claude-opus-5-5", limit: 1000000, limitKnown: true,
     startedAt: iso(60), lastRequestAt: iso(2), mode: "auto", pct: 20, tokens: 200000, sessionId: `id-${o.session}`,
     cwd: o.project ? o.project.path : `/srv/${o.session}`, ...o,
 });

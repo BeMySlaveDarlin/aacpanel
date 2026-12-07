@@ -151,14 +151,16 @@ func (s *Store) WriteHandoffWithContext(ctx context.Context, project int, actor 
 		TaskNumbers: numbers,
 		Body:        body,
 		Next:        in.Next,
-		Stamp:       storedStamp,
-		Journal:     journal,
 	}
+	// Marshal source without Stamp or Journal so both are stored once in their
+	// dedicated columns and never leaked via source/source_json to task or hook payloads.
 	raw, err := json.Marshal(h)
 	if err != nil {
 		return h, err
 	}
 	h.Source = raw
+	h.Stamp = storedStamp
+	h.Journal = journal
 	_, err = tx.Exec(ctx, `INSERT INTO project_handoffs(project_id,file,key,session,session_name,kind,at,date,title,cwd,tasks,task_numbers,body,source,source_json,next_step,stamp,journal)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 		project, h.File, key, h.Session, h.SessionName, h.Kind, at, h.Date, h.Title, cwd, tasks, numbers, body, string(raw), raw, in.Next, stampJSON, journal)

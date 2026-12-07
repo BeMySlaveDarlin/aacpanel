@@ -49,6 +49,9 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 	if err == nil && (req.Kind == action.SessionReset || clearCmd) {
 		err = s.db.MoveConversation(save, host, passed.From, passed.Conversation, passed.Name, now)
 	}
+	if err == nil && (req.Kind == action.SessionReset || clearCmd) {
+		s.markSwitchHealed(passed.From, passed.Conversation)
+	}
 	if err != nil {
 		err = fmt.Errorf("the host passed its children from %s to %s, but the service state could not follow: %w", passed.From, passed.Conversation, err)
 		if !resp.OK && resp.Error != "" {
@@ -56,6 +59,41 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 		}
 	}
 	return resp, err
+}
+
+func (s *Server) markSwitchHealed(from, to string) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	s.healedMu.Lock()
+	if s.healedSwitches == nil {
+		s.healedSwitches = map[string]string{}
+	}
+	s.healedSwitches[to] = from
+	s.healedMu.Unlock()
+}
+
+// healConversationSwitch idempotently repairs pauses and conversation-keyed DB
+// rows when a live stream or agy holder reports SwitchedFrom after a late or
+// interrupted reset whose executor reply did not reach doAction.
+func (s *Server) healConversationSwitch(ctx context.Context, hostID int, from, to, name string, at time.Time) error {
+	if from == "" || to == "" || from == to || s.db == nil {
+		return nil
+	}
+	s.healedMu.Lock()
+	already := s.healedSwitches[to] == from
+	s.healedMu.Unlock()
+	if already {
+		return nil
+	}
+	if err := s.db.PassPauseOwners(ctx, hostID, from, to, name, at); err != nil {
+		return err
+	}
+	if err := s.db.MoveConversation(ctx, hostID, from, to, name, at); err != nil {
+		return err
+	}
+	s.markSwitchHealed(from, to)
+	return nil
 }
 
 // startedOn is the account a request starts a session on, or resumes a codex

@@ -359,7 +359,8 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		if !guard.Restart && !c.Manual {
 			continue
 		}
-		if !exists {
+		startingCap := !exists
+		if startingCap {
 			if !row.idle() || row.Pct == nil || row.Limit <= 0 || (row.LimitKnown != nil && !*row.LimitKnown) {
 				continue
 			}
@@ -378,12 +379,23 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		}
 		// Persist before delivery: readiness may arrive immediately, and a
 		// service failure must not make a failed restart retry without a delay.
+		// Starting a cap cycle uses an atomic conditional insert so a concurrent
+		// manual preparation (reset, restart, close, finalize) cannot be
+		// overwritten without holding pauseMu in prepareSession.
 		c.AttemptedAt = &now
 		if step.Kind == action.SessionRestart || step.Kind == action.SessionReset {
 			c.Attempts++
 			c.CWD, c.Parent = row.CWD, row.OpenedBy()
 		}
-		if err := s.db.KeepRestartCycle(ctx, c); err != nil {
+		if startingCap {
+			started, err := s.db.BeginCapRestart(ctx, c)
+			if err != nil {
+				return err
+			}
+			if !started {
+				continue
+			}
+		} else if err := s.db.KeepRestartCycle(ctx, c); err != nil {
 			return err
 		}
 		deliveryBegan := time.Now()

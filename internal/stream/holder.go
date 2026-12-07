@@ -104,12 +104,16 @@ type Holder struct {
 	ln         net.Listener
 	socketPath string
 	logPath    string
-	// Waiters for an in-flight OpReset: resetWaiter receives the new
-	// conversation id once switchSession moves the socket and state file;
-	// clearDone closes when the /clear command completes.
-	resetWaiter chan string
-	clearDone   chan struct{}
-	clearCmdID  string
+	// Waiters for an in-flight OpReset: resetPending is true only after OpReset
+	// writes /clear to claude so events with another session_id outside a reset
+	// never switch the holder; resetWaiter receives the new conversation id for
+	// the calling RPC; pendingIntent delivers the opening message even if claude
+	// switches after resetWait expires; clearDone closes when /clear completes.
+	resetPending  bool
+	resetWaiter   chan string
+	pendingIntent string
+	clearDone     chan struct{}
+	clearCmdID    string
 	// The output of the shell command claude has just ended, until the end
 	// of the command that comes right after it names which one it was.
 	printed string
@@ -425,7 +429,7 @@ func (h *Holder) sessionID() string {
 }
 
 // switchSession moves the holder's socket, state file and active session id
-// when claude starts a new conversation inside the same process (such as /clear).
+// when claude starts a new conversation during an in-flight OpReset.
 // The new socket and state file are published before the old ones are removed,
 // so neither the collector nor the executor sees a gap.
 func (h *Holder) switchSession(newID string) {
@@ -448,7 +452,7 @@ func (h *Holder) switchSession(newID string) {
 	}
 	h.mu.Lock()
 	oldID := h.state.SessionID
-	if oldID == newID {
+	if !h.resetPending || oldID == newID {
 		h.mu.Unlock()
 		h.saveMu.Unlock()
 		_ = newLn.Close()
@@ -458,7 +462,9 @@ func (h *Holder) switchSession(newID string) {
 	oldLn := h.ln
 	oldSocket := h.socketPath
 	oldState := h.statePath
+	name := h.state.Name
 	h.state.SessionID = newID
+	h.state.SwitchedFrom = oldID
 	h.state.Pending = []Pending{}
 	h.state.Foreground = []Task{}
 	h.state.Compacting = nil
@@ -475,8 +481,12 @@ func (h *Holder) switchSession(newID string) {
 	}
 	h.ln = newLn
 	h.socketPath = SocketPath(newID)
+	h.resetPending = false
 	waiter := h.resetWaiter
 	h.resetWaiter = nil
+	lateIntent := h.pendingIntent
+	h.pendingIntent = ""
+	done := h.clearDone
 	h.mu.Unlock()
 
 	h.statePath = StatePath(newID)
@@ -492,13 +502,53 @@ func (h *Holder) switchSession(newID string) {
 	if oldSocket != "" && oldSocket != SocketPath(newID) {
 		_ = os.Remove(oldSocket)
 	}
+	// Transfer host-side opening records right away so even a late switch after
+	// resetWait expired never leaves child reports or own opening records on oldID.
+	if err := KeepOpenedBySessionID(oldID, newID); err != nil {
+		h.logf("opening record update from %s to %s failed: %v", oldID, newID, err)
+	}
+	if _, err := PassOwners(oldID, SessionOwner{Name: name, Conversation: newID}); err != nil {
+		h.logf("child ownership transfer from %s to %s failed: %v", oldID, newID, err)
+	}
 	h.logf("conversation switched from %s to %s", oldID, newID)
 	if waiter != nil {
 		select {
 		case waiter <- newID:
 		default:
 		}
+		return
 	}
+	// The caller's resetWait already timed out before claude switched: wait
+	// briefly for /clear to settle and still deliver the opening message.
+	if strings.TrimSpace(lateIntent) != "" {
+		go h.deliverLateIntent(done, lateIntent)
+	}
+}
+
+func (h *Holder) deliverLateIntent(done chan struct{}, intent string) {
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(resetSettleWait):
+			h.mu.Lock()
+			if h.clearDone == done {
+				h.clearDone = nil
+				h.clearCmdID = ""
+				h.state.Busy = false
+			}
+			h.mu.Unlock()
+			h.saveSummary()
+		}
+	}
+	if _, err := h.say(intent, "", nil); err != nil {
+		h.logf("late reset opening message was not sent: %v", err)
+	}
+}
+
+func (h *Holder) awaitingReset() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.resetPending
 }
 
 func (h *Holder) signalClearDoneLocked() {
@@ -513,7 +563,11 @@ func (h *Holder) handle(ev event) {
 	if ev.ParentToolUseID == "" && uuidLike(ev.SessionID) && ev.SessionID != h.sessionID() {
 		switch ev.Type {
 		case "system", "result", "command_lifecycle", "assistant", "user":
-			h.switchSession(ev.SessionID)
+			if h.awaitingReset() {
+				h.switchSession(ev.SessionID)
+			} else {
+				h.logf("ignoring unexpected session_id %s on %s event outside reset (staying on %s)", ev.SessionID, ev.Type, h.sessionID())
+			}
 		}
 	}
 	switch ev.Type {
@@ -541,7 +595,7 @@ func (h *Holder) handle(ev event) {
 		// Nor does it compact: a compaction interrupted ends with the turn,
 		// and claude says nothing else about it.
 		h.state.Compacting = nil
-		if h.resetWaiter == nil {
+		if !h.resetPending {
 			h.signalClearDoneLocked()
 		}
 		h.mu.Unlock()
@@ -783,9 +837,17 @@ func (h *Holder) write(obj any) error {
 	return err
 }
 
+// clearing are the commands that start a conversation under a new id. A plain
+// send bypasses the panel's handoff and ownership transfer, so clearing must
+// reach claude only through OpReset.
+var clearing = map[string]bool{"/clear": true, "/reset": true, "/new": true}
+
 func (h *Holder) send(text, id string) (string, error) {
 	if strings.TrimSpace(text) == "" {
 		return "", errors.New("the message is empty")
+	}
+	if fields := strings.Fields(text); clearing[fields[0]] {
+		return "", fmt.Errorf("%s clears the conversation under a new id and bypasses handoff and ownership transfer: use Reset context instead", fields[0])
 	}
 	id, err := h.say(text, id, nil)
 	if err != nil {
@@ -825,7 +887,9 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	waiter := make(chan string, 1)
 	done := make(chan struct{})
 	h.mu.Lock()
+	h.resetPending = true
 	h.resetWaiter = waiter
+	h.pendingIntent = intent
 	h.clearDone = done
 	h.clearCmdID = cmdID
 	h.mu.Unlock()
@@ -833,7 +897,9 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	if _, err := h.say("/clear", cmdID, nil); err != nil {
 		h.mu.Lock()
 		if h.resetWaiter == waiter {
+			h.resetPending = false
 			h.resetWaiter = nil
+			h.pendingIntent = ""
 		}
 		if h.clearDone == done {
 			h.clearDone = nil
@@ -851,13 +917,12 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 		}
 		newID = got
 	case <-time.After(resetWait):
+		// Keep resetPending and pendingIntent armed because /clear was already
+		// sent to claude: if claude finishes switching late, switchSession
+		// still moves socket/records, records SwitchedFrom, and sends intent.
 		h.mu.Lock()
 		if h.resetWaiter == waiter {
 			h.resetWaiter = nil
-		}
-		if h.clearDone == done {
-			h.clearDone = nil
-			h.clearCmdID = ""
 		}
 		h.mu.Unlock()
 		return "", "", fmt.Errorf("claude did not report a new conversation id after /clear in %s", resetWait)
@@ -1209,14 +1274,27 @@ func (h *Holder) serve(ln net.Listener) {
 	}
 }
 
+func requestWait(req Request) time.Duration {
+	if req.Op == OpReset {
+		// Forced reset may wait on interrupt (controlWait), new session id
+		// (resetWait), and /clear settling (resetSettleWait).
+		return controlWait + resetWait + resetSettleWait + 10*time.Second
+	}
+	if req.Op == OpControl {
+		return replyWait(req.Subtype)
+	}
+	return controlWait
+}
+
 func (h *Holder) answer(conn net.Conn) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(controlWait + 5*time.Second))
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	var req Request
 	if err := json.NewDecoder(io.LimitReader(conn, maxRequest)).Decode(&req); err != nil {
 		_ = json.NewEncoder(conn).Encode(Reply{Error: "the request was not parsed: " + err.Error()})
 		return
 	}
+	_ = conn.SetDeadline(time.Now().Add(requestWait(req) + 5*time.Second))
 	_ = json.NewEncoder(conn).Encode(h.doSafely(req))
 }
 
@@ -1327,7 +1405,7 @@ func (h *Holder) writeSummaryLocked() {
 	sum := Summary{
 		Protocol: s.Protocol, Name: s.Name, SessionID: s.SessionID, PID: s.PID, Holder: s.Holder,
 		Started: s.Started, Busy: s.Busy, Model: s.Model, Mode: s.Mode, Effort: s.Effort, Waiting: []string{}, WaitingUses: []string{},
-		Queue: len(s.Queue), Tasks: len(s.Tasks), Compacting: s.Compacting, Updated: time.Now(),
+		Queue: len(s.Queue), Tasks: len(s.Tasks), Compacting: s.Compacting, SwitchedFrom: s.SwitchedFrom, Updated: time.Now(),
 		Queued: []QueueRef{},
 	}
 	for _, q := range s.Queue {

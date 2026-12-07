@@ -8,11 +8,13 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/contours"
 	"aacpanel/internal/host"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/session"
 	"aacpanel/internal/store"
+	"aacpanel/internal/stream"
 )
 
 func (s *Server) prepareRestart(w http.ResponseWriter, r *http.Request, target string, params map[string]any) {
@@ -27,13 +29,32 @@ func (s *Server) prepareRestart(w http.ResponseWriter, r *http.Request, target s
 	s.prepareSession(w, r, action.SessionRestart, target, params)
 }
 
+// resetHolderWhy reports why a live stream session's holder cannot run
+// OpReset yet, or empty when it can. Refusing before preparation prevents
+// running a save/stop cycle only to fail repeatedly after the session saves.
+func resetHolderWhy(live host.LiveSession) string {
+	if live.Transport != "stream" {
+		return ""
+	}
+	if live.Agent == "" || live.Agent == schema.AgentClaude {
+		if live.HolderProtocol < stream.ResetSince {
+			return "this session runs on an older stream holder; restart the session once to enable context reset"
+		}
+	}
+	if live.Agent == schema.AgentAgy {
+		if live.HolderProtocol < agy.ResetSince {
+			return "this session runs on an older Gemini holder; restart the session once to enable context reset"
+		}
+	}
+	return ""
+}
+
 // Close falls through to its ordinary executor path for conversations that
 // cannot answer readiness, and for an already saved, quiet conversation.
-// Holding pauseMu prevents an automatic cap restart in restartOnce from
-// racing with a manual preparation on the same conversation.
+// Do not take pauseMu here: pausedAction already holds pauseMu when it calls
+// runAction for a sleeping close, and mutual exclusion with cap restarts lives
+// atomically in session_restarts (BeginPreparation vs BeginCapRestart).
 func (s *Server) prepareSession(w http.ResponseWriter, r *http.Request, kind action.Kind, target string, params map[string]any) bool {
-	s.pauseMu.Lock()
-	defer s.pauseMu.Unlock()
 	if s.db == nil || s.host == nil || s.exec == nil {
 		http.Error(w, "the preparation cycle is unavailable", http.StatusServiceUnavailable)
 		return true
@@ -57,6 +78,12 @@ func (s *Server) prepareSession(w http.ResponseWriter, r *http.Request, kind act
 		}
 		http.Error(w, "preparation needs a managed live session in a project of the map with panel tools", http.StatusConflict)
 		return true
+	}
+	if kind == action.SessionReset {
+		if why := resetHolderWhy(live); why != "" {
+			http.Error(w, why, http.StatusConflict)
+			return true
+		}
 	}
 	finish := store.PrepareRestart
 	if kind == action.SessionClose {

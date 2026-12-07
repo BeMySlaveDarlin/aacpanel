@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,14 @@ func TestWriteAndReadHandoffWithStampAndJournalPG(t *testing.T) {
 	}
 	journal := "[2026-12-07T10:00:00Z] person: Review the diff\n\n[2026-12-07T10:02:00Z] assistant: Looks clean."
 
+	// Create a task touched by actor so the handoff links to it, letting us verify
+	// Store.Task (apiTask) and Store.HandoffSummary (SessionStart) omit stamp & journal.
+	taskTitle := "Check single storage"
+	createdTask, err := s.WriteTask(t.Context(), p.ID, 0, actor, taskreg.Edit{Title: &taskTitle})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	written, err := s.WriteHandoffWithContext(t.Context(), p.ID, actor, p.Path, taskreg.HandoffInput{
 		Title:    "Review saved",
 		Markdown: "Finished checking edge cases.",
@@ -34,6 +43,44 @@ func TestWriteAndReadHandoffWithStampAndJournalPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// Verify stamp and journal are stored ONLY in their dedicated columns, never copied into source/source_json.
+	pool, err := s.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rawSource, rawSourceJSON string
+	if err := pool.QueryRow(t.Context(), `SELECT source, source_json::text FROM project_handoffs WHERE project_id=$1 AND key=$2`, p.ID, written.Key).Scan(&rawSource, &rawSourceJSON); err != nil {
+		t.Fatal(err)
+	}
+	for label, blob := range map[string]string{"source": rawSource, "source_json": rawSourceJSON} {
+		if strings.Contains(blob, "Review the diff") || strings.Contains(blob, `"journal"`) || strings.Contains(blob, `"stamp"`) {
+			t.Errorf("%s copied stamp or journal into JSON blob: %s", label, blob)
+		}
+	}
+
+	// Store.Task (used by apiTask) and Store.HandoffSummary (used by SessionStart hook) must carry neither stamp nor journal.
+	detail, err := s.Task(t.Context(), p.ID, createdTask.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Handoffs) != 1 {
+		t.Fatalf("task handoffs = %d, want 1", len(detail.Handoffs))
+	}
+	if detail.Handoffs[0].Stamp != nil || detail.Handoffs[0].Journal != "" || strings.Contains(string(detail.Handoffs[0].Source), "Review the diff") {
+		t.Errorf("Task() leaked stamp or journal to phone payload: stamp=%+v journal=%q source=%s",
+			detail.Handoffs[0].Stamp, detail.Handoffs[0].Journal, detail.Handoffs[0].Source)
+	}
+	summary, err := s.HandoffSummary(t.Context(), p.ID, written.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Stamp != nil || summary.Journal != "" || strings.Contains(string(summary.Source), "Review the diff") {
+		t.Errorf("HandoffSummary() leaked stamp or journal: stamp=%+v journal=%q source=%s",
+			summary.Stamp, summary.Journal, summary.Source)
+	}
+
+	// Only Handoff() (used by handoff_read) returns stamp and journal.
 	got, err := s.Handoff(t.Context(), p.ID, written.Key)
 	if err != nil {
 		t.Fatal(err)

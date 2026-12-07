@@ -272,6 +272,32 @@ func TestWhereFollowsSwitchedStreamHolder(t *testing.T) {
 	}
 }
 
+func TestOpenFollowsStreamHolderIDWhenSessionFileKeepsOldID(t *testing.T) {
+	shortRuntime(t)
+	const oldID = "8d2e9f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"
+	const newID = "9e3f0a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b"
+	contour := t.TempDir()
+	contourDirs(t, contour)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	fakeProc(t, fproc{
+		pid:   305,
+		comm:  "claude",
+		start: "5555",
+		args:  []string{"claude", "-p", "--session-id", oldID, "-n", "demo"},
+		env:   []string{"HOME=/home/u", "CLAUDE_CONFIG_DIR=" + contour},
+	})
+	sessionFileAt(t, contour, 305, "5555", oldID)
+	heldStream(t, newID, 305)
+
+	got := Open()
+	if len(got) != 1 {
+		t.Fatalf("Open() = %+v, want 1 console", got)
+	}
+	if got[0].Transport != TransportStream || got[0].Conversation != newID || got[0].Session != "demo" {
+		t.Fatalf("Open()[0] = %+v, want transport=%q conversation=%q session=demo", got[0], TransportStream, newID)
+	}
+}
+
 // The executor asks where a session it started works from a user namespace
 // of its own, where the kernel refuses it the environment and the working
 // directory of the process: the collector reads both, and the session is

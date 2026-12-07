@@ -107,12 +107,8 @@ func (s *Server) apiTaskRegistry(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			out["queue"] = queue
-			handoff, e := s.db.Handoff(r.Context(), id, "")
+			handoff, e := s.db.HandoffSummary(r.Context(), id, "")
 			if e == nil {
-				// The SessionStart hook points the agent at handoff_read rather
-				// than shipping the full stamp and journal in its small payload.
-				handoff.Stamp = nil
-				handoff.Journal = ""
 				out["handoff"] = handoff
 			} else if !errors.Is(e, store.ErrNotFound) {
 				profilesError(w, e)

@@ -2,6 +2,7 @@ package stream
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,26 +112,55 @@ func OwnerOf(id string) SessionOwner {
 	return owner
 }
 
+// KeepOpenedBySessionID updates any opening record pointing to oldID so it
+// carries newID instead. It is idempotent and needs no process metadata.
+func KeepOpenedBySessionID(oldID, newID string) error {
+	if oldID == "" || newID == "" || oldID == newID {
+		return nil
+	}
+	paths, err := filepath.Glob(filepath.Join(keptDir(), "opened", "*.json"))
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, path := range paths {
+		key := strings.TrimSuffix(filepath.Base(path), ".json")
+		rec := OpenedOf(key)
+		if rec.SessionID != oldID {
+			continue
+		}
+		rec.SessionID = newID
+		if err := KeepOpened(key, rec); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // PassOwners hands every session the conversation from opened to owner. A
 // session restarted anew runs a new conversation, and the sessions it opened
 // before stay its children: the right to close them and their reports go on
-// with it rather than with a conversation that no longer runs.
+// with it rather than with a conversation that no longer runs. Even when one
+// record fails to write, PassOwners continues transferring the rest and still
+// returns the transfer descriptor so service-side ownership can follow.
 func PassOwners(from string, owner SessionOwner) (*action.OwnerTransfer, error) {
 	if from == "" || owner.Conversation == "" || owner.Conversation == from {
 		return nil, nil
 	}
+	transfer := &action.OwnerTransfer{From: from, Name: owner.Name, Conversation: owner.Conversation}
 	paths, err := filepath.Glob(filepath.Join(keptDir(), "opened", "*.json"))
 	if err != nil {
-		return nil, err
+		return transfer, err
 	}
+	var errs []error
 	for _, path := range paths {
 		id := strings.TrimSuffix(filepath.Base(path), ".json")
 		if OwnerOf(id).Conversation != from {
 			continue
 		}
 		if err := KeepOwner(id, owner); err != nil {
-			return nil, err
+			errs = append(errs, err)
 		}
 	}
-	return &action.OwnerTransfer{From: from, Name: owner.Name, Conversation: owner.Conversation}, nil
+	return transfer, errors.Join(errs...)
 }

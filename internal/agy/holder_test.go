@@ -461,13 +461,24 @@ func fakeACPServer() int {
 						}
 						mu.Lock()
 						newCount++
-						if newCount == 1 {
+						count := newCount
+						if count == 1 {
 							curSID = fakeNewSID
 						} else {
 							curSID = fakeResetSID
 							// Fresh ACP session starts with defaults until the holder reapplies settings.
 							curModel, curEffort, curMode = "gemini-4-neon", "high", "default"
 						}
+						mu.Unlock()
+						if count > 1 {
+							if marker := os.Getenv("FAKE_AGY_NEW_ENTERED"); marker != "" {
+								_ = os.WriteFile(marker, []byte("in-flight"), 0o600)
+							}
+							if d, err := time.ParseDuration(os.Getenv("FAKE_AGY_NEW_DELAY")); err == nil && d > 0 {
+								time.Sleep(d)
+							}
+						}
+						mu.Lock()
 						payload := sessionPayload(curSID)
 						mu.Unlock()
 						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": payload})
@@ -1424,13 +1435,14 @@ func TestHolderResetSwitchesSessionInSameProcess(t *testing.T) {
 	}
 
 	// Start a slow turn and queue a follow-up message: non-forced reset must refuse,
-	// forced reset must cancel the active turn without pumping the stale queued message.
+	// forced reset must cancel the active turn, switch to fakeResetSID, deliver the
+	// opening intent FIRST, and carry the queued follow-up onto the new session.
 	if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
 		t.Fatalf("send slow: %+v %v", rep, err)
 	}
 	waitState(t, oldSID, func(s State) bool { return s.Busy })
-	if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "stale queued message"}); err != nil || !rep.OK || !rep.Queued {
-		t.Fatalf("queue stale: %+v %v", rep, err)
+	if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "queued follow-up"}); err != nil || !rep.OK || !rep.Queued {
+		t.Fatalf("queue follow-up: %+v %v", rep, err)
 	}
 	if rep, err := Do(context.Background(), oldSID, Request{Op: OpReset, Text: "Continue from handoff"}); err != nil || rep.OK {
 		t.Fatalf("non-forced reset while busy should fail: %+v %v", rep, err)
@@ -1448,16 +1460,17 @@ func TestHolderResetSwitchesSessionInSameProcess(t *testing.T) {
 	if _, err := os.Stat(stream.StatePath(oldSID)); !os.IsNotExist(err) {
 		t.Errorf("old state file stayed after reset: %v", err)
 	}
-	after := waitState(t, fakeResetSID, func(s State) bool { return !s.Busy })
-	if after.SessionID != fakeResetSID || after.PID != before.PID || after.Holder != before.Holder ||
+	after := waitState(t, fakeResetSID, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+	if after.SessionID != fakeResetSID || after.SwitchedFrom != oldSID || after.PID != before.PID || after.Holder != before.Holder ||
 		after.Name != "demo" || after.Parent != "lead" {
-		t.Errorf("state after reset = %+v, want pid=%d holder=%d name=demo parent=lead", after.Summary, before.PID, before.Holder)
+		t.Errorf("state after reset = %+v, want sid=%s switchedFrom=%s pid=%d holder=%d name=demo parent=lead",
+			after.Summary, fakeResetSID, oldSID, before.PID, before.Holder)
 	}
 	if after.Model != "gemini-4-carbon" || after.Effort != "low" || after.Mode != ModeAuto {
 		t.Errorf("settings after reset = (%s, %s, %s), want (gemini-4-carbon, low, auto)", after.Model, after.Effort, after.Mode)
 	}
-	if len(after.Queue) != 0 || after.Ask != nil || len(after.Pending) != 0 {
-		t.Errorf("stale conversation state survived reset: queue=%+v ask=%+v pending=%+v", after.Queue, after.Ask, after.Pending)
+	if after.Ask != nil || len(after.Pending) != 0 {
+		t.Errorf("stale conversation state survived reset: ask=%+v pending=%+v", after.Ask, after.Pending)
 	}
 	if got := stream.OpenedOf(fakeResetSID); got.Conversation != parentSID || got.SessionID != fakeResetSID {
 		t.Errorf("opening record not migrated to %s: %+v", fakeResetSID, got)
@@ -1466,8 +1479,8 @@ func TestHolderResetSwitchesSessionInSameProcess(t *testing.T) {
 		t.Errorf("old opening record stayed after reset: %v", err)
 	}
 
-	// Verify ACP JSON-RPC log: session/close on oldSID, session/prompt with intent on fakeResetSID,
-	// and stale queued message never reached session/prompt.
+	// Verify ACP JSON-RPC log: session/close on oldSID, intent prompt first on fakeResetSID,
+	// then carried queued follow-up on fakeResetSID (never on oldSID).
 	logBytes, err := os.ReadFile(rig.logPath)
 	if err != nil {
 		t.Fatal(err)
@@ -1476,11 +1489,10 @@ func TestHolderResetSwitchesSessionInSameProcess(t *testing.T) {
 	if !strings.Contains(logText, `"method":"session/close"`) || !strings.Contains(logText, oldSID) {
 		t.Errorf("ACP log missing session/close for old session:\n%s", logText)
 	}
-	if !strings.Contains(logText, `"method":"session/prompt"`) || !strings.Contains(logText, fakeResetSID) || !strings.Contains(logText, "Continue from handoff") {
-		t.Errorf("ACP log missing intent prompt on new session:\n%s", logText)
-	}
-	if strings.Contains(logText, "stale queued message") {
-		t.Errorf("stale queued message leaked across reset:\n%s", logText)
+	intentIdx := strings.Index(logText, "Continue from handoff")
+	queuedIdx := strings.Index(logText, "queued follow-up")
+	if intentIdx < 0 || queuedIdx < 0 || queuedIdx < intentIdx {
+		t.Errorf("expected intent before carried queued follow-up in ACP log:\n%s", logText)
 	}
 
 	// Follow-up prompt works on the new socket, and holder shuts down cleanly on OpClose.
@@ -1499,4 +1511,97 @@ func TestHolderResetSwitchesSessionInSameProcess(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("holder did not exit after close on new socket")
 	}
+}
+
+func TestHolderResetHoldsInputAndLettersDuringNewSessionAndDeliversIntentFirst(t *testing.T) {
+	if got, min := agyRequestWait(Request{Op: OpReset}), controlWait+13*time.Second; got <= min {
+		t.Fatalf("agyRequestWait(OpReset) = %s, must exceed forced cancel + controlWait + close (%s)", got, min)
+	}
+	marker := filepath.Join(t.TempDir(), "new-entered")
+	t.Setenv("FAKE_AGY_NEW_ENTERED", marker)
+	t.Setenv("FAKE_AGY_NEW_DELAY", "250ms")
+
+	rig := startFakeHolder(t, nil)
+	oldSID := rig.sid
+	waitState(t, oldSID, func(s State) bool { return s.SessionID == oldSID && !s.Busy })
+
+	resetDone := make(chan Reply, 1)
+	resetErr := make(chan error, 1)
+	go func() {
+		rep, err := Do(context.Background(), oldSID, Request{Op: OpReset, Text: "OPENING_INTENT"})
+		resetDone <- rep
+		resetErr <- err
+	}()
+
+	// Wait until session/new is actively in flight (h.resetting == true).
+	waitDeadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			t.Fatal("session/new did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Send both a user message and a child report letter while resetting: both
+	// must be held without starting a turn on oldSID, then delivered after intent on fakeResetSID.
+	sendRep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "MID_RESET_USER"})
+	if err != nil || !sendRep.OK || !sendRep.Queued {
+		t.Fatalf("mid-reset OpSend = %+v %v, want OK+Queued", sendRep, err)
+	}
+	letterRep, err := Do(context.Background(), oldSID, Request{Op: OpLetter, Text: "MID_RESET_LETTER"})
+	if err != nil || !letterRep.OK {
+		t.Fatalf("mid-reset OpLetter = %+v %v, want OK", letterRep, err)
+	}
+
+	rep := <-resetDone
+	if err := <-resetErr; err != nil || !rep.OK || rep.SessionID != fakeResetSID {
+		t.Fatalf("OpReset = %+v %v, want OK with %s", rep, err, fakeResetSID)
+	}
+
+	// Wait until all three turns (intent, queued user message, held letter) finish on fakeResetSID.
+	waitDeadline = time.Now().Add(5 * time.Second)
+	var prompts []struct {
+		sid  string
+		text string
+	}
+	for {
+		raw, _ := os.ReadFile(rig.logPath)
+		prompts = nil
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var m struct {
+				Method string `json:"method"`
+				Params struct {
+					SessionID string `json:"sessionId"`
+					Prompt    []struct {
+						Text string `json:"text"`
+					} `json:"prompt"`
+				} `json:"params"`
+			}
+			if json.Unmarshal([]byte(line), &m) == nil && m.Method == "session/prompt" && len(m.Params.Prompt) > 0 {
+				prompts = append(prompts, struct {
+					sid  string
+					text string
+				}{sid: m.Params.SessionID, text: m.Params.Prompt[0].Text})
+			}
+		}
+		if len(prompts) == 3 {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			t.Fatalf("expected 3 prompts on %s, got %+v\nlog:\n%s", fakeResetSID, prompts, raw)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	wantOrder := []string{"OPENING_INTENT", "MID_RESET_USER", "MID_RESET_LETTER"}
+	for i, want := range wantOrder {
+		if prompts[i].sid != fakeResetSID || prompts[i].text != want {
+			t.Errorf("prompt[%d] = (%s, %q), want (%s, %q)", i, prompts[i].sid, prompts[i].text, fakeResetSID, want)
+		}
+	}
+	_, _ = Do(context.Background(), fakeResetSID, Request{Op: OpClose})
+	<-rig.done
 }

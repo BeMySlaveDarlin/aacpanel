@@ -11,7 +11,7 @@ import { useAction } from "../actions/gate.js";
 import { hostLabel } from "../actions/registry.js";
 import { useToast } from "../ui/toasts.js";
 import { MenuItem, MenuList, useMenuLayer, useMenuSheet } from "../ui/menu.js";
-import { AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESET, AGY_RESTART, CODEX_CLOSE, CODEX_RESET, CODEX_RESTART, agyResetWhy, agyRestartWhy, canCloseOutside, codexResetWhy, codexRestartWhy, isAgy, isCodex, noTurn, shownName } from "../agent.js";
+import { AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESET, AGY_RESTART, CODEX_CLOSE, CODEX_RESET, CODEX_RESTART, agyResetWhy, agyRestartWhy, canCloseOutside, claudeResetWhy, codexResetWhy, codexRestartWhy, isAgy, isCodex, noTurn, shownName } from "../agent.js";
 import { agyResumeOf, codexResumeOf, copyId, copyResume, DETACH, detach, detachWhy, renameWhy, resumeOf } from "../screens/chat/sessiontools.js";
 import { LOOK_NAMES } from "../screens/chat/look.js";
 import { RenameSheet, takenNames } from "../screens/chat/rename.js";
@@ -294,7 +294,7 @@ function ClaudeMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarti
         copies(s, toast, snapshot),
         [
             pauseItem(s, { exec, snapshot, profile, layer }),
-            html`<${MenuItem} key="reset" label="Reset context" off=${resetWhy}
+            html`<${MenuItem} key="reset" label="Reset context" off=${claudeResetWhy(s) || resetWhy}
                               onPick=${() => run("session.reset", s.session, {})} />`,
             html`<${MenuItem} key="restart" label="Restart the session" note=${stops} off=${restartWhy}
                               onPick=${() => run("session.restart", s.session, {})} />`,

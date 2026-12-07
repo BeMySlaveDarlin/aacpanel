@@ -109,6 +109,13 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 		live = append(live, item)
 	}
 	at := time.Unix(snap.At, 0)
+	for _, row := range snap.Sessions {
+		if row.SwitchedFrom != "" && row.SessionID != "" && row.SwitchedFrom != row.SessionID {
+			if err := s.healConversationSwitch(ctx, hostID, row.SwitchedFrom, row.SessionID, row.Name, at); err != nil {
+				log.Printf("heal conversation switch %s -> %s: %v", row.SwitchedFrom, row.SessionID, err)
+			}
+		}
+	}
 	if err := s.db.KeepLiving(ctx, hostID, snap.BootID, at, live); err != nil {
 		return err
 	}

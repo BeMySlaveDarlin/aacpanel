@@ -11,9 +11,12 @@ import (
 //   - live census rows (session_living) move to the new conversation while
 //     leaving the old row archived (live = false) so history lookups still know
 //     which project it belonged to; live child rows follow parent_conversation;
-//   - unanswered delegated questions (parent_questions) follow both as child
-//     and as parent;
-//   - open acts and claims (acts) follow both as owner and as claim peer;
+//   - unanswered delegated questions (parent_questions) follow the reset
+//     session as parent, while unanswered questions raised by the reset child
+//     itself are closed because /clear wiped their AskUserQuestion;
+//   - open ask acts raised by the cleared context are withdrawn, open calls
+//     and claims follow into the new conversation, and open requests of the
+//     person (do, secret) stay as they are on the old conversation;
 //   - active close/finalize preparation cycles (session_restarts) move to the
 //     new conversation, while an active restart/reset cycle on the old
 //     conversation is marked done so it does not re-trigger on the fresh context;
@@ -73,25 +76,31 @@ func (s *Store) MoveConversation(ctx context.Context, host int, from, to, sessio
 		return fmt.Errorf("updating live child records from %s to %s: %w", from, to, err)
 	}
 
-	// Unanswered delegated questions follow both as parent and as child.
+	// Unanswered delegated questions follow when this session is the parent of
+	// a still-live child; questions raised by this cleared conversation itself
+	// were wiped by /clear and are closed rather than moved into the new context.
 	if _, err := tx.Exec(ctx, `UPDATE parent_questions SET parent = $2 WHERE parent = $1 AND NOT answered`, from, to); err != nil {
 		return fmt.Errorf("moving parent questions for parent %s: %w", from, err)
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE parent_questions p SET conversation = $2
-		WHERE p.conversation = $1 AND NOT p.answered
-		  AND NOT EXISTS (SELECT 1 FROM parent_questions q WHERE q.conversation = $2 AND q.question = p.question)`,
-		from, to); err != nil {
-		return fmt.Errorf("moving parent questions for conversation %s: %w", from, err)
+	if _, err := tx.Exec(ctx, `UPDATE parent_questions SET answered = true WHERE conversation = $1 AND NOT answered`, from); err != nil {
+		return fmt.Errorf("closing parent questions for cleared conversation %s: %w", from, err)
 	}
 
-	// Open acts and claims follow the live session into its new conversation.
+	// Open ask acts belong to the cleared context's AskUserQuestion and are
+	// withdrawn by the reset. Open calls and claims follow into the fresh
+	// conversation; open requests of the person (do, secret) stay as they are.
+	if _, err := tx.Exec(ctx, `
+		UPDATE acts SET state = 'withdrawn', closed_at = $2, answered_by = 'reset'
+		WHERE conversation = $1 AND kind = 'ask' AND state IN ('open', 'failed')`,
+		from, at); err != nil {
+		return fmt.Errorf("withdrawing ask acts for cleared conversation %s: %w", from, err)
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE acts SET conversation = $2,
 		    session = CASE WHEN $3 <> '' THEN $3 ELSE session END
-		WHERE conversation = $1 AND state IN ('open', 'failed')`,
+		WHERE conversation = $1 AND kind IN ('call', 'claim') AND state IN ('open', 'failed')`,
 		from, to, session); err != nil {
-		return fmt.Errorf("moving open acts from %s to %s: %w", from, to, err)
+		return fmt.Errorf("moving open calls and claims from %s to %s: %w", from, to, err)
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE acts SET peer_conversation = $2,

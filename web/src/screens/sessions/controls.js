@@ -3,7 +3,7 @@
 // buttons of a card at a desk and the pie of a card on a phone both come here,
 // so the two cannot part.
 import { knows, whyNot } from "../../exec.js";
-import { AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESET, AGY_RESTART, CODEX_CLOSE, CODEX_RESET, CODEX_RESTART, agyResetWhy, agyRestartWhy, canCloseOutside, codexResetWhy, codexRestartWhy, isAgy, isCodex } from "../../agent.js";
+import { AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESET, AGY_RESTART, CODEX_CLOSE, CODEX_RESET, CODEX_RESTART, agyResetWhy, agyRestartWhy, canCloseOutside, claudeResetWhy, codexResetWhy, codexRestartWhy, isAgy, isCodex } from "../../agent.js";
 import { stopsOf } from "../chat/head.js";
 
 // busyOf names the close or the restart of a session on its way, from the
@@ -26,7 +26,7 @@ export function endsOf({ s, exec, pin, busy }) {
     const under = busy ? "the session is already closing or restarting" : "";
     return {
         lost,
-        resetWhy: s.sleeping ? "sleeping" : under || (codex ? codexResetWhy(s) : agy ? agyResetWhy(s) : "") || (knows(exec, "session.reset") ? "" : whyNot(exec, "session.reset")),
+        resetWhy: s.sleeping ? "sleeping" : under || (codex ? codexResetWhy(s) : agy ? agyResetWhy(s) : claudeResetWhy(s)) || (knows(exec, "session.reset") ? "" : whyNot(exec, "session.reset")),
         restartWhy: s.sleeping ? "sleeping" : under || (codex ? codexRestartWhy(s) : agy ? agyRestartWhy(s) : "") || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart")),
         closeWhy: under || (knows(exec, "session.close") ? "" : whyNot(exec, "session.close")),
         pinWhy: s.sleeping ? "sleeping" : pin.why || (knows(exec, "session.pin") ? "" : whyNot(exec, "session.pin")),

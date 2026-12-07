@@ -47,23 +47,34 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Open act owned by oldID and open claim targeting oldID as peer.
+	// Open acts on oldID across kinds:
+	// - ask: dead question of the cleared context -> withdrawn by reset, stays on oldID
+	// - do & secret: open requests of the person -> stay as they are on oldID
+	// - call & claim (owner & peer): live session notifications/obligations -> move to newID
 	const (
-		actOpenID  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
-		actDoneID  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2"
-		actClaimID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3"
+		actCallID      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
+		actDoneID      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2"
+		actClaimPeerID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3"
+		actAskID       = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4"
+		actDoID        = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5"
+		actSecretID    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa6"
+		actClaimOwnID  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa7"
 	)
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO acts (id, conversation, session, kind, state, title, body, created_at, closed_at)
-		VALUES ($1, $3, 'lab', 'call', 'open', 'Need input', '{}', $4, NULL),
-		       ($2, $3, 'lab', 'call', 'answered', 'Old done', '{}', $4, $4)`,
-		actOpenID, actDoneID, oldID, now); err != nil {
+		VALUES ($1, $6, 'lab', 'call',   'open',     'Need input', '{}', $7, NULL),
+		       ($2, $6, 'lab', 'call',   'answered', 'Old done',   '{}', $7, $7),
+		       ($3, $6, 'lab', 'ask',    'open',     'Which way?', '{}', $7, NULL),
+		       ($4, $6, 'lab', 'do',     'open',     'Run deploy', '{}', $7, NULL),
+		       ($5, $6, 'lab', 'secret', 'open',     'API token',  '{}', $7, NULL)`,
+		actCallID, actDoneID, actAskID, actDoID, actSecretID, oldID, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO acts (id, conversation, session, kind, state, title, body, peer, peer_conversation, created_at)
-		VALUES ($1, $3, 'peer', 'claim', 'open', 'Check', '{}', 'lab', $2, $4)`,
-		actClaimID, oldID, peerID, now); err != nil {
+		VALUES ($1, $4, 'peer', 'claim', 'open', 'Check',      '{}', 'lab',  $3, $5),
+		       ($2, $3, 'lab',  'claim', 'open', 'Verify fix', '{}', 'peer', $4, $5)`,
+		actClaimPeerID, actClaimOwnID, oldID, peerID, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -108,19 +119,22 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 		t.Errorf("child parent = (%q, %q), want (lab-renamed, %s)", childParent, childParentConv, newID)
 	}
 
-	// 2. parent_questions: unanswered rows moved, answered row stayed on oldID.
+	// 2. parent_questions: unanswered child question of this parent moves to newID;
+	// unanswered question raised by this reset child itself is closed (answered=true) on oldID;
+	// already-answered question stays on oldID.
 	var qChildParent, qOwnConv, qDoneConv string
+	var qOwnAnswered bool
 	if err := pool.QueryRow(t.Context(), `SELECT parent FROM parent_questions WHERE question='q-child'`).Scan(&qChildParent); err != nil {
 		t.Fatal(err)
 	}
 	if qChildParent != newID {
 		t.Errorf("q-child parent = %q, want %q", qChildParent, newID)
 	}
-	if err := pool.QueryRow(t.Context(), `SELECT conversation FROM parent_questions WHERE question='q-own'`).Scan(&qOwnConv); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT conversation, answered FROM parent_questions WHERE question='q-own'`).Scan(&qOwnConv, &qOwnAnswered); err != nil {
 		t.Fatal(err)
 	}
-	if qOwnConv != newID {
-		t.Errorf("q-own conversation = %q, want %q", qOwnConv, newID)
+	if qOwnConv != oldID || !qOwnAnswered {
+		t.Errorf("q-own = (conversation=%q, answered=%v), want (%q, true) closed by reset", qOwnConv, qOwnAnswered, oldID)
 	}
 	if err := pool.QueryRow(t.Context(), `SELECT conversation FROM parent_questions WHERE question='q-done'`).Scan(&qDoneConv); err != nil {
 		t.Fatal(err)
@@ -129,21 +143,46 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 		t.Errorf("answered question moved to %q, want %q", qDoneConv, oldID)
 	}
 
-	// 3. acts: open act and open claim peer moved; done act stayed on oldID.
-	var actOpenConv, actOpenSession, actDoneConv, claimPeer, claimPeerConv string
-	if err := pool.QueryRow(t.Context(), `SELECT conversation, session FROM acts WHERE id=$1`, actOpenID).Scan(&actOpenConv, &actOpenSession); err != nil {
+	// 3. acts:
+	// - ask: withdrawn by reset on oldID
+	// - do & secret: open requests of the person stay as they are on oldID
+	// - call & claim (owner and peer): moved to newID
+	// - done call: stayed on oldID
+	var askConv, askState, askBy string
+	var askClosed *time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT conversation, state, closed_at, answered_by FROM acts WHERE id=$1`, actAskID).Scan(&askConv, &askState, &askClosed, &askBy); err != nil {
 		t.Fatal(err)
 	}
-	if actOpenConv != newID || actOpenSession != "lab-renamed" {
-		t.Errorf("open act = (%q, %q), want (%q, lab-renamed)", actOpenConv, actOpenSession, newID)
+	if askConv != oldID || askState != "withdrawn" || askClosed == nil || askBy != "reset" {
+		t.Errorf("ask act = (conv=%q state=%q closed=%v by=%q), want (%q, withdrawn, non-nil, reset)", askConv, askState, askClosed, askBy, oldID)
 	}
+	for label, id := range map[string]string{"do": actDoID, "secret": actSecretID} {
+		var conv, state string
+		var closed *time.Time
+		if err := pool.QueryRow(t.Context(), `SELECT conversation, state, closed_at FROM acts WHERE id=$1`, id).Scan(&conv, &state, &closed); err != nil {
+			t.Fatal(err)
+		}
+		if conv != oldID || state != "open" || closed != nil {
+			t.Errorf("%s act = (conv=%q state=%q closed=%v), want untouched open on %q", label, conv, state, closed, oldID)
+		}
+	}
+	for label, id := range map[string]string{"call": actCallID, "own claim": actClaimOwnID} {
+		var conv, sess string
+		if err := pool.QueryRow(t.Context(), `SELECT conversation, session FROM acts WHERE id=$1`, id).Scan(&conv, &sess); err != nil {
+			t.Fatal(err)
+		}
+		if conv != newID || sess != "lab-renamed" {
+			t.Errorf("%s act = (%q, %q), want (%q, lab-renamed)", label, conv, sess, newID)
+		}
+	}
+	var actDoneConv, claimPeer, claimPeerConv string
 	if err := pool.QueryRow(t.Context(), `SELECT conversation FROM acts WHERE id=$1`, actDoneID).Scan(&actDoneConv); err != nil {
 		t.Fatal(err)
 	}
 	if actDoneConv != oldID {
 		t.Errorf("done act moved to %q", actDoneConv)
 	}
-	if err := pool.QueryRow(t.Context(), `SELECT peer, peer_conversation FROM acts WHERE id=$1`, actClaimID).Scan(&claimPeer, &claimPeerConv); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT peer, peer_conversation FROM acts WHERE id=$1`, actClaimPeerID).Scan(&claimPeer, &claimPeerConv); err != nil {
 		t.Fatal(err)
 	}
 	if claimPeer != "lab-renamed" || claimPeerConv != newID {

@@ -164,7 +164,7 @@ func (s *Store) Task(ctx context.Context, project int, number int64) (out taskre
 	if err != nil {
 		return out, err
 	}
-	rows, err := pool.Query(ctx, `SELECT `+handoffColumns+`
+	rows, err := pool.Query(ctx, `SELECT `+handoffSummaryColumns+`
 		FROM project_handoffs WHERE project_id=$1 AND $2=ANY(task_numbers) ORDER BY at DESC NULLS LAST,file`, project, number)
 	if err != nil {
 		return out, err

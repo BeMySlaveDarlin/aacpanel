@@ -50,6 +50,9 @@ func Open() []Console {
 			transport = "bg"
 		} else if _, held := stream.Held(conversation, pid); held {
 			transport = TransportStream
+		} else if sum, held := stream.HeldByPID(pid); held {
+			transport = TransportStream
+			conversation = sum.SessionID
 		}
 		dir := file.Cwd
 		if dir == "" {

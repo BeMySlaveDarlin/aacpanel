@@ -95,6 +95,9 @@ func (e *Executor) clearCommand(ctx context.Context, req action.Request) (string
 }
 
 func (e *Executor) streamReset(ctx context.Context, s liveSession, intent string, force bool) (string, *action.OwnerTransfer, error) {
+	if sum, ok := stream.Held(s.SessionID, s.PID); ok && sum.Protocol < stream.ResetSince {
+		return "", nil, fmt.Errorf("session %s runs on an older stream holder (protocol %d); restart the session once to enable context reset", s.Name, sum.Protocol)
+	}
 	if streamFrozen(s) {
 		if _, err := e.sessionSleep(ctx, s.Name, s.SessionID, false); err != nil {
 			return "", nil, err
@@ -120,6 +123,9 @@ func (e *Executor) streamReset(ctx context.Context, s liveSession, intent string
 	ownership, err := stream.PassOwners(s.SessionID, stream.SessionOwner{Name: s.Name, Conversation: newID})
 	if err != nil {
 		warns = append(warns, "the children's opening records were not all transferred: "+err.Error())
+	}
+	if ownership == nil {
+		ownership = &action.OwnerTransfer{From: s.SessionID, Name: s.Name, Conversation: newID}
 	}
 	detail := fmt.Sprintf("session %s context reset on the stream (conversation %s)", s.Name, newID)
 	if strings.TrimSpace(intent) != "" && reply.Warning == "" {
@@ -169,6 +175,9 @@ func (e *Executor) tmuxReset(ctx context.Context, s liveSession, intent string, 
 	ownership, err := stream.PassOwners(oldID, stream.SessionOwner{Name: cur.Name, Conversation: cur.SessionID})
 	if err != nil {
 		warns = append(warns, "the children's opening records were not all transferred: "+err.Error())
+	}
+	if ownership == nil {
+		ownership = &action.OwnerTransfer{From: oldID, Name: cur.Name, Conversation: cur.SessionID}
 	}
 	detail := fmt.Sprintf("session %s context reset in tmux (conversation %s)", cur.Name, cur.SessionID)
 	if strings.TrimSpace(intent) != "" && len(warns) == 0 {
@@ -331,6 +340,9 @@ func (e *Executor) codexReset(ctx context.Context, th codex.Thread, req action.R
 	if err != nil {
 		warns = append(warns, "the children's opening records were not all transferred: "+err.Error())
 	}
+	if ownership == nil {
+		ownership = &action.OwnerTransfer{From: th.ID, Name: name, Conversation: id}
+	}
 	detail := fmt.Sprintf("session %s context reset to %s in %s; the old thread was unloaded", th.Name, name, begin.CWD)
 	if _, err := th.Link.Close(ctx, th.ID); err != nil {
 		detail = fmt.Sprintf("session %s context reset to %s in %s", th.Name, name, begin.CWD)
@@ -346,6 +358,9 @@ func (e *Executor) agyReset(ctx context.Context, sum agy.Summary, req action.Req
 	if req.Conversation != "" && req.Conversation != sum.SessionID {
 		return "", nil, fmt.Errorf("session %s runs conversation %s, not %s: a reset clears only the conversation it names",
 			sum.Name, sum.SessionID, req.Conversation)
+	}
+	if sum.Protocol < agy.ResetSince {
+		return "", nil, fmt.Errorf("session %s runs on an older Gemini holder (protocol %d); restart the session once to enable context reset", sum.Name, sum.Protocol)
 	}
 	if !e.restarting.take(sum.Name) {
 		return "", nil, fmt.Errorf("session %s is being reset or restarted already", sum.Name)
@@ -386,6 +401,9 @@ func (e *Executor) agyReset(ctx context.Context, sum agy.Summary, req action.Req
 	ownership, err := stream.PassOwners(sum.SessionID, stream.SessionOwner{Name: sum.Name, Conversation: newID})
 	if err != nil {
 		warns = append(warns, "the children's opening records were not all transferred: "+err.Error())
+	}
+	if ownership == nil {
+		ownership = &action.OwnerTransfer{From: sum.SessionID, Name: sum.Name, Conversation: newID}
 	}
 	detail := fmt.Sprintf("session %s context reset in agy (conversation %s)", sum.Name, newID)
 	if strings.TrimSpace(req.Text) != "" && reply.Warning == "" {

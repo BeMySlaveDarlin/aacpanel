@@ -51,6 +51,25 @@ def summary(sid, pid=None):
     return data
 
 
+def claude_by_pid():
+    """Returns live claude stream holders keyed by child pid."""
+    try:
+        names = sorted(os.listdir(stream_dir()))
+    except OSError:
+        return {}
+    out = {}
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        data = summary(name[:-len(".json")])
+        if data is None or data.get("agent"):
+            continue
+        pid = data.get("pid")
+        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+            out[pid] = data
+    return out
+
+
 def summary_by_pid(pid):
     """Returns the claude stream holder's state keeping pid, or None.
 
@@ -59,17 +78,7 @@ def summary_by_pid(pid):
     """
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return None
-    try:
-        names = sorted(os.listdir(stream_dir()))
-    except OSError:
-        return None
-    for name in names:
-        if not name.endswith(".json"):
-            continue
-        data = summary(name[:-len(".json")], pid)
-        if data is not None and not data.get("agent"):
-            return data
-    return None
+    return claude_by_pid().get(pid)
 
 
 def codex_threads():

@@ -688,7 +688,7 @@ func (h *Holder) send(text string, images []Image, id string) (string, bool, err
 		h.mu.Unlock()
 		return "", false, errors.New("the session is closing and takes no more input")
 	}
-	if !h.runningPrompt && len(h.state.Pending) == 0 {
+	if !h.runningPrompt && !h.resetting && len(h.state.Pending) == 0 {
 		askID := ""
 		if h.state.Ask != nil {
 			askID = h.state.Ask.ToolUseID
@@ -718,7 +718,7 @@ func (h *Holder) letter(text string) error {
 		h.mu.Unlock()
 		return errors.New("the session is closing and takes no more input")
 	}
-	if !h.runningPrompt && len(h.state.Pending) == 0 && h.state.Ask == nil {
+	if !h.runningPrompt && !h.resetting && len(h.state.Pending) == 0 && h.state.Ask == nil {
 		h.startTurnLocked(turnInput{text: text})
 		h.mu.Unlock()
 		h.saveSummary()
@@ -875,18 +875,7 @@ func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) 
 	}
 
 	// Pump the next queued message or panel letter if the session is ready.
-	if !h.closing && !h.resetting && !quotaHit && h.state.Ask == nil && len(h.state.Pending) == 0 {
-		switch {
-		case len(h.state.Queue) > 0:
-			next := h.state.Queue[0]
-			h.state.Queue = h.state.Queue[1:]
-			h.startTurnLocked(turnInput{text: next.Text, images: next.Images})
-		case len(h.letters) > 0:
-			next := h.letters[0]
-			h.letters = h.letters[1:]
-			h.startTurnLocked(turnInput{text: next})
-		}
-	}
+	h.pumpLocked(quotaHit)
 	h.mu.Unlock()
 	h.saveSummary()
 	if spooled {
@@ -894,6 +883,25 @@ func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) 
 	}
 	if closeNow {
 		h.runCancel()
+	}
+}
+
+// pumpLocked starts the next queued user message or panel letter when the
+// holder is idle, not resetting, not closing, and waiting on no ask/permission.
+// Called under h.mu.
+func (h *Holder) pumpLocked(quotaHit bool) {
+	if h.closing || h.resetting || h.runningPrompt || quotaHit || h.state.Ask != nil || len(h.state.Pending) > 0 {
+		return
+	}
+	switch {
+	case len(h.state.Queue) > 0:
+		next := h.state.Queue[0]
+		h.state.Queue = h.state.Queue[1:]
+		h.startTurnLocked(turnInput{text: next.Text, images: next.Images})
+	case len(h.letters) > 0:
+		next := h.letters[0]
+		h.letters = h.letters[1:]
+		h.startTurnLocked(turnInput{text: next})
 	}
 }
 
@@ -1133,14 +1141,24 @@ func (h *Holder) serve(ln net.Listener) {
 	}
 }
 
+func agyRequestWait(req Request) time.Duration {
+	if req.Op == OpReset {
+		// Forced reset may wait up to 10s for turn cancel, controlWait for
+		// session/new + SetConfigOption, and 3s to close the old ACP session.
+		return controlWait + 25*time.Second
+	}
+	return controlWait
+}
+
 func (h *Holder) answer(conn net.Conn) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(controlWait + 5*time.Second))
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	var req Request
 	if err := json.NewDecoder(io.LimitReader(conn, maxRequest)).Decode(&req); err != nil {
 		_ = json.NewEncoder(conn).Encode(Reply{Error: "the request was not parsed: " + err.Error()})
 		return
 	}
+	_ = conn.SetDeadline(time.Now().Add(agyRequestWait(req) + 5*time.Second))
 	_ = json.NewEncoder(conn).Encode(h.doSafely(req))
 }
 
@@ -1316,8 +1334,12 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
-		h.resetting = false
+		if h.resetting {
+			h.resetting = false
+			h.pumpLocked(false)
+		}
 		h.mu.Unlock()
+		h.saveSummary()
 	}()
 
 	if wasBusy && force {
@@ -1425,6 +1447,7 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	oldSocket := h.socketPath
 	oldStatePath := h.statePath
 	h.state.SessionID = newSID
+	h.state.SwitchedFrom = oldSID
 	h.state.Transcript = TranscriptPath(h.spec.Home, newSID)
 	h.state.Models = models
 	h.state.Modes = modes
@@ -1443,17 +1466,19 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	h.state.Context = nil
 	h.state.Ask = nil
 	h.state.Pending = []Pending{}
-	h.state.Queue = []Queued{}
+	// Keep h.state.Queue and h.letters across the reset: messages and child
+	// report letters acknowledged while resetting must reach the new session
+	// after the opening intent, never be dropped.
 	h.state.Title = ""
 	h.state.LimitHit = nil
 	h.state.Compacting = nil
 	h.state.Busy = false
 	h.state.Said = false
-	h.letters = nil
 	h.askArgs = map[string]json.RawMessage{}
 	h.turnMsg.Reset()
 	h.ln = newLn
 	h.socketPath = stream.SocketPath(newSID)
+	name := h.state.Name
 	h.mu.Unlock()
 
 	h.statePath = stream.StatePath(newSID)
@@ -1473,12 +1498,9 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 		closeCtx, cancelClose := context.WithTimeout(context.Background(), 3*time.Second)
 		_ = h.client.CloseSession(closeCtx, oldSID)
 		cancelClose()
-		// Migrate the helper opening record before sending the opening message so
-		// a fast turn on the new session still spools its report to the parent.
+		// Migrate the helper opening record and child ownership before starting
+		// the opening turn so reports from fast turns or children land on newSID.
 		if opened := stream.OpenedOf(oldSID); opened.Conversation != "" {
-			h.mu.Lock()
-			name := h.state.Name
-			h.mu.Unlock()
 			moved := stream.OpenedSession{
 				SessionOwner: opened.SessionOwner,
 				Session:      name,
@@ -1490,17 +1512,29 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 				_ = os.Remove(stream.OpenedPath(oldSID))
 			}
 		}
+		if _, err := stream.PassOwners(oldSID, stream.SessionOwner{Name: name, Conversation: newSID}); err != nil {
+			h.logf("child ownership transfer from %s to %s failed: %v", oldSID, newSID, err)
+		}
 	}
 	h.logf("agy acp switched from %s to %s", oldSID, newSID)
 
+	// End resetting atomically with starting the opening intent so intent always
+	// runs ahead of any user messages or child letters held during reset.
+	var warn string
+	h.mu.Lock()
+	h.resetting = false
 	if strings.TrimSpace(intent) != "" {
-		if _, _, err := h.send(intent, nil, ""); err != nil {
-			// The ACP session already switched; report the opening message
-			// failure as a warning so ownership and service state still move.
-			return newSID, fmt.Sprintf("the opening message was not sent: %v", err), nil
+		if h.closing || h.closeAfterTurn {
+			warn = "the opening message was not sent: the session is closing and takes no more input"
+		} else {
+			h.startTurnLocked(turnInput{text: intent})
 		}
+	} else {
+		h.pumpLocked(false)
 	}
-	return newSID, "", nil
+	h.mu.Unlock()
+	h.saveSummary()
+	return newSID, warn, nil
 }
 
 func configValues(opts []ConfigOption, sessRes SessionResult) (model, effort, mode string, hasThought bool) {

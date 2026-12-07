@@ -339,6 +339,10 @@ type State struct {
 	// resumed, or a message went to claude. claude writes no transcript for
 	// a conversation nobody has said a word in.
 	Said bool `json:"said,omitempty"`
+	// SwitchedFrom is the conversation id this holder switched away from on
+	// an in-process context reset, so the service can idempotently heal live
+	// records and pauses even if the reset reply timed out or was interrupted.
+	SwitchedFrom string `json:"switchedFrom,omitempty"`
 }
 
 // Summary is the state file: what the collector reads to place the session on
@@ -367,7 +371,10 @@ type Summary struct {
 	Tasks  int        `json:"tasks"`
 	// Compacting is when a compaction started, while it runs.
 	Compacting *time.Time `json:"compacting,omitempty"`
-	Updated    time.Time  `json:"updated"`
+	// SwitchedFrom names the previous conversation id after an in-process
+	// context reset.
+	SwitchedFrom string    `json:"switchedFrom,omitempty"`
+	Updated      time.Time `json:"updated"`
 }
 
 type QueueRef struct {
