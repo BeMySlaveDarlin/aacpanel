@@ -1,6 +1,7 @@
-/* The accounts of the working contours: the page on the phone, the panel on
-   the desktop, the card of an account and the account rows of the map's
-   pages. A tone is where a window is headed at its pace, not how full it is. */
+/* The accounts of the working contours and the personal contour's own
+   subscriptions: the page on the phone, the panel on the desktop, the card of
+   an account and the account rows of the map's pages. A tone is where a
+   window is headed at its pace, not how full it is. */
 
 :is(.acdot, .acrow, .accard, .acbar, .acnote b)[data-tone="out"] { --tone: var(--forecast-out); }
 :is(.acdot, .acrow, .accard, .acbar, .acnote b)[data-tone="tight"] { --tone: var(--forecast-tight); }
@@ -36,7 +37,7 @@
     font: inherit;
     text-align: left;
 }
-.acrow { cursor: pointer; }
+button.acrow { cursor: pointer; }
 .acrow[data-tone="out"], .accard[data-tone="out"] { box-shadow: var(--gloss), inset 3px 0 0 var(--tone); }
 .acrow[data-tone="tight"], .accard[data-tone="tight"] { box-shadow: var(--gloss), inset 3px 0 0 var(--tone); }
 .acpanel .accard { border-color: var(--accent); gap: .45rem; }

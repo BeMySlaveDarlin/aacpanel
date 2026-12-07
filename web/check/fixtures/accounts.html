@@ -9,11 +9,13 @@
 // The accounts of the working contours, as the person reaches them. On a phone
 // the host menu offers them on a root laid out for accounts and only there;
 // the page lists them by agent, each with where its windows are headed by its
-// own limits and how many sessions run on its home, and the card of one signs
-// it in through the terminal the service names, saves its pool and its place
-// and deletes it, saying where its home stays. On a desk the panel of the
-// sessions and of home offers them on such a root alone, and the card opens in
-// the list.
+// own limits and how many sessions run on its home, never their names, and the
+// card of one signs it in through the terminal the service names, saves its
+// pool and its place and deletes it, saying where its home stays. Each group
+// starts with the subscription of the personal contour — the one the map marks
+// default, named here otherwise than "personal" — by its row of limits, which
+// opens nothing. On a desk the panel of the sessions and of home offers them on
+// such a root alone, and the card opens in the list.
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { Accounts } from "/src/screens/accounts.js";
@@ -62,13 +64,28 @@ let profiles = [
 const home = "/home/u/.aacpanel/contours/Evirma/claude/accounts/evirma-1";
 
 // The contour's own row of limits says other numbers: a screen reading it
-// instead of the account's would show them.
+// instead of the account's would show them, and a row of a contour the map
+// does not mark default is no subscription of the personal contour. The
+// personal contour's row has claude's windows, codex's week alone and agy's
+// quota with no forecast.
 const host = { home: "/home/u", layout: 1, cpuPct: 12, cpus: 8, load: [0.4, 0.3, 0.2], uptime: 86400,
     mem: { pct: 30, used: 5 << 30, total: 16 << 30 }, disks: [], net: [] };
+const own = {
+    profile: "mine", contour: 3, at: now - 30, ageSec: 30,
+    fiveHour: win(52, 2 * 3600, { pace: 30, pct: 140, runsOutAt: now + 3600, tone: "out" }), sevenDay: win(64, 4 * 86400),
+    codex: { at: now - 60, ageSec: 60, plan: "plus", windows: [{ pct: 40, resetsAt: now + 3 * 86400, windowMins: 10080 }],
+        sevenDay: win(40, 3 * 86400, { pace: 0.3, pct: 62, tone: "fine" }) },
+    gemini: { at: now - 60, ageSec: 60, fiveHour: win(12.5, 5 * 3600), sevenDay: win(30, 6 * 86400) },
+};
 const snapshot = {
-    at: now, hostName: "helios", host, profileMap: [],
-    limits: { contours: [{ profile: "Evirma", contour: 7, fiveHour: { pct: 10, resetsAt: now + 3600 }, sevenDay: { pct: 5, resetsAt: now + 86400 } }] },
+    at: now, hostName: "helios", host,
+    profileMap: [{ id: 7, profile: "Evirma", groups: [] }, { id: 3, profile: "mine", default: true, groups: [] }],
+    limits: { contours: [{ profile: "Evirma", contour: 7, fiveHour: { pct: 10, resetsAt: now + 3600 }, sevenDay: { pct: 5, resetsAt: now + 86400 } }, own] },
     sessions: [
+        { session: "notes", sessionId: "s6", contour: 3, status: "idle", cwd: "/home/u/notes" },
+        { session: "home", sessionId: "s7", contour: 3, home: true, status: "idle", cwd: "/home/u" },
+        { session: "codex-019b0000", sessionId: "s8", contour: 3, agent: "codex", status: "idle", cwd: "/home/u/notes" },
+        { session: "agy-0a1b2c3d", sessionId: "s9", contour: 3, agent: "agy", status: "idle", cwd: "/home/u/notes" },
         { session: "wb-parser", sessionId: "s1", accountId: 21, contour: 7, status: "busy", cwd: "/srv/wb-parser" },
         { session: "infra", sessionId: "s2", accountId: 22, contour: 7, status: "idle", cwd: "/srv/infra" },
         { session: "harness", sessionId: "s3", accountId: 22, contour: 7, status: "idle", cwd: "/srv/harness" },
@@ -131,7 +148,18 @@ const rowOf = (r) => ({
     pct: all(".acpct", r).map(text),
     notes: all(".acnote", r).map(text),
     none: text(r.querySelector(".acnone")),
+    door: r.tagName === "BUTTON",
 });
+const rowNamed = (scope, name) => all(".acrow", scope).find((r) => text(r.querySelector(".acname")) === name);
+
+// A row of the personal contour opens nothing, and holds no control to edit,
+// delete, bind or sign it in.
+async function ownRowsOpen(scope, out) {
+    const rows = all(".acrow", scope).filter((r) => text(r.querySelector(".acname")) === "mine");
+    const controls = rows.reduce((n, r) => n + all("button, input, select, a", r).length, 0);
+    for (const r of rows) await press(r);
+    out.own = { rows: rows.length, controls, opened: Boolean(document.querySelector(".accard") || sheet("account")) };
+}
 const terms = [];
 const onTerm = (target) => terms.push(target);
 
@@ -176,7 +204,7 @@ async function card(scope, out) {
 
     // The card of the codex account names its session by the title the
     // orbit shows, not by the panel's name of the thread.
-    await press(all(".acrow").find((r) => text(r.querySelector(".acname")) === "evirma"));
+    await press(rowNamed(document, "evirma"));
     const cx = await until(() => scope() && scope().querySelector(".accard"));
     out.codexBinds = text(cx && cx.querySelector(".acbinds"));
 }
@@ -199,12 +227,13 @@ window.done = (async () => {
         render(null, aside);
 
         render(wrap(html`<${Accounts} snapshot=${snapshot} onBack=${() => {}} onTerm=${onTerm} />`), root);
-        await until(() => all(".acrow", root).length === 4);
+        await until(() => all(".acrow", root).length === 7);
         out.head = text(root.querySelector(".phead"));
         out.summary = all(".acsumi", root).map(text);
         out.groups = all(".acgroup", root).map(text);
         out.rows = all(".acrow", root).map(rowOf);
-        await press(root.querySelector(".acrow"));
+        await ownRowsOpen(root, out);
+        await press(rowNamed(root, "evirma-1"));
         await card(() => sheet("account"), out);
         return out;
     }
@@ -231,9 +260,10 @@ window.done = (async () => {
     render(null, aside);
 
     render(wrap(html`<${RightPanel} tab="accounts" title="Accounts" snapshot=${snapshot} onTerm=${onTerm} onClose=${() => {}} />`), root);
-    await until(() => all(".acrow", root).length === 4);
+    await until(() => all(".acrow", root).length === 7);
     out.rows = all(".acrow", root).map(rowOf);
-    await press(root.querySelector(".acrow"));
+    await ownRowsOpen(root, out);
+    await press(rowNamed(root, "evirma-1"));
     out.inline = Boolean(root.querySelector(".acpanel .aclist .accard")) && !sheet("account");
     await card(() => root, out);
     return out;

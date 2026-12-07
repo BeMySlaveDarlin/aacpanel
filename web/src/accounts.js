@@ -1,8 +1,11 @@
 // The accounts of the working contours: whether the host's root holds them,
 // and what the screens say of one — its windows and where they are headed,
-// its sessions, where the map binds it.
+// its sessions, where the map binds it; beside them the personal contour's
+// own subscriptions.
 import { useEffect, useState } from "preact/hooks";
 
+import { agentKey } from "./agent.js";
+import { contourOf } from "./contour.js";
 import { plural } from "./format.js";
 
 // The agents an account signs in, in the order the screens list them.
@@ -65,6 +68,29 @@ export function accountRows(profiles) {
     };
     return rows.sort((a, b) => agent(a) - agent(b) || a.at - b.at
         || a.account.sort - b.account.sort || a.account.id - b.account.id);
+}
+
+// OWN_LIMITS is where the personal contour's row of limits keeps the windows
+// of each agent: claude's on the row itself, codex's and agy's in a block of
+// it — agy's named after its models and read with the host's one sign-in.
+const OWN_LIMITS = { claude: (c) => c, codex: (c) => c.codex, agy: (c) => c.gemini };
+
+// ownRows are the subscriptions of the personal contour — the one the
+// snapshot's map marks default — an agent each, where the snapshot has
+// windows of it, with the live sessions of the agent on the contour's own
+// homes. The personal contour holds no accounts: its claude and codex sign in
+// in their own homes and agy on the host, so nothing of a row is the map's.
+export function ownRows(snapshot) {
+    const entry = ((snapshot && snapshot.profileMap) || []).find((p) => p.default);
+    const c = entry ? contourOf(snapshot.limits, entry.profile, entry.id) : null;
+    if (!c) return [];
+    const sessions = snapshot.sessions || [];
+    return ACCOUNT_AGENTS.map(({ id: agent }) => ({
+        agent,
+        name: entry.profile,
+        limits: OWN_LIMITS[agent](c) || null,
+        live: sessions.filter((s) => s.contour === entry.id && !s.accountId && agentKey(s) === agent),
+    })).filter((row) => windowsOf(row.limits).length > 0);
 }
 
 // peersOf are the accounts of the same agent in the same contour, in their

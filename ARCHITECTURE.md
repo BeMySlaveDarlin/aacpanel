@@ -2416,11 +2416,21 @@ doors of the accounts stay shut. The page and the panel (`screens/accounts`)
 read the map's answer — every account of a working contour with its row of the
 limits, `signedIn` and `who` — and read it again as the snapshot passes into
 another minute;
-they list the accounts by agent, each with where its windows are headed by its
-own forecast, the tones of which (`--forecast-*`) stand apart from the colours
-of the state of a session. The sessions of an account are counted in the
-snapshot: the service puts on a session that runs on the home of an account of
-the map the id of the account (`accountId`), read off the home's path, and
+they list the subscriptions of the machine by agent, each with where its
+windows are headed by its own forecast, the tones of which (`--forecast-*`)
+stand apart from the colours of the state of a session. A group starts with the
+personal contour's own subscription of its agent where the snapshot has
+windows of it: the contour the snapshot's map marks `default`, read off its row
+of `limits.contours` — claude's windows on the row itself, codex's in `codex`,
+agy's in `gemini`, the quota of the host's one sign-in. It is no account of the
+map: its row is named by the contour, counts the sessions of the agent on the
+contour's own homes, and opens nothing — no card, edit, binding, token or
+sign-in. The head of the page counts both kinds of row as the subscriptions on
+the machine, and the summary of the tones takes both. A row counts the sessions
+on its home and does not name them; the card of an account names them. The
+sessions of an account are counted in the snapshot: the service puts on a
+session that runs on the home of an account of the map the id of the account
+(`accountId`), read off the home's path, and
 leaves the path behind. The card of an account signs it in through the login
 route and opens the terminal its answer names, saves its pool and its place,
 says where the map binds it, and deletes it, naming the directory its home

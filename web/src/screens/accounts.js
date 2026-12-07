@@ -1,10 +1,11 @@
-// The accounts of the working contours on the phone: a page like Usage, the
-// card of an account in a sheet over it; at opens the page on one account's
-// card.
+// The subscriptions of the machine on the phone — the personal contour's own
+// and the accounts of the working contours: a page like Usage, the card of an
+// account in a sheet over it; at opens the page on one account's card.
 import { useState } from "preact/hooks";
 
 import { html } from "../html.js";
 import { plural } from "../format.js";
+import { ownRows } from "../accounts.js";
 import { BackHead } from "../ui/back.js";
 import { Sheet } from "../ui/sheet.js";
 import { AccountCard, AccountList, GoneNote } from "./accounts/parts.js";
@@ -15,20 +16,22 @@ export function Accounts({ snapshot, at = 0, onBack, onTerm }) {
     const [chosen, setChosen] = useState(at);
     const [gone, setGone] = useState(null);
     const rows = map.rows || [];
+    const own = map.rows ? ownRows(snapshot) : [];
+    const count = rows.length + own.length;
     const row = rows.find((r) => r.account.id === chosen) || null;
     const sessions = (snapshot && snapshot.sessions) || [];
 
     return html`
         <${BackHead} onBack=${onBack} label="back">
             <h2>Accounts</h2>
-            <span class="where">${map.rows ? `${rows.length} ${plural(rows.length, "subscription", "subscriptions")} on this machine` : ""}</span>
+            <span class="where">${map.rows ? `${count} ${plural(count, "subscription", "subscriptions")} on this machine` : ""}</span>
         <//>
         ${map.error && html`<p class="hint crit">${map.error}</p>`}
         ${!map.rows && !map.error && html`<p class="empty">Loading…</p>`}
         <${GoneNote} gone=${gone} onClose=${() => setGone(null)} />
         ${map.rows && html`
             <div class="acpage">
-                <${AccountList} rows=${rows} sessions=${sessions} onChoose=${(id) => { setGone(null); setChosen(id); }} />
+                <${AccountList} rows=${rows} own=${own} sessions=${sessions} onChoose=${(id) => { setGone(null); setChosen(id); }} />
             </div>
         `}
         <${Sheet} open=${Boolean(row)} onClose=${() => setChosen(0)} label="account">

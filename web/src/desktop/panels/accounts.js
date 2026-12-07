@@ -1,8 +1,9 @@
-// The accounts of the working contours in the right-hand panel: the list of
-// the phone's page, the card of an account opening in its row's place.
+// The subscriptions of the machine in the right-hand panel: the list of the
+// phone's page, the card of an account opening in its row's place.
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
+import { ownRows } from "../../accounts.js";
 import { AccountCard, AccountList, GoneNote } from "../../screens/accounts/parts.js";
 import { useAccountMap } from "../../screens/profiles/state.js";
 
@@ -35,6 +36,7 @@ export function AccountsPanel({ snapshot, onTerm, at = null }) {
             <${GoneNote} gone=${gone} onClose=${() => setGone(null)} />
             <${AccountList}
                 rows=${map.rows}
+                own=${ownRows(snapshot)}
                 sessions=${sessions}
                 chosen=${chosen}
                 onChoose=${(id) => { setGone(null); setChosen(id); }}

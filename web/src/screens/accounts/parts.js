@@ -1,5 +1,6 @@
-// The accounts of the working contours, by agent: a row for each with where
-// its windows are headed at their pace, and the card of one — its windows and
+// The subscriptions of the machine, by agent: the personal contour's own and
+// the accounts of the working contours, a row for each with where its windows
+// are headed at their pace, and the card of an account — its windows and
 // resets, its sign-in, where the map binds it, and the map's own edit of it.
 // The phone opens the card in a sheet, the desktop in the list.
 import { html } from "../../html.js";
@@ -23,10 +24,10 @@ const SUMMARY = [
     ["fine", "lasts until reset", "last until reset"],
 ];
 
-// Summary counts the accounts by their worst window; an account with no
-// forecast yet is in none of the counts.
-function Summary({ rows }) {
-    const tones = rows.map((r) => accountTone(r.account.limits));
+// Summary counts the subscriptions by their worst window, each by its row of
+// limits; one with no forecast yet is in none of the counts.
+function Summary({ limits }) {
+    const tones = limits.map(accountTone);
     const items = SUMMARY.map(([tone, one, many]) => {
         const n = tones.filter((t) => t === tone).length;
         return { tone, n, text: plural(n, one, many) };
@@ -41,23 +42,27 @@ function Summary({ rows }) {
     `;
 }
 
-// AccountList draws the accounts grouped by agent. card, when given, draws
-// the chosen account in its row's place.
-export function AccountList({ rows, sessions, chosen = 0, onChoose, card }) {
-    if (rows.length === 0) {
+// AccountList draws the subscriptions grouped by agent: in each group the
+// personal contour's own (own, see ownRows) and then the accounts. card, when
+// given, draws the chosen account in its row's place.
+export function AccountList({ rows, own = [], sessions, chosen = 0, onChoose, card }) {
+    if (rows.length === 0 && own.length === 0) {
         return html`<p class="empty">No accounts yet: one is added in the settings of a working contour.</p>`;
     }
     return html`
-        <${Summary} rows=${rows} />
+        <${Summary} limits=${[...own.map((o) => o.limits), ...rows.map((r) => r.account.limits)]} />
         ${ACCOUNT_AGENTS.map((agent) => {
-            const own = rows.filter((r) => r.account.agent === agent.id);
-            if (own.length === 0) return null;
+            const mine = own.filter((o) => o.agent === agent.id);
+            const accounts = rows.filter((r) => r.account.agent === agent.id);
+            const count = mine.length + accounts.length;
+            if (count === 0) return null;
             return html`
                 <div class="acgroup" key=${agent.id}>
-                    <span class="acgroupname">${agent.label}</span><span class="count">${own.length}</span>
+                    <span class="acgroupname">${agent.label}</span><span class="count">${count}</span>
                 </div>
                 <div class="aclist" key=${`${agent.id}-list`}>
-                    ${own.map((row) => (card && chosen === row.account.id
+                    ${mine.map((row) => html`<${OwnRow} key=${row.agent} row=${row} />`)}
+                    ${accounts.map((row) => (card && chosen === row.account.id
                         ? html`<div key=${row.account.id}>${card(row)}</div>`
                         : html`<${AccountRow} key=${row.account.id} row=${row} sessions=${sessions}
                             onOpen=${() => onChoose(row.account.id)} />`))}
@@ -67,7 +72,9 @@ export function AccountList({ rows, sessions, chosen = 0, onChoose, card }) {
     `;
 }
 
-function Head({ account, live, tone, title, onClose }) {
+// Head heads a row or a card. A row opens its card and has a chevron; the
+// card, with its title, and a row with nothing to open (still) have none.
+function Head({ account, live, tone, title, onClose, still = false }) {
     const Mark = MARKS[account.agent];
     return html`
         <span class="achead">
@@ -78,7 +85,7 @@ function Head({ account, live, tone, title, onClose }) {
             <span class="aclive">${live.length > 0 ? `${live.length} ${plural(live.length, "session", "sessions")}` : "no sessions"}</span>
             ${onClose
                 ? html`<button class="acclose" type="button" aria-label="close the card" onClick=${onClose}>${Icon.close()}</button>`
-                : title ? null : html`<span class="chev">${Icon.chevron()}</span>`}
+                : title || still ? null : html`<span class="chev">${Icon.chevron()}</span>`}
         </span>
     `;
 }
@@ -116,6 +123,8 @@ function rowSign(account) {
     return account.signedIn === false ? { text: "signed out", tone: "" } : null;
 }
 
+// AccountRow counts the sessions on the account's home in its head; the card
+// names them.
 function AccountRow({ row, sessions, onOpen }) {
     const { account, contour } = row;
     const live = sessionsOf(account, sessions);
@@ -125,11 +134,25 @@ function AccountRow({ row, sessions, onOpen }) {
         <button class="acrow" type="button" data-tone=${tone || undefined} onClick=${onOpen}>
             <${Head} account=${account} live=${live} tone=${tone} />
             <span class="acbinds">
-                <b>${contour.name}</b>${live.length > 0 ? ` · ${live.map((s) => shownName(s)).join(", ")}` : ""}${sign
-                    && html`<span class="acout" data-tone=${sign.tone || undefined}> · ${sign.text}</span>`}
+                <b>${contour.name}</b>${sign && html`<span class="acout" data-tone=${sign.tone || undefined}> · ${sign.text}</span>`}
             </span>
             <${Windows} limits=${account.limits} />
         </button>
+    `;
+}
+
+// OwnRow is a subscription of the personal contour, named by the contour. It
+// is no account of the map, so it opens no card: nothing of it is edited,
+// bound or signed in from here, and its windows and their resets are all
+// there is to say of it.
+function OwnRow({ row }) {
+    const tone = accountTone(row.limits);
+    return html`
+        <div class="acrow" data-tone=${tone || undefined}>
+            <${Head} account=${{ agent: row.agent, name: row.name }} live=${row.live} tone=${tone} still />
+            <span class="acbinds">${hostSignIn(row.agent) ? "host sign-in" : "own sign-in"}</span>
+            <${Windows} limits=${row.limits} />
+        </div>
     `;
 }
 

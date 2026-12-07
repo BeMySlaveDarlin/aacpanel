@@ -15,6 +15,7 @@ type accountRow struct {
 	Pct   []string `json:"pct"`
 	Notes []string `json:"notes"`
 	None  string   `json:"none"`
+	Door  bool     `json:"door"`
 }
 
 type sentRequest struct {
@@ -43,21 +44,35 @@ type accountsShot struct {
 	After                []string
 	SheetAfter           bool
 	CodexBinds           string
+	Own                  struct {
+		Rows, Controls int
+		Opened         bool
+	}
 
 	Sessions1, Home1, Home0, Sessions0 []string
 	Inline                             bool
 }
 
+// The rows of the accounts count the sessions on their homes and do not name
+// them. Each group starts with the subscription of the personal contour, named
+// by the contour, with the sessions of the agent on its own homes, which opens
+// nothing; Gemini's is the host's sign-in with its quota.
 func checkAccountRows(t *testing.T, rows []accountRow) {
 	t.Helper()
 	want := []accountRow{
-		{Name: "evirma-1", Live: "1 session", Tone: "out", Binds: "Evirma · wb-parser", Pct: []string{"60%", "71%"},
+		{Name: "mine", Live: "2 sessions", Tone: "out", Binds: "own sign-in", Pct: []string{"52%", "64%"},
+			Notes: []string{"runs out in ~1 h · resets in 2 h", "resets in 4 d"}},
+		{Name: "evirma-1", Live: "1 session", Tone: "out", Binds: "Evirma", Pct: []string{"60%", "71%"}, Door: true,
 			Notes: []string{"runs out in ~2 h 15 min · resets in 3 h 10 min", "lasts until reset · resets in 2 d"}},
-		{Name: "evirma-2", Live: "2 sessions", Tone: "fine", Binds: "Evirma · infra, harness", Pct: []string{"85%", "48%"},
+		{Name: "evirma-2", Live: "2 sessions", Tone: "fine", Binds: "Evirma", Pct: []string{"85%", "48%"}, Door: true,
 			Notes: []string{"lasts until reset · resets in 20 min", "resets in 5 d"}},
-		{Name: "algo", Live: "no sessions", Binds: "Algo · signed out", None: "no limits read from its home yet"},
-		{Name: "evirma", Live: "1 session", Tone: "tight", Binds: "Evirma · ozon reviews", Pct: []string{"64%", "30%"},
+		{Name: "algo", Live: "no sessions", Binds: "Algo · signed out", None: "no limits read from its home yet", Door: true},
+		{Name: "mine", Live: "1 session", Tone: "fine", Binds: "own sign-in", Pct: []string{"40%"},
+			Notes: []string{"lasts until reset · resets in 3 d"}},
+		{Name: "evirma", Live: "1 session", Tone: "tight", Binds: "Evirma", Pct: []string{"64%", "30%"}, Door: true,
 			Notes: []string{"tight: ~96% at reset · resets in 2 h", "resets in 5 d"}},
+		{Name: "mine", Live: "1 session", Binds: "host sign-in", Pct: []string{"13%", "30%"},
+			Notes: []string{"resets in 5 h", "resets in 6 d"}},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("the rows are %+v", rows)
@@ -79,6 +94,14 @@ func checkAccountRows(t *testing.T, rows []accountRow) {
 		if !reflect.DeepEqual(got, w) {
 			t.Errorf("row %d reads %+v, meant %+v", i, got, w)
 		}
+	}
+}
+
+func checkOwnRows(t *testing.T, got accountsShot) {
+	t.Helper()
+	if o := got.Own; o.Rows != 3 || o.Controls != 0 || o.Opened {
+		t.Errorf("the rows of the personal contour are %d, hold %d controls and opened a card: %v — they are no accounts of the map",
+			o.Rows, o.Controls, o.Opened)
 	}
 }
 
@@ -128,7 +151,7 @@ func checkAccountCard(t *testing.T, got accountsShot) {
 	if !strings.Contains(got.Gone, "Its home stays on the host: "+home) {
 		t.Errorf("after the deletion the screen says %q — the directory left on the host is not named", got.Gone)
 	}
-	if !slices.Equal(got.After, []string{"evirma-2", "algo", "evirma"}) {
+	if !slices.Equal(got.After, []string{"mine", "evirma-2", "algo", "mine", "evirma", "mine"}) {
 		t.Errorf("after the deletion the accounts are %v", got.After)
 	}
 	if got.CodexBinds != "Evirma · sessions now: ozon reviews" {
@@ -139,7 +162,8 @@ func checkAccountCard(t *testing.T, got accountsShot) {
 // The accounts on a phone: the host menu offers their page on a root laid out
 // for accounts and keeps its doors shut on any other; the page lists them by
 // agent with where each window is headed by the account's own limits and the
-// sessions on its home; the card in a sheet.
+// count of the sessions on its home, the personal contour's own subscriptions
+// among them in the head's count and the summary; the card in a sheet.
 func TestTheAccountsPage(t *testing.T) {
 	var got accountsShot
 	runFixture(t, "accounts.html", &got)
@@ -158,16 +182,17 @@ func TestTheAccountsPage(t *testing.T) {
 		t.Errorf("on layout 1 the doors read %v and opened %v", got.Menu1, got.MenuPages)
 	}
 
-	if !strings.Contains(got.Head, "4 subscriptions on this machine") {
+	if !strings.Contains(got.Head, "7 subscriptions on this machine") {
 		t.Errorf("the head reads %q", got.Head)
 	}
-	if !slices.Equal(got.Summary, []string{"1 runs out before reset", "1 tight", "1 lasts until reset"}) {
+	if !slices.Equal(got.Summary, []string{"2 run out before reset", "1 tight", "2 last until reset"}) {
 		t.Errorf("the summary reads %v", got.Summary)
 	}
-	if !slices.Equal(got.Groups, []string{"Claude3", "Codex1"}) {
+	if !slices.Equal(got.Groups, []string{"Claude4", "Codex2", "Gemini1"}) {
 		t.Errorf("the groups read %v", got.Groups)
 	}
 	checkAccountRows(t, got.Rows)
+	checkOwnRows(t, got)
 	checkAccountCard(t, got)
 	if got.SheetAfter {
 		t.Error("the sheet of a deleted account stays open")
@@ -187,6 +212,7 @@ func TestTheAccountsPanel(t *testing.T) {
 		t.Errorf("on layout 0 the panels read %v beside the sessions and %v on home", got.Sessions0, got.Home0)
 	}
 	checkAccountRows(t, got.Rows)
+	checkOwnRows(t, got)
 	if !got.Inline {
 		t.Error("the card of an account opens elsewhere than in the list")
 	}
