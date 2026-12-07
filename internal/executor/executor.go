@@ -254,7 +254,7 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		return e.sessionClose(ctx, req.Target, req.Conversation, req.Sleeping)
 	case action.SessionFreeze, action.SessionThaw:
 		return e.sessionSleep(ctx, req.Target, req.Conversation, req.Kind == action.SessionFreeze)
-	case action.SessionRestart:
+	case action.SessionRestart, action.SessionReset:
 		detail, _, err := e.Restart(ctx, req)
 		return detail, err
 	case action.SessionSend:

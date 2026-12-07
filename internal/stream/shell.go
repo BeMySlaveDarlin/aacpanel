@@ -42,7 +42,7 @@ func (h *Holder) shell(command, id string) (string, error) {
 	h.state.Shells = append(h.state.Shells, Shell{UUID: id, Command: command, Since: time.Now()})
 	h.mu.Unlock()
 	err := h.write(map[string]any{
-		"type": "bash_command", "command": command, "uuid": id, "session_id": h.spec.SessionID,
+		"type": "bash_command", "command": command, "uuid": id, "session_id": h.sessionID(),
 	})
 	if err != nil {
 		h.dropShell(id)

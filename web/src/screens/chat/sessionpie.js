@@ -2,7 +2,7 @@ import { Icon } from "../../ui/icons.js";
 import { knows, whyNot } from "../../exec.js";
 import { hostLabel } from "../../actions/registry.js";
 import { AGY_STOP, CODEX_STOP, isAgy, isCodex, noTurn } from "../../agent.js";
-import { closeSession, restartSession } from "../sessions/controls.js";
+import { closeSession, resetSession, restartSession } from "../sessions/controls.js";
 import { openedBy } from "../sessions/kin.js";
 import { sessionItems } from "./sessiontools.js";
 import { moveSession, sidesOf, stops } from "./switch.js";
@@ -85,6 +85,8 @@ export function sessionEndSectors({ name, live, exec, run, ends }) {
     return {
         close: { key: "close", icon: Icon.close, word: "Close", title: "Close the session", note: ends.closeNote,
             off: ends.closeWhy, danger: true, pick: () => closeSession(run, { ...live, session: name }) },
+        reset: { key: "reset", icon: Icon.resume, word: "Reset", title: "Reset context", note: ends.resetNote,
+            off: ends.resetWhy, pick: () => resetSession(run, { ...live, session: name }) },
         restart: { key: "restart", icon: Icon.refresh, word: "Restart", title: "Restart the session", note: ends.restartNote,
             off: ends.restartWhy, pick: () => restartSession(run, { ...live, session: name }) },
         stop: { key: "stop", icon: Icon.stopsquare, word: "Stop", title: "Stop the turn",

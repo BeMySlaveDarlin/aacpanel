@@ -30,6 +30,10 @@ type fakeHolder struct {
 	answers map[string]string
 	// What a control request does to the state, by its subtype.
 	effects map[string]func(*stream.State, map[string]any)
+	// Next session ID returned by OpReset; when set, fakeHolder switches its socket
+	// and state file like a real stream holder.
+	resetSID string
+	ln       net.Listener
 }
 
 func (f *fakeHolder) asked() []stream.Request {
@@ -51,10 +55,19 @@ func onTheStream(t *testing.T, busy bool, pending ...stream.Pending) *fakeHolder
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
+	f.ln = ln
+	t.Cleanup(func() {
+		f.mu.Lock()
+		cur := f.ln
+		f.mu.Unlock()
+		if cur != nil {
+			_ = cur.Close()
+		}
+	})
+	var serveLn func(net.Listener)
+	serveLn = func(l net.Listener) {
 		for {
-			conn, err := ln.Accept()
+			conn, err := l.Accept()
 			if err != nil {
 				return
 			}
@@ -71,6 +84,7 @@ func onTheStream(t *testing.T, busy bool, pending ...stream.Pending) *fakeHolder
 			st := f.state
 			failed := f.fails[r.Op]
 			answer := f.answers[r.Subtype]
+			nextSID := f.resetSID
 			f.mu.Unlock()
 			reply := stream.Reply{OK: true}
 			if answer != "" {
@@ -79,13 +93,49 @@ func onTheStream(t *testing.T, busy bool, pending ...stream.Pending) *fakeHolder
 			if r.Op == stream.OpState {
 				reply.State = &st
 			}
+			if r.Op == stream.OpReset && failed == "" {
+				if nextSID == "" {
+					nextSID = "99999999-8888-4777-8666-555555555555"
+				}
+				oldSID := st.SessionID
+				newLn, lerr := net.Listen("unix", stream.SocketPath(nextSID))
+				if lerr != nil {
+					reply = stream.Reply{Error: lerr.Error()}
+				} else {
+					go serveLn(newLn)
+					f.mu.Lock()
+					oldLn := f.ln
+					f.ln = newLn
+					f.state.SessionID = nextSID
+					f.state.Busy = false
+					f.state.Pending = nil
+					f.state.Queue = []stream.Queued{}
+					newSummary := stream.Summary{
+						Protocol:  f.state.Protocol,
+						Name:      f.state.Name,
+						SessionID: nextSID,
+						PID:       f.state.PID,
+						Holder:    os.Getpid(),
+					}
+					f.mu.Unlock()
+					raw, _ := json.Marshal(newSummary)
+					_ = os.WriteFile(stream.StatePath(nextSID), raw, 0o600)
+					_ = os.Remove(stream.StatePath(oldSID))
+					if oldLn != nil {
+						_ = oldLn.Close()
+					}
+					_ = os.Remove(stream.SocketPath(oldSID))
+					reply.SessionID = nextSID
+				}
+			}
 			if failed != "" {
 				reply = stream.Reply{Error: failed}
 			}
 			_ = json.NewEncoder(conn).Encode(reply)
 			_ = conn.Close()
 		}
-	}()
+	}
+	go serveLn(ln)
 	return f
 }
 
@@ -549,19 +599,27 @@ func TestAReloadToAStreamSessionIsTheLineTyped(t *testing.T) {
 	}
 }
 
-// Clearing on the stream starts a conversation under a new id: the holder
-// keeps the old one, and the session would drop off the panel.
-func TestClearIsNotSentToAStreamSession(t *testing.T) {
+// /clear on the stream delegates to OpReset on the holder, switches the
+// conversation id, and returns the ownership transfer to the service.
+func TestClearOnStreamResetsViaHolderAndTransfersOwnership(t *testing.T) {
 	f := onTheStream(t, false)
+	const nextSID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	f.resetSID = nextSID
 	e, _ := newTest(t, "")
 	r := req(action.SessionCommand, "demo")
 	r.Command = &action.Command{Name: "clear"}
-	_, err := e.Execute(context.Background(), r)
-	if err == nil || !strings.Contains(err.Error(), "new id") {
-		t.Fatalf("/clear went to a stream session: %v", err)
+	detail, ownership, err := e.Restart(context.Background(), r)
+	if err != nil {
+		t.Fatalf("/clear on stream failed: %v", err)
 	}
-	if got := f.asked(); len(got) != 0 {
-		t.Errorf("the holder was asked %+v", got)
+	if !strings.Contains(detail, nextSID) {
+		t.Errorf("detail = %q, want %s", detail, nextSID)
+	}
+	if ownership == nil || ownership.From != streamSID || ownership.Conversation != nextSID || ownership.Name != "demo" {
+		t.Errorf("ownership = %+v, want from=%s conversation=%s name=demo", ownership, streamSID, nextSID)
+	}
+	if got := only(t, f); got.Op != stream.OpReset || got.Text != "" {
+		t.Errorf("holder received %+v, want OpReset with empty intent", got)
 	}
 }
 

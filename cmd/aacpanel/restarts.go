@@ -42,6 +42,10 @@ const manualRestartCommand = "The person has asked the panel to restart this ses
 	"Then call session_ready (mcp__aacpanel__session_ready), optionally with intent for the fresh session's first message, " +
 	"and end the turn. Do not call session_restart."
 
+const resetCommand = "The person has asked the panel to reset this session's context with a handoff without restarting its process. " + savePreparation +
+	"Then call session_ready (mcp__aacpanel__session_ready), optionally with intent for the fresh context's first message, " +
+	"and end the turn. Do not call session_restart or close this session."
+
 const saveWorkCommand = savePreparation +
 	"Then call session_ready (mcp__aacpanel__session_ready) and end the turn. Do not close or restart this session yourself."
 
@@ -69,6 +73,17 @@ func restartWorkReminder(work string) string {
 	return "Readiness was accepted, but this session still has " + work + " at work. Cleanly stop that work, then end the turn and wait. " +
 		"The panel will restart this session even if that work is unfinished five minutes after this reminder. " +
 		"Do not call session_restart or tell the person about the context, the cap or the restart."
+}
+
+const resetReminder = "The panel is waiting for session_ready. Finish saving the task registry and handoff, commit completed work, " +
+	"and stop your background commands, agents, workflows and panel observers. Call session_ready, optionally with intent, and end the turn. " +
+	"The panel will reset this session's context even if preparation is unfinished five minutes after this reminder. " +
+	"Do not call session_restart or close this session."
+
+func resetWorkReminder(work string) string {
+	return "Readiness was accepted, but this session still has " + work + " at work. Cleanly stop that work, then end the turn and wait. " +
+		"The panel will reset this session's context even if that work is unfinished five minutes after this reminder. " +
+		"Do not call session_restart or close this session."
 }
 
 func restartMessage(text string) string {
@@ -176,6 +191,9 @@ func nextRestart(c store.RestartCycle, s restartSession, snapshotAt, now time.Ti
 			if c.Finish == store.PrepareFinalize {
 				command = finalizeCommand
 			}
+			if c.Finish == store.PrepareReset {
+				command = resetCommand
+			}
 			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, command)}
 		}
 		return restartStep{}
@@ -186,6 +204,9 @@ func nextRestart(c store.RestartCycle, s restartSession, snapshotAt, now time.Ti
 	}
 	if c.Finish == store.PrepareFinalize {
 		finish = action.SessionReady
+	}
+	if c.Finish == store.PrepareReset {
+		finish = action.SessionReset
 	}
 	// A session that answered the command with its limit will not save
 	// before the window starts over: the grace would only hold the restart.
@@ -207,12 +228,18 @@ func nextRestart(c store.RestartCycle, s restartSession, snapshotAt, now time.Ti
 		if c.Finish == store.PrepareClose || c.Finish == store.PrepareFinalize {
 			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, preparationReminder(c, work))}
 		}
+		if c.Finish == store.PrepareReset {
+			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, resetWorkReminder(work))}
+		}
 		return restartStep{Kind: action.SessionSend, Text: restartMessage(restartWorkReminder(work))}
 	}
 	requestAt, _ := time.Parse(time.RFC3339Nano, s.LastRequestAt)
 	if c.ReadyAt == nil && s.idle() && (s.StatusAt > c.CommandAt.UnixMilli() || requestAt.After(c.CommandAt)) && snapshotAt.After(c.CommandAt) {
 		if c.Finish == store.PrepareClose || c.Finish == store.PrepareFinalize {
 			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, preparationReminder(c, ""))}
+		}
+		if c.Finish == store.PrepareReset {
+			return restartStep{Kind: action.SessionSend, Text: preparationMessage(c, resetReminder)}
 		}
 		return restartStep{Kind: action.SessionSend, Text: restartMessage(restartReminder)}
 	}
@@ -235,7 +262,7 @@ func restartPhaseOf(c store.RestartCycle) *restartPhase {
 		return nil
 	}
 	finish := ""
-	if c.Finish == store.PrepareClose || c.Finish == store.PrepareFinalize {
+	if c.Finish == store.PrepareClose || c.Finish == store.PrepareFinalize || c.Finish == store.PrepareReset {
 		finish = c.Finish
 	}
 	if c.RemindedAt == nil || c.Finish == store.PrepareFinalize {
@@ -352,7 +379,7 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		// Persist before delivery: readiness may arrive immediately, and a
 		// service failure must not make a failed restart retry without a delay.
 		c.AttemptedAt = &now
-		if step.Kind == action.SessionRestart {
+		if step.Kind == action.SessionRestart || step.Kind == action.SessionReset {
 			c.Attempts++
 			c.CWD, c.Parent = row.CWD, row.OpenedBy()
 		}
@@ -363,13 +390,13 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		err = s.restartAction(ctx, c, step)
 		if err != nil {
 			log.Printf("context restart of %s: %v", c.Session, err)
-			if step.Kind == action.SessionRestart && c.Attempts >= restartAttempts {
+			if (step.Kind == action.SessionRestart || step.Kind == action.SessionReset) && c.Attempts >= restartAttempts {
 				return s.finishRestart(ctx, c, "attempt limit reached")
 			}
 			return nil
 		}
 		c.AttemptedAt = nil
-		if step.Kind == action.SessionRestart || step.Kind == action.SessionClose || step.Kind == action.SessionReady {
+		if step.Kind == action.SessionRestart || step.Kind == action.SessionReset || step.Kind == action.SessionClose || step.Kind == action.SessionReady {
 			c.Done = true
 		} else if !c.Commanded {
 			c.Commanded = true
@@ -530,6 +557,23 @@ func (s *Server) restartAction(ctx context.Context, c store.RestartCycle, step r
 			err = errors.New("the automatic restart no longer has a project")
 		}
 		req.Project, req.Conversation, req.Agent, req.AutoRestart, req.Anyway = plan.Project, c.Conversation, plan.Agent, true, step.Anyway
+	}
+	if step.Kind == action.SessionReset {
+		plan, planErr := s.restartPlan(ctx, c.Session, map[string]any{"conversation": c.Conversation})
+		err = planErr
+		if err == nil && plan.Project == nil {
+			err = errors.New("the context reset no longer has a project")
+		}
+		var composed string
+		if err == nil {
+			var live host.LiveSession
+			if s.host != nil {
+				live, _ = s.host.LiveSessionOf(c.Conversation)
+			}
+			composed, err = s.composeResetContext(ctx, live, plan.ProjectID, plan.Project.Launch, step.Text)
+		}
+		req.Project, req.Conversation, req.Agent, req.AutoRestart, req.Anyway, req.Text = plan.Project, c.Conversation, plan.Agent, true, step.Anyway, composed
+		params["chars"] = len([]rune(composed))
 	}
 	_, err = s.restartDelivery(ctx, req, params, err)
 	return err

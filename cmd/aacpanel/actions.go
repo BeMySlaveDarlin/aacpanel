@@ -123,6 +123,25 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		s.prepareSession(w, r, action.SessionFinalize, body.Target, body.Params)
 		return
 	}
+	if body.Kind == string(action.SessionReset) {
+		prepare := true
+		if raw, present := body.Params["prepare"]; present {
+			ok := false
+			prepare, ok = raw.(bool)
+			if !ok {
+				http.Error(w, "a context reset needs a boolean prepare option", http.StatusBadRequest)
+				return
+			}
+		}
+		if prepare {
+			if body.Params["clean"] == true || body.Params["resume"] == true || body.Params["intent"] != nil {
+				http.Error(w, "a prepared context reset cannot also be clean, resume or supply an intent", http.StatusBadRequest)
+				return
+			}
+			s.prepareSession(w, r, action.SessionReset, body.Target, body.Params)
+			return
+		}
+	}
 	if body.Kind == string(action.SessionClose) && body.Params["prepare"] != nil {
 		prepare, ok := body.Params["prepare"].(bool)
 		if !ok || body.Params["caller"] != nil || body.Params["sleeping"] != nil {
@@ -133,7 +152,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			return
 		}
 	}
-	if body.Kind == string(action.SessionRestart) {
+	if body.Kind == string(action.SessionRestart) || body.Kind == string(action.SessionReset) {
 		s.pauseMu.Lock()
 		defer s.pauseMu.Unlock()
 	}
@@ -860,6 +879,49 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 				params = map[string]any{}
 			}
 			params["intent"] = plan.Intent
+		}
+	}
+	if req.Kind == action.SessionReset {
+		plan, err := s.restartPlan(r.Context(), body.Target, body.Params)
+		if err == nil && plan.Resume != "" {
+			err = errors.New("a context reset starts a fresh context and cannot resume a conversation")
+		}
+		composed := plan.Intent
+		if err == nil && !plan.Clean && composed == "" && s.host != nil {
+			live, ok := s.host.LiveSession(plan.Name)
+			if plan.Conversation != "" {
+				live, ok = s.host.LiveSessionOf(plan.Conversation)
+			}
+			if ok {
+				var launch json.RawMessage
+				if plan.Project != nil {
+					launch = plan.Project.Launch
+				}
+				composed, err = s.composeResetContext(r.Context(), live, plan.ProjectID, launch, "")
+			}
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		req.Target, body.Target, req.Conversation = plan.Name, plan.Name, plan.Conversation
+		req.Text, req.Clean, req.Agent = composed, plan.Clean, plan.Agent
+		if plan.Project != nil {
+			req.Project = plan.Project
+			params = map[string]any{"project": plan.ProjectID, "path": plan.Project.Path}
+			noteGone(params, plan.AccountGone)
+		}
+		if plan.Clean {
+			if params == nil {
+				params = map[string]any{}
+			}
+			params["clean"] = true
+		}
+		if composed != "" {
+			if params == nil {
+				params = map[string]any{}
+			}
+			params["chars"] = len([]rune(composed))
 		}
 	}
 

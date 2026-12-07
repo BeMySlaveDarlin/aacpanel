@@ -243,6 +243,35 @@ func TestWhereIsReadFromTheFileOfTheProcess(t *testing.T) {
 	}
 }
 
+// After /clear inside a stream process, claude's sessions/<pid>.json may still
+// carry the initial conversation id while the holder already moved to the new
+// one. Where follows the holder so MCP tools report the live conversation.
+func TestWhereFollowsSwitchedStreamHolder(t *testing.T) {
+	shortRuntime(t)
+	const oldID = "8d2e9f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"
+	const newID = "9e3f0a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b"
+	contour := t.TempDir()
+	contourDirs(t, t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	fakeProc(t, fproc{
+		pid:   300,
+		comm:  "claude",
+		start: "5555",
+		args:  []string{"claude", "-p", "--session-id", oldID, "-n", "demo"},
+		env:   []string{"HOME=/home/u", "CLAUDE_CONFIG_DIR=" + contour},
+	})
+	sessionFileAt(t, contour, 300, "5555", oldID)
+	heldStream(t, newID, 300)
+
+	got, err := Where(300)
+	if err != nil {
+		t.Fatalf("Where(300): %v", err)
+	}
+	if got.SessionID != newID {
+		t.Errorf("SessionID = %q, want switched holder id %q", got.SessionID, newID)
+	}
+}
+
 // The executor asks where a session it started works from a user namespace
 // of its own, where the kernel refuses it the environment and the working
 // directory of the process: the collector reads both, and the session is

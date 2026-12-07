@@ -51,6 +51,27 @@ def summary(sid, pid=None):
     return data
 
 
+def summary_by_pid(pid):
+    """Returns the claude stream holder's state keeping pid, or None.
+
+    After /clear inside the same process, the holder moves its state file to
+    the new conversation id ahead of (or independently of) Claude's session file.
+    """
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        names = sorted(os.listdir(stream_dir()))
+    except OSError:
+        return None
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        data = summary(name[:-len(".json")], pid)
+        if data is not None and not data.get("agent"):
+            return data
+    return None
+
+
 def codex_threads():
     """Returns the state of every codex thread a live executor follows.
 

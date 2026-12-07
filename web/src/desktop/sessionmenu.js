@@ -11,7 +11,7 @@ import { useAction } from "../actions/gate.js";
 import { hostLabel } from "../actions/registry.js";
 import { useToast } from "../ui/toasts.js";
 import { MenuItem, MenuList, useMenuLayer, useMenuSheet } from "../ui/menu.js";
-import { AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESTART, CODEX_CLOSE, CODEX_RESTART, agyRestartWhy, canCloseOutside, codexRestartWhy, isAgy, isCodex, noTurn, shownName } from "../agent.js";
+import { AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESET, AGY_RESTART, CODEX_CLOSE, CODEX_RESET, CODEX_RESTART, agyResetWhy, agyRestartWhy, canCloseOutside, codexResetWhy, codexRestartWhy, isAgy, isCodex, noTurn, shownName } from "../agent.js";
 import { agyResumeOf, codexResumeOf, copyId, copyResume, DETACH, detach, detachWhy, renameWhy, resumeOf } from "../screens/chat/sessiontools.js";
 import { LOOK_NAMES } from "../screens/chat/look.js";
 import { RenameSheet, takenNames } from "../screens/chat/rename.js";
@@ -67,7 +67,7 @@ function SleepingMenu({ s, exec, snapshot, profile }) {
     const layer = useMenuLayer();
     return html`<${MenuList} groups=${[
         [pauseItem(s, { exec, snapshot, profile, layer })],
-        ["Rename…", "Role…", "Session messages…", "Stop the turn", "Move", "Remote Control", "Detach from parent", "Stand under", "Pin", "Restart the session"]
+        ["Rename…", "Role…", "Session messages…", "Stop the turn", "Move", "Remote Control", "Detach from parent", "Stand under", "Pin", "Reset context", "Restart the session"]
             .map((label) => html`<${MenuItem} key=${label} label=${label} off="sleeping" />`),
         [html`<${MenuItem} key="close" label="Close the session" off=${whyNot(exec, "session.close")}
             onPick=${() => run("session.close", s.session, {})} />`],
@@ -128,6 +128,7 @@ function OutsideMenu({ s, exec, onOpen, snapshot, closing, restarting }) {
 function endsOf(exec, closing, restarting) {
     return {
         closeWhy: closing || restarting || (knows(exec, "session.close") ? "" : whyNot(exec, "session.close")),
+        resetWhy: restarting || closing || (knows(exec, "session.reset") ? "" : whyNot(exec, "session.reset")),
         restartWhy: restarting || closing || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart")),
     };
 }
@@ -147,7 +148,7 @@ function ThreadMenu({ s, exec, snapshot, wait, onOpen, closing, restarting, prof
     const sheet = useMenuSheet();
     const layer = useMenuLayer();
     const toast = useToast();
-    const { closeWhy, restartWhy } = endsOf(exec, closing, restarting);
+    const { closeWhy, resetWhy, restartWhy } = endsOf(exec, closing, restarting);
     const stopWhy = noTurn(s) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
     return html`<${MenuList} groups=${[
         [html`<${MenuItem} key="open" label="Open" onPick=${onOpen} />`],
@@ -165,6 +166,8 @@ function ThreadMenu({ s, exec, snapshot, wait, onOpen, closing, restarting, prof
             s.status === "busy" && html`<${MenuItem} key="stop" label="Stop the turn" off=${stopWhy}
                                                      onPick=${() => run("session.stop", s.session, {})} />`,
             pauseItem(s, { exec, snapshot, profile, layer }),
+            html`<${MenuItem} key="reset" label="Reset context" off=${codexResetWhy(s) || resetWhy} tip=${CODEX_RESET}
+                              onPick=${() => run("session.reset", s.session, {})} />`,
             html`<${MenuItem} key="restart" label="Restart the session" off=${codexRestartWhy(s) || restartWhy} tip=${CODEX_RESTART}
                               onPick=${() => run("session.restart", s.session, {})} />`,
             html`<${MenuItem} key="close" label="Close the session" off=${closeWhy} tip=${CODEX_CLOSE}
@@ -178,7 +181,7 @@ function AgyMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarting,
     const sheet = useMenuSheet();
     const layer = useMenuLayer();
     const toast = useToast();
-    const { closeWhy, restartWhy } = endsOf(exec, closing, restarting);
+    const { closeWhy, resetWhy, restartWhy } = endsOf(exec, closing, restarting);
     const stopWhy = noTurn(s) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
     const way = useSwitchWay(s.session, s.transport);
     const [win, askWindow] = useWindow(s.session, s.transport);
@@ -222,6 +225,8 @@ function AgyMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarting,
         copies(s, toast, snapshot),
         [
             pauseItem(s, { exec, snapshot, profile, layer }),
+            html`<${MenuItem} key="reset" label="Reset context" off=${agyResetWhy(s) || resetWhy} tip=${AGY_RESET}
+                              onPick=${() => run("session.reset", s.session, {})} />`,
             html`<${MenuItem} key="restart" label="Restart the session" off=${agyRestartWhy(s) || restartWhy} tip=${AGY_RESTART}
                               onPick=${() => run("session.restart", s.session, {})} />`,
             html`<${MenuItem} key="close" label="Close the session" off=${closeWhy} tip=${AGY_CLOSE}
@@ -232,7 +237,7 @@ function AgyMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarting,
 
 function ClaudeMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarting, lost, profile }) {
     const run = useAction();
-    const { closeWhy, restartWhy } = endsOf(exec, closing, restarting);
+    const { closeWhy, resetWhy, restartWhy } = endsOf(exec, closing, restarting);
     const toast = useToast();
     const sheet = useMenuSheet();
     const layer = useMenuLayer();
@@ -289,6 +294,8 @@ function ClaudeMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarti
         copies(s, toast, snapshot),
         [
             pauseItem(s, { exec, snapshot, profile, layer }),
+            html`<${MenuItem} key="reset" label="Reset context" off=${resetWhy}
+                              onPick=${() => run("session.reset", s.session, {})} />`,
             html`<${MenuItem} key="restart" label="Restart the session" note=${stops} off=${restartWhy}
                               onPick=${() => run("session.restart", s.session, {})} />`,
             !s.home && html`<${MenuItem} key="close" label="Close the session" note=${stops} off=${closeWhy}

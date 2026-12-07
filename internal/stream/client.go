@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -66,10 +67,48 @@ func alive(pid int) bool {
 	return err == nil
 }
 
+// HeldByPID finds a live claude stream holder keeping pid, whatever
+// conversation id it currently holds. After /clear inside the same process,
+// /proc/<pid>/cmdline still carries the initial --session-id while the holder's
+// state file has moved to the new conversation id.
+func HeldByPID(pid int) (Summary, bool) {
+	if pid <= 0 {
+		return Summary{}, false
+	}
+	entries, err := os.ReadDir(Dir())
+	if err != nil {
+		return Summary{}, false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		if !uuidLike(id) {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(Dir(), entry.Name()))
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Summary
+			Agent string `json:"agent"`
+		}
+		if json.Unmarshal(raw, &doc) != nil || doc.Agent != "" || doc.SessionID != id || doc.PID != pid {
+			continue
+		}
+		if doc.Holder <= 0 || !alive(doc.Holder) {
+			continue
+		}
+		return doc.Summary, true
+	}
+	return Summary{}, false
+}
+
 // OneShot says whether a claude process is a run of its own rather than a
 // session. A `-p` is a one-off question, an SDK reviewer, a script — unless a
-// holder keeps it: then it is a session of the panel on the stream, and the
-// conversation id among its arguments says which one.
+// holder keeps it: then it is a session of the panel on the stream.
 func OneShot(pid int, args []string) bool {
 	print := false
 	for _, a := range args {
@@ -95,6 +134,11 @@ func OneShot(pid int, args []string) bool {
 	if id == "" {
 		return true
 	}
-	_, held := Held(id, pid)
+	if _, held := Held(id, pid); held {
+		return false
+	}
+	// After /clear inside the same process, /proc/<pid>/cmdline keeps the
+	// initial --session-id while the holder's state file moved to the new id.
+	_, held := HeldByPID(pid)
 	return !held
 }

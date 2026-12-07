@@ -232,6 +232,9 @@ def live_sessions():
         start = proc_start(pid)
         if start is None or (data.get("procStart") and str(data["procStart"]) != start):
             continue
+        hold = held.summary_by_pid(pid)
+        if hold is not None and isinstance(hold.get("sessionId"), str) and hold["sessionId"]:
+            sid = hold["sessionId"]
         if _oneshot(pid, sid) or data.get("kind") not in (None, "", "interactive", "bg"):
             continue
         name = data.get("name") or os.path.basename(cwd.rstrip("/")) or cwd

@@ -24,8 +24,9 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 		return resp, err
 	}
 	passed := resp.Ownership
-	if req.Kind != action.SessionRestart {
-		return resp, fmt.Errorf("an ownership transfer came from an action other than restart")
+	clearCmd := req.Kind == action.SessionCommand && req.Command != nil && req.Command.Name == "clear"
+	if req.Kind != action.SessionRestart && req.Kind != action.SessionReset && !clearCmd {
+		return resp, fmt.Errorf("an ownership transfer came from an action other than restart or reset")
 	}
 	if err := passed.Validate(); err != nil {
 		return resp, err
@@ -40,12 +41,16 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 	// still needs a bounded database write after the caller stops waiting.
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	now := time.Now()
 	host, err := s.db.HostID(save, s.hostName)
 	if err == nil {
-		err = s.db.PassPauseOwners(save, host, passed.From, passed.Conversation, passed.Name, time.Now())
+		err = s.db.PassPauseOwners(save, host, passed.From, passed.Conversation, passed.Name, now)
+	}
+	if err == nil && (req.Kind == action.SessionReset || clearCmd) {
+		err = s.db.MoveConversation(save, host, passed.From, passed.Conversation, passed.Name, now)
 	}
 	if err != nil {
-		err = fmt.Errorf("the host passed its children from %s to %s, but the sleeping sessions could not follow: %w", passed.From, passed.Conversation, err)
+		err = fmt.Errorf("the host passed its children from %s to %s, but the service state could not follow: %w", passed.From, passed.Conversation, err)
 		if !resp.OK && resp.Error != "" {
 			err = errors.Join(errors.New(resp.Error), err)
 		}

@@ -258,6 +258,8 @@ func TestEveryWaitMakesTheCardWait(t *testing.T) {
 			row("status", "waiting", "ask", map[string]any{"header": "Drop?", "count": 1}, "parentQuestion", map[string]any{"parent": "lead", "due": soon})},
 		{"saving for a restart", "busy", "saving", "saving for restart", row("restartPhase", map[string]any{"phase": "saving", "forceAt": soon})},
 		{"a forced restart", "busy", "restarting", "restarting", row("restartPhase", map[string]any{"phase": "forcing", "forceAt": soon})},
+		{"saving for a reset", "busy", "saving", "saving for reset", row("restartPhase", map[string]any{"phase": "saving", "finish": "reset", "forceAt": soon})},
+		{"a forced reset", "busy", "restarting", "resetting", row("restartPhase", map[string]any{"phase": "forcing", "finish": "reset", "forceAt": soon})},
 		{"compacting", "busy", "compact", "compacting", row("status", "busy", "compacting", ended)},
 		{"done and not seen", "idle", "done", "done · not seen", row("statusUpdatedAt", ended, "seenAt", seen,
 			"checklist", map[string]any{"items": []any{map[string]any{"text": "a", "status": "done"}}})},

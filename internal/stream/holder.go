@@ -46,6 +46,14 @@ const (
 	startGrace = time.Minute
 )
 
+var (
+	// How long OpReset waits for claude to report a new conversation id after
+	// /clear, and how long it waits for the /clear turn to settle before
+	// sending the fresh context's intent.
+	resetWait       = 25 * time.Second
+	resetSettleWait = 2 * time.Second
+)
+
 // handshakeFields is what the holder tells claude of the panel as it greets
 // it. The panel stops a background task on its own, by stop_task, and saying
 // so is what keeps a stop of the turn to the turn, as Esc in the terminal
@@ -81,6 +89,7 @@ type Holder struct {
 	hookCtx  context.Context
 
 	writeMu sync.Mutex
+	resetMu sync.Mutex
 
 	mu    sync.Mutex
 	state State
@@ -91,6 +100,16 @@ type Holder struct {
 	waiters map[string]chan json.RawMessage
 	seq     int
 	closed  bool
+	// Active socket listener and paths follow conversation id switches (/clear).
+	ln         net.Listener
+	socketPath string
+	logPath    string
+	// Waiters for an in-flight OpReset: resetWaiter receives the new
+	// conversation id once switchSession moves the socket and state file;
+	// clearDone closes when the /clear command completes.
+	resetWaiter chan string
+	clearDone   chan struct{}
+	clearCmdID  string
 	// The output of the shell command claude has just ended, until the end
 	// of the command that comes right after it names which one it was.
 	printed string
@@ -100,9 +119,8 @@ type Holder struct {
 
 	stderr *tail
 	log    *os.File
-	// Where this holder's files are, fixed at its start: a write that comes
-	// late — an answer arriving as the session ends — goes where the holder
-	// began, or nowhere, never wherever the environment points by then.
+	// Where this holder's state file lies, updated atomically when /clear
+	// switches the conversation id.
 	statePath string
 	// Set when the holder has cleaned up: nothing is written after that, or
 	// a state file would outlive the session it describes.
@@ -125,14 +143,18 @@ func Run(ctx context.Context, spec Spec) error {
 	if err != nil {
 		return err
 	}
-	logFile, _ := os.OpenFile(LogPath(spec.SessionID), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	logPath := LogPath(spec.SessionID)
+	logFile, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 
 	h := &Holder{
-		spec:      spec,
-		waiters:   map[string]chan json.RawMessage{},
-		stderr:    &tail{limit: stderrKeep},
-		log:       logFile,
-		statePath: StatePath(spec.SessionID),
+		spec:       spec,
+		waiters:    map[string]chan json.RawMessage{},
+		stderr:     &tail{limit: stderrKeep},
+		log:        logFile,
+		ln:         ln,
+		socketPath: SocketPath(spec.SessionID),
+		logPath:    logPath,
+		statePath:  StatePath(spec.SessionID),
 		state: State{
 			Protocol:   Protocol,
 			Name:       spec.Name,
@@ -148,7 +170,7 @@ func Run(ctx context.Context, spec Spec) error {
 			Said:       spec.Resumed,
 		},
 	}
-	defer h.cleanup(ln)
+	defer h.cleanup()
 	hookCtx, cancelHooks := context.WithCancel(ctx)
 	defer cancelHooks()
 	h.hookCtx = hookCtx
@@ -310,25 +332,27 @@ func (h *Holder) handshake() {
 // ------------------------------------------------------------ reading claude
 
 type event struct {
-	Type           string          `json:"type"`
-	Subtype        string          `json:"subtype"`
-	RequestID      string          `json:"request_id"`
-	Request        json.RawMessage `json:"request"`
-	Response       json.RawMessage `json:"response"`
-	UUID           string          `json:"uuid"`
-	Model          string          `json:"model"`
-	PermissionMode string          `json:"permissionMode"`
-	Tasks          []Task          `json:"tasks"`
-	TaskID         string          `json:"task_id"`
-	TaskType       string          `json:"task_type"`
-	ToolUseID      string          `json:"tool_use_id"`
-	Description    string          `json:"description"`
-	IsBackgrounded *bool           `json:"is_backgrounded"`
-	Message        json.RawMessage `json:"message"`
-	Status         json.RawMessage `json:"status"`
-	CompactResult  string          `json:"compact_result"`
-	CommandUUID    string          `json:"command_uuid"`
-	State          string          `json:"state"`
+	Type            string          `json:"type"`
+	Subtype         string          `json:"subtype"`
+	SessionID       string          `json:"session_id"`
+	ParentToolUseID string          `json:"parent_tool_use_id"`
+	RequestID       string          `json:"request_id"`
+	Request         json.RawMessage `json:"request"`
+	Response        json.RawMessage `json:"response"`
+	UUID            string          `json:"uuid"`
+	Model           string          `json:"model"`
+	PermissionMode  string          `json:"permissionMode"`
+	Tasks           []Task          `json:"tasks"`
+	TaskID          string          `json:"task_id"`
+	TaskType        string          `json:"task_type"`
+	ToolUseID       string          `json:"tool_use_id"`
+	Description     string          `json:"description"`
+	IsBackgrounded  *bool           `json:"is_backgrounded"`
+	Message         json.RawMessage `json:"message"`
+	Status          json.RawMessage `json:"status"`
+	CompactResult   string          `json:"compact_result"`
+	CommandUUID     string          `json:"command_uuid"`
+	State           string          `json:"state"`
 }
 
 type toolAsk struct {
@@ -391,7 +415,107 @@ func (h *Holder) doSafely(req Request) (reply Reply) {
 	return h.do(req)
 }
 
+func (h *Holder) sessionID() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state.SessionID != "" {
+		return h.state.SessionID
+	}
+	return h.spec.SessionID
+}
+
+// switchSession moves the holder's socket, state file and active session id
+// when claude starts a new conversation inside the same process (such as /clear).
+// The new socket and state file are published before the old ones are removed,
+// so neither the collector nor the executor sees a gap.
+func (h *Holder) switchSession(newID string) {
+	if !uuidLike(newID) || newID == h.sessionID() {
+		return
+	}
+	newLn, err := listen(newID)
+	if err != nil {
+		h.logf("conversation switch to %s failed to open socket: %v", newID, err)
+		return
+	}
+	go h.serve(newLn)
+
+	h.saveMu.Lock()
+	if h.finished {
+		h.saveMu.Unlock()
+		_ = newLn.Close()
+		_ = os.Remove(SocketPath(newID))
+		return
+	}
+	h.mu.Lock()
+	oldID := h.state.SessionID
+	if oldID == newID {
+		h.mu.Unlock()
+		h.saveMu.Unlock()
+		_ = newLn.Close()
+		_ = os.Remove(SocketPath(newID))
+		return
+	}
+	oldLn := h.ln
+	oldSocket := h.socketPath
+	oldState := h.statePath
+	h.state.SessionID = newID
+	h.state.Pending = []Pending{}
+	h.state.Foreground = []Task{}
+	h.state.Compacting = nil
+	h.state.Shells = []Shell{}
+	h.state.Said = false
+	if h.clearCmdID != "" {
+		kept := h.state.Queue[:0]
+		for _, q := range h.state.Queue {
+			if q.UUID != h.clearCmdID {
+				kept = append(kept, q)
+			}
+		}
+		h.state.Queue = kept
+	}
+	h.ln = newLn
+	h.socketPath = SocketPath(newID)
+	waiter := h.resetWaiter
+	h.resetWaiter = nil
+	h.mu.Unlock()
+
+	h.statePath = StatePath(newID)
+	h.writeSummaryLocked()
+	if oldState != "" && oldState != h.statePath {
+		_ = os.Remove(oldState)
+	}
+	h.saveMu.Unlock()
+
+	if oldLn != nil {
+		_ = oldLn.Close()
+	}
+	if oldSocket != "" && oldSocket != SocketPath(newID) {
+		_ = os.Remove(oldSocket)
+	}
+	h.logf("conversation switched from %s to %s", oldID, newID)
+	if waiter != nil {
+		select {
+		case waiter <- newID:
+		default:
+		}
+	}
+}
+
+func (h *Holder) signalClearDoneLocked() {
+	if h.clearDone != nil {
+		close(h.clearDone)
+		h.clearDone = nil
+		h.clearCmdID = ""
+	}
+}
+
 func (h *Holder) handle(ev event) {
+	if ev.ParentToolUseID == "" && uuidLike(ev.SessionID) && ev.SessionID != h.sessionID() {
+		switch ev.Type {
+		case "system", "result", "command_lifecycle", "assistant", "user":
+			h.switchSession(ev.SessionID)
+		}
+	}
 	switch ev.Type {
 	case "control_request":
 		h.onRequest(ev)
@@ -417,6 +541,9 @@ func (h *Holder) handle(ev event) {
 		// Nor does it compact: a compaction interrupted ends with the turn,
 		// and claude says nothing else about it.
 		h.state.Compacting = nil
+		if h.resetWaiter == nil {
+			h.signalClearDoneLocked()
+		}
 		h.mu.Unlock()
 		h.saveSummary()
 	}
@@ -523,7 +650,15 @@ func (h *Holder) onCommand(ev event) {
 		if h.shellEnded(ev.CommandUUID) {
 			return
 		}
-		if h.take(ev.CommandUUID, "") {
+		changed := h.take(ev.CommandUUID, "")
+		h.mu.Lock()
+		if h.clearCmdID != "" && ev.CommandUUID == h.clearCmdID && h.resetWaiter == nil {
+			h.state.Busy = false
+			h.signalClearDoneLocked()
+			changed = true
+		}
+		h.mu.Unlock()
+		if changed {
 			h.saveSummary()
 		}
 	}
@@ -648,18 +783,9 @@ func (h *Holder) write(obj any) error {
 	return err
 }
 
-// clearing are the commands that start a conversation under a new id. The
-// holder keeps its conversation by id — its socket, its state file, the panel
-// finding the session — so a clear would leave a session nobody holds.
-var clearing = map[string]bool{"/clear": true, "/reset": true, "/new": true}
-
 func (h *Holder) send(text, id string) (string, error) {
 	if strings.TrimSpace(text) == "" {
 		return "", errors.New("the message is empty")
-	}
-	if fields := strings.Fields(text); clearing[fields[0]] {
-		return "", fmt.Errorf("%s starts a conversation under a new id, and the session would drop off the panel: "+
-			"close it and open a new one instead", fields[0])
 	}
 	id, err := h.say(text, id, nil)
 	if err != nil {
@@ -668,6 +794,92 @@ func (h *Holder) send(text, id string) (string, error) {
 	h.picked(text)
 	h.saveSummary()
 	return id, nil
+}
+
+// reset runs /clear inside the running claude process, waits for the holder to
+// follow the new conversation id, and sends intent into the fresh context when
+// provided.
+func (h *Holder) reset(intent string, force bool) (string, error) {
+	h.resetMu.Lock()
+	defer h.resetMu.Unlock()
+
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return "", errors.New("the session is closing and takes no more input")
+	}
+	wasBusy := h.state.Busy
+	if wasBusy && !force {
+		h.mu.Unlock()
+		return "", errors.New("the session is busy; wait for the turn to end or force the reset")
+	}
+	h.mu.Unlock()
+
+	if wasBusy && force {
+		_, _ = h.control(context.Background(), "interrupt", nil, controlWait)
+	}
+
+	cmdID := newUUID()
+	waiter := make(chan string, 1)
+	done := make(chan struct{})
+	h.mu.Lock()
+	h.resetWaiter = waiter
+	h.clearDone = done
+	h.clearCmdID = cmdID
+	h.mu.Unlock()
+
+	if _, err := h.say("/clear", cmdID, nil); err != nil {
+		h.mu.Lock()
+		if h.resetWaiter == waiter {
+			h.resetWaiter = nil
+		}
+		if h.clearDone == done {
+			h.clearDone = nil
+			h.clearCmdID = ""
+		}
+		h.mu.Unlock()
+		return "", err
+	}
+
+	var newID string
+	select {
+	case got, ok := <-waiter:
+		if !ok || got == "" {
+			return "", errors.New("claude ended before the conversation reset")
+		}
+		newID = got
+	case <-time.After(resetWait):
+		h.mu.Lock()
+		if h.resetWaiter == waiter {
+			h.resetWaiter = nil
+		}
+		if h.clearDone == done {
+			h.clearDone = nil
+			h.clearCmdID = ""
+		}
+		h.mu.Unlock()
+		return "", fmt.Errorf("claude did not report a new conversation id after /clear in %s", resetWait)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(resetSettleWait):
+		h.mu.Lock()
+		if h.clearDone == done {
+			h.clearDone = nil
+			h.clearCmdID = ""
+			h.state.Busy = false
+		}
+		h.mu.Unlock()
+		h.saveSummary()
+	}
+
+	if strings.TrimSpace(intent) != "" {
+		if _, err := h.say(intent, "", nil); err != nil {
+			return newID, fmt.Errorf("the conversation switched to %s, but the opening message was not sent: %w", newID, err)
+		}
+	}
+	return newID, nil
 }
 
 // say writes a message to claude and keeps it in the queue until claude reads
@@ -679,7 +891,7 @@ func (h *Holder) say(text, id string, extra map[string]any) (string, error) {
 		return "", fmt.Errorf("the message id %q is not a uuid", id)
 	}
 	msg := map[string]any{
-		"type": "user", "session_id": h.spec.SessionID, "parent_tool_use_id": nil, "uuid": id,
+		"type": "user", "session_id": h.sessionID(), "parent_tool_use_id": nil, "uuid": id,
 		"message": map[string]any{"role": "user", "content": text},
 	}
 	for key, value := range extra {
@@ -728,7 +940,7 @@ func (h *Holder) letter(text string, ids ...string) error {
 	} else if !uuidLike(id) {
 		return errors.New("the letter id is not a uuid")
 	}
-	msg := letterMessage(h.spec.SessionID, id, text, class)
+	msg := letterMessage(h.sessionID(), id, text, class)
 	if err := h.write(msg); err != nil {
 		return err
 	}
@@ -796,7 +1008,7 @@ func (h *Holder) unqueue(id string) {
 	h.mu.Unlock()
 	h.saveSummary()
 	for _, text := range gone {
-		if err := withdraw(h.spec.SessionID, text); err != nil {
+		if err := withdraw(h.sessionID(), text); err != nil {
 			h.logf("a message taken back was not marked as such: %v", err)
 		}
 	}
@@ -906,14 +1118,14 @@ func permitOf(p Pending, response json.RawMessage) (Permit, bool) {
 }
 
 func (h *Holder) keepPermit(p Permit) error {
-	return rewrite(PermitsPath(h.spec.SessionID), func(list []Permit) []Permit {
+	return rewrite(PermitsPath(h.sessionID()), func(list []Permit) []Permit {
 		return append(list, p)
 	})
 }
 
 // dropPermit takes back an answer claude never got.
 func (h *Holder) dropPermit(use string) {
-	err := rewrite(PermitsPath(h.spec.SessionID), func(list []Permit) []Permit {
+	err := rewrite(PermitsPath(h.sessionID()), func(list []Permit) []Permit {
 		kept := list[:0]
 		for _, p := range list {
 			if p.Use != use {
@@ -1072,6 +1284,12 @@ func (h *Holder) do(req Request) Reply {
 			h.unqueue(id)
 		}
 		return Reply{OK: true, Response: resp}
+	case OpReset:
+		newID, err := h.reset(req.Text, req.Force)
+		if err != nil {
+			return Reply{Error: err.Error(), SessionID: newID}
+		}
+		return Reply{OK: true, SessionID: newID}
 	case OpClose:
 		h.closeStdin()
 		return Reply{OK: true}
@@ -1099,6 +1317,10 @@ func (h *Holder) saveSummary() {
 	if h.finished {
 		return
 	}
+	h.writeSummaryLocked()
+}
+
+func (h *Holder) writeSummaryLocked() {
 	s := h.snapshot()
 	sum := Summary{
 		Protocol: s.Protocol, Name: s.Name, SessionID: s.SessionID, PID: s.PID, Holder: s.Holder,
@@ -1143,6 +1365,11 @@ func (h *Holder) exited(err error) {
 		close(ch)
 		delete(h.waiters, id)
 	}
+	if h.resetWaiter != nil {
+		close(h.resetWaiter)
+		h.resetWaiter = nil
+	}
+	h.signalClearDoneLocked()
 	h.mu.Unlock()
 }
 
@@ -1154,18 +1381,30 @@ func failedStart(code int, lived time.Duration) bool {
 	return code != 0 && lived < startGrace
 }
 
-func (h *Holder) cleanup(ln net.Listener) {
+func (h *Holder) cleanup() {
 	h.saveMu.Lock()
 	h.finished = true
+	statePath := h.statePath
 	h.saveMu.Unlock()
-	_ = ln.Close()
-	_ = os.Remove(SocketPath(h.spec.SessionID))
-	_ = os.Remove(h.statePath)
+	h.mu.Lock()
+	ln := h.ln
+	socketPath := h.socketPath
+	logPath := h.logPath
+	h.mu.Unlock()
+	if ln != nil {
+		_ = ln.Close()
+	}
+	if socketPath != "" {
+		_ = os.Remove(socketPath)
+	}
+	if statePath != "" {
+		_ = os.Remove(statePath)
+	}
 	if h.log != nil {
 		_ = h.log.Close()
 	}
-	if h.clean {
-		_ = os.Remove(LogPath(h.spec.SessionID))
+	if h.clean && logPath != "" {
+		_ = os.Remove(logPath)
 	}
 }
 

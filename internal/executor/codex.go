@@ -230,6 +230,9 @@ func (e *Executor) codexAction(ctx context.Context, th codex.Thread, req action.
 	case action.SessionRestart:
 		detail, _, err := e.codexRestart(ctx, th, req)
 		return detail, err
+	case action.SessionReset:
+		detail, _, err := e.codexReset(ctx, th, req)
+		return detail, err
 	}
 	return "", codexRefusal(th.Name)
 }

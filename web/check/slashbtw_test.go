@@ -261,8 +261,8 @@ func TestARefusedCommandIsListedAndOff(t *testing.T) {
 		t.Errorf("a tap on the refused command put %q into the composer", got.AfterRefused)
 	}
 	for _, r := range got.Rows {
-		if r.Label == "/clear" && !r.Off {
-			t.Error("/clear can be picked on the stream, where it drops the session off the panel")
+		if r.Label == "/clear" && r.Off {
+			t.Error("/clear is off on the stream, where the holder follows the new conversation")
 		}
 	}
 }

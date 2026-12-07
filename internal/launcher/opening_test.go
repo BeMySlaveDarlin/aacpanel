@@ -36,6 +36,7 @@ func TestOpeningMessagesCarryTheirOriginOnBothTransports(t *testing.T) {
 				if transport == TransportTmux {
 					tmuxLog = fakeTmuxLauncher(t, proc, "demo", 200, 4242)
 				} else {
+					shortRuntime(t)
 					specPath = fakeHolder(t, "sleep 1")
 					playHolder(t, proc, specPath)
 				}

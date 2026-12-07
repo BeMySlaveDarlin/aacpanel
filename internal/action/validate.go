@@ -86,10 +86,10 @@ func (r Request) Validate() error {
 	if r.Silent && (r.Kind != SessionResume || r.Agent == ResumeCodex || r.Text != "") {
 		return badRequest("a silent resume takes a Claude or Gemini conversation and no message")
 	}
-	if r.Clean && (r.Kind != SessionRestart || r.Resume != "" || r.Text != "" || r.AutoRestart) {
+	if r.Clean && ((r.Kind != SessionRestart && r.Kind != SessionReset) || r.Resume != "" || r.Text != "" || r.AutoRestart) {
 		return badRequest("a clean restart starts a new conversation without a message or preparation cycle")
 	}
-	if r.AutoRestart && (r.Kind != SessionRestart || r.Resume != "" || !safeUUID(r.Conversation)) {
+	if r.AutoRestart && ((r.Kind != SessionRestart && r.Kind != SessionReset) || r.Resume != "" || !safeUUID(r.Conversation)) {
 		return badRequest("an automatic restart needs its conversation and starts with an empty context")
 	}
 	if r.Anyway && !r.AutoRestart {
@@ -197,6 +197,10 @@ func (r Request) Validate() error {
 	case r.Kind == SessionFreeze || r.Kind == SessionThaw:
 		if !safeUUID(r.Conversation) {
 			return badRequest("action %s needs the conversation the session must still run", r.Kind)
+		}
+	case r.Kind == SessionReset && r.Conversation != "":
+		if !safeUUID(r.Conversation) {
+			return badRequest("the conversation id does not look like a uuid")
 		}
 	case r.Kind == CodexUpdate || r.Kind == ClaudeUpdate:
 		if r.Target != "host" {
@@ -337,6 +341,10 @@ func (r Request) Validate() error {
 		}
 	case r.Kind == SessionRestart && r.Text != "":
 		if err := goingOnWith(r); err != nil {
+			return err
+		}
+	case r.Kind == SessionReset && r.Text != "":
+		if err := resetIntent(r.Text); err != nil {
 			return err
 		}
 	case r.Text != "":
@@ -557,7 +565,7 @@ func (r Request) Validate() error {
 		return badRequest("a background adoption needs its mapped project")
 	}
 	if r.Project != nil {
-		if r.Kind != SessionOpen && r.Kind != SessionResume && r.Kind != SessionSwitch && r.Kind != SessionRestart && r.Kind != SessionBGAdopt && r.Kind != TaskSummary {
+		if r.Kind != SessionOpen && r.Kind != SessionResume && r.Kind != SessionSwitch && r.Kind != SessionRestart && r.Kind != SessionReset && r.Kind != SessionBGAdopt && r.Kind != TaskSummary {
 			return badRequest("action %s takes no project", r.Kind)
 		}
 		if err := r.Project.validate(); err != nil {
@@ -635,7 +643,7 @@ func (r Request) Validate() error {
 		return badRequest("resuming a session without a conversation id")
 	}
 	if r.Agent != "" {
-		if r.Kind != SessionResume && r.Kind != SessionRestart && !(r.Kind == SessionClose && r.Agent == ResumeAgy) {
+		if r.Kind != SessionResume && r.Kind != SessionRestart && r.Kind != SessionReset && !(r.Kind == SessionClose && r.Agent == ResumeAgy) {
 			return badRequest("action %s names no agent", r.Kind)
 		}
 		if r.Agent != ResumeCodex && r.Agent != ResumeAgy {
@@ -752,6 +760,26 @@ func RestartIntent(intent string) error {
 	if strings.HasPrefix(text, "/") {
 		return badRequest("the message to go on with starts with /, which claude runs as a command rather than " +
 			"reads as words")
+	}
+	return safeText(intent)
+}
+
+// resetIntent checks the composed first message delivered to a fresh context
+// after session.reset. Unlike RestartIntent it allows a full handoff payload up
+// to TextMax while keeping the same guard against leading flags or commands.
+func resetIntent(intent string) error {
+	text := strings.TrimSpace(intent)
+	if text == "" {
+		return badRequest("the reset message is empty")
+	}
+	if len([]rune(intent)) > TextMax {
+		return badRequest("the reset message is longer than %d characters", TextMax)
+	}
+	if strings.HasPrefix(text, "-") {
+		return badRequest("the reset message starts with a dash, which claude in a terminal takes for an option")
+	}
+	if strings.HasPrefix(text, "/") {
+		return badRequest("the reset message starts with /, which claude runs as a command rather than reads as words")
 	}
 	return safeText(intent)
 }

@@ -404,6 +404,30 @@ func ReadThread(dir, thread string) *Checklist {
 	return &p
 }
 
+// MoveThread moves the checklist of a codex thread to its replacement thread
+// when the thread resets or restarts with a fresh context.
+func MoveThread(dir, from, to string) error {
+	if from == to {
+		return nil
+	}
+	fromFile, toFile := ThreadFile(from), ThreadFile(to)
+	if fromFile == "" || toFile == "" {
+		return nil
+	}
+	p := ReadThread(dir, from)
+	if p == nil {
+		return nil
+	}
+	p.SessionID = to
+	if err := write(dir, filepath.Join(dir, toFile), p); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(dir, fromFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the checklist under the old thread was not removed: %w", err)
+	}
+	return nil
+}
+
 // readBound returns the checklist of the session bound as it lies, taking
 // over nothing.
 func readBound(dir string, where mcp.Place, b mcp.Binding) *Checklist {

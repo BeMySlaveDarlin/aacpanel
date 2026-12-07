@@ -54,6 +54,7 @@ function SessionPie({ name, live, exec, snapshot, cwd, way, win, work, onWindow,
         ? backgroundItems({ live, exec, run, onTerm }).map((it) => ({ ...it, title: it.label, pick: it.act }))
         : [...tools, ...(!live.outside ? [
             (codex || agy) && end.stop,
+            end.reset,
             (codex || agy || live.home) && end.restart,
             !live.home && end.close,
         ].filter(Boolean) : canCloseOutside(live) ? [end.close] : [])];

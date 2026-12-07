@@ -35,18 +35,19 @@ const (
 )
 
 type fakeAgyHolder struct {
-	t       *testing.T
-	proc    string
-	home    string
-	cwd     string
-	sid     string
-	child   int
-	holder  int
-	ln      net.Listener
-	mu      sync.Mutex
-	state   agy.State
-	reqs    []agy.Request
-	onClose func(agy.Request)
+	t        *testing.T
+	proc     string
+	home     string
+	cwd      string
+	sid      string
+	child    int
+	holder   int
+	ln       net.Listener
+	mu       sync.Mutex
+	state    agy.State
+	reqs     []agy.Request
+	onClose  func(agy.Request)
+	resetSID string
 }
 
 func startFakeAgyHolder(t *testing.T, sid, name string) *fakeAgyHolder {
@@ -120,9 +121,17 @@ func addFakeAgyHolder(t *testing.T, proc, home, cwd, sid, name string, childPID 
 		},
 	}
 	f.writeSummary()
-	go f.serve()
+	go f.serve(ln)
 	t.Cleanup(func() {
-		_ = ln.Close()
+		f.mu.Lock()
+		curLn := f.ln
+		curSID := f.sid
+		f.mu.Unlock()
+		if curLn != nil {
+			_ = curLn.Close()
+		}
+		_ = os.Remove(stream.SocketPath(curSID))
+		_ = os.Remove(stream.StatePath(curSID))
 		_ = os.Remove(stream.SocketPath(sid))
 		_ = os.Remove(stream.StatePath(sid))
 	})
@@ -147,14 +156,15 @@ func writeFakeProcStat(t *testing.T, proc string, pid int, comm, start string) {
 
 func (f *fakeAgyHolder) writeSummary() {
 	f.mu.Lock()
+	sid := f.sid
 	raw, _ := json.Marshal(f.state.Summary)
 	f.mu.Unlock()
-	_ = os.WriteFile(stream.StatePath(f.sid), raw, 0o600)
+	_ = os.WriteFile(stream.StatePath(sid), raw, 0o600)
 }
 
-func (f *fakeAgyHolder) serve() {
+func (f *fakeAgyHolder) serve(ln net.Listener) {
 	for {
-		conn, err := f.ln.Accept()
+		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
@@ -239,6 +249,35 @@ func (f *fakeAgyHolder) handle(req agy.Request) agy.Reply {
 		f.mu.Unlock()
 		f.writeSummary()
 		return agy.Reply{OK: true}
+	case agy.OpReset:
+		nextSID := f.resetSID
+		if nextSID == "" {
+			nextSID = testAgySID2
+		}
+		oldSID := f.sid
+		oldLn := f.ln
+		newLn, err := net.Listen("unix", stream.SocketPath(nextSID))
+		if err != nil {
+			f.mu.Unlock()
+			return agy.Reply{Error: err.Error()}
+		}
+		f.ln = newLn
+		f.sid = nextSID
+		f.state.SessionID = nextSID
+		f.state.Transcript = agy.TranscriptPath(f.home, nextSID)
+		f.state.Busy = false
+		f.state.Ask = nil
+		f.state.Pending = []agy.Pending{}
+		f.state.Queue = []agy.Queued{}
+		f.mu.Unlock()
+		go f.serve(newLn)
+		f.writeSummary()
+		_ = os.Remove(stream.StatePath(oldSID))
+		if oldLn != nil {
+			_ = oldLn.Close()
+		}
+		_ = os.Remove(stream.SocketPath(oldSID))
+		return agy.Reply{OK: true, SessionID: nextSID}
 	case agy.OpParent:
 		f.state.Parent = req.Parent
 		f.mu.Unlock()

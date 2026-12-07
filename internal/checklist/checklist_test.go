@@ -811,3 +811,42 @@ func TestARenamedSessionFindsItsChecklistUnderTheNewName(t *testing.T) {
 		t.Errorf("a name with no checklist moved something: %v", after)
 	}
 }
+
+// A Codex thread reset replaces its thread id while keeping the same task
+// checklist: MoveThread rewrites the file under the new thread id and drops
+// the old one, and is a no-op when no checklist exists.
+func TestMoveThreadMovesCodexChecklist(t *testing.T) {
+	dir := t.TempDir()
+	const oldID = "0199c3a2-7f10-7b2e-9c41-6e1d5afc0001"
+	const newID = "0199c3a2-7f10-7b2e-9c41-6e1d5afc0002"
+	gone := func(path string) bool { _, err := os.Stat(path); return errors.Is(err, os.ErrNotExist) }
+
+	if _, err := Keep(dir, threadOf(oldID, "/srv/codex", "/srv/proj/lab", 801), []Item{
+		{Text: "write handoff", Status: Done},
+		{Text: "verify reset", Status: Active},
+	}, "resetting context", t0); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := filepath.Join(dir, ThreadFile(oldID))
+	if err := MoveThread(dir, oldID, newID); err != nil {
+		t.Fatal(err)
+	}
+	got := ReadThread(dir, newID)
+	if got == nil || got.SessionID != newID || len(got.Items) != 2 ||
+		got.Items[0].Text != "write handoff" || got.Items[0].Status != Done ||
+		got.Items[1].Text != "verify reset" || got.Items[1].Status != Active ||
+		got.Note != "resetting context" {
+		t.Fatalf("moved checklist = %+v", got)
+	}
+	if ReadThread(dir, oldID) != nil || !gone(oldPath) {
+		t.Error("old thread checklist file was not removed")
+	}
+
+	// Moving a thread with no checklist creates nothing.
+	if err := MoveThread(dir, "0199c3a2-7f10-7b2e-9c41-6e1d5afc9999", "0199c3a2-7f10-7b2e-9c41-6e1d5afc8888"); err != nil {
+		t.Fatal(err)
+	}
+	if ReadThread(dir, "0199c3a2-7f10-7b2e-9c41-6e1d5afc8888") != nil {
+		t.Error("MoveThread created a checklist where none existed")
+	}
+}

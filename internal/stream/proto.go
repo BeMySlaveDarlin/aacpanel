@@ -31,10 +31,12 @@ import (
 
 // Protocol is the version of the socket protocol. A holder outlives the
 // executor that started it, so an executor may be talking to an older one.
-// From LettersSince on a holder takes OpLetter.
+// From LettersSince on a holder takes OpLetter; from ResetSince on it takes
+// OpReset and follows conversation id changes on /clear.
 const (
-	Protocol     = 2
+	Protocol     = 3
 	LettersSince = 2
+	ResetSince   = 3
 )
 
 const dirName = "aacpanel-stream"
@@ -225,6 +227,11 @@ const (
 	// which claude frames for its model as it frames a letter. A busy
 	// session reads it once its turn is over.
 	OpLetter = "letter"
+
+	// OpReset clears the conversation in place via /clear, follows the new
+	// conversation id across socket and state file, and optionally sends Text
+	// as the first message of the fresh context.
+	OpReset = "reset"
 )
 
 // Request is one question to a holder.
@@ -236,15 +243,17 @@ type Request struct {
 	Response  json.RawMessage `json:"response,omitempty"`
 	Subtype   string          `json:"subtype,omitempty"`
 	Fields    map[string]any  `json:"fields,omitempty"`
+	Force     bool            `json:"force,omitempty"`
 }
 
 // Reply is what a holder answers.
 type Reply struct {
-	OK       bool            `json:"ok"`
-	Error    string          `json:"error,omitempty"`
-	State    *State          `json:"state,omitempty"`
-	UUID     string          `json:"uuid,omitempty"`
-	Response json.RawMessage `json:"response,omitempty"`
+	OK        bool            `json:"ok"`
+	Error     string          `json:"error,omitempty"`
+	State     *State          `json:"state,omitempty"`
+	UUID      string          `json:"uuid,omitempty"`
+	SessionID string          `json:"sessionId,omitempty"`
+	Response  json.RawMessage `json:"response,omitempty"`
 }
 
 // Pending is a request of claude that waits for a person: a permission for a

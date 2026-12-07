@@ -161,6 +161,7 @@ export function SessionSections({ name, live, exec, snapshot, cwd, sides, win, w
         </section>
         <section class="toolsec toolend">
             <ul class="mcplist toollist">
+                <${ResetLine} name=${name} live=${live} exec=${exec} run=${run} onDone=${onDone} />
                 <${EndLine} name=${name} live=${live} exec=${exec} work=${work} run=${run} onDone=${onDone} />
             </ul>
         </section>
@@ -380,6 +381,17 @@ export function SessionLines({ name, live, exec, snapshot, cwd, keep = null, onD
         .map((it) => html`<${ToolRow} key=${it.key} icon=${it.icon} label=${it.label} note=${it.note || ""} aside=${it.aside || ""}
                                       off=${it.off || ""} clamp=${Boolean(it.clamp)} more=${Boolean(it.more)}
                                       onPress=${() => press(it)} />`);
+}
+
+// ResetLine clears the session's context with a handoff inside the same process.
+function ResetLine({ name, live, exec, run, onDone }) {
+    const why = (live.restarting ? "The session is already restarting" : "")
+        || (knows(exec, "session.reset") ? "" : whyNot(exec, "session.reset"));
+    return html`
+        <${ToolRow} icon=${Icon.resume} label="Reset context"
+                    note="save a handoff, wait for readiness, then clear context in the same process" off=${why}
+                    onPress=${() => { onDone(); run("session.reset", name, {}); }} />
+    `;
 }
 
 // EndLine ends the session: a session of its own home starts over, any other

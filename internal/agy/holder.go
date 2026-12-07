@@ -44,6 +44,7 @@ type Holder struct {
 
 	runCtx    context.Context
 	runCancel context.CancelFunc
+	resetMu   sync.Mutex
 
 	mu            sync.Mutex
 	state         State
@@ -56,7 +57,12 @@ type Holder struct {
 	letters        []string
 	closing        bool
 	closeAfterTurn bool
+	resetting      bool
 	askArgs        map[string]json.RawMessage
+	// Active socket listener and paths follow in-process session/new resets.
+	ln         net.Listener
+	socketPath string
+	logPath    string
 
 	// One writer of the state file at a time so two concurrent updates never
 	// race on the same temp file rename.
@@ -152,9 +158,15 @@ func Run(ctx context.Context, spec Spec) error {
 		h.stopChild(exit)
 		return err
 	}
+	logPath := stream.LogPath(sid)
+	h.mu.Lock()
+	h.ln = ln
+	h.socketPath = stream.SocketPath(sid)
+	h.logPath = logPath
+	h.mu.Unlock()
 	h.statePath = stream.StatePath(sid)
-	h.log, _ = os.OpenFile(stream.LogPath(sid), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	defer h.cleanup(ln)
+	h.log, _ = os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	defer h.cleanup()
 
 	h.logf("agy acp started, pid %d, session %s", h.cmd.Process.Pid, sid)
 	h.saveSummary()
@@ -612,6 +624,12 @@ func (h *Holder) onServerRequest(req ServerRequest) {
 		}()
 		return
 	}
+	if sid := h.sessionID(); sid != "" && params.SessionID != "" && params.SessionID != sid {
+		go func() {
+			_ = h.client.ReplyError(req.ID, -32000, "the permission request belongs to a previous conversation")
+		}()
+		return
+	}
 
 	// Auto-approve panel MCP tools on the allowlist without writing a human
 	// permit card or waiting for the person.
@@ -857,7 +875,7 @@ func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) 
 	}
 
 	// Pump the next queued message or panel letter if the session is ready.
-	if !h.closing && !quotaHit && h.state.Ask == nil && len(h.state.Pending) == 0 {
+	if !h.closing && !h.resetting && !quotaHit && h.state.Ask == nil && len(h.state.Pending) == 0 {
 		switch {
 		case len(h.state.Queue) > 0:
 			next := h.state.Queue[0]
@@ -1194,6 +1212,12 @@ func (h *Holder) do(req Request) Reply {
 		h.mu.Unlock()
 		h.saveSummary()
 		return Reply{OK: true}
+	case OpReset:
+		newID, err := h.reset(req.Text, req.Force)
+		if err != nil {
+			return Reply{Error: err.Error(), SessionID: newID}
+		}
+		return Reply{OK: true, SessionID: newID}
 	case OpClose:
 		h.mu.Lock()
 		if req.AfterTurn && h.runningPrompt && !h.closing {
@@ -1265,6 +1289,249 @@ func (h *Holder) snapshot() State {
 // State.Queue slice field.
 func (s *State) QueueCount(n int) { s.Summary.Queue = n }
 
+// reset opens a fresh ACP session inside the running agy process, reapplies
+// the current model/effort/mode, switches the holder's socket and state file
+// to the new session id, closes the old ACP session, and optionally sends
+// intent as the first prompt of the new context.
+func (h *Holder) reset(intent string, force bool) (string, error) {
+	h.resetMu.Lock()
+	defer h.resetMu.Unlock()
+
+	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		return "", errors.New("the session is closing")
+	}
+	if h.runningPrompt && !force {
+		h.mu.Unlock()
+		return "", errors.New("the session is busy; wait for the turn to end or force the reset")
+	}
+	oldSID := h.state.SessionID
+	wantModel, wantEffort, wantMode := h.state.Model, h.state.Effort, h.state.Mode
+	wasBusy := h.runningPrompt
+	turnSent := h.turnSent
+	turnDone := h.turnDone
+	pending := slices.Clone(h.state.Pending)
+	h.resetting = true
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		h.resetting = false
+		h.mu.Unlock()
+	}()
+
+	if wasBusy && force {
+		ctx, cancel := context.WithTimeout(h.runCtx, 10*time.Second)
+		if turnSent != nil {
+			select {
+			case <-turnSent:
+			case <-ctx.Done():
+			}
+		}
+		for _, p := range pending {
+			for _, opt := range p.Options {
+				if opt.Kind == "reject_once" || opt.Kind == "reject_always" {
+					_ = h.client.ReplyPermission(p.rawID, opt.OptionID)
+					break
+				}
+			}
+		}
+		if oldSID != "" {
+			_ = h.client.Cancel(oldSID)
+		}
+		if turnDone != nil {
+			select {
+			case <-turnDone:
+			case <-ctx.Done():
+			}
+		}
+		cancel()
+	}
+
+	ctx, cancel := context.WithTimeout(h.runCtx, controlWait)
+	defer cancel()
+
+	sessRes, err := h.client.NewSession(ctx, h.spec.Dir, h.spec.MCPServers)
+	if err != nil {
+		return "", fmt.Errorf("agy acp session/new failed: %w", err)
+	}
+	newSID := sessRes.SessionID
+	if !uuidLike(newSID) {
+		return "", fmt.Errorf("agy acp returned invalid session id %q", newSID)
+	}
+	if newSID == oldSID {
+		return "", fmt.Errorf("agy acp returned the same session id %s", newSID)
+	}
+
+	filteredOpts := FilterConfigOptions(sessRes.ConfigOptions)
+	var avail []AvailableModel
+	if sessRes.Models != nil {
+		avail = sessRes.Models.AvailableModels
+	}
+	models := ModelsFromSession(avail, filteredOpts)
+	modes := []ModeOption{}
+	if sessRes.Modes != nil && len(sessRes.Modes.AvailableModes) > 0 {
+		modes = slices.Clone(sessRes.Modes.AvailableModes)
+	}
+
+	curModel, curEffort, curMode, hasThought := configValues(filteredOpts, sessRes)
+	if wantModel != "" && IsGeminiModel(wantModel) && wantModel != curModel {
+		if opts, err := h.client.SetConfigOption(ctx, newSID, "model", wantModel); err == nil && len(opts) > 0 {
+			filteredOpts = FilterConfigOptions(opts)
+			curModel, curEffort, curMode, hasThought = configValues(filteredOpts, sessRes)
+		} else if err != nil {
+			h.logf("reset could not reapply model %q: %v", wantModel, err)
+		}
+	}
+	if wantEffort != "" && hasThought && wantEffort != curEffort {
+		if opts, err := h.client.SetConfigOption(ctx, newSID, "thought_level", wantEffort); err == nil && len(opts) > 0 {
+			filteredOpts = FilterConfigOptions(opts)
+			curModel, curEffort, curMode, hasThought = configValues(filteredOpts, sessRes)
+		} else if err != nil {
+			h.logf("reset could not reapply thought_level %q: %v", wantEffort, err)
+		}
+	}
+	if wantMode != "" && slices.Contains(Modes, wantMode) && wantMode != curMode {
+		if opts, err := h.client.SetConfigOption(ctx, newSID, "mode", wantMode); err == nil {
+			if len(opts) > 0 {
+				filteredOpts = FilterConfigOptions(opts)
+				curModel, curEffort, curMode, _ = configValues(filteredOpts, sessRes)
+			} else {
+				curMode = wantMode
+			}
+		} else {
+			h.logf("reset could not reapply mode %q: %v", wantMode, err)
+		}
+	}
+
+	newLn, err := listen(newSID)
+	if err != nil {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = h.client.CloseSession(closeCtx, newSID)
+		cancelClose()
+		return "", err
+	}
+	go h.serve(newLn)
+
+	h.saveMu.Lock()
+	if h.finished {
+		h.saveMu.Unlock()
+		_ = newLn.Close()
+		_ = os.Remove(stream.SocketPath(newSID))
+		return "", errors.New("the session ended during reset")
+	}
+	h.mu.Lock()
+	oldLn := h.ln
+	oldSocket := h.socketPath
+	oldStatePath := h.statePath
+	h.state.SessionID = newSID
+	h.state.Transcript = TranscriptPath(h.spec.Home, newSID)
+	h.state.Models = models
+	h.state.Modes = modes
+	h.applyConfigOptionsLocked(filteredOpts)
+	if curModel != "" {
+		h.state.Model = curModel
+	}
+	if hasThought && curEffort != "" {
+		h.state.Effort = curEffort
+	} else if !hasThought {
+		h.state.Effort = ""
+	}
+	if curMode != "" {
+		h.state.Mode = curMode
+	}
+	h.state.Context = nil
+	h.state.Ask = nil
+	h.state.Pending = []Pending{}
+	h.state.Queue = []Queued{}
+	h.state.Title = ""
+	h.state.LimitHit = nil
+	h.state.Compacting = nil
+	h.state.Busy = false
+	h.state.Said = false
+	h.letters = nil
+	h.askArgs = map[string]json.RawMessage{}
+	h.turnMsg.Reset()
+	h.ln = newLn
+	h.socketPath = stream.SocketPath(newSID)
+	h.mu.Unlock()
+
+	h.statePath = stream.StatePath(newSID)
+	h.writeSummaryLocked()
+	if oldStatePath != "" && oldStatePath != h.statePath {
+		_ = os.Remove(oldStatePath)
+	}
+	h.saveMu.Unlock()
+
+	if oldLn != nil {
+		_ = oldLn.Close()
+	}
+	if oldSocket != "" && oldSocket != stream.SocketPath(newSID) {
+		_ = os.Remove(oldSocket)
+	}
+	if oldSID != "" {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = h.client.CloseSession(closeCtx, oldSID)
+		cancelClose()
+		// Migrate the helper opening record before sending the opening message so
+		// a fast turn on the new session still spools its report to the parent.
+		if opened := stream.OpenedOf(oldSID); opened.Conversation != "" {
+			h.mu.Lock()
+			name := h.state.Name
+			h.mu.Unlock()
+			moved := stream.OpenedSession{
+				SessionOwner: opened.SessionOwner,
+				Session:      name,
+				SessionID:    newSID,
+				Agent:        Agent,
+				Profile:      opened.Profile,
+			}
+			if err := stream.KeepOpened(newSID, moved); err == nil {
+				_ = os.Remove(stream.OpenedPath(oldSID))
+			}
+		}
+	}
+	h.logf("agy acp switched from %s to %s", oldSID, newSID)
+
+	if strings.TrimSpace(intent) != "" {
+		if _, _, err := h.send(intent, nil, ""); err != nil {
+			return newSID, fmt.Errorf("switched to session %s, but the opening message was not sent: %w", newSID, err)
+		}
+	}
+	return newSID, nil
+}
+
+func configValues(opts []ConfigOption, sessRes SessionResult) (model, effort, mode string, hasThought bool) {
+	for _, opt := range opts {
+		switch opt.ID {
+		case "model":
+			if opt.CurrentValue != "" {
+				base, eff := SplitModelID(opt.CurrentValue)
+				model = base
+				if eff != "" {
+					effort = eff
+				}
+			}
+		case "thought_level":
+			hasThought = true
+			effort = opt.CurrentValue
+		case "mode":
+			mode = opt.CurrentValue
+		}
+	}
+	if mode == "" && sessRes.Modes != nil {
+		mode = sessRes.Modes.CurrentModeID
+	}
+	if model == "" && sessRes.Models != nil && IsGeminiModel(sessRes.Models.CurrentModelID) {
+		base, eff := SplitModelID(sessRes.Models.CurrentModelID)
+		model = base
+		if effort == "" {
+			effort = eff
+		}
+	}
+	return model, effort, mode, hasThought
+}
+
 // ------------------------------------------------------------ state file and shutdown
 
 func (h *Holder) saveSummary() {
@@ -1273,6 +1540,10 @@ func (h *Holder) saveSummary() {
 	if h.finished || h.statePath == "" {
 		return
 	}
+	h.writeSummaryLocked()
+}
+
+func (h *Holder) writeSummaryLocked() {
 	s := h.snapshot()
 	sum := s.Summary
 	sum.Updated = time.Now()
@@ -1349,23 +1620,30 @@ func (h *Holder) isClosing() bool {
 	return h.closing
 }
 
-func (h *Holder) cleanup(ln net.Listener) {
+func (h *Holder) cleanup() {
 	h.saveMu.Lock()
 	h.finished = true
+	statePath := h.statePath
 	h.saveMu.Unlock()
-	_ = ln.Close()
-	sid := h.sessionID()
-	if sid != "" {
-		_ = os.Remove(stream.SocketPath(sid))
+	h.mu.Lock()
+	ln := h.ln
+	socketPath := h.socketPath
+	logPath := h.logPath
+	h.mu.Unlock()
+	if ln != nil {
+		_ = ln.Close()
 	}
-	if h.statePath != "" {
-		_ = os.Remove(h.statePath)
+	if socketPath != "" {
+		_ = os.Remove(socketPath)
+	}
+	if statePath != "" {
+		_ = os.Remove(statePath)
 	}
 	if h.log != nil {
 		_ = h.log.Close()
 	}
-	if h.clean && sid != "" {
-		_ = os.Remove(stream.LogPath(sid))
+	if h.clean && logPath != "" {
+		_ = os.Remove(logPath)
 	}
 }
 

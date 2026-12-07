@@ -19,6 +19,7 @@ import (
 const (
 	fakeNewSID     = "11111111-1111-4111-8111-111111111111"
 	fakeResumedSID = "22222222-2222-4222-8222-222222222222"
+	fakeResetSID   = "33333333-3333-4333-8333-333333333333"
 )
 
 // TestMain lets the test binary play a faithful JSON-RPC 2.0 `agy acp` server
@@ -89,6 +90,7 @@ func fakeACPServer() int {
 	curEffort := "high"
 	curMode := "default"
 	curSID := fakeNewSID
+	newCount := 0
 	pendingAskID := ""
 	permSeq := 0
 	permWaiters := map[string]chan string{}
@@ -458,7 +460,14 @@ func fakeACPServer() int {
 							continue
 						}
 						mu.Lock()
-						curSID = fakeNewSID
+						newCount++
+						if newCount == 1 {
+							curSID = fakeNewSID
+						} else {
+							curSID = fakeResetSID
+							// Fresh ACP session starts with defaults until the holder reapplies settings.
+							curModel, curEffort, curMode = "gemini-4-neon", "high", "default"
+						}
 						payload := sessionPayload(curSID)
 						mu.Unlock()
 						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": payload})
@@ -543,8 +552,17 @@ func fakeACPServer() int {
 							close(ch)
 						}
 					case "session/close":
+						var p struct {
+							SessionID string `json:"sessionId"`
+						}
+						_ = json.Unmarshal(msg.Params, &p)
 						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}})
-						return 0
+						mu.Lock()
+						closingActive := p.SessionID == "" || p.SessionID == curSID
+						mu.Unlock()
+						if closingActive {
+							return 0
+						}
 					}
 				}
 			}
@@ -1379,5 +1397,106 @@ func TestHolderSpoolsHelperTurnReportsWithoutLeakingText(t *testing.T) {
 	got = readSpooledReports(t)
 	if len(got) != 5 || got[4].Status != "interrupted" || got[4].Text != "partial before stop" {
 		t.Fatalf("interrupted turn report = %+v", got)
+	}
+}
+
+func TestHolderResetSwitchesSessionInSameProcess(t *testing.T) {
+	rig := startFakeHolder(t, func(s *Spec) {
+		s.Parent = "lead"
+		s.Model = "gemini-4-carbon"
+		s.Effort = "low"
+		s.Mode = ModeAuto
+	})
+	oldSID := rig.sid
+	before := waitState(t, oldSID, func(s State) bool { return s.SessionID == oldSID })
+	if before.Model != "gemini-4-carbon" || before.Effort != "low" || before.Mode != ModeAuto || before.Parent != "lead" {
+		t.Fatalf("initial state = %+v", before.Summary)
+	}
+	const parentSID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	if err := stream.KeepOpened(oldSID, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+		Session:      "demo",
+		SessionID:    oldSID,
+		Agent:        Agent,
+		Profile:      "personal",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start a slow turn and queue a follow-up message: non-forced reset must refuse,
+	// forced reset must cancel the active turn without pumping the stale queued message.
+	if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+		t.Fatalf("send slow: %+v %v", rep, err)
+	}
+	waitState(t, oldSID, func(s State) bool { return s.Busy })
+	if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "stale queued message"}); err != nil || !rep.OK || !rep.Queued {
+		t.Fatalf("queue stale: %+v %v", rep, err)
+	}
+	if rep, err := Do(context.Background(), oldSID, Request{Op: OpReset, Text: "Continue from handoff"}); err != nil || rep.OK {
+		t.Fatalf("non-forced reset while busy should fail: %+v %v", rep, err)
+	}
+
+	rep, err := Do(context.Background(), oldSID, Request{Op: OpReset, Text: "Continue from handoff", Force: true})
+	if err != nil || !rep.OK || rep.SessionID != fakeResetSID {
+		t.Fatalf("forced reset = %+v, err=%v, want OK with %s", rep, err, fakeResetSID)
+	}
+
+	// Old socket and state file are gone; new socket answers for the exact same agy PID.
+	if _, err := os.Stat(stream.SocketPath(oldSID)); !os.IsNotExist(err) {
+		t.Errorf("old socket stayed after reset: %v", err)
+	}
+	if _, err := os.Stat(stream.StatePath(oldSID)); !os.IsNotExist(err) {
+		t.Errorf("old state file stayed after reset: %v", err)
+	}
+	after := waitState(t, fakeResetSID, func(s State) bool { return !s.Busy })
+	if after.SessionID != fakeResetSID || after.PID != before.PID || after.Holder != before.Holder ||
+		after.Name != "demo" || after.Parent != "lead" {
+		t.Errorf("state after reset = %+v, want pid=%d holder=%d name=demo parent=lead", after.Summary, before.PID, before.Holder)
+	}
+	if after.Model != "gemini-4-carbon" || after.Effort != "low" || after.Mode != ModeAuto {
+		t.Errorf("settings after reset = (%s, %s, %s), want (gemini-4-carbon, low, auto)", after.Model, after.Effort, after.Mode)
+	}
+	if len(after.Queue) != 0 || after.Ask != nil || len(after.Pending) != 0 {
+		t.Errorf("stale conversation state survived reset: queue=%+v ask=%+v pending=%+v", after.Queue, after.Ask, after.Pending)
+	}
+	if got := stream.OpenedOf(fakeResetSID); got.Conversation != parentSID || got.SessionID != fakeResetSID {
+		t.Errorf("opening record not migrated to %s: %+v", fakeResetSID, got)
+	}
+	if _, err := os.Stat(stream.OpenedPath(oldSID)); !os.IsNotExist(err) {
+		t.Errorf("old opening record stayed after reset: %v", err)
+	}
+
+	// Verify ACP JSON-RPC log: session/close on oldSID, session/prompt with intent on fakeResetSID,
+	// and stale queued message never reached session/prompt.
+	logBytes, err := os.ReadFile(rig.logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logText := string(logBytes)
+	if !strings.Contains(logText, `"method":"session/close"`) || !strings.Contains(logText, oldSID) {
+		t.Errorf("ACP log missing session/close for old session:\n%s", logText)
+	}
+	if !strings.Contains(logText, `"method":"session/prompt"`) || !strings.Contains(logText, fakeResetSID) || !strings.Contains(logText, "Continue from handoff") {
+		t.Errorf("ACP log missing intent prompt on new session:\n%s", logText)
+	}
+	if strings.Contains(logText, "stale queued message") {
+		t.Errorf("stale queued message leaked across reset:\n%s", logText)
+	}
+
+	// Follow-up prompt works on the new socket, and holder shuts down cleanly on OpClose.
+	if rep, err := Do(context.Background(), fakeResetSID, Request{Op: OpSend, Text: "follow up"}); err != nil || !rep.OK {
+		t.Fatalf("follow-up send on new socket: %+v %v", rep, err)
+	}
+	waitState(t, fakeResetSID, func(s State) bool { return !s.Busy })
+	if rep, err := Do(context.Background(), fakeResetSID, Request{Op: OpClose}); err != nil || !rep.OK {
+		t.Fatalf("close on new socket: %+v %v", rep, err)
+	}
+	select {
+	case err := <-rig.done:
+		if err != nil {
+			t.Fatalf("holder returned error on close: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("holder did not exit after close on new socket")
 	}
 }

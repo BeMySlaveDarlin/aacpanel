@@ -521,7 +521,7 @@ func TestLiveTmuxPaste(t *testing.T) {
 var sessionKinds = []action.Kind{
 	action.SessionBGAttach, action.SessionBGStop, action.SessionBGAdopt,
 	action.SessionFreeze, action.SessionThaw,
-	action.SessionOpen, action.SessionResume, action.SessionClose, action.SessionRestart,
+	action.SessionOpen, action.SessionResume, action.SessionClose, action.SessionRestart, action.SessionReset,
 	action.SessionKill, action.SessionSend, action.SessionAnswer, action.SessionDismiss, action.SessionStop,
 	action.SessionBackground, action.SessionEscape, action.SessionFile, action.SessionCommand, action.SessionShell, action.SessionPermit, action.SessionSwitch, action.SessionUnqueue, action.SessionSet,
 	action.SessionMcp, action.SessionRename, action.SessionRemote, action.SessionRole, action.SessionIntent, action.SessionParent, action.SessionDetach, action.SessionLetter,

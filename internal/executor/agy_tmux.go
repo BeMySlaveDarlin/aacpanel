@@ -896,6 +896,8 @@ func (e *Executor) agyTmuxAction(ctx context.Context, ts agyTmux, req action.Req
 	case action.SessionRestart:
 		detail, _, err := e.agyTmuxRestart(ctx, ts, req)
 		return detail, err
+	case action.SessionReset:
+		return "", fmt.Errorf("session %s runs Gemini in tmux: move it to the stream or restart it to reset its context", ts.Name)
 	case action.SessionRename:
 		return "", fmt.Errorf("session %s runs in tmux: rename it on ACP or open it under the desired name", ts.Name)
 	case action.SessionRole:

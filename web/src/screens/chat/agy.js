@@ -12,7 +12,7 @@ import { Icon } from "../../ui/icons.js";
 import { useWide } from "../../ui/wide.js";
 import { useAction } from "../../actions/gate.js";
 import { hostLabel } from "../../actions/registry.js";
-import { AGY_CLOSE, AGY_NOTE, AGY_OUTSIDE_CLOSE, AGY_RESTART, AGY_STOP, agyRestartWhy, noTurn } from "../../agent.js";
+import { AGY_CLOSE, AGY_NOTE, AGY_OUTSIDE_CLOSE, AGY_RESET, AGY_RESTART, AGY_STOP, agyResetWhy, agyRestartWhy, noTurn } from "../../agent.js";
 import { Conversation } from "./conversation.js";
 import { useCatalog } from "./catalog.js";
 import { AgyCommandsPane, AgySheets, AgyStrip, useAgyCommands, useAgyPick } from "./agypick.js";
@@ -155,6 +155,8 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides, win, way, 
         ? `a Gemini terminal on ${hostLabel()}${win && win.kind === "open" ? " · a window shows it" : ""}${live.remoteControl ? " · Remote Control on" : ""}`
         : AGY_NOTE;
     const stopWhy = noTurn(live) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
+    const resetWhy = agyResetWhy(live) || (live.restarting ? "The session is already restarting" : "")
+        || (knows(exec, "session.reset") ? "" : whyNot(exec, "session.reset"));
     const restartWhy = agyRestartWhy(live) || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
     return html`
@@ -184,6 +186,8 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides, win, way, 
                 <${ToolRow} icon=${Icon.stopsquare} stop label="Stop the turn" off=${stopWhy}
                             note=${AGY_STOP}
                             onPress=${() => { onDone(); run("session.stop", name, {}); }} />
+                <${ToolRow} icon=${Icon.resume} label="Reset context" off=${resetWhy} note=${AGY_RESET}
+                            onPress=${() => { onDone(); run("session.reset", name, {}); }} />
                 <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${AGY_RESTART}
                             onPress=${() => { onDone(); run("session.restart", name, {}); }} />
                 <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_CLOSE}

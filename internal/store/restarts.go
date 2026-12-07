@@ -29,6 +29,7 @@ const (
 	PrepareRestart  = "restart"
 	PrepareClose    = "close"
 	PrepareFinalize = "finalize"
+	PrepareReset    = "reset"
 )
 
 func (s *Store) RestartCycles(ctx context.Context) ([]RestartCycle, error) {

@@ -16,12 +16,20 @@ export const CODEX_CLOSE = "the turn at work breaks off and the panel lets the t
 export const CODEX_RESTART = "Choose a fresh thread in the same directory and under the same parent, "
     + "or reload this thread with its conversation. Preparation saves work before a fresh thread gets its restart message.";
 
+export const CODEX_RESET = "Save work and handoff, wait for readiness, then start a fresh thread on the same daemon "
+    + "with the handoff and unload the old one";
+
 // CODEX_STOP says what the stop of a turn does to a codex thread.
 export const CODEX_STOP = "codex breaks off the turn it is running; the thread stays";
 
 export function codexRestartWhy(s) {
     if (s.outside) return "the panel did not start this thread and cannot restart it";
     return s.transport !== "stream" ? "restart from the Codex terminal: this thread runs in tmux" : "";
+}
+
+export function codexResetWhy(s) {
+    if (s.outside) return "the panel did not start this thread and cannot reset it";
+    return s.transport !== "stream" ? "reset from the Codex terminal: this thread runs in tmux" : "";
 }
 
 // AGY_NOTE says what the panel does to a Gemini session, for its mark and
@@ -43,12 +51,20 @@ export const AGY_OUTSIDE_CLOSE = "ends the agy process started outside the panel
 export const AGY_RESTART = "Choose a fresh conversation in the same directory and under the same parent, "
     + "or reload this conversation. Preparation saves work before a fresh conversation gets its restart message.";
 
+export const AGY_RESET = "Save work and handoff, wait for readiness, then start a fresh conversation "
+    + "in the same Gemini process with the handoff";
+
 // AGY_STOP says what the stop of a turn does to a Gemini session.
 export const AGY_STOP = "Gemini breaks off the turn it is running; the session stays";
 
 export function agyRestartWhy(s) {
     if (s.outside) return "the panel did not start this session and cannot restart it";
     return "";
+}
+
+export function agyResetWhy(s) {
+    if (s.outside) return "the panel did not start this session and cannot reset it";
+    return s.transport !== "stream" ? "move to the stream to reset context, or restart the session" : "";
 }
 
 // isCodex reports whether a live session is a codex thread.

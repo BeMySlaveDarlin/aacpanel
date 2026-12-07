@@ -41,7 +41,7 @@ func (s *Server) prepareSession(w http.ResponseWriter, r *http.Request, kind act
 	}
 	live, ok := s.host.LiveSession(plan.Name)
 	eligible := ok && !live.Outside && live.SessionID != "" && plan.Project != nil &&
-		(live.Agent != schema.AgentCodex || (kind == action.SessionRestart && live.Transport == "stream")) &&
+		(live.Agent != schema.AgentCodex || ((kind == action.SessionRestart || kind == action.SessionReset) && live.Transport == "stream")) &&
 		(live.Agent != schema.AgentAgy || live.Transport == "stream")
 	if eligible {
 		values, valid := launchOf(plan.Project.Launch)
@@ -60,6 +60,9 @@ func (s *Server) prepareSession(w http.ResponseWriter, r *http.Request, kind act
 	}
 	if kind == action.SessionFinalize {
 		finish = store.PrepareFinalize
+	}
+	if kind == action.SessionReset {
+		finish = store.PrepareReset
 	}
 	if kind == action.SessionClose {
 		raw, err := s.host.JSON()
@@ -118,7 +121,7 @@ func (s *Server) sessionsRestarting(ctx context.Context, payload []byte, list []
 	pending := map[string]bool{}
 	phases := map[string]*restartPhase{}
 	for _, c := range cycles {
-		if c.Manual && !c.Done && (c.Finish == store.PrepareRestart || c.Finish == "") {
+		if c.Manual && !c.Done && (c.Finish == store.PrepareRestart || c.Finish == store.PrepareReset || c.Finish == "") {
 			pending[c.Conversation] = true
 		}
 		if phase := restartPhaseOf(c); phase != nil {

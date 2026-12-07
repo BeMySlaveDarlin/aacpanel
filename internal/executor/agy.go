@@ -186,6 +186,9 @@ func (e *Executor) agyAction(ctx context.Context, sum agy.Summary, req action.Re
 	case action.SessionRestart:
 		detail, _, err := e.agyRestart(ctx, sum, req)
 		return detail, err
+	case action.SessionReset:
+		detail, _, err := e.agyReset(ctx, sum, req)
+		return detail, err
 	case action.SessionSwitch:
 		return e.agySwitchFromStream(ctx, sum, req.Switch, req.Project)
 	case action.SessionMcp:

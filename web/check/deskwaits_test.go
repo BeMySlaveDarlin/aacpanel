@@ -198,6 +198,9 @@ func TestSessionActionsDeclareWhatToWaitFor(t *testing.T) {
 		"session.resume":  "open",
 		"session.close":   "close",
 		"session.restart": "restart",
+		// A context reset queues a preparation cycle inside the same process:
+		// progress shows in restartPhase and restarting, not a list wait.
+		"session.reset": "",
 		// A wrap up leaves the session open where it stood: the saving phase
 		// shows in its state line, not as a wait of the list.
 		"session.finalize": "",

@@ -21,7 +21,7 @@ func (e *Executor) sessionCommand(ctx context.Context, target string, cmd *actio
 		return "", err
 	}
 	if onStream(s) {
-		return streamCommand(ctx, s, cmd)
+		return e.streamCommand(ctx, s, cmd)
 	}
 	t, kerr := termFor(ctx, s.PID)
 	if kerr != nil {

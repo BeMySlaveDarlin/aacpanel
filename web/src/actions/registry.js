@@ -199,9 +199,6 @@ const KEPT = "Directories on disk stay where they are: what disappears from the 
 export const COMMANDS = {
     clear: {
         name: "Clear the conversation",
-        // On the stream a clear starts a conversation under a new id, which the
-        // holder does not keep: the session would drop off the panel.
-        console: true,
         effect: "The session will forget the whole conversation: the context starts from zero. The transcript on disk stays, but the only way back into it is resuming the session.",
         danger: true,
     },
@@ -584,6 +581,16 @@ export const ACTIONS = {
         done: (target) => `Session ${target} is restarting`,
         ok: "Restart",
         danger: true,
+    },
+    "session.reset": {
+        title: (target) => `Reset context of ${target}?`,
+        effect: (params, target) => (codexTarget(target)
+            ? "Ask the thread to save its work and handoff, wait for readiness, then start a fresh thread on the same daemon with the handoff and unload the old one. After a reminder, unfinished preparation has five minutes."
+            : agyTarget(target)
+            ? "Ask the session to save its work and handoff, wait for readiness, then start a fresh conversation in the same Gemini process with the handoff. After a reminder, unfinished preparation has five minutes."
+            : "Ask the session to save its work and handoff, wait for readiness, then clear the context inside the same process and send the restart intent. After a reminder, unfinished preparation has five minutes."),
+        done: (target) => `Context reset queued for ${target}`,
+        ok: "Reset context",
     },
     "session.bgattach": {
         instant: true,
@@ -1413,6 +1420,7 @@ const NAMES = {
     "session.close": "Close session",
     "session.finalize": "Wrap up session",
     "session.restart": "Restart session",
+    "session.reset": "Reset session context",
     "session.kill": "Kill session",
     "session.open": "Open session",
     "session.resume": "Resume session",

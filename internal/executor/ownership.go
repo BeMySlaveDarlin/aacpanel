@@ -8,8 +8,14 @@ import (
 )
 
 func (e *Executor) Restart(ctx context.Context, req action.Request) (string, *action.OwnerTransfer, error) {
+	if req.Kind == action.SessionReset {
+		return e.reset(ctx, req)
+	}
+	if req.Kind == action.SessionCommand && req.Command != nil && req.Command.Name == "clear" {
+		return e.clearCommand(ctx, req)
+	}
 	if req.Kind != action.SessionRestart {
-		return "", nil, fmt.Errorf("only a session restart passes its children's ownership")
+		return "", nil, fmt.Errorf("only a session restart or reset passes its children's ownership")
 	}
 	thread, err := e.codexSession(req.Target)
 	if err != nil {

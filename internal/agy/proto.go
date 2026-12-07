@@ -99,6 +99,7 @@ const (
 	OpControl = "control"
 	OpRename  = "rename"
 	OpParent  = "parent"
+	OpReset   = "reset"
 	OpClose   = "close"
 )
 
@@ -196,15 +197,17 @@ type Request struct {
 	Name      string              `json:"name,omitempty"`
 	Parent    string              `json:"parent,omitempty"`
 	AfterTurn bool                `json:"afterTurn,omitempty"`
+	Force     bool                `json:"force,omitempty"`
 }
 
 // Reply is the holder's answer to a Request.
 type Reply struct {
-	OK     bool   `json:"ok"`
-	Error  string `json:"error,omitempty"`
-	State  *State `json:"state,omitempty"`
-	UUID   string `json:"uuid,omitempty"`
-	Queued bool   `json:"queued,omitempty"`
+	OK        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
+	State     *State `json:"state,omitempty"`
+	UUID      string `json:"uuid,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+	Queued    bool   `json:"queued,omitempty"`
 }
 
 // Context is how full the conversation's context window is, from usage_update.

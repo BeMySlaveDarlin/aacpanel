@@ -29,6 +29,11 @@ const (
 	// Codex replaces the thread in the same place in the tree or reloads
 	// that same thread when the request names it to resume.
 	SessionRestart Kind = "session.restart"
+	// SessionReset clears the context of a live session in place without
+	// restarting its process: Claude runs /clear, Codex starts a fresh thread
+	// on the same daemon and unloads the old one, and Gemini switches to a new
+	// ACP session inside the same holder.
+	SessionReset Kind = "session.reset"
 	// SessionReady records readiness in the service, never in the executor.
 	SessionReady Kind = "session.ready"
 	// SessionFinalize saves a conversation through the service's readiness cycle.
@@ -202,7 +207,7 @@ const (
 // Kinds is the full list of what the executor can do.
 var Kinds = []Kind{
 	ContainerStart, ContainerStop, ContainerRestart, StackUp, StackDown, CodexUpdate, ClaudeUpdate,
-	SessionOpen, SessionResume, SessionBGAttach, SessionBGStop, SessionBGAdopt, SessionClose, SessionFreeze, SessionThaw, SessionRestart, SessionKill, SessionSend, SessionLetter,
+	SessionOpen, SessionResume, SessionBGAttach, SessionBGStop, SessionBGAdopt, SessionClose, SessionFreeze, SessionThaw, SessionRestart, SessionReset, SessionKill, SessionSend, SessionLetter,
 	SessionAnswer, SessionDismiss, SessionStop, SessionBackground, SessionEscape, SessionFile, SessionCommand, SessionShell,
 	SessionPermit, SessionSwitch, SessionUnqueue, SessionSet, SessionMcp, SessionRename, SessionRemote, SessionRole, SessionParent, SessionDetach, TaskStop, AgentStop, ObserverStop, AlarmCancel, WindowOpen,
 	WindowClose, ProjectCreate, ProjectMove, AccountMake, AccountDrop, AccountGuard, AccountLogin, AccountToken, AccountUntoken, TermStart, TermPeek, TermClose, TermRename, TermConsole, TmuxClose, SecretPut, SecretDrop, SessionIntent, SessionPin, TaskSummary,

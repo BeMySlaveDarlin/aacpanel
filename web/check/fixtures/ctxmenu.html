@@ -84,7 +84,7 @@ const tree = { running: 1, total: 2, stacks: [{ name: "shop", running: 1, total:
     ] }] };
 // The host knows every kind the menus press but Remote Control and the
 // restart of a container: those two are dimmed, and say why.
-const exec = { available: true, kinds: ["session.close", "session.restart", "session.resume", "session.open",
+const exec = { available: true, kinds: ["session.close", "session.reset", "session.restart", "session.resume", "session.open",
     "session.switch", "session.rename", "session.stop", "session.detach", "session.parent", "window.open", "window.close", "term.start",
     "container.stop", "container.start", "stack.up", "stack.down"] };
 setLiveSessions(sessions);

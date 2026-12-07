@@ -214,7 +214,7 @@ func (s *Server) serve(ctx, launchCtx context.Context, conn net.Conn) {
 	}
 
 	switch req.Kind {
-	case SessionOpen, SessionResume, SessionRestart, SessionSwitch, SessionBGAdopt:
+	case SessionOpen, SessionResume, SessionRestart, SessionReset, SessionSwitch, SessionBGAdopt:
 		ctx = launchCtx
 	}
 	resp := s.handle(ctx, req)
@@ -581,8 +581,12 @@ func (s *Server) startHome(p *Project) (*AccountHome, error) {
 
 // run hands the request to the executor by what it is.
 func (s *Server) run(ctx context.Context, req Request) (detail, session string, ownership *OwnerTransfer, err error) {
-	if restarter, ok := s.exec.(Restarter); ok && req.Kind == SessionRestart {
+	if restarter, ok := s.exec.(Restarter); ok && (req.Kind == SessionRestart || req.Kind == SessionReset ||
+		(req.Kind == SessionCommand && req.Command != nil && req.Command.Name == "clear")) {
 		detail, ownership, err = restarter.Restart(ctx, req)
+		if req.Kind == SessionReset && ownership != nil && ownership.Name != "" && ownership.Name != req.Target {
+			session = ownership.Name
+		}
 	} else if opener, ok := s.exec.(Opener); ok && (req.Kind == SessionOpen || req.Kind == SessionResume && (req.Agent == ResumeCodex || req.Agent == ResumeAgy)) {
 		detail, session, err = opener.Open(ctx, req)
 	} else {

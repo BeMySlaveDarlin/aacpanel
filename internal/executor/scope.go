@@ -32,7 +32,7 @@ func (e *Executor) setModel(ctx context.Context, target, model, scope string) (s
 		}
 		return e.sessionCommand(ctx, target, cmd)
 	}
-	detail, err := streamCommand(ctx, s, cmd)
+	detail, err := e.streamCommand(ctx, s, cmd)
 	if err != nil || scope != action.ScopeDefault {
 		return detail, err
 	}
@@ -67,7 +67,7 @@ func (e *Executor) setEffort(ctx context.Context, target, effort, scope string) 
 			saved = "; " + effort + " is the default effort of its model for new sessions now"
 		}
 	}
-	detail, err := streamCommand(ctx, s, cmd)
+	detail, err := e.streamCommand(ctx, s, cmd)
 	if err != nil {
 		return "", err
 	}

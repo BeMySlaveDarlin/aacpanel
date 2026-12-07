@@ -14,7 +14,7 @@ import { html } from "../../html.js";
 import { knows, whyNot } from "../../exec.js";
 import { Icon } from "../../ui/icons.js";
 import { useAction } from "../../actions/gate.js";
-import { CODEX_CLOSE, CODEX_NOTE, CODEX_RESTART, CODEX_STOP, codexRestartWhy, noTurn } from "../../agent.js";
+import { CODEX_CLOSE, CODEX_NOTE, CODEX_RESET, CODEX_RESTART, CODEX_STOP, codexResetWhy, codexRestartWhy, noTurn } from "../../agent.js";
 import { Conversation } from "./conversation.js";
 import { useCatalog } from "./catalog.js";
 import { CodexSheets, CodexStrip, useCodexPick } from "./codexpick.js";
@@ -142,6 +142,8 @@ export function CodexSections({ name, live, exec, snapshot, onDone, onLook }) {
     }
     const stopWhy = noTurn(live) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
     const closeWhy = knows(exec, "session.close") ? "" : whyNot(exec, "session.close");
+    const resetWhy = codexResetWhy(live) || (live.restarting ? "The session is already restarting" : "")
+        || (knows(exec, "session.reset") ? "" : whyNot(exec, "session.reset"));
     const restartWhy = codexRestartWhy(live) || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
     return html`
@@ -167,6 +169,8 @@ export function CodexSections({ name, live, exec, snapshot, onDone, onLook }) {
                 <${ToolRow} icon=${Icon.stopsquare} stop label="Stop the turn" off=${stopWhy}
                             note=${CODEX_STOP}
                             onPress=${() => { onDone(); run("session.stop", name, {}); }} />
+                <${ToolRow} icon=${Icon.resume} label="Reset context" off=${resetWhy} note=${CODEX_RESET}
+                            onPress=${() => { onDone(); run("session.reset", name, {}); }} />
                 <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${CODEX_RESTART}
                             onPress=${() => { onDone(); run("session.restart", name, {}); }} />
                 <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${CODEX_CLOSE}

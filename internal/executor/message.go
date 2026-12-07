@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/stream"
 )
 
 const senderName = "aacpanel-panel"
@@ -324,9 +325,13 @@ func readSessionFile(dir string, pid int) (liveSession, bool) {
 		return liveSession{}, false
 	}
 	config, placed := ownConfig(dir, pid, file.JobID)
+	sid := file.SessionID
+	if sum, held := stream.HeldByPID(pid); held && sum.SessionID != "" {
+		sid = sum.SessionID
+	}
 	return liveSession{
 		PID: pid, Name: file.Name, Socket: file.Socket, Kind: file.Kind, JobID: file.JobID,
-		Status: file.Status, CWD: file.CWD, SessionID: file.SessionID,
+		Status: file.Status, CWD: file.CWD, SessionID: sid,
 		Started: time.UnixMilli(file.StartedAt), Version: file.Version,
 		Config: config, Unplaced: !placed, Bridge: file.Bridge,
 	}, true

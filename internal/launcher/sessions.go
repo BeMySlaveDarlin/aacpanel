@@ -12,6 +12,7 @@ import (
 	"aacpanel/internal/contours"
 	"aacpanel/internal/hostproc"
 	"aacpanel/internal/mcp"
+	"aacpanel/internal/stream"
 )
 
 func claudePIDs() []int {
@@ -135,8 +136,12 @@ func Where(pid int) (mcp.Binding, error) {
 	for _, dir := range dirs {
 		file, ok := sessionOf(filepath.Join(dir, "sessions", strconv.Itoa(pid)+".json"), pid)
 		if ok && file.SessionID != "" && file.Cwd != "" {
+			sid := file.SessionID
+			if sum, held := stream.HeldByPID(pid); held && sum.SessionID != "" {
+				sid = sum.SessionID
+			}
 			return mcp.Binding{Place: mcp.Place{ConfigDir: dir, Dir: file.Cwd}, Name: nameOf(pid, file.Name),
-				SessionID: file.SessionID, PID: pid}, nil
+				SessionID: sid, PID: pid}, nil
 		}
 	}
 

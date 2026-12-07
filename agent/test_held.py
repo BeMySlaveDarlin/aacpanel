@@ -149,6 +149,20 @@ class LiveStream(Runtime):
         self.hold(SID, self.proc.pid)
         self.assertEqual([s["name"] for s in ctx.live_sessions()], ["held"])
 
+    def test_live_session_follows_switched_holder_after_clear(self):
+        # After /clear on the stream, the holder moves its state file to the new
+        # conversation id while claude's cmdline and <pid>.json may still carry
+        # the old id. The collector follows the live holder by pid.
+        new_sid = "66666666-6666-4666-8666-666666666666"
+        self.hold(new_sid, self.proc.pid)
+        by_pid = held.summary_by_pid(self.proc.pid)
+        self.assertIsNotNone(by_pid)
+        self.assertEqual(by_pid["sessionId"], new_sid)
+        sessions = ctx.live_sessions()
+        self.assertEqual(len(sessions), 1)
+        self.assertEqual(sessions[0]["sessionId"], new_sid)
+        self.assertEqual(sessions[0]["name"], "held")
+
 
 class OnTheCard(Runtime):
     """What the holder knows reaches the snapshot the screen reads."""

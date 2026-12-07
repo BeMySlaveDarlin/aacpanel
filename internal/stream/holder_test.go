@@ -225,6 +225,18 @@ func fakeClaude() int {
 					shellDone(m)
 				}
 				sleeping = nil
+			case "/clear":
+				// /clear starts a fresh conversation id in the same process.
+				newSID := os.Getenv("FAKE_CLEAR_SID")
+				if newSID == "" {
+					newSID = "99999999-8888-4777-8666-555555555555"
+				}
+				lifecycle(msg["uuid"], "queued")
+				lifecycle(msg["uuid"], "started")
+				out(map[string]any{"type": "system", "subtype": "init", "session_id": newSID, "model": model})
+				out(map[string]any{"type": "result", "subtype": "success", "session_id": newSID, "result": ""})
+				lifecycle(msg["uuid"], "completed")
+				continue
 			case "/plugins":
 				// A command claude runs itself: no echo of the message, only
 				// the lifecycle of the command, as claude -p 2.1.282 writes it.
@@ -868,21 +880,84 @@ func TestAModeSetByTheRequestIsInTheStateAtOnce(t *testing.T) {
 	}
 }
 
-// Clearing on the stream starts a conversation under a new id, and the holder
-// keeps its session by the old one: whichever way it comes, it is refused.
-func TestClearingIsRefusedByTheHolder(t *testing.T) {
+// /clear on the stream starts a new conversation inside the same claude
+// process; the holder follows the new id with its socket, state file and
+// subsequent sends, and delivers the reset intent to the new context.
+func TestResetFollowsNewConversationIDAndDeliversIntent(t *testing.T) {
+	const nextSID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	t.Setenv("FAKE_CLEAR_SID", nextSID)
 	r := start(t, nil)
 	r.waitFor("the handshake", func(s State) bool { return len(s.Init) > 0 })
-	for _, text := range []string{"/clear", "/reset", "  /new  please"} {
-		if reply := r.ask(Request{Op: OpSend, Text: text}); reply.OK || !strings.Contains(reply.Error, "new id") {
-			t.Errorf("%q was not refused: %+v", text, reply)
+	oldSID := r.spec.SessionID
+	oldPID := r.state().PID
+
+	// Put per-conversation state in flight before reset to verify it clears.
+	r.ask(Request{Op: OpSend, Text: "tasks"})
+	r.waitFor("background task and idle", func(s State) bool { return len(s.Tasks) > 0 && !s.Busy })
+
+	reply := r.ask(Request{Op: OpReset, Text: "Continue from the saved handoff."})
+	if !reply.OK || reply.SessionID != nextSID {
+		t.Fatalf("reset reply = %+v, want OK with sessionId %s", reply, nextSID)
+	}
+
+	// The old socket and state file are gone; the new ones answer for the same PID.
+	if _, err := os.Stat(SocketPath(oldSID)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("old socket stayed after reset: %v", err)
+	}
+	if _, err := os.Stat(StatePath(oldSID)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("old state file stayed after reset: %v", err)
+	}
+	st, err := Ask(context.Background(), nextSID, Request{Op: OpState})
+	if err != nil || !st.OK || st.State == nil {
+		t.Fatalf("new socket did not answer OpState: %+v %v", st, err)
+	}
+	if st.State.SessionID != nextSID || st.State.PID != oldPID || st.State.Name != r.spec.Name {
+		t.Errorf("new state = %+v, want sessionId=%s pid=%d name=%s", st.State, nextSID, oldPID, r.spec.Name)
+	}
+	if len(st.State.Pending) != 0 || len(st.State.Foreground) != 0 || st.State.Compacting != nil {
+		t.Errorf("per-conversation state survived reset: pending=%+v fg=%+v compacting=%v",
+			st.State.Pending, st.State.Foreground, st.State.Compacting)
+	}
+
+	// HeldByPID and OneShot recognize the live process even though its startup
+	// cmdline still carries the original --session-id.
+	held, ok := HeldByPID(oldPID)
+	if !ok || held.SessionID != nextSID {
+		t.Errorf("HeldByPID(%d) = (%+v, %v), want %s", oldPID, held, ok, nextSID)
+	}
+	if OneShot(oldPID, []string{"claude", "-p", "--session-id", oldSID}) {
+		t.Error("cleared stream process was misclassified as a one-shot")
+	}
+
+	// Both /clear and the intent reached claude, with the intent tagged with nextSID.
+	got := r.eventually("Continue from the saved handoff.")
+	var sawClear, sawIntent bool
+	for _, line := range strings.Split(strings.TrimSpace(got), "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(line), &m) != nil || m["type"] != "user" {
+			continue
+		}
+		msg, _ := m["message"].(map[string]any)
+		content, _ := msg["content"].(string)
+		if content == "/clear" && m["session_id"] == oldSID {
+			sawClear = true
+		}
+		if content == "Continue from the saved handoff." && m["session_id"] == nextSID {
+			sawIntent = true
 		}
 	}
-	if got := r.received(); strings.Contains(got, "/clear") || strings.Contains(got, "/reset") || strings.Contains(got, "/new") {
-		t.Errorf("a clear reached claude:\n%s", got)
+	if !sawClear || !sawIntent {
+		t.Fatalf("expected /clear on %s and intent on %s, got:\n%s", oldSID, nextSID, got)
 	}
-	if reply := r.ask(Request{Op: OpSend, Text: "clear the table, please"}); !reply.OK {
-		t.Errorf("a message that merely mentions clearing was refused: %+v", reply)
+
+	// A follow-up message on the new socket reaches claude tagged with nextSID.
+	follow, err := Ask(context.Background(), nextSID, Request{Op: OpSend, Text: "after reset"})
+	if err != nil || !follow.OK {
+		t.Fatalf("send on new socket: %+v %v", follow, err)
+	}
+	got = r.eventually("after reset")
+	if !strings.Contains(got, `"session_id":"`+nextSID+`"`) {
+		t.Errorf("follow-up message did not carry new session_id:\n%s", got)
 	}
 }
 

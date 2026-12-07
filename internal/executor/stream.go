@@ -86,16 +86,15 @@ func streamSend(ctx context.Context, s liveSession, text, messageID string) (str
 }
 
 // streamCommand sends a slash command the way claude -p takes one: as a
-// message. Clearing is the exception: on the stream it starts a conversation
-// under a new id that the holder does not keep, and the session would drop
-// off the panel. A model or an effort named with the command are the others:
-// as a message either would wait in the queue for a busy session to end its
-// turn, while claude's own client sets them at once with the requests of the
-// protocol.
-func streamCommand(ctx context.Context, s liveSession, cmd *action.Command) (string, error) {
+// message. Clearing resets the conversation in place through OpReset so the
+// holder follows the new conversation id. A model or an effort named with the
+// command are the others: as a message either would wait in the queue for a
+// busy session to end its turn, while claude's own client sets them at once
+// with the requests of the protocol.
+func (e *Executor) streamCommand(ctx context.Context, s liveSession, cmd *action.Command) (string, error) {
 	if cmd.Name == "clear" {
-		return "", fmt.Errorf("/clear is not sent to %s: on the stream it starts a conversation under a new id, "+
-			"and the session would drop off the panel. Close the session and open a new one instead", s.Name)
+		detail, _, err := e.streamReset(ctx, s, "", false)
+		return detail, err
 	}
 	line := commandLine(cmd)
 	if set, ok := setAtOnce(cmd); ok {
