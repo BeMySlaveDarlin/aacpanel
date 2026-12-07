@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // RestartCycle belongs to a conversation, so a new process under the same
@@ -29,6 +30,7 @@ const (
 	PrepareRestart  = "restart"
 	PrepareClose    = "close"
 	PrepareFinalize = "finalize"
+	PrepareConvert  = "convert"
 )
 
 func (s *Store) RestartCycles(ctx context.Context) ([]RestartCycle, error) {
@@ -118,12 +120,12 @@ func (s *Store) BeginManualRestart(ctx context.Context, conversation, session st
 	return s.BeginPreparation(ctx, conversation, session, PrepareRestart, now)
 }
 
-func (s *Store) BeginPreparation(ctx context.Context, conversation, session, finish string, now time.Time) error {
-	pool, err := s.Pool()
-	if err != nil {
-		return err
-	}
-	tag, err := pool.Exec(ctx, `INSERT INTO session_restarts (conversation, session, commanded_at, manual, finish)
+type sqlExecer interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}
+
+func beginPreparation(ctx context.Context, exec sqlExecer, conversation, session, finish string, now time.Time) error {
+	tag, err := exec.Exec(ctx, `INSERT INTO session_restarts (conversation, session, commanded_at, manual, finish)
         VALUES ($1,$2,$3,true,$4) ON CONFLICT (conversation) DO UPDATE SET
         session=$2, manual=true, finish=$4,
         commanded_at=CASE WHEN session_restarts.done THEN $3 ELSE session_restarts.commanded_at END,
@@ -141,6 +143,14 @@ func (s *Store) BeginPreparation(ctx context.Context, conversation, session, fin
 		return fmt.Errorf("the conversation is already preparing for another action")
 	}
 	return err
+}
+
+func (s *Store) BeginPreparation(ctx context.Context, conversation, session, finish string, now time.Time) error {
+	pool, err := s.Pool()
+	if err != nil {
+		return err
+	}
+	return beginPreparation(ctx, pool, conversation, session, finish, now)
 }
 
 // A close requested outside the cycle revokes its permission to reopen.

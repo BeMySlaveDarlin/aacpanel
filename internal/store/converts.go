@@ -34,8 +34,9 @@ func (s *Store) BeginConvert(ctx context.Context, conversation, session, targetA
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var done bool
+	var finish string
 	var existing bool
-	err = tx.QueryRow(ctx, `SELECT done FROM session_restarts WHERE conversation=$1 FOR UPDATE`, conversation).Scan(&done)
+	err = tx.QueryRow(ctx, `SELECT done, finish FROM session_restarts WHERE conversation=$1 FOR UPDATE`, conversation).Scan(&done, &finish)
 	switch {
 	case err == nil:
 		existing = true
@@ -45,6 +46,9 @@ func (s *Store) BeginConvert(ctx context.Context, conversation, session, targetA
 	}
 
 	if existing && !done {
+		if finish != PrepareConvert {
+			return fmt.Errorf("the conversation is already preparing for another action")
+		}
 		var curTarget string
 		err = tx.QueryRow(ctx, `SELECT target_agent FROM session_converts WHERE conversation=$1 FOR UPDATE`, conversation).Scan(&curTarget)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && curTarget != targetAgent) {
@@ -55,20 +59,7 @@ func (s *Store) BeginConvert(ctx context.Context, conversation, session, targetA
 		}
 	}
 
-	if _, err := tx.Exec(ctx, `INSERT INTO session_restarts (conversation, session, commanded_at, manual, finish)
-		VALUES ($1,$2,$3,true,$4) ON CONFLICT (conversation) DO UPDATE SET
-		session=$2, manual=true, finish=$4,
-		commanded_at=CASE WHEN session_restarts.done THEN $3 ELSE session_restarts.commanded_at END,
-		commanded=CASE WHEN session_restarts.done THEN false ELSE session_restarts.commanded END,
-		reminded_at=CASE WHEN session_restarts.done THEN NULL ELSE session_restarts.reminded_at END,
-		ready_at=CASE WHEN session_restarts.done THEN NULL ELSE session_restarts.ready_at END,
-		intent=CASE WHEN session_restarts.done THEN '' ELSE session_restarts.intent END,
-		attempted_at=CASE WHEN session_restarts.done THEN NULL ELSE session_restarts.attempted_at END,
-		attempts=CASE WHEN session_restarts.done THEN 0 ELSE session_restarts.attempts END,
-		cwd=CASE WHEN session_restarts.done THEN '' ELSE session_restarts.cwd END,
-		parent=CASE WHEN session_restarts.done THEN '' ELSE session_restarts.parent END,
-		recovered_session=CASE WHEN session_restarts.done THEN '' ELSE session_restarts.recovered_session END,
-		done=false`, conversation, session, now, PrepareRestart); err != nil {
+	if err := beginPreparation(ctx, tx, conversation, session, PrepareConvert, now); err != nil {
 		return err
 	}
 
@@ -116,13 +107,16 @@ func (s *Store) ClearConvert(ctx context.Context, conversation string) error {
 	return err
 }
 
-// PruneConverts drops stale conversion rows whose conversations are no longer live.
+// PruneConverts drops stale conversion rows: ones whose cycle is done or
+// missing, and old rows whose conversations are no longer live.
 func (s *Store) PruneConverts(ctx context.Context, live []string, before time.Time) error {
 	pool, err := s.Pool()
 	if err != nil {
 		return err
 	}
-	_, err = pool.Exec(ctx, `DELETE FROM session_converts
-		WHERE created_at < $1 AND NOT (conversation = ANY($2))`, before, live)
+	_, err = pool.Exec(ctx, `DELETE FROM session_converts c
+		WHERE (c.created_at < $1 AND NOT (c.conversation = ANY($2)))
+		   OR EXISTS (SELECT 1 FROM session_restarts r WHERE r.conversation = c.conversation AND r.done)
+		   OR NOT EXISTS (SELECT 1 FROM session_restarts r WHERE r.conversation = c.conversation)`, before, live)
 	return err
 }

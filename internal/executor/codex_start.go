@@ -56,13 +56,26 @@ func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexPar
 	if err != nil {
 		return "", "", err
 	}
-	detail, name, _, _, err := e.openCodex(ctx, p, c, warns, owner, false)
+	detail, name, _, _, _, err := e.openCodex(ctx, p, c, warns, owner, false)
 	return detail, name, err
 }
 
-func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexParams, warns []string, owner stream.SessionOwner, keepIntent bool) (string, string, string, string, error) {
+func resolveCodexHome(p project) (registry.CodexHome, error) {
+	home, ok := codexHomeOf(p)
+	if !ok && home.Contour == "" {
+		return home, fmt.Errorf("the start of %s names no account, config directory or contour, so codex has no "+
+			"home to start it in: ~/.codex stands for the personal contour alone", p.Path)
+	}
+	if !ok {
+		return home, fmt.Errorf("contour %s has no codex home — %s names none for it — so codex has no daemon "+
+			"to start a session of %s in", home.Contour, registry.CodexHomesEnv, p.Path)
+	}
+	return home, nil
+}
+
+func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexParams, warns []string, owner stream.SessionOwner, keepIntent bool) (string, string, string, string, *codex.Link, error) {
 	if err := served(schema.AgentCodex); err != nil {
-		return "", "", "", "", err
+		return "", "", "", "", nil, err
 	}
 	sandbox, approval, reviewer, plan, permWarn := c.Permissions()
 	if permWarn != "" {
@@ -70,7 +83,7 @@ func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexPar
 	}
 	if p.Codex != nil {
 		if err := p.Codex.Validate(); err != nil {
-			return "", "", "", "", err
+			return "", "", "", "", nil, err
 		}
 		if p.Codex.Model != "" {
 			c.Model = p.Codex.Model
@@ -88,30 +101,25 @@ func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexPar
 			c.Intent = ""
 		}
 	}
-	home, ok := codexHomeOf(p)
-	if !ok && home.Contour == "" {
-		return "", "", "", "", fmt.Errorf("the start of %s names no account, config directory or contour, so codex has no "+
-			"home to start it in: ~/.codex stands for the personal contour alone", p.Path)
-	}
-	if !ok {
-		return "", "", "", "", fmt.Errorf("contour %s has no codex home — %s names none for it — so codex has no daemon "+
-			"to start a session of %s in", home.Contour, registry.CodexHomesEnv, p.Path)
+	home, err := resolveCodexHome(p)
+	if err != nil {
+		return "", "", "", "", nil, err
 	}
 	link := e.codex.Ensure(home)
 	if link == nil {
-		return "", "", "", "", fmt.Errorf("the executor keeps no link to the codex home %s", home.Dir)
+		return "", "", "", "", nil, fmt.Errorf("the executor keeps no link to the codex home %s", home.Dir)
 	}
 	started, err := e.codexDaemon(ctx, link, p.Path)
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", "", link, err
 	}
 
 	tmux := c.Transport == launcher.TransportTmux
 	title := p.Session
 	if !tmux {
-		title, err = launcher.FreeName(title)
+		title, err = launcher.FreeNameExcept(title, p.ReplaceConversation, p.ReplaceTmux)
 		if err != nil {
-			return "", "", "", "", err
+			return "", "", "", "", link, err
 		}
 	}
 	// Naming also materializes an empty thread before the first letter:
@@ -136,17 +144,17 @@ func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexPar
 	}
 	id, err := link.Start(ctx, begin)
 	if id == "" {
-		return "", "", "", "", fmt.Errorf("codex did not start a thread in %s: %w", p.Path, err)
+		return "", "", "", "", link, fmt.Errorf("codex did not start a thread in %s: %w", p.Path, err)
 	}
 	name := codex.SessionName(id)
 	if err != nil {
-		return "", name, id, home.Dir, fmt.Errorf("session %s started in %s, and %w", name, p.Path, err)
+		return "", name, id, home.Dir, link, fmt.Errorf("session %s started in %s, and %w", name, p.Path, err)
 	}
 
 	if p.Role != nil {
 		if _, err := role.Keep(role.Dir(), mcp.Place{ConfigDir: home.Dir, Dir: link.Directory(id)}, name,
 			p.Role.Text, role.ByOpener(p.Role.Opener), time.Now()); err != nil {
-			return "", name, id, home.Dir, fmt.Errorf("session %s started, but its role was not kept: %w", name, err)
+			return "", name, id, home.Dir, link, fmt.Errorf("session %s started, but its role was not kept: %w", name, err)
 		}
 	}
 
@@ -154,7 +162,7 @@ func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexPar
 	if tmux {
 		rep, err := e.runCodexTerminal(ctx, p, home.Dir, id)
 		if err != nil {
-			return "", name, id, home.Dir, fmt.Errorf("thread %s started, and codex did not come up in tmux: %w — the daemon "+
+			return "", name, id, home.Dir, link, fmt.Errorf("thread %s started, and codex did not come up in tmux: %w — the daemon "+
 				"unloads the thread once nobody joins it", name, err)
 		}
 		detail = fmt.Sprintf("session %s started: codex in tmux session %s, on the daemon of %s",
@@ -170,7 +178,7 @@ func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexPar
 	for _, w := range warns {
 		detail += "; WARNING: " + w
 	}
-	return detail, name, id, home.Dir, nil
+	return detail, name, id, home.Dir, link, nil
 }
 
 // codexHomeOf is the codex home a project starts its thread in: the home of

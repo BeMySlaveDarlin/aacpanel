@@ -2,12 +2,13 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 
 	"aacpanel/internal/action"
-	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
+	"aacpanel/internal/codex"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/historymove"
 	"aacpanel/internal/launcher"
@@ -21,6 +22,7 @@ type convertSource struct {
 	agent     string
 	name      string
 	conv      string
+	tmuxName  string
 	place     mcp.Place
 	parent    string
 	owner     stream.SessionOwner
@@ -28,9 +30,10 @@ type convertSource struct {
 	closeFunc func(context.Context) (string, error)
 }
 
-// Convert closes a live session after its save-ready cycle and opens a new one
-// under the target agent in req.Project.Launch, carrying over the session's
-// name, parent, opener, role, checklist and children across agent config dirs.
+// Convert opens the target agent on a stream/daemon transport first, carries
+// over the session's name, parent, opener, role, checklist and children across
+// agent config dirs, and closes the old session only once the replacement is
+// live so a failed open never leaves zero sessions.
 func (e *Executor) Convert(ctx context.Context, req action.Request) (string, string, *action.OwnerTransfer, error) {
 	if req.Kind != action.SessionConvert {
 		return "", "", nil, fmt.Errorf("Convert handles only %s, not %s", action.SessionConvert, req.Kind)
@@ -60,9 +63,9 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 		return "", "", nil, err
 	}
 
-	// Pre-validate the target agent's home and launch settings before closing
-	// the live session so a misconfigured target never leaves the user with no
-	// session at all.
+	// Conversions always open the replacement on the stream (or codex daemon)
+	// so the target reports a real conversation id for child ownership transfer
+	// and never collides with an outgoing tmux session name while opening first.
 	var (
 		codexParams launcher.CodexParams
 		codexWarns  []string
@@ -73,14 +76,10 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 	switch targetAgent {
 	case schema.AgentCodex:
 		codexParams, codexWarns = launcher.ParseCodex(p.Launch)
-		home, ok := codexHomeOf(p)
-		if !ok && home.Contour == "" {
-			return "", "", nil, fmt.Errorf("the start of %s names no account, config directory or contour, so codex has no "+
-				"home to start it in: ~/.codex stands for the personal contour alone", p.Path)
-		}
-		if !ok {
-			return "", "", nil, fmt.Errorf("contour %s has no codex home — %s names none for it — so codex has no daemon "+
-				"to start a session of %s in", home.Contour, registry.CodexHomesEnv, p.Path)
+		codexParams.Transport = launcher.CodexInDaemon
+		home, err := resolveCodexHome(p)
+		if err != nil {
+			return "", "", nil, err
 		}
 		if e.codex == nil || e.codex.Ensure(home) == nil {
 			return "", "", nil, fmt.Errorf("the executor keeps no link to the codex home %s", home.Dir)
@@ -88,25 +87,25 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 		newCfgDir = home.Dir
 	case schema.AgentAgy:
 		agyParams, agyWarns = launcher.ParseAgy(p.Launch)
-		home, ok := agyHomeOf(p)
-		if !ok && home.Contour == "" {
-			return "", "", nil, fmt.Errorf("the start of %s names no account, config directory or contour, so agy has no "+
-				"home to start it in: ~/.gemini stands for the personal contour alone", p.Path)
-		}
-		if !ok {
-			return "", "", nil, fmt.Errorf("contour %s has no agy account or home — %s names none for it — so agy refuses "+
-				"to start a session of %s; ~/.gemini stands for the personal contour alone",
-				home.Contour, registry.AgyHomesEnv, p.Path)
-		}
 		if agyParams.Transport != "" && agyParams.Transport != launcher.TransportStream && agyParams.Transport != launcher.TransportTmux {
 			return "", "", nil, fmt.Errorf("agy transport %q is neither %s nor %s", agyParams.Transport, launcher.TransportStream, launcher.TransportTmux)
 		}
 		if agyParams.PermissionMode != "" && agyParams.ACPMode() == "" {
 			return "", "", nil, fmt.Errorf("agy has no permission mode %q", agyParams.PermissionMode)
 		}
+		agyParams.Transport = launcher.TransportStream
+		agyParams.RemoteControl = nil
+		home, err := resolveAgyHome(p)
+		if err != nil {
+			return "", "", nil, err
+		}
 		newCfgDir = home.Dir
 	default:
 		if err := claudeHomed(p); err != nil {
+			return "", "", nil, err
+		}
+		p.Launch, err = forceLaunchTransport(p.Launch, launcher.TransportStream)
+		if err != nil {
 			return "", "", nil, err
 		}
 		newCfgDir = p.ConfigDir
@@ -133,21 +132,30 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 	if src.parent != "" {
 		p.Parent = src.parent
 	}
-
-	closedDetail, err := src.closeFunc(ctx)
-	if err != nil {
-		return "", "", nil, fmt.Errorf("the conversion stopped at closing, nothing was started: %w", err)
-	}
+	p.ReplaceConversation = src.conv
+	p.ReplaceTmux = src.tmuxName
 
 	// Write the carried-over role before launching Claude or Gemini so the new
-	// process reads it on its initial MCP handshake. If launch fails, the copy
-	// is removed and the original role file stays untouched.
+	// process reads it on its initial MCP handshake. Snapshot any existing role
+	// at that target key so a failed open or a different chosen name restores it
+	// instead of erasing an earlier session's role.
 	expectedPlace := mcp.Place{ConfigDir: newCfgDir, Dir: p.Path}
+	var prevTargetRole *role.Role
 	preWroteRole := false
 	if oldRole != nil && targetAgent != schema.AgentCodex && role.File(expectedPlace, p.Session) != role.File(src.place, src.name) {
+		prevTargetRole = role.Read(role.Dir(), expectedPlace, p.Session)
 		if err := role.WriteCopy(role.Dir(), oldRole, expectedPlace, p.Session); err == nil {
 			preWroteRole = true
 		}
+	}
+	restorePreWrittenRole := func() error {
+		if !preWroteRole {
+			return nil
+		}
+		if prevTargetRole != nil {
+			return role.WriteCopy(role.Dir(), prevTargetRole, expectedPlace, p.Session)
+		}
+		return role.Remove(role.Dir(), expectedPlace, p.Session)
 	}
 
 	var (
@@ -155,47 +163,73 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 		newName    string
 		newConv    string
 		newPID     int
+		live       bool
 		openErr    error
+		warns      []string
 	)
 	switch targetAgent {
 	case schema.AgentCodex:
-		openDetail, newName, newConv, newCfgDir, openErr = e.openCodex(ctx, p, codexParams, codexWarns, src.owner, true)
+		var link *codex.Link
+		openDetail, newName, newConv, newCfgDir, link, openErr = e.openCodex(ctx, p, codexParams, codexWarns, src.owner, true)
+		if openErr == nil {
+			live = true
+		} else if newConv != "" && link != nil {
+			if link.Held(newConv) {
+				live = true
+				if openDetail == "" {
+					openDetail = fmt.Sprintf("session %s started in the codex daemon", newName)
+				}
+				warns = append(warns, openErr.Error())
+			} else if _, closeErr := link.Close(ctx, newConv); closeErr != nil {
+				openErr = fmt.Errorf("%w; incomplete replacement %s could not be closed: %v", openErr, newName, closeErr)
+			}
+		}
 	case schema.AgentAgy:
 		var rep launcher.Report
 		openDetail, rep, newCfgDir, openErr = e.openAgy(ctx, p, agyParams, agyWarns, src.owner, "", true)
 		newName, newConv, newPID = rep.Session, rep.Conversation, rep.Agent
+		if openErr == nil {
+			live = true
+		} else if rep.Session != "" {
+			live = true
+			warns = append(warns, openErr.Error())
+		}
 	default:
 		var rep launcher.Report
 		openDetail, rep, openErr = e.openClaude(ctx, p, src.owner, "")
 		newName, newConv, newPID = rep.Session, rep.Conversation, rep.Agent
-	}
-	if openErr != nil {
-		if preWroteRole {
-			_ = role.Remove(role.Dir(), expectedPlace, p.Session)
+		if openErr == nil {
+			live = true
+		} else if rep.Session != "" {
+			live = true
+			warns = append(warns, openErr.Error())
 		}
-		return "", "", nil, fmt.Errorf("%s; the new %s session did not start: %w", closedDetail, targetAgent, openErr)
+	}
+	if !live {
+		if err := restorePreWrittenRole(); err != nil {
+			openErr = fmt.Errorf("%w; existing target role could not be restored: %v", openErr, err)
+		}
+		return "", "", nil, fmt.Errorf("session %s stays open: the new %s session did not start: %w", src.name, targetAgent, openErr)
 	}
 
-	var warns []string
 	newPlace := mcp.Place{ConfigDir: newCfgDir, Dir: p.Path}
 
 	if oldRole != nil {
 		if !preWroteRole || newName != p.Session || role.File(newPlace, newName) != role.File(expectedPlace, p.Session) {
 			if err := role.WriteCopy(role.Dir(), oldRole, newPlace, newName); err != nil {
 				warns = append(warns, "the role was not carried over: "+err.Error())
-			} else if preWroteRole && role.File(expectedPlace, p.Session) != role.File(newPlace, newName) {
-				_ = role.Remove(role.Dir(), expectedPlace, p.Session)
 			}
-		}
-		if role.File(src.place, src.name) != role.File(newPlace, newName) {
-			if err := role.Remove(role.Dir(), src.place, src.name); err != nil {
-				warns = append(warns, "the role under the old agent was not removed: "+err.Error())
+			if preWroteRole && role.File(expectedPlace, p.Session) != role.File(newPlace, newName) {
+				if err := restorePreWrittenRole(); err != nil {
+					warns = append(warns, "the previous role under "+p.Session+" was not restored: "+err.Error())
+				}
 			}
 		}
 	}
 
+	var dstChecklistBinding mcp.Binding
 	if oldChecklist != nil {
-		dstBinding := mcp.Binding{
+		dstChecklistBinding = mcp.Binding{
 			Place:     newPlace,
 			Name:      newName,
 			SessionID: newConv,
@@ -203,39 +237,52 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 			Codex:     targetAgent == schema.AgentCodex,
 			Agy:       targetAgent == schema.AgentAgy,
 		}
-		if _, err := checklist.Copy(checklist.Dir(), oldChecklist, dstBinding); err != nil {
+		if _, err := checklist.Copy(checklist.Dir(), oldChecklist, dstChecklistBinding); err != nil {
 			warns = append(warns, "the checklist was not carried over: "+err.Error())
-		} else if checklist.FileFor(oldChecklistBinding) != checklist.FileFor(dstBinding) {
-			if err := checklist.Remove(checklist.Dir(), oldChecklistBinding); err != nil {
-				warns = append(warns, "the checklist under the old agent was not removed: "+err.Error())
-			}
 		}
 	}
 
-	// Visual children must move before PassOwners rewrites their opening
-	// records, because claudeChildOfSession identifies children by src.conv.
 	if newName != "" && newName != src.name {
-		if e.codex != nil {
-			for _, child := range e.codex.Children(src.name) {
-				if err := child.Link.SetParent(child.ID, newName); err != nil {
-					warns = append(warns, fmt.Sprintf("child %s stays under %s: %v", child.Name, src.name, err))
-				}
-			}
-		}
-		warns = append(warns, e.moveClaudeChildrenOf(src.conv, src.name, newName)...)
-		warns = append(warns, moveAgyChildren(ctx, src.name, newName)...)
-		warns = append(warns, moveAgyTmuxChildren(src.name, newName)...)
+		warns = append(warns, e.moveChildren(ctx, src.conv, src.name, newName)...)
 	}
 	ownership, passErr := stream.PassOwners(src.conv, stream.SessionOwner{Name: newName, Conversation: newConv})
 	if passErr != nil {
 		warns = append(warns, "the children's opening records were not all transferred: "+passErr.Error())
 	}
 
-	detail := fmt.Sprintf("converted %s (%s) to %s (%s): %s; %s", src.name, src.agent, newName, targetAgent, closedDetail, openDetail)
+	closedDetail, closeErr := src.closeFunc(ctx)
+	if closeErr != nil {
+		closedDetail = fmt.Sprintf("old session %s stays open", src.name)
+		warns = append(warns, fmt.Sprintf("the old session %s could not be closed: %v", src.name, closeErr))
+	} else {
+		if oldRole != nil && role.File(src.place, src.name) != role.File(newPlace, newName) {
+			if err := role.Remove(role.Dir(), src.place, src.name); err != nil {
+				warns = append(warns, "the role under the old agent was not removed: "+err.Error())
+			}
+		}
+		if oldChecklist != nil && checklist.FileFor(oldChecklistBinding) != checklist.FileFor(dstChecklistBinding) {
+			if err := checklist.Remove(checklist.Dir(), oldChecklistBinding); err != nil {
+				warns = append(warns, "the checklist under the old agent was not removed: "+err.Error())
+			}
+		}
+	}
+
+	detail := fmt.Sprintf("converted %s (%s) to %s (%s): %s; %s", src.name, src.agent, newName, targetAgent, openDetail, closedDetail)
 	for _, w := range warns {
 		detail += "; WARNING: " + w
 	}
 	return detail, newName, ownership, nil
+}
+
+func forceLaunchTransport(raw json.RawMessage, transport string) (json.RawMessage, error) {
+	launch := map[string]any{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &launch); err != nil {
+			return nil, fmt.Errorf("the launch parameters of the project were not read: %w", err)
+		}
+	}
+	launch["transport"] = transport
+	return json.Marshal(launch)
 }
 
 func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, targetAgent, reqParent string) (convertSource, error) {
@@ -300,18 +347,7 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 			parent: parent,
 			owner:  stream.OwnerOf(held.SessionID),
 			closeFunc: func(ctx context.Context) (string, error) {
-				if agyFrozen(held) {
-					if _, err := e.agySleep(ctx, held, held.SessionID, false); err != nil {
-						return "", err
-					}
-				}
-				if _, err := agyAsk(ctx, held, agy.Request{Op: agy.OpClose}); err != nil {
-					return "", err
-				}
-				if err := e.waitAgyGone(ctx, held.Holder, held.PID); err != nil {
-					return "", err
-				}
-				return fmt.Sprintf("session %s closed gracefully", held.Name), nil
+				return e.agyClose(ctx, held, held.SessionID, false, "convert")
 			},
 		}, nil
 	}
@@ -340,12 +376,13 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 		}
 		tmuxSess := *ts
 		return convertSource{
-			agent:  schema.AgentAgy,
-			name:   tmuxSess.Name,
-			conv:   conv,
-			place:  tmuxSess.place(),
-			parent: parent,
-			owner:  owner,
+			agent:    schema.AgentAgy,
+			name:     tmuxSess.Name,
+			conv:     conv,
+			tmuxName: tmuxSess.Name,
+			place:    tmuxSess.place(),
+			parent:   parent,
+			owner:    owner,
 			closeFunc: func(ctx context.Context) (string, error) {
 				return e.closeAgyTmux(ctx, tmuxSess)
 			},
@@ -374,70 +411,20 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 		home, _ := os.UserHomeDir()
 		place.ConfigDir = registry.DefaultConfig(home)
 	}
+	tmuxName := ""
+	if !onStream(s) {
+		tmuxName = s.Name
+	}
 	return convertSource{
-		agent:  schema.AgentClaude,
-		name:   s.Name,
-		conv:   s.SessionID,
-		place:  place,
-		parent: keptParent(proc.Agent, reqParent),
-		owner:  openerOf(proc.Agent),
+		agent:    schema.AgentClaude,
+		name:     s.Name,
+		conv:     s.SessionID,
+		tmuxName: tmuxName,
+		place:    place,
+		parent:   keptParent(proc.Agent, reqParent),
+		owner:    openerOf(proc.Agent),
 		closeFunc: func(ctx context.Context) (string, error) {
-			if onStream(s) {
-				if streamFrozen(s) {
-					if _, err := e.sessionSleep(ctx, s.Name, s.SessionID, false); err != nil {
-						return "", err
-					}
-				}
-				if !req.Anyway {
-					return e.closeGently(ctx, s, proc, true)
-				}
-			}
-			return e.closeAgent(ctx, proc)
+			return e.closeClaudeSession(ctx, s, proc, !req.Anyway)
 		},
 	}, nil
-}
-
-func (e *Executor) moveClaudeChildrenOf(oldConv, oldName, to string) []string {
-	sessions, err := allLiveSessions()
-	if err != nil {
-		return []string{"Claude children were not read: " + err.Error()}
-	}
-	var warns []string
-	for _, s := range sessions {
-		if !claudeChildOfSession(s.PID, oldConv, oldName) {
-			continue
-		}
-		if _, err := e.sessionParent(s.Name, to); err != nil {
-			warns = append(warns, fmt.Sprintf("Claude child %s stays under %s: %v", s.Name, oldName, err))
-		}
-	}
-	return warns
-}
-
-func claudeChildOfSession(pid int, oldConv, oldName string) bool {
-	key, err := processOwnerKey(pid)
-	if err != nil {
-		return false
-	}
-	opened := ""
-	if oldConv != "" && stream.OwnerOf(key).Conversation == oldConv {
-		opened = oldName
-	}
-	return keptParent(pid, opened) == oldName
-}
-
-func moveAgyTmuxChildren(from, to string) []string {
-	if from == "" || to == "" || from == to {
-		return nil
-	}
-	var warns []string
-	for _, ts := range allAgyTmuxSessions() {
-		if ts.Parent != from {
-			continue
-		}
-		if _, err := agyTmuxParent(ts, to); err != nil {
-			warns = append(warns, fmt.Sprintf("Gemini tmux child %s stays under %s: %v", ts.Name, from, err))
-		}
-	}
-	return warns
 }

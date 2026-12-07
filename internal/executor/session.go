@@ -56,6 +56,10 @@ type project struct {
 	// RanIn is the directory a resumed conversation ran in, when it goes on
 	// in Path because that one is gone; see launcher.Spec.
 	RanIn string
+	// ReplaceConversation and ReplaceTmux identify a live session replaced in
+	// place so open-before-close keeps its name; see launcher.Spec.
+	ReplaceConversation string
+	ReplaceTmux         string
 }
 
 // Open starts a session of a project, as New does, or goes on with a thread

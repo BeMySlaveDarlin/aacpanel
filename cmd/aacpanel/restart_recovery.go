@@ -22,7 +22,9 @@ func (s *Server) recoverRestarts(ctx context.Context, cycles []store.RestartCycl
 		old, replacement := false, false
 		for _, row := range snap.Sessions {
 			old = old || row.SessionID == c.Conversation
-			replacement = replacement || row.Name == c.Session || (c.RecoveredSession != "" && row.Name == c.RecoveredSession)
+			replacement = replacement || row.Name == c.Session ||
+				(c.Finish == store.PrepareConvert && row.Title != "" && row.Title == c.Session) ||
+				(c.RecoveredSession != "" && row.Name == c.RecoveredSession)
 		}
 		if c.RecoveredSession == "" && !old && replacement {
 			return true, s.finishRestart(ctx, c, "replacement is live")
@@ -67,6 +69,11 @@ func (s *Server) finishRestart(ctx context.Context, c store.RestartCycle, reason
 	c.Done, c.AttemptedAt = true, nil
 	if err := s.db.KeepRestartCycle(ctx, c); err != nil {
 		return err
+	}
+	if c.Finish == store.PrepareConvert {
+		if err := s.db.ClearConvert(ctx, c.Conversation); err != nil {
+			return err
+		}
 	}
 	log.Printf("context restart of %s: %s", c.Session, reason)
 	return nil

@@ -69,15 +69,24 @@ func (e *Executor) sessionClose(ctx context.Context, target, conversation string
 			return "", err
 		}
 	}
-	if s, err := findOneLiveSession(target); err == nil && onStream(s) {
+	if s, err := findOneLiveSession(target); err == nil {
+		return e.closeClaudeSession(ctx, s, p, true)
+	}
+	return e.closeAgent(ctx, p)
+}
+
+func (e *Executor) closeClaudeSession(ctx context.Context, s liveSession, proc agentProc, gentle bool) (string, error) {
+	if onStream(s) {
 		if streamFrozen(s) {
-			if _, err := e.sessionSleep(ctx, target, s.SessionID, false); err != nil {
+			if _, err := e.sessionSleep(ctx, s.Name, s.SessionID, false); err != nil {
 				return "", err
 			}
 		}
-		return e.closeGently(ctx, s, p, true)
+		if gentle {
+			return e.closeGently(ctx, s, proc, true)
+		}
 	}
-	return e.closeAgent(ctx, p)
+	return e.closeAgent(ctx, proc)
 }
 
 // sessionRestart ends a session the gentle way and starts a new one in the

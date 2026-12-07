@@ -28,8 +28,13 @@ func TestConvertTargetPersistenceConflictsAndPruningPG(t *testing.T) {
 		t.Fatalf("ConvertTargets: %+v %v", targets, err)
 	}
 	cycles, err := s.RestartCycles(t.Context())
-	if err != nil || len(cycles) != 1 || !cycles[0].Manual || cycles[0].Finish != PrepareRestart || cycles[0].Done {
+	if err != nil || len(cycles) != 1 || !cycles[0].Manual || cycles[0].Finish != PrepareConvert || cycles[0].Done {
 		t.Fatalf("RestartCycles: %+v %v", cycles, err)
+	}
+
+	// A restart preparation is refused while a conversion is active.
+	if err := s.BeginPreparation(t.Context(), conv, "shop", PrepareRestart, now.Add(500*time.Millisecond)); err == nil {
+		t.Fatal("BeginPreparation(restart) was allowed during an active conversion")
 	}
 
 	// Same target is idempotent and can upgrade anyway.
@@ -63,16 +68,26 @@ func TestConvertTargetPersistenceConflictsAndPruningPG(t *testing.T) {
 		t.Fatalf("ClearConvert left %+v %v", targets, err)
 	}
 
-	// PruneConverts keeps live conversations and drops old non-live rows.
+	// PruneConverts keeps active live rows, drops old non-live rows, and drops
+	// stale rows whose cycle is already done even when the conversation is live.
 	const stale = "33333333-3333-4333-8333-333333333333"
 	const alive = "44444444-4444-4444-8444-444444444444"
+	const finished = "55555555-5555-4555-8555-555555555555"
 	if err := s.BeginConvert(t.Context(), stale, "old", schema.AgentAgy, false, now.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.BeginConvert(t.Context(), alive, "live", schema.AgentClaude, false, now.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PruneConverts(t.Context(), []string{alive}, now.Add(-time.Hour)); err != nil {
+	if err := s.BeginConvert(t.Context(), finished, "done-live", schema.AgentCodex, false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepRestartCycle(t.Context(), RestartCycle{
+		Conversation: finished, Session: "done-live", CommandAt: now, Manual: true, Finish: PrepareConvert, Done: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PruneConverts(t.Context(), []string{alive, finished}, now.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	targets, err = s.ConvertTargets(t.Context())

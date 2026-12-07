@@ -51,6 +51,20 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	return detail, rep.Session, err
 }
 
+func resolveAgyHome(p project) (registry.AgyHome, error) {
+	home, ok := agyHomeOf(p)
+	if !ok && home.Contour == "" {
+		return home, fmt.Errorf("the start of %s names no account, config directory or contour, so agy has no "+
+			"home to start it in: ~/.gemini stands for the personal contour alone", p.Path)
+	}
+	if !ok {
+		return home, fmt.Errorf("contour %s has no agy account or home — %s names none for it — so agy refuses "+
+			"to start a session of %s; ~/.gemini stands for the personal contour alone",
+			home.Contour, registry.AgyHomesEnv, p.Path)
+	}
+	return home, nil
+}
+
 func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams, warns []string, owner stream.SessionOwner, intentKey string, keepIntent bool) (string, launcher.Report, string, error) {
 	if err := served(schema.AgentAgy); err != nil {
 		return "", launcher.Report{}, "", err
@@ -66,15 +80,9 @@ func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams,
 			a.Effort = p.Codex.Effort
 		}
 	}
-	home, ok := agyHomeOf(p)
-	if !ok && home.Contour == "" {
-		return "", launcher.Report{}, "", fmt.Errorf("the start of %s names no account, config directory or contour, so agy has no "+
-			"home to start it in: ~/.gemini stands for the personal contour alone", p.Path)
-	}
-	if !ok {
-		return "", launcher.Report{}, "", fmt.Errorf("contour %s has no agy account or home — %s names none for it — so agy refuses "+
-			"to start a session of %s; ~/.gemini stands for the personal contour alone",
-			home.Contour, registry.AgyHomesEnv, p.Path)
+	home, err := resolveAgyHome(p)
+	if err != nil {
+		return "", launcher.Report{}, "", err
 	}
 	if owner.Conversation != "" {
 		// A Gemini helper always runs on its ACP holder (stream); a fresh open
@@ -115,13 +123,15 @@ func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams,
 		name = p.Session
 	}
 	spec := launcher.Spec{
-		Dir:       p.Path,
-		Session:   name,
-		Launch:    p.Launch,
-		ConfigDir: home.Dir,
-		Parent:    p.Parent,
-		Role:      p.Role,
-		IntentKey: intentKey,
+		Dir:                 p.Path,
+		Session:             name,
+		Launch:              p.Launch,
+		ConfigDir:           home.Dir,
+		Parent:              p.Parent,
+		Role:                p.Role,
+		IntentKey:           intentKey,
+		ReplaceConversation: p.ReplaceConversation,
+		ReplaceTmux:         p.ReplaceTmux,
 		Agy: &launcher.AgySpec{
 			Home:          home.Dir,
 			Contour:       home.Contour,

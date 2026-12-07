@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
@@ -313,6 +314,158 @@ func TestConvertRefusesMissingAccountOrUnavailableTargetPG(t *testing.T) {
 	// Verify nothing was queued in session_converts.
 	if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 0 {
 		t.Errorf("refused conversions queued rows: %+v %v", targets, err)
+	}
+}
+
+func TestConvertFinishIsolationAndStaleRowPruningPG(t *testing.T) {
+	ctx := t.Context()
+	sc := newAgyScene(t)
+	if _, err := sc.srv.db.Bind(ctx, store.BindProject, sc.workProject, schema.AgentAgy, sc.workAgy1.ID); err != nil {
+		t.Fatal(err)
+	}
+	launch := json.RawMessage(`{"agent":"claude","autoRestart":true,"contextCap":60}`)
+	if _, err := sc.srv.db.UpdateProject(ctx, sc.workProject, store.ProjectEdit{Launch: launch}); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := sc.srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM session_converts; DELETE FROM session_restarts; DELETE FROM session_finalizations"); err != nil {
+		t.Fatal(err)
+	}
+
+	const conv = "30000000-0000-4000-8000-000000000001"
+	now := time.Now().Truncate(time.Millisecond)
+	pct := 62.0
+	known := true
+	row := restartSession{
+		LiveSession: host.LiveSession{
+			Name:      "work-app",
+			SessionID: conv,
+			CWD:       sc.workDir,
+			Transport: "stream",
+		},
+		Status:     "idle",
+		StatusAt:   now.Add(-time.Minute).UnixMilli(),
+		Pct:        &pct,
+		Limit:      200000,
+		LimitKnown: &known,
+	}
+	restartSnapshot(t, sc.srv, row, now)
+
+	// Queue conversion to Gemini.
+	if w := post(t, sc.srv, `{"kind":"session.convert","target":"work-app","params":{"agent":"agy"}}`); w.Code != http.StatusOK {
+		t.Fatalf("prepareConvert: %d %s", w.Code, w.Body.String())
+	}
+	// A manual prepared restart while conversion is pending must be refused.
+	if w := post(t, sc.srv, `{"kind":"session.restart","target":"work-app","params":{"prepare":true}}`); w.Code == http.StatusOK {
+		t.Fatalf("prepared restart was allowed during pending conversion: %d %s", w.Code, w.Body.String())
+	}
+
+	// Simulate a stale session_converts row whose cycle already finished long
+	// ago (past restartResumed): restartOnce must prune the stale row and NOT
+	// keep the live conversation out of restartGuard.
+	oldTime := now.Add(-restartResumed - time.Minute)
+	if err := sc.srv.db.KeepRestartCycle(ctx, store.RestartCycle{
+		Conversation: conv, Session: "work-app", CommandAt: oldTime, Commanded: true,
+		Manual: true, Finish: store.PrepareConvert, Done: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sc.fake.resp = action.Response{OK: true, Detail: "sent"}
+	if err := sc.srv.restartOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 0 {
+		t.Fatalf("stale convert row was not pruned: %+v %v", targets, err)
+	}
+	// Because the stale done convert row did not block restartGuard, the cap
+	// restart command fired on the live conversation.
+	req := asked(t, sc.fake, action.SessionSend)
+	if !strings.Contains(req.Text, `from="`+action.PanelContextRestart+`"`) {
+		t.Fatalf("expected cap restart command after stale done convert row, got %+v", req)
+	}
+
+	// ClearConvert errors must propagate from restartOnce rather than being
+	// silently discarded.
+	const clearErrConv = "30000000-0000-4000-8000-000000000099"
+	if _, err := pool.Exec(ctx, "DELETE FROM session_converts; DELETE FROM session_restarts"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.srv.db.BeginConvert(ctx, clearErrConv, "work-app", schema.AgentAgy, false, now); err != nil {
+		t.Fatal(err)
+	}
+	readyAt := now.Add(time.Second)
+	if err := sc.srv.db.KeepRestartCycle(ctx, store.RestartCycle{
+		Conversation: clearErrConv, Session: "work-app", CommandAt: now, Commanded: true,
+		ReadyAt: &readyAt, Manual: true, Finish: store.PrepareConvert,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DROP TRIGGER IF EXISTS block_convert_clear ON session_converts; DROP FUNCTION IF EXISTS block_convert_clear_fn()")
+	})
+	if _, err := pool.Exec(ctx, `
+		CREATE OR REPLACE FUNCTION block_convert_clear_fn() RETURNS trigger AS $$
+		BEGIN
+			IF OLD.conversation = '`+clearErrConv+`' THEN
+				RAISE EXCEPTION 'blocked clear convert';
+			END IF;
+			RETURN OLD;
+		END;
+		$$ LANGUAGE plpgsql;
+		DROP TRIGGER IF EXISTS block_convert_clear ON session_converts;
+		CREATE TRIGGER block_convert_clear BEFORE DELETE ON session_converts
+			FOR EACH ROW EXECUTE FUNCTION block_convert_clear_fn();
+	`); err != nil {
+		t.Fatal(err)
+	}
+	errRow := restartSession{
+		LiveSession: host.LiveSession{Name: "work-app", SessionID: clearErrConv, CWD: sc.workDir, Transport: "stream"},
+		Status:      "idle",
+		StatusAt:    now.Add(2 * time.Second).UnixMilli(),
+	}
+	sc.fake.resp = action.Response{OK: true, Detail: "converted", Session: "work-app"}
+	restartSnapshot(t, sc.srv, errRow, now.Add(3*time.Second))
+	if err := sc.srv.restartOnce(ctx, now.Add(3*time.Second)); err == nil || !strings.Contains(err.Error(), "blocked clear convert") {
+		t.Fatalf("expected ClearConvert error to propagate, got %v", err)
+	}
+}
+
+func TestConvertPrepareSerializesWithPauseMuPG(t *testing.T) {
+	ctx := t.Context()
+	sc := newAgyScene(t)
+	if _, err := sc.srv.db.Bind(ctx, store.BindProject, sc.workProject, schema.AgentAgy, sc.workAgy1.ID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Second)
+	row := restartSession{
+		LiveSession: host.LiveSession{Name: "work-app", SessionID: agyConvWork, CWD: sc.workDir, Transport: "stream"},
+		Status:      "idle",
+	}
+	restartSnapshot(t, sc.srv, row, now)
+
+	sc.srv.pauseMu.Lock()
+	done := make(chan int, 1)
+	go func() {
+		w := post(t, sc.srv, `{"kind":"session.convert","target":"work-app","params":{"agent":"agy"}}`)
+		done <- w.Code
+	}()
+	select {
+	case code := <-done:
+		sc.srv.pauseMu.Unlock()
+		t.Fatalf("prepareConvert completed (%d) while pauseMu was held", code)
+	case <-time.After(100 * time.Millisecond):
+	}
+	sc.srv.pauseMu.Unlock()
+	select {
+	case code := <-done:
+		if code != http.StatusOK {
+			t.Fatalf("prepareConvert after unlock: status %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("prepareConvert did not finish after pauseMu unlocked")
 	}
 }
 
