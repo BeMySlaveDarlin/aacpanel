@@ -107,7 +107,7 @@ func findOutsideAgy(conversation string) ([]int, error) {
 		if agyHelperSubcommands[agySubcommand(args[1:])] {
 			continue
 		}
-		home := agyDirArg(args[1:], procCwd(pid))
+		home := agyDirArg(pid, args[1:], procCwd(pid))
 		convs := hostproc.AgyConversations(root, pid, home)
 		if slices.Contains(convs, conversation) {
 			matches = append(matches, pid)
@@ -118,10 +118,17 @@ func findOutsideAgy(conversation string) ([]int, error) {
 }
 
 // agyDirArg is the data directory of an agy process: the one its arguments
-// hand it, against its working directory when relative, or ~/.gemini.
-func agyDirArg(args []string, cwd string) string {
+// hand it (expanding ~ against the process's HOME via the collector and then
+// our own, and resolving relative paths against cwd), or <HOME>/.gemini.
+func agyDirArg(pid int, args []string, cwd string) string {
 	found := agyDir(args)
-	home, _ := os.UserHomeDir()
+	home := ""
+	if pid > 0 {
+		home = hostproc.Getenv(procDir(), pid, "HOME")
+	}
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
 	if found == "" {
 		if home == "" {
 			return ""

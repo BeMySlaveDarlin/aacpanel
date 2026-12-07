@@ -1,7 +1,7 @@
 // Shared session model catalogue for agents that expose their models and
 // thinking levels over /api/session/models (codex and Gemini).
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 export function modelsOf(catalog) {
     return (catalog && catalog.state === "ok" && catalog.models) || [];
@@ -46,15 +46,23 @@ export function catalogOf(body) {
 }
 
 // useCatalog asks the host for what the session can be switched to each time
-// the model list opens. Nothing is asked while the list is closed, and another
-// session starts with nothing.
-export function useCatalog(name, open) {
+// the model list opens. When eager is true (a tmux Gemini session whose live
+// permission mode comes from the screen rather than the collector row), it also
+// fetches once on mount and refreshes whenever the permission picker opens.
+export function useCatalog(name, open, { eager = false, onPerm = false } = {}) {
     const [got, setGot] = useState(null);
-    const wanted = open === "think";
-    useEffect(() => { setGot(null); }, [name]);
+    const loadedFor = useRef("");
+    const wanted = open === "think" || (onPerm && open === "perm");
     useEffect(() => {
-        if (!wanted || !name) return undefined;
+        loadedFor.current = "";
+        setGot(null);
+    }, [name]);
+    useEffect(() => {
+        if (!name) return undefined;
+        const needEager = eager && loadedFor.current !== name;
+        if (!wanted && !needEager) return undefined;
         let alive = true;
+        loadedFor.current = name;
         (async () => {
             let body;
             try {
@@ -66,6 +74,6 @@ export function useCatalog(name, open) {
             if (alive) setGot(catalogOf(body));
         })();
         return () => { alive = false; };
-    }, [name, wanted]);
+    }, [name, wanted, eager]);
     return got;
 }

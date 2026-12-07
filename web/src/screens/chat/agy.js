@@ -43,7 +43,8 @@ export function AgyChat(props) {
     const term = useTermAvailable();
     const run = useAction();
     const [open, setOpen] = useState("");
-    const catalog = useCatalog(name, open);
+    const inTmux = Boolean(live) && !live.outside && live.transport === "tmux";
+    const catalog = useCatalog(name, open, { eager: inTmux && !live.mode, onPerm: inTmux });
     const commands = useAgyCommands(name, open === "commands");
     const pick = useAgyPick(name, live, catalog);
     const canCompact = knows(exec, "session.command");

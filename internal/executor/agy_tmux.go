@@ -51,20 +51,8 @@ type agyTmux struct {
 }
 
 var (
-	agyUUIDRe        = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
-	agyQuestionHead  = regexp.MustCompile(`^Question\s+(\d+)/(\d+):\s*(.+)$`)
-	agyOptCheckRe    = regexp.MustCompile(`^\[([ xX])\]\s*(.*)$`)
-	agyHelperSubcmds = map[string]bool{
-		"acp": true, "usage": true, "models": true, "login": true, "logout": true,
-		"update": true, "remote-control": true, "conversations": true, "help": true,
-		"version": true, "auth": true,
-	}
-	agyEffortWords = map[string]bool{
-		"low": true, "medium": true, "high": true, "xhigh": true, "max": true,
-	}
-	agyModeWords = map[string]bool{
-		agy.ModePlan: true, agy.ModeAcceptEdits: true, agy.ModeAuto: true,
-	}
+	agyUUIDRe     = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+	agyOptCheckRe = regexp.MustCompile(`^\[([ xX])\]\s*(.*)$`)
 )
 
 const agyShiftTabKey = "\x1b[Z"
@@ -103,7 +91,7 @@ func readAgyTmuxProc(pid int) (agyTmux, bool) {
 		return agyTmux{}, false
 	}
 	rest := args[1:]
-	if agyHelperSubcmds[agySubcommand(rest)] {
+	if sub := agySubcommand(rest); sub == "acp" || agyHelperSubcommands[sub] {
 		return agyTmux{}, false
 	}
 	ppid, ok := procParent(pid)
@@ -122,7 +110,7 @@ func readAgyTmuxProc(pid int) (agyTmux, bool) {
 		return agyTmux{}, false
 	}
 	cwd := procCwd(pid)
-	home := agyHomeOfArgs(pid, rest, cwd)
+	home := agyDirArg(pid, rest, cwd)
 	contour := strings.TrimSpace(hostproc.Getenv(procDir(), pid, launcher.AgyContourEnvName))
 	if contour == "" && home != "" {
 		if h, ok := registry.AgyHomeOf(home); ok {
@@ -218,37 +206,6 @@ func agySubcommand(args []string) string {
 	return ""
 }
 
-func agyFlagValue(args []string, flags ...string) (string, bool) {
-	for i, a := range args {
-		for _, flag := range flags {
-			if v, ok := strings.CutPrefix(a, flag+"="); ok {
-				return v, true
-			}
-			if a == flag && i+1 < len(args) {
-				return args[i+1], true
-			}
-		}
-	}
-	return "", false
-}
-
-func agyHomeOfArgs(pid int, args []string, cwd string) string {
-	if v, ok := agyFlagValue(args, "--gemini_dir", "--gemini-dir"); ok && v != "" {
-		if !filepath.IsAbs(v) && cwd != "" && filepath.IsAbs(cwd) {
-			v = filepath.Join(cwd, v)
-		}
-		return filepath.Clean(v)
-	}
-	home := hostproc.Getenv(procDir(), pid, "HOME")
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	if home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".gemini")
-}
-
 func agyConversationOfProc(pid int, home string, args []string) string {
 	if found := hostproc.AgyConversations(procDir(), pid, home); len(found) > 0 {
 		return found[0]
@@ -320,164 +277,12 @@ func (e *Executor) agyTmuxSession(target string) (*agyTmux, error) {
 
 // ------------------------------------------------------------ screen-driven TUI parser
 
-// agyComposerAt finds interactive agy's boxed composer (a horizontal rule above
-// a prompt line and a horizontal rule below it) and returns its inner body,
-// the line index of the closing rule, and whether it was found.
-func agyComposerAt(screen string) (body string, endRule int, ok bool) {
-	lines := strings.Split(screen, "\n")
-	end := agyLastRule(lines, len(lines)-1)
-	if end <= 0 {
-		return "", -1, false
-	}
-	// The live composer sits at the very bottom of the screen: at most a
-	// hint/status footer appears below its closing rule (never a dialog body
-	// or numbered options).
-	below := 0
-	for _, line := range lines[end+1:] {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if agyQuestionHead.MatchString(trimmed) {
-			return "", -1, false
-		}
-		if permOptionRe.MatchString(trimmed) {
-			return "", -1, false
-		}
-		below++
-	}
-	if below > 2 {
-		return "", -1, false
-	}
-	start := agyLastRule(lines, end-1)
-	if start < 0 || end-start > 12 {
-		return "", -1, false
-	}
-	inner := lines[start+1 : end]
-	if !promptStarts(inner) {
-		return "", -1, false
-	}
-	for _, line := range inner {
-		if strings.HasPrefix(strings.TrimSpace(line), "● ") {
-			return "", -1, false
-		}
-	}
-	return strings.Join(inner, "\n"), end, true
-}
-
-func agyComposerOnScreen(screen string) bool {
-	_, _, ok := agyComposerAt(screen)
-	return ok
-}
-
-// agyWorkingOnScreen reports whether agy is currently running a turn on screen.
-// Interactive agy keeps the boxed composer visible while working and shows
-// "Working..." above it and "esc to cancel" on the left of its status bar.
-func agyWorkingOnScreen(screen string) bool {
-	lines := strings.Split(screen, "\n")
-	_, end, ok := agyComposerAt(screen)
-	if !ok {
-		return false
-	}
-	for _, line := range lines[end+1:] {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if strings.HasPrefix(strings.ToLower(trimmed), "esc to cancel") {
-			return true
-		}
-		break
-	}
-	start := agyLastRule(lines, end-1)
-	for i := start - 1; i >= 0 && start-i <= 4; i-- {
-		if strings.Contains(lines[i], "Working...") {
-			return true
-		}
-	}
-	return false
-}
-
-func agyLastRule(lines []string, from int) int {
-	for i := from; i >= 0; i-- {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "────") {
-			return i
-		}
-	}
-	return -1
-}
-
-// parseAgyStatusBar reads mode, model id, and effort from interactive agy's
-// bottom status bar (e.g. "accept-edits · Gemini 4 Neon · high" or
-// "Gemini 4 Neon · low" when in default/ask mode).
-func parseAgyStatusBar(screen string) (mode, model, effort string, ok bool) {
-	lines := strings.Split(screen, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		raw := strings.TrimSpace(lines[i])
-		if raw == "" {
-			continue
-		}
-		// The status bar sits on the bottom-most non-blank line; its right-hand
-		// segment is separated from left-hand hints ("? for shortcuts" or
-		// "esc to cancel") by multiple spaces.
-		segment := raw
-		if idx := strings.LastIndex(raw, "  "); idx >= 0 {
-			segment = strings.TrimSpace(raw[idx:])
-		}
-		parts := strings.Split(segment, " · ")
-		for j := range parts {
-			parts[j] = strings.TrimSpace(parts[j])
-		}
-		if len(parts) == 0 || parts[0] == "" {
-			continue
-		}
-		if agyModeWords[parts[0]] {
-			mode = parts[0]
-			parts = parts[1:]
-		} else {
-			mode = agy.ModeDefault
-		}
-		if len(parts) == 0 {
-			continue
-		}
-		if len(parts) >= 2 && agyEffortWords[strings.ToLower(parts[len(parts)-1])] {
-			effort = strings.ToLower(parts[len(parts)-1])
-			parts = parts[:len(parts)-1]
-		}
-		display := strings.Join(parts, " ")
-		if id := agyModelIDFromDisplay(display); id != "" {
-			return mode, id, effort, true
-		}
-		return "", "", "", false
-	}
-	return "", "", "", false
-}
-
-// agyModelIDFromDisplay maps a status-bar model label like "Gemini 4 Neon" to
-// its canonical Gemini model id ("gemini-4-neon"), rejecting non-Gemini text.
-func agyModelIDFromDisplay(display string) string {
-	s := strings.TrimSpace(display)
-	if s == "" {
-		return ""
-	}
-	if agy.IsGeminiModel(s) {
-		base, _ := agy.SplitModelID(s)
-		return base
-	}
-	slug := strings.ToLower(strings.Join(strings.Fields(s), "-"))
-	if agy.IsGeminiModel(slug) {
-		base, _ := agy.SplitModelID(slug)
-		return base
-	}
-	return ""
-}
-
 // agyPermissionFor reads a tmux agy screen and returns:
 //   - nil when the composer is active (idle or working) or a known Question dialog is open;
 //   - a parsed Permission when a known permission or workspace-trust dialog is recognized;
 //   - Permission{Unknown: true, Raw: ...} when an unrecognized dialog holds the screen.
 func agyPermissionFor(screen string) *action.Permission {
-	if agyComposerOnScreen(screen) {
+	if agy.ComposerOnScreen(screen) {
 		return nil
 	}
 	if d, ok := parseAgyPermission(screen); ok {
@@ -492,66 +297,30 @@ func agyPermissionFor(screen string) *action.Permission {
 	return nil
 }
 
-// agyTrustOnScreen reports whether screen displays agy's workspace trust dialog
-// and which option currently holds the cursor (1 = Yes, 2 = No).
+// agyTrustOnScreen wraps agy.ParseTrustDialog as an action.Permission plus the
+// currently selected option (1 = Yes, 2 = No).
 func agyTrustOnScreen(screen string) (action.Permission, int, bool) {
-	if agyComposerOnScreen(screen) {
-		return action.Permission{}, 0, false
-	}
-	lines := strings.Split(screen, "\n")
-	var (
-		hasQuestion bool
-		hasConfirm  bool
-		yesLine     string
-		noLine      string
-		cursor      int
-		dir         string
-		afterAccess bool
-	)
-	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
-		switch {
-		case line == "Accessing workspace:":
-			afterAccess = true
-		case afterAccess && line != "" && dir == "":
-			dir = line
-			afterAccess = false
-		case line == "Do you trust the contents of this project?":
-			hasQuestion = true
-		case strings.Contains(line, "Yes, I trust this folder"):
-			yesLine = "Yes, I trust this folder"
-			if strings.HasPrefix(line, ">") || strings.HasPrefix(line, "❯") {
-				cursor = 1
-			}
-		case strings.Contains(line, "No, exit"):
-			noLine = "No, exit"
-			if strings.HasPrefix(line, ">") || strings.HasPrefix(line, "❯") {
-				cursor = 2
-			}
-		case strings.Contains(strings.ToLower(line), "enter confirm"):
-			hasConfirm = true
-		}
-	}
-	if !hasQuestion || !hasConfirm || yesLine == "" || noLine == "" || cursor == 0 {
+	trust, ok := agy.ParseTrustDialog(screen)
+	if !ok {
 		return action.Permission{}, 0, false
 	}
 	act := []string{}
-	if dir != "" {
-		act = append(act, dir)
+	if trust.Dir != "" {
+		act = append(act, trust.Dir)
 	}
 	d := action.Permission{
 		Tool:   "Workspace trust",
 		Action: act,
 		Note:   []string{"Do you trust the contents of this project?"},
 		Options: []action.PermOption{
-			{N: 1, Text: yesLine, Lasting: true},
-			{N: 2, Text: noLine, Lasting: false},
+			{N: 1, Text: "Yes, I trust this folder", Lasting: true},
+			{N: 2, Text: "No, exit", Lasting: false},
 		},
 		Raw: []string{},
 	}
 	d.Fingerprint = permFingerprint(d)
 	d.Tail = permSaid(d)
-	return d, cursor, true
+	return d, trust.Cursor, true
 }
 
 // parseAgyPermission parses interactive agy's permission and trust dialogs from
@@ -562,7 +331,7 @@ func agyTrustOnScreen(screen string) (action.Permission, int, bool) {
 // question below the rule, numbered options ("> 1. ..."), a navigation hint
 // ("↑/↓ Navigate · ..."), and "esc to cancel" on the status bar.
 func parseAgyPermission(screen string) (action.Permission, bool) {
-	if agyComposerOnScreen(screen) {
+	if agy.ComposerOnScreen(screen) {
 		return action.Permission{}, false
 	}
 	if trust, _, ok := agyTrustOnScreen(screen); ok {
@@ -570,7 +339,7 @@ func parseAgyPermission(screen string) (action.Permission, bool) {
 	}
 
 	rawLines := strings.Split(screen, "\n")
-	rule := agyLastRule(rawLines, len(rawLines)-1)
+	rule := agy.LastRule(rawLines, len(rawLines)-1)
 	if rule < 0 {
 		return action.Permission{}, false
 	}
@@ -740,11 +509,11 @@ type agyTUIQuestion struct {
 // parseAgyQuestion recognizes interactive agy's Question dialog (single-select
 // and multi-select with "[ ]"/"[x]" checkboxes).
 func parseAgyQuestion(screen string) (agyTUIQuestion, bool) {
-	if agyComposerOnScreen(screen) {
+	if agy.ComposerOnScreen(screen) {
 		return agyTUIQuestion{}, false
 	}
 	rawLines := strings.Split(screen, "\n")
-	rule := agyLastRule(rawLines, len(rawLines)-1)
+	rule := agy.LastRule(rawLines, len(rawLines)-1)
 	if rule < 0 {
 		return agyTUIQuestion{}, false
 	}
@@ -774,7 +543,7 @@ func parseAgyQuestion(screen string) (agyTUIQuestion, bool) {
 			continue
 		}
 		if !foundHeader {
-			if m := agyQuestionHead.FindStringSubmatch(line); m != nil {
+			if m := agy.QuestionHeadRe.FindStringSubmatch(line); m != nil {
 				q.Index, _ = strconv.Atoi(m[1])
 				q.Total, _ = strconv.Atoi(m[2])
 				q.Text = strings.TrimSpace(m[3])
@@ -809,7 +578,7 @@ func parseAgyQuestion(screen string) (agyTUIQuestion, bool) {
 // interactive prompt (onboarding, /config, future agy prompts) so the panel
 // surfaces Unknown + Raw instead of guessing or hiding it.
 func agyUnknownDialogOnScreen(screen string) bool {
-	if agyComposerOnScreen(screen) {
+	if agy.ComposerOnScreen(screen) {
 		return false
 	}
 	lines := strings.Split(screen, "\n")
@@ -856,7 +625,7 @@ func agyRawDialog(screen string) []string {
 		return nil
 	}
 	top := 0
-	if rule := agyLastRule(lines[:end], end-1); rule >= 0 {
+	if rule := agy.LastRule(lines[:end], end-1); rule >= 0 {
 		top = rule
 		if rule > 0 && strings.TrimSpace(lines[rule-1]) != "" {
 			top = rule - 1
@@ -951,7 +720,7 @@ func agyTmuxSendText(ctx context.Context, ts agyTmux, text string) (string, erro
 		return "", fmt.Errorf("session %s accepts no input: %w", ts.Name, err)
 	}
 	screen, seen := pane.screen(ctx)
-	if seen && !agyComposerOnScreen(screen) {
+	if seen && !agy.ComposerOnScreen(screen) {
 		return "", fmt.Errorf("nothing was typed into %s: %s. Press Esc or answer it in the Terminal tab first",
 			ts.Name, withTail("the session is showing a dialog or screen of its own, not its composer", screen))
 	}
@@ -978,10 +747,10 @@ func agyTmuxSendText(ctx context.Context, ts agyTmux, text string) (string, erro
 		if !ok {
 			return fmt.Sprintf("typed into %s (tmux), %d characters; the tmux screen could not be read to confirm", ts.Name, utf8.RuneCountInString(text)), nil
 		}
-		if !agyComposerOnScreen(nowScreen) || agyWorkingOnScreen(nowScreen) {
+		if !agy.ComposerOnScreen(nowScreen) || agy.WorkingOnScreen(nowScreen) {
 			return fmt.Sprintf("typed into %s (tmux), %d characters", ts.Name, utf8.RuneCountInString(text)), nil
 		}
-		body, _, _ := agyComposerAt(nowScreen)
+		body, _, _ := agy.ComposerAt(nowScreen)
 		packedBody := squeeze(body)
 		held := mark != "" && strings.Contains(packedBody, mark)
 		if held {
@@ -1032,7 +801,7 @@ func (e *Executor) agyTmuxModelsView(ctx context.Context, ts agyTmux) (*action.M
 	mode, model, effort := ts.StartMode, ts.StartModel, ts.StartEffort
 	if pane, err := tmuxPaneFor(ctx, ts.PID); err == nil {
 		if screen, ok := pane.screen(ctx); ok {
-			if sm, smodel, seff, sok := parseAgyStatusBar(screen); sok {
+			if sm, smodel, seff, sok := agy.ParseStatusBar(screen); sok {
 				mode, model, effort = sm, smodel, seff
 			}
 		}
@@ -1251,10 +1020,10 @@ func agyTmuxCycleMode(ctx context.Context, ts agyTmux, wantACP, wantLabel string
 		if !ok {
 			return "", fmt.Errorf("the screen of session %s cannot be read — permission mode was not changed blindly", ts.Name)
 		}
-		if !agyComposerOnScreen(screen) {
+		if !agy.ComposerOnScreen(screen) {
 			return "", fmt.Errorf("session %s is not at its composer — close the open dialog before changing mode", ts.Name)
 		}
-		cur, _, _, sok := parseAgyStatusBar(screen)
+		cur, _, _, sok := agy.ParseStatusBar(screen)
 		if !sok {
 			return "", fmt.Errorf("the status bar of session %s was not recognized — permission mode was not changed blindly", ts.Name)
 		}
@@ -1296,7 +1065,7 @@ func agyTmuxEscape(ctx context.Context, ts agyTmux) (string, error) {
 	if !seen {
 		return "", fmt.Errorf("the screen of session %s cannot be read, and Esc would go in blind", ts.Name)
 	}
-	if agyComposerOnScreen(screen) {
+	if agy.ComposerOnScreen(screen) {
 		return fmt.Sprintf("%s: nothing was pressed, its composer is free as it is", ts.Name), nil
 	}
 	if err := pane.send(ctx, escKey); err != nil {
@@ -1313,7 +1082,7 @@ func agyTmuxEscape(ctx context.Context, ts agyTmux) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("Esc went into session %s, and its screen can no longer be read", ts.Name)
 		}
-		if agyComposerOnScreen(after) {
+		if agy.ComposerOnScreen(after) {
 			return fmt.Sprintf("Esc pressed in %s: its composer is free", ts.Name), nil
 		}
 		if time.Now().After(deadline) {
@@ -1396,7 +1165,8 @@ func agyTmuxPermit(ctx context.Context, ts agyTmux, pick *action.Permit) (string
 // verifying the Question dialog is actually drawn on screen.
 //   - Single-select: single digit alone submits immediately (no Enter).
 //   - Multi-select: digits toggle [x] without submitting, then Enter submits.
-//   - Write-in: selects the Write-in option digit, pastes text, then Enter.
+//   - Free-text write-in: refused before sending any key — the person enters
+//     it directly in the Terminal tab rather than blind-typing after a digit.
 func agyTmuxAnswer(ctx context.Context, ts agyTmux, ans *action.Answer) (string, error) {
 	if ans == nil {
 		return "", fmt.Errorf("answer with no options picked")
@@ -1404,6 +1174,11 @@ func agyTmuxAnswer(ctx context.Context, ts agyTmux, ans *action.Answer) (string,
 	for _, note := range ans.Notes {
 		if strings.TrimSpace(note) != "" {
 			return "", fmt.Errorf("session %s runs in a terminal, and its question dialog has no separate note field — send without the note or write in the conversation", ts.Name)
+		}
+	}
+	for _, text := range ans.Texts {
+		if strings.TrimSpace(text) != "" {
+			return "", fmt.Errorf("session %s runs in tmux: free-text write-in answers are entered in the Terminal tab — nothing was pressed", ts.Name)
 		}
 	}
 	pane, err := tmuxPaneFor(ctx, ts.PID)
@@ -1429,35 +1204,8 @@ func agyTmuxAnswer(ctx context.Context, ts agyTmux, ans *action.Answer) (string,
 			return "", fmt.Errorf("there are %d questions on screen, but %d answers arrived", q.Total, len(ans.Picks))
 		}
 		picks := ans.Picks[qIdx]
-		text := ""
-		if qIdx < len(ans.Texts) {
-			text = strings.TrimSpace(ans.Texts[qIdx])
-		}
 		if !q.Multi && len(picks) > 1 {
 			return "", fmt.Errorf("question %d takes one option, not %d", qIdx+1, len(picks))
-		}
-		if len(picks) > 0 && text != "" {
-			return "", fmt.Errorf("question %d takes either options or write-in text, not both", qIdx+1)
-		}
-		if text != "" {
-			if q.WriteInN <= 0 || q.WriteInN > dialogMax {
-				return "", fmt.Errorf("question %d has no single-digit Write-in option on screen", qIdx+1)
-			}
-			if err := pane.send(ctx, strconv.Itoa(q.WriteInN)); err != nil {
-				return "", err
-			}
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(keyPause):
-			}
-			if err := pasteIntoDialog(ctx, pane, text); err != nil {
-				return "", err
-			}
-			if err := pane.send(ctx, enterKey); err != nil {
-				return "", err
-			}
-			continue
 		}
 		if len(picks) == 0 {
 			return "", fmt.Errorf("question %d has no answer", qIdx+1)
@@ -1977,10 +1725,10 @@ func (e *Executor) agySwitchFromTmux(ctx context.Context, ts agyTmux, sw *action
 		return "", fmt.Errorf("a window on the host shows session %s and holds it in tmux: close the window first", ts.Name)
 	}
 	if screen, seen := pane.screen(ctx); seen {
-		if !agyComposerOnScreen(screen) {
+		if !agy.ComposerOnScreen(screen) {
 			return "", fmt.Errorf("session %s is waiting on a dialog: answer it or put it away first — a switch would drop it", ts.Name)
 		}
-		if agyWorkingOnScreen(screen) {
+		if agy.WorkingOnScreen(screen) {
 			return "", fmt.Errorf("session %s is answering right now: a switch would cut the answer off. Switch once it finishes, or stop it first", ts.Name)
 		}
 	}
@@ -2077,7 +1825,7 @@ func (e *Executor) agySwitchFromTmux(ctx context.Context, ts agyTmux, sw *action
 func agyTmuxLiveSettings(ctx context.Context, ts agyTmux) (model, effort, mode string) {
 	if pane, err := tmuxPaneFor(ctx, ts.PID); err == nil {
 		if screen, ok := pane.screen(ctx); ok {
-			if sm, smodel, seff, sok := parseAgyStatusBar(screen); sok {
+			if sm, smodel, seff, sok := agy.ParseStatusBar(screen); sok {
 				mode, model, effort = sm, smodel, seff
 			}
 		}

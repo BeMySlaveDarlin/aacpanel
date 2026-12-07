@@ -201,7 +201,7 @@ func TestAgyTUIParserAgainstCapturedGoldens(t *testing.T) {
 	}
 
 	// 5. Working composer (has "esc to cancel" at bottom!) MUST NOT trigger Unknown dialog.
-	if !agyComposerOnScreen(goldenAgyWorkingComposer) || !agyWorkingOnScreen(goldenAgyWorkingComposer) {
+	if !agy.ComposerOnScreen(goldenAgyWorkingComposer) || !agy.WorkingOnScreen(goldenAgyWorkingComposer) {
 		t.Fatalf("working composer detection failed")
 	}
 	if got := agyPermissionFor(goldenAgyWorkingComposer); got != nil {
@@ -218,7 +218,7 @@ func TestAgyTUIParserAgainstCapturedGoldens(t *testing.T) {
 		"accept-edits": {goldenAgyIdleAcceptEdits, agy.ModeAcceptEdits, "gemini-4-neon", "high"},
 		"auto":         {goldenAgyIdleAuto, agy.ModeAuto, "gemini-4-neon", "low"},
 	} {
-		mode, model, effort, ok := parseAgyStatusBar(tc.screen)
+		mode, model, effort, ok := agy.ParseStatusBar(tc.screen)
 		if !ok || mode != tc.mode || model != tc.model || effort != tc.effort {
 			t.Errorf("%s status bar = (%q, %q, %q, %v), want (%q, %q, %q, true)",
 				name, mode, model, effort, ok, tc.mode, tc.model, tc.effort)
@@ -457,6 +457,18 @@ func TestAgyTmuxSendStopDialogsAndClose(t *testing.T) {
 		!strings.Contains(logged, "KEY:send-keys -t gem-t:0.0 -l -- 2") ||
 		!strings.Contains(logged, "KEY:send-keys -t gem-t:0.0 -l -- \r") {
 		t.Fatalf("multi-select expected digits 1, 2 and Enter, got:\n%s", logged)
+	}
+
+	// 5b. Free-text write-in answer on tmux is refused before sending any key.
+	_ = os.WriteFile(stand.screenFile, []byte(goldenAgyQuestionSingle), 0o600)
+	_ = os.WriteFile(stand.keyLog, nil, 0o600)
+	rWriteIn := req(action.SessionAnswer, "gem-t")
+	rWriteIn.Answer = &action.Answer{AskID: "agy-ask-5", Picks: [][]int{{}}, Texts: []string{"Green"}}
+	if _, err := e.Execute(context.Background(), rWriteIn); err == nil || !strings.Contains(err.Error(), "Terminal tab") {
+		t.Fatalf("write-in SessionAnswer on tmux = %v, want Terminal tab refusal", err)
+	}
+	if got := readText(t, stand.keyLog); got != "" {
+		t.Fatalf("write-in answer sent keys into tmux: %q", got)
 	}
 
 	// 6. SessionStop sends Escape.

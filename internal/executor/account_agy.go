@@ -63,18 +63,25 @@ func agyOn(home string) []string {
 	return out
 }
 
-// agyDir is the data directory the arguments of agy hand it, empty when they
-// hand none.
-func agyDir(args []string) string {
+// agyFlagValue returns the value of the first matching CLI flag (--flag=val or
+// --flag val) in args.
+func agyFlagValue(args []string, flags ...string) (string, bool) {
 	for i, arg := range args {
-		for _, flag := range agyDirFlags {
+		for _, flag := range flags {
 			if v, ok := strings.CutPrefix(arg, flag+"="); ok {
-				return v
+				return v, true
 			}
 			if arg == flag && i+1 < len(args) {
-				return args[i+1]
+				return args[i+1], true
 			}
 		}
 	}
-	return ""
+	return "", false
+}
+
+// agyDir is the data directory the arguments of agy hand it, empty when they
+// hand none.
+func agyDir(args []string) string {
+	v, _ := agyFlagValue(args, agyDirFlags...)
+	return v
 }

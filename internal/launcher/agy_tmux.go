@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"aacpanel/internal/agy"
 	"aacpanel/internal/hostcfg"
@@ -213,14 +212,14 @@ func waitAgyTmux(ctx context.Context, name string, wantDefaultMode bool, postInt
 			agent = agyPanePID(tmuxBin, target)
 		}
 		if screen, ok := captureTmuxPane(tmuxBin, target); ok {
-			if !trustSent && isAgyTrustDialog(screen) {
+			if trust, isTrust := agy.ParseTrustDialog(screen); !trustSent && isTrust && trust.Cursor == 1 {
 				if err := exec.Command(tmuxBin, "send-keys", "-t", target, "Enter").Run(); err != nil {
 					warns = append(warns, fmt.Sprintf("workspace trust dialog was not confirmed: %v", err))
 				}
 				trustSent = true
-			} else if agyComposerReady(screen) {
+			} else if agy.ComposerOnScreen(screen) {
 				if !modeSwitched {
-					if agyStatusHasPlan(screen) {
+					if mode, _, _, statusOK := agy.ParseStatusBar(screen); statusOK && mode == agy.ModePlan {
 						if !modeSent {
 							if err := exec.Command(tmuxBin, "send-keys", "-t", target, "BTab").Run(); err != nil {
 								warns = append(warns, fmt.Sprintf("ask permission mode was not selected: %v", err))
@@ -292,83 +291,4 @@ func sendAgyComposerMessage(tmuxBin, target, text string) error {
 		return err
 	}
 	return exec.Command(tmuxBin, "send-keys", "-t", target, "Enter").Run()
-}
-
-// isAgyTrustDialog recognizes agy's workspace trust confirmation screen with
-// the cursor positioned on "Yes, I trust this folder". Never matches a screen
-// where "No, exit" is selected or where the wording is unfamiliar.
-func isAgyTrustDialog(screen string) bool {
-	if agyComposerReady(screen) {
-		return false
-	}
-	var hasQuestion, hasYesSelected, hasConfirm bool
-	for _, raw := range strings.Split(screen, "\n") {
-		line := strings.TrimSpace(raw)
-		switch {
-		case line == "Do you trust the contents of this project?":
-			hasQuestion = true
-		case strings.HasPrefix(line, ">") && strings.Contains(line, "Yes, I trust this folder"):
-			hasYesSelected = true
-		case strings.Contains(strings.ToLower(line), "enter confirm"):
-			hasConfirm = true
-		}
-	}
-	return hasQuestion && hasYesSelected && hasConfirm
-}
-
-// agyComposerReady reports whether interactive agy's boxed composer
-// (rule / prompt line / rule) is drawn on screen.
-func agyComposerReady(screen string) bool {
-	lines := strings.Split(screen, "\n")
-	end := lastAgyRule(lines, len(lines)-1)
-	if end <= 0 {
-		return false
-	}
-	start := lastAgyRule(lines, end-1)
-	if start < 0 || end-start > 12 {
-		return false
-	}
-	for _, line := range lines[start+1 : end] {
-		rest := strings.TrimLeft(line, " \t")
-		if rest == "" {
-			continue
-		}
-		for _, mark := range []string{">", "❯"} {
-			if strings.HasPrefix(rest, mark) {
-				tail := []rune(rest[len(mark):])
-				if len(tail) == 0 || unicode.IsSpace(tail[0]) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	return false
-}
-
-// agyStatusHasPlan reports whether the status line below agy's composer shows
-// plan mode active ("plan · <Model>").
-func agyStatusHasPlan(screen string) bool {
-	lines := strings.Split(screen, "\n")
-	end := lastAgyRule(lines, len(lines)-1)
-	if end < 0 {
-		return false
-	}
-	for _, line := range lines[end+1:] {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		return strings.Contains(strings.ToLower(trimmed), "plan ·")
-	}
-	return false
-}
-
-func lastAgyRule(lines []string, from int) int {
-	for i := from; i >= 0; i-- {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "────") {
-			return i
-		}
-	}
-	return -1
 }

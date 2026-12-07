@@ -50,6 +50,24 @@ Choose your color scheme:
 
   ↑/↓ Navigate · enter Confirm`
 
+const sanitizedAgyDialogOverOldPrompt = `
+────────────────────────────────────────────────────────────
+> Previous user prompt sitting between two horizontal rules
+
+? Pick a color
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Pick a color
+
+> 1. Red
+  2. Blue
+  3. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                                             plan · Gemini 4 Neon · low`
+
 func TestAgyTmuxArgsNeverCombinesIntentWithRemoteControl(t *testing.T) {
 	// Without Remote Control, -i carries the opening message and native modes pass straight through.
 	plain := AgyTmuxArgs("/srv/agy", "11111111-1111-4111-8111-111111111111", "gemini-4-neon", "high", agy.ModeAcceptEdits, "Check tests", false)
@@ -325,6 +343,72 @@ exit 0
 	logged := string(readFile(t, logPath))
 	if strings.Contains(logged, "CMD: send-keys") {
 		t.Fatalf("keys were sent blindly to an unrecognized onboarding screen:\n%s", logged)
+	}
+	if !slices.ContainsFunc(rep.Warnings, func(w string) bool { return strings.Contains(w, "opening message was not sent") }) {
+		t.Errorf("expected warning about unsent opening message, got %v", rep.Warnings)
+	}
+}
+
+func TestRunAgyTmuxDoesNotTypeIntoDialogOverPreviousPrompt(t *testing.T) {
+	shortRuntime(t)
+	fakeProc(t)
+	t.Setenv(terminalAutoEnv, "0")
+
+	wasWait, wasPoll := agyTmuxWait, agyTmuxPoll
+	agyTmuxWait, agyTmuxPoll = 120*time.Millisecond, 15*time.Millisecond
+	t.Cleanup(func() { agyTmuxWait, agyTmuxPoll = wasWait, wasPoll })
+
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "tmux.log")
+	dialogFile := filepath.Join(dir, "dialog.txt")
+	if err := os.WriteFile(dialogFile, []byte(sanitizedAgyDialogOverOldPrompt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tmuxScript := `#!/bin/sh
+echo "CMD: $*" >> ` + logPath + `
+case "$1" in
+  list-sessions) exit 1 ;;
+  list-panes)
+    for a in "$@"; do
+      case "$a" in
+        *pane_dead*) echo "0:0:0"; exit 0 ;;
+        *pane_pid*) echo "4444"; exit 0 ;;
+      esac
+    done
+    ;;
+  capture-pane) cat ` + dialogFile + ` ;;
+esac
+exit 0
+`
+	fakeTmux := filepath.Join(dir, "tmux")
+	if err := os.WriteFile(fakeTmux, []byte(tmuxScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(tmuxEnv, fakeTmux)
+
+	agyExe := fakeExecutable(t, "agy", "exit 0")
+	rc := true
+	rep, err := Run(context.Background(), Spec{
+		Dir:     t.TempDir(),
+		Session: "gem-dialog",
+		Agy: &AgySpec{
+			Home:          t.TempDir(),
+			Transport:     TransportTmux,
+			Bin:           agyExe,
+			Mode:          agy.ModeDefault,
+			RemoteControl: &rc,
+			Intent:        "Do not type into dialog",
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected live return with warnings when dialog holds screen, got err: %v", err)
+	}
+	logged := string(readFile(t, logPath))
+	if strings.Contains(logged, "CMD: send-keys") {
+		t.Fatalf("launcher mistook a dialog over an old prompt for the composer and sent keys:\n%s", logged)
+	}
+	if !slices.ContainsFunc(rep.Warnings, func(w string) bool { return strings.Contains(w, "plan mode") }) {
+		t.Errorf("expected warning about staying in plan mode, got %v", rep.Warnings)
 	}
 	if !slices.ContainsFunc(rep.Warnings, func(w string) bool { return strings.Contains(w, "opening message was not sent") }) {
 		t.Errorf("expected warning about unsent opening message, got %v", rep.Warnings)

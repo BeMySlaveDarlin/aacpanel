@@ -1315,7 +1315,6 @@ def _agy_panel_tmux_proc(pid, held_pids):
         "cwd": meta.get("cwd") or p_cwd, "born": started_at(pid),
         "startModel": _agy_flag(args, "--model"),
         "startEffort": _agy_flag(args, "--effort"),
-        "startMode": _agy_flag(args, "--mode"),
         "remoteControl": "--remote-control" in args,
         "envParent": (env.get(PARENT_VAR) or "").strip(),
     }
@@ -1373,8 +1372,9 @@ def agy_tmux_row(proc, waits=None):
     }
     if proc["procStart"]:
         row["openedKey"] = f"process-{proc['pid']}-{proc['procStart']}"
-    if proc["startMode"]:
-        row["mode"] = proc["startMode"]
+    # Interactive agy switches permission modes in place (e.g. Shift+Tab from
+    # --mode plan to ask) without changing argv; leave mode unset so the UI
+    # reads the live screen mode from /api/session/models instead of stale flags.
     if proc["remoteControl"]:
         row["remoteControl"] = True
     parent = held.process_parent(proc["pid"], proc["procStart"])

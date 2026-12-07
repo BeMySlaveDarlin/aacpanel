@@ -63,6 +63,10 @@ window.fetch = async (url, init) => {
         return json({ items, first: 1, last: 2, total: 2, moreBefore: false, state: null });
     }
     if (u.startsWith("/api/session/models")) {
+        if (u.includes("name=gem-tmux")) {
+            return json({ state: "ok", session: { agent: "agy", transport: "tmux", mode: "ask",
+                picked: "gemini-4-pro", effort: "high", list: agyModels } });
+        }
         if (u.includes("name=gem")) {
             agyModelsAsked += 1;
             return json({ state: "ok", session: { agent: "agy", transport: "stream", mode: "acceptEdits",
@@ -425,11 +429,23 @@ window.done = (async () => {
     await until(() => sent.slice(n).some((s) => s.kind === "session.mcp"));
     agy.mcpSent = sent.slice(n).find((s) => s.kind === "session.mcp");
 
-    // Mobile tmux agy: unknown permission dialog raw fallback + tools sheet with
-    // Watch with (Feed/Terminal), In tmux (Remote Control on), host Window, and Move to the stream.
-    const agyTmux = {
+    // Mobile tmux agy: without row.mode, the band reads its live permission mode
+    // from /api/session/models ("Ask"), plus unknown dialog raw fallback and
+    // tools sheet with Watch with (Feed/Terminal), In tmux (Remote Control on),
+    // host Window, and Move to the stream.
+    const agyTmuxIdle = {
         ...agyBase, session: "gem-tmux", sessionId: "77777777-7777-4777-8777-777777777777",
-        transport: "tmux", remoteControl: true, status: "waiting", waitingFor: "dialog open",
+        transport: "tmux", remoteControl: true, status: "idle",
+    };
+    delete agyTmuxIdle.mode;
+    await showAgy(agyTmuxIdle);
+    if (!await until(() => said(chip("perm")) === "Ask")) {
+        throw new Error(`Agy tmux band did not load catalog mode Ask, got ${said(chip("perm"))}`);
+    }
+    agy.tmuxPermWord = said(chip("perm"));
+
+    const agyTmux = {
+        ...agyTmuxIdle, status: "waiting", waitingFor: "dialog open",
     };
     await showAgy(agyTmux);
     if (!await until(() => root.querySelector(".permit .permitaction"))) {

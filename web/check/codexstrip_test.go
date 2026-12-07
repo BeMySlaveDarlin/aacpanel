@@ -109,6 +109,7 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 			McpHasDiscover            bool             `json:"mcpHasDiscover"`
 			McpButtons                []string         `json:"mcpButtons"`
 			McpSent                   *actionSent      `json:"mcpSent"`
+			TmuxPermWord              string           `json:"tmuxPermWord"`
 			TmuxUnknownRaw            string           `json:"tmuxUnknownRaw"`
 			TmuxUnknownPicks          []string         `json:"tmuxUnknownPicks"`
 			TmuxToolLabels            []string         `json:"tmuxToolLabels"`
@@ -293,6 +294,9 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 	if a.McpHasDiscover || strings.Join(a.McpButtons, ",") != "Reconnect" ||
 		a.McpSent == nil || a.McpSent.Params["server"] != "aacpanel" || a.McpSent.Params["do"] != "reconnect" {
 		t.Errorf("Agy MCP sheet: discover=%v buttons=%v sent=%+v", a.McpHasDiscover, a.McpButtons, a.McpSent)
+	}
+	if a.TmuxPermWord != "Ask" {
+		t.Errorf("Agy tmux mode chip without row.mode = %q, want Ask from catalog", a.TmuxPermWord)
 	}
 	if !strings.Contains(a.TmuxUnknownRaw, "Animation Speed") || strings.Join(a.TmuxUnknownPicks, "|") != "Close the dialog — Esc" {
 		t.Errorf("Agy tmux unknown dialog: raw=%q picks=%v (must show raw with Esc-only fallback)", a.TmuxUnknownRaw, a.TmuxUnknownPicks)

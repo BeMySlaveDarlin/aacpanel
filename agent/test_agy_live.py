@@ -390,7 +390,8 @@ class TmuxPanelSessions(AgyLiveBase):
                          ("agy", "tmux", "gem-tmux", self.TMUX_SID))
         self.assertNotIn("outside", row)
         self.assertEqual((row["profile"], row["agyHome"], row["cwd"]), ("work", self.work, "/srv/proj"))
-        self.assertEqual((row["model"], row["effort"], row["mode"]), ("gemini-4-neon", "low", "accept-edits"))
+        self.assertEqual((row["model"], row["effort"]), ("gemini-4-neon", "low"))
+        self.assertNotIn("mode", row)
         self.assertTrue(row["remoteControl"])
         self.assertEqual(row["parent"], {"session": "lead"})
         self.assertEqual(row["role"], "terminal helper")
@@ -423,8 +424,9 @@ class TmuxPanelSessions(AgyLiveBase):
         row = rows[0]
         self.assertEqual((row["agent"], row["transport"], row["session"], row["sessionId"]),
                          ("agy", "tmux", "gem-fresh", ""))
-        self.assertEqual((row["model"], row["effort"], row["mode"], row["status"]),
-                         ("gemini-4-neon", "high", "plan", "idle"))
+        self.assertEqual((row["model"], row["effort"], row["status"]),
+                         ("gemini-4-neon", "high", "idle"))
+        self.assertNotIn("mode", row)
         self.assertTrue(row["noRequests"])
 
     def test_nested_child_foreign_tmux_and_unmarked_agy_stay_outside(self):
