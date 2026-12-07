@@ -614,8 +614,12 @@ func (h *Holder) onServerRequest(req ServerRequest) {
 	}
 
 	// Auto-approve panel MCP tools on the allowlist without writing a human
-	// permit card or waiting for the person.
-	if _, ok := autoAllowedTool(params.ToolCall, h.allowedTools); ok {
+	// permit card or waiting for the person. In auto the person has let the
+	// session act on its own, so every MCP tool goes through, the panel's and
+	// other servers' alike, as in Claude's auto and a codex home that approves
+	// its MCP tools.
+	_, allowed := autoAllowedTool(params.ToolCall, h.allowedTools)
+	if allowed || (h.currentMode() == ModeAuto && mcpCall(params.ToolCall)) {
 		if optID, found := pickAllowOption(params.Options); found {
 			go func() {
 				if err := h.client.ReplyPermission(req.ID, optID); err != nil {

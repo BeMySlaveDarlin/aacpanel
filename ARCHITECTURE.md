@@ -2159,7 +2159,9 @@ and `multi_edit_file`); the executor answers each call with `allow_once` or
 `reject_once`. Allowed panel MCP tools (`toolset.AgyAllowedFor`) are
 auto-approved directly in the holder without prompting the person or recording
 human permits; disallowed panel tools (`session_open`, `send_to_session`) and
-third-party MCP servers wait for explicit approval. Blocking `ask_question`
+third-party MCP servers wait for explicit approval, except in `auto`: there the
+person has let the session act on its own, and the holder approves every MCP
+tool, the panel's and other servers' alike. Blocking `ask_question`
 calls end the ACP turn (`stopReason: end_turn`) while leaving the pending
 question in the holder; answering (`OpAnswer`) formats the picks and starts the
 next `session/prompt` turn, and dismissing (`OpDismiss`) sends the panel's
