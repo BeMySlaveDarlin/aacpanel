@@ -109,40 +109,25 @@ func findOutsideAgy(conversation string) ([]int, error) {
 	return matches, nil
 }
 
+// agySubcommand is the first word of the arguments of agy that is neither a
+// flag nor the directory a data-directory flag hands it.
 func agySubcommand(args []string) string {
-	skipNext := false
-	for _, arg := range args {
-		if skipNext {
-			skipNext = false
+	for i := 0; i < len(args); i++ {
+		if slices.Contains(agyDirFlags, args[i]) {
+			i++
 			continue
 		}
-		if arg == "--gemini_dir" || arg == "--gemini-dir" {
-			skipNext = true
-			continue
+		if !strings.HasPrefix(args[i], "-") {
+			return args[i]
 		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		return arg
 	}
 	return ""
 }
 
+// agyDirArg is the data directory of an agy process: the one its arguments
+// hand it, against its working directory when relative, or ~/.gemini.
 func agyDirArg(args []string, cwd string) string {
-	found := ""
-	for i, arg := range args {
-		switch {
-		case strings.HasPrefix(arg, "--gemini_dir="):
-			found = strings.TrimPrefix(arg, "--gemini_dir=")
-		case strings.HasPrefix(arg, "--gemini-dir="):
-			found = strings.TrimPrefix(arg, "--gemini-dir=")
-		case (arg == "--gemini_dir" || arg == "--gemini-dir") && i+1 < len(args):
-			found = args[i+1]
-		}
-		if found != "" {
-			break
-		}
-	}
+	found := agyDir(args)
 	home, _ := os.UserHomeDir()
 	if found == "" {
 		if home == "" {
