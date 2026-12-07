@@ -179,7 +179,7 @@ type crewRow struct {
 func crewLive(record stream.OpenedSession, rows []crewRow) (crewRow, bool) {
 	for _, row := range rows {
 		if row.OpenedKey == record.Key || (row.OpenedKey == "" && record.SessionID != "" && row.SessionID == record.SessionID) ||
-			(row.Agent == agentCodex && row.SessionID == record.Key) {
+			((row.Agent == agentCodex || row.Agent == agentAgy) && row.SessionID == record.Key) {
 			return row, true
 		}
 	}
