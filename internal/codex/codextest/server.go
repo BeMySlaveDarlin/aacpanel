@@ -143,6 +143,8 @@ type Server struct {
 	// refuse are the methods the daemon does not know, as an older or a
 	// newer release would not.
 	refuse map[string]bool
+	// refuseTimes refuses the next N calls to a method before accepting.
+	refuseTimes map[string]int
 	// limits is what account/rateLimits/read answers.
 	limits map[string]any
 	// agent is the user agent initialize answers with, which names the
@@ -194,7 +196,7 @@ func New(t testing.TB) *Server {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	s := &Server{Home: home, threads: map[string]*thread{}, clients: map[*client]bool{}, refuse: map[string]bool{},
-		ending: map[string]bool{}, stalls: map[string]time.Duration{}}
+		refuseTimes: map[string]int{}, ending: map[string]bool{}, stalls: map[string]time.Duration{}}
 	s.Start(t)
 	t.Cleanup(s.Close)
 	return s
@@ -449,6 +451,14 @@ func (s *Server) Refuse(method string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.refuse[method] = true
+}
+
+// RefuseTimes makes the daemon refuse the next n calls to method before
+// accepting subsequent calls.
+func (s *Server) RefuseTimes(method string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refuseTimes[method] = n
 }
 
 // Limits sets the snapshot of the rate limits account/rateLimits/read
@@ -888,6 +898,10 @@ func (s *Server) serve(c *client, method string, raw json.RawMessage) (any, []ma
 	defer s.mu.Unlock()
 	if s.refuse[method] {
 		return nil, nil, "Invalid request: unknown variant `" + method + "`, expected one of `initialize`, `thread/start`"
+	}
+	if n := s.refuseTimes[method]; n > 0 {
+		s.refuseTimes[method] = n - 1
+		return nil, nil, "Invalid request: transient refusal of `" + method + "`"
 	}
 	if method == "account/rateLimits/read" {
 		if s.limits == nil {

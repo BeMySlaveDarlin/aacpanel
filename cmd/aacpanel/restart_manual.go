@@ -84,25 +84,33 @@ func (s *Server) prepareSession(w http.ResponseWriter, r *http.Request, kind act
 			}
 		}
 	}
-	id, err := s.logActionAttempt(r, string(kind), plan.Name, map[string]any{"prepare": true, "conversation": live.SessionID})
+	s.queuePreparation(w, r, kind, plan.Name, map[string]any{"prepare": true, "conversation": live.SessionID},
+		"Preparation queued; the panel waits for the turn to finish.", historyError,
+		func(ctx context.Context) error {
+			return s.db.BeginPreparation(ctx, live.SessionID, plan.Name, finish, time.Now())
+		})
+	return true
+}
+
+func (s *Server) queuePreparation(w http.ResponseWriter, r *http.Request, kind action.Kind, target string, journalParams map[string]any, okDetail string, onErr func(http.ResponseWriter, error), begin func(context.Context) error) {
+	id, err := s.logActionAttempt(r, string(kind), target, journalParams)
 	if err != nil {
 		historyError(w, err)
-		return true
+		return
 	}
-	err = s.db.BeginPreparation(r.Context(), live.SessionID, plan.Name, finish, time.Now())
-	outcome := store.ActionOutcome{Result: store.ActionOK, Detail: "Preparation queued; the panel waits for the turn to finish."}
+	err = begin(r.Context())
+	outcome := store.ActionOutcome{Result: store.ActionOK, Detail: okDetail}
 	if err != nil {
 		outcome.Result, outcome.Error = store.ActionFailed, err.Error()
 	}
 	if logErr := s.db.LogResult(r.Context(), id, outcome); logErr != nil {
-		log.Printf("manual restart journal: %v", logErr)
+		log.Printf("%s journal: %v", kind, logErr)
 	}
 	if err != nil {
-		historyError(w, err)
-		return true
+		onErr(w, err)
+		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "logged": true, "detail": outcome.Detail})
-	return true
 }
 
 // A preparation cycle can outlast the browser's short action wait.
@@ -118,7 +126,7 @@ func (s *Server) sessionsRestarting(ctx context.Context, payload []byte, list []
 	pending := map[string]bool{}
 	phases := map[string]*restartPhase{}
 	for _, c := range cycles {
-		if c.Manual && !c.Done && (c.Finish == store.PrepareRestart || c.Finish == "") {
+		if c.Manual && !c.Done && c.RecoveredSession == "" && (c.Finish == store.PrepareRestart || c.Finish == "" || c.Finish == store.PrepareConvert) {
 			pending[c.Conversation] = true
 		}
 		if phase := restartPhaseOf(c); phase != nil {

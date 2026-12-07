@@ -25,18 +25,17 @@ func TestACloseOfItselfClosesOnlyTheConversationItNames(t *testing.T) {
 	e, _ := newTest(t, "")
 	signals := withSignals(t, e, map[int]bool{1004: true}, map[int]int{1004: 1})
 
-	_, err := e.Execute(context.Background(), closeAskedBy(streamSID))
-	if err == nil || !strings.Contains(err.Error(), "runs conversation "+consoleSID) ||
-		!strings.Contains(err.Error(), "a close closes only") {
-		t.Fatalf("a close asked for by a conversation the session does not run answered %v", err)
+	detail, err := e.Execute(context.Background(), closeAskedBy(streamSID))
+	if err != nil || !strings.Contains(detail, "not running") || !strings.Contains(detail, streamSID) {
+		t.Fatalf("a close asked for by a conversation that is not running answered %q, %v", detail, err)
 	}
 	if len(signals.sent) != 0 {
-		t.Fatalf("signals %v went out before the refusal", signals.sent)
+		t.Fatalf("signals %v went out to another conversation under the same name", signals.sent)
 	}
 
 	own := closeAskedBy(consoleSID)
 	own.ID = "close-own"
-	detail, err := e.Execute(context.Background(), own)
+	detail, err = e.Execute(context.Background(), own)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,11 +75,12 @@ func TestACodexThreadClosingItselfClosesOnlyItself(t *testing.T) {
 	ctx := context.Background()
 	other := action.Request{ID: "close-other", Kind: action.SessionClose, Target: name,
 		Conversation: "019a2000-0000-7000-8000-0000beef0099"}
-	if _, err := e.Execute(ctx, other); err == nil || !strings.Contains(err.Error(), "runs thread "+id) {
-		t.Fatalf("a close naming another thread answered %v", err)
+	if detail, err := e.Execute(ctx, other); err != nil || !strings.Contains(detail, "not running") ||
+		!strings.Contains(detail, other.Conversation) {
+		t.Fatalf("a close naming a non-running thread answered %q, %v", detail, err)
 	}
 	if n := len(srv.Calls("turn/interrupt")) + len(srv.Calls("thread/unsubscribe")); n != 0 {
-		t.Fatalf("a refused close touched the thread %d times", n)
+		t.Fatalf("a close of another thread touched the live thread %d times", n)
 	}
 
 	own := action.Request{ID: "close-own", Kind: action.SessionClose, Target: name, Conversation: id}

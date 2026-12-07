@@ -11,7 +11,7 @@ import { knows, whyNot } from "../../exec.js";
 import { Icon } from "../../ui/icons.js";
 import { useWide } from "../../ui/wide.js";
 import { useAction } from "../../actions/gate.js";
-import { hostLabel } from "../../actions/registry.js";
+import { closeParams, hostLabel } from "../../actions/registry.js";
 import { AGY_CLOSE, AGY_NOTE, AGY_OUTSIDE_CLOSE, AGY_RESTART, AGY_STOP, agyRestartWhy, noTurn } from "../../agent.js";
 import { Conversation } from "./conversation.js";
 import { useCatalog } from "./catalog.js";
@@ -22,7 +22,7 @@ import { McpSheet } from "./mcp.js";
 import { RenameSheet, takenNames } from "./rename.js";
 import { RoleSheet } from "./role.js";
 import { IntentSheet } from "./intent.js";
-import { Move, PlaceLine, SessionLines, ToolRow, WindowLine } from "./sessiontools.js";
+import { ConvertLine, Move, PlaceLine, SessionLines, ToolRow, WindowLine } from "./sessiontools.js";
 import { sidesOf, useMove, useSwitchWay } from "./switch.js";
 import { useWindow } from "./window.js";
 import { useViewPick } from "./viewpick.js";
@@ -186,8 +186,9 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides, win, way, 
                             onPress=${() => { onDone(); run("session.stop", name, {}); }} />
                 <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${AGY_RESTART}
                             onPress=${() => { onDone(); run("session.restart", name, {}); }} />
+                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot} onDone=${onDone} />
                 <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_CLOSE}
-                            onPress=${() => { onDone(); run("session.close", name, {}); }} />
+                            onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
             </ul>
         </section>
     `;

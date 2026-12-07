@@ -49,6 +49,11 @@ type Spec struct {
 	// name, before claude starts: the server tells the session its role at
 	// the first handshake. Without it the session keeps the role its name has.
 	Role *action.OpenRole `json:"role,omitempty"`
+	// ReplaceConversation and ReplaceTmux identify a live session being
+	// replaced in place so freeName does not treat the outgoing session's name
+	// as taken while the replacement opens first.
+	ReplaceConversation string `json:"replaceConversation,omitempty"`
+	ReplaceTmux         string `json:"replaceTmux,omitempty"`
 	// Codex starts codex in tmux on a thread instead of claude.
 	Codex *CodexSpec `json:"codex,omitempty"`
 	// Agy starts an agy ACP session under its holder instead of claude.
@@ -146,7 +151,11 @@ func Run(ctx context.Context, spec Spec) (Report, error) {
 		warns = append(warns, toolsWarn)
 	}
 
-	name, err := freeName(spec.Session, takenNames())
+	var except []string
+	if spec.ReplaceConversation != "" {
+		except = []string{spec.ReplaceConversation}
+	}
+	name, err := freeName(spec.Session, takenNamesExcept(except, spec.ReplaceTmux))
 	if err != nil {
 		return Report{}, err
 	}

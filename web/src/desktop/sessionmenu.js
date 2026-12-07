@@ -8,7 +8,7 @@
 import { html } from "../html.js";
 import { knows, whyNot } from "../exec.js";
 import { useAction } from "../actions/gate.js";
-import { hostLabel } from "../actions/registry.js";
+import { closeParams, convertTargets, hostLabel } from "../actions/registry.js";
 import { useToast } from "../ui/toasts.js";
 import { MenuItem, MenuList, useMenuLayer, useMenuSheet } from "../ui/menu.js";
 import { AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESTART, CODEX_CLOSE, CODEX_RESTART, agyRestartWhy, canCloseOutside, codexRestartWhy, isAgy, isCodex, noTurn, shownName } from "../agent.js";
@@ -67,7 +67,7 @@ function SleepingMenu({ s, exec, snapshot, profile }) {
     const layer = useMenuLayer();
     return html`<${MenuList} groups=${[
         [pauseItem(s, { exec, snapshot, profile, layer })],
-        ["Rename…", "Role…", "Session messages…", "Stop the turn", "Move", "Remote Control", "Detach from parent", "Stand under", "Pin", "Restart the session"]
+        ["Rename…", "Role…", "Session messages…", "Stop the turn", "Move", "Remote Control", "Detach from parent", "Stand under", "Pin", "Restart the session", "Convert session…"]
             .map((label) => html`<${MenuItem} key=${label} label=${label} off="sleeping" />`),
         [html`<${MenuItem} key="close" label="Close the session" off=${whyNot(exec, "session.close")}
             onPick=${() => run("session.close", s.session, {})} />`],
@@ -132,6 +132,14 @@ function endsOf(exec, closing, restarting) {
     };
 }
 
+function convertItem(s, exec, snapshot, run, closing, restarting) {
+    const hostOff = knows(exec, "session.convert") ? "" : whyNot(exec, "session.convert");
+    const info = convertTargets(s, snapshot, closing || restarting || hostOff);
+    return html`<${MenuItem} key="convert" label="Convert session…" off=${info.why}
+                             tip="Save a handoff and switch this session to another agent"
+                             onPick=${() => run("session.convert", s.session, {})} />`;
+}
+
 // Pause and Continue open the card's dial in place of this menu item.
 function pauseItem(s, { exec, snapshot, profile, layer }) {
     const project = s.project && s.project.id ? s.project : null;
@@ -167,8 +175,9 @@ function ThreadMenu({ s, exec, snapshot, wait, onOpen, closing, restarting, prof
             pauseItem(s, { exec, snapshot, profile, layer }),
             html`<${MenuItem} key="restart" label="Restart the session" off=${codexRestartWhy(s) || restartWhy} tip=${CODEX_RESTART}
                               onPick=${() => run("session.restart", s.session, {})} />`,
+            convertItem(s, exec, snapshot, run, closing, restarting),
             html`<${MenuItem} key="close" label="Close the session" off=${closeWhy} tip=${CODEX_CLOSE}
-                              onPick=${() => run("session.close", s.session, {})} />`,
+                              onPick=${() => run("session.close", s.session, closeParams(s, snapshot))} />`,
         ],
     ]} />`;
 }
@@ -224,8 +233,9 @@ function AgyMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarting,
             pauseItem(s, { exec, snapshot, profile, layer }),
             html`<${MenuItem} key="restart" label="Restart the session" off=${agyRestartWhy(s) || restartWhy} tip=${AGY_RESTART}
                               onPick=${() => run("session.restart", s.session, {})} />`,
+            convertItem(s, exec, snapshot, run, closing, restarting),
             html`<${MenuItem} key="close" label="Close the session" off=${closeWhy} tip=${AGY_CLOSE}
-                              onPick=${() => run("session.close", s.session, {})} />`,
+                              onPick=${() => run("session.close", s.session, closeParams(s, snapshot))} />`,
         ],
     ]} />`;
 }
@@ -291,8 +301,9 @@ function ClaudeMenu({ s, exec, snapshot, wait, onOpen, onTerm, closing, restarti
             pauseItem(s, { exec, snapshot, profile, layer }),
             html`<${MenuItem} key="restart" label="Restart the session" note=${stops} off=${restartWhy}
                               onPick=${() => run("session.restart", s.session, {})} />`,
+            convertItem(s, exec, snapshot, run, closing, restarting),
             !s.home && html`<${MenuItem} key="close" label="Close the session" note=${stops} off=${closeWhy}
-                                         onPick=${() => run("session.close", s.session, {})} />`,
+                                         onPick=${() => run("session.close", s.session, closeParams(s, snapshot))} />`,
         ],
     ]} />`;
 }

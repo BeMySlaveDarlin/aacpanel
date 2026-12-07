@@ -142,6 +142,13 @@ func heldMarks(home string) map[string]bool {
 	return out
 }
 
+// Held reports whether this link holds thread id open in its daemon.
+func (l *Link) Held(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.held[id]
+}
+
 // hold keeps only launch configuration in the mark: no message, name or
 // opening record. Those have their own lifetime and never go into a resume.
 func (l *Link) hold(id string, params map[string]any) {

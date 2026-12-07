@@ -228,6 +228,37 @@ func Move(dir string, p mcp.Place, from, to string) error {
 	return nil
 }
 
+// WriteCopy writes an existing role under another account place and session name
+// while keeping its text, author and timestamp intact. Used when converting a
+// session between agents whose config directories differ.
+func WriteCopy(dir string, src *Role, to mcp.Place, name string) error {
+	if src == nil || src.Role == "" {
+		return nil
+	}
+	where, ok := to.Clean()
+	if !ok {
+		return fmt.Errorf("the place of the session is not known: %q under the account %q", to.Dir, to.ConfigDir)
+	}
+	copied := *src
+	copied.ConfigDir = where.ConfigDir
+	copied.Repo = Repo(where.Dir)
+	copied.Dir = where.Dir
+	copied.Name = name
+	return write(dir, filepath.Join(dir, File(where, name)), &copied)
+}
+
+// Remove deletes the role file for place p and name, ignoring a missing file.
+func Remove(dir string, p mcp.Place, name string) error {
+	file := File(p, name)
+	if file == "" {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(dir, file)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the role was not removed: %w", err)
+	}
+	return nil
+}
+
 func write(dir, path string, r *Role) error {
 	body, err := json.Marshal(r)
 	if err != nil {

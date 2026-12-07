@@ -811,3 +811,43 @@ func TestARenamedSessionFindsItsChecklistUnderTheNewName(t *testing.T) {
 		t.Errorf("a name with no checklist moved something: %v", after)
 	}
 }
+
+func TestCopyAndRemoveAcrossAgentKeys(t *testing.T) {
+	dir := t.TempDir()
+	work := t.TempDir()
+	claudeB := mcp.Binding{Place: mcp.Place{ConfigDir: "/srv/claude", Dir: work}, Name: "shop", SessionID: sid, PID: 100}
+	codexB := mcp.Binding{Place: mcp.Place{ConfigDir: "/srv/codex", Dir: work}, Name: "codex-0000abcd", SessionID: "22222222-2222-4222-8222-222222222222", Codex: true}
+	agyB := mcp.Binding{Place: mcp.Place{ConfigDir: "/srv/agy", Dir: work}, Name: "shop", SessionID: "33333333-3333-4333-8333-333333333333", Agy: true}
+
+	src, err := Keep(dir, claudeB, []Item{{Text: "Ship convert", Status: Active}}, "nearly there", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Copy(dir, src, codexB); err != nil {
+		t.Fatal(err)
+	}
+	gotCodex := ReadThread(dir, codexB.SessionID)
+	if gotCodex == nil || len(gotCodex.Items) != 1 || gotCodex.Items[0].Since != src.Items[0].Since || gotCodex.Note != "nearly there" || gotCodex.ConfigDir != "/srv/codex" {
+		t.Fatalf("codex copy mismatch: %+v", gotCodex)
+	}
+	if err := Remove(dir, claudeB); err != nil {
+		t.Fatal(err)
+	}
+	if Read(dir, claudeB.Place, claudeB.Name) != nil {
+		t.Error("old claude checklist still exists after Remove")
+	}
+
+	if _, err := Copy(dir, gotCodex, agyB); err != nil {
+		t.Fatal(err)
+	}
+	gotAgy := Read(dir, agyB.Place, agyB.Name)
+	if gotAgy == nil || len(gotAgy.Items) != 1 || gotAgy.Items[0].Text != "Ship convert" || gotAgy.Items[0].Since != src.Items[0].Since || gotAgy.ConfigDir != "/srv/agy" {
+		t.Fatalf("agy copy mismatch: %+v", gotAgy)
+	}
+	if err := Remove(dir, codexB); err != nil {
+		t.Fatal(err)
+	}
+	if ReadThread(dir, codexB.SessionID) != nil {
+		t.Error("old codex thread checklist still exists after Remove")
+	}
+}

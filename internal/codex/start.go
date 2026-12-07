@@ -181,6 +181,10 @@ func (b Begin) params() map[string]any {
 	return params
 }
 
+// ErrFirstMessage marks a thread start whose initial turn/start did not land,
+// so callers can retry delivering the opening message or close the thread.
+var ErrFirstMessage = errors.New("the first message did not go")
+
 // Start starts a thread in the daemon and, with a first message, its first
 // turn. It returns the id of the thread; a first message that did not go is
 // an error beside a thread that did start.
@@ -275,7 +279,7 @@ func (l *Link) Start(ctx context.Context, b Begin) (string, error) {
 		turn["effort"] = b.Effort
 	}
 	if err := within(ctx, c, "turn/start", turn, nil); err != nil {
-		return id, fmt.Errorf("the first message did not go: %w", err)
+		return id, fmt.Errorf("%w: %w", ErrFirstMessage, err)
 	}
 	l.set(id, func(t *thread) { t.ours = true })
 	return id, nil

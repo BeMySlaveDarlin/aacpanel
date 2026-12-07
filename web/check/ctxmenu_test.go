@@ -290,17 +290,17 @@ func TestEveryObjectHasItsMenu(t *testing.T) {
 	}
 	want := map[string]string{
 		"aacpanel": "Open · Terminal of the project · | · Rename… · ~Role… · ~Session messages… · | · Stop the turn · ~Move to tmux · ~Turn Remote Control on · Stand under… · ~Pin the group · | · " +
-			"Copy the session ID · Copy the resume command · | · ~Pause… · Restart the session · Close the session",
+			"Copy the session ID · Copy the resume command · | · ~Pause… · Restart the session · ~Convert session… · Close the session",
 		"helios": "Open · Terminal of the project · | · Rename… · ~Role… · ~Session messages… · | · ~Turn Remote Control on · Stand under… · ~Pin the group · | · " +
-			"Copy the session ID · Copy the resume command · | · ~Pause… · Restart the session",
+			"Copy the session ID · Copy the resume command · | · ~Pause… · Restart the session · ~Convert session…",
 		"scratch": "Open · Terminal of the project · | · ~Rename… · ~Role… · ~Session messages… · | · Move to the stream · Open a window on this machine · " +
-			"~Turn Remote Control on · ~Stand under… · ~Pin the group · | · Copy the session ID · Copy the resume command · | · ~Pause… · Restart the session · Close the session",
+			"~Turn Remote Control on · ~Stand under… · ~Pin the group · | · Copy the session ID · Copy the resume command · | · ~Pause… · Restart the session · ~Convert session… · Close the session",
 		"child": "Open · Terminal of the project · | · Rename… · ~Role… · ~Session messages… · | · ~Turn Remote Control on · Detach from parent · Stand under… · ~Pin the group of aacpanel · | · " +
-			"Copy the session ID · Copy the resume command · | · ~Pause… · Restart the session · Close the session",
+			"Copy the session ID · Copy the resume command · | · ~Pause… · Restart the session · ~Convert session… · Close the session",
 		"ext": "Open · | · Copy the session ID · Copy the resume command",
 		"codex": "Open · | · Stand under… · ~Pin the group · | · ~Role… · ~Session messages… · | · Copy the thread ID · Copy the resume command · | · " +
-			"Stop the turn · ~Pause… · Restart the session · Close the session",
-		"codexChild":   "Open · | · Detach from parent · Stand under… · ~Pin the group of aacpanel · | · ~Role… · ~Session messages… · | · Copy the thread ID · Copy the resume command · | · ~Pause… · Restart the session · Close the session",
+			"Stop the turn · ~Pause… · Restart the session · ~Convert session… · Close the session",
+		"codexChild":   "Open · | · Detach from parent · Stand under… · ~Pin the group of aacpanel · | · ~Role… · ~Session messages… · | · Copy the thread ID · Copy the resume command · | · ~Pause… · Restart the session · ~Convert session… · Close the session",
 		"closed":       "Open · Resume · New session in the project · | · Copy the session ID · Copy the resume command",
 		"archive":      "Open · Resume · New session in the project · | · Copy the session ID · Copy the resume command",
 		"archiveCodex": "Open · Resume · New session in the project · | · Copy the thread ID · Copy the resume command",

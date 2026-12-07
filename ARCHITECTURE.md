@@ -319,6 +319,34 @@ summaries and model requests do not advance it, so the final model response
 after `session_ready` cannot undo its own readiness. A restart makes a new
 conversation and needs no mark on the one it replaces.
 
+**Agent conversion rides the same save-ready cycle.** A managed live session
+can switch between Claude, Codex and Gemini through `session.convert` (from the
+session tools, conversation pie, desktop menu or the `session_convert` MCP
+tool), queued under the same `pauseMu` lock as automatic restarts with
+`finish='convert'` in `session_restarts` and its target agent in
+`session_converts`. After the session writes a handoff and answers
+`session_ready`, the service resolves the target agent's contour account and
+model from the map, points the replacement's first message at that handoff
+through `handoff_read`, and calls `session.convert` on the executor. The
+executor opens the replacement first — always on the stream or Codex daemon so
+it reports a real conversation id, excluding the outgoing conversation from
+free-name checks so it keeps the session name — carries over the directory,
+name, visual parent, opener, role and checklist across agent config
+directories, moves live children's visual parents and transfers their opening
+records (`PassOwners` and `PassPauseOwners`), and only then closes the old
+session and removes its old role and checklist. A pre-existing role at the
+target key is saved before pre-writing and restored if opening fails or the
+replacement takes another name. If the replacement does not come up — including
+an incomplete, unheld Codex thread or a Codex replacement whose opening handoff
+message fails all retries, either of which is closed — the old session remains
+open untouched. Once the replacement is live, the outgoing conversation is
+marked superseded on disk so name-addressed actions resolve to the replacement
+while conversation-addressed close and kill still reach the old session; a
+failed close escalates to kill and keeps the conversion cycle open for retries
+on later ticks until the old session is gone. Non-fatal post-start errors (such
+as recording the opener) complete carry-over with a warning so conversion never
+leaves zero sessions.
+
 **A project pause belongs to the panel.** The `project.pause` service action
 resolves a project, its map group or one session. Project and group scopes
 include the sessions those sessions had the panel open one step down,

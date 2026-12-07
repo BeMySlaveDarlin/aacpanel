@@ -21,6 +21,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
+	"aacpanel/internal/codex"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/hostproc"
 	"aacpanel/internal/launcher"
@@ -64,9 +65,17 @@ func (s agyTmux) place() mcp.Place {
 // ------------------------------------------------------------ discovery
 
 func allAgyTmuxSessions() []agyTmux {
-	entries, err := os.ReadDir(procDir())
+	out, err := readAgyTmuxSessions()
 	if err != nil {
 		return nil
+	}
+	return out
+}
+
+func readAgyTmuxSessions() ([]agyTmux, error) {
+	entries, err := os.ReadDir(procDir())
+	if err != nil {
+		return nil, fmt.Errorf("reading /proc: %w", err)
 	}
 	var out []agyTmux
 	for _, entry := range entries {
@@ -79,7 +88,7 @@ func allAgyTmuxSessions() []agyTmux {
 		}
 	}
 	slices.SortFunc(out, func(a, b agyTmux) int { return a.PID - b.PID })
-	return out
+	return out, nil
 }
 
 func readAgyTmuxProc(pid int) (agyTmux, bool) {
@@ -248,15 +257,27 @@ func (e *Executor) agyTmuxSession(target string) (*agyTmux, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	var codexMatches []string
+	var codexThreads []codex.Thread
 	if e.codex != nil {
 		for _, th := range e.codex.Find(target) {
 			if th.Name == target {
-				codexMatches = append(codexMatches, fmt.Sprintf("%s (Codex, %s, %s)", th.Name, th.ID, th.Link.Home()))
+				codexThreads = append(codexThreads, th)
 			}
 		}
 	}
-	if len(found)+len(held)+len(claude)+len(codexMatches) > 1 {
+	if len(found)+len(held)+len(claude)+len(codexThreads) > 1 {
+		nonSupTmux := slices.DeleteFunc(slices.Clone(found), func(ts agyTmux) bool { return isSuperseded(ts.SessionID) })
+		nonSupAgy := slices.DeleteFunc(slices.Clone(held), func(s agy.Summary) bool { return isSuperseded(s.SessionID) })
+		nonSupClaude := slices.DeleteFunc(slices.Clone(claude), func(s liveSession) bool { return isSuperseded(s.SessionID) })
+		nonSupCodex := slices.DeleteFunc(slices.Clone(codexThreads), func(th codex.Thread) bool { return isSuperseded(th.ID) })
+		if len(nonSupTmux)+len(nonSupAgy)+len(nonSupClaude)+len(nonSupCodex) > 0 {
+			found, held, claude, codexThreads = nonSupTmux, nonSupAgy, nonSupClaude, nonSupCodex
+			if len(found) == 0 {
+				return nil, nil
+			}
+		}
+	}
+	if len(found)+len(held)+len(claude)+len(codexThreads) > 1 {
 		var names []string
 		for _, ts := range found {
 			names = append(names, fmt.Sprintf("%s (Gemini tmux, pid %d)", ts.Name, ts.PID))
@@ -267,7 +288,9 @@ func (e *Executor) agyTmuxSession(target string) (*agyTmux, error) {
 		for _, s := range claude {
 			names = append(names, fmt.Sprintf("%s (Claude, pid %d)", s.Name, s.PID))
 		}
-		names = append(names, codexMatches...)
+		for _, th := range codexThreads {
+			names = append(names, fmt.Sprintf("%s (Codex, %s, %s)", th.Name, th.ID, th.Link.Home()))
+		}
 		slices.Sort(names)
 		return nil, fmt.Errorf("%w: sessions named %s: %s — it is unclear which one to take", action.ErrSessionAmbiguous,
 			target, strings.Join(names, "; "))
@@ -893,6 +916,8 @@ func (e *Executor) agyTmuxAction(ctx context.Context, ts agyTmux, req action.Req
 		return e.agyTmuxWindowClose(ctx, ts)
 	case action.SessionClose:
 		return e.agyTmuxClose(ctx, ts, req.Conversation, req.Sleeping)
+	case action.SessionKill:
+		return e.killAgyTmux(ctx, ts)
 	case action.SessionRestart:
 		detail, _, err := e.agyTmuxRestart(ctx, ts, req)
 		return detail, err
@@ -1361,9 +1386,29 @@ func (e *Executor) closeAgyTmux(ctx context.Context, ts agyTmux) (string, error)
 	}
 	if e.waitGone(ctx, ts.PID, e.softWait()) {
 		_ = launched.killSession(ctx)
+		clearSuperseded(ts.SessionID)
 		return fmt.Sprintf("session %s closed gracefully", ts.Name), nil
 	}
 	return "", fmt.Errorf("session %s did not close within %s: agy %d is still alive", ts.Name, e.softWait(), ts.PID)
+}
+
+func (e *Executor) killAgyTmux(ctx context.Context, ts agyTmux) (string, error) {
+	var launched tmuxPane
+	if pane, err := tmuxPaneFor(ctx, ts.PID); err == nil && pane.launchedAgy(ctx) {
+		launched = pane
+	}
+	if k := konsoleOf(ts.PID); k > 0 {
+		_ = e.signal(k, syscall.SIGKILL)
+	}
+	if err := e.signal(ts.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return "", fmt.Errorf("could not send KILL to agy %d of session %s: %w", ts.PID, ts.Name, err)
+	}
+	if e.waitGone(ctx, ts.PID, 5*time.Second) {
+		_ = launched.killSession(ctx)
+		clearSuperseded(ts.SessionID)
+		return fmt.Sprintf("session %s killed", ts.Name), nil
+	}
+	return "", fmt.Errorf("session %s: agy %d survived KILL — look on the host", ts.Name, ts.PID)
 }
 
 func (p tmuxPane) launchedAgy(ctx context.Context) bool {

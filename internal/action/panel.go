@@ -4,6 +4,7 @@ const (
 	PanelContextRestart = "context restart"
 	PanelSessionStart   = "session start"
 	PanelSessionRestart = "session restart"
+	PanelSessionConvert = "session convert"
 	PanelSessionNote    = "the session's note"
 )
 

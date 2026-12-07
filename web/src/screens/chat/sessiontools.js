@@ -12,7 +12,7 @@ import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { useToast } from "../../ui/toasts.js";
 import { useAction } from "../../actions/gate.js";
-import { hostLabel } from "../../actions/registry.js";
+import { closeParams, convertTargets, hostLabel } from "../../actions/registry.js";
 import { knows, whyNot } from "../../exec.js";
 import { share, tokens } from "../../format.js";
 import { isAgy, isCodex } from "../../agent.js";
@@ -161,6 +161,7 @@ export function SessionSections({ name, live, exec, snapshot, cwd, sides, win, w
         </section>
         <section class="toolsec toolend">
             <ul class="mcplist toollist">
+                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot} onDone=${onDone} />
                 <${EndLine} name=${name} live=${live} exec=${exec} work=${work} run=${run} onDone=${onDone} />
             </ul>
         </section>
@@ -382,6 +383,37 @@ export function SessionLines({ name, live, exec, snapshot, cwd, keep = null, onD
                                       onPress=${() => press(it)} />`);
 }
 
+// ConvertLine switches a live session to another agent through the save-ready
+// cycle. Each unavailable target stays disabled with the reason shown.
+export function ConvertLine({ name, live, exec, snapshot, onDone }) {
+    const run = useAction();
+    const hostOff = knows(exec, "session.convert") ? "" : whyNot(exec, "session.convert");
+    const info = convertTargets(live, snapshot, hostOff);
+    const unavailable = info.sessionWhy
+        ? info.sessionWhy
+        : info.targets.filter((t) => t.off).map((t) => `${t.label}: ${t.off}`).join(" · ");
+    return html`
+        <li class="toolline toolconvert">
+            <span class="toolicon">${Icon.refresh()}</span>
+            <span class="toolbody">
+                <span class="toollabel">Convert session</span>
+                <span class=${`toolnote${unavailable ? " why" : ""}`}>
+                    ${unavailable || "Save a handoff and switch this session to another agent"}
+                </span>
+            </span>
+            <span class="convertsegs" role="group" aria-label="Convert session target agent">
+                ${info.targets.map((t) => html`
+                    <button type="button" key=${t.value} class="convertseg" data-target=${t.value}
+                            disabled=${Boolean(t.off)} title=${t.off || `Convert to ${t.label}`}
+                            onClick=${() => { onDone(); run("session.convert", name, { agent: t.value }); }}>
+                        <span>${t.label}</span>
+                    </button>
+                `)}
+            </span>
+        </li>
+    `;
+}
+
 // EndLine ends the session: a session of its own home starts over, any other
 // closes and leaves its conversation to the history.
 function EndLine({ name, live, exec, work, run, onDone }) {
@@ -395,7 +427,7 @@ function EndLine({ name, live, exec, work, run, onDone }) {
         <${ToolRow} icon=${live.home ? Icon.refresh : Icon.stop} stop
                     label=${live.home ? "Restart the session" : "Close the session"}
                     note=${lost ? `stops ${lost} · ${note}` : note} off=${why}
-                    onPress=${() => { onDone(); run(kind, name, {}); }} />
+                    onPress=${() => { onDone(); run(kind, name, kind === "session.close" ? closeParams(live) : {}); }} />
     `;
 }
 

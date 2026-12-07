@@ -123,6 +123,10 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		s.prepareSession(w, r, action.SessionFinalize, body.Target, body.Params)
 		return
 	}
+	if body.Kind == string(action.SessionConvert) {
+		s.prepareConvert(w, r, body.Target, body.Params)
+		return
+	}
 	if body.Kind == string(action.SessionClose) && body.Params["prepare"] != nil {
 		prepare, ok := body.Params["prepare"].(bool)
 		if !ok || body.Params["caller"] != nil || body.Params["sleeping"] != nil {
@@ -202,7 +206,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			req.Conversation = req.Caller
 		}
 	}
-	if req.Kind == action.SessionClose {
+	if req.Kind == action.SessionClose || req.Kind == action.SessionKill {
 		name, conversation, err := s.closeTarget(body.Target, body.Params)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -1871,7 +1875,7 @@ func (s *Server) restartWithHandoff(ctx context.Context, live host.LiveSession, 
 	if err != nil {
 		return nil, err
 	}
-	values["intent"] = fmt.Sprintf("Continue from the handoff “%s”: read it with handoff_read key=%s, then take its next step.", handoff.Title, handoff.Key)
+	values["intent"] = handoffIntent(handoff.Title, handoff.Key)
 	return json.Marshal(values)
 }
 
@@ -1925,13 +1929,17 @@ func (s *Server) asAgy(ctx context.Context, want *action.Project, found mapProje
 // project. Only the agent changes: the launch of each agent passes the keys
 // of the other over, so the map's choices for both travel as they are.
 func withAgent(raw json.RawMessage, agent string) (json.RawMessage, error) {
+	return withLaunchField(raw, "agent", agent)
+}
+
+func withLaunchField(raw json.RawMessage, key string, value any) (json.RawMessage, error) {
 	launch := map[string]any{}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &launch); err != nil {
 			return nil, fmt.Errorf("the launch of the project was not parsed: %w", err)
 		}
 	}
-	launch["agent"] = agent
+	launch[key] = value
 	return json.Marshal(launch)
 }
 

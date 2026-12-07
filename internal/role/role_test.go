@@ -272,3 +272,29 @@ func TestTheToolReadsSetsAndClearsTheRole(t *testing.T) {
 		t.Errorf("the tool is %q, allowed %v", tool.Name, tool.Allowed)
 	}
 }
+
+func TestWriteCopyAndRemoveAcrossConfigDirs(t *testing.T) {
+	dir := t.TempDir()
+	work := t.TempDir()
+	claudePlace := mcp.Place{ConfigDir: "/srv/claude", Dir: work}
+	codexPlace := mcp.Place{ConfigDir: "/srv/codex", Dir: work}
+	at := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+
+	src, err := Keep(dir, claudePlace, "shop", "Owns payments", ByOpener("lead"), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteCopy(dir, src, codexPlace, "codex-0000abcd"); err != nil {
+		t.Fatal(err)
+	}
+	got := Read(dir, codexPlace, "codex-0000abcd")
+	if got == nil || got.Role != "Owns payments" || got.By != ByOpener("lead") || got.At != src.At || got.ConfigDir != "/srv/codex" || got.Name != "codex-0000abcd" {
+		t.Fatalf("copied role mismatch: %+v", got)
+	}
+	if err := Remove(dir, claudePlace, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if Read(dir, claudePlace, "shop") != nil {
+		t.Error("old role still exists after Remove")
+	}
+}

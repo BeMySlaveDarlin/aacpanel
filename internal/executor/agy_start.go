@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"aacpanel/internal/action"
@@ -47,9 +48,31 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	if err != nil {
 		return "", "", err
 	}
+	detail, rep, _, err := e.openAgy(ctx, p, a, warns, owner, sessionintent.First, false)
+	return detail, rep.Session, err
+}
+
+func resolveAgyHome(p project) (registry.AgyHome, error) {
+	home, ok := agyHomeOf(p)
+	if !ok && home.Contour == "" {
+		return home, fmt.Errorf("the start of %s names no account, config directory or contour, so agy has no "+
+			"home to start it in: ~/.gemini stands for the personal contour alone", p.Path)
+	}
+	if !ok {
+		return home, fmt.Errorf("contour %s has no agy account or home — %s names none for it — so agy refuses "+
+			"to start a session of %s; ~/.gemini stands for the personal contour alone",
+			home.Contour, registry.AgyHomesEnv, p.Path)
+	}
+	return home, nil
+}
+
+func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams, warns []string, owner stream.SessionOwner, intentKey string, keepIntent bool) (string, launcher.Report, string, error) {
+	if err := served(schema.AgentAgy); err != nil {
+		return "", launcher.Report{}, "", err
+	}
 	if p.Codex != nil {
 		if err := schema.CheckAgyStart(*p.Codex); err != nil {
-			return "", "", err
+			return "", launcher.Report{}, "", err
 		}
 		if p.Codex.Model != "" {
 			a.Model = p.Codex.Model
@@ -58,30 +81,26 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 			a.Effort = p.Codex.Effort
 		}
 	}
-	home, ok := agyHomeOf(p)
-	if !ok && home.Contour == "" {
-		return "", "", fmt.Errorf("the start of %s names no account, config directory or contour, so agy has no "+
-			"home to start it in: ~/.gemini stands for the personal contour alone", p.Path)
+	home, err := resolveAgyHome(p)
+	if err != nil {
+		return "", launcher.Report{}, "", err
 	}
-	if !ok {
-		return "", "", fmt.Errorf("contour %s has no agy account or home — %s names none for it — so agy refuses "+
-			"to start a session of %s; ~/.gemini stands for the personal contour alone",
-			home.Contour, registry.AgyHomesEnv, p.Path)
-	}
-	intentKey := sessionintent.First
 	if owner.Conversation != "" {
-		// A Gemini helper always runs on its ACP holder (stream) and waits for
-		// its parent's letter rather than a map or saved opening message.
+		// A Gemini helper always runs on its ACP holder (stream); a fresh open
+		// waits for its parent's letter rather than a map or saved opening message,
+		// while a conversion keeps its composed handoff intent.
 		a.Transport = launcher.TransportStream
 		a.RemoteControl = nil
-		a.Intent = ""
-		intentKey = ""
+		if !keepIntent {
+			a.Intent = ""
+			intentKey = ""
+		}
 	}
 	if a.Transport == "" {
 		a.Transport = launcher.TransportStream
 	}
 	if a.Transport != launcher.TransportStream && a.Transport != launcher.TransportTmux {
-		return "", "", fmt.Errorf("agy transport %q is neither %s nor %s", a.Transport, launcher.TransportStream, launcher.TransportTmux)
+		return "", launcher.Report{}, "", fmt.Errorf("agy transport %q is neither %s nor %s", a.Transport, launcher.TransportStream, launcher.TransportTmux)
 	}
 	var rc *bool
 	if a.Transport == launcher.TransportTmux {
@@ -89,7 +108,7 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	}
 	mode := a.ACPMode()
 	if a.PermissionMode != "" && mode == "" {
-		return "", "", fmt.Errorf("agy has no permission mode %q", a.PermissionMode)
+		return "", launcher.Report{}, "", fmt.Errorf("agy has no permission mode %q", a.PermissionMode)
 	}
 	if owner.Conversation != "" && mode == "" {
 		// A Gemini helper starts in auto mode by default when the map leaves
@@ -98,20 +117,22 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	}
 	bin, err := launcherPath()
 	if err != nil {
-		return "", "", err
+		return "", launcher.Report{}, "", err
 	}
 	name := p.RC
 	if name == "" {
 		name = p.Session
 	}
 	spec := launcher.Spec{
-		Dir:       p.Path,
-		Session:   name,
-		Launch:    p.Launch,
-		ConfigDir: home.Dir,
-		Parent:    p.Parent,
-		Role:      p.Role,
-		IntentKey: intentKey,
+		Dir:                 p.Path,
+		Session:             name,
+		Launch:              p.Launch,
+		ConfigDir:           home.Dir,
+		Parent:              p.Parent,
+		Role:                p.Role,
+		IntentKey:           intentKey,
+		ReplaceConversation: p.ReplaceConversation,
+		ReplaceTmux:         p.ReplaceTmux,
 		Agy: &launcher.AgySpec{
 			Home:          home.Dir,
 			Contour:       home.Contour,
@@ -126,10 +147,10 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	}
 	rep, err := e.runInUnit(ctx, bin, launchFlag, "starting agy session", e.memory.Session, spec)
 	if err != nil {
-		return "", "", err
+		return "", launcher.Report{}, "", err
 	}
 	if err := keepAgyOwner(rep, home.Contour, owner); err != nil {
-		return describeConsole(rep), rep.Session, err
+		return describeConsole(rep), rep, home.Dir, err
 	}
 	detail := fmt.Sprintf("session %s started in agy (%s)", rep.Session, agyHomeSaid(home))
 	if rep.Intent != "" {
@@ -138,7 +159,7 @@ func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams,
 	for _, w := range append(warns, rep.Warnings...) {
 		detail += "; WARNING: " + w
 	}
-	return detail, rep.Session, nil
+	return detail, rep, home.Dir, nil
 }
 
 func keepAgyOwner(rep launcher.Report, contour string, owner stream.SessionOwner) error {
@@ -331,6 +352,7 @@ func (e *Executor) agyResume(ctx context.Context, req action.Request) (string, s
 	if err := keepAgyOwner(rep, home.Contour, owner); err != nil {
 		return describeConsole(rep), rep.Session, err
 	}
+	clearSuperseded(req.Resume)
 	detail := fmt.Sprintf("session %s resumed in agy (%s), conversation %s", rep.Session, agyHomeSaid(home), req.Resume)
 	for _, w := range append(warns, rep.Warnings...) {
 		detail += "; WARNING: " + w
@@ -365,7 +387,9 @@ func (e *Executor) agyClose(ctx context.Context, sum agy.Summary, conversation s
 	}
 	// Self-close from MCP session_close (names its own conversation, not sleeping,
 	// no parent caller) lets the current turn return the tool result before exit.
-	afterTurn := conversation != "" && !sleeping && caller == ""
+	// A superseded source being closed from the panel passes its conversation only
+	// to disambiguate it from the replacement, so it must close right away.
+	afterTurn := conversation != "" && !sleeping && caller == "" && !isSuperseded(sum.SessionID)
 	if afterTurn {
 		if st, serr := agyState(ctx, sum); serr == nil && !st.Busy {
 			afterTurn = false
@@ -380,7 +404,34 @@ func (e *Executor) agyClose(ctx context.Context, sum agy.Summary, conversation s
 	if err := e.waitAgyGone(ctx, sum.Holder, sum.PID); err != nil {
 		return "", fmt.Errorf("session %s did not finish closing: %w", sum.Name, err)
 	}
+	clearSuperseded(sum.SessionID)
 	return fmt.Sprintf("session %s closed gracefully", sum.Name), nil
+}
+
+func (e *Executor) agyKill(ctx context.Context, sum agy.Summary) (string, error) {
+	if agyFrozen(sum) {
+		_, _ = e.agySleep(ctx, sum, sum.SessionID, false)
+	}
+	if sum.PID > 0 {
+		if err := e.signal(sum.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return "", fmt.Errorf("could not send KILL to agy %d of session %s: %w", sum.PID, sum.Name, err)
+		}
+	}
+	if sum.Holder > 0 && sum.Holder != sum.PID {
+		if err := e.signal(sum.Holder, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return "", fmt.Errorf("could not send KILL to holder %d of session %s: %w", sum.Holder, sum.Name, err)
+		}
+	}
+	wait := func(pid int) bool {
+		return pid <= 0 || e.waitGone(ctx, pid, 5*time.Second)
+	}
+	if !wait(sum.PID) || !wait(sum.Holder) {
+		return "", fmt.Errorf("session %s: holder %d / agy %d survived KILL — look on the host", sum.Name, sum.Holder, sum.PID)
+	}
+	_ = os.Remove(stream.StatePath(sum.SessionID))
+	_ = os.Remove(stream.SocketPath(sum.SessionID))
+	clearSuperseded(sum.SessionID)
+	return fmt.Sprintf("session %s killed", sum.Name), nil
 }
 
 func (e *Executor) waitAgyGone(ctx context.Context, holderPID, childPID int) error {
