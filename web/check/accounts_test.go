@@ -50,7 +50,6 @@ type accountsShot struct {
 	}
 
 	Sessions1, Home1, Home0, Sessions0 []string
-	Inline                             bool
 	Rail1, Rail0                       []string
 	Page                               struct {
 		Rows   []string
@@ -205,11 +204,11 @@ func TestTheAccountsPage(t *testing.T) {
 	}
 }
 
-// The accounts on a desk: the rail offers their page and the panel stands
-// beside the sessions and on home, on a root laid out for accounts alone; the
-// page lists them over the whole width with the card in a sheet, the panel
-// opens the card in its row's place.
-func TestTheAccountsPanel(t *testing.T) {
+// The accounts on a desk: the left rail offers their page on a root laid out
+// for accounts alone, and the right stripe never duplicates it beside the
+// sessions or on home; the page lists them over the whole width with the card
+// in a sheet.
+func TestTheAccountsOnDesktop(t *testing.T) {
 	var got accountsShot
 	runWideFixture(t, "accounts.html", &got)
 
@@ -223,16 +222,17 @@ func TestTheAccountsPanel(t *testing.T) {
 			got.Page.Rows, got.Page.Column, got.Page.Card)
 	}
 
-	if !slices.Contains(got.Sessions1, "Accounts") || !slices.Contains(got.Home1, "Accounts") {
-		t.Errorf("on layout 1 the panels read %v beside the sessions and %v on home", got.Sessions1, got.Home1)
+	if slices.Contains(got.Sessions1, "Accounts") || len(got.Sessions1) == 0 || slices.Contains(got.Home1, "Accounts") || len(got.Home1) != 0 {
+		t.Errorf("on layout 1 the right stripe panels read %v beside the sessions and %v on home — Accounts must not stand in the right stripe",
+			got.Sessions1, got.Home1)
 	}
 	if slices.Contains(got.Sessions0, "Accounts") || slices.Contains(got.Home0, "Accounts") || len(got.Sessions0) == 0 {
 		t.Errorf("on layout 0 the panels read %v beside the sessions and %v on home", got.Sessions0, got.Home0)
 	}
 	checkAccountRows(t, got.Rows)
 	checkOwnRows(t, got)
-	if !got.Inline {
-		t.Error("the card of an account opens elsewhere than in the list")
-	}
 	checkAccountCard(t, got)
+	if got.SheetAfter {
+		t.Error("the sheet of a deleted account stays open")
+	}
 }

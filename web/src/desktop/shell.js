@@ -262,26 +262,20 @@ export function DesktopShell({
     }, []);
     const goBack = useCallback(() => goSection(from || "home"), [goSection, from]);
 
-    // A chip of the status line opens its account in the panel of the
-    // accounts, from the section of the sessions where the open section has
-    // no such panel; a panel opened otherwise opens on no account.
+    // A chip of the status line opens the page of the accounts on its card;
+    // opening the page otherwise opens it on none.
     const [accountAt, setAccountAt] = useState(null);
-    useEffect(() => { if (panel !== "accounts") setAccountAt(null); }, [panel]);
-    // A root that leaves the layout of accounts takes their panel with it:
-    // the stripe no longer offers it, and it would stay on accounts the root
-    // no longer holds.
+    useEffect(() => { if (section !== "accounts") setAccountAt(null); }, [section]);
+    // A root that leaves the layout of accounts takes their page with it: it
+    // goes back to the section under it once a snapshot says so.
     const withAccounts = accountsOn(snapshot);
-    useEffect(() => { if (!withAccounts) setPanel((cur) => (cur === "accounts" ? null : cur)); }, [withAccounts]);
-    // So does it take the page of the accounts: it goes back to the section
-    // under it once a snapshot says so.
     useEffect(() => {
         if (section === "accounts" && snapshot && !withAccounts) goSection(from || "home");
     }, [section, snapshot, withAccounts, from, goSection]);
     const openAccount = useCallback((id) => {
-        if (!(PANELS[section] || []).some((p) => p.id === "accounts")) goSection("sessions");
-        setPanel("accounts");
+        goSection("accounts");
         setAccountAt({ id });
-    }, [section, goSection]);
+    }, [goSection]);
 
     useEffect(() => {
         const onKey = (e) => {
@@ -411,7 +405,7 @@ export function DesktopShell({
         // keeps the whole window rather than the width of the page.
         if (section === "accounts") {
             return html`<div class="dkpage"><div>
-                <${Accounts} snapshot=${snapshot} onBack=${goBack} onTerm=${term.route ? openTerm : null} />
+                <${Accounts} snapshot=${snapshot} at=${accountAt} onBack=${goBack} onTerm=${term.route ? openTerm : null} />
             </div></div>`;
         }
         if (section === "alerts") {
@@ -458,7 +452,7 @@ export function DesktopShell({
     const chip = routeChip(route);
     const hostName = (snapshot && snapshot.hostName) || "host";
     const connectionWhy = hostError || (ageSec > 120 ? `the agent snapshot is ${Math.round(ageSec / 60)} min old` : "");
-    const panels = (PANELS[section] || []).filter((p) => !p.accounts || accountsOn(snapshot));
+    const panels = PANELS[section] || [];
     // The status line names the contour of the column and its limits: the
     // chips of its accounts where it has them, its own windows otherwise.
     const footAccounts = accountsOn(snapshot)
@@ -525,8 +519,6 @@ export function DesktopShell({
                             exec=${exec}
                             onOpen=${openChat}
                             onClose=${() => setPanel(null)}
-                            onTerm=${term.route ? openTerm : null}
-                            accountAt=${accountAt}
                         />
                     `}
                 </div>

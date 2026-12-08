@@ -227,7 +227,14 @@ async function wide(out) {
             left: text(c.querySelector(".limit-left")), tone: toneOf(c),
         })),
     }));
-    const opened = () => text(document.querySelector(".dkright .acpanel .accard .acname"));
+    const opened = () => document.querySelector(".dkpage .acpage") && !document.querySelector(".dkright")
+        ? text(document.querySelector('.sheet.on[aria-label="account"] .accard .acname'))
+        : "";
+    const sectionOn = () => all(".dksections button").filter((b) => b.classList.contains("on")).map((b) => b.getAttribute("aria-label"));
+    const closeCard = async () => {
+        await press(document.querySelector('.sheet.on[aria-label="account"] .sheetclose'));
+        await until(() => !document.querySelector('.sheet.on[aria-label="account"]'));
+    };
     const chip = (name) => all(".dkstatus .limit-chip").find((c) => nameOf(c) === name);
     const foot = () => (footer() ? [text(footer().querySelector(".dkstatuscontour")),
         ...all(".dklimitrow [aria-label]", footer()).map((el) => el.getAttribute("aria-label")), text(footer())].join(" | ") : "");
@@ -242,18 +249,31 @@ async function wide(out) {
 
     await press(chip("Claude · evirma-2"));
     out.chipOpened = await until(opened);
+    out.chipSection = sectionOn();
+    out.chipPanel = Boolean(document.querySelector(".dkright"));
     await press(chip("Claude · evirma-1"));
     out.chipSwitched = await until(() => opened() === "Claude · evirma-1" && opened()) || opened();
-
-    await press(document.querySelector(".dkpanelhead .dkclose"));
-    out.closed = !document.querySelector(".dkright");
+    await closeCard();
+    // Clicking the same chip after closing its sheet reopens its card.
+    await press(chip("Claude · evirma-1"));
+    out.chipReopened = await until(opened) || opened();
+    await closeCard();
+    await press(document.querySelector(".dkpage .pback"));
+    out.closed = !document.querySelector(".dkpage .acpage") && !document.querySelector(".dkright")
+        && sectionOn().join(",") === "Sessions";
     await press(all(".dksections button").find((b) => b.getAttribute("aria-label") === "Containers"));
-    out.awaySection = all(".dksections button").filter((b) => b.classList.contains("on")).map((b) => b.getAttribute("aria-label"));
+    out.awaySection = sectionOn();
     await press(chip("Codex · evirma"));
     out.fromAway = {
-        section: all(".dksections button").filter((b) => b.classList.contains("on")).map((b) => b.getAttribute("aria-label")),
+        section: sectionOn(),
         opened: await until(opened) || opened(),
+        panel: Boolean(document.querySelector(".dkright")),
     };
+    await closeCard();
+    await press(document.querySelector(".dkpage .pback"));
+    out.fromAway.back = sectionOn();
+    await press(all(".dksections button").find((b) => b.getAttribute("aria-label") === "Sessions"));
+    await until(() => document.querySelector(".dkpickbtn"));
 
     await press(all(".dkpickbtn").find((b) => text(b.querySelector(".dkpickname")) === "personal"));
     out.personal1 = foot();
@@ -268,12 +288,12 @@ async function wide(out) {
     out.evirma0 = foot();
     out.labels0 = labels(document.querySelector(".dkcolumn"));
 
-    // A root that leaves the layout of accounts takes their panel with it.
+    // A root that leaves the layout of accounts takes their page with it.
     await mount(scene(1), "Evirma");
     await press(chip("Claude · evirma-1"));
     out.before0 = await until(opened) || opened();
     await relayout(scene(0));
-    out.left0 = Boolean(document.querySelector(".dkright"));
+    out.left0 = Boolean(document.querySelector(".acpage") || document.querySelector('.sheet.on[aria-label="account"]'));
 }
 
 window.done = (async () => {

@@ -1,7 +1,9 @@
-// The subscriptions of the machine on the phone — the personal contour's own
-// and the accounts of the working contours: a page like Usage, the card of an
-// account in a sheet over it; at opens the page on one account's card.
-import { useState } from "preact/hooks";
+// The subscriptions of the machine — the personal contour's own and the
+// accounts of the working contours: a page like Usage, the card of an account
+// in a sheet over it. at opens the page on one account's card: a number on the
+// phone, or a fresh { id } object from the desktop's status line so clicking a
+// chip while the page is already open opens its card again.
+import { useEffect, useState } from "preact/hooks";
 
 import { html } from "../html.js";
 import { plural } from "../format.js";
@@ -11,10 +13,18 @@ import { Sheet } from "../ui/sheet.js";
 import { AccountCard, AccountList, GoneNote } from "./accounts/parts.js";
 import { useAccountMap } from "./profiles/state.js";
 
+const atId = (at) => (at && typeof at === "object" ? at.id : at) || 0;
+
 export function Accounts({ snapshot, at = 0, onBack, onTerm }) {
     const map = useAccountMap(snapshot);
-    const [chosen, setChosen] = useState(at);
+    const [chosen, setChosen] = useState(() => atId(at));
     const [gone, setGone] = useState(null);
+    useEffect(() => {
+        const id = atId(at);
+        if (!id) return;
+        setGone(null);
+        setChosen(id);
+    }, [at]);
     const rows = map.rows || [];
     const own = map.rows ? ownRows(snapshot) : [];
     const count = rows.length + own.length;

@@ -1,14 +1,13 @@
 /* The accounts of the working contours and the personal contour's own
-   subscriptions: the page on the phone, the panel on the desktop, the card of
-   an account and the account rows of the map's pages. A tone is where a
-   window is headed at its pace, not how full it is. */
+   subscriptions: the page, the card of an account and the account rows of the
+   map's pages. A tone is where a window is headed at its pace, not how full
+   it is. */
 
 :is(.acdot, .acrow, .accard, .acbar, .acnote b)[data-tone="out"] { --tone: var(--forecast-out); }
 :is(.acdot, .acrow, .accard, .acbar, .acnote b)[data-tone="tight"] { --tone: var(--forecast-tight); }
 :is(.acdot, .acrow, .accard, .acbar, .acnote b)[data-tone="fine"] { --tone: var(--forecast-fine); }
 
-.acpage, .acpanel { display: flex; flex-direction: column; gap: .32rem; }
-.acpanel { padding: .5rem .55rem; }
+.acpage { display: flex; flex-direction: column; gap: .32rem; }
 
 .acsum { display: flex; flex-wrap: wrap; gap: .3rem .9rem; padding: .1rem .2rem .2rem; font-size: var(--t-sm); color: var(--ink-dim); }
 .acsumi { display: inline-flex; align-items: center; gap: .35rem; }
@@ -40,7 +39,6 @@
 button.acrow { cursor: pointer; }
 .acrow[data-tone="out"], .accard[data-tone="out"] { box-shadow: var(--gloss), inset 3px 0 0 var(--tone); }
 .acrow[data-tone="tight"], .accard[data-tone="tight"] { box-shadow: var(--gloss), inset 3px 0 0 var(--tone); }
-.acpanel .accard { border-color: var(--accent); gap: .45rem; }
 .sheet .accard { padding: 0; background: none; border: 0; box-shadow: none; gap: .5rem; }
 /* In a sheet the head of the card leaves the corner to the sheet's close. */
 .sheet .achead { padding-right: 2.2rem; }

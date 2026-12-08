@@ -2,7 +2,7 @@
 // the accounts of the working contours, a row for each with where its windows
 // are headed at their pace, and the card of an account — its windows and
 // resets, its sign-in, where the map binds it, and the map's own edit of it.
-// The phone opens the card in a sheet, the desktop in the list.
+// Both screens open the card in a sheet.
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { alarmTime, pct, plural } from "../../format.js";

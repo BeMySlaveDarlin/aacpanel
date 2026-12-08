@@ -114,7 +114,7 @@ export function orderOf(sessions, map, wait = null) {
 // The desktop groups a subscription's windows while sharing the phone's
 // details, so adding a provider needs no separate layout. A contour with
 // accounts has a chip an account (see accountGroups), and a chip opens its
-// account in the panel of the accounts (onAccount).
+// account in the page of the accounts (onAccount).
 export function ContourLimits({ limits, name, profiles, accounts = [], sessions, onAccount }) {
     const [opened, setOpened] = useState(null);
     const close = useCallback(() => setOpened(null), []);

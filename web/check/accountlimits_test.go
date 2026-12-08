@@ -46,13 +46,15 @@ type accountLimitsShot struct {
 		Head              string
 		Pct, Notes, Lines []string
 	}
-	Opened, Before0                       string
-	Footer, Closed, Left0                 bool
-	FootContour, ChipOpened, ChipSwitched string
-	AwaySection                           []string
-	FromAway                              struct {
+	Opened, Before0                                     string
+	Footer, Closed, Left0, ChipPanel                    bool
+	FootContour, ChipOpened, ChipSwitched, ChipReopened string
+	ChipSection, AwaySection                            []string
+	FromAway                                            struct {
 		Section []string
+		Back    []string
 		Opened  string
+		Panel   bool
 	}
 	Labels, LabelsBare, Labels0                  []sessionLabel
 	Personal1, PersonalBare, EvirmaBare, Evirma0 string
@@ -163,10 +165,10 @@ func TestTheAccountColumnsOfAContour(t *testing.T) {
 // The status line of a desk: there with no alert, it names the contour of the
 // column and has, in the chips the contours have, a chip an account — the
 // window that runs out first, its share and the time to its reset, the mark
-// where the agent has several — and a chip opens its account in the panel of
-// the accounts, switching an open panel to it and bringing the section of the
-// sessions from one without the panel. A contour with no accounts, and a root
-// not laid out for accounts, keep the line as it was.
+// where the agent has several — and a chip opens the Accounts page focused on
+// its account's card, switching an open page to another chip, reopening after
+// closing, and returning to the previous section on Back. A contour with no
+// accounts, and a root not laid out for accounts, keep the line as it was.
 func TestTheAccountChipsOfTheStatusLine(t *testing.T) {
 	var got accountLimitsShot
 	runWideFixture(t, "accountlimits.html", &got)
@@ -186,15 +188,19 @@ func TestTheAccountChipsOfTheStatusLine(t *testing.T) {
 	checkOneBuild(t, got.Build, got.BuildContour)
 	checkSessionLabels(t, got.Labels)
 
-	if got.ChipOpened != "Claude · evirma-2" || got.ChipSwitched != "Claude · evirma-1" {
-		t.Errorf("the chip of evirma-2 opened %q, then the chip of evirma-1 %q", got.ChipOpened, got.ChipSwitched)
+	if !slices.Equal(got.ChipSection, []string{"Accounts"}) || got.ChipPanel ||
+		got.ChipOpened != "Claude · evirma-2" || got.ChipSwitched != "Claude · evirma-1" || got.ChipReopened != "Claude · evirma-1" {
+		t.Errorf("the chips opened section %v (panel %v): evirma-2 -> %q, evirma-1 -> %q, reopen -> %q",
+			got.ChipSection, got.ChipPanel, got.ChipOpened, got.ChipSwitched, got.ChipReopened)
 	}
 	if got.Before0 != "Claude · evirma-1" || got.Left0 {
-		t.Errorf("the panel of the accounts, open on %q, stays open on a root that left their layout: %v", got.Before0, got.Left0)
+		t.Errorf("the page of the accounts, open on %q, stays open on a root that left their layout: %v", got.Before0, got.Left0)
 	}
 	if !got.Closed || !slices.Equal(got.AwaySection, []string{"Containers"}) ||
-		!slices.Equal(got.FromAway.Section, []string{"Sessions"}) || got.FromAway.Opened != "Codex · evirma" {
-		t.Errorf("from the containers a chip of codex's account led to %v, opening %q", got.FromAway.Section, got.FromAway.Opened)
+		!slices.Equal(got.FromAway.Section, []string{"Accounts"}) || got.FromAway.Panel ||
+		got.FromAway.Opened != "Codex · evirma" || !slices.Equal(got.FromAway.Back, []string{"Containers"}) {
+		t.Errorf("from the containers a chip of codex's account led to %v (panel %v), opening %q, back -> %v (closed %v)",
+			got.FromAway.Section, got.FromAway.Panel, got.FromAway.Opened, got.FromAway.Back, got.Closed)
 	}
 
 	if got.Personal1 == "" || got.Personal1 != got.PersonalBare || strings.Contains(got.Personal1, "evirma") {

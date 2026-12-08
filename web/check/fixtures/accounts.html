@@ -14,14 +14,13 @@
 // pool and its place and deletes it, saying where its home stays. Each group
 // starts with the subscription of the personal contour — the one the map marks
 // default, named here otherwise than "personal" — by its row of limits, which
-// opens nothing. On a desk the rail offers their page and the panel of the
-// sessions and of home offers them, on such a root alone; the page opens the
-// card in a sheet, the panel in the list.
+// opens nothing. On a desk the left rail offers their page on such a root
+// alone, and the right stripe never duplicates it; the page opens the card in
+// a sheet.
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { Accounts } from "/src/screens/accounts.js";
 import { HostMenu } from "/src/ui/header.js";
-import { RightPanel } from "/src/desktop/panels.js";
 import { DesktopShell } from "/src/desktop/shell.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
@@ -30,7 +29,7 @@ import { counted, quiet } from "/check/fixtures/quiet.js";
 
 const desk = window.matchMedia(WIDE).matches;
 document.getElementById("frame").outerHTML = desk
-    ? `<div class="deskshell" style="height:100vh"><div class="dkbody withpanel"><section class="dkcenter"></section><div id="root" style="display:contents"></div></div></div>`
+    ? `<div class="deskshell" style="height:100vh"><div class="dkbody full"><div class="dkpage"><div id="root"></div></div></div></div>`
     : `<div class="shell no-nav"><main class="body" id="root"></main></div>`;
 
 const now = Math.floor(Date.now() / 1000);
@@ -268,7 +267,8 @@ window.done = (async () => {
         await until(() => !sheet("account"));
     }
     await press(all(".dksections button", aside).find((b) => b.getAttribute("aria-label") === "Home"));
-    out.home1 = await until(() => stripe().includes("Accounts") && stripe()) || stripe();
+    await quiet();
+    out.home1 = stripe();
     render(wrap(h(DesktopShell, shared(0))), aside);
     await quiet();
     out.home0 = stripe();
@@ -277,13 +277,12 @@ window.done = (async () => {
     out.sessions0 = await until(() => stripe().length > 0 && stripe());
     render(null, aside);
 
-    render(wrap(html`<${RightPanel} tab="accounts" title="Accounts" snapshot=${snapshot} onTerm=${onTerm} onClose=${() => {}} />`), root);
+    render(wrap(html`<${Accounts} snapshot=${snapshot} onBack=${() => {}} onTerm=${onTerm} />`), root);
     await until(() => all(".acrow", root).length === 7);
     out.rows = all(".acrow", root).map(rowOf);
     await ownRowsOpen(root, out);
     await press(rowNamed(root, "evirma-1"));
-    out.inline = Boolean(root.querySelector(".acpanel .aclist .accard")) && !sheet("account");
-    await card(() => root, out);
+    await card(() => sheet("account"), out);
     return out;
 })();
 </script>

@@ -9,8 +9,7 @@
 <div id="weekly"></div>
 <script type="module">
 // Who ate the windows of an account, on its card: the page of the accounts
-// on a phone with the card of evirma-1 in its sheet, the panel on a desk with
-// the card in its row's place. The card asks Usage for the account's spend
+// on both phone and desktop with the card of evirma-1 in its sheet. The card asks Usage for the account's spend
 // since each window began, by project and by session, and draws the strip of
 // the projects, their legend and the sessions; a tab a window. Both claude and
 // codex accounts show who ate their windows, listing codex threads by their
@@ -19,7 +18,6 @@
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { Accounts } from "/src/screens/accounts.js";
-import { RightPanel } from "/src/desktop/panels.js";
 import { WhoAte } from "/src/screens/accounts/eaten.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
@@ -28,7 +26,7 @@ import { counted, quiet } from "/check/fixtures/quiet.js";
 
 const desk = window.matchMedia(WIDE).matches;
 document.getElementById("frame").outerHTML = desk
-    ? `<div class="deskshell" style="height:100vh"><div class="dkbody withpanel"><section class="dkcenter"></section><div id="root" style="display:contents"></div></div></div>`
+    ? `<div class="deskshell" style="height:100vh"><div class="dkbody full"><div class="dkpage"><div id="root"></div></div></div></div>`
     : `<div class="shell no-nav"><main class="body" id="root"></main></div>`;
 
 const now = Math.floor(Date.now() / 1000);
@@ -184,13 +182,7 @@ const read = (eaten) => ({
 
 window.done = (async () => {
     const out = {};
-    if (desk) {
-        render(wrap(html`<${RightPanel} tab="accounts" title="Accounts" snapshot=${snapshot} onTerm=${() => {}} onClose=${() => {}} />`), root);
-        const first = await until(() => root.querySelector(".acrow"));
-        first.click();
-    } else {
-        render(wrap(html`<${Accounts} snapshot=${snapshot} at=${21} onBack=${() => {}} onTerm=${() => {}} />`), root);
-    }
+    render(wrap(html`<${Accounts} snapshot=${snapshot} at=${desk ? { id: 21 } : 21} onBack=${() => {}} onTerm=${() => {}} />`), root);
     const eaten = () => document.querySelector(".accard .aceaten");
     await until(() => eaten() && all(".aceatenproj", eaten()).length > 0);
     await quiet();
