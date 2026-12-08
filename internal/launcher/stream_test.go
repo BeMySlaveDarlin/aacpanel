@@ -138,10 +138,11 @@ func playHolder(t *testing.T, proc, specPath string) {
 	}()
 }
 
-func TestRunLeavesClaudesSummarizingPastTheContextCap(t *testing.T) {
-	for _, c := range []struct{ name, launch, want string }{
-		{"the panel's size", `{"transport":"stream"}`, "800000"},
-		{"the map's own", `{"transport":"stream","env":{"` + AutoCompactEnv + `":"auto"}}`, "auto"},
+func TestRunLeavesTheContextCapToRestartClaudes(t *testing.T) {
+	for _, c := range []struct{ name, launch, off, window string }{
+		{"the panel's", `{"transport":"stream"}`, "1", ""},
+		{"the map's own window", `{"transport":"stream","env":{"` + AutoCompactEnv + `":"auto"}}`, "", "auto"},
+		{"the map's own switch", `{"transport":"stream","env":{"` + NoAutoCompactEnv + `":"0"}}`, "0", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			shortRuntime(t)
@@ -158,8 +159,11 @@ func TestRunLeavesClaudesSummarizingPastTheContextCap(t *testing.T) {
 			if err := json.Unmarshal(readFile(t, specPath), &spec); err != nil {
 				t.Fatal(err)
 			}
-			if got := envValue(spec.Env, AutoCompactEnv); got != c.want {
-				t.Errorf("%s = %q, want %q", AutoCompactEnv, got, c.want)
+			if got := envValue(spec.Env, NoAutoCompactEnv); got != c.off {
+				t.Errorf("%s = %q, want %q", NoAutoCompactEnv, got, c.off)
+			}
+			if got := envValue(spec.Env, AutoCompactEnv); got != c.window {
+				t.Errorf("%s = %q, want %q", AutoCompactEnv, got, c.window)
 			}
 		})
 	}

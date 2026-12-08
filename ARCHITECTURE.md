@@ -230,10 +230,13 @@ the person about the context or restart.
 Paused sessions, sessions outside the map and projects without `autoRestart` are excluded.
 Claude summarizes a conversation on its own once it nears its auto-compact
 window, and its auto window folds a 1M context at about 40%, below any cap the
-map allows, so the cap would never be reached. Every Claude session the panel
-starts therefore carries `CLAUDE_CODE_AUTO_COMPACT_WINDOW=800000`: claude takes
-the model's own window where that is smaller, and summarizing stays the fallback
-past the cap. A launch whose `env` names the variable keeps its own value.
+map allows, so the cap would never be reached; a window set to the cap still
+folds a little before it. Every Claude session the panel starts therefore
+carries `DISABLE_AUTO_COMPACT=1`: it never summarizes on its own, and `/compact`
+by hand still works. The price: a session whose project has no `autoRestart`
+grows to the model's limit and then fails with a prompt that is too long. A
+launch whose `env` names `DISABLE_AUTO_COMPACT`, `DISABLE_COMPACT` or
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` keeps its own values.
 Codex receives the command through its daemon's message path, without terminal
 keystrokes, and its `session_ready` call is bound to the calling thread.
 The cycle excludes Codex in tmux, and the prompt stamp gives it no automatic restart instruction.

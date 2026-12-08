@@ -161,7 +161,7 @@ func Run(ctx context.Context, spec Spec) (Report, error) {
 	}
 
 	host := hostcfg.Load()
-	env, envWarns := childEnv(os.Environ(), withAutoCompact(params), host.Display, host.Lang, configDir)
+	env, envWarns := childEnv(os.Environ(), withoutAutoCompact(params), host.Display, host.Lang, configDir)
 	env = signedWith(withParent(env, spec.Parent), configDir, token, onToken)
 	params.Intent, err = sessionMessage(spec, name, env, params.Intent)
 	if err != nil {

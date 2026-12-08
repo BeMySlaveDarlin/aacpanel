@@ -23,25 +23,31 @@ func isRouteVar(name string) bool { return slices.Contains(routeVars, name) }
 
 var grantedVars = append(append([]string{}, routeVars...), "CLAUDE_CODE_TMPDIR", AutoCompactEnv, toolset.WordEnv)
 
-// AutoCompactEnv is the size at which claude summarizes a conversation. Its
-// auto size folds a 1M window at about 40%, below any context cap the panel
-// allows, so the cap's restart with a handoff never came. A session the panel
-// starts summarizes at 80% of a 1M window instead: claude takes the model's
-// own window where that is smaller, and summarizing stays the fallback past
-// the cap. A launch whose env names the variable keeps its own value.
-const AutoCompactEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+// AutoCompactEnv is the size at which claude summarizes a conversation, and
+// NoAutoCompactEnv turns that summarizing off. The panel's context cap
+// restarts a session with a handoff, and claude's own summarizing would come
+// first: its auto size folds a 1M window at about 40%, below any cap the map
+// allows, and even a window set to the cap folds a little before it. A session
+// the panel starts therefore never summarizes on its own; /compact by hand
+// still does. A launch whose env names any of the compaction variables keeps
+// its own values.
+const (
+	AutoCompactEnv   = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+	NoAutoCompactEnv = "DISABLE_AUTO_COMPACT"
+	noCompactEnv     = "DISABLE_COMPACT"
+)
 
-const autoCompactWindow = "800000"
-
-func withAutoCompact(p Params) Params {
-	if _, own := p.Env[AutoCompactEnv]; own {
-		return p
+func withoutAutoCompact(p Params) Params {
+	for _, name := range []string{NoAutoCompactEnv, noCompactEnv, AutoCompactEnv} {
+		if _, own := p.Env[name]; own {
+			return p
+		}
 	}
 	env := maps.Clone(p.Env)
 	if env == nil {
 		env = map[string]string{}
 	}
-	env[AutoCompactEnv] = autoCompactWindow
+	env[NoAutoCompactEnv] = "1"
 	p.Env = env
 	return p
 }
