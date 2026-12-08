@@ -79,6 +79,7 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 			InitialThink              string           `json:"initialThink"`
 			InitialPerm               string           `json:"initialPerm"`
 			Mind                      string           `json:"mind"`
+			MindInFeed                bool             `json:"mindInFeed"`
 			Note                      string           `json:"note"`
 			Checklist                 string           `json:"checklist"`
 			RailLabels                []string         `json:"railLabels"`
@@ -224,10 +225,10 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 	if a.InitialThink != "gemini-4-pro · High" || a.InitialPerm != "Edits" {
 		t.Errorf("Agy initial chips = %q / %q, want gemini-4-pro · High / Edits", a.InitialThink, a.InitialPerm)
 	}
-	if !strings.Contains(a.Mind, "Checking the router") || a.Note != "Compacted the conversation" ||
-		!strings.Contains(a.Checklist, "Edit router") || len(a.RailLabels) == 0 {
-		t.Errorf("Agy feed missing thinking/note/checklist/rail: mind=%q note=%q checklist=%q rail=%v",
-			a.Mind, a.Note, a.Checklist, a.RailLabels)
+	if a.MindInFeed || !strings.Contains(a.Mind, "Checking the router") || a.Note != "Compacted the conversation" ||
+		!strings.Contains(a.Checklist, "Edit router") || !strings.Contains(strings.Join(a.RailLabels, "|"), "thinking: 1") {
+		t.Errorf("Agy feed missing thinking/note/checklist/rail: mindInFeed=%v mind=%q note=%q checklist=%q rail=%v",
+			a.MindInFeed, a.Mind, a.Note, a.Checklist, a.RailLabels)
 	}
 	if strings.Join(a.ThinkInitial.Stops, ",") != "Low,Medium,High,Extra" || a.ThinkInitial.StopOn != "High" ||
 		a.ThinkInitial.Ultra || !a.ThinkInitial.HasEffortHead {

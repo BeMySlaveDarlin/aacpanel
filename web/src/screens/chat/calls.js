@@ -12,9 +12,25 @@ import { Shots, shotSrc, Thumb } from "./shots.js";
 import { countCalls, kindIcon, shortTokens, stampText, tokenWord, turnLeft, turnTook } from "./labels.js";
 import { aims, inForeground, ToBackground } from "./tobg.js";
 import { MenuItem, MenuList, useHoldMenu } from "../../ui/menu.js";
-import { useToast } from "../../ui/toasts.js";
+import { useOptionalToast, useToast } from "../../ui/toasts.js";
+import * as codecopy from "./copy.js";
 import { copyText } from "./copy.js";
 import { callPlace, PlaceContext } from "./place.js";
+import { render } from "../../md.js";
+import { plural } from "../../format.js";
+import { CutNotice, useFullText } from "./fulltext.js";
+
+const isThink = (call) => call.kind === "think" || Boolean(call.still);
+
+function thinkKey(call, n) {
+    if (call.role === "mind") return `think-${call.pos}-m${call.nth || 0}-${n}`;
+    return `think-${call.pos}-${call.seq ?? n}`;
+}
+
+function thinkLead(text) {
+    const line = String(text || "").split("\n").map((s) => s.trim()).find(Boolean) || "";
+    return line.replace(/^[#>*\-\s]+/, "").replace(/\*\*/g, "").trim() || line;
+}
 
 // Calls renders the page listing the calls of one badge. Opened from the end
 // of a turn, it lists every call of the turn and says how long it took. With
@@ -26,9 +42,10 @@ import { callPlace, PlaceContext } from "./place.js";
 // call had been picked from it. A page given another list or another first
 // call starts over from them.
 export function Calls({ session, id, calls, turn, onFile, to, first }) {
+    const toast = useOptionalToast();
     const firstAt = () => {
         if (!first) return null;
-        const n = calls.findIndex((call) => !call.still && call.pos === first.pos
+        const n = calls.findIndex((call) => !isThink(call) && call.pos === first.pos
             && (call.index || 0) === (first.index || 0));
         return n >= 0 ? n : null;
     };
@@ -36,7 +53,11 @@ export function Calls({ session, id, calls, turn, onFile, to, first }) {
     // A new list or a new first call picks again, in the same pass as the
     // drawing: an effect after the frame would undo a row pressed before it.
     useLayoutEffect(() => setPick(firstAt()), [calls, first]);
-    const real = calls.filter((call) => !call.still);
+    const real = calls.filter((call) => !isThink(call));
+    const thoughts = calls.filter(isThink);
+    const allThoughts = calls.length > 0 && real.length === 0;
+    const thinkingOnly = allThoughts && !turn;
+    const thinkTokens = thoughts.reduce((n, c) => n + (c.tokens || 0), 0);
     const place = (n) => real.indexOf(calls[n]) + 1;
 
     if (pick != null) {
@@ -56,23 +77,40 @@ export function Calls({ session, id, calls, turn, onFile, to, first }) {
     const node = (call, n) => html`<${CallNode} key=${`${call.pos}-${call.index}`} call=${call}
         session=${session} id=${id} onOpen=${() => setPick(n)} />`;
 
+    const onListClick = (event) => {
+        if (codecopy.fromClick(event, toast)) return;
+        if (codecopy.fromInline(event)) return;
+        const hit = event.target.closest && event.target.closest(".path");
+        if (hit && onFile) onFile({ path: hit.dataset.path });
+    };
+
     return html`
         <div class="sheethead">
             <div class="chatwho">
-                <h2>Calls</h2>
+                <h2>${thinkingOnly ? "Thinking" : "Calls"}</h2>
                 <div class="chatsub">
-                    <span>${countCalls(real.length)}</span>
-                    ${turn && html`<span class="sep">·</span><span class="calltook">${turnTook(turn)}</span>`}
-                    ${turn && turn.at && html`<span class="sep">·</span><span>${stampText(turn.at)}</span>`}
+                    ${thinkingOnly
+                        ? html`
+                            <span>${thoughts.length} ${plural(thoughts.length, "thought", "thoughts")}</span>
+                            ${thinkTokens > 0 && html`<span class="sep">·</span><span>${shortTokens(thinkTokens)} ${tokenWord(thinkTokens)}</span>`}
+                        `
+                        : html`
+                            <span>${countCalls(real.length)}</span>
+                            ${turn && html`<span class="sep">·</span><span class="calltook">${turnTook(turn)}</span>`}
+                            ${turn && turn.at && html`<span class="sep">·</span><span>${stampText(turn.at)}</span>`}
+                        `}
                 </div>
                 ${turn && turnLeft(turn) && html`<div class="chatsub"><span class="callleft">${turnLeft(turn)}</span></div>`}
             </div>
         </div>
         ${turn && calls.length === 0 && html`<p class="hint">The turn made no calls: it was an answer and nothing else.</p>`}
 
-        <div class="calltime">
-            ${calls.map((call, n) => (call.still ? html`
-                <div class="callnode still" key=${`think-${call.pos}-${call.seq}`}>
+        <div class="calltime" onClick=${onListClick}>
+            ${calls.map((call, n) => (isThink(call) && call.text ? html`
+                <${ThinkNode} key=${thinkKey(call, n)} call=${call} session=${session} id=${id}
+                              defaultOpen=${allThoughts} />
+            ` : isThink(call) ? html`
+                <div class="callnode still" key=${thinkKey(call, n)}>
                     <span class="cnmark think">${Icon.thinking()}</span>
                     <span class="cnbody">
                         <span class="cnname">thinking</span>
@@ -87,6 +125,37 @@ export function Calls({ session, id, calls, turn, onFile, to, first }) {
                     <${ToBackground} to=${to} call=${call} />
                 </div>
             ` : node(call, n)))}
+        </div>
+    `;
+}
+
+// ThinkNode shows one recorded thought in the timeline of a run: open at once
+// when the sheet holds only thoughts, folded to its first line beside tool
+// calls and expanding inline with the same markdown and on-demand full text as
+// an answer.
+function ThinkNode({ call, session, id, defaultOpen }) {
+    const [open, setOpen] = useState(defaultOpen);
+    useLayoutEffect(() => setOpen(defaultOpen), [defaultOpen, call.pos, call.nth]);
+    const full = useFullText(session, id, call);
+    const body = full.ready ? full.ready.text : call.text;
+    const sub = open ? stampText(call.at) : thinkLead(body);
+    return html`
+        <div class="callthink">
+            <button class=${`callnode think${open ? " open" : ""}`} type="button"
+                    aria-expanded=${open ? "true" : "false"} onClick=${() => setOpen((v) => !v)}>
+                <span class="cnmark think">${Icon.thinking()}</span>
+                <span class="cnbody">
+                    <span class="cnname">thinking</span>
+                    ${sub && html`<span class="cnarg">${sub}</span>`}
+                </span>
+                <span class="crgo">${Icon.chevron()}</span>
+            </button>
+            ${open && html`
+                <div class="msg ai thinkbody">
+                    ${render(body)}
+                    ${call.cut && html`<${CutNotice} item=${call} full=${full} kind="thinking" />`}
+                </div>
+            `}
         </div>
     `;
 }

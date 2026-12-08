@@ -375,26 +375,21 @@ func TestSilentThoughtSaysWhyItIsSilent(t *testing.T) {
 
 	at := strings.Index(src, `<div class="callnode still"`)
 	if at < 0 {
-		t.Fatal("there is no thinking node at all — then there is nothing to explain a pause in the chat with")
+		t.Fatal("there is no silent thinking node at all — then there is nothing to explain a pause without recorded text")
 	}
 	quiet := src[at:]
 	if cut := strings.Index(quiet, "</div>"); cut > 0 {
 		quiet = quiet[:cut]
 	}
 
-	key := "key=${" + "`" + "think-"
-	if n := strings.Count(src, key); n != 1 {
-		t.Errorf("%d thinking nodes in the timeline, and there is only one", n)
-	}
-	if !strings.Contains(quiet, key) {
-		t.Error("the thinking node became expandable — and there is nothing to expand under it: " +
-			"the text of a thought rides as a feed row, and only silent blocks reach the timeline")
-	}
 	if !strings.Contains(quiet, "text not recorded") {
-		t.Error("the node says nothing about the reason: a person taps the nodes, nothing happens, " +
+		t.Error("the silent node says nothing about the reason: a person taps it, nothing happens, " +
 			"and the panel looks broken")
 	}
 	if !strings.Contains(quiet, "shortTokens(call.tokens)") {
-		t.Error("the node no longer names the size of the thinking")
+		t.Error("the silent node no longer names the size of the thinking")
+	}
+	if !strings.Contains(src, "function ThinkNode(") || !strings.Contains(src, "CutNotice") {
+		t.Error("recorded thoughts in the calls sheet no longer render with ThinkNode and on-demand full text")
 	}
 }

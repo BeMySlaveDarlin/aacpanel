@@ -1,9 +1,9 @@
 // The feed as a column of prose with the timeline of the work beside it.
 //
 // book() takes the rows feed.js folds and splits them: what is said and what
-// arrives — answers, thoughts, the person, letters, files, tasks done — stays
-// in the column; a run of calls and the end of a turn become a mark on the
-// timeline, tied to the row that follows them.
+// arrives — answers, the person, letters, files, tasks done — stays in the
+// column; a run of thinking and calls, and the end of a turn, become a mark on
+// the timeline, tied to the row that follows them.
 //
 // The timeline scrolls with the feed because it is in the feed: one scroll
 // box, two columns, and every mark stands at the height of its row.
@@ -23,6 +23,7 @@ import { same as alike } from "../../ui/pure.js";
 import { stopwatch } from "../../format.js";
 import { callWord, countCalls, KIND_NAMES, kindIcon, stampText, turnLeft, turnTook } from "./labels.js";
 import { ChecklistBlock } from "./checklist.js";
+import { stepOrder } from "./feed.js";
 
 const WORK = new Set(["toolrow", "turn"]);
 
@@ -44,8 +45,8 @@ function doneName(summary) {
 // book splits the rows into the column and the marks of the timeline. A mark
 // knows the index of the row it stands beside: the first row after its work,
 // or the end of the column when nothing has followed it yet. Tasks that ended
-// side by side become one row; a thought after a thought carries no word of
-// its own; a letter of a subagent is signed with the task the subagent ran.
+// side by side become one row; a letter of a subagent is signed with the task
+// the subagent ran.
 export function book(rows) {
     const names = new Map();
     for (const r of rows) {
@@ -69,10 +70,6 @@ export function book(rows) {
                 return;
             }
             prose.push({ role: "tasks", pos: r.pos, at: r.at, list: [r] });
-            return;
-        }
-        if (r.role === "mind") {
-            prose.push({ ...r, head: !(last && last.role === "mind") });
             return;
         }
         if (r.role === "mail" && names.has(r.from)) {
@@ -156,7 +153,7 @@ function turnSaid(t) {
 // they left.
 export function said(sum) {
     const parts = sum.kinds.map(kindSaid);
-    if (sum.think && !sum.kinds.length) parts.push("thinking");
+    if (sum.think && !sum.kinds.length) parts.push(sum.think > 1 ? `thinking · ${sum.think}` : "thinking");
     if (sum.turns.length) parts.push(turnSaid(turnOf(sum.turns)));
     return parts.join(" · ");
 }
@@ -368,7 +365,12 @@ function RailStack({ g, onOpen }) {
 function deskGroups(marks, geo, prose) {
     return marks.map((m) => {
         const sum = sumOf(m.rows);
-        const first = (sum.calls[0] && sum.calls[0].at) || (m.rows[0] && m.rows[0].at) || "";
+        const times = [
+            sum.calls[0] && sum.calls[0].at,
+            ...m.rows.map((r) => r.at || (r.think && r.think.at)),
+        ].filter((t) => Number.isFinite(ms(t)));
+        times.sort((a, b) => ms(a) - ms(b));
+        const first = times[0] || "";
         const next = prose[m.at];
         return {
             y: anchorY(m, geo), rows: m.rows, sum, at: m.at,
@@ -390,30 +392,43 @@ function DeskEntry({ g, y, onOpen, entryRef }) {
         : "";
     const words = said(s) || "work";
     return html`
-        <button type="button" class=${`tlentry ${toneOf(s)}${s.failed ? " failed" : ""}`}
-                ref=${entryRef} style=${`top:${Math.round(y)}px`} onClick=${() => onOpen(g)}
-                aria-label=${`${words} — open the calls`}>
-            <span class="tlhead">
-                <span class="tltime">${hhmm(g.first)}</span>
-                <span class="tlsum">${words}</span>
-                ${took && html`<span class="tldur">${took}</span>`}
-            </span>
-            ${shown.map((c) => html`
-                <span class=${`tlcall k-${c.kind}${c.failed ? " failed" : ""}`} key=${`${c.pos}-${c.index}`}>
-                    <span class="tlicon">${kindIcon(c.kind)}</span>
-                    <span class="tlarg">${callLabel(c)}</span>
+        <div class=${`tlentry ${toneOf(s)}${s.failed ? " failed" : ""}`}
+             ref=${entryRef} style=${`top:${Math.round(y)}px`}
+             onClick=${(e) => { if (!e.target.closest("button")) onOpen(g); }}>
+            <button type="button" class="tlmain" onClick=${() => onOpen(g)}
+                    aria-label=${`${words} — open the calls`}>
+                <span class="tlhead">
+                    <span class="tltime">${hhmm(g.first)}</span>
+                    <span class="tlsum">${words}</span>
+                    ${took && html`<span class="tldur">${took}</span>`}
                 </span>
-            `)}
-            ${rest > 0 && html`<span class="tlmore">+${rest} more ${callWord(rest)}</span>`}
-            ${files.length > 0 && html`
-                <span class="tlfiles">
-                    ${files.slice(0, 4).map((f) => html`
-                        <span class=${`tlfile${f.wrote ? " wrote" : ""}`} key=${f.path} title=${f.path}>${f.name}</span>
-                    `)}
-                    ${files.length > 4 && html`<span class="tlfile">+${files.length - 4}</span>`}
-                </span>
+                ${shown.map((c) => html`
+                    <span class=${`tlcall k-${c.kind}${c.failed ? " failed" : ""}`} key=${`${c.pos}-${c.index}`}>
+                        <span class="tlicon">${kindIcon(c.kind)}</span>
+                        <span class="tlarg">${callLabel(c)}</span>
+                    </span>
+                `)}
+                ${rest > 0 && html`<span class="tlmore">+${rest} more ${callWord(rest)}</span>`}
+                ${files.length > 0 && html`
+                    <span class="tlfiles">
+                        ${files.slice(0, 4).map((f) => html`
+                            <span class=${`tlfile${f.wrote ? " wrote" : ""}`} key=${f.path} title=${f.path}>${f.name}</span>
+                        `)}
+                        ${files.length > 4 && html`<span class="tlfile">+${files.length - 4}</span>`}
+                    </span>
+                `}
+            </button>
+            ${s.think > 0 && s.kinds.length > 0 && html`
+                <button type="button" class="tlthink"
+                        onClick=${() => onOpen(g, { kind: "think", count: s.think })}
+                        title=${`thinking: ${s.think}`}
+                        aria-label=${`thinking: ${s.think} — open`}>
+                    <span class="tlicon">${Icon.thinking()}</span>
+                    <span>thinking</span>
+                    <span class="tlthinkn">${s.think}</span>
+                </button>
             `}
-        </button>
+        </div>
     `;
 }
 
@@ -535,8 +550,7 @@ export function callsOf(g, feed, runCalls, turnCalls, badge) {
         return { list, turn: badge.turn };
     }
     const turn = g.rows.find((r) => r.role === "turn");
-    const list = g.sum.runs.flatMap((run) => runCalls(feed, run))
-        .sort((a, b) => (a.pos - b.pos) || ((a.index || 0) - (b.index || 0)));
+    const list = g.sum.runs.flatMap((run) => runCalls(feed, run)).sort(stepOrder);
     if (!badge) return turn && !list.length ? { list: turnCalls(feed, turn.pos), turn } : { list };
     const own = list.filter((c) => c.kind === badge.kind);
     return { list: own.length ? own : list };

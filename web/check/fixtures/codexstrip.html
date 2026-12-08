@@ -269,10 +269,18 @@ window.done = (async () => {
         .map((el) => el.dataset.pick || "clip");
     agy.initialThink = said(chip("think"));
     agy.initialPerm = said(chip("perm"));
-    agy.mind = text(root.querySelector(".chatfeed .mmind"));
+    await until(() => root.querySelector(".rail .railbadge.k-think"));
+    agy.mindInFeed = Boolean(root.querySelector(".chatfeed .mmind, .feedrow.r-mind"));
     agy.note = text(root.querySelector(".chatfeed .mnote"));
     agy.checklist = text(root.querySelector(".ckline"));
     agy.railLabels = Array.from(root.querySelectorAll(".rail .railbadge")).map((b) => b.getAttribute("aria-label") || "");
+    root.querySelector(".rail .railbadge.k-think").click();
+    if (!await until(() => sheet()?.querySelector(".thinkbody"))) {
+        throw new Error("Agy thinking sheet did not open from rail badge");
+    }
+    agy.mind = text(sheet().querySelector(".thinkbody"));
+    sheet().querySelector(".sheetclose").click();
+    await until(() => !sheet());
 
     // Model + dynamic effort scale hiding on Orchestrator.
     chip("think").click();

@@ -1,54 +1,190 @@
 package check
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 )
 
-func TestThoughtWithTextIsReadAsTextNotAsACounter(t *testing.T) {
-	src := srcFiles(t)["src/screens/chat/rows.js"]
-	if src == "" {
-		t.Fatal("src/screens/chat/rows.js not found")
-	}
+type thoughtCol struct {
+	ColText  string `json:"colText"`
+	MindRows int    `json:"mindRows"`
+}
 
-	at := strings.Index(src, `item.role === "mind"`)
-	if at < 0 {
-		t.Fatal("there is no branch for a thought with text at all — the thought falls into " +
-			"the common reply rendering and stands there as an answer bubble")
-	}
-	row := src[at:]
-	if end := strings.Index(row, "\n    if (item.role"); end > 0 {
-		row = row[:end]
-	}
+type thoughtSheet struct {
+	Title string `json:"title"`
+	Sub   string `json:"sub"`
+	Nodes []struct {
+		Still    bool   `json:"still"`
+		Expanded string `json:"expanded"`
+		Name     string `json:"name"`
+		Arg      string `json:"arg"`
+	} `json:"nodes"`
+	Bodies []string `json:"bodies"`
+	Links  []string `json:"links"`
+	Codes  []string `json:"codes"`
+	Pres   int      `json:"pres"`
+}
 
-	if !regexp.MustCompile(`render\(item\.text[,)]`).MatchString(row) {
-		t.Error("the thought text is not rendered through markdown — yet it is the same prose " +
-			"as the model's answer")
+func checkThoughtColumnEmpty(t *testing.T, where string, col thoughtCol, forbidden ...string) {
+	t.Helper()
+	if col.MindRows != 0 {
+		t.Errorf("%s: %d mind prose rows rendered in the column", where, col.MindRows)
 	}
-	if !strings.Contains(row, "msg ai mmind") {
-		t.Error("the thought row has lost its class: it is not set as an answer, or it cannot be " +
-			"told from one")
-	}
-	if !strings.Contains(row, "item.cut") {
-		t.Error("a truncated thought says nothing about the truncation — the shortened text " +
-			"lies about what the model was thinking")
+	for _, word := range forbidden {
+		if strings.Contains(col.ColText, word) {
+			t.Errorf("%s: thought text %q leaked into the prose column: %q", where, word, col.ColText)
+		}
 	}
 }
 
-// A thought carries no icon, and the word over the first of a run of thoughts
-// tells the run apart from the answer beside it, even with work between the
-// thoughts on the timeline.
-func TestAThoughtCarriesOneWordOverItsRunAndNoIcon(t *testing.T) {
-	var got struct {
-		Icons int
-		Tags  []string
+func checkMixedThinkingSheet(t *testing.T, got thoughtSheet) {
+	t.Helper()
+	if got.Title != "Thinking" || !strings.HasPrefix(got.Sub, "3 thoughts") || !strings.Contains(got.Sub, "320 tokens") {
+		t.Errorf("thinking sheet head = %q / %q, want Thinking / 3 thoughts · 320 tokens", got.Title, got.Sub)
 	}
-	runFixture(t, "thought.html", &got)
-	if got.Icons != 0 {
-		t.Errorf("the thought carries %d icons — a mark on every paragraph unwinds the feed", got.Icons)
+	if len(got.Nodes) != 3 {
+		t.Fatalf("thinking sheet has %d nodes, want 3 (two recorded + one silent): %+v", len(got.Nodes), got.Nodes)
 	}
-	if len(got.Tags) != 1 || got.Tags[0] != "thinking" {
-		t.Errorf("the words over the thoughts: %q — one, over the first of the run", got.Tags)
+	if got.Nodes[0].Still || !got.Nodes[1].Still || got.Nodes[2].Still {
+		t.Errorf("thinking node order drifted (expected recorded, silent, recorded): %+v", got.Nodes)
 	}
+	if !strings.Contains(got.Nodes[1].Arg, "320 tokens") || !strings.Contains(got.Nodes[1].Arg, "text not recorded") {
+		t.Errorf("silent thought arg = %q", got.Nodes[1].Arg)
+	}
+	if len(got.Bodies) != 2 || !strings.Contains(got.Bodies[0], "First thought") || !strings.Contains(got.Bodies[1], "Second thought") {
+		t.Errorf("thinking bodies out of order or missing: %+v", got.Bodies)
+	}
+	if len(got.Links) != 1 || got.Links[0] != "https://example.com/spec" {
+		t.Errorf("markdown link lost in thinking sheet: %v", got.Links)
+	}
+	if got.Pres < 1 || !contains("web/src/screens/chat/feed.js", got.Codes) || !contains("inline_sym", got.Codes) {
+		t.Errorf("markdown code or path lost in thinking sheet: pres=%d codes=%v", got.Pres, got.Codes)
+	}
+}
+
+// Thoughts with text stay off the prose column and join the thinking badge on
+// the timeline across Claude, Codex, Gemini and subagent feeds, on both phone
+// and desktop; tapping the badge opens their markdown text in order.
+func TestThoughtsStandOnTheTimelineAndOpenTheirText(t *testing.T) {
+	src := srcFiles(t)["src/screens/chat/rows.js"]
+	if strings.Contains(src, `item.role === "mind"`) || strings.Contains(src, "mmind") {
+		t.Error("rows.js still keeps the dead mind prose rendering branch")
+	}
+
+	t.Run("phone", func(t *testing.T) {
+		var got struct {
+			Wide      bool       `json:"wide"`
+			ClaudeCol thoughtCol `json:"claudeCol"`
+			Badges    [][]struct {
+				Cls, Num, Label string
+			} `json:"badges"`
+			MixedThink   thoughtSheet `json:"mixedThink"`
+			OpenedFile   string       `json:"openedFile"`
+			ThoughtOnly  thoughtSheet `json:"thoughtOnly"`
+			CodexCol     thoughtCol   `json:"codexCol"`
+			CodexThought thoughtSheet `json:"codexThought"`
+			AgyCol       thoughtCol   `json:"agyCol"`
+			AgyThought   thoughtSheet `json:"agyThought"`
+			SubCol       thoughtCol   `json:"subCol"`
+			SubThought   thoughtSheet `json:"subThought"`
+		}
+		runFixture(t, "thought.html", &got)
+
+		checkThoughtColumnEmpty(t, "phone/claude", got.ClaudeCol, "First thought", "Second thought", "Standalone thought")
+		if len(got.Badges) != 2 {
+			t.Fatalf("phone stacks = %+v, want 2 (mixed run + thought-only run)", got.Badges)
+		}
+		if len(got.Badges[0]) < 2 || !strings.Contains(got.Badges[0][0].Cls, "k-think") || got.Badges[0][0].Num != "3" {
+			t.Errorf("first phone stack thinking badge = %+v, want k-think with count 3", got.Badges[0])
+		}
+		if len(got.Badges[1]) != 1 || !strings.Contains(got.Badges[1][0].Cls, "k-think") || got.Badges[1][0].Num != "1" {
+			t.Errorf("thought-only phone stack = %+v, want single k-think badge with count 1", got.Badges[1])
+		}
+		checkMixedThinkingSheet(t, got.MixedThink)
+		if got.OpenedFile != "web/src/screens/chat/feed.js" {
+			t.Errorf("path click inside thinking opened %q, want web/src/screens/chat/feed.js", got.OpenedFile)
+		}
+		if got.ThoughtOnly.Title != "Thinking" || got.ThoughtOnly.Sub != "1 thought" ||
+			len(got.ThoughtOnly.Bodies) != 1 || !strings.Contains(got.ThoughtOnly.Bodies[0], "Standalone thought") {
+			t.Errorf("thought-only phone sheet = %+v", got.ThoughtOnly)
+		}
+
+		checkThoughtColumnEmpty(t, "phone/codex", got.CodexCol, "Codex reasoning")
+		if len(got.CodexThought.Bodies) != 1 || !strings.Contains(got.CodexThought.Bodies[0], "Codex reasoning") {
+			t.Errorf("codex phone thought sheet = %+v", got.CodexThought)
+		}
+		checkThoughtColumnEmpty(t, "phone/agy", got.AgyCol, "Gemini thought")
+		if len(got.AgyThought.Bodies) != 1 || !strings.Contains(got.AgyThought.Bodies[0], "Gemini thought") {
+			t.Errorf("agy phone thought sheet = %+v", got.AgyThought)
+		}
+		checkThoughtColumnEmpty(t, "phone/subchat", got.SubCol, "Subagent thinking")
+		if len(got.SubThought.Bodies) != 1 || !strings.Contains(got.SubThought.Bodies[0], "Subagent thinking") {
+			t.Errorf("subchat phone thought sheet = %+v", got.SubThought)
+		}
+	})
+
+	t.Run("desktop", func(t *testing.T) {
+		var got struct {
+			Wide      bool       `json:"wide"`
+			ClaudeCol thoughtCol `json:"claudeCol"`
+			Badges    []struct {
+				Cls, Sum, ThinkChip string
+			} `json:"badges"`
+			MixedThink     thoughtSheet `json:"mixedThink"`
+			OpenedFile     string       `json:"openedFile"`
+			AfterFold      int          `json:"afterFold"`
+			MixedAllBefore thoughtSheet `json:"mixedAllBefore"`
+			MixedAllAfter  thoughtSheet `json:"mixedAllAfter"`
+			ThoughtOnly    thoughtSheet `json:"thoughtOnly"`
+			CodexCol       thoughtCol   `json:"codexCol"`
+			CodexThought   thoughtSheet `json:"codexThought"`
+			AgyCol         thoughtCol   `json:"agyCol"`
+			AgyThought     thoughtSheet `json:"agyThought"`
+			SubCol         thoughtCol   `json:"subCol"`
+			SubThought     thoughtSheet `json:"subThought"`
+		}
+		runWideFixture(t, "thought.html", &got)
+
+		checkThoughtColumnEmpty(t, "desktop/claude", got.ClaudeCol, "First thought", "Second thought", "Standalone thought")
+		if len(got.Badges) != 2 {
+			t.Fatalf("desktop entries = %+v, want 2", got.Badges)
+		}
+		if !strings.Contains(got.Badges[0].ThinkChip, "thinking") || !strings.Contains(got.Badges[0].ThinkChip, "3") {
+			t.Errorf("mixed desktop entry thinking chip = %q, want thinking 3", got.Badges[0].ThinkChip)
+		}
+		if !strings.Contains(got.Badges[1].Cls, "k-think") || got.Badges[1].Sum != "thinking" {
+			t.Errorf("thought-only desktop entry = %+v, want k-think / thinking", got.Badges[1])
+		}
+		checkMixedThinkingSheet(t, got.MixedThink)
+		if got.OpenedFile != "web/src/screens/chat/feed.js" {
+			t.Errorf("path click inside desktop thinking opened %q", got.OpenedFile)
+		}
+		if got.AfterFold != 1 {
+			t.Errorf("folding a thought left %d bodies open, want 1", got.AfterFold)
+		}
+		if got.MixedAllBefore.Title != "Calls" || got.MixedAllBefore.Sub != "1 call" ||
+			len(got.MixedAllBefore.Nodes) != 4 || len(got.MixedAllBefore.Bodies) != 0 {
+			t.Errorf("mixed calls sheet before expanding thought = %+v", got.MixedAllBefore)
+		}
+		if len(got.MixedAllAfter.Bodies) != 1 || !strings.Contains(got.MixedAllAfter.Bodies[0], "First thought") {
+			t.Errorf("expanding thought inside mixed calls sheet = %+v", got.MixedAllAfter)
+		}
+		if got.ThoughtOnly.Title != "Thinking" || got.ThoughtOnly.Sub != "1 thought" ||
+			len(got.ThoughtOnly.Bodies) != 1 || !strings.Contains(got.ThoughtOnly.Bodies[0], "Standalone thought") {
+			t.Errorf("thought-only desktop sheet = %+v", got.ThoughtOnly)
+		}
+
+		checkThoughtColumnEmpty(t, "desktop/codex", got.CodexCol, "Codex reasoning")
+		if len(got.CodexThought.Bodies) != 1 || !strings.Contains(got.CodexThought.Bodies[0], "Codex reasoning") {
+			t.Errorf("codex desktop thought sheet = %+v", got.CodexThought)
+		}
+		checkThoughtColumnEmpty(t, "desktop/agy", got.AgyCol, "Gemini thought")
+		if len(got.AgyThought.Bodies) != 1 || !strings.Contains(got.AgyThought.Bodies[0], "Gemini thought") {
+			t.Errorf("agy desktop thought sheet = %+v", got.AgyThought)
+		}
+		checkThoughtColumnEmpty(t, "desktop/subchat", got.SubCol, "Subagent thinking")
+		if len(got.SubThought.Bodies) != 1 || !strings.Contains(got.SubThought.Bodies[0], "Subagent thinking") {
+			t.Errorf("subchat desktop thought sheet = %+v", got.SubThought)
+		}
+	})
 }

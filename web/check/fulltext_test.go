@@ -19,13 +19,18 @@ type fullTextRow struct {
 }
 
 type fullTextResult struct {
-	Before   map[string]fullTextRow `json:"before"`
-	After    map[string]fullTextRow `json:"after"`
-	Requests []map[string]string    `json:"requests"`
+	MindInColumn bool                   `json:"mindInColumn"`
+	Before       map[string]fullTextRow `json:"before"`
+	After        map[string]fullTextRow `json:"after"`
+	Requests     []map[string]string    `json:"requests"`
 }
 
 func checkFullTextFixture(t *testing.T, got fullTextResult) {
 	t.Helper()
+
+	if got.MindInColumn {
+		t.Error("cut mind row rendered in the prose column instead of the timeline")
+	}
 
 	if got.Before["ai"].Button != "Show the whole message" {
 		t.Errorf("cut ai button = %q, want Show the whole message", got.Before["ai"].Button)
@@ -98,7 +103,13 @@ func checkFullTextFixture(t *testing.T, got fullTextResult) {
 	if len(got.Requests) != 5 {
 		t.Fatalf("expected 5 /api/chat/text requests, got %d: %+v", len(got.Requests), got.Requests)
 	}
-	aiReq := got.Requests[0]
+	mindReq := got.Requests[0]
+	if mindReq["session"] != "book1" || mindReq["id"] != "11111111-2222-4333-8444-555555555555" ||
+		mindReq["pos"] != "20" || mindReq["role"] != "mind" ||
+		mindReq["at"] != "2026-10-10T10:00:00Z" || !strings.HasPrefix(mindReq["head"], "Thinking starts") {
+		t.Errorf("mind request query drifted: %+v", mindReq)
+	}
+	aiReq := got.Requests[1]
 	if aiReq["session"] != "book1" || aiReq["id"] != "11111111-2222-4333-8444-555555555555" ||
 		aiReq["pos"] != "20" || aiReq["role"] != "ai" || aiReq["nth"] != "1" ||
 		aiReq["at"] != "2026-10-10T10:00:00Z" || !strings.HasPrefix(aiReq["head"], "## Heading") {

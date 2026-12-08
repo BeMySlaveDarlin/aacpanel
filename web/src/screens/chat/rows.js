@@ -69,18 +69,6 @@ export function Row({ item, session, id, onFile, onBrief, briefs, onCommand, onS
     if (item.role === "notice") {
         return html`<${Line} item=${item} />`;
     }
-    // A thought is set as an answer is: the same face, size and ink. What
-    // marks it is a hairline on its left, and the word over the first thought
-    // of a run of them.
-    if (item.role === "mind") {
-        return html`
-            <div class="msg ai mmind">
-                ${item.head !== false && html`<div class="mmtag">thinking</div>`}
-                ${full.ready ? render(full.ready.text, { onRun: writes.onRun }) : render(item.text, { onRun: writes.onRun })}
-                ${item.cut && html`<${CutNotice} item=${item} full=${full} kind="thinking" />`}
-            </div>
-        `;
-    }
     if (item.role === "mail") {
         if ((item.source === "panel" && ["pause", "pause with no end", "pause over"].includes(item.from)) ||
             (item.source === "alarm" && item.from === "pause")) return html`<${PauseCard} item=${item} />`;
