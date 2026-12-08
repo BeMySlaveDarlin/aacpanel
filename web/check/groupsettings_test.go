@@ -19,6 +19,7 @@ func TestTheGroupPageIsALaunchLevel(t *testing.T) {
 		RosterAgents     []string       `json:"rosterAgents"`
 		HasSetForAll     bool           `json:"hasSetForAll"`
 		Rows             []string       `json:"rows"`
+		Sections         []string       `json:"sections"`
 		Nearby           []string       `json:"nearby"`
 		Danger           string         `json:"danger"`
 		Blocked          string         `json:"blocked"`
@@ -55,6 +56,9 @@ func TestTheGroupPageIsALaunchLevel(t *testing.T) {
 	}
 	if got.HasSetForAll {
 		t.Error("group page still shows Set for all button")
+	}
+	if s := strings.Join(got.Sections, " "); !strings.HasPrefix(s, "projects found who agents life ") {
+		t.Errorf("the group page reads its sections as %q: its projects and the directories found on disk stand first, above who works here and the launch settings", s)
 	}
 	if strings.Join(got.Rows, " ") != "alpha:2 custom beta: gamma:1 custom" {
 		t.Errorf("project rows read %v", got.Rows)

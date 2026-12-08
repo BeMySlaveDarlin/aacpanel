@@ -29,6 +29,7 @@ func TestTheContourSettingsPage(t *testing.T) {
 		RosterAgents         []string        `json:"rosterAgents"`
 		OpenTab              string          `json:"openTab"`
 		Groups               []string        `json:"groups"`
+		Sections             []string        `json:"sections"`
 		Raise                []string        `json:"raise"`
 		Files                string          `json:"files"`
 		PathInputs           []string        `json:"pathInputs"`
@@ -102,6 +103,9 @@ func TestTheContourSettingsPage(t *testing.T) {
 	}
 	if strings.Join(got.Tabs, "|") != "Claude|Codex|Gemini" || strings.Join(got.RosterAgents, "|") != "claude|codex|agy" || got.OpenTab != "Claude" {
 		t.Errorf("tabs = %v roster = %v with %q open, want Claude|Codex|Gemini with Claude open", got.Tabs, got.RosterAgents, got.OpenTab)
+	}
+	if s := strings.Join(got.Sections, " "); !strings.HasPrefix(s, "groups who agents life ") {
+		t.Errorf("the contour page reads its sections as %q: its groups stand first, above who works here and the launch settings", s)
 	}
 	if strings.Join(got.Groups, " ") != "home:1 custom side:" {
 		t.Errorf("groups read %v", got.Groups)

@@ -1,6 +1,7 @@
-// The settings page of a contour: Who works here summary roster, agent tabs
-// with unified 8-row settings card, Session life, groups in order, accounts,
-// host paths & journal, and deletion of an empty contour. Accounts and launch
+// The settings page of a contour: its groups in order first, then the Who
+// works here summary roster, agent tabs with unified 8-row settings card,
+// Session life, accounts, host paths & journal, and deletion of an empty
+// contour. Accounts and launch
 // parameters share one draft and one Save bar.
 import { useState } from "preact/hooks";
 
@@ -327,6 +328,41 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
         <div class="pzshell">
             ${head}
 
+            <${Section} kind="groups" title="Groups" meta=${`${groups.length} ${plural(groups.length, "group", "groups")}`}
+                    unsaved=${touched(draft, "order")}>
+                <div class="pzcard">
+                    ${groups.length === 0 && html`
+                        <div class="pzrow"><span class="pzhelp">No groups yet: a group holds projects and their shared launch defaults.</span></div>
+                    `}
+                    ${groups.length > 0 && html`
+                        <${DragRows}
+                            items=${groups}
+                            order=${groupOrder}
+                            onOrder=${setOrder}
+                            name=${(g) => `group ${g.name}`}
+                            row=${(g) => {
+                                const custom = storedOwnCount(g, accountsOn);
+                                const n = (g.projects || []).length;
+                                return html`
+                                    <button class="pzgroupmain" type="button" onClick=${() => onForm({ kind: "group", mode: "edit", profile: contour, group: g })}>
+                                        <span class="pzgroupname">${g.name}</span>
+                                        ${custom > 0 && html`<span class="pzitemcustom">${custom} custom</span>`}
+                                        <span class="pzitemsub">${n} ${plural(n, "project", "projects")}</span>
+                                        <span class="chev">${Icon.chevron()}</span>
+                                    </button>
+                                `;
+                            }}
+                        />
+                    `}
+                    <div class="pzaddrow pzgroupfoot">
+                        ${touched(draft, "order") && html`<span class="pzdraft">order not saved</span>`}
+                        <button class="pzaddbtn" type="button" onClick=${() => onForm({ kind: "group", mode: "add", profile: contour })}>
+                            ${Icon.plus()}Group
+                        </button>
+                    </div>
+                </div>
+            <//>
+
             ${(raised.length > 0 || copied.length > 0 || pinned.length > 0) && html`
                 <div class="pzhints">
                     ${raised.map((h) => html`
@@ -409,41 +445,6 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
                 followersOf=${(key) => followers(contour, key)}
                 onSet=${set}
             />
-
-            <${Section} kind="groups" title="Groups" meta=${`${groups.length} ${plural(groups.length, "group", "groups")}`}
-                    unsaved=${touched(draft, "order")}>
-                <div class="pzcard">
-                    ${groups.length === 0 && html`
-                        <div class="pzrow"><span class="pzhelp">No groups yet: a group holds projects and their shared launch defaults.</span></div>
-                    `}
-                    ${groups.length > 0 && html`
-                        <${DragRows}
-                            items=${groups}
-                            order=${groupOrder}
-                            onOrder=${setOrder}
-                            name=${(g) => `group ${g.name}`}
-                            row=${(g) => {
-                                const custom = storedOwnCount(g, accountsOn);
-                                const n = (g.projects || []).length;
-                                return html`
-                                    <button class="pzgroupmain" type="button" onClick=${() => onForm({ kind: "group", mode: "edit", profile: contour, group: g })}>
-                                        <span class="pzgroupname">${g.name}</span>
-                                        ${custom > 0 && html`<span class="pzitemcustom">${custom} custom</span>`}
-                                        <span class="pzitemsub">${n} ${plural(n, "project", "projects")}</span>
-                                        <span class="chev">${Icon.chevron()}</span>
-                                    </button>
-                                `;
-                            }}
-                        />
-                    `}
-                    <div class="pzaddrow pzgroupfoot">
-                        ${touched(draft, "order") && html`<span class="pzdraft">order not saved</span>`}
-                        <button class="pzaddbtn" type="button" onClick=${() => onForm({ kind: "group", mode: "add", profile: contour })}>
-                            ${Icon.plus()}Group
-                        </button>
-                    </div>
-                </div>
-            <//>
 
             ${accountsOn && html`
                 <${Section} kind="accounts" title="Accounts"

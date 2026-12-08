@@ -164,6 +164,7 @@ window.done = mode === "free" ? (async () => {
     const out = {};
     await until(() => all(".pzgroupname").length > 0 && row("effort"));
     out.tabs = all(".pztab").filter(visible).map(text);
+    out.sections = all(".pzsec").map((s) => s.dataset.kind);
     out.rosterAgents = all(".pzrcard").filter(visible).map((c) => c.dataset.agent || "");
     out.hasSetForAll = all("button").some((b) => text(b).includes("Set for all"));
     out.rows = all(".pzgroup").map((r) => `${text(r.querySelector(".pzgroupname"))}:${text(r.querySelector(".pzitemcustom"))}`);

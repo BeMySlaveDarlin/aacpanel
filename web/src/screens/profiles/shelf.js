@@ -1,8 +1,8 @@
 // The settings page of a group: a full inheritance level between contour and
-// project (contour -> group -> project), sharing the same Who works here
-// roster, agent tabs, 8-row agent settings card, Session life, unified Save
-// bar, projects list with quiet override counts, nearby directories on disk,
-// group identity and deletion.
+// project (contour -> group -> project). Its projects list with quiet override
+// counts and nearby directories on disk come first, then the same Who works
+// here roster, agent tabs, 8-row agent settings card, Session life, unified
+// Save bar, group identity and deletion.
 import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
@@ -216,6 +216,58 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
         <div class="pzshell">
             ${head}
 
+            <${Section} kind="projects" title="Projects" meta=${`${projects.length} ${plural(projects.length, "project", "projects")}`}
+                    unsaved=${touched(draft, "order")}>
+                <div class="pzcard">
+                    ${projects.length === 0 && html`
+                        <div class="pzrow"><span class="pzhelp">No projects in this group yet.</span></div>
+                    `}
+                    ${projects.length > 0 && html`
+                        <${DragRows}
+                            items=${projects}
+                            order=${order}
+                            onOrder=${(ids) => setField("order", ids, { order: baseOrder })}
+                            onDrop=${wide ? dropOn : null}
+                            name=${(p) => `project ${p.name}`}
+                            row=${(p) => {
+                                const custom = storedOwnCount(p, accountsOn);
+                                return html`
+                                    <button class="pzgroupmain" type="button"
+                                            onClick=${() => onForm({ kind: "project", mode: "edit", profile: contour, group, project: p })}>
+                                        <span class="pzgroupname">${p.name}</span>
+                                        ${custom > 0 && html`<span class="pzitemcustom">${custom} custom</span>`}
+                                        <span class="chev">${Icon.chevron()}</span>
+                                    </button>
+                                `;
+                            }}
+                        />
+                    `}
+                    <div class="pzaddrow pzgroupfoot">
+                        ${touched(draft, "order") && html`<span class="pzdraft">order not saved</span>`}
+                        <button class="pzaddbtn" type="button" onClick=${() => onForm({ kind: "project", mode: "add", profile: contour, group })}>
+                            ${Icon.plus()}Project
+                        </button>
+                    </div>
+                </div>
+            <//>
+
+            ${found.length > 0 && html`
+                <${Section} kind="found" title="Found on disk">
+                    <div class="pzcard">
+                        ${found.map((d) => html`
+                            <div class="pznear" key=${d.path}>
+                                <span class="pznearpath">${d.path}</span>
+                                ${marks(d) && html`<span class="pzhelp">${marks(d)}</span>`}
+                                <span class="pzneardo">
+                                    <button class="btn" type="button" onClick=${() => take(d)}>Add</button>
+                                    <button class="btn" type="button" onClick=${() => hide(d)}>Hide</button>
+                                </span>
+                            </div>
+                        `)}
+                    </div>
+                <//>
+            `}
+
             <${WhoWorksHere}
                 place="group"
                 draft=${draft}
@@ -275,58 +327,6 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
                 followersOf=${null}
                 onSet=${set}
             />
-
-            <${Section} kind="projects" title="Projects" meta=${`${projects.length} ${plural(projects.length, "project", "projects")}`}
-                    unsaved=${touched(draft, "order")}>
-                <div class="pzcard">
-                    ${projects.length === 0 && html`
-                        <div class="pzrow"><span class="pzhelp">No projects in this group yet.</span></div>
-                    `}
-                    ${projects.length > 0 && html`
-                        <${DragRows}
-                            items=${projects}
-                            order=${order}
-                            onOrder=${(ids) => setField("order", ids, { order: baseOrder })}
-                            onDrop=${wide ? dropOn : null}
-                            name=${(p) => `project ${p.name}`}
-                            row=${(p) => {
-                                const custom = storedOwnCount(p, accountsOn);
-                                return html`
-                                    <button class="pzgroupmain" type="button"
-                                            onClick=${() => onForm({ kind: "project", mode: "edit", profile: contour, group, project: p })}>
-                                        <span class="pzgroupname">${p.name}</span>
-                                        ${custom > 0 && html`<span class="pzitemcustom">${custom} custom</span>`}
-                                        <span class="chev">${Icon.chevron()}</span>
-                                    </button>
-                                `;
-                            }}
-                        />
-                    `}
-                    <div class="pzaddrow pzgroupfoot">
-                        ${touched(draft, "order") && html`<span class="pzdraft">order not saved</span>`}
-                        <button class="pzaddbtn" type="button" onClick=${() => onForm({ kind: "project", mode: "add", profile: contour, group })}>
-                            ${Icon.plus()}Project
-                        </button>
-                    </div>
-                </div>
-            <//>
-
-            ${found.length > 0 && html`
-                <${Section} kind="found" title="Found on disk">
-                    <div class="pzcard">
-                        ${found.map((d) => html`
-                            <div class="pznear" key=${d.path}>
-                                <span class="pznearpath">${d.path}</span>
-                                ${marks(d) && html`<span class="pzhelp">${marks(d)}</span>`}
-                                <span class="pzneardo">
-                                    <button class="btn" type="button" onClick=${() => take(d)}>Add</button>
-                                    <button class="btn" type="button" onClick=${() => hide(d)}>Hide</button>
-                                </span>
-                            </div>
-                        `)}
-                    </div>
-                <//>
-            `}
 
             <${Section} kind="group" title="Group" unsaved=${touched(draft, "name") || touched(draft, "profileId")}>
                 <div class="pzcard">
