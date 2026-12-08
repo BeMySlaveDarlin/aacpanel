@@ -35,3 +35,10 @@ type Converter interface {
 type Mover interface {
 	Move(context.Context, Request) (detail, session string, ownership *OwnerTransfer, err error)
 }
+
+// RecoveryOpener opens a replacement session for an absent conversation after
+// an interrupted restart, returning the new session's name alongside any
+// ownership transfer from the replaced conversation.
+type RecoveryOpener interface {
+	RecoverOpen(context.Context, Request) (detail, session string, ownership *OwnerTransfer, err error)
+}

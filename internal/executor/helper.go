@@ -49,29 +49,35 @@ func (e *Executor) resumedOpening(child, opener string) (stream.SessionOwner, er
 }
 
 // Recovery replaces an absent conversation, not a name: a live conversation
-// must not give another process its opening record.
-func (e *Executor) recoveredOpening(conversation string) (stream.SessionOwner, error) {
+// must not give another process its opening record or its children.
+func (e *Executor) conversationLive(conversation string) (bool, error) {
 	if conversation == "" {
-		return stream.SessionOwner{}, nil
+		return false, nil
 	}
-	if _, live := e.codex.Thread(conversation); live {
-		return stream.SessionOwner{}, nil
+	if e.codex != nil {
+		if _, live := e.codex.Thread(conversation); live {
+			return true, nil
+		}
 	}
 	if _, live := agy.ByConversation(conversation); live {
-		return stream.SessionOwner{}, nil
+		return true, nil
 	}
 	if _, live := agyTmuxByConversation(conversation); live {
-		return stream.SessionOwner{}, nil
+		return true, nil
 	}
 	live, err := allLiveSessions()
 	if err != nil {
-		return stream.SessionOwner{}, err
+		return false, err
 	}
 	for _, s := range live {
 		if s.SessionID == conversation {
-			return stream.SessionOwner{}, nil
+			return true, nil
 		}
 	}
+	return false, nil
+}
+
+func (e *Executor) recoveredOpeningFromAbsent(conversation string) (stream.SessionOwner, error) {
 	rows, err := stream.OpenedSessions()
 	if err != nil {
 		return stream.SessionOwner{}, err
@@ -82,6 +88,25 @@ func (e *Executor) recoveredOpening(conversation string) (stream.SessionOwner, e
 		}
 	}
 	return stream.SessionOwner{}, nil
+}
+
+func (e *Executor) openOwner(openedBy, replaceConv string) (stream.SessionOwner, string, error) {
+	if openedBy != "" {
+		owner, err := e.openingSession(openedBy)
+		return owner, "", err
+	}
+	if replaceConv == "" {
+		return stream.SessionOwner{}, "", nil
+	}
+	live, err := e.conversationLive(replaceConv)
+	if err != nil || live {
+		return stream.SessionOwner{}, "", err
+	}
+	owner, err := e.recoveredOpeningFromAbsent(replaceConv)
+	if err != nil {
+		return stream.SessionOwner{}, "", err
+	}
+	return owner, replaceConv, nil
 }
 
 func processOwnerKey(pid int) (string, error) {

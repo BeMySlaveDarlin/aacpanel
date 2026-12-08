@@ -293,7 +293,7 @@ func openerOf(pid int) stream.SessionOwner {
 func passChildren(from string, rep launcher.Report) (string, *action.OwnerTransfer) {
 	ownership, err := stream.PassOwners(from, stream.SessionOwner{Name: rep.Session, Conversation: rep.Conversation})
 	if err != nil {
-		return "; the sessions it had opened stay with its previous conversation: " + err.Error(), nil
+		return "; the sessions it had opened stay with its previous conversation: " + err.Error(), ownership
 	}
 	return "", ownership
 }

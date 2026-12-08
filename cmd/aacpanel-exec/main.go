@@ -791,6 +791,21 @@ func (a audited) Move(ctx context.Context, req action.Request) (string, string, 
 	return detail, session, ownership, err
 }
 
+func (a audited) RecoverOpen(ctx context.Context, req action.Request) (string, string, *action.OwnerTransfer, error) {
+	opener, ok := a.next.(action.RecoveryOpener)
+	if !ok {
+		detail, session, err := a.Open(ctx, req)
+		return detail, session, nil, err
+	}
+	var ownership *action.OwnerTransfer
+	detail, session, err := a.audit(req, func() (string, string, error) {
+		detail, session, passed, err := opener.RecoverOpen(ctx, req)
+		ownership = passed
+		return detail, session, err
+	})
+	return detail, session, ownership, err
+}
+
 // CodexModels asks the wrapped executor for the models codex offers.
 func (a audited) CodexModels(ctx context.Context, contour, account string) ([]action.CodexModel, error) {
 	asker, ok := a.next.(action.CodexModelsAsker)

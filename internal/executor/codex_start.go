@@ -48,16 +48,16 @@ var (
 // thread in a terminal and holds it there, the first message as its prompt;
 // naming writes the thread to disk for codex to resume. A daemon thread
 // takes the first free name after the project's session.
-func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexParams, warns []string) (string, string, error) {
+func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexParams, warns []string, replaceConv string) (string, string, string, string, error) {
 	if err := served(schema.AgentCodex); err != nil {
-		return "", "", err
+		return "", "", "", "", err
 	}
-	owner, err := e.openingSession(p.OpenedBy)
+	owner, recoverFrom, err := e.openOwner(p.OpenedBy, replaceConv)
 	if err != nil {
-		return "", "", err
+		return "", "", "", "", err
 	}
-	detail, name, _, _, _, err := e.openCodex(ctx, p, c, warns, owner, false)
-	return detail, name, err
+	detail, name, conv, _, _, err := e.openCodex(ctx, p, c, warns, owner, false)
+	return detail, name, conv, recoverFrom, err
 }
 
 func resolveCodexHome(p project) (registry.CodexHome, error) {

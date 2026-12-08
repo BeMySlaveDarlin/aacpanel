@@ -100,39 +100,72 @@ func served(agent string) error {
 		"session of it; ./install.sh serves it again once it is chosen there", agent, registry.AgentsEnv)
 }
 
+// RecoverOpen opens a replacement session for an absent conversation after an
+// interrupted restart and passes the replaced conversation's ownership forward.
+func (e *Executor) RecoverOpen(ctx context.Context, req action.Request) (string, string, *action.OwnerTransfer, error) {
+	if req.Kind != action.SessionOpen {
+		return "", "", nil, fmt.Errorf("RecoverOpen handles only %s, not %s", action.SessionOpen, req.Kind)
+	}
+	return e.sessionOpenTransfer(ctx, req)
+}
+
 func (e *Executor) sessionOpen(ctx context.Context, req action.Request) (string, string, error) {
+	detail, session, _, err := e.sessionOpenTransfer(ctx, req)
+	return detail, session, err
+}
+
+func (e *Executor) sessionOpenTransfer(ctx context.Context, req action.Request) (string, string, *action.OwnerTransfer, error) {
 	e.projectMoves.Lock()
 	defer e.projectMoves.Unlock()
 	p, err := chooseProject(req.Target, req.Project)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	if err := historymove.Pending(registry.ConfigDirs(), p.Path); err != nil {
-		return "", "", err
+		return "", "", nil, err
+	}
+
+	pass := func(recoverFrom, detail, name, conv string) (string, string, *action.OwnerTransfer, error) {
+		if recoverFrom == "" || conv == "" || conv == recoverFrom {
+			return detail, name, nil, nil
+		}
+		ownership, passErr := stream.PassOwners(recoverFrom, stream.SessionOwner{Name: name, Conversation: conv})
+		if passErr != nil {
+			detail += "; the sessions it had opened stay with its previous conversation: " + passErr.Error()
+		}
+		return detail, name, ownership, nil
 	}
 
 	if c, warns := launcher.ParseCodex(p.Launch); c.Agent == schema.AgentCodex {
-		return e.codexOpen(ctx, p, c, warns)
+		detail, name, conv, recoverFrom, err := e.codexOpen(ctx, p, c, warns, req.Conversation)
+		if err != nil {
+			return detail, name, nil, err
+		}
+		return pass(recoverFrom, detail, name, conv)
 	}
 	if a, warns := launcher.ParseAgy(p.Launch); a.Agent == schema.AgentAgy {
-		return e.agyOpen(ctx, p, a, warns)
+		detail, rep, recoverFrom, err := e.agyOpen(ctx, p, a, warns, req.Conversation)
+		if err != nil {
+			return detail, rep.Session, nil, err
+		}
+		return pass(recoverFrom, detail, rep.Session, rep.Conversation)
 	}
 	if err := served(schema.AgentClaude); err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	if p.Codex != nil {
-		return "", "", fmt.Errorf("Codex launch options need agent codex")
+		return "", "", nil, fmt.Errorf("Codex launch options need agent codex")
 	}
-	owner, err := e.openingSession(p.OpenedBy)
-	if err == nil && p.OpenedBy == "" {
-		owner, err = e.recoveredOpening(req.Conversation)
-	}
+	owner, recoverFrom, err := e.openOwner(p.OpenedBy, req.Conversation)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 
 	detail, rep, err := e.openClaude(ctx, p, owner, sessionintent.First)
-	return detail, rep.Session, err
+	if err != nil {
+		return detail, rep.Session, nil, err
+	}
+	return pass(recoverFrom, detail, rep.Session, rep.Conversation)
 }
 
 func (e *Executor) openClaude(ctx context.Context, p project, owner stream.SessionOwner, intentKey string) (string, launcher.Report, error) {

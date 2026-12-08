@@ -604,6 +604,8 @@ func (s *Server) run(ctx context.Context, req Request) (detail, session string, 
 		if req.Kind == SessionReset && ownership != nil && ownership.Name != "" && ownership.Name != req.Target {
 			session = ownership.Name
 		}
+	} else if ro, ok := s.exec.(RecoveryOpener); ok && req.Kind == SessionOpen && req.Conversation != "" {
+		detail, session, ownership, err = ro.RecoverOpen(ctx, req)
 	} else if opener, ok := s.exec.(Opener); ok && (req.Kind == SessionOpen || req.Kind == SessionResume && (req.Agent == ResumeCodex || req.Agent == ResumeAgy)) {
 		detail, session, err = opener.Open(ctx, req)
 	} else {
