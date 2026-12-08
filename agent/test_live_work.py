@@ -153,6 +153,46 @@ class TheRepositoryOfALiveSession(unittest.TestCase):
         self.assertNotIn("checkout", got[repo], "the repository itself is not a worktree of itself")
         self.assertNotIn("checkout", got[plain])
 
+    def test_every_agent_session_carries_its_git_branch(self):
+        repo = os.path.join(self.dir.name, "Acme", "shop")
+        self.mk("Acme", "shop", ".git")
+        with open(os.path.join(repo, ".git", "HEAD"), "w", encoding="utf-8") as f:
+            f.write("ref: refs/heads/main\n")
+        wt_codex = self.worktree(os.path.join("Acme", "shop"), "codex-detached")
+        with open(os.path.join(repo, ".git", "worktrees", "codex-detached", "HEAD"), "w", encoding="utf-8") as f:
+            f.write("0bc0427c1234567890abcdef1234567890abcdef\n")
+        wt_agy = self.worktree(os.path.join("Acme", "shop"), "shop-wt")
+        with open(os.path.join(repo, ".git", "worktrees", "shop-wt", "HEAD"), "w", encoding="utf-8") as f:
+            f.write("ref: refs/heads/feat/shop-wt\n")
+        plain = self.mk("Acme", "notes")
+
+        claude_rows = {"sessions": [
+            {"session": "shop", "sessionId": "abcd1234-0000-4000-8000-000000000001", "cwd": repo},
+            {"session": "notes", "sessionId": "abcd1234-0000-4000-8000-000000000002", "cwd": plain},
+        ]}
+        codex_rows = [{"session": "codex-1", "sessionId": "abcd1234-0000-4000-8000-000000000003",
+                       "cwd": wt_codex, "agent": "codex"}]
+        agy_rows = [{"session": "shop-wt", "sessionId": "abcd1234-0000-4000-8000-000000000004",
+                     "cwd": wt_agy, "agent": "agy"}]
+        for name, value in (("sessions", lambda: claude_rows),
+                            ("codex_sessions", lambda held_by=None: list(codex_rows)),
+                            ("agy_sessions", lambda held_by=None: list(agy_rows)),
+                            ("session_profiles", dict), ("session_births", dict),
+                            ("live_session_waits", dict), ("live_session_status", dict),
+                            ("live_session_status_at", dict)):
+            holder = live.ctx if name in ("sessions", "codex_sessions", "agy_sessions") else live
+            self.addCleanup(setattr, holder, name, getattr(holder, name))
+            setattr(holder, name, value)
+
+        got = {s["session"]: s for s in live.sessions()["sessions"]}
+        self.assertEqual(got["shop"].get("branch"), "main")
+        self.assertNotIn("checkout", got["shop"])
+        self.assertEqual(got["codex-1"].get("branch"), "0bc0427")
+        self.assertEqual(got["codex-1"].get("checkout"), repo)
+        self.assertEqual(got["shop-wt"].get("branch"), "feat/shop-wt")
+        self.assertEqual(got["shop-wt"].get("checkout"), repo)
+        self.assertNotIn("branch", got["notes"])
+
 
 class TheMainSessionOfTheHost(unittest.TestCase):
     """One session of the home directory is the host's main one.

@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
+import { Icon } from "../../ui/icons.js";
 import { plural } from "../../format.js";
 import { pauseEnd } from "../sessions/pause.js";
 import { alarmsOf, backgroundOf, stateOf as cardState, timeOf } from "../sessions/state.js";
@@ -63,6 +64,47 @@ export function exact(n) {
 // machine mostly live under one home, and the rest is what tells them apart.
 export function shortPath(cwd) {
     return String(cwd || "").replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, "~");
+}
+
+// whereOf describes where a session works from its snapshot row: the full
+// directory, whether it runs in a git worktree (its directory differs from the
+// main checkout), the worktree's name and the active git branch or short SHA.
+export function whereOf(row, fallback = "") {
+    const cwd = (row && row.cwd) || fallback || "";
+    const checkout = (row && row.checkout) || "";
+    const worktree = Boolean(checkout && cwd && checkout !== cwd);
+    const trimmed = cwd.replace(/\/+$/, "");
+    const worktreeName = worktree ? (trimmed.split("/").pop() || trimmed) : "";
+    const branch = (row && row.branch) || "";
+    return { cwd, checkout, worktree, worktreeName, branch };
+}
+
+// HeadWhere renders where the session works under the phone header: worktree
+// mark, name and branch on a line of their own when present, with the shortened
+// path right beneath so it stays readable on touchscreens without hover.
+export function HeadWhere({ live, cwd }) {
+    const where = whereOf(live, cwd);
+    const path = where.cwd;
+    if (!path && !where.worktree && !where.branch) return null;
+    return html`
+        ${(where.worktree || where.branch) && html`
+            <div class="chatgit">
+                ${where.worktree && html`
+                    <span class="wtchip">
+                        <span class="wtmark" title=${`Worktree of ${shortPath(where.checkout)}`}>worktree</span>
+                        <span class="wtname" title=${where.worktreeName}>${where.worktreeName}</span>
+                    </span>
+                `}
+                ${where.branch && html`
+                    <span class="gitbranch" title=${where.branch}>
+                        <span class="gitbranchico" aria-hidden="true">${Icon.branch()}</span>
+                        <span class="gitbranchname">${where.branch}</span>
+                    </span>
+                `}
+            </div>
+        `}
+        ${path && html`<span class="chatpath" title=${path}><bdi>${shortPath(path)}</bdi></span>`}
+    `;
 }
 
 // The tone of the head's dot by the tone of the session's state.

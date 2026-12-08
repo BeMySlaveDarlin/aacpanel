@@ -3,6 +3,7 @@
 
 import os
 import re
+import stat
 import time
 
 import contours
@@ -101,6 +102,111 @@ def checkout_of(cwd):
     while d != os.path.dirname(d):
         if os.path.lexists(os.path.join(d, ".git")):
             return worktree_of(d)
+        d = os.path.dirname(d)
+    return ""
+
+
+# Cached .git file targets and HEAD parses, keyed by path and invalidated when
+# the file's mtime, inode or size changes: the collector polls every few seconds
+# and must not spawn git or re-read unchanged files on every tick.
+_GITDIR_CACHE = {}
+_HEAD_CACHE = {}
+_BRANCH_CACHE_LIMIT = 256
+_SHA_RE = re.compile(r"[0-9a-fA-F]{7,64}")
+
+
+def _parse_head(line):
+    """Returns the branch name or short commit SHA from the first line of HEAD."""
+    if line.startswith("ref:"):
+        ref = line[len("ref:"):].strip()
+        if ref.startswith("refs/heads/"):
+            return ref[len("refs/heads/"):]
+        return ref
+    if _SHA_RE.fullmatch(line):
+        return line[:7].lower()
+    return ""
+
+
+def _read_gitdir(root, dotgit, st):
+    """Resolves a worktree .git file to its git directory, cached by stat."""
+    stamp = (st.st_mtime_ns, st.st_ino, st.st_size)
+    cached = _GITDIR_CACHE.get(dotgit)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    try:
+        with open(dotgit, encoding="utf-8") as f:
+            line = f.readline().strip()
+    except (OSError, UnicodeDecodeError):
+        _GITDIR_CACHE.pop(dotgit, None)
+        return ""
+    gitdir = ""
+    if line.startswith("gitdir:"):
+        raw = line[len("gitdir:"):].strip()
+        if raw:
+            gitdir = os.path.normpath(os.path.join(root, raw))
+    if dotgit not in _GITDIR_CACHE and len(_GITDIR_CACHE) >= _BRANCH_CACHE_LIMIT:
+        _GITDIR_CACHE.clear()
+    _GITDIR_CACHE[dotgit] = (stamp, gitdir)
+    return gitdir
+
+
+def _read_head(head):
+    """Returns the branch or short SHA from a HEAD file, cached by stat, or None when absent."""
+    try:
+        st = os.stat(head)
+    except FileNotFoundError:
+        _HEAD_CACHE.pop(head, None)
+        return None
+    except OSError:
+        _HEAD_CACHE.pop(head, None)
+        return ""
+    stamp = (st.st_mtime_ns, st.st_ino, st.st_size)
+    cached = _HEAD_CACHE.get(head)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    try:
+        with open(head, encoding="utf-8") as f:
+            line = f.readline().strip()
+    except (OSError, UnicodeDecodeError):
+        _HEAD_CACHE.pop(head, None)
+        return ""
+    branch = _parse_head(line)
+    if head not in _HEAD_CACHE and len(_HEAD_CACHE) >= _BRANCH_CACHE_LIMIT:
+        _HEAD_CACHE.clear()
+    _HEAD_CACHE[head] = (stamp, branch)
+    return branch
+
+
+def branch_of(cwd):
+    """Returns the active git branch or short SHA for cwd, or "" outside git.
+
+    Reads git metadata directly (.git -> gitdir for a worktree -> HEAD) with an
+    mtime-keyed cache so snapshot collection never spawns git. A .git directory
+    with no HEAD in it is not treated as a repository and the climb continues.
+    """
+    if not cwd or not os.path.isabs(cwd):
+        return ""
+    d = os.path.normpath(cwd)
+    while d != os.path.dirname(d):
+        dotgit = os.path.join(d, ".git")
+        try:
+            st = os.stat(dotgit)
+        except FileNotFoundError:
+            d = os.path.dirname(d)
+            continue
+        except OSError:
+            return ""
+        if stat.S_ISDIR(st.st_mode):
+            branch = _read_head(os.path.join(dotgit, "HEAD"))
+            if branch is not None:
+                return branch
+        elif stat.S_ISREG(st.st_mode):
+            gitdir = _read_gitdir(d, dotgit, st)
+            if not gitdir:
+                return ""
+            return _read_head(os.path.join(gitdir, "HEAD")) or ""
+        else:
+            return ""
         d = os.path.dirname(d)
     return ""
 

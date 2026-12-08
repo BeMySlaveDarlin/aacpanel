@@ -67,6 +67,7 @@ ARG_KEYS_BY_TOOL = {
     "PushNotification": ("message",),
     "SendFeedback": ("title",),
     "StructuredOutput": ("summary",),
+    "EnterWorktree": ("name", "path"),
 }
 
 # The calls that change a file. What a command changes is known to nobody but

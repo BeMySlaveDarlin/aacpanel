@@ -837,7 +837,7 @@
 
     .dkwhosub {
         display: flex;
-        align-items: baseline;
+        align-items: center;
         gap: .35rem;
         min-width: 0;
         padding-left: .9rem;
@@ -849,6 +849,10 @@
     .dkwhosub > * { flex: none; }
 
     .dkwhosub .dkheadpath { flex: 1 1 0; min-width: 0; font-size: var(--t-xs); }
+
+    .dkwhosub .wtchip { flex: 0 1 auto; max-width: 20rem; font-size: var(--t-xs); }
+
+    .dkwhosub .gitbranch { flex: 0 1 auto; max-width: 18rem; font-size: var(--t-xs); }
 
     .dkwhosub .dkword, .dkwhosub .dkpct, .dkwhosub .agentword { font-size: var(--t-xs); }
 
