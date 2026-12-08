@@ -12,7 +12,7 @@ from .cards import (BRIEF_TOOL, NOTIFY_TOOL, SECRET_TOOL, REQUEST_TOOL, request_
 from .harness import (AGENT_STOPPED, classify, coordinator_letter, interrupted,
                       service, strip_panel_note, unwrap_pasted)
 from .mail import LETTER_TOOL, panel_message, peer_name, peer_pid, sent_claim, undelivered
-from .notices import hook_call, system_notice
+from .notices import hook_call, system_notice, worktree_note
 from .limits import MAX_NOTE, MAX_TEXT, cut
 from .queue import delivered, withdrawn
 from .tools import edited_path, tool_arg, tool_kind, tool_label
@@ -375,6 +375,11 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
                         settled.append(mark)
                     if permits and use in permits:
                         allowed.append(permit_row(permits[use], call))
+                    if call is not None and call.get("worktree") and not b.get("is_error"):
+                        note = worktree_note(call["worktree"], record.get("toolUseResult"),
+                                             sesstate.result_text(b), call.get("subject") or "", at, pos)
+                        if note:
+                            links.append(note)
                     if asks is not None and use in asks:
                         card = ask_round(asks.pop(use), record.get("toolUseResult"), use, at, pos)
                         if card:
@@ -592,8 +597,13 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
             elif block.get("type") == "tool_use":
                 name = block.get("name") or "?"
                 if calls is not None:
-                    calls[block.get("id") or ""] = {"tool": tool_label(name, block.get("input")),
-                                                    "subject": tool_arg(block.get("input"), name)}
+                    use = block.get("id") or ""
+                    calls[use] = {"tool": tool_label(name, block.get("input")),
+                                  "subject": tool_arg(block.get("input"), name)}
+                    if name == "EnterWorktree":
+                        calls[use]["worktree"] = "enter"
+                    elif name == "ExitWorktree":
+                        calls[use]["worktree"] = "exit"
                 # An alarm comes back through the queue in its own words, and
                 # the queue draws it as an alarm rather than as the person.
                 if name in ("ScheduleWakeup", "CronCreate") and pending is not None:

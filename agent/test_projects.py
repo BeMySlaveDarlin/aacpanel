@@ -3,6 +3,7 @@ import os
 import shutil
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -212,6 +213,116 @@ class Scan(unittest.TestCase):
         self.assertEqual(snap["roots"], [self.root])
         self.assertEqual(snap["depth"], projects.DEPTH)
         self.assertEqual(snap["dirs"], [])
+
+
+class BranchOf(unittest.TestCase):
+    """Reading the active git branch directly from .git and HEAD without spawning git."""
+
+    def setUp(self):
+        self.tmp = test_barrier.tmp_path(prefix="branch-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        projects._GITDIR_CACHE.clear()
+        projects._HEAD_CACHE.clear()
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def test_regular_repo_and_nested_directory(self):
+        repo = os.path.join(self.tmp, "shop")
+        self.write(os.path.join(repo, ".git", "HEAD"), "ref: refs/heads/feat/worktree-head\n")
+        nested = os.path.join(repo, "web", "src")
+        os.makedirs(nested)
+        # A .git directory with no HEAD is not a repository; the climb continues.
+        fake_sub = os.path.join(nested, "sub")
+        os.makedirs(os.path.join(fake_sub, ".git"))
+
+        self.assertEqual(projects.branch_of(repo), "feat/worktree-head")
+        self.assertEqual(projects.branch_of(nested), "feat/worktree-head")
+        self.assertEqual(projects.branch_of(fake_sub), "feat/worktree-head")
+
+    def test_worktree_with_absolute_and_relative_gitdir(self):
+        repo = os.path.join(self.tmp, "shop")
+        self.write(os.path.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
+
+        admin_abs = os.path.join(repo, ".git", "worktrees", "wt-abs")
+        self.write(os.path.join(admin_abs, "commondir"), "../..\n")
+        self.write(os.path.join(admin_abs, "HEAD"), "ref: refs/heads/fix/abs\n")
+        wt_abs = os.path.join(self.tmp, "worktrees", "wt-abs")
+        self.write(os.path.join(wt_abs, ".git"), f"gitdir: {admin_abs}\n")
+        wt_nested = os.path.join(wt_abs, "pkg", "api")
+        os.makedirs(wt_nested)
+
+        admin_rel = os.path.join(repo, ".git", "worktrees", "wt-rel")
+        self.write(os.path.join(admin_rel, "commondir"), "../..\n")
+        self.write(os.path.join(admin_rel, "HEAD"), "ref: refs/heads/fix/rel\n")
+        wt_rel = os.path.join(self.tmp, "wt-rel")
+        self.write(os.path.join(wt_rel, ".git"), "gitdir: ../shop/.git/worktrees/wt-rel\n")
+
+        # A broken worktree inside a repository must not fall back to the parent repo's branch.
+        broken = os.path.join(repo, ".claude", "worktrees", "broken")
+        self.write(os.path.join(broken, ".git"), "gitdir: /nowhere/.git/worktrees/broken\n")
+
+        self.assertEqual(projects.branch_of(wt_abs), "fix/abs")
+        self.assertEqual(projects.branch_of(wt_nested), "fix/abs")
+        self.assertEqual(projects.branch_of(wt_rel), "fix/rel")
+        self.assertEqual(projects.branch_of(broken), "")
+
+    def test_detached_head_returns_short_sha(self):
+        repo = os.path.join(self.tmp, "detached")
+        self.write(os.path.join(repo, ".git", "HEAD"),
+                   "0BC0427C1234567890ABCDEF1234567890ABCDEF\n")
+        admin = os.path.join(repo, ".git", "worktrees", "wt")
+        self.write(os.path.join(admin, "HEAD"), "deadbeef1234567890abcdef1234567890abcdef\n")
+        wt = os.path.join(self.tmp, "wt")
+        self.write(os.path.join(wt, ".git"), f"gitdir: {admin}\n")
+
+        self.assertEqual(projects.branch_of(repo), "0bc0427")
+        self.assertEqual(projects.branch_of(wt), "deadbee")
+
+    def test_non_git_and_invalid_paths_return_empty(self):
+        plain = os.path.join(self.tmp, "notes")
+        os.makedirs(plain)
+        bad = os.path.join(self.tmp, "corrupt")
+        self.write(os.path.join(bad, ".git", "HEAD"), "not-a-branch\n")
+
+        self.assertEqual(projects.branch_of(plain), "")
+        self.assertEqual(projects.branch_of(bad), "")
+        self.assertEqual(projects.branch_of("relative/path"), "")
+        self.assertEqual(projects.branch_of(""), "")
+
+    def test_cache_reuses_unchanged_files_and_invalidates_on_mtime_change(self):
+        repo = os.path.join(self.tmp, "cached")
+        admin = os.path.join(repo, ".git", "worktrees", "wt")
+        head = self.write(os.path.join(admin, "HEAD"), "ref: refs/heads/first\n")
+        wt = os.path.join(self.tmp, "wt-cached")
+        dotgit = self.write(os.path.join(wt, ".git"), f"gitdir: {admin}\n")
+
+        opened = []
+        real_open = open
+
+        def spy(path, mode="r", *args, **kwargs):
+            if "r" in mode:
+                opened.append(os.path.normpath(str(path)))
+            return real_open(path, mode, *args, **kwargs)
+
+        with mock.patch("builtins.open", side_effect=spy):
+            self.assertEqual(projects.branch_of(wt), "first")
+            self.assertEqual(projects.branch_of(wt), "first")
+            self.assertEqual(opened.count(head), 1, "HEAD was re-read even though its stat did not change")
+            self.assertEqual(opened.count(dotgit), 1, ".git was re-read even though its stat did not change")
+
+            st = os.stat(head)
+            self.write(head, "ref: refs/heads/second\n")
+            os.utime(head, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+            self.assertEqual(projects.branch_of(wt), "second")
+            self.assertEqual(opened.count(head), 2, "HEAD was not re-read after mtime changed")
+            self.assertEqual(opened.count(dotgit), 1, ".git was needlessly re-read when only HEAD changed")
+
+        os.remove(head)
+        self.assertEqual(projects.branch_of(wt), "")
 
 
 if __name__ == "__main__":

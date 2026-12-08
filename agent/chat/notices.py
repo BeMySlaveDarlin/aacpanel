@@ -6,7 +6,10 @@ transcript keeps them as records nobody wrote. A blocking error of a hook is
 not among them: claude hands it back as a prompt, and the feed shows that as
 a letter from the hook.
 """
-from .limits import MAX_TEXT, cut
+import os
+import re
+
+from .limits import MAX_NOTE, MAX_TEXT, cut
 from .tools import one_line
 
 # What claude writes when the model turned a message down and says no more.
@@ -78,3 +81,58 @@ def hook_call(block, at, pos):
     who, text, _ = said
     return [{"role": "tool", "name": who, "kind": "hook", "arg": one_line(text),
              "at": at, "use": "", "pos": pos, "index": 0}]
+
+
+_HOME_RE = re.compile(r"^/(?:home|Users)/[^/]+(?=/|$)")
+_ENTER_TEXT_RE = re.compile(r'Entered worktree at [“"]([^”"]+)[”"](?: on branch [“"]([^”"]+)[”"])?')
+_EXIT_TEXT_RE = re.compile(r'Session is now back in [“"]([^”"]+)[”"]')
+
+
+def _short_dir(path):
+    return _HOME_RE.sub("~", path.rstrip("/") or "/")
+
+
+def worktree_note(action, result, text, subject, at, pos):
+    """Returns a single-line feed note for a completed EnterWorktree or ExitWorktree call.
+
+    Built from the tool call's result rather than worktree-state or relocated
+    records, which claude writes repeatedly without timestamps as checkpoints.
+    """
+    data = result if isinstance(result, dict) else {}
+    if action == "enter":
+        path = data.get("worktreePath") if isinstance(data.get("worktreePath"), str) else ""
+        branch = data.get("worktreeBranch") if isinstance(data.get("worktreeBranch"), str) else ""
+        name = data.get("worktreeName") if isinstance(data.get("worktreeName"), str) else ""
+        if not path and not name:
+            found = _ENTER_TEXT_RE.search(text or "")
+            if found:
+                path = found.group(1) or ""
+                branch = branch or (found.group(2) or "")
+        if not name:
+            raw = (path or subject or "").strip().rstrip("/")
+            name = os.path.basename(raw) if raw else ""
+        branch = branch.strip()
+        if name and branch:
+            said = f"entered worktree {name} on branch {branch}"
+        elif name:
+            said = f"entered worktree {name}"
+        elif branch:
+            said = f"entered worktree on branch {branch}"
+        else:
+            said = "entered worktree"
+    elif action == "exit":
+        dest = ""
+        for key in ("restoredCwd", "originalCwd"):
+            val = data.get(key)
+            if isinstance(val, str) and val.strip():
+                dest = val.strip()
+                break
+        if not dest:
+            found = _EXIT_TEXT_RE.search(text or "")
+            if found:
+                dest = (found.group(1) or "").strip()
+        said = f"exited worktree to {_short_dir(dest)}" if dest else "exited worktree"
+    else:
+        return None
+    body, trimmed = cut(said, MAX_NOTE)
+    return {"role": "note", "text": body + "…" if trimmed else body, "at": at, "pos": pos}

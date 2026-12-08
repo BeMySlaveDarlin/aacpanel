@@ -6,10 +6,11 @@
 // next; the tools never shrink.
 
 import { html } from "../../html.js";
+import { Icon } from "../../ui/icons.js";
 import { ContextBar } from "../../ui/bar.js";
 import { fill, share } from "../../format.js";
 import { useAsOf } from "../../ui/asof.js";
-import { modelTitle, shortPath, stateOf } from "./head.js";
+import { modelTitle, shortPath, stateOf, whereOf } from "./head.js";
 import { HeadName } from "./headname.js";
 import { AGY_NOTE, CODEX_NOTE, agentKey, agentName, isAgy, isCodex } from "../../agent.js";
 import { outsideNote } from "../sessions/kin.js";
@@ -20,6 +21,7 @@ import { outsideNote } from "../sessions/kin.js";
 export function DeskHead({ name, live, archive, pct, spent, move, tools, exec, taken, limits, yours = false }) {
     const state = stateOf(live, useAsOf(), move, limits);
     const cwd = ((live || archive || {}).cwd) || "";
+    const where = whereOf(live, cwd);
     return html`
         <div class="dkhead">
             <div class="dkheadtop">
@@ -45,6 +47,20 @@ export function DeskHead({ name, live, archive, pct, spent, move, tools, exec, t
                         `}
                         ${spent && html`
                             <span class="dkword dkspent">${spent}</span>
+                            <span class="dkheadsep">·</span>
+                        `}
+                        ${where.worktree && html`
+                            <span class="wtchip">
+                                <span class="wtmark" title=${`Worktree of ${shortPath(where.checkout)}`}>worktree</span>
+                                <span class="wtname" title=${where.cwd}>${where.worktreeName}</span>
+                            </span>
+                            <span class="dkheadsep">·</span>
+                        `}
+                        ${where.branch && html`
+                            <span class="gitbranch" title=${where.branch}>
+                                <span class="gitbranchico" aria-hidden="true">${Icon.branch()}</span>
+                                <span class="gitbranchname">${where.branch}</span>
+                            </span>
                             <span class="dkheadsep">·</span>
                         `}
                         <span class="dkheadpath" title=${cwd || undefined}>

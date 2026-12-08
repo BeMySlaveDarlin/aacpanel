@@ -99,13 +99,73 @@
    is laid out right to left around a path kept left to right. */
 .chatwhere {
     display: flex;
+    flex-direction: column;
+    gap: .14rem;
     min-width: 0;
     line-height: 1.2;
     font-size: var(--t-xs);
     color: var(--ink-faint);
 }
+.chatgit {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .12rem .45rem;
+    min-width: 0;
+}
+.wtchip {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+}
+.wtmark {
+    flex: none;
+    padding: 0 .32rem;
+    border-radius: var(--r-small);
+    border: var(--hair) solid var(--line);
+    background: var(--plate-bg);
+    color: var(--ink-dim);
+    font-size: var(--t-xs);
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.wtname {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-family: var(--mono);
+    color: var(--ink-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.gitbranch {
+    display: inline-flex;
+    align-items: center;
+    gap: .2rem;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    font-family: var(--mono);
+    color: var(--ink-dim);
+    overflow: hidden;
+}
+.gitbranchico {
+    flex: none;
+    display: inline-flex;
+    color: var(--ink-faint);
+}
+.gitbranchico svg { width: 1em; height: 1em; }
+.gitbranchname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .chatpath {
-    flex: 1 1 0;
+    display: block;
     min-width: 0;
     direction: rtl;
     text-align: left;

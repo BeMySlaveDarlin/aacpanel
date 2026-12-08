@@ -169,5 +169,118 @@ class Runs(unittest.TestCase):
         self.assertIsNone(spots.call(self.path, pos, 1))
 
 
+class WorktreeMarkers(unittest.TestCase):
+    """Entering and leaving a git worktree mark the Claude feed without losing the tool calls."""
+
+    def setUp(self):
+        chat.tail.PIECES.forget()
+        self.root = test_barrier.tmp_path(prefix="chat-worktree-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.path = os.path.join(self.root, "55555555-5555-4555-8555-555555555555.jsonl")
+
+    def feed(self, *records):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write("".join(line(r) for r in records))
+        return chat.feed(self.path)["items"]
+
+    def tool_use(self, use, name, data):
+        return {"type": "assistant", "timestamp": AT, "cwd": CWD,
+                "message": {"content": [{"type": "tool_use", "id": use, "name": name, "input": data}]}}
+
+    def tool_res(self, use, content, result_meta=None, is_error=False):
+        block = {"type": "tool_result", "tool_use_id": use, "content": content}
+        if is_error:
+            block["is_error"] = True
+        rec = {"type": "user", "timestamp": AT, "cwd": CWD, "message": {"content": [block]}}
+        if result_meta is not None:
+            rec["toolUseResult"] = result_meta
+        return rec
+
+    def test_enter_and_exit_worktree_emit_feed_notes_and_keep_calls_on_timeline(self):
+        items = self.feed(
+            self.tool_use("u_enter", "EnterWorktree", {"path": ".claude/worktrees/shop-ops"}),
+            self.tool_res(
+                "u_enter",
+                "Entered worktree at “/srv/proj/worktrees/shop-ops” on branch “fix/ops-timeout”.",
+                {"worktreePath": "/srv/proj/worktrees/shop-ops", "worktreeBranch": "fix/ops-timeout"},
+            ),
+            call("u_bash", "git status"),
+            result("u_bash"),
+            self.tool_use("u_exit", "ExitWorktree", {"action": "keep"}),
+            self.tool_res(
+                "u_exit",
+                "Exited worktree. Session is now back in “/home/u/Projects/shop”.",
+                {"action": "keep", "originalCwd": "/home/u/Projects/shop",
+                 "restoredCwd": "/home/u/Projects/shop",
+                 "worktreePath": "/srv/proj/worktrees/shop-ops",
+                 "worktreeBranch": "fix/ops-timeout"},
+            ),
+            call("u_after", "git status"),
+            result("u_after"),
+        )
+        notes = [i["text"] for i in items if i["role"] == "note"]
+        self.assertEqual(notes, [
+            "entered worktree shop-ops on branch fix/ops-timeout",
+            "exited worktree to ~/Projects/shop",
+        ])
+        tool_groups = [i for i in items if i["role"] == "tools"]
+        names = [c["name"] for g in tool_groups for c in g["calls"]]
+        self.assertEqual(names, ["EnterWorktree", "Bash", "ExitWorktree", "Bash"],
+                         "worktree calls must remain on the timeline")
+        self.assertEqual(len({g["run"] for g in tool_groups}), 3,
+                         "worktree entry and exit notes separate runs before, inside and after the worktree")
+        for g in tool_groups:
+            for c in g["calls"]:
+                self.assertNotIn("open", c)
+                self.assertNotIn("failed", c)
+        # Opening the EnterWorktree call on the timeline still resolves its details.
+        enter_call = tool_groups[0]["calls"][0]
+        detail = spots.call(self.path, enter_call["pos"], enter_call["index"])
+        self.assertEqual(detail["tool"], "EnterWorktree")
+        self.assertIn("shop-ops", detail["args"])
+        self.assertIn("fix/ops-timeout", detail["result"])
+
+    def test_enter_without_branch_and_text_fallbacks(self):
+        items = self.feed(
+            self.tool_use("u1", "EnterWorktree", {"name": "solo"}),
+            self.tool_res("u1", "Entered worktree at “/srv/proj/.claude/worktrees/solo”.",
+                          {"worktreePath": "/srv/proj/.claude/worktrees/solo"}),
+            self.tool_use("u2", "EnterWorktree", {"name": "alpha"}),
+            self.tool_res("u2", "Entered worktree at “/srv/proj/.claude/worktrees/alpha” on branch “feat/alpha”."),
+            self.tool_use("u3", "ExitWorktree", {"action": "remove"}),
+            self.tool_res("u3", "Exited worktree. Session is now back in “/srv/proj/shop”."),
+        )
+        notes = [i["text"] for i in items if i["role"] == "note"]
+        self.assertEqual(notes, [
+            "entered worktree solo",
+            "entered worktree alpha on branch feat/alpha",
+            "exited worktree to /srv/proj/shop",
+        ])
+        enter_args = [c["arg"] for g in items if g["role"] == "tools"
+                      for c in g["calls"] if c["name"] == "EnterWorktree"]
+        self.assertEqual(enter_args, ["solo", "alpha"])
+
+    def test_failed_worktree_call_emits_no_note_and_marks_call_failed(self):
+        items = self.feed(
+            self.tool_use("u_fail", "EnterWorktree", {"path": "/elsewhere/wt"}),
+            self.tool_res("u_fail", "Cannot enter worktree: unmanaged path",
+                          "Error: Cannot enter worktree", is_error=True),
+        )
+        self.assertEqual([i for i in items if i["role"] == "note"], [])
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0]["calls"][0].get("failed"))
+
+    def test_worktree_state_and_relocated_checkpoints_emit_no_notes(self):
+        items = self.feed(
+            {"type": "relocated", "sessionId": "s1", "relocatedCwd": "/srv/proj/.claude/worktrees/wt"},
+            {"type": "worktree-state", "sessionId": "s1",
+             "worktreeSession": {"worktreeName": "wt", "worktreeBranch": "fix/x",
+                                 "worktreePath": "/srv/proj/.claude/worktrees/wt", "originalCwd": "/srv/proj"}},
+            {"type": "relocated", "sessionId": "s1", "relocatedCwd": "/srv/proj"},
+            {"type": "worktree-state", "sessionId": "s1", "worktreeSession": None},
+        )
+        self.assertEqual(items, [])
+
+
 if __name__ == "__main__":
     unittest.main()

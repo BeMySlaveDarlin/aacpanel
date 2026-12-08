@@ -53,7 +53,7 @@ import { knows, whyNot } from "../../exec.js";
 import { ANSWER_LAG_MS, answered, hidesAsk, lagging, recall, remember, settle } from "./answered.js";
 import { useAction } from "../../actions/gate.js";
 import { QuoteTip, useSelectionQuote } from "./quotetip.js";
-import { modelTitle, shortPath, stateOf } from "./head.js";
+import { HeadWhere, modelTitle, stateOf } from "./head.js";
 import { HeadName } from "./headname.js";
 import { takenNames } from "./rename.js";
 import { SessionButton } from "./sessionbutton.js";
@@ -711,7 +711,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
                 </div>
                 ${here && html`
                     <div class="chatwhere">
-                        <span class="chatpath" title=${here}><bdi>${shortPath(here)}</bdi></span>
+                        <${HeadWhere} live=${live} cwd=${here} />
                     </div>
                 `}
             </div>

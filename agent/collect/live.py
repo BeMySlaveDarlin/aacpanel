@@ -517,9 +517,13 @@ def _collect_sessions():
         for key in ("nextAlarm", "pauseAlarm"):
             if alarms.get(key):
                 s[key] = alarms[key]
-        checkout = projects.checkout_of(s.get("cwd") or "")
+        cwd = s.get("cwd") or ""
+        checkout = projects.checkout_of(cwd)
         if checkout:
             s["checkout"] = checkout
+        branch = projects.branch_of(cwd)
+        if branch:
+            s["branch"] = branch
     opened.set_live(data.get("sessions", []))
     alive = {s.get("sessionId") for s in data.get("sessions", []) if s.get("sessionId")}
     asked.BOOK.sweep(alive, holding)

@@ -203,3 +203,64 @@ func TestTheWideScreenKeepsTheWorkUnderTheComposer(t *testing.T) {
 		t.Errorf("the wide conversation lost its tools or usage in the model strip: %+v", got)
 	}
 }
+
+type worktreeHeadShot struct {
+	Mark        string `json:"mark"`
+	MarkTitle   string `json:"markTitle"`
+	Name        string `json:"name"`
+	NameTitle   string `json:"nameTitle"`
+	Branch      string `json:"branch"`
+	BranchTitle string `json:"branchTitle"`
+	Path        string `json:"path"`
+	PathTitle   string `json:"pathTitle"`
+	Desk        bool   `json:"desk"`
+}
+
+func TestConversationHeaderShowsWorktreeAndBranchAndFeedMarks(t *testing.T) {
+	for _, screen := range []struct {
+		name string
+		run  func(*testing.T, string, any)
+	}{{"phone", runFixture}, {"desk", runWideFixture}} {
+		t.Run(screen.name, func(t *testing.T) {
+			var seen struct {
+				Worktree struct {
+					WT         worktreeHeadShot `json:"wt"`
+					Main       worktreeHeadShot `json:"main"`
+					Plain      worktreeHeadShot `json:"plain"`
+					Notes      []string         `json:"notes"`
+					DeskCalls  []string         `json:"deskCalls"`
+					RailBadges []string         `json:"railBadges"`
+				} `json:"worktree"`
+			}
+			screen.run(t, "chathead.html", &seen)
+			got := seen.Worktree
+			if got.WT.Mark != "worktree" || !strings.Contains(got.WT.MarkTitle, "~/Projects/Acme/shop") {
+				t.Errorf("worktree header lost its mark or checkout tip: %+v", got.WT)
+			}
+			if got.WT.Name != "shop-ops" || got.WT.Branch != "fix/ops-timeout" || got.WT.BranchTitle != "fix/ops-timeout" {
+				t.Errorf("worktree header lost its name or branch: %+v", got.WT)
+			}
+			if got.WT.Path != "~/Projects/Acme/worktrees/shop-ops" || got.WT.PathTitle != "/home/owner/Projects/Acme/worktrees/shop-ops" {
+				t.Errorf("worktree header lost the full path: %+v", got.WT)
+			}
+			if got.Main.Mark != "" || got.Main.Name != "" || got.Main.Branch != "main" || got.Main.Path != "~/Projects/Acme/shop" {
+				t.Errorf("main checkout header should show branch and path without worktree mark: %+v", got.Main)
+			}
+			if got.Plain.Mark != "" || got.Plain.Branch != "" || got.Plain.Path != "~/notes" {
+				t.Errorf("non-git header should show path alone: %+v", got.Plain)
+			}
+			wantNotes := "entered worktree shop-ops on branch fix/ops-timeout|exited worktree to ~/Projects/Acme/shop"
+			if strings.Join(got.Notes, "|") != wantNotes {
+				t.Errorf("worktree feed notes = %v, want %q", got.Notes, wantNotes)
+			}
+			if screen.name == "desk" {
+				joined := strings.Join(got.DeskCalls, "|")
+				if !strings.Contains(joined, "EnterWorktree") || !strings.Contains(joined, "ExitWorktree") {
+					t.Errorf("desktop timeline lost the worktree calls: %v", got.DeskCalls)
+				}
+			} else if len(got.RailBadges) < 2 {
+				t.Errorf("phone timeline lost the worktree call badges: %v", got.RailBadges)
+			}
+		})
+	}
+}

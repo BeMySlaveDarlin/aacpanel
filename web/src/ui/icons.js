@@ -162,4 +162,6 @@ export const Icon = {
     compact: () => html`<svg ...${stroke}><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5" /></svg>`,
     // A session stopped by the limit of its subscription.
     limit: () => html`<svg ...${stroke}><circle cx="12" cy="12" r="8" /><path d="m6.6 17.4 10.8-10.8" /></svg>`,
+    // A git branch: a stem that forks to a second head.
+    branch: () => html`<svg ...${stroke}><circle cx="6.5" cy="6" r="2.3" /><circle cx="6.5" cy="18" r="2.3" /><circle cx="17.5" cy="8.5" r="2.3" /><path d="M6.5 8.3v7.4M17.5 10.8v2.2a5 5 0 0 1-5 5H8.8" /></svg>`,
 };
