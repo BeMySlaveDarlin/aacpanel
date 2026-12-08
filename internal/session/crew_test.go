@@ -141,6 +141,9 @@ func TestCrewStatusFindsAGeminiChildRecordedUnderItsSessionID(t *testing.T) {
 	if failed || !strings.HasPrefix(said, "gem-helper | agy | personal | working") {
 		t.Fatalf("the gemini child is not seen at work:\n%s", said)
 	}
+	if strings.Contains(said, "closed child") {
+		t.Fatalf("a live converted child left a closed-child ghost:\n%s", said)
+	}
 }
 
 func TestCrewStatusHandlesNoChildrenAndRefusesAnUnknownCaller(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -2083,3 +2084,249 @@ func TestSupersededMarkerScopedToProcessAndCodex(t *testing.T) {
 }
 
 const pPathPlaceholder = "/tmp"
+
+func TestConvertChildOpeningRecordCheckChildAndReports(t *testing.T) {
+	const (
+		childClaude1 = "11111111-1111-4111-8111-111111111001"
+		childAgy     = "22222222-2222-4222-8222-222222222002"
+		childClaude2 = "33333333-3333-4333-8333-333333333003"
+		strangerSID  = "44444444-4444-4444-8444-444444444004"
+	)
+
+	srv, e, p := onCodexContour(t)
+	claudeCfg := p.ConfigDir
+	stateDir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateDir)
+	agyHome := filepath.Join(t.TempDir(), "acme")
+	if err := os.MkdirAll(agyHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(registry.AgyHomesEnv, agyHome)
+
+	// Live parent "lead" on Claude stream (streamSID), live stranger, and Claude child "probe".
+	parentHolder := onTheStream(t, false)
+	t.Setenv(sessionsEnv, "")
+	procFS(t,
+		fakeProc{
+			pid: 5001, comm: "claude", ppid: 1, cwd: p.Path, start: "5555",
+			args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "lead", "--session-id", streamSID},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+		},
+		fakeProc{
+			pid: 5002, comm: "claude", ppid: 1, cwd: p.Path, start: "6666",
+			args: []string{"claude", "-n", "probe", "--session-id", childClaude1},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg, "AACP_PARENT=lead"},
+		},
+		fakeProc{
+			pid: 5003, comm: "claude", ppid: 1, cwd: p.Path, start: "7777",
+			args: []string{"claude", "-n", "stranger", "--session-id", strangerSID},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+		},
+	)
+	proc := procDir()
+	sessDir := filepath.Join(claudeCfg, "sessions")
+	sessionFilesIn(t, sessDir,
+		fakeSession{pid: 5001, name: "lead", start: "5555", sid: streamSID, cwd: p.Path},
+		fakeSession{pid: 5002, name: "probe", start: "6666", sid: childClaude1, cwd: p.Path},
+		fakeSession{pid: 5003, name: "stranger", start: "7777", sid: strangerSID, cwd: p.Path},
+	)
+	withSignals(t, e, map[int]bool{5002: true, 7201: true}, map[int]int{5002: 1, 7201: 1})
+	prevSend := e.sendSignal
+	e.sendSignal = func(pid int, sig syscall.Signal) error {
+		err := prevSend(pid, sig)
+		if (pid == 5002 || pid == 7201) && err != nil {
+			_ = os.RemoveAll(filepath.Join(proc, strconv.Itoa(pid)))
+			_ = os.Remove(filepath.Join(sessDir, strconv.Itoa(pid)+".json"))
+		}
+		return err
+	}
+
+	if err := stream.KeepOpened("process-5002-6666", stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "lead", Conversation: streamSID},
+		Session:      "probe",
+		SessionID:    childClaude1,
+		Agent:        schema.AgentClaude,
+		Profile:      "acme",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	if got, err := e.CheckChild(ctx, "probe", streamSID); err != nil || got != childClaude1 {
+		t.Fatalf("CheckChild before convert = (%q, %v), want %s", got, err, childClaude1)
+	}
+	if _, err := e.CheckChild(ctx, "probe", strangerSID); err == nil || !strings.Contains(err.Error(), "not opened") {
+		t.Fatalf("stranger CheckChild before convert = %v, want refusal", err)
+	}
+
+	ownedByLead := func(t *testing.T) []stream.OpenedSession {
+		t.Helper()
+		rows, err := stream.OpenedSessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []stream.OpenedSession
+		for _, r := range rows {
+			if r.Conversation == streamSID {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+
+	// 1. Convert Claude child "probe" -> Gemini.
+	agyLog := fakeLauncher(t, launcher.Report{Session: "probe", Conversation: childAgy, Agent: 7101, Transport: launcher.TransportStream})
+	_, newName, _, err := e.Convert(ctx, action.Request{
+		ID: "child-conv-1", Kind: action.SessionConvert, Target: "probe", Conversation: childClaude1,
+		Project: &action.Project{
+			Path: p.Path, Session: "probe", Contour: "acme", Parent: "lead",
+			Launch: json.RawMessage(`{"agent":"agy","intent":"Continue from handoff"}`),
+		},
+	})
+	if err != nil || newName != "probe" {
+		t.Fatalf("Claude->Gemini child convert = (%q, %v)", newName, err)
+	}
+	agySpec := readLauncherSpec(t, agyLog)
+	if agySpec.Agy == nil || agySpec.Agy.Owner == nil || agySpec.Agy.Owner.Conversation != streamSID {
+		t.Fatalf("agy launcher spec did not carry opening owner: %+v", agySpec.Agy)
+	}
+	// Replace fake Claude child with live fake Gemini holder for childAgy.
+	agyHolder := addFakeAgyHolder(t, proc, agyHome, p.Path, childAgy, "probe", 7101)
+	agyHolder.mu.Lock()
+	agyHolder.state.Summary.Parent = "lead"
+	agyHolder.mu.Unlock()
+	agyHolder.writeSummary()
+
+	records := ownedByLead(t)
+	if len(records) != 1 || records[0].Key != childAgy || records[0].SessionID != childAgy || records[0].Agent != schema.AgentAgy {
+		t.Fatalf("after Claude->Gemini, OpenedSessions for lead = %+v, want single record for %s", records, childAgy)
+	}
+	if got, err := e.CheckChild(ctx, "probe", streamSID); err != nil || got != childAgy {
+		t.Fatalf("CheckChild after Claude->Gemini = (%q, %v), want %s", got, err, childAgy)
+	}
+	if _, err := e.CheckChild(ctx, "probe", strangerSID); err == nil || !strings.Contains(err.Error(), "not opened") {
+		t.Fatalf("stranger CheckChild after Claude->Gemini = %v", err)
+	}
+	if _, err := e.Execute(ctx, action.Request{
+		ID: "letter-agy", Kind: action.SessionLetter, Target: "probe", From: streamSID, Text: "follow up on Gemini",
+	}); err != nil {
+		t.Fatalf("parent letter to converted Gemini child: %v", err)
+	}
+	if last := agyHolder.lastReq(); last.Op != agy.OpLetter || !strings.Contains(last.Text, "Your parent session lead, which opened you") {
+		t.Fatalf("Gemini child letter did not get parent framing: %+v", last)
+	}
+	if _, err := e.helperReportLetter(ctx, action.Request{
+		ID: "rep-agy", Kind: action.SessionLetter, Target: "lead", Conversation: streamSID,
+		Report: &action.HelperReport{Thread: childAgy, Parent: streamSID}, Text: "Gemini child report",
+	}); err != nil {
+		t.Fatalf("helperReportLetter for converted Gemini child: %v", err)
+	}
+	if asked := parentHolder.asked(); len(asked) != 1 || !strings.Contains(asked[0].Text, "Gemini child report") {
+		t.Fatalf("parent did not receive converted Gemini child report: %+v", asked)
+	}
+
+	// 2. Convert Gemini child "probe" -> Codex.
+	_, codexName, _, err := e.Convert(ctx, action.Request{
+		ID: "child-conv-2", Kind: action.SessionConvert, Target: "probe", Conversation: childAgy,
+		Project: &action.Project{
+			Path: p.Path, Session: "probe", ConfigDir: claudeCfg, Parent: "lead",
+			Launch: json.RawMessage(`{"agent":"codex","intent":"Continue from Gemini handoff"}`),
+		},
+	})
+	if err != nil || !strings.HasPrefix(codexName, "codex-") {
+		t.Fatalf("Gemini->Codex child convert = (%q, %v)", codexName, err)
+	}
+	th := e.codex.Find("probe")
+	if len(th) != 1 {
+		t.Fatalf("converted Codex child not found by title probe: %+v", th)
+	}
+	codexID := th[0].ID
+
+	records = ownedByLead(t)
+	if len(records) != 1 || records[0].Key != codexID || records[0].SessionID != codexID || records[0].Agent != schema.AgentCodex {
+		t.Fatalf("after Gemini->Codex, OpenedSessions for lead = %+v, want single record for %s", records, codexID)
+	}
+	if got, err := e.CheckChild(ctx, "probe", streamSID); err != nil || got != codexID {
+		t.Fatalf("CheckChild(probe) after Gemini->Codex = (%q, %v), want %s", got, err, codexID)
+	}
+	if _, err := e.CheckChild(ctx, "probe", strangerSID); err == nil || !strings.Contains(err.Error(), "not opened") {
+		t.Fatalf("stranger CheckChild after Gemini->Codex = %v", err)
+	}
+	// Complete the initial handoff turn on Codex and verify its live report reaches the parent.
+	srv.Item(codexID, "turn-1", map[string]any{"type": "agentMessage", "id": "m1", "text": "live codex turn report"})
+	srv.Complete(codexID, "completed", "")
+	waitFor(t, "live codex report delivered to parent", func() bool { return len(parentHolder.asked()) >= 2 })
+	if asked := parentHolder.asked(); !strings.Contains(asked[1].Text, "live codex turn report") {
+		t.Fatalf("live codex report missing text: %+v", asked[1])
+	}
+	waitFor(t, "codex thread idle after handoff turn", func() bool {
+		raw, err := os.ReadFile(stream.StatePath(codexID))
+		if err != nil {
+			return false
+		}
+		var st stream.Summary
+		return json.Unmarshal(raw, &st) == nil && !st.Busy
+	})
+	if _, err := e.Execute(ctx, action.Request{
+		ID: "letter-cx", Kind: action.SessionLetter, Target: "probe", From: streamSID, Text: "follow up on Codex",
+	}); err != nil {
+		t.Fatalf("parent letter to converted Codex child: %v", err)
+	}
+	turns := srv.Calls("turn/start")
+	if len(turns) < 2 || !strings.Contains(string(turns[len(turns)-1]), "Your parent session lead, which opened you") {
+		t.Fatalf("Codex child letter did not get parent framing: %s", turns)
+	}
+	if _, err := e.helperReportLetter(ctx, action.Request{
+		ID: "rep-cx", Kind: action.SessionLetter, Target: "lead", Conversation: streamSID,
+		Report: &action.HelperReport{Thread: codexID, Parent: streamSID}, Text: "Codex child report",
+	}); err != nil {
+		t.Fatalf("helperReportLetter for converted Codex child: %v", err)
+	}
+	if asked := parentHolder.asked(); len(asked) != 3 || !strings.Contains(asked[2].Text, "Codex child report") {
+		t.Fatalf("parent did not receive converted Codex child report: %+v", asked)
+	}
+
+	// 3. Convert Codex child "probe" -> Claude.
+	fakeLauncher(t, launcher.Report{Session: "probe", Conversation: childClaude2, Agent: 7201, Transport: launcher.TransportStream})
+	writeFakeProcStat(t, proc, 7201, "claude", "99999")
+	if err := os.WriteFile(filepath.Join(proc, "7201", "cmdline"),
+		[]byte(strings.Join([]string{"claude", "-n", "probe", "--session-id", childClaude2}, "\x00")+"\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proc, "7201", "environ"), []byte("CLAUDE_CONFIG_DIR="+claudeCfg+"\x00AACP_PARENT=lead\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(p.Path, filepath.Join(proc, "7201", "cwd")); err != nil {
+		t.Fatal(err)
+	}
+	sessionFilesIn(t, sessDir,
+		fakeSession{pid: 5001, name: "lead", start: "5555", sid: streamSID, cwd: p.Path},
+		fakeSession{pid: 5003, name: "stranger", start: "7777", sid: strangerSID, cwd: p.Path},
+		fakeSession{pid: 7201, name: "probe", start: "99999", sid: childClaude2, cwd: p.Path},
+	)
+	_, claudeName, _, err := e.Convert(ctx, action.Request{
+		ID: "child-conv-3", Kind: action.SessionConvert, Target: codexName, Conversation: codexID,
+		Project: &action.Project{
+			Path: p.Path, Session: "probe", ConfigDir: claudeCfg, Parent: "lead",
+			Launch: json.RawMessage(`{"agent":"claude","intent":"Continue from Codex handoff"}`),
+		},
+	})
+	if err != nil || claudeName != "probe" {
+		t.Fatalf("Codex->Claude child convert = (%q, %v)", claudeName, err)
+	}
+
+	records = ownedByLead(t)
+	if len(records) != 1 || records[0].Key != "process-7201-99999" || records[0].SessionID != childClaude2 || records[0].Agent != schema.AgentClaude {
+		t.Fatalf("after Codex->Claude, OpenedSessions for lead = %+v, want single record for process-7201-99999", records)
+	}
+	if got, err := e.CheckChild(ctx, "probe", streamSID); err != nil || got != childClaude2 {
+		t.Fatalf("CheckChild(probe) after Codex->Claude = (%q, %v), want %s", got, err, childClaude2)
+	}
+	if _, err := e.CheckChild(ctx, "probe", strangerSID); err == nil || !strings.Contains(err.Error(), "not opened") {
+		t.Fatalf("stranger CheckChild after Codex->Claude = %v", err)
+	}
+	// Parent can close the final replacement by the same name.
+	if _, err := e.Execute(ctx, action.Request{ID: "close-final", Kind: action.SessionClose, Target: "probe", Caller: streamSID}); err != nil {
+		t.Fatalf("parent close of converted Claude child: %v", err)
+	}
+}

@@ -145,6 +145,9 @@ type AgySpec struct {
 	// toolset.AllowedFor; nil means enabled.
 	PanelTools *bool  `json:"panelTools,omitempty"`
 	Intent     string `json:"intent,omitempty"`
+	// Owner is the opening parent of a helper so the holder can record ownership
+	// before starting an opening intent turn.
+	Owner *stream.SessionOwner `json:"owner,omitempty"`
 	// Load uses session/load instead of session/resume when Spec.Resume is set.
 	Load bool `json:"load,omitempty"`
 }
@@ -386,13 +389,15 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 		warns = append(warns, toolsWarn)
 	}
 
+	savedAgy := *a
+	savedAgy.Owner = nil
 	launched, err := json.Marshal(Spec{
 		Dir:       spec.Dir,
 		Session:   name,
 		Launch:    spec.Launch,
 		ConfigDir: a.Home,
 		Parent:    spec.Parent,
-		Agy:       a,
+		Agy:       &savedAgy,
 	})
 	if err != nil {
 		return Report{}, err
@@ -420,6 +425,7 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 		Mode:         a.Mode,
 		Intent:       openingMessage(spec.IntentKey, intent),
 		Parent:       spec.Parent,
+		Owner:        a.Owner,
 		PanelTools:   a.PanelTools,
 		MCPServers:   mcpServers,
 		AllowedTools: allowedTools,

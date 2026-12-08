@@ -173,6 +173,20 @@ func Run(ctx context.Context, spec Spec) error {
 
 	go h.serve(ln)
 
+	// Record helper ownership before signalling readiness or starting an
+	// opening intent turn so a fast or failed first turn never misses its report.
+	if h.spec.Owner != nil && h.spec.Owner.Conversation != "" {
+		if err := stream.KeepOpened(sid, stream.OpenedSession{
+			SessionOwner: *h.spec.Owner,
+			Session:      h.spec.Name,
+			SessionID:    sid,
+			Agent:        Agent,
+			Profile:      h.spec.Contour,
+		}); err != nil {
+			h.logf("opening record was not saved before first turn: %v", err)
+		}
+	}
+
 	writeReady(spec.ReadyPath, Ready{
 		SessionID: sid,
 		PID:       h.cmd.Process.Pid,

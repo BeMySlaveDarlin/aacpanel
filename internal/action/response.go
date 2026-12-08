@@ -63,8 +63,9 @@ type Response struct {
 	// Session names the session a New or a resume of codex brought up, where
 	// the executor knows it: a codex thread is named by its id, which nobody
 	// knows before.
-	Session   string         `json:"session,omitempty"`
-	Ownership *OwnerTransfer `json:"ownership,omitempty"`
+	Session      string         `json:"session,omitempty"`
+	Conversation string         `json:"conversation,omitempty"`
+	Ownership    *OwnerTransfer `json:"ownership,omitempty"`
 
 	Kinds []Kind `json:"kinds,omitempty"`
 

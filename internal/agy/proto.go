@@ -154,6 +154,9 @@ type Spec struct {
 	// Intent is the opening prompt sent after handshake and configuration.
 	Intent string `json:"intent,omitempty"`
 	Parent string `json:"parent,omitempty"`
+	// Owner records the session that opened this helper so the holder writes
+	// its opening record before starting any initial intent turn.
+	Owner *stream.SessionOwner `json:"owner,omitempty"`
 	// PanelTools controls whether panel MCP tools are enabled; nil means on.
 	PanelTools *bool `json:"panelTools,omitempty"`
 	// MCPServers are passed to session/new and session/resume as a fallback

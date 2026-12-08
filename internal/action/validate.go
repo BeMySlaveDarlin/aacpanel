@@ -98,8 +98,8 @@ func (r Request) Validate() error {
 	if r.Move != nil && r.Kind != ProjectMove {
 		return badRequest("only a project move carries a move specification")
 	}
-	if r.Caller != "" && ((r.Kind != SessionClose && r.Kind != SessionAnswer && r.Kind != SessionLetter) || !safeUUID(r.Caller)) {
-		return badRequest("only a child close, answer or letter takes a caller conversation, which must be a uuid")
+	if r.Caller != "" && ((r.Ask != AskChild && r.Kind != SessionClose && r.Kind != SessionAnswer && r.Kind != SessionLetter) || !safeUUID(r.Caller)) {
+		return badRequest("only a child close, answer, letter or ownership check takes a caller conversation, which must be a uuid")
 	}
 	if r.Caller != "" && r.Kind == SessionLetter && r.From != r.Caller {
 		return badRequest("a parent reply must come from its caller conversation")
@@ -135,7 +135,7 @@ func (r Request) Validate() error {
 			}
 		case AskGuards:
 			return validateGuards(r)
-		case AskPermission, AskWindow, AskModels, AskMcp, AskStatus, AskCommands, AskSide, AskSetup, AskProcesses, AskIntent, AskQuestion, AskOpening, AskChecklist, AskChildren:
+		case AskPermission, AskWindow, AskModels, AskMcp, AskStatus, AskCommands, AskSide, AskSetup, AskProcesses, AskIntent, AskQuestion, AskOpening, AskChild, AskChecklist, AskChildren:
 			if r.Target == "" {
 				return badRequest("question %q without a session name", r.Ask)
 			}
@@ -156,6 +156,9 @@ func (r Request) Validate() error {
 			}
 			if r.Ask == AskOpening && !safeUUID(r.Conversation) {
 				return badRequest("an opening lookup needs its child's conversation")
+			}
+			if r.Ask == AskChild && (!safeUUID(r.Caller) || r.Conversation != "") {
+				return badRequest("a child ownership check needs its caller conversation and no other conversation")
 			}
 			if r.Ask == AskSide {
 				return validateSide(r)

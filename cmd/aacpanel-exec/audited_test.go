@@ -17,6 +17,7 @@ var askedOfTheExecutor = map[string]reflect.Type{
 	"Asker":               reflect.TypeFor[action.Asker](),
 	"Capable":             reflect.TypeFor[action.Capable](),
 	"ChecklistAsker":      reflect.TypeFor[action.ChecklistAsker](),
+	"ChildAsker":          reflect.TypeFor[action.ChildAsker](),
 	"ChildrenAsker":       reflect.TypeFor[action.ChildrenAsker](),
 	"CodexModelsAsker":    reflect.TypeFor[action.CodexModelsAsker](),
 	"CommandsAsker":       reflect.TypeFor[action.CommandsAsker](),
