@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -33,6 +32,8 @@ type convertSource struct {
 	agent     string
 	name      string
 	conv      string
+	pid       int
+	codexHome string
 	tmuxName  string
 	place     mcp.Place
 	parent    string
@@ -242,8 +243,14 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 	// Mark the outgoing conversation superseded immediately so name-addressed
 	// actions resolve to the live replacement throughout gentle close and after
 	// any close failure or executor restart.
-	if err := markSuperseded(src.conv); err != nil {
-		warns = append(warns, "the outgoing session could not be marked superseded: "+err.Error())
+	var markErr error
+	if src.isCodex {
+		markErr = markSupersededCodex(src.conv, src.codexHome)
+	} else {
+		markErr = markSupersededProcess(src.conv, src.pid)
+	}
+	if markErr != nil {
+		warns = append(warns, "the outgoing session could not be marked superseded: "+markErr.Error())
 	}
 
 	newPlace := mcp.Place{ConfigDir: newCfgDir, Dir: p.Path}
@@ -331,45 +338,102 @@ func deliverCodexIntent(ctx context.Context, link *codex.Link, threadID, text st
 			case <-timer.C:
 			}
 		}
+		// If the previous turn/start timed out on our side after the daemon
+		// started the turn, retrying would send the handoff twice.
+		hasTurn, checkErr := link.HasTurn(ctx, threadID)
+		if checkErr == nil && hasTurn {
+			return nil
+		}
+		if checkErr != nil {
+			err = checkErr
+			continue
+		}
 		_, err = link.Send(ctx, threadID, codex.Message{Text: text})
 		if err == nil {
 			return nil
 		}
 	}
+	if hasTurn, checkErr := link.HasTurn(ctx, threadID); checkErr == nil && hasTurn {
+		return nil
+	}
 	return err
 }
 
-func supersededPath(conv string) string {
-	if conv == "" || filepath.Base(conv) != conv || conv == "." || conv == ".." {
-		return ""
+func agyPID(sum agy.Summary) int {
+	if sum.PID > 0 {
+		return sum.PID
 	}
-	return filepath.Join(stream.Dir(), "superseded", conv)
+	return sum.Holder
 }
 
-func markSuperseded(conv string) error {
-	p := supersededPath(conv)
-	if p == "" {
+func markSupersededProcess(conv string, pid int) error {
+	if stream.SupersededPath(conv) == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
+	start, ok := procStart(pid)
+	if pid <= 0 || !ok {
+		return fmt.Errorf("session process %d is gone", pid)
 	}
-	return os.WriteFile(p, nil, 0o600)
+	return stream.WriteSuperseded(conv, stream.SupersededMark{PID: pid, Start: start})
+}
+
+func markSupersededCodex(conv, home string) error {
+	if stream.SupersededPath(conv) == "" {
+		return nil
+	}
+	if home == "" {
+		return fmt.Errorf("codex thread %s has no home", conv)
+	}
+	return stream.WriteSuperseded(conv, stream.SupersededMark{CodexHome: home})
 }
 
 func clearSuperseded(conv string) {
-	if p := supersededPath(conv); p != "" {
-		_ = os.Remove(p)
-	}
+	stream.ClearSuperseded(conv)
 }
 
-func isSuperseded(conv string) bool {
-	p := supersededPath(conv)
-	if p == "" {
+func isSupersededProcess(conv string, pid int) bool {
+	mark, exists, err := stream.ReadSuperseded(conv)
+	if !exists {
 		return false
 	}
-	_, err := os.Stat(p)
-	return err == nil
+	if err != nil || (mark.CodexHome == "" && (mark.PID <= 0 || mark.Start == "")) {
+		stream.ClearSuperseded(conv)
+		return false
+	}
+	if mark.CodexHome != "" {
+		return false
+	}
+	if pid <= 0 {
+		return false
+	}
+	if pid != mark.PID {
+		stream.ClearSuperseded(conv)
+		return false
+	}
+	start, ok := procStart(pid)
+	if !ok || start != mark.Start {
+		stream.ClearSuperseded(conv)
+		return false
+	}
+	return true
+}
+
+func isSupersededCodex(th codex.Thread) bool {
+	mark, exists, err := stream.ReadSuperseded(th.ID)
+	if !exists {
+		return false
+	}
+	if err != nil || (mark.CodexHome == "" && (mark.PID <= 0 || mark.Start == "")) {
+		stream.ClearSuperseded(th.ID)
+		return false
+	}
+	if mark.CodexHome == "" {
+		return false
+	}
+	if th.Link != nil && mark.CodexHome != th.Link.Home() {
+		return false
+	}
+	return true
 }
 
 // stopByConversation handles every SessionClose and SessionKill that names a
@@ -385,7 +449,7 @@ func (e *Executor) stopByConversation(ctx context.Context, req action.Request) (
 				!slices.ContainsFunc(e.codex.Find(req.Target), func(t codex.Thread) bool { return t.ID == th.ID }) {
 				return "", fmt.Errorf("conversation %s runs in session %s, not %s", conv, th.Name, req.Target)
 			}
-			if req.Kind == action.SessionKill && !isSuperseded(th.ID) {
+			if req.Kind == action.SessionKill && !isSupersededCodex(th) {
 				return "", codexRefusal(th.Name)
 			}
 			if req.Sleeping {
@@ -471,7 +535,7 @@ func (e *Executor) stopLiveClaude(ctx context.Context, req action.Request, s liv
 		return "", err
 	}
 	if req.Kind == action.SessionKill {
-		if proc.Home && !isSuperseded(s.SessionID) {
+		if proc.Home && !isSupersededProcess(s.SessionID, s.PID) {
 			return "", fmt.Errorf(
 				"session %s runs in the home directory — it is the host's main session, and it is not closed from here",
 				proc.Session)
@@ -537,13 +601,14 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 		}
 		thread := *th
 		return convertSource{
-			agent:   schema.AgentCodex,
-			name:    thread.Name,
-			conv:    thread.ID,
-			place:   codexPlace(thread),
-			parent:  parent,
-			owner:   stream.OwnerOf(thread.ID),
-			isCodex: true,
+			agent:     schema.AgentCodex,
+			name:      thread.Name,
+			conv:      thread.ID,
+			codexHome: thread.Link.Home(),
+			place:     codexPlace(thread),
+			parent:    parent,
+			owner:     stream.OwnerOf(thread.ID),
+			isCodex:   true,
 			closeFunc: func(ctx context.Context) (string, error) {
 				return e.codexClose(ctx, thread)
 			},
@@ -569,6 +634,7 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 			agent:  schema.AgentAgy,
 			name:   held.Name,
 			conv:   held.SessionID,
+			pid:    agyPID(held),
 			place:  agyPlace(held),
 			parent: parent,
 			owner:  stream.OwnerOf(held.SessionID),
@@ -608,6 +674,7 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 			agent:    schema.AgentAgy,
 			name:     tmuxSess.Name,
 			conv:     conv,
+			pid:      tmuxSess.PID,
 			tmuxName: tmuxSess.Name,
 			place:    tmuxSess.place(),
 			parent:   parent,
@@ -651,6 +718,7 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 		agent:    schema.AgentClaude,
 		name:     s.Name,
 		conv:     s.SessionID,
+		pid:      s.PID,
 		tmuxName: tmuxName,
 		place:    place,
 		parent:   keptParent(proc.Agent, reqParent),

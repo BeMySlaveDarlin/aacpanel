@@ -26,11 +26,24 @@ func (s *Server) recoverRestarts(ctx context.Context, cycles []store.RestartCycl
 				(c.Finish == store.PrepareConvert && row.Title != "" && row.Title == c.Session) ||
 				(c.RecoveredSession != "" && row.Name == c.RecoveredSession)
 		}
-		// A conversion whose replacement is already live stays open until its
-		// old conversation actually leaves the host; retries escalate to kill.
+		// A conversion whose replacement is already live stays open across
+		// failed close/kill retries until the old conversation leaves or the
+		// attempt budget is spent.
 		if c.Finish == store.PrepareConvert && c.RecoveredSession != "" {
 			if !old {
 				return true, s.finishRestart(ctx, c, "converted session is gone")
+			}
+			if c.AttemptedAt != nil && (!at.After(*c.AttemptedAt) || now.Before(c.AttemptedAt.Add(convertCloseRetry))) {
+				continue
+			}
+			if c.Attempts >= restartAttempts {
+				reason := fmt.Sprintf("old session %s did not stop after %d attempts; replacement %s stays open",
+					c.Session, c.Attempts, c.RecoveredSession)
+				if err := s.finishRestart(ctx, c, reason); err != nil {
+					return true, err
+				}
+				s.journalCycleFailure(ctx, c, action.SessionConvert, reason)
+				return true, nil
 			}
 			continue
 		}
@@ -85,6 +98,31 @@ func (s *Server) finishRestart(ctx context.Context, c store.RestartCycle, reason
 	}
 	log.Printf("context restart of %s: %s", c.Session, reason)
 	return nil
+}
+
+// journalCycleFailure records a visible failure entry in the action journal
+// when a cycle gives up after spending its retry budget.
+func (s *Server) journalCycleFailure(ctx context.Context, c store.RestartCycle, kind action.Kind, message string) {
+	params := map[string]any{
+		"conversation": c.Conversation,
+		"automatic":    true,
+		"attempts":     c.Attempts,
+	}
+	if c.RecoveredSession != "" {
+		params["replacement"] = c.RecoveredSession
+	}
+	id, err := s.db.LogAttempt(ctx, store.Action{
+		Kind:       string(kind),
+		Target:     c.Session,
+		DeviceName: preparationOrigin(c),
+		Params:     params,
+	})
+	if err == nil {
+		err = s.db.LogResult(ctx, id, store.ActionOutcome{Result: store.ActionFailed, Error: message})
+	}
+	if err != nil {
+		log.Printf("%s journal: %v", preparationOrigin(c), err)
+	}
 }
 
 func (s *Server) reopenRestart(ctx context.Context, c *store.RestartCycle) error {

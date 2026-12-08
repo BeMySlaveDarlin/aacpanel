@@ -141,6 +141,35 @@ func TestPendingSaveReasonPG(t *testing.T) {
 		}
 	}
 
+	// Active convert cycles include their target agent from session_converts.
+	for i, target := range []string{"codex", "claude", "agy"} {
+		id := conv[:len(conv)-1] + string(rune('a'+i))
+		if err := s.BeginConvert(t.Context(), id, "worker", target, false, now); err != nil {
+			t.Fatal(err)
+		}
+		want := "convert to " + target
+		got, err = s.PendingSaveReason(t.Context(), id)
+		if err != nil || got != want {
+			t.Fatalf("active convert to %s: got %q, %v; want %q", target, got, err, want)
+		}
+	}
+
+	// A finished convert cycle no longer counts as a pending save request even
+	// if its session_converts row has not been pruned yet.
+	doneConv := conv[:len(conv)-1] + "f"
+	if err := s.BeginConvert(t.Context(), doneConv, "worker", "codex", false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepRestartCycle(t.Context(), RestartCycle{
+		Conversation: doneConv, Session: "worker", CommandAt: now, Manual: true, Finish: PrepareConvert, Done: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.PendingSaveReason(t.Context(), doneConv)
+	if err != nil || got != taskreg.ReasonOwn {
+		t.Fatalf("done convert cycle: got %q, %v; want %q", got, err, taskreg.ReasonOwn)
+	}
+
 	// A finished cycle no longer counts as a pending save request.
 	if err := s.KeepRestartCycle(t.Context(), RestartCycle{
 		Conversation: conv, Session: "worker", CommandAt: now, Manual: true, Finish: PrepareReset, Done: true,

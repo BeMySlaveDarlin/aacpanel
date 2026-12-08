@@ -75,7 +75,7 @@ func (l *Link) reportTurns(ctx context.Context) {
 			r := l.reports[0]
 			l.reports = l.reports[1:]
 			l.mu.Unlock()
-			wctx, cancel := context.WithTimeout(ctx, callWait)
+			wctx, cancel := context.WithTimeout(ctx, CallWait)
 			text, err := l.lastMessage(wctx, r.Thread, r.Turn)
 			if err != nil {
 				r.Error += fmt.Sprintf("; the last message could not be read: %v", err)

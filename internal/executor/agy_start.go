@@ -389,7 +389,7 @@ func (e *Executor) agyClose(ctx context.Context, sum agy.Summary, conversation s
 	// no parent caller) lets the current turn return the tool result before exit.
 	// A superseded source being closed from the panel passes its conversation only
 	// to disambiguate it from the replacement, so it must close right away.
-	afterTurn := conversation != "" && !sleeping && caller == "" && !isSuperseded(sum.SessionID)
+	afterTurn := conversation != "" && !sleeping && caller == "" && !isSupersededProcess(sum.SessionID, agyPID(sum))
 	if afterTurn {
 		if st, serr := agyState(ctx, sum); serr == nil && !st.Busy {
 			afterTurn = false

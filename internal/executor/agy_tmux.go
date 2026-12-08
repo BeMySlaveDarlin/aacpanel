@@ -266,10 +266,10 @@ func (e *Executor) agyTmuxSession(target string) (*agyTmux, error) {
 		}
 	}
 	if len(found)+len(held)+len(claude)+len(codexThreads) > 1 {
-		nonSupTmux := slices.DeleteFunc(slices.Clone(found), func(ts agyTmux) bool { return isSuperseded(ts.SessionID) })
-		nonSupAgy := slices.DeleteFunc(slices.Clone(held), func(s agy.Summary) bool { return isSuperseded(s.SessionID) })
-		nonSupClaude := slices.DeleteFunc(slices.Clone(claude), func(s liveSession) bool { return isSuperseded(s.SessionID) })
-		nonSupCodex := slices.DeleteFunc(slices.Clone(codexThreads), func(th codex.Thread) bool { return isSuperseded(th.ID) })
+		nonSupTmux := slices.DeleteFunc(slices.Clone(found), func(ts agyTmux) bool { return isSupersededProcess(ts.SessionID, ts.PID) })
+		nonSupAgy := slices.DeleteFunc(slices.Clone(held), func(s agy.Summary) bool { return isSupersededProcess(s.SessionID, agyPID(s)) })
+		nonSupClaude := slices.DeleteFunc(slices.Clone(claude), func(s liveSession) bool { return isSupersededProcess(s.SessionID, s.PID) })
+		nonSupCodex := slices.DeleteFunc(slices.Clone(codexThreads), func(th codex.Thread) bool { return isSupersededCodex(th) })
 		if len(nonSupTmux)+len(nonSupAgy)+len(nonSupClaude)+len(nonSupCodex) > 0 {
 			found, held, claude, codexThreads = nonSupTmux, nonSupAgy, nonSupClaude, nonSupCodex
 			if len(found) == 0 {

@@ -308,6 +308,7 @@ func (s *Server) stepConvert(ctx context.Context, c store.RestartCycle, conv sto
 	if c.RecoveredSession == "" && c.Attempts > 0 {
 		if rep := findLiveConvertReplacement(c, conv, row, sessions); rep != "" {
 			c.RecoveredSession = rep
+			c.Attempts = 1
 		}
 	}
 	step := nextConvert(c, conv, row, snapshotAt, now)

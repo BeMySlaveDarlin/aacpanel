@@ -44,13 +44,19 @@ func (s *Store) PendingSaveReason(ctx context.Context, conversation string) (rea
 	if err != nil {
 		return "", err
 	}
-	var finish string
-	err = pool.QueryRow(ctx, `SELECT finish FROM session_restarts WHERE conversation=$1 AND NOT done`, conversation).Scan(&finish)
+	var finish, targetAgent string
+	err = pool.QueryRow(ctx, `SELECT r.finish, COALESCE(c.target_agent, '')
+		FROM session_restarts r
+		LEFT JOIN session_converts c ON c.conversation = r.conversation
+		WHERE r.conversation=$1 AND NOT r.done`, conversation).Scan(&finish, &targetAgent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return taskreg.ReasonOwn, nil
 	}
 	if err != nil {
 		return "", err
+	}
+	if finish == PrepareConvert && strings.TrimSpace(targetAgent) != "" {
+		return "convert to " + strings.TrimSpace(targetAgent), nil
 	}
 	return SaveReason(finish), nil
 }

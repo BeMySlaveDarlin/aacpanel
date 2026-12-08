@@ -176,6 +176,9 @@ type Server struct {
 	onLoad []map[string]any
 	// stalls are the requests answered late, by method and thread, each once.
 	stalls map[string]time.Duration
+	// dropReply executes the next N requests of a method and withholds their
+	// RPC replies so callers time out after the side effect has landed.
+	dropReply map[string]int
 	// sandboxMode and sandboxTable are what config.toml says of the sandbox:
 	// see Sandbox.
 	sandboxMode  string
@@ -196,7 +199,8 @@ func New(t testing.TB) *Server {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	s := &Server{Home: home, threads: map[string]*thread{}, clients: map[*client]bool{}, refuse: map[string]bool{},
-		refuseTimes: map[string]int{}, ending: map[string]bool{}, stalls: map[string]time.Duration{}}
+		refuseTimes: map[string]int{}, ending: map[string]bool{}, stalls: map[string]time.Duration{},
+		dropReply: map[string]int{}}
 	s.Start(t)
 	t.Cleanup(s.Close)
 	return s
@@ -349,6 +353,35 @@ func (s *Server) McpOnLoad(servers ...map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onLoad = servers
+}
+
+// DropReplyOnce executes the next request of method (recording its state
+// change, such as a started turn) and withholds its reply so the client times
+// out after the call landed.
+func (s *Server) DropReplyOnce(method string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropReply[method]++
+}
+
+func (s *Server) takeDropReply(method string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dropReply[method] <= 0 {
+		return false
+	}
+	s.dropReply[method]--
+	return true
+}
+
+// Turns returns how many turns the daemon has recorded on thread id.
+func (s *Server) Turns(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t := s.threads[id]; t != nil {
+		return len(t.turns)
+	}
+	return 0
 }
 
 // StallOnce has the daemon answer the next request of the method about the
@@ -838,6 +871,9 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
 		}
 		answer := func() {
 			result, after, fail := s.serve(c, msg.Method, msg.Params)
+			if fail == "" && s.takeDropReply(msg.Method) {
+				return
+			}
 			reply := map[string]any{"id": msg.ID}
 			if fail != "" {
 				reply["error"] = map[string]any{"code": -32600, "message": fail}

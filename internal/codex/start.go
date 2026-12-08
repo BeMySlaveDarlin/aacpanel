@@ -328,6 +328,7 @@ func (l *Link) ResumeIn(ctx context.Context, threadID, cwd string) (string, erro
 	delete(l.closed, threadID)
 	l.mu.Unlock()
 	_ = os.Remove(l.closingPath(threadID))
+	stream.ClearSuperseded(threadID)
 	l.disown(threadID)
 	if err := os.Remove(stream.OpenedPath(threadID)); err != nil && !os.IsNotExist(err) {
 		return "", fmt.Errorf("the thread's opening session was not cleared: %w", err)
@@ -593,6 +594,7 @@ func (l *Link) Close(ctx context.Context, threadID string) (bool, error) {
 	l.keepOutbox(threadID)
 	l.mu.Unlock()
 	_ = os.Remove(l.closingPath(threadID))
+	stream.ClearSuperseded(threadID)
 	return turn != "", nil
 }
 

@@ -130,7 +130,7 @@ func findNamedSession(target string) (liveSession, error) {
 		return liveSession{}, err
 	}
 	if len(found) > 1 {
-		if kept := slices.DeleteFunc(slices.Clone(found), func(s liveSession) bool { return isSuperseded(s.SessionID) }); len(kept) > 0 {
+		if kept := slices.DeleteFunc(slices.Clone(found), func(s liveSession) bool { return isSupersededProcess(s.SessionID, s.PID) }); len(kept) > 0 {
 			found = kept
 		}
 	}

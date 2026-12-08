@@ -442,7 +442,7 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 // runCycleStep persists a cycle step before delivery, updates the cycle state
 // on success, and finishes the cycle once its attempt budget is spent. A
 // conversion whose replacement is already live stays open across failed close
-// or kill retries until the old conversation is gone. Starting a cap cycle uses
+// or kill retries up to its attempt budget. Starting a cap cycle uses
 // an atomic conditional insert so a concurrent manual preparation cannot be
 // overwritten without holding pauseMu in prepareSession.
 func (s *Server) runCycleStep(ctx context.Context, c store.RestartCycle, row restartSession, step restartStep, now time.Time, startingCap bool, label string, deliver func(context.Context, store.RestartCycle, restartStep) (string, error)) (bool, error) {
@@ -473,9 +473,21 @@ func (s *Server) runCycleStep(ctx context.Context, c store.RestartCycle, row res
 		log.Printf("%s of %s: %v", label, c.Session, err)
 		if c.Finish == store.PrepareConvert && recovered != "" && c.RecoveredSession == "" {
 			c.RecoveredSession = recovered
+			// Count the failed close/kill inside SessionConvert as attempt 1 of
+			// the close-retry budget even if opening the replacement took retries.
+			c.Attempts = 1
 			return true, s.db.KeepRestartCycle(ctx, c)
 		}
 		if retryingClose {
+			if c.Attempts >= restartAttempts {
+				reason := fmt.Sprintf("old session %s did not stop after %d attempts (%v); replacement %s stays open",
+					c.Session, c.Attempts, err, c.RecoveredSession)
+				if ferr := s.finishRestart(ctx, c, reason); ferr != nil {
+					return true, ferr
+				}
+				s.journalCycleFailure(ctx, c, action.SessionConvert, reason)
+				return true, nil
+			}
 			return true, nil
 		}
 		if replacing && c.Attempts >= restartAttempts {

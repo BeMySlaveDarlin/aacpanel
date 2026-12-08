@@ -20,7 +20,7 @@ import (
 func TestMain(m *testing.M) {
 	pollEvery = 20 * time.Millisecond
 	redialEvery = 50 * time.Millisecond
-	callWait = 3 * time.Second
+	CallWait = 3 * time.Second
 	os.Exit(m.Run())
 }
 

@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -15,6 +16,8 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
+	"aacpanel/internal/codex"
+	"aacpanel/internal/codex/codextest"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/launcher"
 	"aacpanel/internal/mcp"
@@ -1034,7 +1037,7 @@ func TestConvertCodexFirstMessageRetryAndRollback(t *testing.T) {
 		if got := role.Read(role.Dir(), codexPlace(th), newName); got == nil || got.Role != "Retry role" {
 			t.Errorf("role not carried after codex intent retry: %+v", got)
 		}
-		if isSuperseded(streamSID) {
+		if _, err := os.Stat(stream.SupersededPath(streamSID)); !os.IsNotExist(err) {
 			t.Errorf("superseded mark was not cleared after successful close")
 		}
 	})
@@ -1087,8 +1090,80 @@ func TestConvertCodexFirstMessageRetryAndRollback(t *testing.T) {
 		if got := checklist.Read(checklist.Dir(), oldPlace, "demo"); got == nil || len(got.Items) != 1 {
 			t.Errorf("old Claude checklist lost after codex intent failure: %+v", got)
 		}
-		if isSuperseded(streamSID) {
+		if _, err := os.Stat(stream.SupersededPath(streamSID)); !os.IsNotExist(err) {
 			t.Errorf("old session should not be marked superseded when open failed")
+		}
+	})
+
+	t.Run("timed out turn start that landed stops retrying with one turn", func(t *testing.T) {
+		prevWait := codex.CallWait
+		codex.CallWait = 120 * time.Millisecond
+		t.Cleanup(func() { codex.CallWait = prevWait })
+
+		srv, e, p := onCodexContour(t)
+		claudeCfg := p.ConfigDir
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+		f := onTheStream(t, false)
+		procFS(t, fakeProc{
+			pid: 5001, comm: "claude", ppid: 1, cwd: p.Path, start: "5555",
+			args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "demo", "--session-id", streamSID},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+		})
+		t.Setenv(sessionsEnv, "")
+		sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{pid: 5001, name: "demo", start: "5555", sid: streamSID, cwd: p.Path})
+		withSignals(t, e, map[int]bool{5001: true}, map[int]int{5001: 1})
+		oldPlace := mcp.Place{ConfigDir: claudeCfg, Dir: p.Path}
+		if _, err := role.Keep(role.Dir(), oldPlace, "demo", "Timeout role", "person", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		// Daemon starts and records the turn, but drops the RPC reply so our call times out.
+		srv.DropReplyOnce("turn/start")
+		detail, newName, _, err := e.Convert(context.Background(), action.Request{
+			ID: "cx-timeout-landed", Kind: action.SessionConvert, Target: "demo", Conversation: streamSID,
+			Project: &action.Project{
+				Path: p.Path, Session: "demo", ConfigDir: claudeCfg,
+				Launch: json.RawMessage(`{"agent":"codex","intent":` + convertJSON(t, handoffText) + `}`),
+			},
+		})
+		if err != nil {
+			t.Fatalf("expected landed timed-out turn/start to succeed without retrying, got %v", err)
+		}
+		if !strings.HasPrefix(newName, "codex-") || !strings.Contains(detail, "opening message:") {
+			t.Errorf("unexpected result: name=%q detail=%q", newName, detail)
+		}
+		if calls := srv.Calls("turn/start"); len(calls) != 1 {
+			t.Errorf("turn/start calls = %d, want 1", len(calls))
+		}
+		if calls := srv.Calls("turn/steer"); len(calls) != 0 {
+			t.Errorf("turn/steer calls = %d, want 0 (handoff sent twice)", len(calls))
+		}
+		th := e.codex.Find(newName)[0]
+		if turns := srv.Turns(th.ID); turns != 1 {
+			t.Errorf("daemon recorded %d turns on %s, want 1", turns, th.ID)
+		}
+		if len(srv.Calls("thread/turns/list")) == 0 {
+			t.Errorf("expected thread/turns/list check before retrying")
+		}
+		if asked := f.asked(); len(asked) != 1 || asked[0].Op != stream.OpClose {
+			t.Errorf("old Claude was not closed after landed turn: %+v", asked)
+		}
+		if got := role.Read(role.Dir(), codexPlace(th), newName); got == nil || got.Role != "Timeout role" {
+			t.Errorf("role not carried after landed turn: %+v", got)
+		}
+
+		// Even once the first turn has already completed (thread back to idle),
+		// deliverCodexIntent must detect the landed turn and not start a second turn.
+		srv.Set(th.ID, "idle")
+		if err := deliverCodexIntent(context.Background(), th.Link, th.ID, handoffText); err != nil {
+			t.Fatalf("deliverCodexIntent after completed first turn failed: %v", err)
+		}
+		if calls := srv.Calls("turn/start"); len(calls) != 1 {
+			t.Errorf("turn/start calls after completed first turn = %d, want 1", len(calls))
+		}
+		if turns := srv.Turns(th.ID); turns != 1 {
+			t.Errorf("daemon turns after completed first turn = %d, want 1", turns)
 		}
 	})
 }
@@ -1157,7 +1232,7 @@ func TestConvertCloseEscalationAndSupersededRouting(t *testing.T) {
 		if len(gotSigs) < 2 || gotSigs[0] != syscall.SIGTERM || gotSigs[len(gotSigs)-1] != syscall.SIGKILL {
 			t.Errorf("signals = %v, want SIGTERM then SIGKILL escalation", gotSigs)
 		}
-		if isSuperseded(streamSID) {
+		if _, err := os.Stat(stream.SupersededPath(streamSID)); !os.IsNotExist(err) {
 			t.Errorf("superseded mark should be cleared once escalated kill succeeds")
 		}
 	})
@@ -1221,7 +1296,7 @@ func TestConvertCloseEscalationAndSupersededRouting(t *testing.T) {
 		if err == nil || newName != "shop" {
 			t.Fatalf("expected failed close with live replacement shop, got name=%q err=%v", newName, err)
 		}
-		if !isSuperseded(streamSID) {
+		if !isSupersededProcess(streamSID, 5001) {
 			t.Fatalf("old Claude conversation should remain marked superseded")
 		}
 		repAgy := addFakeAgyHolder(t, proc, agyHome, dir, newAgySID, "shop", 7702)
@@ -1273,7 +1348,7 @@ func TestConvertCloseEscalationAndSupersededRouting(t *testing.T) {
 		if len(killedPIDs) != 1 || killedPIDs[0] != 5001 {
 			t.Errorf("killedPIDs = %v, want [5001]", killedPIDs)
 		}
-		if isSuperseded(streamSID) {
+		if _, err := os.Stat(stream.SupersededPath(streamSID)); !os.IsNotExist(err) {
 			t.Errorf("superseded mark should be cleared once old Claude is killed")
 		}
 		repAgy.mu.Lock()
@@ -1388,7 +1463,7 @@ func TestConvertCloseEscalationAndSupersededRouting(t *testing.T) {
 		if len(killed) != 2 {
 			t.Errorf("killed PIDs = %v, want child 4201 and holder %d", killed, holderPID)
 		}
-		if isSuperseded(testAgySID) {
+		if _, err := os.Stat(stream.SupersededPath(testAgySID)); !os.IsNotExist(err) {
 			t.Errorf("superseded mark should be cleared once old Gemini is killed")
 		}
 	})
@@ -1567,7 +1642,7 @@ func TestStopByConversationNeverFallsBackToName(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Stand a live Gemini replacement under the same name "demo" while Claude is frozen & superseded.
-		if err := markSuperseded(streamSID); err != nil {
+		if err := markSupersededProcess(streamSID, 5001); err != nil {
 			t.Fatal(err)
 		}
 		repAgy := addFakeAgyHolder(t, procDir(), t.TempDir(), "/opt/x", testAgySID, "demo", 7755)
@@ -1848,3 +1923,163 @@ func convertJSON(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+func TestSupersededMarkerScopedToProcessAndCodex(t *testing.T) {
+	t.Run("process marker matches P and clears on Q or reused PID", func(t *testing.T) {
+		t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+		proc := t.TempDir()
+		t.Setenv("AACP_PROC", proc)
+
+		writeFakeProcStat(t, proc, 5001, "claude", "5555")
+		writeFakeProcStat(t, proc, 6002, "claude", "9999")
+
+		if err := markSupersededProcess(streamSID, 5001); err != nil {
+			t.Fatalf("markSupersededProcess(P): %v", err)
+		}
+		if !isSupersededProcess(streamSID, 5001) {
+			t.Fatalf("process P should be superseded")
+		}
+		if _, err := os.Stat(stream.SupersededPath(streamSID)); err != nil {
+			t.Fatalf("marker should remain while live under P: %v", err)
+		}
+
+		// Same conversation live under a different process Q: not superseded and marker removed.
+		if isSupersededProcess(streamSID, 6002) {
+			t.Fatalf("process Q must not inherit superseded marker set for P")
+		}
+		if _, err := os.Stat(stream.SupersededPath(streamSID)); !os.IsNotExist(err) {
+			t.Fatalf("stale marker was not removed on PID mismatch: %v", err)
+		}
+
+		// Same PID reused with a different start time: not superseded and marker removed.
+		if err := markSupersededProcess(streamSID, 5001); err != nil {
+			t.Fatalf("markSupersededProcess(P) second time: %v", err)
+		}
+		writeFakeProcStat(t, proc, 5001, "claude", "8888")
+		if isSupersededProcess(streamSID, 5001) {
+			t.Fatalf("reused PID with new start time must not match P's marker")
+		}
+		if _, err := os.Stat(stream.SupersededPath(streamSID)); !os.IsNotExist(err) {
+			t.Fatalf("stale marker was not removed on start time mismatch: %v", err)
+		}
+	})
+
+	t.Run("stale marker neither strips home-session guard nor loses name tie for process Q", func(t *testing.T) {
+		home := t.TempDir()
+		rt, err := os.MkdirTemp("/tmp", "supex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt) })
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_RUNTIME_DIR", rt)
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		claudeCfg := filepath.Join(home, ".claude")
+
+		// Process P ran in $HOME and was marked superseded, then exited on its own.
+		procFS(t, fakeProc{
+			pid: 5001, comm: "claude", ppid: 1, cwd: home, start: "5555",
+			args: []string{"claude", "-n", "home", "--session-id", streamSID},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+		})
+		if err := markSupersededProcess(streamSID, 5001); err != nil {
+			t.Fatal(err)
+		}
+
+		// Same conversation resumed outside the panel under process Q in $HOME.
+		procFS(t, fakeProc{
+			pid: 6002, comm: "claude", ppid: 1, cwd: home, start: "9999",
+			args: []string{"claude", "-n", "home", "--resume", streamSID},
+			env:  []string{"CLAUDE_CONFIG_DIR=" + claudeCfg},
+		})
+		t.Setenv(sessionsEnv, filepath.Join(claudeCfg, "sessions"))
+		sessionFilesIn(t, filepath.Join(claudeCfg, "sessions"), fakeSession{
+			pid: 6002, name: "home", start: "9999", sid: streamSID, cwd: home,
+		})
+
+		e, _ := newTest(t, "")
+		signals := withSignals(t, e, map[int]bool{6002: true}, map[int]int{6002: 1})
+		if _, err := e.Execute(context.Background(), action.Request{
+			ID: "kill-resumed-home", Kind: action.SessionKill, Target: "home", Conversation: streamSID,
+		}); err == nil || !strings.Contains(err.Error(), "runs in the home directory") {
+			t.Fatalf("resumed home process Q lost its home-session guard: err=%v signals=%v", err, signals.sent)
+		}
+		if len(signals.sent) != 0 {
+			t.Errorf("signals sent to protected home process Q: %v", signals.sent)
+		}
+		if _, err := os.Stat(stream.SupersededPath(streamSID)); !os.IsNotExist(err) {
+			t.Errorf("stale marker was not removed after home-guard check: %v", err)
+		}
+
+		// Name tie: mark superseded for P (5001), let Q (6002) run beside a same-name Gemini session.
+		writeFakeProcStat(t, procDir(), 5001, "claude", "5555")
+		if err := markSupersededProcess(streamSID, 5001); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.RemoveAll(filepath.Join(procDir(), "5001"))
+		_ = addFakeAgyHolder(t, procDir(), t.TempDir(), home, testAgySID, "home", 7766)
+
+		if _, err := e.Execute(context.Background(), action.Request{
+			ID: "send-tie", Kind: action.SessionSend, Target: "home", Text: "ambiguous",
+		}); !errors.Is(err, action.ErrSessionAmbiguous) {
+			t.Fatalf("resumed process Q lost name tie to stale marker: got err=%v, want ErrSessionAmbiguous", err)
+		}
+		if _, err := os.Stat(stream.SupersededPath(streamSID)); !os.IsNotExist(err) {
+			t.Errorf("stale marker was not removed on name-tie mismatch: %v", err)
+		}
+	})
+
+	t.Run("codex marker clears on observed unload and on close", func(t *testing.T) {
+		const threadID = "019c0000-0000-7000-8000-00000000c0de"
+		srv, e, p := onCodexContour(t, func(s *codextest.Server) {
+			s.Add(codextest.Thread{ID: threadID, CWD: pPathPlaceholder, Status: "idle"})
+		})
+		srv.Update(threadID, func(th *codextest.Thread) { th.CWD = p.Path })
+
+		waitFor(t, "codex thread loaded", func() bool {
+			_, ok := e.codex.Thread(threadID)
+			return ok
+		})
+		th, ok := e.codex.Thread(threadID)
+		if !ok {
+			t.Fatal("thread disappeared unexpectedly")
+		}
+		if err := markSupersededCodex(threadID, th.Link.Home()); err != nil {
+			t.Fatalf("markSupersededCodex: %v", err)
+		}
+		if !isSupersededCodex(th) {
+			t.Fatalf("loaded codex thread should be superseded")
+		}
+
+		// Daemon unloads the thread on its own; next poll clears the superseded marker.
+		srv.Unload(threadID)
+		waitFor(t, "superseded marker cleared on codex unload", func() bool {
+			_, err := os.Stat(stream.SupersededPath(threadID))
+			return os.IsNotExist(err)
+		})
+
+		// Thread resumes outside the panel: marker is gone, so it is not superseded.
+		srv.Set(threadID, "idle")
+		waitFor(t, "codex thread reloaded", func() bool {
+			_, ok := e.codex.Thread(threadID)
+			return ok
+		})
+		th, _ = e.codex.Thread(threadID)
+		if isSupersededCodex(th) {
+			t.Fatalf("reloaded codex thread should not be superseded after unload")
+		}
+
+		// Closing via Link.Close also clears the superseded marker immediately.
+		if err := markSupersededCodex(threadID, th.Link.Home()); err != nil {
+			t.Fatalf("markSupersededCodex before close: %v", err)
+		}
+		if _, err := th.Link.Close(context.Background(), threadID); err != nil {
+			t.Fatalf("Link.Close: %v", err)
+		}
+		if _, err := os.Stat(stream.SupersededPath(threadID)); !os.IsNotExist(err) {
+			t.Fatalf("superseded marker was not cleared on Link.Close: %v", err)
+		}
+	})
+}
+
+const pPathPlaceholder = "/tmp"

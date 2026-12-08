@@ -145,7 +145,7 @@ func LoadedThreads(ctx context.Context, home string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	dctx, cancel := context.WithTimeout(ctx, callWait)
+	dctx, cancel := context.WithTimeout(ctx, CallWait)
 	c, err := dial(dctx, socket, func(message) {})
 	cancel()
 	if err != nil {

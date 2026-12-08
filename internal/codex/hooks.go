@@ -23,7 +23,7 @@ type HookCheck struct {
 // project hooks must not stand in for the hooks installed for the whole home.
 // The returned text names which server answered, including on a failed check.
 func CheckHooks(ctx context.Context, program, home string, want []HookCheck) (source string, err error) {
-	ctx, cancel := context.WithTimeout(ctx, callWait)
+	ctx, cancel := context.WithTimeout(ctx, CallWait)
 	defer cancel()
 	var c *conn
 	private := !Running(home)

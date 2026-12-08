@@ -129,5 +129,6 @@ func (l *Link) finishClose(ctx context.Context, c *conn, id string) bool {
 	l.keepOutbox(id)
 	l.mu.Unlock()
 	_ = os.Remove(l.closingPath(id))
+	stream.ClearSuperseded(id)
 	return true
 }

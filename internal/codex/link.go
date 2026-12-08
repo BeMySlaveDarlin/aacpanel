@@ -41,11 +41,12 @@ import (
 const Agent = "codex"
 
 // How often the threads of a daemon are read, and how long a link waits
-// before it dials a daemon again after a failure or while none runs.
+// before it dials a daemon again after a failure or while none runs. CallWait
+// bounds a single RPC call to the daemon.
 var (
 	pollEvery   = 2 * time.Second
 	redialEvery = 10 * time.Second
-	callWait    = 15 * time.Second
+	CallWait    = 15 * time.Second
 )
 
 const (
@@ -615,7 +616,7 @@ func (l *Link) serve(ctx context.Context) error {
 	if err != nil {
 		return nil
 	}
-	dctx, cancel := context.WithTimeout(ctx, callWait)
+	dctx, cancel := context.WithTimeout(ctx, CallWait)
 	c, err := dial(dctx, socket, l.handle)
 	cancel()
 	if err != nil {
@@ -701,7 +702,7 @@ func initialize(ctx context.Context, c *conn) (string, error) {
 // within is a call bounded in time: a daemon that stops answering holds the
 // poll, and with it every action over its threads, no longer than that.
 func within(ctx context.Context, c *conn, method string, params, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, callWait)
+	ctx, cancel := context.WithTimeout(ctx, CallWait)
 	defer cancel()
 	return c.call(ctx, method, params, out)
 }
@@ -1237,10 +1238,11 @@ func write(path string, body []byte) error {
 }
 
 // drop forgets the threads the daemon no longer has loaded, and the requests
-// of threads that are not on the map — a subagent's thread asks too.
+// of threads that are not on the map — a subagent's thread asks too. Any
+// superseded marker tied to this home whose thread is no longer loaded or held
+// is cleared here so a later outside resume does not inherit it.
 func (l *Link) drop(live map[string]bool, listed time.Time) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	for id, t := range l.threads {
 		if !live[id] && !l.held[id] && !t.seenAt.After(listed) {
 			l.remove(id)
@@ -1252,6 +1254,46 @@ func (l *Link) drop(live map[string]bool, listed time.Time) {
 		}
 	}
 	l.polled = true
+	keep := make(map[string]bool, len(live)+len(l.held)+len(l.moving)+len(l.threads))
+	for id := range live {
+		keep[id] = true
+	}
+	for id := range l.held {
+		keep[id] = true
+	}
+	for id := range l.moving {
+		keep[id] = true
+	}
+	for id, t := range l.threads {
+		if t.seenAt.After(listed) {
+			keep[id] = true
+		}
+	}
+	l.mu.Unlock()
+	l.clearUnloadedSuperseded(keep)
+}
+
+func (l *Link) clearUnloadedSuperseded(keep map[string]bool) {
+	entries, err := os.ReadDir(stream.SupersededDir())
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || strings.HasSuffix(e.Name(), ".tmp") {
+			continue
+		}
+		id := e.Name()
+		if keep[id] {
+			continue
+		}
+		mark, exists, err := stream.ReadSuperseded(id)
+		if !exists || err != nil {
+			continue
+		}
+		if mark.CodexHome == l.home {
+			stream.ClearSuperseded(id)
+		}
+	}
 }
 
 // Holds says whether a daemon of the host holds a thread as a session, as
@@ -1326,6 +1368,27 @@ func (l *Link) Pending(threadID string) []Request {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.ownerPendingLocked(threadID)
+}
+
+// HasTurn reports whether threadID already has at least one turn in the
+// daemon. An unwritten thread ("is not materialized yet") has none.
+func (l *Link) HasTurn(ctx context.Context, threadID string) (bool, error) {
+	c, err := l.client()
+	if err != nil {
+		return false, err
+	}
+	turn, _, err := lastTurn(ctx, c, threadID)
+	if unwritten(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if turn != "" {
+		l.set(threadID, func(t *thread) { t.ours = true })
+		return true, nil
+	}
+	return false, nil
 }
 
 // Interrupt stops the turn a thread runs; false when none runs.

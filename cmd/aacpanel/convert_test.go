@@ -579,7 +579,7 @@ func TestConvertFailedCloseRetriesUntilOldSessionGonePG(t *testing.T) {
 		}
 	})
 
-	t.Run("close never succeeds on retries until panel kill removes old session", func(t *testing.T) {
+	t.Run("panel kill before attempt limit removes old session and finishes cycle", func(t *testing.T) {
 		if _, err := pool.Exec(ctx, "DELETE FROM session_converts; DELETE FROM session_restarts; DELETE FROM session_pauses"); err != nil {
 			t.Fatal(err)
 		}
@@ -617,23 +617,19 @@ func TestConvertFailedCloseRetriesUntilOldSessionGonePG(t *testing.T) {
 		}
 		_ = asked(t, sc.fake, action.SessionConvert)
 
-		// Four consecutive kill retries all fail (> restartAttempts): cycle must
-		// stay open and keep retrying kill without ever opening a second replacement.
+		// One failed kill retry leaves the cycle open while within budget.
 		sc.fake.resp = action.Response{OK: false, Error: "agent survived KILL"}
-		for i := 0; i < 4; i++ {
-			cur = cur.Add(convertCloseRetry + time.Second)
-			writeTwo(t, cur, oldRow, newRow)
-			if err := sc.srv.restartOnce(ctx, cur); err != nil {
-				t.Fatal(err)
-			}
-			req := asked(t, sc.fake, action.SessionKill)
-			if req.Conversation != oldConv {
-				t.Fatalf("retry %d sent %+v, want Conversation=%s", i, req, oldConv)
-			}
+		cur = cur.Add(convertCloseRetry + time.Second)
+		writeTwo(t, cur, oldRow, newRow)
+		if err := sc.srv.restartOnce(ctx, cur); err != nil {
+			t.Fatal(err)
+		}
+		if req := asked(t, sc.fake, action.SessionKill); req.Conversation != oldConv {
+			t.Fatalf("retry sent %+v, want Conversation=%s", req, oldConv)
 		}
 		cycles, err := sc.srv.db.RestartCycles(ctx)
 		if err != nil || len(cycles) != 1 || cycles[0].Done {
-			t.Fatalf("cycle finished while old session still alive: %+v (%v)", cycles, err)
+			t.Fatalf("cycle finished before budget spent: %+v (%v)", cycles, err)
 		}
 		if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 1 {
 			t.Fatalf("ConvertTargets dropped while old session still alive: %+v %v", targets, err)
@@ -662,6 +658,98 @@ func TestConvertFailedCloseRetriesUntilOldSessionGonePG(t *testing.T) {
 		}
 		if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 0 {
 			t.Fatalf("ConvertTargets not cleared once old session disappeared: %+v %v", targets, err)
+		}
+	})
+
+	t.Run("kill retries stop at attempt limit with failure note and leave replacement untouched", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, "DELETE FROM session_converts; DELETE FROM session_restarts; DELETE FROM session_pauses"); err != nil {
+			t.Fatal(err)
+		}
+		const oldConv = "40000000-0000-4000-8000-000000000003"
+		const newConv = "50000000-0000-4000-8000-000000000003"
+		now := time.Now().Truncate(time.Millisecond)
+		oldRow := restartSession{
+			LiveSession: host.LiveSession{Name: "work-app", SessionID: oldConv, CWD: sc.workDir, Transport: "stream"},
+			Status:      "idle",
+			StatusAt:    now.Add(-time.Minute).UnixMilli(),
+		}
+		newRow := restartSession{
+			LiveSession: host.LiveSession{Name: "work-app", SessionID: newConv, CWD: sc.workDir, Agent: schema.AgentAgy, Transport: "stream"},
+			Status:      "idle",
+			StatusAt:    now.UnixMilli(),
+		}
+
+		if err := sc.srv.db.BeginConvert(ctx, oldConv, "work-app", schema.AgentAgy, false, now); err != nil {
+			t.Fatal(err)
+		}
+		readyAt := now.Add(time.Second)
+		if err := sc.srv.db.KeepRestartCycle(ctx, store.RestartCycle{
+			Conversation: oldConv, Session: "work-app", CommandAt: now, Commanded: true,
+			ReadyAt: &readyAt, Manual: true, Finish: store.PrepareConvert,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Initial conversion starts replacement "work-app" but fails to close old session (attempt 1).
+		sc.fake.resp = action.Response{OK: false, Error: "close failed", Session: "work-app"}
+		cur := now.Add(2 * time.Second)
+		writeTwo(t, cur, oldRow)
+		if err := sc.srv.restartOnce(ctx, cur); err != nil {
+			t.Fatal(err)
+		}
+		_ = asked(t, sc.fake, action.SessionConvert)
+
+		// Remaining attempts (restartAttempts - 1) retry SessionKill against oldConv only.
+		sc.fake.resp = action.Response{OK: false, Error: "agent survived KILL"}
+		for i := 2; i <= restartAttempts; i++ {
+			cur = cur.Add(convertCloseRetry + time.Second)
+			writeTwo(t, cur, oldRow, newRow)
+			if err := sc.srv.restartOnce(ctx, cur); err != nil {
+				t.Fatal(err)
+			}
+			req := asked(t, sc.fake, action.SessionKill)
+			if req.Target != "work-app" || req.Conversation != oldConv {
+				t.Fatalf("attempt %d sent %+v, want Target=work-app Conversation=%s", i, req, oldConv)
+			}
+		}
+
+		// Budget spent: cycle is finished, convert target cleared, and further ticks send nothing.
+		cycles, err := sc.srv.db.RestartCycles(ctx)
+		if err != nil || len(cycles) != 1 || !cycles[0].Done || cycles[0].Attempts != restartAttempts || cycles[0].AttemptedAt != nil {
+			t.Fatalf("after budget spent, cycles = %+v (%v); want Done=true Attempts=%d AttemptedAt=nil", cycles, err, restartAttempts)
+		}
+		if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 0 {
+			t.Fatalf("ConvertTargets not cleared after attempt limit: %+v %v", targets, err)
+		}
+		for range 2 {
+			cur = cur.Add(convertCloseRetry + time.Second)
+			writeTwo(t, cur, oldRow, newRow)
+			if err := sc.srv.restartOnce(ctx, cur); err != nil {
+				t.Fatal(err)
+			}
+			noRestartRequest(t, sc.fake)
+		}
+
+		// Action journal carries a clear failure note visible to the person,
+		// and no action ever targeted the replacement conversation.
+		journal, err := sc.srv.db.Actions(ctx, store.ActionsReq{Limit: 10})
+		if err != nil || len(journal) == 0 {
+			t.Fatalf("journal after abandoned convert close: %+v (%v)", journal, err)
+		}
+		latest := journal[0]
+		if latest.Kind != string(action.SessionConvert) || latest.Target != "work-app" ||
+			latest.DeviceName != action.PanelSessionConvert || latest.Result != store.ActionFailed {
+			t.Fatalf("latest journal row = %+v, want failed session.convert note", latest)
+		}
+		if !strings.Contains(latest.Error, "did not stop after 3 attempts") ||
+			!strings.Contains(latest.Error, "agent survived KILL") ||
+			!strings.Contains(latest.Error, "replacement work-app stays open") {
+			t.Errorf("failure note lacks expected context: %q", latest.Error)
+		}
+		for _, row := range journal {
+			if row.Params["conversation"] == newConv {
+				t.Errorf("replacement conversation %s was unexpectedly targeted by journaled action: %+v", newConv, row)
+			}
 		}
 	})
 }

@@ -84,7 +84,7 @@ func (e *Executor) sessionClose(ctx context.Context, target, conversation string
 }
 
 func (e *Executor) sessionCloseLive(ctx context.Context, s liveSession, p agentProc, conversation string, sleeping bool) (detail string, err error) {
-	if p.Home && !isSuperseded(s.SessionID) {
+	if p.Home && !isSupersededProcess(s.SessionID, s.PID) {
 		return "", fmt.Errorf(
 			"session %s runs in the home directory — it is the host's main session, and it is not closed from here",
 			p.Session)
