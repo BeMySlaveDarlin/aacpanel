@@ -19,40 +19,40 @@ type pairSheet struct {
 
 // On the wide screen, where a project lives on the stream, a session on the
 // stream has the feed alone: the terminal is tmux, reached by the move, and
-// its tab opens the move with its question — it never moves the session by
-// itself. A session in tmux moves to the stream from the session panel. The
-// window on the host comes with a move to tmux as a choice in it; while a
+// its tab opens the SessionTools dropdown with the move rather than moving the
+// session by itself. A session in tmux moves to the stream from the dropdown.
+// The window on the host comes with a move to tmux as a checkbox; while a
 // window is open nothing moves and the views only pick what to watch the
-// session in tmux with. A turn in progress holds the move, and so does a message the session
-// has not taken yet, and the panel says so in words.
+// session in tmux with. A turn in progress holds the move, and so does a
+// message the session has not taken yet, and the panel says so in words.
 func TestTheViewsReachTheOtherSideOnlyThroughTheMove(t *testing.T) {
 	var got struct {
-		StreamOn                                 string     `json:"streamOn"`
-		TermMarked                               bool       `json:"termMarked"`
-		WindowButtons                            int        `json:"windowButtons"`
-		TermSentNothing                          bool       `json:"termSentNothing"`
-		ToConsole                                pairSheet  `json:"toConsole"`
-		WindowOff                                bool       `json:"windowOff"`
-		WithWindow                               *pairSheet `json:"withWindow"`
-		ConsoleOn                                string     `json:"consoleOn"`
-		ToFeed                                   pairSheet  `json:"toFeed"`
-		HeldTip                                  string     `json:"heldTip"`
-		HeldTerm                                 string     `json:"heldTerm"`
-		HeldOn                                   string     `json:"heldOn"`
-		HeldSent                                 int        `json:"heldSent"`
-		HeldFeed                                 bool       `json:"heldFeed"`
-		HeldMarked                               bool       `json:"heldMarked"`
-		BusyOff                                  bool       `json:"busyOff"`
-		BusyWhy                                  string     `json:"busyWhy"`
-		QueuedOff                                bool       `json:"queuedOff"`
-		QueuedWhy                                string     `json:"queuedWhy"`
-		QueuedWinOff                             bool       `json:"queuedWindowOff"`
-		Radial, EscapeFocus, Rename, MountedOpen bool
-		Place, Arrow, Tab, ShiftTab, RemotePlate string
-		Opened                                   [][]string
-		RemoteOff, RemoteOn                      *pairSent
-		CloseWindow, OpenWindow, WithWork        pairSheet
-		Stops                                    string
+		StreamOn                                     string     `json:"streamOn"`
+		TermMarked                                   bool       `json:"termMarked"`
+		WindowButtons                                int        `json:"windowButtons"`
+		TermSentNothing                              bool       `json:"termSentNothing"`
+		ToConsole                                    pairSheet  `json:"toConsole"`
+		WindowOff                                    bool       `json:"windowOff"`
+		WithWindow                                   *pairSheet `json:"withWindow"`
+		ConsoleOn                                    string     `json:"consoleOn"`
+		ToFeed                                       pairSheet  `json:"toFeed"`
+		HeldTip                                      string     `json:"heldTip"`
+		HeldTerm                                     string     `json:"heldTerm"`
+		HeldOn                                       string     `json:"heldOn"`
+		HeldSent                                     int        `json:"heldSent"`
+		HeldFeed                                     bool       `json:"heldFeed"`
+		HeldMarked                                   bool       `json:"heldMarked"`
+		BusyOff                                      bool       `json:"busyOff"`
+		BusyWhy                                      string     `json:"busyWhy"`
+		QueuedOff                                    bool       `json:"queuedOff"`
+		QueuedWhy                                    string     `json:"queuedWhy"`
+		QueuedWinOff                                 bool       `json:"queuedWindowOff"`
+		Dropdown, EscapeFocus, OutsideClosed, Rename bool
+		MountedOpen                                  bool
+		Place, RemoteNote, RemoteHref                string
+		RemoteOff, RemoteOn                          *pairSent
+		CloseWindow, OpenWindow, WithWork            pairSheet
+		Stops                                        string
 	}
 	runWideFixture(t, "transportpair.html", &got)
 
@@ -102,16 +102,14 @@ func TestTheViewsReachTheOtherSideOnlyThroughTheMove(t *testing.T) {
 	if !got.QueuedWinOff {
 		t.Error("with a message not taken yet the window of the move can still be picked")
 	}
-	if !got.Radial || !strings.Contains(got.Place, "On the stream") {
-		t.Errorf("the session button did not open its radial menu at its current place: radial=%v, place=%q", got.Radial, got.Place)
+	if !got.Dropdown || !strings.Contains(got.Place, "On the stream") {
+		t.Errorf("the session button did not open its SessionTools dropdown at its current place: dropdown=%v, place=%q", got.Dropdown, got.Place)
 	}
-	if !got.EscapeFocus || got.Arrow != "role" || got.Tab != "intent" || got.ShiftTab != "role" {
-		t.Errorf("the menu lost its keyboard navigation or opener focus: escape=%v, arrow=%q, Tab=%q, Shift+Tab=%q",
-			got.EscapeFocus, got.Arrow, got.Tab, got.ShiftTab)
+	if !got.EscapeFocus || !got.OutsideClosed {
+		t.Errorf("the dropdown did not close cleanly: escapeFocus=%v, outsideClosed=%v", got.EscapeFocus, got.OutsideClosed)
 	}
-	if len(got.Opened) != 1 || strings.Join(got.Opened[0], ",") != "https://claude.ai/code/session_123,_blank,noopener" ||
-		!strings.Contains(got.RemotePlate, "https://claude.ai/code/session_123") {
-		t.Errorf("Remote Control lost its link: opened %v, plate %q", got.Opened, got.RemotePlate)
+	if got.RemoteHref != "https://claude.ai/code/session_123" || !strings.Contains(got.RemoteNote, "claude.ai/code/session_123") {
+		t.Errorf("Remote Control lost its link: href=%q, note=%q", got.RemoteHref, got.RemoteNote)
 	}
 	for _, check := range []struct {
 		sent   *pairSent
@@ -132,13 +130,13 @@ func TestTheViewsReachTheOtherSideOnlyThroughTheMove(t *testing.T) {
 	}
 	if s := got.WithWork.Sent; s == nil || s.Kind != "session.switch" || s.Params["force"] != true || s.Params["stops"] != "1 background task" ||
 		!strings.Contains(got.Stops, "Stops 1 background task") {
-		t.Errorf("the move lost what it stops: sent %+v, plate %q", s, got.Stops)
+		t.Errorf("the move lost what it stops: sent %+v, note %q", s, got.Stops)
 	}
 
 	if !got.MountedOpen {
 		t.Error("session tools could not mount already open")
 	}
 	if !got.Rename {
-		t.Error("Rename did not replace the pie with its sheet")
+		t.Error("Rename did not replace the dropdown with its sheet")
 	}
 }

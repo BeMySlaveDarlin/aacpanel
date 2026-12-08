@@ -10,7 +10,6 @@ import { CATCH_UP_LIMIT, CATCH_UP_MS, useCatchUp } from "/src/catchup.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { MenuHost } from "/src/desktop/menu.js";
-import { CardPieHost } from "/src/screens/sessions/cardpie.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
 import { closePie, item, openPie, sector, settled, underPies } from "/check/fixtures/pie.js";
 
@@ -75,11 +74,11 @@ export async function sessionPins(phoneOnly = false) {
     function Lists({ snapshot }) {
         wait = useCatchUp(snapshot, refresh);
         return html`<${ToastHost}><${GateHost}><${MenuHost}>
-            <${CardPieHost} snapshot=${snapshot} exec=${exec} wait=${wait}><div class="deskshell"><div class="dkbody">
+            <div class="deskshell"><div class="dkbody">
                 <${SessionColumn} snapshot=${snapshot} limits=${null} wait=${wait}
                     current="" onPick=${() => {}} exec=${exec}
                     onOrder=${(list) => { order = list.map((s) => s.name); }} />
-            </div></div><//>
+            </div></div>
             <div class="phone">
                 <${Sessions} snapshot=${{ ...snapshot, profileMap: [profileMap[0]],
                     sessions: snapshot.sessions.filter((s) => s.contour === 8) }} ageSec=${0} exec=${exec} wait=${wait} />
@@ -125,28 +124,42 @@ export async function sessionPins(phoneOnly = false) {
         await settled();
         await until(() => order.join("\n") === cards(".dkbody .sc:not(.scpast)").join("\n"));
     };
-    // deskPinOf opens the pie of a desk card, as a right click does, and gives
-    // its pin.
+    // deskPinOf opens the SessionTools list of a desk card on right click and
+    // returns its pin row.
     const deskPinOf = async (name) => {
-        await settled();
-        await openPie(deskRow(name));
-        return sector("pin");
+        const card = deskRow(name);
+        const r = card.getBoundingClientRect();
+        card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 10 }));
+        await until(() => mount.querySelector(".ctxmenu .dkpanel .toolrow"));
+        return [...mount.querySelectorAll(".ctxmenu .dkpanel .toolrow")]
+            .find((b) => /^(Pin|Unpin) /.test(text(b.querySelector(".toollabel"))));
+    };
+    const closeDeskMenu = async () => {
+        if (mount.querySelector(".ctxmenu")) {
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            await until(() => !mount.querySelector(".ctxmenu"));
+        }
     };
     const deskPin = async (name, label) => {
         const pin = await deskPinOf(name);
-        if (!pin || pin.getAttribute("aria-disabled") === "true" || pin.getAttribute("aria-label") !== label) {
-            throw new Error(`no ${label} in the pie of ${name}`);
+        if (!pin || pin.disabled || text(pin.querySelector(".toollabel")) !== label) {
+            throw new Error(`no ${label} in the SessionTools list of ${name}`);
         }
         const before = sent.length;
         pin.click();
         await until(() => sent.length > before && wait.of("pin", sent.at(-1).target));
-        await settled();
+        await quiet();
         await until(() => order.join("\n") === cards(".dkbody .sc:not(.scpast)").join("\n"));
     };
     const pendingPin = async (name) => {
-        const pin = item(await deskPinOf(name));
-        await closePie();
-        return { label: pin.label, off: pin.off, note: pin.why };
+        const pin = await deskPinOf(name);
+        const res = {
+            label: text(pin.querySelector(".toollabel")),
+            off: pin.disabled,
+            note: text(pin.querySelector(".toolnote")),
+        };
+        await closeDeskMenu();
+        return res;
     };
     const answer = async (ok) => {
         reply(ok ? json({ ok: true, logged: true }) : new Response(JSON.stringify({ error: "the pin could not be saved" }), { status: 403 }));

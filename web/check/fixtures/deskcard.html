@@ -37,8 +37,8 @@ import { SessionColumn } from "/src/desktop/sessions.js";
 import { PastCard } from "/src/screens/sessions/sessioncard.js";
 import { Chat } from "/src/screens/chat.js";
 import { GateHost } from "/src/actions/gate.js";
-import { CardPieHost } from "/src/screens/sessions/cardpie.js";
-import { closePie, openPie, pie as pieOf, settled, underPies, until } from "/check/fixtures/pie.js";
+import { MenuHost } from "/src/desktop/menu.js";
+import { until } from "/check/fixtures/pie.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
 
@@ -146,10 +146,10 @@ const exec = { available: true, kinds: ["session.close", "session.restart", "ses
 const picked = [];
 const orders = [];
 let archiveOpened = 0;
-// The column stands under the host of the pies, as in the shell of the desk.
+// The column stands under the menu host, as in the shell of the desk.
 const column = (sessions, current, currentId = "", map = profileMap, pending = wait) => {
     const snapshot = { at: now / 1000, sessions, profileMap: map, limits, profiles: accounts, host: { home: "/home/u" } };
-    render(h(ToastHost, null, h(GateHost, null, h(CardPieHost, { snapshot, exec, wait: pending }, h(SessionColumn, {
+    render(h(ToastHost, null, h(GateHost, null, h(MenuHost, null, h(SessionColumn, {
         snapshot, limits, current, currentId, onPick: (t) => picked.push(t),
         onNames() {}, onOrder: (o) => orders.push(o.map((t) => t.name).join(",")), onArchive: () => { archiveOpened++; }, exec, wait: pending,
     })))), document.getElementById("root"));
@@ -349,40 +349,41 @@ window.done = (async () => {
     await quiet();
     out.bellsVisited = calls();
 
-    // A right click on a live card opens its pie, the desk's own; Shift keeps
-    // the browser's menu; a sector does what the phone's does, through the
-    // gate; Escape takes the pie down.
+    // A right click on a live card opens the unified SessionTools list (never
+    // a pie); Shift keeps the browser's menu; Restart goes through the gate;
+    // Escape takes the list down.
     await tab(TABS[0]);
-    await underPies(0);
-    const pieCard = rowOf("aacpanel");
-    const pr = pieCard.getBoundingClientRect();
+    const cardEl = rowOf("aacpanel");
+    const pr = cardEl.getBoundingClientRect();
     const click = (shiftKey) => {
         const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: pr.left + 40, clientY: pr.top + 10, shiftKey });
-        pieCard.dispatchEvent(e);
+        cardEl.dispatchEvent(e);
         return e.defaultPrevented;
     };
+    const menuOf = () => document.querySelector(".ctxmenu .dkpanel");
     out.pie = { shift: { prevented: click(true) } };
     await quiet();
-    out.pie.shift.opened = Boolean(pieOf());
+    out.pie.shift.opened = Boolean(menuOf());
     out.pie.prevented = click(false);
-    await until(() => pieOf() && pieOf().contains(document.activeElement), "the pie of the desk card");
-    const pie = pieOf();
-    out.pie.desk = pie.classList.contains("piedesk");
-    out.pie.items = [...pie.querySelectorAll(".piesec")].map((b) => b.getAttribute("aria-label"));
-    out.pie.plate = text(pie.querySelector(".pieplate"));
+    await until(() => menuOf(), "the SessionTools list of the desk card");
+    await quiet();
+    out.pie.desk = Boolean(menuOf()) && !document.querySelector(".pie");
+    out.pie.items = [...menuOf().querySelectorAll(".toolrow .toollabel")].map(text);
     const sentBefore = sent.length;
-    pie.querySelector('.piesec[data-key="restart"]').click();
+    [...menuOf().querySelectorAll(".toolrow")].find((b) => text(b.querySelector(".toollabel")) === "Restart the session").click();
     const gate = () => document.querySelector('.sheet.on[aria-label="action confirmation"]');
     await until(gate, "the confirmation of the restart");
     out.pie.gate = true;
     gate().querySelector(".btnrow .btn:last-child").click();
     await until(() => sent.length > sentBefore && !gate(), "the restart sent");
     out.pie.sent = sent.slice(sentBefore);
-    await settled();
-    out.pie.closedAfter = !pieOf();
-    await openPie(pieCard);
-    await closePie();
-    out.pie.escaped = !pieOf();
+    await quiet();
+    out.pie.closedAfter = !menuOf();
+    click(false);
+    await until(() => menuOf(), "the reopened SessionTools list");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await until(() => !menuOf(), "Escape closing the list");
+    out.pie.escaped = !menuOf();
 
     // The time of a closed conversation on the phone.
     render(h(ToastHost, null, h(GateHost, null, html`<${PastCard} row=${archive[1]} exec=${exec} onOpen=${() => {}} />`)),

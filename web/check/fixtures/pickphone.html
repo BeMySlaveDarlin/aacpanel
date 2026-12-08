@@ -173,6 +173,37 @@ const named = (list, name) => list.find((r) => r.querySelector(".pkname").textCo
     await quiet();
     out.bare = Array.from(document.querySelectorAll(".cstrip .pkchip"))
         .map((b) => `${b.textContent.trim()}${b.disabled ? " off" : ""}`);
+
+    // On a touch phone (coarse pointer, narrow screen), shrinking the window
+    // by >150px while typing marks data-keyboard="open" as before.
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "position:fixed;left:0;top:0;width:390px;height:700px;border:0;visibility:hidden";
+    document.body.append(frame);
+    frame.srcdoc = `<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="importmap">${document.querySelector('script[type="importmap"]').textContent}<\/script>
+<textarea id="ta"></textarea>
+<script type="module">
+import { watchKeyboard } from "/src/ui/keyboard.js";
+watchKeyboard();
+<\/script>`;
+    const waitFor = async (ok, ms = 3000) => {
+        const end = Date.now() + ms;
+        while (!ok() && Date.now() < end) await sleep(20);
+    };
+    await waitFor(() => frame.contentDocument && frame.contentDocument.getElementById("ta"));
+    const iw = frame.contentWindow;
+    const idoc = frame.contentDocument;
+    const ta = idoc.getElementById("ta");
+    ta.focus();
+    ta.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await sleep(30);
+    frame.style.height = "450px";
+    await waitFor(() => iw.innerHeight === 450);
+    iw.dispatchEvent(new Event("resize"));
+    await sleep(30);
+    out.phoneKeyboard = idoc.documentElement.dataset.keyboard || "";
+    frame.remove();
     window.done = out;
 })();
 </script>

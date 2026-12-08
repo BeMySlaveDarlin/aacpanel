@@ -224,22 +224,81 @@ const key = (k, extra = {}) => (document.activeElement || document.body).dispatc
     new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: k, ...extra }));
 
 // read lists the items of the open menu: a dimmed one marked ~, a line |.
+// Supports both MenuList ([role="menuitem"]) and the unified SessionTools panel (.dkpanel).
+const isPanel = () => Boolean(menuNode() && menuNode().querySelector(".dkpanel"));
 const read = () => {
     const m = menuNode();
     if (!m) return null;
-    return Array.from(m.children).map((el) => (el.getAttribute("role") === "separator"
-        ? "|"
-        : `${el.getAttribute("aria-disabled") === "true" ? "~" : ""}${text(el.querySelector(".pkname"))}`));
+    if (!isPanel()) {
+        return Array.from(m.children).map((el) => (el.getAttribute("role") === "separator"
+            ? "|"
+            : `${el.getAttribute("aria-disabled") === "true" ? "~" : ""}${text(el.querySelector(".pkname"))}`));
+    }
+    const out = [];
+    for (const sec of m.querySelectorAll(".dkpanel > .toolsec")) {
+        const items = [];
+        for (const el of sec.querySelectorAll(".toolrow, .toolgo, .toolline")) {
+            if (el.classList.contains("toolrow")) {
+                items.push(`${el.disabled ? "~" : ""}${text(el.querySelector(".toollabel"))}`);
+            } else if (el.classList.contains("toolgo")) {
+                items.push(`${el.disabled ? "~" : ""}${text(el)}`);
+            } else if (el.classList.contains("toolconvert")) {
+                const segs = Array.from(el.querySelectorAll(".convertseg"));
+                items.push(`${segs.length && segs.every((b) => b.disabled) ? "~" : ""}${text(el.querySelector(".toollabel"))}`);
+            } else if (el.querySelector(".toolbtn")) {
+                const btn = el.querySelector(".toolbtn");
+                items.push(`${btn.disabled ? "~" : ""}${text(el.querySelector(".toollabel"))}`);
+            }
+        }
+        if (items.length) {
+            if (out.length) out.push("|");
+            out.push(...items);
+        }
+    }
+    return out;
 };
-const itemOf = (label) => (menuNode() ? Array.from(menuNode().querySelectorAll('[role="menuitem"]'))
-    .find((el) => text(el.querySelector(".pkname")) === label) : null);
+const itemOf = (label) => {
+    const m = menuNode();
+    if (!m) return null;
+    if (!isPanel()) {
+        return Array.from(m.querySelectorAll('[role="menuitem"]'))
+            .find((el) => text(el.querySelector(".pkname")) === label) || null;
+    }
+    const row = Array.from(m.querySelectorAll(".dkpanel .toolrow"))
+        .find((el) => text(el.querySelector(".toollabel")) === label);
+    if (row) return row;
+    const go = Array.from(m.querySelectorAll(".dkpanel .toolgo"))
+        .find((el) => text(el) === label);
+    if (go) return go;
+    const line = Array.from(m.querySelectorAll(".dkpanel .toolline"))
+        .find((el) => text(el.querySelector(".toollabel")) === label);
+    return line ? line.querySelector(".toolbtn") : null;
+};
 const about = (label) => {
     const el = itemOf(label);
-    return el ? { note: text(el.querySelector(".pkdesc")), tip: el.getAttribute("data-tip") || "",
-        off: el.getAttribute("aria-disabled") === "true" } : null;
+    if (!el) return null;
+    if (!isPanel()) {
+        return { note: text(el.querySelector(".pkdesc")), tip: el.getAttribute("data-tip") || "",
+            off: el.getAttribute("aria-disabled") === "true" };
+    }
+    if (el.classList.contains("toolgo")) {
+        const box = el.closest(".toolmove");
+        return { note: text(box.querySelector(".toolnote.stops")), tip: text(box.querySelector(".toolnote.why")), off: el.disabled };
+    }
+    if (el.classList.contains("toolbtn")) {
+        const note = text(el.closest(".toolline").querySelector(".toolnote"));
+        return { note, tip: note, off: el.disabled };
+    }
+    const note = text(el.querySelector(".toolnote"));
+    return { note, tip: note, off: el.disabled };
 };
-const focused = () => text(document.activeElement && document.activeElement.querySelector
-    && document.activeElement.querySelector(".pkname"));
+const focused = () => {
+    const el = document.activeElement;
+    if (!el) return "";
+    if (el.querySelector && el.querySelector(".pkname")) return text(el.querySelector(".pkname"));
+    if (el.querySelector && el.querySelector(".toollabel")) return text(el.querySelector(".toollabel"));
+    return text(el);
+};
 // openOn opens the menu of an object near its left edge and waits for it;
 // settle waits for what it asks the host as well — the menu of a live session
 // of claude asks where it can move and whether a window shows it.
@@ -291,15 +350,11 @@ window.done = (async () => {
     out.atPoint = { prevented: ev.defaultPrevented, label: menuNode().getAttribute("aria-label"), focus: focused() };
     await quiet();
     out.lists = { aacpanel: read() };
-    out.about = { move: about("Move to tmux"), remote: about("Turn Remote Control on"), restart: about("Restart the session"),
+    out.about = { move: about("Move to tmux"), remote: about("Remote Control"), restart: about("Restart the session"),
         close: about("Close the session") };
-    // The reason of a dimmed item is read on its tip, as on the buttons.
-    itemOf("Turn Remote Control on").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
-    const tip = document.querySelector(".dktip.on");
-    out.tipShown = tip ? text(tip) : "";
     // A dimmed item takes the press and does nothing: the menu stays.
     const sentBefore = sent.length;
-    itemOf("Turn Remote Control on").click();
+    itemOf("Remote Control").click();
     await quiet();
     out.dimmedPress = { open: Boolean(menuNode()), sent: sent.length - sentBefore };
     key("Escape");
@@ -406,15 +461,17 @@ window.done = (async () => {
     window.removeEventListener("keydown", listen);
     // The F10 that asked for the menu is the browser's to hear, before it opens.
     out.keyboard.leaked = leaked.filter((k) => k !== "F10");
-    keyMenu(aac);
+    // Digit shortcut on a MenuList (container menu): digit 3 opens Logs of shop-db.
+    const logsBefore = logs.length;
+    keyMenu(contOf("shop-db"));
     await until(menuNode);
     await quiet();
-    const labels = read().filter((l) => l !== "|");
-    const digit = labels.indexOf("Stop the turn") + 1;
-    const stopsBefore = sent.length;
+    const cLabels = read().filter((l) => l !== "|");
+    const digit = cLabels.indexOf("Logs") + 1;
     key(String(digit));
-    await until(() => !anyMenu() && sent.length > stopsBefore);
-    out.keyboard.digit = { digit, sent: sent[sent.length - 1] || null, open: Boolean(anyMenu()) };
+    await until(() => !anyMenu() && logs.length > logsBefore);
+    out.keyboard.digit = { digit, log: logs[logs.length - 1] || "", open: Boolean(anyMenu()) };
+    logs.length = 0;
 
     // The menus of every object, and what their items send.
     const scratch = rowOf("scratch");
@@ -526,9 +583,11 @@ window.done = (async () => {
     await openOn(aac);
     itemOf("Copy the session ID").click();
     await until(() => copied.length > 0);
+    await shut();
     await openOn(aac);
     itemOf("Copy the resume command").click();
     await until(() => copied.length > 1);
+    await shut();
     out.copied = copied.slice();
     out.codexCopied = [];
     for (const name of ["cx-thread", "cx-review"]) {
@@ -536,6 +595,7 @@ window.done = (async () => {
         await openOn(rowOf(name));
         itemOf("Copy the resume command")?.click();
         await until(() => copied.length > before);
+        await shut();
         out.codexCopied.push(...copied.slice(before));
     }
     const beforeArchiveCopy = copied.length;
@@ -579,6 +639,9 @@ window.done = (async () => {
     await openOn(contOf("shop-web"));
     out.lists.running = read();
     out.about.containerRestart = about("Restart");
+    itemOf("Restart").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    const ctip = document.querySelector(".dktip.on");
+    out.tipShown = ctip ? text(ctip) : "";
     out.stopped = await press("Stop");
     out.stoppedByButton = await confirmClick(contOf("shop-web").querySelectorAll(".dkc-acts .dkact")[2]);
     await openOn(contOf("shop-db"));

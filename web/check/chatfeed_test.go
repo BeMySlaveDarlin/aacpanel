@@ -297,8 +297,8 @@ func TestChatViewOutlivesTheSessionSwitch(t *testing.T) {
 		}
 	}
 
-	// The phone owns the sections; the desktop header and the cards share
-	// sectors derived from the same session items.
+	// SessionTools owns the sections once; both desktop entry points reuse
+	// SessionTools directly, while phone card pies derive from sessionItems.
 	tools := screenSrc(t, "src/screens/chat/sessiontools.js")
 	if n := strings.Count(tools, "<${Sections}"); n != 1 {
 		t.Errorf("the phone's tools sections are drawn in %d places, want one", n)
@@ -307,9 +307,12 @@ func TestChatViewOutlivesTheSessionSwitch(t *testing.T) {
 	if !strings.Contains(sectors, "sessionItems({") {
 		t.Error("the pie sectors no longer derive from the phone's session items")
 	}
-	for _, path := range []string{"src/screens/chat/sessionbutton.js", "src/screens/sessions/cardpie.js"} {
-		if !strings.Contains(withoutComments(screenSrc(t, path)), "sessionSectors({") {
-			t.Errorf("%s no longer uses the shared session sectors", path)
+	if !strings.Contains(withoutComments(screenSrc(t, "src/screens/sessions/cardpie.js")), "sessionSectors({") {
+		t.Error("src/screens/sessions/cardpie.js no longer uses the shared session sectors")
+	}
+	for _, path := range []string{"src/screens/chat/sessionbutton.js", "src/desktop/sessionmenu.js"} {
+		if !strings.Contains(withoutComments(screenSrc(t, path)), "<${SessionTools}") {
+			t.Errorf("%s no longer reuses SessionTools", path)
 		}
 	}
 	if !strings.Contains(src, "<${SessionTools} ...${tools}") || !strings.Contains(src, "<${SessionButton} ...${tools}") {

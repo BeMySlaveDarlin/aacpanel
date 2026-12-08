@@ -38,6 +38,7 @@ type pickPhoneShot struct {
 	EmptySendOff  bool     `json:"emptySendOff"`
 	SendOn        bool     `json:"sendOn"`
 	AttachRows    int      `json:"attachRows"`
+	PhoneKeyboard string   `json:"phoneKeyboard"`
 }
 
 // The model list is the one claude gives, a row per model: its default is an
@@ -159,36 +160,49 @@ func TestTheComposerStripKeepsItsWordsAndItsWarning(t *testing.T) {
 	if !reflect.DeepEqual(got.Bare, []string{"Opus 5.5· Extra off", "Auto off"}) {
 		t.Errorf("without a way to change them the strip reads %v", got.Bare)
 	}
+	if got.PhoneKeyboard != "open" {
+		t.Errorf("phone keyboard mark after 250px shrink while typing = %q, want open", got.PhoneKeyboard)
+	}
+}
+
+type deskShrinkShot struct {
+	Width        int    `json:"width"`
+	Keyboard     string `json:"keyboard"`
+	StripDisplay string `json:"stripDisplay"`
+	ModelText    string `json:"modelText"`
 }
 
 type pickDeskShot struct {
-	Chips           []string `json:"chips"`
-	InComposer      int      `json:"inComposer"`
-	ModelMenu       []string `json:"modelMenu"`
-	Numbers         []string `json:"numbers"`
-	Marked          []string `json:"marked"`
-	EffortRow       []string `json:"effortRow"`
-	More            []string `json:"more"`
-	SubsMore        []string `json:"subsMore"`
-	SubsEffort      []string `json:"subsEffort"`
-	ExpandedEffort  []string `json:"expandedEffort"`
-	EffortHead      string   `json:"effortHead"`
-	EffortStops     []string `json:"effortStops"`
-	EffortOn        string   `json:"effortOn"`
-	InsideKeeps     int      `json:"insideKeeps"`
-	SubsBack        []string `json:"subsBack"`
-	ExpandedBack    []string `json:"expandedBack"`
-	AfterKey        int      `json:"afterKey"`
-	ModeMenu        []string `json:"modeMenu"`
-	ModeOn          []string `json:"modeOn"`
-	AfterModeEscape int      `json:"afterModeEscape"`
-	AfterEscape     int      `json:"afterEscape"`
-	AfterAway       int      `json:"afterAway"`
-	AfterEffort     int      `json:"afterEffort"`
-	ChipsAfter      []string `json:"chipsAfter"`
-	Sent            []string `json:"sent"`
-	Confirm         bool     `json:"confirm"`
-	Bare            []string `json:"bare"`
+	Chips           []string       `json:"chips"`
+	InComposer      int            `json:"inComposer"`
+	ModelMenu       []string       `json:"modelMenu"`
+	Numbers         []string       `json:"numbers"`
+	Marked          []string       `json:"marked"`
+	EffortRow       []string       `json:"effortRow"`
+	More            []string       `json:"more"`
+	SubsMore        []string       `json:"subsMore"`
+	SubsEffort      []string       `json:"subsEffort"`
+	ExpandedEffort  []string       `json:"expandedEffort"`
+	EffortHead      string         `json:"effortHead"`
+	EffortStops     []string       `json:"effortStops"`
+	EffortOn        string         `json:"effortOn"`
+	InsideKeeps     int            `json:"insideKeeps"`
+	SubsBack        []string       `json:"subsBack"`
+	ExpandedBack    []string       `json:"expandedBack"`
+	AfterKey        int            `json:"afterKey"`
+	ModeMenu        []string       `json:"modeMenu"`
+	ModeOn          []string       `json:"modeOn"`
+	AfterModeEscape int            `json:"afterModeEscape"`
+	AfterEscape     int            `json:"afterEscape"`
+	AfterAway       int            `json:"afterAway"`
+	AfterEffort     int            `json:"afterEffort"`
+	ChipsAfter      []string       `json:"chipsAfter"`
+	Sent            []string       `json:"sent"`
+	Confirm         bool           `json:"confirm"`
+	Bare            []string       `json:"bare"`
+	EmptyModel      []string       `json:"emptyModel"`
+	ShrinkWide      deskShrinkShot `json:"shrinkWide"`
+	ShrinkNarrow    deskShrinkShot `json:"shrinkNarrow"`
 }
 
 // On a wide screen two words sit inside the composer, the model with its
@@ -207,6 +221,14 @@ func TestTheDesktopPicksFromMenusOverTheComposer(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Bare, []string{"Opus 5.5", "Auto"}) {
 		t.Errorf("a session that says no effort reads %v", got.Bare)
+	}
+	if !reflect.DeepEqual(got.EmptyModel, []string{"model", "Auto"}) {
+		t.Errorf("a session with empty model reads %v, want [model Auto]", got.EmptyModel)
+	}
+	for name, sh := range map[string]deskShrinkShot{"wide": got.ShrinkWide, "narrow": got.ShrinkNarrow} {
+		if sh.Keyboard != "" || sh.StripDisplay == "none" || sh.StripDisplay == "missing" || sh.ModelText == "" {
+			t.Errorf("desktop %s window shrunk by 250px while typing: %+v — data-keyboard must stay unset and model strip visible", name, sh)
+		}
 	}
 	if !reflect.DeepEqual(got.ModelMenu, []string{"Opus 5.5", "Fable 5.1", "Sonnet 5", "Haiku 4.5", "More models", "Effort"}) ||
 		!reflect.DeepEqual(got.Numbers, []string{"1", "2", "3", "4"}) || !reflect.DeepEqual(got.Marked, []string{"Opus 5.5"}) {

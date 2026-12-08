@@ -126,11 +126,12 @@ function AgyWork({ work, onOpen }) {
 // AgySections fills the session tools sheet on phones: where the session lives,
 // host window and ACP <-> tmux switching, MCP servers, identity and lineage
 // lines, and Stop / Restart / Close.
-export function AgySections({ name, live, exec, snapshot, cwd, sides, win, way, work, onDone, onWindow, onLook }) {
+export function AgySections({ name, live, exec, snapshot, cwd, sides = {}, win = { kind: "none" }, way = { to: "" },
+    work, lost = "", closing = "", restarting = "", card = null, onDone, onWindow, onLook }) {
     const run = useAction();
     const lines = (keep = null) => html`<${SessionLines} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
                                                         cwd=${cwd} keep=${keep} onDone=${onDone} onLook=${onLook} />`;
-    const closeWhy = knows(exec, "session.close") ? "" : whyNot(exec, "session.close");
+    const closeWhy = closing || restarting || (knows(exec, "session.close") ? "" : whyNot(exec, "session.close"));
     if (live.outside) {
         return html`
             <section class="toolsec">
@@ -149,16 +150,25 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides, win, way, 
             </section>
         `;
     }
+    const asleep = live.sleeping ? "sleeping" : "";
     const inTmux = live.transport === "tmux";
     const placeLabel = inTmux ? "In tmux" : "With Gemini";
     const placeNote = inTmux
         ? `a Gemini terminal on ${hostLabel()}${win && win.kind === "open" ? " · a window shows it" : ""}${live.remoteControl ? " · Remote Control on" : ""}`
         : AGY_NOTE;
-    const stopWhy = noTurn(live) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
-    const resetWhy = agyResetWhy(live) || (live.restarting ? "The session is already restarting" : "")
+    const stopWhy = asleep || noTurn(live) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
+    const resetWhy = asleep || agyResetWhy(live) || restarting || closing
+        || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.reset") ? "" : whyNot(exec, "session.reset"));
-    const restartWhy = agyRestartWhy(live) || (live.restarting ? "The session is already restarting" : "")
+    const restartWhy = asleep || agyRestartWhy(live) || restarting || closing
+        || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
+    const moveTo = !asleep && way && way.pending && card
+        ? (live.transport === "stream" ? "console" : "stream")
+        : sides.moves;
+    const moveSides = !asleep && way && way.pending && card
+        ? { ...sides, moves: moveTo, why: way.reason }
+        : sides;
     return html`
         <section class="toolsec">
             <div class="cmdsechead"><span>Where it lives</span></div>
@@ -167,14 +177,14 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides, win, way, 
                 ${inTmux && html`<${WindowLine} name=${name} live=${live} work=${work} exec=${exec} win=${win} way=${way}
                                                 run=${run} onDone=${onDone} onChange=${onWindow} />`}
             </ul>
-            ${sides && sides.moves && html`<${Move} name=${name} live=${live} exec=${exec} sides=${sides} work=${work}
-                                                    win=${win} way=${way} run=${run} onDone=${onDone} />`}
+            ${moveSides && moveSides.moves && html`<${Move} name=${name} live=${live} exec=${exec} sides=${moveSides}
+                                                            work=${work} lost=${lost} win=${win} way=${way} run=${run} onDone=${onDone} />`}
         </section>
         <section class="toolsec">
             <div class="cmdsechead"><span>What it has</span></div>
             <ul class="mcplist toollist">
                 <${ToolRow} icon=${Icon.plug} label="MCP servers" note="from config/mcp_config.json; reconnect reloads the session"
-                            more onPress=${() => { onDone(); onLook("mcp"); }} />
+                            off=${asleep} more onPress=${() => { onDone(); onLook("mcp"); }} />
             </ul>
         </section>
         <section class="toolsec">
@@ -190,7 +200,8 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides, win, way, 
                             onPress=${() => { onDone(); run("session.reset", name, {}); }} />
                 <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${AGY_RESTART}
                             onPress=${() => { onDone(); run("session.restart", name, {}); }} />
-                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot} onDone=${onDone} />
+                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
+                                closing=${closing} restarting=${restarting} onDone=${onDone} />
                 <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_CLOSE}
                             onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
             </ul>

@@ -276,7 +276,7 @@ window.done = (async () => {
     render(null, labels);
     labels.remove();
     const { sessionPins } = await import("/check/fixtures/sessionpins.js");
-    out.pins = await sessionPins();
+    out.pins = await sessionPins(!matchMedia("(min-width: 1100px)").matches);
     const { sessionLevels } = await import("/check/fixtures/sessionlevels.js");
     out.levels = await sessionLevels();
     {

@@ -144,7 +144,9 @@ window.done = (async () => {
     const press = new PointerEvent("pointerdown", { bubbles: true, cancelable: true });
     paperclip.dispatchEvent(press);
     paperclip.click(); await quiet();
-    out.clipTap = press.defaultPrevented && !paperclip.disabled && document.activeElement !== area
+    // Only a phone's on-screen keyboard needs dismissing when the attach sheet
+    // opens; a desktop window never sets data-keyboard="open".
+    out.clipTap = press.defaultPrevented && !paperclip.disabled && (!narrow || document.activeElement !== area)
         && Boolean(document.querySelector('.sheet.on[aria-label="attach"]'));
     document.querySelector('.sheet.on[aria-label="attach"] .sheetclose').click();
     await until(() => !document.querySelector('.sheet.on[aria-label="attach"]') && JSON.stringify(history.state) === kept);

@@ -38,22 +38,29 @@ func TestConvertButtonPickerAndDisabledReasons(t *testing.T) {
 			Params map[string]any `json:"params"`
 		} `json:"sent"`
 	}
-	type menuItem struct {
-		Label    string `json:"label"`
-		Disabled bool   `json:"disabled"`
-		Note     string `json:"note"`
-		Tip      string `json:"tip"`
-	}
 	var got struct {
-		ClaudeTools   toolsView   `json:"claudeTools"`
-		ClaudeConfirm confirmView `json:"claudeConfirm"`
-		CodexTools    toolsView   `json:"codexTools"`
-		CodexConfirm  confirmView `json:"codexConfirm"`
-		AgyTools      toolsView   `json:"agyTools"`
-		MenuEnabled   []menuItem  `json:"menuEnabled"`
-		MenuDisabled  []menuItem  `json:"menuDisabled"`
+		ClaudeTools    toolsView   `json:"claudeTools"`
+		ClaudeConfirm  confirmView `json:"claudeConfirm"`
+		CodexTools     toolsView   `json:"codexTools"`
+		CodexConfirm   confirmView `json:"codexConfirm"`
+		AgyTools       toolsView   `json:"agyTools"`
+		CardEnabled    toolsView   `json:"cardEnabled"`
+		CardConfirm    confirmView `json:"cardConfirm"`
+		CardDisabled   toolsView   `json:"cardDisabled"`
+		HeaderDropdown struct {
+			Pie           bool      `json:"pie"`
+			Sections      []string  `json:"sections"`
+			Tools         toolsView `json:"tools"`
+			EscapeClosed  bool      `json:"escapeClosed"`
+			OutsideClosed bool      `json:"outsideClosed"`
+		} `json:"headerDropdown"`
+		HeaderConfirm confirmView `json:"headerConfirm"`
+		PieConvert    struct {
+			SubKeys []string    `json:"subKeys"`
+			Confirm confirmView `json:"confirm"`
+		} `json:"pieConvert"`
 	}
-	runFixture(t, "convert.html", &got)
+	runWideFixture(t, "convert.html", &got)
 
 	// 1. Claude session: Convert sits next to Reset and Restart with both Codex and Gemini enabled.
 	if strings.Join(got.ClaudeTools.EndLabels, ",") != "Reset context,Convert session,Restart the session" {
@@ -110,25 +117,51 @@ func TestConvertButtonPickerAndDisabledReasons(t *testing.T) {
 		t.Errorf("agy convert note should explain both unavailable targets: why=%v note=%q", got.AgyTools.NoteWhy, got.AgyTools.Note)
 	}
 
-	// 4. Desktop menu: Convert item sits right after Restart, enabled on personal and disabled with reasons on acme.
-	findMenu := func(items []menuItem, label string) (int, menuItem) {
-		for i, it := range items {
-			if it.Label == label {
-				return i, it
-			}
-		}
-		return -1, menuItem{}
+	// 4. Desktop card context menu reuses SessionTools: Convert targets enabled on personal, disabled with reasons on acme.
+	if strings.Join(got.CardEnabled.EndLabels, ",") != "Reset context,Convert session,Restart the session" {
+		t.Errorf("desktop card toolend labels: %v", got.CardEnabled.EndLabels)
 	}
-	rIdx, _ := findMenu(got.MenuEnabled, "Restart the session")
-	cIdx, cItem := findMenu(got.MenuEnabled, "Convert session…")
-	if rIdx < 0 || cIdx != rIdx+1 || cItem.Disabled {
-		t.Errorf("enabled menu convert item: restart=%d convert=%d item=%+v", rIdx, cIdx, cItem)
+	if got.CardConfirm.Error != "" || got.CardConfirm.Sent == nil ||
+		got.CardConfirm.Sent.Kind != "session.convert" ||
+		got.CardConfirm.Sent.Target != "shop" ||
+		got.CardConfirm.Sent.Params["agent"] != "codex" {
+		t.Fatalf("desktop card convert confirm sent %+v", got.CardConfirm)
 	}
-	drIdx, _ := findMenu(got.MenuDisabled, "Restart the session")
-	dcIdx, dcItem := findMenu(got.MenuDisabled, "Convert session…")
-	if drIdx < 0 || dcIdx != drIdx+1 || !dcItem.Disabled ||
-		!strings.Contains(dcItem.Tip+dcItem.Note, "not installed") ||
-		!strings.Contains(dcItem.Tip+dcItem.Note, "no codex account or home") {
-		t.Errorf("disabled menu convert item: restart=%d convert=%d item=%+v", drIdx, dcIdx, dcItem)
+	if !got.CardDisabled.NoteWhy ||
+		!strings.Contains(got.CardDisabled.Note, "not installed") ||
+		!strings.Contains(got.CardDisabled.Note, "no codex account or home") {
+		t.Errorf("desktop card disabled convert note: %+v", got.CardDisabled)
+	}
+
+	// 5. Desktop header dropdown reuses SessionTools (not a pie), closes on Escape and outside click, and converts.
+	hd := got.HeaderDropdown
+	if hd.Pie {
+		t.Error("desktop session button still opened a radial pie instead of the SessionTools dropdown")
+	}
+	if strings.Join(hd.Sections, ",") != "Where it lives,Remote Control,Session" {
+		t.Errorf("desktop header dropdown sections: %v", hd.Sections)
+	}
+	if strings.Join(hd.Tools.EndLabels, ",") != strings.Join(got.ClaudeTools.EndLabels, ",") {
+		t.Errorf("desktop header dropdown end labels %v differ from phone SessionTools %v", hd.Tools.EndLabels, got.ClaudeTools.EndLabels)
+	}
+	if !hd.EscapeClosed || !hd.OutsideClosed {
+		t.Errorf("desktop header dropdown close: escape=%v outside=%v", hd.EscapeClosed, hd.OutsideClosed)
+	}
+	if got.HeaderConfirm.Error != "" || got.HeaderConfirm.Sent == nil ||
+		got.HeaderConfirm.Sent.Kind != "session.convert" ||
+		got.HeaderConfirm.Sent.Target != "shop" ||
+		got.HeaderConfirm.Sent.Params["agent"] != "codex" {
+		t.Fatalf("desktop header convert confirm sent %+v", got.HeaderConfirm)
+	}
+
+	// 6. Radial Pie with sibling sub-rings (move before convert): Convert opens its own targets and sends session.convert.
+	if strings.Join(got.PieConvert.SubKeys, ",") != "convert-codex,convert-agy" {
+		t.Fatalf("pie Convert opened sub-ring %v, expected [convert-codex convert-agy]", got.PieConvert.SubKeys)
+	}
+	if got.PieConvert.Confirm.Error != "" || got.PieConvert.Confirm.Sent == nil ||
+		got.PieConvert.Confirm.Sent.Kind != "session.convert" ||
+		got.PieConvert.Confirm.Sent.Target != "shop" ||
+		got.PieConvert.Confirm.Sent.Params["agent"] != "codex" {
+		t.Fatalf("pie convert confirm sent %+v", got.PieConvert.Confirm)
 	}
 }

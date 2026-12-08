@@ -75,7 +75,7 @@ const open = async (label = "Session messages…") => {
     } else {
         document.querySelector(".pmore").click();
     }
-    const selector = wide ? ".ctxmenu .pkname" : ".sheet.on .toollabel";
+    const selector = wide ? ".ctxmenu .dkpanel .toollabel" : ".sheet.on .toollabel";
     await until(() => [...document.querySelectorAll(selector)].some((el) => text(el) === label), "the message menu");
     const labels = [...document.querySelectorAll(selector)].map(text);
     [...document.querySelectorAll(selector)].find((el) => text(el) === label).closest("button").click();
@@ -158,7 +158,7 @@ window.done = (async () => {
             bubbles: true, cancelable: true, button: 2, clientX: 100, clientY: 80,
         }));
         else document.querySelector(".pmore").click();
-        const selector = wide ? ".ctxmenu .pkname" : ".sheet.on .toollabel";
+        const selector = wide ? ".ctxmenu .dkpanel .toollabel" : ".sheet.on .toollabel";
         await until(() => [...document.querySelectorAll(selector)].some((el) => text(el) === "Role…"), "the role entry");
         [...document.querySelectorAll(selector)].find((el) => text(el) === "Role…").closest("button").click();
         await until(() => document.querySelector('.sheet.on textarea[aria-label="the role of the session"]'), "the role sheet");
@@ -182,12 +182,12 @@ window.done = (async () => {
         bubbles: true, cancelable: true, button: 2, clientX: 100, clientY: 80,
     }));
     else document.querySelector(".pmore").click();
-    const selector = wide ? ".ctxmenu .pkname" : ".sheet.on .toollabel";
+    const selector = wide ? ".ctxmenu .dkpanel .toollabel" : ".sheet.on .toollabel";
     await until(() => [...document.querySelectorAll(selector)].some((el) => text(el) === "Role…"), "the unavailable entries");
     out.codex.unavailable = [["Role…", "session.role"], ["Session messages…", "session.intent"]].every(([label, kind]) => {
         const button = [...document.querySelectorAll(selector)].find((el) => text(el) === label)?.closest("button");
-        const reason = wide ? button?.dataset.tip : text(button?.querySelector(".why"));
-        return button && (wide ? button.getAttribute("aria-disabled") === "true" : button.disabled) && reason === whyNot(exec, kind);
+        const reason = text(button?.querySelector(".why"));
+        return button && button.disabled && reason === whyNot(exec, kind);
     });
     return out;
 })();

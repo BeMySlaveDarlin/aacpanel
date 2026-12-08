@@ -200,9 +200,9 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 		t.Errorf("Agy tmux header button = %q, want tmux + RC", ad.TmuxPlace)
 	}
 	tmuxPieJoined := strings.Join(ad.TmuxSessionPie, "|")
-	for _, want := range []string{"Move to the stream", "Open the window", "MCP servers", "Restart the session", "Close the session"} {
+	for _, want := range []string{"Move to the stream", "Window on ", "MCP servers", "Restart the session", "Close the session"} {
 		if !strings.Contains(tmuxPieJoined, want) {
-			t.Errorf("Agy tmux SessionPie missing %q in %v", want, ad.TmuxSessionPie)
+			t.Errorf("Agy tmux SessionTools dropdown missing %q in %v", want, ad.TmuxSessionPie)
 		}
 	}
 	for _, banned := range []string{"Remote Control", "Session info"} {
@@ -237,14 +237,17 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 	if ac.Outside.Place != "outside" || ac.Outside.Name != "shop" {
 		t.Errorf("Agy outside card = %+v", ac.Outside)
 	}
-	if want := "Close the session,Restart the session,Pause…,Pin the group,More,Stop the turn"; strings.Join(ac.Pie, ",") != want {
-		t.Errorf("Agy card pie = %v, want %s", ac.Pie, want)
+	cardJoined := strings.Join(ac.Pie, "|")
+	for _, want := range []string{"Open", "Pin the group", "Pause…", "With Gemini", "MCP servers", "Rename…", "Stop the turn", "Restart the session", "Close the session"} {
+		if !strings.Contains(cardJoined, want) {
+			t.Errorf("Agy desktop card list missing %q in %v", want, ac.Pie)
+		}
 	}
 	if !strings.Contains(ac.CloseEffect, "Gemini") || len(ac.CloseHarsher) != 0 {
 		t.Errorf("Agy close confirmation: effect=%q harsher=%v (must have no kill escalation)", ac.CloseEffect, ac.CloseHarsher)
 	}
-	if strings.Join(ac.OutsidePie, "|") != "Close the session" {
-		t.Errorf("Outside Agy desktop card pie = %v, want only [Close the session]", ac.OutsidePie)
+	if want := "Open|Copy the session ID|Copy the resume command|Close the session"; strings.Join(ac.OutsidePie, "|") != want {
+		t.Errorf("Outside Agy desktop card list = %v, want %s", ac.OutsidePie, want)
 	}
 	if !strings.Contains(ac.OutsideCloseEffect, "outside the panel") || !strings.Contains(ac.OutsideCloseEffect, "archive") || len(ac.OutsideCloseHarsher) != 0 {
 		t.Errorf("Outside Agy desktop close gate: effect=%q harsher=%v", ac.OutsideCloseEffect, ac.OutsideCloseHarsher)

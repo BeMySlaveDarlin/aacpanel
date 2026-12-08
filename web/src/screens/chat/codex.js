@@ -125,7 +125,7 @@ function CodexWork({ work, processes, onOpen }) {
 // turn, its restart and its close — no move, no window and no bridge.
 // Its name is changed from the thread, behind the band. A codex running on
 // its own has where it lives and how to resume it: the panel asks it nothing.
-export function CodexSections({ name, live, exec, snapshot, onDone, onLook }) {
+export function CodexSections({ name, live, exec, snapshot, closing = "", restarting = "", onDone, onLook }) {
     const run = useAction();
     const lines = (keep = null) => html`<${SessionLines} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
                                                         keep=${keep} onDone=${onDone} onLook=${onLook} />`;
@@ -141,11 +141,14 @@ export function CodexSections({ name, live, exec, snapshot, onDone, onLook }) {
             </section>
         `;
     }
-    const stopWhy = noTurn(live) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
-    const closeWhy = knows(exec, "session.close") ? "" : whyNot(exec, "session.close");
-    const resetWhy = codexResetWhy(live) || (live.restarting ? "The session is already restarting" : "")
+    const asleep = live.sleeping ? "sleeping" : "";
+    const stopWhy = asleep || noTurn(live) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
+    const closeWhy = closing || restarting || (knows(exec, "session.close") ? "" : whyNot(exec, "session.close"));
+    const resetWhy = asleep || codexResetWhy(live) || restarting || closing
+        || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.reset") ? "" : whyNot(exec, "session.reset"));
-    const restartWhy = codexRestartWhy(live) || (live.restarting ? "The session is already restarting" : "")
+    const restartWhy = asleep || codexRestartWhy(live) || restarting || closing
+        || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
     return html`
         <section class="toolsec">
@@ -156,9 +159,9 @@ export function CodexSections({ name, live, exec, snapshot, onDone, onLook }) {
             <div class="cmdsechead"><span>What it has</span></div>
             <ul class="mcplist toollist">
                 <${ToolRow} icon=${Icon.plug} label="MCP servers" note="what codex can reach, as it reports it"
-                            more onPress=${() => { onDone(); onLook("mcp"); }} />
+                            off=${asleep} more onPress=${() => { onDone(); onLook("mcp"); }} />
                 <${ToolRow} icon=${Icon.skill} label="Skills" note="read-only: set in codex's config"
-                            more onPress=${() => { onDone(); onLook("skills"); }} />
+                            off=${asleep} more onPress=${() => { onDone(); onLook("skills"); }} />
             </ul>
         </section>
         <section class="toolsec">
@@ -174,7 +177,8 @@ export function CodexSections({ name, live, exec, snapshot, onDone, onLook }) {
                             onPress=${() => { onDone(); run("session.reset", name, {}); }} />
                 <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${CODEX_RESTART}
                             onPress=${() => { onDone(); run("session.restart", name, {}); }} />
-                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot} onDone=${onDone} />
+                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
+                                closing=${closing} restarting=${restarting} onDone=${onDone} />
                 <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${CODEX_CLOSE}
                             onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
             </ul>

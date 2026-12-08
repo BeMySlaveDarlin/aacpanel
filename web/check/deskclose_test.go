@@ -8,62 +8,66 @@ import (
 
 // The home session of the host is the one the panel itself lives next to: the
 // panel does not close it, just as it does not stop its own container. The
-// menu of a session — a node of the home graph's, a card's where no pie
-// stands — leaves the item out entirely for the home session, rather than
-// dimming it; the pie of a card leaves its slot empty.
+// unified SessionTools list — opened from the conversation header, a desktop
+// card or a node of the home graph — leaves Close out entirely for the home
+// session, rather than dimming it; the pie of a phone card leaves its slot empty.
 const (
 	cardFile     = "src/screens/sessions/sessioncard.js"
 	controlsFile = "src/screens/sessions/controls.js"
 	menuFile     = "src/desktop/sessionmenu.js"
+	toolsFile    = "src/screens/chat/sessiontools.js"
 )
 
 func TestDesktopHidesCloseForTheHomeSession(t *testing.T) {
 	files := srcFiles(t)
-	src := stripComments(files[menuFile])
+	menuSrc := stripComments(files[menuFile])
+	if !strings.Contains(menuSrc, "<${SessionTools}") {
+		t.Fatalf("%s does not reuse SessionTools — desktop menus diverged", menuFile)
+	}
+	src := stripComments(files[toolsFile])
 	if src == "" {
-		t.Fatalf("%s not found — the test looks in the wrong place", menuFile)
+		t.Fatalf("%s not found — the test looks in the wrong place", toolsFile)
 	}
-	menu := funcBody(t, src, "function ClaudeMenu(")
-	closeItem := strings.Index(menu, `key="close"`)
-	if closeItem < 0 || !strings.Contains(menu, `run("session.close"`) {
-		t.Fatalf("%s: the menu of a session holds no close — the test guards the wrong place", menuFile)
+	end := funcBody(t, src, "function EndLine(")
+	closeItem := strings.Index(end, `label="Close the session"`)
+	if closeItem < 0 || !strings.Contains(end, `run("session.close"`) {
+		t.Fatalf("%s: EndLine holds no close — the test guards the wrong place", toolsFile)
 	}
-	gate := regexp.MustCompile(`!s\.home\s*&&`).FindStringIndex(menu)
+	gate := regexp.MustCompile(`!live\.home\s*&&`).FindStringIndex(end)
 	if gate == nil {
-		t.Fatalf("%s: the menu offers to close the home session — the panel does not close the main session of the host, just as it does not stop its own container", menuFile)
+		t.Fatalf("%s: EndLine offers to close the home session — the panel does not close the main session of the host, just as it does not stop its own container", toolsFile)
 	}
 	if gate[0] > closeItem {
-		t.Errorf("%s: the home check comes after the close item — the item is still drawn, only its handler is gated", menuFile)
+		t.Errorf("%s: the home check comes after the close item — the item is still drawn, only its handler is gated", toolsFile)
 	}
 }
 
 // The home session gets the one action the panel does have for it: a restart
-// from scratch. The menu of every claude session offers it through the host
-// check; the home one offers no close.
+// from scratch. SessionTools offers it through the host check; the home
+// session offers no close.
 func TestHomeSessionRestartsFromScratchOnTheDesktop(t *testing.T) {
 	files := srcFiles(t)
-	src := stripComments(files[menuFile])
+	src := stripComments(files[toolsFile])
 	if src == "" {
-		t.Fatalf("%s not found — the test looks in the wrong place", menuFile)
+		t.Fatalf("%s not found — the test looks in the wrong place", toolsFile)
 	}
-	menu := funcBody(t, src, "function ClaudeMenu(")
-	restart := strings.Index(menu, `key="restart"`)
+	end := funcBody(t, src, "function EndLine(")
+	restart := strings.Index(end, `label="Restart the session"`)
 	if restart < 0 {
-		t.Fatalf("%s: the menu of a session has no restart", menuFile)
+		t.Fatalf("%s: EndLine has no restart", toolsFile)
 	}
-	item := menu[restart:]
-	if end := strings.Index(item, "/>"); end >= 0 {
-		item = item[:end]
+	item := end[restart:]
+	if finish := strings.Index(item, "/>"); finish >= 0 {
+		item = item[:finish]
 	}
 	if !strings.Contains(item, `run("session.restart"`) {
-		t.Errorf("%s: the restart of a session does not restart", menuFile)
+		t.Errorf("%s: the restart of a session does not restart", toolsFile)
 	}
-	if strings.Contains(item, "!s.home") || strings.Contains(item, `"session.close"`) {
-		t.Errorf("%s: the restart of a session is gated by the home check or closes it", menuFile)
+	if strings.Contains(item, "!live.home") || strings.Contains(item, `"session.close"`) {
+		t.Errorf("%s: the restart of a session is gated by the home check or closes it", toolsFile)
 	}
-	if !strings.Contains(menu, "endsOf(") ||
-		!strings.Contains(funcBody(t, src, "function endsOf("), `knows(exec, "session.restart")`) {
-		t.Errorf("%s: the restart item does not ask whether the host can do it", menuFile)
+	if !strings.Contains(end, `knows(exec, "session.restart")`) {
+		t.Errorf("%s: the restart item does not ask whether the host can do it", toolsFile)
 	}
 
 	block := after(files[registryFile], `"session.restart":`)

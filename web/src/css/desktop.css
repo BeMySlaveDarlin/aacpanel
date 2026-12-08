@@ -983,22 +983,35 @@
 
     .dkrc::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
 
+    .dkhead:has(.dkpop) { z-index: 30; }
+
     .dkpop {
         position: absolute;
         top: calc(100% + .4rem);
         right: 0;
         z-index: 30;
         width: 24rem;
-        max-height: min(70vh, 40rem);
+        max-height: calc(100dvh - 5rem);
         overflow-y: auto;
-        padding: .9rem 1rem;
+        overscroll-behavior: contain;
+        padding: .8rem .95rem;
         border: var(--hair) solid var(--line);
         border-radius: var(--r-card);
         background: var(--bg-2, var(--bg));
         box-shadow: 0 18px 40px -12px rgba(0, 0, 0, .6);
     }
 
-    .dkpanel .toolline, .dkpanel .mcprow.toolrow { min-height: 2.6rem; }
+    .ctxmenu:has(.dkpanel) {
+        width: 24rem;
+        max-width: min(24rem, calc(100vw - 16px));
+        padding: .8rem .95rem;
+    }
+
+    .dkpanel.cmdsheet { gap: .55rem; }
+    .dkpanel .toolline, .dkpanel .mcprow.toolrow { min-height: 2.15rem; padding: .26rem 0; }
+    .dkpanel .toolbtn, .dkpanel .convertseg, .dkpanel .toolgo { min-height: 1.9rem; }
+    .dkpanel .toolmove { gap: .35rem; padding: .3rem 0 .1rem; }
+    .dkpanel .toolcheck { min-height: 1.6rem; }
 
     .dktable { flex: 1; min-height: 0; overflow-y: auto; }
 

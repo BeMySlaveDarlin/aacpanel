@@ -52,6 +52,10 @@ function items(node) {
     return Array.from(node.querySelectorAll('[role="menuitem"]'));
 }
 
+function controls(node) {
+    return Array.from(node.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled)'));
+}
+
 function available(item) {
     return item.getAttribute("aria-disabled") !== "true";
 }
@@ -114,7 +118,9 @@ export function MenuHost({ children }) {
     }, [back]);
 
     const showLayer = useCallback((draw, event) => {
-        const box = event.currentTarget.getBoundingClientRect();
+        const box = event && event.currentTarget
+            ? event.currentTarget.getBoundingClientRect()
+            : { right: 0, top: 0, height: 0 };
         setLayer({ draw, spot: { x: box.right, y: box.top + box.height / 2 } });
     }, []);
     const closeLayer = useCallback(() => { setLayer(null); back(); }, [back]);
@@ -128,7 +134,7 @@ export function MenuHost({ children }) {
         if (!menu || !el) return undefined;
         const place = () => setSpot(placeMenu(menu.at, el.getBoundingClientRect(), window.innerWidth, window.innerHeight));
         place();
-        const first = items(el).find(available);
+        const first = items(el).find(available) || controls(el)[0];
         (first || el).focus({ preventScroll: true });
         const sized = new ResizeObserver(place);
         sized.observe(el);
@@ -154,6 +160,29 @@ export function MenuHost({ children }) {
             const el = node.current;
             if (!el) return;
             const list = items(el);
+            if (!list.length) {
+                if (event.key === "Escape") {
+                    close();
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                }
+                const nav = controls(el);
+                const at = nav.indexOf(document.activeElement);
+                const go = (i) => {
+                    const item = nav[(i + nav.length) % nav.length];
+                    if (item) item.focus({ preventScroll: true });
+                };
+                if (event.key === "ArrowDown") go(at + 1);
+                else if (event.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
+                else if (event.key === "Home") go(0);
+                else if (event.key === "End") go(-1);
+                else if (event.key === "Enter" && at >= 0 && nav[at].tagName !== "INPUT") nav[at].click();
+                else return;
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+            }
             const at = list.indexOf(document.activeElement);
             const go = (i) => {
                 const item = list[(i + list.length) % list.length];

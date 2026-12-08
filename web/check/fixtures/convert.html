@@ -1,23 +1,32 @@
 <!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/dist/bundle.css">
-<style>html,body{margin:0} #root{width:390px} #menu{width:320px}</style>
+<style>html,body{margin:0} #root{width:390px} #desk{padding:16px} #pie{padding:16px}</style>
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
 <div id="root"></div>
-<div id="menu"></div>
+<div id="desk"></div>
+<div id="pie"></div>
 <script type="module">
-// Session conversion tools and desktop menu across Claude, Codex and Gemini
-// sessions: target picker right next to Restart, confirmation sheet sending
-// session.convert, and disabled targets with explicit reasons when an account
-// is missing from the contour or an agent is not installed on the host.
+// Session conversion tools across Claude, Codex and Gemini sessions, the
+// unified desktop dropdown (header button and desktop card context menu), and
+// the radial Pie sub-ring when another sector with sub-items (move) precedes
+// convert.
 import { h, render } from "preact";
-import { GateHost } from "/src/actions/gate.js";
+import { useState } from "preact/hooks";
+import { html } from "/src/html.js";
+import { GateHost, useAction } from "/src/actions/gate.js";
 import { setAgents, setLiveSessions, setProfileMap } from "/src/actions/registry.js";
 import { SessionTools, SessionSections } from "/src/screens/chat/sessiontools.js";
+import { SessionButton } from "/src/screens/chat/sessionbutton.js";
+import { sessionEndSectors, sessionSectors } from "/src/screens/chat/sessionpie.js";
 import { CodexSections } from "/src/screens/chat/codex.js";
 import { AgySections } from "/src/screens/chat/agy.js";
-import { SessionMenu } from "/src/desktop/sessionmenu.js";
-import { ToastHost } from "/src/ui/toasts.js";
+import { MenuHost } from "/src/desktop/menu.js";
+import { liveMenuOf } from "/src/desktop/sessionmenu.js";
+import { useMenu } from "/src/ui/menu.js";
+import { Pie } from "/src/ui/pie.js";
+import { ToastHost, useToast } from "/src/ui/toasts.js";
+import { endsOf } from "/src/screens/sessions/controls.js";
 
 const profileMap = [
     {
@@ -78,14 +87,20 @@ const sessions = [
 
 const exec = {
     available: true,
-    kinds: ["session.close", "session.restart", "session.convert", "session.stop", "session.role", "session.intent", "session.rename", "session.parent", "session.pin"],
+    kinds: ["session.close", "session.restart", "session.convert", "session.stop", "session.role", "session.intent", "session.rename", "session.parent", "session.pin", "session.switch", "window.open"],
 };
 
 const sent = [];
 window.fetch = async (url, init) => {
-    if (String(url) === "/api/actions" && init && init.method === "POST") {
+    const u = String(url);
+    if (u === "/api/actions" && init && init.method === "POST") {
         sent.push(JSON.parse(init.body));
         return new Response(JSON.stringify({ ok: true, detail: "queued", logged: true }), {
+            status: 200, headers: { "Content-Type": "application/json" },
+        });
+    }
+    if (u.startsWith("/api/session/switch")) {
+        return new Response(JSON.stringify({ to: "console" }), {
             status: 200, headers: { "Content-Type": "application/json" },
         });
     }
@@ -95,7 +110,8 @@ window.fetch = async (url, init) => {
 };
 
 const root = document.getElementById("root");
-const menu = document.getElementById("menu");
+const desk = document.getElementById("desk");
+const pieBox = document.getElementById("pie");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok, ms = 3000) => {
     const end = Date.now() + ms;
@@ -131,9 +147,9 @@ const mountTools = (live, sections, agents) => {
     }))), root);
 };
 
-const readTools = () => {
-    const line = root.querySelector(".toolconvert");
-    const endLabels = Array.from(root.querySelectorAll(".toolend .toollabel")).map(text);
+const readTools = (scope = root) => {
+    const line = scope.querySelector(".toolconvert");
+    const endLabels = Array.from(scope.querySelectorAll(".toolend .toollabel")).map(text);
     const buttons = line ? Array.from(line.querySelectorAll("button.convertseg")).map((b) => ({
         target: b.dataset.target || "",
         label: text(b),
@@ -145,12 +161,10 @@ const readTools = () => {
     return { endLabels, buttons, note, noteWhy };
 };
 
-const clickAndConfirm = async (targetAttr) => {
+const confirmIn = async (scope, trigger) => {
     const before = sent.length;
-    const btn = root.querySelector(`.toolconvert button.convertseg[data-target="${targetAttr}"]`);
-    if (!btn || btn.disabled) return { error: `button ${targetAttr} missing or disabled` };
-    btn.click();
-    const gate = () => root.querySelector('.sheet.on[aria-label="action confirmation"]');
+    trigger();
+    const gate = () => scope.querySelector('.sheet.on[aria-label="action confirmation"]');
     if (!await until(() => gate() && gate().querySelector(".btnrow .btn:last-child"))) {
         return { error: "confirmation sheet did not open" };
     }
@@ -162,28 +176,69 @@ const clickAndConfirm = async (targetAttr) => {
     }));
     const reasons = Array.from(gate().querySelectorAll(".gtchoice .hint")).map(text);
     gate().querySelector(".btnrow .btn:last-child").click();
-    await until(() => sent.length > before);
+    await until(() => sent.length > before && !gate());
     return { title, choices, reasons, sent: sent[sent.length - 1] };
 };
 
-const readMenu = async (live, agents) => {
+const clickAndConfirm = async (scope, targetAttr) => {
+    const btn = scope.querySelector(`.toolconvert button.convertseg[data-target="${targetAttr}"]`);
+    if (!btn || btn.disabled) return { error: `button ${targetAttr} missing or disabled` };
+    return confirmIn(scope, () => btn.click());
+};
+
+// Desktop card context menu (unified SessionTools via liveMenuOf + MenuHost).
+function CardProbe({ live, snapshot }) {
+    const menu = useMenu();
+    return html`<button class="cardprobe" type="button"
+        onContextMenu=${menu(...liveMenuOf(live, { exec, snapshot, wait: null, onOpen: noop, onTerm: noop }))}>Card</button>`;
+}
+
+const openCardMenu = async (live, agents) => {
     setProfileMap(profileMap);
     setLiveSessions(sessions);
     setAgents(agents);
     const snapshot = { sessions, profileMap, host: agents ? { agents } : {} };
-    render(h(ToastHost, null, h(GateHost, null, h(SessionMenu, {
-        s: live, exec, snapshot, wait: null, onOpen: noop, onTerm: noop,
-        closing: "", restarting: "", lost: "", profile: null,
-    }))), menu);
-    await until(() => menu.querySelector('button[role="menuitem"]'));
-    const items = Array.from(menu.querySelectorAll('button[role="menuitem"]')).map((b) => ({
-        label: text(b.querySelector(".pkname")),
-        disabled: b.getAttribute("aria-disabled") === "true",
-        note: text(b.querySelector(".pkdesc")),
-        tip: b.getAttribute("data-tip") || "",
-    }));
-    return items;
+    render(null, desk);
+    render(h(ToastHost, null, h(GateHost, null, h(MenuHost, null, h(CardProbe, { live, snapshot })))), desk);
+    await until(() => desk.querySelector(".cardprobe"));
+    const probe = desk.querySelector(".cardprobe");
+    probe.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 }));
+    await until(() => desk.querySelector(".ctxmenu .dkpanel .toolconvert"));
+    return readTools(desk.querySelector(".ctxmenu"));
 };
+
+// Desktop SessionButton dropdown (unified SessionTools in Popover).
+function HeaderProbe({ live, snapshot }) {
+    const [open, setOpen] = useState(false);
+    return html`<div class="dkhead">
+        <${SessionButton}
+            name=${live.session} live=${live} exec=${exec} snapshot=${snapshot} cwd=${live.cwd}
+            sides=${{ view: "feed", pair: false, moves: "console", tip: "", why: "" }}
+            win=${{ kind: "none" }} way=${{ to: "console" }} work=${null}
+            sections=${SessionSections} onWindow=${noop} onLook=${noop} onTerm=${noop}
+            open=${open} onOpen=${setOpen}
+        />
+    </div>`;
+}
+
+// Radial Pie with both move (sub-items) and convert (sub-items) on the same ring.
+function PieProbe({ live, snapshot }) {
+    const run = useAction();
+    const toast = useToast();
+    const [open, setOpen] = useState(true);
+    if (!open) return null;
+    const base = sessionSectors({
+        name: live.session, live, exec, snapshot, cwd: live.cwd, run, toast,
+        onLook: noop, remote: { shown: false, off: false, why: "", press: noop },
+        way: { to: "console" }, win: { kind: "none" }, desktop: true,
+    });
+    const end = sessionEndSectors({
+        name: live.session, live, exec, snapshot, run,
+        ends: endsOf({ s: live, exec, pin: {}, busy: false }),
+    });
+    const items = [...base, end.reset, end.convert, end.restart];
+    return html`<${Pie} label="session shop" name="shop" items=${items} spot=${{ x: 300, y: 300 }} onClose=${() => setOpen(false)} />`;
+}
 
 window.done = (async () => {
     const out = {};
@@ -191,23 +246,70 @@ window.done = (async () => {
     // 1. Claude session on personal contour with all three agents installed.
     mountTools(sessions[0], SessionSections, ["claude", "codex", "agy"]);
     await until(() => root.querySelector(".toolconvert"));
-    out.claudeTools = readTools();
-    out.claudeConfirm = await clickAndConfirm("codex");
+    out.claudeTools = readTools(root);
+    out.claudeConfirm = await clickAndConfirm(root, "codex");
 
     // 2. Codex session on team contour where agy has no bound account.
     mountTools(sessions[1], CodexSections, ["claude", "codex", "agy"]);
     await until(() => root.querySelector(".toolconvert button[data-target='claude']"));
-    out.codexTools = readTools();
-    out.codexConfirm = await clickAndConfirm("claude");
+    out.codexTools = readTools(root);
+    out.codexConfirm = await clickAndConfirm(root, "claude");
 
     // 3. Gemini session on acme contour with no codex home and claude not served.
     mountTools(sessions[2], AgySections, ["codex", "agy"]);
     await until(() => root.querySelector(".toolconvert button[data-target='claude']"));
-    out.agyTools = readTools();
+    out.agyTools = readTools(root);
 
-    // 4. Desktop context menu: enabled when targets available, disabled with reason when none are.
-    out.menuEnabled = await readMenu(sessions[0], ["claude", "codex", "agy"]);
-    out.menuDisabled = await readMenu(sessions[2], ["codex", "agy"]);
+    // 4. Desktop card context menu (unified SessionTools): enabled + disabled targets, and Convert -> Codex.
+    out.cardEnabled = await openCardMenu(sessions[0], ["claude", "codex", "agy"]);
+    out.cardConfirm = await clickAndConfirm(desk, "codex");
+    out.cardDisabled = await openCardMenu(sessions[2], ["codex", "agy"]);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await until(() => !desk.querySelector(".ctxmenu"));
+
+    // 5. Desktop header SessionButton dropdown: opens SessionTools list (not pie),
+    // closes on Escape and outside click, and Convert -> Codex sends session.convert.
+    setProfileMap(profileMap);
+    setLiveSessions(sessions);
+    setAgents(["claude", "codex", "agy"]);
+    const fullSnap = { sessions, profileMap, host: { agents: ["claude", "codex", "agy"] } };
+    render(null, desk);
+    render(h(ToastHost, null, h(GateHost, null, h(HeaderProbe, { live: sessions[0], snapshot: fullSnap }))), desk);
+    await until(() => desk.querySelector(".dkplace"));
+    const btn = desk.querySelector(".dkplace");
+    btn.click();
+    await until(() => desk.querySelector(".dkpop .dkpanel .toolconvert"));
+    await sleep(50);
+    out.headerDropdown = {
+        pie: Boolean(desk.querySelector(".pie")),
+        sections: Array.from(desk.querySelectorAll(".dkpop .cmdsechead")).map(text),
+        tools: readTools(desk.querySelector(".dkpop")),
+    };
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await until(() => !desk.querySelector(".dkpop"));
+    out.headerDropdown.escapeClosed = !desk.querySelector(".dkpop") && document.activeElement === btn;
+    btn.click();
+    await until(() => desk.querySelector(".dkpop"));
+    await sleep(50);
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    await until(() => !desk.querySelector(".dkpop"));
+    out.headerDropdown.outsideClosed = !desk.querySelector(".dkpop");
+    btn.click();
+    await until(() => desk.querySelector(".dkpop .toolconvert"));
+    out.headerConfirm = await clickAndConfirm(desk, "codex");
+
+    // 6. Radial Pie with move.items preceding convert.items: picking Convert -> Codex
+    // opens Convert's own sub-ring and sends session.convert {agent: "codex"}.
+    render(h(ToastHost, null, h(GateHost, null, h(PieProbe, { live: sessions[0], snapshot: fullSnap }))), pieBox);
+    await until(() => pieBox.querySelector('.pie .piesec[data-key="convert"]'));
+    pieBox.querySelector('.pie .piesec[data-key="convert"]').click();
+    await until(() => pieBox.querySelectorAll(".pie .piesec").length > 0 && !pieBox.querySelector('.pie .piesec[data-key="convert"]'));
+    const subKeys = Array.from(pieBox.querySelectorAll(".pie .piesec")).map((el) => el.dataset.key);
+    const codexSec = pieBox.querySelector('.pie .piesec[data-key="convert-codex"]');
+    out.pieConvert = {
+        subKeys,
+        confirm: codexSec ? await confirmIn(pieBox, () => codexSec.click()) : { error: `missing convert-codex in ${subKeys.join(",")}` },
+    };
 
     return out;
 })();

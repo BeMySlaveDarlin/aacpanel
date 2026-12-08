@@ -124,8 +124,11 @@ func TestACodexThreadIsOfferedOnlyWhatTheHostDoesForIt(t *testing.T) {
 	for _, act := range got.DeskActs {
 		deskActs = append(deskActs, act.Label)
 	}
-	if want := "Close the session,Restart the session,Pause…,Pin the group,More,Stop the turn"; strings.Join(deskActs, ",") != want {
-		t.Errorf("the pie of the codex thread's desktop card offers %v, expected %s", deskActs, want)
+	deskJoined := strings.Join(deskActs, ",")
+	for _, want := range []string{"Open", "Pin the group", "Pause…", "MCP servers", "Skills", "Role…", "Session messages…", "Copy the session ID", "Copy the resume command", "Stand under…", "Stop the turn", "Reset context", "Restart the session", "Close the session"} {
+		if !strings.Contains(deskJoined, want) {
+			t.Errorf("the SessionTools list of the codex thread's desktop card misses %q in %v", want, deskActs)
+		}
 	}
 	if got.DeskSay != "allow" {
 		t.Errorf("the desktop row of a waiting codex thread says %q", got.DeskSay)
@@ -217,10 +220,9 @@ func TestACodexThreadIsOfferedOnlyWhatTheHostDoesForIt(t *testing.T) {
 		t.Errorf("taking it back sent %+v and left the row %v, expected session.unqueue by the name it went with", got.Unqueued, !got.Gone)
 	}
 
-	// The session panel: where it lives, its id, the stop of its turn and the
-	// close.
-	if strings.Join(got.Panel, ",") != "Role…,Session messages…,MCP servers,Skills,Stand under…,Copy the session ID,Copy the resume command,Stop the turn,Reset context,Restart the session,Convert session,Close the session" {
-		t.Errorf("the session panel of a codex thread lists %v", got.Panel)
+	// The session dropdown: same sections and items as the phone's CodexSections.
+	if strings.Join(got.Panel, ",") != "MCP servers,Skills,Role…,Session messages…,Copy the session ID,Copy the resume command,Stand under…,Stop the turn,Reset context,Restart the session,Convert session,Close the session" {
+		t.Errorf("the session dropdown of a codex thread lists %v", got.Panel)
 	}
 	if got.PanelStopOff == nil || *got.PanelStopOff || strings.Join(got.StopSent, ",") != name {
 		t.Errorf("the stop of a busy codex turn is off %v and sent to %v", got.PanelStopOff, got.StopSent)

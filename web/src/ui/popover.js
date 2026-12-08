@@ -14,16 +14,19 @@ export function Popover({ open, onClose, label, className = "dkpop", children })
         if (!open) return undefined;
         const outside = (event) => {
             const anchor = box.current && box.current.parentElement;
-            if (anchor && !anchor.contains(event.target)) onClose();
+            if (anchor && !anchor.contains(event.target)) onClose("outside");
         };
         const key = (event) => {
-            if (event.key === "Escape") onClose();
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            onClose("escape");
         };
         document.addEventListener("pointerdown", outside, true);
-        document.addEventListener("keydown", key);
+        document.addEventListener("keydown", key, true);
         return () => {
             document.removeEventListener("pointerdown", outside, true);
-            document.removeEventListener("keydown", key);
+            document.removeEventListener("keydown", key, true);
         };
     }, [open, onClose]);
 

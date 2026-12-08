@@ -144,7 +144,7 @@ function CardPie({ s, profile, card, press, spot, snapshot, exec, wait, onTerm, 
     const project = s.project && s.project.id ? s.project : null;
     const pauseWhy = sessionPauseWhy(s, project, exec);
     const pause = usePauseDial({ project, profile, sessions, session: s, exec, onClose });
-    const end = sessionEndSectors({ name, live: s, exec, run, ends });
+    const end = sessionEndSectors({ name, live: s, exec, snapshot, run, ends });
 
     const way = useSwitchWay(codex ? "" : name, s.transport);
     const [win] = useWindow(codex ? "" : name, s.transport);

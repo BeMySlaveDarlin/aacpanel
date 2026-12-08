@@ -46,6 +46,12 @@ export function useMenuLayer() {
     return host ? host.layer : null;
 }
 
+// useMenuDone closes the open menu without routing through a MenuItem.
+export function useMenuDone() {
+    const host = useContext(MenuContext);
+    return host ? host.done : null;
+}
+
 // MenuItem is one thing the menu does. One that cannot be done now stays in
 // its place, dimmed, and says why on its tip, as the buttons of the panel
 // do: aria-disabled rather than disabled, since a disabled button takes

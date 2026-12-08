@@ -29,7 +29,6 @@ import { accountsOn, contourAccounts } from "../accounts.js";
 import { JOURNAL, PANELS, RightPanel } from "./panels.js";
 import { MapSettings } from "./settings.js";
 import { MenuHost } from "./menu.js";
-import { CardPieHost } from "../screens/sessions/cardpie.js";
 import { MAX, MIN, useScale } from "./scale.js";
 
 export const SECTIONS = [
@@ -508,7 +507,6 @@ export function DesktopShell({
                         </div>
                     </nav>
 
-                <${CardPieHost} snapshot=${snapshot} exec=${exec} wait=${wait} onTerm=${term.route ? openTerm : null}>
                 <div class=${`dkbody${panel ? " withpanel" : ""}${wide ? " full" : ""}`} style=${`--column-width:${column.width}rem`}>
                     ${!wide && html`<div class="dkcolumn" ref=${column.ref}>
                         ${left()}${column.edge}
@@ -532,7 +530,6 @@ export function DesktopShell({
                         />
                     `}
                 </div>
-                <//>
                     <nav class="dkstripe" aria-label="Panels">
                         <div class="dksectionpanels">
                             ${panels.map((it) => html`

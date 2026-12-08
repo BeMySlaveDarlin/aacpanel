@@ -286,22 +286,6 @@ function menuOn(onMenu) {
     return onMenu ? (event) => onMenu(event, event.currentTarget.querySelector(".scopen")) : undefined;
 }
 
-// pieOn opens the pie of a card at a desk from a right click anywhere on it,
-// around the point of the click, or the middle of the card where the keyboard
-// asked for it. Shift and a selection in the card keep the browser's own
-// menu, as the menus of the desk do.
-function pieOn(open) {
-    return (event) => {
-        const el = event.currentTarget;
-        const sel = document.getSelection();
-        if (event.shiftKey || (sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.getRangeAt(0).intersectsNode(el))) return;
-        event.preventDefault();
-        const box = el.getBoundingClientRect();
-        const pointed = event.button === 2 && (event.clientX || event.clientY);
-        open(pointed ? { x: event.clientX, y: event.clientY } : { x: box.left + box.width / 2, y: box.top + box.height / 2 });
-    };
-}
-
 // Act is one control of a card: an icon, its name for a reader and its tip;
 // on paints it in the accent, pressed says a toggle's state to a reader and
 // busy that its press is on its way. One that cannot be pressed now stays in
@@ -342,17 +326,15 @@ export function SessionCard({ s, limits, wait, exec, profile = null, profiles = 
     const on = useAccountsOn() ? sessionAccount(s, profiles, limits) : null;
     const time = timeOf(state);
     const timeTone = state.tone === "wait" ? "wait" : state.unseen ? "unseen" : ["idle", "paused"].includes(state.tone) ? "quiet" : "";
-    // The controls are the card's pie: on a phone a long press on the card
-    // opens it, at a desk a right click; a session the panel only reads has
-    // none either way, and at a desk keeps the menu of what it can do.
+    // On a phone a long press opens the card's pie (when a pie host stands and
+    // the panel can act on the session). At a desk a right click opens the
+    // unified SessionTools menu through onMenu.
     const pie = useCardPie();
     const card = useRef(null);
     const own = Boolean(pie) && (!s.outside || canCloseOutside(s));
     const pies = !desk && own;
     const hold = useHold(card, pies ? (press) => pie.open({ name: s.session, profile, card: card.current, press }) : null);
-    const onContextMenu = desk && own
-        ? pieOn((spot) => pie.open({ name: s.session, profile, card: card.current, spot }))
-        : menuOn(onMenu);
+    const onContextMenu = desk ? menuOn(onMenu) : undefined;
     return html`
         <div class=${`sc${state.tone === "wait" ? " scwait" : ""}${depth ? " sckid" : ""}${current ? " sccur" : ""}${desk ? " scdesk" : ""}${pies ? " scpie" : ""}`}
              data-name=${s.session} data-tone=${state.tone} data-kind=${state.kind} style=${depth ? `--depth:${depth}` : undefined}

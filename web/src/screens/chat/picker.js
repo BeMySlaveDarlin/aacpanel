@@ -400,7 +400,7 @@ export function PickWords({ live, exec, onPick, lead = null }) {
     const effort = live.effort ? html`<span class="pkeff">· ${effortName(live.effort)}</span>` : "";
     return html`
         ${lead}
-        ${word("model", "model and effort", html`${title(live.model || "")}${effort}`)}
+        ${word("model", "model and effort", html`${title(live.model || "", "model")}${effort}`)}
         ${word("mode", "permission mode", html`${Icon.bolt()}${modeName(live.mode)}`, modeLoud(live.mode))}
     `;
 }
@@ -495,7 +495,7 @@ export function PickBar({ name, live, exec, lead = null }) {
             ${lead}
             <button type="button" class=${`pkchip${menu === "model" ? " open" : ""}`} data-pick="model"
                     aria-expanded=${menu === "model" ? "true" : "false"} onClick=${() => toggle("model")}>
-                ${shown ? shown.title : title(live.model || "")}${effortPart}
+                ${shown ? shown.title : title(live.model || "", "model")}${effortPart}
             </button>
             <button type="button" class=${`pkchip${menu === "mode" ? " open" : ""}${modeLoud(mode) ? " crit" : ""}`} data-pick="mode"
                     aria-expanded=${menu === "mode" ? "true" : "false"} onClick=${() => toggle("mode")}>

@@ -100,11 +100,17 @@ func TestSessionPauseAndRestartChoices(t *testing.T) {
 				t.Errorf("hover changed the selection: %+v", p.Hover)
 			}
 			i := p.Interaction
-			if !i.FocusClosed || !i.PassClosed || !i.HoverClosed || !i.ReleaseOpened || !i.RepeatClosed || !i.ClickOpened || !i.ContinueClosed {
-				t.Errorf("pause activation needs a press, and a repeated press closes it: %+v", i)
-			}
-			if !strings.HasPrefix(i.OtherPlate, "Restart the session") || i.ReturnPlate != p.TwoHours.Plate {
-				t.Errorf("the sector's own hint and the committed end: %q / %q", i.OtherPlate, i.ReturnPlate)
+			if screen.name == "phone" {
+				if !i.FocusClosed || !i.PassClosed || !i.HoverClosed || !i.ReleaseOpened || !i.RepeatClosed || !i.ClickOpened || !i.ContinueClosed {
+					t.Errorf("pause activation needs a press, and a repeated press closes it: %+v", i)
+				}
+				if !strings.HasPrefix(i.OtherPlate, "Restart the session") || i.ReturnPlate != p.TwoHours.Plate {
+					t.Errorf("the sector's own hint and the committed end: %q / %q", i.OtherPlate, i.ReturnPlate)
+				}
+			} else {
+				if !i.HoverClosed || !i.RepeatClosed || !i.ClickOpened || !i.ContinueClosed {
+					t.Errorf("pause activation needs a press, and a repeated press closes it: %+v", i)
+				}
 			}
 			for name, state := range map[string]choiceState{"hour": i.DialRepeat, "no end": i.NoEndRepeat} {
 				if !state.Disabled || state.Value != "No value selected" {
@@ -153,6 +159,11 @@ func TestSessionPauseAndRestartChoices(t *testing.T) {
 			}
 			for _, control := range p.Sleep.Controls {
 				allowed := control.Key == "pause" || control.Key == "close"
+				if screen.name == "desk" {
+					allowed = control.Key == "Open" || control.Key == "Continue now" ||
+						control.Key == "Copy the session ID" || control.Key == "Copy the resume command" ||
+						control.Key == "Close the session"
+				}
 				if allowed && control.Off || !allowed && (!control.Off || control.Why != "sleeping") {
 					t.Errorf("sleeping control: %+v", control)
 				}

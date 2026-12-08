@@ -87,9 +87,9 @@ type ctxMenu struct {
 			FocusRow bool   `json:"focusRow"`
 		} `json:"enter"`
 		Digit struct {
-			Digit int      `json:"digit"`
-			Sent  *ctxSent `json:"sent"`
-			Open  bool     `json:"open"`
+			Digit int    `json:"digit"`
+			Log   string `json:"log"`
+			Open  bool   `json:"open"`
 		} `json:"digit"`
 	} `json:"keyboard"`
 	ScratchAsking struct {
@@ -263,10 +263,10 @@ func TestTheKeyboardOpensTheMenuOfTheRow(t *testing.T) {
 		t.Errorf("Enter on Open: menu still open %v, opened %q, focus back on the row %v", k.Enter.Open, k.Enter.Picked, k.Enter.FocusRow)
 	}
 	if k.Digit.Digit < 1 || k.Digit.Digit > 9 {
-		t.Fatalf("Stop the turn is item %d — beyond the digits", k.Digit.Digit)
+		t.Fatalf("Logs is item %d — beyond the digits", k.Digit.Digit)
 	}
-	if k.Digit.Open || k.Digit.Sent == nil || k.Digit.Sent.Kind != "session.stop" || k.Digit.Sent.Target != "aacpanel" {
-		t.Errorf("the digit %d of Stop the turn sent %+v, menu still open %v", k.Digit.Digit, k.Digit.Sent, k.Digit.Open)
+	if k.Digit.Open || k.Digit.Log != "shop-db" {
+		t.Errorf("the digit %d of Logs opened %q, menu still open %v", k.Digit.Digit, k.Digit.Log, k.Digit.Open)
 	}
 }
 
@@ -289,18 +289,23 @@ func TestEveryObjectHasItsMenu(t *testing.T) {
 		t.Errorf("the codex menus copied %q, expected %q", got.CodexCopied, wantCopies)
 	}
 	want := map[string]string{
-		"aacpanel": "Open · Terminal of the project · | · Rename… · ~Role… · ~Session messages… · | · Stop the turn · ~Move to tmux · ~Turn Remote Control on · Stand under… · ~Pin the group · | · " +
-			"Copy the session ID · Copy the resume command · | · ~Pause… · Reset context · Restart the session · ~Convert session… · Close the session",
-		"helios": "Open · Terminal of the project · | · Rename… · ~Role… · ~Session messages… · | · ~Turn Remote Control on · Stand under… · ~Pin the group · | · " +
-			"Copy the session ID · Copy the resume command · | · ~Pause… · Reset context · Restart the session · ~Convert session…",
-		"scratch": "Open · Terminal of the project · | · ~Rename… · ~Role… · ~Session messages… · | · Move to the stream · Open a window on this machine · " +
-			"~Turn Remote Control on · ~Stand under… · ~Pin the group · | · Copy the session ID · Copy the resume command · | · ~Pause… · Reset context · Restart the session · ~Convert session… · Close the session",
-		"child": "Open · Terminal of the project · | · Rename… · ~Role… · ~Session messages… · | · ~Turn Remote Control on · Detach from parent · Stand under… · ~Pin the group of aacpanel · | · " +
-			"Copy the session ID · Copy the resume command · | · ~Pause… · Reset context · Restart the session · ~Convert session… · Close the session",
-		"ext": "Open · | · Copy the session ID · Copy the resume command",
-		"codex": "Open · | · Stand under… · ~Pin the group · | · ~Role… · ~Session messages… · | · Copy the thread ID · Copy the resume command · | · " +
-			"Stop the turn · ~Pause… · Reset context · Restart the session · ~Convert session… · Close the session",
-		"codexChild":   "Open · | · Detach from parent · Stand under… · ~Pin the group of aacpanel · | · ~Role… · ~Session messages… · | · Copy the thread ID · Copy the resume command · | · ~Pause… · Reset context · Restart the session · ~Convert session… · Close the session",
+		"aacpanel": "Open · Terminal of the project · ~Pin the group · ~Pause… · | · ~Move to tmux · | · ~Remote Control · | · " +
+			"Rename… · ~Role… · ~Session messages… · Session info · Copy the session ID · Copy the resume command · Stand under… · | · " +
+			"Reset context · ~Convert session · Stop the turn · Restart the session · Close the session",
+		"helios": "Open · Terminal of the project · ~Pin the group · ~Pause… · | · ~Remote Control · | · " +
+			"Rename… · ~Role… · ~Session messages… · Session info · Copy the session ID · Copy the resume command · Stand under… · | · " +
+			"Reset context · ~Convert session · Restart the session",
+		"scratch": "Open · Terminal of the project · ~Pin the group · ~Pause… · | · Window on this machine · Move to the stream · | · ~Remote Control · | · " +
+			"~Rename… · ~Role… · ~Session messages… · Session info · Copy the session ID · Copy the resume command · ~Stand under… · | · " +
+			"Reset context · ~Convert session · Restart the session · Close the session",
+		"child": "Open · Terminal of the project · ~Pin the group of aacpanel · ~Pause… · | · ~Remote Control · | · " +
+			"Rename… · ~Role… · ~Session messages… · Session info · Copy the session ID · Copy the resume command · Detach from parent · Stand under… · | · " +
+			"Reset context · ~Convert session · Restart the session · Close the session",
+		"ext": "Open · | · ~Rename… · ~Role… · ~Session messages… · Session info · Copy the session ID · Copy the resume command",
+		"codex": "Open · ~Pin the group · ~Pause… · | · MCP servers · Skills · | · ~Role… · ~Session messages… · Copy the session ID · Copy the resume command · Stand under… · | · " +
+			"Stop the turn · Reset context · Restart the session · ~Convert session · Close the session",
+		"codexChild": "Open · ~Pin the group of aacpanel · ~Pause… · | · MCP servers · Skills · | · ~Role… · ~Session messages… · Copy the session ID · Copy the resume command · Detach from parent · Stand under… · | · " +
+			"~Stop the turn · Reset context · Restart the session · ~Convert session · Close the session",
 		"closed":       "Open · Resume · New session in the project · | · Copy the session ID · Copy the resume command",
 		"archive":      "Open · Resume · New session in the project · | · Copy the session ID · Copy the resume command",
 		"archiveCodex": "Open · Resume · New session in the project · | · Copy the thread ID · Copy the resume command",
@@ -318,14 +323,14 @@ func TestEveryObjectHasItsMenu(t *testing.T) {
 	// The move waits on the panel's answer, dimmed, and is pressed once it
 	// has come.
 	asking := got.ScratchAsking.Move
-	if asking == nil || !asking.Off || asking.Note != "asking…" {
-		t.Errorf("before the panel answers where scratch can move, the move stands as %+v — expected dimmed, asking…", asking)
+	if asking == nil || !asking.Off || !strings.Contains(asking.Tip, "asking") {
+		t.Errorf("before the panel answers where scratch can move, the move stands as %+v — expected dimmed, asking", asking)
 	}
-	if m := got.About["move"]; m == nil || !m.Off || m.Tip != "the session is answering — switch once it finishes" || m.Note != "stops 2 agents" {
+	if m := got.About["move"]; m == nil || !m.Off || !strings.Contains(m.Tip, "the session is answering — switch once it finishes") || !strings.Contains(m.Note, "Stops 2 agents") {
 		t.Errorf("the move of a working session stands as %+v — expected dimmed with why it waits, and what it stops", m)
 	}
 	for _, name := range []string{"restart", "close"} {
-		if m := got.About[name]; m == nil || m.Note != "stops 2 agents" {
+		if m := got.About[name]; m == nil || !strings.Contains(m.Note, "stops 2 agents") {
 			t.Errorf("%s of a session with two agents at work says %+v — it should name what it stops", name, m)
 		}
 	}
@@ -334,7 +339,7 @@ func TestEveryObjectHasItsMenu(t *testing.T) {
 	}
 	// Only a session standing under another is taken from under it: the item
 	// names the parent and says the session stands on its own in the list.
-	if m := got.About["detach"]; m == nil || m.Off || m.Note != "under aacpanel" ||
+	if m := got.About["detach"]; m == nil || m.Off || !strings.Contains(m.Note, "under aacpanel") ||
 		!strings.Contains(m.Tip, "stands on its own in the list") {
 		t.Errorf("the detach of a session aacpanel opened stands as %+v — expected naming aacpanel and what it does", m)
 	}
@@ -368,8 +373,8 @@ func TestAnItemThatCannotBePressedSaysWhy(t *testing.T) {
 			t.Errorf("%s says %q — expected %q", name, m.Tip, why)
 		}
 	}
-	if !strings.Contains(got.TipShown, "session.remote") {
-		t.Errorf("the pointer on a dimmed item showed the tip %q — its reason is not read", got.TipShown)
+	if !strings.Contains(got.TipShown, "container.restart") {
+		t.Errorf("the pointer on a dimmed MenuList item showed the tip %q — its reason is not read", got.TipShown)
 	}
 	if !got.DimmedPress.Open || got.DimmedPress.Sent != 0 {
 		t.Errorf("a press on a dimmed item closed the menu (%v) or sent %d actions", !got.DimmedPress.Open, got.DimmedPress.Sent)

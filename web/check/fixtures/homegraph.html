@@ -707,9 +707,9 @@ window.done = (async () => {
     out.menu = {
         prevented: ev.defaultPrevented,
         label: menuNode() ? menuNode().getAttribute("aria-label") : "",
-        items: menuNode() ? Array.from(menuNode().querySelectorAll('[role="menuitem"] .pkname')).map(text) : [],
+        items: menuNode() ? Array.from(menuNode().querySelectorAll(".dkpanel .toolrow .toollabel")).map(text) : [],
     };
-    const openItem = Array.from(menuNode().querySelectorAll('[role="menuitem"]')).find((el) => text(el.querySelector(".pkname")) === "Open");
+    const openItem = Array.from(menuNode().querySelectorAll(".dkpanel .toolrow")).find((el) => text(el.querySelector(".toollabel")) === "Open");
     openItem.click();
     await until(() => !menuNode());
     out.menuOpened = opened[opened.length - 1];

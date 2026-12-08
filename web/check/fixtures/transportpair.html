@@ -8,8 +8,9 @@
 // A project that lives on the stream, on the wide screen. A session on the
 // stream has the feed alone: the terminal is tmux, reached by a move, which its
 // tab opens rather than makes. A session in tmux moves to the stream from the
-// session panel. The window on the host comes with a move to tmux and holds
-// the session there: while it is open, nothing moves.
+// session dropdown (SessionTools in Popover). The window on the host comes
+// with a move to tmux and holds the session there: while it is open, nothing
+// moves.
 import { h, render } from "preact";
 import { useState } from "preact/hooks";
 import { html } from "/src/html.js";
@@ -18,13 +19,10 @@ import { SessionButton } from "/src/screens/chat/sessionbutton.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
-import { sector, said, until, plate } from "/check/fixtures/pie.js";
 
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 const sent = [];
 let tasks = [];
-const opened = [];
-window.open = (...args) => opened.push(args);
 const windows = { acme: "unknown", "acme-c": "none", "acme-w": "open", "acme-b": "none", "acme-q": "unknown" };
 const ways = { acme: "console", "acme-c": "stream", "acme-w": "stream", "acme-b": "stream", "acme-q": "console" };
 const who = (u) => new URL(u, location.href).searchParams.get("name");
@@ -56,6 +54,12 @@ const show = (name, live) => render(h(ToastHost, null, h(GateHost, null,
     html`<${Chat} name=${name} id=${name} live=${live} exec=${exec} onBack=${() => {}} onUsage=${() => {}} />`)), root);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const until = async (ok, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !ok()) await sleep(20);
+    return ok();
+};
 const tabs = () => Array.from(document.querySelectorAll(".dkhead .dktabs .dktab"));
 const tab = (label) => tabs().find((b) => b.textContent.replace("⇢", "").trim() === label);
 const pressed = () => {
@@ -63,29 +67,36 @@ const pressed = () => {
     return on ? (on.textContent.includes("Terminal") ? "term" : "feed") : "";
 };
 const settle = async () => {
-    for (let i = 0; i < 50 && !document.querySelector(".dkplace"); i++) await sleep(100);
+    for (let i = 0; i < 50 && !document.querySelector(".dkplace"); i++) await sleep(50);
     await quiet();
 };
-const go = () => sector("move");
-const panel = async (press) => {
+const pop = () => document.querySelector(".dkpop .dkpanel");
+const moveBtn = () => pop() && pop().querySelector(".toolmove .toolgo");
+const winCheck = () => pop() && pop().querySelector(".toolmove input[type=checkbox]");
+const lineBtn = (prefix) => {
+    const line = pop() && Array.from(pop().querySelectorAll(".toolline"))
+        .find((el) => text(el.querySelector(".toollabel")).startsWith(prefix));
+    return line ? line.querySelector(".toolbtn") : null;
+};
+const rowBtn = (label) => pop() && Array.from(pop().querySelectorAll(".toolrow"))
+    .find((el) => text(el.querySelector(".toollabel")) === label);
+
+const openPop = async (press) => {
     press.click();
-    for (let i = 0; i < 30 && !go(); i++) await sleep(50);
-    return go();
+    await until(() => pop());
+    await quiet();
+    return pop();
 };
 // agree presses a control, reads the sheet it opens and confirms it.
 const agree = async (el) => {
     const before = sent.length;
     el.click();
-    if (el.dataset.key === "move" && el.getAttribute("aria-label") === "Move to tmux") {
-        await until(() => sector("move-only"));
-        sector("move-only").click();
-    }
-    for (let i = 0; i < 30 && !document.querySelector(".stitle"); i++) await sleep(100);
+    await until(() => document.querySelector(".stitle"));
     const title = (document.querySelector(".stitle") || {}).textContent || "";
     const effect = (document.querySelector(".warnline") || {}).textContent || "";
     const ok = [...document.querySelectorAll(".btnrow .btn")].pop();
     if (ok) ok.click();
-    for (let i = 0; i < 30 && sent.length === before; i++) await sleep(100);
+    await until(() => sent.length > before && !document.querySelector(".sheet.on"));
     await quiet();
     return { title, effect, sent: sent.length > before ? sent[sent.length - 1] : null };
 };
@@ -93,46 +104,38 @@ const agree = async (el) => {
 window.done = (async () => {
     await document.fonts.ready;
     const out = {};
-    const shot = new URLSearchParams(location.search).get("shot");
-    if (shot) {
-        show("acme", { ...base, session: "acme", sessionId: "s1", transport: "stream", remote: "https://claude.ai/code/session_123",
-            status: shot === "blocked" ? "busy" : "idle" });
-        await settle();
-        await panel(document.querySelector(".dkplace"));
-        await quiet();
-        if (shot === "blocked") await said("move");
-        if (shot === "move") { sector("move").click(); await until(() => sector("move-window")); }
-        return {};
-    }
 
     // On the stream: the feed is on, the terminal is reached by a move and
-    // says so; it opens the move rather than making it.
+    // says so; it opens the SessionTools dropdown rather than moving directly.
     show("acme", { ...base, transport: "stream" });
     await settle();
     out.streamOn = pressed();
     out.termMarked = Boolean(tab("Terminal") && tab("Terminal").classList.contains("moves"));
     out.windowButtons = document.querySelectorAll(".dkhead .winbtn, .dkhead [aria-label*='window']").length;
     const before = sent.length;
-    const move = await panel(tab("Terminal"));
+    await openPop(tab("Terminal"));
     out.termSentNothing = sent.length === before;
-    out.radial = Boolean(document.querySelector(".pie.piedesk")) && !document.querySelector(".dkpop, .dkpanel");
-    out.place = plate();
-    out.toConsole = move ? await agree(move) : { title: "", effect: "", sent: null };
-    // The window comes with the move to tmux, as a choice in it.
-    const again = await panel(document.querySelector(".dkplace"));
-    again.click();
-    await until(() => sector("move-window"));
-    const box = sector("move-window");
-    out.windowOff = box.getAttribute("aria-disabled") === "true";
-    out.withWindow = await agree(box);
+    out.dropdown = Boolean(pop()) && !document.querySelector(".pie");
+    out.place = text(pop().querySelector(".toolline .toollabel"));
+    out.toConsole = moveBtn() ? await agree(moveBtn()) : { title: "", effect: "", sent: null };
+
+    // The window comes with the move to tmux, as a checkbox in the move block.
+    await openPop(document.querySelector(".dkplace"));
+    const box = winCheck();
+    out.windowOff = Boolean(!box || box.disabled);
+    if (box) {
+        box.click();
+        await quiet();
+    }
+    out.withWindow = moveBtn() ? await agree(moveBtn()) : null;
 
     // A session in tmux of the same project: the terminal is on, and the
-    // session panel moves it to the stream.
+    // session dropdown moves it to the stream.
     show("acme-c", { ...base, transport: "tmux" });
     await settle();
     out.consoleOn = pressed();
-    const toFeed = await panel(document.querySelector(".dkplace"));
-    out.toFeed = toFeed ? await agree(toFeed) : { title: "", sent: null };
+    await openPop(document.querySelector(".dkplace"));
+    out.toFeed = moveBtn() ? await agree(moveBtn()) : { title: "", sent: null };
 
     // A window holds the session in tmux: the feed reads it, nothing moves.
     show("acme-w", { ...base, transport: "tmux" });
@@ -149,84 +152,91 @@ window.done = (async () => {
     out.heldFeed = Boolean(document.querySelector(".chatfeed"));
     out.heldMarked = tabs().some((b) => b.classList.contains("moves"));
 
-    await panel(document.querySelector(".dkplace"));
-    out.closeWindow = await agree(sector("window"));
+    await openPop(document.querySelector(".dkplace"));
+    out.closeWindow = await agree(lineBtn("Window on"));
     show("acme-c", { ...base, transport: "tmux" });
     await settle();
-    await panel(document.querySelector(".dkplace"));
-    out.openWindow = await agree(sector("window"));
+    await openPop(document.querySelector(".dkplace"));
+    out.openWindow = await agree(lineBtn("Window on"));
 
     // A turn in progress: the move waits for it, and says so.
     show("acme-b", { ...base, transport: "tmux", status: "busy" });
     await settle();
-    const busy = await panel(document.querySelector(".dkplace"));
-    out.busyOff = Boolean(busy && busy.getAttribute("aria-disabled") === "true");
-    out.busyWhy = await said("move");
+    await openPop(document.querySelector(".dkplace"));
+    out.busyOff = Boolean(moveBtn() && moveBtn().disabled);
+    out.busyWhy = text(pop().querySelector(".toolmove .toolnote.why"));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await until(() => !pop());
 
     // A message the session on the stream has not taken yet: claude is idle,
-    // the holder still has it, and the move and its window wait for it.
+    // the holder still has it, and the move and its window checkbox wait for it.
     show("acme-q", { ...base, transport: "stream", queued: 1 });
     await settle();
-    const queued = await panel(document.querySelector(".dkplace"));
-    out.queuedOff = Boolean(queued && queued.getAttribute("aria-disabled") === "true");
-    out.queuedWhy = await said("move");
-    const blockedSent = sent.length;
-    queued.click();
-    await quiet();
-    out.queuedWindowOff = !sector("move-window") && sent.length === blockedSent;
+    await openPop(document.querySelector(".dkplace"));
+    out.queuedOff = Boolean(moveBtn() && moveBtn().disabled);
+    out.queuedWhy = text(pop().querySelector(".toolmove .toolnote.why"));
+    out.queuedWindowOff = Boolean(winCheck() && winCheck().disabled);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await until(() => !document.querySelector(".pie"));
+    await until(() => !pop());
     out.escapeFocus = document.activeElement === document.querySelector(".dkplace");
 
+    // Outside click closes the dropdown.
+    await openPop(document.querySelector(".dkplace"));
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    await until(() => !pop());
+    out.outsideClosed = !pop();
+
+    // Remote Control link and toggle inside the dropdown.
     show("acme", { ...base, session: "acme", sessionId: "s1", transport: "stream", remote: "https://claude.ai/code/session_123" });
     await settle();
-    await panel(document.querySelector(".dkplace"));
-    const first = sector("rename");
-    first.focus();
-    first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
-    out.arrow = document.activeElement?.dataset.key;
-    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
-    out.tab = document.activeElement?.dataset.key;
-    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
-    out.shiftTab = document.activeElement?.dataset.key;
-    out.remotePlate = await said("remote");
-    sector("remote-open").click();
-    await until(() => !document.querySelector(".pie"));
-    out.opened = opened;
-    await panel(document.querySelector(".dkplace"));
-    sector("remote").click();
+    await openPop(document.querySelector(".dkplace"));
+    const rcLine = Array.from(pop().querySelectorAll(".toolline"))
+        .find((el) => text(el.querySelector(".toollabel")) === "Remote Control");
+    out.remoteNote = rcLine ? text(rcLine.querySelector(".toolnote")) : "";
+    const rcLink = pop().querySelector("a.toolrow");
+    out.remoteHref = rcLink ? rcLink.getAttribute("href") : "";
+    lineBtn("Remote Control").click();
     await quiet();
     out.remoteOff = sent.find((s) => s.kind === "session.remote");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await until(() => !pop());
+
     show("acme-on", { ...base, session: "acme-on", transport: "stream" });
     await settle();
-    document.querySelector(".dkplace").click();
-    await until(() => sector("remote"));
-    sector("remote").click();
+    await openPop(document.querySelector(".dkplace"));
+    lineBtn("Remote Control").click();
     await quiet();
     out.remoteOn = sent.find((s) => s.kind === "session.remote" && s.target === "acme-on");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await until(() => !pop());
+
+    // Running work is named before the move.
     tasks = [{ id: "build", kind: "bash", line: "make front", done: false }];
     ways["acme-work"] = "console";
     show("acme-work", { ...base, session: "acme-work", sessionId: "work", transport: "stream" });
     await settle();
-    await panel(document.querySelector(".dkplace"));
-    out.stops = await said("move");
-    out.withWork = await agree(sector("move"));
+    await openPop(document.querySelector(".dkplace"));
+    out.stops = text(pop().querySelector(".toolmove .toolnote.stops"));
+    out.withWork = await agree(moveBtn());
 
+    // Rename replaces the dropdown with its sheet.
     show("acme", { ...base, session: "acme", sessionId: "s1", transport: "stream" });
     await settle();
-    await panel(document.querySelector(".dkplace"));
-    sector("rename").click();
+    await openPop(document.querySelector(".dkplace"));
+    rowBtn("Rename…").click();
     await until(() => document.querySelector(".sheet.on .rnname"));
-    out.rename = Boolean(document.querySelector(".sheet.on .rnname")) && !document.querySelector(".pie");
+    out.rename = Boolean(document.querySelector(".sheet.on .rnname")) && !pop();
+
     render(null, root);
     function AlreadyOpen() {
         const [open, setOpen] = useState(true);
         return html`<${SessionButton} name="acme" live=${{ ...base, transport: "stream" }} exec=${exec}
+            sides=${{ view: "feed", pair: false, moves: "console", tip: "", why: "" }}
             way=${{ to: "console" }} win=${{ kind: "none" }} open=${open} onOpen=${setOpen} />`;
     }
     render(h(ToastHost, null, h(GateHost, null, h(AlreadyOpen))), root);
-    await until(() => sector("move"));
-    out.mountedOpen = Boolean(document.querySelector(".pie.piedesk"));
+    await until(() => moveBtn());
+    out.mountedOpen = Boolean(pop());
     return out;
 })();
 </script>

@@ -24,6 +24,9 @@ import { roleWhy } from "./role.js";
 import { PARENT_LABEL, PARENT_NOTE, parentWhy } from "./parent.js";
 import { moveSession, stops } from "./switch.js";
 import { openedBy, outsideNote } from "../sessions/kin.js";
+import { pinGroup } from "../sessions/controls.js";
+import { sessionPauseWhy } from "../sessions/pause.js";
+import { pinOf } from "../sessions/pin.js";
 import { windowOf } from "./window.js";
 
 // MoreButton opens the tools of the session from the header on a phone.
@@ -35,13 +38,28 @@ export function MoreButton({ onOpen }) {
     `;
 }
 
-// SessionTools fills the sheet on a phone: who the session is and where it
-// works, finding in its conversation, what to look at it with, then the
-// sections of what is done to it, which are its agent's own.
+// SessionTools fills the sheet on a phone and the drop-down panel on a wide
+// screen: who the session is and where it works, finding in its conversation,
+// what to look at it with, then the sections of what is done to it, which are
+// its agent's own. When panel is true the desktop header already carries the
+// session's identity, path, context and view tabs, so the drop-down renders
+// the sections directly from the same component.
 export function SessionTools(props) {
-    const { name, live, archive, pct, spent, cwd, view, sides, sections: Sections, onFind, onPick } = props;
+    const { name, live, archive, pct, spent, cwd, view, sides, sections: Sections = SessionSections,
+        onFind, onPick, onDone, exec, snapshot, card = null, panel = false } = props;
     const toast = useToast();
     const where = cwd ? shortPath(cwd) : "";
+    const body = live
+        ? html`<${Sections} ...${props} />`
+        : archive && html`<p class="cmdnote">The conversation is closed: it can be resumed from the history.</p>`;
+    if (panel) {
+        return html`
+            <div class="cmdsheet tools dkpanel">
+                ${live && card && html`<${CardSection} live=${live} exec=${exec} snapshot=${snapshot} card=${card} onDone=${onDone} />`}
+                ${body}
+            </div>
+        `;
+    }
     return html`
         <div class="cmdsheet tools">
             <div class="shead cmdtitle">
@@ -64,8 +82,7 @@ export function SessionTools(props) {
                 `}
                 ${live && sides.pair && html`<${Watch} view=${view} note=${sides.tip} onPick=${onPick} />`}
             </ul>
-            ${live ? html`<${Sections} ...${props} />`
-                : archive && html`<p class="cmdnote">The conversation is closed: it can be resumed from the history.</p>`}
+            ${body}
         </div>
     `;
 }
@@ -111,10 +128,52 @@ function Watch({ view, note, onPick }) {
     `;
 }
 
+// CardSection holds the actions that belong to a session card or graph node
+// rather than an open conversation header: opening the conversation, jumping
+// to the project's terminal, pinning the group and pausing or continuing it.
+function CardSection({ live, exec, snapshot, card, onDone }) {
+    const run = useAction();
+    const asleep = live.sleeping ? "sleeping" : "";
+    const sessions = (snapshot && snapshot.sessions) || [live];
+    const pin = !live.outside ? pinOf(live, sessions, card.wait) : null;
+    const pinOff = pin ? (asleep || pin.why || (knows(exec, "session.pin") ? "" : whyNot(exec, "session.pin"))) : "";
+    const project = live.project && live.project.id ? live.project : null;
+    const pauseWhy = !live.outside ? sessionPauseWhy(live, project, exec) : "";
+    return html`
+        <section class="toolsec">
+            <ul class="mcplist toollist">
+                ${card.onOpen && html`
+                    <${ToolRow} icon=${Icon.feed} label="Open" note="open the conversation"
+                                onPress=${() => { onDone(); card.onOpen(); }} />
+                `}
+                ${!live.outside && card.onTerm && html`
+                    <${ToolRow} icon=${Icon.prompt} label="Terminal of the project"
+                                note="the one typed into last, or a new one"
+                                off=${asleep || whyNot(exec, "term.start")}
+                                onPress=${() => { onDone(); card.onTerm(); }} />
+                `}
+                ${pin && html`
+                    <${ToolRow} icon=${Icon.thumbtack} label=${pin.label} note=${pin.tip}
+                                off=${pinOff}
+                                onPress=${() => { onDone(); pinGroup(run, pin); }} />
+                `}
+                ${!live.outside && card.onPause && html`
+                    <${ToolRow} icon=${live.pauseAlarm ? Icon.play : Icon.pause}
+                                label=${live.pauseAlarm ? "Continue now" : "Pause…"}
+                                note=${live.pauseAlarm ? "before its pause ends" : "pick its end on the dial, then confirm below"}
+                                off=${pauseWhy}
+                                onPress=${(event) => { card.onPause(event); onDone(); }} />
+                `}
+            </ul>
+        </section>
+    `;
+}
+
 // SessionSections lists what is done to a live session. Every press that asks
 // for a confirmation puts the list down first: the confirmation is a sheet of
 // its own, and two layers over the run fight for the way back.
-export function SessionSections({ name, live, exec, snapshot, cwd, sides, win, way, work, onDone, onWindow, onLook, onTerm }) {
+export function SessionSections({ name, live, exec, snapshot, cwd, sides = {}, win = { kind: "none" }, way = { to: "" },
+    work, lost = "", closing = "", restarting = "", card = null, onDone, onWindow, onLook, onTerm }) {
     const run = useAction();
     // A claude the panel did not start is only read: it has no side to move
     // from, no window, no bridge, and the panel does not end what it did not
@@ -135,6 +194,12 @@ export function SessionSections({ name, live, exec, snapshot, cwd, sides, win, w
             </section>
         `;
     }
+    const moveTo = !live.sleeping && way && way.pending && card
+        ? (live.transport === "stream" ? "console" : "stream")
+        : sides.moves;
+    const moveSides = !live.sleeping && way && way.pending && card
+        ? { ...sides, moves: moveTo, why: way.reason }
+        : sides;
     return html`
         <section class="toolsec">
             <div class="cmdsechead"><span>Where it lives</span></div>
@@ -143,8 +208,8 @@ export function SessionSections({ name, live, exec, snapshot, cwd, sides, win, w
                 <${WindowLine} name=${name} live=${live} work=${work} exec=${exec} win=${win} way=${way}
                                run=${run} onDone=${onDone} onChange=${onWindow} />
             </ul>
-            ${sides.moves && html`<${Move} name=${name} live=${live} exec=${exec} sides=${sides} work=${work}
-                                          win=${win} way=${way} run=${run} onDone=${onDone} />`}
+            ${moveSides.moves && html`<${Move} name=${name} live=${live} exec=${exec} sides=${moveSides} work=${work}
+                                               lost=${lost} win=${win} way=${way} run=${run} onDone=${onDone} />`}
         </section>
         <section class="toolsec">
             <div class="cmdsechead"><span>Remote Control</span></div>
@@ -161,9 +226,12 @@ export function SessionSections({ name, live, exec, snapshot, cwd, sides, win, w
         </section>
         <section class="toolsec toolend">
             <ul class="mcplist toollist">
-                <${ResetLine} name=${name} live=${live} exec=${exec} run=${run} onDone=${onDone} />
-                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot} onDone=${onDone} />
-                <${EndLine} name=${name} live=${live} exec=${exec} work=${work} run=${run} onDone=${onDone} />
+                <${ResetLine} name=${name} live=${live} exec=${exec} closing=${closing} restarting=${restarting}
+                              run=${run} onDone=${onDone} />
+                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
+                                closing=${closing} restarting=${restarting} onDone=${onDone} />
+                <${EndLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot} work=${work} lost=${lost}
+                            closing=${closing} restarting=${restarting} card=${card} run=${run} onDone=${onDone} />
             </ul>
         </section>
     `;
@@ -197,15 +265,16 @@ export function PlaceLine({ label, note }) {
 export function WindowLine({ name, live, work, exec, win, way, run, onDone, onChange }) {
     const it = windowOf({ name, live, work, exec, win, way, run, onChange });
     if (it.moves || live.transport === "stream") return null;
+    const why = (live.sleeping ? "sleeping" : "") || it.why;
     const state = win.kind === "open" ? "open" : win.kind === "unknown" ? "" : "closed";
     return html`
         <li class="toolline">
             <span class="toolicon">${Icon.monitor()}</span>
             <span class="toolbody">
                 <span class="toollabel">Window on ${hostLabel()}</span>
-                <span class=${`toolnote${it.why ? " why" : ""}`}>${it.why || state}</span>
+                <span class=${`toolnote${why ? " why" : ""}`}>${why || state}</span>
             </span>
-            <button type="button" class="btn toolbtn" disabled=${Boolean(it.why)}
+            <button type="button" class="btn toolbtn" disabled=${Boolean(why)}
                     onClick=${() => { onDone(); it.press(); }}>${it.open ? "Close" : "Open"}</button>
         </li>
     `;
@@ -217,23 +286,24 @@ export function WindowLine({ name, live, work, exec, win, way, run, onDone, onCh
 // to press — the line says so instead.
 export function RemoteLine({ name, live, exec, snapshot }) {
     const rc = useRemote({ name, live, exec, snapshot });
+    const asleep = live.sleeping ? "sleeping" : "";
     const where = live.remote ? live.remote.replace(/^https:\/\//, "") : "";
-    const note = rc.contour
+    const note = asleep || (rc.contour
         ? `not available: contour ${rc.contour} signs in with an account of its own`
-        : rc.why || (rc.shown ? `on${where ? ` · ${where}` : ""}` : "off");
+        : rc.why || (rc.shown ? `on${where ? ` · ${where}` : ""}` : "off"));
     return html`
         <li class="toolline">
             <span class="toolicon">${Icon.remote()}</span>
             <span class="toolbody">
                 <span class="toollabel">Remote Control</span>
-                <span class=${`toolnote${rc.why ? " why" : rc.shown ? " on" : ""}`}>${note}</span>
+                <span class=${`toolnote${asleep || rc.why ? " why" : rc.shown ? " on" : ""}`}>${note}</span>
             </span>
             ${!rc.contour && !rc.bridge && html`
-                <button type="button" class="btn toolbtn" disabled=${rc.off} aria-pressed=${rc.shown}
+                <button type="button" class="btn toolbtn" disabled=${Boolean(asleep) || rc.off} aria-pressed=${rc.shown}
                         onClick=${rc.press}>${rc.shown ? "Turn off" : "Turn on"}</button>
             `}
         </li>
-        ${rc.shown && live.remote && html`
+        ${!asleep && rc.shown && live.remote && html`
             <li><a class="mcprow toolrow" href=${live.remote} target="_blank" rel="noopener">
                 <span class="toolicon">${Icon.globe()}</span>
                 <span class="toollabel">Open in claude.ai</span>
@@ -342,23 +412,24 @@ export const ROLE_NONE = "none: a sentence that tells this session from the othe
 export function sessionItems({ name, live, exec, snapshot, cwd = "", run, toast }) {
     const codex = isCodex(live);
     const agy = isAgy(live);
+    const asleep = live.sleeping ? "sleeping" : "";
     const id = live.sessionId || "";
     const resume = codex ? codexResumeOf(live, snapshot) : agy ? agyResumeOf(live, snapshot) : resumeOf(id, cwd);
     const parent = openedBy(live);
     return [
-        !codex && { key: "rename", icon: Icon.pencil, label: "Rename…", off: renameWhy(live, exec), look: "rename" },
-        { key: "role", icon: Icon.badge, label: "Role…", note: live.role || ROLE_NONE, clamp: true, off: roleWhy(exec), look: "role" },
+        !codex && { key: "rename", icon: Icon.pencil, label: "Rename…", off: asleep || renameWhy(live, exec), look: "rename" },
+        { key: "role", icon: Icon.badge, label: "Role…", note: live.role || ROLE_NONE, clamp: true, off: asleep || roleWhy(exec), look: "role" },
         { key: "intent", icon: Icon.pencil, label: "Session messages…", note: "the first message and the message after a restart",
-          off: intentWhy(exec), look: "intent" },
+          off: asleep || intentWhy(exec), look: "intent" },
         !codex && !agy && { key: "status", icon: Icon.info, label: "Session info", note: "the model, the context, the tokens in and out",
-                            aside: "/status", look: "status" },
+                            aside: "/status", off: asleep, look: "status" },
         id && { key: "id", icon: Icon.copy, label: "Copy the session ID", aside: id.slice(0, 8), copy: () => copyId(id, toast) },
         resume && { key: "resume", icon: Icon.copy, label: "Copy the resume command",
                     note: codex || agy ? resume : `claude --resume ${id.slice(0, 8)}…`, copy: () => copyResume(resume, toast) },
         parent && { key: "detach", icon: Icon.flow, label: "Detach from parent", note: `under ${parent} · ${DETACH}`,
-                    off: detachWhy(exec), act: () => detach(run, name) },
+                    off: asleep || detachWhy(exec), act: () => detach(run, name) },
         !live.outside && { key: "parent", icon: Icon.flow, label: PARENT_LABEL, note: PARENT_NOTE, more: true,
-                           off: parentWhy(exec, live, snapshot), look: "parent" },
+                           off: asleep || parentWhy(exec, live, snapshot), look: "parent" },
     ].filter(Boolean);
 }
 
@@ -385,8 +456,10 @@ export function SessionLines({ name, live, exec, snapshot, cwd, keep = null, onD
 }
 
 // ResetLine clears the session's context with a handoff inside the same process.
-function ResetLine({ name, live, exec, run, onDone }) {
-    const why = claudeResetWhy(live)
+function ResetLine({ name, live, exec, closing = "", restarting = "", run, onDone }) {
+    const why = (live.sleeping ? "sleeping" : "")
+        || claudeResetWhy(live)
+        || restarting || closing
         || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.reset") ? "" : whyNot(exec, "session.reset"));
     return html`
@@ -398,10 +471,11 @@ function ResetLine({ name, live, exec, run, onDone }) {
 
 // ConvertLine switches a live session to another agent through the save-ready
 // cycle. Each unavailable target stays disabled with the reason shown.
-export function ConvertLine({ name, live, exec, snapshot, onDone }) {
+export function ConvertLine({ name, live, exec, snapshot, closing = "", restarting = "", onDone }) {
     const run = useAction();
+    const busy = (live.sleeping ? "sleeping" : "") || closing || restarting || (live.restarting ? "The session is already restarting" : "");
     const hostOff = knows(exec, "session.convert") ? "" : whyNot(exec, "session.convert");
-    const info = convertTargets(live, snapshot, hostOff);
+    const info = convertTargets(live, snapshot, busy || hostOff);
     const unavailable = info.sessionWhy
         ? info.sessionWhy
         : info.targets.filter((t) => t.off).map((t) => `${t.label}: ${t.off}`).join(" · ");
@@ -428,19 +502,44 @@ export function ConvertLine({ name, live, exec, snapshot, onDone }) {
 }
 
 // EndLine ends the session: a session of its own home starts over, any other
-// closes and leaves its conversation to the history.
-function EndLine({ name, live, exec, work, run, onDone }) {
+// closes and leaves its conversation to the history. On a card or graph node
+// there is no composer stop button and any managed session can restart from
+// scratch, while the home session never offers close.
+function EndLine({ name, live, exec, snapshot, work, lost = "", closing = "", restarting = "", card = null, run, onDone }) {
+    const stopped = lost || stops(work);
+    const asleep = live.sleeping ? "sleeping" : "";
+    const restartNote = "the conversation ends and a new one starts with an empty context";
+    const closeNote = "the process ends; the conversation stays in the history";
+    if (card) {
+        const stopWhy = asleep || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
+        const restartWhy = asleep || restarting || closing
+            || (live.restarting ? "The session is already restarting" : "")
+            || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
+        const closeWhy = closing || restarting || (knows(exec, "session.close") ? "" : whyNot(exec, "session.close"));
+        return html`
+            ${live.status === "busy" && html`
+                <${ToolRow} icon=${Icon.stopsquare} stop label="Stop the turn"
+                            note="interrupt the answer and drop the queue" off=${stopWhy}
+                            onPress=${() => { onDone(); run("session.stop", name, {}); }} />
+            `}
+            <${ToolRow} icon=${Icon.refresh} stop label="Restart the session"
+                        note=${stopped ? `stops ${stopped} · ${restartNote}` : restartNote} off=${restartWhy}
+                        onPress=${() => { onDone(); run("session.restart", name, {}); }} />
+            ${!live.home && html`
+                <${ToolRow} icon=${Icon.stop} stop label="Close the session"
+                            note=${stopped ? `stops ${stopped} · ${closeNote}` : closeNote} off=${closeWhy}
+                            onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
+            `}
+        `;
+    }
     const kind = live.home ? "session.restart" : "session.close";
-    const why = knows(exec, kind) ? "" : whyNot(exec, kind);
-    const lost = stops(work);
-    const note = live.home
-        ? "the conversation ends and a new one starts with an empty context"
-        : "the process ends; the conversation stays in the history";
+    const why = (live.home ? asleep : "") || closing || restarting || (knows(exec, kind) ? "" : whyNot(exec, kind));
+    const note = live.home ? restartNote : closeNote;
     return html`
         <${ToolRow} icon=${live.home ? Icon.refresh : Icon.stop} stop
                     label=${live.home ? "Restart the session" : "Close the session"}
-                    note=${lost ? `stops ${lost} · ${note}` : note} off=${why}
-                    onPress=${() => { onDone(); run(kind, name, kind === "session.close" ? closeParams(live) : {}); }} />
+                    note=${stopped ? `stops ${stopped} · ${note}` : note} off=${why}
+                    onPress=${() => { onDone(); run(kind, name, kind === "session.close" ? closeParams(live, snapshot) : {}); }} />
     `;
 }
 
@@ -449,11 +548,12 @@ function EndLine({ name, live, exec, work, run, onDone }) {
 // ends with it, and the line names it before the press, not after. A window on
 // the host comes with a move to tmux, or not at all: on the stream there is
 // nothing for it to show.
-export function Move({ name, live, exec, sides, work, win, way, run, onDone }) {
+export function Move({ name, live, exec, sides, work, lost = "", win, way, run, onDone }) {
     const [withWindow, setWithWindow] = useState(false);
     const to = sides.moves;
-    const lost = stops(work);
-    const off = Boolean(sides.why);
+    const stopped = lost || stops(work);
+    const why = (live.sleeping ? "sleeping" : "") || sides.why;
+    const off = Boolean(why);
     const windowWhy = whyNot(exec, "window.open");
     const go = () => {
         onDone();
@@ -461,7 +561,7 @@ export function Move({ name, live, exec, sides, work, win, way, run, onDone }) {
             windowOf({ name, live, work, exec, win, way, run }).press();
             return;
         }
-        moveSession({ run, exec, name, to, work });
+        moveSession({ run, exec, name, to, work, lost: stopped });
     };
     return html`
         <div class="toolmove">
@@ -475,8 +575,8 @@ export function Move({ name, live, exec, sides, work, win, way, run, onDone }) {
                     <span>Open a window on ${hostLabel()} after the move</span>
                 </label>
             `}
-            ${off && html`<span class="toolnote why">Not now: ${sides.why}</span>`}
-            ${lost && html`<span class="toolnote stops">Stops ${lost} — they do not come back after the move</span>`}
+            ${off && html`<span class="toolnote why">Not now: ${why}</span>`}
+            ${stopped && html`<span class="toolnote stops">Stops ${stopped} — they do not come back after the move</span>`}
         </div>
     `;
 }

@@ -16,12 +16,10 @@ import { html } from "/src/html.js";
 import { Chat } from "/src/screens/chat.js";
 import { SessionColumn } from "/src/desktop/sessions.js";
 import { MenuHost } from "/src/desktop/menu.js";
-import { CardPieHost } from "/src/screens/sessions/cardpie.js";
 import { GateHost } from "/src/actions/gate.js";
 import { setLiveSessions } from "/src/actions/registry.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { ownLabel } from "/src/ui/own.js";
-import { closePie, openPie, pie, ring, sector, underPies } from "/check/fixtures/pie.js";
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const at = new Date(Date.now() - 60000).toISOString();
@@ -284,19 +282,30 @@ window.done = (async () => {
     agyDesk.compactSent = sent.slice(n).find((s) => s.kind === "session.command");
     await until(() => !document.querySelector(".sheet.on"));
 
-    // Desktop SessionButton pie on AgyChat.
+    // Desktop SessionButton dropdown on AgyChat.
+    const pop = () => document.querySelector(".dkpop .dkpanel");
+    const ctx = () => document.querySelector(".ctxmenu .dkpanel");
+    const hasPie = () => Boolean(document.querySelector(".pie"));
+    const panelItems = (scope) => Array.from(scope.querySelectorAll(".toollabel, .toolgo")).map(text);
+    const rowOf = (scope, label) => Array.from(scope.querySelectorAll(".toolrow"))
+        .find((el) => text(el.querySelector(".toollabel")) === label);
+    const closePop = async () => {
+        if (pop()) {
+            key("Escape");
+            await until(() => !pop());
+        }
+    };
     const askedBeforePie = askedUrls.length;
-    await underPies(1);
     box.querySelector(".dkplace").click();
-    if (!await until(() => pie())) {
-        throw new Error("Agy SessionButton pie did not open");
+    if (!await until(() => pop())) {
+        throw new Error("Agy SessionButton dropdown did not open");
     }
-    agyDesk.sessionPie = ring().map((it) => it.label);
-    await closePie();
+    agyDesk.sessionPie = panelItems(pop());
+    await closePop();
 
     // Desktop tmux AgyChat: opens on Terminal (.termwrap) by default on wide screens,
-    // Feed/Terminal tabs switch cleanly, tmux + RC badge, SessionButton pie with
-    // Move to the stream + Open the window, switch confirmation.
+    // Feed/Terminal tabs switch cleanly, tmux + RC badge, SessionButton dropdown with
+    // Move to the stream + Window on ..., switch confirmation.
     render(null, box);
     setLiveSessions([agyTmux]);
     render(h(ToastHost, null, h(GateHost, null, html`<${Chat} name=${agyTmux.session} id=${agyTmux.sessionId} live=${agyTmux}
@@ -313,14 +322,13 @@ window.done = (async () => {
     if (!await until(() => Boolean(box.querySelector(".chatfeed .msg.ai")))) {
         throw new Error("Agy tmux Feed tab did not render");
     }
-    await underPies(1);
     box.querySelector(".dkplace").click();
-    if (!await until(() => pie() && ring().some((it) => it.label.includes("Move to the stream")))) {
-        throw new Error("Agy tmux SessionButton pie did not open");
+    if (!await until(() => pop() && pop().querySelector(".toolmove .toolgo"))) {
+        throw new Error("Agy tmux SessionButton dropdown did not open");
     }
-    agyDesk.tmuxSessionPie = ring().map((it) => it.label);
+    agyDesk.tmuxSessionPie = panelItems(pop());
     n = sent.length;
-    sector("move").click();
+    pop().querySelector(".toolmove .toolgo").click();
     if (!await until(() => document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.primary'))) {
         throw new Error("Agy tmux switch confirmation did not open");
     }
@@ -330,7 +338,7 @@ window.done = (async () => {
     await until(() => sent.slice(n).some((s) => s.kind === "session.switch") && !document.querySelector(".sheet.on"));
     agyDesk.tmuxSwitchSent = sent.slice(n).find((s) => s.kind === "session.switch");
 
-    // Desktop SessionButton pie on outside AgyChat: only copy helpers + Close the session.
+    // Desktop SessionButton dropdown on outside AgyChat: only copy helpers + Close the session.
     render(null, box);
     setLiveSessions([agyOutside]);
     render(h(ToastHost, null, h(GateHost, null, html`<${Chat} name=${agyOutside.session} id=${agyOutside.sessionId} live=${agyOutside}
@@ -338,16 +346,15 @@ window.done = (async () => {
     if (!await until(() => box.querySelector(".dkplace") && box.querySelector(".chatfeed .msg.ai"))) {
         throw new Error("Outside Agy desktop chat did not render");
     }
-    await underPies(1);
     box.querySelector(".dkplace").click();
-    if (!await until(() => pie())) {
-        throw new Error("Outside Agy SessionButton pie did not open");
+    if (!await until(() => pop())) {
+        throw new Error("Outside Agy SessionButton dropdown did not open");
     }
-    agyDesk.outsideSessionPie = ring().map((it) => it.label);
-    await closePie();
+    agyDesk.outsideSessionPie = Array.from(pop().querySelectorAll(".toolrow .toollabel")).map(text);
+    await closePop();
     out.agyDesk = agyDesk;
 
-    // Session cards (live, sleeping, waiting ask, waiting permission, outside agy, outside codex) + CardPie + close gate.
+    // Session cards (live, sleeping, waiting ask, waiting permission, outside agy, outside codex) + unified SessionTools menu + close gate.
     const codexOutside = {
         ...thread, session: "codex-000000e1", sessionId: "01a12600-0000-7000-8000-0000000000e1",
         status: "idle", outside: true, transport: "", profile: "acme", contour: 4,
@@ -361,11 +368,19 @@ window.done = (async () => {
         limits: null,
     };
     const cardsBox = document.getElementById("cards");
-    render(h(ToastHost, null, h(GateHost, null, h(MenuHost, null, h(CardPieHost, { snapshot: snap, exec, wait: null },
-        h(SessionColumn, { snapshot: snap, limits: null, current: "", onPick() {}, onNames() {}, onOrder() {}, exec, wait: null }))))), cardsBox);
+    render(h(ToastHost, null, h(GateHost, null, h(MenuHost, null,
+        h(SessionColumn, { snapshot: snap, limits: null, current: "", onPick() {}, onNames() {}, onOrder() {}, exec, wait: null })))), cardsBox);
     if (!await until(() => cardsBox.querySelectorAll(".sc").length === 7)) {
         throw new Error("Agy session cards did not render");
     }
+    const openCard = async (name) => {
+        const el = cardsBox.querySelector(`.sc[data-name="${name}"]`);
+        el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 80, clientY: 80 }));
+        if (!await until(() => ctx())) {
+            throw new Error(`SessionTools menu did not open for ${name}`);
+        }
+        return ctx();
+    };
     const cardInfo = (name) => {
         const el = cardsBox.querySelector(`.sc[data-name="${name}"]`);
         const aw = el.querySelector(".agentword");
@@ -388,10 +403,10 @@ window.done = (async () => {
         perm: cardInfo("gem-perm"),
         outside: cardInfo("agy-88888888"),
     };
-    await openPie(cardsBox.querySelector('.sc[data-name="gem-desk"]'));
-    agyCards.pie = ring().map((it) => it.label);
-    // Press Close on the card pie to inspect the Gemini close confirmation (no session.kill escalation).
-    sector("close").click();
+    const gemMenu = await openCard("gem-desk");
+    agyCards.pie = panelItems(gemMenu);
+    // Press Close in the SessionTools list to inspect the Gemini close confirmation (no session.kill escalation).
+    rowOf(gemMenu, "Close the session").click();
     if (!await until(() => document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow'))) {
         throw new Error("Agy close confirmation did not open");
     }
@@ -400,13 +415,12 @@ window.done = (async () => {
     agyCards.closeHarsher = Array.from(gate.querySelectorAll("button.item")).map(text);
     gate.querySelector(".btnrow .btn").click();
     await until(() => !document.querySelector(".sheet.on"));
-    await underPies(1);
 
-    // Outside agy desktop card opens CardPie with Close alone, confirms through gate and sends session.close.
-    await openPie(cardsBox.querySelector('.sc[data-name="agy-88888888"]'));
-    agyCards.outsidePie = ring().map((it) => it.label);
+    // Outside agy desktop card opens unified SessionTools list with Close, confirms through gate and sends session.close.
+    const outAgyMenu = await openCard("agy-88888888");
+    agyCards.outsidePie = Array.from(outAgyMenu.querySelectorAll(".toolrow .toollabel")).map(text);
     n = sent.length;
-    sector("close").click();
+    rowOf(outAgyMenu, "Close the session").click();
     if (!await until(() => document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.danger'))) {
         throw new Error("Outside Agy desktop card close confirmation did not open");
     }
@@ -417,16 +431,12 @@ window.done = (async () => {
     await until(() => sent.slice(n).some((s) => s.kind === "session.close") && !document.querySelector(".sheet.on"));
     agyCards.outsideCloseSent = sent.slice(n).find((s) => s.kind === "session.close");
 
-    // Outside codex desktop card keeps OutsideMenu without Close and never opens CardPie.
-    const codexOutEl = cardsBox.querySelector('.sc[data-name="codex-000000e1"]');
-    codexOutEl.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 80, clientY: 80 }));
-    if (!await until(() => document.querySelector('[role="menu"] [role="menuitem"]'))) {
-        throw new Error("Outside Codex context menu did not open");
-    }
-    agyCards.outsideCodexPie = Boolean(pie());
-    agyCards.outsideCodexMenu = Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"] .pkname')).map(text);
+    // Outside codex desktop card opens unified SessionTools list without Close and never opens a pie.
+    const codexOutMenu = await openCard("codex-000000e1");
+    agyCards.outsideCodexPie = hasPie();
+    agyCards.outsideCodexMenu = Array.from(codexOutMenu.querySelectorAll(".toolrow .toollabel")).map(text);
     key("Escape");
-    await until(() => !document.querySelector('[role="menu"]'));
+    await until(() => !document.querySelector(".ctxmenu"));
 
     agyCards.forbiddenAsked = askedUrls.slice(askedBeforePie).filter((u) => u.includes("/remote") || u.includes("/setup"));
     out.agyCards = agyCards;

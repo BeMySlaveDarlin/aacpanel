@@ -407,7 +407,10 @@ function Crown({ at, scale, hover, dragging, onPick }) {
 // the keyboard or a reader opened it), onClose takes it down.
 export function Pie({ label, name, note = "", items, lift = null, press = null, spot = null, crown = null, bar = null, layer = null, focusFirst: keyboard = false, tabCycle = false, className = "", onClose }) {
     const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
-    const [more, setMore] = useState(false);
+    // Stack of chosen parent keys so sibling sub-rings (such as Move and
+    // Convert) and nested rings each open their own items instead of the first
+    // sector carrying sub-items.
+    const [path, setPath] = useState([]);
     const [sel, setSel] = useState("");
     const [held, setHeld] = useState(Boolean(press));
     // The item the press lifted over without doing it.
@@ -450,8 +453,15 @@ export function Pie({ label, name, note = "", items, lift = null, press = null, 
     const armed = useRef(null);
 
     const at = placeOf(size.w, size.h, anchor, Boolean(crown), Boolean(bar), crown || anchor ? plateHeight : PLATE_LINE);
-    const parent = items.find((it) => it && it.items);
-    const ring = layer ? layer.items : more && parent ? parent.items : items;
+    let depth = 0;
+    let current = items;
+    for (const key of path) {
+        const next = current.find((it) => it && it.key === key && it.items);
+        if (!next) break;
+        current = next.items;
+        depth += 1;
+    }
+    const ring = layer ? layer.items : current;
     const sectors = sectorsOf(ring, sel, at);
     const crownBox = { ...at, side: 2 * (at.crown1 + PUSH + GROW + 12) };
     crownBox.left = at.x - crownBox.side / 2;
@@ -481,7 +491,7 @@ export function Pie({ label, name, note = "", items, lift = null, press = null, 
             return;
         }
         if (it.items) {
-            setMore(true);
+            setPath((was) => [...was.slice(0, depth), it.key]);
             setSel("");
             requestAnimationFrame(() => focusFirst(keys));
             return;
@@ -497,11 +507,11 @@ export function Pie({ label, name, note = "", items, lift = null, press = null, 
             requestAnimationFrame(() => focusFirst(keys));
             return;
         }
-        if (!more) {
+        if (!depth) {
             closer();
             return;
         }
-        setMore(false);
+        setPath((was) => was.slice(0, depth - 1));
         setSel("");
         requestAnimationFrame(() => focusFirst(keys));
     };
@@ -705,12 +715,12 @@ export function Pie({ label, name, note = "", items, lift = null, press = null, 
                         </span>
                     </button>
                 `)}
-                <button type="button" role="menuitem" class=${`piehub${more || layer ? " pieback" : ""}`}
+                <button type="button" role="menuitem" class=${`piehub${depth || layer ? " pieback" : ""}`}
                         style=${`left:${f1(at.side / 2 - at.hub)}px;top:${f1(at.side / 2 - at.hub)}px;width:${2 * at.hub}px;height:${2 * at.hub}px`}
-                        aria-label=${layer ? layer.hubLabel : more ? "Back to the first ring" : "Close the menu"}
+                        aria-label=${layer ? layer.hubLabel : depth > 1 ? "Back to the previous ring" : depth ? "Back to the first ring" : "Close the menu"}
                         onFocus=${focusOn("")} onClick=${pressed((event) => hub(event.detail === 0))}>
-                    <b aria-hidden="true">${more || layer ? "Back" : name}</b>
-                    <span aria-hidden="true">${layer ? layer.hubWord : more ? "to the first ring" : at.desk ? "click here to close" : "tap here to close"}</span>
+                    <b aria-hidden="true">${depth || layer ? "Back" : name}</b>
+                    <span aria-hidden="true">${layer ? layer.hubWord : depth > 1 ? "to the previous ring" : depth ? "to the first ring" : at.desk ? "click here to close" : "tap here to close"}</span>
                 </button>
             </div>
             ${crown?.items && html`<${Ring} at=${crownBox} sectors=${crownSectors} hub=${false} />

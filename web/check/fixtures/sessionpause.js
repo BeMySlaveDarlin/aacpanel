@@ -15,7 +15,7 @@ import { setLiveSessions } from "/src/actions/registry.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { MenuHost } from "/src/desktop/menu.js";
-import { SessionMenu } from "/src/desktop/sessionmenu.js";
+import { liveMenuOf } from "/src/desktop/sessionmenu.js";
 import { useMenu } from "/src/ui/menu.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
 import { closePie, middle, openPie, pie, plate, press, ring, sector, settled, underPies, until } from "/check/fixtures/pie.js";
@@ -62,20 +62,20 @@ export async function sessionPause() {
     // desktop menu host and supplies the other route to the same dial.
     function MenuProbe({ live }) {
         const menu = useMenu();
-        return html`<button class="pausemenuprobe" onContextMenu=${menu(SessionMenu, { s: live[0], exec, snapshot: { ...snapshot, sessions: live }, profile }, "session menu")}>Session menu</button>`;
+        return html`<button class="pausemenuprobe" onContextMenu=${menu(...liveMenuOf(live[0], { exec, snapshot: { ...snapshot, sessions: live }, profile }))}>Session menu</button>`;
     }
     const show = async (live = sessions, chat = false) => {
         setLiveSessions(live);
         const snap = { ...snapshot, sessions: live };
         const block = { key: 501, name: project.name, project, group: "backend", live: live.filter((s) => !s.outside && s.project.id === project.id), ghosts: [] };
-        render(html`<${ToastHost}><${GateHost}><${MenuHost}><${CardPieHost} snapshot=${snap} exec=${exec}>
+        render(html`<${ToastHost}><${GateHost}><${MenuHost}>
             ${wide ? html`<div class="deskshell" style="position:static;height:650px"><div class="dkbody">
                 <${SessionColumn} snapshot=${snap} limits=${null} current="" onPick=${() => {}} exec=${exec} />
-            </div></div><${MenuProbe} live=${live} />` : html`<div class="page"><${ProjectBlock} block=${block} profile=${profile} live=${live} exec=${exec} /></div>`}
+            </div></div><${MenuProbe} live=${live} />` : html`<${CardPieHost} snapshot=${snap} exec=${exec}><div class="page"><${ProjectBlock} block=${block} profile=${profile} live=${live} exec=${exec} /></div><//>`}
             ${chat && html`<div class="pausechat" style="height:500px;display:flex;flex-direction:column">
                 <${Chat} name="evirma-api" id="api-id" live=${live[0]} snapshot=${snap} exec=${exec} onBack=${() => {}} />
             </div><div class="chatfeed pausefeed">${messages.map((item) => html`<${Row} key=${item.pos} item=${item} />`)}</div>`}
-        <//><//><//><//>`, mount);
+        <//><//><//>`, mount);
         await quiet();
         await underPies(chat ? 1 : 0);
     };
@@ -109,7 +109,22 @@ export async function sessionPause() {
         if (changes && enabled) await until(() => Boolean(sector("day-1")) !== hadDays || slider().getAttribute("aria-valuetext") !== before, "the dial choice");
         else await quiet();
     };
+    const openDeskList = async (name = "evirma-api") => {
+        const el = mount.querySelector(`.sc[data-name="${name}"]`);
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 10 }));
+        await until(() => mount.querySelector(".ctxmenu .dkpanel .toolrow"), "the SessionTools list");
+        return mount.querySelector(".ctxmenu .dkpanel");
+    };
+    const listRow = (list, label) => [...list.querySelectorAll(".toolrow")]
+        .find((b) => text(b.querySelector(".toollabel")) === label);
     const open = async (name = "evirma-api") => {
+        if (wide) {
+            const list = await openDeskList(name);
+            (listRow(list, "Pause…") || listRow(list, "Continue now")).click();
+            await until(slider, "the pause crown");
+            return;
+        }
         await openPie(mount.querySelector(`.sc[data-name="${name}"]`));
         sector("pause").click();
         await until(slider, "the pause crown");
@@ -161,35 +176,45 @@ export async function sessionPause() {
         const interaction = out.interaction = {};
         const card = mount.querySelector('.sc[data-name="evirma-api"]');
         if (wide) {
-            await openPie(card);
-            press("pointerdown", sector("restart"), middle("restart"), 1);
+            await open();
+            sector("pause").click();
+            await until(crownGone, "the closed pause crown");
+            interaction.repeatClosed = crownGone();
+            if (!interaction.repeatClosed) throw new Error("Pressing Pause again kept its crown open");
+            hoverSector("pause");
+            await quiet();
+            interaction.hoverClosed = crownGone();
+            if (!interaction.hoverClosed) throw new Error("Hovering Pause opened its crown");
+            sector("pause").click();
+            await until(slider, "the clicked pause crown");
+            interaction.clickOpened = Boolean(slider());
         } else {
             press("pointerdown", card, null, 1);
             card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
             await until(() => pie() && pie().contains(document.activeElement), "the held pie");
+            sector("pause").focus();
+            await quiet();
+            interaction.focusClosed = crownGone();
+            if (!interaction.focusClosed) throw new Error("Focusing Pause opened its crown");
+            press("pointermove", sector("pause"), middle("pause"), 1);
+            await quiet();
+            interaction.passClosed = crownGone();
+            if (!interaction.passClosed) throw new Error("Passing over Pause opened its crown");
+            press("pointerup", sector("pause"), middle("pause"), 1);
+            await until(slider, "the pause crown after release");
+            interaction.releaseOpened = Boolean(slider());
+            sector("pause").click();
+            await until(crownGone, "the closed pause crown");
+            interaction.repeatClosed = crownGone();
+            if (!interaction.repeatClosed) throw new Error("Pressing Pause again kept its crown open");
+            hoverSector("pause");
+            await quiet();
+            interaction.hoverClosed = crownGone();
+            if (!interaction.hoverClosed) throw new Error("Hovering Pause opened its crown");
+            sector("pause").click();
+            await until(slider, "the clicked pause crown");
+            interaction.clickOpened = Boolean(slider());
         }
-        sector("pause").focus();
-        await quiet();
-        interaction.focusClosed = crownGone();
-        if (!interaction.focusClosed) throw new Error("Focusing Pause opened its crown");
-        press("pointermove", sector("pause"), middle("pause"), 1);
-        await quiet();
-        interaction.passClosed = crownGone();
-        if (!interaction.passClosed) throw new Error("Passing over Pause opened its crown");
-        press("pointerup", sector("pause"), middle("pause"), 1);
-        await until(slider, "the pause crown after release");
-        interaction.releaseOpened = Boolean(slider());
-        sector("pause").click();
-        await until(crownGone, "the closed pause crown");
-        interaction.repeatClosed = crownGone();
-        if (!interaction.repeatClosed) throw new Error("Pressing Pause again kept its crown open");
-        hoverSector("pause");
-        await quiet();
-        interaction.hoverClosed = crownGone();
-        if (!interaction.hoverClosed) throw new Error("Hovering Pause opened its crown");
-        sector("pause").click();
-        await until(slider, "the clicked pause crown");
-        interaction.clickOpened = Boolean(slider());
         out.initial = { disabled: apply().disabled, toggle: toggle()?.getAttribute("aria-checked"), words: text(apply()) };
         await choose(.21);
         out.twoHours = { plate: plate(), button: text(apply()) };
@@ -198,15 +223,17 @@ export async function sessionPause() {
         await quiet();
         out.hover = { plate: plate(), button: text(apply()) };
         if (out.hover.plate !== out.twoHours.plate) throw new Error("Hovering the crown replaced the chosen end's readback");
-        hoverSector("restart");
-        await quiet();
-        interaction.otherPlate = plate();
-        if (!interaction.otherPlate.startsWith("Restart the session")) throw new Error("Another sector kept the pause readback instead of its hint");
-        // Returning to the crown restores the chosen end, without reading
-        // the unpressed pointer's position as another choice.
-        slider().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", clientX: p4.x, clientY: p4.y }));
-        await quiet();
-        interaction.returnPlate = plate();
+        if (!wide) {
+            hoverSector("restart");
+            await quiet();
+            interaction.otherPlate = plate();
+            if (!interaction.otherPlate.startsWith("Restart the session")) throw new Error("Another sector kept the pause readback instead of its hint");
+            // Returning to the crown restores the chosen end, without reading
+            // the unpressed pointer's position as another choice.
+            slider().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", clientX: p4.x, clientY: p4.y }));
+            await quiet();
+            interaction.returnPlate = plate();
+        }
         await choose(.21);
         interaction.dialRepeat = choice();
         if (!interaction.dialRepeat.disabled) throw new Error("Clicking the selected hour did not clear it");
@@ -337,9 +364,23 @@ export async function sessionPause() {
         out.sleepingAlone = !toggle();
         out.sent.soloResume = await commit();
         await show(sleeping);
-        await open();
+        let sleepControls;
+        if (wide) {
+            const list = await openDeskList();
+            sleepControls = [...list.querySelectorAll(".toolrow")].map((b) => ({
+                key: text(b.querySelector(".toollabel")),
+                label: text(b.querySelector(".toollabel")),
+                off: b.disabled,
+                why: text(b.querySelector(".toolnote")),
+            }));
+            listRow(list, "Continue now").click();
+            await until(slider, "the sleeping viewing crown");
+        } else {
+            await open();
+            sleepControls = ring();
+        }
         out.sleep = { plate: plate(), mark: pie().querySelector(".piecrown").getAttribute("data-mark"),
-            toggle: toggle().getAttribute("aria-checked"), controls: ring() };
+            toggle: toggle().getAttribute("aria-checked"), controls: sleepControls };
         sector("pause").click();
         await until(crownGone, "the closed viewing crown");
         interaction.continueClosed = crownGone();
@@ -398,8 +439,8 @@ export async function sessionPause() {
             out.projectMenu = true;
             await closePie();
             mount.querySelector(".pausemenuprobe").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 150 }));
-            await until(() => mount.querySelector(".ctxmenu"), "the session menu");
-            [...mount.querySelectorAll(".ctxmenu .pkrow")].find((b) => text(b.querySelector(".pkname")) === "Continue now").click();
+            await until(() => mount.querySelector(".ctxmenu .dkpanel"), "the session menu");
+            listRow(mount.querySelector(".ctxmenu .dkpanel"), "Continue now").click();
             await until(slider, "the session menu's viewing dial");
             out.sessionMenu = slider().getAttribute("aria-disabled") === "true";
             pie().querySelector(".pausechange").click();
@@ -417,12 +458,17 @@ export async function sessionPause() {
         // The restart gate remains independent of the pause dial.
         out.restart = [];
         for (let i = 0; i < 3; i += 1) {
-            await openPie(mount.querySelector('.sc[data-name="evirma-billing"]'));
-            if (i === 0) {
-                sector("pause").click();
-                await until(slider, "the crown before another action");
+            if (wide) {
+                const list = await openDeskList("evirma-billing");
+                listRow(list, "Restart the session").click();
+            } else {
+                await openPie(mount.querySelector('.sc[data-name="evirma-billing"]'));
+                if (i === 0) {
+                    sector("pause").click();
+                    await until(slider, "the crown before another action");
+                }
+                sector("restart").click();
             }
-            sector("restart").click();
             await until(() => mount.querySelector('.sheet.on[aria-label="action confirmation"]'), "restart choices");
             const gate = mount.querySelector('.sheet.on[aria-label="action confirmation"]');
             const options = [...gate.querySelectorAll('[role="radio"]')];
