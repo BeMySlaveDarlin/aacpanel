@@ -7,7 +7,7 @@ import { alarmTime, plural, share } from "../../format.js";
 import { pageNames, pickedPage } from "./pages.js";
 import { contourOf } from "../../contour.js";
 import {
-    ACCOUNT_AGENTS, accountsOn, agentLabel, contourAccounts, markOf, sessionsOf, soonestWindow, windowsOf,
+    ACCOUNT_AGENTS, accountsOn, agentLabel, contourAccounts, markOf, sessionsOf, windowsOf,
 } from "../../accounts.js";
 import { Icon } from "../../ui/icons.js";
 import { Popover } from "../../ui/popover.js";
@@ -107,23 +107,24 @@ export function limitGroups(contour, stale = false) {
 }
 
 // accountGroups are the limits of a contour with accounts in the shape of
-// limitGroups: a group an agent, and a reading an account — the window of it
-// that runs out first (see soonestWindow), under the account's mark where the
-// agent has several in the contour. An account nothing was read from yet has
-// no reading. The bubble of a reading is the account's: both its windows, the
-// sessions on its home and the way to its card.
+// limitGroups: a group an agent, and a reading every window of every account —
+// the five hours beside the week, as a contour without accounts shows them —
+// under the account's mark where the agent has several in the contour. An
+// account nothing was read from yet has no reading. The bubble of a reading is
+// the account's: both its windows, the sessions on its home and the way to
+// its card.
 export function accountGroups(accounts, sessions, stale = false) {
     return ACCOUNT_AGENTS.map(({ id: agent, label }) => {
         const own = accounts.filter((it) => it.account.agent === agent);
         const peers = own.map((it) => it.account);
-        const windows = own.map(({ account, limits }) => {
-            const win = soonestWindow(limits);
-            return win && {
-                key: `account:${account.id}`, span: win.span, full: `${label} · ${account.name}, ${win.name}`, data: win.data,
-                mark: own.length > 1 ? markOf(account, peers) : "", account, limits,
-                live: sessionsOf(account, sessions).map((s) => s.session),
-            };
-        }).filter(Boolean);
+        const windows = own.flatMap(({ account, limits }) => {
+            const mark = own.length > 1 ? markOf(account, peers) : "";
+            const live = sessionsOf(account, sessions).map((s) => s.session);
+            return windowsOf(limits).map((win) => ({
+                key: `account:${account.id}:${win.span}`, span: win.span, full: `${label} · ${account.name}, ${win.name}`,
+                data: win.data, mark, account, limits, live,
+            }));
+        });
         const rows = windows.map((w) => w.limits);
         return {
             agent, windows, old: stale || (rows.length > 0 && rows.every((row) => staleLimits(row))),
@@ -278,8 +279,9 @@ export function LimitGroup({ group, chip, opened, onToggle, onClose, onAccount =
 // the share in words and the time to the reset stand over both, as on a chip
 // at a desk; the span is in its label and in the bubble. Every window stands
 // as a column of its own, so the five hours stay in sight beside the week. A
-// column of an account says the account's mark in place of the time where
-// its agent has several in the contour: the columns are told apart by it.
+// column of an account says the account's mark before the time where its
+// agent has several in the contour: an account's windows stand side by side,
+// told apart by the time, and the accounts by the mark.
 // Folded over the list, a column keeps its share alone: the rest stays in
 // place and fades, so the open height of the row never changes.
 function LimitColumn({ group, full, data, clock, mark = "", account = null, limits = null, live = [], opened, onToggle, onClose, onAccount }) {
@@ -291,7 +293,7 @@ function LimitColumn({ group, full, data, clock, mark = "", account = null, limi
                     aria-expanded=${Boolean(opened)} aria-haspopup="dialog" onClick=${onToggle}>
             ${data.forecast && data.forecast.pct > 100 && html`<span class="limit-cap" aria-hidden="true">▲</span>`}
             <span class="limit-percent">${whole}<small>%</small></span>
-            <span class="limit-window limit-left">${mark || ringLeft(data.resetsAt)}</span>
+            <span class="limit-window limit-left">${mark ? `${mark} ${ringLeft(data.resetsAt)}` : ringLeft(data.resetsAt)}</span>
             ${clock && html`<span class="limit-old" aria-hidden="true">${Icon.clock()}</span>`}
         </button>
         <${LimitPopover} group=${group} opened=${opened} onClose=${onClose} account=${account} limits=${limits} live=${live}

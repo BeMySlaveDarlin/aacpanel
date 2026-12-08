@@ -114,11 +114,11 @@ func checkNoLabels(t *testing.T, what string, got, bare []sessionLabel) {
 	}
 }
 
-// The page of a contour on a phone: the plate the contours have, a column an
-// account in place of the contour's own windows, each the window that runs
-// out first by the account's own limits, ▲ over the one forecast past the
-// top, the account's mark where the time to the reset stands on a window of a
-// contour; an account nothing was read from has no column. A tap opens the
+// The page of a contour on a phone: the plate the contours have, a column for
+// every window of every account in place of the contour's own windows, the
+// five hours beside the week, ▲ over the one forecast past the top, the
+// account's mark before the time to the reset where the agent has several;
+// an account nothing was read from has no column. A tap opens the
 // bubble of the account and the bubble its card in the page of the accounts.
 // A contour with no accounts, and any contour on a root not laid out for
 // accounts, reads as it would with no account anywhere.
@@ -127,10 +127,15 @@ func TestTheAccountColumnsOfAContour(t *testing.T) {
 	runFixture(t, "accountlimits.html", &got)
 
 	claude := []accountColumn{
-		{Name: "Claude · evirma-1", Pct: "60%", Cap: "▲", Label: "ev1", Tone: "crit", Share: "60"},
-		{Name: "Claude · evirma-2", Pct: "80%", Label: "ev2", Tone: "warn", Share: "80"},
+		{Name: "Claude · evirma-1", Pct: "60%", Cap: "▲", Label: "ev1 3h", Tone: "crit", Share: "60"},
+		{Name: "Claude · evirma-1", Pct: "71%", Label: "ev1 1d", Tone: "ok", Share: "71"},
+		{Name: "Claude · evirma-2", Pct: "20%", Label: "ev2 3h", Tone: "ok", Share: "20"},
+		{Name: "Claude · evirma-2", Pct: "80%", Label: "ev2 5d", Tone: "warn", Share: "80"},
 	}
-	codex := []accountColumn{{Name: "Codex · evirma", Pct: "35%", Label: "6d", Tone: "ok", Share: "35"}}
+	codex := []accountColumn{
+		{Name: "Codex · evirma", Pct: "41%", Label: "2h", Tone: "ok", Share: "41"},
+		{Name: "Codex · evirma", Pct: "35%", Label: "6d", Tone: "ok", Share: "35"},
+	}
 	if len(got.Columns) != 2 || got.Columns[0].Agent != "claude" || got.Columns[1].Agent != "codex" ||
 		!reflect.DeepEqual(got.Columns[0].Cols, claude) || !reflect.DeepEqual(got.Columns[1].Cols, codex) {
 		t.Errorf("the columns of Evirma read %+v", got.Columns)
@@ -163,9 +168,9 @@ func TestTheAccountColumnsOfAContour(t *testing.T) {
 }
 
 // The status line of a desk: there with no alert, it names the contour of the
-// column and has, in the chips the contours have, a chip an account — the
-// window that runs out first, its share and the time to its reset, the mark
-// where the agent has several — and a chip opens the Accounts page focused on
+// column and has, in the chips the contours have, a chip for every window of
+// every account — its share and the time to its reset, the mark where the
+// agent has several — and a chip opens the Accounts page focused on
 // its account's card, switching an open page to another chip, reopening after
 // closing, and returning to the previous section on Back. A contour with no
 // accounts, and a root not laid out for accounts, keep the line as it was.
@@ -178,9 +183,14 @@ func TestTheAccountChipsOfTheStatusLine(t *testing.T) {
 	}
 	claude := []accountChip{
 		{Name: "Claude · evirma-1", Mark: "ev1", Pct: "60%", Left: "3h", Tone: "crit"},
+		{Name: "Claude · evirma-1", Mark: "ev1", Pct: "71%", Left: "1d", Tone: "ok"},
+		{Name: "Claude · evirma-2", Mark: "ev2", Pct: "20%", Left: "3h", Tone: "ok"},
 		{Name: "Claude · evirma-2", Mark: "ev2", Pct: "80%", Left: "5d", Tone: "warn"},
 	}
-	codex := []accountChip{{Name: "Codex · evirma", Pct: "35%", Left: "6d", Tone: "ok"}}
+	codex := []accountChip{
+		{Name: "Codex · evirma", Pct: "41%", Left: "2h", Tone: "ok"},
+		{Name: "Codex · evirma", Pct: "35%", Left: "6d", Tone: "ok"},
+	}
 	if len(got.Chips) != 2 || got.Chips[0].Agent != "claude" || got.Chips[1].Agent != "codex" ||
 		!reflect.DeepEqual(got.Chips[0].Chips, claude) || !reflect.DeepEqual(got.Chips[1].Chips, codex) {
 		t.Errorf("the chips of Evirma read %+v", got.Chips)

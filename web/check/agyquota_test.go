@@ -56,7 +56,9 @@ func TestTheGeminiQuotaOnTheScreens(t *testing.T) {
 	if !slices.Equal(got.OwnGroups, []string{"claude:Claude, 5 hours|Claude, 7 days", "gemini:Gemini, 5 hours|Gemini, 7 days"}) {
 		t.Errorf("the groups of a contour's row read %v", got.OwnGroups)
 	}
-	if !slices.Equal(got.AccountGroups, []string{"agy:Gemini · gem, 5 hours"}) {
+	// An account shows every window it has, the five hours beside the week,
+	// as a contour without accounts does.
+	if !slices.Equal(got.AccountGroups, []string{"agy:Gemini · gem, 5 hours|Gemini · gem, 7 days"}) {
 		t.Errorf("the groups of the accounts read %v", got.AccountGroups)
 	}
 	if !slices.Equal(got.Marks, []string{"claude:false", "gemini:true", "agy:true"}) {

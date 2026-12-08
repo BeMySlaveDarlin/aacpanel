@@ -127,23 +127,6 @@ export function accountTone(limits) {
     return WORST.find((t) => tones.includes(t)) || "";
 }
 
-// soonestWindow is the window of an account that runs out first: of those
-// forecast to run out before their reset the one that does it soonest, else
-// the one that gets furthest by its reset at its pace; null where the account
-// has no window. The column of an account and its chip show this one.
-export function soonestWindow(limits) {
-    const wins = windowsOf(limits);
-    const outAt = (data) => (data.pct >= 100 ? 0 : data.forecast.runsOutAt || data.resetsAt || Infinity);
-    const outs = wins.filter((w) => toneOf(w.data) === "out").sort((a, b) => outAt(a.data) - outAt(b.data));
-    if (outs.length > 0) return outs[0];
-    let best = null;
-    for (const w of wins) {
-        if (!best || ghostOf(w.data) > ghostOf(best.data)
-            || (ghostOf(w.data) === ghostOf(best.data) && w.data.pct > best.data.pct)) best = w;
-    }
-    return best;
-}
-
 // contourAccounts are the accounts of a contour of the snapshot's map, by
 // agent and in their place, each with the row of the limits the snapshot
 // carries for its home, null where none was read.
