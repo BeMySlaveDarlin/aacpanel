@@ -101,7 +101,7 @@ func (e *Executor) checkChild(target, caller string) (string, error) {
 		return "", err
 	}
 	if owner.Conversation == "" || owner.Conversation != caller {
-		return "", fmt.Errorf("session %s was not opened by the calling session: only its own child can be closed, answered, converted or moved", target)
+		return "", notYours(target, owner)
 	}
 	if conversation == "" {
 		return "", fmt.Errorf("child %s has no known conversation yet; wait for it to start", target)
@@ -110,6 +110,22 @@ func (e *Executor) checkChild(target, caller string) (string, error) {
 		return "", fmt.Errorf("session %s is the calling session itself, not its child", target)
 	}
 	return conversation, nil
+}
+
+// notYours refuses a session the caller did not open and says whose it is: a
+// refusal that names nobody leaves the caller to guess, and a guess sent on to
+// the person sends them to close by hand what the session that opened it
+// could close itself.
+func notYours(target string, owner stream.SessionOwner) error {
+	const only = "only its own child can be closed, answered, converted or moved"
+	switch {
+	case owner.Conversation == "":
+		return fmt.Errorf("session %s was not opened by the calling session, nor by any session through session_open: %s; the person closes it from the panel", target, only)
+	case owner.Name == "":
+		return fmt.Errorf("session %s was not opened by the calling session but by another one: %s", target, only)
+	default:
+		return fmt.Errorf("session %s was not opened by the calling session but by session %s: %s; ask %s with send_to_session, or the person", target, owner.Name, only, owner.Name)
+	}
 }
 
 // CheckChild verifies against the host's opening record that caller opened

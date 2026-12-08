@@ -65,6 +65,8 @@ func TestResumeRestoresTheArchivedOpeningWhileItsParentSleeps(t *testing.T) {
 			sessionFiles(t, fakeSession{pid: 7000, name: "worker", start: "9000", sid: child}, fakeSession{pid: 5001, name: "parent", start: "5555", sid: stranger})
 			if _, err := e.checkChild("worker", stranger); err == nil || !strings.Contains(err.Error(), "not opened") {
 				t.Fatalf("a reused parent name acquired ownership: %v", err)
+			} else if !strings.Contains(err.Error(), "by session parent") {
+				t.Fatalf("the refusal does not name the session that opened the child: %v", err)
 			}
 			sessionFiles(t, fakeSession{pid: 7000, name: "worker", start: "9000", sid: child}, fakeSession{pid: 5001, name: "parent", start: "5555", sid: senderSID})
 			if got, err := e.checkChild("worker", senderSID); err != nil || got != child {
@@ -102,5 +104,24 @@ func TestBoundCloseKeepsTheChildConversationInItsOpeningRecord(t *testing.T) {
 	rows, err := stream.OpenedSessions()
 	if err != nil || len(rows) != 1 || rows[0].SessionID != streamSID || rows[0].SessionOwner != owner {
 		t.Fatalf("closing lost the child's conversation binding: %+v %v", rows, err)
+	}
+}
+
+func TestARefusedChildSaysWhoseItIs(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		owner stream.SessionOwner
+		says  string
+	}{
+		{"opened by another session", stream.SessionOwner{Name: "coordinator", Conversation: "c-1"}, "by session coordinator"},
+		{"opened by the person", stream.SessionOwner{}, "the person closes it from the panel"},
+		{"opener without a name", stream.SessionOwner{Conversation: "c-1"}, "by another one"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := notYours("worker", c.owner)
+			if !strings.Contains(err.Error(), "was not opened by the calling session") || !strings.Contains(err.Error(), c.says) {
+				t.Fatalf("refusal = %v, want it to say %q", err, c.says)
+			}
+		})
 	}
 }
