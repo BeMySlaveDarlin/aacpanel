@@ -5,12 +5,18 @@
 // to post — carries one in its corner; a list is prose and carries none. Code in a line
 // is copied by a tap, and a block of code in a language the highlighter knows
 // is coloured when it comes near the screen.
-import { useEffect, useRef, useState } from "preact/hooks";
+import { createContext } from "preact";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "./html.js";
 import { Icon } from "./ui/icons.js";
 import { highlight, kept, langOf } from "./hl.js";
 import { MermaidBlock } from "./mermaid.js";
+
+// PathRoot carries the session's working directory to markdown rendered inside
+// a conversation, so file:// references are labelled relative to it while
+// keeping their decoded absolute path for the file preview.
+export const PathRoot = createContext("");
 
 // The address of a link may stand apart from its brackets, as in
 // "[the report]( /srv/plans/README.md)": markdown allows the spaces, a model
@@ -22,16 +28,59 @@ const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|(\[[^\]]+\]\(\s*[^)\s]+\
 // would run in the panel's own page.
 export const SAFE_LINK = /^https?:\/\//i;
 
+const FILE_URI = /^file:\/\/([^/?#]*)(\/[^?#]*)(?:[?#].*)?$/i;
+
+// fileURIPath returns the decoded absolute path of a local file:// URI, or
+// null for another scheme, a remote host, malformed encoding or a path with
+// traversal or control characters.
+export function fileURIPath(raw) {
+    const match = FILE_URI.exec(String(raw || ""));
+    if (!match) return null;
+    const host = match[1];
+    if (host && host.toLowerCase() !== "localhost") return null;
+    // Reject encoded path separators before decoding so %2f cannot smuggle a
+    // traversal segment past the raw path.
+    if (/%2f/i.test(match[2])) return null;
+    let decoded;
+    try {
+        decoded = decodeURIComponent(match[2]);
+    } catch {
+        return null;
+    }
+    if (!decoded.startsWith("/") || decoded.includes("\\") || /[\x00-\x1f\x7f]/.test(decoded)) return null;
+    const parts = decoded.slice(1).split("/");
+    if (parts.some((p) => !p || p === "." || p === "..")) return null;
+    return decoded;
+}
+
+// shortFilePath strips root from path when path lies inside it, and returns
+// path unchanged when it lies outside or no root is given.
+export function shortFilePath(path, root) {
+    const base = String(root || "").replace(/\/+$/, "");
+    if (base && path.startsWith(`${base}/`)) return path.slice(base.length + 1);
+    return path;
+}
+
+// FilePath renders a file:// reference as the path chip inline code paths use:
+// labelled relative to the session's root, with the decoded absolute path in
+// data-path so a tap opens the file preview through the existing handler.
+function FilePath({ path }) {
+    const root = useContext(PathRoot);
+    return html`<code class="path" data-path=${path}>${shortFilePath(path, root)}</code>`;
+}
+
 // link is what a markdown link becomes. A web address opens in a tab of its
-// own; a path to a file becomes the path in code a tap opens the file by,
-// worded by the label; any other address is shown as words, not followed.
+// own; a file:// URI or a path to a file becomes the path in code a tap opens
+// the file by; any other address is shown as words, not followed.
 function link(label, href) {
     if (SAFE_LINK.test(href)) return html`<a href=${href} target="_blank" rel="noopener noreferrer">${label}</a>`;
+    const file = fileURIPath(href);
+    if (file) return html`<${FilePath} path=${file} />`;
     if (isPath(href)) return html`<code class="path" data-path=${href}>${label}</code>`;
     return `${label} (${href})`;
 }
 
-const BARE_URL = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/g;
+const BARE_URL = /(?:https?|file):\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/gi;
 
 const PATHLIKE = /^(?:~\/|\.{0,2}\/)?(?:[\w.@+-]+\/)*[\w.@+-]+\.[A-Za-z][\w]{0,9}(?::\d+)?$/;
 
@@ -45,10 +94,16 @@ export function isPath(token) {
 const CODE_EXT = /\.(js|css|go|py|sh|md|json|ya?ml|html|sql|txt|toml|ini|conf|mod|sum|env|jsonl|tsx?|jsx?)(:\d+)?$/i;
 
 export function inline(text) {
+    const src = String(text);
     const out = [];
     let last = 0;
-    for (const m of String(text).matchAll(INLINE)) {
-        if (m.index > last) out.push(text.slice(last, m.index));
+    const pushText = (chunk) => {
+        const linked = autolink(chunk);
+        if (Array.isArray(linked)) out.push(...linked);
+        else out.push(linked);
+    };
+    for (const m of src.matchAll(INLINE)) {
+        if (m.index > last) pushText(src.slice(last, m.index));
         const token = m[0];
         if (token.startsWith("`")) {
             const body = token.slice(1, -1);
@@ -67,17 +122,29 @@ export function inline(text) {
         }
         last = m.index + token.length;
     }
-    if (last < text.length) out.push(text.slice(last));
-    return out.flatMap((node) => (typeof node === "string" ? autolink(node) : node));
+    if (last < src.length) pushText(src.slice(last));
+    return out;
 }
 
 export function autolink(text) {
     const out = [];
     let last = 0;
     for (const m of text.matchAll(BARE_URL)) {
+        // A scheme glued to a word or another scheme — such as
+        // "javascript:file:///etc/hosts" — stays plain text.
+        if (m.index > 0 && /[\w:/]/.test(text[m.index - 1])) continue;
+        const raw = m[0];
+        let node = null;
+        if (SAFE_LINK.test(raw)) {
+            node = html`<a href=${raw} target="_blank" rel="noopener noreferrer">${raw}</a>`;
+        } else {
+            const file = fileURIPath(raw);
+            if (file) node = html`<${FilePath} path=${file} />`;
+        }
+        if (!node) continue;
         if (m.index > last) out.push(text.slice(last, m.index));
-        out.push(html`<a href=${m[0]} target="_blank" rel="noopener noreferrer">${m[0]}</a>`);
-        last = m.index + m[0].length;
+        out.push(node);
+        last = m.index + raw.length;
     }
     if (!out.length) return text;
     if (last < text.length) out.push(text.slice(last));

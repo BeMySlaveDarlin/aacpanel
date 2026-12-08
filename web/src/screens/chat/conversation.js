@@ -71,6 +71,7 @@ import { useViewing } from "../../viewing.js";
 import { useWide } from "../../ui/wide.js";
 import { useAsOf } from "../../ui/asof.js";
 import { agentKey, agentName, isAgy, isCodex, shownName, spoke } from "../../agent.js";
+import { PathRoot } from "../../md.js";
 import { PlaceContext } from "./place.js";
 
 // Conversation draws the screen; parts carry what its agent brings:
@@ -204,6 +205,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
     // A session that has ended leaves its pages and its briefs to the next one
     // in the same place, which is the session that carries the work on.
     const here = (live && live.cwd) || (archive && archive.cwd) || "";
+    const pathRoot = here || (live && live.project && live.project.path) || "";
     const repo = useRepo({ cwd: here, name, onFile: () => pickView("feed") });
     // Without a directory there is nothing to match on, and showing everything
     // would put the documents of other projects into this conversation.
@@ -612,8 +614,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
 
     if (sub) {
         const fresh = ((state.work && state.work.agents) || []).find((a) => a.id === sub.id);
-        return html`<${SubChat} session=${name} id=${sub.feedId} agent=${fresh ? { ...sub, ...fresh } : sub}
-                                live=${Boolean(live)} onBack=${() => setSub(null)} />`;
+        return html`<${PathRoot.Provider} value=${pathRoot}>
+            <${SubChat} session=${name} id=${sub.feedId} agent=${fresh ? { ...sub, ...fresh } : sub}
+                        live=${Boolean(live)} onBack=${() => setSub(null)} />
+        <//>`;
     }
 
     // The shelf must exist before its signal is queued; only a delivered
@@ -675,6 +679,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
     `;
 
     return html`
+        <${PathRoot.Provider} value=${pathRoot}>
         <${PlaceContext.Provider} value=${placeActions}>
         ${wide
             ? html`<${DeskHead} limits=${snapshot && snapshot.limits} name=${shownName(live, name)} live=${standing} archive=${archive} pct=${pct} spent=${spent}
@@ -921,6 +926,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
         ${parts.aside(ctx)}
 
         <${QuoteTip} quote=${quote} onQuote=${takeQuote} />
+        <//>
         <//>
     `;
 }

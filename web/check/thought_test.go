@@ -25,6 +25,65 @@ type thoughtSheet struct {
 	Pres   int      `json:"pres"`
 }
 
+type fileChip struct {
+	Text string `json:"text"`
+	Path string `json:"path"`
+}
+
+type agyFileCheck struct {
+	ReplyChips   []fileChip `json:"replyChips"`
+	ReplyLinks   int        `json:"replyLinks"`
+	ReplyText    string     `json:"replyText"`
+	LetterChips  []fileChip `json:"letterChips"`
+	ReplyOpened  string     `json:"replyOpened"`
+	LetterOpened string     `json:"letterOpened"`
+	ThinkChip    *fileChip  `json:"thinkChip"`
+	ThinkOpened  string     `json:"thinkOpened"`
+	SubChip      *fileChip  `json:"subChip"`
+	SubOpened    string     `json:"subOpened"`
+}
+
+func checkAgyFileLinks(t *testing.T, where string, got agyFileCheck) {
+	t.Helper()
+	wantReply := []fileChip{
+		{Text: "docs/lore audit.md", Path: "/srv/proj/docs/lore audit.md"},
+		{Text: "README.md", Path: "/srv/proj/README.md"},
+		{Text: "/etc/hosts", Path: "/etc/hosts"},
+	}
+	if len(got.ReplyChips) != len(wantReply) {
+		t.Fatalf("%s: reply file:// chips = %+v, want %+v", where, got.ReplyChips, wantReply)
+	}
+	for i, w := range wantReply {
+		if got.ReplyChips[i] != w {
+			t.Errorf("%s: reply chip %d = %+v, want %+v", where, i, got.ReplyChips[i], w)
+		}
+	}
+	if got.ReplyLinks != 0 || !strings.Contains(got.ReplyText, "bad (javascript:alert(1))") {
+		t.Errorf("%s: unsafe scheme in reply leaked as link or dropped: links=%d text=%q", where, got.ReplyLinks, got.ReplyText)
+	}
+	if len(got.LetterChips) != 1 || got.LetterChips[0] != (fileChip{Text: "notes/report.md", Path: "/srv/proj/notes/report.md"}) {
+		t.Errorf("%s: letter file:// chips = %+v", where, got.LetterChips)
+	}
+	if got.ReplyOpened != "/srv/proj/docs/lore audit.md" {
+		t.Errorf("%s: tapping file:// chip in answer opened %q", where, got.ReplyOpened)
+	}
+	if got.LetterOpened != "/srv/proj/notes/report.md" {
+		t.Errorf("%s: tapping file:// chip in letter opened %q", where, got.LetterOpened)
+	}
+	if got.ThinkChip == nil || *got.ThinkChip != (fileChip{Text: "docs/lore audit.md", Path: "/srv/proj/docs/lore audit.md"}) {
+		t.Errorf("%s: thinking file:// chip = %+v", where, got.ThinkChip)
+	}
+	if got.ThinkOpened != "/srv/proj/docs/lore audit.md" {
+		t.Errorf("%s: tapping file:// chip in thinking opened %q", where, got.ThinkOpened)
+	}
+	if got.SubChip == nil || *got.SubChip != (fileChip{Text: "docs/sub.md", Path: "/srv/proj/docs/sub.md"}) {
+		t.Errorf("%s: subchat file:// chip = %+v", where, got.SubChip)
+	}
+	if got.SubOpened != "/srv/proj/docs/sub.md" {
+		t.Errorf("%s: tapping file:// chip in subchat opened %q", where, got.SubOpened)
+	}
+}
+
 func checkThoughtColumnEmpty(t *testing.T, where string, col thoughtCol, forbidden ...string) {
 	t.Helper()
 	if col.MindRows != 0 {
@@ -85,6 +144,7 @@ func TestThoughtsStandOnTheTimelineAndOpenTheirText(t *testing.T) {
 			CodexThought thoughtSheet `json:"codexThought"`
 			AgyCol       thoughtCol   `json:"agyCol"`
 			AgyThought   thoughtSheet `json:"agyThought"`
+			AgyFiles     agyFileCheck `json:"agyFiles"`
 			SubCol       thoughtCol   `json:"subCol"`
 			SubThought   thoughtSheet `json:"subThought"`
 		}
@@ -117,6 +177,7 @@ func TestThoughtsStandOnTheTimelineAndOpenTheirText(t *testing.T) {
 		if len(got.AgyThought.Bodies) != 1 || !strings.Contains(got.AgyThought.Bodies[0], "Gemini thought") {
 			t.Errorf("agy phone thought sheet = %+v", got.AgyThought)
 		}
+		checkAgyFileLinks(t, "phone/agy", got.AgyFiles)
 		checkThoughtColumnEmpty(t, "phone/subchat", got.SubCol, "Subagent thinking")
 		if len(got.SubThought.Bodies) != 1 || !strings.Contains(got.SubThought.Bodies[0], "Subagent thinking") {
 			t.Errorf("subchat phone thought sheet = %+v", got.SubThought)
@@ -140,6 +201,7 @@ func TestThoughtsStandOnTheTimelineAndOpenTheirText(t *testing.T) {
 			CodexThought   thoughtSheet `json:"codexThought"`
 			AgyCol         thoughtCol   `json:"agyCol"`
 			AgyThought     thoughtSheet `json:"agyThought"`
+			AgyFiles       agyFileCheck `json:"agyFiles"`
 			SubCol         thoughtCol   `json:"subCol"`
 			SubThought     thoughtSheet `json:"subThought"`
 		}
@@ -182,6 +244,7 @@ func TestThoughtsStandOnTheTimelineAndOpenTheirText(t *testing.T) {
 		if len(got.AgyThought.Bodies) != 1 || !strings.Contains(got.AgyThought.Bodies[0], "Gemini thought") {
 			t.Errorf("agy desktop thought sheet = %+v", got.AgyThought)
 		}
+		checkAgyFileLinks(t, "desktop/agy", got.AgyFiles)
 		checkThoughtColumnEmpty(t, "desktop/subchat", got.SubCol, "Subagent thinking")
 		if len(got.SubThought.Bodies) != 1 || !strings.Contains(got.SubThought.Bodies[0], "Subagent thinking") {
 			t.Errorf("subchat desktop thought sheet = %+v", got.SubThought)

@@ -277,6 +277,76 @@ func TestALetterLosesTheIndentItCameWith(t *testing.T) {
 	}
 }
 
+// Local file:// URIs decode to an absolute path and reject foreign hosts,
+// malformed encoding, dot-segment traversal, encoded slashes and control bytes;
+// shortFilePath strips the session root only along a segment boundary.
+func TestFileURIPathAndShortening(t *testing.T) {
+	uriCases := []struct {
+		raw  string
+		want any
+	}{
+		{"file:///opt/book1/docs/audit.md", "/opt/book1/docs/audit.md"},
+		{"file://localhost/opt/book1/README.md", "/opt/book1/README.md"},
+		{"FILE://LOCALHOST/opt/book1/Makefile", "/opt/book1/Makefile"},
+		{"file:///opt/book1/docs/chapter%201.md", "/opt/book1/docs/chapter 1.md"},
+		{"file:///opt/book1/caf%C3%A9%231.md", "/opt/book1/caf\u00e9#1.md"},
+		{"file:///opt/book1/docs/audit.md#L10-L20", "/opt/book1/docs/audit.md"},
+		{"file:///opt/book1/docs/audit.md?raw=1", "/opt/book1/docs/audit.md"},
+		{"file:///opt/book1/v1..v2.diff", "/opt/book1/v1..v2.diff"},
+		{"javascript:alert(1)", nil},
+		{"data:text/plain,hello", nil},
+		{"file:relative.md", nil},
+		{"file:/opt/book1/a.md", nil},
+		{"file://relative/a.md", nil},
+		{"file://evil.example/etc/passwd", nil},
+		{"file://user@localhost/etc/passwd", nil},
+		{"file://localhost:8080/etc/passwd", nil},
+		{"file:///opt/book1/../secret.env", nil},
+		{"file:///opt/book1/%2e%2e/secret.env", nil},
+		{"file:///opt/book1/%2e/a.md", nil},
+		{"file:///opt/book1/%2e%2e%2fsecret.env", nil},
+		{"file:///opt/book1/a%5cb.md", nil},
+		{"file:///opt/book1/a%00b.md", nil},
+		{"file:///opt/book1/%ZZ.md", nil},
+		{"file:///", nil},
+		{"file:////etc/passwd", nil},
+		{"file:///opt/book1/docs/", nil},
+	}
+	uriArgs := make([][]any, len(uriCases))
+	for i, c := range uriCases {
+		uriArgs[i] = []any{c.raw}
+	}
+	uriGot := runModuleJS(t, "src/md.js", "fileURIPath", uriArgs)
+	for i, c := range uriCases {
+		if uriGot[i] != c.want {
+			t.Errorf("fileURIPath(%q) = %#v, want %#v", c.raw, uriGot[i], c.want)
+		}
+	}
+
+	shortCases := []struct {
+		path, root, want string
+	}{
+		{"/opt/book1/docs/audit.md", "/opt/book1", "docs/audit.md"},
+		{"/opt/book1/docs/audit.md", "/opt/book1/", "docs/audit.md"},
+		{"/opt/book1/README.md", "/opt/book1", "README.md"},
+		{"/etc/hosts", "/opt/book1", "/etc/hosts"},
+		{"/opt/book10/docs/audit.md", "/opt/book1", "/opt/book10/docs/audit.md"},
+		{"/opt/book1", "/opt/book1", "/opt/book1"},
+		{"/opt/book1/docs/audit.md", "", "/opt/book1/docs/audit.md"},
+		{"/etc/hosts", "/", "/etc/hosts"},
+	}
+	shortArgs := make([][]any, len(shortCases))
+	for i, c := range shortCases {
+		shortArgs[i] = []any{c.path, c.root}
+	}
+	shortGot := runModuleJS(t, "src/md.js", "shortFilePath", shortArgs)
+	for i, c := range shortCases {
+		if shortGot[i] != c.want {
+			t.Errorf("shortFilePath(%q, %q) = %#v, want %q", c.path, c.root, shortGot[i], c.want)
+		}
+	}
+}
+
 func plainList(inner string) string {
 	return inner
 }

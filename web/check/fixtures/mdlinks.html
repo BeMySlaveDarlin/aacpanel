@@ -9,17 +9,44 @@
 // it and without, a web address and a scheme the panel does not follow.
 import { render } from "preact";
 import { html } from "/src/html.js";
-import { render as md } from "/src/md.js";
+import { PathRoot, render as md } from "/src/md.js";
 
 const text = "Open **http://192.168.1.20:8093/board.html** and *https://b.example/y*, "
     + "then **read [the notes](https://c.example/z)**; the code `http://d.example/code` stays code.";
-const links = ["[a]( /abs/x.md)", "[a](/abs/x.md)", "[a](https://x)", "[a](javascript:x)"];
+const links = [
+    "[a]( /abs/x.md)",
+    "[a](/abs/x.md)",
+    "[a](https://x)",
+    "[a](javascript:x)",
+    "[a](javascript:file:///opt/book1/x.md)",
+    "[a](data:text/plain,hi)",
+    "[kontur-lore-audit.md](file:///opt/book1/docs/analytics/kontur-lore-audit.md)",
+    "[draft](file:///opt/book1/docs/chapter%201.md#L10-L20)",
+    "[utf](file:///opt/book1/docs/caf%C3%A9.md)",
+    "[local](file://localhost/opt/book1/README.md)",
+    "[outside](file:///etc/hosts)",
+    "[sibling](file:///opt/book10/notes.md)",
+    "[climb](file:///opt/book1/../secret.env)",
+    "[encoded-climb](file:///opt/book1/%2e%2e/secret.env)",
+    "[remote](file://other.host/etc/hosts)",
+];
+const bareText = "Bare file:///opt/book1/docs/bare%20note.md, **file://localhost/opt/book1/Makefile**, "
+    + "outside file:///etc/hosts; `file:///opt/book1/in-code.md` stays code; "
+    + "refused javascript:file:///opt/book1/nope.md and file:///opt/book1/../nope.env.";
+const noRootText = "Without root: file:///opt/book1/docs/a.md.";
 render(html`
     <div id="said">${md(text)}</div>
-    ${links.map((l) => html`<div class="link">${md(l)}</div>`)}
+    <${PathRoot.Provider} value="/opt/book1">
+        ${links.map((l) => html`<div class="link">${md(l)}</div>`)}
+        <div id="bare">${md(bareText)}</div>
+    <//>
+    <div id="noroot">${md(noRootText)}</div>
 `, document.getElementById("root"));
 window.done = (async () => {
     const said = document.getElementById("said");
+    const bare = document.getElementById("bare");
+    const noroot = document.getElementById("noroot");
+    const chipOf = (el) => ({ text: el.textContent, path: el.dataset.path || "" });
     return {
         links: Array.from(said.querySelectorAll("a")).map((a) => a.getAttribute("href")),
         inBold: Array.from(said.querySelectorAll("b a")).length,
@@ -37,6 +64,12 @@ window.done = (async () => {
                 opens: hit ? hit.dataset.path : "",
             };
         }),
+        barePaths: Array.from(bare.querySelectorAll("code.path")).map(chipOf),
+        bareInBold: Array.from(bare.querySelectorAll("b code.path")).map(chipOf),
+        bareCopyable: Array.from(bare.querySelectorAll("code.copyable")).map((c) => c.textContent),
+        bareLinks: bare.querySelectorAll("a").length,
+        bareText: bare.textContent,
+        noRootPaths: Array.from(noroot.querySelectorAll("code.path")).map(chipOf),
     };
 })();
 </script>
