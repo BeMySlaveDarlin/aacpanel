@@ -161,7 +161,7 @@ func TestACodexThreadIsOfferedOnlyWhatTheHostDoesForIt(t *testing.T) {
 	for _, it := range got.PhoneActions {
 		offs[it.Key] = it.Off
 	}
-	if got.PhoneButtons != 0 || strings.Join(pieKeys(got.PhoneActions), ",") != "close,restart,pause,pin,more,stop" ||
+	if got.PhoneButtons != 0 || strings.Join(pieKeys(got.PhoneActions), ",") != "close,restart,convert,pause,pin,more,stop" ||
 		!offs["pause"] || !offs["pin"] || offs["restart"] || offs["close"] || offs["stop"] {
 		t.Errorf("the pie of the phone's card offers %+v beside %d buttons, expected a pause and a pin unknown to this host, "+
 			"Restart, Close and the stop of the turn it waits in", got.PhoneActions, got.PhoneButtons)

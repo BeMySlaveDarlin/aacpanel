@@ -1,11 +1,11 @@
 // The pie of a session's card on a phone: the controls a card has at a desk,
 // and what the tools of its conversation do to it, out of a long press on the
-// card. The first ring is what is done to the session as a whole — its close
-// and its restart, its pause, its pin, the stop of its turn — and More; the
-// second is the rest, by what it answers: who the session is, where it lives,
-// whose it is and how it is found again. An item does what the button or the
-// line of the same name does, through the same code, and says why when it
-// cannot be done.
+// card. The first ring is what is done to the session as a whole — its close,
+// its restart and its switch to another agent, its pause, its pin, the stop
+// of its turn — and More; the second is the rest, by what it answers: who the
+// session is, where it lives, whose it is and how it is found again. An item
+// does what the button or the line of the same name does, through the same
+// code, and says why when it cannot be done.
 //
 // The screen of the cards mounts the host once around them; a card asks it
 // for its pie (useCardPie) and draws nothing of it. The host keeps the pie and
@@ -167,6 +167,9 @@ function CardPie({ s, profile, card, press, snapshot, exec, wait, onTerm, onClos
     const first = [
         s.home ? null : { ...end.close, tap: true },
         end.restart,
+        // A switch to another agent is picked in a ring of its own and then
+        // confirmed by the gate: three steps, so it is never a slip.
+        end.convert,
         s.pauseAlarm ? {
             key: "pause", icon: Icon.play, word: "Continue", title: "Continue now", note: "before its pause ends",
             off: pauseWhy, stay: true, pick: pause.activate,

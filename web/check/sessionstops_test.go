@@ -114,7 +114,7 @@ func TestThePhoneCardsOfferRestartAndCloseThroughThePie(t *testing.T) {
 	var got stopsRun
 	runFixture(t, "sessionstops.html", &got)
 
-	first := []string{"close", "restart", "pause", "pin", "more", "stop"}
+	first := []string{"close", "restart", "convert", "pause", "pin", "more", "stop"}
 	for name, want := range map[string][]string{
 		"helios": first[1:], "lab": first, "quiet": first, "codex-5afc361b": first, "lab-kid": first, "outside": nil,
 	} {
@@ -155,10 +155,10 @@ func TestThePhoneCardsOfferRestartAndCloseThroughThePie(t *testing.T) {
 			if it.Role != wantRole || it.Label == "" || it.Word == "" {
 				t.Errorf("%s: the sector %s is not an item a reader can name: %+v", name, it.Key, it)
 			}
-			// The host knows no pin, these sessions stand in no project a
-			// pause could be addressed by, and only the codex thread is in a
-			// turn to stop.
-			off := it.Key == "pause" || it.Key == "pin" || it.Key == "stop" && name != "codex-5afc361b"
+			// The host knows no pin and no switch to another agent, these
+			// sessions stand in no project a pause could be addressed by, and
+			// only the codex thread is in a turn to stop.
+			off := it.Key == "pause" || it.Key == "pin" || it.Key == "convert" || it.Key == "stop" && name != "codex-5afc361b"
 			if it.Off != off || off && it.Why == "" {
 				t.Errorf("%s: %s is off %v (%q), want off %v with its reason", name, it.Key, it.Off, it.Why, off)
 			}
@@ -301,7 +301,7 @@ func TestThePieOfAPhoneCardDoesWhatItsItemsSay(t *testing.T) {
 			t.Errorf("the second ring holds %+v out of its place or without a name", it)
 		}
 	}
-	if !slices.Equal(g.Back.Ring, []string{"close", "restart", "pause", "pin", "more", "stop"}) || g.Back.Hub != "Close the menu" {
+	if !slices.Equal(g.Back.Ring, []string{"close", "restart", "convert", "pause", "pin", "more", "stop"}) || g.Back.Hub != "Close the menu" {
 		t.Errorf("Back returned to %v with the hub %q, want the first ring", g.Back.Ring, g.Back.Hub)
 	}
 	if g.Hub.Pie || !g.Hub.Focus {
