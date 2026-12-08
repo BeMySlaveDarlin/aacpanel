@@ -38,7 +38,6 @@ export function endsOf({ s, exec, pin, busy }) {
 }
 
 // The presses, each through the gate and its confirmation.
-export const resetSession = (run, s) => run("session.reset", s.session, {});
 export const restartSession = (run, s) => run("session.restart", s.session, {});
 export const closeSession = (run, s) => run("session.close", s.session, closeParams(s));
 // pinGroup pins or unpins the whole group of a session, at its root.

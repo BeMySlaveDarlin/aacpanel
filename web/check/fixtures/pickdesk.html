@@ -173,12 +173,11 @@ const openEffort = async () => {
     // Shrinking a desktop window by more than 150px at the same width while
     // typing into the composer must never mark the page with data-keyboard=open
     // or hide .cstrip (the model strip), neither in the wide layout nor in a
-    // narrower desktop pointer window.
-    const testShrink = async (w) => {
-        const frame = document.createElement("iframe");
-        frame.style.cssText = `position:fixed;left:0;top:0;width:${w}px;height:700px;border:0;visibility:hidden`;
-        document.body.append(frame);
-        frame.srcdoc = `<!doctype html>
+    // narrower desktop pointer window. Reuse one iframe across both widths.
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "position:fixed;left:0;top:0;width:1200px;height:700px;border:0;visibility:hidden";
+    document.body.append(frame);
+    frame.srcdoc = `<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/dist/bundle.css">
 <style>html,body{height:100%;margin:0}</style>
@@ -204,31 +203,37 @@ watchKeyboard();
 const live = { status: "idle", transport: "stream", pct: 12.4, cwd: "/srv/proj", model: "claude-opus-5-5", effort: "xhigh", mode: "auto" };
 const exec = { available: true, kinds: ["session.send", "session.set"] };
 render(h(ToastHost, null, h(GateHost, null, html\`<\${Chat} name="helios" id="s1" live=\${live} exec=\${exec} onBack=\${() => {}} onUsage=\${() => {}} />\`)), document.getElementById("r"));
+window.__ready = true;
 <\/script>`;
-        await until(() => frame.contentDocument && frame.contentDocument.querySelector(".composer textarea"));
-        const iw = frame.contentWindow;
-        const idoc = frame.contentDocument;
-        const area = idoc.querySelector(".composer textarea");
+    await until(() => frame.contentWindow?.__ready && frame.contentDocument?.querySelector(".composer textarea"));
+    const iw = frame.contentWindow;
+    const idoc = frame.contentDocument;
+    const area = idoc.querySelector(".composer textarea");
+    const itick = () => new Promise((r) => iw.requestAnimationFrame(r));
+    const measureShrink = async (w) => {
+        frame.style.width = `${w}px`;
+        frame.style.height = "700px";
+        await until(() => iw.innerWidth === w && iw.innerHeight === 700);
+        iw.dispatchEvent(new Event("resize"));
         area.focus();
         area.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-        await sleep(30);
+        await itick();
         frame.style.height = "450px";
         await until(() => iw.innerHeight === 450);
         iw.dispatchEvent(new Event("resize"));
-        await sleep(30);
+        await itick();
         const strip = idoc.querySelector(".composerbox .cstrip");
         const modelBtn = idoc.querySelector('.composerbox .cstrip [data-pick="model"]');
-        const res = {
+        return {
             width: iw.innerWidth,
             keyboard: idoc.documentElement.dataset.keyboard || "",
             stripDisplay: strip ? iw.getComputedStyle(strip).display : "missing",
             modelText: modelBtn ? modelBtn.textContent.trim() : "",
         };
-        frame.remove();
-        return res;
     };
-    out.shrinkWide = await testShrink(1200);
-    out.shrinkNarrow = await testShrink(900);
+    out.shrinkWide = await measureShrink(1200);
+    out.shrinkNarrow = await measureShrink(900);
+    frame.remove();
     window.done = out;
 })();
 </script>

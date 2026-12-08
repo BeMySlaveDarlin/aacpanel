@@ -9,11 +9,12 @@
 <script type="module">
 // Session conversion tools across Claude, Codex and Gemini sessions, the
 // unified desktop dropdown (header button and desktop card context menu), and
-// the radial Pie sub-ring when another sector with sub-items (move) precedes
+// the radial Pie sub-ring when another sector with sub-items (more) precedes
 // convert.
 import { h, render } from "preact";
 import { useState } from "preact/hooks";
 import { html } from "/src/html.js";
+import { Icon } from "/src/ui/icons.js";
 import { GateHost, useAction } from "/src/actions/gate.js";
 import { setAgents, setLiveSessions, setProfileMap } from "/src/actions/registry.js";
 import { SessionTools, SessionSections } from "/src/screens/chat/sessiontools.js";
@@ -221,7 +222,7 @@ function HeaderProbe({ live, snapshot }) {
     </div>`;
 }
 
-// Radial Pie with both move (sub-items) and convert (sub-items) on the same ring.
+// Radial Pie with More (sub-items) preceding Convert (sub-items) on the same ring.
 function PieProbe({ live, snapshot }) {
     const run = useAction();
     const toast = useToast();
@@ -230,14 +231,19 @@ function PieProbe({ live, snapshot }) {
     const base = sessionSectors({
         name: live.session, live, exec, snapshot, cwd: live.cwd, run, toast,
         onLook: noop, remote: { shown: false, off: false, why: "", press: noop },
-        way: { to: "console" }, win: { kind: "none" }, desktop: true,
+        way: { to: "console" }, win: { kind: "none" },
     });
     const end = sessionEndSectors({
         name: live.session, live, exec, snapshot, run,
         ends: endsOf({ s: live, exec, pin: {}, busy: false }),
     });
-    const items = [...base, end.reset, end.convert, end.restart];
-    return html`<${Pie} label="session shop" name="shop" items=${items} spot=${{ x: 300, y: 300 }} onClose=${() => setOpen(false)} />`;
+    const items = [
+        { key: "more", icon: Icon.more, word: "More", title: "More", items: base },
+        end.convert,
+        end.restart,
+        end.close,
+    ];
+    return html`<${Pie} label="session shop" name="shop" items=${items} onClose=${() => setOpen(false)} />`;
 }
 
 window.done = (async () => {
@@ -278,8 +284,9 @@ window.done = (async () => {
     await until(() => desk.querySelector(".dkplace"));
     const btn = desk.querySelector(".dkplace");
     btn.click();
+    const tick = () => new Promise(requestAnimationFrame);
     await until(() => desk.querySelector(".dkpop .dkpanel .toolconvert"));
-    await sleep(50);
+    await tick(); await tick();
     out.headerDropdown = {
         pie: Boolean(desk.querySelector(".pie")),
         sections: Array.from(desk.querySelectorAll(".dkpop .cmdsechead")).map(text),
@@ -290,7 +297,7 @@ window.done = (async () => {
     out.headerDropdown.escapeClosed = !desk.querySelector(".dkpop") && document.activeElement === btn;
     btn.click();
     await until(() => desk.querySelector(".dkpop"));
-    await sleep(50);
+    await tick(); await tick();
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
     await until(() => !desk.querySelector(".dkpop"));
     out.headerDropdown.outsideClosed = !desk.querySelector(".dkpop");
@@ -298,7 +305,7 @@ window.done = (async () => {
     await until(() => desk.querySelector(".dkpop .toolconvert"));
     out.headerConfirm = await clickAndConfirm(desk, "codex");
 
-    // 6. Radial Pie with move.items preceding convert.items: picking Convert -> Codex
+    // 6. Radial Pie with more.items preceding convert.items: picking Convert -> Codex
     // opens Convert's own sub-ring and sends session.convert {agent: "codex"}.
     render(h(ToastHost, null, h(GateHost, null, h(PieProbe, { live: sessions[0], snapshot: fullSnap }))), pieBox);
     await until(() => pieBox.querySelector('.pie .piesec[data-key="convert"]'));

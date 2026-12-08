@@ -55,9 +55,10 @@ const show = (name, live) => render(h(ToastHost, null, h(GateHost, null,
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const frame = () => new Promise(requestAnimationFrame);
 const until = async (ok, ms = 3000) => {
     const end = Date.now() + ms;
-    while (Date.now() < end && !ok()) await sleep(20);
+    while (Date.now() < end && !ok()) await frame();
     return ok();
 };
 const tabs = () => Array.from(document.querySelectorAll(".dkhead .dktabs .dktab"));
@@ -67,7 +68,7 @@ const pressed = () => {
     return on ? (on.textContent.includes("Terminal") ? "term" : "feed") : "";
 };
 const settle = async () => {
-    for (let i = 0; i < 50 && !document.querySelector(".dkplace"); i++) await sleep(50);
+    await until(() => document.querySelector(".dkplace"));
     await quiet();
 };
 const pop = () => document.querySelector(".dkpop .dkpanel");

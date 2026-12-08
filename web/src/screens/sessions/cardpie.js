@@ -21,7 +21,7 @@ import { Sheet } from "../../ui/sheet.js";
 import { useToast } from "../../ui/toasts.js";
 import { useAction } from "../../actions/gate.js";
 import { whyNot } from "../../exec.js";
-import { canCloseOutside, isAgy, isCodex, shownName } from "../../agent.js";
+import { canCloseOutside, isCodex, shownName } from "../../agent.js";
 import { LOOK_NAMES } from "../chat/look.js";
 import { IntentSheet } from "../chat/intent.js";
 import { ParentSheet } from "../chat/parent.js";
@@ -40,10 +40,9 @@ import { pinOf } from "./pin.js";
 
 const CardPieContext = createContext(null);
 
-// useCardPie returns the host's open({ name, profile, card, press, spot }) —
+// useCardPie returns the host's open({ name, profile, card, press }) —
 // the pie of the session name, raised from the card element, with the pointer
-// of the press still held, or at a desk around the point of a right click
-// (spot) — or null where no host stands.
+// of the press still held — or null where no host stands.
 export function useCardPie() {
     return useContext(CardPieContext);
 }
@@ -80,12 +79,12 @@ export function CardPieHost({ snapshot, exec, wait, onTerm, children }) {
         const el = from.current;
         if (el && el.isConnected) el.focus({ preventScroll: true });
     }, []);
-    const open = useCallback(({ name, profile = null, card = null, press = null, spot = null }) => {
+    const open = useCallback(({ name, profile = null, card = null, press = null }) => {
         setPie((was) => {
             if (was) return was;
             from.current = card ? card.querySelector(".scopen") : null;
             seq.current += 1;
-            return { name, profile, card, press, spot, key: seq.current };
+            return { name, profile, card, press, key: seq.current };
         });
     }, []);
     const host = useMemo(() => ({ open }), [open]);
@@ -113,12 +112,12 @@ export function CardPieHost({ snapshot, exec, wait, onTerm, children }) {
         <${CardPieContext.Provider} value=${host}>
             ${children}
             ${pie && s && !s.outside && html`
-                <${CardPie} key=${pie.key} s=${s} profile=${pie.profile} card=${pie.card} press=${pie.press} spot=${pie.spot}
+                <${CardPie} key=${pie.key} s=${s} profile=${pie.profile} card=${pie.card} press=${pie.press}
                             snapshot=${snapshot} exec=${exec} wait=${wait} onTerm=${onTerm} onClose=${close}
                             onSheet=${(kind) => setSheet({ kind, name: s.session, profile: pie.profile })} />
             `}
             ${pie && s && canCloseOutside(s) && html`
-                <${OutsideCardPie} key=${pie.key} s=${s} card=${pie.card} press=${pie.press} spot=${pie.spot}
+                <${OutsideCardPie} key=${pie.key} s=${s} card=${pie.card} press=${pie.press}
                                    exec=${exec} wait=${wait} onClose=${close} />
             `}
             ${shown && html`
@@ -130,12 +129,11 @@ export function CardPieHost({ snapshot, exec, wait, onTerm, children }) {
 
 // CardPie is the pie of one live session. What the host is asked about the
 // session — which way it can move, whether a window shows it — is asked as
-// the pie opens, as the menu of a right click asks it at a desk.
-function CardPie({ s, profile, card, press, spot, snapshot, exec, wait, onTerm, onClose, onSheet }) {
+// the pie opens.
+function CardPie({ s, profile, card, press, snapshot, exec, wait, onTerm, onClose, onSheet }) {
     const run = useAction();
     const toast = useToast();
     const codex = isCodex(s);
-    const agy = isAgy(s);
     const name = s.session;
     const sessions = (snapshot && snapshot.sessions) || [s];
 
@@ -187,16 +185,16 @@ function CardPie({ s, profile, card, press, spot, snapshot, exec, wait, onTerm, 
     const items = s.sleeping ? first.map((item) => item && !["close", "pause"].includes(item.key)
         ? { ...item, off: "sleeping", items: item.items?.map((sub) => ({ ...sub, off: "sleeping" })) } : item) : first;
     return html`<${Pie} label=${`session ${shownName(s)}`} name=${shownName(s)} items=${items} lift=${card} press=${press}
-                        spot=${spot} focusFirst=${!press && !spot} crown=${pause.crown} bar=${pause.bar} layer=${pause.layer} onClose=${onClose} />`;
+                        focusFirst=${!press} crown=${pause.crown} bar=${pause.bar} layer=${pause.layer} onClose=${onClose} />`;
 }
 
 // OutsideCardPie is the single-action pie for a Gemini session started outside
 // the panel: only Close stands in its usual top slot, with no host queries.
-function OutsideCardPie({ s, card, press, spot, exec, wait, onClose }) {
+function OutsideCardPie({ s, card, press, exec, wait, onClose }) {
     const run = useAction();
     const ends = endsOf({ s, exec, pin: {}, busy: Boolean(busyOf(s, wait) || s.restarting) });
     const end = sessionEndSectors({ name: s.session, live: s, exec, run, ends });
     const items = [{ ...end.close, tap: true }, null, null, null, null, null];
     return html`<${Pie} label=${`session ${shownName(s)}`} name=${shownName(s)} items=${items} lift=${card} press=${press}
-                        spot=${spot} focusFirst=${!press && !spot} onClose=${onClose} />`;
+                        focusFirst=${!press} onClose=${onClose} />`;
 }

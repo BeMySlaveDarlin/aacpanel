@@ -31,7 +31,7 @@ import { PausePie } from "../screens/sessions/pausedial.js";
 
 // What the close and the restart of a live session say while they are under
 // way.
-export const UNDER_WAY = { close: "The session is already closing", restart: "The session is already restarting" };
+const UNDER_WAY = { close: "The session is already closing", restart: "The session is already restarting" };
 
 // liveMenuOf is what a right click on a live session opens wherever the
 // session is drawn — its card in the column, its node in the home graph: the

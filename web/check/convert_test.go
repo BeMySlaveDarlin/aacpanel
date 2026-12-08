@@ -154,7 +154,7 @@ func TestConvertButtonPickerAndDisabledReasons(t *testing.T) {
 		t.Fatalf("desktop header convert confirm sent %+v", got.HeaderConfirm)
 	}
 
-	// 6. Radial Pie with sibling sub-rings (move before convert): Convert opens its own targets and sends session.convert.
+	// 6. Radial Pie with sibling sub-rings (more before convert): Convert opens its own targets and sends session.convert.
 	if strings.Join(got.PieConvert.SubKeys, ",") != "convert-codex,convert-agy" {
 		t.Fatalf("pie Convert opened sub-ring %v, expected [convert-codex convert-agy]", got.PieConvert.SubKeys)
 	}

@@ -186,22 +186,24 @@ const named = (list, name) => list.find((r) => r.querySelector(".pkname").textCo
 <script type="module">
 import { watchKeyboard } from "/src/ui/keyboard.js";
 watchKeyboard();
+window.__ready = true;
 <\/script>`;
+    const tick = () => new Promise(requestAnimationFrame);
     const waitFor = async (ok, ms = 3000) => {
         const end = Date.now() + ms;
-        while (!ok() && Date.now() < end) await sleep(20);
+        while (!ok() && Date.now() < end) await tick();
     };
-    await waitFor(() => frame.contentDocument && frame.contentDocument.getElementById("ta"));
+    await waitFor(() => frame.contentWindow?.__ready && frame.contentDocument?.getElementById("ta"));
     const iw = frame.contentWindow;
     const idoc = frame.contentDocument;
     const ta = idoc.getElementById("ta");
     ta.focus();
     ta.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    await sleep(30);
+    await tick();
     frame.style.height = "450px";
     await waitFor(() => iw.innerHeight === 450);
     iw.dispatchEvent(new Event("resize"));
-    await sleep(30);
+    await tick();
     out.phoneKeyboard = idoc.documentElement.dataset.keyboard || "";
     frame.remove();
     window.done = out;

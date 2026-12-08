@@ -148,7 +148,7 @@ export async function sessionPins(phoneOnly = false) {
         const before = sent.length;
         pin.click();
         await until(() => sent.length > before && wait.of("pin", sent.at(-1).target));
-        await quiet();
+        await until(() => !mount.querySelector(".ctxmenu"));
         await until(() => order.join("\n") === cards(".dkbody .sc:not(.scpast)").join("\n"));
     };
     const pendingPin = async (name) => {
