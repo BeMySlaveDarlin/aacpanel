@@ -43,11 +43,12 @@ export function agentFeedId(session, agent) {
 
 // SubChat renders the feed of an agent. An agent of codex starts agents of
 // its own, and the feed of one opens over this one, by the id of its thread.
-export function SubChat({ session, id, agent, live, onBack }) {
+export function SubChat({ session, id, parent = "", agent, live, onBack }) {
     const toast = useToast();
     const [sub, setSub] = useState(null);
+    const parentId = isAgy(agent) && parent && parent !== id ? parent : "";
     const { state, more, feedRef, bindFeed, topRef, onScroll, atEnd, toEnd, stay } = useFeedWindow({
-        name: session, id, live: live && !sub,
+        name: session, id, parent: parentId, live: live && !sub,
     });
     const lent = useMemo(() => ({ stay }), [stay]);
     const [calls, setCalls] = useState(null);
@@ -66,7 +67,7 @@ export function SubChat({ session, id, agent, live, onBack }) {
     });
 
     if (sub) {
-        return html`<${SubChat} session=${session} id=${sub.feedId} agent=${sub} live=${live}
+        return html`<${SubChat} session=${session} id=${sub.feedId} parent=${isAgy(sub) ? id : ""} agent=${sub} live=${live}
                                 onBack=${() => setSub(null)} />`;
     }
 
@@ -133,7 +134,7 @@ export function SubChat({ session, id, agent, live, onBack }) {
         </div>
 
         <${Sheet} open=${Boolean(calls)} onClose=${() => setCalls(null)} label="tool calls" inner>
-            <${Calls} session=${session} id=${id} calls=${calls ? calls.list : []} turn=${calls && calls.turn}
+            <${Calls} session=${session} id=${id} parent=${parentId} calls=${calls ? calls.list : []} turn=${calls && calls.turn}
                       onFile=${openFile} />
         <//>
 

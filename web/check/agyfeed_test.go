@@ -57,12 +57,18 @@ func TestGeminiChecklistPlanCardAndGeneratedImage(t *testing.T) {
 			ShotLoaded bool `json:"shotLoaded"`
 			Count      int  `json:"count"`
 		} `json:"imageCallView"`
+		SubImageCall struct {
+			Name        string `json:"name"`
+			Arg         string `json:"arg"`
+			ThumbLoaded bool   `json:"thumbLoaded"`
+		} `json:"subImageCall"`
 		ClosedLine struct {
 			BeforeResume bool   `json:"beforeResume"`
 			Num          string `json:"num"`
 			Step         string `json:"step"`
 		} `json:"closedLine"`
 		ClosedSheetItems []string            `json:"closedSheetItems"`
+		ChatRequests     []map[string]string `json:"chatRequests"`
 		TextRequests     []map[string]string `json:"textRequests"`
 		ImageRequests    []map[string]string `json:"imageRequests"`
 	}
@@ -106,6 +112,28 @@ func TestGeminiChecklistPlanCardAndGeneratedImage(t *testing.T) {
 	if len(got.ImageRequests) == 0 || got.ImageRequests[0]["pos"] != "30" ||
 		got.ImageRequests[0]["i"] != "0" || got.ImageRequests[0]["part"] != "0" {
 		t.Errorf("generate_image image requests = %+v", got.ImageRequests)
+	}
+
+	if got.SubImageCall.Name != "generate_image" || got.SubImageCall.Arg != "sub_banner" || !got.SubImageCall.ThumbLoaded {
+		t.Errorf("subagent generate_image call row read %+v", got.SubImageCall)
+	}
+	var subFeedReq, subImgReq map[string]string
+	for _, r := range got.ChatRequests {
+		if r["id"] == "33333333-4444-4555-8666-777777777777" {
+			subFeedReq = r
+		}
+	}
+	for _, r := range got.ImageRequests {
+		if r["id"] == "33333333-4444-4555-8666-777777777777" {
+			subImgReq = r
+		}
+	}
+	const wantParent = "11111111-2222-4333-8444-555555555555"
+	if subFeedReq == nil || subFeedReq["parent"] != wantParent {
+		t.Errorf("subagent feed request = %+v, want parent=%s", subFeedReq, wantParent)
+	}
+	if subImgReq == nil || subImgReq["parent"] != wantParent || subImgReq["pos"] != "50" || subImgReq["part"] != "0" {
+		t.Errorf("subagent image request = %+v, want parent=%s pos=50 part=0", subImgReq, wantParent)
 	}
 
 	if !got.ClosedLine.BeforeResume || got.ClosedLine.Num != "3/3" || got.ClosedLine.Step != "Final review" {

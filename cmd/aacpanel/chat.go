@@ -41,7 +41,27 @@ func (s *Server) chatTarget(r *http.Request, name string) (chatTarget, error) {
 		if !uuidRE.MatchString(id) {
 			return chatTarget{}, errors.New("the conversation id does not look like an id")
 		}
-		return chatTarget{Session: id, Subagent: sub}, nil
+		parent := ""
+		if sub == "" {
+			if p := r.URL.Query().Get("parent"); p != "" {
+				if !uuidRE.MatchString(p) {
+					return chatTarget{}, errors.New("the parent conversation id does not look like an id")
+				}
+				if p != id {
+					parent = p
+				}
+			} else if s.host != nil {
+				if found := s.host.SessionsNamed(name); len(found) == 1 && found[0].SessionID != "" &&
+					found[0].SessionID != id && uuidRE.MatchString(found[0].SessionID) {
+					parent = found[0].SessionID
+				} else if len(found) == 0 && uuidRE.MatchString(name) && name != id {
+					parent = name
+				}
+			} else if uuidRE.MatchString(name) && name != id {
+				parent = name
+			}
+		}
+		return chatTarget{Session: id, Subagent: sub, Parent: parent}, nil
 	}
 	found := s.host.SessionsNamed(name)
 	if len(found) > 1 {
@@ -62,7 +82,7 @@ func (s *Server) chatTarget(r *http.Request, name string) (chatTarget, error) {
 }
 
 func chatWindow(r *http.Request, target chatTarget) chat.Req {
-	req := chat.Req{Session: target.Session, Subagent: target.Subagent,
+	req := chat.Req{Session: target.Session, Subagent: target.Subagent, Parent: target.Parent,
 		Limit: intParam(r, "limit", 40)}
 	if v := r.URL.Query().Get("before"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
@@ -863,7 +883,7 @@ func (s *Server) apiChatStream(w http.ResponseWriter, r *http.Request) {
 		case <-ticker.C:
 		}
 
-		req := chat.Req{Session: target.Session, Subagent: target.Subagent, Limit: 40,
+		req := chat.Req{Session: target.Session, Subagent: target.Subagent, Parent: target.Parent, Limit: 40,
 			State: target.Subagent == ""}
 		if after >= 0 {
 			pos := after

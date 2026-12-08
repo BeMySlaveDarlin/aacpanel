@@ -654,6 +654,147 @@ class FeedParsing(AgyChatBase):
             res = chat.answer({"session": SID, "image": {"pos": rejected["pos"], "index": idx, "part": 0}})
             self.assertFalse(res["ok"], f"direct image read for call {idx} ({rejected['arg']}) must be refused")
 
+    def test_subagent_generate_image_in_parent_dir_requires_proved_link(self):
+        parent_id = "33333333-4444-4555-8666-777777777777"
+        fake_parent_id = "44444444-5555-4666-8777-888888888888"
+
+        sub_path = self.write_transcript(sid=SID, lines=[])
+        parent_path = self.write_transcript(sid=parent_id, lines=[
+            {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:00Z",
+             "tool_calls": [{"name": "invoke_subagent", "args": {"Role": "Image Generator", "TypeName": "image-generator", "Prompt": "Draw"}}]},
+            {"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:01Z",
+             "content": "Created At: 2026-10-10T10:00:00Z\nCompleted At: 2026-10-10T10:00:01Z\n"
+                        "Created At: 2026-10-10T10:00:00Z\nCompleted At: 2026-10-10T10:00:01Z\n"
+                        "Created the following subagent:\n"
+                        + json.dumps({"conversationId": SID}) + "\nWait for it."},
+        ])
+        # Fake parent did NOT invoke SID; even a run_command printing the spawn line must not prove the link.
+        fake_path = self.write_transcript(sid=fake_parent_id, lines=[
+            {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:00Z",
+             "tool_calls": [{"name": "run_command", "args": {"CommandLine": "echo spoof"}}]},
+            {"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:01Z",
+             "content": "Created At: 2026-10-10T10:00:01Z\nCreated the following subagent:\n"
+                        + json.dumps({"conversationId": SID})},
+        ])
+        other_path = self.write_transcript(sid=OTHER, lines=[])
+
+        sub_dir = os.path.dirname(os.path.dirname(os.path.dirname(sub_path)))
+        parent_dir = os.path.dirname(os.path.dirname(os.path.dirname(parent_path)))
+        fake_dir = os.path.dirname(os.path.dirname(os.path.dirname(fake_path)))
+        other_dir = os.path.dirname(os.path.dirname(os.path.dirname(other_path)))
+
+        parent_png = os.path.join(parent_dir, "hero_parent.png")
+        own_png = os.path.join(sub_dir, "own_sub.png")
+        fake_png = os.path.join(fake_dir, "fake_parent.png")
+        other_png = os.path.join(other_dir, "foreign.png")
+        outside_png = os.path.join(self.root, "secret_outside.png")
+        parent_svg = os.path.join(parent_dir, "vector.svg")
+        parent_escape = os.path.join(parent_dir, "escape_link.png")
+        parent_traversal = os.path.join(parent_dir, "..", OTHER, "foreign.png")
+
+        for p in (parent_png, own_png, fake_png, other_png, outside_png):
+            with open(p, "wb") as f:
+                f.write(PNG_BYTES)
+        with open(parent_svg, "w", encoding="utf-8") as f:
+            f.write("<svg></svg>")
+        os.symlink(outside_png, parent_escape)
+
+        sub_lines = [
+            {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:05Z",
+             "tool_calls": [
+                 {"name": "generate_image", "args": {"ImageName": "in-parent"}},
+                 {"name": "generate_image", "args": {"ImageName": "in-own"}},
+                 {"name": "generate_image", "args": {"ImageName": "in-fake-parent"}},
+                 {"name": "generate_image", "args": {"ImageName": "in-foreign"}},
+                 {"name": "generate_image", "args": {"ImageName": "parent-symlink"}},
+                 {"name": "generate_image", "args": {"ImageName": "parent-traversal"}},
+                 {"name": "generate_image", "args": {"ImageName": "parent-svg"}},
+                 {"name": "generate_image", "args": {"ImageName": "parent-failed"}},
+                 {"name": "run_command", "args": {"CommandLine": "echo spoof"}},
+             ]},
+            {"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:06Z",
+             "content": f"Created At: 2026-10-10T10:00:05Z\nCompleted At: 2026-10-10T10:00:06Z\n"
+                        f"Created At: 2026-10-10T10:00:05Z\nCompleted At: 2026-10-10T10:00:06Z\n"
+                        f"Generated image is saved at {parent_png}."},
+            {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:07Z",
+             "content": f"Created At: 2026-10-10T10:00:07Z\nGenerated image is saved at {own_png}."},
+            {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:08Z",
+             "content": f"Created At: 2026-10-10T10:00:08Z\nGenerated image is saved at {fake_png}."},
+            {"step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:09Z",
+             "content": f"Created At: 2026-10-10T10:00:09Z\nGenerated image is saved at {other_png}."},
+            {"step_index": 5, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:10Z",
+             "content": f"Created At: 2026-10-10T10:00:10Z\nGenerated image is saved at {parent_escape}."},
+            {"step_index": 6, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:11Z",
+             "content": f"Created At: 2026-10-10T10:00:11Z\nGenerated image is saved at {parent_traversal}."},
+            {"step_index": 7, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:12Z",
+             "content": f"Created At: 2026-10-10T10:00:12Z\nGenerated image is saved at {parent_svg}."},
+            {"step_index": 8, "source": "MODEL", "type": "GENERIC", "status": "ERROR",
+             "created_at": "2026-10-10T10:00:13Z", "error": "quota exceeded",
+             "content": f"Created At: 2026-10-10T10:00:13Z\nGenerated image is saved at {parent_png}."},
+            {"step_index": 9, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:14Z",
+             "content": f"Created At: 2026-10-10T10:00:14Z\nGenerated image is saved at {parent_png}."},
+        ]
+        self.write_transcript(sid=SID, lines=sub_lines)
+
+        def calls_of(extra=None):
+            req = {"session": SID, "limit": 20}
+            if extra:
+                req.update(extra)
+            items = chat.answer(req)["items"]
+            return [c for i in items if i["role"] == "tools" for c in i["calls"]]
+
+        # 1. Without a parent, only the subagent's own brain/<sub_id>/ image is attached.
+        standalone = calls_of()
+        self.assertNotIn("shots", standalone[0])
+        self.assertEqual(len(standalone[1].get("shots") or []), 1)
+        self.assertFalse(chat.answer({"session": SID, "image": {"pos": standalone[0]["pos"], "index": 0, "part": 0}})["ok"])
+
+        # 2. With the proved parent, both brain/<parent>/ and brain/<sub_id>/ shots show and serve;
+        # foreign dir, symlink escape, traversal, SVG, errored call, and non-generate_image stay refused.
+        proved = calls_of({"parent": parent_id})
+        self.assertEqual(proved[0].get("shots"), [{
+            "index": 0, "pos": proved[0]["pos"], "part": 0,
+            "media": "image/png", "bytes": len(PNG_BYTES),
+        }])
+        self.assertEqual(len(proved[1].get("shots") or []), 1)
+        img_parent = chat.answer({"session": SID, "parent": parent_id,
+                                  "image": {"pos": proved[0]["pos"], "index": 0, "part": 0}})
+        self.assertTrue(img_parent["ok"], img_parent)
+        self.assertEqual(img_parent["media"], "image/png")
+        self.assertEqual(base64.b64decode(img_parent["data"]), PNG_BYTES)
+
+        for idx in range(2, len(proved)):
+            self.assertNotIn("shots", proved[idx], f"call {idx} ({proved[idx]['arg']}) must not attach a shot")
+            res = chat.answer({"session": SID, "parent": parent_id,
+                               "image": {"pos": proved[idx]["pos"], "index": idx, "part": 0}})
+            self.assertFalse(res["ok"], f"direct read for call {idx} ({proved[idx]['arg']}) must be refused")
+
+        # 3. Piece cache stays isolated: standalone request after proved request still omits parent shot.
+        standalone_after = calls_of()
+        self.assertNotIn("shots", standalone_after[0])
+
+        # 4. Spoofed parent (not spawning SID) cannot expose brain/<fake_parent>/ or brain/<parent>/.
+        spoofed = calls_of({"parent": fake_parent_id})
+        self.assertNotIn("shots", spoofed[0])
+        self.assertNotIn("shots", spoofed[2], "spoofed parent without invoke_subagent proof must not expose its brain dir")
+        self.assertFalse(chat.answer({"session": SID, "parent": fake_parent_id,
+                                      "image": {"pos": spoofed[2]["pos"], "index": 2, "part": 0}})["ok"])
+        self.assertFalse(chat.answer({"session": SID, "parent": fake_parent_id,
+                                      "image": {"pos": spoofed[0]["pos"], "index": 0, "part": 0}})["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

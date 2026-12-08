@@ -41,7 +41,7 @@ function thinkLead(text) {
 // the page opens on that call, and its way back leads to the list, as if the
 // call had been picked from it. A page given another list or another first
 // call starts over from them.
-export function Calls({ session, id, calls, turn, onFile, to, first }) {
+export function Calls({ session, id, parent = "", calls, turn, onFile, to, first }) {
     const toast = useOptionalToast();
     const firstAt = () => {
         if (!first) return null;
@@ -64,6 +64,7 @@ export function Calls({ session, id, calls, turn, onFile, to, first }) {
         return html`<${CallView}
             session=${session}
             id=${id}
+            parent=${parent}
             call=${calls[pick]}
             place=${`${place(pick)} of ${real.length}`}
             onBack=${() => setPick(null)}
@@ -75,7 +76,7 @@ export function Calls({ session, id, calls, turn, onFile, to, first }) {
     // A row opens its call; a call the turn waits on gets the button under
     // its row, not inside the button the row is.
     const node = (call, n) => html`<${CallNode} key=${`${call.pos}-${call.index}`} call=${call}
-        session=${session} id=${id} onOpen=${() => setPick(n)} />`;
+        session=${session} id=${id} parent=${parent} onOpen=${() => setPick(n)} />`;
 
     const onListClick = (event) => {
         if (codecopy.fromClick(event, toast)) return;
@@ -160,7 +161,7 @@ function ThinkNode({ call, session, id, defaultOpen }) {
     `;
 }
 
-function CallNode({ call, session, id, onOpen }) {
+function CallNode({ call, session, id, parent = "", onOpen }) {
     const ref = useRef(null);
     const places = useContext(PlaceContext);
     const menu = useHoldMenu(ref, CallMenu, { call, session, id, onOpen, onAsk: places && places.ask }, call.name);
@@ -178,7 +179,7 @@ function CallNode({ call, session, id, onOpen }) {
                 `}
             </span>
             ${call.shots && call.shots.length > 0 && html`
-                <${Thumb} src=${shotSrc(session, id, call.pos, call.shots[0])} />
+                <${Thumb} src=${shotSrc(session, id, call.pos, call.shots[0], parent)} />
             `}
             <span class="crgo">${Icon.chevron()}</span>
         </button>
@@ -224,7 +225,7 @@ function CallMenu({ call, session, id, onOpen, onAsk }) {
     ]]} />`;
 }
 
-function CallView({ session, id, call, place, onBack, onFile, to }) {
+function CallView({ session, id, parent = "", call, place, onBack, onFile, to }) {
     const [state, setState] = useState({ kind: "loading" });
 
     // The call joins the back gesture a render after it is drawn. Opened
@@ -278,7 +279,7 @@ function CallView({ session, id, call, place, onBack, onFile, to }) {
                 ${state.argsCut && html`<p class="hint warn">The arguments are longer than shown — cut.</p>`}
 
                 <h3 class="callcap">${state.failed ? "returned an error" : "what came out"}</h3>
-                <${Shots} shots=${call.shots} session=${session} id=${id} pos=${call.pos} />
+                <${Shots} shots=${call.shots} session=${session} id=${id} pos=${call.pos} parent=${parent} />
                 ${state.pending && call.open
                     ? html`<p class="hint">No answer yet: the call is still running.</p>`
                     : state.pending

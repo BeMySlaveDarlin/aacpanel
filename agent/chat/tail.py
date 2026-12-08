@@ -83,10 +83,10 @@ def record_of(raw):
     return record if isinstance(record, dict) else None
 
 
-def _reader(path):
+def _reader(path, extra_dirs=()):
     """Returns the initial parser state for the conversation file kind."""
     if agy.is_transcript(path):
-        return agy.reader(path)
+        return agy.reader(path, extra_dirs)
     return codex.reader(path)
 
 
@@ -127,15 +127,16 @@ def fresh(item):
 class Stream:
     """Records of a transcript from a byte position on, parsed one by one."""
 
-    def __init__(self, path, start, sidechain=False):
+    def __init__(self, path, start, sidechain=False, extra_dirs=()):
         self.path = path
         self.start = max(0, int(start))
         self.head = self.start == 0
         self.sidechain = sidechain
+        self.extra_dirs = tuple(extra_dirs)
         self.cwd = agy.cwd_of_transcript(self.path) if agy.is_transcript(self.path) else ""
 
     def __iter__(self):
-        pending, asks, sent, briefs, calls, unanswered = Pending(), _reader(self.path), set(), {}, {}, {}
+        pending, asks, sent, briefs, calls, unanswered = Pending(), _reader(self.path, self.extra_dirs), set(), {}, {}, {}
         size = os.path.getsize(self.path)
         permits = permits_of(self.path, self.sidechain)
         with open(self.path, "rb") as f:
@@ -164,9 +165,10 @@ class Stream:
 class Piece:
     """A parsed piece of the end of a transcript, kept between requests."""
 
-    def __init__(self, path, start, span, sidechain=False):
+    def __init__(self, path, start, span, sidechain=False, extra_dirs=()):
         self.path = path
         self.sidechain = sidechain
+        self.extra_dirs = tuple(extra_dirs)
         self.head = start == 0
         # The widest the piece was ever asked to be: what its head is trimmed
         # against, so that a later request as wide as an earlier one finds
@@ -183,17 +185,17 @@ class Piece:
         self.rows = deque()
         self.cwd = agy.cwd_of_transcript(self.path) if agy.is_transcript(self.path) else ""
         self.pending = Pending()
-        self.asks = _reader(self.path)
+        self.asks = _reader(self.path, self.extra_dirs)
         self.sent = set()
         self.briefs = {}
         self.calls = {}
         self.unanswered = {}
 
     @classmethod
-    def of(cls, path, size, span, sidechain=False):
+    def of(cls, path, size, span, sidechain=False, extra_dirs=()):
         """Reads a piece of this width from the end of the file."""
         start = max(0, size - span)
-        piece = cls(path, start, span, sidechain)
+        piece = cls(path, start, span, sidechain, extra_dirs)
         with open(path, "rb") as f:
             if start:
                 f.seek(start)
@@ -310,9 +312,10 @@ class Cache:
         self._locks = {}
         self._lock = threading.Lock()
 
-    def view(self, path, span, sidechain=False):
+    def view(self, path, span, sidechain=False, extra_dirs=()):
         """Returns the end of the file, this wide and read on to where it ends now."""
-        key = (path, bool(sidechain))
+        extras = tuple(extra_dirs)
+        key = (path, bool(sidechain), extras)
         with self._lock:
             lock = self._locks.setdefault(key, threading.Lock())
         with lock:
@@ -320,7 +323,7 @@ class Cache:
             with self._lock:
                 piece = self._pieces.get(key)
             if piece is None or not piece.covers(size, span) or not piece.intact():
-                piece = Piece.of(path, size, span, sidechain)
+                piece = Piece.of(path, size, span, sidechain, extras)
             else:
                 piece.read_on(size)
             piece.span = max(piece.span, span)

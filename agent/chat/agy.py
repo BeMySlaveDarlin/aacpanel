@@ -42,6 +42,7 @@ UUID_RE = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 # State keys kept in the reader's state dict (shared with Piece.edge shallow copies,
 # so values stored here are always replaced with fresh immutable tuples/frozensets).
 CONV_DIR = "agy-conv-dir"
+EXTRA_DIRS = "agy-extra-dirs"
 PENDING = "agy-pending"
 PERMITS_USED = "agy-permits-used"
 
@@ -183,7 +184,7 @@ def cwd_of_transcript(path):
     return ""
 
 
-def reader(path):
+def reader(path, extra_dirs=()):
     """Returns the initial parser state for an agy transcript."""
     if not is_transcript(path):
         return {}
@@ -191,7 +192,11 @@ def reader(path):
         conv = os.path.dirname(os.path.dirname(os.path.dirname(path)))
     else:
         conv = os.path.dirname(path)
-    return {CONV_DIR: conv}
+    state = {CONV_DIR: conv}
+    extras = tuple(d for d in extra_dirs if isinstance(d, str) and d)
+    if extras:
+        state[EXTRA_DIRS] = extras
+    return state
 
 
 def split_model(model_id):
@@ -286,24 +291,34 @@ def _generated_image_paths(body):
     return [m.group(1).strip() for m in _GENERATED_IMAGE_RE.finditer(body) if m.group(1).strip()]
 
 
-def _generated_image_shots(body, conv_dir, pos, index):
-    """Returns call shot descriptors for generate_image outputs inside conv_dir."""
+def _safe_media_in(dirs, uri):
+    """Resolves uri strictly inside one of the allowed conversation brain directories."""
+    for base in dirs:
+        safe = _safe_media_file(base, uri)
+        if safe:
+            return safe
+    return None
+
+
+def _generated_image_shots(body, allowed_dirs, pos, index):
+    """Returns call shot descriptors for generate_image outputs inside allowed_dirs."""
     shots = []
     for part, uri in enumerate(_generated_image_paths(body)):
         mime = _image_media(uri)
         if mime not in SAFE_IMAGE_MEDIA:
             continue
-        safe = _safe_media_file(conv_dir, uri)
+        safe = _safe_media_in(allowed_dirs, uri)
         if not safe:
             continue
         shots.append({"index": index, "pos": pos, "part": part, "media": mime, "bytes": safe[1]})
     return shots
 
 
-def _read_media_file(conv_dir, uri, mime):
+def _read_media_file(allowed_dirs, uri, mime):
     if mime not in SAFE_IMAGE_MEDIA:
         return None
-    safe = _safe_media_file(conv_dir, uri)
+    dirs = (allowed_dirs,) if isinstance(allowed_dirs, str) else allowed_dirs
+    safe = _safe_media_in(dirs, uri)
     if not safe:
         return None
     with open(safe[0], "rb") as f:
@@ -313,8 +328,8 @@ def _read_media_file(conv_dir, uri, mime):
     return {"media": mime, "data": base64.b64encode(raw).decode("ascii")}
 
 
-def image(path, record, index, part=None, f=None):
-    """Reads one image from a USER_INPUT media list or generate_image call inside brain/<conv>/."""
+def image(path, record, index, part=None, f=None, extra_dirs=()):
+    """Reads one image from a USER_INPUT media list or generate_image call inside allowed brain dirs."""
     if not isinstance(record, dict):
         return None
     conv_dir = reader(path).get(CONV_DIR, "")
@@ -338,7 +353,8 @@ def image(path, record, index, part=None, f=None):
         if not (0 <= part < len(paths)):
             return None
         uri = paths[part]
-        return _read_media_file(conv_dir, uri, _image_media(uri))
+        allowed = (conv_dir, *(d for d in extra_dirs if isinstance(d, str) and d))
+        return _read_media_file(allowed, uri, _image_media(uri))
     media = record.get("media")
     if not isinstance(media, list) or not (0 <= index < len(media)):
         return None
@@ -793,7 +809,8 @@ def _generic_rows(record, pos, at, state, shelf, permits):
         mark["failed"] = True
     elif entry.get("image") and record.get("status") not in ("INVALID", "CANCELED"):
         call_pos, call_index = entry["image"]
-        shots = _generated_image_shots(body, state.get(CONV_DIR, ""), call_pos, call_index)
+        allowed = (state.get(CONV_DIR, ""), *state.get(EXTRA_DIRS, ()))
+        shots = _generated_image_shots(body, allowed, call_pos, call_index)
         if shots:
             mark["shots"] = shots
     if entry.get("letter") or entry.get("notify"):

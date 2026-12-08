@@ -19,6 +19,7 @@ import { quiet } from "/check/fixtures/quiet.js";
 
 const LIVE_ID = "11111111-2222-4333-8444-555555555555";
 const CLOSED_ID = "22222222-3333-4444-8555-666666666666";
+const SUB_ID = "33333333-4444-4555-8666-777777777777";
 const at = "2026-10-10T10:00:00Z";
 const ago = (sec) => new Date(Date.now() - sec * 1000).toISOString();
 
@@ -67,6 +68,25 @@ const closedItems = [
     { role: "ai", pos: 2, at, text: "Paused on final review." },
 ];
 
+const subItems = [
+    { role: "tools", kind: "other", run: 50, pos: 50, at, calls: [
+        {
+            name: "generate_image", arg: "sub_banner", pos: 50, index: 0, use: "g-sub-1", seq: 0, at,
+            shots: [{ pos: 50, index: 0, part: 0, media: "image/png", bytes: png.length }],
+        },
+    ] },
+    { role: "ai", pos: 60, at, text: "Sent generated image path to parent." },
+];
+
+const liveAgents = [
+    {
+        agent: "agy", kind: "subagent", id: SUB_ID,
+        name: "Image Generator", text: "image-generator",
+        status: "completed", at: ago(180), doneAt: ago(150),
+    },
+];
+
+const chatRequests = [];
 const textRequests = [];
 const imageRequests = [];
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -74,6 +94,12 @@ const json = (body) => new Response(JSON.stringify(body), { status: 200, headers
 window.fetch = async (url) => {
     const u = new URL(String(url), location.origin);
     if (u.pathname === "/api/chat") {
+        chatRequests.push(Object.fromEntries(u.searchParams.entries()));
+        if (u.searchParams.get("id") === SUB_ID) {
+            return json({
+                items: subItems, first: 50, last: 60, total: subItems.length, moreBefore: false,
+            });
+        }
         if (u.searchParams.get("id") === CLOSED_ID) {
             return json({
                 items: closedItems, first: 1, last: 2, total: closedItems.length, moreBefore: false,
@@ -82,7 +108,7 @@ window.fetch = async (url) => {
         }
         return json({
             items: liveItems, first: 1, last: 40, total: liveItems.length, moreBefore: false,
-            state: { tasks: [], agents: [], checklist: liveChecklist },
+            state: { tasks: [], agents: liveAgents, checklist: liveChecklist },
         });
     }
     if (u.pathname === "/api/chat/text") {
@@ -232,7 +258,28 @@ window.done = (async () => {
         await until(() => !document.querySelector(".sheet.on"));
         await quiet();
 
-        // 4. Closed Gemini conversation shows checklist bar above resume bar.
+        // 4. Native Gemini image-generator SubChat forwards parent id on feed and image requests.
+        document.querySelector('.wchip[aria-label^="subagents:"]').click();
+        await until(() => document.querySelector(".worklist .wrow.agent"));
+        await quiet();
+        document.querySelector(".worklist .wrow.agent").click();
+        await until(() => document.querySelector(".chatfeed")
+            && document.querySelector(".chatfeed").textContent.includes("Sent generated image path to parent.")
+            && document.querySelector(".railbadge"));
+        await quiet();
+        document.querySelector(".railbadge").click();
+        await until(() => loaded(document.querySelector(".sheet.on .callnode.pic .cnshot img")));
+        await quiet();
+        out.subImageCall = {
+            name: text(document.querySelector(".sheet.on .callnode.pic .cnname")),
+            arg: text(document.querySelector(".sheet.on .callnode.pic .cnarg")),
+            thumbLoaded: loaded(document.querySelector(".sheet.on .callnode.pic .cnshot img")),
+        };
+        document.querySelector(".sheet.on .sheetclose").click();
+        await until(() => !document.querySelector(".sheet.on"));
+        await quiet();
+
+        // 5. Closed Gemini conversation shows checklist bar above resume bar.
         mountClosed();
         await until(() => document.querySelector(".resumebox .ckline")
             && document.querySelector(".resumebox .resumebar"));
@@ -250,6 +297,7 @@ window.done = (async () => {
         await quiet();
         out.closedSheetItems = Array.from(document.querySelectorAll(".sheet.on .cklist .ckitem .cktext")).map(text);
 
+        out.chatRequests = chatRequests;
         out.textRequests = textRequests;
         out.imageRequests = imageRequests;
     } catch (err) {

@@ -612,7 +612,9 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
 
     if (sub) {
         const fresh = ((state.work && state.work.agents) || []).find((a) => a.id === sub.id);
-        return html`<${SubChat} session=${name} id=${sub.feedId} agent=${fresh ? { ...sub, ...fresh } : sub}
+        const shownSub = fresh ? { ...sub, ...fresh } : sub;
+        const convId = id || (live && live.sessionId) || (archive && archive.sessionId) || "";
+        return html`<${SubChat} session=${name} id=${sub.feedId} parent=${isAgy(shownSub) ? convId : ""} agent=${shownSub}
                                 live=${Boolean(live)} onBack=${() => setSub(null)} />`;
     }
 

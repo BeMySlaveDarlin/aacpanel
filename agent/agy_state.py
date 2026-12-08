@@ -649,5 +649,20 @@ class Cache:
             raw_tasks, raw_agents, checklist = state._copy_raw()
         return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born)
 
+    def has_subagent(self, path, sub_id):
+        """Reports whether an agy transcript proves it spawned sub_id via invoke_subagent."""
+        if not agy.is_transcript(path) or not agy.UUID_RE.match(sub_id or ""):
+            return False
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return False
+        with self._lock:
+            state = read(path, self._states.get(path), size)
+            if path not in self._states and len(self._states) >= MAX_SUB_CONTEXTS:
+                self._states.clear()
+            self._states[path] = state
+            return sub_id in state.agents
+
 
 SHARED = Cache()

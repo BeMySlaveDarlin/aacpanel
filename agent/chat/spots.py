@@ -20,7 +20,7 @@ def blocks_of(record):
     return prompt if isinstance(prompt, list) else []
 
 
-def image(path, pos, index, part=None):
+def image(path, pos, index, part=None, extra_dirs=()):
     """Returns one image from the transcript as its media type and base64 bytes.
 
     Without a part the image is a block of the record; with one it is a
@@ -34,7 +34,7 @@ def image(path, pos, index, part=None):
         except ValueError:
             return None
         if agy.is_record(record):
-            return agy.image(path, record, index, part, f)
+            return agy.image(path, record, index, part, f, extra_dirs=extra_dirs)
     content = blocks_of(record)
     if not (0 <= index < len(content)):
         return None

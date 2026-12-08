@@ -218,6 +218,10 @@ def _answer(request):
                     "error": "there is no transcript with this identifier on disk: "
                              "the conversation has either not started yet, or was deleted"}
 
+    parent = request.get("parent")
+    parent_dir = proved_parent_dir(path, parent, profile) if not sub else ""
+    extra_dirs = (parent_dir,) if parent_dir else ()
+
     # A picture the panel sent is asked for by its name in the executor's
     # directory, and only a picture directly in it comes back; any other is
     # asked for by where it lies in the transcript.
@@ -230,7 +234,7 @@ def _answer(request):
             else:
                 part = want.get("part")
                 found = image(path, int(want.get("pos", -1)), int(want.get("index", -1)),
-                              None if part is None else int(part))
+                              None if part is None else int(part), extra_dirs=extra_dirs)
         except (OSError, ValueError, TypeError) as e:
             return {"ok": False, "error": f"the attachment was not read: {e}"}
         if not found and sent is not None:
@@ -356,7 +360,7 @@ def _answer(request):
         chunk = feed(path, request.get("limit"),
                      before=int(before) if before is not None else None,
                      after=int(after) if after is not None else None,
-                     sidechain=bool(sub))
+                     sidechain=bool(sub), extra_dirs=extra_dirs)
     except (OSError, ValueError) as e:
         return {"ok": False, "error": f"the transcript was not read: {e}"}
 
@@ -505,6 +509,26 @@ def read_in_place(reader, want, path, **window):
         if elsewhere:
             found = reader(elsewhere, cwd, **window)
     return found
+
+
+def proved_parent_dir(path, parent, profile=None):
+    """Returns parent's brain dir only when parent's transcript proves it spawned path."""
+    if not isinstance(parent, str) or not parent or not agy_chat.is_transcript(path):
+        return ""
+    sub_id = agy_chat.session_id(path)
+    if not sub_id or parent == sub_id or not agy_chat.UUID_RE.match(parent):
+        return ""
+    parent_path = transcript_path(parent, profile)
+    if not parent_path or not agy_chat.is_transcript(parent_path):
+        return ""
+    if agy_chat.session_id(parent_path) != parent:
+        return ""
+    sub_home, parent_home = agy_chat.home_of(path), agy_chat.home_of(parent_path)
+    if not sub_home or not parent_home or os.path.realpath(sub_home) != os.path.realpath(parent_home):
+        return ""
+    if not agy_state.SHARED.has_subagent(parent_path, sub_id):
+        return ""
+    return agy_chat.reader(parent_path).get(agy_chat.CONV_DIR, "")
 
 
 def agy_checklist(session, path):
