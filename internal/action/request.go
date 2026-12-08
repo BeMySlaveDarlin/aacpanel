@@ -179,6 +179,17 @@ type Request struct {
 	// empty for claude. A resume names the contour (and project for agy); a
 	// restart uses the live session's home.
 	Agent string `json:"agent,omitempty"`
+
+	// Summary carries the chosen agent, model and effort for task.summary.
+	Summary *TaskSummaryOptions `json:"summary,omitempty"`
+}
+
+// TaskSummaryOptions chooses which agent, model and reasoning effort writes a
+// task stand-up summary. Empty fields fall back to the agent's default.
+type TaskSummaryOptions struct {
+	Agent  string `json:"agent,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 const OriginVoice = "voice"

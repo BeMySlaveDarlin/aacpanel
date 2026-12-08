@@ -320,6 +320,9 @@ func (r Request) Validate() error {
 		if err := safeText(r.Text); err != nil {
 			return err
 		}
+		if err := r.Summary.validate(); err != nil {
+			return err
+		}
 	case r.Kind == SessionSend, r.Kind == SessionFile, r.Kind == SessionLetter:
 		if r.Kind != SessionFile && strings.TrimSpace(r.Text) == "" {
 			return badRequest("a message to the session without text")
@@ -368,6 +371,9 @@ func (r Request) Validate() error {
 		}
 	case r.Text != "":
 		return badRequest("action %s takes no message text", r.Kind)
+	}
+	if r.Kind != TaskSummary && r.Summary != nil {
+		return badRequest("action %s takes no summary options", r.Kind)
 	}
 	if r.Kind == SessionFile {
 		if len(r.Files) == 0 {

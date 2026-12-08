@@ -45,7 +45,7 @@ const live = (id, name) => ({ session: name, sessionId: `live-${name}`, status: 
     limit: 1000000, model: "claude-opus-5-5", cwd: `/srv/proj/${name}`, profile: "personal", contour: 3,
     project: { id, name } });
 // The collector names the contour of Globex Group globex.
-const snapshot = { at: now, hostName: "helios", sessions: [live(11, "helios"), live(13, "blog")], profileMap,
+const snapshot = { at: now, hostName: "helios", host: { agents: ["claude", "codex", "agy"] }, sessions: [live(11, "helios"), live(13, "blog")], profileMap,
     limits: { contours: [{ profile: "globex", contour: 1 }] } };
 // Closed conversations of the archive: one in a project of personal, under a
 // name of the collector nothing else knows, one off the map in the contour
@@ -84,6 +84,16 @@ window.fetch = async (url, init) => {
         boards.push(u.searchParams.get("contour"));
         return json({ tasks: [], noTask: [], notes: [] });
     }
+    if (u.pathname === "/api/tasks/summary") {
+        return json({
+            summary: null,
+            stale: false,
+            lastVoicedAt: null,
+            stats: { totalEvents: 2, unvoicedEvents: 2, unvoicedTasks: 1, alreadyVoicedTasks: 0 },
+        });
+    }
+    if (u.pathname === "/api/codex/models") return json({ state: "ok", models: [] });
+    if (u.pathname === "/api/agy/models") return json({ state: "ok", models: [] });
     if (u.pathname === "/api/chat") return json({ items: [], first: 0, last: 0, total: 0, moreBefore: false, state: null });
     if (u.pathname === "/api/term") return json({ available: false });
     if (u.pathname.startsWith("/api/usage")) return new Response("", { status: 503 });
@@ -93,7 +103,7 @@ window.fetch = async (url, init) => {
 };
 window.EventSource = class { constructor() {} addEventListener() {} close() {} };
 
-const exec = { available: true, kinds: ["session.open", "session.close", "session.resume"] };
+const exec = { available: true, kinds: ["session.open", "session.close", "session.resume", "task.summary"] };
 render(h(ToastHost, null, h(GateHost, null, h(DesktopShell, {
     snapshot, tree: { stacks: [] }, treeError: null, hostError: null, ageSec: 10, history: null, faults: null,
     alerts: { reload() {}, items: [] }, openAlerts: 0, exec, onRefresh() {}, wait: null, theme: "space", onTheme() {},
@@ -251,6 +261,20 @@ window.done = (async () => {
     act("Tasks").click();
     await until(() => center() === "tasks: Tasks · Acme" && boards.length);
     acts.other = { opened: center(), boards: boards.slice() };
+    // One-tap Summary button in the desktop Tasks header opens the stand-up form.
+    localStorage.removeItem("aacpanel.tasks.summary.prefs");
+    const sumBtn = document.querySelector(".dkpage .tqsumhead");
+    if (sumBtn) {
+        sumBtn.click();
+        const sumSheet = await until(() => document.querySelector('.sheet.on[aria-label="Stand-up summary"]'));
+        acts.summary = {
+            opened: Boolean(sumSheet),
+            contours: sumSheet ? all('[role="radiogroup"][aria-label="Contour"] button', sumSheet).map(text) : [],
+            agents: sumSheet ? all('[role="radiogroup"][aria-label="Agent"] button', sumSheet).map(text) : [],
+        };
+        if (sumSheet) sumSheet.querySelector(".sheetclose").click();
+        await until(() => !document.querySelector('.sheet.on[aria-label="Stand-up summary"]'));
+    }
     document.querySelector(".dkpage .pclose").click();
     await until(() => center().startsWith("conversation"));
     act("Profile").click();

@@ -109,7 +109,7 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
     }
 
     if (settings) return html`<${ContourDoor} id=${settings} onClose=${() => setSettings(0)} />`;
-    if (tasks) return html`<${Tasks} contour=${tasks.id} name=${tasks.profile} onClose=${() => setTasks(null)} />`;
+    if (tasks) return html`<${Tasks} contour=${tasks.id} name=${tasks.profile} contours=${profiles} snapshot=${snapshot} onClose=${() => setTasks(null)} />`;
 
     // A project opened from the archive comes back to the archive: the project
     // is looked at before it.

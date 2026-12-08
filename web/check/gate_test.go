@@ -51,6 +51,13 @@ var ceremonies = map[string]ceremony{
 		paths:   []string{"/api/usage/"},
 		methods: []string{"POST"},
 	},
+	// Marking a stand-up summary item voiced updates only the panel's own
+	// checklist state and runs nothing on the host; generating the summary
+	// itself still goes through the confirmation gate.
+	"src/data/summary.js": {
+		paths:   []string{"/api/tasks/summary/"},
+		methods: []string{"PATCH", "POST"},
+	},
 	// A brief belongs to the person, not to the host: saving what they typed,
 	// marking that it went and putting the document away are all done to the
 	// panel's own shelf, and none of them runs anything on the machine. The
