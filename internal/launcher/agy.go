@@ -150,6 +150,12 @@ type AgySpec struct {
 	Owner *stream.SessionOwner `json:"owner,omitempty"`
 	// Load uses session/load instead of session/resume when Spec.Resume is set.
 	Load bool `json:"load,omitempty"`
+	// Fork uses session/fork instead of session/resume when Spec.Resume is set,
+	// starting a new conversation rooted at Spec.Dir with the source history.
+	Fork bool `json:"fork,omitempty"`
+	// SwitchedFrom records the replaced live conversation id on a move so the
+	// feed and census healing link the new conversation back to the previous one.
+	SwitchedFrom string `json:"switchedFrom,omitempty"`
 }
 
 // AgyArgs are the arguments handed to `agy` to run its ACP stdio server on one
@@ -347,6 +353,9 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 	}
 
 	if a.Transport == TransportTmux {
+		if a.Fork {
+			return Report{}, errors.New("agy tmux transport cannot fork a session to another directory; use the ACP holder")
+		}
 		return runAgyTmux(ctx, spec, bin)
 	}
 	if a.Transport != "" && a.Transport != TransportStream {
@@ -391,6 +400,8 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 
 	savedAgy := *a
 	savedAgy.Owner = nil
+	savedAgy.Fork = false
+	savedAgy.SwitchedFrom = ""
 	launched, err := json.Marshal(Spec{
 		Dir:       spec.Dir,
 		Session:   name,
@@ -418,6 +429,8 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 		SessionID:    spec.Resume,
 		Resumed:      spec.Resume != "",
 		Load:         a.Load,
+		Fork:         a.Fork,
+		SwitchedFrom: a.SwitchedFrom,
 		Argv:         append([]string{bin}, AgyArgs(a.Home)...),
 		Env:          env,
 		Model:        a.Model,

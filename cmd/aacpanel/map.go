@@ -954,6 +954,7 @@ type resumeOrigin struct {
 	ranOn     string
 	contour   string
 	project   int
+	agent     string
 }
 
 // lookupConversation resolves a conversation's saved origin for resume across
@@ -978,6 +979,7 @@ func (s *Server) lookupConversation(ctx context.Context, agent, id string, wakin
 			ranOn:     waking.ConfigDir,
 			contour:   waking.Contour,
 			project:   waking.ProjectID,
+			agent:     waking.Agent,
 		}, nil
 	}
 	if s.db != nil {
@@ -1006,6 +1008,7 @@ func (s *Server) lookupConversation(ctx context.Context, agent, id string, wakin
 				ranOn:     row.ConfigDir,
 				contour:   row.Contour,
 				project:   row.ProjectID,
+				agent:     row.Agent,
 			}, nil
 		}
 		cwd, ranAs, err := s.db.SessionResumeAt(ctx, hostID, id)
@@ -1017,23 +1020,34 @@ func (s *Server) lookupConversation(ctx context.Context, agent, id string, wakin
 		}
 	}
 	if s.chat != nil && s.chat.Available() {
-		wantAgent := agent
-		if wantAgent == schema.AgentClaude {
-			wantAgent = ""
-		}
 		page, err := s.chat.Archive(ctx, chat.ArchiveReq{Limit: 1, Conversations: []string{id}})
 		if err != nil {
 			return resumeOrigin{}, err
 		}
 		for _, archived := range page.Rows {
-			if archived.SessionID == id && archived.Agent == wantAgent && archived.CWD != "" {
-				return resumeOrigin{
-					sessionID: id,
-					cwd:       archived.CWD,
-					ranAs:     archived.Name,
-					contour:   archived.Profile,
-				}, nil
+			if archived.SessionID != id || archived.CWD == "" {
+				continue
 			}
+			switch agent {
+			case "":
+				// Auto-detect for session_open(resume): accept any archived agent so
+				// Claude and Gemini resume directly and Codex gets a clear refusal.
+			case schema.AgentClaude:
+				if archived.Agent != "" {
+					continue
+				}
+			default:
+				if archived.Agent != agent {
+					continue
+				}
+			}
+			return resumeOrigin{
+				sessionID: id,
+				cwd:       archived.CWD,
+				ranAs:     archived.Name,
+				contour:   archived.Profile,
+				agent:     archived.Agent,
+			}, nil
 		}
 	}
 	return resumeOrigin{sessionID: id}, nil

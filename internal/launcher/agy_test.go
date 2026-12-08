@@ -443,3 +443,59 @@ func TestAgyModelsFiltersNonGemini(t *testing.T) {
 		t.Fatalf("AgyModels = %+v", rep.Models)
 	}
 }
+
+func TestRunAgyForkForwardsAndClearsLaunched(t *testing.T) {
+	shortRuntime(t)
+	fakeProc(t)
+	const (
+		oldSID = "11111111-1111-4111-8111-111111111111"
+		newSID = "22222222-2222-4222-8222-222222222222"
+	)
+	agyExe := fakeExecutable(t, "agy", "exit 0")
+	home := t.TempDir()
+	proj := t.TempDir()
+
+	specPath := fakeAgyHolder(t, "sleep 5")
+	playAgyHolder(t, specPath, newSID, 709)
+
+	rep, err := Run(context.Background(), Spec{
+		Dir:     proj,
+		Session: "gem-moved",
+		Resume:  oldSID,
+		Agy: &AgySpec{
+			Home:         home,
+			Contour:      "personal",
+			Bin:          agyExe,
+			Fork:         true,
+			SwitchedFrom: oldSID,
+			Intent:       "Continue in worktree",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run fork failed: %v", err)
+	}
+	if rep.Conversation != newSID || rep.Session != "gem-moved" {
+		t.Fatalf("report = %+v", rep)
+	}
+	var got agy.Spec
+	if err := json.Unmarshal(readFile(t, specPath), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Resumed || !got.Fork || got.SessionID != oldSID || got.SwitchedFrom != oldSID {
+		t.Fatalf("holder spec did not forward fork fields: %+v", got)
+	}
+	var saved Spec
+	if err := json.Unmarshal(got.Launched, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Agy == nil || saved.Agy.Fork || saved.Agy.SwitchedFrom != "" {
+		t.Fatalf("saved Launched kept transient fork fields: %+v", saved.Agy)
+	}
+	// Tmux transport refuses fork.
+	if _, err := Run(context.Background(), Spec{
+		Dir: proj, Session: "gem-tmux", Resume: oldSID,
+		Agy: &AgySpec{Home: home, Bin: agyExe, Transport: TransportTmux, Fork: true},
+	}); err == nil || !strings.Contains(err.Error(), "ACP holder") {
+		t.Errorf("tmux fork err = %v, want ACP holder refusal", err)
+	}
+}

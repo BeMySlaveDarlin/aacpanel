@@ -59,6 +59,15 @@ call session/load
   send mcpServers[]
   read sessionId
 
+call session/fork
+  send sessionId
+  send cwd
+  send mcpServers[]
+  read sessionId
+  read models.availableModels[].modelId
+  read modes.currentModeId
+  read configOptions[].id
+
 call session/prompt
   send sessionId
   send prompt[].type: text image

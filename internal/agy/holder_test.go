@@ -20,6 +20,7 @@ const (
 	fakeNewSID     = "11111111-1111-4111-8111-111111111111"
 	fakeResumedSID = "22222222-2222-4222-8222-222222222222"
 	fakeResetSID   = "33333333-3333-4333-8333-333333333333"
+	fakeForkedSID  = "44444444-4444-4444-8444-444444444444"
 )
 
 // TestMain lets the test binary play a faithful JSON-RPC 2.0 `agy acp` server
@@ -520,6 +521,28 @@ func fakeACPServer() int {
 								"content":       map[string]any{"type": "text", "text": "replayed history"},
 							})
 						}
+						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": payload})
+					case "session/fork":
+						if os.Getenv("FAKE_FORK_FAIL") == "1" {
+							send(map[string]any{
+								"jsonrpc": "2.0", "id": msg.ID,
+								"error": map[string]any{"code": -32000, "message": "session/fork refused by fake"},
+							})
+							continue
+						}
+						var p struct {
+							SessionID string `json:"sessionId"`
+						}
+						_ = json.Unmarshal(msg.Params, &p)
+						mu.Lock()
+						if os.Getenv("FAKE_FORK_SAME") == "1" {
+							curSID = p.SessionID
+						} else {
+							curSID = fakeForkedSID
+						}
+						curModel, curEffort, curMode = "gemini-4-neon", "high", "default"
+						payload := sessionPayload(curSID)
+						mu.Unlock()
 						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": payload})
 					case "session/set_config_option":
 						var p struct {
@@ -1762,5 +1785,83 @@ func TestHolderWritesOwnerBeforeInitialIntentTurnReport(t *testing.T) {
 	if len(reports) != 1 || reports[0].Status != "completed" || reports[0].Text != "final answer" ||
 		reports[0].Owner.Conversation != parentSID {
 		t.Fatalf("initial intent turn report = %+v", reports)
+	}
+}
+
+func TestHolderForkSessionRebindsCWDAndRecordsSwitchedFrom(t *testing.T) {
+	newDir := t.TempDir()
+	rig := startFakeHolder(t, func(s *Spec) {
+		s.Dir = newDir
+		s.SessionID = fakeResumedSID
+		s.Resumed = true
+		s.Fork = true
+		s.SwitchedFrom = fakeResumedSID
+		s.Model = "gemini-4-carbon"
+		s.Effort = "low"
+		s.Mode = ModeAuto
+		s.Intent = "continue work in worktree"
+	})
+	if rig.sid != fakeForkedSID {
+		t.Fatalf("forked sid = %q, want %q", rig.sid, fakeForkedSID)
+	}
+	st := waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Said })
+	if st.CWD != newDir || st.SwitchedFrom != fakeResumedSID || st.SwitchedAt == nil || st.SwitchedAt.IsZero() {
+		t.Fatalf("forked state = %+v, want cwd=%s switchedFrom=%s with switchedAt", st, newDir, fakeResumedSID)
+	}
+	if st.Model != "gemini-4-carbon" || st.Effort != "low" || st.Mode != ModeAuto {
+		t.Fatalf("reapplied config = (%q, %q, %q), want (gemini-4-carbon, low, auto)", st.Model, st.Effort, st.Mode)
+	}
+	sum, ok := ByConversation(rig.sid)
+	if !ok || sum.SwitchedFrom != fakeResumedSID || sum.SwitchedAt == nil || sum.CWD != newDir {
+		t.Fatalf("saved summary = (%+v, %v), want switchedFrom=%s cwd=%s", sum, ok, fakeResumedSID, newDir)
+	}
+	raw, _ := os.ReadFile(rig.logPath)
+	logText := string(raw)
+	if !strings.Contains(logText, `"method":"session/fork"`) || !strings.Contains(logText, fakeResumedSID) || !strings.Contains(logText, newDir) {
+		t.Fatalf("ACP log did not call session/fork with source sid and new cwd:\n%s", logText)
+	}
+	if !strings.Contains(logText, "continue work in worktree") {
+		t.Fatalf("ACP log did not send continuation intent:\n%s", logText)
+	}
+}
+
+func TestHolderForkRejectsBadSpecAndSameSourceID(t *testing.T) {
+	base := Spec{Name: "demo", Dir: t.TempDir(), Home: t.TempDir(), Argv: []string{"/bin/true"}}
+	for name, spec := range map[string]Spec{
+		"fork without resume": func() Spec { s := base; s.Fork = true; return s }(),
+		"fork with load": func() Spec {
+			s := base
+			s.Resumed = true
+			s.SessionID = fakeResumedSID
+			s.Fork = true
+			s.Load = true
+			return s
+		}(),
+		"bad switchedFrom": func() Spec { s := base; s.SwitchedFrom = "not-a-uuid"; return s }(),
+	} {
+		if err := checkSpec(spec); err == nil {
+			t.Errorf("%s: expected checkSpec error", name)
+		}
+	}
+
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	readyPath := filepath.Join(t.TempDir(), "ready.json")
+	spec := Spec{
+		Name:      "demo",
+		Dir:       t.TempDir(),
+		Home:      t.TempDir(),
+		SessionID: fakeResumedSID,
+		Resumed:   true,
+		Fork:      true,
+		Argv:      []string{self, "-test.run=^$"},
+		Env:       append(os.Environ(), "AGY_FAKE_ACP=1", "FAKE_FORK_SAME=1"),
+		ReadyPath: readyPath,
+	}
+	if err := Run(context.Background(), spec); err == nil || !strings.Contains(err.Error(), "source conversation id") {
+		t.Fatalf("Run with same fork sid = %v, want source conversation id error", err)
 	}
 }

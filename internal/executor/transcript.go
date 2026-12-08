@@ -74,7 +74,7 @@ func seenSocket() string {
 // The result of the action must not wait for the collector to be available.
 func WakeSessions(kind action.Kind) {
 	switch kind {
-	case action.SessionPin, action.SessionClose, action.SessionKill, action.SessionRestart, action.SessionReset, action.SessionConvert,
+	case action.SessionPin, action.SessionClose, action.SessionKill, action.SessionRestart, action.SessionReset, action.SessionConvert, action.SessionMove,
 		action.SessionSwitch, action.SessionOpen, action.SessionResume, action.SessionBGStop, action.SessionBGAdopt:
 		socket := seenSocket()
 		go func() { _, _ = askSeen(socket, seenReq{Wake: "sessions"}) }()

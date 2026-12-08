@@ -1539,6 +1539,7 @@ const NAMES = {
     "session.restart": "Restart session",
     "session.reset": "Reset session context",
     "session.convert": "Convert session",
+    "session.move": "Move session",
     "session.kill": "Kill session",
     "session.open": "Open session",
     "session.resume": "Resume session",

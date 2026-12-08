@@ -32,6 +32,9 @@ type Request struct {
 	ResumeAt *ResumeDirectory `json:"resumeAt,omitempty"`
 	// Silent resumes a conversation without either saved opening message.
 	Silent bool `json:"silent,omitempty"`
+	// Fork resumes a closed Gemini conversation into another directory of the
+	// same project via ACP session/fork.
+	Fork bool `json:"fork,omitempty"`
 
 	// Conversation binds a close, restart, freeze or thaw to the conversation
 	// the session must still run. A thread of codex names the thread.

@@ -38,6 +38,10 @@ const (
 	// a replacement under another agent in the same place, carrying over its
 	// name, parent, role, checklist and children.
 	SessionConvert Kind = "session.convert"
+	// SessionMove relocates a live Gemini (agy) ACP session to another directory
+	// of the same mapped project via ACP session/fork, carrying over its name,
+	// parent, opener, role, checklist and children before closing the old holder.
+	SessionMove Kind = "session.move"
 	// SessionReady records readiness in the service, never in the executor.
 	SessionReady Kind = "session.ready"
 	// SessionFinalize saves a conversation through the service's readiness cycle.
@@ -211,7 +215,7 @@ const (
 // Kinds is the full list of what the executor can do.
 var Kinds = []Kind{
 	ContainerStart, ContainerStop, ContainerRestart, StackUp, StackDown, CodexUpdate, ClaudeUpdate,
-	SessionOpen, SessionResume, SessionBGAttach, SessionBGStop, SessionBGAdopt, SessionClose, SessionFreeze, SessionThaw, SessionRestart, SessionReset, SessionConvert, SessionKill, SessionSend, SessionLetter,
+	SessionOpen, SessionResume, SessionBGAttach, SessionBGStop, SessionBGAdopt, SessionClose, SessionFreeze, SessionThaw, SessionRestart, SessionReset, SessionConvert, SessionMove, SessionKill, SessionSend, SessionLetter,
 	SessionAnswer, SessionDismiss, SessionStop, SessionBackground, SessionEscape, SessionFile, SessionCommand, SessionShell,
 	SessionPermit, SessionSwitch, SessionUnqueue, SessionSet, SessionMcp, SessionRename, SessionRemote, SessionRole, SessionParent, SessionDetach, TaskStop, AgentStop, ObserverStop, AlarmCancel, WindowOpen,
 	WindowClose, ProjectCreate, ProjectMove, AccountMake, AccountDrop, AccountGuard, AccountLogin, AccountToken, AccountUntoken, TermStart, TermPeek, TermClose, TermRename, TermConsole, TmuxClose, SecretPut, SecretDrop, SessionIntent, SessionPin, TaskSummary,

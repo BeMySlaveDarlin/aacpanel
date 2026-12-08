@@ -125,7 +125,7 @@ func TestAFileWiredBeforeKeepsTheOrderOfItsRules(t *testing.T) {
 		"mcp__aacpanel__notify", "mcp__aacpanel__file_send", "mcp__aacpanel__secret_ask", "mcp__aacpanel__request", "mcp__aacpanel__session_close", "mcp__aacpanel__session_ready",
 		"mcp__aacpanel__observer_list", "mcp__aacpanel__observer_stop", "mcp__aacpanel__observer_tail",
 		"mcp__aacpanel__alarm_set", "mcp__aacpanel__alarm_list", "mcp__aacpanel__alarm_cancel", "mcp__aacpanel__crew_status", "mcp__aacpanel__session_answer",
-		"mcp__aacpanel__session_convert", "mcp__aacpanel__session_restart"}
+		"mcp__aacpanel__session_convert", "mcp__aacpanel__session_move", "mcp__aacpanel__session_restart"}
 	if slices.Equal(earlier, append(toolRules(), restartRule)) {
 		t.Fatal("the earlier order is the server's: the test tells nothing")
 	}

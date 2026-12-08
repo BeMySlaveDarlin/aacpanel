@@ -1208,3 +1208,64 @@ func TestSessionConvertValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionMoveValidation(t *testing.T) {
+	const (
+		conv   = "11111111-1111-4111-8111-111111111111"
+		caller = "22222222-2222-4222-8222-222222222222"
+	)
+	proj := &Project{Path: "/srv/site-wt", Session: "site", Launch: []byte(`{"agent":"agy"}`)}
+	good := map[string]Request{
+		"self move with intent": {
+			ID: "1", Kind: SessionMove, Target: "site", Conversation: conv, Text: "Continue in worktree", Project: proj,
+		},
+		"self move with anyway": {
+			ID: "2", Kind: SessionMove, Target: "site", Conversation: conv, Text: "Continue in worktree", Anyway: true, Project: proj,
+		},
+		"child move without intent": {
+			ID: "3", Kind: SessionMove, Target: "worker", Conversation: conv, Caller: caller, Project: proj,
+		},
+		"child move with intent": {
+			ID: "4", Kind: SessionMove, Target: "worker", Conversation: conv, Caller: caller, Text: "Pick up worktree branch", Project: proj,
+		},
+		"agy resume fork": {
+			ID: "5", Kind: SessionResume, Target: "site", Resume: conv, Agent: ResumeAgy, Fork: true, Project: proj,
+		},
+	}
+	for name, r := range good {
+		if err := r.Validate(); err != nil {
+			t.Errorf("%s rejected: %v", name, err)
+		}
+	}
+	bad := map[string]Request{
+		"missing conversation": {
+			ID: "1", Kind: SessionMove, Target: "site", Text: "Continue", Project: proj,
+		},
+		"missing project": {
+			ID: "1", Kind: SessionMove, Target: "site", Conversation: conv, Text: "Continue",
+		},
+		"self move missing intent": {
+			ID: "1", Kind: SessionMove, Target: "site", Conversation: conv, Project: proj,
+		},
+		"self move slash intent": {
+			ID: "1", Kind: SessionMove, Target: "site", Conversation: conv, Text: "/clear", Project: proj,
+		},
+		"bad caller": {
+			ID: "1", Kind: SessionMove, Target: "site", Conversation: conv, Caller: "not-a-uuid", Project: proj,
+		},
+		"fork on claude resume": {
+			ID: "1", Kind: SessionResume, Target: "site", Resume: conv, Fork: true, Project: proj,
+		},
+		"fork without project": {
+			ID: "1", Kind: SessionResume, Target: "site", Resume: conv, Agent: ResumeAgy, Contour: "personal", Fork: true,
+		},
+		"fork on move": {
+			ID: "1", Kind: SessionMove, Target: "site", Conversation: conv, Text: "Continue", Fork: true, Project: proj,
+		},
+	}
+	for name, r := range bad {
+		if err := r.Validate(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

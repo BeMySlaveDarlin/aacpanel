@@ -159,6 +159,10 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		}
 		return "the sleeping alarm was reconciled", nil
 	}
+	if req.Kind == action.SessionMove {
+		detail, _, _, err := e.Move(ctx, req)
+		return detail, err
+	}
 	if req.Caller != "" {
 		if req.Kind != action.SessionClose && req.Kind != action.SessionAnswer && req.Kind != action.SessionLetter {
 			return "", fmt.Errorf("only a child close, answer or letter takes a caller")
