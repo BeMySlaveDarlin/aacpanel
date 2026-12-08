@@ -649,6 +649,7 @@ type Call struct {
 type Req struct {
 	Waiting   []string    `json:"waiting,omitempty"`
 	Session   string      `json:"session"`
+	Parent    string      `json:"parent,omitempty"`
 	Limit     int         `json:"limit,omitempty"`
 	Before    *int64      `json:"before,omitempty"`
 	After     *int64      `json:"after,omitempty"`
@@ -865,6 +866,7 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 type Target struct {
 	Session  string
 	Subagent string
+	Parent   string
 }
 
 // TaskOutput fetches the output tail of a background task.
@@ -941,7 +943,7 @@ func (c *Client) TextOf(ctx context.Context, t Target, ref TextRef) (FullText, e
 
 // Image fetches one attachment.
 func (c *Client) Image(ctx context.Context, t Target, ref ImageRef) (string, []byte, error) {
-	reply, err := c.Feed(ctx, Req{Session: t.Session, Subagent: t.Subagent, Image: &ref})
+	reply, err := c.Feed(ctx, Req{Session: t.Session, Subagent: t.Subagent, Parent: t.Parent, Image: &ref})
 	if err != nil {
 		return "", nil, err
 	}

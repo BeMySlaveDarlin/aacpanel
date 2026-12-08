@@ -4,3 +4,8 @@
 export function idParam(id) {
     return id ? `&id=${encodeURIComponent(id)}` : "";
 }
+
+// parentParam names the parent conversation through which a subagent feed was opened.
+export function parentParam(parent) {
+    return parent ? `&parent=${encodeURIComponent(parent)}` : "";
+}

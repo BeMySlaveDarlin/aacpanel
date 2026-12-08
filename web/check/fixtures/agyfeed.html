@@ -1,0 +1,308 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<div class="shell no-nav"><main class="body" id="root"></main></div>
+<script type="module">
+// Gemini (agy) feed features on a phone: native checklist line over the
+// composer (and over the resume bar of a closed conversation) opening the
+// checklist sheet, plan cards with markdown and in-place full text expansion
+// through /api/chat/text, and generate_image shots on calls and CallView.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Chat } from "/src/screens/chat.js";
+import { GateHost } from "/src/actions/gate.js";
+import { setLiveSessions } from "/src/actions/registry.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { quiet } from "/check/fixtures/quiet.js";
+
+const LIVE_ID = "11111111-2222-4333-8444-555555555555";
+const CLOSED_ID = "22222222-3333-4444-8555-666666666666";
+const SUB_ID = "33333333-4444-4555-8666-777777777777";
+const at = "2026-10-10T10:00:00Z";
+const ago = (sec) => new Date(Date.now() - sec * 1000).toISOString();
+
+const png = Uint8Array.from(atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+    (c) => c.charCodeAt(0));
+
+const liveChecklist = {
+    items: [
+        { text: "Inspect live transcripts", status: "done", since: ago(420) },
+        { text: "Skip legacy fallback", status: "dropped" },
+        { text: "Implement plan card", status: "active", since: ago(120) },
+        { text: "Verify with tests", status: "pending" },
+    ],
+    at: ago(120),
+};
+
+const closedChecklist = {
+    items: [
+        { text: "Draft schema", status: "done", since: ago(1200) },
+        { text: "Ship endpoints", status: "done", since: ago(900) },
+        { text: "Final review", status: "active", since: ago(600) },
+    ],
+    at: ago(600),
+};
+
+const shortPlan = "## Short Plan\n\n- Parse `update_steps`\n- Render plan card";
+const cutPlanHead = "## Long Plan\n\n1. Inspect collector";
+const cutPlanFull = `${cutPlanHead}\n2. Expand \`role=plan\` through \`/api/chat/text\`\n\nTail step reached.`;
+
+const liveItems = [
+    { role: "me", pos: 1, at, text: "Plan the changes and render a preview." },
+    { role: "plan", pos: 10, at, text: shortPlan, cut: false },
+    { role: "plan", pos: 20, at, text: cutPlanHead, cut: true },
+    { role: "tools", kind: "other", run: 30, pos: 30, at, calls: [
+        {
+            name: "generate_image", arg: "hero_card", pos: 30, index: 0, use: "g-img-1", seq: 0, at,
+            shots: [{ pos: 30, index: 0, part: 0, media: "image/png", bytes: png.length }],
+        },
+    ] },
+    { role: "ai", pos: 40, at, text: "Ready to proceed." },
+];
+
+const closedItems = [
+    { role: "me", pos: 1, at, text: "Summarize progress before closing." },
+    { role: "ai", pos: 2, at, text: "Paused on final review." },
+];
+
+const subItems = [
+    { role: "tools", kind: "other", run: 50, pos: 50, at, calls: [
+        {
+            name: "generate_image", arg: "sub_banner", pos: 50, index: 0, use: "g-sub-1", seq: 0, at,
+            shots: [{ pos: 50, index: 0, part: 0, media: "image/png", bytes: png.length }],
+        },
+    ] },
+    { role: "ai", pos: 60, at, text: "Sent generated image path to parent." },
+];
+
+const liveAgents = [
+    {
+        agent: "agy", kind: "subagent", id: SUB_ID,
+        name: "Image Generator", text: "image-generator",
+        status: "completed", at: ago(180), doneAt: ago(150),
+    },
+];
+
+const chatRequests = [];
+const textRequests = [];
+const imageRequests = [];
+const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+
+window.fetch = async (url) => {
+    const u = new URL(String(url), location.origin);
+    if (u.pathname === "/api/chat") {
+        chatRequests.push(Object.fromEntries(u.searchParams.entries()));
+        if (u.searchParams.get("id") === SUB_ID) {
+            return json({
+                items: subItems, first: 50, last: 60, total: subItems.length, moreBefore: false,
+            });
+        }
+        if (u.searchParams.get("id") === CLOSED_ID) {
+            return json({
+                items: closedItems, first: 1, last: 2, total: closedItems.length, moreBefore: false,
+                state: { tasks: [], agents: [], checklist: closedChecklist },
+            });
+        }
+        return json({
+            items: liveItems, first: 1, last: 40, total: liveItems.length, moreBefore: false,
+            state: { tasks: [], agents: liveAgents, checklist: liveChecklist },
+        });
+    }
+    if (u.pathname === "/api/chat/text") {
+        textRequests.push(Object.fromEntries(u.searchParams.entries()));
+        if (u.searchParams.get("pos") === "20" && u.searchParams.get("role") === "plan") {
+            return json({ text: cutPlanFull, cut: false });
+        }
+        return new Response("unexpected text request", { status: 404 });
+    }
+    if (u.pathname === "/api/chat/image") {
+        imageRequests.push(Object.fromEntries(u.searchParams.entries()));
+        return new Response(new Blob([png], { type: "image/png" }), { status: 200 });
+    }
+    if (u.pathname === "/api/chat/call") {
+        return json({
+            tool: "generate_image",
+            args: JSON.stringify({ ImageName: "hero_card", Prompt: "Draw card" }, null, 2),
+            result: "Generated image is saved at /srv/brain/hero_card.png.",
+            at, resultAt: at,
+        });
+    }
+    if (u.pathname === "/api/session/models") return json({ state: "ok", session: { agent: "agy", transport: "stream", list: [] } });
+    if (u.pathname === "/api/acts") return json({ acts: [] });
+    if (u.pathname === "/api/term") return json({ available: false });
+    return new Response("", { status: 404 });
+};
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok, ms = 5000) => {
+    const end = performance.now() + ms;
+    while (!ok() && performance.now() < end) await sleep(20);
+    if (!ok()) throw new Error("Timed out waiting for expected UI state");
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const loaded = (img) => Boolean(img && img.complete && img.naturalWidth === 1);
+
+const exec = { available: true, kinds: ["session.send", "session.stop", "session.set", "session.close", "session.open", "session.resume"] };
+const live = {
+    session: "gemini-dev", sessionId: LIVE_ID, profile: "personal", agent: "agy",
+    transport: "stream", status: "idle", model: "gemini-4-neon", effort: "high", mode: "default",
+    tokens: 52000, limit: 1048576, pct: 5, cwd: "/srv/demo", checklist: liveChecklist,
+};
+setLiveSessions([live]);
+const root = document.getElementById("root");
+
+function mountLive() {
+    render(h(ToastHost, null, h(GateHost, null, html`
+        <${Chat} key="live" name=${live.session} id=${LIVE_ID} live=${live}
+            exec=${exec} onBack=${() => {}} onUsage=${() => {}} />
+    `)), root);
+}
+
+function mountClosed() {
+    setLiveSessions([]);
+    const archive = { name: "gemini-dev", sessionId: CLOSED_ID, cwd: "/srv/demo", agent: "agy", profile: "personal" };
+    render(h(ToastHost, null, h(GateHost, null, html`
+        <${Chat} key="closed" name="gemini-dev" id=${CLOSED_ID} live=${null} archive=${archive}
+            exec=${exec} onBack=${() => {}} onUsage=${() => {}} />
+    `)), root);
+}
+
+window.done = (async () => {
+    const out = {};
+    try {
+        mountLive();
+        await document.fonts.ready;
+        await until(() => document.querySelector(".composerbox .ckline")
+            && document.querySelector('.feedrow.r-plan[data-pos="10"]')
+            && document.querySelector('.feedrow.r-plan[data-pos="20"] .mcutbtn')
+            && document.querySelector(".railbadge"));
+        await quiet();
+
+        // 1. Live checklist bar and open checklist sheet.
+        const line = document.querySelector(".composerbox .ckline");
+        out.liveLine = {
+            num: text(line.querySelector(".cknum")),
+            step: text(line.querySelector(".ckstep")),
+            ticks: Array.from(line.querySelectorAll(".ckticks i")).map((el) => el.className),
+        };
+        line.click();
+        await until(() => document.querySelector(".sheet.on .cklist .ckitem"));
+        await quiet();
+        out.liveSheet = {
+            head: text(document.querySelector(".sheet.on .sheethead h2")),
+            sub: text(document.querySelector(".sheet.on .chatsub")),
+            items: Array.from(document.querySelectorAll(".sheet.on .cklist .ckitem")).map((li) => ({
+                cls: li.className,
+                text: text(li.querySelector(".cktext")),
+                struck: Boolean(li.querySelector("s.cktext")),
+            })),
+        };
+        document.querySelector(".sheet.on .sheetclose").click();
+        await until(() => !document.querySelector(".sheet.on"));
+        await quiet();
+
+        // 2. Short plan card and cut plan card expansion via /api/chat/text.
+        const shortRow = document.querySelector('.feedrow.r-plan[data-pos="10"]');
+        out.shortPlan = {
+            tag: text(shortRow.querySelector(".sentlabel")),
+            headings: shortRow.querySelectorAll("h2, .mdh").length,
+            items: shortRow.querySelectorAll("li").length,
+            codes: Array.from(shortRow.querySelectorAll("code")).map(text),
+            button: text(shortRow.querySelector(".mcutbtn")),
+            warn: text(shortRow.querySelector(".hint.warn")),
+        };
+
+        const cutRow = document.querySelector('.feedrow.r-plan[data-pos="20"]');
+        out.cutPlanBefore = {
+            tag: text(cutRow.querySelector(".sentlabel")),
+            button: text(cutRow.querySelector(".mcutbtn")),
+            warn: text(cutRow.querySelector(".hint.warn")),
+        };
+        cutRow.querySelector(".mcutbtn").click();
+        await until(() => cutRow.textContent.includes("Tail step reached."));
+        await quiet();
+        out.cutPlanAfter = {
+            text: text(cutRow.querySelector(".sentcap")),
+            button: text(cutRow.querySelector(".mcutbtn")),
+            warn: text(cutRow.querySelector(".hint.warn")),
+            items: cutRow.querySelectorAll("li").length,
+            codes: Array.from(cutRow.querySelectorAll("code")).map(text),
+        };
+
+        // 3. generate_image shot in Calls sheet and CallView.
+        document.querySelector(".railbadge").click();
+        await until(() => loaded(document.querySelector(".sheet.on .callnode.pic .cnshot img")));
+        await quiet();
+        const callNode = document.querySelector(".sheet.on .callnode.pic");
+        out.imageCall = {
+            name: text(callNode.querySelector(".cnname")),
+            arg: text(callNode.querySelector(".cnarg")),
+            thumbLoaded: loaded(callNode.querySelector(".cnshot img")),
+        };
+        callNode.click();
+        await until(() => loaded(document.querySelector(".sheet.on .callbody .mshots .mshot img")));
+        await quiet();
+        out.imageCallView = {
+            shotLoaded: loaded(document.querySelector(".sheet.on .callbody .mshots .mshot img")),
+            count: document.querySelectorAll(".sheet.on .callbody .mshots .mshot img").length,
+        };
+        document.querySelector(".sheet.on .sheetclose").click();
+        await until(() => !document.querySelector(".sheet.on"));
+        await quiet();
+
+        // 4. Native Gemini image-generator SubChat forwards parent id on feed and image requests.
+        document.querySelector('.wchip[aria-label^="subagents:"]').click();
+        await until(() => document.querySelector(".worklist .wrow.agent"));
+        await quiet();
+        document.querySelector(".worklist .wrow.agent").click();
+        await until(() => document.querySelector(".chatfeed")
+            && document.querySelector(".chatfeed").textContent.includes("Sent generated image path to parent.")
+            && document.querySelector(".railbadge"));
+        await quiet();
+        document.querySelector(".railbadge").click();
+        await until(() => loaded(document.querySelector(".sheet.on .callnode.pic .cnshot img")));
+        await quiet();
+        out.subImageCall = {
+            name: text(document.querySelector(".sheet.on .callnode.pic .cnname")),
+            arg: text(document.querySelector(".sheet.on .callnode.pic .cnarg")),
+            thumbLoaded: loaded(document.querySelector(".sheet.on .callnode.pic .cnshot img")),
+        };
+        document.querySelector(".sheet.on .sheetclose").click();
+        await until(() => !document.querySelector(".sheet.on"));
+        await quiet();
+
+        // 5. Closed Gemini conversation shows checklist bar above resume bar.
+        mountClosed();
+        await until(() => document.querySelector(".resumebox .ckline")
+            && document.querySelector(".resumebox .resumebar"));
+        await quiet();
+        const resumeBox = document.querySelector(".resumebox");
+        const closedLine = resumeBox.querySelector(".ckline");
+        const resumeBar = resumeBox.querySelector(".resumebar");
+        out.closedLine = {
+            beforeResume: Boolean(closedLine.compareDocumentPosition(resumeBar) & Node.DOCUMENT_POSITION_FOLLOWING),
+            num: text(closedLine.querySelector(".cknum")),
+            step: text(closedLine.querySelector(".ckstep")),
+        };
+        closedLine.click();
+        await until(() => document.querySelector(".sheet.on .cklist .ckitem"));
+        await quiet();
+        out.closedSheetItems = Array.from(document.querySelectorAll(".sheet.on .cklist .ckitem .cktext")).map(text);
+
+        out.chatRequests = chatRequests;
+        out.textRequests = textRequests;
+        out.imageRequests = imageRequests;
+    } catch (err) {
+        out.error = String((err && err.stack) || err);
+    }
+    return out;
+})();
+</script>

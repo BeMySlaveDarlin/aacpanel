@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preac
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { merge } from "./feed.js";
-import { idParam } from "./api.js";
+import { idParam, parentParam } from "./api.js";
 
 export const PAGE = 40;
 
@@ -152,7 +152,7 @@ export function JumpToPrevious({ onJump, above }) {
 // stream out of sight — the rows the reader is looking at do not move under new
 // messages — and toEnd puts the tail back, at its end, with everything that
 // arrived in between.
-export function useFeedWindow({ name, id, live }) {
+export function useFeedWindow({ name, id, parent = "", live }) {
     const [state, setState] = useState({ kind: "loading", items: [] });
     const [more, setMore] = useState(false);
     const feedRef = useRef(null);
@@ -189,7 +189,7 @@ export function useFeedWindow({ name, id, live }) {
     const drawnRef = useRef(null);
     const homeRef = useRef(false);
 
-    const base = `session=${encodeURIComponent(name)}${idParam(id)}`;
+    const base = `session=${encodeURIComponent(name)}${idParam(id)}${parentParam(parent)}`;
     const baseRef = useRef(base);
     baseRef.current = base;
 
@@ -350,7 +350,7 @@ export function useFeedWindow({ name, id, live }) {
             alive = false;
             if (waiting) clearInterval(waiting);
         };
-    }, [name, id]);
+    }, [name, id, parent]);
 
     const isLive = Boolean(live);
     useEffect(() => {
@@ -394,7 +394,7 @@ export function useFeedWindow({ name, id, live }) {
             document.removeEventListener("visibilitychange", wake);
             if (es) es.close();
         };
-    }, [name, id, isLive, state.kind]);
+    }, [name, id, parent, isLive, state.kind]);
 
     // The box of the feed comes and goes under a window that stays: the screen builds
     // it anew every time it returns from the terminal or from an agent. A new box

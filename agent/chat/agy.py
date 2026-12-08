@@ -42,6 +42,7 @@ UUID_RE = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 # State keys kept in the reader's state dict (shared with Piece.edge shallow copies,
 # so values stored here are always replaced with fresh immutable tuples/frozensets).
 CONV_DIR = "agy-conv-dir"
+EXTRA_DIRS = "agy-extra-dirs"
 PENDING = "agy-pending"
 PERMITS_USED = "agy-permits-used"
 
@@ -55,6 +56,16 @@ SAFE_IMAGE_MEDIA = frozenset({
     "image/png", "image/apng", "image/jpeg", "image/gif",
     "image/webp", "image/avif", "image/bmp",
 })
+_IMAGE_EXT_MEDIA = {
+    ".png": "image/png",
+    ".apng": "image/apng",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+}
 MAX_MEDIA = 4 * 1024 * 1024
 
 # Thinking level suffixes stripped from flat agy model ids (longest first).
@@ -80,6 +91,7 @@ _ASK_SLOT_RE = re.compile(r"(?m)^A(\d+):\s*")
 _NUMBERED_LINE_RE = re.compile(r"^(\d+)[.:]\s*(.*)$")
 _SYSTEM_NOTICE_RE = re.compile(r"content=\[Notice\]\s*(.*?)(?:\n</SYSTEM_MESSAGE>|\Z)", re.S)
 _SYSTEM_INNER_RE = re.compile(r"<SYSTEM_MESSAGE>\s*(.*?)\s*</SYSTEM_MESSAGE>", re.S)
+_GENERATED_IMAGE_RE = re.compile(r"^Generated image is saved at\s+(.+?)\.?\s*$", re.M)
 
 
 def is_transcript(path):
@@ -172,7 +184,7 @@ def cwd_of_transcript(path):
     return ""
 
 
-def reader(path):
+def reader(path, extra_dirs=()):
     """Returns the initial parser state for an agy transcript."""
     if not is_transcript(path):
         return {}
@@ -180,7 +192,11 @@ def reader(path):
         conv = os.path.dirname(os.path.dirname(os.path.dirname(path)))
     else:
         conv = os.path.dirname(path)
-    return {CONV_DIR: conv}
+    state = {CONV_DIR: conv}
+    extras = tuple(d for d in extra_dirs if isinstance(d, str) and d)
+    if extras:
+        state[EXTRA_DIRS] = extras
+    return state
 
 
 def split_model(model_id):
@@ -259,19 +275,50 @@ def _media_shots(media, conv_dir):
     return shots
 
 
-def image(path, record, index):
-    """Reads one image attachment from a USER_INPUT record, confined to its conversation directory."""
-    media = record.get("media") if isinstance(record, dict) else None
-    if not isinstance(media, list) or not (0 <= index < len(media)):
-        return None
-    entry = media[index]
-    if not isinstance(entry, dict):
-        return None
-    mime = entry.get("mime_type")
+def _image_media(uri):
+    """Returns a safe browser image MIME type for uri by file extension, or empty."""
+    raw_path = _media_path(uri)
+    if not raw_path:
+        return ""
+    _, ext = os.path.splitext(raw_path)
+    return _IMAGE_EXT_MEDIA.get(ext.lower(), "")
+
+
+def _generated_image_paths(body):
+    """Extracts saved image paths reported by a generate_image GENERIC result."""
+    if not isinstance(body, str) or not body:
+        return []
+    return [m.group(1).strip() for m in _GENERATED_IMAGE_RE.finditer(body) if m.group(1).strip()]
+
+
+def _safe_media_in(dirs, uri):
+    """Resolves uri strictly inside one of the allowed conversation brain directories."""
+    for base in dirs:
+        safe = _safe_media_file(base, uri)
+        if safe:
+            return safe
+    return None
+
+
+def _generated_image_shots(body, allowed_dirs, pos, index):
+    """Returns call shot descriptors for generate_image outputs inside allowed_dirs."""
+    shots = []
+    for part, uri in enumerate(_generated_image_paths(body)):
+        mime = _image_media(uri)
+        if mime not in SAFE_IMAGE_MEDIA:
+            continue
+        safe = _safe_media_in(allowed_dirs, uri)
+        if not safe:
+            continue
+        shots.append({"index": index, "pos": pos, "part": part, "media": mime, "bytes": safe[1]})
+    return shots
+
+
+def _read_media_file(allowed_dirs, uri, mime):
     if mime not in SAFE_IMAGE_MEDIA:
         return None
-    conv_dir = reader(path).get(CONV_DIR, "")
-    safe = _safe_media_file(conv_dir, entry.get("uri"))
+    dirs = (allowed_dirs,) if isinstance(allowed_dirs, str) else allowed_dirs
+    safe = _safe_media_in(dirs, uri)
     if not safe:
         return None
     with open(safe[0], "rb") as f:
@@ -279,6 +326,42 @@ def image(path, record, index):
     if not raw or len(raw) > MAX_MEDIA:
         return None
     return {"media": mime, "data": base64.b64encode(raw).decode("ascii")}
+
+
+def image(path, record, index, part=None, f=None, extra_dirs=()):
+    """Reads one image from a USER_INPUT media list or generate_image call inside allowed brain dirs."""
+    if not isinstance(record, dict):
+        return None
+    conv_dir = reader(path).get(CONV_DIR, "")
+    if part is not None:
+        if record.get("type") != "PLANNER_RESPONSE" or f is None:
+            return None
+        tool_calls = record.get("tool_calls")
+        if not isinstance(tool_calls, list) or not (0 <= index < len(tool_calls)):
+            return None
+        tc = tool_calls[index]
+        if not isinstance(tc, dict) or tc.get("name") != "generate_image":
+            return None
+        explicit_id = tc.get("id") or tc.get("tool_call_id") or ""
+        rec = _find_generic(f, index, explicit_id)
+        if not isinstance(rec, dict):
+            return None
+        if rec.get("status") in ("ERROR", "INVALID", "CANCELED") or rec.get("error"):
+            return None
+        body, _ = strip_result_headers(rec.get("content") or "")
+        paths = _generated_image_paths(body)
+        if not (0 <= part < len(paths)):
+            return None
+        uri = paths[part]
+        allowed = (conv_dir, *(d for d in extra_dirs if isinstance(d, str) and d))
+        return _read_media_file(allowed, uri, _image_media(uri))
+    media = record.get("media")
+    if not isinstance(media, list) or not (0 <= index < len(media)):
+        return None
+    entry = media[index]
+    if not isinstance(entry, dict):
+        return None
+    return _read_media_file(conv_dir, entry.get("uri"), entry.get("mime_type"))
 
 
 def _first_str(data, *keys):
@@ -291,10 +374,21 @@ def _first_str(data, *keys):
     return ""
 
 
+def parse_steps(args):
+    """Returns the step list from update_steps args, accepting either a list or a JSON string."""
+    raw = args.get("steps") if isinstance(args, dict) else None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    return raw if isinstance(raw, list) else None
+
+
 def _steps_arg(args):
     """Formats an update_steps call argument as one readable summary line."""
-    steps = args.get("steps") if isinstance(args, dict) else None
-    if not isinstance(steps, list) or not steps:
+    steps = parse_steps(args)
+    if not steps:
         return ""
     done = sum(1 for s in steps if isinstance(s, dict) and s.get("status") == "done")
     active = next((s.get("title").strip() for s in steps
@@ -339,6 +433,12 @@ def normalize_tool(raw_name, raw_args):
         return "WebFetch", "WebFetch", "web", one_line(u), "", args
     if raw_name == "update_steps":
         return "TodoWrite", "TodoWrite", "other", _steps_arg(args), "", args
+    if raw_name == "enter_plan_mode":
+        return "EnterPlanMode", "EnterPlanMode", "other", one_line(_first_str(args, "reason")), "", args
+    if raw_name == "exit_plan_mode":
+        return "ExitPlanMode", "ExitPlanMode", "other", "", "", args
+    if raw_name == "generate_image":
+        return "generate_image", "generate_image", "other", one_line(_first_str(args, "ImageName", "Prompt")), "", args
     if raw_name == "ask_question":
         return "AskUserQuestion", "AskUserQuestion", "ask", "", "", args
     if raw_name in ("invoke_subagent", "define_subagent", "manage_subagents", "run_workflow"):
@@ -408,7 +508,7 @@ def _cutoff(state, at, pos):
         return []
     state[PENDING] = ()
     return [{"role": CUTOFF, "use": call["use"], "at": at, "pos": pos}
-            for call in pending if call.get("use") and not call.get("ask")]
+            for call in pending if call.get("use") and not call.get("ask") and not call.get("plan")]
 
 
 def _parse_ask_answers(body, questions):
@@ -568,6 +668,15 @@ def _planner_rows(record, pos, at, state, text_limit=MAX_TEXT):
                     next_pending.append(entry)
                     continue
 
+            if raw_name == "exit_plan_mode":
+                plan = eff_args.get("plan") if isinstance(eff_args, dict) else None
+                if isinstance(plan, str) and plan.strip():
+                    body, trimmed = cut(plan.strip(), text_limit)
+                    entry["plan"] = True
+                    next_pending.append(entry)
+                    out.append({"role": "plan", "text": body, "cut": trimmed, "at": at, "pos": pos})
+                    continue
+
             if norm == NOTIFY_TOOL:
                 card = call_card(eff_args, use, at, pos)
                 if card:
@@ -605,6 +714,8 @@ def _planner_rows(record, pos, at, state, text_limit=MAX_TEXT):
                 entry["secret"] = secret_call(eff_args)
             elif norm in sesstate.SENT_TOOLS:
                 entry["sent"] = True
+            elif raw_name == "generate_image":
+                entry["image"] = (pos, index)
 
             call = {
                 "role": "tool", "name": label, "kind": kind, "arg": arg,
@@ -674,6 +785,8 @@ def _generic_rows(record, pos, at, state, shelf, permits):
         if card:
             out.append(card)
         return out
+    if entry.get("plan"):
+        return out
 
     card = None
     if entry.get("sent") and not failed:
@@ -694,6 +807,12 @@ def _generic_rows(record, pos, at, state, shelf, permits):
     mark = {"role": RESULT, "use": use, "at": at, "pos": pos}
     if failed:
         mark["failed"] = True
+    elif entry.get("image") and record.get("status") not in ("INVALID", "CANCELED"):
+        call_pos, call_index = entry["image"]
+        allowed = (state.get(CONV_DIR, ""), *state.get(EXTRA_DIRS, ()))
+        shots = _generated_image_shots(body, allowed, call_pos, call_index)
+        if shots:
+            mark["shots"] = shots
     if entry.get("letter") or entry.get("notify"):
         lost = mail.undelivered(result_text, failed)
         if lost:
@@ -793,8 +912,8 @@ def details(record, index, f=None):
     return out
 
 
-def _find_result(f, index, explicit_id=""):
-    """Scans forward from a PLANNER_RESPONSE for the matching GENERIC result."""
+def _find_generic(f, index, explicit_id=""):
+    """Scans forward from a PLANNER_RESPONSE for the matching GENERIC record."""
     seen = 0
     for _ in range(RESULT_LOOKAHEAD):
         raw = f.readline()
@@ -814,17 +933,24 @@ def _find_result(f, index, explicit_id=""):
         rec_id = rec.get("tool_call_id") or rec.get("call_id") or ""
         matched = (bool(explicit_id) and rec_id == explicit_id) or (not explicit_id and seen == index)
         seen += 1
-        if not matched:
-            continue
-        body, completed = strip_result_headers(rec.get("content") or "")
-        err = rec.get("error") if isinstance(rec.get("error"), str) else ""
-        failed = rec.get("status") == "ERROR" or bool(err)
-        text, trimmed = cut(body or err, MAX_RESULT)
-        return {
-            "result": text, "resultCut": trimmed, "failed": failed,
-            "resultAt": completed or rec.get("created_at") or "",
-        }
+        if matched:
+            return rec
     return None
+
+
+def _find_result(f, index, explicit_id=""):
+    """Scans forward from a PLANNER_RESPONSE for the matching GENERIC result."""
+    rec = _find_generic(f, index, explicit_id)
+    if rec is None:
+        return None
+    body, completed = strip_result_headers(rec.get("content") or "")
+    err = rec.get("error") if isinstance(rec.get("error"), str) else ""
+    failed = rec.get("status") == "ERROR" or bool(err)
+    text, trimmed = cut(body or err, MAX_RESULT)
+    return {
+        "result": text, "resultCut": trimmed, "failed": failed,
+        "resultAt": completed or rec.get("created_at") or "",
+    }
 
 
 def _count(value):

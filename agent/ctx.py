@@ -1291,6 +1291,9 @@ def agy_row(data, waits=None):
 def _with_agy_work(row, path, born, waits=None):
     """Counts live agy background commands, alarms and native subagents into row['work']."""
     busy = agy_state.SHARED.of(path, born=born) if path else None
+    checklist = checklists.fresher(row.get("checklist"), (busy or {}).get("checklist"))
+    if checklist:
+        row["checklist"] = checklist
     live_tasks = [t for t in (busy or {}).get("tasks", []) if not t.get("done")]
     tasks = len(live_tasks)
     agents = sum(1 for a in (busy or {}).get("agents", []) if a.get("status") == ACTIVE)

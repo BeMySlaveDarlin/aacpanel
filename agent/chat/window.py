@@ -8,7 +8,7 @@ from .uploads import attach_uploads
 from . import tail
 
 
-def feed(path, limit=DEFAULT_LIMIT, before=None, after=None, sidechain=False):
+def feed(path, limit=DEFAULT_LIMIT, before=None, after=None, sidechain=False, extra_dirs=()):
     """Returns a feed window: the tail, a piece before a position or a piece after it.
 
     Every window is folded from a piece of the file rather than from the
@@ -19,15 +19,15 @@ def feed(path, limit=DEFAULT_LIMIT, before=None, after=None, sidechain=False):
     limit = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
 
     if after is not None:
-        rows = tail.PIECES.view(path, tail.FIRST_SPAN, sidechain)
+        rows = tail.PIECES.view(path, tail.FIRST_SPAN, sidechain, extra_dirs)
         if not rows.head and (not rows.rows or rows.rows[0][0] > after):
-            rows = tail.Stream(path, after - tail.OVERLAP, sidechain)
+            rows = tail.Stream(path, after - tail.OVERLAP, sidechain, extra_dirs)
         return fold(rows, limit, None, after)
 
     if before is not None:
         span = tail.FIRST_SPAN
         while True:
-            rows = tail.Stream(path, before - span, sidechain)
+            rows = tail.Stream(path, before - span, sidechain, extra_dirs)
             window = fold(rows, limit, before, None)
             if settled(window, limit, rows):
                 return window
@@ -35,7 +35,7 @@ def feed(path, limit=DEFAULT_LIMIT, before=None, after=None, sidechain=False):
 
     span = tail.FIRST_SPAN
     while True:
-        rows = tail.PIECES.view(path, span, sidechain)
+        rows = tail.PIECES.view(path, span, sidechain, extra_dirs)
         window = fold(rows, limit, None, None)
         if settled(window, limit, rows):
             return window

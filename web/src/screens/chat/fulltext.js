@@ -6,7 +6,7 @@ import { html } from "../../html.js";
 
 const HEAD_CHARS = 128;
 const MAX_CACHE = 20;
-const FULL_ROLES = new Set(["me", "ai", "mind"]);
+const FULL_ROLES = new Set(["me", "ai", "mind", "plan"]);
 
 const cache = new Map();
 

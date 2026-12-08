@@ -4,16 +4,16 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { useMenu } from "../../ui/menu.js";
-import { idParam } from "./api.js";
+import { idParam, parentParam } from "./api.js";
 import { ShotMenu } from "./feedmenu.js";
 import { Photo, shotName } from "./photo.js";
 
 // shotSrc returns the address of one picture of the feed: a file the panel
 // sent goes by its name, a picture a call returned by the place of its
 // result, a picture pasted into a prompt by the record it came in.
-export function shotSrc(session, id, pos, shot) {
+export function shotSrc(session, id, pos, shot, parent = "") {
     if (shot.src) return shot.src;
-    const base = `/api/chat/image?session=${encodeURIComponent(session)}${idParam(id)}`;
+    const base = `/api/chat/image?session=${encodeURIComponent(session)}${idParam(id)}${parentParam(parent)}`;
     if (shot.upload) return `${base}&upload=${encodeURIComponent(shot.upload)}`;
     if (shot.part != null) return `${base}&pos=${shot.pos}&i=${shot.index}&part=${shot.part}`;
     return `${base}&pos=${pos}&i=${shot.index}`;
@@ -67,33 +67,33 @@ export function usePicture(src, box, eager = false) {
     return picture.src === src && active.current === src ? picture : { url: "", error: "" };
 }
 
-export function pictureFiles(shots, session, id, pos) {
+export function pictureFiles(shots, session, id, pos, parent = "") {
     return shots.map((shot) => ({
         name: shotName(shot, pos), media: shot.media,
-        shot: { src: shotSrc(session, id, pos, shot) },
+        shot: { src: shotSrc(session, id, pos, shot, parent) },
     }));
 }
 
 // Shots renders the pictures of one row as a strip of tiles.
-export function Shots({ shots, session, id, pos, files, onFile }) {
+export function Shots({ shots, session, id, pos, parent = "", files, onFile }) {
     const [open, setOpen] = useState(null);
     if (!shots || !shots.length) return null;
-    const pictures = files && pictureFiles(shots, session, id, pos);
+    const pictures = files && pictureFiles(shots, session, id, pos, parent);
     return html`
         <div class="mshots">
-            ${shots.map((shot, index) => html`<${Shot} key=${shotKey(shot)} src=${shotSrc(session, id, pos, shot)}
+            ${shots.map((shot, index) => html`<${Shot} key=${shotKey(shot)} src=${shotSrc(session, id, pos, shot, parent)}
                 name=${shotName(shot, pos)} onOpen=${(picture) => files && onFile
                     ? onFile(pictures[index], files) : setOpen({ index, ...picture })} />`)}
         </div>
-        ${open && html`<${ShotGallery} shots=${shots} session=${session} id=${id} pos=${pos}
+        ${open && html`<${ShotGallery} shots=${shots} session=${session} id=${id} pos=${pos} parent=${parent}
             open=${open} onPick=${(index) => setOpen({ index })} onClose=${() => setOpen(null)} />`}
     `;
 }
 
-function ShotGallery({ shots, session, id, pos, open, onPick, onClose }) {
+function ShotGallery({ shots, session, id, pos, parent = "", open, onPick, onClose }) {
     const box = useRef(null);
     const index = Math.min(open.index, shots.length - 1);
-    const shot = shots[index], src = shotSrc(session, id, pos, shot);
+    const shot = shots[index], src = shotSrc(session, id, pos, shot, parent);
     const held = open.src === src ? open : null;
     const picture = usePicture(src, box, !held?.url);
     return html`<${Photo} url=${held?.url || picture.url} error=${held?.error || picture.error}

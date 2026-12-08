@@ -76,3 +76,69 @@ func TestAPictureACallReturnedIsAskedForByItsPlaceInTheResult(t *testing.T) {
 		t.Errorf("a place that is not a number got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+func TestSubagentFeedAndImageForwardParentConversation(t *testing.T) {
+	const sentinelID = "567f4d24-cd5f-48fa-bdc1-04c89d203494"
+	const subID = "11111111-2222-3333-4444-555555555555"
+	const closedParentID = "22222222-3333-4444-5555-666666666666"
+
+	t.Run("live parent resolved from session name on feed and image", func(t *testing.T) {
+		agent := startAgent(t, okReply())
+		srv := &Server{host: hostWith(t, liveSnapshot), chat: chat.New(agent.path)}
+		w := httptest.NewRecorder()
+		srv.apiChat(w, httptest.NewRequest(http.MethodGet, "/api/chat?session=sentinel&id="+subID, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("feed response %d: %s", w.Code, w.Body.String())
+		}
+		req := <-agent.got
+		if req.Session != subID || req.Parent != sentinelID {
+			t.Errorf("feed forwarded session=%q parent=%q, want %q/%q", req.Session, req.Parent, subID, sentinelID)
+		}
+
+		imgAgent := startAgent(t, map[string]any{
+			"ok": true, "media": "image/png", "data": base64.StdEncoding.EncodeToString([]byte("\x89PNG")),
+		})
+		srv = &Server{host: hostWith(t, liveSnapshot), chat: chat.New(imgAgent.path)}
+		w = httptest.NewRecorder()
+		srv.apiChatImage(w, httptest.NewRequest(http.MethodGet,
+			"/api/chat/image?session=sentinel&id="+subID+"&pos=64&i=0&part=0", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("image response %d: %s", w.Code, w.Body.String())
+		}
+		imgReq := <-imgAgent.got
+		if imgReq.Session != subID || imgReq.Parent != sentinelID {
+			t.Errorf("image forwarded session=%q parent=%q, want %q/%q", imgReq.Session, imgReq.Parent, subID, sentinelID)
+		}
+	})
+
+	t.Run("closed parent forwarded when explicitly given and invalid parent rejected", func(t *testing.T) {
+		imgAgent := startAgent(t, map[string]any{
+			"ok": true, "media": "image/png", "data": base64.StdEncoding.EncodeToString([]byte("\x89PNG")),
+		})
+		srv := &Server{host: hostWith(t, liveSnapshot), chat: chat.New(imgAgent.path)}
+		w := httptest.NewRecorder()
+		srv.apiChatImage(w, httptest.NewRequest(http.MethodGet,
+			"/api/chat/image?session=april&id="+subID+"&parent="+closedParentID+"&pos=64&i=0&part=0", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("image response %d: %s", w.Code, w.Body.String())
+		}
+		req := <-imgAgent.got
+		if req.Session != subID || req.Parent != closedParentID {
+			t.Errorf("image forwarded session=%q parent=%q, want %q/%q", req.Session, req.Parent, subID, closedParentID)
+		}
+
+		badAgent := startAgent(t, okReply())
+		srv = &Server{host: hostWith(t, liveSnapshot), chat: chat.New(badAgent.path)}
+		w = httptest.NewRecorder()
+		srv.apiChatImage(w, httptest.NewRequest(http.MethodGet,
+			"/api/chat/image?session=april&id="+subID+"&parent=..%2Fetc&pos=64&i=0&part=0", nil))
+		if w.Code != http.StatusNotFound {
+			t.Errorf("invalid parent gave %d, want 404", w.Code)
+		}
+		select {
+		case got := <-badAgent.got:
+			t.Errorf("invalid parent reached collector: %+v", got)
+		default:
+		}
+	})
+}

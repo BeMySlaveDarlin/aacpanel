@@ -58,6 +58,14 @@ _SUB_CANCEL_RE = re.compile(
 )
 _ALL_STOPPED = "All your subagents and background tasks have been stopped"
 
+_STEP_STATUS = {
+    "pending": "pending",
+    "in_progress": "active",
+    "done": "done",
+    "skipped": "dropped",
+    "failed": "dropped",
+}
+
 _SUB_CONTEXT_CACHE = {}
 _SUB_CONTEXT_LOCK = threading.Lock()
 MAX_SUB_CONTEXTS = 512
@@ -154,27 +162,35 @@ class AgyState:
         self.tasks = {}
         self.agents = {}
         self.sub_meta = {}
+        self.checklist = None
         self.pending = []
         self.pos = 0
 
     def _copy_raw(self):
+        checklist = None
+        if self.checklist is not None:
+            checklist = {
+                "items": [dict(item) for item in self.checklist["items"]],
+                "at": self.checklist["at"],
+            }
         return (
             [dict(raw) for raw in self.tasks.values()],
             [(sub_id, dict(raw), dict(self.sub_meta.get(sub_id) or {}))
              for sub_id, raw in self.agents.items()],
+            checklist,
         )
 
     def snapshot(self, born=None):
-        """Returns {tasks, agents} ordered live-first and newest-first.
+        """Returns {tasks, agents, checklist?} ordered live-first and newest-first.
 
         Enriches native subagents from their own transcripts and closes open
         in-process work started before born (the live agy process birth time).
         """
-        raw_tasks, raw_agents = self._copy_raw()
-        return _materialize(raw_tasks, raw_agents, born=born)
+        raw_tasks, raw_agents, checklist = self._copy_raw()
+        return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born)
 
 
-def _materialize(raw_tasks, raw_agents, born=None):
+def _materialize(raw_tasks, raw_agents, checklist=None, born=None):
     since = _stamp(born) if born else ""
 
     tasks = []
@@ -228,10 +244,13 @@ def _materialize(raw_tasks, raw_agents, born=None):
                 agent["doneAt"] = since
         agents.append(agent)
     agents = ordered_agents(agents)
-    return {
+    out = {
         "tasks": tasks[:MAX_ITEMS],
         "agents": agents[:MAX_ITEMS],
     }
+    if checklist:
+        out["checklist"] = checklist
+    return out
 
 
 def _finish_task(state, task_id, at):
@@ -305,16 +324,50 @@ def _pop_pending(state, record):
     return state.pending.pop(0)
 
 
+def _update_checklist(state, args, at):
+    """Updates state.checklist from one succeeded update_steps call, preserving step since times."""
+    steps = agy.parse_steps(args)
+    if steps is None:
+        return
+    if not steps:
+        state.checklist = None
+        return
+    prev_since = {
+        (item["text"], item["status"]): item.get("since", "")
+        for item in (state.checklist or {}).get("items", [])
+    }
+    items = []
+    for raw in steps:
+        if not isinstance(raw, dict):
+            continue
+        title = raw.get("title")
+        text = " ".join(title.split()) if isinstance(title, str) else ""
+        status = _STEP_STATUS.get(raw.get("status"))
+        if not text or not status:
+            continue
+        item = {"text": text, "status": status}
+        if status in ("active", "done"):
+            since = prev_since.get((text, status)) or at
+            if since:
+                item["since"] = since
+        items.append(item)
+    state.checklist = {"items": items, "at": at} if items else None
+
+
 def _handle_generic(state, record, at):
     entry = _pop_pending(state, record)
     if entry is None:
         return
-    if record.get("status") == "ERROR" or record.get("error"):
+    if record.get("status") in ("ERROR", "INVALID", "CANCELED") or record.get("error"):
         return
     body, completed = agy.strip_result_headers(record.get("content") or "")
     done_at = _utc_iso(completed) if completed else at
     name = entry["name"]
     args = entry["args"]
+
+    if name == "update_steps":
+        _update_checklist(state, args, done_at or entry["at"] or at)
+        return
 
     if name in ("run_command", "schedule"):
         # Anchor at body start so a completed command printing another
@@ -593,8 +646,23 @@ class Cache:
             if path not in self._states and len(self._states) >= MAX_SUB_CONTEXTS:
                 self._states.clear()
             self._states[path] = state
-            raw_tasks, raw_agents = state._copy_raw()
-        return _materialize(raw_tasks, raw_agents, born=born)
+            raw_tasks, raw_agents, checklist = state._copy_raw()
+        return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born)
+
+    def has_subagent(self, path, sub_id):
+        """Reports whether an agy transcript proves it spawned sub_id via invoke_subagent."""
+        if not agy.is_transcript(path) or not agy.UUID_RE.match(sub_id or ""):
+            return False
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return False
+        with self._lock:
+            state = read(path, self._states.get(path), size)
+            if path not in self._states and len(self._states) >= MAX_SUB_CONTEXTS:
+                self._states.clear()
+            self._states[path] = state
+            return sub_id in state.agents
 
 
 SHARED = Cache()

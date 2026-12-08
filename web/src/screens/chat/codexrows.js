@@ -13,10 +13,12 @@ import { dedent, inline, render } from "../../md.js";
 import { stopwatch, tokens } from "../../format.js";
 import { sizeOf, stampText } from "./labels.js";
 import { GOAL_WORDS } from "./codexthread.js";
+import { CutNotice } from "./fulltext.js";
 
-// PlanCard is the plan codex wrote: read whole, since in plan mode it is what
-// the turn was for.
-export function PlanCard({ item }) {
+// PlanCard is a plan card written in plan mode, read whole with on-demand
+// expansion when the feed truncates long plans.
+export function PlanCard({ item, full }) {
+    const text = full && full.ready ? full.ready.text : item.text;
     return html`
         <div class="sent xrplan">
             <div class="senthead">
@@ -24,8 +26,10 @@ export function PlanCard({ item }) {
                 <span class="sentlabel">plan</span>
                 ${item.at && html`<span class="sentat">${stampText(item.at)}</span>`}
             </div>
-            <div class="sentcap">${render(item.text)}</div>
-            ${item.cut && html`<p class="hint warn">The plan is longer than shown — cut.</p>`}
+            <div class="sentcap">${render(text)}</div>
+            ${item.cut && (full
+                ? html`<${CutNotice} item=${item} full=${full} kind="plan" />`
+                : html`<p class="hint warn">The plan is longer than shown — cut.</p>`)}
         </div>
     `;
 }

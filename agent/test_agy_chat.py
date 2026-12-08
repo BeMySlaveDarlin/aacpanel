@@ -501,6 +501,300 @@ class FeedParsing(AgyChatBase):
         items = chat.answer({"session": SID, "limit": 10})["items"]
         self.assertEqual(items[0].get("state"), "withdrawn")
 
+    def test_update_steps_json_string_formats_todo_arg_and_handles_invalid_json(self):
+        steps = [
+            {"title": "Read transcript", "status": "done"},
+            {"title": "Skip old path", "status": "skipped"},
+            {"title": "Broken probe", "status": "failed"},
+            {"title": "Wire checklist", "status": "in_progress"},
+            {"title": "Run checks", "status": "pending"},
+        ]
+        lines = [
+            {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:00Z",
+             "tool_calls": [
+                 {"name": "update_steps", "args": {"steps": json.dumps(steps)}},
+                 {"name": "update_steps", "args": {"steps": "{broken json"}},
+             ]},
+            {"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:01Z", "content": "Created At: 2026-10-10T10:00:01Z\nOK"},
+            {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:02Z", "content": "Created At: 2026-10-10T10:00:02Z\nOK"},
+        ]
+        self.write_transcript(lines=lines)
+        items = chat.answer({"session": SID, "limit": 20})["items"]
+        calls = [c for i in items if i["role"] == "tools" for c in i["calls"]]
+        self.assertEqual([c["name"] for c in calls], ["TodoWrite", "TodoWrite"])
+        self.assertEqual(calls[0]["arg"], "Wire checklist (1/5)")
+        self.assertEqual(calls[1]["arg"], "")
+
+    def test_enter_and_exit_plan_mode_cards_and_positional_matching(self):
+        plan_md = "## Rollout Plan\n\n1. Update parser\n2. Add tests"
+        lines = [
+            {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:00Z",
+             "tool_calls": [{"name": "enter_plan_mode", "args": {"reason": "Inspect layout\nSecond line"}}]},
+            {"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:01Z", "content": "Created At: 2026-10-10T10:00:01Z\nPlan mode is on."},
+            {"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:05Z",
+             "tool_calls": [
+                 {"name": "exit_plan_mode", "args": {"plan": plan_md}},
+                 {"name": "read_file", "args": {"Path": "/srv/demo/app.py"}},
+             ]},
+            {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:06Z", "content": "Created At: 2026-10-10T10:00:06Z\nPlan mode is off."},
+            {"step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:07Z", "content": "Created At: 2026-10-10T10:00:07Z\napp.py body"},
+            {"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:09Z",
+             "tool_calls": [{"name": "exit_plan_mode", "args": {"plan": "   "}}]},
+            {"step_index": 6, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:10Z", "content": "Created At: 2026-10-10T10:00:10Z\nPlan mode is off."},
+        ]
+        self.write_transcript(lines=lines)
+        items = chat.answer({"session": SID, "limit": 50})["items"]
+
+        plans = [i for i in items if i["role"] == "plan"]
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0]["text"], plan_md)
+        self.assertFalse(plans[0]["cut"])
+
+        calls = [c for i in items if i["role"] == "tools" for c in i["calls"]]
+        self.assertEqual([c["name"] for c in calls], ["EnterPlanMode", "Read", "ExitPlanMode"])
+        self.assertEqual(calls[0]["arg"], "Inspect layout ⏎ Second line")
+        self.assertFalse(calls[1].get("open"), "sibling call after exit_plan_mode must still match its GENERIC result")
+
+        enter_details = chat.answer({"session": SID, "call": {"pos": calls[0]["pos"], "index": calls[0]["index"]}})
+        self.assertTrue(enter_details["ok"], enter_details)
+        self.assertEqual(enter_details["result"], "Plan mode is on.")
+        self.assertIn("Second line", enter_details["args"])
+
+        read_details = chat.answer({"session": SID, "call": {"pos": calls[1]["pos"], "index": calls[1]["index"]}})
+        self.assertTrue(read_details["ok"], read_details)
+        self.assertEqual(read_details["result"], "app.py body")
+
+    def test_generate_image_attaches_and_serves_shots_strictly_inside_conv_dir(self):
+        path = self.write_transcript(lines=[])
+        conv_dir = os.path.dirname(os.path.dirname(os.path.dirname(path)))
+        good_png = os.path.join(conv_dir, "mockup.png")
+        with open(good_png, "wb") as f:
+            f.write(PNG_BYTES)
+        svg_file = os.path.join(conv_dir, "vector.svg")
+        with open(svg_file, "w", encoding="utf-8") as f:
+            f.write("<svg></svg>")
+        outside = os.path.join(self.root, "outside.png")
+        with open(outside, "wb") as f:
+            f.write(PNG_BYTES)
+        sibling_dir = os.path.join(os.path.dirname(conv_dir), OTHER)
+        os.makedirs(sibling_dir, exist_ok=True)
+        sibling_png = os.path.join(sibling_dir, "other.png")
+        with open(sibling_png, "wb") as f:
+            f.write(PNG_BYTES)
+        escape_link = os.path.join(conv_dir, "escape.png")
+        os.symlink(outside, escape_link)
+        traversal = os.path.join(conv_dir, "..", OTHER, "other.png")
+
+        lines = [
+            # 0: valid generate_image inside brain/<conv>/ (with double timestamps and trailing period)
+            {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:00Z",
+             "tool_calls": [
+                 {"name": "generate_image", "args": {"ImageName": "hero_card", "Prompt": "Draw card"}},
+                 {"name": "generate_image", "args": {"Prompt": "Outside dir"}},
+                 {"name": "generate_image", "args": {"Prompt": "Symlink escape"}},
+                 {"name": "generate_image", "args": {"Prompt": "Traversal"}},
+                 {"name": "generate_image", "args": {"Prompt": "SVG refused"}},
+                 {"name": "generate_image", "args": {"Prompt": "Failed call"}},
+                 {"name": "run_command", "args": {"CommandLine": "echo fake"}},
+             ]},
+            {"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:01Z",
+             "content": f"Created At: 2026-10-10T10:00:00Z\nCompleted At: 2026-10-10T10:00:01Z\n"
+                        f"Created At: 2026-10-10T10:00:00Z\nCompleted At: 2026-10-10T10:00:01Z\n"
+                        f"Generated image is saved at {good_png}."},
+            {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:02Z",
+             "content": f"Created At: 2026-10-10T10:00:02Z\nGenerated image is saved at {outside}."},
+            {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:03Z",
+             "content": f"Created At: 2026-10-10T10:00:03Z\nGenerated image is saved at {escape_link}."},
+            {"step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:04Z",
+             "content": f"Created At: 2026-10-10T10:00:04Z\nGenerated image is saved at {traversal}."},
+            {"step_index": 5, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:05Z",
+             "content": f"Created At: 2026-10-10T10:00:05Z\nGenerated image is saved at {svg_file}."},
+            {"step_index": 6, "source": "MODEL", "type": "GENERIC", "status": "ERROR",
+             "created_at": "2026-10-10T10:00:06Z", "error": "quota exceeded",
+             "content": f"Created At: 2026-10-10T10:00:06Z\nGenerated image is saved at {good_png}."},
+            {"step_index": 7, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:07Z",
+             "content": f"Created At: 2026-10-10T10:00:07Z\nGenerated image is saved at {good_png}."},
+        ]
+        self.write_transcript(lines=lines)
+        items = chat.answer({"session": SID, "limit": 20})["items"]
+        calls = [c for i in items if i["role"] == "tools" for c in i["calls"]]
+        self.assertEqual(len(calls), 7)
+
+        valid = calls[0]
+        self.assertEqual(valid["name"], "generate_image")
+        self.assertEqual(valid["arg"], "hero_card")
+        self.assertEqual(valid.get("shots"), [{
+            "index": 0, "pos": valid["pos"], "part": 0,
+            "media": "image/png", "bytes": len(PNG_BYTES),
+        }])
+        img = chat.answer({"session": SID, "image": {"pos": valid["pos"], "index": 0, "part": 0}})
+        self.assertTrue(img["ok"], img)
+        self.assertEqual(img["media"], "image/png")
+        self.assertEqual(base64.b64decode(img["data"]), PNG_BYTES)
+
+        for idx, rejected in enumerate(calls[1:], start=1):
+            self.assertNotIn("shots", rejected, f"call {idx} ({rejected['arg']}) must not attach a shot")
+            res = chat.answer({"session": SID, "image": {"pos": rejected["pos"], "index": idx, "part": 0}})
+            self.assertFalse(res["ok"], f"direct image read for call {idx} ({rejected['arg']}) must be refused")
+
+    def test_subagent_generate_image_in_parent_dir_requires_proved_link(self):
+        parent_id = "33333333-4444-4555-8666-777777777777"
+        fake_parent_id = "44444444-5555-4666-8777-888888888888"
+
+        sub_path = self.write_transcript(sid=SID, lines=[])
+        parent_path = self.write_transcript(sid=parent_id, lines=[
+            {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:00Z",
+             "tool_calls": [{"name": "invoke_subagent", "args": {"Role": "Image Generator", "TypeName": "image-generator", "Prompt": "Draw"}}]},
+            {"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:01Z",
+             "content": "Created At: 2026-10-10T10:00:00Z\nCompleted At: 2026-10-10T10:00:01Z\n"
+                        "Created At: 2026-10-10T10:00:00Z\nCompleted At: 2026-10-10T10:00:01Z\n"
+                        "Created the following subagent:\n"
+                        + json.dumps({"conversationId": SID}) + "\nWait for it."},
+        ])
+        # Fake parent did NOT invoke SID; even a run_command printing the spawn line must not prove the link.
+        fake_path = self.write_transcript(sid=fake_parent_id, lines=[
+            {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:00Z",
+             "tool_calls": [{"name": "run_command", "args": {"CommandLine": "echo spoof"}}]},
+            {"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:01Z",
+             "content": "Created At: 2026-10-10T10:00:01Z\nCreated the following subagent:\n"
+                        + json.dumps({"conversationId": SID})},
+        ])
+        other_path = self.write_transcript(sid=OTHER, lines=[])
+
+        sub_dir = os.path.dirname(os.path.dirname(os.path.dirname(sub_path)))
+        parent_dir = os.path.dirname(os.path.dirname(os.path.dirname(parent_path)))
+        fake_dir = os.path.dirname(os.path.dirname(os.path.dirname(fake_path)))
+        other_dir = os.path.dirname(os.path.dirname(os.path.dirname(other_path)))
+
+        parent_png = os.path.join(parent_dir, "hero_parent.png")
+        own_png = os.path.join(sub_dir, "own_sub.png")
+        fake_png = os.path.join(fake_dir, "fake_parent.png")
+        other_png = os.path.join(other_dir, "foreign.png")
+        outside_png = os.path.join(self.root, "secret_outside.png")
+        parent_svg = os.path.join(parent_dir, "vector.svg")
+        parent_escape = os.path.join(parent_dir, "escape_link.png")
+        parent_traversal = os.path.join(parent_dir, "..", OTHER, "foreign.png")
+
+        for p in (parent_png, own_png, fake_png, other_png, outside_png):
+            with open(p, "wb") as f:
+                f.write(PNG_BYTES)
+        with open(parent_svg, "w", encoding="utf-8") as f:
+            f.write("<svg></svg>")
+        os.symlink(outside_png, parent_escape)
+
+        sub_lines = [
+            {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:05Z",
+             "tool_calls": [
+                 {"name": "generate_image", "args": {"ImageName": "in-parent"}},
+                 {"name": "generate_image", "args": {"ImageName": "in-own"}},
+                 {"name": "generate_image", "args": {"ImageName": "in-fake-parent"}},
+                 {"name": "generate_image", "args": {"ImageName": "in-foreign"}},
+                 {"name": "generate_image", "args": {"ImageName": "parent-symlink"}},
+                 {"name": "generate_image", "args": {"ImageName": "parent-traversal"}},
+                 {"name": "generate_image", "args": {"ImageName": "parent-svg"}},
+                 {"name": "generate_image", "args": {"ImageName": "parent-failed"}},
+                 {"name": "run_command", "args": {"CommandLine": "echo spoof"}},
+             ]},
+            {"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:06Z",
+             "content": f"Created At: 2026-10-10T10:00:05Z\nCompleted At: 2026-10-10T10:00:06Z\n"
+                        f"Created At: 2026-10-10T10:00:05Z\nCompleted At: 2026-10-10T10:00:06Z\n"
+                        f"Generated image is saved at {parent_png}."},
+            {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:07Z",
+             "content": f"Created At: 2026-10-10T10:00:07Z\nGenerated image is saved at {own_png}."},
+            {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:08Z",
+             "content": f"Created At: 2026-10-10T10:00:08Z\nGenerated image is saved at {fake_png}."},
+            {"step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:09Z",
+             "content": f"Created At: 2026-10-10T10:00:09Z\nGenerated image is saved at {other_png}."},
+            {"step_index": 5, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:10Z",
+             "content": f"Created At: 2026-10-10T10:00:10Z\nGenerated image is saved at {parent_escape}."},
+            {"step_index": 6, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:11Z",
+             "content": f"Created At: 2026-10-10T10:00:11Z\nGenerated image is saved at {parent_traversal}."},
+            {"step_index": 7, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:12Z",
+             "content": f"Created At: 2026-10-10T10:00:12Z\nGenerated image is saved at {parent_svg}."},
+            {"step_index": 8, "source": "MODEL", "type": "GENERIC", "status": "ERROR",
+             "created_at": "2026-10-10T10:00:13Z", "error": "quota exceeded",
+             "content": f"Created At: 2026-10-10T10:00:13Z\nGenerated image is saved at {parent_png}."},
+            {"step_index": 9, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:14Z",
+             "content": f"Created At: 2026-10-10T10:00:14Z\nGenerated image is saved at {parent_png}."},
+        ]
+        self.write_transcript(sid=SID, lines=sub_lines)
+
+        def calls_of(extra=None):
+            req = {"session": SID, "limit": 20}
+            if extra:
+                req.update(extra)
+            items = chat.answer(req)["items"]
+            return [c for i in items if i["role"] == "tools" for c in i["calls"]]
+
+        # 1. Without a parent, only the subagent's own brain/<sub_id>/ image is attached.
+        standalone = calls_of()
+        self.assertNotIn("shots", standalone[0])
+        self.assertEqual(len(standalone[1].get("shots") or []), 1)
+        self.assertFalse(chat.answer({"session": SID, "image": {"pos": standalone[0]["pos"], "index": 0, "part": 0}})["ok"])
+
+        # 2. With the proved parent, both brain/<parent>/ and brain/<sub_id>/ shots show and serve;
+        # foreign dir, symlink escape, traversal, SVG, errored call, and non-generate_image stay refused.
+        proved = calls_of({"parent": parent_id})
+        self.assertEqual(proved[0].get("shots"), [{
+            "index": 0, "pos": proved[0]["pos"], "part": 0,
+            "media": "image/png", "bytes": len(PNG_BYTES),
+        }])
+        self.assertEqual(len(proved[1].get("shots") or []), 1)
+        img_parent = chat.answer({"session": SID, "parent": parent_id,
+                                  "image": {"pos": proved[0]["pos"], "index": 0, "part": 0}})
+        self.assertTrue(img_parent["ok"], img_parent)
+        self.assertEqual(img_parent["media"], "image/png")
+        self.assertEqual(base64.b64decode(img_parent["data"]), PNG_BYTES)
+
+        for idx in range(2, len(proved)):
+            self.assertNotIn("shots", proved[idx], f"call {idx} ({proved[idx]['arg']}) must not attach a shot")
+            res = chat.answer({"session": SID, "parent": parent_id,
+                               "image": {"pos": proved[idx]["pos"], "index": idx, "part": 0}})
+            self.assertFalse(res["ok"], f"direct read for call {idx} ({proved[idx]['arg']}) must be refused")
+
+        # 3. Piece cache stays isolated: standalone request after proved request still omits parent shot.
+        standalone_after = calls_of()
+        self.assertNotIn("shots", standalone_after[0])
+
+        # 4. Spoofed parent (not spawning SID) cannot expose brain/<fake_parent>/ or brain/<parent>/.
+        spoofed = calls_of({"parent": fake_parent_id})
+        self.assertNotIn("shots", spoofed[0])
+        self.assertNotIn("shots", spoofed[2], "spoofed parent without invoke_subagent proof must not expose its brain dir")
+        self.assertFalse(chat.answer({"session": SID, "parent": fake_parent_id,
+                                      "image": {"pos": spoofed[2]["pos"], "index": 2, "part": 0}})["ok"])
+        self.assertFalse(chat.answer({"session": SID, "parent": fake_parent_id,
+                                      "image": {"pos": spoofed[0]["pos"], "index": 0, "part": 0}})["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
