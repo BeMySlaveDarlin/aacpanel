@@ -16,7 +16,7 @@ export function ProjectDoor({ id, sessions, onClose }) {
     useBackClose(Boolean(map.profiles) && !found.project, onClose);
     if (!found.project) {
         return html`
-            <${BackHead} onBack=${onClose} label="back"><h2>Settings</h2><//>
+            <${BackHead} back onBack=${onClose} label="back"><h2>Settings</h2><//>
             <p class=${map.error ? "hint crit" : "empty"}>${map.error || (map.profiles ? "The project is not on the map any more." : "Loading…")}</p>
         `;
     }
@@ -41,7 +41,7 @@ export function ContourDoor({ id, onClose }) {
     useBackClose(Boolean(map.profiles) && !contour, onClose);
     if (!contour) {
         return html`
-            <${BackHead} onBack=${onClose} label="back"><h2>Settings</h2><//>
+            <${BackHead} back onBack=${onClose} label="back"><h2>Settings</h2><//>
             <p class=${map.error ? "hint crit" : "empty"}>${map.error || (map.profiles ? "The contour is not on the map any more." : "Loading…")}</p>
         `;
     }

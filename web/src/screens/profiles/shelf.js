@@ -93,7 +93,7 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
     const crumb = `${target.name} · ${projects.length} ${plural(projects.length, "project", "projects")}`;
 
     const head = html`
-        <${BackHead} onBack=${leave} label="back">
+        <${BackHead} back onBack=${leave} label="back">
             <h2>${name || group.name}</h2>
             <${HeaderSubline}
                 crumb=${crumb}
@@ -413,5 +413,5 @@ export function GroupSettings({ group, contour, profiles, disk, catalog, onClose
 }
 
 export function GroupLayer(props) {
-    return html`<${Layer} label=${props.group.name}><${GroupSettings} ...${props} /><//>`;
+    return html`<${Layer} label=${props.group.name} onClose=${props.onClose}><${GroupSettings} ...${props} /><//>`;
 }

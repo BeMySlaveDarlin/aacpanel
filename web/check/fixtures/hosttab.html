@@ -198,7 +198,7 @@ const look = (name) => {
     return {
         page: current(),
         kept: localStorage.getItem("aacpanel.host.page") || "",
-        back: Boolean(page && page.querySelector(".pback")),
+        back: Boolean(page && page.querySelector(".pback, .pclose")),
         head: page ? Array.from(page.querySelectorAll(".phead h2")).map(text) : [],
         filters: chips ? Array.from(chips.querySelectorAll(".chip")).map((c) => c.firstChild.textContent.trim()) : [],
         outside: Array.from(document.querySelectorAll(".chips"))
@@ -214,7 +214,7 @@ const layer = () => {
     const head = document.querySelector(".body > .phead");
     return {
         title: text(head && head.querySelector("h2")),
-        back: Boolean(head && head.querySelector(".pback")),
+        back: Boolean(head && head.querySelector(".pclose")),
         pager: Boolean(document.querySelector(".pfpager")),
         nav: Boolean(document.querySelector("nav.tabs")),
     };
@@ -239,7 +239,7 @@ const frames = (n) => new Promise((done) => {
     step();
 });
 const closeLayer = async (name) => {
-    document.querySelector(".body > .phead .pback").click();
+    document.querySelector(".body > .phead .pclose").click();
     await until(() => settled(name));
     return { pager: Boolean(document.querySelector(".pfpager")), page: current(), title: layer().title };
 };
@@ -271,7 +271,7 @@ async function conversationHeaders() {
         await quiet();
         const seen = { kind, host: host(), open: text(document.querySelector(".phead.talk .midname")) === name };
         await pause(kind);
-        document.querySelector(".phead.talk .pback").click();
+        document.querySelector(".phead.talk .pclose").click();
         await until(list);
         await quiet();
         seen.returned = list() && host();
@@ -281,14 +281,14 @@ async function conversationHeaders() {
     await until(() => text(document.querySelector(".body > .phead h2")) === "Session archive");
     await quiet();
     out.archive = host();
-    document.querySelector(".body > .phead .pback").click();
+    document.querySelector(".body > .phead .pclose").click();
     await until(list);
     await quiet();
     document.querySelector("header.top .headload").click();
     await until(() => layer().title === "Machine");
     await quiet();
     out.machine = host();
-    document.querySelector(".body > .phead .pback").click();
+    document.querySelector(".body > .phead .pclose").click();
     await until(list);
     await quiet();
     await openMenu("Usage");
@@ -299,12 +299,12 @@ async function conversationHeaders() {
     await until(() => document.querySelector(".phead.talk"));
     await quiet();
     const usageChat = { kind: "usage", host: host(), open: text(document.querySelector(".phead.talk .midname")) === "workbench" };
-    document.querySelector(".phead.talk .pback").click();
+    document.querySelector(".phead.talk .pclose").click();
     await until(() => layer().title === "Usage");
     await quiet();
     usageChat.returned = layer().title === "Usage" && host();
     out.conversations.push(usageChat);
-    document.querySelector(".body > .phead .pback").click();
+    document.querySelector(".body > .phead .pclose").click();
     await until(list);
     await quiet();
     navTo("Host");
@@ -423,7 +423,7 @@ window.done = (async () => {
         // off the screen again in the same task, so its scroll reaches it
         // only after it went.
         await openMenu("Journal");
-        document.querySelector(".body > .phead .pback").click();
+        document.querySelector(".body > .phead .pclose").click();
         await drawn();
         const between = document.querySelector(".pfpager") ? current() : "";
         navTo("Settings");

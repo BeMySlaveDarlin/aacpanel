@@ -221,7 +221,7 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
     const customCount = ownCount(draft, contour, accountsOn);
 
     const head = html`
-        <${BackHead} onBack=${leave} label="back">
+        <${BackHead} back onBack=${leave} label="back">
             <h2>${title}</h2>
             <${HeaderSubline} crumb=${crumb} ownCount=${customCount} />
         <//>
@@ -538,5 +538,5 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
 }
 
 export function ContourLayer(props) {
-    return html`<${Layer} label=${props.contour.name}><${ContourSettings} ...${props} /><//>`;
+    return html`<${Layer} label=${props.contour.name} onClose=${props.onClose}><${ContourSettings} ...${props} /><//>`;
 }

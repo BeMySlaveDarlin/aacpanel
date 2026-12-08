@@ -74,7 +74,7 @@ export function FlowRun({ flow, onBack }) {
     const logs = flow.logs || [];
     const live = flow.status === "running";
     return html`
-        <${BackHead} onBack=${onBack} label="to the runs">
+        <${BackHead} back onBack=${onBack} label="to the runs">
             <div class="chatwho">
                 <h2>${flowTitle(flow)}</h2>
                 <div class="chatsub">

@@ -214,7 +214,7 @@ const text = (sel) => Array.from(document.querySelectorAll(sel)).map((n) => n.te
     };
 
     // A document has a way out of it.
-    const out = document.querySelector(".brief .pback");
+    const out = document.querySelector(".brief .pclose");
     const exit = { there: Boolean(out) };
     if (out) out.click();
     await until(() => left.length > 0, "the document put down");

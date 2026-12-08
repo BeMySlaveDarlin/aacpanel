@@ -485,7 +485,7 @@ window.done = (async () => {
 
         // Back lands on the page of the contour of the place, with the menu
         // under it again, though New was pressed on another.
-        document.querySelector(".phead .pback").click();
+        document.querySelector(".phead .pclose").click();
         await until(() => document.querySelector(".pftab.on") && navButton("Terminals"));
         out.back = { current: placeTab(document.querySelector(".pftab.on")), nav: navItems() };
 

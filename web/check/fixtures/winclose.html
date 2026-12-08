@@ -1,0 +1,331 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0} .deskshell{position:static;height:100%} .dkbody{height:100%}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<div class="deskshell"><div class="dkbody"><div id="root"></div></div></div>
+<script type="module">
+// Layer header exit controls and scrim dismissal on dimmed modals:
+// non-profile pages carry a close cross on the right without a left chevron,
+// profile pages keep the left chevron, in-sheet steps never add a second cross,
+// and every dimmed popup closes on a scrim click while guarding unsaved edits
+// and ignoring drags that start inside the dialog.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Alerts } from "/src/screens/alerts.js";
+import { Calls } from "/src/screens/chat/calls.js";
+import { ContourLayer } from "/src/screens/profiles/contour.js";
+import { JournalLayer } from "/src/screens/profiles/journal.js";
+import { EditLayer } from "/src/screens/profiles/forms.js";
+import { Settings } from "/src/screens/settings.js";
+import { MapSettings } from "/src/desktop/settings.js";
+import { Sheet } from "/src/ui/sheet.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { quiet } from "/check/fixtures/quiet.js";
+
+const root = document.getElementById("root");
+const real = window.fetch.bind(window);
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        const got = fn();
+        if (got) return got;
+        await sleep(25);
+    }
+    return fn();
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const button = (label, scope = document) => Array.from(scope.querySelectorAll("button")).find((b) => text(b) === label);
+const wide = window.innerWidth >= 1100;
+
+const base = [
+    ["transport", null, "claude"], ["model", "opus[1m]", "account"], ["effort", "xhigh", "account"],
+    ["permissionMode", "auto", "account"], ["remoteControl", null, "claude"], ["intent", null, "claude"],
+    ["contextCap", 80, "contour"], ["autoRestart", false, "panel"], ["restartIntent", null, "claude"],
+    ["env", null, "claude"], ["args", null, "claude"],
+].map(([key, value, layer]) => ({ key, value, layer }));
+const project = (id, name) => ({
+    id, groupId: 3, name, path: `/srv/proj/${name}`, session: name, base: "", sort: id, launch: {},
+    effective: base, line: { words: [{ text: "claude" }, { text: "-n" }, { text: name }] },
+});
+const personal = {
+    id: 3, name: "personal", configDir: "/home/u/.claude", prefix: "", auth: "builtin",
+    account: { model: "opus[1m]", effort: "xhigh", permissionMode: "auto" }, launch: { contextCap: 80 }, effective: base,
+    groups: [
+        { id: 3, profileId: 3, name: "home", projects: [project(11, "alpha")] },
+        { id: 5, profileId: 3, name: "side", projects: [] },
+    ],
+};
+
+let failMap = false;
+window.fetch = async (url) => {
+    const u = String(url);
+    if (u === "/api/profiles/schema") return real(u);
+    if (u.endsWith("/preview")) return json({ effective: base, line: { words: [{ text: "claude" }] }, problems: [] });
+    if (u.startsWith("/api/profiles/journal")) return json({ journal: [] });
+    if (u === "/api/profiles") {
+        if (failMap) return new Response("map unavailable", { status: 503 });
+        return json({ profiles: [personal], models: null, disk: { state: "ok", roots: [], dirs: [] }, accounts: [] });
+    }
+    if (u.startsWith("/api/settings")) return json({ settings: [] });
+    if (u.startsWith("/api/secrets")) return json({ secrets: [] });
+    if (u.startsWith("/api/degradations")) return json({ degradations: [] });
+    if (u.startsWith("/api/push")) return json({ enabled: false, configured: false });
+    if (u.startsWith("/api/chat/call")) return json({ tool: "Read", args: "{}", result: "ok" });
+    return json({});
+};
+window.EventSource = class { constructor() {} addEventListener() {} close() {} };
+
+const mount = (node) => render(h(ToastHost, null, h(GateHost, null, node)), root);
+const unmount = async () => { render(null, root); await quiet(); };
+
+// Simulates selecting text inside a dialog and releasing the pointer over the
+// scrim: down starts inside, up and the synthesized click land on the scrim.
+const dragOut = (inner, scrim) => {
+    inner.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    inner.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    scrim.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
+    scrim.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+    scrim.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));
+};
+
+// Simulates a real pointer tap directly on the scrim.
+const clickScrim = (scrim) => {
+    scrim.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    scrim.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    scrim.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
+    scrim.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+    scrim.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));
+};
+
+const headerInfo = (head) => {
+    const close = head.querySelector(".pclose");
+    const back = head.querySelector(".pback");
+    const body = head.querySelector(".pheadbody");
+    const tools = head.querySelector(".pheadtools");
+    return {
+        hasClose: Boolean(close),
+        closeLabel: close ? close.getAttribute("aria-label") : "",
+        closeInTools: Boolean(close && tools && tools.contains(close)),
+        closeAfterBody: Boolean(close && body && (body.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        hasBack: Boolean(back),
+        hasChevron: Boolean(head.querySelector(".chev.back")),
+        backBeforeBody: Boolean(back && body && (back.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING)),
+    };
+};
+
+window.done = (async () => {
+    const out = { wide };
+
+    // 1. Non-profile window: Alerts has a close cross on the right and no chevron.
+    let closedAlerts = 0;
+    mount(html`<${Alerts} alerts=${{ kind: "ready", alerts: [], reload() {} }} onAction=${() => {}} onBack=${() => { closedAlerts += 1; }} />`);
+    const alertsHead = await until(() => root.querySelector(".phead"));
+    await quiet();
+    out.nonProfile = headerInfo(alertsHead);
+    alertsHead.querySelector(".pclose")?.click();
+    out.nonProfileClosed = closedAlerts;
+    await unmount();
+
+    // 2. Profile page: ContourLayer keeps the left chevron and adds no .pclose.
+    let closedProfile = 0;
+    mount(html`<${ContourLayer} contour=${personal} catalog=${null} order=${null}
+        onClose=${() => { closedProfile += 1; }} onDone=${() => {}} onRemove=${() => {}} onForm=${() => {}} onJournal=${() => {}} />`);
+    const profileHead = await until(() => root.querySelector(".phead") && root.querySelector(".pzrow") && root.querySelector(".phead"));
+    await quiet();
+    out.profile = headerInfo(profileHead);
+    profileHead.querySelector(".pback")?.click();
+    out.profileBackClosed = closedProfile;
+    await unmount();
+
+    // 3. In-window step inside a Sheet: CallView keeps its left chevron while the
+    //    Sheet provides the sole close cross — never two crosses.
+    const calls = [{ name: "Read", arg: "a.go", pos: 1, index: 0, use: "u1" }];
+    mount(html`<${Sheet} open=${true} onClose=${() => {}} label="tool calls" inner>
+        <${Calls} session="lab" id="1" calls=${calls} first=${calls[0]} />
+    <//>`);
+    const callHead = await until(() => root.querySelector(".sheet.on .phead"));
+    await quiet();
+    const sheetEl = root.querySelector(".sheet.on");
+    out.inSheet = {
+        ...headerInfo(callHead),
+        closeButtons: sheetEl.querySelectorAll(".sheetclose, .pclose").length,
+    };
+    await unmount();
+
+    if (!wide) return out;
+
+    // 4. Scrim on Layer (ContourLayer): inner click and drag-out keep it open;
+    //    clean scrim click closes; dirty scrim click opens LeaveSheet instead of discarding.
+    let layerClosed = 0;
+    mount(html`<${ContourLayer} contour=${personal} catalog=${null} order=${null}
+        onClose=${() => { layerClosed += 1; }} onDone=${() => {}} onRemove=${() => {}} onForm=${() => {}} onJournal=${() => {}} />`);
+    await until(() => root.querySelector(".dkscrim") && root.querySelector(".pzrow"));
+    await quiet();
+    let scrim = root.querySelector(".dkscrim");
+    let modal = root.querySelector(".dkmodal");
+    modal.click();
+    await quiet();
+    const layerInnerStay = layerClosed === 0;
+    dragOut(modal.querySelector("h2"), scrim);
+    await quiet();
+    const layerDragStay = layerClosed === 0;
+    clickScrim(scrim);
+    await quiet();
+    const layerCleanClosed = layerClosed === 1;
+    await unmount();
+
+    // Dirty ContourLayer: edit Effort -> click scrim -> LeaveSheet asks, stays on Stay, closes on Discard.
+    let dirtyClosed = 0;
+    mount(html`<${ContourLayer} contour=${personal} catalog=${null} order=${null}
+        onClose=${() => { dirtyClosed += 1; }} onDone=${() => {}} onRemove=${() => {}} onForm=${() => {}} onJournal=${() => {}} />`);
+    await until(() => root.querySelector(".dkscrim") && root.querySelector(".pzrow"));
+    await quiet();
+    Array.from(root.querySelectorAll(".pzrow")).find((r) => text(r.querySelector(".pzname")) === "Effort")
+        .querySelectorAll(".pzstep")[0].click();
+    await until(() => root.querySelector(".pzbar"));
+    clickScrim(root.querySelector(".dkscrim"));
+    const leaveSheet = await until(() => document.querySelector(".sheet.on .pzleave"));
+    const dirtyAsk = text(leaveSheet?.querySelector("h3"));
+    const dirtyStayBeforeDiscard = dirtyClosed === 0;
+    let dirtyStillOpenAfterStay = false;
+    if (leaveSheet) {
+        document.querySelector(".sheet.on")?.previousElementSibling?.click();
+        await until(() => !document.querySelector(".sheet.on .pzleave"));
+        dirtyStillOpenAfterStay = dirtyClosed === 0 && Boolean(root.querySelector(".pzbar"));
+        clickScrim(root.querySelector(".dkscrim"));
+        const leaveAgain = await until(() => document.querySelector(".sheet.on .pzleave"));
+        button("Discard", leaveAgain || document)?.click();
+        await quiet();
+    }
+    out.layerScrim = {
+        innerStay: layerInnerStay,
+        dragStay: layerDragStay,
+        cleanClosed: layerCleanClosed,
+        dirtyAsk,
+        dirtyStayBeforeDiscard,
+        dirtyStillOpenAfterStay,
+        dirtyClosedOnDiscard: dirtyClosed === 1,
+    };
+    await unmount();
+
+    // 5. Scrim on JournalLayer (Layer without draft).
+    let journalClosed = 0;
+    mount(html`<${JournalLayer} onClose=${() => { journalClosed += 1; }} onDone=${() => {}} />`);
+    await until(() => root.querySelector(".dkscrim .dkmodal"));
+    await quiet();
+    clickScrim(root.querySelector(".dkscrim"));
+    await quiet();
+    out.journalScrimClosed = journalClosed === 1;
+    await unmount();
+
+    // 6. Scrim on MapSettings error/loading branch (desktop/settings.js:91).
+    failMap = true;
+    let mapNoteClosed = 0;
+    mount(html`<${MapSettings} shown="personal" last=${null} exec=${{ available: true, kinds: [] }} sessions=${[]}
+        onPick=${() => {}} onClose=${() => { mapNoteClosed += 1; }} />`);
+    await until(() => root.querySelector(".dkcolsnote .dkfail"));
+    await quiet();
+    scrim = root.querySelector(".dkscrim.dkcolscrim");
+    const noteBox = root.querySelector(".dkcolsnote");
+    noteBox.click();
+    dragOut(noteBox.querySelector(".dkfail"), scrim);
+    await quiet();
+    const mapNoteStayed = mapNoteClosed === 0;
+    clickScrim(scrim);
+    await quiet();
+    out.mapNoteScrim = { stayed: mapNoteStayed, closed: mapNoteClosed === 1 };
+    failMap = false;
+    await unmount();
+
+    // 7. Scrim on SettingsColumns (desktop/settings.js:186): clean + dirty + drag-out.
+    let colsClosed = 0;
+    mount(html`<${MapSettings} shown="personal" last=${{ contour: 3, group: 3, project: 11 }}
+        exec=${{ available: true, kinds: [] }} sessions=${[]}
+        onPick=${() => {}} onClose=${() => { colsClosed += 1; }} />`);
+    await until(() => root.querySelectorAll(".dkcols .dkcol .pzrow").length > 0);
+    await quiet();
+    scrim = root.querySelector(".dkscrim.dkcolscrim");
+    const colsBox = root.querySelector(".dkcols");
+    colsBox.click();
+    dragOut(colsBox.querySelector(".dktreeitem"), scrim);
+    await quiet();
+    const colsStayed = colsClosed === 0;
+    clickScrim(scrim);
+    await quiet();
+    const colsCleanClosed = colsClosed === 1;
+    await unmount();
+
+    // Dirty SettingsColumns: edit Effort in project column -> click scrim -> asks, does not lose edits.
+    let colsDirtyClosed = 0;
+    mount(html`<${MapSettings} shown="personal" last=${{ contour: 3, group: 3, project: 11 }}
+        exec=${{ available: true, kinds: [] }} sessions=${[]}
+        onPick=${() => {}} onClose=${() => { colsDirtyClosed += 1; }} />`);
+    await until(() => root.querySelectorAll(".dkcols .dkcol")[1]?.querySelector(".pzrow"));
+    await quiet();
+    const rightCol = root.querySelectorAll(".dkcols .dkcol")[1];
+    Array.from(rightCol.querySelectorAll(".pzrow")).find((r) => text(r.querySelector(".pzname")) === "Effort")
+        .querySelectorAll(".pzstep")[0].click();
+    await until(() => rightCol.querySelector(".pzbar"));
+    clickScrim(root.querySelector(".dkscrim.dkcolscrim"));
+    const colsAskSheet = await until(() => document.querySelector(".sheet.on .pzleave"));
+    const colsDirtyAsk = text(colsAskSheet?.querySelector("h3"));
+    const colsDirtyStayed = colsDirtyClosed === 0;
+    let colsKeptAfterStay = false;
+    if (colsAskSheet) {
+        button("Stay", colsAskSheet)?.click();
+        await until(() => !document.querySelector(".sheet.on .pzleave"));
+        colsKeptAfterStay = colsDirtyClosed === 0 && Boolean(rightCol.querySelector(".pzbar"));
+        clickScrim(root.querySelector(".dkscrim.dkcolscrim"));
+        const colsAskAgain = await until(() => document.querySelector(".sheet.on .pzleave"));
+        button("Discard", colsAskAgain || document)?.click();
+        await quiet();
+    }
+    out.colsScrim = {
+        stayed: colsStayed,
+        cleanClosed: colsCleanClosed,
+        dirtyAsk: colsDirtyAsk,
+        dirtyStayed: colsDirtyStayed,
+        keptAfterStay: colsKeptAfterStay,
+        dirtyClosedOnDiscard: colsDirtyClosed === 1,
+    };
+    await unmount();
+
+    // 8. Scrim on Settings modal (screens/settings.js): drag-out stays, scrim click closes.
+    let settingsClosed = 0;
+    mount(html`<${Settings} onClose=${() => { settingsClosed += 1; }} exec=${{ available: true, kinds: [] }} />`);
+    await until(() => root.querySelector(".dkscrim .dkmodal"));
+    await quiet();
+    scrim = root.querySelector(".dkscrim");
+    modal = root.querySelector(".dkmodal");
+    dragOut(modal.querySelector(".dkmodaltitle"), scrim);
+    await quiet();
+    const settingsDragStay = settingsClosed === 0;
+    clickScrim(scrim);
+    await quiet();
+    out.settingsScrim = { dragStay: settingsDragStay, closed: settingsClosed === 1 };
+    await unmount();
+
+    // 9. Scrim on FormLayer modal (screens/profiles/forms.js): drag-out stays, scrim click closes.
+    let formClosed = 0;
+    mount(html`<${EditLayer} form=${{ kind: "group", mode: "add", profile: personal }} profiles=${[personal]}
+        catalog=${null} disk=${null} accounts=${[]} order=${null}
+        onClose=${() => { formClosed += 1; }} onDone=${() => {}} onRemove=${() => {}} />`);
+    await until(() => root.querySelector(".dkscrim .dkmodal input"));
+    await quiet();
+    scrim = root.querySelector(".dkscrim");
+    modal = root.querySelector(".dkmodal");
+    dragOut(modal.querySelector("input"), scrim);
+    await quiet();
+    const formDragStay = formClosed === 0;
+    clickScrim(scrim);
+    await quiet();
+    out.formScrim = { dragStay: formDragStay, closed: formClosed === 1 };
+    await unmount();
+
+    return out;
+})();
+</script>

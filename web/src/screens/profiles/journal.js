@@ -47,7 +47,7 @@ export function Journal({ onClose, onDone }) {
     };
 
     return html`
-        <${BackHead} onBack=${onClose} label="back">
+        <${BackHead} back onBack=${onClose} label="back">
             <h2>Changes of the map</h2>
             <span class="where">the newest first</span>
         <//>
@@ -73,5 +73,5 @@ export function Journal({ onClose, onDone }) {
 }
 
 export function JournalLayer(props) {
-    return html`<${Layer} label="changes of the map"><${Journal} ...${props} /><//>`;
+    return html`<${Layer} label="changes of the map" onClose=${props.onClose}><${Journal} ...${props} /><//>`;
 }

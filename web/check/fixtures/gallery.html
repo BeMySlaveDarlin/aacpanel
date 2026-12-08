@@ -107,7 +107,7 @@ window.done = window.ready = (async () => {
     await openPhoto();
     await ready(() => text(document.querySelector(".pvhead")).includes("627 × 460"));
     const out = {
-        single: !document.querySelector(".pvnav, .pvcount") && !document.querySelector(".pv .pback"),
+        single: !document.querySelector(".pvnav, .pvcount") && !document.querySelector(".pv .pback, .pv .pclose"),
         title: text(document.querySelector(".pvhead h2")),
         dimensions: text(document.querySelector(".pvhead .chatsub")),
         save: document.querySelector(".pvget")?.getAttribute("download"),
@@ -163,7 +163,7 @@ window.done = window.ready = (async () => {
 
     document.querySelector('.mfile[data-path="/srv/proj/notes.txt"]').click();
     await ready(() => document.querySelector(".pvpanel .callpre")?.textContent.includes("Build notes"));
-    out.file = counter() === "1 / 2" && !document.querySelector(".pv .pback")
+    out.file = counter() === "1 / 2" && !document.querySelector(".pv .pback, .pv .pclose")
         && document.querySelector(".pv a[download]")?.getAttribute("href").includes("path=%2Fsrv%2Fproj%2Fnotes.txt");
     document.querySelector('.pvnav[aria-label="Next attachment"]').click();
     await ready(() => counter() === "2 / 2" && document.querySelector(".pvpic")?.naturalWidth > 0);

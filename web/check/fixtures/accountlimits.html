@@ -258,7 +258,7 @@ async function wide(out) {
     await press(chip("Claude · evirma-1"));
     out.chipReopened = await until(opened) || opened();
     await closeCard();
-    await press(document.querySelector(".dkpage .pback"));
+    await press(document.querySelector(".dkpage .pclose"));
     out.closed = !document.querySelector(".dkpage .acpage") && !document.querySelector(".dkright")
         && sectionOn().join(",") === "Sessions";
     await press(all(".dksections button").find((b) => b.getAttribute("aria-label") === "Containers"));
@@ -270,7 +270,7 @@ async function wide(out) {
         panel: Boolean(document.querySelector(".dkright")),
     };
     await closeCard();
-    await press(document.querySelector(".dkpage .pback"));
+    await press(document.querySelector(".dkpage .pclose"));
     out.fromAway.back = sectionOn();
     await press(all(".dksections button").find((b) => b.getAttribute("aria-label") === "Sessions"));
     await until(() => document.querySelector(".dkpickbtn"));

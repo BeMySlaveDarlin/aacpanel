@@ -132,13 +132,21 @@
     border-radius: var(--r-card) var(--r-card) 0 0;
 }
 
-.brief > .phead .pback {
+.brief > .phead .pback,
+.brief > .phead .pclose {
     background: var(--paper-2);
     box-shadow: inset 0 0 0 1px var(--paper-rule-2);
-    color: var(--paper-accent-ink);
+    color: var(--paper-ink-2);
 }
 
-.brief > .phead .pback:active { background: var(--paper-rule); }
+.brief > .phead .pback { color: var(--paper-accent-ink); }
+
+.brief > .phead .pback:active,
+.brief > .phead .pclose:active { background: var(--paper-rule); }
+
+@media (hover: hover) {
+    .brief > .phead .pclose:hover { color: var(--paper-ink); background: var(--paper-3); }
+}
 
 /* The title beside the arrow says which document is being left, and never grows
    the strip: a long one is cut. */

@@ -92,6 +92,11 @@
     gap: 0 .5rem;
     margin: .3rem 0 .4rem;
 }
+.phead.closable {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+}
+.phead.closable .pheadtools { min-width: 0; }
 
 .pback {
     grid-row: 1;
@@ -110,6 +115,25 @@
 }
 .pback:active { background: var(--glass-2); }
 .pback .chev { width: 16px; height: 16px; color: inherit; }
+
+/* The close button of a layer header keeps a finger-sized target on a phone,
+   matching the tools beside it in a conversation header. */
+.pclose {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-card);
+    background: var(--glass);
+    box-shadow: var(--hairline);
+    color: var(--ink-dim);
+    cursor: pointer;
+}
+.pclose:active { background: var(--glass-2); }
+.pclose svg { width: var(--i-md); height: var(--i-md); }
 
 .pheadbody {
     grid-row: 1;
@@ -175,11 +199,16 @@
 .where { font-size: var(--t-xs); color: var(--ink-faint); }
 
 @media (min-width: 1100px) {
-    .pback {
+    .pback, .pclose {
         background: none;
         box-shadow: none;
         color: var(--ink-faint);
     }
 
-    .pback:hover { color: var(--ink); background: var(--glass); }
+    .pclose {
+        width: 34px;
+        height: 34px;
+    }
+
+    .pback:hover, .pclose:hover { color: var(--ink); background: var(--glass); }
 }

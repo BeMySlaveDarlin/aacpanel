@@ -12,6 +12,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { html } from "../html.js";
+import { useScrimClose } from "../ui/back.js";
 import { Icon } from "../ui/icons.js";
 import { Sheet } from "../ui/sheet.js";
 import { plural } from "../format.js";
@@ -71,6 +72,7 @@ export function findIn(groups, query) {
 // it cannot, and on a map with no contour yet the way to the first one.
 export function MapSettings({ shown, last, exec, sessions, onPick, onClose }) {
     const map = useProfileMap();
+    const scrim = useScrimClose(onClose);
     const { profiles, error } = map;
     if (!error && profiles !== null && profiles.length === 0) {
         return html`<${EditLayer}
@@ -88,7 +90,7 @@ export function MapSettings({ shown, last, exec, sessions, onPick, onClose }) {
     const start = profiles ? startOf(profiles, last, shown) : null;
     if (error || !start) {
         return html`
-            <div class="dkscrim dkcolscrim">
+            <div class="dkscrim dkcolscrim" ...${scrim}>
                 <div class="dkcols dkcolsnote" role="dialog" aria-modal="true" aria-label="settings of the map">
                     <button class="dkclose dkcolsclose" type="button" aria-label="close" onClick=${onClose}>${Icon.close()}</button>
                     <p class=${`dkempty${error ? " dkfail" : ""}`}>${error || "loading the map…"}</p>
@@ -162,6 +164,15 @@ export function SettingsColumns({ map, start, sessions, exec, onPick, onClose })
     };
     const mark = (column) => (n) => setDirty((d) => (d[column] === n ? d : { ...d, [column]: n }));
 
+    // Closing the whole window asks about every page with changes on it.
+    const leaveAll = () => {
+        if (dirty.middle + dirty.right > 0) setAsking({ to: null, changes: dirty.middle + dirty.right });
+        else onClose();
+    };
+    const scrim = useScrimClose(() => {
+        if (!asking && !adding) leaveAll();
+    });
+
     if (!contour) return null;
 
     // A form the columns do not hold — adding something — opens over them.
@@ -169,11 +180,6 @@ export function SettingsColumns({ map, start, sessions, exec, onPick, onClose })
         if (f.mode === "edit" && f.kind === "group") go({ contour: contour.id, group: f.group.id });
         else if (f.mode === "edit" && f.kind === "project") go({ contour: contour.id, group: f.group.id, project: f.project.id });
         else setAdding(f);
-    };
-    // Closing the whole window asks about every page with changes on it.
-    const leaveAll = () => {
-        if (dirty.middle + dirty.right > 0) setAsking({ to: null, changes: dirty.middle + dirty.right });
-        else onClose();
     };
 
     const groupCount = (profiles || []).reduce((n, p) => n + (p.groups || []).length, 0);
@@ -183,7 +189,7 @@ export function SettingsColumns({ map, start, sessions, exec, onPick, onClose })
         .filter((t) => !searching || t.groups.length > 0);
 
     return html`
-        <div class="dkscrim dkcolscrim">
+        <div class="dkscrim dkcolscrim" ...${scrim}>
             <div class="dkcols" role="dialog" aria-modal="true" aria-label="settings of the map">
                 <button class="dkclose dkcolsclose" type="button" aria-label="close" onClick=${leaveAll}>${Icon.close()}</button>
                 <nav class="dkcoltree" aria-label="contours and groups">

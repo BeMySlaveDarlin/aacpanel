@@ -65,7 +65,7 @@ export function ProjectSettings({ project, contour, group, catalog, sessions, to
     const customCount = ownCount(draft, project, accountsOn);
 
     const head = html`
-        <${BackHead} onBack=${leave} label="back" tools=${tools}>
+        <${BackHead} back onBack=${leave} label="back" tools=${tools}>
             <h2>${title}</h2>
             <${HeaderSubline}
                 crumb=${crumb}
@@ -369,5 +369,5 @@ export function locate(profiles, id) {
 }
 
 export function ProjectLayer(props) {
-    return html`<${Layer} label=${props.project.name}><${ProjectSettings} ...${props} /><//>`;
+    return html`<${Layer} label=${props.project.name} onClose=${props.onClose}><${ProjectSettings} ...${props} /><//>`;
 }

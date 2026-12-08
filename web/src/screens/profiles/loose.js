@@ -59,7 +59,7 @@ export function LooseLayer({ profile, disk, profiles, onBack, onDone }) {
     };
 
     return html`
-        <${BackHead} onBack=${onBack} label="to the profile map">
+        <${BackHead} back onBack=${onBack} label="to the profile map">
             <h2>Not on the map</h2>
             <span class="where">${count} turned up by walking the disk: the contour comes from the prefix, the group is yours to pick</span>
         <//>

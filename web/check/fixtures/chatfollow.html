@@ -88,7 +88,7 @@ const show = (snap, want) => render(h(ToastHost, null, h(GateHost, null, html`<$
             const box = document.querySelector(".chatfeed");
             out.navigation.push({ name, scrollable: box.scrollHeight > box.clientHeight,
                 atEnd: box.scrollHeight - box.scrollTop - box.clientHeight <= 1 });
-            document.querySelector('button[aria-label="to sessions"]').click();
+            document.querySelector('.phead.talk .pclose[aria-label="close"]').click();
             await quiet();
         }
 

@@ -22,6 +22,7 @@ type talkOff struct {
 func TestThePhoneHeaderKeepsTheToolsBehindOneButton(t *testing.T) {
 	var got struct {
 		Files        bool     `json:"files"`
+		Close        bool     `json:"close"`
 		Back         bool     `json:"back"`
 		More         bool     `json:"more"`
 		Buttons      int      `json:"buttons"`
@@ -43,11 +44,11 @@ func TestThePhoneHeaderKeepsTheToolsBehindOneButton(t *testing.T) {
 	}
 	runFixture(t, "talkhead.html", &got)
 
-	if !got.More || !got.Back {
-		t.Fatalf("the header has no way back or no button for the tools: %+v", got)
+	if !got.More || !got.Close || got.Back {
+		t.Fatalf("the header has no close button, still shows a back chevron, or misses the tools button: %+v", got)
 	}
 	if got.OldTools != 0 || got.Buttons != 3 {
-		t.Errorf("the header carries %d old tools among %d buttons — expected Back, Files and More",
+		t.Errorf("the header carries %d old tools among %d buttons — expected Files, More and Close",
 			got.OldTools, got.Buttons)
 	}
 	if got.Running != 0 {

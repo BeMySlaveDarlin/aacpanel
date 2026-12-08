@@ -3,7 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
-import { BackHead, useBackClose } from "../../ui/back.js";
+import { BackHead, useBackClose, useScrimClose } from "../../ui/back.js";
 import { useWide } from "../../ui/wide.js";
 import { useAction } from "../../actions/gate.js";
 import { LaunchFields, clean, merged } from "./launch.js";
@@ -114,6 +114,7 @@ function NewContourDoor(props) {
 function FormLayer({ form, profiles, catalog, disk, onClose, onDone }) {
     useBackClose(true, onClose);
     const wide = useWide();
+    const scrim = useScrimClose(onClose);
     const [title, sub] = TITLES[`${form.kind}.${form.mode}`] || ["", ""];
 
     useEffect(() => {
@@ -132,13 +133,12 @@ function FormLayer({ form, profiles, catalog, disk, onClose, onDone }) {
 
     if (wide) {
         return html`
-            <div class="dkscrim" onClick=${onClose}>
+            <div class="dkscrim" ...${scrim}>
                 <div
                     class="dkmodal"
                     role="dialog"
                     aria-modal="true"
                     aria-label=${title}
-                    onClick=${(event) => event.stopPropagation()}
                 >
                     <div class="dkmodalhead">
                         <span class="dkmodaltitle">${title}</span>
@@ -154,7 +154,7 @@ function FormLayer({ form, profiles, catalog, disk, onClose, onDone }) {
     }
 
     return html`
-        <${BackHead} onBack=${onClose} label="to the profile map">
+        <${BackHead} back onBack=${onClose} label="to the profile map">
             <h2>${title}</h2>
             <span class="where">${sub}</span>
         <//>

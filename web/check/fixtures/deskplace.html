@@ -102,7 +102,7 @@ const press = async (label) => {
     } else tap(document.querySelector(`.deskshell [aria-label="${label}"]`));
 };
 const page = () => text(document.querySelector(".dkpage .phead h2"));
-const back = () => tap(document.querySelector(".dkpage .pback"));
+const back = () => tap(document.querySelector(".dkpage .pclose"));
 const talk = () => Boolean(document.querySelector(".dkchat"));
 const kept = () => JSON.parse(localStorage.getItem(KEY) || "null");
 // over stands on a section and opens the pages of the header on top of it,

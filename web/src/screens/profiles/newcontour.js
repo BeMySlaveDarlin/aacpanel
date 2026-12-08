@@ -40,7 +40,7 @@ export function NewContour({ profiles, accounts, onClose, onDone, onManual, onAc
     };
 
     return html`
-        <${BackHead} onBack=${onClose} label="back">
+        <${BackHead} back onBack=${onClose} label="back">
             <h2>New contour</h2>
             <span class="where">an account of this host the map has no contour for</span>
         <//>
@@ -72,5 +72,5 @@ export function NewContour({ profiles, accounts, onClose, onDone, onManual, onAc
 }
 
 export function NewContourLayer(props) {
-    return html`<${Layer} label="new contour"><${NewContour} ...${props} /><//>`;
+    return html`<${Layer} label="new contour" onClose=${props.onClose}><${NewContour} ...${props} /><//>`;
 }

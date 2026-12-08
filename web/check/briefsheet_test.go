@@ -52,18 +52,18 @@ func TestABriefOverAConversationIsNotDrawnAsADialog(t *testing.T) {
 	if !got.Win || !got.Doc {
 		t.Fatalf("the sheet is drawn as %v/%v (window/document) — the fixture is not testing what it says", got.Win, got.Doc)
 	}
-	if got.Exits != 1 {
-		t.Errorf("%d ways out of the document (%s) — a handle, a cross and an arrow stacked at its top read as none", got.Exits, got.ExitKinds)
+	if got.Exits != 1 || got.ExitKinds != "pclose" {
+		t.Errorf("%d ways out of the document (%s) — expected only the header close button", got.Exits, got.ExitKinds)
 	}
 }
 
-// On a phone the document has one way out: the arrow it draws itself.
+// On a phone the document has one way out: the close button it draws itself.
 func TestABriefOnAPhoneHasOneWayOut(t *testing.T) {
 	var got sheetShot
 	runFixture(t, "briefsheet.html", &got)
 
-	if got.Exits != 1 {
-		t.Errorf("%d ways out of the document on a phone — one is the arrow it draws itself", got.Exits)
+	if got.Exits != 1 || got.ExitKinds != "pclose" {
+		t.Errorf("%d ways out of the document on a phone (%s) — expected only the header close button", got.Exits, got.ExitKinds)
 	}
 }
 

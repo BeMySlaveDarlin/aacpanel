@@ -180,7 +180,7 @@ function CallView({ session, id, call, place, onBack, onFile, to }) {
     const took = tookText(state.at, state.resultAt);
 
     return html`
-        <${BackHead} onBack=${onBack} label="to the calls">
+        <${BackHead} back onBack=${onBack} label="to the calls">
             <div class="chatwho">
                 <h2>${call.name}</h2>
                 <div class="chatsub">

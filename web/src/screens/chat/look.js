@@ -96,7 +96,7 @@ function openURL(base, path) {
     return `${saveURL(base, path)}&inline=1`;
 }
 
-export function Look({ session, id, look, onBack, onClose, onFile }) {
+export function Look({ session, id, look, onBack, onClose, onFile, back = false }) {
     const toast = useToast();
     const [state, setState] = useState({ kind: "loading" });
     const [more, setMore] = useState({ busy: false, error: "" });
@@ -207,7 +207,7 @@ export function Look({ session, id, look, onBack, onClose, onFile }) {
     const next = onFile && index + 1 < group.length ? () => onFile(group[index + 1], group) : undefined;
     const content = html`
         ${onBack && !gallery
-            ? html`<${BackHead} onBack=${onBack} label="to the list" tools=${tools}>${who}<//>`
+            ? html`<${BackHead} back=${back} onBack=${onBack} label="to the list" tools=${tools}>${who}<//>`
             : html`<div class="sheethead">${who}${tools && html`<span class="sheettools">${tools}</span>`}</div>`}
 
         <div class="callbody" data-file=${file ? "" : undefined} onClick=${(event) => copy.fromClick(event, toast)}>

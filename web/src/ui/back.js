@@ -1,5 +1,5 @@
 // The phone back gesture closes the topmost open layer, not the application.
-import { useCallback, useLayoutEffect, useRef } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 
 import { html } from "../html.js";
 import { Icon } from "./icons.js";
@@ -127,16 +127,83 @@ export function useBackClose(open, onClose, hold) {
     return closer;
 }
 
-// BackHead renders the header of a layer page: the exit arrow and its title.
-// A kind names a header laid out its own way.
-export function BackHead({ onBack, label, foot, tools, children, kind = "" }) {
+// useScrimClose returns capture-phase pointer/mouse handlers and a click handler
+// for a scrim that wraps its dialog. Closing fires only when the press both
+// started and ended on the scrim itself, so dragging a text selection from
+// inside the dialog onto the scrim never dismisses it; a synthetic click with
+// no prior press still closes when dispatched on the scrim.
+export function useScrimClose(onClose) {
+    const inside = useRef(false);
+    const close = useRef(onClose);
+    close.current = onClose;
+    const releaseRef = useRef(null);
+
+    const detach = useCallback(() => {
+        if (!releaseRef.current) return;
+        const fn = releaseRef.current;
+        releaseRef.current = null;
+        window.removeEventListener("pointerup", fn, true);
+        window.removeEventListener("pointercancel", fn, true);
+        window.removeEventListener("mouseup", fn, true);
+    }, []);
+
+    useEffect(() => detach, [detach]);
+
+    const markDown = useCallback((event) => {
+        if (event.target === event.currentTarget) {
+            inside.current = false;
+            detach();
+            return;
+        }
+        inside.current = true;
+        detach();
+        const clear = () => {
+            detach();
+            setTimeout(() => { inside.current = false; }, 0);
+        };
+        releaseRef.current = clear;
+        window.addEventListener("pointerup", clear, true);
+        window.addEventListener("pointercancel", clear, true);
+        window.addEventListener("mouseup", clear, true);
+    }, [detach]);
+
+    const onClick = useCallback((event) => {
+        const startedInside = inside.current;
+        inside.current = false;
+        detach();
+        if (startedInside || event.target !== event.currentTarget) return;
+        close.current && close.current();
+    }, [detach]);
+
+    return { onPointerDownCapture: markDown, onMouseDownCapture: markDown, onClick };
+}
+
+// BackHead renders the header of a layer page: its title and its exit button.
+// Layer windows close with a cross on the right; profile screens and in-window
+// steps keep the back chevron on the left by passing back. A kind names a
+// header laid out its own way.
+export function BackHead({ onBack, label, foot, tools, children, kind = "", back = false }) {
+    if (back) {
+        return html`
+            <div class=${`phead${kind ? ` ${kind}` : ""}`}>
+                <button class="pback" type="button" onClick=${onBack} aria-label=${label || "back"}>
+                    <span class="chev back">${Icon.chevron()}</span>
+                </button>
+                <div class="pheadbody">${children}</div>
+                <div class="pheadtools">${tools}</div>
+                ${foot}
+            </div>
+        `;
+    }
     return html`
-        <div class=${`phead${kind ? ` ${kind}` : ""}`}>
-            <button class="pback" type="button" onClick=${onBack} aria-label=${label || "back"}>
-                <span class="chev back">${Icon.chevron()}</span>
-            </button>
+        <div class=${`phead closable${kind ? ` ${kind}` : ""}`}>
             <div class="pheadbody">${children}</div>
-            <div class="pheadtools">${tools}</div>
+            <div class="pheadtools">
+                ${tools}
+                <button class="pclose" type="button" onClick=${onBack} aria-label="close">
+                    ${Icon.close()}
+                </button>
+            </div>
             ${foot}
         </div>
     `;

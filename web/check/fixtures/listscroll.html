@@ -72,7 +72,7 @@ async function trip(snapshot, by) {
     const left = { scroller: scroller.className, scrollTop: Math.round(scroller.scrollTop), card: offset(card),
         toolbar: Boolean(document.querySelector(".pflimitrow")), tucked: Boolean(document.querySelector(".pflimits.tucked")) };
     card.click();
-    const back = () => document.querySelector('.pback[aria-label="to sessions"]');
+    const back = () => document.querySelector('.phead.talk .pclose[aria-label="close"]');
     const opened = await until(() => back() && !document.querySelector(".sc"));
     await frames(4);
     back().click();

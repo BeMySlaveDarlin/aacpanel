@@ -3,9 +3,11 @@
 // works here roster, declarative agent tabs
 // and unified 8-row agent settings card, Session life section, live draft
 // preview, unified Save bar, leave guard, modal frame and drag reorder list.
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { createContext } from "preact";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
+import { useScrimClose } from "../../ui/back.js";
 import { Icon } from "../../ui/icons.js";
 import { Sheet } from "../../ui/sheet.js";
 import { LaunchLine } from "../../ui/launchline.js";
@@ -1055,7 +1057,26 @@ export function useDraft(onClose, sheetOpen, onDirty) {
         document.addEventListener("keydown", onKey);
         return () => document.removeEventListener("keydown", onKey);
     }, [wide]);
+    useLayerClose(leave);
     return { draft, setDraft, leaving, setLeaving, leave, hold, topRef };
+}
+
+const LayerClose = createContext(null);
+
+// useLayerClose hands a page's leave handler to its modal frame so pressing the
+// scrim runs the same unsaved-changes check as back and Escape.
+function useLayerClose(onLeave) {
+    const target = useContext(LayerClose);
+    const latest = useRef(onLeave);
+    latest.current = onLeave;
+    useLayoutEffect(() => {
+        if (!target) return undefined;
+        const call = () => latest.current();
+        target.current = call;
+        return () => {
+            if (target.current === call) target.current = null;
+        };
+    }, [target]);
 }
 
 export function LeaveSheet({ open, changes, problem, busy, onStay, onDiscard, onSave }) {
@@ -1075,14 +1096,16 @@ export function LeaveSheet({ open, changes, problem, busy, onStay, onDiscard, on
 
 // Layer is a settings page as a layer: full screen on the phone, a dialog on
 // a wide screen.
-export function Layer({ label: name, children }) {
+export function Layer({ label: name, onClose, children }) {
     const wide = useWide();
-    if (!wide) return html`<div class="pzpage">${children}</div>`;
+    const closeRef = useRef(null);
+    const scrim = useScrimClose(() => (closeRef.current || onClose)?.());
+    const body = html`<${LayerClose.Provider} value=${closeRef}>${children}<//>`;
+    if (!wide) return html`<div class="pzpage">${body}</div>`;
     return html`
-        <div class="dkscrim">
-            <div class="dkmodal pzmodal" role="dialog" aria-modal="true" aria-label=${name}
-                 onClick=${(event) => event.stopPropagation()}>
-                <div class="dkmodalbody">${children}</div>
+        <div class="dkscrim" ...${scrim}>
+            <div class="dkmodal pzmodal" role="dialog" aria-modal="true" aria-label=${name}>
+                <div class="dkmodalbody">${body}</div>
             </div>
         </div>
     `;

@@ -2,7 +2,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { html } from "../html.js";
-import { BackHead, useBackClose } from "../ui/back.js";
+import { BackHead, useBackClose, useScrimClose } from "../ui/back.js";
 import { Icon } from "../ui/icons.js";
 import { Trouble } from "../ui/trouble.js";
 import { useToast } from "../ui/toasts.js";
@@ -34,6 +34,7 @@ function useSettings() {
 
 export function Settings({ onClose, exec }) {
     const wide = useWide();
+    const scrim = useScrimClose(onClose);
 
     useBackClose(wide, onClose);
 
@@ -50,13 +51,12 @@ export function Settings({ onClose, exec }) {
 
     if (wide) {
         return html`
-            <div class="dkscrim" onClick=${onClose}>
+            <div class="dkscrim" ...${scrim}>
                 <div
                     class="dkmodal dkmodalwide"
                     role="dialog"
                     aria-modal="true"
                     aria-label="settings"
-                    onClick=${(event) => event.stopPropagation()}
                 >
                     <div class="dkmodalhead">
                         <span class="dkmodaltitle">Settings</span>

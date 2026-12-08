@@ -276,7 +276,7 @@ window.done = (async () => {
     await until(() => !sheet());
 
     // The way back leads to the alerts.
-    root.querySelector(".phead .pback").click();
+    root.querySelector(".phead .pclose").click();
     out.back = Boolean(await until(() => root.querySelector(".nfdoor")));
     out.final = prefs;
 

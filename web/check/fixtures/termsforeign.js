@@ -37,7 +37,7 @@ export async function foreignTerms({ reset, asked, streams, until, pause, wide }
         all(".sheet.on .btn").find((b) => text(b) === "Cancel").click();
         await until(() => !document.querySelector(".sheet.on"));
     }
-    document.querySelector(wide ? ".dkterm .tback" : ".pback").click();
+    document.querySelector(wide ? ".dkterm .tback" : ".pclose").click();
     await until(() => card("logs"));
     const before = asked.length;
     card("logs").querySelector(".tcardx").click();

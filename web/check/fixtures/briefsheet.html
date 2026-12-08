@@ -91,10 +91,10 @@ window.done = (async () => {
     await until(() => document.querySelector("#root .bdecision-review"), "the document sheet");
     const sheet = document.querySelector(".sheet.doc");
     const out = {
-        // A document carries one way out — the arrow drawn inside it. The
-        // handle and the cross belong to a sheet a person glances into.
-        exits: sheet.querySelectorAll(":scope > .sheetclose, :scope > .grab, :scope > .sheetbody > .brief-decisions > .phead .pback").length,
-        exitKinds: Array.from(sheet.querySelectorAll(":scope > .sheetclose, :scope > .grab, :scope > .sheetbody > .brief-decisions > .phead .pback")).map((n) => n.className).join(" | "),
+        // A document carries one way out — the close button drawn inside it. The
+        // handle and the sheet's own cross belong to a sheet a person glances into.
+        exits: sheet.querySelectorAll(":scope > .sheetclose, :scope > .grab, :scope > .sheetbody > .brief-decisions > .phead :is(.pback, .pclose)").length,
+        exitKinds: Array.from(sheet.querySelectorAll(":scope > .sheetclose, :scope > .grab, :scope > .sheetbody > .brief-decisions > .phead :is(.pback, .pclose)")).map((n) => n.className).join(" | "),
         win: sheet.classList.contains("win"),
         doc: sheet.classList.contains("doc"),
         decisions: document.querySelectorAll(".brief-decisions .bdecision-segment").length,

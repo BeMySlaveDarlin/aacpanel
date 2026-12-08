@@ -235,7 +235,7 @@ window.done = (async () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     await frame();
     await frame();
-    document.querySelector(".dkpage .pback").click();
+    document.querySelector(".dkpage .pclose").click();
     await until(() => center().startsWith("conversation"));
     acts.closed = center();
     act("Tasks").click();
@@ -251,7 +251,7 @@ window.done = (async () => {
     act("Tasks").click();
     await until(() => center() === "tasks: Tasks · Acme" && boards.length);
     acts.other = { opened: center(), boards: boards.slice() };
-    document.querySelector(".dkpage .pback").click();
+    document.querySelector(".dkpage .pclose").click();
     await until(() => center().startsWith("conversation"));
     act("Profile").click();
     await until(() => heads()[0]);

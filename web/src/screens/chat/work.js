@@ -543,7 +543,7 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
         return html`<${FlowRun} flow=${pick.flow} onBack=${() => setPick(null)} />`;
     }
     if (pick) {
-        return html`<${Look} session=${session} id=${id} look=${pick}
+        return html`<${Look} session=${session} id=${id} look=${pick} back
                              onBack=${() => setPick(null)} />`;
     }
 
