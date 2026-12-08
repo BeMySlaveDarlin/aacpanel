@@ -183,26 +183,21 @@ export function useScrimClose(onClose) {
 // steps keep the back chevron on the left by passing back. A kind names a
 // header laid out its own way.
 export function BackHead({ onBack, label, foot, tools, children, kind = "", back = false }) {
-    if (back) {
-        return html`
-            <div class=${`phead${kind ? ` ${kind}` : ""}`}>
+    return html`
+        <div class=${`phead${back ? "" : " closable"}${kind ? ` ${kind}` : ""}`}>
+            ${back && html`
                 <button class="pback" type="button" onClick=${onBack} aria-label=${label || "back"}>
                     <span class="chev back">${Icon.chevron()}</span>
                 </button>
-                <div class="pheadbody">${children}</div>
-                <div class="pheadtools">${tools}</div>
-                ${foot}
-            </div>
-        `;
-    }
-    return html`
-        <div class=${`phead closable${kind ? ` ${kind}` : ""}`}>
+            `}
             <div class="pheadbody">${children}</div>
             <div class="pheadtools">
                 ${tools}
-                <button class="pclose" type="button" onClick=${onBack} aria-label="close">
-                    ${Icon.close()}
-                </button>
+                ${!back && html`
+                    <button class="pclose" type="button" onClick=${onBack} aria-label="close">
+                        ${Icon.close()}
+                    </button>
+                `}
             </div>
             ${foot}
         </div>
