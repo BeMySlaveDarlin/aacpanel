@@ -592,7 +592,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
         ? html`<${Ask} key=${currentKey} ask=${ask} name=${name} exec=${exec} stream=${parts.askStream} codex=${isCodex(live)}
             onAnswered=${nativeAnswered} />`
         : current.kind === "permit"
-        ? html`<${Permit} name=${name} exec=${exec} waitingFor=${live.waitingFor} codex=${isCodex(live)} onAnswered=${() => mark(answered(live, ""))} />`
+        ? html`<${Permit} name=${name} exec=${exec} waitingFor=${live.waitingFor} codex=${isCodex(live)}
+            screen=${live.transport === "tmux"} onAnswered=${() => mark(answered(live, ""))} />`
         : current.kind === "request"
         ? html`<div onClick=${(event) => codecopy.fromClick(event, toast)}><${RequestCard} key=${currentKey} item=${current} record=${acts[current.id]}
             error=${actError} onAnswer=${onRequestAnswer} unavailable=${requestUnavailable} onRun=${lent.onRun} /></div>`

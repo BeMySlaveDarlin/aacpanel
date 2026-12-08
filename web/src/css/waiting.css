@@ -67,6 +67,7 @@
 /* The form of the act stands in the feed as its last message: the feed above
    scrolls as ever, and the field and its strips under it stay whole. */
 .actform { min-width: 0; margin: .6rem 0; padding: .75rem .85rem .8rem; border-radius: var(--r-card); background: var(--glass); box-shadow: var(--hairline); }
+.actform:empty { display: none; }
 .actform .sent, .actform .cmdsheet { margin: 0; padding: 0; background: none; box-shadow: none; border: 0; }
 .actform .senthead, .actform .sentico, .actform .sentlabel { color: var(--ink-dim); }
 /* The foot of a form is one row: a quiet note at the left, the other answer

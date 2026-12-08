@@ -21,8 +21,9 @@ const CODEX_TITLES = new Map([
 ]);
 
 // Permit renders the permission the session is asking for. Codex says the
-// session is codex's: its requests have titles of their own.
-export function Permit({ name, exec, waitingFor, codex, onAnswered }) {
+// session is codex's: its requests have titles of their own. Screen says the
+// session runs in a terminal, where a dialog the panel does not know can stand.
+export function Permit({ name, exec, waitingFor, codex, screen = true, onAnswered }) {
     const [state, setState] = useState({ state: "load" });
     const [sending, setSending] = useState(0);
     const [fail, setFail] = useState("");
@@ -96,6 +97,12 @@ export function Permit({ name, exec, waitingFor, codex, onAnswered }) {
             </div>
         `;
     }
+
+    // A session on the stream, in a codex daemon or in an agy holder has no
+    // screen: when its executor knows of no request, nothing is being asked,
+    // and the waiting the snapshot still shows is one an answer has already
+    // met. Sending the person to a terminal it does not have is a lie.
+    if (state.state === "none" && !state.escaped && !screen) return null;
 
     if (!perm) {
         const canStop = knows(exec, "session.stop");

@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<div id="stream"></div>
+<div id="tmux"></div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<script type="module">
+// The permission card over a session whose executor knows of no request: the
+// snapshot still says it waits, the answer has already gone. A session on the
+// stream has no screen to hold a dialog the panel cannot read; one in tmux has.
+import { h, render } from "preact";
+import { Permit } from "/src/screens/chat/permit.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted } from "/check/fixtures/quiet.js";
+
+const asked = [];
+window.fetch = counted(async (url) => {
+    const u = String(url);
+    if (u.startsWith("/api/session/permission")) {
+        asked.push(new URL(u, location.href).searchParams.get("name"));
+        return new Response(JSON.stringify({ state: "none" }),
+            { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("", { status: 404 });
+});
+
+const exec = { available: true, kinds: ["session.permit", "session.stop"] };
+const host = (id, props) => render(
+    h(ToastHost, null, h(GateHost, null, h(Permit, { exec, waitingFor: "input needed", ...props }))),
+    document.getElementById(id));
+host("stream", { name: "feed", screen: false });
+host("tmux", { name: "console", screen: true });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const settled = (id) => {
+    const card = document.querySelector(`#${id} .permit`);
+    return !card || !card.textContent.includes("looking at what the session is asking");
+};
+
+window.done = (async () => {
+    for (let i = 0; i < 100 && !(asked.length === 2 && settled("stream") && settled("tmux")); i++) await sleep(20);
+    const text = (id) => (document.querySelector(`#${id} .permit`) || {}).textContent || "";
+    return {
+        asked: asked.slice().sort(),
+        stream: text("stream"),
+        tmux: text("tmux"),
+    };
+})();
+</script>
