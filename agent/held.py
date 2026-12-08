@@ -492,6 +492,8 @@ def queue(sid):
         messages = data.get("queued")
         if not isinstance(messages, list):
             return None
+        if data.get("agent") == "agy":
+            messages = agy_words(sid, messages)
         return {"messages": messages, "withdrawn": withdrawn(sid)}
     home = codex_home_name(data.get("contour"), data.get("codexHome"))
     if home is None:
@@ -516,6 +518,29 @@ def queue(sid):
         messages.append({"messageId": row.get("id") or "", "text": text,
                          "since": row.get("since") or "", "images": images})
     return {"messages": messages, "withdrawn": []}
+
+
+def agy_words(sid, messages):
+    """Gives each message of an agy holder's queue its words from the holder's queue file.
+
+    agy writes nothing of a message into its transcript until a turn takes
+    it, and the state file names it by fingerprint alone. Only messages the
+    state file still queues take words: a file left by a holder that died
+    speaks for no queue.
+    """
+    path = os.path.join(stream_dir(), "agy-outbox", sid + ".json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            outbox = json.load(f)
+    except (OSError, ValueError):
+        return messages
+    rows = outbox.get("queue") if isinstance(outbox, dict) else None
+    words = {row.get("id"): row.get("text") for row in rows or [] if isinstance(row, dict)}
+    out = []
+    for message in messages:
+        text = words.get(message.get("messageId")) if isinstance(message, dict) else None
+        out.append({**message, "text": text} if isinstance(text, str) else message)
+    return out
 
 
 def codex_home_name(contour, home):

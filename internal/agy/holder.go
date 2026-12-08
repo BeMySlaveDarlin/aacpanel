@@ -69,6 +69,9 @@ type Holder struct {
 	saveMu    sync.Mutex
 	statePath string
 	finished  bool
+	// outbox is the queue file last written and its body, so an update that
+	// leaves the queue as it was writes nothing.
+	outbox, outboxBody string
 
 	stderr *tail
 	log    *os.File
@@ -1635,6 +1638,55 @@ func (h *Holder) writeSummaryLocked() {
 	if os.WriteFile(tmp, body, 0o600) == nil {
 		_ = os.Rename(tmp, h.statePath)
 	}
+	h.writeOutboxLocked(s.Queue)
+}
+
+// outboxPath keeps the words of the queue of the conversation a state file
+// belongs to. The state file names a queued message by its fingerprint alone,
+// and agy writes nothing of a message into the transcript until a turn takes
+// it: without this file a queued message is drawn only on the screen that sent
+// it, and goes from there with the first redraw that drops what that screen
+// kept. The file is the owner's alone, as the outbox of a codex thread is.
+func outboxPath(statePath string) string {
+	return filepath.Join(filepath.Dir(statePath), "agy-outbox", filepath.Base(statePath))
+}
+
+type outboxRow struct {
+	ID    string    `json:"id"`
+	Text  string    `json:"text"`
+	Since time.Time `json:"since"`
+}
+
+// writeOutboxLocked keeps the queue file in step with the queue: written when
+// the queue changes, gone when it empties. Called with saveMu held.
+func (h *Holder) writeOutboxLocked(queue []Queued) {
+	path := outboxPath(h.statePath)
+	if h.outbox != "" && h.outbox != path {
+		_ = os.Remove(h.outbox)
+		h.outbox, h.outboxBody = "", ""
+	}
+	if len(queue) == 0 {
+		if h.outbox != "" {
+			_ = os.Remove(h.outbox)
+			h.outbox, h.outboxBody = "", ""
+		}
+		return
+	}
+	rows := make([]outboxRow, 0, len(queue))
+	for _, q := range queue {
+		rows = append(rows, outboxRow{ID: q.UUID, Text: q.Text, Since: q.Since})
+	}
+	body, err := json.Marshal(map[string][]outboxRow{"queue": rows})
+	if err != nil || (h.outbox == path && h.outboxBody == string(body)) {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, body, 0o600) == nil && os.Rename(tmp, path) == nil {
+		h.outbox, h.outboxBody = path, string(body)
+	}
 }
 
 func (h *Holder) shutdown(exit <-chan error) {
@@ -1703,6 +1755,10 @@ func (h *Holder) cleanup() {
 	h.saveMu.Lock()
 	h.finished = true
 	statePath := h.statePath
+	if h.outbox != "" {
+		_ = os.Remove(h.outbox)
+		h.outbox, h.outboxBody = "", ""
+	}
 	h.saveMu.Unlock()
 	h.mu.Lock()
 	ln := h.ln

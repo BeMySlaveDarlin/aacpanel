@@ -103,6 +103,19 @@ class InputQueue(Runtime):
         self.hold(SID, 4321, queue=1)
         self.assertIsNone(held.queue(SID))
 
+    def test_an_agy_queue_takes_its_words_from_the_holder_queue_file(self):
+        waiting = {"messageId": "m-1", "fingerprint": held.fingerprint("after lunch"), "since": "2026-12-09T04:16:52Z"}
+        self.hold(SID, 4321, agent="agy", queued=[waiting])
+        self.assertNotIn("text", held.queue(SID)["messages"][0], "without the queue file there are no words to give")
+        os.makedirs(os.path.join(held.stream_dir(), "agy-outbox"))
+        with open(os.path.join(held.stream_dir(), "agy-outbox", SID + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"queue": [{"id": "m-1", "text": "after lunch", "since": waiting["since"]},
+                                 {"id": "m-gone", "text": "taken long ago", "since": waiting["since"]}]}, f)
+        self.assertEqual(held.queue(SID)["messages"], [{**waiting, "text": "after lunch"}],
+                         "words go only to what the state file still queues")
+        self.hold(SID, 4321, queued=[waiting])
+        self.assertNotIn("text", held.queue(SID)["messages"][0], "a claude's words come from its transcript")
+
 
 class LiveStream(Runtime):
     """A real process whose command line says -p, the way claude on the stream does."""

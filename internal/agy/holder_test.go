@@ -1051,10 +1051,22 @@ func TestHolderQueueUnqueueCancelAndLetter(t *testing.T) {
 	if err := json.Unmarshal(rawSum, &sum); err != nil || sum.Queue != 2 || len(sum.Queued) != 2 {
 		t.Fatalf("summary queue = %+v (err=%v)", sum, err)
 	}
+	// The words of the queue are kept beside it, for every screen to draw,
+	// and the letter of the panel is not among them.
+	outbox := outboxPath(stream.StatePath(rig.sid))
+	if got := outboxWords(t, outbox); !slices.Equal(got, []string{q1.UUID + " drop me please", q2.UUID + " deliver_after_cancel"}) {
+		t.Fatalf("outbox = %q, want both queued messages by id", got)
+	}
+	if info, err := os.Stat(outbox); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("outbox mode = %v (err=%v), want the owner's alone", info, err)
+	}
 
 	// Unqueue first message before cancel.
 	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpUnqueue, UUID: q1.UUID}); err != nil || !rep.OK {
 		t.Fatalf("unqueue: %+v %v", rep, err)
+	}
+	if got := outboxWords(t, outbox); !slices.Equal(got, []string{q2.UUID + " deliver_after_cancel"}) {
+		t.Fatalf("outbox after unqueue = %q, want the second message alone", got)
 	}
 
 	// Cancel slow turn -> queued q2 and panel letter should drain cleanly.
@@ -1083,6 +1095,29 @@ func TestHolderQueueUnqueueCancelAndLetter(t *testing.T) {
 	if !strings.Contains(log, "deliver_after_cancel") || !strings.Contains(log, "panel_letter_body") {
 		t.Errorf("remaining queue or letter did not drain after cancel:\n%s", log)
 	}
+	if _, err := os.Stat(outbox); !os.IsNotExist(err) {
+		t.Errorf("outbox of an empty queue is still there (err=%v)", err)
+	}
+}
+
+// outboxWords reads the queue file as "id words" lines, in its order.
+func outboxWords(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("outbox: %v", err)
+	}
+	var box struct {
+		Queue []outboxRow `json:"queue"`
+	}
+	if err := json.Unmarshal(raw, &box); err != nil {
+		t.Fatalf("outbox %s: %v", raw, err)
+	}
+	out := []string{}
+	for _, row := range box.Queue {
+		out = append(out, row.ID+" "+row.Text)
+	}
+	return out
 }
 
 func TestHolderLiveConfigModelEffortModeAndOrchestrator(t *testing.T) {
