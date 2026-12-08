@@ -17,7 +17,7 @@ import { key as pageKey, merge } from "../../data/artifacts.js";
 import { markOpened, unopened } from "../../data/opened.js";
 import { NowBar, nowOf, WaitBar } from "./now.js";
 import { ChecklistLine, checklistOf } from "./checklist.js";
-import { agentKey as whoKey, agentName, isCodex } from "../../agent.js";
+import { agentKey as whoKey, agentName, isAgy, isCodex } from "../../agent.js";
 
 // WorkStatus renders what is happening to the session right now: the call
 // going out and for how long, or the thinking between calls. A compaction is
@@ -317,11 +317,13 @@ const AGENT_FADE_MS = 90 * 60 * 1000;
 // How an agent sent to the background ended, in words.
 const AGENT_ENDS = { completed: "finished", failed: "failed", stopped: "stopped", killed: "gone with the process" };
 
-// agentPhase is where an agent stands: at work; reported — a teammate that
-// wrote, and may still be alive; or over, the way the task of an agent sent to
-// the background ended. The counter, the list and the rows all ask it.
+// agentPhase is where an agent stands: at work; session — a live session_open
+// child that is waiting or idle; reported — a teammate that wrote, and may
+// still be alive; or over, the way the task of an agent sent to the background
+// ended. The counter, the list and the rows all ask it.
 function agentPhase(agent) {
     if (agent.status === "active") return "live";
+    if (agent.kind === "session") return "session";
     if (agent.status === "reported") return "reported";
     return "over";
 }
@@ -331,6 +333,7 @@ function splitAgents(agents, now = Date.now()) {
     const said = [];
     const faded = [];
     const reported = [];
+    const open = [];
     const over = [];
     for (const agent of agents) {
         const phase = agentPhase(agent);
@@ -338,20 +341,32 @@ function splitAgents(agents, now = Date.now()) {
             live.push(agent);
             continue;
         }
+        if (phase === "session") {
+            open.push(agent);
+            said.push(agent);
+            continue;
+        }
         (phase === "reported" ? reported : over).push(agent);
         const at = Date.parse(agent.doneAt || agent.last || agent.reportedAt || "");
         if (Number.isNaN(at) || now - at < AGENT_FADE_MS) said.push(agent);
         else faded.push(agent);
     }
-    return { live, said, faded, reported, over };
+    return { live, said, faded, reported, open, over };
 }
 
 // agentState is the line under the name of an agent: how long it has been at
-// work, how it ended, or how long a reported one has been silent.
+// work, how a live child session stands, how it ended, or how long a reported
+// one has been silent.
 function agentState(agent, stop) {
     if (stop && stop.done) return "stopped from the panel";
     const phase = agentPhase(agent);
     if (phase === "live") return `working for ${since(agent.at)}`;
+    if (phase === "session") {
+        if (agent.status === "waiting") {
+            return agent.at ? `waiting for ${since(agent.at)}` : "waiting";
+        }
+        return agent.last ? `idle · last reply ${since(agent.last)} ago` : "idle";
+    }
     if (phase === "over") {
         const word = AGENT_ENDS[agent.status] || agent.status;
         if (!agent.doneAt) return word;
@@ -363,8 +378,9 @@ function agentState(agent, stop) {
 }
 
 function openAgent(agent, onAgent, setPick) {
-    if (agent.id && onAgent) {
-        onAgent({ id: agent.id, name: agent.name, kind: agent.kind, agent: agent.agent, text: agent.text,
+    if ((agent.id || (agent.kind === "session" && agent.session)) && onAgent) {
+        onAgent({ id: agent.id, name: agent.name, kind: agent.kind, agent: agent.agent,
+                  session: agent.session, text: agent.text,
                   model: agent.model, color: agent.color, tokens: agent.tokens,
                   limit: agent.limit, limitKnown: agent.limitKnown });
         return;
@@ -450,7 +466,7 @@ function sentState(file) {
 // the artifacts. A sent file the reader does not open — a secret, say — is
 // drawn as a row, not a button: a tap would end in a refusal, so the row
 // says so instead.
-export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs, onPage, onBrief }) {
+export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs, onPage, onBrief, agy = false }) {
     const [pick, setPick] = useState(null);
     const run = useAction();
     const [busy, setBusy] = useState("");
@@ -481,10 +497,11 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
     // An agent sent off to work is a background task to claude: the stream
     // stops it by its id, tmux by its line on the screen of background
     // work. An agent a codex thread started is stopped in its own thread, by
-    // its id, while it runs a turn. A run of codex exec has no stop here: it
-    // is no task of claude's, and no daemon the panel reaches holds its
-    // thread.
-    const agentStopper = (agent) => (isCodex(agent) && agent.kind !== "subagent" ? null : isCodex(agent) ? {
+    // its id, while it runs a turn. A run of codex exec, a native Gemini
+    // subagent (ACP exposes no subagent stop) and a live session_open child
+    // (managed on its own screen) have no stop button here.
+    const agentStopper = (agent) => (agent.kind === "session" || isAgy(agent)
+        || (isCodex(agent) && agent.kind !== "subagent") ? null : isCodex(agent) ? {
         ready: knows(exec, "agent.stop") && agentPhase(agent) === "live",
         why: knows(exec, "agent.stop") ? "the agent runs no turn, there is nothing to stop" : whyNot(exec, "agent.stop"),
         busy: busy === agentKey(agent),
@@ -533,7 +550,7 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
     const { observers, alarms } = heldOf(work);
     const agents = (work && work.agents) || [];
     const flows = (work && work.workflows) || [];
-    const { live, said, faded, reported, over } = splitAgents(agents);
+    const { live, said, faded, reported, open, over } = splitAgents(agents);
     const [showFaded, setShowFaded] = useState(false);
 
     // A run is read out of what the list already holds: everything the panel
@@ -565,6 +582,7 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
             ].filter(Boolean).join(", ") || "empty"
             : [
                 live.length > 0 && `${live.length} working`,
+                open.length > 0 && `${open.length} open`,
                 reported.length > 0 && `${reported.length} reported`,
                 over.length > 0 && `${over.length} over`,
             ].filter(Boolean).join(", ") || "empty";
@@ -610,12 +628,14 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
                             </span>`}
                             <span class="crgo">${Icon.chevron()}</span>
                         </button>
-                        <${StopButton} ready=${canStopTask(exec, task)}
-                                       why=${whyStopTask(exec, task)}
-                                       busy=${busy === task.id}
-                                       done=${stoppedWork.has(workKey(session, task.id))}
-                                       label=${`stop: ${task.text}`}
-                                       onStop=${() => stopTask(task)} />
+                        ${!agy && html`
+                            <${StopButton} ready=${canStopTask(exec, task)}
+                                           why=${whyStopTask(exec, task)}
+                                           busy=${busy === task.id}
+                                           done=${stoppedWork.has(workKey(session, task.id))}
+                                           label=${`stop: ${task.text}`}
+                                           onStop=${() => stopTask(task)} />
+                        `}
                     </div>
                 `))}
             ${kind === "tasks" && observers.map((o) => html`
@@ -631,7 +651,7 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
                              onOpen=${() => openAgent(agent, onAgent, setPick)} />
             `)}
             ${kind === "agents" && said.map((agent) => html`
-                <${AgentRow} key=${`said-${agentKey(agent)}`} agent=${agent} reported=${true}
+                <${AgentRow} key=${`said-${agentKey(agent)}`} agent=${agent} reported=${agent.kind !== "session"}
                              stop=${agentStopper(agent)}
                              onOpen=${() => openAgent(agent, onAgent, setPick)} />
             `)}
@@ -695,7 +715,9 @@ function AgentRow({ agent, reported, stop, onOpen }) {
             <span class="wcol">
                 <span class="wname">
                     ${agent.name}
-                    ${isCodex(agent) && html`<span class="agentword" data-agent=${whoKey(agent)}>${agentName(agent)}</span>`}
+                    ${(isCodex(agent) || isAgy(agent) || agent.kind === "session")
+                        && html`<span class="agentword" data-agent=${whoKey(agent)}>${agentName(agent)}</span>`}
+                    ${agent.kind === "session" && html`<span class="wkind">session</span>`}
                     ${agent.model && html`<span class="wmodel">${agent.model}</span>`}
                 </span>
                 ${agent.text && html`<span class="wsub">${agent.text}</span>`}
@@ -810,7 +832,8 @@ export function liveWork(work) {
     const { live } = splitAgents((work && work.agents) || []);
     return {
         tasks: running((work && work.tasks) || []),
-        agents: live,
+        // session_open children run in their own processes and outlive a parent switch or restart.
+        agents: live.filter((a) => a.kind !== "session"),
         flows: ((work && work.workflows) || []).filter((f) => f.status === "running"),
     };
 }

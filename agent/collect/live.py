@@ -11,6 +11,7 @@ import ctx
 import held
 import notes
 import observers
+import opened
 import projects
 import roles
 import pins
@@ -519,6 +520,7 @@ def _collect_sessions():
         checkout = projects.checkout_of(s.get("cwd") or "")
         if checkout:
             s["checkout"] = checkout
+    opened.set_live(data.get("sessions", []))
     alive = {s.get("sessionId") for s in data.get("sessions", []) if s.get("sessionId")}
     asked.BOOK.sweep(alive, holding)
     notes.BOARD.sweep(alive)

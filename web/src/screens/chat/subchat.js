@@ -33,11 +33,11 @@ function subFeedId(session, agentId) {
 }
 
 // agentFeedId returns the address of the feed of an agent the conversation
-// started. A run of codex exec is a thread of its own, and its feed is that
-// thread's, by its id; the feed of any other agent lies beside the
-// conversation's.
+// started. Both codex threads and agy native subagents have their own
+// conversation transcript addressed by agent.id; claude subagent feeds lie
+// beside the parent conversation under <session>:<agentId>.
 export function agentFeedId(session, agent) {
-    if (isCodex(agent)) return agent.id || "";
+    if (isCodex(agent) || isAgy(agent)) return agent.id || "";
     return subFeedId(session, agent.id);
 }
 

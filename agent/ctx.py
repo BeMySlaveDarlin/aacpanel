@@ -7,6 +7,7 @@ import os
 import re
 
 import agy_archive
+import agy_state
 import archive
 import claude_bg
 import chat
@@ -21,6 +22,7 @@ from chat import agy as agy_chat, codex
 from sesstate import ordered_agents
 from sesstate.background import ACTIVE
 from sesstate.limits import MAX_ITEMS
+from sesstate.wake import ALARMS
 
 SESSION_MODELS = os.environ.get("AACP_SESSION_MODELS")
 
@@ -1282,10 +1284,42 @@ def agy_row(data, waits=None):
             row["permission"] = {"tool": agy_chat.permission_label(asked[0]), "head": ""}
     else:
         row["status"] = "busy" if data.get("busy") is True else "idle"
+    born = started_at(pid) if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
+    return _with_agy_work(row, path, born, waits)
+
+
+def _with_agy_work(row, path, born, waits=None):
+    """Counts live agy background commands, alarms and native subagents into row['work']."""
+    busy = agy_state.SHARED.of(path, born=born) if path else None
+    live_tasks = [t for t in (busy or {}).get("tasks", []) if not t.get("done")]
+    tasks = len(live_tasks)
+    agents = sum(1 for a in (busy or {}).get("agents", []) if a.get("status") == ACTIVE)
+    wakes = sum(1 for t in live_tasks if t.get("kind") in ALARMS)
     counts = {k: v for k, v in (waits or {}).items() if k in ("observers", "alarms") and v}
-    if counts:
-        row["work"] = {"tasks": 0, "agents": 0, **counts}
+    if tasks or agents or counts:
+        work = {"tasks": tasks, "agents": agents, **counts}
+        if wakes:
+            work["wakes"] = wakes
+        row["work"] = work
     return row
+
+
+def agy_born(sid):
+    """Returns when the live agy process holding conversation sid started, in epoch seconds, or None."""
+    if not sid:
+        return None
+    data = held.summary(sid)
+    if isinstance(data, dict) and data.get("agent") == AGY:
+        pid = data.get("pid")
+        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+            return started_at(pid)
+    proc = agy_tmux_by_session(sid)
+    if proc:
+        return proc.get("born")
+    for proc in agy_processes():
+        if proc["sessionId"] == sid:
+            return proc.get("born")
+    return None
 
 
 def _agy_flag(args, *flags):
@@ -1438,10 +1472,7 @@ def agy_tmux_row(proc, waits=None):
         row["waitingFor"] = "input needed"
     else:
         row["status"] = "busy" if found["busy"] else "idle"
-    counts = {k: v for k, v in (waits or {}).items() if k in ("observers", "alarms") and v}
-    if counts:
-        row["work"] = {"tasks": 0, "agents": 0, **counts}
-    return row
+    return _with_agy_work(row, transcript, proc.get("born"), waits)
 
 
 def agy_sessions(held_by=None):
@@ -1596,10 +1627,21 @@ def agy_processes():
 
 
 def live_agy_transcript(sid, contour=None):
-    """Returns the transcript_full.jsonl of a live tmux or external agy process, empty for none."""
-    for proc in agy_tmux_processes() + agy_processes():
+    """Returns the transcript_full.jsonl of a live agy session or its subagent in a custom home."""
+    procs = agy_tmux_processes() + agy_processes()
+    for proc in procs:
         if proc["sessionId"] == sid and (not contour or proc["contour"] == contour):
             return proc["transcript"]
+    seen_homes = set()
+    homes = [(d.get("contour") or "", d.get("agyHome") or "") for d in held.agy_sessions()]
+    homes += [(p.get("contour") or "", p.get("home") or "") for p in procs]
+    for c, home in homes:
+        if not home or home in seen_homes or (contour and c != contour):
+            continue
+        seen_homes.add(home)
+        cand = agy_chat.transcript_of(home, sid)
+        if os.path.isfile(cand):
+            return cand
     return ""
 
 
@@ -1644,7 +1686,7 @@ def agy_own_row(proc, owners=None):
     config_dir = _account(proc["contour"], proc["home"])
     if config_dir:
         row["configDir"] = config_dir
-    return row
+    return _with_agy_work(row, proc["transcript"], proc.get("born"))
 
 
 def agy_own_rows(procs, owners=None):

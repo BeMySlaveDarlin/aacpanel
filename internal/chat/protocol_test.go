@@ -288,7 +288,15 @@ func TestStateReplyKeepsEveryField(t *testing.T) {
 			              "status": "completed", "doneAt": "2026-08-25T10:12:00Z",
 			              "model": "claude-sonnet-5", "last": "2026-08-25T10:12:00Z",
 			              "id": "adf5ce617c6afff7a", "kind": "background",
-			              "tokens": 51030, "limit": 200000, "limitKnown": true}],
+			              "tokens": 51030, "limit": 200000, "limitKnown": true},
+			             {"name": "Backend Auditor", "text": "research", "at": "2026-08-25T10:03:00Z",
+			              "status": "active", "agent": "agy", "kind": "subagent",
+			              "id": "690a6e3a-8226-48c2-92a3-2ea5df6f460d",
+			              "model": "gemini-4-neon", "tokens": 84200, "limit": 1048576, "limitKnown": true},
+			             {"name": "gem-worker", "text": "UI patch", "at": "2026-08-25T10:04:00Z",
+			              "status": "idle", "agent": "claude", "kind": "session", "session": "gem-worker",
+			              "id": "9c772bb2-7efc-49a3-914c-2a76a6982483",
+			              "model": "claude-sonnet-5", "last": "2026-08-25T10:09:00Z"}],
 			"workflows": [{"id": "wf_0c96efa8d5b", "task": "wthbimhp4", "name": "review-changes",
 			               "text": "Review the diff across dimensions", "at": "2026-08-25T10:00:00Z",
 			               "status": "completed", "doneAt": "2026-08-25T10:41:00Z",
@@ -339,8 +347,14 @@ func TestStateReplyKeepsEveryField(t *testing.T) {
 	if q := reply.State.Queue; q == nil || len(q.Messages) != 1 || q.Messages[0].MessageID != "message-id" || q.Messages[0].Fingerprint != "input-hash" || q.Messages[0].Text == nil || *q.Messages[0].Text != "waiting" || len(q.Messages[0].Images) != 1 || len(q.Withdrawn) != 1 {
 		t.Fatalf("the queue did not cross the socket: %+v", q)
 	}
-	if len(reply.State.Tasks) != 2 || len(reply.State.Agents) != 3 {
+	if len(reply.State.Tasks) != 2 || len(reply.State.Agents) != 5 {
 		t.Fatalf("the state arrived incomplete: %+v", *reply.State)
+	}
+	if a := reply.State.Agents[3]; a.Agent != "agy" || a.Kind != "subagent" || a.ID == "" {
+		t.Errorf("the agy subagent lost its identity: %+v", a)
+	}
+	if a := reply.State.Agents[4]; a.Kind != "session" || a.Session != "gem-worker" || a.Agent != "claude" {
+		t.Errorf("the session_open child lost its session target: %+v", a)
 	}
 	if tk := reply.State.Tasks[1]; tk.Kind != "wake" || tk.Due == "" {
 		t.Errorf("the task arrived without a kind or a due time: %+v", tk)

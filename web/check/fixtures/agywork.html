@@ -1,0 +1,260 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<div class="shell no-nav"><main class="body" id="root"></main></div>
+<script type="module">
+// Gemini (agy) always shows the clock and robot chips under its composer,
+// lists its background commands without a stop button (leaving observer stops
+// intact) and opens task logs on tap, lists both native Gemini subagents (tap
+// opens SubChat by conversation UUID) and live session_open children (tap
+// opens the child's chat via onOpenChat), and Claude lists live session_open
+// children beside its own subagents with the same tap-to-open behavior.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Chat } from "/src/screens/chat.js";
+import { stops } from "/src/screens/chat/switch.js";
+import { GateHost } from "/src/actions/gate.js";
+import { setLiveSessions } from "/src/actions/registry.js";
+import { ToastHost } from "/src/ui/toasts.js";
+
+const AGY_PARENT = "9d6660d1-d64d-46f9-85c4-0d24483e7fbd";
+const AGY_SUB1 = "690a6e3a-8226-48c2-92a3-2ea5df6f460d";
+const AGY_SUB2 = "994df2fc-5952-4983-aade-ea7bd0dd282c";
+const CLAUDE_PARENT = "11111111-2222-3333-4444-555555555555";
+const CHILD_CLAUDE = "9c772bb2-7efc-49a3-914c-2a76a6982483";
+const CHILD_CODEX = "01a25750-1bcf-7693-99ae-bd238da4ba32";
+
+const minutes = (n) => new Date(Date.now() - n * 60000).toISOString();
+const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok, ms = 4000) => {
+    const end = performance.now() + ms;
+    while (!ok() && performance.now() < end) await sleep(20);
+    return ok();
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+
+let agyState = { tasks: [], agents: [] };
+const agyFullState = {
+    tasks: [
+        { id: "task-487", text: "make check", kind: "bash", at: minutes(3), done: false },
+        { id: "task-412", text: "go vet ./...", kind: "bash", at: minutes(12), done: true, doneAt: minutes(11) },
+    ],
+    observers: [
+        { id: "obs-1", name: "ci-watch", command: "gh run watch", wake: "exit", at: minutes(5), done: false },
+    ],
+    agents: [
+        {
+            agent: "agy", kind: "subagent", id: AGY_SUB1,
+            name: "Backend Auditor", text: "research",
+            status: "active", at: minutes(4),
+            model: "gemini-4-neon", tokens: 84200, limit: 1048576, limitKnown: true, last: minutes(1),
+        },
+        {
+            agent: "claude", kind: "session", id: CHILD_CLAUDE, session: "gem-worker",
+            name: "gem-worker", text: "UI implementer",
+            status: "active", at: minutes(6),
+            model: "claude-sonnet-5", tokens: 62000, limit: 200000, limitKnown: true, last: minutes(1),
+        },
+        {
+            agent: "codex", kind: "session", id: CHILD_CODEX, session: "codex-review",
+            name: "codex-review", text: "reviewer",
+            status: "idle", at: minutes(15),
+            model: "gpt-6-sol", tokens: 41000, limit: 272000, limitKnown: true, last: minutes(2),
+        },
+        {
+            agent: "agy", kind: "subagent", id: AGY_SUB2,
+            name: "Parity Auditor", text: "research",
+            status: "completed", at: minutes(13), doneAt: minutes(8),
+            model: "gemini-4-neon", tokens: 121500, limit: 1048576, limitKnown: true, last: minutes(8),
+        },
+    ],
+};
+
+const claudeState = {
+    tasks: [],
+    agents: [
+        {
+            id: "a1234567890abcdef", kind: "background", name: "native-scout", text: "Scan files",
+            line: "@native-scout", status: "active", at: minutes(4),
+            model: "claude-sonnet-5", tokens: 18000, limit: 200000, limitKnown: true,
+        },
+        {
+            agent: "agy", kind: "session", id: CHILD_CLAUDE, session: "gem-helper",
+            name: "gem-helper", text: "helper worker",
+            status: "waiting", at: minutes(2),
+            model: "gemini-4-neon", tokens: 30000, limit: 1048576, limitKnown: true, last: minutes(1),
+        },
+    ],
+};
+
+const feedUrls = [];
+const taskUrls = [];
+window.fetch = async (url) => {
+    const u = String(url);
+    if (u.startsWith("/api/chat/task?")) {
+        taskUrls.push(u);
+        return json({ text: "ok aacpanel/internal/chat 0.2s\n", cut: false, size: 31 });
+    }
+    if (u.startsWith("/api/chat?")) {
+        feedUrls.push(u);
+        const q = new URL(u, location.origin).searchParams;
+        const id = q.get("id") || "";
+        if (id === AGY_SUB1) {
+            return json({
+                items: [{ pos: 10, role: "ai", text: "Subagent audit reply", at: minutes(1), cut: false }],
+                first: 10, last: 10, total: 1, moreBefore: false,
+            });
+        }
+        if (id === CLAUDE_PARENT) {
+            return json({
+                items: [{ pos: 10, role: "ai", text: "Claude parent reply", at: minutes(1), cut: false }],
+                first: 10, last: 10, total: 1, moreBefore: false, state: claudeState,
+            });
+        }
+        return json({
+            items: [{ pos: 10, role: "ai", text: "Gemini parent reply", at: minutes(1), cut: false }],
+            first: 10, last: 10, total: 1, moreBefore: false, state: agyState,
+        });
+    }
+    if (u.startsWith("/api/term")) return json({ available: false });
+    if (u.startsWith("/api/session/switch")) return json({ to: "", reason: "" });
+    if (u.startsWith("/api/session/window")) return json({ kind: "none" });
+    if (u.startsWith("/api/briefs")) return json({ briefs: [] });
+    if (u.startsWith("/api/pages")) return json({ pages: [] });
+    if (u.startsWith("/api/acts")) return json({ acts: [] });
+    return new Response("", { status: 404 });
+};
+window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() {} };
+
+const exec = { available: true, kinds: ["session.send", "task.stop", "agent.stop", "observer.stop"] };
+const agyLive = {
+    session: "harness-v3", sessionId: AGY_PARENT, profile: "work", agent: "agy",
+    transport: "stream", status: "idle", model: "gemini-4-neon", effort: "xhigh", mode: "auto",
+    tokens: 148000, limit: 1048576, pct: 14.1, cwd: "/srv/repo", lastRequestAt: minutes(1),
+};
+const claudeLive = {
+    session: "lead-claude", sessionId: CLAUDE_PARENT, profile: "work",
+    transport: "stream", status: "idle", model: "claude-opus-5",
+    tokens: 90000, limit: 1000000, pct: 9.0, cwd: "/srv/repo", lastRequestAt: minutes(1),
+};
+setLiveSessions([agyLive, claudeLive]);
+
+const root = document.getElementById("root");
+const openedChats = [];
+
+function mount(live, key) {
+    render(h(ToastHost, null, h(GateHost, null, html`<${Chat}
+        key=${key}
+        name=${live.session} id=${live.sessionId} live=${live}
+        exec=${exec} snapshot=${{ sessions: [agyLive, claudeLive] }}
+        onBack=${() => {}} onUsage=${() => {}}
+        onOpenChat=${(talk) => openedChats.push(talk)} />`)), root);
+}
+
+window.done = (async () => {
+    await document.fonts.ready;
+
+    // 1. Empty Gemini session still shows both clock (dim) and robot (dim) chips.
+    agyState = { tasks: [], agents: [] };
+    mount(agyLive, "agy-empty");
+    await until(() => text(root.querySelector(".chatfeed")).includes("Gemini parent reply")
+        && root.querySelectorAll(".decktools .wchips .wchip").length === 2);
+    const emptyChips = Array.from(root.querySelectorAll(".decktools .wchips .wchip")).map((c) => ({
+        label: c.getAttribute("aria-label"),
+        idle: c.classList.contains("idle"),
+        num: text(c.querySelector(".wnum")),
+    }));
+    root.querySelector('.wchip[aria-label^="background work:"]').click();
+    await until(() => root.querySelector(".worklist .hint"));
+    const emptyTasksHint = text(root.querySelector(".worklist .hint"));
+
+    // 2. Populated Gemini session: tasks + observer + native subagents + session_open children.
+    render(null, root);
+    agyState = agyFullState;
+    feedUrls.length = 0;
+    taskUrls.length = 0;
+    openedChats.length = 0;
+    mount(agyLive, "agy-full");
+    await until(() => text(root.querySelector('.wchip[aria-label^="background work:"] .wnum')) === "2");
+    const fullChips = Array.from(root.querySelectorAll(".decktools .wchips .wchip")).map((c) => ({
+        label: c.getAttribute("aria-label"),
+        idle: c.classList.contains("idle"),
+        num: text(c.querySelector(".wnum")),
+    }));
+
+    // Open tasks list and inspect stop buttons and task log tap.
+    root.querySelector('.wchip[aria-label^="background work:"]').click();
+    await until(() => root.querySelectorAll(".worklist .wline").length === 3);
+    const taskLines = Array.from(root.querySelectorAll(".worklist .wline")).map((line) => ({
+        text: text(line.querySelector(".wrow")),
+        held: line.querySelector(".wrow").dataset.held || "",
+        stop: Boolean(line.querySelector(".wstop")),
+    }));
+    root.querySelector(".worklist .wrow.task").click();
+    await until(() => text(root.querySelector(".sheet.on .sheetbody")).includes("aacpanel/internal/chat"));
+    const taskLogText = text(root.querySelector(".sheet.on .sheetbody"));
+    root.querySelector(".sheet.on .sheetclose").click();
+    await until(() => !root.querySelector(".sheet.on"));
+
+    // Open subagents list: check header, badges, stop buttons, tap native agy subagent -> SubChat, tap session child -> onOpenChat.
+    root.querySelector('.wchip[aria-label^="subagents:"]').click();
+    await until(() => root.querySelectorAll(".worklist .wline").length === 4);
+    const agyAgentsSub = text(root.querySelector(".sheethead .chatsub"));
+    const agyAgentRows = Array.from(root.querySelectorAll(".worklist .wline")).map((line) => ({
+        name: text(line.querySelector(".wname")),
+        state: text(line.querySelector(".wstate")),
+        stop: Boolean(line.querySelector(".wstop")),
+    }));
+
+    // Tap session_open child (row index 1: gem-worker) -> calls onOpenChat instead of SubChat.
+    root.querySelectorAll(".worklist .wrow.agent")[1].click();
+    await until(() => openedChats.length === 1);
+    const agyChildOpened = openedChats[0];
+
+    // Reopen subagents list and tap native Gemini subagent (row index 0: Backend Auditor) -> opens SubChat with UUID feed.
+    root.querySelector('.wchip[aria-label^="subagents:"]').click();
+    await until(() => root.querySelectorAll(".worklist .wrow.agent").length === 4);
+    root.querySelectorAll(".worklist .wrow.agent")[0].click();
+    await until(() => text(root.querySelector(".chatfeed")).includes("Subagent audit reply"));
+    const subFeedReq = feedUrls.find((u) => u.includes(`id=${AGY_SUB1}`)) || "";
+    const subFeedHead = text(root.querySelector(".chathead"));
+
+    // 3. Claude session with a live session_open child beside a native Claude subagent.
+    render(null, root);
+    openedChats.length = 0;
+    mount(claudeLive, "claude-full");
+    await until(() => root.querySelector('.wchip[aria-label^="subagents:"] .wnum'));
+    root.querySelector('.wchip[aria-label^="subagents:"]').click();
+    await until(() => root.querySelectorAll(".worklist .wline").length === 2);
+    const claudeAgentsSub = text(root.querySelector(".sheethead .chatsub"));
+    const claudeAgentRows = Array.from(root.querySelectorAll(".worklist .wline")).map((line) => ({
+        name: text(line.querySelector(".wname")),
+        state: text(line.querySelector(".wstate")),
+        stop: Boolean(line.querySelector(".wstop")),
+    }));
+    root.querySelectorAll(".worklist .wrow.agent")[1].click();
+    await until(() => openedChats.length === 1);
+    const claudeChildOpened = openedChats[0];
+
+    return {
+        emptyChips,
+        emptyTasksHint,
+        fullChips,
+        stopsSummary: stops(agyFullState),
+        taskLines,
+        taskUrl: taskUrls[0] || "",
+        taskLogText,
+        agyAgentsSub,
+        agyAgentRows,
+        agyChildOpened,
+        subFeedReq,
+        subFeedHead,
+        claudeAgentsSub,
+        claudeAgentRows,
+        claudeChildOpened,
+    };
+})();
+</script>

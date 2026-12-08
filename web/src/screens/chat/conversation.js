@@ -366,6 +366,12 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
     }, [holding, local]);
 
     const openAgent = (agent) => {
+        if (agent.kind === "session") {
+            if (!agent.session || !onOpenChat) return;
+            setLook(null);
+            onOpenChat({ name: agent.session, id: agent.id || null, live: true });
+            return;
+        }
         const feedId = agentFeedId(id, agent);
         if (!feedId) return;
         setLook(null);
@@ -902,7 +908,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
                                         onDone=${() => setLook(null)} />`
                 : WORK_LISTS.has(look.kind)
                 ? html`<${WorkList} session=${name} id=${id} kind=${look.kind} work=${state.work}
-                                    exec=${exec} onAgent=${openAgent}
+                                    exec=${exec} onAgent=${openAgent} agy=${isAgy(live || archive)}
                                     pages=${myPages} briefs=${myBriefs} onBrief=${openBrief}
                                     onPage=${(card) => setLook({ kind: "artifact", card })} />`
                 : html`<${Look} session=${name} id=${id} look=${look}

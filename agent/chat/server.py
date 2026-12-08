@@ -5,6 +5,7 @@ import socket
 import threading
 import time
 
+import agy_state
 import archive
 import asked
 import briefs
@@ -14,6 +15,7 @@ import ctx
 import held
 import notes
 import observers
+import opened
 import pages
 import reviews
 import sesstate
@@ -279,7 +281,11 @@ def _answer(request):
     want = request.get("task")
     if isinstance(want, dict):
         try:
-            found = task_output(session, transcript_cwd(path), str(want.get("id") or ""))
+            task_id = str(want.get("id") or "")
+            if agy_chat.is_transcript(path):
+                found = agy_state.task_output(path, task_id)
+            else:
+                found = task_output(session, transcript_cwd(path), task_id)
         except OSError as e:
             return {"ok": False, "error": f"the task output was not read: {e}"}
         if found is None:
@@ -379,7 +385,8 @@ def _answer(request):
     # goes off the screen only when a state without it arrives. Its lists of
     # tasks and agents are always there, empty or not: the screen counts them.
     if request.get("state") and not sub and is_rollout(path):
-        reply["state"] = {"tasks": [], "agents": ctx.codex_crew(path), **held_by(session)}
+        agents = opened.merge_agents(ctx.codex_crew(path), opened.children_of(session))
+        reply["state"] = {"tasks": [], "agents": agents, **held_by(session)}
         ask = held.codex_ask(session) or ctx.codex_ask(path)
         if ask:
             reply["state"]["ask"] = ask
@@ -387,7 +394,9 @@ def _answer(request):
         if checklist:
             reply["state"]["checklist"] = checklist
     elif request.get("state") and not sub and agy_chat.is_transcript(path):
-        reply["state"] = {"tasks": [], "agents": [], **held_by(session)}
+        found = agy_state.SHARED.of(path, born=ctx.agy_born(session)) or {"tasks": [], "agents": []}
+        agents = opened.merge_agents(found["agents"], opened.children_of(session))
+        reply["state"] = {"tasks": found["tasks"], "agents": agents, **held_by(session)}
         ask = held.agy_ask(session) or agy_chat.pending_ask(path)
         if ask:
             reply["state"]["ask"] = ask
@@ -405,6 +414,9 @@ def _answer(request):
             # that started it does.
             found = ctx.with_codex_runs(found, codex_runs_of(session),
                                         codex_runs_over(state, path, live=bool(place)))
+            children = opened.children_of(session)
+            if children:
+                found = {**found, "agents": opened.merge_agents(found.get("agents"), children)}
             if session:
                 asked.BOOK.answered(session, set(state.answered), state.ended, state.prompted, state.heard)
             ask = asked.BOOK.of(session)

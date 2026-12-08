@@ -506,11 +506,13 @@ type WorkAgent struct {
 	Tokens     int64 `json:"tokens,omitempty"`
 	Limit      int64 `json:"limit,omitempty"`
 	LimitKnown bool  `json:"limitKnown,omitempty"`
-	// Agent is codex for a run of codex exec the session started, empty for
-	// an agent of claude's. Such a run is at work while its process lives,
-	// and ID is its thread: its feed is the rollout of that thread, opened as
-	// a conversation of its own.
+	// Agent is codex or agy for a native subagent whose feed is its own
+	// conversation by ID, or the child's agent kind for a session_open child;
+	// empty for a native claude subagent.
 	Agent string `json:"agent,omitempty"`
+	// Session is the panel name of a live session_open child (Kind "session");
+	// tapping its row opens that session's own chat instead of a subagent feed.
+	Session string `json:"session,omitempty"`
 }
 
 // WorkFlow is a workflow run: one script, its phases and the agents it drives.

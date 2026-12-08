@@ -17,7 +17,7 @@ import { Conversation } from "./conversation.js";
 import { useCatalog } from "./catalog.js";
 import { AgyCommandsPane, AgySheets, AgyStrip, useAgyCommands, useAgyPick } from "./agypick.js";
 import { LOOK_NAMES } from "./look.js";
-import { AgentsChip, HeldChip } from "./work.js";
+import { Work } from "./work.js";
 import { McpSheet } from "./mcp.js";
 import { RenameSheet, takenNames } from "./rename.js";
 import { RoleSheet } from "./role.js";
@@ -74,7 +74,7 @@ export function AgyChat(props) {
         toBackground: null,
         takesBack: onStream,
         askStream: onStream,
-        work: ({ work, setLook }) => html`<${AgyWork} work=${work} onOpen=${setLook} />`,
+        work: ({ work, setLook }) => html`<${Work} work=${work} onOpen=${setLook} />`,
         sections: AgySections,
         composer: () => ({ ids: onStream, commands: true, agy: true, busy: live.status === "busy" }),
         strip: ({ wide, setInsert }) => html`<${AgyStrip} wide=${wide} exec=${exec} now=${pick.now}
@@ -112,15 +112,6 @@ export function AgyChat(props) {
 function AgyCommandsSheet({ name, exec, onCompact, onCommand }) {
     const commands = useAgyCommands(name, true);
     return html`<${AgyCommandsPane} exec=${exec} commands=${commands} onCompact=${onCompact} onCommand=${onCommand} />`;
-}
-
-function AgyWork({ work, onOpen }) {
-    return html`
-        <div class="wchips">
-            <${HeldChip} work=${work} onOpen=${onOpen} />
-            <${AgentsChip} work=${work} onOpen=${onOpen} />
-        </div>
-    `;
 }
 
 // AgySections fills the session tools sheet on phones: where the session lives,
