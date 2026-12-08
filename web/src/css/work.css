@@ -172,7 +172,12 @@
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
 }
-.workbar.status + .composer {
+.workbar.status:last-child {
+    border-bottom-left-radius: var(--r-card);
+    border-bottom-right-radius: var(--r-card);
+}
+.workbar.status + .composer,
+.workbar.status + .resumebar {
     margin-top: 0;
     border-top-left-radius: 0;
     border-top-right-radius: 0;

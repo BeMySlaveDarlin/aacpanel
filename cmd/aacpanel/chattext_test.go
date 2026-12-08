@@ -33,7 +33,7 @@ func TestChatTextRefusesInvalidQueryBeforeReachingCollector(t *testing.T) {
 		"session=sentinel&pos=-1&role=ai&head=hello",
 		"session=sentinel&pos=abc&role=ai&head=hello",
 		"session=sentinel&pos=10&head=hello",
-		"session=sentinel&pos=10&role=plan&head=hello",
+		"session=sentinel&pos=10&role=note&head=hello",
 		"session=sentinel&pos=10&role=tool&head=hello",
 		"session=sentinel&pos=10&role=ai&nth=-1&head=hello",
 		"session=sentinel&pos=10&role=ai&nth=x&head=hello",
@@ -113,6 +113,27 @@ func TestChatTextForwardsAddressAndReturnsFullBody(t *testing.T) {
 			t.Fatalf("response did not parse: %v", err)
 		}
 		if body.Text != "thought capped" || !body.Cut {
+			t.Errorf("response = %+v", body)
+		}
+	})
+
+	t.Run("plan role forwards cleanly", func(t *testing.T) {
+		agent := startAgent(t, textReply("## Plan\n\nFull steps", false))
+		srv := &Server{host: hostWith(t, liveSnapshot), chat: chat.New(agent.path)}
+
+		w := textFor(srv, "session=sentinel&pos=512&role=plan&head="+url.QueryEscape("## Plan"))
+		if w.Code != http.StatusOK {
+			t.Fatalf("response %d: %s", w.Code, w.Body.String())
+		}
+		req := <-agent.got
+		if req.Text == nil || req.Text.Pos != 512 || req.Text.Role != "plan" || req.Text.Head != "## Plan" {
+			t.Errorf("forwarded TextRef = %+v", req.Text)
+		}
+		var body chat.FullText
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatalf("response did not parse: %v", err)
+		}
+		if body.Text != "## Plan\n\nFull steps" || body.Cut {
 			t.Errorf("response = %+v", body)
 		}
 	})

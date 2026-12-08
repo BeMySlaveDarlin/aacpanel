@@ -267,7 +267,7 @@ func textRef(q url.Values) (chat.TextRef, error) {
 		return chat.TextRef{}, errors.New("a message position is required")
 	}
 	role := q.Get("role")
-	if role != "me" && role != "ai" && role != "mind" {
+	if role != "me" && role != "ai" && role != "mind" && role != "plan" {
 		return chat.TextRef{}, errors.New("a message role is required")
 	}
 	nth := 0

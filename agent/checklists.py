@@ -11,6 +11,7 @@ the row of the session and into the state of its conversation, in the small
 shape the screens take: every step with its status and, for a step at work or
 done, since when.
 """
+import datetime as dt
 import json
 import os
 import re
@@ -148,6 +149,31 @@ def of_conversation(config_dir, cwd, sid):
         if found is None or _text(data.get("at")) > _text(found.get("at")):
             found = data
     return _shape(found)
+
+
+def _epoch(stamp):
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    try:
+        return dt.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def fresher(first, second):
+    """Returns whichever of two checklists was updated last, preferring first on a tie."""
+    if not first:
+        return second
+    if not second:
+        return first
+    t1, t2 = _epoch(first.get("at")), _epoch(second.get("at"))
+    if t1 is None and t2 is None:
+        return first
+    if t1 is None:
+        return second
+    if t2 is None:
+        return first
+    return second if t2 > t1 else first
 
 
 def _shape(data):

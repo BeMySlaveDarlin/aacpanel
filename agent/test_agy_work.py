@@ -385,6 +385,136 @@ class AgyNativeSubagentsTest(unittest.TestCase):
         orow = ctx.agy_own_row(proc)
         self.assertEqual(orow["work"], {"tasks": 2, "agents": 1, "wakes": 1})
 
+    def test_update_steps_checklist_statuses_since_errors_clear_and_restart(self):
+        first_steps = [
+            {"title": "Read code", "status": "done"},
+            {"title": "Skip legacy", "status": "skipped"},
+            {"title": "Old probe", "status": "failed"},
+            {"title": "Wire checklist", "status": "in_progress"},
+            {"title": "Run suite", "status": "pending"},
+        ]
+        path = _agy_transcript(self.home, PARENT_ID, [
+            _planner(1, "2026-12-08T10:00:00Z", [
+                {"name": "update_steps", "args": {"steps": json.dumps(first_steps)}},
+            ]),
+            _generic(2, "2026-12-08T17:00:05+07:00", "Created At: 2026-12-08T17:00:05+07:00\nOK"),
+        ])
+
+        snap = self.cache.of(path)
+        ck = snap["checklist"]
+        self.assertEqual(ck["at"], "2026-12-08T10:00:05Z")
+        self.assertEqual(ck["items"], [
+            {"text": "Read code", "status": "done", "since": "2026-12-08T10:00:05Z"},
+            {"text": "Skip legacy", "status": "dropped"},
+            {"text": "Old probe", "status": "dropped"},
+            {"text": "Wire checklist", "status": "active", "since": "2026-12-08T10:00:05Z"},
+            {"text": "Run suite", "status": "pending"},
+        ])
+
+        # A subsequent list-form update keeps prior since on unchanged active/done rows
+        # and timestamps newly transitioned rows.
+        _append_jsonl(path, [
+            _planner(3, "2026-12-08T10:02:00Z", [
+                {"name": "update_steps", "args": {"steps": [
+                    {"title": "Read code", "status": "done"},
+                    {"title": "Wire checklist", "status": "done"},
+                    {"title": "Run suite", "status": "in_progress"},
+                ]}},
+            ]),
+            _generic(4, "2026-12-08T10:02:01Z", "OK"),
+        ])
+        ck = self.cache.of(path)["checklist"]
+        self.assertEqual(ck["at"], "2026-12-08T10:02:01Z")
+        self.assertEqual(ck["items"], [
+            {"text": "Read code", "status": "done", "since": "2026-12-08T10:00:05Z"},
+            {"text": "Wire checklist", "status": "done", "since": "2026-12-08T10:02:01Z"},
+            {"text": "Run suite", "status": "active", "since": "2026-12-08T10:02:01Z"},
+        ])
+
+        # Checklist survives a process restart (unlike ephemeral background tasks).
+        restarted = self.cache.of(path, born=agy_state._epoch("2026-12-08T10:10:00Z"))
+        self.assertEqual(restarted["checklist"], ck)
+
+        # Denied / errored / canceled update_steps calls do not overwrite the checklist.
+        _append_jsonl(path, [
+            _planner(5, "2026-12-08T10:03:00Z", [
+                {"name": "update_steps", "args": {"steps": [{"title": "Bogus", "status": "in_progress"}]}},
+                {"name": "update_steps", "args": {"steps": [{"title": "Invalid", "status": "in_progress"}]}},
+                {"name": "update_steps", "args": {"steps": [{"title": "Canceled", "status": "in_progress"}]}},
+            ]),
+            _generic(6, "2026-12-08T10:03:01Z", "denied", status="ERROR", error="blocked by hook"),
+            _generic(7, "2026-12-08T10:03:02Z", "invalid", status="INVALID"),
+            _generic(8, "2026-12-08T10:03:03Z", "canceled", status="CANCELED"),
+        ])
+        self.assertEqual(self.cache.of(path)["checklist"], ck)
+
+        # An explicit empty list clears the checklist.
+        _append_jsonl(path, [
+            _planner(9, "2026-12-08T10:04:00Z", [{"name": "update_steps", "args": {"steps": "[]"}}]),
+            _generic(10, "2026-12-08T10:04:01Z", "OK"),
+        ])
+        self.assertNotIn("checklist", self.cache.of(path))
+
+    def test_checklist_freshness_prefers_newer_across_live_closed_and_ctx_rows(self):
+        import checklists
+
+        path = _agy_transcript(self.home, PARENT_ID, [
+            _planner(1, "2026-12-08T10:05:00Z", [
+                {"name": "update_steps", "args": {"steps": json.dumps([
+                    {"title": "Native step", "status": "in_progress"},
+                ])}},
+            ]),
+            _generic(2, "2026-12-08T10:05:00Z", "OK"),
+        ])
+
+        state_home = os.path.join(self.tmp.name, "xdg-state")
+        os.makedirs(os.path.join(state_home, "aacpanel", "checklists"), exist_ok=True)
+        panel_file = os.path.join(
+            state_home, "aacpanel", "checklists",
+            checklists.name_of(self.home, "/srv/repo", "gem-dev"),
+        )
+
+        def write_panel(at, text):
+            with open(panel_file, "w", encoding="utf-8") as f:
+                json.dump({
+                    "configDir": self.home, "repo": "/srv/repo", "dir": "/srv/repo",
+                    "name": "gem-dev", "sessionId": PARENT_ID, "at": at,
+                    "items": [{"text": text, "status": "active", "since": at}],
+                }, f)
+
+        old_state = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = state_home
+        self.addCleanup(lambda: os.environ.pop("XDG_STATE_HOME", None) if old_state is None
+                        else os.environ.__setitem__("XDG_STATE_HOME", old_state))
+
+        with mock.patch("contours.agy_homes", return_value=[("work", self.home)]), \
+             mock.patch("ctx.agy_born", return_value=None):
+            # Closed session (no holder, no panel checklist): native checklist still surfaces.
+            closed = server.answer({"session": PARENT_ID, "state": True})
+            self.assertTrue(closed["ok"], closed)
+            self.assertEqual(closed["state"]["checklist"]["items"][0]["text"], "Native step")
+
+            data = {
+                "sessionId": PARENT_ID, "name": "gem-dev", "agent": "agy",
+                "agyHome": self.home, "contour": "work", "cwd": "/srv/repo",
+                "transcript": path, "busy": False,
+            }
+            self.assertEqual(ctx.agy_row(data)["checklist"]["items"][0]["text"], "Native step")
+
+            # Panel checklist older than native (17:04+07:00 == 10:04Z < 10:05Z) -> native wins.
+            write_panel("2026-12-08T17:04:00+07:00", "Older panel step")
+            with mock.patch("held.summary", return_value=data):
+                got = server.answer({"session": PARENT_ID, "state": True})
+                self.assertEqual(got["state"]["checklist"]["items"][0]["text"], "Native step")
+            self.assertEqual(ctx.agy_row(data)["checklist"]["items"][0]["text"], "Native step")
+
+            # Panel checklist newer than native (17:06+07:00 == 10:06Z > 10:05Z) -> panel wins.
+            write_panel("2026-12-08T17:06:00+07:00", "Newer panel step")
+            with mock.patch("held.summary", return_value=data):
+                got = server.answer({"session": PARENT_ID, "state": True})
+                self.assertEqual(got["state"]["checklist"]["items"][0]["text"], "Newer panel step")
+            self.assertEqual(ctx.agy_row(data)["checklist"]["items"][0]["text"], "Newer panel step")
+
 
 class OpenedChildrenTest(unittest.TestCase):
     def setUp(self):

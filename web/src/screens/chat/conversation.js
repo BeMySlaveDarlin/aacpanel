@@ -43,7 +43,7 @@ import { index, shelf as pageShelf } from "../../data/artifacts.js";
 import { shelf as briefShelf } from "../../data/briefs.js";
 import { list as secretShelf } from "../../data/secrets.js";
 import { hasWork, WorkList, WorkRefs, WorkStatus } from "./work.js";
-import { ChecklistSheet } from "./checklist.js";
+import { ChecklistLine, checklistOf, ChecklistSheet } from "./checklist.js";
 import { CommandsChip, CommandsSheet } from "./commands.js";
 import { QuickCommands } from "./quick.js";
 import { moveKey, movesOf, MovePill, withActReplies } from "./actform.js";
@@ -843,8 +843,15 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
             </div>
         `}
 
-        ${!live && archive?.sessionId && feedShown && html`
-            <${ClosedResume} key=${archive.sessionId} row=${archive} exec=${exec} />
+        ${!live && feedShown && (archive?.sessionId || (!wide && checklistOf(checklist))) && html`
+            <div class="resumebox">
+                ${!wide && checklistOf(checklist) && html`
+                    <div class="workbar status checklisted">
+                        <${ChecklistLine} checklist=${checklist} onOpen=${() => setLook({ kind: "checklist" })} />
+                    </div>
+                `}
+                ${archive?.sessionId && html`<${ClosedResume} key=${archive.sessionId} row=${archive} exec=${exec} />`}
+            </div>
         `}
 
         ${live && feedShown && (!wide || live.outside) && html`
@@ -942,16 +949,14 @@ function ClosedResume({ row, exec }) {
             setPending(false);
         }
     };
-    return html`<div class="resumebox">
-        <div class="resumebar" aria-busy=${pending ? "true" : "false"}>
-            <div class="resumenote">This session is closed
-                ${why && html`<p class="resumewhy">${why}</p>`}
-            </div>
-            <button class="btn primary" type="button" disabled=${pending || Boolean(why)}
-                    data-tip=${why || undefined} onClick=${press}>
-                ${pending ? html`<span class="spin" aria-hidden="true"></span>` : html`<${Icon.resume} />`}
-                ${pending ? "Resuming…" : "Resume"}
-            </button>
+    return html`<div class="resumebar" aria-busy=${pending ? "true" : "false"}>
+        <div class="resumenote">This session is closed
+            ${why && html`<p class="resumewhy">${why}</p>`}
         </div>
+        <button class="btn primary" type="button" disabled=${pending || Boolean(why)}
+                data-tip=${why || undefined} onClick=${press}>
+            ${pending ? html`<span class="spin" aria-hidden="true"></span>` : html`<${Icon.resume} />`}
+            ${pending ? "Resuming…" : "Resume"}
+        </button>
     </div>`;
 }

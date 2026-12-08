@@ -1223,7 +1223,7 @@ def rows(record, pos, state=None, shelf=None, text_limit=MAX_TEXT):
     if mine and payload.get("thread_id") not in (None, "", mine) and kind not in WORK:
         return []
     if kind == "Plan":
-        return _said("plan", item.get("text") if isinstance(item.get("text"), str) else "", at, pos)
+        return _said("plan", item.get("text") if isinstance(item.get("text"), str) else "", at, pos, text_limit)
     if kind in ("EnteredReviewMode", "ExitedReviewMode"):
         return [_review(item, at, pos)]
     if kind == "UserMessage":

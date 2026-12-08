@@ -127,9 +127,9 @@ export function Row({ item, session, id, onFile, onBrief, briefs, onCommand, onS
         return html`<${AskedCard} item=${{ asked, status: item.status, at: item.at }} />`;
     }
 
-    // What codex alone writes: a plan, a review, a goal and an agent started.
+    // Plan cards (codex and Gemini) and codex-only review, goal and spawn cards.
     if (item.role === "plan") {
-        return html`<${PlanCard} item=${item} />`;
+        return html`<${PlanCard} item=${item} full=${full} />`;
     }
     if (item.role === "review") {
         return html`<${ReviewCard} item=${item} />`;

@@ -235,6 +235,27 @@ class CodexFullText(ChatTextBase):
             self.assertEqual(got["text"], expected)
             self.assertFalse(got["cut"])
 
+    def test_codex_cut_plan_returns_whole(self):
+        plan_full = long_body("## Codex Plan\n\n1. Step one", "CODEX_PLAN_TAIL")
+        self.write_jsonl(self.codex_path(CODEX_ID), [
+            {"timestamp": "2026-10-10T10:00:00Z", "type": "session_meta",
+             "payload": {"id": CODEX_ID, "cwd": "/srv/demo"}},
+            {"timestamp": "2026-10-10T10:00:01Z", "type": "event_msg",
+             "payload": {"type": "item_completed", "thread_id": CODEX_ID,
+                         "item": {"type": "Plan", "id": "p1", "text": plan_full}}},
+        ])
+
+        feed = chat.answer({"session": CODEX_ID, "limit": 20})
+        self.assertTrue(feed["ok"], feed)
+        item = next(i for i in feed["items"] if i["role"] == "plan")
+        self.assertTrue(item["cut"])
+        self.assertEqual(len(item["text"]), chat.MAX_TEXT)
+
+        got = chat.answer(req_for(item, CODEX_ID))
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(got["text"], plan_full)
+        self.assertFalse(got["cut"])
+
     def test_codex_driven_task_is_not_returned_as_me(self):
         task_full = long_body("EXEC_TASK: run audit", "EXEC_TASK_TAIL")
         self.write_jsonl(self.codex_path(CODEX_EXEC_ID), [
@@ -288,6 +309,28 @@ class AgyFullText(ChatTextBase):
             self.assertEqual(got["kind"], "text")
             self.assertEqual(got["text"], expected)
             self.assertFalse(got["cut"])
+
+    def test_agy_cut_plan_returns_whole(self):
+        plan_full = long_body("## Gemini Plan\n\n1. Inspect feed", "AGY_PLAN_TAIL")
+        self.write_jsonl(self.agy_path(AGY_ID), [
+            {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:05Z",
+             "tool_calls": [{"name": "exit_plan_mode", "args": {"plan": plan_full}}]},
+            {"step_index": 1, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:06Z", "content": "Created At: 2026-10-10T10:00:06Z\nPlan mode is off."},
+        ])
+
+        feed = chat.answer({"session": AGY_ID, "limit": 20})
+        self.assertTrue(feed["ok"], feed)
+        item = next(i for i in feed["items"] if i["role"] == "plan")
+        self.assertTrue(item["cut"])
+        self.assertEqual(len(item["text"]), chat.MAX_TEXT)
+
+        got = chat.answer(req_for(item, AGY_ID))
+        self.assertTrue(got["ok"], got)
+        self.assertEqual(got["kind"], "text")
+        self.assertEqual(got["text"], plan_full)
+        self.assertFalse(got["cut"])
 
 
 class FullTextLimitsAndSafety(ChatTextBase):
@@ -343,7 +386,7 @@ class FullTextLimitsAndSafety(ChatTextBase):
 
         # Unsupported role or empty head must refuse.
         self.assertFalse(chat.answer({"session": CLAUDE_ID, "text": {
-            "pos": ai_item["pos"], "role": "plan", "head": ai_item["text"][:32],
+            "pos": ai_item["pos"], "role": "note", "head": ai_item["text"][:32],
         }})["ok"])
         self.assertFalse(chat.answer({"session": CLAUDE_ID, "text": {
             "pos": ai_item["pos"], "role": "ai", "head": "",

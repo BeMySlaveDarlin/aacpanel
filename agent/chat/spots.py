@@ -8,7 +8,7 @@ from .notices import hook_said
 from .records import parse
 
 
-TEXT_ROLES = ("me", "ai", "mind")
+TEXT_ROLES = ("me", "ai", "mind", "plan")
 
 
 def blocks_of(record):
@@ -29,12 +29,12 @@ def image(path, pos, index, part=None):
     with open(path, "rb") as f:
         f.seek(pos)
         raw = f.readline()
-    try:
-        record = json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
-        return None
-    if agy.is_record(record):
-        return agy.image(path, record, index) if part is None else None
+        try:
+            record = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            return None
+        if agy.is_record(record):
+            return agy.image(path, record, index, part, f)
     content = blocks_of(record)
     if not (0 <= index < len(content)):
         return None

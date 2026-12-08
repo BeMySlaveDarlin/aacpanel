@@ -264,7 +264,7 @@ def _answer(request):
         if isinstance(raw_pos, bool) or isinstance(raw_nth, bool):
             return {"ok": False, "error": "a position is a number"}
         if role not in TEXT_ROLES:
-            return {"ok": False, "error": "only messages and thinking can be read whole"}
+            return {"ok": False, "error": "only messages, thinking and plans can be read whole"}
         if not isinstance(head, str) or not head:
             return {"ok": False, "error": "the beginning of the text is required"}
         if not isinstance(at, str):
@@ -400,7 +400,7 @@ def _answer(request):
         ask = held.agy_ask(session) or agy_chat.pending_ask(path)
         if ask:
             reply["state"]["ask"] = ask
-        checklist = agy_checklist(session, path)
+        checklist = checklists.fresher(agy_checklist(session, path), found.get("checklist"))
         if checklist:
             reply["state"]["checklist"] = checklist
     elif request.get("state") and not sub:
