@@ -134,7 +134,7 @@
 .pzglyph svg { width: 100%; height: 100%; }
 .pzglyph.claude { color: var(--word-claude); }
 .pzglyph.codex { color: var(--word-codex); }
-.pzglyph.agy { color: var(--accent); }
+.pzglyph.agy { color: var(--word-gemini); }
 
 /* ── Who works here summary roster ───────────────────────────────────────── */
 .pzroster {

@@ -136,14 +136,16 @@
        it. */
     --wait: #e3c97a;
     --wait-bg: linear-gradient(100deg, color-mix(in srgb, var(--wait) 28%, transparent), color-mix(in srgb, var(--wait) 12%, transparent) 75%);
-    /* The words Claude and Codex, wherever they say who runs a session, are
-       in the colours of the agents' own marks: claude in a quiet clay of
-       Anthropic's terracotta, toned down so the one warm mark does not shout
-       over a cool palette, codex in the middle blue of its badge. Only the two
-       words: a bar or a ring of codex stays in plain ink, and claude's take the
-       accent, so no colour of a state is borrowed by a mark. */
+    /* The words Claude, Codex and Gemini, wherever they say who runs a
+       session, are in the colours of the agents' own marks: claude in a quiet
+       clay of Anthropic's terracotta, toned down so the one warm mark does not
+       shout over a cool palette, codex in the middle blue of its badge, gemini
+       in a purple redder than the violet of crit, so the mark is not read as a
+       state. Only the words: a bar or a ring of codex stays in plain ink, and
+       claude's take the accent, so no colour of a state is borrowed by a mark. */
     --word-claude: #c99a86;
     --word-codex: #7a9dff;
+    --word-gemini: #d67bff;
     --agent-codex: var(--ink);
 
     --ctx-1: #7fe3d4;
@@ -273,6 +275,7 @@
        fill of a waiting card as well. */
     --word-claude: #8a4129;
     --word-codex: #242dff;
+    --word-gemini: #8e24aa;
 
     --ctx-1: #6e8b4e;
     --ctx-2: #c99a4b;
