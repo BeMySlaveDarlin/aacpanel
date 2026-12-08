@@ -123,6 +123,11 @@ func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams,
 	if name == "" {
 		name = p.Session
 	}
+	var specOwner *stream.SessionOwner
+	if owner.Conversation != "" {
+		o := owner
+		specOwner = &o
+	}
 	spec := launcher.Spec{
 		Dir:                 p.Path,
 		Session:             name,
@@ -142,6 +147,7 @@ func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams,
 			Mode:          mode,
 			RemoteControl: rc,
 			Intent:        a.Intent,
+			Owner:         specOwner,
 			PanelTools:    a.PanelTools,
 		},
 	}

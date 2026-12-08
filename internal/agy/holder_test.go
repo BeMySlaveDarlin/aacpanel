@@ -1745,3 +1745,22 @@ func TestHolderResetRefusesConcurrentResetAndRespectsQuotaHitOnPump(t *testing.T
 		})
 	}
 }
+
+func TestHolderWritesOwnerBeforeInitialIntentTurnReport(t *testing.T) {
+	const parentSID = "88888888-8888-4888-8888-888888888888"
+	rig := startFakeHolder(t, func(s *Spec) {
+		s.Intent = "helper_tool"
+		s.Owner = &stream.SessionOwner{Name: "lead", Conversation: parentSID}
+	})
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy && s.Said })
+
+	rec := stream.OpenedOf(rig.sid)
+	if rec.Conversation != parentSID || rec.SessionID != rig.sid || rec.Agent != Agent || rec.Session != "demo" {
+		t.Fatalf("opening record not written before first turn: %+v", rec)
+	}
+	reports := readSpooledReports(t)
+	if len(reports) != 1 || reports[0].Status != "completed" || reports[0].Text != "final answer" ||
+		reports[0].Owner.Conversation != parentSID {
+		t.Fatalf("initial intent turn report = %+v", reports)
+	}
+}

@@ -2,6 +2,7 @@ package action
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -43,12 +44,57 @@ func (openingExecutor) Opening(_ context.Context, target, conversation string) (
 	return &Opening{Name: target, Conversation: conversation, Letters: true}, nil
 }
 
+type childCheckExecutor struct {
+	openingExecutor
+	child string
+}
+
+func (c childCheckExecutor) CheckChild(_ context.Context, target, caller string) (string, error) {
+	if target != "child" || caller == "" {
+		return "", ErrSessionNotFound
+	}
+	return c.child, nil
+}
+
 func TestTheOpeningQueryUsesTheExecutorsOwnershipSource(t *testing.T) {
 	server := NewServer("", openingExecutor{}, 0)
 	const id = "11111111-1111-4111-8111-111111111111"
 	response := server.handle(t.Context(), Request{Ask: AskOpening, Target: "child", Conversation: id})
 	if !response.OK || response.Opening == nil || response.Opening.Conversation != id || !response.Opening.Letters {
 		t.Fatalf("the opening was not passed on: %+v", response)
+	}
+}
+
+func TestChildOwnershipCheckProtocol(t *testing.T) {
+	const (
+		caller = "11111111-1111-4111-8111-111111111111"
+		child  = "22222222-2222-4222-8222-222222222222"
+	)
+	if err := (Request{Ask: AskChild, Target: "child", Caller: caller}).Validate(); err != nil {
+		t.Fatalf("valid AskChild refused: %v", err)
+	}
+	for _, bad := range []Request{
+		{Ask: AskChild, Target: "child"},
+		{Ask: AskChild, Target: "", Caller: caller},
+		{Ask: AskChild, Target: "child", Caller: "not-a-uuid"},
+		{Ask: AskChild, Target: "child", Caller: caller, Conversation: child},
+		{Ask: AskChild, Kind: SessionConvert, Target: "child", Caller: caller},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Fatalf("invalid AskChild accepted: %+v", bad)
+		}
+	}
+
+	// Executor without ChildAsker refuses cleanly.
+	noChecker := NewServer("", openingExecutor{}, 0)
+	if resp := noChecker.handle(t.Context(), Request{Ask: AskChild, Target: "child", Caller: caller}); resp.OK || !strings.Contains(resp.Error, "child ownership") {
+		t.Fatalf("executor without ChildAsker answered: %+v", resp)
+	}
+
+	// Executor with ChildAsker returns the child's conversation id.
+	withChecker := NewServer("", childCheckExecutor{child: child}, 0)
+	if resp := withChecker.handle(t.Context(), Request{Ask: AskChild, Target: "child", Caller: caller}); !resp.OK || resp.Conversation != child {
+		t.Fatalf("executor with ChildAsker answered: %+v", resp)
 	}
 }
 

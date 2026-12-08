@@ -38,6 +38,7 @@ type convertSource struct {
 	place     mcp.Place
 	parent    string
 	owner     stream.SessionOwner
+	ownerKey  string
 	isCodex   bool
 	closeFunc func(context.Context) (string, error)
 	killFunc  func(context.Context) (string, error)
@@ -147,6 +148,8 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 
 	if src.parent != "" {
 		p.Parent = src.parent
+	} else if p.Parent == "" && src.owner.Name != "" {
+		p.Parent = src.owner.Name
 	}
 	p.ReplaceConversation = src.conv
 	p.ReplaceTmux = src.tmuxName
@@ -308,6 +311,23 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 	}
 
 	clearSuperseded(src.conv)
+	var newOwnerKey string
+	switch targetAgent {
+	case schema.AgentCodex, schema.AgentAgy:
+		newOwnerKey = newConv
+	default:
+		if newPID > 0 {
+			newOwnerKey, _ = processOwnerKey(newPID)
+		}
+	}
+	// Remove the replaced opening record once the replacement holds the same
+	// parent so OpenedSessions and crew_status show only the live replacement.
+	if src.owner.Conversation != "" && src.ownerKey != "" && newOwnerKey != "" && newOwnerKey != src.ownerKey &&
+		stream.OwnerOf(newOwnerKey).Conversation == src.owner.Conversation {
+		if err := os.Remove(stream.OpenedPath(src.ownerKey)); err != nil && !os.IsNotExist(err) {
+			warns = append(warns, "the opening record under the old agent was not removed: "+err.Error())
+		}
+	}
 	if oldRole != nil && role.File(src.place, src.name) != role.File(newPlace, newName) {
 		if err := role.Remove(role.Dir(), src.place, src.name); err != nil {
 			warns = append(warns, "the role under the old agent was not removed: "+err.Error())
@@ -608,6 +628,7 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 			place:     codexPlace(thread),
 			parent:    parent,
 			owner:     stream.OwnerOf(thread.ID),
+			ownerKey:  thread.ID,
 			isCodex:   true,
 			closeFunc: func(ctx context.Context) (string, error) {
 				return e.codexClose(ctx, thread)
@@ -631,13 +652,14 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 		}
 		held := *sum
 		return convertSource{
-			agent:  schema.AgentAgy,
-			name:   held.Name,
-			conv:   held.SessionID,
-			pid:    agyPID(held),
-			place:  agyPlace(held),
-			parent: parent,
-			owner:  stream.OwnerOf(held.SessionID),
+			agent:    schema.AgentAgy,
+			name:     held.Name,
+			conv:     held.SessionID,
+			pid:      agyPID(held),
+			place:    agyPlace(held),
+			parent:   parent,
+			owner:    stream.OwnerOf(held.SessionID),
+			ownerKey: held.SessionID,
 			closeFunc: func(ctx context.Context) (string, error) {
 				return e.agyClose(ctx, held, held.SessionID, false, "convert")
 			},
@@ -661,8 +683,13 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 		if parent == "" {
 			parent = reqParent
 		}
-		owner := openerOf(ts.PID)
+		ownerKey, _ := processOwnerKey(ts.PID)
+		owner := stream.SessionOwner{}
+		if ownerKey != "" {
+			owner = stream.OwnerOf(ownerKey)
+		}
 		if owner.Conversation == "" && ts.SessionID != "" {
+			ownerKey = ts.SessionID
 			owner = stream.OwnerOf(ts.SessionID)
 		}
 		conv := ts.SessionID
@@ -679,6 +706,7 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 			place:    tmuxSess.place(),
 			parent:   parent,
 			owner:    owner,
+			ownerKey: ownerKey,
 			closeFunc: func(ctx context.Context) (string, error) {
 				return e.closeAgyTmux(ctx, tmuxSess)
 			},
@@ -714,6 +742,11 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 	if !onStream(s) {
 		tmuxName = s.Name
 	}
+	ownerKey, _ := processOwnerKey(proc.Agent)
+	owner := stream.SessionOwner{}
+	if ownerKey != "" {
+		owner = stream.OwnerOf(ownerKey)
+	}
 	return convertSource{
 		agent:    schema.AgentClaude,
 		name:     s.Name,
@@ -722,7 +755,8 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 		tmuxName: tmuxName,
 		place:    place,
 		parent:   keptParent(proc.Agent, reqParent),
-		owner:    openerOf(proc.Agent),
+		owner:    owner,
+		ownerKey: ownerKey,
 		closeFunc: func(ctx context.Context) (string, error) {
 			return e.closeClaudeSession(ctx, s, proc, !req.Anyway)
 		},

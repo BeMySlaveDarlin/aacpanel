@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -766,4 +768,229 @@ func jsonStr(t *testing.T, v string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+type convertChildExec struct {
+	mu       sync.Mutex
+	children map[string]struct{ owner, conv string }
+	requests []action.Request
+}
+
+func (e *convertChildExec) Execute(_ context.Context, req action.Request) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.requests = append(e.requests, req)
+	return "sent", nil
+}
+
+func (e *convertChildExec) CheckChild(_ context.Context, target, caller string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	entry, ok := e.children[target]
+	if !ok {
+		return "", fmt.Errorf("there is no session %q", target)
+	}
+	if entry.owner == "" || entry.owner != caller {
+		return "", fmt.Errorf("session %s was not opened by the calling session: only its own child can be closed, answered or converted", target)
+	}
+	return entry.conv, nil
+}
+
+func (e *convertChildExec) sent() []action.Request {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]action.Request{}, e.requests...)
+}
+
+type convertNoChildCheckExec struct{}
+
+func (convertNoChildCheckExec) Execute(context.Context, action.Request) (string, error) {
+	return "ok", nil
+}
+
+func startConvertExecServer(t *testing.T, ex action.Executor) *action.Client {
+	t.Helper()
+	server := action.NewServer(socketPath(t, "conv-child.sock"), ex, time.Second)
+	ln, err := server.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); server.Run(ctx, ln) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return action.NewClient(ln.Addr().String(), time.Second)
+}
+
+func TestConvertChildOwnershipAndTargetResolutionPG(t *testing.T) {
+	ctx := t.Context()
+	sc := newAgyScene(t)
+
+	codexAgent := schema.AgentCodex
+	cxName := "cx1"
+	cxAcc, _, err := sc.srv.db.CreateAccount(ctx, sc.workContour, store.AccountEdit{Agent: &codexAgent, Name: &cxName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.srv.db.Bind(ctx, store.BindProject, sc.workProject, schema.AgentCodex, cxAcc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.srv.db.Bind(ctx, store.BindProject, sc.workProject, schema.AgentAgy, sc.workAgy1.ID); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := sc.srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM session_converts; DELETE FROM session_restarts; DELETE FROM session_finalizations"); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		leadConv         = "10000000-0000-4000-8000-00000000a001"
+		otherParentConv  = "10000000-0000-4000-8000-00000000a002"
+		childConv        = "20000000-0000-4000-8000-00000000b001"
+		foreignChildConv = "20000000-0000-4000-8000-00000000b002"
+		personConv       = "20000000-0000-4000-8000-00000000b003"
+		codexChildConv   = "20000000-0000-4000-8000-00000000b004"
+	)
+	now := time.Now().Truncate(time.Millisecond)
+	rows := []restartSession{
+		{LiveSession: host.LiveSession{Name: "lead", SessionID: leadConv, CWD: sc.workDir, Transport: "stream"}, Status: "idle", StatusAt: now.Add(-time.Minute).UnixMilli()},
+		{LiveSession: host.LiveSession{Name: "other-parent", SessionID: otherParentConv, CWD: sc.workDir, Transport: "stream"}, Status: "idle", StatusAt: now.Add(-time.Minute).UnixMilli()},
+		{LiveSession: host.LiveSession{Name: "worker", SessionID: childConv, CWD: sc.workDir, Transport: "stream", Parent: &host.SessionRef{Session: "lead"}}, Status: "idle", StatusAt: now.Add(-time.Minute).UnixMilli()},
+		// Snapshot intentionally shows parent="lead" on foreign-child and person-session
+		// to prove ownership is enforced by the host opening record, not the snapshot.
+		{LiveSession: host.LiveSession{Name: "foreign-child", SessionID: foreignChildConv, CWD: sc.workDir, Transport: "stream", Parent: &host.SessionRef{Session: "lead"}}, Status: "idle", StatusAt: now.Add(-time.Minute).UnixMilli()},
+		{LiveSession: host.LiveSession{Name: "person-session", SessionID: personConv, CWD: sc.workDir, Transport: "stream", Parent: &host.SessionRef{Session: "lead"}}, Status: "idle", StatusAt: now.Add(-time.Minute).UnixMilli()},
+		{LiveSession: host.LiveSession{Name: "codex-0000b004", Title: "cx-worker", Agent: schema.AgentCodex, SessionID: codexChildConv, CWD: sc.workDir, Transport: "stream", Parent: &host.SessionRef{Session: "lead"}}, Status: "idle", StatusAt: now.Add(-time.Minute).UnixMilli()},
+	}
+	rawSnap, err := json.Marshal(map[string]any{
+		"at":         now.Unix(),
+		"sessionsAt": now.Unix(),
+		"host":       map[string]any{"agents": []string{schema.AgentClaude, schema.AgentCodex, schema.AgentAgy}},
+		"sessions":   rows,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc.srv.host = host.NewReader(snapshotWith(t, string(rawSnap)))
+
+	// 1. Executor without ChildAsker: service must refuse any caller-scoped conversion,
+	// never falling back to converting target by name.
+	sc.srv.exec = startConvertExecServer(t, convertNoChildCheckExec{})
+	w := post(t, sc.srv, `{"kind":"session.convert","target":"worker","params":{"agent":"agy","caller":"`+leadConv+`"}}`)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "child ownership") {
+		t.Fatalf("executor without ChildAsker = %d %q, want 403", w.Code, w.Body.String())
+	}
+	// Stub returning OK without confirming a child conversation must also be refused.
+	stubClient, _ := startFakeExec(t, action.Response{OK: true})
+	sc.srv.exec = stubClient
+	w = post(t, sc.srv, `{"kind":"session.convert","target":"worker","params":{"agent":"agy","caller":"`+leadConv+`"}}`)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "did not confirm") {
+		t.Fatalf("unconfirmed CheckChild response = %d %q, want 403", w.Code, w.Body.String())
+	}
+	if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 0 {
+		t.Fatalf("unverified caller queued convert targets: %+v %v", targets, err)
+	}
+
+	// 2. Real ChildAsker on the executor: refuse foreign child, non-child, unknown name, and malformed callers.
+	checker := &convertChildExec{
+		children: map[string]struct{ owner, conv string }{
+			"worker":         {owner: leadConv, conv: childConv},
+			"foreign-child":  {owner: otherParentConv, conv: foreignChildConv},
+			"person-session": {owner: "", conv: personConv},
+			"cx-worker":      {owner: leadConv, conv: codexChildConv},
+			"codex-0000b004": {owner: leadConv, conv: codexChildConv},
+		},
+	}
+	sc.srv.exec = startConvertExecServer(t, checker)
+
+	refusals := []struct {
+		name string
+		body string
+		code int
+		says string
+	}{
+		{"foreign child", `{"kind":"session.convert","target":"foreign-child","params":{"agent":"agy","caller":"` + leadConv + `"}}`, http.StatusForbidden, "not opened by the calling session"},
+		{"person session", `{"kind":"session.convert","target":"person-session","params":{"agent":"agy","caller":"` + leadConv + `"}}`, http.StatusForbidden, "not opened by the calling session"},
+		{"unknown name", `{"kind":"session.convert","target":"no-such-child","params":{"agent":"agy","caller":"` + leadConv + `"}}`, http.StatusForbidden, "no session"},
+		{"empty caller", `{"kind":"session.convert","target":"worker","params":{"agent":"agy","caller":""}}`, http.StatusBadRequest, "caller conversation"},
+		{"null caller", `{"kind":"session.convert","target":"worker","params":{"agent":"agy","caller":null}}`, http.StatusBadRequest, "caller conversation"},
+		{"bad caller uuid", `{"kind":"session.convert","target":"worker","params":{"agent":"agy","caller":"not-a-uuid"}}`, http.StatusBadRequest, "uuid"},
+		{"missing target", `{"kind":"session.convert","target":"","params":{"agent":"agy","caller":"` + leadConv + `"}}`, http.StatusBadRequest, "target name"},
+		{"mismatched conversation", `{"kind":"session.convert","target":"worker","params":{"agent":"agy","caller":"` + leadConv + `","conversation":"` + otherParentConv + `"}}`, http.StatusBadRequest, "different conversation"},
+	}
+	for _, tc := range refusals {
+		w := post(t, sc.srv, tc.body)
+		if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.says) {
+			t.Errorf("%s: got %d %q, want %d containing %q", tc.name, w.Code, w.Body.String(), tc.code, tc.says)
+		}
+	}
+	if targets, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(targets) != 0 {
+		t.Fatalf("refused child conversions queued rows: %+v %v", targets, err)
+	}
+
+	// 3. Own child accepted: queues the CHILD's conversation (never the caller's),
+	// even when conversation=caller is carried alongside caller.
+	w = post(t, sc.srv, `{"kind":"session.convert","target":"worker","params":{"agent":"agy","caller":"`+leadConv+`","conversation":"`+leadConv+`"}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("own child convert = %d %s", w.Code, w.Body.String())
+	}
+	targets, err := sc.srv.db.ConvertTargets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hasCaller := targets[leadConv]; hasCaller {
+		t.Fatalf("caller conversation %s was queued instead of child: %+v", leadConv, targets)
+	}
+	if got, ok := targets[childConv]; !ok || got.TargetAgent != schema.AgentAgy {
+		t.Fatalf("child conversation %s not queued for agy: %+v", childConv, targets)
+	}
+	// Next restartOnce tick sends the save-handoff prompt to "worker", not "lead".
+	if err := sc.srv.restartOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	sent := checker.sent()
+	if len(sent) != 1 || sent[0].Kind != action.SessionSend || sent[0].Target != "worker" {
+		t.Fatalf("child convert save command went to %+v, want SessionSend to worker", sent)
+	}
+
+	// 4. Codex child addressed by title resolves to its thread conversation via CheckChild.
+	w = post(t, sc.srv, `{"kind":"session.convert","target":"cx-worker","params":{"agent":"claude","caller":"`+leadConv+`"}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("codex child convert by title = %d %s", w.Code, w.Body.String())
+	}
+	targets, err = sc.srv.db.ConvertTargets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := targets[codexChildConv]; !ok || got.TargetAgent != schema.AgentClaude {
+		t.Fatalf("codex child conversation %s not queued for claude: %+v", codexChildConv, targets)
+	}
+
+	// 5. Self-conversion without caller still queues caller's own conversation unchanged.
+	w = post(t, sc.srv, `{"kind":"session.convert","target":"","params":{"agent":"codex","conversation":"`+leadConv+`"}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("self convert = %d %s", w.Code, w.Body.String())
+	}
+	targets, err = sc.srv.db.ConvertTargets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := targets[leadConv]; !ok || got.TargetAgent != schema.AgentCodex {
+		t.Fatalf("self convert did not queue caller %s for codex: %+v", leadConv, targets)
+	}
+
+	// 6. Verify error guard against an executor returning caller itself.
+	selfLoop := &convertChildExec{
+		children: map[string]struct{ owner, conv string }{
+			"lead": {owner: leadConv, conv: leadConv},
+		},
+	}
+	sc.srv.exec = startConvertExecServer(t, selfLoop)
+	w = post(t, sc.srv, `{"kind":"session.convert","target":"lead","params":{"agent":"agy","caller":"`+leadConv+`"}}`)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("self-loop CheckChild was not refused: %d %s", w.Code, w.Body.String())
+	}
 }

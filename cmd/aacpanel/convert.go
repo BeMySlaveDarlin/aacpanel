@@ -195,6 +195,7 @@ func (s *Server) prepareConvert(w http.ResponseWriter, r *http.Request, target s
 	var options struct {
 		Agent        string `json:"agent"`
 		Conversation string `json:"conversation"`
+		Caller       string `json:"caller"`
 		Anyway       bool   `json:"anyway"`
 	}
 	raw, err := json.Marshal(params)
@@ -206,6 +207,42 @@ func (s *Server) prepareConvert(w http.ResponseWriter, r *http.Request, target s
 		return
 	}
 
+	caller := ""
+	childConv := ""
+	if rawCaller, hasCaller := params["caller"]; hasCaller {
+		var ok bool
+		caller, ok = rawCaller.(string)
+		if !ok || caller == "" || target == "" {
+			http.Error(w, "a child conversion needs a caller conversation and a target name", http.StatusBadRequest)
+			return
+		}
+		if options.Conversation != "" && options.Conversation != caller {
+			http.Error(w, "a child conversion cannot name a different conversation than its caller", http.StatusBadRequest)
+			return
+		}
+		if err := (action.Request{Ask: action.AskChild, Target: target, Caller: caller}).Validate(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		// Verify ownership against the host's opening record, never the
+		// collector snapshot: any lookup error or executor without child
+		// checks must refuse rather than convert target by name.
+		checked, err := s.exec.CheckChild(r.Context(), target, caller)
+		if err != nil {
+			status := http.StatusForbidden
+			if errors.Is(err, action.ErrUnavailable) {
+				status = http.StatusServiceUnavailable
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+		if checked == caller {
+			http.Error(w, "a child conversion cannot target the calling session itself", http.StatusForbidden)
+			return
+		}
+		childConv = checked
+	}
+
 	// Share pauseMu with restartOnce so a cap restart and a conversion cannot
 	// start on the same conversation concurrently.
 	s.pauseMu.Lock()
@@ -215,7 +252,13 @@ func (s *Server) prepareConvert(w http.ResponseWriter, r *http.Request, target s
 		live host.LiveSession
 		ok   bool
 	)
-	if options.Conversation != "" {
+	if childConv != "" {
+		live, ok = s.host.LiveSessionOf(childConv)
+		if !ok {
+			http.Error(w, fmt.Sprintf("no live session runs conversation %s", childConv), http.StatusConflict)
+			return
+		}
+	} else if options.Conversation != "" {
 		live, ok = s.host.LiveSessionOf(options.Conversation)
 		if !ok {
 			http.Error(w, fmt.Sprintf("no live session runs conversation %s", options.Conversation), http.StatusConflict)
@@ -248,6 +291,9 @@ func (s *Server) prepareConvert(w http.ResponseWriter, r *http.Request, target s
 		"agent":        options.Agent,
 		"conversation": live.SessionID,
 		"prepare":      true,
+	}
+	if caller != "" {
+		journalParams["caller"] = caller
 	}
 	if options.Anyway {
 		journalParams["anyway"] = true

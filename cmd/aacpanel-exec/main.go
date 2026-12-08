@@ -932,6 +932,14 @@ func (a audited) Opening(ctx context.Context, target, conversation string) (*act
 	return asker.Opening(ctx, target, conversation)
 }
 
+func (a audited) CheckChild(ctx context.Context, target, caller string) (string, error) {
+	asker, ok := a.next.(action.ChildAsker)
+	if !ok {
+		return "", fmt.Errorf("this executor does not check child ownership")
+	}
+	return asker.CheckChild(ctx, target, caller)
+}
+
 func (a audited) SleepingAlarms(ctx context.Context) (*action.SleepingAlarms, error) {
 	asker, ok := a.next.(action.SleepingAlarmsAsker)
 	if !ok {

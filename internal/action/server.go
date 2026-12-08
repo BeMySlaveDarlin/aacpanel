@@ -447,6 +447,17 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		}
 		return Response{ID: req.ID, OK: true, Opening: opening}
 	}
+	if req.Ask == AskChild {
+		asker, ok := s.exec.(ChildAsker)
+		if !ok {
+			return Failed(req.ID, errors.New("this executor does not check child ownership"), 0)
+		}
+		conversation, err := asker.CheckChild(ctx, req.Target, req.Caller)
+		if err != nil {
+			return Failed(req.ID, err, 0)
+		}
+		return Response{ID: req.ID, OK: true, Conversation: conversation}
+	}
 	if req.Ask == AskChildren {
 		asker, ok := s.exec.(ChildrenAsker)
 		if !ok {

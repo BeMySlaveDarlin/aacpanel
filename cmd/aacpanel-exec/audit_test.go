@@ -36,6 +36,13 @@ func (verdictExec) Children(_ context.Context, target, conversation string) ([]a
 	return []action.ChildSession{{Key: "child"}}, nil
 }
 
+func (verdictExec) CheckChild(_ context.Context, target, caller string) (string, error) {
+	if target != "child" || caller != "caller" {
+		return "", errors.New("wrong check child input")
+	}
+	return "11111111-1111-4111-8111-111111111111", nil
+}
+
 func TestAuditedChecklist(t *testing.T) {
 	a := audited{next: verdictExec{}}
 	verdict, err := a.ChecklistCurrent(t.Context(), "work", "conversation", action.ChecklistInput{Log: "CALL Edit: main.go"})
@@ -46,11 +53,18 @@ func TestAuditedChecklist(t *testing.T) {
 	if err != nil || len(children) != 1 || children[0].Key != "child" {
 		t.Fatalf("children: %+v %v", children, err)
 	}
+	gotChild, err := a.CheckChild(t.Context(), "child", "caller")
+	if err != nil || gotChild != "11111111-1111-4111-8111-111111111111" {
+		t.Fatalf("check child: %q %v", gotChild, err)
+	}
 	if _, err := (audited{next: muteExec{}}).ChecklistCurrent(t.Context(), "work", "conversation", action.ChecklistInput{}); err == nil {
 		t.Fatal("an unavailable classifier was accepted")
 	}
 	if _, err := (audited{next: muteExec{}}).Children(t.Context(), "work", "conversation"); err == nil {
 		t.Fatal("an unavailable opening source was accepted")
+	}
+	if _, err := (audited{next: muteExec{}}).CheckChild(t.Context(), "child", "caller"); err == nil {
+		t.Fatal("an unavailable child checker was accepted")
 	}
 }
 
@@ -253,7 +267,7 @@ func TestAuditedAnswersEveryQuestionTheExecutorAnswers(t *testing.T) {
 		reflect.TypeFor[action.Asker](), reflect.TypeFor[action.WindowAsker](), reflect.TypeFor[action.ModelsAsker](),
 		reflect.TypeFor[action.McpAsker](), reflect.TypeFor[action.StatusAsker](), reflect.TypeFor[action.CommandsAsker](),
 		reflect.TypeFor[action.QuestionAsker](), reflect.TypeFor[action.SideAsker](), reflect.TypeFor[action.SetupAsker](), reflect.TypeFor[action.GuardKeeper](),
-		reflect.TypeFor[action.ChecklistAsker](), reflect.TypeFor[action.ChildrenAsker](),
+		reflect.TypeFor[action.ChecklistAsker](), reflect.TypeFor[action.ChildrenAsker](), reflect.TypeFor[action.ChildAsker](),
 		reflect.TypeFor[action.Capable](), reflect.TypeFor[action.Opener](), reflect.TypeFor[action.Restarter](), reflect.TypeFor[action.CodexModelsAsker](),
 		reflect.TypeFor[action.AgyModelsAsker](), reflect.TypeFor[action.TermsAsker](), reflect.TypeFor[action.SecretsAsker](),
 	}
@@ -299,6 +313,7 @@ func TestTheWrapperPassesOnEveryQuestionOfTheExecutor(t *testing.T) {
 		"ChecklistAsker":      reflect.TypeFor[action.ChecklistAsker](),
 		"ChildrenAsker":       reflect.TypeFor[action.ChildrenAsker](),
 		"OpeningAsker":        reflect.TypeFor[action.OpeningAsker](),
+		"ChildAsker":          reflect.TypeFor[action.ChildAsker](),
 		"CommandsAsker":       reflect.TypeFor[action.CommandsAsker](),
 		"TermsAsker":          reflect.TypeFor[action.TermsAsker](),
 		"HeavyAsker":          reflect.TypeFor[action.HeavyAsker](),

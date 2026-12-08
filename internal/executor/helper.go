@@ -101,12 +101,21 @@ func (e *Executor) checkChild(target, caller string) (string, error) {
 		return "", err
 	}
 	if owner.Conversation == "" || owner.Conversation != caller {
-		return "", fmt.Errorf("session %s was not opened by the calling session: only its own child can be closed or answered", target)
+		return "", fmt.Errorf("session %s was not opened by the calling session: only its own child can be closed, answered or converted", target)
 	}
 	if conversation == "" {
 		return "", fmt.Errorf("child %s has no known conversation yet; wait for it to start", target)
 	}
+	if conversation == caller {
+		return "", fmt.Errorf("session %s is the calling session itself, not its child", target)
+	}
 	return conversation, nil
+}
+
+// CheckChild verifies against the host's opening record that caller opened
+// target through session_open and returns target's live conversation id.
+func (e *Executor) CheckChild(_ context.Context, target, caller string) (string, error) {
+	return e.checkChild(target, caller)
 }
 
 func (e *Executor) openingRecord(target string) (string, stream.SessionOwner, error) {
