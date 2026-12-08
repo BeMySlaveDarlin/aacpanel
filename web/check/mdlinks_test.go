@@ -17,12 +17,22 @@ func TestAnAddressIsALinkInBoldAndItalicsToo(t *testing.T) {
 		Href  string `json:"href"`
 		Opens string `json:"opens"`
 	}
+	type chip struct {
+		Text string `json:"text"`
+		Path string `json:"path"`
+	}
 	var got struct {
-		Links      []string `json:"links"`
-		InBold     int      `json:"inBold"`
-		InItalic   int      `json:"inItalic"`
-		CodeLinked bool     `json:"codeLinked"`
-		Each       []became `json:"each"`
+		Links        []string `json:"links"`
+		InBold       int      `json:"inBold"`
+		InItalic     int      `json:"inItalic"`
+		CodeLinked   bool     `json:"codeLinked"`
+		Each         []became `json:"each"`
+		BarePaths    []chip   `json:"barePaths"`
+		BareInBold   []chip   `json:"bareInBold"`
+		BareCopyable []string `json:"bareCopyable"`
+		BareLinks    int      `json:"bareLinks"`
+		BareText     string   `json:"bareText"`
+		NoRootPaths  []chip   `json:"noRootPaths"`
 	}
 	runFixture(t, "mdlinks.html", &got)
 	want := "http://192.168.1.20:8093/board.html,https://b.example/y,https://c.example/z"
@@ -44,6 +54,17 @@ func TestAnAddressIsALinkInBoldAndItalicsToo(t *testing.T) {
 		{"[a](/abs/x.md) — a path opens the file", became{Text: "a", Tag: "code", Opens: "/abs/x.md"}},
 		{"[a](https://x) — a web address is a link", became{Text: "a", Tag: "a", Href: "https://x"}},
 		{"[a](javascript:x) — another scheme stays words", became{Text: "a (javascript:x)"}},
+		{"[a](javascript:file://...) — embedded file:// inside javascript: stays words", became{Text: "a (javascript:file:///opt/book1/x.md)"}},
+		{"[a](data:...) — data scheme stays words", became{Text: "a (data:text/plain,hi)"}},
+		{"file:/// inside root — labelled relative to root, opens decoded absolute path", became{Text: "docs/analytics/kontur-lore-audit.md", Tag: "code", Opens: "/opt/book1/docs/analytics/kontur-lore-audit.md"}},
+		{"file:/// with percent-encoding and fragment — decoded without fragment", became{Text: "docs/chapter 1.md", Tag: "code", Opens: "/opt/book1/docs/chapter 1.md"}},
+		{"file:/// with UTF-8 percent-encoding", became{Text: "docs/caf\u00e9.md", Tag: "code", Opens: "/opt/book1/docs/caf\u00e9.md"}},
+		{"file://localhost/ — local host accepted", became{Text: "README.md", Tag: "code", Opens: "/opt/book1/README.md"}},
+		{"file:/// outside root — keeps absolute path as label", became{Text: "/etc/hosts", Tag: "code", Opens: "/etc/hosts"}},
+		{"file:/// in sibling prefix — keeps absolute path as label", became{Text: "/opt/book10/notes.md", Tag: "code", Opens: "/opt/book10/notes.md"}},
+		{"file:/// with .. traversal — refused", became{Text: "climb (file:///opt/book1/../secret.env)"}},
+		{"file:/// with encoded .. traversal — refused", became{Text: "encoded-climb (file:///opt/book1/%2e%2e/secret.env)"}},
+		{"file:// with foreign host — refused", became{Text: "remote (file://other.host/etc/hosts)"}},
 	}
 	if len(got.Each) != len(cases) {
 		t.Fatalf("%d links drawn for %d written: %+v", len(got.Each), len(cases), got.Each)
@@ -52,5 +73,35 @@ func TestAnAddressIsALinkInBoldAndItalicsToo(t *testing.T) {
 		if got.Each[i] != c.want {
 			t.Errorf("%s: drawn as %+v, expected %+v", c.name, got.Each[i], c.want)
 		}
+	}
+
+	wantBare := []chip{
+		{Text: "docs/bare note.md", Path: "/opt/book1/docs/bare note.md"},
+		{Text: "Makefile", Path: "/opt/book1/Makefile"},
+		{Text: "/etc/hosts", Path: "/etc/hosts"},
+	}
+	if len(got.BarePaths) != len(wantBare) {
+		t.Fatalf("bare file:// paths = %+v, want %+v", got.BarePaths, wantBare)
+	}
+	for i, w := range wantBare {
+		if got.BarePaths[i] != w {
+			t.Errorf("bare path %d = %+v, want %+v", i, got.BarePaths[i], w)
+		}
+	}
+	if len(got.BareInBold) != 1 || got.BareInBold[0] != (chip{Text: "Makefile", Path: "/opt/book1/Makefile"}) {
+		t.Errorf("bare file:// inside bold = %+v", got.BareInBold)
+	}
+	if len(got.BareCopyable) != 1 || got.BareCopyable[0] != "file:///opt/book1/in-code.md" {
+		t.Errorf("file:// inside backticks = %+v, want literal copyable code", got.BareCopyable)
+	}
+	if got.BareLinks != 0 {
+		t.Errorf("file:// produced %d <a> elements, want 0", got.BareLinks)
+	}
+	if !strings.Contains(got.BareText, "javascript:file:///opt/book1/nope.md") ||
+		!strings.Contains(got.BareText, "file:///opt/book1/../nope.env") {
+		t.Errorf("refused bare URIs were altered: %q", got.BareText)
+	}
+	if len(got.NoRootPaths) != 1 || got.NoRootPaths[0] != (chip{Text: "/opt/book1/docs/a.md", Path: "/opt/book1/docs/a.md"}) {
+		t.Errorf("file:// without PathRoot = %+v", got.NoRootPaths)
 	}
 }

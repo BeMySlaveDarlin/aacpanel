@@ -50,8 +50,13 @@ const codexItems = [
 
 const agyItems = [
     { role: "me", pos: 1, at: at(0), text: "Check Gemini." },
-    { role: "mind", pos: 2, at: at(1), text: "Gemini thought before the reply." },
-    { role: "ai", pos: 2, at: at(2), text: "Gemini replied." },
+    { role: "mind", pos: 2, at: at(1), text: "Gemini thought before the reply: inspect [audit](file:///srv/proj/docs/lore%20audit.md)." },
+    { role: "ai", pos: 2, at: at(2), text: "Gemini replied with [audit](file:///srv/proj/docs/lore%20audit.md), file://localhost/srv/proj/README.md, [outside](file:///etc/hosts), and [bad](javascript:alert(1))." },
+    { role: "mail", pos: 3, at: at(3), source: "session", from: "scout", text: "Letter points to file:///srv/proj/notes/report.md." },
+];
+
+const agySubItems = [
+    { role: "ai", pos: 1, at: at(2), text: "Subagent found [note](file:///srv/proj/docs/sub.md)." },
 ];
 
 const subItems = [
@@ -63,6 +68,7 @@ const feeds = {
     claude: claudeItems,
     codex: codexItems,
     agy: agyItems,
+    "agy-sub": agySubItems,
     "claude:sub1": subItems,
 };
 const openedFiles = [];
@@ -72,11 +78,13 @@ window.fetch = async (url) => {
     if (u.pathname === "/api/chat") {
         const key = u.searchParams.get("id") || u.searchParams.get("session");
         const items = feeds[key] || feeds[u.searchParams.get("session")] || [];
-        return json({ items, first: 1, last: items.length, total: items.length, moreBefore: false, state: null });
+        const state = key === "agy" ? { agents: [{ agent: "agy", kind: "subagent", id: "agy-sub", name: "Scout", status: "completed", at: at(1) }] } : null;
+        return json({ items, first: 1, last: items.length, total: items.length, moreBefore: false, state });
     }
     if (u.pathname === "/api/chat/file") {
-        openedFiles.push(u.searchParams.get("path") || "");
-        return json({ kind: "text", name: "feed.js", text: "// feed", size: 7, offset: 0, next: 0 });
+        const path = u.searchParams.get("path") || "";
+        openedFiles.push(path);
+        return json({ kind: "text", name: path.split("/").pop() || "feed.js", text: "// file", size: 7, offset: 0, next: 0 });
     }
     if (u.pathname === "/api/acts") return json({ acts: [] });
     if (u.pathname === "/api/term") return json({ available: false });
@@ -217,14 +225,50 @@ window.done = (async () => {
     out.codexThought = readThinkSheet();
     await closeSheet();
 
-    // 3. Gemini (agy) feed: mind and ai at the same pos, mind off column, opens from timeline.
-    await mountChat("agy", { session: "agy", sessionId: "agy", agent: "agy", status: "idle", transport: "stream", cwd: "/srv/proj" }, "Gemini replied.");
+    // 3. Gemini (agy) feed: mind and ai at the same pos, file:// links in answer, letter, thinking and subchat.
+    await mountChat("agy", { session: "agy", sessionId: "agy", agent: "agy", status: "idle", transport: "stream", cwd: "/srv/proj" }, "Gemini replied");
     out.agyCol = readColumn();
+    const chipOf = (el) => ({ text: text(el), path: el.dataset.path || "" });
+    const tapPath = async (el, label) => {
+        const before = openedFiles.length;
+        el.click();
+        await until(() => openedFiles.length === before + 1 && document.querySelector(".pvpanel"), label);
+        const got = openedFiles[before];
+        document.querySelector(".pvpanel .pvclose").click();
+        await until(() => !document.querySelector(".pvpanel"), `${label} close`);
+        return got;
+    };
+    const agyReply = mount.querySelector(".msg.ai");
+    const agyLetter = mount.querySelector(".mletterbody");
+    const replyChips = Array.from(agyReply.querySelectorAll("code.path"));
+    const letterChips = Array.from(agyLetter.querySelectorAll("code.path"));
+    const agyFiles = {
+        replyChips: replyChips.map(chipOf),
+        replyLinks: agyReply.querySelectorAll("a").length,
+        replyText: text(agyReply),
+        letterChips: letterChips.map(chipOf),
+    };
+    agyFiles.replyOpened = await tapPath(replyChips[0], "file:// chip in answer");
+    agyFiles.letterOpened = await tapPath(letterChips[0], "file:// chip in letter");
     const agyBtn = mount.querySelector(wide ? ".tlentry.k-think .tlmain" : ".railbadge.k-think");
     agyBtn?.click();
     await until(() => sheet()?.querySelector(".thinkbody"), "agy thought sheet");
     out.agyThought = readThinkSheet();
+    const thinkChip = sheet().querySelector(".thinkbody code.path");
+    agyFiles.thinkChip = thinkChip ? chipOf(thinkChip) : null;
+    agyFiles.thinkOpened = thinkChip ? await tapPath(thinkChip, "file:// chip in thought") : "";
     await closeSheet();
+    // Open native subagent from Conversation so PathRoot flows into SubChat.
+    const agentsChip = mount.querySelector('.wchip[aria-label*="subagent"]');
+    agentsChip?.click();
+    await until(() => document.querySelector('.sheet.on[aria-label="subagents"] button.wrow.agent'), "subagents sheet");
+    document.querySelector('.sheet.on[aria-label="subagents"] button.wrow.agent').click();
+    await until(() => text(mount.querySelector(".feedcol")).includes("Subagent found"), "agy subchat");
+    await quiet();
+    const subChip = mount.querySelector(".msg.ai code.path");
+    agyFiles.subChip = subChip ? chipOf(subChip) : null;
+    agyFiles.subOpened = subChip ? await tapPath(subChip, "file:// chip in subchat") : "";
+    out.agyFiles = agyFiles;
 
     // 4. SubChat feed: mind off column, opens from timeline.
     render(null, mount);
