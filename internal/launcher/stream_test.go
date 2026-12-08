@@ -145,6 +145,12 @@ func TestRunLeavesTheContextCapToRestartClaudes(t *testing.T) {
 		{"the map's own switch", `{"transport":"stream","env":{"` + NoAutoCompactEnv + `":"0"}}`, "0", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			// A session the panel started carries the switch itself, and a
+			// test run inside it would see the parent's value instead of the launch's.
+			for _, name := range []string{NoAutoCompactEnv, noCompactEnv, AutoCompactEnv} {
+				t.Setenv(name, "")
+				os.Unsetenv(name)
+			}
 			shortRuntime(t)
 			proc := fakeProc(t)
 			specPath := fakeHolder(t, "sleep 5")
