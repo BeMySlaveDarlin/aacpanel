@@ -47,34 +47,45 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Open acts on oldID across kinds:
+	// Acts on oldID across kinds and states:
 	// - ask: dead question of the cleared context -> withdrawn by reset, stays on oldID
-	// - do & secret: open requests of the person -> stay as they are on oldID
-	// - call & claim (owner & peer): live session notifications/obligations -> move to newID
+	// - do (open, failed chain, closed chain with undelivered notice), secret (open),
+	//   call (open), claim (open owner & peer) -> move to newID and lab-renamed
+	// - closed acts without pending notice -> stay on oldID as history
 	const (
-		actCallID      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
-		actDoneID      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2"
-		actClaimPeerID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3"
-		actAskID       = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4"
-		actDoID        = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5"
-		actSecretID    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa6"
-		actClaimOwnID  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa7"
+		actCallID        = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
+		actDoneID        = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2"
+		actClaimPeerID   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3"
+		actAskID         = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4"
+		actDoID          = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5"
+		actSecretID      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa6"
+		actClaimOwnID    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa7"
+		actDoFailedID    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa8"
+		actDoNoticeID    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9"
+		actDoClosedID    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa10"
+		actSecretDoneID  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa11"
+		actClaimClosedID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa12"
 	)
 	if _, err := pool.Exec(t.Context(), `
-		INSERT INTO acts (id, conversation, session, kind, state, title, body, created_at, closed_at)
-		VALUES ($1, $6, 'lab', 'call',   'open',     'Need input', '{}', $7, NULL),
-		       ($2, $6, 'lab', 'call',   'answered', 'Old done',   '{}', $7, $7),
-		       ($3, $6, 'lab', 'ask',    'open',     'Which way?', '{}', $7, NULL),
-		       ($4, $6, 'lab', 'do',     'open',     'Run deploy', '{}', $7, NULL),
-		       ($5, $6, 'lab', 'secret', 'open',     'API token',  '{}', $7, NULL)`,
-		actCallID, actDoneID, actAskID, actDoID, actSecretID, oldID, now); err != nil {
+		INSERT INTO acts (id, conversation, session, kind, state, title, body, step, outputs, notice, created_at, closed_at)
+		VALUES ($1,  $10, 'lab', 'call',   'open',     'Need input',   '{}',                                  NULL, NULL,                         NULL,                                        $11, NULL),
+		       ($2,  $10, 'lab', 'call',   'answered', 'Old done',     '{}',                                  NULL, NULL,                         NULL,                                        $11, $11),
+		       ($3,  $10, 'lab', 'ask',    'open',     'Which way?',   '{}',                                  NULL, NULL,                         NULL,                                        $11, NULL),
+		       ($4,  $10, 'lab', 'do',     'open',     'Run deploy',   '{"steps":[{"who":"you","text":"A"}]}', 1,   '[null]',                     NULL,                                        $11, NULL),
+		       ($5,  $10, 'lab', 'secret', 'open',     'API token',    '{"name":"api.key"}',                  NULL, NULL,                         NULL,                                        $11, NULL),
+		       ($6,  $10, 'lab', 'do',     'failed',   'Failed step',  '{"steps":[{"who":"you","text":"B"}]}', 1,   '[{"state":"failed"}]',       NULL,                                        $11, NULL),
+		       ($7,  $10, 'lab', 'do',     'answered', 'Queued reply', '{"steps":[{"who":"you","text":"C"}]}', 1,   '[{"state":"done"}]',         '{"id":"n1","text":"The chain is done."}',   $11, $11),
+		       ($8,  $10, 'lab', 'do',     'answered', 'Done chain',   '{"steps":[{"who":"you","text":"D"}]}', 1,   '[{"state":"done"}]',         NULL,                                        $11, $11),
+		       ($9,  $10, 'lab', 'secret', 'answered', 'Old token',    '{"name":"old.key"}',                  NULL, NULL,                         NULL,                                        $11, $11)`,
+		actCallID, actDoneID, actAskID, actDoID, actSecretID, actDoFailedID, actDoNoticeID, actDoClosedID, actSecretDoneID, oldID, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `
-		INSERT INTO acts (id, conversation, session, kind, state, title, body, peer, peer_conversation, created_at)
-		VALUES ($1, $4, 'peer', 'claim', 'open', 'Check',      '{}', 'lab',  $3, $5),
-		       ($2, $3, 'lab',  'claim', 'open', 'Verify fix', '{}', 'peer', $4, $5)`,
-		actClaimPeerID, actClaimOwnID, oldID, peerID, now); err != nil {
+		INSERT INTO acts (id, conversation, session, kind, state, title, body, peer, peer_conversation, created_at, closed_at)
+		VALUES ($1, $5, 'peer', 'claim', 'open',     'Check',      '{}', 'lab',  $4, $6, NULL),
+		       ($2, $4, 'lab',  'claim', 'open',     'Verify fix', '{}', 'peer', $5, $6, NULL),
+		       ($3, $4, 'lab',  'claim', 'answered', 'Old claim',  '{}', 'peer', $5, $6, $6)`,
+		actClaimPeerID, actClaimOwnID, actClaimClosedID, oldID, peerID, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -145,9 +156,9 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 
 	// 3. acts:
 	// - ask: withdrawn by reset on oldID
-	// - do & secret: open requests of the person stay as they are on oldID
-	// - call & claim (owner and peer): moved to newID
-	// - done call: stayed on oldID
+	// - do (open, failed, closed with queued notice), secret (open), call (open),
+	//   claim (open owner and peer): moved to newID / lab-renamed
+	// - closed acts without queued notice: stayed on oldID
 	var askConv, askState, askBy string
 	var askClosed *time.Time
 	if err := pool.QueryRow(t.Context(), `SELECT conversation, state, closed_at, answered_by FROM acts WHERE id=$1`, actAskID).Scan(&askConv, &askState, &askClosed, &askBy); err != nil {
@@ -156,17 +167,14 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 	if askConv != oldID || askState != "withdrawn" || askClosed == nil || askBy != "reset" {
 		t.Errorf("ask act = (conv=%q state=%q closed=%v by=%q), want (%q, withdrawn, non-nil, reset)", askConv, askState, askClosed, askBy, oldID)
 	}
-	for label, id := range map[string]string{"do": actDoID, "secret": actSecretID} {
-		var conv, state string
-		var closed *time.Time
-		if err := pool.QueryRow(t.Context(), `SELECT conversation, state, closed_at FROM acts WHERE id=$1`, id).Scan(&conv, &state, &closed); err != nil {
-			t.Fatal(err)
-		}
-		if conv != oldID || state != "open" || closed != nil {
-			t.Errorf("%s act = (conv=%q state=%q closed=%v), want untouched open on %q", label, conv, state, closed, oldID)
-		}
-	}
-	for label, id := range map[string]string{"call": actCallID, "own claim": actClaimOwnID} {
+	for label, id := range map[string]string{
+		"open do":     actDoID,
+		"failed do":   actDoFailedID,
+		"notice do":   actDoNoticeID,
+		"open secret": actSecretID,
+		"open call":   actCallID,
+		"own claim":   actClaimOwnID,
+	} {
 		var conv, sess string
 		if err := pool.QueryRow(t.Context(), `SELECT conversation, session FROM acts WHERE id=$1`, id).Scan(&conv, &sess); err != nil {
 			t.Fatal(err)
@@ -175,13 +183,21 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 			t.Errorf("%s act = (%q, %q), want (%q, lab-renamed)", label, conv, sess, newID)
 		}
 	}
-	var actDoneConv, claimPeer, claimPeerConv string
-	if err := pool.QueryRow(t.Context(), `SELECT conversation FROM acts WHERE id=$1`, actDoneID).Scan(&actDoneConv); err != nil {
-		t.Fatal(err)
+	for label, id := range map[string]string{
+		"done call":    actDoneID,
+		"closed do":    actDoClosedID,
+		"done secret":  actSecretDoneID,
+		"closed claim": actClaimClosedID,
+	} {
+		var conv string
+		if err := pool.QueryRow(t.Context(), `SELECT conversation FROM acts WHERE id=$1`, id).Scan(&conv); err != nil {
+			t.Fatal(err)
+		}
+		if conv != oldID {
+			t.Errorf("%s act moved to %q, want %q", label, conv, oldID)
+		}
 	}
-	if actDoneConv != oldID {
-		t.Errorf("done act moved to %q", actDoneConv)
-	}
+	var claimPeer, claimPeerConv string
 	if err := pool.QueryRow(t.Context(), `SELECT peer, peer_conversation FROM acts WHERE id=$1`, actClaimPeerID).Scan(&claimPeer, &claimPeerConv); err != nil {
 		t.Fatal(err)
 	}
@@ -363,5 +379,145 @@ func TestMoveAndHealConversationMoveActiveConvertCyclePG(t *testing.T) {
 	}
 	if gotF.TargetAgent != "agy" || !gotF.Anyway {
 		t.Errorf("F session_converts = %+v, want target_agent=agy anyway=true", gotF)
+	}
+}
+
+func TestMoveActsAndHealTransferOpenRequestsChainsAndClaimsPG(t *testing.T) {
+	s := requestStore(t)
+	pool, err := s.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostID, err := s.HostID(t.Context(), t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		convFrom   = "10101010-1111-4111-8111-111111111111"
+		convTo     = "20202020-2222-4222-8222-222222222222"
+		convHealed = "30303030-3333-4333-8333-333333333333"
+		convPeer   = "40404040-4444-4444-8444-444444444444"
+	)
+	allConvs := []string{convFrom, convTo, convHealed, convPeer}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = pool.Exec(ctx, `DELETE FROM session_switches WHERE host_id = $1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM session_living WHERE host_id = $1`, hostID)
+		_, _ = pool.Exec(ctx, `DELETE FROM acts WHERE conversation = ANY($1) OR peer_conversation = ANY($1)`, allConvs)
+	})
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	const (
+		openChainID   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1"
+		failedChainID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2"
+		noticeChainID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb3"
+		closedChainID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb4"
+		openSecretID  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb5"
+		doneSecretID  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb6"
+		openCallID    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb7"
+		openAskID     = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb8"
+		ownClaimID    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb9"
+		peerClaimID   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb10"
+		doneClaimID   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb11"
+	)
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO acts (id, conversation, session, kind, state, title, body, step, outputs, notice, created_at, closed_at)
+		VALUES ($1, $9, 'lead', 'do',     'open',     'Open chain',   '{"steps":[{"who":"you","text":"A"}]}', 1, '[null]',               NULL,                                      $10, NULL),
+		       ($2, $9, 'lead', 'do',     'failed',   'Failed chain', '{"steps":[{"who":"you","text":"B"}]}', 1, '[{"state":"failed"}]', NULL,                                      $10, NULL),
+		       ($3, $9, 'lead', 'do',     'answered', 'Notice chain', '{"steps":[{"who":"you","text":"C"}]}', 1, '[{"state":"done"}]',   '{"id":"n2","text":"The chain is done."}', $10, $10),
+		       ($4, $9, 'lead', 'do',     'answered', 'Closed chain', '{"steps":[{"who":"you","text":"D"}]}', 1, '[{"state":"done"}]',   NULL,                                      $10, $10),
+		       ($5, $9, 'lead', 'secret', 'open',     'Need secret',  '{"name":"deploy.key"}',                NULL, NULL,               NULL,                                      $10, NULL),
+		       ($6, $9, 'lead', 'secret', 'answered', 'Old secret',   '{"name":"old.key"}',                   NULL, NULL,               NULL,                                      $10, $10),
+		       ($7, $9, 'lead', 'call',   'open',     'Called you',   '{}',                                   NULL, NULL,               NULL,                                      $10, NULL),
+		       ($8, $9, 'lead', 'ask',    'open',     'Old ask',      '{}',                                   NULL, NULL,               NULL,                                      $10, NULL)`,
+		openChainID, failedChainID, noticeChainID, closedChainID, openSecretID, doneSecretID, openCallID, openAskID, convFrom, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO acts (id, conversation, session, kind, state, title, body, peer, peer_conversation, created_at, closed_at)
+		VALUES ($1, $4, 'lead', 'claim', 'open',     'Own open',  '{}', 'peer', $5, $6, NULL),
+		       ($2, $5, 'peer', 'claim', 'open',     'Peer open', '{}', 'lead', $4, $6, NULL),
+		       ($3, $4, 'lead', 'claim', 'answered', 'Own done',  '{}', 'peer', $5, $6, $6)`,
+		ownClaimID, peerClaimID, doneClaimID, convFrom, convPeer, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. MoveActs (convert path with session rename).
+	convertedAt := now.Add(10 * time.Second)
+	if err := s.MoveActs(t.Context(), convFrom, convTo, "codex-beef0001", "convert", convertedAt); err != nil {
+		t.Fatalf("MoveActs: %v", err)
+	}
+	for label, id := range map[string]string{
+		"open chain":   openChainID,
+		"failed chain": failedChainID,
+		"notice chain": noticeChainID,
+		"open secret":  openSecretID,
+		"open call":    openCallID,
+		"own claim":    ownClaimID,
+	} {
+		var conv, sess string
+		if err := pool.QueryRow(t.Context(), `SELECT conversation, session FROM acts WHERE id=$1`, id).Scan(&conv, &sess); err != nil {
+			t.Fatal(err)
+		}
+		if conv != convTo || sess != "codex-beef0001" {
+			t.Errorf("after MoveActs, %s = (%q, %q), want (%q, codex-beef0001)", label, conv, sess, convTo)
+		}
+	}
+	var peer, peerConv string
+	if err := pool.QueryRow(t.Context(), `SELECT peer, peer_conversation FROM acts WHERE id=$1`, peerClaimID).Scan(&peer, &peerConv); err != nil {
+		t.Fatal(err)
+	}
+	if peer != "codex-beef0001" || peerConv != convTo {
+		t.Errorf("after MoveActs, peer claim = (%q, %q), want (codex-beef0001, %q)", peer, peerConv, convTo)
+	}
+	for label, id := range map[string]string{"closed chain": closedChainID, "done secret": doneSecretID, "done claim": doneClaimID} {
+		var conv string
+		if err := pool.QueryRow(t.Context(), `SELECT conversation FROM acts WHERE id=$1`, id).Scan(&conv); err != nil {
+			t.Fatal(err)
+		}
+		if conv != convFrom {
+			t.Errorf("after MoveActs, %s moved to %q, want %q", label, conv, convFrom)
+		}
+	}
+	var askConv, askState, askBy string
+	if err := pool.QueryRow(t.Context(), `SELECT conversation, state, answered_by FROM acts WHERE id=$1`, openAskID).Scan(&askConv, &askState, &askBy); err != nil {
+		t.Fatal(err)
+	}
+	if askConv != convFrom || askState != "withdrawn" || askBy != "convert" {
+		t.Errorf("after MoveActs, ask = (%q, %q, %q), want (%q, withdrawn, convert)", askConv, askState, askBy, convFrom)
+	}
+
+	// 2. HealConversationSwitch transfers those same live acts onward to convHealed.
+	if err := s.KeepLiving(t.Context(), hostID, "boot-heal-acts", convertedAt, []LivingSession{
+		{Conversation: convTo, Session: "codex-beef0001", ProjectID: 42, Project: "Lab", Contour: "personal", CWD: "/srv/lab", Transport: "stream"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	healedAt := convertedAt.Add(10 * time.Second)
+	healed, err := s.HealConversationSwitch(t.Context(), hostID, convTo, convHealed, "lead-healed", healedAt, healedAt.Add(time.Second))
+	if err != nil || !healed {
+		t.Fatalf("HealConversationSwitch = (%v, %v), want (true, nil)", healed, err)
+	}
+	for label, id := range map[string]string{
+		"open chain":   openChainID,
+		"failed chain": failedChainID,
+		"notice chain": noticeChainID,
+		"open secret":  openSecretID,
+		"open call":    openCallID,
+		"own claim":    ownClaimID,
+	} {
+		var conv, sess string
+		if err := pool.QueryRow(t.Context(), `SELECT conversation, session FROM acts WHERE id=$1`, id).Scan(&conv, &sess); err != nil {
+			t.Fatal(err)
+		}
+		if conv != convHealed || sess != "lead-healed" {
+			t.Errorf("after heal, %s = (%q, %q), want (%q, lead-healed)", label, conv, sess, convHealed)
+		}
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT peer, peer_conversation FROM acts WHERE id=$1`, peerClaimID).Scan(&peer, &peerConv); err != nil {
+		t.Fatal(err)
+	}
+	if peer != "lead-healed" || peerConv != convHealed {
+		t.Errorf("after heal, peer claim = (%q, %q), want (lead-healed, %q)", peer, peerConv, convHealed)
 	}
 }

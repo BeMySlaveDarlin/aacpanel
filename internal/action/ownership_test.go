@@ -57,3 +57,37 @@ func TestOwnerTransferNamesDistinctConversations(t *testing.T) {
 		}
 	}
 }
+
+type recoveryExec struct {
+	openCalls    atomic.Int32
+	recoverCalls atomic.Int32
+}
+
+func (e *recoveryExec) Execute(context.Context, Request) (string, error) {
+	return "", fmt.Errorf("open lost its result method")
+}
+func (e *recoveryExec) Open(context.Context, Request) (string, string, error) {
+	e.openCalls.Add(1)
+	return "opened", "parent", nil
+}
+func (e *recoveryExec) RecoverOpen(context.Context, Request) (string, string, *OwnerTransfer, error) {
+	e.recoverCalls.Add(1)
+	return "recovered", "parent", &OwnerTransfer{From: ownerFrom, Name: "parent", Conversation: ownerTo}, nil
+}
+
+func TestRecoveryOpenOwnerTransfer(t *testing.T) {
+	exec := &recoveryExec{}
+	client := serve(t, exec)
+	plain, err := client.Do(t.Context(), Request{ID: "open-plain", Kind: SessionOpen, Target: "parent"})
+	if err != nil || !plain.OK || plain.Session != "parent" || plain.Ownership != nil {
+		t.Fatalf("plain open = %+v %v", plain, err)
+	}
+	rec, err := client.Do(t.Context(), Request{ID: "open-recover", Kind: SessionOpen, Target: "parent", Conversation: ownerFrom})
+	if err != nil || !rec.OK || rec.Session != "parent" || rec.Ownership == nil ||
+		*rec.Ownership != (OwnerTransfer{From: ownerFrom, Name: "parent", Conversation: ownerTo}) {
+		t.Fatalf("recovery open = %+v %v", rec, err)
+	}
+	if exec.openCalls.Load() != 1 || exec.recoverCalls.Load() != 1 {
+		t.Fatalf("calls: open=%d recover=%d", exec.openCalls.Load(), exec.recoverCalls.Load())
+	}
+}

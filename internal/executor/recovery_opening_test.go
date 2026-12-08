@@ -123,3 +123,87 @@ func TestRecoveryOpenCannotInheritALiveCodexThreadsOpener(t *testing.T) {
 		t.Fatalf("a live Codex conversation gave a Claude process its opening record: %v", err)
 	}
 }
+
+func TestRecoveryOpenPassesOwnershipOnlyWhenReplacedConversationIsAbsent(t *testing.T) {
+	const anew = "88888888-8888-4888-8888-888888888888"
+	const childKey = "child-of-restarted"
+	for _, tc := range []struct {
+		name     string
+		live     bool
+		openedBy string
+		wantPass bool
+	}{
+		{name: "absent conversation transfers children and returns ownership", wantPass: true},
+		{name: "live conversation refuses ownership transfer", live: true, wantPass: false},
+		{name: "helper open with OpenedBy does not steal ownership", openedBy: consoleSID, wantPass: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			_, dir := launchDir(t, "worker")
+			trustFile(t, map[string]bool{dir: true})
+			procFS(t,
+				fakeProc{pid: 7000, comm: "claude", ppid: 1, start: "9000", args: []string{"claude", "-n", "worker"}},
+				fakeProc{pid: 5001, comm: "claude", ppid: 1, start: "5555", args: []string{"claude", "-n", "parent"}},
+				fakeProc{pid: 6000, comm: "claude", ppid: 1, start: "8000", args: []string{"claude", "-n", "other"}},
+			)
+			files := []fakeSession{
+				{pid: 7000, name: "worker", start: "9000", sid: anew},
+				{pid: 5001, name: "parent", start: "5555", sid: consoleSID},
+			}
+			if tc.live {
+				files = append(files, fakeSession{pid: 6000, name: "other", start: "8000", sid: streamSID})
+			}
+			sessionFiles(t, files...)
+			if err := stream.KeepOwner(childKey, stream.SessionOwner{Name: "worker", Conversation: streamSID}); err != nil {
+				t.Fatal(err)
+			}
+			fakeLauncher(t, launcher.Report{Session: "worker", Agent: 7000, Conversation: anew})
+			e, _ := newTest(t, "")
+			_, sess, ownership, err := e.RecoverOpen(t.Context(), action.Request{
+				ID: "recovery-own", Kind: action.SessionOpen, Target: "worker", Conversation: streamSID,
+				Project: &action.Project{Path: dir, Session: "worker", OpenedBy: tc.openedBy},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sess != "worker" {
+				t.Fatalf("session = %q, want worker", sess)
+			}
+			if tc.wantPass {
+				if ownership == nil || *ownership != (action.OwnerTransfer{From: streamSID, Name: "worker", Conversation: anew}) {
+					t.Fatalf("ownership = %+v, want %s -> %s", ownership, streamSID, anew)
+				}
+				if got := stream.OwnerOf(childKey); got.Conversation != anew || got.Name != "worker" {
+					t.Fatalf("child owner = %+v, want worker/%s", got, anew)
+				}
+			} else {
+				if ownership != nil {
+					t.Fatalf("unexpected ownership transfer: %+v", ownership)
+				}
+				if got := stream.OwnerOf(childKey); got.Conversation != streamSID {
+					t.Fatalf("child owner changed unexpectedly: %+v", got)
+				}
+			}
+		})
+	}
+}
+
+func TestPassChildrenKeepsOwnerTransferWhenOneRecordFails(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const anew = "99999999-9999-4999-8999-999999999999"
+	if err := stream.KeepOwner("good-child", stream.SessionOwner{Name: "demo", Conversation: streamSID}); err != nil {
+		t.Fatal(err)
+	}
+	// A directory at <opened>.tmp makes stream.Keep's WriteFile fail with EISDIR
+	// regardless of file permissions or uid.
+	if err := os.MkdirAll(stream.OpenedPath("good-child")+".tmp", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	suffix, ownership := passChildren(streamSID, launcher.Report{Session: "demo", Conversation: anew})
+	if suffix == "" {
+		t.Fatal("expected warning suffix when PassOwners failed to update child record")
+	}
+	if ownership == nil || *ownership != (action.OwnerTransfer{From: streamSID, Name: "demo", Conversation: anew}) {
+		t.Fatalf("passChildren dropped ownership on partial error: %+v", ownership)
+	}
+}

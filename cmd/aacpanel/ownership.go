@@ -25,8 +25,9 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 	}
 	passed := resp.Ownership
 	clearCmd := req.Kind == action.SessionCommand && req.Command != nil && req.Command.Name == "clear"
-	if req.Kind != action.SessionRestart && req.Kind != action.SessionConvert && req.Kind != action.SessionReset && req.Kind != action.SessionMove && !clearCmd {
-		return resp, fmt.Errorf("an ownership transfer came from an action other than restart, convert, reset or move")
+	recoveryOpen := req.Kind == action.SessionOpen && req.Conversation != ""
+	if req.Kind != action.SessionRestart && req.Kind != action.SessionConvert && req.Kind != action.SessionReset && req.Kind != action.SessionMove && !clearCmd && !recoveryOpen {
+		return resp, fmt.Errorf("an ownership transfer came from an action other than restart, convert, reset, move or recovery open")
 	}
 	if err := passed.Validate(); err != nil {
 		return resp, err
@@ -46,8 +47,16 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 	if err == nil {
 		err = s.db.PassPauseOwners(save, host, passed.From, passed.Conversation, passed.Name, now)
 	}
-	if err == nil && (req.Kind == action.SessionReset || req.Kind == action.SessionMove || clearCmd) {
-		err = s.db.MoveConversation(save, host, passed.From, passed.Conversation, passed.Name, now)
+	if err == nil {
+		if req.Kind == action.SessionReset || req.Kind == action.SessionMove || clearCmd {
+			err = s.db.MoveConversation(save, host, passed.From, passed.Conversation, passed.Name, now)
+		} else {
+			askReason := "restart"
+			if req.Kind == action.SessionConvert {
+				askReason = "convert"
+			}
+			err = s.db.MoveActs(save, passed.From, passed.Conversation, passed.Name, askReason, now)
+		}
 	}
 	if err != nil {
 		err = fmt.Errorf("the host passed its children from %s to %s, but the service state could not follow: %w", passed.From, passed.Conversation, err)

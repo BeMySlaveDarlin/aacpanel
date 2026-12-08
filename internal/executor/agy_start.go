@@ -40,16 +40,16 @@ func agyHomeSaid(h registry.AgyHome) string {
 	return fmt.Sprintf("account %s of contour %s", h.Account, h.Contour)
 }
 
-func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams, warns []string) (string, string, error) {
+func (e *Executor) agyOpen(ctx context.Context, p project, a launcher.AgyParams, warns []string, replaceConv string) (string, launcher.Report, string, error) {
 	if err := served(schema.AgentAgy); err != nil {
-		return "", "", err
+		return "", launcher.Report{}, "", err
 	}
-	owner, err := e.openingSession(p.OpenedBy)
+	owner, recoverFrom, err := e.openOwner(p.OpenedBy, replaceConv)
 	if err != nil {
-		return "", "", err
+		return "", launcher.Report{}, "", err
 	}
 	detail, rep, _, err := e.openAgy(ctx, p, a, warns, owner, sessionintent.First, false)
-	return detail, rep.Session, err
+	return detail, rep, recoverFrom, err
 }
 
 func resolveAgyHome(p project) (registry.AgyHome, error) {

@@ -16,9 +16,10 @@ import (
 //   - unanswered delegated questions (parent_questions) follow the reset
 //     session as parent, while unanswered questions raised by the reset child
 //     itself are closed because /clear wiped their AskUserQuestion;
-//   - open ask acts raised by the cleared context are withdrawn, open calls
-//     and claims follow into the new conversation, and open requests of the
-//     person (do, secret) stay as they are on the old conversation;
+//   - open ask acts raised by the cleared context are withdrawn, while open
+//     or failed requests of the person (do, secret), chains with an
+//     undelivered summary notice, unseen calls, and open claims follow into
+//     the new conversation;
 //   - active close, finalize and convert preparation cycles (session_restarts,
 //     plus session_converts for convert) move to the new conversation, while an
 //     active restart/reset cycle on the old conversation is marked done so it
@@ -51,6 +52,64 @@ func (s *Store) MoveConversation(ctx context.Context, host int, from, to, sessio
 		return fmt.Errorf("recording switch %s -> %s: %w", from, to, err)
 	}
 	return tx.Commit(ctx)
+}
+
+// MoveActs transfers live act state from a replaced conversation to its
+// replacement after a restart or conversion: open ask acts are withdrawn under
+// askReason, while open or failed requests (do, secret), chains with an
+// undelivered summary notice, unseen calls, and open claims follow to the new
+// conversation and session name.
+func (s *Store) MoveActs(ctx context.Context, from, to, session, askReason string, at time.Time) error {
+	if from == "" || to == "" || from == to {
+		return nil
+	}
+	if askReason == "" {
+		askReason = "reset"
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return err
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.Background())
+
+	if err := moveActsTx(ctx, tx, from, to, session, askReason, at); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func moveActsTx(ctx context.Context, tx pgx.Tx, from, to, session, askReason string, at time.Time) error {
+	// Open ask acts belong to the replaced context's AskUserQuestion and are
+	// withdrawn rather than moved. Open or failed requests of the person (do,
+	// secret), chains with an undelivered summary notice, unseen calls, and
+	// open claims follow the session into its replacement conversation.
+	if _, err := tx.Exec(ctx, `
+		UPDATE acts SET state = 'withdrawn', closed_at = $2, answered_by = $3
+		WHERE conversation = $1 AND kind = 'ask' AND state IN ('open', 'failed')`,
+		from, at, askReason); err != nil {
+		return fmt.Errorf("withdrawing ask acts for replaced conversation %s: %w", from, err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE acts SET conversation = $2,
+		    session = CASE WHEN $3 <> '' THEN $3 ELSE session END
+		WHERE conversation = $1
+		  AND kind IN ('do', 'secret', 'call', 'claim')
+		  AND (state IN ('open', 'failed') OR (kind = 'do' AND notice IS NOT NULL))`,
+		from, to, session); err != nil {
+		return fmt.Errorf("moving open acts from %s to %s: %w", from, to, err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE acts SET peer_conversation = $2,
+		    peer = CASE WHEN $3 <> '' THEN $3 ELSE peer END
+		WHERE peer_conversation = $1 AND kind = 'claim' AND state = 'open'`,
+		from, to, session); err != nil {
+		return fmt.Errorf("moving open claims for peer %s to %s: %w", from, to, err)
+	}
+	return nil
 }
 
 // HealConversationSwitch idempotently repairs pauses and conversation-keyed
@@ -182,28 +241,8 @@ func moveConversationTx(ctx context.Context, tx pgx.Tx, host int, from, to, sess
 		return fmt.Errorf("closing parent questions for cleared conversation %s: %w", from, err)
 	}
 
-	// Open ask acts belong to the cleared context's AskUserQuestion and are
-	// withdrawn by the reset. Open calls and claims follow into the fresh
-	// conversation; open requests of the person (do, secret) stay as they are.
-	if _, err := tx.Exec(ctx, `
-		UPDATE acts SET state = 'withdrawn', closed_at = $2, answered_by = 'reset'
-		WHERE conversation = $1 AND kind = 'ask' AND state IN ('open', 'failed')`,
-		from, at); err != nil {
-		return fmt.Errorf("withdrawing ask acts for cleared conversation %s: %w", from, err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE acts SET conversation = $2,
-		    session = CASE WHEN $3 <> '' THEN $3 ELSE session END
-		WHERE conversation = $1 AND kind IN ('call', 'claim') AND state IN ('open', 'failed')`,
-		from, to, session); err != nil {
-		return fmt.Errorf("moving open calls and claims from %s to %s: %w", from, to, err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE acts SET peer_conversation = $2,
-		    peer = CASE WHEN $3 <> '' THEN $3 ELSE peer END
-		WHERE peer_conversation = $1 AND kind = 'claim' AND state = 'open'`,
-		from, to, session); err != nil {
-		return fmt.Errorf("moving open claims for peer %s: %w", from, err)
+	if err := moveActsTx(ctx, tx, from, to, session, "reset", at); err != nil {
+		return err
 	}
 
 	// An active close, finalize or convert cycle follows the live session; an
