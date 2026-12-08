@@ -1,9 +1,14 @@
-"""Reading by address: an attachment and a whole tool call."""
+"""Reading by address: an attachment, a whole tool call and a whole message."""
 import json
 
-from . import agy, codex
-from .limits import MAX_ARGS, MAX_RESULT, cut
+from . import agy, codex, commands
+from .harness import classify, strip_panel_note, unwrap_pasted
+from .limits import MAX_ARGS, MAX_FULL_TEXT, MAX_RESULT, cut
 from .notices import hook_said
+from .records import parse
+
+
+TEXT_ROLES = ("me", "ai", "mind")
 
 
 def blocks_of(record):
@@ -138,3 +143,71 @@ def call(path, pos, index):
         return out
     out.update(found)
     return out
+
+
+def _pick_text_row(items, record, pos, role, nth):
+    """Returns the row matching (pos, role, nth), or None.
+
+    A queued skill invocation starts as a command card at the queue-operation's
+    position and is later replaced in place by a 'me' row whose pos stays at
+    that queue-operation record. Reading that single record without pending
+    queue state yields a 'command' card, so recover the raw 'me' text when a
+    'me' row is requested at that record.
+    """
+    for item in items:
+        if item.get("pos") == pos and item.get("role") == role and item.get("nth", 0) == nth:
+            return item
+    if (role == "me" and nth == 0 and record.get("type") == "queue-operation"
+            and record.get("operation") == "enqueue"):
+        raw_text = strip_panel_note(unwrap_pasted((record.get("content") or "").strip()))
+        if raw_text and commands.typed(raw_text):
+            kind, shown = classify(raw_text)
+            if kind == "me" and shown:
+                body, trimmed = cut(shown, MAX_FULL_TEXT)
+                return {"role": "me", "text": body, "cut": trimmed,
+                        "at": record.get("timestamp") or "", "pos": pos}
+    return None
+
+
+def text(path, pos, role, nth=0, head="", at="", sidechain=False):
+    """Returns the full text of one message or thinking row by its feed address, or None.
+
+    The address is the record's byte offset, the row's role and its number
+    among rows of that role in the same record. To keep a rewritten or
+    compacted transcript from handing back another message, pos must sit on a
+    line boundary, and the parsed row must match role, a non-empty head prefix
+    and at when given.
+    """
+    if (role not in TEXT_ROLES or isinstance(pos, bool) or isinstance(nth, bool)
+            or pos < 0 or nth < 0):
+        return None
+    if not isinstance(head, str) or not head:
+        return None
+    if at and not isinstance(at, str):
+        return None
+    with open(path, "rb") as f:
+        if pos > 0:
+            f.seek(pos - 1)
+            if f.read(1) != b"\n":
+                return None
+        raw = f.readline()
+    if not raw:
+        return None
+    try:
+        record = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    if not isinstance(record, dict):
+        return None
+    state = agy.reader(path) if agy.is_transcript(path) else codex.reader(path)
+    items = parse(record, pos, asks=state, sidechain=sidechain, text_limit=MAX_FULL_TEXT)
+    match = _pick_text_row(items, record, pos, role, nth)
+    if match is None:
+        return None
+    if at and (match.get("at") or "") != at:
+        return None
+    body = match.get("text")
+    if not isinstance(body, str) or not body.startswith(head):
+        return None
+    body, over = cut(body, MAX_FULL_TEXT)
+    return {"kind": "text", "text": body, "cut": bool(match.get("cut")) or over}

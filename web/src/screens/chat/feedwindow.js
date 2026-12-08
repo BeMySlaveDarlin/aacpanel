@@ -675,8 +675,14 @@ export function useFeedWindow({ name, id, live }) {
         settle(box);
     };
 
+    // stay stops following the bottom of the feed so expanding a cut message in
+    // place keeps the reader at the cut point instead of jumping past the text.
+    const stay = useCallback(() => {
+        stickRef.current = false;
+    }, []);
+
     return {
         state, shown: shownItems, away: Boolean(away), more: upMore, later: downMore,
-        feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious,
+        feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious, stay,
     };
 }

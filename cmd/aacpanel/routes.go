@@ -75,6 +75,7 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("GET /api/chat/search", g.page(s.apiChatSearch))
 	mux.Handle("GET /api/chat/image", g.page(s.apiChatImage))
 	mux.Handle("GET /api/chat/call", g.page(s.apiChatCall))
+	mux.Handle("GET /api/chat/text", g.page(s.apiChatText))
 	mux.Handle("GET /api/chat/task", g.page(s.apiChatTask))
 	mux.Handle("GET /api/chat/observer", g.page(s.apiChatObserver))
 	mux.Handle("GET /api/chat/agent", g.page(s.apiChatAgent))

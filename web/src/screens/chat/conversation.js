@@ -103,7 +103,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
     useViewing(live ? name : "");
     const [sub, setSub] = useState(null);
     const {
-        state, shown, away, more, later, feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious,
+        state, shown, away, more, later, feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious, stay,
     } = useFeedWindow({ name, id, live: live && !sub });
     const [calls, setCalls] = useState(null);
     const [look, setLook] = useState(null);
@@ -415,8 +415,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
     const runs = writable && canRunShell(exec, live.transport === "stream" || isCodex(live), composer.shell || isCodex(live));
     const takes = Boolean(live && parts.takesBack);
     const lent = useMemo(() => (writable
-        ? { quote: steadyQuote, edit: steadyEdit, queueOf: steadyQueueOf, exec, onRun: runs ? steadyRun : null }
-        : { queueOf: steadyQueueOf, exec }), [writable, runs, takes, exec]);
+        ? { quote: steadyQuote, edit: steadyEdit, queueOf: steadyQueueOf, exec, onRun: runs ? steadyRun : null, stay }
+        : { queueOf: steadyQueueOf, exec, stay }), [writable, runs, takes, exec, stay]);
 
     const feed = weld(queuedRows(state.items, queue, taken));
     // What the feed draws: the tail, or a window away from the end of the

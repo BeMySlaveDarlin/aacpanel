@@ -30,7 +30,7 @@ type feedPlace struct {
 var notTheFeed = map[string]string{
 	"repo.py":   "the replies of the repository screen, under RepoOut",
 	"server.py": "the replies of the socket around the feed, under Reply",
-	"spots.py":  "the reply of one call opened from the feed",
+	"spots.py":  "the reply of one call, attachment or message opened from the feed",
 	"locate.py": "where the transcripts lie",
 
 	"codex.py:own":                 "the state a reader of a rollout starts with, the id of its thread",

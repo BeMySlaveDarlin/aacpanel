@@ -530,18 +530,18 @@ def _take_permit(entry, failed, error_text, body, permits, state):
     return None
 
 
-def _planner_rows(record, pos, at, state):
+def _planner_rows(record, pos, at, state, text_limit=MAX_TEXT):
     """Parses one PLANNER_RESPONSE record into thinking, text, tool calls and stop/error notes."""
     out = _cutoff(state, at, pos)
 
     thinking = record.get("thinking")
     if isinstance(thinking, str) and thinking.strip():
-        body, trimmed = cut(thinking.strip(), MAX_TEXT)
+        body, trimmed = cut(thinking.strip(), text_limit)
         out.append({"role": "mind", "text": body, "cut": trimmed, "at": at, "pos": pos})
 
     content = record.get("content")
     if isinstance(content, str) and content.strip():
-        body, trimmed = cut(content.strip(), MAX_TEXT)
+        body, trimmed = cut(content.strip(), text_limit)
         out.append({"role": "ai", "text": body, "cut": trimmed, "at": at, "pos": pos})
 
     tool_calls = record.get("tool_calls")
@@ -722,7 +722,7 @@ def _system_rows(record, pos, at):
     return []
 
 
-def rows(record, pos, state=None, shelf=None, permits=None):
+def rows(record, pos, state=None, shelf=None, permits=None, text_limit=MAX_TEXT):
     """Returns the feed items of one agy transcript_full.jsonl step."""
     if not isinstance(record, dict):
         return []
@@ -741,12 +741,12 @@ def rows(record, pos, state=None, shelf=None, permits=None):
         inserted = harness.service(text, at, pos)
         if inserted is not None:
             return out + inserted
-        body, trimmed = cut(text, MAX_TEXT)
+        body, trimmed = cut(text, text_limit)
         out.append({"role": "me", "text": body, "cut": trimmed, "at": at, "pos": pos})
         return out
 
     if kind == "PLANNER_RESPONSE":
-        return _planner_rows(record, pos, at, state)
+        return _planner_rows(record, pos, at, state, text_limit)
 
     if kind == "GENERIC":
         return _generic_rows(record, pos, at, state, shelf, permits)

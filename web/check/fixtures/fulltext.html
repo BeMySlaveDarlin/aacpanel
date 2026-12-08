@@ -1,0 +1,141 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0} .shell{height:100%;--nav-clear:0px;--body-gap:.6rem} .body{position:relative;height:100%;display:flex;flex-direction:column;padding:0 .7rem;box-sizing:border-box}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<div class="shell"><div class="body" id="root"></div></div>
+<script type="module">
+// Cut messages and thinking blocks load their full text in place on tap.
+import { h, render } from "preact";
+import { Chat } from "/src/screens/chat.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { quiet } from "/check/fixtures/quiet.js";
+
+const at = "2026-10-10T10:00:00Z";
+const meCut = "First line of user prompt\nSecond line before cut";
+const meFull = `${meCut}\nThird line loaded whole`;
+
+const mindCut = "Thinking starts with checking the transcript";
+const mindFull = `${mindCut} and finishes with \`agent/chat/spots.py\` verified.`;
+
+const aiCut = "## Heading\n\nOpening paragraph before cut";
+const aiFull = `${aiCut}, now continued with [docs](https://example.com/guide), \`inline_code\`, and:\n\n\`\`\`js\nconst ok = true;\n\`\`\`\n\nTail marker reached.`;
+
+const cappedCut = "Huge output head before 16 KiB cut";
+const cappedFull = `${cappedCut} and more up to one megabyte cap.`;
+
+const shiftedCut = "Stale message head after compaction";
+
+const items = [
+    { role: "me", pos: 10, at, text: meCut, cut: true },
+    { role: "mind", pos: 20, at, text: mindCut, cut: true },
+    { role: "ai", pos: 20, nth: 1, at, text: aiCut, cut: true },
+    { role: "ai", pos: 30, at, text: cappedCut, cut: true },
+    { role: "ai", pos: 40, at, text: shiftedCut, cut: true },
+    { role: "ai", pos: 50, at, text: "Short uncut reply.", cut: false },
+];
+
+const requests = [];
+const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+window.fetch = async (url) => {
+    const u = new URL(String(url), location.href);
+    if (u.pathname === "/api/chat") {
+        return json({ items, first: 10, last: 50, total: items.length, moreBefore: false, state: null });
+    }
+    if (u.pathname === "/api/chat/text") {
+        const params = Object.fromEntries(u.searchParams.entries());
+        requests.push(params);
+        if (params.pos === "10" && params.role === "me") return json({ text: meFull, cut: false });
+        if (params.pos === "20" && params.role === "mind") return json({ text: mindFull, cut: false });
+        if (params.pos === "20" && params.role === "ai" && params.nth === "1") return json({ text: aiFull, cut: false });
+        if (params.pos === "30" && params.role === "ai") return json({ text: cappedFull, cut: true });
+        if (params.pos === "40" && params.role === "ai") {
+            return new Response("the text is no longer at this position — refresh the conversation", { status: 404 });
+        }
+        return new Response("unexpected request", { status: 404 });
+    }
+    if (u.pathname === "/api/acts") return json({ acts: [] });
+    if (u.pathname === "/api/term") return json({ available: false });
+    return new Response("", { status: 404 });
+};
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+const live = { agent: "agy", status: "idle", pct: 12.0, tokens: 120000, limit: 1000000, lastRequestAt: at };
+render(
+    h(ToastHost, null, h(GateHost, null,
+        h(Chat, { name: "book1", id: "11111111-2222-4333-8444-555555555555", live, exec: { available: true }, onBack: () => {} }))),
+    document.getElementById("root"),
+);
+
+const until = async (ok) => {
+    const end = performance.now() + 5000;
+    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    if (!ok()) throw new Error("Timed out waiting for feed state");
+};
+const rowOf = (pos, role, nth) => document.querySelector(
+    `.feedrow.r-${role}[data-pos="${pos}"]${nth ? `[data-nth="${nth}"]` : ""}`,
+);
+const readRow = (el) => ({
+    text: el.querySelector(".msg")?.textContent || "",
+    button: el.querySelector(".mcutbtn")?.textContent.trim() || "",
+    warn: el.querySelector(".hint.warn")?.textContent.trim() || "",
+    error: el.querySelector(".hint.crit")?.textContent.trim() || "",
+    links: Array.from(el.querySelectorAll("a[href]")).map((a) => a.getAttribute("href")),
+    codes: Array.from(el.querySelectorAll("code")).map((c) => c.textContent),
+    pres: el.querySelectorAll("pre").length,
+    headings: el.querySelectorAll("h2, .mdh").length,
+    breaks: el.querySelectorAll("br").length,
+    copyMd: el.querySelector(".msgcopy")?.dataset.md || "",
+});
+
+window.done = (async () => {
+    await document.fonts.ready;
+    await until(() => rowOf(50, "ai"));
+    await quiet();
+
+    const before = {
+        me: readRow(rowOf(10, "me")),
+        mind: readRow(rowOf(20, "mind")),
+        ai: readRow(rowOf(20, "ai", 1)),
+        capped: readRow(rowOf(30, "ai")),
+        shifted: readRow(rowOf(40, "ai")),
+        uncut: readRow(rowOf(50, "ai")),
+    };
+
+    rowOf(20, "ai", 1).querySelector(".mcutbtn").click();
+    await until(() => rowOf(20, "ai", 1).textContent.includes("Tail marker reached."));
+    await quiet();
+
+    rowOf(20, "mind").querySelector(".mcutbtn").click();
+    await until(() => rowOf(20, "mind").textContent.includes("verified."));
+    await quiet();
+
+    rowOf(10, "me").querySelector(".mcutbtn").click();
+    await until(() => rowOf(10, "me").textContent.includes("Third line loaded whole"));
+    await quiet();
+
+    rowOf(30, "ai").querySelector(".mcutbtn").click();
+    await until(() => rowOf(30, "ai").textContent.includes("one megabyte cap."));
+    await quiet();
+
+    rowOf(40, "ai").querySelector(".mcutbtn").click();
+    await until(() => rowOf(40, "ai").querySelector(".hint.crit"));
+    await quiet();
+
+    const after = {
+        me: readRow(rowOf(10, "me")),
+        mind: readRow(rowOf(20, "mind")),
+        ai: readRow(rowOf(20, "ai", 1)),
+        capped: readRow(rowOf(30, "ai")),
+        shifted: readRow(rowOf(40, "ai")),
+        uncut: readRow(rowOf(50, "ai")),
+    };
+
+    return { before, after, requests };
+})();
+</script>

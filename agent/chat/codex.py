@@ -409,10 +409,10 @@ def _text(parts, kind):
                      and isinstance(p.get("text"), str)).strip()
 
 
-def _said(role, text, at, pos):
+def _said(role, text, at, pos, limit=MAX_TEXT):
     if not text:
         return []
-    body, trimmed = cut(text, MAX_TEXT)
+    body, trimmed = cut(text, limit)
     return [{"role": role, "text": body, "cut": trimmed, "at": at, "pos": pos}]
 
 
@@ -1186,7 +1186,7 @@ def _agent_letter(raw, at, pos, state):
 WORK = ("CommandExecution", "FileChange", "Extension")
 
 
-def rows(record, pos, state=None, shelf=None):
+def rows(record, pos, state=None, shelf=None, text_limit=MAX_TEXT):
     """Returns the feed items of one rollout record, from none to many.
 
     A change of several files is a call a file, as claude makes them: each
@@ -1238,17 +1238,17 @@ def rows(record, pos, state=None, shelf=None):
         if inserted is not None:
             return inserted
         role = TASK if (state or {}).get(DRIVEN) else "me"
-        return _said(role, text, at, pos)
+        return _said(role, text, at, pos, text_limit if role == "me" else MAX_TEXT)
     if kind == "AgentMessage":
         asked = _questions(item)
         if asked:
             return [{"role": "question", "use": use, "asks": asked, "at": at, "pos": pos}]
-        return _said("ai", _text(item.get("content"), "Text"), at, pos)
+        return _said("ai", _text(item.get("content"), "Text"), at, pos, text_limit)
     if kind == "Reasoning":
         summary = item.get("summary_text")
         parts = [s.strip() for s in summary if isinstance(s, str) and s.strip()] \
             if isinstance(summary, list) else []
-        return _said("mind", "\n\n".join(parts), at, pos)
+        return _said("mind", "\n\n".join(parts), at, pos, text_limit)
     if kind == "CommandExecution":
         if item.get("source") == "user_shell":
             # Imported here because the transcript parser calls this module.

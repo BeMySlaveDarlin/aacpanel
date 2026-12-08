@@ -26,7 +26,7 @@ from .mail import agent_mail
 from .repo import answer as repo_answer
 from .taskstore import answer as taskstore_answer
 from .search import refusal, search
-from .spots import call, image
+from .spots import TEXT_ROLES, call, image, text as full_text
 from .uploads import sent_as, upload, uploads_home, uploads_in
 from .window import feed
 from .waiting import cards as waiting_cards
@@ -248,6 +248,32 @@ def _answer(request):
             return {"ok": False, "error": f"the call was not read: {e}"}
         if not found:
             return {"ok": False, "error": "there is no call at this position"}
+        return {"ok": True, "session": session, **found}
+
+    want = request.get("text")
+    if isinstance(want, dict):
+        role = want.get("role")
+        head = want.get("head")
+        at = want.get("at") or ""
+        raw_pos = want.get("pos", -1)
+        raw_nth = want.get("nth")
+        if raw_nth is None:
+            raw_nth = 0
+        if isinstance(raw_pos, bool) or isinstance(raw_nth, bool):
+            return {"ok": False, "error": "a position is a number"}
+        if role not in TEXT_ROLES:
+            return {"ok": False, "error": "only messages and thinking can be read whole"}
+        if not isinstance(head, str) or not head:
+            return {"ok": False, "error": "the beginning of the text is required"}
+        if not isinstance(at, str):
+            return {"ok": False, "error": "the timestamp must be a string"}
+        try:
+            found = full_text(path, int(raw_pos), role, nth=int(raw_nth),
+                              head=head, at=at, sidechain=bool(sub))
+        except (OSError, ValueError, TypeError) as e:
+            return {"ok": False, "error": f"the text was not read: {e}"}
+        if not found:
+            return {"ok": False, "error": "the text is no longer at this position — refresh the conversation"}
         return {"ok": True, "session": session, **found}
 
     want = request.get("task")

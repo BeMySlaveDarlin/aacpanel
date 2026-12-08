@@ -38,6 +38,19 @@
 .mletter .msgcopy { flex: none; margin-left: auto; }
 .mletter .msgcopy + .sentat { margin-left: 0; }
 
+/* A message or thinking block cut by the feed limit: the warning, the button
+   that loads the full text in place, and any refusal beneath it. */
+.mcut {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: .4rem;
+    margin-top: .5rem;
+    font-family: var(--sans);
+}
+.feedcol .msg .mcut p { margin: 0; }
+.mcut .btn { padding: .38rem .72rem; font-size: var(--t-xs); line-height: 1.35; }
+
 .mearlier {
     align-self: center;
     font-size: var(--t-xs);

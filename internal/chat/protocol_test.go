@@ -138,6 +138,38 @@ func TestCallReplyKeepsEveryField(t *testing.T) {
 	}
 }
 
+func TestFullTextReplyKeepsEveryField(t *testing.T) {
+	for name, fromAgent := range map[string]string{
+		"whole message":     `{"ok": true, "kind": "text", "text": "the entire answer", "cut": false}`,
+		"capped at ceiling": `{"ok": true, "kind": "text", "text": "first megabyte", "cut": true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var reply Reply
+			if err := json.Unmarshal([]byte(fromAgent), &reply); err != nil {
+				t.Fatalf("the agent answer does not parse: %v", err)
+			}
+			if reply.Kind != "text" {
+				t.Fatalf("kind = %q, want text", reply.Kind)
+			}
+			got := FullText{Text: reply.Text, Cut: reply.Cut}
+			out, err := json.Marshal(got)
+			if err != nil {
+				t.Fatalf("the answer is not serialized: %v", err)
+			}
+			var was, now map[string]any
+			if err := json.Unmarshal([]byte(fromAgent), &was); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(out, &now); err != nil {
+				t.Fatal(err)
+			}
+			delete(was, "ok")
+			delete(was, "kind")
+			missing(t, "", was, now)
+		})
+	}
+}
+
 func TestFileReplyKeepsEveryField(t *testing.T) {
 	for name, fromAgent := range map[string]string{
 		"a chunk of text": `{

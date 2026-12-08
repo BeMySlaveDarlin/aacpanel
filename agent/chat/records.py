@@ -207,7 +207,8 @@ def command_answer(record, text, at, pos, unanswered):
 
 
 def parse(record, pos, pending=None, asks=None, sidechain=False, sent=None,
-          briefs=None, shelf=None, calls=None, permits=None, unanswered=None):
+          briefs=None, shelf=None, calls=None, permits=None, unanswered=None,
+          text_limit=MAX_TEXT):
     """Returns the feed items of one transcript record, from none to many.
 
     A row is found again by its place and its role: a later record draws a
@@ -222,7 +223,7 @@ def parse(record, pos, pending=None, asks=None, sidechain=False, sent=None,
     """
     seen, out = {}, []
     for item in rows_of(record, pos, pending, asks, sidechain, sent, briefs, shelf,
-                        calls, permits, unanswered):
+                        calls, permits, unanswered, text_limit=text_limit):
         role = item.get("role")
         if role not in MARKS and item.get("pos") == pos:
             nth = seen.get(role, 0)
@@ -234,7 +235,8 @@ def parse(record, pos, pending=None, asks=None, sidechain=False, sent=None,
 
 
 def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
-            briefs=None, shelf=None, calls=None, permits=None, unanswered=None):
+            briefs=None, shelf=None, calls=None, permits=None, unanswered=None,
+            text_limit=MAX_TEXT):
     """Returns the feed items of one transcript record before parse() numbers them.
 
     Asks, sent and briefs are the calls of their kind still waiting for an
@@ -258,9 +260,9 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
 
     kind = record.get("type")
     if kind in codex.KINDS:
-        return codex.rows(record, pos, asks, shelf)
+        return codex.rows(record, pos, asks, shelf, text_limit=text_limit)
     if agy.is_record(record):
-        return agy.rows(record, pos, asks, shelf, permits)
+        return agy.rows(record, pos, asks, shelf, permits, text_limit=text_limit)
     message = record.get("message") or {}
     at = record.get("timestamp") or ""
 
@@ -339,7 +341,7 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
             return []
         if role == "note":
             return [{"role": "note", "text": shown, "at": at, "pos": pos}]
-        body, trimmed = cut(shown, MAX_TEXT)
+        body, trimmed = cut(shown, text_limit)
         item = {"role": "me", "text": body, "cut": trimmed, "at": at,
                 "pos": pos, "state": "queued", "fingerprint": held.fingerprint(record.get("content") or "")}
         if pending is not None:
@@ -466,7 +468,7 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
             if stop:
                 out += cutoff(calls, at, pos)
             return out
-        body, trimmed = cut(shown, MAX_TEXT)
+        body, trimmed = cut(shown, text_limit)
         # A command the model answers — a skill — comes back from the queue as
         # a record of the command, with no mark of the queue on it. The queue
         # drew it as a command, and it is a prompt of the person: the bubble
@@ -545,7 +547,7 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
             return []
         if role == "note":
             return [{"role": "note", "text": shown, "at": at, "pos": pos}]
-        body, trimmed = cut(shown, MAX_TEXT)
+        body, trimmed = cut(shown, text_limit)
         item = {"role": "me", "text": body, "cut": trimmed, "at": at, "pos": pos,
                 "state": "queued", "fingerprint": fingerprint}
         if pending is not None:
@@ -568,7 +570,7 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
             else:
                 silent += 1
         if said:
-            body, trimmed = cut("\n\n".join(said), MAX_TEXT)
+            body, trimmed = cut("\n\n".join(said), text_limit)
             out.append({"role": "mind", "text": body, "cut": trimmed,
                         "at": at, "pos": pos})
         if silent:
@@ -585,7 +587,7 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
                 text = (block.get("text") or "").strip()
                 if not text:
                     continue
-                body, trimmed = cut(text, MAX_TEXT)
+                body, trimmed = cut(text, text_limit)
                 out.append({"role": "ai", "text": body, "cut": trimmed, "at": at, "pos": pos})
             elif block.get("type") == "tool_use":
                 name = block.get("name") or "?"

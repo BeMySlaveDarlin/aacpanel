@@ -1,13 +1,13 @@
 // The feed of a subagent, a teammate or a background agent — as a conversation.
 
-import { useCallback, useState } from "preact/hooks";
+import { useCallback, useMemo, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
 import { Sheet } from "../../ui/sheet.js";
 import { rows, runCalls, turnCalls, weld } from "./feed.js";
 import { JumpToEnd, useFeedWindow } from "./feedwindow.js";
-import { FeedRow } from "./rows.js";
+import { FeedRow, FeedWrites } from "./rows.js";
 import { usePieceMenu } from "./feedmenu.js";
 import { callsOf, FeedGrid } from "./timeline.js";
 import { useWide } from "../../ui/wide.js";
@@ -46,9 +46,10 @@ export function agentFeedId(session, agent) {
 export function SubChat({ session, id, agent, live, onBack }) {
     const toast = useToast();
     const [sub, setSub] = useState(null);
-    const { state, more, feedRef, bindFeed, topRef, onScroll, atEnd, toEnd } = useFeedWindow({
+    const { state, more, feedRef, bindFeed, topRef, onScroll, atEnd, toEnd, stay } = useFeedWindow({
         name: session, id, live: live && !sub,
     });
+    const lent = useMemo(() => ({ stay }), [stay]);
     const [calls, setCalls] = useState(null);
     const [look, setLook] = useState(null);
     const wide = useWide();
@@ -113,19 +114,21 @@ export function SubChat({ session, id, agent, live, onBack }) {
                 <div class="mearlier" ref=${topRef}>there is more above</div>
             `}
             ${state.note && html`<p class="hint warn">${state.note}</p>`}
-            <${FeedGrid}
-                rows=${rows(feed)}
-                wide=${wide}
-                onOpen=${(g, badge) => setCalls(callsOf(g, feed, runCalls, turnCalls, badge))}
-                row=${(item, n) => html`<${FeedRow}
-                    key=${`${item.pos}-${n}`}
-                    item=${item}
-                    session=${session}
-                    id=${id}
-                    onFile=${openFile}
-                    onAgent=${openAgent}
-                />`}
-            />
+            <${FeedWrites.Provider} value=${lent}>
+                <${FeedGrid}
+                    rows=${rows(feed)}
+                    wide=${wide}
+                    onOpen=${(g, badge) => setCalls(callsOf(g, feed, runCalls, turnCalls, badge))}
+                    row=${(item, n) => html`<${FeedRow}
+                        key=${`${item.pos}-${n}`}
+                        item=${item}
+                        session=${session}
+                        id=${id}
+                        onFile=${openFile}
+                        onAgent=${openAgent}
+                    />`}
+                />
+            <//>
             ${!atEnd && html`<${JumpToEnd} onJump=${toEnd} />`}
         </div>
 

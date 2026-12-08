@@ -84,7 +84,7 @@ func chatFail(w http.ResponseWriter, err error) {
 			http.StatusServiceUnavailable)
 		return
 	}
-	if errors.Is(err, chat.ErrNoSubagents) || errors.Is(err, chat.ErrNoSearch) {
+	if errors.Is(err, chat.ErrNoSubagents) || errors.Is(err, chat.ErrNoSearch) || errors.Is(err, chat.ErrNoText) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
@@ -236,6 +236,60 @@ func (s *Server) apiChatCall(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	}
 	writeJSON(w, call)
+}
+
+func (s *Server) apiChatText(w http.ResponseWriter, r *http.Request) {
+	if !s.chat.Available() {
+		http.Error(w, "chat is unavailable: the collector socket is not mounted", http.StatusServiceUnavailable)
+		return
+	}
+	target, err := s.chatTarget(r, r.URL.Query().Get("session"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	ref, err := textRef(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	got, err := s.chat.TextOf(r.Context(), target, ref)
+	if err != nil {
+		chatFail(w, err)
+		return
+	}
+	writeJSON(w, got)
+}
+
+func textRef(q url.Values) (chat.TextRef, error) {
+	pos, err := strconv.ParseInt(q.Get("pos"), 10, 64)
+	if err != nil || pos < 0 {
+		return chat.TextRef{}, errors.New("a message position is required")
+	}
+	role := q.Get("role")
+	if role != "me" && role != "ai" && role != "mind" {
+		return chat.TextRef{}, errors.New("a message role is required")
+	}
+	nth := 0
+	if v := q.Get("nth"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return chat.TextRef{}, errors.New("the row number must be a non-negative integer")
+		}
+		nth = n
+	}
+	head := q.Get("head")
+	if head == "" {
+		return chat.TextRef{}, errors.New("the beginning of the text is required")
+	}
+	if len(head) > chat.MaxTextHead {
+		return chat.TextRef{}, errors.New("the text prefix is too long")
+	}
+	at := q.Get("at")
+	if len(at) > 128 {
+		return chat.TextRef{}, errors.New("the timestamp is too long")
+	}
+	return chat.TextRef{Pos: pos, Role: role, Nth: nth, Head: head, At: at}, nil
 }
 
 func (s *Server) apiChatTask(w http.ResponseWriter, r *http.Request) {

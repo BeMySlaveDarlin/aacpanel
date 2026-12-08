@@ -624,6 +624,12 @@ type Letter struct {
 	Text string `json:"text,omitempty"`
 }
 
+// FullText is one message or thinking row read whole, up to the collector's cap.
+type FullText struct {
+	Text string `json:"text"`
+	Cut  bool   `json:"cut"`
+}
+
 // Call is one whole tool call: what was called and what came out.
 type Call struct {
 	Tool      string `json:"tool,omitempty"`
@@ -646,6 +652,7 @@ type Req struct {
 	After     *int64      `json:"after,omitempty"`
 	Image     *ImageRef   `json:"image,omitempty"`
 	CallRef   *ImageRef   `json:"call,omitempty"`
+	Text      *TextRef    `json:"text,omitempty"`
 	Archive   *ArchiveReq `json:"archive,omitempty"`
 	Briefs    *BriefsReq  `json:"briefs,omitempty"`
 	Brief     string      `json:"brief,omitempty"`
@@ -730,6 +737,21 @@ type ArchiveProjectPath struct {
 	PreviousPaths []string `json:"previousPaths,omitempty"`
 }
 
+// MaxTextHead caps the prefix the client sends to confirm a row's identity.
+const MaxTextHead = 1024
+
+// TextRef addresses one message or thinking row to read without the feed's
+// truncation limit. Head is a non-empty prefix of the cut text, and At its
+// timestamp when present, so a rewritten or compacted transcript is refused
+// instead of handing back another row.
+type TextRef struct {
+	Pos  int64  `json:"pos"`
+	Role string `json:"role"`
+	Nth  int    `json:"nth,omitempty"`
+	Head string `json:"head"`
+	At   string `json:"at,omitempty"`
+}
+
 // ImageRef says where to find an attachment: a block of a record, a picture
 // at Part in the result of a call, or a file the panel sent, by its name.
 type ImageRef struct {
@@ -748,6 +770,10 @@ var ErrNoSearch = errors.New("the session collector on the host does not search 
 
 // ErrNoSubagents means the host collector does not know subagent feeds.
 var ErrNoSubagents = errors.New("the session collector on the host knows nothing about subagent feeds: " +
+	"update aacpanel-agent on the host (systemctl restart aacpanel-agent@<user>)")
+
+// ErrNoText means the host collector does not read full messages on demand.
+var ErrNoText = errors.New("the session collector on the host does not read full messages: " +
 	"update aacpanel-agent on the host (systemctl restart aacpanel-agent@<user>)")
 
 const (
@@ -895,6 +921,20 @@ func (c *Client) CallOf(ctx context.Context, t Target, pos int64, index int) (Ca
 		return Call{}, err
 	}
 	return reply.Call, nil
+}
+
+// TextOf fetches the full text of one message or thinking row. A collector
+// that answers without kind "text" does not know this request: it fell
+// through to a window of the feed.
+func (c *Client) TextOf(ctx context.Context, t Target, ref TextRef) (FullText, error) {
+	reply, err := c.Feed(ctx, Req{Session: t.Session, Subagent: t.Subagent, Text: &ref})
+	if err != nil {
+		return FullText{}, err
+	}
+	if reply.Kind != "text" {
+		return FullText{}, ErrNoText
+	}
+	return FullText{Text: reply.Text, Cut: reply.Cut}, nil
 }
 
 // Image fetches one attachment.

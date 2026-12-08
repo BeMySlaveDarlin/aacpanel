@@ -32,6 +32,7 @@ import { GoalCard, PlanCard, ReviewCard, SpawnCard } from "./codexrows.js";
 import { pure } from "../../ui/pure.js";
 import { useTick } from "./now.js";
 import { PlaceCard, readPlace } from "./place.js";
+import { CutNotice, useFullText } from "./fulltext.js";
 
 // FeedWrites is what the screen of a feed lends its messages for their
 // menus: quote(text) and edit(text) put words into the composer, where
@@ -52,6 +53,7 @@ export const FeedWrites = createContext(null);
 export function Row({ item, session, id, onFile, onBrief, briefs, onCommand, onShell, copies, onPage, onTask, onAgent, secrets, onSecret, act, onAct, onDock, onClaimWithdraw, chain }) {
     const menu = useMenu();
     const writes = useContext(FeedWrites) || {};
+    const full = useFullText(session, id, item, writes.stay);
     if (item.role === "shots") {
         return html`<${Shots} shots=${item.shots} session=${session} id=${id} pos=${item.pos} />`;
     }
@@ -74,8 +76,8 @@ export function Row({ item, session, id, onFile, onBrief, briefs, onCommand, onS
         return html`
             <div class="msg ai mmind">
                 ${item.head !== false && html`<div class="mmtag">thinking</div>`}
-                ${render(item.text, { onRun: writes.onRun })}
-                ${item.cut && html`<p class="hint warn">The thinking is longer than shown — cut.</p>`}
+                ${full.ready ? render(full.ready.text, { onRun: writes.onRun }) : render(item.text, { onRun: writes.onRun })}
+                ${item.cut && html`<${CutNotice} item=${item} full=${full} kind="thinking" />`}
             </div>
         `;
     }
@@ -215,7 +217,8 @@ export function Row({ item, session, id, onFile, onBrief, briefs, onCommand, onS
     const gallery = sent.length > 0 && handed.length > 0
         ? [...pictureFiles(sent, session, id, item.pos), ...handed] : undefined;
     const brought = sent.length > 0 || handed.length > 0;
-    const said = brought ? withoutSentPaths(item.text, [...sent, ...handed]) : item.text;
+    const whole = full.ready ? full.ready.text : null;
+    const said = brought ? withoutSentPaths(whole ?? item.text, [...sent, ...handed]) : (whole ?? item.text);
     const placed = mine ? readPlace(said) : null;
     // A local row may show attachment names while its actual message is empty.
     // Transcript rows carry the harness's image chips and saved file paths.
@@ -233,7 +236,7 @@ export function Row({ item, session, id, onFile, onBrief, briefs, onCommand, onS
                 ${placed ? render(placed.text, { breaks: mine, onRun: writes.onRun })
                     : render(said, { breaks: mine, onRun: writes.onRun })}
                 ${!mine && html`<${FileAtts} files=${item.files} onOpen=${onFile} onSave=${save} />`}
-                ${item.cut && html`<p class="hint warn">The message is longer than shown — cut.</p>`}
+                ${item.cut && html`<${CutNotice} item=${item} full=${full} kind="message" />`}
                 ${failed && html`<p class="mwait crit">did not go out: ${item.error}</p>`}
                 ${again && item.done && html`<${SendAgain} again=${again} onDone=${item.done} exec=${writes.exec} />`}
             </div>
