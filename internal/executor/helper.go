@@ -101,7 +101,7 @@ func (e *Executor) checkChild(target, caller string) (string, error) {
 		return "", err
 	}
 	if owner.Conversation == "" || owner.Conversation != caller {
-		return "", fmt.Errorf("session %s was not opened by the calling session: only its own child can be closed, answered or converted", target)
+		return "", fmt.Errorf("session %s was not opened by the calling session: only its own child can be closed, answered, converted or moved", target)
 	}
 	if conversation == "" {
 		return "", fmt.Errorf("child %s has no known conversation yet; wait for it to start", target)

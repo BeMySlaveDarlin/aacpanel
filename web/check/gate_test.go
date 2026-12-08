@@ -356,6 +356,7 @@ var askedOffScreen = map[string]string{
 	"account.token":   "the service when the person puts the token of an account",
 	"account.untoken": "the service when the person takes the token of an account off",
 	"session.letter":  "a session, with the send_to_session tool",
+	"session.move":    "a session, with the session_move tool",
 	"session.ready":   "a session replying to the panel's request to save",
 	"observer.start":  "a session after its private observer start",
 	"alarm.set":       "a session after its private alarm set",

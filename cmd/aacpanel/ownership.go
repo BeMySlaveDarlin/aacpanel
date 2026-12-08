@@ -25,8 +25,8 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 	}
 	passed := resp.Ownership
 	clearCmd := req.Kind == action.SessionCommand && req.Command != nil && req.Command.Name == "clear"
-	if req.Kind != action.SessionRestart && req.Kind != action.SessionConvert && req.Kind != action.SessionReset && !clearCmd {
-		return resp, fmt.Errorf("an ownership transfer came from an action other than restart, convert or reset")
+	if req.Kind != action.SessionRestart && req.Kind != action.SessionConvert && req.Kind != action.SessionReset && req.Kind != action.SessionMove && !clearCmd {
+		return resp, fmt.Errorf("an ownership transfer came from an action other than restart, convert, reset or move")
 	}
 	if err := passed.Validate(); err != nil {
 		return resp, err
@@ -46,7 +46,7 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 	if err == nil {
 		err = s.db.PassPauseOwners(save, host, passed.From, passed.Conversation, passed.Name, now)
 	}
-	if err == nil && (req.Kind == action.SessionReset || clearCmd) {
+	if err == nil && (req.Kind == action.SessionReset || req.Kind == action.SessionMove || clearCmd) {
 		err = s.db.MoveConversation(save, host, passed.From, passed.Conversation, passed.Name, now)
 	}
 	if err != nil {

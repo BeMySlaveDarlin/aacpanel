@@ -86,20 +86,23 @@ func (r Request) Validate() error {
 	if r.Silent && (r.Kind != SessionResume || r.Agent == ResumeCodex || r.Text != "") {
 		return badRequest("a silent resume takes a Claude or Gemini conversation and no message")
 	}
+	if r.Fork && (r.Kind != SessionResume || r.Agent != ResumeAgy || r.Project == nil) {
+		return badRequest("only a Gemini resume in a mapped project can fork to another directory")
+	}
 	if r.Clean && ((r.Kind != SessionRestart && r.Kind != SessionReset) || r.Resume != "" || r.Text != "" || r.AutoRestart) {
 		return badRequest("a clean restart starts a new conversation without a message or preparation cycle")
 	}
 	if r.AutoRestart && ((r.Kind != SessionRestart && r.Kind != SessionReset) || r.Resume != "" || !safeUUID(r.Conversation)) {
 		return badRequest("an automatic restart needs its conversation and starts with an empty context")
 	}
-	if r.Anyway && !r.AutoRestart && r.Kind != SessionConvert {
-		return badRequest("only an automatic restart or conversion can end unfinished work after its reminder")
+	if r.Anyway && !r.AutoRestart && r.Kind != SessionConvert && r.Kind != SessionMove {
+		return badRequest("only an automatic restart, conversion or move can end unfinished work")
 	}
 	if r.Move != nil && r.Kind != ProjectMove {
 		return badRequest("only a project move carries a move specification")
 	}
-	if r.Caller != "" && ((r.Ask != AskChild && r.Kind != SessionClose && r.Kind != SessionAnswer && r.Kind != SessionLetter) || !safeUUID(r.Caller)) {
-		return badRequest("only a child close, answer, letter or ownership check takes a caller conversation, which must be a uuid")
+	if r.Caller != "" && ((r.Ask != AskChild && r.Kind != SessionClose && r.Kind != SessionAnswer && r.Kind != SessionLetter && r.Kind != SessionMove) || !safeUUID(r.Caller)) {
+		return badRequest("only a child close, answer, letter, move or ownership check takes a caller conversation, which must be a uuid")
 	}
 	if r.Caller != "" && r.Kind == SessionLetter && r.From != r.Caller {
 		return badRequest("a parent reply must come from its caller conversation")
@@ -197,7 +200,7 @@ func (r Request) Validate() error {
 		return badRequest("the target is longer than %d characters", targetLimit)
 	}
 	switch {
-	case r.Kind == SessionFreeze || r.Kind == SessionThaw || r.Kind == SessionConvert:
+	case r.Kind == SessionFreeze || r.Kind == SessionThaw || r.Kind == SessionConvert || r.Kind == SessionMove:
 		if !safeUUID(r.Conversation) {
 			return badRequest("action %s needs the conversation the session must still run", r.Kind)
 		}
@@ -353,6 +356,15 @@ func (r Request) Validate() error {
 	case r.Kind == SessionReset && r.Text != "":
 		if err := resetIntent(r.Text); err != nil {
 			return err
+		}
+	case r.Kind == SessionMove:
+		if r.Caller == "" && strings.TrimSpace(r.Text) == "" {
+			return badRequest("moving this session needs a message to continue with")
+		}
+		if r.Text != "" {
+			if err := RestartIntent(r.Text); err != nil {
+				return err
+			}
 		}
 	case r.Text != "":
 		return badRequest("action %s takes no message text", r.Kind)
@@ -574,8 +586,11 @@ func (r Request) Validate() error {
 	if r.Kind == SessionConvert && r.Project == nil {
 		return badRequest("a session conversion needs its mapped project")
 	}
+	if r.Kind == SessionMove && r.Project == nil {
+		return badRequest("a session move needs its target mapped project")
+	}
 	if r.Project != nil {
-		if r.Kind != SessionOpen && r.Kind != SessionResume && r.Kind != SessionSwitch && r.Kind != SessionRestart && r.Kind != SessionReset && r.Kind != SessionConvert && r.Kind != SessionBGAdopt && r.Kind != TaskSummary {
+		if r.Kind != SessionOpen && r.Kind != SessionResume && r.Kind != SessionSwitch && r.Kind != SessionRestart && r.Kind != SessionReset && r.Kind != SessionConvert && r.Kind != SessionMove && r.Kind != SessionBGAdopt && r.Kind != TaskSummary {
 			return badRequest("action %s takes no project", r.Kind)
 		}
 		if err := r.Project.validate(); err != nil {

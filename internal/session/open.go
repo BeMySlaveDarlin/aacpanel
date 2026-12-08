@@ -37,16 +37,16 @@ const openRole = " role, at most 500 characters, is told to the session as its r
 
 const openDescription = "Opens only on the person's request: another session spends its account's limits. " +
 	"Give absolute dir in a mapped project or its worktree; outside the map it is not opened. Optional name " +
-	"overrides the map's; a busy name gets a free one. To resume a closed Claude conversation, give resume (its id); " +
-	"dir is optional and agent/launch options are forbidden. A " +
-	"same-project session opens under the caller. Account and launch come from the map; agent, account, model " +
+	"overrides the map's; a busy name gets a free one. To resume a closed Claude or Gemini (agy) conversation, give " +
+	"resume (its id); dir is optional (other same-project dir forks Gemini), agent/launch options forbidden. " +
+	"Same-project opens sit under the caller. Account and launch come from the map; agent, account, model " +
 	"and effort override them. Codex uses on-request + auto_review; sandbox: call, map, config.toml, else " +
 	"workspace-write (network, roots, writableRoots, git metadata, Go caches). Gemini (agy) runs on its ACP " +
-	"holder and defaults to auto mode. For an existing session use send_to_session, for a subagent use client " +
-	"agent tools. Tell the person the returned name and account, then send the task: immediately for Codex or " +
-	"agy, after Claude appears in send_to_session's list. Check that list before retrying an unknown outcome. " +
-	"Continue independent work or end the turn for the report. Reports reach stream, daemon or agy parents and " +
-	"wake sleeping ones. Live tmux or closed parents get none. Long reports arrive as file paths."
+	"holder, auto mode by default. For an existing session use send_to_session, for a subagent use client agent " +
+	"tools. Tell the person the name and account, then send the task: immediately for Codex/agy, after " +
+	"Claude appears in send_to_session's list. Check that list before retrying an unknown outcome. Continue " +
+	"independent work or end the turn for the report. Reports reach stream, daemon or agy parents and wake sleeping " +
+	"ones; tmux or closed parents get none. Long reports arrive as file paths."
 
 // openWait bounds the wait for the panel's answer. The panel answers once the
 // claude of the new session is up: the launcher waits a quarter of a minute
@@ -105,7 +105,7 @@ func openSchema() map[string]any {
 			"name": map[string]any{"type": "string",
 				"description": "The name of the new session. Left out, the project's session name from the map, or for resume the name the conversation had; when a live session answers to the name, the panel takes a free one."},
 			"resume": map[string]any{"type": "string",
-				"description": "The id of a closed Claude conversation to go on with instead of a new one. No agent, account, model, effort, sandbox or writableRoots with it."},
+				"description": "The id of a closed Claude or Gemini (agy) conversation to go on with instead of a new one. Optional dir in the same project/worktree forks Gemini there. No agent, account, model, effort, sandbox or writableRoots with it."},
 			"role": map[string]any{"type": "string", "maxLength": role.MaxText,
 				"description": "The role of the new session in its project: which work of the repository is its. " +
 					"Left out, a session keeps the role its name has; empty, it clears it."},
@@ -169,7 +169,7 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 	kind := action.SessionOpen
 	if args.Resume != "" {
 		if args.Agent != "" || args.Account != "" || hasLaunch {
-			return "Nothing was opened: resume goes on with a Claude conversation as the map launches it; agent, " +
+			return "Nothing was opened: resume goes on with a closed conversation as the map launches it; agent, " +
 				"account, model, effort, sandbox and writableRoots are for a new session.", true
 		}
 		kind = action.SessionResume

@@ -42,7 +42,8 @@ type InitResult struct {
 	} `json:"agentInfo"`
 }
 
-// SessionResult is returned by session/new, session/resume and session/load.
+// SessionResult is returned by session/new, session/resume, session/load and
+// session/fork.
 type SessionResult struct {
 	SessionID string `json:"sessionId"`
 	Models    *struct {
@@ -406,6 +407,18 @@ func (c *Client) ResumeSession(ctx context.Context, sessionID, cwd string, mcpSe
 func (c *Client) LoadSession(ctx context.Context, sessionID, cwd string, mcpServers []MCPServer) (SessionResult, error) {
 	var res SessionResult
 	err := c.Call(ctx, "session/load", map[string]any{
+		"sessionId":  sessionID,
+		"cwd":        cwd,
+		"mcpServers": nonNilServers(mcpServers),
+	}, &res)
+	return res, err
+}
+
+// ForkSession forks an existing conversation into a new conversation rooted at
+// cwd, carrying its history while rebinding the primary workspace to cwd.
+func (c *Client) ForkSession(ctx context.Context, sessionID, cwd string, mcpServers []MCPServer) (SessionResult, error) {
+	var res SessionResult
+	err := c.Call(ctx, "session/fork", map[string]any{
 		"sessionId":  sessionID,
 		"cwd":        cwd,
 		"mcpServers": nonNilServers(mcpServers),

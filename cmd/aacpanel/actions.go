@@ -157,8 +157,22 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			return
 		}
 	}
+	var moveCaller, moveChildConv string
+	if body.Kind == string(action.SessionMove) {
+		if s.db == nil || s.host == nil || s.exec == nil {
+			http.Error(w, "moving a session is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var status int
+		var err error
+		moveCaller, moveChildConv, status, err = s.checkMoveCaller(r.Context(), body.Target, body.Params)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+	}
 	clearCmd := body.Kind == string(action.SessionCommand) && body.Params["command"] == "clear"
-	if body.Kind == string(action.SessionRestart) || body.Kind == string(action.SessionReset) || clearCmd {
+	if body.Kind == string(action.SessionRestart) || body.Kind == string(action.SessionReset) || body.Kind == string(action.SessionMove) || clearCmd {
 		s.pauseMu.Lock()
 		defer s.pauseMu.Unlock()
 	}
@@ -312,6 +326,14 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			}
 			http.Error(w, err.Error(), status)
 			return
+		}
+		if !agyResume && origin.agent == schema.AgentCodex {
+			http.Error(w, fmt.Sprintf("conversation %s is a Codex thread: resume Codex threads with agent %s", origin.sessionID, action.ResumeCodex), http.StatusBadRequest)
+			return
+		}
+		if !agyResume && origin.agent == schema.AgentAgy {
+			agyResume = true
+			req.Agent = action.ResumeAgy
 		}
 		// A conversation that lives is written to, not resumed: a second
 		// process on it would write into the same transcript.
@@ -707,6 +729,22 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			if err == nil && want == nil && dir == "" && origin.project > 0 {
 				want, found, req.ResumeAt, err = s.recordedProject(r.Context(), origin.project, origin.cwd)
 			}
+			if agyResume && dir != "" && origin.project > 0 && err != nil && origin.cwd != "" {
+				// If the original worktree was removed, allow forking into another
+				// directory of the same recorded project.
+				if namedWant, named, nerr := s.projectIn(r.Context(), dir); nerr == nil && named.project.ID == origin.project {
+					want, found, req.ResumeAt, err = namedWant, named, nil, nil
+				}
+			}
+			if err == nil && agyResume && dir != "" && want != nil && origin.cwd != "" && cleanDir(dir) != cleanDir(origin.cwd) {
+				if clean, cerr := store.CheckProjectPath(dir, s.db.ProjectRoots()); cerr != nil {
+					err = cerr
+				} else {
+					want.Path = clean
+					req.ResumeAt = nil
+					req.Fork = true
+				}
+			}
 			if err == nil && want != nil {
 				if agyResume {
 					err = s.asAgy(r.Context(), want, found)
@@ -760,6 +798,9 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 				params["agent"], params["contour"], params["session"] = req.Agent, req.Contour, req.Resume
 				if want.Account != nil {
 					params["account"] = want.Account.Name
+				}
+				if req.Fork {
+					params["fork"] = true
 				}
 			}
 			if givenRole != nil {
@@ -928,6 +969,32 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 				params = map[string]any{}
 			}
 			params["chars"] = len([]rune(composed))
+		}
+	}
+
+	if req.Kind == action.SessionMove {
+		plan, status, err := s.movePlan(r.Context(), body.Target, body.Params, moveCaller, moveChildConv)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		req.Target, body.Target = plan.Name, plan.Name
+		req.Conversation, req.Caller = plan.Conversation, plan.Caller
+		req.Project, req.Text, req.Anyway = plan.Project, plan.Intent, plan.Anyway
+		params = map[string]any{
+			"project":      plan.ProjectID,
+			"from":         plan.FromDir,
+			"path":         plan.Project.Path,
+			"conversation": plan.Conversation,
+		}
+		if plan.Caller != "" {
+			params["caller"] = plan.Caller
+		}
+		if plan.Intent != "" {
+			params["chars"] = len([]rune(plan.Intent))
+		}
+		if plan.Anyway {
+			params["anyway"] = true
 		}
 	}
 
@@ -2063,7 +2130,7 @@ func (s *Server) resumeConversation(ctx context.Context, agent, name string, par
 		return resumeOrigin{}, errors.New("the conversation cannot be resumed: the database is not configured")
 	}
 	if id != "" {
-		origin, err := s.lookupConversation(ctx, schema.AgentClaude, id, waking)
+		origin, err := s.lookupConversation(ctx, agent, id, waking)
 		if err != nil {
 			return resumeOrigin{}, err
 		}
@@ -2091,7 +2158,7 @@ func (s *Server) resumeConversation(ctx context.Context, agent, name string, par
 
 // resumeTarget is the claude resume lookup entry point.
 func (s *Server) resumeTarget(r *http.Request, name string, params map[string]any) (sessionID, cwd, ranAs string, project int, err error) {
-	origin, err := s.resumeConversation(r.Context(), "", name, params, nil)
+	origin, err := s.resumeConversation(r.Context(), schema.AgentClaude, name, params, nil)
 	if err != nil {
 		return "", "", "", 0, err
 	}

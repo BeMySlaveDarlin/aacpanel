@@ -235,6 +235,12 @@ func checkSpec(spec Spec) error {
 		return errors.New("there is no command to start")
 	case spec.Resumed && !uuidLike(spec.SessionID):
 		return fmt.Errorf("the resumed session id %q is not a uuid", spec.SessionID)
+	case spec.Fork && !spec.Resumed:
+		return errors.New("forking a session requires a resumed conversation id")
+	case spec.Fork && spec.Load:
+		return errors.New("a session cannot use both fork and load")
+	case spec.SwitchedFrom != "" && !uuidLike(spec.SwitchedFrom):
+		return fmt.Errorf("the previous session id %q is not a uuid", spec.SwitchedFrom)
 	case spec.Model != "" && !IsGeminiModel(spec.Model):
 		return fmt.Errorf("model %q is not a Gemini model", spec.Model)
 	case spec.Mode != "" && !slices.Contains(Modes, spec.Mode):
@@ -306,6 +312,8 @@ func (h *Holder) handshake(ctx context.Context) error {
 
 	var sessRes SessionResult
 	switch {
+	case h.spec.Resumed && h.spec.Fork:
+		sessRes, err = h.client.ForkSession(initCtx, h.spec.SessionID, h.spec.Dir, h.spec.MCPServers)
 	case h.spec.Resumed && h.spec.Load:
 		sessRes, err = h.client.LoadSession(initCtx, h.spec.SessionID, h.spec.Dir, h.spec.MCPServers)
 	case h.spec.Resumed:
@@ -318,11 +326,14 @@ func (h *Holder) handshake(ctx context.Context) error {
 	}
 
 	sid := sessRes.SessionID
-	if sid == "" && h.spec.Resumed {
+	if sid == "" && h.spec.Resumed && !h.spec.Fork {
 		sid = h.spec.SessionID
 	}
 	if !uuidLike(sid) {
 		return fmt.Errorf("agy acp returned invalid session id %q", sid)
+	}
+	if h.spec.Fork && sid == h.spec.SessionID {
+		return fmt.Errorf("agy acp session/fork returned the source conversation id %q", sid)
 	}
 
 	filteredOpts := FilterConfigOptions(sessRes.ConfigOptions)
@@ -339,6 +350,11 @@ func (h *Holder) handshake(ctx context.Context) error {
 	h.mu.Lock()
 	h.state.SessionID = sid
 	h.state.Transcript = TranscriptPath(h.spec.Home, sid)
+	if h.spec.SwitchedFrom != "" && h.spec.SwitchedFrom != sid {
+		now := time.Now()
+		h.state.SwitchedFrom = h.spec.SwitchedFrom
+		h.state.SwitchedAt = &now
+	}
 	h.state.AgentVersion = initRes.AgentInfo.Version
 	h.state.Models = models
 	h.state.Modes = modes

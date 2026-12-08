@@ -66,9 +66,20 @@ func resolveAgyHome(p project) (registry.AgyHome, error) {
 	return home, nil
 }
 
-func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams, warns []string, owner stream.SessionOwner, intentKey string, keepIntent bool) (string, launcher.Report, string, error) {
+type agyStartOpts struct {
+	resume       string
+	fork         bool
+	switchedFrom string
+	home         *registry.AgyHome
+}
+
+func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams, warns []string, owner stream.SessionOwner, intentKey string, keepIntent bool, opts ...agyStartOpts) (string, launcher.Report, string, error) {
 	if err := served(schema.AgentAgy); err != nil {
 		return "", launcher.Report{}, "", err
+	}
+	var opt agyStartOpts
+	if len(opts) > 0 {
+		opt = opts[0]
 	}
 	if p.Codex != nil {
 		if err := schema.CheckAgyStart(*p.Codex); err != nil {
@@ -81,9 +92,17 @@ func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams,
 			a.Effort = p.Codex.Effort
 		}
 	}
-	home, err := resolveAgyHome(p)
-	if err != nil {
-		return "", launcher.Report{}, "", err
+	var (
+		home registry.AgyHome
+		err  error
+	)
+	if opt.home != nil {
+		home = *opt.home
+	} else {
+		home, err = resolveAgyHome(p)
+		if err != nil {
+			return "", launcher.Report{}, "", err
+		}
 	}
 	if owner.Conversation != "" {
 		// A Gemini helper always runs on its ACP holder (stream); a fresh open
@@ -131,6 +150,7 @@ func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams,
 	spec := launcher.Spec{
 		Dir:                 p.Path,
 		Session:             name,
+		Resume:              opt.resume,
 		Launch:              p.Launch,
 		ConfigDir:           home.Dir,
 		Parent:              p.Parent,
@@ -149,6 +169,8 @@ func (e *Executor) openAgy(ctx context.Context, p project, a launcher.AgyParams,
 			Intent:        a.Intent,
 			Owner:         specOwner,
 			PanelTools:    a.PanelTools,
+			Fork:          opt.fork,
+			SwitchedFrom:  opt.switchedFrom,
 		},
 	}
 	rep, err := e.runInUnit(ctx, bin, launchFlag, "starting agy session", e.memory.Session, spec)
@@ -309,9 +331,12 @@ func (e *Executor) agyResume(ctx context.Context, req action.Request) (string, s
 	if a.PermissionMode != "" && mode == "" {
 		return "", "", fmt.Errorf("agy has no permission mode %q", a.PermissionMode)
 	}
+	if owner.Conversation != "" && mode == "" {
+		mode = agy.ModeAuto
+	}
 	intentKey := sessionintent.First
 	intent := a.Intent
-	if req.Silent {
+	if req.Silent || owner.Conversation != "" {
 		intentKey = ""
 		intent = ""
 	}
@@ -323,12 +348,17 @@ func (e *Executor) agyResume(ctx context.Context, req action.Request) (string, s
 		return "", "", err
 	}
 	transport := a.Transport
-	if transport == "" {
+	if transport == "" || owner.Conversation != "" || req.Fork {
 		transport = launcher.TransportStream
 	}
 	var rc *bool
 	if transport == launcher.TransportTmux {
 		rc = a.RemoteControl
+	}
+	var specOwner *stream.SessionOwner
+	if owner.Conversation != "" {
+		o := owner
+		specOwner = &o
 	}
 	spec := launcher.Spec{
 		Dir:       dir,
@@ -348,7 +378,9 @@ func (e *Executor) agyResume(ctx context.Context, req action.Request) (string, s
 			Mode:          mode,
 			RemoteControl: rc,
 			Intent:        intent,
+			Owner:         specOwner,
 			PanelTools:    a.PanelTools,
+			Fork:          req.Fork,
 		},
 	}
 	rep, err := e.runInUnit(ctx, bin, launchFlag, "resuming agy session", e.memory.Session, spec)
@@ -358,8 +390,13 @@ func (e *Executor) agyResume(ctx context.Context, req action.Request) (string, s
 	if err := keepAgyOwner(rep, home.Contour, owner); err != nil {
 		return describeConsole(rep), rep.Session, err
 	}
-	clearSuperseded(req.Resume)
-	detail := fmt.Sprintf("session %s resumed in agy (%s), conversation %s", rep.Session, agyHomeSaid(home), req.Resume)
+	var detail string
+	if req.Fork {
+		detail = fmt.Sprintf("session %s forked in agy (%s) from %s to %s in %s", rep.Session, agyHomeSaid(home), req.Resume, rep.Conversation, dir)
+	} else {
+		clearSuperseded(req.Resume)
+		detail = fmt.Sprintf("session %s resumed in agy (%s), conversation %s", rep.Session, agyHomeSaid(home), req.Resume)
+	}
 	for _, w := range append(warns, rep.Warnings...) {
 		detail += "; WARNING: " + w
 	}

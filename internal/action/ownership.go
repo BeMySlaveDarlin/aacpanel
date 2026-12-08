@@ -28,3 +28,10 @@ type Restarter interface {
 type Converter interface {
 	Convert(context.Context, Request) (detail, session string, ownership *OwnerTransfer, err error)
 }
+
+// Mover forks a live Gemini (agy) session into another directory of the same
+// project before closing the old holder, returning the session's name and its
+// ownership transfer from the old conversation id to the forked one.
+type Mover interface {
+	Move(context.Context, Request) (detail, session string, ownership *OwnerTransfer, err error)
+}

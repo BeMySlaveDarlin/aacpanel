@@ -141,6 +141,12 @@ type Spec struct {
 	Resumed bool `json:"resumed,omitempty"`
 	// Load uses session/load instead of session/resume when Resumed is true.
 	Load bool `json:"load,omitempty"`
+	// Fork uses session/fork instead of session/resume when Resumed is true,
+	// producing a new conversation rooted at Dir with the source history.
+	Fork bool `json:"fork,omitempty"`
+	// SwitchedFrom records the previous live conversation id when this holder
+	// replaces another live conversation (such as a directory move via fork).
+	SwitchedFrom string `json:"switchedFrom,omitempty"`
 	// Argv is the command that starts `agy acp`.
 	Argv []string `json:"argv"`
 	// Env is the prepared environment for agy. It travels on stdin only and
