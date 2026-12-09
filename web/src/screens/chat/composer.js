@@ -4,6 +4,7 @@ import { html } from "../../html.js";
 import { useAction } from "../../actions/gate.js";
 import { commandHints, parseCommand, parseSide, sessionHints } from "../../actions/registry.js";
 import { knows, whyNot } from "../../exec.js";
+import { AGY_STOP } from "../../agent.js";
 import { mayFocus, regain } from "../../ui/focus.js";
 import { Icon } from "../../ui/icons.js";
 import { useToast } from "../../ui/toasts.js";
@@ -237,7 +238,7 @@ export function asksSend(e, wide) {
 // list, a command for the shell after a leading "!", a name on each message
 // it can be taken back from the queue by, and what the field says while a
 // busy session would only queue it. Without them the words go as they are.
-export function Composer({ name, id, exec, busy, stream, commands = false, shell = false, ids = false, agy = false, waits = "", hold, files, onFiles, onDropFile, onDropFiles, onLocal, onLocalDone, insert, focus, onAsk, onPicker, onScreen, onSide, strip, beforeSend, hint: askedHint = "" }) {
+export function Composer({ name, id, exec, busy, stream, commands = false, shell = false, ids = false, agy = false, stopOptions = null, waits = "", hold, files, onFiles, onDropFile, onDropFiles, onLocal, onLocalDone, insert, focus, onAsk, onPicker, onScreen, onSide, strip, beforeSend, hint: askedHint = "" }) {
     watchKeyboard();
     const run = useAction();
     const toast = useToast();
@@ -365,7 +366,7 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
         if (sending || taken.current) return;
         taken.current = true;
         setSending(true);
-        await run("session.stop", name, {});
+        await run("session.stop", name, {}, stopOptions || {});
         setSending(false);
     };
 
@@ -538,7 +539,7 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
                         class="iconbtn danger"
                         type="button"
                         aria-label=${`stop the work of session ${name}`}
-                        title=${canStop ? "interrupt the answer and drop the queue" : stopWhy}
+                        title=${canStop ? (agy ? AGY_STOP : "interrupt the answer and drop the queue") : stopWhy}
                         disabled=${!canStop || sending}
                         onClick=${stop}
                     >${Icon.stopsquare()}</button>

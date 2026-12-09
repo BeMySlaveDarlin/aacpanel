@@ -385,6 +385,138 @@ class AgyNativeSubagentsTest(unittest.TestCase):
         orow = ctx.agy_own_row(proc)
         self.assertEqual(orow["work"], {"tasks": 2, "agents": 1, "wakes": 1})
 
+    def _held_data(self, path, busy=True, **extra):
+        data = {
+            "sessionId": PARENT_ID, "name": "gem-worker", "agent": "agy",
+            "agyHome": self.home, "contour": "work", "cwd": "/srv/repo",
+            "transcript": path, "busy": busy,
+        }
+        data.update(extra)
+        return data
+
+    def test_agy_turn_over_when_replied_and_held_by_background_work(self):
+        # (a) busy + final model reply without tool calls + running background command -> turnOver + work.
+        path = _agy_transcript(self.home, PARENT_ID, [
+            _planner(1, "2026-12-09T10:38:20Z", [
+                {"name": "run_command", "args": {"CommandLine": "gh pr checks 42"}},
+                {"name": "run_command", "args": {"CommandLine": "python3 watch-ci.py --wait-seconds 600"}},
+                {"name": "call_mcp_tool", "args": {"ServerName": "aacpanel", "ToolName": "checklist", "Arguments": {}}},
+            ]),
+            _generic(2, "2026-12-09T10:38:32Z", "Completed At: 2026-12-09T10:38:35Z\nCommand exited with code 0."),
+            _generic(3, "2026-12-09T10:38:32Z",
+                     f"Tool is running as a background task with task id: {PARENT_ID}/task-3", status="RUNNING"),
+            _generic(4, "2026-12-09T10:38:32Z", "Completed At: 2026-12-09T10:38:37Z\nThe checklist is kept."),
+            _planner(5, "2026-12-09T10:38:38Z", []),
+        ])
+        row = ctx.agy_row(self._held_data(path, busy=True))
+        self.assertEqual(row["status"], "busy")
+        self.assertTrue(row.get("turnOver"))
+        self.assertEqual(row.get("work"), {"tasks": 1, "agents": 0})
+
+        # Idle and waiting sessions stay idle / waiting without turnOver.
+        idle = ctx.agy_row(self._held_data(path, busy=False))
+        self.assertEqual(idle["status"], "idle")
+        self.assertNotIn("turnOver", idle)
+        waiting = ctx.agy_row(self._held_data(path, busy=True, waiting=["run_command"], waitingUses=["c1"]))
+        self.assertEqual(waiting["status"], "waiting")
+        self.assertNotIn("turnOver", waiting)
+
+        # (b) A new step after the reply wakes the model -> turnOver clears even if background still runs.
+        _append_jsonl(path, [
+            _sysmsg(6, "2026-12-09T10:40:00Z", "2026-12-09T10:40:00Z", f"{PARENT_ID}/task-3",
+                    "Background command is still running after 120s: watch-ci.py"),
+        ])
+        woken = ctx.agy_row(self._held_data(path, busy=True))
+        self.assertEqual(woken["status"], "busy")
+        self.assertNotIn("turnOver", woken)
+        self.assertEqual(woken.get("work"), {"tasks": 1, "agents": 0})
+
+        # Once the model replies again with no calls, turnOver returns while the task runs.
+        _append_jsonl(path, [_planner(7, "2026-12-09T10:40:05Z", [])])
+        self.assertTrue(ctx.agy_row(self._held_data(path, busy=True)).get("turnOver"))
+
+        # When the background command finishes and wakes the model -> no turnOver and no live work.
+        _append_jsonl(path, [
+            _sysmsg(8, "2026-12-09T10:48:20Z", "2026-12-09T10:48:20Z", f"{PARENT_ID}/task-3",
+                    f'Task id "{PARENT_ID}/task-3" finished with result:\nCommand exited with code 0.'),
+        ])
+        done = ctx.agy_row(self._held_data(path, busy=True))
+        self.assertEqual(done["status"], "busy")
+        self.assertNotIn("turnOver", done)
+        self.assertNotIn("work", done)
+
+    def test_agy_turn_over_with_native_subagent(self):
+        path = _agy_transcript(self.home, PARENT_ID, [
+            _planner(1, "2026-12-09T10:00:00Z", [{
+                "name": "invoke_subagent",
+                "args": {"Role": "Auditor", "TypeName": "research", "Prompt": "Audit"},
+            }]),
+            _generic(2, "2026-12-09T10:00:01Z",
+                     "Created the following subagent:\n" + json.dumps({"conversationId": SUB_ID})),
+            _planner(3, "2026-12-09T10:00:02Z", []),
+        ])
+        row = ctx.agy_row(self._held_data(path, busy=True))
+        self.assertTrue(row.get("turnOver"))
+        self.assertEqual(row.get("work"), {"tasks": 0, "agents": 1})
+
+    def test_agy_no_turn_over_mid_turn_even_with_background_running(self):
+        # (c) Mid-turn: last step is a tool result or a tool call without a final reply after it.
+        path = _agy_transcript(self.home, PARENT_ID, [
+            _planner(1, "2026-12-09T10:00:00Z", [
+                {"name": "run_command", "args": {"CommandLine": "python3 watch-ci.py"}},
+                {"name": "read_file", "args": {"Path": "/srv/repo/a.py"}},
+            ]),
+            _generic(2, "2026-12-09T10:00:01Z",
+                     f"Tool is running as a background task with task id: {PARENT_ID}/task-2", status="RUNNING"),
+        ])
+        after_bg = ctx.agy_row(self._held_data(path, busy=True))
+        self.assertEqual(after_bg.get("work"), {"tasks": 1, "agents": 0})
+        self.assertNotIn("turnOver", after_bg)
+
+        _append_jsonl(path, [
+            _generic(3, "2026-12-09T10:00:02Z", "file body"),
+        ])
+        after_result = ctx.agy_row(self._held_data(path, busy=True))
+        self.assertNotIn("turnOver", after_result)
+
+        _append_jsonl(path, [
+            _planner(4, "2026-12-09T10:00:03Z", [
+                {"name": "run_command", "args": {"CommandLine": "go test ./..."}},
+            ]),
+        ])
+        with_call = ctx.agy_row(self._held_data(path, busy=True))
+        self.assertNotIn("turnOver", with_call)
+
+        # Canceled / errored planner steps without calls are not final replies either.
+        _append_jsonl(path, [
+            _planner(5, "2026-12-09T10:00:04Z", [], status="ERROR"),
+        ])
+        self.assertNotIn("turnOver", ctx.agy_row(self._held_data(path, busy=True)))
+
+    def test_agy_no_turn_over_without_running_agy_work(self):
+        # (d) busy + final reply, but no running agy command or native subagent -> no turnOver.
+        path = _agy_transcript(self.home, PARENT_ID, [
+            _planner(1, "2026-12-09T10:00:00Z", [
+                {"name": "schedule", "args": {"DurationSeconds": 120, "Prompt": "wake later"}},
+            ]),
+            _generic(2, "2026-12-09T10:00:01Z",
+                     f"Tool is running as a background task with task id: {PARENT_ID}/task-2", status="RUNNING"),
+            _planner(3, "2026-12-09T10:00:02Z", []),
+        ])
+        # Only a schedule wake and a panel observer: neither is running agy work that holds the turn.
+        row = ctx.agy_row(self._held_data(path, busy=True), waits={"observers": 1})
+        self.assertEqual(row["status"], "busy")
+        self.assertNotIn("turnOver", row)
+        self.assertEqual(row.get("work"), {"tasks": 1, "agents": 0, "wakes": 1, "observers": 1})
+
+        plain = _agy_transcript(self.home, SUB2_ID, [
+            _planner(1, "2026-12-09T10:00:00Z", []),
+        ])
+        plain_row = ctx.agy_row(self._held_data(plain, busy=True, sessionId=SUB2_ID))
+        self.assertEqual(plain_row["status"], "busy")
+        self.assertNotIn("turnOver", plain_row)
+        self.assertNotIn("work", plain_row)
+
     def test_update_steps_checklist_statuses_since_errors_clear_and_restart(self):
         first_steps = [
             {"title": "Read code", "status": "done"},

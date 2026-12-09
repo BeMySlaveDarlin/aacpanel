@@ -49,6 +49,27 @@ type agyWorkShot struct {
 		ID   string `json:"id"`
 		Live bool   `json:"live"`
 	} `json:"claudeChildOpened"`
+	TurnOverStopTitle string `json:"turnOverStopTitle"`
+	TurnOverGate      struct {
+		Title             string `json:"title"`
+		Effect            string `json:"effect"`
+		OK                string `json:"ok"`
+		SentBeforeConfirm int    `json:"sentBeforeConfirm"`
+	} `json:"turnOverGate"`
+	SentAfterCancel  int `json:"sentAfterCancel"`
+	SentAfterConfirm []struct {
+		Kind   string         `json:"kind"`
+		Target string         `json:"target"`
+		Params map[string]any `json:"params"`
+	} `json:"sentAfterConfirm"`
+	OverflowEffect   string `json:"overflowEffect"`
+	MidTurnStopTitle string `json:"midTurnStopTitle"`
+	MidTurnGate      bool   `json:"midTurnGate"`
+	MidTurnSent      []struct {
+		Kind   string         `json:"kind"`
+		Target string         `json:"target"`
+		Params map[string]any `json:"params"`
+	} `json:"midTurnSent"`
 }
 
 // Gemini always shows the background-work clock chip and subagents chip under
@@ -136,5 +157,53 @@ func TestGeminiWorkChipsAndSessionChildren(t *testing.T) {
 	}
 	if got.ClaudeChildOpened.Name != "gem-helper" || !got.ClaudeChildOpened.Live {
 		t.Errorf("tapping session_open child on Claude sent %+v", got.ClaudeChildOpened)
+	}
+
+	// Gemini composer Stop tooltip warns about background commands and subagents in any state.
+	for label, tip := range map[string]string{"turnOver": got.TurnOverStopTitle, "midTurn": got.MidTurnStopTitle} {
+		if !strings.Contains(tip, "background commands") || !strings.Contains(tip, "subagents") {
+			t.Errorf("Gemini %s Stop tooltip %q does not warn about background commands and subagents", label, tip)
+		}
+	}
+
+	// Gemini in turnOver with background work: Stop opens confirmation naming the command
+	// and native subagent, omitting finished tasks, panel observers and session_open children,
+	// and does not post session.stop until confirmed.
+	g := got.TurnOverGate
+	if g.SentBeforeConfirm != 0 || got.SentAfterCancel != 0 {
+		t.Errorf("gated Gemini Stop sent before confirm (%d) or after cancel (%d)", g.SentBeforeConfirm, got.SentAfterCancel)
+	}
+	if !strings.Contains(g.Effect, "background work") || !strings.Contains(g.Effect, "make check") || !strings.Contains(g.Effect, "Backend Auditor") {
+		t.Errorf("Gemini turnOver Stop gate effect read %q, want command and native subagent names", g.Effect)
+	}
+	for _, excluded := range []string{"go vet", "ci-watch", "gem-worker"} {
+		if strings.Contains(g.Effect, excluded) {
+			t.Errorf("Gemini turnOver Stop gate effect leaked %q: %q", excluded, g.Effect)
+		}
+	}
+	if g.OK != "Stop" {
+		t.Errorf("Gemini turnOver Stop gate button read %q, want Stop", g.OK)
+	}
+	if len(got.SentAfterConfirm) != 1 || got.SentAfterConfirm[0].Kind != "session.stop" ||
+		got.SentAfterConfirm[0].Target != "harness-v3" || len(got.SentAfterConfirm[0].Params) != 0 {
+		t.Errorf("confirmed Gemini turnOver Stop sent %+v, want session.stop with empty params", got.SentAfterConfirm)
+	}
+
+	// More than 3 background items: list the first 3 and count the rest, omitting wakes.
+	for _, want := range []string{"make test-go", "make test-web", "make agent-test", "and 1 more"} {
+		if !strings.Contains(got.OverflowEffect, want) {
+			t.Errorf("Gemini Stop gate with 4 items missed %q: %q", want, got.OverflowEffect)
+		}
+	}
+	if strings.Contains(got.OverflowEffect, "check later") {
+		t.Errorf("Gemini Stop gate leaked wake alarm into background work list: %q", got.OverflowEffect)
+	}
+
+	// Mid-turn Gemini (turnOver: false): Stop fires immediately without a gate.
+	if got.MidTurnGate {
+		t.Error("mid-turn Gemini Stop unexpectedly opened a confirmation gate")
+	}
+	if len(got.MidTurnSent) != 1 || got.MidTurnSent[0].Kind != "session.stop" || got.MidTurnSent[0].Target != "harness-v3" {
+		t.Errorf("mid-turn Gemini Stop sent %+v, want immediate session.stop", got.MidTurnSent)
 	}
 }

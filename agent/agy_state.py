@@ -164,6 +164,7 @@ class AgyState:
         self.sub_meta = {}
         self.checklist = None
         self.pending = []
+        self.replied = False
         self.pos = 0
 
     def _copy_raw(self):
@@ -178,19 +179,20 @@ class AgyState:
             [(sub_id, dict(raw), dict(self.sub_meta.get(sub_id) or {}))
              for sub_id, raw in self.agents.items()],
             checklist,
+            self.replied,
         )
 
     def snapshot(self, born=None):
-        """Returns {tasks, agents, checklist?} ordered live-first and newest-first.
+        """Returns {tasks, agents, replied, checklist?} ordered live-first and newest-first.
 
         Enriches native subagents from their own transcripts and closes open
         in-process work started before born (the live agy process birth time).
         """
-        raw_tasks, raw_agents, checklist = self._copy_raw()
-        return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born)
+        raw_tasks, raw_agents, checklist, replied = self._copy_raw()
+        return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born, replied=replied)
 
 
-def _materialize(raw_tasks, raw_agents, checklist=None, born=None):
+def _materialize(raw_tasks, raw_agents, checklist=None, born=None, replied=False):
     since = _stamp(born) if born else ""
 
     tasks = []
@@ -247,6 +249,7 @@ def _materialize(raw_tasks, raw_agents, checklist=None, born=None):
     out = {
         "tasks": tasks[:MAX_ITEMS],
         "agents": agents[:MAX_ITEMS],
+        "replied": bool(replied),
     }
     if checklist:
         out["checklist"] = checklist
@@ -568,13 +571,25 @@ def _handle_system(state, record, at):
                 agent["status"] = "reported"
 
 
+def _is_final_reply(record):
+    """Reports whether a PLANNER_RESPONSE ended with no tool calls left to run."""
+    if record.get("status") not in (None, "", "DONE"):
+        return False
+    calls = record.get("tool_calls")
+    return not (isinstance(calls, list) and len(calls) > 0)
+
+
 def _feed_record(state, record):
     kind = record.get("type")
     at = _utc_iso(record.get("created_at") or "")
+    # Any step after a reply without tool calls means agy woke the model again
+    # or started a new turn; only a fresh final reply sets replied back to True.
+    state.replied = False
     if kind in ("USER_INPUT", "CHECKPOINT"):
         state.pending = []
     elif kind == "PLANNER_RESPONSE":
         _handle_planner(state, record, at)
+        state.replied = _is_final_reply(record)
     elif kind == "GENERIC":
         _handle_generic(state, record, at)
     elif kind == "SYSTEM_MESSAGE":
@@ -646,8 +661,8 @@ class Cache:
             if path not in self._states and len(self._states) >= MAX_SUB_CONTEXTS:
                 self._states.clear()
             self._states[path] = state
-            raw_tasks, raw_agents, checklist = state._copy_raw()
-        return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born)
+            raw_tasks, raw_agents, checklist, replied = state._copy_raw()
+        return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born, replied=replied)
 
     def has_subagent(self, path, sub_id):
         """Reports whether an agy transcript proves it spawned sub_id via invoke_subagent."""

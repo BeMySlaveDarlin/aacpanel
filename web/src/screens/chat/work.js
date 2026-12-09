@@ -807,20 +807,26 @@ export function contextSay(agent) {
 }
 
 // waitedOn is what a session waits on once its own turn is over: the agents
-// still at work or, with none, the workflow runs, and since when the first of
-// them has been at it. Null when nothing the panel sees is at work.
+// still at work, or with none the workflow runs, or with none the background
+// commands running (alarms excluded), and since when the first of them has
+// been at it. Null when nothing the panel sees is at work.
 export function waitedOn(work) {
-    const { agents, flows } = liveWork(work);
-    const list = agents.length > 0 ? agents : flows;
+    const { tasks, agents, flows } = liveWork(work);
+    const commands = tasks.filter((t) => !ALARMS.has(t.kind));
+    const kind = agents.length > 0 ? "agents" : flows.length > 0 ? "workflows" : commands.length > 0 ? "tasks" : "";
+    if (!kind) return null;
+    const list = kind === "agents" ? agents : kind === "workflows" ? flows : commands;
     const n = list.length;
-    if (n === 0) return null;
     const starts = list.map((one) => Date.parse(one.at || "")).filter(Number.isFinite);
+    const word = kind === "agents"
+        ? `${n} ${plural(n, "agent", "agents")} working`
+        : kind === "workflows"
+        ? `${n} ${plural(n, "workflow", "workflows")} running`
+        : `${n} ${plural(n, "command", "commands")} running`;
     return {
-        kind: agents.length > 0 ? "agents" : "workflows",
+        kind,
         count: n,
-        word: agents.length > 0
-            ? `${n} ${plural(n, "agent", "agents")} working`
-            : `${n} ${plural(n, "workflow", "workflows")} running`,
+        word,
         since: starts.length > 0 ? Math.min(...starts) : NaN,
     };
 }
@@ -836,6 +842,51 @@ export function liveWork(work) {
         agents: live.filter((a) => a.kind !== "session"),
         flows: ((work && work.workflows) || []).filter((f) => f.status === "running"),
     };
+}
+
+const STOP_ITEMS_MAX = 3;
+const STOP_LABEL_MAX = 72;
+
+function clipLabel(raw, fallback) {
+    const text = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!text) return fallback;
+    return text.length > STOP_LABEL_MAX ? `${text.slice(0, STOP_LABEL_MAX - 1).trimEnd()}…` : text;
+}
+
+// agyStopOptions returns gate options for stopping a Gemini session. Once
+// Gemini has finished its reply (turnOver) and only its background commands
+// or native subagents keep the turn open, stopping kills those tasks too, so
+// the press goes through the confirmation gate naming what will be stopped.
+export function agyStopOptions(live, work = null) {
+    if (!isAgy(live) || live.status !== "busy" || !live.turnOver) return {};
+    const names = [];
+    if (work) {
+        const { tasks, agents } = liveWork(work);
+        for (const t of tasks) {
+            if (!ALARMS.has(t.kind)) names.push(clipLabel(t.text, "background command"));
+        }
+        for (const a of agents) {
+            names.push(clipLabel(a.name || a.text, "subagent"));
+        }
+    }
+    if (names.length > 0) {
+        const shown = names.slice(0, STOP_ITEMS_MAX);
+        const rest = names.length - shown.length;
+        const stops = rest > 0 ? `${shown.join(", ")}, and ${rest} more` : shown.join(", ");
+        return { confirm: true, stops };
+    }
+    // When full work details are unavailable (for example on a session card
+    // or before /api/chat settles), fall back to the live snapshot counters so
+    // stopping a waiting Gemini session still confirms before ending background work.
+    if (!work && live.work) {
+        const commands = Math.max(0, (live.work.tasks || 0) - (live.work.wakes || 0));
+        const agents = live.work.agents || 0;
+        const parts = [];
+        if (commands > 0) parts.push(`${commands} ${plural(commands, "background command", "background commands")}`);
+        if (agents > 0) parts.push(`${agents} ${plural(agents, "subagent", "subagents")}`);
+        if (parts.length > 0) return { confirm: true, stops: parts.join(", ") };
+    }
+    return {};
 }
 
 export function hasWork(work, busy) {

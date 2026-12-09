@@ -25,7 +25,7 @@ def call(*uses, name="Bash"):
                                      "input": {"command": f"run {use}"}} for use in uses]}}
 
 
-def result(*uses, error=False, text="ok"):
+def result(*uses, error=False, text="ok", at=AT):
     """Returns the record that brings the results of these calls."""
     blocks = []
     for use in uses:
@@ -33,7 +33,7 @@ def result(*uses, error=False, text="ok"):
         if error:
             block["is_error"] = True
         blocks.append(block)
-    return {"type": "user", "timestamp": AT, "cwd": CWD, "message": {"content": blocks}}
+    return {"type": "user", "timestamp": at, "cwd": CWD, "message": {"content": blocks}}
 
 
 def turn_end(subtype="turn_duration"):
@@ -163,10 +163,12 @@ class Tail(Window):
         self.assertEqual(calls_of(chat.feed(self.path)["items"]), [("t1", True, None)])
 
     def test_a_result_closes_the_call(self):
-        self.write(prompt("go"), call("t1"), result("t1"))
+        self.write(prompt("go"), call("t1"), result("t1", at="2026-09-27T10:00:42Z"))
         got = [c for i in chat.feed(self.path)["items"] if i["role"] == "tools" for c in i["calls"]]
         self.assertNotIn("open", got[0], "a closed call has no open field at all")
         self.assertNotIn("failed", got[0])
+        self.assertEqual(got[0]["at"], AT)
+        self.assertEqual(got[0].get("end"), "2026-09-27T10:00:42Z")
 
     def test_an_error_result_marks_the_call_failed(self):
         self.write(prompt("go"), call("t1"), result("t1", error=True))

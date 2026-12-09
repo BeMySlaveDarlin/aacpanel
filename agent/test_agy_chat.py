@@ -795,6 +795,56 @@ class FeedParsing(AgyChatBase):
         self.assertFalse(chat.answer({"session": SID, "parent": fake_parent_id,
                                       "image": {"pos": spoofed[0]["pos"], "index": 0, "part": 0}})["ok"])
 
+    def test_settled_batch_records_completed_at_in_end_without_changing_at(self):
+        # A batch of edits starts at PLANNER_RESPONSE created_at and settles at each
+        # GENERIC record's Completed At: at stays the call start while end carries
+        # the completion time (both on full reads and on after= polls).
+        lines = [
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+             "created_at": "2026-10-10T10:00:00Z", "content": "<USER_REQUEST>\nEdit three files\n</USER_REQUEST>"},
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:02Z", "model": "gemini-4-neon-xhigh",
+             "tool_calls": [
+                 {"name": "edit_file", "args": {"Path": "/srv/proj/a.py", "Target": "a", "Replacement": "b"}},
+                 {"name": "edit_file", "args": {"Path": "/srv/proj/b.py", "Target": "a", "Replacement": "b"}},
+                 {"name": "edit_file", "args": {"Path": "/srv/proj/c.py", "Target": "a", "Replacement": "b"}},
+             ]},
+        ]
+        path = self.write_transcript(lines=lines)
+        first = chat.answer({"session": SID, "limit": 20})
+        first_calls = [c for i in first["items"] if i["role"] == "tools" for c in i["calls"]]
+        self.assertEqual([bool(c.get("open")) for c in first_calls], [True, True, True])
+        self.assertTrue(all("end" not in c for c in first_calls))
+
+        results = [
+            {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:08Z",
+             "content": "Created At: 2026-10-10T10:00:08Z\nCompleted At: 2026-10-10T10:00:45Z\nMade 1 replacement"},
+            {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:33Z",
+             "content": "Created At: 2026-10-10T10:00:33Z\nCompleted At: 2026-10-10T10:00:46Z\nMade 1 replacement"},
+            {"step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:44Z",
+             "content": "Created At: 2026-10-10T10:00:44Z\nCompleted At: 2026-10-10T10:00:47Z\nMade 1 replacement"},
+        ]
+        with open(path, "a", encoding="utf-8") as f:
+            for rec in results:
+                f.write(json.dumps(rec) + "\n")
+
+        after = chat.answer({"session": SID, "limit": 20, "after": first["last"]})
+        after_calls = [c for i in after["items"] if i["role"] == "tools" for c in i["calls"]]
+        self.assertEqual(len(after_calls), 3)
+        self.assertEqual([c.get("open") for c in after_calls], [None, None, None])
+        self.assertEqual([c["at"] for c in after_calls], ["2026-10-10T10:00:02Z"] * 3)
+        self.assertEqual([c.get("end") for c in after_calls],
+                         ["2026-10-10T10:00:45Z", "2026-10-10T10:00:46Z", "2026-10-10T10:00:47Z"])
+
+        full = chat.answer({"session": SID, "limit": 20})
+        full_calls = [c for i in full["items"] if i["role"] == "tools" for c in i["calls"]]
+        self.assertEqual([c["at"] for c in full_calls], ["2026-10-10T10:00:02Z"] * 3)
+        self.assertEqual([c.get("end") for c in full_calls],
+                         ["2026-10-10T10:00:45Z", "2026-10-10T10:00:46Z", "2026-10-10T10:00:47Z"])
+
 
 if __name__ == "__main__":
     unittest.main()

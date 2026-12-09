@@ -131,6 +131,8 @@ def fold(rows, limit, before, after):
         if call is None:
             return
         call.pop("open", None)
+        if mark.get("at"):
+            call["end"] = mark["at"]
         if mark.get("failed"):
             call["failed"] = True
         if mark.get("shots"):

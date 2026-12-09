@@ -24,6 +24,7 @@ type Item struct {
 	State  string     `json:"state,omitempty"`
 	Fixes  string     `json:"fixes,omitempty"`
 	At     string     `json:"at,omitempty"`
+	End    string     `json:"end,omitempty"`
 	Shots  []Shot     `json:"shots,omitempty"`
 	Calls  []ToolCall `json:"calls,omitempty"`
 	Kind   string     `json:"kind,omitempty"`
@@ -248,6 +249,7 @@ type ToolCall struct {
 	Name  string `json:"name"`
 	Arg   string `json:"arg,omitempty"`
 	At    string `json:"at,omitempty"`
+	End   string `json:"end,omitempty"`
 	Seq   int    `json:"seq"`
 	Pos   int64  `json:"pos"`
 	Index int    `json:"index"`

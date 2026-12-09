@@ -6,6 +6,7 @@
 <div class="composerbox" id="root"></div>
 <div class="composerbox" id="think"></div>
 <div class="composerbox" id="back"></div>
+<div class="composerbox" id="batch"></div>
 <script type="module">
 // The bar above the composer of a session at work: a command going out ten
 // seconds ago, a read that failed before it in the same run; a turn that has
@@ -34,7 +35,8 @@ const thinking = [
 ];
 render(html`<${WorkStatus} work=${null} busy=${true} compacting="" feed=${thinking} onCalls=${() => {}} />`,
     document.getElementById("think"));
-// The command came back four seconds ago: the session thinks over it.
+// The command came back four seconds ago: the session thinks over it without
+// showing the finished command as current.
 const back = [
     { role: "me", text: "and the logs?", at: ago(30), pos: 1 },
     { role: "tools", kind: "bash", run: 4, pos: 4, at: ago(12),
@@ -43,6 +45,20 @@ const back = [
 ];
 render(html`<${WorkStatus} work=${null} busy=${true} compacting="" feed=${back} onCalls=${() => {}} />`,
     document.getElementById("back"));
+// A finished batch of edits while the model streams the next batch: the bar
+// shows thinking counted from the last call's end (not the batch start) and
+// keeps the run badge, without naming the settled Edit.
+const batch = [
+    { role: "me", text: "update the tests", at: ago(120), pos: 1 },
+    { role: "tools", kind: "files", run: 7, pos: 7, at: ago(90), calls: [
+        { name: "Edit", arg: "/srv/proj/tests/FirstTest.php", pos: 7, index: 0, at: ago(90), end: ago(14) },
+        { name: "Edit", arg: "/srv/proj/tests/SecondTest.php", pos: 7, index: 1, at: ago(90), end: ago(12) },
+        { name: "Edit", arg: "/srv/proj/tests/ThirdTest.php", pos: 7, index: 2, at: ago(90), end: ago(10), failed: true },
+    ] },
+];
+let batchOpened = "";
+render(html`<${WorkStatus} work=${null} busy=${true} compacting="" feed=${batch}
+    onCalls=${(run) => { batchOpened = String(run); }} />`, document.getElementById("batch"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const until = async (ok) => { for (let i = 0; i < 100 && !ok(); i++) await sleep(20); };
@@ -62,7 +78,7 @@ const shape = (id) => {
 window.done = (async () => {
     const out = {};
     try {
-        await until(() => document.querySelectorAll(".nowbar").length >= 3);
+        await until(() => document.querySelectorAll(".nowbar").length >= 4);
         const root = document.getElementById("root");
         out.top = text(root.querySelector(".nowtop"));
         out.arg = text(root.querySelector(".nowarg"));
@@ -86,6 +102,10 @@ window.done = (async () => {
         out.called = call;
         out.running = shape("root");
         out.back = shape("back");
+        out.batch = shape("batch");
+        const batchBadge = document.querySelector("#batch .nowchips .mtools");
+        if (batchBadge) batchBadge.click();
+        out.batchOpened = batchOpened;
 
         out.thinking = shape("think");
     } catch (err) {

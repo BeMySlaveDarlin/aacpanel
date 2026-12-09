@@ -68,7 +68,7 @@ export const AGY_RESET = "Save work and handoff, wait for readiness, then start 
     + "in the same Gemini process with the handoff";
 
 // AGY_STOP says what the stop of a turn does to a Gemini session.
-export const AGY_STOP = "Gemini breaks off the turn it is running; the session stays";
+export const AGY_STOP = "Gemini breaks off the turn and stops its running background commands and subagents; the session stays";
 
 export function agyRestartWhy(s) {
     if (s.outside) return "the panel did not start this session and cannot restart it";

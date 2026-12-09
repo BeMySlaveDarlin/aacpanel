@@ -83,6 +83,7 @@ func TestDesktopSessionPanelBehaviorAndStates(t *testing.T) {
 		CodexCardRename string           `json:"codexCardRename"`
 		AgyIdle         deskPanelView    `json:"agyIdle"`
 		AgyBusy         deskPanelView    `json:"agyBusy"`
+		AgyTurnOverStop deskActionResult `json:"agyTurnOverStop"`
 		AgyTmux         deskPanelView    `json:"agyTmux"`
 		Closed          deskPanelView    `json:"closed"`
 		Bg              deskPanelView    `json:"bg"`
@@ -219,8 +220,13 @@ func TestDesktopSessionPanelBehaviorAndStates(t *testing.T) {
 	if _, ok := deskBtnOf(got.AgyIdle, "Stop the turn"); ok {
 		t.Errorf("idle Gemini must not show Stop the turn: %v", deskNames(got.AgyIdle))
 	}
-	if b, ok := deskBtnOf(got.AgyBusy, "Stop the turn"); !ok || b.Disabled {
-		t.Errorf("busy Gemini must show enabled Stop the turn: found=%v btn=%+v", ok, b)
+	if b, ok := deskBtnOf(got.AgyBusy, "Stop the turn"); !ok || b.Disabled ||
+		!strings.Contains(b.Title, "background commands") || !strings.Contains(b.Title, "subagents") {
+		t.Errorf("busy Gemini must show enabled Stop the turn warning about background work: found=%v btn=%+v", ok, b)
+	}
+	if !got.AgyTurnOverStop.UsedGate || got.AgyTurnOverStop.Sent.Kind != "session.stop" ||
+		got.AgyTurnOverStop.Sent.Target != "gem-desk" || len(got.AgyTurnOverStop.Sent.Params) != 0 {
+		t.Errorf("Gemini turnOver desktop Stop must confirm through the gate: %+v", got.AgyTurnOverStop)
 	}
 	if !got.AgyIdle.WinCheck {
 		t.Error("stream Gemini missing window checkbox under Move to tmux")

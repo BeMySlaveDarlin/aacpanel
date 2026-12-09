@@ -92,8 +92,13 @@ const claudeState = {
 
 const feedUrls = [];
 const taskUrls = [];
-window.fetch = async (url) => {
+const sentActions = [];
+window.fetch = async (url, init) => {
     const u = String(url);
+    if (u === "/api/actions" && init && init.method === "POST") {
+        sentActions.push(JSON.parse(init.body));
+        return json({ ok: true });
+    }
     if (u.startsWith("/api/chat/task?")) {
         taskUrls.push(u);
         return json({ text: "ok aacpanel/internal/chat 0.2s\n", cut: false, size: 31 });
@@ -129,7 +134,7 @@ window.fetch = async (url) => {
 };
 window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() {} };
 
-const exec = { available: true, kinds: ["session.send", "task.stop", "agent.stop", "observer.stop"] };
+const exec = { available: true, kinds: ["session.send", "session.stop", "task.stop", "agent.stop", "observer.stop"] };
 const agyLive = {
     session: "harness-v3", sessionId: AGY_PARENT, profile: "work", agent: "agy",
     transport: "stream", status: "idle", model: "gemini-4-neon", effort: "xhigh", mode: "auto",
@@ -239,6 +244,82 @@ window.done = (async () => {
     await until(() => openedChats.length === 1);
     const claudeChildOpened = openedChats[0];
 
+    // 4. Gemini Stop gate: turnOver with background work confirms via the gate
+    //    naming live commands and native subagents (omitting finished tasks,
+    //    panel observers and session_open children), caps at 3 items with
+    //    "and N more", and mid-turn Stop still fires immediately.
+    const stopBtn = () => root.querySelector('button[aria-label="stop the work of session harness-v3"]');
+    const gateSheet = () => root.querySelector('.sheet.on[aria-label="action confirmation"]');
+
+    // 4a. turnOver with live background command + native subagent.
+    render(null, root);
+    agyState = agyFullState;
+    sentActions.length = 0;
+    const agyTurnOverLive = { ...agyLive, status: "busy", turnOver: true, work: { tasks: 1, agents: 1 } };
+    setLiveSessions([agyTurnOverLive, claudeLive]);
+    mount(agyTurnOverLive, "agy-stop-turnover");
+    await until(() => stopBtn() && text(root.querySelector('.wchip[aria-label^="background work:"] .wnum')) === "2");
+    const turnOverStopTitle = stopBtn().getAttribute("title") || "";
+    stopBtn().click();
+    await until(() => gateSheet());
+    const turnOverGate = {
+        title: text(gateSheet().querySelector(".stitle")),
+        effect: text(gateSheet().querySelector(".warnline")),
+        ok: text(gateSheet().querySelector(".btn.danger")),
+        sentBeforeConfirm: sentActions.length,
+    };
+    gateSheet().querySelector(".btn:not(.danger)").click();
+    await until(() => !gateSheet());
+    const sentAfterCancel = sentActions.length;
+
+    // Pressing Stop again after Cancel opens the gate again and Confirm sends session.stop with empty params.
+    await until(() => !stopBtn().disabled);
+    stopBtn().click();
+    await until(() => gateSheet());
+    gateSheet().querySelector(".btn.danger").click();
+    await until(() => !gateSheet() && sentActions.length === 1);
+    const sentAfterConfirm = sentActions.slice();
+
+    // 4b. turnOver with > 3 live items shows the first 3 and "and N more", skipping wakes.
+    render(null, root);
+    sentActions.length = 0;
+    agyState = {
+        tasks: [
+            { id: "t-1", text: "make test-go", kind: "bash", at: minutes(4), done: false },
+            { id: "t-2", text: "make test-web", kind: "bash", at: minutes(3), done: false },
+            { id: "t-3", text: "make agent-test", kind: "bash", at: minutes(2), done: false },
+            { id: "t-wake", text: "check later", kind: "wake", at: minutes(1), done: false },
+        ],
+        agents: [
+            {
+                agent: "agy", kind: "subagent", id: AGY_SUB1,
+                name: "Backend Auditor", text: "research",
+                status: "active", at: minutes(2),
+            },
+        ],
+    };
+    mount(agyTurnOverLive, "agy-stop-many");
+    await until(() => stopBtn() && text(root.querySelector('.wchip[aria-label^="background work:"] .wnum')) === "4");
+    stopBtn().click();
+    await until(() => gateSheet());
+    const overflowEffect = text(gateSheet().querySelector(".warnline"));
+    gateSheet().querySelector(".btn:not(.danger)").click();
+    await until(() => !gateSheet());
+
+    // 4c. Mid-turn Gemini (turnOver: false) fires session.stop immediately without a gate.
+    render(null, root);
+    sentActions.length = 0;
+    agyState = agyFullState;
+    const agyMidTurnLive = { ...agyLive, status: "busy", turnOver: false, work: { tasks: 1, agents: 1 } };
+    setLiveSessions([agyMidTurnLive, claudeLive]);
+    mount(agyMidTurnLive, "agy-stop-midturn");
+    await until(() => stopBtn() && text(root.querySelector('.wchip[aria-label^="background work:"] .wnum')) === "2");
+    const midTurnStopTitle = stopBtn().getAttribute("title") || "";
+    stopBtn().click();
+    await until(() => sentActions.length === 1);
+    const midTurnGate = Boolean(gateSheet());
+    const midTurnSent = sentActions.slice();
+
     return {
         emptyChips,
         emptyTasksHint,
@@ -255,6 +336,14 @@ window.done = (async () => {
         claudeAgentsSub,
         claudeAgentRows,
         claudeChildOpened,
+        turnOverStopTitle,
+        turnOverGate,
+        sentAfterCancel,
+        sentAfterConfirm,
+        overflowEffect,
+        midTurnStopTitle,
+        midTurnGate,
+        midTurnSent,
     };
 })();
 </script>

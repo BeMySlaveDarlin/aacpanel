@@ -5,6 +5,7 @@
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
 <div class="composerbox" id="wait"></div>
 <div class="composerbox" id="flows"></div>
+<div class="composerbox" id="commands"></div>
 <div class="composerbox" id="none"></div>
 <div class="composerbox" id="going"></div>
 <script type="module">
@@ -43,7 +44,13 @@ const put = (id, props) => render(html`<${WorkStatus} busy=${true} compacting=""
 put("wait", { work, turnOver: true });
 put("flows", { work: { tasks: [], agents: [agent("audit", "stopped", 900)],
                        workflows: [{ id: "w1", status: "running", at: ago(60) }] }, turnOver: true });
-put("none", { work: { tasks: [], agents: [agent("audit", "stopped", 900)], workflows: [] }, turnOver: true });
+put("commands", { work: { tasks: [
+    { id: "task-732", text: "python3 watch-ci.py", kind: "bash", at: ago(150), done: false },
+    { id: "task-700", text: "gh pr checks", kind: "bash", at: ago(500), done: true, doneAt: ago(490) },
+    { id: "task-733", text: "wake later", kind: "wake", at: ago(300), done: false },
+], agents: [], workflows: [] }, turnOver: true });
+put("none", { work: { tasks: [{ id: "task-w", text: "wake", kind: "wake", at: ago(100), done: false }],
+                      agents: [agent("audit", "stopped", 900)], workflows: [] }, turnOver: true });
 put("going", { work, turnOver: false });
 
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
@@ -53,6 +60,7 @@ const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const shape = (id) => {
     const root = document.getElementById(id);
     const line = root.querySelector(".nowtop");
+    if (!line) return { order: [], words: "", clock: "" };
     return {
         order: Array.from(line.children).map((k) => k.className.split(" ")[0]),
         words: text(root.querySelector(".nowstate")),
@@ -75,10 +83,17 @@ window.done = (async () => {
         out.flowsTop = text(flows.querySelector(".nowtop"));
         const flowBar = flows.querySelector(".nowbar");
         if (flowBar) flowBar.click();
+        const commands = document.getElementById("commands");
+        out.commandsTop = text(commands.querySelector(".nowtop"));
+        out.commandsAll = text(commands);
+        out.commands = shape("commands");
+        const cmdBar = commands.querySelector(".nowbar");
+        if (cmdBar) cmdBar.click();
         out.opened = opened;
         out.none = document.getElementById("none").innerHTML;
         out.goingTop = text(document.getElementById("going").querySelector(".nowtop"));
         out.headOver = stateOf({ status: "busy", turnOver: true }).word;
+        out.headCommands = stateOf({ status: "busy", turnOver: true, work: { tasks: 1, agents: 0 } }).word;
         out.headBusy = stateOf({ status: "busy" }).word;
         out.headWaiting = stateOf({ status: "waiting", turnOver: true, waitingFor: "dialog open" }).word;
         const claim = (peer, due) => ({ peer, from: peer, at: ago(1000), due });

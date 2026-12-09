@@ -25,6 +25,7 @@ import { PARENT_LABEL, PARENT_NOTE, parentWhy } from "./parent.js";
 import { useRemote } from "./remote.js";
 import { roleWhy } from "./role.js";
 import { moveSession, stops } from "./switch.js";
+import { agyStopOptions } from "./work.js";
 import { windowOf } from "./window.js";
 import { openedBy, outsideNote } from "../sessions/kin.js";
 import { pinGroup } from "../sessions/controls.js";
@@ -187,7 +188,7 @@ export function DesktopSessionPanel(props) {
                                 data-why=${stopWhy || undefined}
                                 data-note=${stopNote}
                                 disabled=${Boolean(stopWhy)}
-                                onClick=${() => { onDone(); run("session.stop", name, {}); }}>
+                                onClick=${() => { onDone(); run("session.stop", name, {}, agyStopOptions(live, work)); }}>
                             <span class="dkp-ico">${Icon.stopsquare()}</span>
                             <span>Stop</span>
                         </button>

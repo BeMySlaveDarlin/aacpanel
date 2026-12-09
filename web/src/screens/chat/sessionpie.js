@@ -6,6 +6,7 @@ import { closeSession, restartSession } from "../sessions/controls.js";
 import { openedBy } from "../sessions/kin.js";
 import { sessionItems } from "./sessiontools.js";
 import { moveSession, sidesOf } from "./switch.js";
+import { agyStopOptions } from "./work.js";
 
 const SECTORS = {
     rename: { icon: Icon.pencil, word: "Rename" },
@@ -78,6 +79,6 @@ export function sessionEndSectors({ name, live, exec, snapshot = null, run, ends
         stop: { key: "stop", icon: Icon.stopsquare, word: "Stop", title: "Stop the turn",
             note: isCodex(live) ? CODEX_STOP : isAgy(live) ? AGY_STOP : "breaks off the answer it is writing; the session stays",
             off: turn || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop")), short: turn ? "no turn" : "", danger: true,
-            pick: () => run("session.stop", name, {}) },
+            pick: () => run("session.stop", name, {}, agyStopOptions(live)) },
     };
 }

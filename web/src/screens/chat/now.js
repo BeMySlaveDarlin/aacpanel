@@ -18,10 +18,10 @@ const ms = (iso) => (iso ? Date.parse(iso) : NaN);
 const later = (a, b) => (a.pos - b.pos) || ((a.index || 0) - (b.index || 0));
 
 // nowOf reads the feed for the turn going on: its last run of calls, the
-// latest call of that run and whether the host says it is still out, the
-// badges of the run, the calls of the run the turn waits on in the foreground,
-// and since when it has stood as it stands. A turn with no call yet has only
-// its start.
+// latest open call of that run (null once every call of the run has settled),
+// the badges of the run, the calls of the run the turn waits on in the
+// foreground, and since when it has stood as it stands. A turn with no open
+// call stays thinking without naming a finished call from an earlier batch.
 export function nowOf(items) {
     const list = items || [];
     let start = -1;
@@ -43,7 +43,7 @@ export function nowOf(items) {
     }
     let last = start >= 0 ? ms(list[start].at) : NaN;
     for (const item of turn) {
-        for (const at of [item.at, ...((item.calls || []).map((c) => c.at))]) {
+        for (const at of [item.at, item.end, ...((item.calls || []).flatMap((c) => [c.at, c.end]))]) {
             const t = ms(at);
             if (Number.isFinite(t) && !(t <= last)) last = t;
         }
@@ -53,7 +53,7 @@ export function nowOf(items) {
     }
 
     let call = null;
-    let kind = "other";
+    let kind = "";
     let think = null;
     const kinds = [];
     const fore = [];
@@ -76,13 +76,15 @@ export function nowOf(items) {
         }
         for (const one of calls) {
             if (inForeground(one)) fore.push(one);
-            if (!call || later(one, call) > 0) {
+            // Only an open call is what the session is running right now; a
+            // settled call from a finished batch stays in the run badges alone.
+            if (one.open === true && (!call || later(one, call) > 0)) {
                 call = one;
                 kind = item.kind;
             }
         }
     }
-    const running = Boolean(call) && call.open === true;
+    const running = Boolean(call);
     return { call, kind, running, since: running ? ms(call.at) : last, think, kinds, run, fore };
 }
 
@@ -106,10 +108,11 @@ export function useTick() {
 
 // NowBar is the bar above the composer while a session is at work, one line
 // of it: the state — thinking between calls, running while a call is out —
-// and how long it has stood so, then the call, the one going out or the last
-// one back, and the badges of the run at the far end. The call opens itself
-// among the calls of the run; the badges open the list of them. With to — the
-// session, when the panel can reach it — a call the turn waits on goes to the
+// and how long it has stood so, then the call going out (omitted while
+// thinking so a completed call from an earlier batch is never shown as live),
+// and the badges of the run at the far end. The call opens itself among the
+// calls of the run; the badges open the list of them. With to — the session,
+// when the panel can reach it — a call the turn waits on goes to the
 // background from a line under it: the one going out by itself on the stream,
 // and every one of them at once where there are several, or in the console,
 // where one key moves them all.
@@ -177,11 +180,12 @@ export function NowBar({ now, onCalls, onCall, to }) {
 export function WaitBar({ waits, onOpen }) {
     useTick();
     const took = Number.isFinite(waits.since) ? clock((Date.now() - waits.since) / 1000) : "";
+    const icon = waits.kind === "agents" ? Icon.robot() : waits.kind === "workflows" ? Icon.flow() : Icon.terminal();
     return html`
         <button class="nowbar nowwait" type="button" onClick=${() => onOpen && onOpen({ kind: waits.kind })}>
             <span class="nowtop">
                 <span class="nowdot"></span>
-                <span class="nowkind">${waits.kind === "agents" ? Icon.robot() : Icon.flow()}</span>
+                <span class="nowkind">${icon}</span>
                 <b class="nowstate">${waits.word}</b>
                 ${took && html`<span class="nowel">${took}</span>`}
             </span>

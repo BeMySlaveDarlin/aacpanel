@@ -1,6 +1,6 @@
 // Registry of state-changing actions: what to tell the person before it happens.
 
-import { AGY_RESTART, CODEX_RESTART, agentName, canCloseOutside, isAgy, isCodex } from "../agent.js";
+import { AGY_RESTART, AGY_STOP, CODEX_RESTART, agentName, canCloseOutside, isAgy, isCodex } from "../agent.js";
 import { stopsOf } from "../screens/chat/head.js";
 import { openedBy } from "../screens/sessions/kin.js";
 
@@ -856,7 +856,13 @@ export const ACTIONS = {
     },
     "session.stop": {
         instant: true,
+        title: (target) => `Stop ${target}?`,
+        effect: (params, target, options) => (options && options.stops
+            ? `Gemini will also stop its background work: ${options.stops}.`
+            : agyTarget(target) ? AGY_STOP : "Interrupt the running turn; the session stays."),
         done: (target) => `${target} stopped`,
+        ok: "Stop",
+        danger: true,
     },
     // A call goes to the background on the press, as Ctrl+B does in the
     // terminal: nothing of it is lost, and it is stopped from the list of
