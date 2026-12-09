@@ -3110,16 +3110,21 @@ after ten failed attempts its lines or ring are dropped with a log entry. A
 session on the stream whose holder cannot take letters is refused at the
 start; restarting the session brings a holder that can.
 
-**An observer ends with the session that started it.** It belongs to the
-process of a claude, by its pid and the start of it, and to the thread of a
+**An observer ends with the session that started it, except on a same-conversation restart.** It belongs to the
+process of a claude or agy session, by its pid and the start of it, and to the thread of a
 codex; the executor looks at every observer each second, and three looks in a
 row that find its session gone stop the unit and take its directory away.
-That is one rule for every way a session ends: a close, a restart, the restart
+That rule holds for a close, a clean restart, the restart
 past the context cap, a move between tmux and the stream, a holder that died —
 each leaves no process or stream holder, or another process under the name —
-and a thread the panel closed or its daemon let go. A session started again
+and a thread the panel closed or its daemon let go. A session started anew
 knows nothing of what the one before it waited for, and a command nobody waits
-on is a process left on the host. A thread of codex whose daemon is down cannot
+on is a process left on the host. A restart that continues the same conversation
+marks its observers and alarms for handoff before closing the process, rolling
+the mark back if closing or launching fails. While marked, the observer's unit
+keeps running, wakes wait without dropping, and the replacement process takes
+ownership as soon as it comes up (bounded by a five-minute safety timeout if the
+executor itself exits mid-restart). A thread of codex whose daemon is down cannot
 be told from one that is gone, so its observers wait for at most one hour. The first look
 that reaches that limit stops them and records why in the executor's journal.
 The start of the absence is kept on disk: restarting the executor does not
@@ -3148,10 +3153,12 @@ back; a ring that came due while no executor ran comes once, at its first
 look, and its letter says it is late and when it was due. A repeat skips the
 rings it missed rather than making them up, and keeps its beat. A crash
 between a ring and its record costs a second letter, never a lost one. The
-owner is the observers' owner — the process of a claude by its pid and the
+owner is the observers' owner — the process of a claude or agy session by its pid and the
 start of it, the thread of a codex — and the same three looks that find it
-gone take its alarms away, so an ordinary close, a restart and the restart
-past the context cap end every alarm of the session. Sleep marks its alarms
+gone take its alarms away, so an ordinary close, a clean restart and the restart
+past the context cap end every alarm of the session. A restart continuing the
+same conversation preserves alarms by the same handoff mark as observers,
+separate from panel sleep so sleep reconciliation never cancels an alarm mid-restart. Sleep marks its alarms
 on disk before freezing or closing the process.
 Thaw clears the mark for the same owner after the kernel confirms it awake.
 After a sleep close, they wait without ringing or expiring until a new live

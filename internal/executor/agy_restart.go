@@ -3,18 +3,20 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/launcher"
+	"aacpanel/internal/observer"
 	"aacpanel/internal/role"
 	"aacpanel/internal/sessionintent"
 	"aacpanel/internal/stream"
 )
 
-func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.Request) (string, *action.OwnerTransfer, error) {
+func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.Request) (detail string, ownership *action.OwnerTransfer, err error) {
 	if req.Conversation != "" && req.Conversation != sum.SessionID {
 		return "", nil, fmt.Errorf("session %s runs conversation %s, not %s: a restart replaces only the conversation it names",
 			sum.Name, sum.SessionID, req.Conversation)
@@ -105,6 +107,23 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 	}
 
 	owner := stream.OwnerOf(sum.SessionID)
+	var handoff func(context.Context, bool) error
+	if req.Resume != "" {
+		if start, ok := procStart(sum.PID); ok {
+			handoff, err = e.beginRestartHandoff(observer.Owner{
+				Session: sum.Name, Conversation: sum.SessionID, PID: sum.PID, Start: start, Agy: true,
+			})
+			if err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	started := false
+	defer func() {
+		if handoff != nil {
+			err = errors.Join(err, handoff(context.WithoutCancel(ctx), started))
+		}
+	}()
 	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpClose}); err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
 	}
@@ -138,10 +157,10 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 	if err != nil {
 		return "", nil, fmt.Errorf("session %s closed; the new session did not start: %w", sum.Name, err)
 	}
+	started = true
 	if err := keepAgyOwner(rep, contour, owner); err != nil {
 		warns = append(warns, err.Error())
 	}
-	var ownership *action.OwnerTransfer
 	if req.Resume == "" && rep.Conversation != "" && rep.Conversation != sum.SessionID {
 		var passErr error
 		ownership, passErr = stream.PassOwners(sum.SessionID, stream.SessionOwner{
@@ -173,7 +192,7 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 		}
 	}
 
-	detail := fmt.Sprintf("session %s restarted in agy", rep.Session)
+	detail = fmt.Sprintf("session %s restarted in agy", rep.Session)
 	if req.Resume != "" {
 		detail += ", going on with conversation " + req.Resume
 	} else {
