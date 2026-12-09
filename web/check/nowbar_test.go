@@ -73,6 +73,15 @@ func TestTheBarSaysTheCallGoingOutNow(t *testing.T) {
 		{[]any{me}},
 		{[]any{me, run(call("Bash", 5, 2, nil)), said, turn, map[string]any{"role": "me", "text": "next", "at": at(40), "pos": 12}}},
 		{[]any{me, run(call("Bash", 5, 2, nil)), said, turn}},
+		{[]any{me, map[string]any{"role": "tools", "kind": "files", "run": 8, "pos": 8, "at": at(15), "calls": []any{
+			call("Edit", 8, 15, map[string]any{"index": 0}),
+			call("Edit", 8, 15, map[string]any{"index": 1}),
+			call("Edit", 8, 15, map[string]any{"index": 2, "failed": true}),
+		}}}},
+		{[]any{me, map[string]any{"role": "tools", "kind": "bash", "run": 9, "pos": 9, "at": at(16), "calls": []any{
+			call("Bash", 9, 16, map[string]any{"index": 0, "open": true}),
+			call("Read", 9, 16, map[string]any{"index": 1}),
+		}}}},
 	}
 	raw := runModuleJS(t, "src/screens/chat/now.js", "nowOf", cases)
 	got := make([]nowSeen, len(raw))
@@ -87,8 +96,8 @@ func TestTheBarSaysTheCallGoingOutNow(t *testing.T) {
 	if g := got[0]; len(g.Kinds) != 2 || g.Kinds[0].Count != 2 || g.Kinds[1].Kind != "files" || g.Kinds[1].Failed != 1 || g.Think == nil || g.Think.Count != 2 {
 		t.Errorf("the badges of the run are %+v / think %+v — expected two commands, a failed read and two thoughts", g.Kinds, g.Think)
 	}
-	if g := got[1]; g.Running || g.Call == nil || g.Since != sec(20) {
-		t.Errorf("with its call back the session is taken as running, or not thinking since the last thing it did: %+v", g)
+	if g := got[1]; g.Running || g.Call != nil || g.Since != sec(20) || g.Run == nil || len(g.Kinds) != 1 {
+		t.Errorf("with every call settled, thinking must drop the finished call while keeping the run badges and timestamp: %+v", g)
 	}
 	if g := got[2]; !g.Running {
 		t.Errorf("a message waiting in the queue ended the turn going on: %+v", g)
@@ -103,6 +112,12 @@ func TestTheBarSaysTheCallGoingOutNow(t *testing.T) {
 	// is in the feed, has not made a call in it yet.
 	if g := got[5]; g.Call != nil || g.Run != nil || g.Since != sec(25) {
 		t.Errorf("a turn begun after the end of the last one shows %+v, expected thinking since that end", g)
+	}
+	if g := got[6]; g.Running || g.Call != nil || g.Since != sec(15) || len(g.Kinds) != 1 || g.Kinds[0].Count != 3 || g.Kinds[0].Failed != 1 {
+		t.Errorf("a finished edit batch must not keep a settled Edit as the live call: %+v", g)
+	}
+	if g := got[7]; !g.Running || g.Call == nil || g.Call.Name != "Bash" {
+		t.Errorf("a settled sibling at a higher index masked an open call in the same batch: %+v", g)
 	}
 }
 
@@ -129,11 +144,13 @@ type nowBarSeen struct {
 		Label  string `json:"label"`
 		Text   string `json:"text"`
 	} `json:"call"`
-	Called   string   `json:"called"`
-	Running  nowShape `json:"running"`
-	Back     nowShape `json:"back"`
-	Thinking nowShape `json:"thinking"`
-	Error    string   `json:"error"`
+	Called      string   `json:"called"`
+	Running     nowShape `json:"running"`
+	Back        nowShape `json:"back"`
+	Batch       nowShape `json:"batch"`
+	BatchOpened string   `json:"batchOpened"`
+	Thinking    nowShape `json:"thinking"`
+	Error       string   `json:"error"`
 }
 
 func seeNowBar(t *testing.T) nowBarSeen {
@@ -151,10 +168,10 @@ func seeNowBar(t *testing.T) nowBarSeen {
 var stopwatch = regexp.MustCompile(`^\d+:\d\d(:\d\d)?$`)
 
 // While a session is at work the bar says whether it is running a call or
-// thinking between calls, how long it has stood so, the call — the one out or
-// the last one back — by its name and argument, and the badges of its run,
-// which open its calls. The call is a button of its own that hands over the
-// very call it names.
+// thinking between calls, how long it has stood so, the open call by its name
+// and argument (omitted while thinking so a settled call from an earlier batch
+// is not shown as live), and the badges of its run, which open its calls. The
+// open call is a button of its own that hands over the very call it names.
 func TestTheBarAboveTheComposerSaysWhatIsGoingOn(t *testing.T) {
 	got := seeNowBar(t)
 	for _, want := range []string{"running", "0:1", "Bash", "go test ./web/check/"} {
@@ -162,7 +179,12 @@ func TestTheBarAboveTheComposerSaysWhatIsGoingOn(t *testing.T) {
 			t.Errorf("the bar says %q, without %q", got.Top, want)
 		}
 	}
-	for name, s := range map[string]nowShape{"a call out": got.Running, "the last call back": got.Back, "no call yet": got.Thinking} {
+	for name, s := range map[string]nowShape{
+		"a call out":            got.Running,
+		"the last call back":    got.Back,
+		"a finished edit batch": got.Batch,
+		"no call yet":           got.Thinking,
+	} {
 		for _, part := range s.Parts {
 			if part == "now" || strings.Contains(part, "last call") {
 				t.Errorf("%s: the bar still says %q: %q", name, part, s.Parts)
@@ -172,12 +194,22 @@ func TestTheBarAboveTheComposerSaysWhatIsGoingOn(t *testing.T) {
 			t.Errorf("%s: the clock reads %q, expected the time alone", name, s.Clock)
 		}
 	}
-	if got.Running.State != "running" || got.Back.State != "thinking" || got.Thinking.State != "thinking" {
-		t.Errorf("the state reads %q with a call out, %q with it back, %q before any call — expected running, thinking, thinking",
-			got.Running.State, got.Back.State, got.Thinking.State)
+	if got.Running.State != "running" || got.Back.State != "thinking" || got.Batch.State != "thinking" || got.Thinking.State != "thinking" {
+		t.Errorf("the state reads %q with a call out, %q with it back, %q after an edit batch, %q before any call",
+			got.Running.State, got.Back.State, got.Batch.State, got.Thinking.State)
 	}
-	if !strings.Contains(got.Back.Top, "Bash journalctl -u aacpanel -n 50") {
-		t.Errorf("thinking after a call came back, the bar says %q, expected the last call", got.Back.Top)
+	for _, stale := range []string{"Bash", "journalctl"} {
+		if strings.Contains(got.Back.Top, stale) {
+			t.Errorf("thinking after a call came back still names finished call %q: %q", stale, got.Back.Top)
+		}
+	}
+	for _, stale := range []string{"Edit", "FirstTest.php", "SecondTest.php", "ThirdTest.php"} {
+		if strings.Contains(got.Batch.Top, stale) {
+			t.Errorf("thinking after a finished edit batch still names settled call %q: %q", stale, got.Batch.Top)
+		}
+	}
+	if !strings.Contains(got.Batch.Top, "3") || got.BatchOpened != "7" {
+		t.Errorf("finished edit batch lost its run badge or click target: top=%q opened=%q", got.Batch.Top, got.BatchOpened)
 	}
 	if got.Arg != "go test ./web/check/" {
 		t.Errorf("the bar shows the command %q", got.Arg)
@@ -206,13 +238,15 @@ func TestTheBarAboveTheComposerSaysWhatIsGoingOn(t *testing.T) {
 func TestTheBarAboveTheComposerHoldsItsPartsInOrder(t *testing.T) {
 	got := seeNowBar(t)
 	full := []string{"nowdot", "nowstate", "nowel", "nowsep", "nowcall", "nowchips"}
+	thinking := []string{"nowdot", "nowstate", "nowel", "nowchips"}
 	for name, s := range map[string]struct {
 		nowShape
 		order []string
 	}{
-		"a call out":         {got.Running, full},
-		"the last call back": {got.Back, full},
-		"no call yet":        {got.Thinking, []string{"nowdot", "nowstate", "nowel", "nowchips"}},
+		"a call out":            {got.Running, full},
+		"the last call back":    {got.Back, thinking},
+		"a finished edit batch": {got.Batch, thinking},
+		"no call yet":           {got.Thinking, thinking},
 	} {
 		if strings.Join(s.Order, " ") != strings.Join(s.order, " ") {
 			t.Errorf("%s: the line holds %v, expected %v", name, s.Order, s.order)
