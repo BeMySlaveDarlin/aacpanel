@@ -186,7 +186,7 @@ func summarizeCodex(ctx context.Context, spec SummarySpec) (Summary, error) {
 		"--skip-git-repo-check", "--sandbox", "read-only", "--color", "never",
 		"-c", `web_search="disabled"`,
 		"-c", `mcp_servers={}`,
-		"-c", `approval_policy="on-request"`,
+		"-c", `approval_policy="never"`,
 		"-C", tmpDir, "-o", outPath,
 	}
 	for _, feat := range codexSummaryDisabledFeatures {

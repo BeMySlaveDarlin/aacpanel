@@ -276,7 +276,7 @@ printf '{"items":[{"project":"shop","status":"done","text":"Verified stock.","re
 	for _, want := range []string{
 		"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
 		"--skip-git-repo-check", "read-only", "gpt-6-luna",
-		"model_reasoning_effort=medium", `web_search="disabled"`, `mcp_servers={}`, `approval_policy="on-request"`,
+		"model_reasoning_effort=medium", `web_search="disabled"`, `mcp_servers={}`, `approval_policy="never"`,
 	} {
 		if !slices.Contains(args, want) {
 			t.Errorf("codex args missing %q: %v", want, args)
@@ -301,7 +301,7 @@ printf '{"items":[{"project":"shop","status":"done","text":"Verified stock.","re
 			t.Errorf("codex args missing --disable %s: %v", feat, args)
 		}
 	}
-	for _, cfg := range []string{`web_search="disabled"`, `mcp_servers={}`, `approval_policy="on-request"`} {
+	for _, cfg := range []string{`web_search="disabled"`, `mcp_servers={}`, `approval_policy="never"`} {
 		if !hasPair("-c", cfg) {
 			t.Errorf("codex args missing -c %s: %v", cfg, args)
 		}
