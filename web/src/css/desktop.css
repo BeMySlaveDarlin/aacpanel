@@ -1003,6 +1003,32 @@
         box-shadow: 0 18px 40px -12px rgba(0, 0, 0, .6);
     }
 
+    /* Modal right-click scrim: dims everything outside the menu and its card
+       cutout. pointer-events: none lets wheel scrolling reach scrollable
+       columns underneath; MenuHost blocks outside clicks in capture phase. */
+    .ctxscrim {
+        position: fixed;
+        inset: 0;
+        z-index: 49;
+        pointer-events: none;
+        background: rgba(4, 6, 12, .62);
+        backdrop-filter: blur(2px);
+        -webkit-backdrop-filter: blur(2px);
+        animation: ctxscrim-in .14s ease-out;
+    }
+
+    :root.sky .ctxscrim {
+        background: rgba(31, 30, 29, .26);
+    }
+
+    @keyframes ctxscrim-in {
+        from { opacity: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .ctxscrim { animation: none; }
+    }
+
     .ctxmenu:has(.dkpanel) {
         width: 24rem;
         max-width: min(24rem, calc(100vw - 16px));

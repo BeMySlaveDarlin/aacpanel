@@ -140,17 +140,20 @@ function Probe() {
     `;
 }
 
+let currentSessions = sessions;
 const snapshot = { at: now / 1000, sessions, profileMap, profiles: [{ name: "personal", auth: "builtin" }], host: { home: "/home/u" } };
 // waitOf answers what the panel is doing to a session; the menu asks it as
 // it opens.
 let waitOf = () => null;
 const wait = { opening: () => [], of: (act, name) => waitOf(act, name) };
 
-// redraw draws the shell again, as a change of the panel's waits does.
+// redraw draws the shell again, as a change of the panel's waits or live
+// sessions does.
 let redraw = () => {};
 function Shell() {
     const [, setDrawn] = useState(0);
     redraw = () => setDrawn((n) => n + 1);
+    const snap = { ...snapshot, sessions: currentSessions };
     const shell = useRef(null);
     const tip = useRef(null);
     useEffect(() => attachTips(shell.current, tip.current), []);
@@ -159,14 +162,14 @@ function Shell() {
             <${MenuHost}>
                 <div class="dktip" ref=${tip} role="tooltip"></div>
                 <div class="dkbody withpanel">
-                    <${SessionColumn} snapshot=${snapshot} limits=${null} current="" currentId=""
+                    <${SessionColumn} snapshot=${snap} limits=${null} current="" currentId=""
                         onPick=${(t) => picked.push(t.name)} onTerm=${(t) => terms.push(t)}
                         onSettings=${(at) => settings.push(at)}
                         onNames=${() => {}} onOrder=${() => {}} onArchive=${() => {}} exec=${exec} wait=${wait} />
                     <${ContainersCenter} tree=${tree} stack="shop" current=${null} onPick=${() => {}} exec=${exec}
                         onDone=${() => {}} onLogs=${(c) => logs.push(c.name)} />
                     <aside class="dkright">
-                        <${Archive} profiles=${null} names=${[]} picks=${[]} setPicks=${() => {}} snapshot=${snapshot}
+                        <${Archive} profiles=${null} names=${[]} picks=${[]} setPicks=${() => {}} snapshot=${snap}
                             onOpen=${(t) => picked.push(`archive:${t.name}`)} exec=${exec} />
                     </aside>
                 </div>
@@ -413,10 +416,13 @@ window.done = (async () => {
     itemOf("Open").click();
     await until(() => !anyMenu());
     out.chosen = { open: Boolean(anyMenu()), picked: picked[picked.length - 1], focusRow: on(helios) };
-    // A wheel, a scroll that moves the row, the window left or resized take
-    // it down; a scroll somewhere else leaves it standing.
+    // A wheel, a scroll that moves a non-modal object, the window left or
+    // resized take its menu down; a scroll somewhere else leaves it standing.
+    // The project heading lives in the same scrolling column and stays
+    // non-modal, while the live session card opens a modal menu tested below.
+    const projHead = headOf("aacpanel");
     const takenBy = async (act) => {
-        rightClick(aac, 300, 200);
+        rightClick(projHead, 300, 200);
         await until(menuNode);
         act();
         await until(() => !anyMenu());
@@ -428,7 +434,7 @@ window.done = (async () => {
     other.style.cssText = "position:fixed;right:0;top:0;width:40px;height:40px;overflow:auto";
     other.innerHTML = '<div style="height:400px"></div>';
     document.body.append(other);
-    rightClick(aac, 300, 200);
+    rightClick(projHead, 300, 200);
     await until(menuNode);
     other.scrollTop = 20;
     await until(() => other.scrollTop > 0);
@@ -446,6 +452,154 @@ window.done = (async () => {
     column.style.height = "";
     other.remove();
     await quiet();
+
+    // Modal live session card menu: dims everything except the card and menu,
+    // tracks the card's cutout across scroll and list rebuilds, dims the whole
+    // viewport when the card scrolls out of view, survives wheel/scroll/blur/
+    // resize, blocks clicks under the scrim and closes on scrim click, Escape
+    // or the card leaving the DOM.
+    {
+        const scrimEl = () => document.querySelector(".ctxscrim");
+        const parseHole = (el) => {
+            if (!el || !el.style.clipPath) return null;
+            const matches = [...el.style.clipPath.matchAll(/M\s*([-\d.]+)\s+([-\d.]+)\s+H\s*([-\d.]+)\s+V\s*([-\d.]+)/g)];
+            if (matches.length < 2) return null;
+            const m = matches[1];
+            return { left: Number(m[1]), top: Number(m[2]), right: Number(m[3]), bottom: Number(m[4]) };
+        };
+        const closeRect = (a, b) => Boolean(a && b)
+            && Math.abs(a.left - b.left) <= 1.5 && Math.abs(a.top - b.top) <= 1.5
+            && Math.abs(a.right - b.right) <= 1.5 && Math.abs(a.bottom - b.bottom) <= 1.5;
+
+        await openOn(headOf("aacpanel"));
+        const nonModalScrim = Boolean(scrimEl());
+        await shut();
+
+        await openOn(aac, true);
+        const scrim = Boolean(scrimEl());
+        const holeMatchesOpen = closeRect(parseHole(scrimEl()), aac.getBoundingClientRect());
+
+        document.body.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 60 }));
+        column.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 60 }));
+        await frame();
+        await frame();
+        const afterWheel = Boolean(menuNode() && scrimEl());
+
+        column.style.height = "180px";
+        await frame();
+        const topBeforeScroll = aac.getBoundingClientRect().top;
+        const holeBeforeScroll = parseHole(scrimEl());
+        column.scrollTop = 24;
+        await until(() => Math.abs(aac.getBoundingClientRect().top - topBeforeScroll) > 1);
+        await frame();
+        await frame();
+        const afterScroll = Boolean(menuNode());
+        const cardAfterScroll = aac.getBoundingClientRect();
+        const colRect = column.getBoundingClientRect();
+        const contourRect = column.querySelector(".dkcontour").getBoundingClientRect();
+        const expectedVisible = {
+            left: Math.max(cardAfterScroll.left, colRect.left),
+            top: Math.max(cardAfterScroll.top, colRect.top, contourRect.bottom),
+            right: Math.min(cardAfterScroll.right, colRect.left + column.clientWidth),
+            bottom: Math.min(cardAfterScroll.bottom, colRect.top + column.clientHeight),
+        };
+        const holeAfterScroll = parseHole(scrimEl());
+        const scrollMoved = Math.abs(cardAfterScroll.top - topBeforeScroll) > 1;
+        const holeMovedOnScroll = Boolean(holeBeforeScroll && holeAfterScroll && Math.abs(holeAfterScroll.top - holeBeforeScroll.top) > 1);
+        const holeTracksScroll = closeRect(holeAfterScroll, expectedVisible);
+
+        column.scrollTop = column.scrollHeight;
+        await frame();
+        await frame();
+        const afterOffscreen = Boolean(menuNode());
+        const offscreenScrim = Boolean(scrimEl());
+        const offscreenNoHole = parseHole(scrimEl()) === null;
+        column.scrollTop = 0;
+        column.style.height = "";
+        await frame();
+        await frame();
+
+        const topBeforeRebuild = aac.getBoundingClientRect().top;
+        currentSessions = sessions.map((s) => (s.session === "helios" ? { ...s, pinnedAt: iso(1) } : s));
+        redraw();
+        await until(() => Math.abs(rowOf("aacpanel").getBoundingClientRect().top - topBeforeRebuild) > 1);
+        await frame();
+        await frame();
+        const afterRebuild = Boolean(menuNode());
+        const rebuildMoved = Math.abs(rowOf("aacpanel").getBoundingClientRect().top - topBeforeRebuild) > 1;
+        const rebuildHoleTracks = closeRect(parseHole(scrimEl()), rowOf("aacpanel").getBoundingClientRect());
+        currentSessions = sessions;
+        redraw();
+        await until(() => Math.abs(rowOf("aacpanel").getBoundingClientRect().top - topBeforeRebuild) <= 1);
+        await frame();
+
+        window.dispatchEvent(new Event("blur"));
+        await frame();
+        await frame();
+        const afterBlur = Boolean(menuNode());
+        window.dispatchEvent(new Event("resize"));
+        await frame();
+        await frame();
+        const afterResize = Boolean(menuNode());
+
+        key("Escape");
+        await until(() => !anyMenu());
+        const afterEscape = { open: Boolean(anyMenu()), scrim: Boolean(scrimEl()), focusRow: on(rowOf("aacpanel")) };
+
+        // Clicking a button underneath the dimmed area closes the modal menu
+        // without activating the button, returns focus to the card, and leaves
+        // subsequent clicks working normally.
+        await openOn(rowOf("aacpanel"));
+        const underBtn = rowOf("helios").querySelector(".scopen");
+        const ur = underBtn.getBoundingClientRect();
+        const pickedBefore = picked.length;
+        const cx = Math.round(ur.left + 10);
+        const cy = Math.round(ur.top + 10);
+        underBtn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: cx, clientY: cy }));
+        underBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: cx, clientY: cy }));
+        underBtn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX: cx, clientY: cy }));
+        underBtn.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX: cx, clientY: cy }));
+        underBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, clientX: cx, clientY: cy }));
+        await until(() => !anyMenu());
+        await frame();
+        const dimClick = {
+            open: Boolean(anyMenu()),
+            scrim: Boolean(scrimEl()),
+            leaked: picked.length - pickedBefore,
+            focusRow: on(rowOf("aacpanel")),
+        };
+
+        await openOn(rowOf("aacpanel"));
+        const pickedBeforeDirect = picked.length;
+        underBtn.click();
+        await until(() => !anyMenu());
+        await frame();
+        const directClick = { open: Boolean(anyMenu()), leaked: picked.length - pickedBeforeDirect };
+
+        const pickedAfterClose = picked.length;
+        underBtn.click();
+        await frame();
+        const afterCloseClickWorks = picked.length > pickedAfterClose;
+
+        await openOn(rowOf("scratch"));
+        currentSessions = sessions.filter((s) => s.session !== "scratch");
+        redraw();
+        await until(() => !anyMenu());
+        const afterCardRemoved = { open: Boolean(anyMenu()), scrim: Boolean(scrimEl()) };
+        currentSessions = sessions;
+        redraw();
+        await until(() => rowOf("scratch"));
+        await quiet();
+
+        out.modal = {
+            nonModalScrim, scrim, holeMatchesOpen, afterWheel,
+            afterScroll, scrollMoved, holeMovedOnScroll, holeTracksScroll,
+            afterOffscreen, offscreenScrim, offscreenNoHole,
+            afterRebuild, rebuildMoved, rebuildHoleTracks,
+            afterBlur, afterResize, afterEscape,
+            dimClick, directClick, afterCloseClickWorks, afterCardRemoved,
+        };
+    }
 
     // Where the browser keeps its own menu.
     const probe = document.querySelector(".probe");
@@ -697,15 +851,21 @@ window.done = (async () => {
     // A screen narrower than the shell keeps the browser's menu; the same
     // page wide enough takes the panel's.
     const narrow = document.getElementById("narrow");
-    narrow.srcdoc = `<!doctype html><script type="importmap">${document.querySelector('script[type="importmap"]').textContent}<\/script>
+    narrow.srcdoc = `<!doctype html><link rel="stylesheet" href="/dist/bundle.css"><script type="importmap">${document.querySelector('script[type="importmap"]').textContent}<\/script>
 <div id="n"></div>
 <script type="module">
 import { render } from "preact";
 import { html } from "/src/html.js";
 import { MenuHost } from "/src/desktop/menu.js";
 import { MenuItem, MenuList, useMenu } from "/src/ui/menu.js";
-function Body() { return html\`<\${MenuList} groups=\${[[html\`<\${MenuItem} key="a" label="A" onPick=\${() => {}} />\`]]} />\`; }
-function Obj() { const menu = useMenu(); return html\`<div class="obj" onContextMenu=\${menu && menu(Body, {}, "obj")}>object</div>\`; }
+function Body() { return html\`<\${MenuList} groups=\${[[html\`<\${MenuItem} key="a" label="Action item" onPick=\${() => {}} />\`]]} />\`; }
+function Obj() {
+    const menu = useMenu();
+    return html\`<div>
+        <div class="obj" onContextMenu=\${menu && menu(Body, {}, "obj")}>object</div>
+        <div class="mobj" onContextMenu=\${menu && menu(Body, {}, "mobj", { modal: true })}>modal object</div>
+    </div>\`;
+}
 render(html\`<\${MenuHost}><\${Obj} /><//>\`, document.getElementById("n"));
 <\/script>`;
     const inner = await until(() => narrow.contentWindow && narrow.contentWindow.document.querySelector(".obj")
@@ -722,6 +882,23 @@ render(html\`<\${MenuHost}><\${Obj} /><//>\`, document.getElementById("n"));
     narrow.style.width = "1200px";
     await until(() => inner.innerWidth === 1200);
     out.wideFrame = tryIn();
+    // Modal menu survives window resize and placeMenu moves it back inside the
+    // narrower viewport.
+    const mobj = inner.document.querySelector(".mobj");
+    mobj.dispatchEvent(new inner.PointerEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, buttons: 2, clientX: 1180, clientY: 20 }));
+    await until(() => inner.document.querySelector('.ctxmenu[aria-label="mobj"]'));
+    await frame();
+    const beforeResizeLeft = inner.document.querySelector('.ctxmenu[aria-label="mobj"]').getBoundingClientRect().left;
+    narrow.style.width = "1120px";
+    await until(() => inner.innerWidth === 1120);
+    await frame();
+    await frame();
+    const resizedMenu = inner.document.querySelector('.ctxmenu[aria-label="mobj"]');
+    out.modal.resizePlace = {
+        open: Boolean(resizedMenu),
+        inside: Boolean(resizedMenu) && resizedMenu.getBoundingClientRect().right <= inner.innerWidth,
+        shifted: Boolean(resizedMenu) && resizedMenu.getBoundingClientRect().left < beforeResizeLeft,
+    };
     return out;
 })();
 </script>

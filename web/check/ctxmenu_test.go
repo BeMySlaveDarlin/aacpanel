@@ -156,6 +156,49 @@ type ctxMenu struct {
 		Menu bool   `json:"menu"`
 		Plus bool   `json:"plus"`
 	} `json:"archiveNewOn"`
+	Modal struct {
+		NonModalScrim     bool `json:"nonModalScrim"`
+		Scrim             bool `json:"scrim"`
+		HoleMatchesOpen   bool `json:"holeMatchesOpen"`
+		AfterWheel        bool `json:"afterWheel"`
+		AfterScroll       bool `json:"afterScroll"`
+		ScrollMoved       bool `json:"scrollMoved"`
+		HoleMovedOnScroll bool `json:"holeMovedOnScroll"`
+		HoleTracksScroll  bool `json:"holeTracksScroll"`
+		AfterOffscreen    bool `json:"afterOffscreen"`
+		OffscreenScrim    bool `json:"offscreenScrim"`
+		OffscreenNoHole   bool `json:"offscreenNoHole"`
+		AfterRebuild      bool `json:"afterRebuild"`
+		RebuildMoved      bool `json:"rebuildMoved"`
+		RebuildHoleTracks bool `json:"rebuildHoleTracks"`
+		AfterBlur         bool `json:"afterBlur"`
+		AfterResize       bool `json:"afterResize"`
+		AfterEscape       struct {
+			Open     bool `json:"open"`
+			Scrim    bool `json:"scrim"`
+			FocusRow bool `json:"focusRow"`
+		} `json:"afterEscape"`
+		DimClick struct {
+			Open     bool `json:"open"`
+			Scrim    bool `json:"scrim"`
+			Leaked   int  `json:"leaked"`
+			FocusRow bool `json:"focusRow"`
+		} `json:"dimClick"`
+		DirectClick struct {
+			Open   bool `json:"open"`
+			Leaked int  `json:"leaked"`
+		} `json:"directClick"`
+		AfterCloseClickWorks bool `json:"afterCloseClickWorks"`
+		AfterCardRemoved     struct {
+			Open  bool `json:"open"`
+			Scrim bool `json:"scrim"`
+		} `json:"afterCardRemoved"`
+		ResizePlace struct {
+			Open    bool `json:"open"`
+			Inside  bool `json:"inside"`
+			Shifted bool `json:"shifted"`
+		} `json:"resizePlace"`
+	} `json:"modal"`
 }
 
 func ctxMenuPage(t *testing.T) ctxMenu {
@@ -530,5 +573,75 @@ func TestTheStackHeadSaysItsFacts(t *testing.T) {
 	}
 	if want := "1% cpu|64 MB memory|21 MB disk"; strings.Join(facts, "|") != want {
 		t.Errorf("the head of the stack says %q, expected %q", strings.Join(facts, "|"), want)
+	}
+}
+
+// A live session card opens a modal menu: everything outside the card and the
+// menu is dimmed, the cutout follows the card through scroll and list
+// rebuilds, scrolling the card out of view dims the whole screen while keeping
+// the menu open, wheel/scroll/blur/resize keep the menu up (resize keeps it
+// inside the viewport), and clicking the dimming closes it without activating
+// anything underneath; Escape and the card leaving the DOM close it as well.
+func TestTheSessionCardMenuIsModalWithACutout(t *testing.T) {
+	m := ctxMenuPage(t).Modal
+
+	if m.NonModalScrim {
+		t.Error("a non-modal project menu raised a dimming scrim")
+	}
+	if !m.Scrim {
+		t.Fatal("the live session card menu raised no dimming scrim")
+	}
+	if !m.HoleMatchesOpen {
+		t.Error("the scrim cutout does not match the session card when the menu opens")
+	}
+	if !m.AfterWheel {
+		t.Error("the modal menu closed on a wheel event")
+	}
+	if !m.ScrollMoved {
+		t.Fatal("the session card did not move on column scroll: the scroll check proves nothing")
+	}
+	if !m.AfterScroll {
+		t.Error("the modal menu closed when the session list scrolled")
+	}
+	if !m.HoleMovedOnScroll || !m.HoleTracksScroll {
+		t.Errorf("after scrolling the list, the cutout did not follow the card (moved %v, matches %v)", m.HoleMovedOnScroll, m.HoleTracksScroll)
+	}
+	if !m.AfterOffscreen || !m.OffscreenScrim || !m.OffscreenNoHole {
+		t.Errorf("when the card scrolled out of view: menu open %v, scrim %v, full dimming without hole %v",
+			m.AfterOffscreen, m.OffscreenScrim, m.OffscreenNoHole)
+	}
+	if !m.RebuildMoved {
+		t.Fatal("pinning another session did not move the card: the list rebuild check proves nothing")
+	}
+	if !m.AfterRebuild || !m.RebuildHoleTracks {
+		t.Errorf("after the list rebuilt and moved the card: menu open %v, cutout tracks card %v", m.AfterRebuild, m.RebuildHoleTracks)
+	}
+	if !m.AfterBlur {
+		t.Error("the modal menu closed on window blur")
+	}
+	if !m.AfterResize {
+		t.Error("the modal menu closed on window resize")
+	}
+	if !m.ResizePlace.Open || !m.ResizePlace.Inside || !m.ResizePlace.Shifted {
+		t.Errorf("shrinking the window: menu open %v, stays inside viewport %v, repositioned %v",
+			m.ResizePlace.Open, m.ResizePlace.Inside, m.ResizePlace.Shifted)
+	}
+	if m.AfterEscape.Open || m.AfterEscape.Scrim || !m.AfterEscape.FocusRow {
+		t.Errorf("Escape on modal menu: open %v, scrim %v, focus back on card %v",
+			m.AfterEscape.Open, m.AfterEscape.Scrim, m.AfterEscape.FocusRow)
+	}
+	if m.DimClick.Open || m.DimClick.Scrim || m.DimClick.Leaked != 0 || !m.DimClick.FocusRow {
+		t.Errorf("clicking over a dimmed card: open %v, scrim %v, clicks leaked %d, focus back on card %v",
+			m.DimClick.Open, m.DimClick.Scrim, m.DimClick.Leaked, m.DimClick.FocusRow)
+	}
+	if m.DirectClick.Open || m.DirectClick.Leaked != 0 {
+		t.Errorf("a direct click on a dimmed button: open %v, clicks leaked %d", m.DirectClick.Open, m.DirectClick.Leaked)
+	}
+	if !m.AfterCloseClickWorks {
+		t.Error("a click on another card stopped working after the modal menu closed")
+	}
+	if m.AfterCardRemoved.Open || m.AfterCardRemoved.Scrim {
+		t.Errorf("removing the card from the DOM left the modal menu open %v (scrim %v)",
+			m.AfterCardRemoved.Open, m.AfterCardRemoved.Scrim)
 	}
 }

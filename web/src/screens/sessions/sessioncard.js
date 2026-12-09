@@ -281,9 +281,10 @@ function Edge({ pct, cap, auto, past = false, asleep = false }) {
 }
 
 // menuOn opens the menu of a card from a right click anywhere on it, the
-// focus going back to the card's way into its conversation as the menu closes.
+// focus going back to the card's way into its conversation as the menu closes,
+// while a modal menu keeps the whole card element lit inside its cutout.
 function menuOn(onMenu) {
-    return onMenu ? (event) => onMenu(event, event.currentTarget.querySelector(".scopen")) : undefined;
+    return onMenu ? (event) => onMenu(event, event.currentTarget.querySelector(".scopen") || event.currentTarget, event.currentTarget) : undefined;
 }
 
 // Act is one control of a card: an icon, its name for a reader and its tip;
