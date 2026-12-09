@@ -46,13 +46,14 @@ const back = [
 render(html`<${WorkStatus} work=${null} busy=${true} compacting="" feed=${back} onCalls=${() => {}} />`,
     document.getElementById("back"));
 // A finished batch of edits while the model streams the next batch: the bar
-// shows thinking and keeps the run badge, without naming the settled Edit.
+// shows thinking counted from the last call's end (not the batch start) and
+// keeps the run badge, without naming the settled Edit.
 const batch = [
-    { role: "me", text: "update the tests", at: ago(90), pos: 1 },
-    { role: "tools", kind: "files", run: 7, pos: 7, at: ago(45), calls: [
-        { name: "Edit", arg: "/srv/proj/tests/FirstTest.php", pos: 7, index: 0, at: ago(45) },
-        { name: "Edit", arg: "/srv/proj/tests/SecondTest.php", pos: 7, index: 1, at: ago(45) },
-        { name: "Edit", arg: "/srv/proj/tests/ThirdTest.php", pos: 7, index: 2, at: ago(45), failed: true },
+    { role: "me", text: "update the tests", at: ago(120), pos: 1 },
+    { role: "tools", kind: "files", run: 7, pos: 7, at: ago(90), calls: [
+        { name: "Edit", arg: "/srv/proj/tests/FirstTest.php", pos: 7, index: 0, at: ago(90), end: ago(14) },
+        { name: "Edit", arg: "/srv/proj/tests/SecondTest.php", pos: 7, index: 1, at: ago(90), end: ago(12) },
+        { name: "Edit", arg: "/srv/proj/tests/ThirdTest.php", pos: 7, index: 2, at: ago(90), end: ago(10), failed: true },
     ] },
 ];
 let batchOpened = "";

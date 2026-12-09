@@ -43,7 +43,7 @@ export function nowOf(items) {
     }
     let last = start >= 0 ? ms(list[start].at) : NaN;
     for (const item of turn) {
-        for (const at of [item.at, ...((item.calls || []).map((c) => c.at))]) {
+        for (const at of [item.at, item.end, ...((item.calls || []).flatMap((c) => [c.at, c.end]))]) {
             const t = ms(at);
             if (Number.isFinite(t) && !(t <= last)) last = t;
         }

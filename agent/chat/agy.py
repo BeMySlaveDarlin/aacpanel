@@ -769,7 +769,7 @@ def _generic_rows(record, pos, at, state, shelf, permits):
     entry = pending[idx]
     state[PENDING] = pending[:idx] + pending[idx + 1:]
 
-    body, _ = strip_result_headers(record.get("content") or "")
+    body, completed = strip_result_headers(record.get("content") or "")
     error_text = record.get("error") if isinstance(record.get("error"), str) else ""
     failed = record.get("status") == "ERROR" or bool(error_text)
     result_text = body or error_text
@@ -804,7 +804,7 @@ def _generic_rows(record, pos, at, state, shelf, permits):
         if found:
             out.append({"role": "artifactlink", "use": use, "url": found.group(1), "at": at, "pos": pos})
 
-    mark = {"role": RESULT, "use": use, "at": at, "pos": pos}
+    mark = {"role": RESULT, "use": use, "at": completed or at, "pos": pos}
     if failed:
         mark["failed"] = True
     elif entry.get("image") and record.get("status") not in ("INVALID", "CANCELED"):

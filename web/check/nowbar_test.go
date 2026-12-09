@@ -74,13 +74,13 @@ func TestTheBarSaysTheCallGoingOutNow(t *testing.T) {
 		{[]any{me, run(call("Bash", 5, 2, nil)), said, turn, map[string]any{"role": "me", "text": "next", "at": at(40), "pos": 12}}},
 		{[]any{me, run(call("Bash", 5, 2, nil)), said, turn}},
 		{[]any{me, map[string]any{"role": "tools", "kind": "files", "run": 8, "pos": 8, "at": at(15), "calls": []any{
-			call("Edit", 8, 15, map[string]any{"index": 0}),
-			call("Edit", 8, 15, map[string]any{"index": 1}),
-			call("Edit", 8, 15, map[string]any{"index": 2, "failed": true}),
+			call("Edit", 8, 15, map[string]any{"index": 0, "end": at(45)}),
+			call("Edit", 8, 15, map[string]any{"index": 1, "end": at(46)}),
+			call("Edit", 8, 15, map[string]any{"index": 2, "end": at(47), "failed": true}),
 		}}}},
 		{[]any{me, map[string]any{"role": "tools", "kind": "bash", "run": 9, "pos": 9, "at": at(16), "calls": []any{
 			call("Bash", 9, 16, map[string]any{"index": 0, "open": true}),
-			call("Read", 9, 16, map[string]any{"index": 1}),
+			call("Read", 9, 16, map[string]any{"index": 1, "end": at(25)}),
 		}}}},
 	}
 	raw := runModuleJS(t, "src/screens/chat/now.js", "nowOf", cases)
@@ -113,11 +113,11 @@ func TestTheBarSaysTheCallGoingOutNow(t *testing.T) {
 	if g := got[5]; g.Call != nil || g.Run != nil || g.Since != sec(25) {
 		t.Errorf("a turn begun after the end of the last one shows %+v, expected thinking since that end", g)
 	}
-	if g := got[6]; g.Running || g.Call != nil || g.Since != sec(15) || len(g.Kinds) != 1 || g.Kinds[0].Count != 3 || g.Kinds[0].Failed != 1 {
-		t.Errorf("a finished edit batch must not keep a settled Edit as the live call: %+v", g)
+	if g := got[6]; g.Running || g.Call != nil || g.Since != sec(47) || len(g.Kinds) != 1 || g.Kinds[0].Count != 3 || g.Kinds[0].Failed != 1 {
+		t.Errorf("a finished edit batch must think from the last call's end (sec 47) without naming a settled Edit: %+v", g)
 	}
-	if g := got[7]; !g.Running || g.Call == nil || g.Call.Name != "Bash" {
-		t.Errorf("a settled sibling at a higher index masked an open call in the same batch: %+v", g)
+	if g := got[7]; !g.Running || g.Call == nil || g.Call.Name != "Bash" || g.Since != sec(16) {
+		t.Errorf("an open call beside a settled sibling must stay running from its own start (sec 16): %+v", g)
 	}
 }
 
@@ -210,6 +210,9 @@ func TestTheBarAboveTheComposerSaysWhatIsGoingOn(t *testing.T) {
 	}
 	if !strings.Contains(got.Batch.Top, "3") || got.BatchOpened != "7" {
 		t.Errorf("finished edit batch lost its run badge or click target: top=%q opened=%q", got.Batch.Top, got.BatchOpened)
+	}
+	if !strings.HasPrefix(got.Batch.Clock, "0:1") {
+		t.Errorf("finished edit batch clock reads %q, want 0:1x from the last call's end rather than 1:3x from batch start", got.Batch.Clock)
 	}
 	if got.Arg != "go test ./web/check/" {
 		t.Errorf("the bar shows the command %q", got.Arg)
