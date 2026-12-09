@@ -10,17 +10,21 @@
 // session that started it with a letter — when a line comes, when a line the
 // session named comes, when the command ends — however long that takes.
 //
-// An observer lives as long as the session that started it and no longer:
-// the process of a claude session, the thread of a codex one. Any end of
-// that — a close, a restart, the restart past the context cap, a holder that
-// died — ends the observer, since a session started again knows nothing of
-// what the one before it was waiting for, and a command nobody waits on is a
-// process left on the host.
+// An observer belongs to the session that started it: the process of a claude
+// or agy session, the thread of a codex one. A close, a clean restart, the
+// restart past the context cap, a move between transports or a holder that
+// died ends the observer, since a session started anew knows nothing of what
+// the one before it waited for, and a command nobody waits on is a process
+// left on the host. A restart that continues the same conversation hands its
+// observers over to the replacement process: the conversation stays the same,
+// their units keep running, and wakes arriving before the replacement comes up
+// wait for it rather than dropping.
 //
 // An alarm waits on nothing but a moment, so it has no command and no unit:
 // the executor rings it itself and keeps it on the disk to ring after its own
-// restart. It wakes its session with the same letter and ends with the session
-// by the same rule.
+// restart. It wakes its session with the same letter and follows the same
+// ownership rules, with panel sleep also preserving it across a frozen or
+// closed process.
 package observer
 
 import (
@@ -170,7 +174,7 @@ type Caller struct {
 }
 
 // Owner is the session an observer belongs to: a claude or agy session by its
-// process and start tick (which no restart keeps), or a codex by its thread.
+// process and start tick, or a codex by its thread.
 type Owner struct {
 	// Session is the name the session goes by, for the log of the executor.
 	Session      string `json:"session"`
@@ -220,10 +224,13 @@ func (e Ending) String() string {
 // asked for, whose it is and how far its log is read. It outlives the
 // executor, which reads it back when it starts again.
 type Record struct {
-	ID      string    `json:"id"`
-	Spec    Spec      `json:"spec"`
-	Owner   Owner     `json:"owner"`
-	Started time.Time `json:"started"`
+	ID    string `json:"id"`
+	Spec  Spec   `json:"spec"`
+	Owner Owner  `json:"owner"`
+	// HandoffAt keeps the observer alive while a same-conversation restart
+	// replaces its process, waiting for the new process to take it over.
+	HandoffAt time.Time `json:"handoffAt,omitzero"`
+	Started   time.Time `json:"started"`
 	// UnknownSince bounds a codex daemon's absence across executor restarts.
 	UnknownSince time.Time `json:"unknownSince,omitzero"`
 	// Inode and Offset are where the reading of the log stands: the file by

@@ -8,7 +8,7 @@ import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { plural } from "../../format.js";
 import { pauseEnd } from "../sessions/pause.js";
-import { alarmsOf, backgroundOf, stateOf as cardState, timeOf } from "../sessions/state.js";
+import { alarmsOf, runsOf, stateOf as cardState, timeOf } from "../sessions/state.js";
 
 // Marquee renders a heading that does not fit as a running line.
 export function Marquee({ text }) {
@@ -181,15 +181,19 @@ export function MidName({ text }) {
 }
 
 // stopsOf names what a close or a restart of a live session ends with it: its
-// background tasks, agents and workflows at work, and alarms still ahead.
-export function stopsOf(s) {
+// background tasks, agents and workflows at work, panel observers and alarms.
+// With keepHeld, panel observers and panel alarms are left out because a
+// restart continuing the same conversation hands them over to the new process;
+// in-process wake-ups and schedules still stop.
+export function stopsOf(s, { keepHeld = false } = {}) {
     const w = (s && s.work) || {};
+    const runs = runsOf(w);
     const out = [];
-    const tasks = backgroundOf(w);
-    const alarms = alarmsOf(w);
-    if (tasks > 0) out.push(`${tasks} ${plural(tasks, "background task", "background tasks")}`);
+    const alarms = keepHeld ? (w.wakes || 0) : alarmsOf(w);
+    if (runs.commands > 0) out.push(`${runs.commands} ${plural(runs.commands, "background task", "background tasks")}`);
     if (w.agents > 0) out.push(`${w.agents} ${plural(w.agents, "agent", "agents")}`);
     if (w.workflows > 0) out.push(`${w.workflows} ${plural(w.workflows, "workflow", "workflows")}`);
+    if (!keepHeld && runs.watchers > 0) out.push(`${runs.watchers} ${plural(runs.watchers, "observer", "observers")}`);
     if (alarms > 0) out.push(`${alarms} ${plural(alarms, "alarm", "alarms")}`);
     return out.join(", ");
 }

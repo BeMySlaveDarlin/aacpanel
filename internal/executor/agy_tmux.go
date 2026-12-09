@@ -1456,7 +1456,7 @@ func (e *Executor) agyTmuxLetterTo(ctx context.Context, ts agyTmux, from string,
 		sender.Name, ts.Name, utf8.RuneCountInString(text)), nil
 }
 
-func (e *Executor) agyTmuxRestart(ctx context.Context, ts agyTmux, req action.Request) (string, *action.OwnerTransfer, error) {
+func (e *Executor) agyTmuxRestart(ctx context.Context, ts agyTmux, req action.Request) (detail string, ownership *action.OwnerTransfer, err error) {
 	if req.Conversation != "" && ts.SessionID != "" && req.Conversation != ts.SessionID {
 		return "", nil, fmt.Errorf("session %s runs conversation %s, not %s: a restart replaces only the conversation it names",
 			ts.Name, ts.SessionID, req.Conversation)
@@ -1536,6 +1536,21 @@ func (e *Executor) agyTmuxRestart(ctx context.Context, ts agyTmux, req action.Re
 	if ts.SessionID != "" {
 		owner = stream.OwnerOf(ts.SessionID)
 	}
+	var handoff func(context.Context, bool) error
+	if req.Resume != "" && ts.SessionID != "" {
+		handoff, err = e.beginRestartHandoff(observer.Owner{
+			Session: ts.Name, Conversation: ts.SessionID, PID: ts.PID, Start: ts.ProcStart, Agy: true,
+		})
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	started := false
+	defer func() {
+		if handoff != nil {
+			err = errors.Join(err, handoff(context.WithoutCancel(ctx), started))
+		}
+	}()
 	if _, err := e.closeAgyTmux(ctx, ts); err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
 	}
@@ -1567,10 +1582,10 @@ func (e *Executor) agyTmuxRestart(ctx context.Context, ts agyTmux, req action.Re
 	if err != nil {
 		return "", nil, fmt.Errorf("session %s closed; the new session did not start: %w", ts.Name, err)
 	}
+	started = true
 	if err := keepAgyOwner(rep, contour, owner); err != nil {
 		warns = append(warns, err.Error())
 	}
-	var ownership *action.OwnerTransfer
 	if req.Resume == "" && ts.SessionID != "" && rep.Conversation != "" && rep.Conversation != ts.SessionID {
 		var passErr error
 		ownership, passErr = stream.PassOwners(ts.SessionID, stream.SessionOwner{
@@ -1588,7 +1603,7 @@ func (e *Executor) agyTmuxRestart(ctx context.Context, ts agyTmux, req action.Re
 		_ = checklist.Move(checklist.Dir(), place, ts.Name, rep.Session)
 	}
 
-	detail := fmt.Sprintf("session %s restarted in agy (%s)", rep.Session, transport)
+	detail = fmt.Sprintf("session %s restarted in agy (%s)", rep.Session, transport)
 	if req.Resume != "" {
 		detail += ", going on with conversation " + req.Resume
 	} else {

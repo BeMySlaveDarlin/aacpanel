@@ -91,6 +91,22 @@ func (e *Executor) SleepingAlarms(context.Context) (*action.SleepingAlarms, erro
 	return e.Observers().SleepingAlarms(), nil
 }
 
+// beginRestartHandoff marks an owner's alarms and observers before a
+// same-conversation restart closes its process. Call finish(ctx, started) on
+// return: true rebinds to the replacement, false rolls back the mark.
+func (e *Executor) beginRestartHandoff(owner observer.Owner) (finish func(context.Context, bool) error, err error) {
+	if err := e.Observers().SetHandoff(owner, true); err != nil {
+		return nil, errors.Join(err, e.Observers().SetHandoff(owner, false))
+	}
+	return func(ctx context.Context, started bool) error {
+		if started {
+			e.Observers().FinishHandoff(ctx, owner)
+			return nil
+		}
+		return e.Observers().SetHandoff(owner, false)
+	}, nil
+}
+
 // Resolve finds the live session a call names: a claude by its process and
 // the conversation it runs, a codex by the thread a daemon holds.
 func (o observerOwners) Resolve(ctx context.Context, c observer.Caller) (observer.Owner, error) {

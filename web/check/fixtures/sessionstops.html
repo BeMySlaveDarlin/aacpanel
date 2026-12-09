@@ -15,7 +15,7 @@ import { h, render } from "preact";
 import { Sessions } from "/src/screens/sessions.js";
 import { SessionColumn } from "/src/desktop/sessions.js";
 import { CardPieHost } from "/src/screens/sessions/cardpie.js";
-import { setLiveSessions } from "/src/actions/registry.js";
+import { ACTIONS, setLiveSessions } from "/src/actions/registry.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
@@ -120,6 +120,7 @@ window.done = (async () => {
         await until(() => gate()?.querySelector(".btnrow .btn:last-child"));
         const confirm = gate().querySelector(".btnrow .btn:last-child");
         const shot = { name, kind, title: text(gate().querySelector(".stitle")), effect: text(gate().querySelector(".warnline")) + " " + text(gate().querySelector(".pkseg.on")),
+            choices: [...gate().querySelectorAll(".pkseg")].map(text),
             ok: text(confirm), harsher: [...gate().querySelectorAll("button.item")].map(text), before: sent.length - before,
             opened: opened.length - out.opened.length, pie: Boolean(pie()) };
         confirm.click();
@@ -163,6 +164,15 @@ window.done = (async () => {
     window.scrollTo(0, 0);
     const { sessionPause } = await import("/check/fixtures/sessionpause.js");
     out.pause = await sessionPause();
+    setLiveSessions([
+        { session: "gem-held", agent: "agy", work: { observers: 1, alarms: 2 } },
+        { session: "gem-mixed", agent: "agy", work: { tasks: 2, wakes: 1, agents: 1, observers: 1, alarms: 1 } },
+    ]);
+    out.agyRestart = {
+        held: ACTIONS["session.restart"].choice("gem-held").options.map((o) => `${o.label}: ${o.note}`),
+        mixed: ACTIONS["session.restart"].choice("gem-mixed").options.map((o) => `${o.label}: ${o.note}`),
+    };
+    setLiveSessions(sessions);
     return out;
 })();
 

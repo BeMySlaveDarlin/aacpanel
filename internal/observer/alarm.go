@@ -19,8 +19,8 @@ import (
 // command, so it needs no unit: the keeper holds it itself, keeps it on the
 // disk and rings it — wakes the session with a letter, as an observer wakes
 // one — at its moment, and every so long after when it repeats. It belongs to
-// the session that set it. Panel sleep preserves it for the same conversation;
-// other closes and restarts end it with its process.
+// the session that set it. Panel sleep and restarts continuing the same
+// conversation preserve it; other closes and restarts end it with its process.
 
 // The bounds of the alarms. A session keeps AlarmsPerSession and the host
 // AlarmsTotal. A ring is a turn of the session's model, and EveryMin keeps a
@@ -158,8 +158,11 @@ type Alarm struct {
 	Every time.Duration `json:"every,omitempty"`
 	Owner Owner         `json:"owner"`
 	// Sleeping keeps the schedule while panel sleep releases its process.
-	Sleeping bool      `json:"sleeping,omitempty"`
-	Set      time.Time `json:"set"`
+	Sleeping bool `json:"sleeping,omitempty"`
+	// HandoffAt keeps the alarm alive while a same-conversation restart
+	// replaces its process, waiting for the new process to take it over.
+	HandoffAt time.Time `json:"handoffAt,omitzero"`
+	Set       time.Time `json:"set"`
 	// UnknownSince bounds a codex daemon's absence across executor restarts.
 	UnknownSince time.Time `json:"unknownSince,omitzero"`
 	// Next is the moment it rings next. A ring moves it on by Every past the
@@ -342,35 +345,20 @@ func (k *Keeper) CancelAlarm(ctx context.Context, c Caller, name string) (AlarmV
 // lookAtAlarms ends the alarms of sessions that are gone and rings the ones
 // whose moment came.
 func (k *Keeper) lookAtAlarms(ctx context.Context) {
-	now := k.now()
+	owners, sleepLooked := k.findReplacements(ctx, false)
+	k.lookAtAlarmsWith(ctx, owners, sleepLooked)
+}
+
+func (k *Keeper) lookAtAlarmsWith(ctx context.Context, owners map[string]Owner, sleepLooked bool) {
 	k.mu.Lock()
 	all := make([]*ringing, 0, len(k.alarms))
-	conversations := []string{}
-	sleepDue := !now.Before(k.nextSleepLook)
 	for _, r := range k.alarms {
-		if r.rec.Sleeping {
-			if !sleepDue {
-				continue
-			}
-			if !slices.Contains(conversations, r.rec.Owner.Conversation) {
-				conversations = append(conversations, r.rec.Owner.Conversation)
-			}
+		if r.rec.Sleeping && r.rec.HandoffAt.IsZero() && !sleepLooked {
+			continue
 		}
 		all = append(all, r)
 	}
-	if len(conversations) > 0 {
-		k.nextSleepLook = now.Add(sleepStep)
-	}
 	k.mu.Unlock()
-	var owners map[string]Owner
-	if len(conversations) > 0 {
-		var err error
-		owners, err = k.owners.FindAll(ctx, conversations)
-		if err != nil {
-			// An unread census proves no replacement; sleepers wait for the next look.
-			owners = nil
-		}
-	}
 	for _, r := range all {
 		k.lookAtAlarm(ctx, r, owners)
 	}
@@ -385,28 +373,39 @@ func (k *Keeper) lookAtAlarm(ctx context.Context, r *ringing, owners map[string]
 	if !kept {
 		return
 	}
-	sleeping := rec.Sleeping
-	if sleeping {
+	sleeping, handing := rec.Sleeping, !rec.HandoffAt.IsZero()
+	rebound := false
+	if sleeping || handing {
 		owner, found := owners[rec.Owner.Conversation]
-		// The closing process may still be alive after the sleep mark is
-		// written. Only its replacement can take the alarm back.
-		if !found || owner.Same(rec.Owner) {
+		// The closing process may still be alive after the mark is written.
+		// Only its replacement can take the alarm back.
+		if found && !owner.Same(rec.Owner) {
+			rec.Owner, rec.Sleeping, rec.HandoffAt = owner, false, time.Time{}
+			if err := writeAlarm(k.alarmDir, rec); err != nil {
+				log.Printf("alarm %s: the resumed owner was not written: %v", rec.Name, err)
+				return
+			}
+			r.gone, r.tries = 0, 0
+			k.mu.Lock()
+			r.rec = rec
+			k.mu.Unlock()
+			rebound = true
+		} else if sleeping || k.now().Sub(rec.HandoffAt) < handoffWait {
 			return
+		} else {
+			rec.HandoffAt = time.Time{}
+			k.mu.Lock()
+			r.rec = rec
+			k.mu.Unlock()
+			if err := writeAlarm(k.alarmDir, rec); err != nil {
+				log.Printf("alarm %s: the expired handoff mark was not cleared: %v", rec.Name, err)
+			}
 		}
-		rec.Owner, rec.Sleeping = owner, false
-		if err := writeAlarm(k.alarmDir, rec); err != nil {
-			log.Printf("alarm %s: the resumed owner was not written: %v", rec.Name, err)
-			return
-		}
-		r.gone, r.tries = 0, 0
-		k.mu.Lock()
-		r.rec = rec
-		k.mu.Unlock()
 	}
 	alive, why := true, ""
 	// The shared census verified a replacement already; checking each rebound
 	// alarm again would repeat that census for owners in tmux.
-	if !sleeping {
+	if !rebound {
 		alive, why = k.ownerStatus(rec.Owner, &r.gone, &rec.UnknownSince)
 	}
 	if why != "" {

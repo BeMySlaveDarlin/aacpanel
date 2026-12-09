@@ -139,6 +139,18 @@ func NewKeeper(dir string, runner Runner, owners Owners) *Keeper {
 		watch: map[string]*watch{}, alarms: map[string]*ringing{}}
 }
 
+// SetClock substitutes the keeper's clock before Run starts, for tests that
+// advance time without sleeping.
+func (k *Keeper) SetClock(now func() time.Time) {
+	k.now = now
+}
+
+// Step runs one look over observers and alarms, for tests that drive the keeper
+// synchronously without waiting on its ticker.
+func (k *Keeper) Step(ctx context.Context) {
+	k.look(ctx)
+}
+
 // Load takes back the observers and the alarms an executor before this one
 // left and stops the units no record names. It is done before any call is
 // taken: a record being written for a start would read as one not read and go.
@@ -346,6 +358,7 @@ func (k *Keeper) find(ctx context.Context, c Caller, name string) (*watch, error
 // look reads the logs, ends the observers and the alarms of sessions that are
 // gone and wakes the sessions whose lines or moments are due.
 func (k *Keeper) look(ctx context.Context) {
+	owners, sleepLooked := k.findReplacements(ctx, true)
 	k.mu.Lock()
 	all := make([]*watch, 0, len(k.watch))
 	for _, w := range k.watch {
@@ -355,19 +368,110 @@ func (k *Keeper) look(ctx context.Context) {
 	}
 	k.mu.Unlock()
 	for _, w := range all {
-		k.lookAt(ctx, w)
+		k.lookAt(ctx, w, owners)
 	}
-	k.lookAtAlarms(ctx)
+	k.lookAtAlarmsWith(ctx, owners, sleepLooked)
 }
 
-func (k *Keeper) lookAt(ctx context.Context, w *watch) {
+// findReplacements resolves replacement owners in one shared census read for
+// conversations awaiting a restart handoff (checked every look) and, when
+// sleepStep has elapsed, for panel-sleeping alarms.
+func (k *Keeper) findReplacements(ctx context.Context, withObservers bool) (map[string]Owner, bool) {
+	now := k.now()
+	k.mu.Lock()
+	sleepDue := !now.Before(k.nextSleepLook)
+	conversations := []string{}
+	hasSleeping := false
+	if withObservers {
+		for _, w := range k.watch {
+			if w.ready && !w.rec.HandoffAt.IsZero() && !slices.Contains(conversations, w.rec.Owner.Conversation) {
+				conversations = append(conversations, w.rec.Owner.Conversation)
+			}
+		}
+	}
+	for _, r := range k.alarms {
+		if !r.rec.HandoffAt.IsZero() {
+			if !slices.Contains(conversations, r.rec.Owner.Conversation) {
+				conversations = append(conversations, r.rec.Owner.Conversation)
+			}
+			continue
+		}
+		if r.rec.Sleeping {
+			hasSleeping = true
+			if sleepDue && !slices.Contains(conversations, r.rec.Owner.Conversation) {
+				conversations = append(conversations, r.rec.Owner.Conversation)
+			}
+		}
+	}
+	sleepLooked := hasSleeping && sleepDue
+	if sleepLooked {
+		k.nextSleepLook = now.Add(sleepStep)
+	}
+	k.mu.Unlock()
+	if len(conversations) == 0 {
+		return nil, sleepLooked
+	}
+	owners, err := k.owners.FindAll(ctx, conversations)
+	if err != nil {
+		// An unread census proves no replacement; sleepers and handoffs wait for the next look.
+		return nil, sleepLooked
+	}
+	return owners, sleepLooked
+}
+
+// writeWatchRecord persists rec while preserving the on-disk log cursor when
+// un-delivered lines are buffered in memory, so an executor restart re-reads them.
+func (k *Keeper) writeWatchRecord(w *watch, rec Record) error {
+	disk := rec
+	if len(w.batch) > 0 {
+		if prev, err := ReadRecord(w.dir); err == nil {
+			disk.Inode, disk.Offset = prev.Inode, prev.Offset
+		}
+	}
+	return writeRecord(w.dir, disk)
+}
+
+func (k *Keeper) lookAt(ctx context.Context, w *watch, owners map[string]Owner) {
 	w.busy.Lock()
 	defer w.busy.Unlock()
 	if !k.kept(w) {
 		return
 	}
+	k.mu.Lock()
 	rec := w.rec
-	alive, why := k.ownerStatus(rec.Owner, &w.gone, &rec.UnknownSince)
+	k.mu.Unlock()
+	rebound := false
+	if !rec.HandoffAt.IsZero() {
+		owner, found := owners[rec.Owner.Conversation]
+		// The closing process may still be alive after the handoff mark is
+		// written. Only its replacement can take the observer over.
+		if found && !owner.Same(rec.Owner) {
+			rec.Owner, rec.HandoffAt = owner, time.Time{}
+			if err := k.writeWatchRecord(w, rec); err != nil {
+				log.Printf("observer %s: the restarted owner was not written: %v", rec.Spec.Name, err)
+				return
+			}
+			w.gone, w.tries = 0, 0
+			k.mu.Lock()
+			w.rec = rec
+			k.mu.Unlock()
+			rebound = true
+		} else if k.now().Sub(rec.HandoffAt) < handoffWait {
+			return
+		} else {
+			rec.HandoffAt = time.Time{}
+			k.mu.Lock()
+			w.rec = rec
+			k.mu.Unlock()
+			if err := k.writeWatchRecord(w, rec); err != nil {
+				log.Printf("observer %s: the expired handoff mark was not cleared: %v", rec.Spec.Name, err)
+			}
+		}
+	}
+	alive, why := true, ""
+	if !rebound {
+		alive, why = k.ownerStatus(rec.Owner, &w.gone, &rec.UnknownSince)
+	}
 	if why != "" {
 		k.endHeld(ctx, w, why)
 		return

@@ -49,15 +49,19 @@ func (f *fakeTerm) enters() int {
 }
 
 type fakeSeen struct {
-	mu    sync.Mutex
-	found bool
-	seen  bool
-	ended bool
-	mode  string
-	since []int64
-	end   int64
-	asks  int
-	marks []string
+	mu            sync.Mutex
+	found         bool
+	seen          bool
+	ended         bool
+	mode          string
+	since         []int64
+	end           int64
+	asks          int
+	marks         []string
+	agyTasks      []string
+	agyTaskCount  int
+	agyAgents     []string
+	agyAgentCount int
 }
 
 func fitsUnixPath(t *testing.T, sock string) {
@@ -107,6 +111,12 @@ func (f *fakeSeen) answer(conn net.Conn) {
 	case seenAskMode:
 		f.since = append(f.since, req.Since)
 		reply = seenReply{OK: true, Found: f.found, Mode: f.mode}
+	case seenAskAgyWork:
+		reply = seenReply{
+			OK: true, Found: f.found,
+			Tasks: f.agyTasks, TaskCount: f.agyTaskCount,
+			Agents: f.agyAgents, AgentCount: f.agyAgentCount,
+		}
 	}
 	if req.Pos != nil {
 		f.marks = append(f.marks, req.Mark)

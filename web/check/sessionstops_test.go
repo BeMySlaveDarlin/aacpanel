@@ -23,7 +23,7 @@ func pieKeys(ring []pieItem) []string {
 
 type stopsGate struct {
 	Name, Kind, Title, Effect, OK string
-	Harsher                       []string
+	Choices, Harsher              []string
 	Before, Opened                int
 	Pie                           bool
 	Sent                          []struct{ Kind, Target string }
@@ -49,6 +49,9 @@ type stopsRun struct {
 		Spins       int    `json:"spins"`
 		SpinIsGlyph bool   `json:"spinIsGlyph"`
 	} `json:"busyMarks"`
+	AgyRestart struct {
+		Held, Mixed []string
+	} `json:"agyRestart"`
 	Gestures struct {
 		Card  struct{ Select string }
 		Short struct {
@@ -197,6 +200,15 @@ func TestThePhoneCardsOfferRestartAndCloseThroughThePie(t *testing.T) {
 			if g.OK != "Restart" || !strings.Contains(g.Effect, "empty context") || len(g.Harsher) != 0 {
 				t.Errorf("restart reached the wrong confirmation: %+v", g)
 			}
+			if g.Name == "lab" {
+				if len(g.Choices) != 3 ||
+					!strings.Contains(g.Choices[0], "Stops 1 background task, 1 workflow, 1 observer, 1 alarm.") ||
+					!strings.Contains(g.Choices[1], "Stops 1 background task, 1 workflow.") ||
+					strings.Contains(g.Choices[1], "observer") || strings.Contains(g.Choices[1], "alarm") ||
+					!strings.Contains(g.Choices[2], "Stops 1 background task, 1 workflow, 1 observer, 1 alarm.") {
+					t.Errorf("restart sheet choices for lab did not separate observers/alarms on continue: %q", g.Choices)
+				}
+			}
 		case g.Name == "codex-5afc361b":
 			if g.OK != "Close" || !strings.Contains(g.Effect, "daemon unloads it") || len(g.Harsher) != 0 {
 				t.Errorf("codex close reached the wrong confirmation: %+v", g)
@@ -227,11 +239,24 @@ func TestThePhoneCardsOfferRestartAndCloseThroughThePie(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"helios": "stops 1 background task, 2 agents · a new session",
-		"lab":    "stops 2 background tasks, 1 workflow, 1 alarm · the conversation stays",
+		"lab":    "stops 1 background task, 1 workflow, 1 observer, 1 alarm · the conversation stays",
 	} {
 		if !strings.Contains(got.Notes[name], want) {
 			t.Errorf("the end of %s reads %q, expected it to name %q", name, got.Notes[name], want)
 		}
+	}
+	if len(got.AgyRestart.Held) != 3 ||
+		!strings.Contains(got.AgyRestart.Held[0], "Stops 1 observer, 2 alarms.") ||
+		strings.Contains(got.AgyRestart.Held[1], "Stops") ||
+		!strings.Contains(got.AgyRestart.Held[2], "Stops 1 observer, 2 alarms.") {
+		t.Errorf("Gemini restart sheet with held work only: %q", got.AgyRestart.Held)
+	}
+	if len(got.AgyRestart.Mixed) != 3 ||
+		!strings.Contains(got.AgyRestart.Mixed[0], "Stops 1 background task, 1 agent, 1 observer, 2 alarms.") ||
+		!strings.Contains(got.AgyRestart.Mixed[1], "Stops 1 background task, 1 agent, 1 alarm.") ||
+		strings.Contains(got.AgyRestart.Mixed[1], "observer") ||
+		!strings.Contains(got.AgyRestart.Mixed[2], "Stops 1 background task, 1 agent, 1 observer, 2 alarms.") {
+		t.Errorf("Gemini restart sheet with mixed work: %q", got.AgyRestart.Mixed)
 	}
 	if strings.Contains(got.Notes["quiet"], "stops") || !strings.Contains(got.Notes["quiet"], "the conversation stays") {
 		t.Errorf("the end of a session with nothing at work reads %q", got.Notes["quiet"])

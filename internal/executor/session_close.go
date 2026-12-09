@@ -151,7 +151,7 @@ func (e *Executor) closeClaudeSession(ctx context.Context, s liveSession, proc a
 // otherwise close the session an earlier restart brought up under the name.
 // The request's text is the session's own next message, for a continued
 // conversation or for a fresh start after readiness. It wins over saved messages.
-func (e *Executor) sessionRestart(ctx context.Context, req action.Request) (string, *action.OwnerTransfer, error) {
+func (e *Executor) sessionRestart(ctx context.Context, req action.Request) (detail string, ownership *action.OwnerTransfer, err error) {
 	target, resume := req.Target, req.Resume
 	p, err := lookupAgent(target)
 	if err != nil {
@@ -185,10 +185,29 @@ func (e *Executor) sessionRestart(ctx context.Context, req action.Request) (stri
 		return "", nil, err
 	}
 	var from string
+	var tmux bool
 	if s, err := findOneLiveSession(target); err == nil {
 		from = s.SessionID
+		tmux = !onStream(s)
 	}
 	owner := openerOf(p.Agent)
+	var handoff func(context.Context, bool) error
+	if resume != "" {
+		if start, ok := procStart(p.Agent); ok {
+			handoff, err = e.beginRestartHandoff(observer.Owner{
+				Session: target, Conversation: resume, PID: p.Agent, Start: start, Tmux: tmux,
+			})
+			if err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	started := false
+	defer func() {
+		if handoff != nil {
+			err = errors.Join(err, handoff(context.WithoutCancel(ctx), started))
+		}
+	}()
 	closed, err := e.closeAgent(ctx, p)
 	if err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
@@ -198,6 +217,7 @@ func (e *Executor) sessionRestart(ctx context.Context, req action.Request) (stri
 	if err != nil {
 		return "", nil, fmt.Errorf("%s; the new session did not start: %w", closed, err)
 	}
+	started = true
 	suffix, ownership := passChildren(from, rep)
 	return closed + "; " + describeConsole(rep) + restartedWith(resume, "") + suffix, ownership, keepOwner(rep, owner)
 }
@@ -228,7 +248,7 @@ func restartedWith(resume, more string) string {
 	return " with an empty context" + more
 }
 
-func (e *Executor) restartFromMap(ctx context.Context, target string, p agentProc, want *action.Project, resume, intent string, anyway, clean bool) (string, *action.OwnerTransfer, error) {
+func (e *Executor) restartFromMap(ctx context.Context, target string, p agentProc, want *action.Project, resume, intent string, anyway, clean bool) (detail string, ownership *action.OwnerTransfer, err error) {
 	next, err := chooseProject(target, want)
 	if err != nil {
 		return "", nil, err
@@ -258,6 +278,23 @@ func (e *Executor) restartFromMap(ctx context.Context, target string, p agentPro
 		return "", nil, err
 	}
 	owner := openerOf(p.Agent)
+	var handoff func(context.Context, bool) error
+	if resume != "" {
+		if start, ok := procStart(p.Agent); ok {
+			handoff, err = e.beginRestartHandoff(observer.Owner{
+				Session: target, Conversation: resume, PID: p.Agent, Start: start, Tmux: !held,
+			})
+			if err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	started := false
+	defer func() {
+		if handoff != nil {
+			err = errors.Join(err, handoff(context.WithoutCancel(ctx), started))
+		}
+	}()
 	if held && !anyway {
 		closed, err = e.closeGently(ctx, s, p, true)
 	} else {
@@ -270,6 +307,7 @@ func (e *Executor) restartFromMap(ctx context.Context, target string, p agentPro
 	if err != nil {
 		return "", nil, fmt.Errorf("%s; the new session did not start: %w", closed, err)
 	}
+	started = true
 	suffix, ownership := passChildren(from, rep)
 	return closed + "; " + describeConsole(rep) + restartedWith(resume, " and the project's parameters") + afresh + suffix, ownership, keepOwner(rep, owner)
 }
