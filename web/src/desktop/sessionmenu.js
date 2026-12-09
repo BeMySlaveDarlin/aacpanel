@@ -46,7 +46,7 @@ export function liveMenuOf(s, { exec, snapshot, wait, onOpen, onTerm, profile = 
     return [SessionCardTools, {
         s, exec, snapshot, wait, onOpen, onTerm, profile, lost: stopsOf(s),
         closing: closing ? UNDER_WAY.close : "", restarting: restarting || s.restarting ? UNDER_WAY.restart : "",
-    }, `session ${shownName(s)}`];
+    }, `session ${shownName(s)}`, { modal: true }];
 }
 
 function SessionCardTools({ s, exec, snapshot, wait, onOpen, onTerm, profile, lost, closing, restarting }) {

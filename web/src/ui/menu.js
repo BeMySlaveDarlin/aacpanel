@@ -12,11 +12,13 @@ import { useWide } from "./wide.js";
 // which shows what an item opens once the menu is down.
 export const MenuContext = createContext(null);
 
-// useMenu returns menuOf(Body, props, label) — the handler that opens the
-// menu Body draws with props, or undefined for an object with no menu — and
-// null where no host stands, where the browser keeps its own menu. The
-// handler takes the event, and the element of the object where it is not the
-// one the handler is set on.
+// useMenu returns menuOf(Body, props, label, opts) — the handler that opens
+// the menu Body draws with props, or undefined for an object with no menu —
+// and null where no host stands, where the browser keeps its own menu. The
+// handler takes the event, the focus target when it is not the element the
+// handler is set on, and optionally the cutout element for a modal menu.
+// opts accepts { modal: true } for a menu that dims the screen outside its
+// cutout and survives scroll, wheel, blur and resize.
 export function useMenu() {
     const host = useContext(MenuContext);
     return host ? host.menuOf : null;
@@ -24,12 +26,12 @@ export function useMenu() {
 
 // Only objects with their own hold gesture opt into a menu on the phone;
 // messages keep the browser's text selection and context menu.
-export function useHoldMenu(ref, Body, props, label) {
+export function useHoldMenu(ref, Body, props, label, opts = null) {
     const host = useContext(MenuContext);
     const wide = useWide();
     const hold = useHold(ref, !wide && host && Body
-        ? (press, event) => host.holdOf(Body, props, label, ref.current, press, event) : null);
-    return wide ? { onContextMenu: host && host.menuOf(Body, props, label) } : hold;
+        ? (press, event) => host.holdOf(Body, props, label, ref.current, press, event, opts) : null);
+    return wide ? { onContextMenu: host && host.menuOf(Body, props, label, opts) } : hold;
 }
 
 // useMenuSheet returns how an item opens a sheet of its own once the menu is

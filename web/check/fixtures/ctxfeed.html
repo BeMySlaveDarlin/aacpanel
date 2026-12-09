@@ -233,8 +233,25 @@ window.done = (async () => {
     const mine = bubble(".msg.me", "please");
 
     out.answer = await open(ai);
+    const feedScrim = Boolean(document.querySelector(".ctxscrim"));
     await choose("Copy");
     out.answerCopied = copied.at(-1);
+    // A feed message menu stays non-modal: no scrim, closed by wheel and by
+    // scrolling the feed that moves the message.
+    await open(ai);
+    document.body.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }));
+    await until(() => !menuNode());
+    const feedWheel = !menuNode();
+    const feedBox = ai.closest(".chatfeed");
+    feedBox.style.maxHeight = "120px";
+    await frame();
+    await open(ai);
+    feedBox.scrollTop = 30;
+    await until(() => !menuNode());
+    const feedScroll = !menuNode();
+    feedBox.scrollTop = 0;
+    feedBox.style.maxHeight = "";
+    out.feedNonModal = { scrim: feedScrim, wheel: feedWheel, scroll: feedScroll };
     await open(ai);
     await choose("Quote in the composer");
     out.quoted = area().value;

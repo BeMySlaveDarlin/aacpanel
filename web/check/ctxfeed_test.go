@@ -27,8 +27,13 @@ type ctxOff struct {
 }
 
 type ctxFeed struct {
-	Answer           ctxOpened `json:"answer"`
-	AnswerCopied     string    `json:"answerCopied"`
+	Answer       ctxOpened `json:"answer"`
+	AnswerCopied string    `json:"answerCopied"`
+	FeedNonModal struct {
+		Scrim  bool `json:"scrim"`
+		Wheel  bool `json:"wheel"`
+		Scroll bool `json:"scroll"`
+	} `json:"feedNonModal"`
 	Quoted           string    `json:"quoted"`
 	Mine             ctxOpened `json:"mine"`
 	MineCopied       string    `json:"mineCopied"`
@@ -118,6 +123,10 @@ func TestAMessageHasTheMenuOfItsWords(t *testing.T) {
 	const answer = "The fix is in `web/src/x.js`.\nSecond line of the answer.\nThird line, [the build](https://ci.example.com/build/42)."
 	if got.AnswerCopied != answer {
 		t.Errorf("Copy put %q into the clipboard, expected the answer as markdown %q", got.AnswerCopied, answer)
+	}
+	if got.FeedNonModal.Scrim || !got.FeedNonModal.Wheel || !got.FeedNonModal.Scroll {
+		t.Errorf("a feed message menu must stay non-modal: scrim %v, closed by wheel %v, closed by scroll %v",
+			got.FeedNonModal.Scrim, got.FeedNonModal.Wheel, got.FeedNonModal.Scroll)
 	}
 	if want := "> The fix is in `web/src/x.js`.\n> Second line of the answer.…\n\n"; got.Quoted != want {
 		t.Errorf("Quote put %q into the composer, expected the quote a selection makes, %q", got.Quoted, want)
