@@ -90,12 +90,13 @@ const openRole = async () => {
     // The button is pressed once the screen has bound what answers it.
     await quiet();
     chat.querySelector(".dkplace").click();
-    const roleRow = () => [...document.querySelectorAll(".dkpop .dkpanel .toolrow")]
-        .find((el) => text(el.querySelector(".toollabel")) === "Role…");
+    const btnName = (el) => el.getAttribute("aria-label") || text(el.querySelector(".toollabel")) || text(el);
+    const roleRow = () => [...document.querySelectorAll(".dkpop .dkpanel button")]
+        .find((el) => btnName(el) === "Role…");
     await until(() => roleRow(), "the line of the role");
-    const labels = [...document.querySelectorAll(".dkpop .dkpanel .toolrow .toollabel")].map(text);
+    const labels = [...document.querySelectorAll(".dkpop .dkpanel button")].map(btnName);
     const line = roleRow();
-    const note = text(line.querySelector(".toolnote"));
+    const note = line.dataset.note || text(line.querySelector(".toolnote, .dkp-val"));
     line.click();
     await until(() => field(), "the sheet of the role");
     return { labels, note };

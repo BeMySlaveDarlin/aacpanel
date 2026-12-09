@@ -2347,4 +2347,364 @@
     .dkdot.dkheld { background: color-mix(in srgb, var(--wait) 60%, var(--ink-faint)); }
     .dkword[data-tone="held"] { color: color-mix(in srgb, var(--wait) 60%, var(--ink-faint)); }
     .dkword[data-tone="paused"] { color: var(--ink-dim); }
+    /* Desktop session panel: lifecycle bar across the top, two domain columns
+       ("Engine & host" and "Session & map") that fold into one when the panel is
+       narrower than its two-column width, and a single-line copy bar at the foot.
+       Scoped strictly to .dkpanel-b so phone sheets and pies are unaffected. */
+    .dkpop:has(.dkpanel-b),
+    .ctxmenu:has(.dkpanel-b) {
+        width: min(37.5rem, calc(100vw - 16px));
+        max-width: calc(100vw - 16px);
+        padding: .75rem .9rem .65rem;
+    }
+    .dkpanel-b {
+        container-type: inline-size;
+        display: flex;
+        flex-direction: column;
+        gap: .52rem;
+        color: var(--ink);
+        font-size: var(--t-sm);
+    }
+    .dkpanel-b svg { display: block; width: 100%; height: 100%; }
+    .dkp-ico {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: var(--i-sm);
+        height: var(--i-sm);
+        color: var(--ink-dim);
+    }
+    .dkp-ico.sm { width: .92rem; height: .92rem; }
+    .dkp-ico.ag-claude { color: var(--word-claude); }
+    .dkp-ico.ag-codex { color: var(--word-codex); }
+    .dkp-ico.ag-agy { color: var(--word-gemini); }
+    .dkp-cardbar {
+        display: flex;
+        align-items: center;
+        gap: .4rem;
+        padding-bottom: .45rem;
+        border-bottom: var(--hair) solid var(--line);
+    }
+    .dkp-cardbtn {
+        flex: 1 1 0;
+        min-width: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: .4rem;
+        min-height: 1.9rem;
+        padding: 0 .65rem;
+        border: var(--hair) solid var(--line);
+        border-radius: var(--r-pill);
+        background: rgba(var(--tint), .04);
+        color: var(--ink);
+        font: inherit;
+        font-size: var(--t-sm);
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+    }
+    .dkp-cardbtn:hover:not(:disabled) { background: rgba(var(--tint), .09); }
+    .dkp-cardbtn:disabled { opacity: .45; cursor: not-allowed; }
+    .dkp-cardbtn .toollabel { flex: 0 1 auto; }
+    .dkp-bar {
+        display: flex;
+        align-items: center;
+        gap: .4rem;
+        padding-bottom: .52rem;
+        border-bottom: var(--hair) solid var(--line);
+    }
+    .dkp-bar-left,
+    .dkp-bar-right {
+        display: flex;
+        align-items: center;
+        gap: .35rem;
+        flex-wrap: wrap;
+    }
+    .dkp-bar-right {
+        margin-left: auto;
+        padding-left: .6rem;
+        border-left: var(--hair) solid var(--line);
+    }
+    .dkp-act {
+        display: inline-flex;
+        align-items: center;
+        gap: .35rem;
+        min-height: 2rem;
+        padding: 0 .62rem;
+        border: var(--hair) solid var(--line);
+        border-radius: var(--r-pill);
+        background: rgba(var(--tint), .045);
+        color: var(--ink);
+        font: inherit;
+        font-size: var(--t-sm);
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+    }
+    .dkp-act:hover:not(:disabled) { background: rgba(var(--tint), .09); }
+    .dkp-act:disabled { opacity: .42; cursor: not-allowed; }
+    .dkp-act.primary {
+        border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+        background: color-mix(in srgb, var(--accent) 15%, transparent);
+    }
+    .dkp-act.primary .dkp-ico { color: var(--accent); }
+    .dkp-act.stop {
+        border-color: color-mix(in srgb, var(--crit) 50%, transparent);
+        background: color-mix(in srgb, var(--crit) 15%, transparent);
+        color: var(--crit);
+    }
+    .dkp-act.stop .dkp-ico { color: var(--crit); }
+    .dkp-act.warn {
+        border-color: color-mix(in srgb, var(--warn) 38%, transparent);
+        background: color-mix(in srgb, var(--warn) 7%, transparent);
+        color: var(--warn);
+    }
+    .dkp-act.warn .dkp-ico { color: var(--warn); }
+    .dkp-act.danger {
+        border-color: color-mix(in srgb, var(--crit) 40%, transparent);
+        background: color-mix(in srgb, var(--crit) 9%, transparent);
+        color: var(--crit);
+    }
+    .dkp-act.danger .dkp-ico { color: var(--crit); }
+    .dkp-cols {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 0;
+    }
+    .dkp-col {
+        display: flex;
+        flex-direction: column;
+        gap: .35rem;
+        min-width: 0;
+    }
+    .dkp-col:first-child {
+        padding-right: .85rem;
+        border-right: var(--hair) solid var(--line);
+    }
+    .dkp-col:last-child { padding-left: .85rem; }
+    .dkp-col .cmdsechead {
+        padding: .05rem 0 .12rem;
+        font-size: var(--t-xs);
+        letter-spacing: .06em;
+        text-transform: uppercase;
+        color: var(--ink-faint);
+    }
+    .dkp-sub {
+        border-top: var(--hair) solid color-mix(in srgb, var(--line) 75%, transparent);
+        padding-top: .32rem;
+        display: flex;
+        flex-direction: column;
+        gap: .15rem;
+    }
+    .dkp-conv {
+        display: flex;
+        flex-direction: column;
+        gap: .3rem;
+        padding: .08rem 0 .2rem;
+    }
+    .dkp-conv-lbl { font-size: var(--t-xs); color: var(--ink-faint); }
+    .dkp-conv-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: .35rem;
+        margin-left: 0;
+        width: 100%;
+    }
+    .dkp-pill {
+        justify-content: center;
+        width: 100%;
+        min-height: 1.85rem;
+        padding: 0 .5rem;
+        border-radius: var(--r-pill);
+        background: rgba(var(--tint), .04);
+        color: var(--ink);
+    }
+    .dkp-pill:hover:not(:disabled) { background: rgba(var(--tint), .09); }
+    .dkp-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+    }
+    .dkp-row {
+        display: flex;
+        align-items: center;
+        gap: .5rem;
+        width: 100%;
+        min-height: 2rem;
+        padding: .2rem .22rem;
+        border: 0;
+        border-radius: var(--r-small);
+        background: none;
+        color: var(--ink);
+        font: inherit;
+        font-size: var(--t-sm);
+        text-align: left;
+        text-decoration: none;
+        cursor: pointer;
+    }
+    .dkp-row:hover:not(:disabled) { background: rgba(var(--tint), .055); }
+    .dkp-row:disabled { opacity: .48; cursor: not-allowed; }
+    .dkp-item {
+        display: flex;
+        align-items: center;
+        flex-wrap: nowrap;
+        gap: .45rem;
+        min-height: 2rem;
+        padding: .18rem .1rem;
+        border-bottom: 0;
+    }
+    .dkp-split {
+        display: flex;
+        align-items: center;
+        gap: .35rem;
+        min-height: 2rem;
+    }
+    .dkp-split .dkp-row { flex: 1 1 auto; min-width: 0; }
+    .dkp-grow {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        align-items: baseline;
+        gap: .4rem;
+        overflow: hidden;
+    }
+    .dkp-item .dkp-grow {
+        flex-wrap: wrap;
+        column-gap: .38rem;
+        row-gap: .04rem;
+    }
+    .dkp-lbl { flex: none; white-space: nowrap; color: var(--ink); font-size: var(--t-sm); }
+    .dkp-val {
+        flex: 1 1 auto;
+        min-width: 0;
+        font-size: var(--t-xs);
+        color: var(--ink-faint);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .dkp-val.on { color: var(--ok); }
+    .dkp-val.why { color: var(--ink-dim); }
+    .dkp-chev { flex: none; width: .85rem; height: .85rem; color: var(--ink-faint); }
+    .dkp-tag {
+        flex: none;
+        padding: .12rem .45rem;
+        border-radius: var(--r-small);
+        border: var(--hair) solid var(--line);
+        background: rgba(var(--tint), .04);
+        color: var(--ink-dim);
+        font-size: var(--t-xs);
+        white-space: nowrap;
+    }
+    .dkp-tag.on {
+        border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+        background: color-mix(in srgb, var(--ok) 12%, transparent);
+        color: var(--ok);
+    }
+    .dkp-mini {
+        flex: none;
+        min-height: 1.65rem;
+        min-width: 0;
+        padding: 0 .5rem;
+        border: var(--hair) solid var(--line);
+        border-radius: var(--r-small);
+        background: rgba(var(--tint), .04);
+        color: var(--ink-dim);
+        font: inherit;
+        font-size: var(--t-xs);
+        cursor: pointer;
+        white-space: nowrap;
+    }
+    .dkp-mini:hover:not(:disabled) { background: rgba(var(--tint), .09); color: var(--ink); }
+    .dkp-mini:disabled { opacity: .45; cursor: not-allowed; }
+    .dkp-mini.toolgo {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--ink);
+        border-color: var(--line);
+    }
+    .dkp-host { display: flex; flex-direction: column; gap: .18rem; }
+    .dkp-move { display: flex; flex-direction: column; gap: .25rem; padding: 0; }
+    .dkp-check {
+        min-height: 1.45rem;
+        font-size: var(--t-xs);
+        color: var(--ink-dim);
+        padding-left: .15rem;
+        gap: .4rem;
+    }
+    .dkp-check input { width: .92rem; height: .92rem; }
+    .dkp-quiet {
+        display: flex;
+        align-items: center;
+        gap: .4rem;
+        padding: .22rem .1rem;
+        font-size: var(--t-xs);
+        color: var(--ink-faint);
+    }
+    .dkp-cli {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: .4rem;
+        border-top: var(--hair) solid var(--line);
+        padding-top: .48rem;
+    }
+    .dkp-clibtn {
+        display: inline-flex;
+        align-items: center;
+        gap: .35rem;
+        min-height: 1.7rem;
+        padding: 0 .5rem;
+        border: var(--hair) solid var(--line);
+        border-radius: var(--r-small);
+        background: rgba(var(--tint), .03);
+        color: var(--ink-dim);
+        font: inherit;
+        font-size: var(--t-xs);
+        cursor: pointer;
+    }
+    .dkp-clibtn:hover { background: rgba(var(--tint), .08); color: var(--ink); }
+    .dkp-clibtn code { font-family: var(--mono); color: var(--ink-faint); }
+    .dkp-branch {
+        margin-left: auto;
+        font-family: var(--mono);
+        font-size: var(--t-xs);
+        color: var(--ink-faint);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 11rem;
+    }
+    /* Compact single-column variants (outside, background, closed) keep their
+       regular popover width instead of expanding to the two-column grid. */
+    .dkpop:has(.dkp-compact),
+    .ctxmenu:has(.dkp-compact) {
+        width: min(24rem, calc(100vw - 16px));
+    }
+    @container (max-width: 34rem) {
+        .dkp-bar { flex-wrap: wrap; }
+        .dkp-cols { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+        .dkp-col:first-child {
+            padding-right: 0;
+            border-right: 0;
+            padding-bottom: .45rem;
+            border-bottom: var(--hair) solid var(--line);
+        }
+        .dkp-col:last-child { padding-left: 0; }
+    }
+    @container (max-width: 24rem) {
+        .dkp-bar-right {
+            margin-left: 0;
+            padding-left: 0;
+            border-left: 0;
+            padding-top: .35rem;
+            border-top: var(--hair) solid var(--line);
+            width: 100%;
+        }
+    }
 }

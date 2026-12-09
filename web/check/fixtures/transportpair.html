@@ -79,8 +79,8 @@ const lineBtn = (prefix) => {
         .find((el) => text(el.querySelector(".toollabel")).startsWith(prefix));
     return line ? line.querySelector(".toolbtn") : null;
 };
-const rowBtn = (label) => pop() && Array.from(pop().querySelectorAll(".toolrow"))
-    .find((el) => text(el.querySelector(".toollabel")) === label);
+const rowBtn = (label) => pop() && Array.from(pop().querySelectorAll("button"))
+    .find((el) => (el.getAttribute("aria-label") || text(el.querySelector(".toollabel")) || text(el)) === label);
 
 const openPop = async (press) => {
     press.click();

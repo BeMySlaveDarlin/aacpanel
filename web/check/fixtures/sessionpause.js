@@ -109,15 +109,16 @@ export async function sessionPause() {
         if (changes && enabled) await until(() => Boolean(sector("day-1")) !== hadDays || slider().getAttribute("aria-valuetext") !== before, "the dial choice");
         else await quiet();
     };
+    const btnName = (b) => b.getAttribute("aria-label") || text(b.querySelector(".toollabel")) || text(b);
     const openDeskList = async (name = "evirma-api") => {
         const el = mount.querySelector(`.sc[data-name="${name}"]`);
         const r = el.getBoundingClientRect();
         el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 10 }));
-        await until(() => mount.querySelector(".ctxmenu .dkpanel .toolrow"), "the SessionTools list");
+        await until(() => mount.querySelector(".ctxmenu .dkpanel button"), "the SessionTools list");
         return mount.querySelector(".ctxmenu .dkpanel");
     };
-    const listRow = (list, label) => [...list.querySelectorAll(".toolrow")]
-        .find((b) => text(b.querySelector(".toollabel")) === label);
+    const listRow = (list, label) => [...list.querySelectorAll("button")]
+        .find((b) => btnName(b) === label);
     const open = async (name = "evirma-api") => {
         if (wide) {
             const list = await openDeskList(name);
@@ -367,11 +368,11 @@ export async function sessionPause() {
         let sleepControls;
         if (wide) {
             const list = await openDeskList();
-            sleepControls = [...list.querySelectorAll(".toolrow")].map((b) => ({
-                key: text(b.querySelector(".toollabel")),
-                label: text(b.querySelector(".toollabel")),
+            sleepControls = [...list.querySelectorAll("button")].map((b) => ({
+                key: btnName(b),
+                label: btnName(b),
                 off: b.disabled,
-                why: text(b.querySelector(".toolnote")),
+                why: b.dataset.why || text(b.querySelector(".dkp-val.why, .toolnote.why")) || text(b.querySelector(".dkp-val, .toolnote")),
             }));
             listRow(list, "Continue now").click();
             await until(slider, "the sleeping viewing crown");

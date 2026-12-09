@@ -124,15 +124,16 @@ export async function sessionPins(phoneOnly = false) {
         await settled();
         await until(() => order.join("\n") === cards(".dkbody .sc:not(.scpast)").join("\n"));
     };
-    // deskPinOf opens the SessionTools list of a desk card on right click and
-    // returns its pin row.
+    // deskPinOf opens the desktop session panel of a card on right click and
+    // returns its pin control matched by accessible name.
+    const btnName = (b) => b.getAttribute("aria-label") || text(b.querySelector(".toollabel")) || text(b);
     const deskPinOf = async (name) => {
         const card = deskRow(name);
         const r = card.getBoundingClientRect();
         card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 10 }));
-        await until(() => mount.querySelector(".ctxmenu .dkpanel .toolrow"));
-        return [...mount.querySelectorAll(".ctxmenu .dkpanel .toolrow")]
-            .find((b) => /^(Pin|Unpin) /.test(text(b.querySelector(".toollabel"))));
+        await until(() => mount.querySelector(".ctxmenu .dkpanel button"));
+        return [...mount.querySelectorAll(".ctxmenu .dkpanel button")]
+            .find((b) => /^(Pin|Unpin) /.test(btnName(b)));
     };
     const closeDeskMenu = async () => {
         if (mount.querySelector(".ctxmenu")) {
@@ -142,7 +143,7 @@ export async function sessionPins(phoneOnly = false) {
     };
     const deskPin = async (name, label) => {
         const pin = await deskPinOf(name);
-        if (!pin || pin.disabled || text(pin.querySelector(".toollabel")) !== label) {
+        if (!pin || pin.disabled || btnName(pin) !== label) {
             throw new Error(`no ${label} in the SessionTools list of ${name}`);
         }
         const before = sent.length;
@@ -154,9 +155,9 @@ export async function sessionPins(phoneOnly = false) {
     const pendingPin = async (name) => {
         const pin = await deskPinOf(name);
         const res = {
-            label: text(pin.querySelector(".toollabel")),
+            label: btnName(pin),
             off: pin.disabled,
-            note: text(pin.querySelector(".toolnote")),
+            note: pin.dataset.why || text(pin.querySelector(".dkp-val, .toolnote")),
         };
         await closeDeskMenu();
         return res;

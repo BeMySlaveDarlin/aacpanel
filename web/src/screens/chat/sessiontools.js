@@ -24,10 +24,8 @@ import { roleWhy } from "./role.js";
 import { PARENT_LABEL, PARENT_NOTE, parentWhy } from "./parent.js";
 import { moveSession, stops } from "./switch.js";
 import { openedBy, outsideNote } from "../sessions/kin.js";
-import { pinGroup } from "../sessions/controls.js";
-import { sessionPauseWhy } from "../sessions/pause.js";
-import { pinOf } from "../sessions/pin.js";
 import { windowOf } from "./window.js";
+import { DesktopSessionPanel } from "./sessiondesk.js";
 
 // MoreButton opens the tools of the session from the header on a phone.
 export function MoreButton({ onOpen }) {
@@ -53,12 +51,7 @@ export function SessionTools(props) {
         ? html`<${Sections} ...${props} />`
         : archive && html`<p class="cmdnote">The conversation is closed: it can be resumed from the history.</p>`;
     if (panel) {
-        return html`
-            <div class="cmdsheet tools dkpanel">
-                ${live && card && html`<${CardSection} live=${live} exec=${exec} snapshot=${snapshot} card=${card} onDone=${onDone} />`}
-                ${body}
-            </div>
-        `;
+        return html`<${DesktopSessionPanel} ...${props} />`;
     }
     return html`
         <div class="cmdsheet tools">
@@ -125,47 +118,6 @@ function Watch({ view, note, onPick }) {
                 ${one("term", "Terminal", Icon.terminal)}
             </span>
         </li>
-    `;
-}
-
-// CardSection holds the actions that belong to a session card or graph node
-// rather than an open conversation header: opening the conversation, jumping
-// to the project's terminal, pinning the group and pausing or continuing it.
-function CardSection({ live, exec, snapshot, card, onDone }) {
-    const run = useAction();
-    const asleep = live.sleeping ? "sleeping" : "";
-    const sessions = (snapshot && snapshot.sessions) || [live];
-    const pin = !live.outside ? pinOf(live, sessions, card.wait) : null;
-    const pinOff = pin ? (asleep || pin.why || (knows(exec, "session.pin") ? "" : whyNot(exec, "session.pin"))) : "";
-    const project = live.project && live.project.id ? live.project : null;
-    const pauseWhy = !live.outside ? sessionPauseWhy(live, project, exec) : "";
-    return html`
-        <section class="toolsec">
-            <ul class="mcplist toollist">
-                ${card.onOpen && html`
-                    <${ToolRow} icon=${Icon.feed} label="Open" note="open the conversation"
-                                onPress=${() => { onDone(); card.onOpen(); }} />
-                `}
-                ${!live.outside && card.onTerm && html`
-                    <${ToolRow} icon=${Icon.prompt} label="Terminal of the project"
-                                note="the one typed into last, or a new one"
-                                off=${asleep || whyNot(exec, "term.start")}
-                                onPress=${() => { onDone(); card.onTerm(); }} />
-                `}
-                ${pin && html`
-                    <${ToolRow} icon=${Icon.thumbtack} label=${pin.label} note=${pin.tip}
-                                off=${pinOff}
-                                onPress=${() => { onDone(); pinGroup(run, pin); }} />
-                `}
-                ${!live.outside && card.onPause && html`
-                    <${ToolRow} icon=${live.pauseAlarm ? Icon.play : Icon.pause}
-                                label=${live.pauseAlarm ? "Continue now" : "Pause…"}
-                                note=${live.pauseAlarm ? "before its pause ends" : "pick its end on the dial, then confirm below"}
-                                off=${pauseWhy}
-                                onPress=${(event) => { card.onPause(event); onDone(); }} />
-                `}
-            </ul>
-        </section>
     `;
 }
 

@@ -65,6 +65,11 @@ const field = (key) => sheet().querySelector(`#session-${key}`);
 const save = () => sheet().querySelector(".btn.primary");
 const floor = Number(history.state?.depth) || 0;
 const closed = () => until(() => !document.querySelector(".sheet.on, .ctxmenu") && (Number(history.state?.depth) || 0) <= floor, "the closed layers");
+const menuItems = () => wide
+    ? [...document.querySelectorAll(".ctxmenu .dkpanel button")]
+    : [...document.querySelectorAll(".sheet.on .toollabel")];
+const menuName = (el) => (wide ? (el.getAttribute("aria-label") || text(el.querySelector(".toollabel")) || text(el)) : text(el));
+const menuButton = (el) => (wide ? el : el?.closest("button"));
 const open = async (label = "Session messages…") => {
     await closed();
     await until(() => document.querySelector(wide ? ".dkleft .sc" : ".pmore") && (wide || conversationReady), "the initialized session tools");
@@ -75,10 +80,9 @@ const open = async (label = "Session messages…") => {
     } else {
         document.querySelector(".pmore").click();
     }
-    const selector = wide ? ".ctxmenu .dkpanel .toollabel" : ".sheet.on .toollabel";
-    await until(() => [...document.querySelectorAll(selector)].some((el) => text(el) === label), "the message menu");
-    const labels = [...document.querySelectorAll(selector)].map(text);
-    [...document.querySelectorAll(selector)].find((el) => text(el) === label).closest("button").click();
+    await until(() => menuItems().some((el) => menuName(el) === label), "the message menu");
+    const labels = menuItems().map(menuName);
+    menuButton(menuItems().find((el) => menuName(el) === label)).click();
     await until(() => sheet() && (sheet().querySelector("textarea") || sheet().querySelector(".stpwarn")), "the messages sheet");
     return labels;
 };
@@ -158,9 +162,8 @@ window.done = (async () => {
             bubbles: true, cancelable: true, button: 2, clientX: 100, clientY: 80,
         }));
         else document.querySelector(".pmore").click();
-        const selector = wide ? ".ctxmenu .dkpanel .toollabel" : ".sheet.on .toollabel";
-        await until(() => [...document.querySelectorAll(selector)].some((el) => text(el) === "Role…"), "the role entry");
-        [...document.querySelectorAll(selector)].find((el) => text(el) === "Role…").closest("button").click();
+        await until(() => menuItems().some((el) => menuName(el) === "Role…"), "the role entry");
+        menuButton(menuItems().find((el) => menuName(el) === "Role…")).click();
         await until(() => document.querySelector('.sheet.on textarea[aria-label="the role of the session"]'), "the role sheet");
     };
     await roleOpen();
@@ -182,10 +185,9 @@ window.done = (async () => {
         bubbles: true, cancelable: true, button: 2, clientX: 100, clientY: 80,
     }));
     else document.querySelector(".pmore").click();
-    const selector = wide ? ".ctxmenu .dkpanel .toollabel" : ".sheet.on .toollabel";
-    await until(() => [...document.querySelectorAll(selector)].some((el) => text(el) === "Role…"), "the unavailable entries");
+    await until(() => menuItems().some((el) => menuName(el) === "Role…"), "the unavailable entries");
     out.codex.unavailable = [["Role…", "session.role"], ["Session messages…", "session.intent"]].every(([label, kind]) => {
-        const button = [...document.querySelectorAll(selector)].find((el) => text(el) === label)?.closest("button");
+        const button = menuButton(menuItems().find((el) => menuName(el) === label));
         const reason = text(button?.querySelector(".why"));
         return button && button.disabled && reason === whyNot(exec, kind);
     });

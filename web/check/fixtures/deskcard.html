@@ -368,9 +368,10 @@ window.done = (async () => {
     await until(() => menuOf(), "the SessionTools list of the desk card");
     await quiet();
     out.pie.desk = Boolean(menuOf()) && !document.querySelector(".pie");
-    out.pie.items = [...menuOf().querySelectorAll(".toolrow .toollabel")].map(text);
+    const btnName = (b) => b.getAttribute("aria-label") || text(b.querySelector(".toollabel")) || text(b);
+    out.pie.items = [...menuOf().querySelectorAll("button")].map(btnName);
     const sentBefore = sent.length;
-    [...menuOf().querySelectorAll(".toolrow")].find((b) => text(b.querySelector(".toollabel")) === "Restart the session").click();
+    [...menuOf().querySelectorAll("button")].find((b) => btnName(b) === "Restart the session").click();
     const gate = () => document.querySelector('.sheet.on[aria-label="action confirmation"]');
     await until(gate, "the confirmation of the restart");
     out.pie.gate = true;

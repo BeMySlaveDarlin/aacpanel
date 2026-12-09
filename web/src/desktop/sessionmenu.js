@@ -12,6 +12,7 @@ import { MenuItem, MenuList, useMenuDone, useMenuLayer, useMenuSheet } from "../
 import { isAgy, isCodex, shownName } from "../agent.js";
 import { AgySections } from "../screens/chat/agy.js";
 import { CodexSections } from "../screens/chat/codex.js";
+import { RenamePane } from "../screens/chat/codexthread.js";
 import { IntentSheet } from "../screens/chat/intent.js";
 import { LOOK_NAMES } from "../screens/chat/look.js";
 import { McpSheet } from "../screens/chat/mcp.js";
@@ -71,9 +72,9 @@ function SessionCardTools({ s, exec, snapshot, wait, onOpen, onTerm, profile, lo
         if (!sheet) return;
         switch (kind) {
         case "rename":
-            sheet(LOOK_NAMES.rename, (close) => html`
-                <${RenameSheet} name=${name} exec=${exec} onDone=${close} taken=${takenNames(snapshot)} />
-            `);
+            sheet(LOOK_NAMES.rename, (close) => (codex
+                ? html`<div class="cmdsheet"><${RenamePane} name=${name} live=${s} exec=${exec} onDone=${close} /></div>`
+                : html`<${RenameSheet} name=${name} exec=${exec} onDone=${close} taken=${takenNames(snapshot)} />`));
             break;
         case "role":
             sheet(LOOK_NAMES.role, (close) => html`
