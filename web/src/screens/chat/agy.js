@@ -17,7 +17,7 @@ import { Conversation } from "./conversation.js";
 import { useCatalog } from "./catalog.js";
 import { AgyCommandsPane, AgySheets, AgyStrip, useAgyCommands, useAgyPick } from "./agypick.js";
 import { LOOK_NAMES } from "./look.js";
-import { Work } from "./work.js";
+import { agyStopOptions, Work } from "./work.js";
 import { McpSheet } from "./mcp.js";
 import { RenameSheet, takenNames } from "./rename.js";
 import { RoleSheet } from "./role.js";
@@ -76,7 +76,10 @@ export function AgyChat(props) {
         askStream: onStream,
         work: ({ work, setLook }) => html`<${Work} work=${work} onOpen=${setLook} />`,
         sections: AgySections,
-        composer: () => ({ ids: onStream, commands: true, agy: true, busy: live.status === "busy" }),
+        // Keep Stop visible while Gemini waits on background work (as Claude does):
+        // session/cancel still stops those tasks, gated via stopOptions.
+        composer: ({ work }) => ({ ids: onStream, commands: true, agy: true, busy: live.status === "busy",
+            stopOptions: agyStopOptions(live, work) }),
         strip: ({ wide, setInsert }) => html`<${AgyStrip} wide=${wide} exec=${exec} now=${pick.now}
                                                           open=${open} onOpen=${setOpen} onCompact=${compact}
                                                           onCommand=${insertCommand(setInsert)}
@@ -186,7 +189,7 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides = {}, win =
             <ul class="mcplist toollist">
                 <${ToolRow} icon=${Icon.stopsquare} stop label="Stop the turn" off=${stopWhy}
                             note=${AGY_STOP}
-                            onPress=${() => { onDone(); run("session.stop", name, {}); }} />
+                            onPress=${() => { onDone(); run("session.stop", name, {}, agyStopOptions(live, work)); }} />
                 <${ToolRow} icon=${Icon.resume} label="Reset context" off=${resetWhy} note=${AGY_RESET}
                             onPress=${() => { onDone(); run("session.reset", name, {}); }} />
                 <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${AGY_RESTART}

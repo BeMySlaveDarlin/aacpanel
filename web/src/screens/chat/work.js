@@ -844,6 +844,51 @@ export function liveWork(work) {
     };
 }
 
+const STOP_ITEMS_MAX = 3;
+const STOP_LABEL_MAX = 72;
+
+function clipLabel(raw, fallback) {
+    const text = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!text) return fallback;
+    return text.length > STOP_LABEL_MAX ? `${text.slice(0, STOP_LABEL_MAX - 1).trimEnd()}…` : text;
+}
+
+// agyStopOptions returns gate options for stopping a Gemini session. Once
+// Gemini has finished its reply (turnOver) and only its background commands
+// or native subagents keep the turn open, stopping kills those tasks too, so
+// the press goes through the confirmation gate naming what will be stopped.
+export function agyStopOptions(live, work = null) {
+    if (!isAgy(live) || live.status !== "busy" || !live.turnOver) return {};
+    const names = [];
+    if (work) {
+        const { tasks, agents } = liveWork(work);
+        for (const t of tasks) {
+            if (!ALARMS.has(t.kind)) names.push(clipLabel(t.text, "background command"));
+        }
+        for (const a of agents) {
+            names.push(clipLabel(a.name || a.text, "subagent"));
+        }
+    }
+    if (names.length > 0) {
+        const shown = names.slice(0, STOP_ITEMS_MAX);
+        const rest = names.length - shown.length;
+        const stops = rest > 0 ? `${shown.join(", ")}, and ${rest} more` : shown.join(", ");
+        return { confirm: true, stops };
+    }
+    // When full work details are unavailable (for example on a session card
+    // or before /api/chat settles), fall back to the live snapshot counters so
+    // stopping a waiting Gemini session still confirms before ending background work.
+    if (!work && live.work) {
+        const commands = Math.max(0, (live.work.tasks || 0) - (live.work.wakes || 0));
+        const agents = live.work.agents || 0;
+        const parts = [];
+        if (commands > 0) parts.push(`${commands} ${plural(commands, "background command", "background commands")}`);
+        if (agents > 0) parts.push(`${agents} ${plural(agents, "subagent", "subagents")}`);
+        if (parts.length > 0) return { confirm: true, stops: parts.join(", ") };
+    }
+    return {};
+}
+
 export function hasWork(work, busy) {
     return Boolean(busy);
 }

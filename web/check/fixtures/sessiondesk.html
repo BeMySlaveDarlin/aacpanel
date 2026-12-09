@@ -266,9 +266,11 @@ window.done = (async () => {
     await until(() => app.querySelector(".sheet.on .rnname"), "codex rename pane");
     out.codexCardRename = app.querySelector(".sheet.on .rnname").value;
 
-    // 3. Gemini (agy): stream idle, stream busy, tmux idle.
+    // 3. Gemini (agy): stream idle, stream busy, turnOver with background work (gated Stop), tmux idle.
     out.agyIdle = await probeHeader({ live: baseAgy });
     out.agyBusy = await probeHeader({ live: { ...baseAgy, status: "busy" } });
+    await probeHeader({ live: { ...baseAgy, status: "busy", turnOver: true, work: { tasks: 2, agents: 1 } } });
+    out.agyTurnOverStop = await confirmAction(app, "Stop the turn");
     out.agyTmux = await probeHeader({ live: { ...baseAgy, session: "gem-tmux", transport: "tmux" } });
 
     // 4. Special states: closed (archive), bg, outside (claude/codex/agy), unknown exec.

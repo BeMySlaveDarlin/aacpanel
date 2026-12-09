@@ -130,7 +130,7 @@ export function GateHost({ children }) {
         // it is what goes, even if a snapshot changes the map under the sheet.
         const choices = choicesOf(id, target, params);
         return new Promise((resolve) => {
-            setPending({ id, target, params, step: 1, resolve, choices, picked: choices.map((c) => c.value),
+            setPending({ id, target, params, options, step: 1, resolve, choices, picked: choices.map((c) => c.value),
                          onSend: options.onSend });
         });
     }, [toast]);
@@ -213,7 +213,7 @@ export function GateHost({ children }) {
                         </div>
                     </div>
                     ${screen.preview ? html`<pre class="gtpreview">${screen.preview(pending.params)}</pre>` : html`<div class="warnline">
-                        ${typeof screen.effect === "function" ? screen.effect(pending.params, pending.target) : screen.effect}
+                        ${typeof screen.effect === "function" ? screen.effect(pending.params, pending.target, pending.options) : screen.effect}
                     </div>`}
                     ${rows.map(({ choice, at }) => html`
                         <${Choice} key=${at} choice=${choice} value=${pending.picked[at]} onPick=${(value) => pick(at, value)} />
