@@ -93,25 +93,23 @@
     color: var(--ink-faint);
 }
 .chatsub .sep { color: var(--sep-ink); margin: 0 .35rem; }
-/* Where the session works has a line of its own under how it stands: the line
-   of the agent, the model and the state has no room left for it on a phone. A
-   path too long for its line keeps its end, which names the project: the line
-   is laid out right to left around a path kept left to right. */
+/* Where the session works stays on a single line under how it stands, keeping
+   the same height as a bare path: the worktree badge and branch icon never
+   shrink while the path, worktree name and branch yield in that order with an
+   ellipsis. A path too long for its line keeps its end, which names the
+   project: the line is laid out right to left around a path kept left to
+   right. */
 .chatwhere {
     display: flex;
-    flex-direction: column;
-    gap: .14rem;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: .25rem;
     min-width: 0;
     line-height: 1.2;
     font-size: var(--t-xs);
     color: var(--ink-faint);
-}
-.chatgit {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: .12rem .45rem;
-    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
 }
 .wtchip {
     display: inline-flex;
@@ -173,6 +171,31 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+/* An inset hairline keeps the badge within the row's line height so a worktree
+   header never grows taller than a bare path. */
+.chatwhere .wtmark {
+    border: 0;
+    box-shadow: inset 0 0 0 var(--hair) var(--line);
+    line-height: 1.2;
+}
+/* Flex bases set the shrink order without adding empty space when text is
+   short: path yields first, worktree name before branch, and neither the badge
+   nor the branch icon shrinks. */
+.chatwhere .wtname {
+    flex: 1 1 4rem;
+    max-width: max-content;
+}
+.chatwhere .gitbranch {
+    flex: 0 1 auto;
+}
+.chatwhere .chatpath {
+    flex: 1 1 0;
+}
+.chatwhere .wtname + .gitbranch,
+.chatwhere .wtmark + .gitbranch,
+.chatwhere .gitbranch + .chatpath {
+    margin-left: .2rem;
 }
 .phead.talk .chatsub .sep { margin: 0; }
 

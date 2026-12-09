@@ -711,11 +711,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                     `}
                     <span class="talkword" data-tone=${yourMoves ? "waiting" : stand.tone}>${yourMoves ? "your move" : stand.word || (archive ? "peak" : "")}</span>
                 </div>
-                ${here && html`
-                    <div class="chatwhere">
-                        <${HeadWhere} live=${live} cwd=${here} />
-                    </div>
-                `}
+                ${here && html`<${HeadWhere} live=${live} cwd=${here} />`}
             </div>
         <//>
         `}

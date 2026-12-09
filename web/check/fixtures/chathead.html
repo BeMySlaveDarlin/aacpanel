@@ -278,18 +278,26 @@ async function worktreeHeader() {
     const exec = { available: true, kinds: [] };
     const at = new Date().toISOString();
     const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
-    const readHead = (row) => {
+    const readHead = () => {
+        const where = root.querySelector(".chatwhere");
         const mark = root.querySelector(".wtmark");
         const name = root.querySelector(".wtname");
         const branch = root.querySelector(".gitbranchname");
         const branchWrap = root.querySelector(".gitbranch");
+        const branchIcon = root.querySelector(".gitbranchico svg");
         const path = root.querySelector(".chatpath, .dkheadpath");
         return {
+            whereCount: root.querySelectorAll(".chatwhere").length,
+            whereParts: where ? Array.from(where.children, (el) => el.className) : [],
+            whereText: text(where),
+            whereTitle: where ? where.getAttribute("title") || "" : "",
+            whereWhiteSpace: where ? getComputedStyle(where).whiteSpace : "",
             mark: text(mark),
             markTitle: mark ? mark.getAttribute("title") || "" : "",
             name: text(name),
             nameTitle: name ? name.getAttribute("title") || "" : "",
             branch: text(branch),
+            branchIcon: Boolean(branchIcon),
             branchTitle: branchWrap ? branchWrap.getAttribute("title") || "" : "",
             path: text(path),
             pathTitle: path ? path.getAttribute("title") || "" : "",
@@ -301,7 +309,7 @@ async function worktreeHeader() {
         render(null, root);
         render(h(ToastHost, null, h(GateHost, null, html`<${Chat} name=${row.session} id=${row.sessionId} live=${row}
             exec=${exec} snapshot=${{ at: 1, sessions: [row] }} onBack=${() => {}} onUsage=${() => {}} />`)), root);
-        await until(() => root.querySelector(".chatpath, .dkheadpath") && root.querySelector(".chatfeed .msg, .chatfeed .mnote"));
+        await until(() => root.querySelector(".chatwhere, .dkheadpath") && root.querySelector(".chatfeed .msg, .chatfeed .mnote"));
         await quiet();
     };
     const wtFeed = [
