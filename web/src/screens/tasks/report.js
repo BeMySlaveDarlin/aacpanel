@@ -398,7 +398,7 @@ export function SummarySheet({ contour, name, contours = [], snapshot = null, in
                 loading: false,
                 running: false,
                 summary: result.data.summary,
-                stale: false,
+                stale: Boolean(result.data.stale),
                 lastVoicedAt: result.data.lastVoicedAt || state.lastVoicedAt,
                 stats: result.data.stats || state.stats,
                 error: "",

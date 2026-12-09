@@ -273,9 +273,37 @@ printf '{"items":[{"project":"shop","status":"done","text":"Verified stock.","re
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSuffix(string(rawArgs), "\n"), "\n")
-	for _, want := range []string{"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "read-only", "gpt-6-luna", "model_reasoning_effort=medium"} {
+	for _, want := range []string{
+		"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+		"--skip-git-repo-check", "read-only", "gpt-6-luna",
+		"model_reasoning_effort=medium", `web_search="disabled"`, `mcp_servers={}`, `approval_policy="on-request"`,
+	} {
 		if !slices.Contains(args, want) {
 			t.Errorf("codex args missing %q: %v", want, args)
+		}
+	}
+	hasPair := func(flag, val string) bool {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == flag && args[i+1] == val {
+				return true
+			}
+		}
+		return false
+	}
+	for _, feat := range []string{
+		"shell_tool", "unified_exec", "unified_exec_tty", "shell_snapshot",
+		"apps", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
+		"browser_annotation_api", "in_app_browser", "computer_use",
+		"code_mode_host", "hooks", "plugins", "remote_plugin",
+		"image_generation", "view_image", "sleep_tool", "goals",
+	} {
+		if !hasPair("--disable", feat) {
+			t.Errorf("codex args missing --disable %s: %v", feat, args)
+		}
+	}
+	for _, cfg := range []string{`web_search="disabled"`, `mcp_servers={}`, `approval_policy="on-request"`} {
+		if !hasPair("-c", cfg) {
+			t.Errorf("codex args missing -c %s: %v", cfg, args)
 		}
 	}
 	rawEnv, err := os.ReadFile(log + ".codex.env")
@@ -294,8 +322,23 @@ func TestTaskSummaryFakeAgyACPHelper(t *testing.T) {
 	}
 	recordPath := os.Getenv("AACP_FAKE_AGY_LOG")
 	var record []string
+	geminiDir := ""
 	for _, arg := range os.Args[1:] {
 		record = append(record, "ARG:"+arg)
+		if dir, ok := strings.CutPrefix(arg, "--gemini_dir="); ok {
+			geminiDir = dir
+		}
+	}
+	if geminiDir != "" {
+		for label, rel := range map[string]string{
+			"AGENT_MD":      filepath.Join("config", "agents", "summary.md"),
+			"SETTINGS_JSON": filepath.Join("antigravity-cli", "settings.json"),
+			"HOOKS_JSON":    filepath.Join("config", "hooks.json"),
+		} {
+			if raw, err := os.ReadFile(filepath.Join(geminiDir, rel)); err == nil {
+				record = append(record, label+":"+strings.ReplaceAll(string(raw), "\n", " "))
+			}
+		}
 	}
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 0, 64<<10), 2<<20)
@@ -391,7 +434,15 @@ func TestTaskSummaryRunsAgyACPWithModelEffortAndRejectsTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	trace := string(raw)
-	for _, want := range []string{"ARG:acp", `"configId":"mode"`, `"value":"plan"`, `"configId":"model"`, `"value":"gemini-4-neon"`, `"configId":"thought_level"`, `"value":"medium"`, `PERM_REPLY:`, `"optionId":"deny"`, "session/close:"} {
+	for _, want := range []string{
+		"ARG:acp", "ARG:--agent", "ARG:summary", "ARG:--include-default-customizations=false",
+		`AGENT_MD:`, `tools: []`, `excludeDefaultComponents: true`, `inheritCustomizations: false`, `inheritMcp: false`,
+		`SETTINGS_JSON:`, `"read_file(*)"`, `"read_file(/)"`, `"write_file(*)"`, `"command(*)"`, `"mcp(*)"`, `"read_url(*)"`, `"execute_url(*)"`,
+		`HOOKS_JSON:`, `"PreToolUse"`, `"matcher": "*"`, `\"decision\":\"deny\"`,
+		`"disableBuiltInTools":true`,
+		`"configId":"mode"`, `"value":"plan"`, `"configId":"model"`, `"value":"gemini-4-neon"`, `"configId":"thought_level"`, `"value":"medium"`,
+		`PERM_REPLY:`, `"optionId":"deny"`, "session/close:",
+	} {
 		if !strings.Contains(trace, want) {
 			t.Errorf("agy ACP trace missing %q:\n%s", want, trace)
 		}

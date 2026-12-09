@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -164,15 +165,6 @@ func (s *Server) apiTaskSummary(w http.ResponseWriter, r *http.Request) {
 		writeStatusJSON(w, status, map[string]any{"error": result.Error})
 		return
 	}
-	current, err := s.db.TaskSummarySource(save, q)
-	if err != nil {
-		profilesError(w, err)
-		return
-	}
-	if current.Fingerprint != source.Fingerprint {
-		http.Error(w, "activity changed while summarizing; summarize the updated period again", http.StatusConflict)
-		return
-	}
 	usedAgent := summary.Agent
 	if usedAgent == "" {
 		usedAgent = opts.Agent
@@ -182,17 +174,29 @@ func (s *Server) apiTaskSummary(w http.ResponseWriter, r *http.Request) {
 		usedEffort = opts.Effort
 	}
 	rendered := renderSummaryText(source.Contour, items)
+	// Always save what the model produced against the exact input snapshot
+	// (source.Fingerprint, MaxEventID and per-task through_event_id). If new
+	// events arrived while the model ran, keep the paid summary and mark the
+	// response stale so those later events roll into the next summary.
 	saved, err := s.db.SaveTaskSummary(save, q.ContourID, source, usedAgent, summary.Model, usedEffort, rendered, items)
 	if err != nil {
 		profilesError(w, err)
 		return
 	}
+	stale := false
+	stats := source.Stats
+	lastVoiced := source.Period.LastVoicedAt
+	if current, cerr := s.db.TaskSummarySource(save, q); cerr == nil {
+		stale = current.Fingerprint != source.Fingerprint
+		stats = current.Stats
+		lastVoiced = current.Period.LastVoicedAt
+	}
 	writeJSON(w, summaryResponse{
 		Summary:      &saved,
-		Stale:        false,
-		LastVoicedAt: source.Period.LastVoicedAt,
+		Stale:        stale,
+		LastVoicedAt: lastVoiced,
 		Period:       source.Period,
-		Stats:        source.Stats,
+		Stats:        stats,
 	})
 }
 
@@ -234,7 +238,7 @@ func (s *Server) apiTaskSummaryAllVoiced(w http.ResponseWriter, r *http.Request)
 	}{}
 	if r.Body != nil {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-		if err := dec.Decode(&body); err != nil && !errors.Is(err, context.Canceled) && err.Error() != "EOF" {
+		if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 			http.Error(w, "the voiced state was not parsed: "+err.Error(), http.StatusBadRequest)
 			return
 		}

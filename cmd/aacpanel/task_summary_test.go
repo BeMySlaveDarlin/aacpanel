@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -308,6 +309,123 @@ func TestTaskSummaryRejectsInvalidOrArtifactOnlyModelReplyPG(t *testing.T) {
 				t.Fatalf("%s: got %d %s, want 502", name, w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestTaskSummaryKeepsPaidSummaryWhenEventsArriveDuringRunPG(t *testing.T) {
+	srv, root := profilesServer(t)
+	project := fillMap(t, srv, root)
+	profiles, err := srv.db.Profiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	contour := profiles[0].ID
+	if _, err := srv.db.SwitchTaskWriter(t.Context(), project, filepath.Join(root, "aacpanel"), taskreg.Snapshot{}); err != nil {
+		t.Fatal(err)
+	}
+	author := taskreg.Actor{Conversation: "conv-concurrent", Name: "worker"}
+	t1Title := "SER-501: initial billing fix"
+	task1, err := srv.db.WriteTask(t.Context(), project, 0, author, taskreg.Edit{Title: &t1Title})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, _ := json.Marshal(map[string]any{"at": time.Now().Unix(), "host": map[string]any{"agents": []string{"claude"}}})
+	srv.host = host.NewReader(snapshotWith(t, string(live)))
+
+	// Fake executor writes a brand-new task event while the model is "running",
+	// simulating live contour activity during a 1-2 minute summary turn.
+	sock := socketPath(t, "summary-concurrent.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	var concurrentErr error
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var req action.Request
+		if err := json.NewDecoder(conn).Decode(&req); err != nil {
+			return
+		}
+		t2Title := "SER-502: arrived mid-summary"
+		_, concurrentErr = srv.db.WriteTask(t.Context(), project, 0, author, taskreg.Edit{Title: &t2Title})
+		replyJSON := `{"items":[{"project":"aacpanel","status":"in_progress","text":"Initial billing fix for SER-501 is in progress.","refs":["t1"]}]}`
+		detail, _ := json.Marshal(map[string]any{"text": replyJSON, "agent": "claude", "model": "sonnet"})
+		_ = json.NewEncoder(conn).Encode(action.Response{ID: req.ID, OK: true, Detail: string(detail)})
+	}()
+	srv.exec = action.NewClient(sock, 5*time.Second)
+
+	mux := srv.routes(srv.localGate())
+
+	from := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	until := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	postBody, _ := json.Marshal(map[string]any{
+		"contour": contour, "mode": "range", "from": from, "until": until,
+		"agent": "claude", "model": "sonnet",
+	})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/tasks/summary", strings.NewReader(string(postBody))))
+	if concurrentErr != nil {
+		t.Fatalf("writing concurrent event failed: %v", concurrentErr)
+	}
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST summary during concurrent event = %d %s, want 200 (must not discard paid summary)", w.Code, w.Body.String())
+	}
+	var postRes summaryResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &postRes); err != nil {
+		t.Fatalf("decode POST response: %v", err)
+	}
+	if postRes.Summary == nil || len(postRes.Summary.Items) != 1 || !postRes.Stale {
+		t.Fatalf("POST response must return saved summary marked stale: %+v", postRes)
+	}
+	if postRes.Stats.UnvoicedEvents != 2 || postRes.Stats.UnvoicedTasks != 2 {
+		t.Fatalf("POST stats did not include concurrent event: %+v", postRes.Stats)
+	}
+
+	// GET returns the saved summary marked stale because the new event changed the fingerprint.
+	q := url.Values{"contour": {strconv.Itoa(contour)}, "mode": {"range"}, "from": {from}, "until": {until}}
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/tasks/summary?"+q.Encode(), nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET after concurrent event = %d %s", w.Code, w.Body.String())
+	}
+	var getRes summaryResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &getRes); err != nil {
+		t.Fatal(err)
+	}
+	if getRes.Summary == nil || getRes.Summary.ID != postRes.Summary.ID || !getRes.Stale {
+		t.Fatalf("GET did not preserve saved summary as stale: %+v", getRes)
+	}
+
+	// Mark all voiced with an empty POST body (verifies io.EOF handling in apiTaskSummaryAllVoiced).
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("POST", fmt.Sprintf("/api/tasks/summary/%d/voiced", postRes.Summary.ID), nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST mark all voiced with empty body = %d %s", w.Code, w.Body.String())
+	}
+
+	// Next TaskSummarySource skips task1 (voiced) and STILL includes the concurrent task2!
+	fromT, _ := time.Parse(time.RFC3339, from)
+	untilT, _ := time.Parse(time.RFC3339, until)
+	nextSrc, err := srv.db.TaskSummarySource(t.Context(), store.TaskSummaryQuery{
+		ContourID: contour, Mode: store.SummaryPeriodRange,
+		Windows: []store.TimeWindow{{From: fromT, Until: untilT}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nextSrc.Stats.AlreadyVoicedTasks != 1 || nextSrc.Stats.UnvoicedTasks != 1 || nextSrc.Stats.UnvoicedEvents != 1 {
+		t.Fatalf("next summary source stats after voicing = %+v, want 1 voiced + 1 unvoiced concurrent task", nextSrc.Stats)
+	}
+	if len(nextSrc.Projects) != 1 || len(nextSrc.Projects[0].Tasks) != 1 || !strings.Contains(nextSrc.Projects[0].Tasks[0].Title, "SER-502") {
+		t.Fatalf("next summary source did not carry concurrent task SER-502: %+v", nextSrc.Projects)
+	}
+	if nextSrc.TaskRefs[nextSrc.Projects[0].Tasks[0].Ref].Number == task1.Number {
+		t.Fatalf("voiced task1 leaked into next summary input")
 	}
 }
 

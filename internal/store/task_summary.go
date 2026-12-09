@@ -850,35 +850,22 @@ func itoa(n int) string {
 	return string(buf[i:])
 }
 
-// LatestTaskSummary returns the cached or in-progress summary for a contour and
-// period. An unvoiced summary is invalidated when new activity arrives; a
-// summary with voiced items stays visible across reloads so checkmarks are
-// never lost, with stale=true when newer unvoiced activity exists.
+// LatestTaskSummary returns the latest saved summary for a contour and period.
+// Paid summaries stay visible across reloads even when newer activity arrives,
+// with stale=true so the caller can read or mark items voiced and regenerate
+// when ready. Only since_last starts fresh once every item of the previous
+// stand-up has been voiced and newer activity exists.
 func (s *Store) LatestTaskSummary(ctx context.Context, contourID int, period ResolvedSummaryPeriod, fingerprint string, maxEventID int64) (out *TaskSummary, stale bool, err error) {
 	defer func() { err = Unavailable(err) }()
 	pool, err := s.Pool()
 	if err != nil {
 		return nil, false, err
 	}
-	// Exact cache hit first: same contour, period and unvoiced event set.
-	var id int64
-	err = pool.QueryRow(ctx, `SELECT id FROM task_summaries
-		WHERE contour_id = $1 AND period_key = $2 AND fingerprint = $3
-		ORDER BY created_at DESC, id DESC LIMIT 1`, contourID, period.Key, fingerprint).Scan(&id)
-	if err == nil {
-		row, loadErr := s.loadTaskSummary(ctx, id)
-		return row, false, loadErr
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, err
-	}
-
-	// Otherwise look at the newest summary for this period key: keep it visible
-	// while its voiced marks matter, instead of dropping the screen on reload.
-	var storedMax int64
-	err = pool.QueryRow(ctx, `SELECT id, max_event_id FROM task_summaries
+	var id, storedMax int64
+	var storedFP string
+	err = pool.QueryRow(ctx, `SELECT id, max_event_id, fingerprint FROM task_summaries
 		WHERE contour_id = $1 AND period_key = $2
-		ORDER BY created_at DESC, id DESC LIMIT 1`, contourID, period.Key).Scan(&id, &storedMax)
+		ORDER BY created_at DESC, id DESC LIMIT 1`, contourID, period.Key).Scan(&id, &storedMax, &storedFP)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -888,6 +875,9 @@ func (s *Store) LatestTaskSummary(ctx context.Context, contourID int, period Res
 	row, err := s.loadTaskSummary(ctx, id)
 	if err != nil || row == nil {
 		return nil, false, err
+	}
+	if storedFP == fingerprint {
+		return row, false, nil
 	}
 	voicedCount := 0
 	for _, item := range row.Items {
@@ -902,12 +892,9 @@ func (s *Store) LatestTaskSummary(ctx context.Context, contourID int, period Res
 		if len(row.Items) > 0 && voicedCount == len(row.Items) && hasNew {
 			return nil, false, nil
 		}
-		return row, hasNew, nil
 	}
-	if voicedCount == 0 {
-		return nil, false, nil
-	}
-	return row, hasNew, nil
+	isStale := hasNew || (voicedCount == 0 && maxEventID > 0)
+	return row, isStale, nil
 }
 
 func (s *Store) loadTaskSummary(ctx context.Context, summaryID int64) (*TaskSummary, error) {

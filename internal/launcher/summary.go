@@ -46,8 +46,20 @@ type Summary struct {
 }
 
 // Summarize runs a one-off non-persistent summary turn on the requested agent
-// (Claude, Codex, or Gemini via agy ACP) with no tools enabled and no saved
-// conversation for the collector to mistake for a person's session.
+// (Claude, Codex, or Gemini via agy ACP) with no saved conversation for the
+// collector to mistake for a person's session.
+//
+// Tool access is restricted per agent:
+//   - Claude: --tools "", empty --strict-mcp-config, --disable-slash-commands,
+//     disableAllHooks, --max-turns 1, --no-chrome.
+//   - Codex: --disable for shell, exec, apps, browser, computer-use, code-mode
+//     host, hooks, plugins, image, sleep and goals features; web_search=disabled;
+//     mcp_servers={}; --ignore-user-config --ignore-rules --sandbox read-only.
+//   - Gemini (agy ACP): custom agent config/agents/summary.md with tools: [] and
+//     excludeDefaultComponents: true (--agent summary --include-default-customizations=false),
+//     ACP _meta.disableBuiltInTools: true, deny-all settings.json permissions and
+//     PreToolUse hook in the temporary --gemini_dir, plan mode, empty mcpServers,
+//     and rejection of every session/request_permission callback.
 func Summarize(ctx context.Context, spec SummarySpec) (Summary, error) {
 	if !strings.HasPrefix(spec.Dir, "/") || strings.TrimSpace(spec.Prompt) == "" {
 		return Summary{}, fmt.Errorf("a summary needs an absolute project directory and a prompt")
@@ -127,6 +139,31 @@ func summarizeClaude(ctx context.Context, spec SummarySpec) (Summary, error) {
 	return Summary{Text: text, Agent: schema.AgentClaude, Model: spec.Model, Effort: spec.Effort}, nil
 }
 
+// codexSummaryDisabledFeatures lists every stable tool-exposing feature flag
+// enabled by default in codex-cli 0.174.0 so a prompt injection in task text
+// cannot run shell commands, read host files, browse or invoke plugins/hooks.
+var codexSummaryDisabledFeatures = []string{
+	"shell_tool",
+	"unified_exec",
+	"unified_exec_tty",
+	"shell_snapshot",
+	"apps",
+	"browser_use",
+	"browser_use_external",
+	"browser_use_full_cdp_access",
+	"browser_annotation_api",
+	"in_app_browser",
+	"computer_use",
+	"code_mode_host",
+	"hooks",
+	"plugins",
+	"remote_plugin",
+	"image_generation",
+	"view_image",
+	"sleep_tool",
+	"goals",
+}
+
 func summarizeCodex(ctx context.Context, spec SummarySpec) (Summary, error) {
 	if spec.CodexBin == "" || !filepath.IsAbs(spec.CodexHome) {
 		return Summary{}, fmt.Errorf("a codex summary needs the codex binary and an absolute codex home")
@@ -147,7 +184,13 @@ func summarizeCodex(ctx context.Context, spec SummarySpec) (Summary, error) {
 	args := []string{
 		"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
 		"--skip-git-repo-check", "--sandbox", "read-only", "--color", "never",
+		"-c", `web_search="disabled"`,
+		"-c", `mcp_servers={}`,
+		"-c", `approval_policy="on-request"`,
 		"-C", tmpDir, "-o", outPath,
+	}
+	for _, feat := range codexSummaryDisabledFeatures {
+		args = append(args, "--disable", feat)
 	}
 	if spec.Model != "" {
 		args = append(args, "-m", spec.Model)
@@ -191,6 +234,72 @@ func summarizeCodex(ctx context.Context, spec SummarySpec) (Summary, error) {
 	return Summary{Text: text, Agent: schema.AgentCodex, Model: model, Effort: spec.Effort}, nil
 }
 
+const agySummaryAgentName = "summary"
+
+const agySummaryAgentMD = `---
+name: summary
+description: Stand-up summary writer with no tools
+tools: []
+excludeDefaultComponents: true
+mainAgent: true
+inheritCustomizations: false
+inheritMcp: false
+---
+# System Prompt
+
+` + summarySystemPrompt + "\n"
+
+const agySummarySettingsJSON = `{
+  "permissions": {
+    "allow": [],
+    "deny": [
+      "read_file(*)",
+      "read_file(/)",
+      "write_file(*)",
+      "write_file(/)",
+      "command(*)",
+      "mcp(*)",
+      "read_url(*)",
+      "execute_url(*)"
+    ]
+  }
+}
+`
+
+const agySummaryHooksJSON = `{
+  "summary-no-tools": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "printf '{\"decision\":\"deny\",\"reason\":\"Tools are disabled for summaries.\"}'"
+          }
+        ]
+      }
+    ]
+  }
+}
+`
+
+func prepareAgySummaryHome(homeDir string) error {
+	agentDir := filepath.Join(homeDir, "config", "agents")
+	settingsDir := filepath.Join(homeDir, "antigravity-cli")
+	for _, dir := range []string{agentDir, settingsDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, agySummaryAgentName+".md"), []byte(agySummaryAgentMD), 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(homeDir, "config", "hooks.json"), []byte(agySummaryHooksJSON), 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(settingsDir, "settings.json"), []byte(agySummarySettingsJSON), 0o600)
+}
+
 func summarizeAgy(ctx context.Context, spec SummarySpec) (Summary, error) {
 	program, err := agyBin(spec.AgyBin)
 	if err != nil {
@@ -203,8 +312,8 @@ func summarizeAgy(ctx context.Context, spec SummarySpec) (Summary, error) {
 	defer os.RemoveAll(tmpDir)
 	homeDir := filepath.Join(tmpDir, "home")
 	workDir := filepath.Join(tmpDir, "work")
-	if err := os.MkdirAll(homeDir, 0o700); err != nil {
-		return Summary{}, err
+	if err := prepareAgySummaryHome(homeDir); err != nil {
+		return Summary{}, fmt.Errorf("could not configure temporary agy summary home: %w", err)
 	}
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return Summary{}, err
@@ -212,7 +321,8 @@ func summarizeAgy(ctx context.Context, spec SummarySpec) (Summary, error) {
 
 	ctx, cancel := context.WithTimeout(ctx, SummaryTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, AgyArgs(homeDir)...)
+	args := append(AgyArgs(homeDir), "--agent", agySummaryAgentName, "--include-default-customizations=false")
+	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = workDir
 	cmd.Env = agyEnv(os.Environ(), hostcfg.Load().Display)
 	stdin, err := cmd.StdinPipe()
@@ -294,7 +404,7 @@ func summarizeAgy(ctx context.Context, spec SummarySpec) (Summary, error) {
 		}
 		return Summary{}, fmt.Errorf("agy acp initialize failed: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	sess, err := client.NewSession(ctx, workDir, nil)
+	sess, err := client.NewSessionWithMeta(ctx, workDir, nil, map[string]any{"disableBuiltInTools": true})
 	if err != nil {
 		return Summary{}, fmt.Errorf("agy acp session/new failed: %w", err)
 	}
