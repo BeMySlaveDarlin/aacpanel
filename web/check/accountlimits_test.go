@@ -56,6 +56,7 @@ type accountLimitsShot struct {
 		Opened  string
 		Panel   bool
 	}
+	ChipFirst, ChipSwitch, ChipAway              chipPress
 	Labels, LabelsBare, Labels0                  []sessionLabel
 	Personal1, PersonalBare, EvirmaBare, Evirma0 string
 }
@@ -167,13 +168,21 @@ func TestTheAccountColumnsOfAContour(t *testing.T) {
 	checkNoLabels(t, "on layout 0", got.Labels0, got.LabelsBare)
 }
 
+// chipPress is what a press on a chip of the status line left open: the
+// bubble it names, the card of the accounts and whether their page is open.
+type chipPress struct {
+	Bubble, Card string
+	Page         bool
+}
+
 // The status line of a desk: there with no alert, it names the contour of the
 // column and has, in the chips the contours have, a chip for every window of
 // every account — its share and the time to its reset, the mark where the
-// agent has several — and a chip opens the Accounts page focused on
-// its account's card, switching an open page to another chip, reopening after
-// closing, and returning to the previous section on Back. A contour with no
-// accounts, and a root not laid out for accounts, keep the line as it was.
+// agent has several. A chip opens the bubble of its account and nothing else;
+// the bubble opens the Accounts page focused on its account's card, switching
+// an open page to another account, reopening after closing, and returning to
+// the previous section on Back. A contour with no accounts, and a root not
+// laid out for accounts, keep the line as it was.
 func TestTheAccountChipsOfTheStatusLine(t *testing.T) {
 	var got accountLimitsShot
 	runWideFixture(t, "accountlimits.html", &got)
@@ -198,6 +207,19 @@ func TestTheAccountChipsOfTheStatusLine(t *testing.T) {
 	checkOneBuild(t, got.Build, got.BuildContour)
 	checkSessionLabels(t, got.Labels)
 
+	for _, c := range []struct {
+		what string
+		got  chipPress
+		want chipPress
+	}{
+		{"on the sessions", got.ChipFirst, chipPress{Bubble: "Claude · evirma-2"}},
+		{"over the open card of evirma-2", got.ChipSwitch, chipPress{Bubble: "Claude · evirma-1", Card: "Claude · evirma-2", Page: true}},
+		{"from the containers", got.ChipAway, chipPress{Bubble: "Codex · evirma"}},
+	} {
+		if c.got != c.want {
+			t.Errorf("a chip pressed %s left %+v open, want only the bubble of its account: %+v", c.what, c.got, c.want)
+		}
+	}
 	if !slices.Equal(got.ChipSection, []string{"Accounts"}) || got.ChipPanel ||
 		got.ChipOpened != "Claude · evirma-2" || got.ChipSwitched != "Claude · evirma-1" || got.ChipReopened != "Claude · evirma-1" {
 		t.Errorf("the chips opened section %v (panel %v): evirma-2 -> %q, evirma-1 -> %q, reopen -> %q",

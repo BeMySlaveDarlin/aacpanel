@@ -301,8 +301,8 @@ function LimitColumn({ group, full, data, clock, mark = "", account = null, limi
     </span>`;
 }
 
-// A chip of an account opens the account where onAccount is given, its
-// bubble otherwise.
+// A chip opens its bubble, as a column does; the bubble of an account leads
+// on to its card in the page of the accounts.
 function LimitWindow({ group, full, data, mark = "", account = null, limits = null, live = [], opened, onToggle, onClose, onAccount }) {
     const { whole } = limitShares(data);
     const pct = Math.min(100, Math.max(0, Number(data.pct) || 0));
@@ -311,7 +311,7 @@ function LimitWindow({ group, full, data, mark = "", account = null, limits = nu
         <button class=${`limit-reading limit-chip ${windowTone(data)}`}
                     data-agent=${group.agent} type="button" aria-label=${label} title=${label} style=${`--share:${pct}`}
                     aria-expanded=${Boolean(opened)} aria-haspopup="dialog"
-                    onClick=${account && onAccount ? () => onAccount(account.id) : onToggle}>
+                    onClick=${onToggle}>
             ${mark && html`<span class="limit-window">${mark}</span>`}
             <span class="limit-percent">${whole}<small>%</small></span>
             <span class="limit-window limit-left">${ringLeft(data.resetsAt)}</span>
