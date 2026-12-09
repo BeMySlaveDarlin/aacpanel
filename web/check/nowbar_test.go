@@ -290,10 +290,14 @@ func TestTheBarOfATurnThatEndedSaysTheAgentsAtWork(t *testing.T) {
 		WaitButton   bool      `json:"waitIsButton"`
 		Wait         waitShape `json:"wait"`
 		FlowsTop     string    `json:"flowsTop"`
+		CommandsTop  string    `json:"commandsTop"`
+		CommandsAll  string    `json:"commandsAll"`
+		Commands     waitShape `json:"commands"`
 		Opened       []string  `json:"opened"`
 		None         string    `json:"none"`
 		GoingTop     string    `json:"goingTop"`
 		HeadOver     string    `json:"headOver"`
+		HeadCommands string    `json:"headCommands"`
 		HeadBusy     string    `json:"headBusy"`
 		HeadWaiting  string    `json:"headWaiting"`
 		ClaimWait    string    `json:"claimWait"`
@@ -338,8 +342,20 @@ func TestTheBarOfATurnThatEndedSaysTheAgentsAtWork(t *testing.T) {
 	if !strings.Contains(got.FlowsTop, "1 workflow running") {
 		t.Errorf("with no agent at work and a workflow running the bar says %q", got.FlowsTop)
 	}
-	if strings.Join(got.Opened, ",") != "agents,workflows" {
-		t.Errorf("a tap on the bar opened %v, expected the agents, then the workflows", got.Opened)
+	if !strings.Contains(got.CommandsTop, "1 command running") || !strings.Contains(got.CommandsTop, "2:3") {
+		t.Errorf("with a background command running the bar says %q, want 1 command running and ~2:30", got.CommandsTop)
+	}
+	if got.Commands.Words != "1 command running" || !stopwatch.MatchString(got.Commands.Clock) ||
+		strings.Join(got.Commands.Order, " ") != "nowdot nowkind nowstate nowel" {
+		t.Errorf("commands bar shape reads %+v", got.Commands)
+	}
+	for _, stale := range []string{"thinking", "TaskStop"} {
+		if strings.Contains(got.CommandsAll, stale) {
+			t.Errorf("commands wait bar still shows %q: %q", stale, got.CommandsAll)
+		}
+	}
+	if strings.Join(got.Opened, ",") != "agents,workflows,tasks" {
+		t.Errorf("a tap on the bar opened %v, expected agents, workflows, then tasks", got.Opened)
 	}
 	if got.None != "" {
 		t.Errorf("with nothing at work that the panel sees, the bar still stands: %s", got.None)
@@ -348,9 +364,9 @@ func TestTheBarOfATurnThatEndedSaysTheAgentsAtWork(t *testing.T) {
 		t.Errorf("a turn going on no longer says it is thinking: %q", got.GoingTop)
 	}
 	// The header says the state in the words of the session's card.
-	if got.HeadOver != "agents running" || got.HeadBusy != "working" || got.HeadWaiting != "allow" {
-		t.Errorf("the header says %q past the end of the turn, %q in it, %q with a dialog open",
-			got.HeadOver, got.HeadBusy, got.HeadWaiting)
+	if got.HeadOver != "agents running" || got.HeadCommands != "commands running" || got.HeadBusy != "working" || got.HeadWaiting != "allow" {
+		t.Errorf("the header says %q past the end of the turn, %q with a command running, %q in it, %q with a dialog open",
+			got.HeadOver, got.HeadCommands, got.HeadBusy, got.HeadWaiting)
 	}
 }
 

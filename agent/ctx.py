@@ -1304,6 +1304,12 @@ def _with_agy_work(row, path, born, waits=None):
         if wakes:
             work["wakes"] = wakes
         row["work"] = work
+    # agy keeps the ACP turn open while its own background commands or native
+    # subagents run, long after the model's final reply. Mark the turn over
+    # once the latest transcript step is a reply with no tool calls and live
+    # agy work (not just alarms or panel observers) is what holds it busy.
+    if row.get("status") == "busy" and (busy or {}).get("replied") and (tasks - wakes > 0 or agents > 0):
+        row["turnOver"] = True
     return row
 
 

@@ -807,20 +807,26 @@ export function contextSay(agent) {
 }
 
 // waitedOn is what a session waits on once its own turn is over: the agents
-// still at work or, with none, the workflow runs, and since when the first of
-// them has been at it. Null when nothing the panel sees is at work.
+// still at work, or with none the workflow runs, or with none the background
+// commands running (alarms excluded), and since when the first of them has
+// been at it. Null when nothing the panel sees is at work.
 export function waitedOn(work) {
-    const { agents, flows } = liveWork(work);
-    const list = agents.length > 0 ? agents : flows;
+    const { tasks, agents, flows } = liveWork(work);
+    const commands = tasks.filter((t) => !ALARMS.has(t.kind));
+    const kind = agents.length > 0 ? "agents" : flows.length > 0 ? "workflows" : commands.length > 0 ? "tasks" : "";
+    if (!kind) return null;
+    const list = kind === "agents" ? agents : kind === "workflows" ? flows : commands;
     const n = list.length;
-    if (n === 0) return null;
     const starts = list.map((one) => Date.parse(one.at || "")).filter(Number.isFinite);
+    const word = kind === "agents"
+        ? `${n} ${plural(n, "agent", "agents")} working`
+        : kind === "workflows"
+        ? `${n} ${plural(n, "workflow", "workflows")} running`
+        : `${n} ${plural(n, "command", "commands")} running`;
     return {
-        kind: agents.length > 0 ? "agents" : "workflows",
+        kind,
         count: n,
-        word: agents.length > 0
-            ? `${n} ${plural(n, "agent", "agents")} working`
-            : `${n} ${plural(n, "workflow", "workflows")} running`,
+        word,
         since: starts.length > 0 ? Math.min(...starts) : NaN,
     };
 }

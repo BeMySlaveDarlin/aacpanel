@@ -177,11 +177,12 @@ export function NowBar({ now, onCalls, onCall, to }) {
 export function WaitBar({ waits, onOpen }) {
     useTick();
     const took = Number.isFinite(waits.since) ? clock((Date.now() - waits.since) / 1000) : "";
+    const icon = waits.kind === "agents" ? Icon.robot() : waits.kind === "workflows" ? Icon.flow() : Icon.terminal();
     return html`
         <button class="nowbar nowwait" type="button" onClick=${() => onOpen && onOpen({ kind: waits.kind })}>
             <span class="nowtop">
                 <span class="nowdot"></span>
-                <span class="nowkind">${waits.kind === "agents" ? Icon.robot() : Icon.flow()}</span>
+                <span class="nowkind">${icon}</span>
                 <b class="nowstate">${waits.word}</b>
                 ${took && html`<span class="nowel">${took}</span>`}
             </span>
