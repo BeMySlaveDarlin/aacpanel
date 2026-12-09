@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -12,6 +13,7 @@ import (
 
 	"aacpanel/internal/act"
 	"aacpanel/internal/action"
+	"aacpanel/internal/host"
 	"aacpanel/internal/notify"
 	personrequest "aacpanel/internal/request"
 	"aacpanel/internal/store"
@@ -36,7 +38,7 @@ func (s *Server) runChainCommand(w http.ResponseWriter, r *http.Request, kind ac
 		http.Error(w, "the executor is unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	reply, err := s.prepareActAnswer(r, target, params)
+	reply, err := s.prepareActAnswer(r, params)
 	if err != nil {
 		actError(w, err)
 		return
@@ -57,6 +59,10 @@ func (s *Server) runChainCommand(w http.ResponseWriter, r *http.Request, kind ac
 		}
 		if row.Notice != nil {
 			http.Error(w, "the preceding summary still waits for delivery", http.StatusConflict)
+			return
+		}
+		if _, ok := s.actLiveSession(reply.ctx, *row); !ok {
+			http.Error(w, "the chain's session is not live", http.StatusConflict)
 			return
 		}
 
@@ -149,8 +155,8 @@ func (s *Server) startChainStep(ctx context.Context, id string) error {
 	if out == nil || out.State != "pending" || out.Term == "" {
 		return nil
 	}
-	live, ok := s.host.LiveSessionOf(row.Conversation)
-	if !ok || live.Outside {
+	live, ok := s.actLiveSession(ctx, *row)
+	if !ok {
 		return errors.New("the chain's conversation has no live session")
 	}
 	_, err = s.chainExec(ctx, action.Request{ID: out.Term + "-start", Kind: action.TermStart, Target: out.Term, Place: live.CWD, TermCommand: row.Body.Chain[*row.Step-1].Command}, map[string]any{"act": row.ID, "step": *row.Step, "place": live.CWD})
@@ -223,6 +229,15 @@ func (s *Server) closeEndedChainTerms(ctx context.Context, row *act.Record) erro
 	return nil
 }
 
+func chainHasTerms(row *act.Record) bool {
+	for _, out := range row.Outputs {
+		if out != nil && out.Term != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) answerChain(w http.ResponseWriter, r *http.Request, reply *actReply, params map[string]any) {
 	row := &reply.lease.Record
 	step := chainStep(params)
@@ -239,13 +254,22 @@ func (s *Server) answerChain(w http.ResponseWriter, r *http.Request, reply *actR
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if row.Notice != nil {
+	_, hasLive := s.actLiveSession(reply.ctx, *row)
+	if row.Notice != nil && hasLive {
 		http.Error(w, "the preceding summary still waits for delivery", http.StatusConflict)
 		return
 	}
-	row.Advance(map[string]string{"done": "done", "cant": "cant"}[reply.answer], strings.TrimSpace(reply.note), time.Now().UTC())
+	note := strings.TrimSpace(reply.note)
+	row.Advance(map[string]string{"done": "done", "cant": "cant"}[reply.answer], note, time.Now().UTC())
 	row.AnsweredBy = "person"
-	s.chainAdvanced(reply.lease)
+	if hasLive {
+		s.chainAdvanced(reply.ctx, reply.lease)
+	} else {
+		row.Notice = nil
+		if !row.Open() {
+			row.Answer = &act.Answer{Outcome: reply.answer, Note: note, Undelivered: true}
+		}
+	}
 	if !row.Open() {
 		if err := s.closeChainTerms(reply.ctx, row); err != nil {
 			actError(w, err)
@@ -255,6 +279,10 @@ func (s *Server) answerChain(w http.ResponseWriter, r *http.Request, reply *actR
 	id := row.ID
 	if err := reply.lease.SaveChain(reply.ctx); err != nil {
 		actError(w, err)
+		return
+	}
+	if !hasLive {
+		writeJSON(w, map[string]any{"ok": true, "logged": true, "undelivered": true, "detail": "the chain step was recorded; no live session to deliver to"})
 		return
 	}
 	if err := s.deliverChainNotice(reply.ctx, id); err != nil {
@@ -267,13 +295,9 @@ func (s *Server) answerChain(w http.ResponseWriter, r *http.Request, reply *actR
 // stands on and whether or not it failed. A running command is captured
 // before its terminal goes, as Stop does, every terminal of the chain is
 // closed, and the session gets the summary that says the person cancelled
-// it: it may be working on its own step or waiting on the person's.
+// it when it is live; when no session is live, the chain closes undelivered.
 func (s *Server) cancelChain(w http.ResponseWriter, r *http.Request, target string, params map[string]any) {
-	if s.exec == nil {
-		http.Error(w, "the executor is unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	reply, err := s.prepareActAnswer(r, target, params)
+	reply, err := s.prepareActAnswer(r, params)
 	if err != nil {
 		actError(w, err)
 		return
@@ -289,8 +313,13 @@ func (s *Server) cancelChain(w http.ResponseWriter, r *http.Request, target stri
 		http.Error(w, "the reason is longer than 2000 characters", http.StatusBadRequest)
 		return
 	}
-	if row.Notice != nil {
+	_, hasLive := s.actLiveSession(reply.ctx, *row)
+	if row.Notice != nil && hasLive {
 		http.Error(w, "the preceding summary still waits for delivery", http.StatusConflict)
+		return
+	}
+	if (chainHasTerms(row) || hasLive) && s.exec == nil {
+		http.Error(w, "the executor is unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	now := time.Now().UTC()
@@ -308,9 +337,17 @@ func (s *Server) cancelChain(w http.ResponseWriter, r *http.Request, target stri
 		return
 	}
 	reply.lease.CancelChain(now, note)
+	if !hasLive {
+		row.Notice = nil
+		row.Answer.Undelivered = true
+	}
 	id := row.ID
 	if err := reply.lease.SaveChain(reply.ctx); err != nil {
 		actError(w, err)
+		return
+	}
+	if !hasLive {
+		writeJSON(w, map[string]any{"ok": true, "logged": true, "undelivered": true, "detail": "the chain was cancelled; no live session to deliver to"})
 		return
 	}
 	if err := s.deliverChainNotice(reply.ctx, id); err != nil {
@@ -319,7 +356,7 @@ func (s *Server) cancelChain(w http.ResponseWriter, r *http.Request, target stri
 	writeJSON(w, map[string]any{"ok": true, "logged": true})
 }
 
-func (s *Server) chainAdvanced(lease *store.ActAnswer) {
+func (s *Server) chainAdvanced(ctx context.Context, lease *store.ActAnswer) {
 	row := &lease.Record
 	if row.WakesAgent() {
 		lease.QueueNotice()
@@ -329,7 +366,7 @@ func (s *Server) chainAdvanced(lease *store.ActAnswer) {
 		return
 	}
 	if s.push != nil && s.host != nil {
-		if live, ok := s.host.LiveSessionOf(row.Conversation); ok {
+		if live, ok := s.actLiveSession(ctx, *row); ok {
 			s.push.Send(notify.Requested(notify.Session{ID: live.SessionID, Name: live.Name, CWD: live.CWD}, row.ID, row.Title))
 		}
 	}
@@ -345,8 +382,8 @@ func (s *Server) deliverChainNotice(ctx context.Context, id string) error {
 	if row.Notice == nil {
 		return nil
 	}
-	live, ok := s.host.LiveSessionOf(row.Conversation)
-	if !ok || live.Outside {
+	live, ok := s.actLiveSession(ctx, *row)
+	if !ok {
 		return errors.New("the chain's recipient is not live")
 	}
 	if err := s.automaticAction(context.WithValue(ctx, automaticActionKey{}, "request chain"), string(action.SessionSend), live.Name, map[string]any{"text": row.Notice.Text, "messageId": row.Notice.ID}); err != nil {
@@ -420,7 +457,7 @@ func (s *Server) pollChain(ctx context.Context, id string) error {
 					outcome = "failed"
 				}
 				row.Advance(outcome, "", time.Now().UTC())
-				s.chainAdvanced(lease)
+				s.chainAdvanced(ctx, lease)
 			}
 		}
 	}
@@ -453,8 +490,8 @@ func (s *Server) pushChainWindow(ctx context.Context, id string, now time.Time) 
 	if fromText == "" || row.CommandRunning() {
 		return nil
 	}
-	live, ok := s.host.LiveSessionOf(row.Conversation)
-	if !ok || live.Outside {
+	live, ok := s.actLiveSession(ctx, *row)
+	if !ok {
 		return nil
 	}
 	from, _ := time.Parse(time.RFC3339, fromText)
@@ -501,7 +538,7 @@ func (s *Server) pushChainWindow(ctx context.Context, id string, now time.Time) 
 	return nil
 }
 
-func (s *Server) operateChain(w http.ResponseWriter, r *http.Request, conversation, session string, input act.Input) {
+func (s *Server) operateChain(w http.ResponseWriter, r *http.Request, caller host.LiveSession, input act.Input) {
 	lease, err := s.db.LockAct(r.Context(), input.ID)
 	if err != nil {
 		actError(w, err)
@@ -513,8 +550,13 @@ func (s *Server) operateChain(w http.ResponseWriter, r *http.Request, conversati
 		http.Error(w, "withdraw a claim with send_to_session and outcome withdraw", http.StatusConflict)
 		return
 	}
-	if row.Conversation != conversation {
-		http.Error(w, "the act belongs to another conversation", http.StatusConflict)
+	owned, err := s.actOwnedByCaller(r.Context(), *row, caller)
+	if err != nil {
+		actError(w, err)
+		return
+	}
+	if !owned {
+		http.Error(w, "the act belongs to another session or project", http.StatusConflict)
 		return
 	}
 	if !row.Chain() {
@@ -522,8 +564,7 @@ func (s *Server) operateChain(w http.ResponseWriter, r *http.Request, conversati
 			http.Error(w, "this act is not a chain", http.StatusConflict)
 			return
 		}
-		lease.Close(r.Context())
-		if err := s.db.WithdrawAct(r.Context(), conversation, session, input.ID); err != nil {
+		if err := lease.Withdraw(r.Context(), caller.Name); err != nil {
 			actError(w, err)
 			return
 		}
@@ -538,7 +579,7 @@ func (s *Server) operateChain(w http.ResponseWriter, r *http.Request, conversati
 			actError(w, err)
 			return
 		}
-		lease.WithdrawChain(now, session)
+		lease.WithdrawChain(now, caller.Name)
 	case input.Reopen != 0:
 		if row.State != "failed" || *row.Step != input.Reopen || row.Body.Chain[*row.Step-1].Who != "you" {
 			http.Error(w, "only the failed human step can be reopened", http.StatusConflict)
@@ -548,17 +589,19 @@ func (s *Server) operateChain(w http.ResponseWriter, r *http.Request, conversati
 			actError(w, err)
 			return
 		}
+		row.Conversation, row.Session = caller.SessionID, caller.Name
 		row.State, row.Notice = "open", nil
 		row.Outputs[*row.Step-1].State = "pending"
-		s.chainAdvanced(lease)
+		s.chainAdvanced(r.Context(), lease)
 	default:
 		if _, err := row.Current(input.Step, "agent"); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
+		row.Conversation, row.Session = caller.SessionID, caller.Name
 		row.Advance(input.Outcome, strings.TrimSpace(input.Note), now)
-		row.AnsweredBy = session
-		s.chainAdvanced(lease)
+		row.AnsweredBy = caller.Name
+		s.chainAdvanced(r.Context(), lease)
 		if !row.Open() {
 			if err := s.closeChainTerms(r.Context(), row); err != nil {
 				actError(w, err)
@@ -611,6 +654,13 @@ func (s *Server) chainHumanAction(w http.ResponseWriter, r *http.Request, kind a
 	outcome := store.ActionOutcome{Result: store.ActionOK, Detail: "the chain action was accepted"}
 	if out.status != http.StatusOK {
 		outcome.Result, outcome.Error = store.ActionFailed, strings.TrimSpace(out.String())
+	} else {
+		var body struct {
+			Detail string `json:"detail"`
+		}
+		if json.Unmarshal(out.Bytes(), &body) == nil && body.Detail != "" {
+			outcome.Detail = body.Detail
+		}
 	}
 	if err := s.db.LogResult(context.WithoutCancel(r.Context()), id, outcome); err != nil {
 		log.Printf("chain action journal: %v", err)

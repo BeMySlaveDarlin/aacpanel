@@ -86,7 +86,8 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		http.Error(w, "the request without a file is longer than allowed", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if s.host != nil {
+	_, actParam := body.Params["act"]
+	if s.host != nil && !(actParam && (body.Kind == string(action.SessionSend) || body.Kind == string(action.SecretPut))) {
 		if live, ok := s.host.LiveSession(body.Target); ok && live.Transport == "bg" &&
 			(strings.HasPrefix(body.Kind, "session.") || strings.HasPrefix(body.Kind, "window.") || body.Kind == string(action.SecretPut) || body.Kind == string(action.TaskStop) || body.Kind == string(action.AgentStop)) &&
 			body.Kind != string(action.SessionBGAttach) && body.Kind != string(action.SessionBGStop) && body.Kind != string(action.SessionBGAdopt) {
@@ -202,6 +203,59 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		s.chainHumanAction(w, r, req.Kind, req.Target, body.Params, func(out http.ResponseWriter) { s.cancelChain(out, r, req.Target, body.Params) })
 		return
 	}
+	var actAnswer *actReply
+	secretActs := false
+	secretLive := true
+	if req.Kind == action.SessionSend && actParam {
+		var err error
+		actAnswer, err = s.prepareActAnswer(r, body.Params)
+		if err != nil {
+			actError(w, err)
+			return
+		}
+		defer actAnswer.close()
+		if actAnswer.lease.Record.Chain() {
+			s.chainHumanAction(w, r, req.Kind, req.Target, body.Params, func(out http.ResponseWriter) { s.answerChain(out, r, actAnswer, body.Params) })
+			return
+		}
+		if err := actAnswer.lease.Record.ValidateAnswer(actAnswer.answer, actAnswer.note); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		row := actAnswer.lease.Record
+		live, hasLive := s.actLiveSession(actAnswer.ctx, row)
+		if !hasLive {
+			// Without a live session to receive the reply, the person still
+			// settles the open act and marks it undelivered in the database.
+			logTarget := req.Target
+			if logTarget == "" {
+				logTarget = row.Session
+			}
+			journalID, err := s.logActionAttempt(r, body.Kind, logTarget, map[string]any{"act": row.ID, "answer": actAnswer.answer, "undelivered": true})
+			logged := err == nil
+			if err != nil {
+				log.Printf("action log: %v", err)
+			}
+			if err := actAnswer.lease.FinishUndelivered(actAnswer.ctx, actAnswer.answer, actAnswer.note); err != nil {
+				if logged {
+					_ = s.db.LogResult(actAnswer.ctx, journalID, store.ActionOutcome{Result: store.ActionFailed, Error: err.Error()})
+				}
+				actError(w, err)
+				return
+			}
+			detail := "the act was closed; no live session to deliver to"
+			if logged {
+				if err := s.db.LogResult(actAnswer.ctx, journalID, store.ActionOutcome{Result: store.ActionOK, Detail: detail}); err != nil {
+					log.Printf("action log, outcome: %v", err)
+				}
+			}
+			writeJSON(w, map[string]any{"ok": true, "logged": logged, "undelivered": true, "detail": detail})
+			return
+		}
+		req.Target, body.Target = live.Name, live.Name
+		body.Params["text"] = row.Reply(actAnswer.answer, actAnswer.note)
+		body.Params["messageId"] = act.MessageID(row.ID)
+	}
 	if req.Kind == action.SessionFreeze || req.Kind == action.SessionThaw {
 		if internal, _ := r.Context().Value(sleepActionKey{}).(bool); !internal {
 			http.Error(w, "only the panel's sleeper freezes or thaws sessions", http.StatusForbidden)
@@ -264,7 +318,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			outsideAgy = true
 		}
 	}
-	if !outsideAgy {
+	if !outsideAgy && actAnswer == nil && !(req.Kind == action.SecretPut && actParam) {
 		if why := s.agentOutOfReach(req.Target); why != "" && !req.Sleeping {
 			http.Error(w, why, http.StatusConflict)
 			return
@@ -412,29 +466,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			params["line"] = work.Line
 		}
 	}
-	var actAnswer *actReply
-	secretActs := false
 	if req.Kind == action.SessionSend {
-		if _, present := body.Params["act"]; present {
-			var err error
-			actAnswer, err = s.prepareActAnswer(r, req.Target, body.Params)
-			if err != nil {
-				actError(w, err)
-				return
-			}
-			defer actAnswer.close()
-			if actAnswer.lease.Record.Chain() {
-				s.chainHumanAction(w, r, req.Kind, req.Target, body.Params, func(out http.ResponseWriter) { s.answerChain(out, r, actAnswer, body.Params) })
-				return
-			}
-			if err := actAnswer.lease.Record.ValidateAnswer(actAnswer.answer, actAnswer.note); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			row := actAnswer.lease.Record
-			body.Params["text"] = row.Reply(actAnswer.answer, actAnswer.note)
-			body.Params["messageId"] = act.MessageID(row.ID)
-		}
 		if voice, _ := r.Context().Value(voiceKey{}).(bool); voice {
 			req.Origin = action.OriginVoice
 		}
@@ -501,7 +533,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		}
 		if _, present := body.Params["act"]; present {
 			var err error
-			actAnswer, err = s.prepareActAnswer(r, req.Target, body.Params)
+			actAnswer, err = s.prepareActAnswer(r, body.Params)
 			if err != nil {
 				actError(w, err)
 				return
@@ -511,6 +543,15 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			if row.Kind != "secret" || row.Body.Name != name {
 				http.Error(w, "the act asks for another secret", http.StatusBadRequest)
 				return
+			}
+			if live, hasLive := s.actLiveSession(actAnswer.ctx, row); hasLive {
+				req.Target, body.Target = live.Name, live.Name
+				secretLive = true
+			} else {
+				secretLive = false
+				if req.Target == "" {
+					req.Target, body.Target = row.Session, row.Session
+				}
 			}
 			req.Secret.Act = row.ID
 			secretActs = true
@@ -1197,6 +1238,14 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		}
 	}
 
+	secretUndelivered := req.Kind == action.SecretPut && actAnswer != nil && !secretLive && resp.SecretPath != "" && outcome.Result != store.ActionOK
+	if secretUndelivered {
+		outcome.Result = store.ActionOK
+		outcome.Error = ""
+		outcome.Detail = "the secret was saved; no live session to deliver to"
+		resp.Detail = outcome.Detail
+	}
+
 	if logged {
 		if err := s.db.LogResult(ctx, journalID, outcome); err != nil {
 			log.Printf("action log, outcome: %v", err)
@@ -1220,7 +1269,11 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		}
 		var saved error
 		if actAnswer != nil {
-			saved = actAnswer.lease.SaveSecret(ctx, path)
+			if secretUndelivered {
+				saved = actAnswer.lease.SaveSecretUndelivered(ctx, path)
+			} else {
+				saved = actAnswer.lease.SaveSecret(ctx, path)
+			}
 		}
 		// The file serves every session that asked for this name, not only the one the pad was opened from.
 		if saved == nil {
@@ -1257,6 +1310,9 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	}
 
 	out := map[string]any{"ok": true, "detail": resp.Detail, "logged": logged}
+	if secretUndelivered {
+		out["undelivered"] = true
+	}
 	if req.Kind == action.TermStart {
 		out["id"] = req.Target
 	}

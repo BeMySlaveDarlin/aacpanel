@@ -583,13 +583,13 @@ func TestMovedActsServeNewSessionPG(t *testing.T) {
 	// Keep oldConv briefly alive alongside newConv so we can verify oldConv is actively refused.
 	setSnapshot(oldRow, newRow, peerRow)
 
-	// 2. operateChain: old conversation is refused with 409; new conversation succeeds.
+	// 2. operateChain: old conversation with a different name is refused with 409; new conversation succeeds.
 	for _, body := range []map[string]any{
 		{"conversation": oldConv, "id": failedID, "reopen": 1},
 		{"conversation": oldConv, "id": withdrawID, "withdraw": true},
 		{"conversation": oldConv, "id": secretWithdrawID, "withdraw": true},
 	} {
-		if w := chainAPI(t, s, body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "another conversation") {
+		if w := chainAPI(t, s, body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "another session or project") {
 			t.Fatalf("old conversation accepted for %v: %d %s", body, w.Code, w.Body.String())
 		}
 	}
@@ -617,15 +617,11 @@ func TestMovedActsServeNewSessionPG(t *testing.T) {
 		t.Fatalf("act.cancel did not wake %s: %+v", newName, sends)
 	}
 
-	// 3. Human answer on the card: targeting old name fails; targeting new name succeeds and wakes newName.
-	oldPress, _ := json.Marshal(map[string]any{"kind": "session.send", "target": oldName, "params": map[string]any{"act": flowID, "step": 1, "answer": "done"}})
-	if w := post(t, s, string(oldPress)); w.Code == http.StatusOK {
-		t.Fatalf("human answer targeting old name succeeded: %d %s", w.Code, w.Body.String())
-	}
+	// 3. Human answer on the card: even when the request names the old session, the reply routes to newName.
 	sendsBefore = len(exec.captured(action.SessionSend))
-	newPress, _ := json.Marshal(map[string]any{"kind": "session.send", "target": newName, "params": map[string]any{"act": flowID, "step": 1, "answer": "done"}})
-	if w := post(t, s, string(newPress)); w.Code != http.StatusOK {
-		t.Fatalf("human answer targeting new name failed: %d %s", w.Code, w.Body.String())
+	oldPress, _ := json.Marshal(map[string]any{"kind": "session.send", "target": oldName, "params": map[string]any{"act": flowID, "step": 1, "answer": "done"}})
+	if w := post(t, s, string(oldPress)); w.Code != http.StatusOK {
+		t.Fatalf("human answer on moved chain failed: %d %s", w.Code, w.Body.String())
 	}
 	sends = exec.captured(action.SessionSend)
 	if len(sends) != sendsBefore+1 || sends[len(sends)-1].Target != newName || !strings.Contains(sends[len(sends)-1].Text, "Step 2 is yours") {

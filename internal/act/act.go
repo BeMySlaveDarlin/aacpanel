@@ -74,10 +74,11 @@ func (b *Body) UnmarshalJSON(data []byte) error {
 }
 
 type Answer struct {
-	Answers []question.Answer `json:"answers,omitempty"`
-	Outcome string            `json:"outcome,omitempty"`
-	Note    string            `json:"note,omitempty"`
-	Path    string            `json:"path,omitempty"`
+	Answers     []question.Answer `json:"answers,omitempty"`
+	Outcome     string            `json:"outcome,omitempty"`
+	Note        string            `json:"note,omitempty"`
+	Path        string            `json:"path,omitempty"`
+	Undelivered bool              `json:"undelivered,omitempty"`
 }
 
 type Input struct {

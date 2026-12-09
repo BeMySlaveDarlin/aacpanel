@@ -81,7 +81,7 @@ async function mount(session = live, executor = exec) {
         <${Chat} name="demo" id=${`demo-code-${mountId++}`} live=${session} exec=${executor} onBack=${() => {}} onUsage=${() => {}} />
         <div id="outside" class="msg">${md(markdown)}</div>
     <//><//>`, root);
-    await until(() => codeBlocks().length === blocks.length + (session && !session.outside ? 1 : 0));
+    await until(() => codeBlocks().length === blocks.length + (!session?.outside ? 1 : 0));
 }
 const codeBlocks = () => all(".chatfeed .mdcode, .actform .mdcode");
 const cards = () => all(".chatfeed .mshell");

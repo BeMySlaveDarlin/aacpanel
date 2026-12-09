@@ -108,6 +108,7 @@ func (s *Server) routes(g gate) *http.ServeMux {
 		mux.HandleFunc("POST /api/checklist/idle", s.apiChecklistIdle)
 	}
 	mux.Handle("GET /api/acts", g.page(s.apiActs))
+	mux.Handle("GET /api/acts/{id}", g.page(s.apiActGet))
 	mux.Handle("GET /api/briefs", g.page(s.apiBriefs))
 	mux.Handle("GET /api/briefs/{id}", g.page(s.apiBrief))
 	mux.Handle("PUT /api/briefs/{id}", g.page(s.apiBriefDraft))

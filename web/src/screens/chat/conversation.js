@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { list as actList } from "../../data/acts.js";
 import { settleWaiting, useWaiting } from "../../waiting.js";
 import { commandWindow, useWindowTimer, windowMoments } from "../../commandwindow.js";
-import { clearWaitingTargets, RequestCard, revealWaiting } from "./request.js";
+import { clearWaitingTargets, RequestCard, RequestSheet, revealWaiting } from "./request.js";
 import { actOpen, agentsMove, commandRunning, isChain, personsMove } from "./chain.js";
 import { html } from "../../html.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
@@ -122,8 +122,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const [acts, setActs] = useState({});
     useWindowTimer(windowMoments(Object.values(acts)));
     const [actError, setActError] = useState("");
+    const [actsReady, setActsReady] = useState(false);
     const [actRefresh, refreshActs] = useState(0);
-    const actRunning = Object.values(acts).some(commandRunning);
+    const [sheetRunning, setSheetRunning] = useState(false);
+    const actRunning = Object.values(acts).some(commandRunning) || sheetRunning;
     const waitingItems = useWaiting(live, true, true);
     useEffect(() => clearWaitingTargets(waitingItems, feedRef.current), [waitingItems]);
     const actCards = [...state.items, ...(away ? shown : [])].filter((item) => ["request", "secret", "ask"].includes(item.role) || item.claim || item.re).map((item) => item.id || item.claim || item.re).join("|");
@@ -133,9 +135,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         actList(id).then((list) => {
             if (!active) return;
             setActs(Object.fromEntries(list.map((row) => [row.id, row])));
+            setActsReady(true);
             setActError("");
             for (const row of list) if (!actOpen(row)) settleWaiting(live, row.kind === "do" ? "request" : row.kind, row.id);
-        }).catch((err) => { if (active) setActError(String(err.message || err)); });
+        }).catch((err) => { if (active) { setActError(String(err.message || err)); setActsReady(true); } });
         return () => { active = false; };
     }, [id, actCards, live && live.waiting, live && live.claims, actRefresh]);
     useEffect(() => {
@@ -153,19 +156,24 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     };
     const run = useAction();
     const answerRequest = async (request, answer, note, step) => {
-        const result = await deliver(run, name, { act: request, answer, note, ...(step ? { step } : {}) });
+        const target = name || acts[request]?.session || "";
+        const result = await deliver(run, target, { act: request, answer, note, ...(step ? { step } : {}) });
         if (!result.ok) return;
         if (step) { refreshActs((n) => n + 1); return; }
-        setActs((was) => ({ ...was, [request]: { ...was[request], state: "answered", answered: new Date().toISOString(), outcome: answer, note } }));
+        setActs((was) => (was[request] ? { ...was, [request]: { ...was[request], state: "answered", answered: new Date().toISOString(), outcome: answer, note } } : was));
         settleWaiting(live, "request", request);
+        refreshActs((n) => n + 1);
     };
     const runChain = async (kind, act, step) => {
-        const result = await run(kind, name, { act, step });
+        const result = await run(kind, name || acts[act]?.session || "", { act, step });
         if (result.ok) refreshActs((n) => n + 1);
     };
     const cancelChain = async (act, note) => {
-        const result = await run("act.cancel", name, { act, note });
-        if (result.ok) refreshActs((n) => n + 1);
+        const result = await run("act.cancel", name || acts[act]?.session || "", { act, note });
+        if (result.ok) {
+            settleWaiting(live, "request", act);
+            refreshActs((n) => n + 1);
+        }
     };
     const withdrawClaim = useSteady(async (act) => {
         const result = await run("act.withdraw", act.session, { act: act.id });
@@ -173,9 +181,23 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     });
     const pickWaiting = async (item) => {
         try {
-            if (!await revealWaiting(item, show, feedRef.current)) toast("The card is not in the transcript yet");
+            if (await revealWaiting(item, show, feedRef.current)) return;
+            if (item.id) {
+                setLook({ kind: "request", id: item.id });
+                return;
+            }
+            toast("The card is not in the transcript yet");
         } catch (err) { toast("Could not open the card", String(err.message || err), true); }
     };
+    const onSheetAct = useSteady((row) => {
+        if (!row?.id) return;
+        setSheetRunning(commandRunning(row));
+        setActs((was) => (was[row.id] ? { ...was, [row.id]: row } : was));
+        if (!actOpen(row)) settleWaiting(live, row.kind === "do" ? "request" : row.kind, row.id);
+    });
+    useEffect(() => {
+        if (!look || look.kind !== "request") setSheetRunning(false);
+    }, [look]);
     const [selected, setSelected] = useState("");
     // An answer to a question of the agent, from the moment it went until the
     // transcript draws its card; a minute at most, if the card never comes.
@@ -279,6 +301,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         setSub(null);
         setSecrets(null);
         setActs({});
+        setActsReady(false);
         setActError("");
         setLocal([]);
         setTaken(new Set());
@@ -468,7 +491,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const goesOn = Boolean(ask && ask.async);
     const asksTurn = Boolean(ask && !closed(state.items, ask.toolUseId) && !hidesAsk(answer, ask.toolUseId)
         && !(goesOn && (permits || pending.some((row) => row.asked === ask.toolUseId))));
-    const onRequestAnswer = live && !live.outside && knows(exec, "session.send") ? steadyAnswerRequest : null;
+    const onRequestAnswer = !live?.outside && knows(exec, "session.send") ? steadyAnswerRequest : null;
     const requestUnavailable = "This session cannot receive an answer.";
     // What an open chain is worked with in its own row. The rows are drawn
     // again only when what they are handed changes, so every hand keeps its
@@ -476,15 +499,19 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const steadyRunChain = useSteady(runChain);
     const steadyCancelChain = useSteady(cancelChain);
     const steadyChainTerm = useSteady((term) => onTerm({ id: term, place: live?.cwd || "" }));
-    const answerable = Boolean(live && !live.outside);
+    const answerable = !live?.outside;
     const chainHands = useMemo(() => (answerable ? {
         onAnswer: onRequestAnswer,
         onChainRun: writable && knows(exec, "act.run") ? (act, step) => steadyRunChain("act.run", act, step) : null,
-        onChainStop: writable && knows(exec, "act.stop") ? (act, step) => steadyRunChain("act.stop", act, step) : null,
-        onChainCancel: writable && knows(exec, "act.cancel") ? steadyCancelChain : null,
+        onChainStop: knows(exec, "act.stop") ? (act, step) => steadyRunChain("act.stop", act, step) : null,
+        onChainCancel: knows(exec, "act.cancel") ? steadyCancelChain : null,
         onTerm: onTerm ? steadyChainTerm : null,
         error: actError, unavailable: requestUnavailable,
     } : { unavailable: requestUnavailable }), [answerable, onRequestAnswer, writable, exec, Boolean(onTerm), actError]);
+    const sheetChainHands = useMemo(() => ({
+        ...chainHands,
+        onTerm: chainHands.onTerm ? (term) => { setLook(null); chainHands.onTerm(term); } : null,
+    }), [chainHands]);
     // An answer to it goes as a message of the person, and stands as one on
     // its way: the card of the round answered (see panelsaid.js).
     const sentAnswer = (use, text) => setLocal((was) => [...was, {
@@ -509,7 +536,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const chainRow = (act) => {
         const row = moves.find((item) => item.id === act && item.pos != null)
             || drawn.find((item) => item.role === "request" && item.id === act) || {};
-        return { kind: "request", pos: row.pos, nth: row.nth };
+        return { kind: "request", id: act, pos: row.pos, nth: row.nth };
     };
     const docked = moves.filter((item) => !chained(item));
     const current = docked.find((item) => moveKey(item) === selected) || docked[0];
@@ -563,17 +590,25 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     useEffect(() => {
         if (!toAct || reached.current === toAct || state.kind !== "ready" || !feedShown) return;
         const act = acts[toAct.id];
-        if (!act) return;
+        if (!act) {
+            if (!actsReady) return;
+            reached.current = toAct;
+            setLook({ kind: "request", id: toAct.id });
+            return;
+        }
         reached.current = toAct;
         if (chained(act)) {
             pickWaiting(chainRow(act.id));
             return;
         }
         const move = docked.find((item) => item.id === act.id);
-        if (!move) return;
+        if (!move) {
+            setLook({ kind: "request", id: act.id });
+            return;
+        }
         setSelected(moveKey(move));
         toEnd();
-    }, [toAct, state.kind, feedShown, acts]);
+    }, [toAct, state.kind, feedShown, acts, actsReady]);
     const nativeAnswered = (use, text, summary) => {
         if (goesOn) sentAnswer(use, text);
         else if (summary && summary.length) setSentAsk({ use, summary, ...(isAgy(live) ? { after: lastPos(state.items) } : {}) });
@@ -606,7 +641,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         ? html`<div onClick=${(event) => codecopy.fromClick(event, toast)}><${RequestCard} key=${currentKey} item=${current} record=${acts[current.id]}
             error=${actError} onAnswer=${onRequestAnswer} unavailable=${requestUnavailable} onRun=${lent.onRun} /></div>`
         : current.kind === "secret"
-        ? html`<${SecretPad} key=${currentKey} item=${current} session=${name} exec=${exec} shelf=${secrets}
+        ? html`<${SecretPad} key=${currentKey} item=${current} session=${name || current.session || ""} exec=${exec} shelf=${secrets}
             onSaved=${(state) => finishSecret(current, state)} onDone=${() => {}} />`
         : current.kind === "brief"
         ? html`<${Brief} key=${currentKey} id=${current.id} snapshot=${snapshot} exec=${exec} embedded
@@ -777,7 +812,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                         onDock=${answerable ? selectAct : null}
                         chain=${item.role === "request" ? chainHands : null}
                         secrets=${secrets}
-                        onSecret=${live && !live.outside ? openSecret : null}
+                        onSecret=${answerable ? openSecret : null}
                         onCommand=${onCommand}
                         onShell=${onShell}
                         onTask=${onTask}
@@ -786,7 +821,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                     tail=${away ? [] : waiting.map((row) => ({ key: `local-${row.key}`, role: row.role, node: html`
                         <${FeedRow} item=${row} />
                         ${queueTools(row)}
-                    ` })).concat(form && live && !live.outside ? [{ key: "act-form", role: "act", node: html`
+                    ` })).concat(form && answerable ? [{ key: "act-form", role: "act", node: html`
                         <section class="actform" aria-label="Your move">${form}</section>
                     ` }] : []).concat(sentShown && live && !live.outside ? [{ key: `sent-${sentAsk.use}`, role: "act", node: html`
                         <section class="actform actsent" aria-label="Your answer, on its way">
@@ -889,9 +924,15 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
 
         <${Sheet} open=${Boolean(look) && look.kind !== "file"} onClose=${() => setLook(null)}
                   label=${look ? (own ? own.label : LOOK_NAMES[look.kind]) : ""} inner
-                  doc=${Boolean(look) && (look.kind === "brief" || pageLook(look))}>
+                  doc=${Boolean(look) && (look.kind === "brief" || pageLook(look))}
+                  tall=${Boolean(look) && look.kind === "request"}>
             ${look && look.kind !== "file" && (own
                 ? own.node
+                : look.kind === "request"
+                ? html`<${RequestSheet} id=${look.id} initial=${acts[look.id] || null} refresh=${actRefresh}
+                    chain=${sheetChainHands} onAnswer=${onRequestAnswer} onRun=${lent.onRun}
+                    onLoaded=${onSheetAct} onCopy=${(event) => codecopy.fromClick(event, toast)}
+                    unavailable=${requestUnavailable} />`
                 : look.kind === "brief"
                 ? html`<${Brief} id=${look.id} snapshot=${snapshot} exec=${exec}
                                  onBack=${() => setLook(null)}
@@ -908,7 +949,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                 ? html`<${CommandsSheet} name=${name} live=${live} exec=${exec} work=${state.work} pages=${myPages}
                     onScreen=${(kind) => setLook({ kind })} onWork=${setLook} onDone=${() => setLook(null)} />`
                 : look.kind === "secret"
-                ? html`<${SecretPad} item=${look.item} session=${name} exec=${exec} shelf=${secrets}
+                ? html`<${SecretPad} item=${look.item} session=${name || look.item?.session || ""} exec=${exec} shelf=${secrets}
                     onSaved=${loadSecrets} onDone=${() => setLook(null)} />`
                 : look.kind === "parent"
                 ? html`<${ParentSheet} name=${name} live=${live} snapshot=${snapshot} exec=${exec}

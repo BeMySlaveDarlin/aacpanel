@@ -64,7 +64,7 @@ const req = { id: "a".repeat(32), kind: "do", title: "Log in to Teleport and res
     created: at, step: 1, body: { steps }, outputs: [null, null, null, null] };
 const done = { state: "done", term: "t-1234abcd", exit: 0, started, ended, tail: "Logged in successfully.", log: "/home/u/.local/state/aacpanel/acts/step.log" };
 const running = { state: "running", term: "t-1234abcd", started, tail: "Open the SSO link:\nhttps://tp.example.test/login\nWaiting for the security key…" };
-let acts = [req], actReads = 0, actsDown = false, holdActs = true;
+let acts = [req], actsByID = {}, actReads = 0, actOneReads = 0, actsDown = false, holdActs = true;
 const heldActs = [];
 // What only a window around an item reads: rows above the tail.
 let older = [];
@@ -95,21 +95,28 @@ window.fetch = counted(async (input, options) => {
         if (holdActs) await new Promise(resolve => heldActs.push(resolve));
         return actsDown ? new Response("The acts store is down", { status: 503 }) : json({ acts });
     }
+    if (u.pathname.startsWith("/api/acts/")) {
+        actOneReads++;
+        const id = u.pathname.slice("/api/acts/".length);
+        const found = actsByID[id] || acts.find(a => a.id === id);
+        return found ? json({ act: found }) : new Response("The act was not found", { status: 404 });
+    }
     if (u.pathname === "/api/actions") {
         const body = JSON.parse(options.body); sent.push(body);
         if (hold) { hold = false; await new Promise(resolve => { release = resolve; }); }
         if (refuse) return json({ error: "The command could not start" }, 502);
-        if (body.kind === "act.run") req.outputs[req.step - 1] = { ...running };
-        if (body.kind === "act.stop") req.outputs[req.step - 1] = { ...running, state: "stopped", ended: new Date().toISOString() };
-        if (body.kind === "act.cancel" && body.params.act === req.id) {
-            req.state = "withdrawn"; req.closed = new Date().toISOString(); req.answeredBy = "person";
-            req.answer = { outcome: "cancel", note: body.params.note };
+        const targetAct = actsByID[body.params?.act] || (body.params?.act === req.id ? req : null);
+        if (body.kind === "act.run" && targetAct) targetAct.outputs[targetAct.step - 1] = { ...running };
+        if (body.kind === "act.stop" && targetAct) targetAct.outputs[targetAct.step - 1] = { ...running, state: "stopped", ended: new Date().toISOString() };
+        if (body.kind === "act.cancel" && targetAct) {
+            targetAct.state = "withdrawn"; targetAct.closed = new Date().toISOString(); targetAct.answeredBy = "person";
+            targetAct.answer = { outcome: "cancel", note: body.params.note };
         }
-        if (body.kind === "session.send" && body.params.act === req.id) {
+        if (body.kind === "session.send" && targetAct) {
             const cant = body.params.answer === "cant";
-            req.outputs[req.step - 1] = { state: cant ? "cant" : "done", note: body.params.note };
-            req.state = cant ? "declined" : "answered";
-            req.closed = new Date().toISOString();
+            targetAct.outputs[targetAct.step - 1] = { state: cant ? "cant" : "done", note: body.params.note };
+            targetAct.state = cant ? "declined" : "answered";
+            targetAct.closed = new Date().toISOString();
         }
         return json({ ok: true });
     }
@@ -418,7 +425,8 @@ window.done = (async () => {
     const legacyDocked = () => Boolean(document.querySelector(".actform .requeststeps")?.textContent.includes("printf legacy")) && !docked();
     out.mixed = pill().querySelector(".movecount").textContent === "2" && legacyDocked() && Boolean(form());
     pill().click(); await until(() => row().classList.contains("waitingtarget"));
-    out.pillReveals = legacyDocked() && row().contains(form()) && document.querySelectorAll(".waitingtarget").length === 1;
+    out.pillReveals = legacyDocked() && row().contains(form()) && document.querySelectorAll(".waitingtarget").length === 1
+        && !document.querySelector(".sheet.on");
     // The feed stands on the step at hand, not on the head of the card: the
     // step at the top of the feed, or as near as the end of the feed lets it.
     // The feed may still settle a frame or two after the reveal under load,
@@ -488,6 +496,43 @@ window.done = (async () => {
     await until(revealed);
     out.pushOnce = once;
     toAct = null;
+
+    // A waiting card from a previous conversation (not present in the current feed)
+    // opens in a sheet over the feed loaded from /api/acts/{id} with the same buttons,
+    // instead of a toast. Cancelling sends act.cancel with its id.
+    const carried = {
+        id: "7".repeat(32), kind: "do", title: "Carried request from earlier conversation", state: "open", blocking: true,
+        created: at, step: 1, body: { steps: [{ who: "you", text: "Confirm DNS cutover." }, { who: "agent", text: "Verify." }] },
+        outputs: [null, null],
+    };
+    acts = [carried];
+    actsByID = { [carried.id]: carried };
+    actOneReads = 0;
+    older = [];
+    items = [{ role: "ai", pos: 1, at, text: "Continuing after restart." }];
+    session.waiting = [{ kind: "request", id: carried.id, title: carried.title, at, blocking: true }];
+    render(null, root); draw();
+    await until(() => document.querySelector(".movepill") && document.querySelector(".chatfeed")?.textContent.includes("Continuing after restart."));
+    await quiet();
+    const sheetCard = () => document.querySelector(".sheet.on .mchain");
+    const sheetButton = (word) => [...(sheetCard()?.querySelectorAll("button") || [])].find(b => b.textContent.trim() === word);
+    document.querySelector(".movepill").click();
+    await until(() => actOneReads > 0 && sheetCard() && sheetButton("Cancel chain") && sheetButton("Done"));
+    out.sheetOpens = !document.querySelector(".toast.on") && actOneReads > 0
+        && sheetCard().querySelector(".requesttitle")?.textContent === carried.title
+        && Boolean(sheetButton("Done")) && Boolean(sheetButton("Can't")) && Boolean(sheetButton("Cancel chain"));
+    const beforeSheetCancel = sent.length;
+    sheetButton("Cancel chain").click();
+    await until(() => sheetCard()?.querySelector(".requestnote textarea"));
+    await type(sheetCard().querySelector(".requestnote textarea"), "Done elsewhere.");
+    sheetButton("Cancel chain").click();
+    await until(() => sent.length === beforeSheetCancel + 1 && !sheetButton("Cancel chain"));
+    out.sheetCancel = sent.at(-1).kind === "act.cancel"
+        && sent.at(-1).params.act === carried.id
+        && sent.at(-1).params.note === "Done elsewhere."
+        && sheetCard()?.querySelector(".sentlabel")?.textContent === "chain · 0 of 2 done · cancelled by you"
+        && !document.querySelector(".movepill");
+    actsByID = {};
 
     // The replies under the row of an open chain draw nothing: its card stands in place.
     const opened = [];

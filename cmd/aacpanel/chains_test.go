@@ -675,23 +675,11 @@ func TestChainCancelKeepsTheReasonOutOfTheJournalAndRetriesTheSummaryPG(t *testi
 	}
 }
 
-// Only an open chain of the session the press names is cancelled.
-func TestChainCancelRefusesWhatItDoesNotOwnPG(t *testing.T) {
+// A person can cancel any open chain regardless of target or live session, while
+// invalid inputs, plain requests and already closed chains are still refused.
+func TestChainCancelValidatesStateAndClosesForeignChainsPG(t *testing.T) {
 	s, exec := newChainServer(t)
 	id := createChain(t, s, personrequest.Step{Who: "you", Text: "Approve"})
-	if w := chainCancel(t, s, "other", id, ""); w.Code == http.StatusOK {
-		t.Fatal("another session cancelled the chain")
-	}
-	blocking := true
-	foreign, err := s.db.CreateAct(t.Context(), "11111111-1111-4111-8111-111111111111", "elsewhere", act.Input{Kind: "do", Title: "Foreign", Blocking: &blocking, Body: act.Body{Chain: []personrequest.Step{{Who: "you", Text: "Approve"}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool, _ := s.db.Pool()
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM acts WHERE id=$1`, foreign.ID) })
-	if w := chainCancel(t, s, "sentinel", foreign.ID, ""); w.Code == http.StatusOK {
-		t.Fatal("a chain of another conversation was cancelled")
-	}
 	legacy := newLegacyRequest(t, s)
 	if w := chainCancel(t, s, "sentinel", legacy, ""); w.Code != http.StatusConflict {
 		t.Fatalf("a plain request was cancelled: %d", w.Code)
@@ -702,13 +690,38 @@ func TestChainCancelRefusesWhatItDoesNotOwnPG(t *testing.T) {
 	if row := chainRecord(t, s, id); row.State != "open" || len(exec.captured(action.SessionSend)) != 0 {
 		t.Fatalf("a refused cancel changed the chain: %+v", row)
 	}
-	if w := chainAPI(t, s, map[string]any{"conversation": requestConversation, "id": id, "withdraw": true}); w.Code != http.StatusOK {
+	// Cancelling with another target still closes the chain and wakes its own live session.
+	if w := chainCancel(t, s, "other", id, ""); w.Code != http.StatusOK {
+		t.Fatalf("cancel from another target failed: %d %s", w.Code, w.Body.String())
+	}
+	if sends := exec.captured(action.SessionSend); len(sends) != 1 || sends[0].Target != "sentinel" {
+		t.Fatalf("cancel did not wake sentinel: %+v", sends)
+	}
+	// A closed session's chain closes without error and is marked undelivered.
+	blocking := true
+	foreign, err := s.db.CreateAct(t.Context(), "11111111-1111-4111-8111-111111111111", "elsewhere", act.Input{Kind: "do", Title: "Foreign", Blocking: &blocking, Body: act.Body{Chain: []personrequest.Step{{Who: "you", Text: "Approve"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := s.db.Pool()
+	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM acts WHERE id=$1`, foreign.ID) })
+	if w := chainCancel(t, s, "sentinel", foreign.ID, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"undelivered":true`) {
+		t.Fatalf("closed session chain cancel: %d %s", w.Code, w.Body.String())
+	}
+	if got, ok, err := s.db.ActByID(t.Context(), foreign.ID); err != nil || !ok || !got.Cancelled() || !got.Answer.Undelivered || got.Notice != nil {
+		t.Fatalf("cancelled foreign chain: %+v %v %v", got, ok, err)
+	}
+	if len(exec.captured(action.SessionSend)) != 1 {
+		t.Fatalf("closed session cancel sent a message: %+v", exec.captured(action.SessionSend))
+	}
+	withdrawn := createChain(t, s, personrequest.Step{Who: "you", Text: "Approve"})
+	if w := chainAPI(t, s, map[string]any{"conversation": requestConversation, "id": withdrawn, "withdraw": true}); w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
-	if row := chainRecord(t, s, id); row.Cancelled() {
+	if row := chainRecord(t, s, withdrawn); row.Cancelled() {
 		t.Fatal("the session's withdrawal reads as the person's cancel")
 	}
-	if w := chainCancel(t, s, "sentinel", id, ""); w.Code != http.StatusConflict {
+	if w := chainCancel(t, s, "sentinel", withdrawn, ""); w.Code != http.StatusConflict {
 		t.Fatalf("a withdrawn chain was cancelled: %d", w.Code)
 	}
 }

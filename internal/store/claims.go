@@ -69,6 +69,14 @@ func (s *Store) LockClaim(ctx context.Context, id string) (*ActAnswer, error) {
 }
 
 func (a *ActAnswer) FinishClaim(ctx context.Context, outcome, sender string) error {
+	return a.finishClaim(ctx, outcome, sender, false)
+}
+
+func (a *ActAnswer) FinishClaimUndelivered(ctx context.Context, outcome, sender string) error {
+	return a.finishClaim(ctx, outcome, sender, true)
+}
+
+func (a *ActAnswer) finishClaim(ctx context.Context, outcome, sender string, undelivered bool) error {
 	state, err := a.Record.ClaimState(outcome)
 	if err != nil {
 		return err
@@ -76,7 +84,7 @@ func (a *ActAnswer) FinishClaim(ctx context.Context, outcome, sender string) err
 	if state == "open" {
 		return a.tx.Commit(ctx)
 	}
-	answer := act.Answer{Outcome: outcome}
+	answer := act.Answer{Outcome: outcome, Undelivered: undelivered}
 	now := time.Now()
 	if _, err := a.tx.Exec(ctx, `UPDATE acts SET state=$2,closed_at=$3,answer=$4,answered_by=$5 WHERE id=$1`, a.Record.ID, state, now, answer, sender); err != nil {
 		return err

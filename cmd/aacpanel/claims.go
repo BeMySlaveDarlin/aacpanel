@@ -182,7 +182,7 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 		return
 	}
 	defer lease.Close(ctx)
-	target, err = lease.Record.ClaimTarget(from, sender.Name, target, input.Result())
+	target, err = s.claimAnswerTarget(ctx, lease.Record, sender, target, input.Result())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -272,10 +272,43 @@ func (s *Server) claimDue(ctx context.Context, peer notify.Session) (*int, error
 	return nil, nil
 }
 
+// claimAnswerTarget checks claim ownership by conversation or by matching
+// session name within the same project (so restarts and conversions keep
+// claim access without letting another project reuse the same session name).
+func (s *Server) claimAnswerTarget(ctx context.Context, row act.Record, sender host.LiveSession, to, outcome string) (string, error) {
+	if _, err := row.ClaimState(outcome); err != nil {
+		return "", err
+	}
+	sideConv, sideSession, target := row.PeerConversation, row.Peer, row.Session
+	if outcome == "withdraw" {
+		sideConv, sideSession, target = row.Conversation, row.Session, row.Peer
+	}
+	mine := sender.SessionID == sideConv
+	if !mine && sideSession != "" && sender.MatchesName(sideSession) {
+		same, err := s.sameConversationProject(ctx, sideConv, sender)
+		if err != nil {
+			return "", err
+		}
+		mine = same
+	}
+	if !mine {
+		return "", fmt.Errorf("the claim %s is not yours to answer", row.ID)
+	}
+	if to != "" && to != target {
+		if s.host == nil {
+			return "", fmt.Errorf("claim %s needs to=%s", row.ID, target)
+		}
+		if live, ok := s.host.LiveSession(target); !ok || !live.MatchesName(to) {
+			return "", fmt.Errorf("claim %s needs to=%s", row.ID, target)
+		}
+	}
+	return target, nil
+}
+
 func (s *Server) withdrawClaim(w http.ResponseWriter, r *http.Request, target string, params map[string]any) {
 	id, _ := params["act"].(string)
-	if !personrequest.ValidID(id) || target == "" || len(params) != 1 {
-		http.Error(w, "a withdrawal needs its sender session and act id", http.StatusBadRequest)
+	if !personrequest.ValidID(id) || len(params) != 1 {
+		http.Error(w, "a withdrawal needs an act id", http.StatusBadRequest)
 		return
 	}
 	if s.db == nil {
@@ -291,18 +324,38 @@ func (s *Server) withdrawClaim(w http.ResponseWriter, r *http.Request, target st
 	}
 	defer lease.Close(ctx)
 	row := lease.Record
-	if row.Session != target || !row.Open() {
-		http.Error(w, "the claim is closed or belongs to another sender", http.StatusConflict)
+	if !row.Open() {
+		http.Error(w, "the claim is closed", http.StatusConflict)
 		return
 	}
+	hasLive := false
+	if s.host != nil && s.exec != nil {
+		if sessions, serr := s.claimSessions(ctx); serr == nil {
+			_, peerOK := claimRecipient(sessions, row.Peer)
+			_, senderOK := claimRecipient(sessions, row.Session)
+			hasLive = peerOK == nil || senderOK == nil
+		}
+	}
+	logTarget := target
+	if logTarget == "" {
+		logTarget = row.Session
+	}
 	r = r.Clone(ctx)
-	journal, err := s.logActionAttempt(r, string(action.ActWithdraw), target, map[string]any{"act": id})
+	journal, err := s.logActionAttempt(r, string(action.ActWithdraw), logTarget, map[string]any{"act": id})
 	if err != nil {
 		actError(w, err)
 		return
 	}
-	err = lease.FinishClaim(ctx, "withdraw", "person")
-	outcome := store.ActionOutcome{Result: store.ActionOK, Detail: "the claim is withdrawn"}
+	if hasLive {
+		err = lease.FinishClaim(ctx, "withdraw", "person")
+	} else {
+		err = lease.FinishClaimUndelivered(ctx, "withdraw", "person")
+	}
+	detail := "the claim is withdrawn"
+	if !hasLive {
+		detail = "the claim is withdrawn; no live session to deliver to"
+	}
+	outcome := store.ActionOutcome{Result: store.ActionOK, Detail: detail}
 	if err != nil {
 		outcome.Result, outcome.Error = store.ActionFailed, err.Error()
 	}
@@ -313,9 +366,13 @@ func (s *Server) withdrawClaim(w http.ResponseWriter, r *http.Request, target st
 		actError(w, err)
 		return
 	}
-	s.claimPanelLetter(ctx, row, row.Peer, fmt.Sprintf("The person withdrew claim %s from %s.", id, row.Session), "withdraw-peer", 0)
-	s.claimPanelLetter(ctx, row, row.Session, fmt.Sprintf("The person withdrew your claim %s to %s.", id, row.Peer), "withdraw-sender", 0)
-	writeJSON(w, map[string]any{"ok": true, "logged": true, "detail": "the claim is withdrawn"})
+	if hasLive {
+		s.claimPanelLetter(ctx, row, row.Peer, fmt.Sprintf("The person withdrew claim %s from %s.", id, row.Session), "withdraw-peer", 0)
+		s.claimPanelLetter(ctx, row, row.Session, fmt.Sprintf("The person withdrew your claim %s to %s.", id, row.Peer), "withdraw-sender", 0)
+		writeJSON(w, map[string]any{"ok": true, "logged": true, "detail": detail})
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "logged": true, "undelivered": true, "detail": detail})
 }
 
 func (s *Server) claimPanelLetter(ctx context.Context, row act.Record, target, text, side string, rung int) {

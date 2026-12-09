@@ -1,9 +1,11 @@
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
+import { one as actOne } from "../../data/acts.js";
 import { html } from "../../html.js";
 import { render } from "../../md.js";
 import { Icon } from "../../ui/icons.js";
 import { actState } from "./actform.js";
+import { actOpen, ChainCard, isChain } from "./chain.js";
 import { stampText } from "./labels.js";
 
 // RequestCard keeps the answer with its steps in the form of the feed: a
@@ -52,7 +54,44 @@ export function RequestCard({ item, record, onAnswer, onRun, onOpen, placed = fa
             </div>`
             : html`<p class="requeststate" role="status">${open && unavailable ? unavailable : word}</p>`}
         ${record && record.answered && record.note && html`<div class="requestreply">${record.note}</div>`}
+        ${record?.answer?.undelivered && html`<p class="requeststate">Session was not live — not delivered.</p>`}
     </article>`;
+}
+
+// RequestSheet opens a stored act by its id over the feed when its row lives in
+// an earlier conversation's transcript rather than the current feed.
+export function RequestSheet({ id, initial = null, refresh = 0, chain, onAnswer, onRun, onLoaded, onCopy, unavailable = "" }) {
+    const [state, setState] = useState({ id: "", record: null, error: "" });
+    useEffect(() => {
+        if (!id) return undefined;
+        let active = true;
+        actOne(id).then((row) => {
+            if (!active) return;
+            setState({ id, record: row, error: row ? "" : "The act was not found." });
+            if (row && onLoaded) onLoaded(row);
+        }).catch((err) => {
+            if (!active) return;
+            setState((was) => ({ id, record: was.id === id ? was.record : null, error: String(err.message || err) }));
+        });
+        return () => { active = false; };
+    }, [id, refresh]);
+    const fetched = state.id === id ? state.record : null;
+    const record = fetched || initial;
+    const error = !record && state.id === id ? state.error : "";
+    if (!record) {
+        return html`<div class="actsheet">
+            ${error ? html`<p class="requeststate crit" role="status">${error}</p>`
+                : html`<p class="requeststate" role="status">Reading request state…</p>`}
+        </div>`;
+    }
+    if (isChain(record)) {
+        return html`<div class="actsheet" onClick=${onCopy}>
+            <${ChainCard} item=${record} record=${record} ...${(actOpen(record) && chain) || {}} error=${error} />
+        </div>`;
+    }
+    return html`<div class="actsheet" onClick=${onCopy}>
+        <${RequestCard} item=${record} record=${record} onAnswer=${onAnswer} onRun=${onRun} error=${error} unavailable=${unavailable} />
+    </div>`;
 }
 
 const waitingRow = (item, node) => Number(node.dataset.pos) === item.pos
