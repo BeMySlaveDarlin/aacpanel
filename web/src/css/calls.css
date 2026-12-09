@@ -50,21 +50,6 @@
 
 .callnode.still { cursor: default; opacity: .6; }
 .cnmark.think { color: var(--ink-dim); }
-.callthink { display: flex; flex-direction: column; }
-.callnode.think .crgo { transition: transform .14s; }
-.callnode.think.open .crgo { transform: rotate(90deg); }
-.thinkbody {
-    margin: .1rem 0 .6rem calc(30px + .55rem);
-    padding: .55rem .7rem;
-    border-radius: var(--r-card);
-    background: var(--glass);
-    box-shadow: inset 0 0 0 var(--hair) var(--line);
-    font-size: var(--t-sm);
-    color: var(--ink-dim);
-    min-width: 0;
-}
-.thinkbody > :last-child,
-.thinkbody > :last-child > :last-child { margin-bottom: 0; }
 
 .cnbody { min-width: 0; display: flex; flex-direction: column; gap: .05rem; }
 .cnname {

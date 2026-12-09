@@ -68,13 +68,6 @@ export function useToast() {
     return useToastApi().show;
 }
 
-// useOptionalToast returns the toast handler when mounted under ToastHost, or
-// a no-op for standalone sheet views.
-export function useOptionalToast() {
-    const api = useContext(ToastContext);
-    return api ? api.show : () => {};
-}
-
 // useToastHide returns the way to take the toast down early: a screen that
 // goes away takes the note about its action with it.
 export function useToastHide() {

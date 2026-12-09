@@ -62,10 +62,11 @@ func itoa(n int) string {
 	return string(raw)
 }
 
-// The feed splits into the column and the timeline: a run of thinking and calls
-// and the end of a turn leave the column and stand as a mark at the row that
-// follows them; tasks that ended side by side share a card, but not across
-// work; a letter of a subagent is signed with the task it ran.
+// The feed splits into the column and the timeline: a run of calls and the
+// end of a turn leave the column and stand as a mark at the row that follows
+// them; tasks that ended side by side share a card, but not across work; a
+// thought after a thought carries no word of its own; a letter of a subagent
+// is signed with the task it ran.
 func TestTheFeedSplitsIntoTheColumnAndTheTimeline(t *testing.T) {
 	at := "2026-09-26T10:00:00Z"
 	run := func(pos int, lines ...map[string]any) map[string]any {
@@ -81,10 +82,6 @@ func TestTheFeedSplitsIntoTheColumnAndTheTimeline(t *testing.T) {
 		}
 		return r
 	}
-	thought := func(pos int, count int) map[string]any {
-		return map[string]any{"role": "toolrow", "run": pos, "pos": pos, "groups": []any{},
-			"think": map[string]any{"role": "think", "count": count, "run": pos, "pos": pos}}
-	}
 	done := func(pos int, task string) map[string]any {
 		return map[string]any{"role": "taskdone", "pos": pos, "task": task, "status": "completed",
 			"summary": `Agent "Port the feed" finished`, "tokens": 10, "at": at}
@@ -92,8 +89,9 @@ func TestTheFeedSplitsIntoTheColumnAndTheTimeline(t *testing.T) {
 	rows := []any{
 		map[string]any{"role": "me", "text": "go", "pos": 1},
 		run(2),
-		map[string]any{"role": "ai", "text": "a", "pos": 3},
-		thought(4, 2),
+		map[string]any{"role": "mind", "text": "a", "pos": 3},
+		run(4),
+		map[string]any{"role": "mind", "text": "b", "pos": 5},
 		map[string]any{"role": "ai", "text": "c", "pos": 6},
 		run(7, done(8, "agent1")),
 		done(9, "agent2"),
@@ -104,16 +102,9 @@ func TestTheFeedSplitsIntoTheColumnAndTheTimeline(t *testing.T) {
 		map[string]any{"role": "turn", "pos": 13, "ms": 1000},
 	}
 	got := runModuleJS(t, "src/screens/chat/timeline.js", "book", [][]any{{rows}})
-	want := "me ai ai tasks[tt] tasks[t] mail(Port the feed) tasks[t] | t@1 t@2 t@3 t@4 t@6 t@7!"
+	want := "me mind mind~ ai tasks[tt] tasks[t] mail(Port the feed) tasks[t] | t@1 t@2 t@4 t@5 t@7 t@8!"
 	if s := roles(t, got[0]); strings.TrimSpace(s) != want {
 		t.Errorf("the feed splits into\n  %s\nwant\n  %s", s, want)
-	}
-	saidGot := runModuleJS(t, "src/screens/chat/timeline.js", "said", [][]any{
-		{map[string]any{"kinds": []any{}, "think": 1, "turns": []any{}}},
-		{map[string]any{"kinds": []any{}, "think": 2, "turns": []any{}}},
-	})
-	if saidGot[0] != "thinking" || saidGot[1] != "thinking · 2" {
-		t.Errorf("thought-only summary reads %v, want [thinking, thinking · 2]", saidGot)
 	}
 }
 
