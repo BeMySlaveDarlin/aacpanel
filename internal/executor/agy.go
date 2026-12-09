@@ -863,8 +863,17 @@ func (e *Executor) agyMcpChange(ctx context.Context, sum agy.Summary, change *ac
 	if err != nil {
 		return "", err
 	}
-	if st.Busy || len(st.Pending) > 0 || st.Ask != nil {
+	work := agyActiveWork(sum.SessionID, sum.PID)
+	busy := st.Busy || len(st.Pending) > 0 || st.Ask != nil
+	switch {
+	case busy && work != "":
+		return "", fmt.Errorf("session %s is busy and has background work that reloading would stop (%s): "+
+			"wait for it to finish before reconnecting MCP servers", sum.Name, work)
+	case busy:
 		return "", fmt.Errorf("session %s is busy or waiting for an answer: wait for the turn to end before reconnecting MCP servers", sum.Name)
+	case work != "":
+		return "", fmt.Errorf("session %s has background work that reloading would stop (%s): "+
+			"wait for it to finish or stop it before reconnecting MCP servers", sum.Name, work)
 	}
 	detail, _, err := e.agyRestart(ctx, sum, action.Request{
 		Kind:         action.SessionRestart,
@@ -876,6 +885,42 @@ func (e *Executor) agyMcpChange(ctx context.Context, sum agy.Summary, change *ac
 		return "", fmt.Errorf("the MCP servers of %s were not reconnected: %w", sum.Name, err)
 	}
 	return fmt.Sprintf("every MCP server of %s started anew by reloading the conversation (%s)", sum.Name, detail), nil
+}
+
+// agyActiveWork asks the collector whether the agy process holds background
+// commands, schedules or native subagents that reloading the holder would end.
+func agyActiveWork(sessionID string, pid int) string {
+	if sessionID == "" {
+		return ""
+	}
+	reply, err := askSeen(seenSocket(), seenReq{Session: sessionID, Ask: seenAskAgyWork, PID: pid})
+	if err != nil || !reply.OK || !reply.Found {
+		return ""
+	}
+	return describeAgyWork(reply.Tasks, reply.TaskCount, reply.Agents, reply.AgentCount)
+}
+
+func describeAgyWork(tasks []string, taskCount int, agents []string, agentCount int) string {
+	var parts []string
+	if n := max(taskCount, len(tasks)); n > 0 {
+		parts = append(parts, formatWorkList(n, "background task", "background tasks", tasks))
+	}
+	if n := max(agentCount, len(agents)); n > 0 {
+		parts = append(parts, formatWorkList(n, "subagent", "subagents", agents))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func formatWorkList(total int, one, many string, names []string) string {
+	head := plural(total, one, many)
+	if len(names) == 0 {
+		return head
+	}
+	listed := strings.Join(names, ", ")
+	if total > len(names) {
+		return fmt.Sprintf("%s: %s, and %d more", head, listed, total-len(names))
+	}
+	return fmt.Sprintf("%s: %s", head, listed)
 }
 
 // AgyModels asks agy for the available Gemini models through a one-off unit on

@@ -17,11 +17,12 @@ const (
 var transcriptLookup = 450 * time.Millisecond
 
 // What else the collector is asked about a conversation, instead of whether a
-// prompt landed: whether the session's own turn is over, and the permission
-// mode it was last in.
+// prompt landed: whether the session's own turn is over, the permission mode
+// it was last in, and live in-process background work of an agy session.
 const (
-	seenAskTurn = "turn"
-	seenAskMode = "mode"
+	seenAskTurn    = "turn"
+	seenAskMode    = "mode"
+	seenAskAgyWork = "agy_work"
 )
 
 type seenReq struct {
@@ -30,17 +31,22 @@ type seenReq struct {
 	Pos     *int64 `json:"pos,omitempty"`
 	Mark    string `json:"mark,omitempty"`
 	Ask     string `json:"ask,omitempty"`
+	PID     int    `json:"pid,omitempty"`
 	// Since is when the console started, in epoch milliseconds.
 	Since int64 `json:"since,omitempty"`
 }
 
 type seenReply struct {
-	OK    bool   `json:"ok"`
-	Found bool   `json:"found"`
-	Pos   int64  `json:"pos"`
-	Seen  bool   `json:"seen"`
-	Ended bool   `json:"ended"`
-	Mode  string `json:"mode,omitempty"`
+	OK         bool     `json:"ok"`
+	Found      bool     `json:"found"`
+	Pos        int64    `json:"pos"`
+	Seen       bool     `json:"seen"`
+	Ended      bool     `json:"ended"`
+	Mode       string   `json:"mode,omitempty"`
+	Tasks      []string `json:"tasks,omitempty"`
+	TaskCount  int      `json:"taskCount,omitempty"`
+	Agents     []string `json:"agents,omitempty"`
+	AgentCount int      `json:"agentCount,omitempty"`
 }
 
 type transcriptTail struct {

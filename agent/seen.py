@@ -7,8 +7,11 @@ import os
 import socket
 import threading
 
+import agy_state
 import chat
+from chat import agy as agy_chat
 import ctx
+from sesstate.background import ACTIVE
 
 SOCKET_DIR = os.environ.get("AACP_SEEN_DIR", "/run/aacpanel-agent")
 SOCKET_NAME = "seen.sock"
@@ -32,6 +35,12 @@ MAX_MARK = 200
 MAX_CHUNK = 4 << 20
 
 MAX_PATHS = 64
+
+# Bounds on the background work summary returned for agy_work so every reply
+# stays well inside the executor's seen-socket read cap (4 KiB).
+MAX_WORK_ITEMS = 6
+MAX_WORK_TEXT = 80
+MAX_WORK_BYTES = 120
 
 # How much of the end of a conversation is read for whether its turn is over:
 # the last word of the conversation is at the very end unless it is one huge
@@ -60,6 +69,17 @@ SESSIONS_WAKE = threading.Event()
 def squeeze(text):
     """Returns the string without any whitespace."""
     return "".join(str(text or "").split())
+
+
+def clip_work(text):
+    """Returns one background task or subagent label clipped to fit a seen reply."""
+    line = " ".join(str(text or "").split())
+    if len(line) > MAX_WORK_TEXT:
+        line = line[:MAX_WORK_TEXT - 1] + "…"
+    raw = line.encode("utf-8")
+    if len(raw) > MAX_WORK_BYTES:
+        line = raw[:MAX_WORK_BYTES - 3].decode("utf-8", "ignore") + "…"
+    return line
 
 
 def content_text(raw):
@@ -305,6 +325,29 @@ def answer(request):
         except OSError:
             return {"ok": True, "found": False, "ended": False}
         return {"ok": True, "found": ended is not None, "ended": bool(ended)}
+    if request.get("ask") == "agy_work":
+        if not path or not agy_chat.is_transcript(path):
+            return {"ok": True, "found": False, "tasks": [], "taskCount": 0, "agents": [], "agentCount": 0}
+        pid = request.get("pid")
+        born = (ctx.started_at(pid) if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None) or ctx.agy_born(session)
+        found = agy_state.SHARED.of(path, born=born)
+        if found is None:
+            return {"ok": True, "found": False, "tasks": [], "taskCount": 0, "agents": [], "agentCount": 0}
+        tasks = [
+            clip_work(t.get("text") or t.get("id") or "task")
+            for t in found.get("tasks", [])
+            if not t.get("done")
+        ]
+        agents = [
+            clip_work(a.get("name") or a.get("id") or "subagent")
+            for a in found.get("agents", [])
+            if a.get("status") == ACTIVE
+        ]
+        return {
+            "ok": True, "found": True,
+            "tasks": tasks[:MAX_WORK_ITEMS], "taskCount": len(tasks),
+            "agents": agents[:MAX_WORK_ITEMS], "agentCount": len(agents),
+        }
     if not path:
         return {"ok": True, "found": False, "pos": 0, "seen": False, "queued": False}
 

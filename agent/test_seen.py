@@ -1,8 +1,10 @@
+import datetime
 import json
 import os
 import shutil
 import socket
 import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -395,3 +397,82 @@ class LastMode(Seen):
         for since in (None, "2026-09-21", True, -1):
             reply = seen.answer({"session": TALK, "ask": "mode", "since": since})
             self.assertFalse(reply["ok"], f"since {since!r} was taken")
+
+
+class AgyWork(unittest.TestCase):
+    """Live in-process background tasks and subagents of an agy session."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("AACP_TEST_TMPDIR"))
+        self.addCleanup(self.tmp.cleanup)
+        self.sid = "11111111-2222-4333-8444-555555555555"
+        self.sub_live = "aaaaaaaa-1111-4222-8333-444444444444"
+        self.sub_done = "bbbbbbbb-1111-4222-8333-444444444444"
+        logs_dir = os.path.join(self.tmp.name, "antigravity-cli", "brain", self.sid, ".system_generated", "logs")
+        os.makedirs(logs_dir)
+        self.path = os.path.join(logs_dir, "transcript_full.jsonl")
+        seen._paths.clear()
+
+    def write(self, records):
+        with open(self.path, "w", encoding="utf-8") as f:
+            for r in records:
+                f.write(json.dumps(r) + "\n")
+
+    def test_lists_live_tasks_and_subagents_and_skips_finished_or_preborn(self):
+        self.write([
+            {
+                "type": "PLANNER_RESPONSE", "created_at": "2026-12-10T09:00:00Z",
+                "tool_calls": [{"id": "c0", "name": "run_command", "args": {"CommandLine": "stale pre-restart cmd"}}],
+            },
+            {
+                "type": "GENERIC", "created_at": "2026-12-10T09:00:01Z", "tool_call_id": "c0",
+                "content": "Tool is running as a background task with task id: task-1\n",
+            },
+            {
+                "type": "PLANNER_RESPONSE", "created_at": "2026-12-10T10:01:00Z",
+                "tool_calls": [
+                    {"id": "c1", "name": "run_command", "args": {"CommandLine": "npm run dev"}},
+                    {"id": "c2", "name": "run_command", "args": {"CommandLine": "echo done"}},
+                    {"id": "c3", "name": "invoke_subagent", "args": {"Role": "Codebase Researcher", "TypeName": "research"}},
+                    {"id": "c4", "name": "invoke_subagent", "args": {"Role": "Finished Helper", "TypeName": "research"}},
+                ],
+            },
+            {
+                "type": "GENERIC", "created_at": "2026-12-10T10:01:01Z", "tool_call_id": "c1",
+                "content": "Tool is running as a background task with task id: task-2\n",
+            },
+            {
+                "type": "GENERIC", "created_at": "2026-12-10T10:01:02Z", "tool_call_id": "c2",
+                "content": "Tool is running as a background task with task id: task-3\n",
+            },
+            {
+                "type": "GENERIC", "created_at": "2026-12-10T10:01:03Z", "tool_call_id": "c3",
+                "content": "Created the following subagent:\n" + json.dumps({"conversationId": self.sub_live}),
+            },
+            {
+                "type": "GENERIC", "created_at": "2026-12-10T10:01:04Z", "tool_call_id": "c4",
+                "content": "Created the following subagent:\n" + json.dumps({"conversationId": self.sub_done}),
+            },
+            {
+                "type": "SYSTEM_MESSAGE", "created_at": "2026-12-10T10:02:00Z",
+                "content": (
+                    "[Message] timestamp=2026-12-10T10:02:00Z sender=x/task-3 content=Task id \"task-3\" finished\n"
+                    f"[Message] timestamp=2026-12-10T10:02:01Z sender=system content=Subagent {self.sub_done} has gone idle.\n"
+                ),
+            },
+        ])
+        born = datetime.datetime(2026, 12, 10, 10, 0, 0, tzinfo=datetime.timezone.utc).timestamp()
+        with patch.object(seen, "locate", return_value=self.path), \
+                patch.object(seen.ctx, "agy_born", return_value=born):
+            reply = seen.answer({"session": self.sid, "ask": "agy_work"})
+        self.assertTrue(reply["ok"])
+        self.assertTrue(reply["found"])
+        self.assertEqual(reply["tasks"], ["npm run dev"])
+        self.assertEqual(reply["taskCount"], 1)
+        self.assertEqual(reply["agents"], ["Codebase Researcher"])
+        self.assertEqual(reply["agentCount"], 1)
+
+    def test_unknown_or_non_agy_session_reports_not_found(self):
+        with patch.object(seen, "locate", return_value=""):
+            reply = seen.answer({"session": self.sid, "ask": "agy_work"})
+        self.assertEqual(reply, {"ok": True, "found": False, "tasks": [], "taskCount": 0, "agents": [], "agentCount": 0})

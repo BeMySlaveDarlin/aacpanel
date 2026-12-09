@@ -61,6 +61,7 @@ func startFakeAgyHolder(t *testing.T, sid, name string) *fakeAgyHolder {
 	t.Setenv("XDG_RUNTIME_DIR", rt)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("AACP_FILES", t.TempDir())
+	t.Setenv(seenDirEnv, t.TempDir())
 	proc := t.TempDir()
 	t.Setenv("AACP_PROC", proc)
 	return addFakeAgyHolder(t, proc, t.TempDir(), t.TempDir(), sid, name, 4201)

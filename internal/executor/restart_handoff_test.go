@@ -485,3 +485,73 @@ func TestFailedResumeRestartRollsBackHandoffToOldOwner(t *testing.T) {
 		}
 	})
 }
+
+// Gemini MCP reconnect refuses when agy has active in-process background tasks
+// or native subagents that reloading the holder would terminate, naming them.
+func TestAgyMcpReconnectRefusesActiveBackgroundWork(t *testing.T) {
+	f := startFakeAgyHolder(t, testAgySID, "gem")
+	collector := startFakeSeen(t)
+	fakeRun := filepath.Join(t.TempDir(), "systemd-run")
+	if err := os.WriteFile(fakeRun, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(systemdRunEnv, fakeRun)
+	e := New(nil, "")
+	ctx := t.Context()
+
+	cases := []struct {
+		name       string
+		tasks      []string
+		taskCount  int
+		agents     []string
+		agentCount int
+		wants      []string
+	}{
+		{
+			name:  "background command",
+			tasks: []string{"npm test --watch"},
+			wants: []string{"background work", "npm test --watch"},
+		},
+		{
+			name:   "native subagent",
+			agents: []string{"Codebase Researcher"},
+			wants:  []string{"subagent", "Codebase Researcher"},
+		},
+		{
+			name:       "both tasks and subagents with overflow",
+			tasks:      []string{"go test ./...", "tail -f app.log"},
+			taskCount:  4,
+			agents:     []string{"Verifier"},
+			agentCount: 1,
+			wants:      []string{"4 background tasks", "go test ./...", "and 2 more", "1 subagent: Verifier"},
+		},
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			collector.mu.Lock()
+			collector.found = true
+			collector.agyTasks = tc.tasks
+			collector.agyTaskCount = tc.taskCount
+			collector.agyAgents = tc.agents
+			collector.agyAgentCount = tc.agentCount
+			collector.mu.Unlock()
+
+			_, err := e.Execute(ctx, action.Request{
+				ID: fmt.Sprintf("mcp-bg-%d", i), Kind: action.SessionMcp, Target: "gem",
+				Mcp: &action.McpChange{Server: "aacpanel", Do: action.McpReconnect},
+			})
+			if err == nil {
+				t.Fatal("McpReconnect succeeded while agy had active background work")
+			}
+			for _, want := range tc.wants {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("refusal %q missing %q", err.Error(), want)
+				}
+			}
+			if got := f.lastReq(); got.Op == agy.OpClose {
+				t.Fatal("refused McpReconnect closed the agy holder")
+			}
+		})
+	}
+}
