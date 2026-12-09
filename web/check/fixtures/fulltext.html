@@ -5,15 +5,13 @@
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
 <div class="shell"><div class="body" id="root"></div></div>
 <script type="module">
-// Cut messages expand in place in the column; cut thinking blocks stand on the
-// timeline and expand in place inside the thinking sheet via /api/chat/text.
+// Cut messages and thinking blocks load their full text in place on tap.
 import { h, render } from "preact";
 import { Chat } from "/src/screens/chat.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { quiet } from "/check/fixtures/quiet.js";
 
-const wide = innerWidth >= 1100;
 const at = "2026-10-10T10:00:00Z";
 const meCut = "First line of user prompt\nSecond line before cut";
 const meFull = `${meCut}\nThird line loaded whole`;
@@ -82,8 +80,8 @@ const until = async (ok) => {
 const rowOf = (pos, role, nth) => document.querySelector(
     `.feedrow.r-${role}[data-pos="${pos}"]${nth ? `[data-nth="${nth}"]` : ""}`,
 );
-const readBox = (el) => ({
-    text: (el.querySelector(".msg") || el)?.textContent || "",
+const readRow = (el) => ({
+    text: el.querySelector(".msg")?.textContent || "",
     button: el.querySelector(".mcutbtn")?.textContent.trim() || "",
     warn: el.querySelector(".hint.warn")?.textContent.trim() || "",
     error: el.querySelector(".hint.crit")?.textContent.trim() || "",
@@ -97,37 +95,24 @@ const readBox = (el) => ({
 
 window.done = (async () => {
     await document.fonts.ready;
-    const thinkBadge = () => document.querySelector(wide ? ".tlentry.k-think .tlmain" : ".railbadge.k-think");
-    await until(() => rowOf(50, "ai") && thinkBadge());
+    await until(() => rowOf(50, "ai"));
     await quiet();
-
-    const mindInColumn = Boolean(document.querySelector(".feedcol .mmind, .feedrow.r-mind"));
-
-    // Open the thinking badge on the timeline to inspect the truncated thought.
-    thinkBadge().click();
-    await until(() => document.querySelector(".sheet.on .thinkbody .mcutbtn"));
-    await quiet();
-    const mindBox = () => document.querySelector(".sheet.on .thinkbody");
 
     const before = {
-        me: readBox(rowOf(10, "me")),
-        mind: readBox(mindBox()),
-        ai: readBox(rowOf(20, "ai", 1)),
-        capped: readBox(rowOf(30, "ai")),
-        shifted: readBox(rowOf(40, "ai")),
-        uncut: readBox(rowOf(50, "ai")),
+        me: readRow(rowOf(10, "me")),
+        mind: readRow(rowOf(20, "mind")),
+        ai: readRow(rowOf(20, "ai", 1)),
+        capped: readRow(rowOf(30, "ai")),
+        shifted: readRow(rowOf(40, "ai")),
+        uncut: readRow(rowOf(50, "ai")),
     };
-
-    mindBox().querySelector(".mcutbtn").click();
-    await until(() => mindBox().textContent.includes("verified."));
-    await quiet();
-    const mindAfter = readBox(mindBox());
-    document.querySelector(".sheet.on .sheetclose").click();
-    await until(() => !document.querySelector(".sheet.on"));
-    await quiet();
 
     rowOf(20, "ai", 1).querySelector(".mcutbtn").click();
     await until(() => rowOf(20, "ai", 1).textContent.includes("Tail marker reached."));
+    await quiet();
+
+    rowOf(20, "mind").querySelector(".mcutbtn").click();
+    await until(() => rowOf(20, "mind").textContent.includes("verified."));
     await quiet();
 
     rowOf(10, "me").querySelector(".mcutbtn").click();
@@ -143,14 +128,14 @@ window.done = (async () => {
     await quiet();
 
     const after = {
-        me: readBox(rowOf(10, "me")),
-        mind: mindAfter,
-        ai: readBox(rowOf(20, "ai", 1)),
-        capped: readBox(rowOf(30, "ai")),
-        shifted: readBox(rowOf(40, "ai")),
-        uncut: readBox(rowOf(50, "ai")),
+        me: readRow(rowOf(10, "me")),
+        mind: readRow(rowOf(20, "mind")),
+        ai: readRow(rowOf(20, "ai", 1)),
+        capped: readRow(rowOf(30, "ai")),
+        shifted: readRow(rowOf(40, "ai")),
+        uncut: readRow(rowOf(50, "ai")),
     };
 
-    return { mindInColumn, before, after, requests };
+    return { before, after, requests };
 })();
 </script>

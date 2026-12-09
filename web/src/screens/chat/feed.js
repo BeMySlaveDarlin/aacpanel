@@ -159,7 +159,7 @@ export function merge(items, incoming) {
             continue;
         }
         if (item.role === "think" && tail(out).length) {
-            const run = tail(out)[0].run ?? tail(out)[0].pos;
+            const run = tail(out)[0].run;
             const was = tail(out).find((x) => x.role === "think");
             if (was) {
                 out[out.indexOf(was)] = weldThink(was, item);
@@ -169,7 +169,7 @@ export function merge(items, incoming) {
             continue;
         }
         if (item.role === "tools" && tail(out).length) {
-            const run = tail(out)[0].run ?? tail(out)[0].pos;
+            const run = tail(out)[0].run;
             const at = tail(out).findIndex((was) => was.role === "tools" && was.kind === item.kind);
             if (at >= 0) {
                 const was = tail(out)[at];
@@ -292,21 +292,18 @@ export function rows(items, local = [], asking = false) {
             };
         }
         const last = out[out.length - 1];
-        if (item.role === "mind") {
-            item = asThink(item, last && last.role === "toolrow" ? last.run : item.pos);
-        }
         if ((item.role === "tools" || item.role === "think")
             && last && last.role === "toolrow" && last.run === item.run) {
-            if (item.role === "think") last.think = last.think ? weldThink(last.think, item) : item;
+            if (item.role === "think") last.think = item;
             else last.groups.push(item);
             continue;
         }
         if (item.role === "tools") {
-            out.push({ role: "toolrow", run: item.run, pos: item.pos, at: item.at || "", groups: [item] });
+            out.push({ role: "toolrow", run: item.run, pos: item.pos, groups: [item] });
             continue;
         }
         if (item.role === "think") {
-            out.push({ role: "toolrow", run: item.run, pos: item.pos, at: item.at || "", groups: [], think: item });
+            out.push({ role: "toolrow", run: item.run, pos: item.pos, groups: [], think: item });
             continue;
         }
         out.push(item);
@@ -355,83 +352,37 @@ function tail(items) {
     const out = [];
     for (let i = items.length - 1; i >= 0; i--) {
         if (HIDDEN.has(items[i].role) || LINES.has(items[i].role)) continue;
-        if (items[i].role !== "tools" && items[i].role !== "think" && items[i].role !== "mind") break;
+        if (items[i].role !== "tools" && items[i].role !== "think") break;
         out.unshift(items[i]);
     }
     return out;
 }
 
-function mindSpot(item) {
-    return {
-        at: item.at || "",
-        pos: item.pos,
-        nth: item.nth || 0,
-        index: 0,
-        text: item.text || "",
-        cut: Boolean(item.cut),
-        role: "mind",
-    };
-}
-
-function asThink(item, run) {
-    if (item.role !== "mind") return item.run === run ? item : { ...item, run };
-    return {
-        role: "think",
-        count: 1,
-        tokens: 0,
-        run,
-        pos: item.pos,
-        at: item.at || "",
-        spots: [mindSpot(item)],
-    };
-}
-
-// stepOrder puts a run's thoughts and calls in transcript order; inside one
-// record a thought precedes the tool calls it led to.
-export function stepOrder(a, b) {
-    return (a.pos - b.pos)
-        || ((a.kind === "think" ? 0 : 1) - (b.kind === "think" ? 0 : 1))
-        || ((a.index || 0) - (b.index || 0))
-        || ((a.nth || 0) - (b.nth || 0))
-        || ((a.seq || 0) - (b.seq || 0));
-}
-
 // weld returns a feed where one run is one row again, however it was split.
-// Thoughts with text join the run's thinking badge alongside silent blocks;
-// two runs starting at the same transcript offset (such as a thought, an
-// answer and a call from one record) keep distinct numeric run ids.
 export function weld(items) {
     const out = [];
     let spots = new Map();
     let run = null;
-    const seenRuns = new Map();
-    const nextRun = (base) => {
-        const n = seenRuns.get(base) || 0;
-        seenRuns.set(base, n + 1);
-        return n ? base + n / 1000 : base;
-    };
     for (const item of items) {
         if (HIDDEN.has(item.role) || LINES.has(item.role)) {
             out.push(item);
             continue;
         }
-        if (item.role !== "tools" && item.role !== "think" && item.role !== "mind") {
+        if (item.role !== "tools" && item.role !== "think") {
             spots = new Map();
             run = null;
             out.push(item);
             continue;
         }
-        if (run == null) run = nextRun(item.run ?? item.pos);
-        const isThought = item.role === "think" || item.role === "mind";
-        const key = isThought ? "think" : `tools:${item.kind}`;
-        const next = isThought ? asThink(item, run) : (item.run === run ? item : { ...item, run });
+        if (run == null) run = item.run;
+        const key = item.role === "think" ? "think" : `tools:${item.kind}`;
         const at = spots.get(key);
         if (at == null) {
             spots.set(key, out.length);
-            out.push(next);
+            out.push(item.run === run ? item : { ...item, run });
             continue;
         }
-        out[at] = isThought ? weldThink(out[at], next) : weldTools(out[at], next);
+        out[at] = item.role === "think" ? weldThink(out[at], item) : weldTools(out[at], item);
     }
     return out;
 }
@@ -446,7 +397,6 @@ function weldTools(was, more) {
 function weldThink(was, more) {
     return {
         ...was,
-        at: was.at || more.at || "",
         count: was.count + more.count,
         tokens: (was.tokens || 0) + (more.tokens || 0),
         spots: [...(was.spots || []), ...(more.spots || [])],
@@ -481,7 +431,7 @@ function callsOf(items, pick) {
         if (!pick(item)) continue;
         if (item.role === "think") {
             for (const spot of item.spots || []) {
-                all.push({ ...spot, kind: "think", still: !spot.text });
+                all.push({ ...spot, kind: "think", still: true });
             }
             continue;
         }
@@ -495,5 +445,5 @@ function callsOf(items, pick) {
             });
         }
     }
-    return all.sort(stepOrder);
+    return all.sort((a, b) => (a.pos - b.pos) || ((a.index || 0) - (b.index || 0)));
 }

@@ -12,8 +12,9 @@ html, body { height: 100%; margin: 0; }
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
 <div id="mount" style="height:100%"></div>
 <script type="module">
-// Recorded thoughts leave the prose column for the timeline badge across
-// Claude, Codex, Gemini and subagent feeds, on phone and desktop alike.
+// Recorded thoughts stay in the prose column across Claude, Codex, Gemini and
+// subagent feeds on phone and desktop alike, with file:// links as path chips,
+// while silent thinking blocks without text remain badges on the timeline.
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { Chat } from "/src/screens/chat.js";
@@ -28,23 +29,23 @@ const at = (s) => `2026-09-26T10:28:${String(s).padStart(2, "0")}Z`;
 const mount = document.getElementById("mount");
 
 const claudeItems = [
-    { role: "me", pos: 1, at: at(0), text: "Fix the thinking timeline." },
+    { role: "me", pos: 1, at: at(0), text: "Keep recorded thoughts in the feed." },
     { role: "mind", pos: 2, at: at(1), text: "First thought: check `web/src/screens/chat/feed.js` and [the spec](https://example.com/spec)." },
     { role: "tools", kind: "bash", run: 3, pos: 3, at: at(2), calls: [
         { name: "Bash", arg: "make front", pos: 3, index: 0, at: at(2) },
     ] },
     { role: "think", run: 4, pos: 4, at: at(3), count: 1, tokens: 320,
       spots: [{ seq: 0, at: at(3), tokens: 320, pos: 4, index: 0 }] },
-    { role: "mind", pos: 5, at: at(4), text: "Second thought with `inline_sym` and:\n\n```js\nconst folded = true;\n```" },
-    { role: "ai", pos: 6, at: at(6), text: "The run is folded onto the timeline." },
+    { role: "mind", pos: 5, at: at(4), text: "Second thought with `inline_sym` and:\n\n```js\nconst prose = true;\n```" },
+    { role: "ai", pos: 6, at: at(6), text: "The reply follows the thoughts." },
     { role: "me", pos: 7, at: at(10), text: "What about a thought with no tool calls?" },
     { role: "mind", pos: 8, at: at(11), text: "Standalone thought before the direct answer." },
-    { role: "ai", pos: 9, at: at(14), text: "It still stands as a mark beside this reply." },
+    { role: "ai", pos: 9, at: at(14), text: "Direct answer." },
 ];
 
 const codexItems = [
     { role: "me", pos: 1, at: at(0), text: "Check the thread." },
-    { role: "mind", pos: 2, at: at(1), text: "Codex reasoning stays off the column." },
+    { role: "mind", pos: 2, at: at(1), text: "Codex reasoning stays in the column." },
     { role: "ai", pos: 3, at: at(3), text: "Checked." },
 ];
 
@@ -56,11 +57,12 @@ const agyItems = [
 ];
 
 const agySubItems = [
+    { role: "mind", pos: 1, at: at(1), text: "Subagent checking [subnote](file:///srv/proj/docs/sub.md)." },
     { role: "ai", pos: 1, at: at(2), text: "Subagent found [note](file:///srv/proj/docs/sub.md)." },
 ];
 
 const subItems = [
-    { role: "mind", pos: 1, at: at(1), text: "Subagent thinking goes to the timeline too." },
+    { role: "mind", pos: 1, at: at(1), text: "Subagent thinking stays in the column too." },
     { role: "ai", pos: 2, at: at(3), text: "Subagent report." },
 ];
 
@@ -105,40 +107,55 @@ const closeSheet = async () => {
     s.querySelector(".sheetclose").click();
     await until(() => !sheet(), "sheet close");
 };
+const chipOf = (el) => ({ text: text(el), path: el.dataset.path || "" });
+const tapPath = async (el, label) => {
+    const before = openedFiles.length;
+    el.click();
+    await until(() => openedFiles.length === before + 1 && document.querySelector(".pvpanel"), label);
+    const got = openedFiles[before];
+    document.querySelector(".pvpanel .pvclose").click();
+    await until(() => !document.querySelector(".pvpanel"), `${label} close`);
+    return got;
+};
 const shell = (node) => h(ToastHost, null, h(GateHost, null, h(MenuHost, null,
     wide
         ? html`<div class="deskshell"><div class="dkbody"><aside class="dkleft"></aside><section class="dkcenter dkchat">${node}</section></div></div>`
         : html`<div class="shell no-nav"><div class="body">${node}</div></div>`)));
 
-const mountChat = async (name, live, replyText) => {
+const mountChat = async (name, live, replyText, needTimeline = false) => {
     render(null, mount);
     render(shell(html`<${Chat} name=${name} id=${name} live=${live} exec=${{ available: true, kinds: [] }}
         onBack=${() => {}} onUsage=${() => {}} />`), mount);
     await until(() => text(mount.querySelector(".feedcol")).includes(replyText)
-        && mount.querySelector(wide ? ".tlentry" : ".railbadge"), `${name} feed`);
+        && (!needTimeline || mount.querySelector(wide ? ".tlentry" : ".railbadge")), `${name} feed`);
     await quiet();
 };
 
 const readColumn = () => ({
     colText: text(mount.querySelector(".feedcol")),
-    mindRows: mount.querySelectorAll(".mmind, .mmtag, .feedrow.r-mind").length,
+    minds: Array.from(mount.querySelectorAll(".feedcol .mmind")).map(text),
+    tags: Array.from(mount.querySelectorAll(".feedcol .mmtag")).map(text),
+    mindIcons: Array.from(mount.querySelectorAll(".feedcol .mmind svg")).filter((el) => !el.closest(".mdcopy")).length,
+    mindLinks: Array.from(mount.querySelectorAll(".feedcol .mmind a[href]")).map((a) => a.getAttribute("href")),
+    mindCodes: Array.from(mount.querySelectorAll(".feedcol .mmind code")).map(text),
+    mindPres: mount.querySelectorAll(".feedcol .mmind pre").length,
+    timelineMarks: mount.querySelectorAll(wide ? ".tline .tlentry" : ".rail .railbadge").length,
+    timelineText: text(mount.querySelector(wide ? ".tline" : ".rail")),
+    tlThinkChips: mount.querySelectorAll(".tlthink").length,
 });
 
-const readThinkSheet = () => {
+const readCallsSheet = () => {
     const s = sheet();
     return {
         title: text(s.querySelector(".sheethead h2")),
         sub: text(s.querySelector(".sheethead .chatsub")),
+        text: text(s),
         nodes: Array.from(s.querySelectorAll(".callnode")).map((n) => ({
             still: n.classList.contains("still"),
-            expanded: n.getAttribute("aria-expanded") || "",
             name: text(n.querySelector(".cnname")),
             arg: text(n.querySelector(".cnarg")),
         })),
-        bodies: Array.from(s.querySelectorAll(".thinkbody")).map(text),
-        links: Array.from(s.querySelectorAll(".thinkbody a[href]")).map((a) => a.getAttribute("href")),
-        codes: Array.from(s.querySelectorAll(".thinkbody code")).map(text),
-        pres: s.querySelectorAll(".thinkbody pre").length,
+        thinkBodies: s.querySelectorAll(".thinkbody").length,
     };
 };
 
@@ -146,49 +163,22 @@ window.done = (async () => {
     await document.fonts.ready;
     const out = { wide };
 
-    // 1. Claude: mixed run (2 mind + 1 silent think + 1 Bash) and thought-only run.
-    await mountChat("claude", { session: "claude", sessionId: "claude", status: "idle", transport: "stream", cwd: "/srv/proj" }, "stands as a mark");
+    // 1. Claude: two thoughts around Bash + silent think, plus a standalone thought.
+    await mountChat("claude", { session: "claude", sessionId: "claude", status: "idle", transport: "stream", cwd: "/srv/proj" }, "Direct answer.", true);
     out.claudeCol = readColumn();
+
+    const pathCode = mount.querySelector(".feedcol .mmind code.path");
+    out.openedFile = pathCode ? await tapPath(pathCode, "file opened from thought path") : "";
 
     if (wide) {
         const entries = Array.from(mount.querySelectorAll(".tlentry"));
-        out.badges = entries.map((e) => ({
+        out.entries = entries.map((e) => ({
             cls: e.className,
             sum: text(e.querySelector(".tlsum")),
-            thinkChip: text(e.querySelector(".tlthink")),
         }));
-        // Click the mixed entry's thinking chip -> opens Thinking with all 3 thoughts open.
-        entries[0].querySelector(".tlthink").click();
-        await until(() => sheet()?.querySelectorAll(".thinkbody").length === 2, "desktop thinking sheet");
-        out.mixedThink = readThinkSheet();
-        // Tap a file path inside thinking markdown -> opens file viewer.
-        const pathCode = sheet().querySelector(".thinkbody code.path");
-        pathCode?.click();
-        await until(() => openedFiles.length === 1, "file opened from thought path");
-        out.openedFile = openedFiles[0];
-        document.querySelector(".pvpanel .pvclose")?.click();
-        await until(() => !document.querySelector(".pvpanel"), "file viewer close");
-        // Toggle first thought closed and back open.
-        sheet().querySelector(".callnode.think").click();
-        await until(() => sheet().querySelectorAll(".thinkbody").length === 1, "fold thought");
-        out.afterFold = sheet().querySelectorAll(".thinkbody").length;
-        sheet().querySelector(".callnode.think").click();
-        await until(() => sheet().querySelectorAll(".thinkbody").length === 2, "unfold thought");
-        await closeSheet();
-
-        // Click the main body of the mixed entry -> Calls sheet with folded thoughts + Bash in order.
-        entries[0].querySelector(".tlmain").click();
-        await until(() => sheet()?.querySelectorAll(".callnode").length === 4, "mixed calls sheet");
-        out.mixedAllBefore = readThinkSheet();
-        sheet().querySelector(".callnode.think").click();
-        await until(() => sheet().querySelectorAll(".thinkbody").length === 1, "expand thought inside calls");
-        out.mixedAllAfter = readThinkSheet();
-        await closeSheet();
-
-        // Click the thought-only entry -> opens Thinking directly.
-        entries[1].querySelector(".tlmain").click();
-        await until(() => sheet()?.querySelectorAll(".thinkbody").length === 1, "thought-only sheet");
-        out.thoughtOnly = readThinkSheet();
+        entries[0].click();
+        await until(() => sheet()?.querySelectorAll(".callnode").length === 2, "desktop calls sheet");
+        out.callsSheet = readCallsSheet();
         await closeSheet();
     } else {
         const stacks = Array.from(mount.querySelectorAll(".railstack"));
@@ -197,67 +187,36 @@ window.done = (async () => {
             num: text(b.querySelector(".rbnum")),
             label: b.getAttribute("aria-label") || "",
         })));
-        // Tap thinking badge of mixed stack.
         stacks[0].querySelector(".railbadge.k-think").click();
-        await until(() => sheet()?.querySelectorAll(".thinkbody").length === 2, "phone thinking sheet");
-        out.mixedThink = readThinkSheet();
-        // Tap a file path inside thinking markdown -> opens file viewer.
-        const pathCode = sheet().querySelector(".thinkbody code.path");
-        pathCode?.click();
-        await until(() => openedFiles.length === 1, "file opened from thought path");
-        out.openedFile = openedFiles[0];
-        document.querySelector(".sheet.on:not([aria-label='tool calls']) .sheetclose")?.click();
-        await closeSheet();
-
-        // Tap thinking badge of thought-only stack.
-        stacks[1].querySelector(".railbadge.k-think").click();
-        await until(() => sheet()?.querySelectorAll(".thinkbody").length === 1, "phone thought-only sheet");
-        out.thoughtOnly = readThinkSheet();
+        await until(() => sheet()?.querySelectorAll(".callnode").length === 1, "phone silent think sheet");
+        out.callsSheet = readCallsSheet();
         await closeSheet();
     }
 
-    // 2. Codex feed: mind off column, opens from timeline.
+    // 2. Codex feed: mind stays in column, nothing on the timeline.
     await mountChat("codex", { session: "codex", sessionId: "codex", agent: "codex", status: "idle", transport: "stream", cwd: "/srv/proj" }, "Checked.");
     out.codexCol = readColumn();
-    const codexBtn = mount.querySelector(wide ? ".tlentry.k-think .tlmain" : ".railbadge.k-think");
-    codexBtn?.click();
-    await until(() => sheet()?.querySelector(".thinkbody"), "codex thought sheet");
-    out.codexThought = readThinkSheet();
-    await closeSheet();
 
-    // 3. Gemini (agy) feed: mind and ai at the same pos, file:// links in answer, letter, thinking and subchat.
+    // 3. Gemini (agy) feed: mind and ai at the same pos, file:// chips in answer, letter, thinking and subchat.
     await mountChat("agy", { session: "agy", sessionId: "agy", agent: "agy", status: "idle", transport: "stream", cwd: "/srv/proj" }, "Gemini replied");
     out.agyCol = readColumn();
-    const chipOf = (el) => ({ text: text(el), path: el.dataset.path || "" });
-    const tapPath = async (el, label) => {
-        const before = openedFiles.length;
-        el.click();
-        await until(() => openedFiles.length === before + 1 && document.querySelector(".pvpanel"), label);
-        const got = openedFiles[before];
-        document.querySelector(".pvpanel .pvclose").click();
-        await until(() => !document.querySelector(".pvpanel"), `${label} close`);
-        return got;
-    };
-    const agyReply = mount.querySelector(".msg.ai");
+    const agyMind = mount.querySelector(".msg.ai.mmind");
+    const agyReply = mount.querySelector(".msg.ai:not(.mmind)");
     const agyLetter = mount.querySelector(".mletterbody");
     const replyChips = Array.from(agyReply.querySelectorAll("code.path"));
     const letterChips = Array.from(agyLetter.querySelectorAll("code.path"));
+    const thinkChip = agyMind ? agyMind.querySelector("code.path") : null;
     const agyFiles = {
         replyChips: replyChips.map(chipOf),
         replyLinks: agyReply.querySelectorAll("a").length,
         replyText: text(agyReply),
         letterChips: letterChips.map(chipOf),
+        thinkChip: thinkChip ? chipOf(thinkChip) : null,
     };
     agyFiles.replyOpened = await tapPath(replyChips[0], "file:// chip in answer");
     agyFiles.letterOpened = await tapPath(letterChips[0], "file:// chip in letter");
-    const agyBtn = mount.querySelector(wide ? ".tlentry.k-think .tlmain" : ".railbadge.k-think");
-    agyBtn?.click();
-    await until(() => sheet()?.querySelector(".thinkbody"), "agy thought sheet");
-    out.agyThought = readThinkSheet();
-    const thinkChip = sheet().querySelector(".thinkbody code.path");
-    agyFiles.thinkChip = thinkChip ? chipOf(thinkChip) : null;
     agyFiles.thinkOpened = thinkChip ? await tapPath(thinkChip, "file:// chip in thought") : "";
-    await closeSheet();
+
     // Open native subagent from Conversation so PathRoot flows into SubChat.
     const agentsChip = mount.querySelector('.wchip[aria-label*="subagent"]');
     agentsChip?.click();
@@ -265,24 +224,19 @@ window.done = (async () => {
     document.querySelector('.sheet.on[aria-label="subagents"] button.wrow.agent').click();
     await until(() => text(mount.querySelector(".feedcol")).includes("Subagent found"), "agy subchat");
     await quiet();
-    const subChip = mount.querySelector(".msg.ai code.path");
+    out.agySubCol = readColumn();
+    const subChip = mount.querySelector(".msg.ai:not(.mmind) code.path");
     agyFiles.subChip = subChip ? chipOf(subChip) : null;
     agyFiles.subOpened = subChip ? await tapPath(subChip, "file:// chip in subchat") : "";
     out.agyFiles = agyFiles;
 
-    // 4. SubChat feed: mind off column, opens from timeline.
+    // 4. SubChat feed: mind stays in column, nothing on the timeline.
     render(null, mount);
     render(shell(html`<${SubChat} session="claude" id="claude:sub1"
         agent=${{ id: "sub1", name: "Scout", kind: "subagent" }} live=${false} onBack=${() => {}} />`), mount);
-    await until(() => text(mount.querySelector(".feedcol")).includes("Subagent report.")
-        && mount.querySelector(wide ? ".tlentry.k-think" : ".railbadge.k-think"), "subchat feed");
+    await until(() => text(mount.querySelector(".feedcol")).includes("Subagent report."), "subchat feed");
     await quiet();
     out.subCol = readColumn();
-    const subBtn = mount.querySelector(wide ? ".tlentry.k-think .tlmain" : ".railbadge.k-think");
-    subBtn?.click();
-    await until(() => sheet()?.querySelector(".thinkbody"), "subchat thought sheet");
-    out.subThought = readThinkSheet();
-    await closeSheet();
 
     return out;
 })();
