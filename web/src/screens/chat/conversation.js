@@ -688,7 +688,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                                 move=${move} yours=${yourMoves} tools=${deskTools} exec=${exec} taken=${takenNames(snapshot)} />`
             : html`
         <${BackHead} kind="talk" onBack=${onBack} label="to sessions"
-                     foot=${html`<${ContextBar} pct=${pct} peak=${!live} cap=${live && live.cap} autoRestart=${live && live.autoRestart} />`}
+                     foot=${html`
+                         ${here && html`<${HeadWhere} live=${live} cwd=${here} />`}
+                         <${ContextBar} pct=${pct} peak=${!live} cap=${live && live.cap} autoRestart=${live && live.autoRestart} />
+                     `}
                      tools=${html`<${FilesButton} repo=${repo} /><${MoreButton} onOpen=${() => setLook({ kind: "tools" })} />`}>
             <div class="chathead">
                 <h2>
@@ -711,7 +714,6 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                     `}
                     <span class="talkword" data-tone=${yourMoves ? "waiting" : stand.tone}>${yourMoves ? "your move" : stand.word || (archive ? "peak" : "")}</span>
                 </div>
-                ${here && html`<${HeadWhere} live=${live} cwd=${here} />`}
             </div>
         <//>
         `}

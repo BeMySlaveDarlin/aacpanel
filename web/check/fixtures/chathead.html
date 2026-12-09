@@ -278,6 +278,17 @@ async function worktreeHeader() {
     const exec = { available: true, kinds: [] };
     const at = new Date().toISOString();
     const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+    const branchChars = (el) => {
+        if (!el || !el.firstChild) return 0;
+        const full = el.textContent.trim();
+        if (el.scrollWidth <= el.clientWidth) return full.length;
+        const sample = Math.min(8, full.length);
+        const r = document.createRange();
+        r.setStart(el.firstChild, 0);
+        r.setEnd(el.firstChild, sample);
+        const cw = r.getBoundingClientRect().width / sample;
+        return cw > 0 ? Math.max(0, Math.floor(el.clientWidth / cw) - 3) : 0;
+    };
     const readHead = () => {
         const where = root.querySelector(".chatwhere");
         const mark = root.querySelector(".wtmark");
@@ -288,10 +299,14 @@ async function worktreeHeader() {
         const path = root.querySelector(".chatpath, .dkheadpath");
         return {
             whereCount: root.querySelectorAll(".chatwhere").length,
+            whereInFoot: Boolean(root.querySelector(".phead > .chatwhere")) && !root.querySelector(".chathead .chatwhere"),
             whereParts: where ? Array.from(where.children, (el) => el.className) : [],
             whereText: text(where),
             whereTitle: where ? where.getAttribute("title") || "" : "",
             whereWhiteSpace: where ? getComputedStyle(where).whiteSpace : "",
+            wtNameScrollW: name ? name.scrollWidth : 0,
+            wtNameClientW: name ? name.clientWidth : 0,
+            branchVisibleChars: branchChars(branch),
             mark: text(mark),
             markTitle: mark ? mark.getAttribute("title") || "" : "",
             name: text(name),
@@ -304,6 +319,7 @@ async function worktreeHeader() {
             desk: Boolean(root.querySelector(".dkhead")),
         };
     };
+    await Promise.race([document.fonts.ready, sleep(2000)]);
     const mount = async (row, nextItems) => {
         feedItems = nextItems;
         render(null, root);
@@ -349,15 +365,25 @@ async function worktreeHeader() {
     }, items);
     const plain = readHead();
 
+    await mount({
+        ...live, agent: "agy", model: "Gemini 4 Neon",
+        session: "acme-order-review", sessionId: "wt-4",
+        cwd: "/home/owner/Projects/Acme/worktrees/acme-market-tz-review",
+        checkout: "/home/owner/Projects/Acme/market",
+        branch: "feature/spec-tz-review",
+        claims: { out: [{ peer: "acme-parser", at }, { peer: "acme-docs", at }] },
+    }, items);
+    const wtLong = readHead();
+
     feedItems = items;
-    return { wt, main, plain, notes, deskCalls, railBadges };
+    return { wt, wtLong, main, plain, notes, deskCalls, railBadges };
 }
 
 window.done = (async () => {
     for (let i = 0; i < 50 && !document.querySelector(".composer textarea"); i++) await sleep(100);
     await quiet();
     const out = {};
-    const head = document.querySelector(".chathead");
+    const head = document.querySelector(".phead") || document.querySelector(".chathead");
     out.headUse = Boolean(head && head.querySelector(".deckuse"));
     // Where the session works, with the home as a tilde.
     const path = head && head.querySelector(".chatpath");

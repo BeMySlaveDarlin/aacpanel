@@ -93,12 +93,12 @@
     color: var(--ink-faint);
 }
 .chatsub .sep { color: var(--sep-ink); margin: 0 .35rem; }
-/* Where the session works stays on a single line under how it stands, keeping
-   the same height as a bare path: the worktree badge and branch icon never
-   shrink while the path, worktree name and branch yield in that order with an
-   ellipsis. A path too long for its line keeps its end, which names the
-   project: the line is laid out right to left around a path kept left to
-   right. */
+/* Where the session works spans the full width of the phone header above the
+   context bar on a single non-wrapping line: the worktree badge and branch
+   icon never shrink, the branch yields before the worktree name in a worktree,
+   and the path yields before the branch in a main checkout. A path too long
+   for its line keeps its end, which names the project: the line is laid out
+   right to left around a path kept left to right. */
 .chatwhere {
     display: flex;
     flex-wrap: nowrap;
@@ -110,6 +110,10 @@
     color: var(--ink-faint);
     white-space: nowrap;
     overflow: hidden;
+}
+.phead > .chatwhere {
+    grid-column: 1 / -1;
+    margin-top: .15rem;
 }
 .wtchip {
     display: inline-flex;
@@ -179,15 +183,21 @@
     box-shadow: inset 0 0 0 var(--hair) var(--line);
     line-height: 1.2;
 }
-/* Flex bases set the shrink order without adding empty space when text is
-   short: path yields first, worktree name before branch, and neither the badge
-   nor the branch icon shrinks. */
+/* Flex rules set the shrink order without adding empty space when text is
+   short: in a worktree the branch gives way before the worktree name, in a
+   main checkout the path gives way before the branch, and neither the worktree
+   badge nor the branch icon ever shrinks. */
 .chatwhere .wtname {
-    flex: 1 1 4rem;
-    max-width: max-content;
+    flex: 0 1 auto;
 }
 .chatwhere .gitbranch {
     flex: 0 1 auto;
+    min-width: 1em;
+}
+.chatwhere .wtmark ~ .gitbranch {
+    flex: 1 1 5rem;
+    min-width: 1.5em;
+    max-width: max-content;
 }
 .chatwhere .chatpath {
     flex: 1 1 0;
