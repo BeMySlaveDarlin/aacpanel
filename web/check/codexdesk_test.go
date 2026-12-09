@@ -101,6 +101,7 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 			Perm                cardInfo `json:"perm"`
 			Outside             cardInfo `json:"outside"`
 			Pie                 []string `json:"pie"`
+			WaitingPie          []string `json:"waitingPie"`
 			CloseEffect         string   `json:"closeEffect"`
 			CloseHarsher        []string `json:"closeHarsher"`
 			OutsidePie          []string `json:"outsidePie"`
@@ -183,7 +184,7 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 		t.Errorf("Agy desktop commands menu: rows=%v sent=%+v", ad.Commands, ad.CompactSent)
 	}
 	pieJoined := strings.Join(ad.SessionPie, "|")
-	for _, want := range []string{"Rename…", "Role…", "Session messages…", "Move to tmux", "MCP servers", "Stop the turn", "Restart the session", "Close the session"} {
+	for _, want := range []string{"Rename…", "Role…", "Session messages…", "Move to tmux", "MCP servers", "Stop the turn", "Reset context", "Restart the session", "Close the session"} {
 		if !strings.Contains(pieJoined, want) {
 			t.Errorf("Agy desktop SessionPie missing %q in %v", want, ad.SessionPie)
 		}
@@ -205,7 +206,7 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 			t.Errorf("Agy tmux SessionTools dropdown missing %q in %v", want, ad.TmuxSessionPie)
 		}
 	}
-	for _, banned := range []string{"Remote Control", "Session info"} {
+	for _, banned := range []string{"Stop the turn", "Remote Control", "Session info"} {
 		if strings.Contains(tmuxPieJoined, banned) {
 			t.Errorf("Agy tmux SessionPie leaked %q in %v", banned, ad.TmuxSessionPie)
 		}
@@ -238,10 +239,13 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 		t.Errorf("Agy outside card = %+v", ac.Outside)
 	}
 	cardJoined := strings.Join(ac.Pie, "|")
-	for _, want := range []string{"Open", "Pin the group", "Pause…", "With Gemini", "MCP servers", "Rename…", "Stop the turn", "Restart the session", "Close the session"} {
+	for _, want := range []string{"Open", "Pin the group", "Pause…", "Move to tmux", "MCP servers", "Rename…", "Stop the turn", "Reset context", "Restart the session", "Close the session"} {
 		if !strings.Contains(cardJoined, want) {
 			t.Errorf("Agy desktop card list missing %q in %v", want, ac.Pie)
 		}
+	}
+	if !strings.Contains(strings.Join(ac.WaitingPie, "|"), "Stop the turn") {
+		t.Errorf("Waiting Agy desktop card list missing Stop the turn in %v", ac.WaitingPie)
 	}
 	if !strings.Contains(ac.CloseEffect, "Gemini") || len(ac.CloseHarsher) != 0 {
 		t.Errorf("Agy close confirmation: effect=%q harsher=%v (must have no kill escalation)", ac.CloseEffect, ac.CloseHarsher)

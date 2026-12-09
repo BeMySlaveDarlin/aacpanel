@@ -150,7 +150,10 @@ const mountTools = (live, sections, agents) => {
 
 const readTools = (scope = root) => {
     const line = scope.querySelector(".toolconvert");
-    const endLabels = Array.from(scope.querySelectorAll(".toolend .toollabel")).map(text);
+    const isDeskB = Boolean(scope.querySelector(".dkpanel-b"));
+    const endLabels = isDeskB
+        ? Array.from(scope.querySelectorAll(".dkp-bar button")).map((b) => b.getAttribute("aria-label") || text(b))
+        : Array.from(scope.querySelectorAll(".toolend .toollabel")).map(text);
     const buttons = line ? Array.from(line.querySelectorAll("button.convertseg")).map((b) => ({
         target: b.dataset.target || "",
         label: text(b),

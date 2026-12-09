@@ -226,6 +226,7 @@ const key = (k, extra = {}) => (document.activeElement || document.body).dispatc
 // read lists the items of the open menu: a dimmed one marked ~, a line |.
 // Supports both MenuList ([role="menuitem"]) and the unified SessionTools panel (.dkpanel).
 const isPanel = () => Boolean(menuNode() && menuNode().querySelector(".dkpanel"));
+const btnName = (el) => el.getAttribute("aria-label") || text(el.querySelector(".toollabel")) || text(el);
 const read = () => {
     const m = menuNode();
     if (!m) return null;
@@ -235,6 +236,38 @@ const read = () => {
             : `${el.getAttribute("aria-disabled") === "true" ? "~" : ""}${text(el.querySelector(".pkname"))}`));
     }
     const out = [];
+    const push = (items) => {
+        if (!items.length) return;
+        if (out.length) out.push("|");
+        out.push(...items);
+    };
+    const barItems = (sel) => Array.from(m.querySelectorAll(`${sel} button`))
+        .map((b) => `${b.disabled ? "~" : ""}${btnName(b)}`);
+    push(barItems(".dkp-cardbar"));
+    if (m.querySelector(".dkpanel-b")) {
+        push(barItems(".dkp-bar"));
+        for (const col of m.querySelectorAll(".dkp-col")) {
+            const items = [];
+            for (const el of col.querySelectorAll(".toolconvert, .dkp-row, .toolgo, .toolline, .dkp-mini")) {
+                if (el.classList.contains("toolconvert")) {
+                    const segs = Array.from(el.querySelectorAll(".convertseg"));
+                    items.push(`${segs.length && segs.every((b) => b.disabled) ? "~" : ""}${text(el.querySelector(".toollabel"))}`);
+                } else if (el.classList.contains("dkp-row")) {
+                    items.push(`${el.disabled ? "~" : ""}${btnName(el)}`);
+                } else if (el.classList.contains("toolgo")) {
+                    items.push(`${el.disabled ? "~" : ""}${btnName(el)}`);
+                } else if (el.classList.contains("toolline") && el.querySelector(".toolbtn")) {
+                    const btn = el.querySelector(".toolbtn");
+                    items.push(`${btn.disabled ? "~" : ""}${text(el.querySelector(".toollabel"))}`);
+                } else if (el.classList.contains("dkp-mini") && !el.classList.contains("toolgo") && !el.classList.contains("toolbtn")) {
+                    items.push(`${el.disabled ? "~" : ""}${btnName(el)}`);
+                }
+            }
+            push(items);
+        }
+        push(barItems(".dkp-cli"));
+        return out;
+    }
     for (const sec of m.querySelectorAll(".dkpanel > .toolsec")) {
         const items = [];
         for (const el of sec.querySelectorAll(".toolrow, .toolgo, .toolline")) {
@@ -250,10 +283,7 @@ const read = () => {
                 items.push(`${btn.disabled ? "~" : ""}${text(el.querySelector(".toollabel"))}`);
             }
         }
-        if (items.length) {
-            if (out.length) out.push("|");
-            out.push(...items);
-        }
+        push(items);
     }
     return out;
 };
@@ -264,12 +294,9 @@ const itemOf = (label) => {
         return Array.from(m.querySelectorAll('[role="menuitem"]'))
             .find((el) => text(el.querySelector(".pkname")) === label) || null;
     }
-    const row = Array.from(m.querySelectorAll(".dkpanel .toolrow"))
-        .find((el) => text(el.querySelector(".toollabel")) === label);
-    if (row) return row;
-    const go = Array.from(m.querySelectorAll(".dkpanel .toolgo"))
-        .find((el) => text(el) === label);
-    if (go) return go;
+    const btn = Array.from(m.querySelectorAll(".dkpanel button"))
+        .find((el) => btnName(el) === label);
+    if (btn) return btn;
     const line = Array.from(m.querySelectorAll(".dkpanel .toolline"))
         .find((el) => text(el.querySelector(".toollabel")) === label);
     return line ? line.querySelector(".toolbtn") : null;
@@ -289,13 +316,16 @@ const about = (label) => {
         const note = text(el.closest(".toolline").querySelector(".toolnote"));
         return { note, tip: note, off: el.disabled };
     }
-    const note = text(el.querySelector(".toolnote"));
-    return { note, tip: note, off: el.disabled };
+    const why = el.dataset.why || "";
+    const note = el.dataset.note || text(el.querySelector(".dkp-val, .toolnote"));
+    const tip = why || el.getAttribute("title") || note;
+    return { note, tip, off: el.disabled };
 };
 const focused = () => {
     const el = document.activeElement;
     if (!el) return "";
     if (el.querySelector && el.querySelector(".pkname")) return text(el.querySelector(".pkname"));
+    if (el.getAttribute && el.getAttribute("aria-label")) return el.getAttribute("aria-label");
     if (el.querySelector && el.querySelector(".toollabel")) return text(el.querySelector(".toollabel"));
     return text(el);
 };

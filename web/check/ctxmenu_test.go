@@ -252,7 +252,7 @@ func TestTheKeyboardOpensTheMenuOfTheRow(t *testing.T) {
 	if k.First != "Open" {
 		t.Errorf("the keyboard's menu opens with %q in focus, expected Open", k.First)
 	}
-	want := []string{"Terminal of the project", "Rename…", "Terminal of the project", "Close the session", "Open", "Open", "Close the session"}
+	want := []string{"Terminal of the project", "Restart the session", "Terminal of the project", "Copy the resume command", "Open", "Open", "Copy the resume command"}
 	if !reflect.DeepEqual(k.Walk, want) {
 		t.Errorf("Down, Down, Up, End, Down, Home, Up went %q\nexpected %q", k.Walk, want)
 	}
@@ -289,23 +289,25 @@ func TestEveryObjectHasItsMenu(t *testing.T) {
 		t.Errorf("the codex menus copied %q, expected %q", got.CodexCopied, wantCopies)
 	}
 	want := map[string]string{
-		"aacpanel": "Open · Terminal of the project · ~Pin the group · ~Pause… · | · ~Move to tmux · | · ~Remote Control · | · " +
-			"Rename… · ~Role… · ~Session messages… · Session info · Copy the session ID · Copy the resume command · Stand under… · | · " +
-			"Reset context · ~Convert session · Stop the turn · Restart the session · Close the session",
-		"helios": "Open · Terminal of the project · ~Pin the group · ~Pause… · | · ~Remote Control · | · " +
-			"Rename… · ~Role… · ~Session messages… · Session info · Copy the session ID · Copy the resume command · Stand under… · | · " +
-			"Reset context · ~Convert session · Restart the session",
-		"scratch": "Open · Terminal of the project · ~Pin the group · ~Pause… · | · Window on this machine · Move to the stream · | · ~Remote Control · | · " +
-			"~Rename… · ~Role… · ~Session messages… · Session info · Copy the session ID · Copy the resume command · ~Stand under… · | · " +
-			"Reset context · ~Convert session · Restart the session · Close the session",
-		"child": "Open · Terminal of the project · ~Pin the group of aacpanel · ~Pause… · | · ~Remote Control · | · " +
-			"Rename… · ~Role… · ~Session messages… · Session info · Copy the session ID · Copy the resume command · Detach from parent · Stand under… · | · " +
-			"Reset context · ~Convert session · Restart the session · Close the session",
+		"aacpanel": "Open · Terminal of the project · | · Restart the session · ~Pause… · Stop the turn · Reset context · Close the session · | · " +
+			"~Convert to · MCP servers · Session info · ~Move to tmux · ~Remote Control · | · " +
+			"~Pin the group · Stand under… · Rename… · ~Role… · ~Session messages… · | · Copy the session ID · Copy the resume command",
+		"helios": "Open · Terminal of the project · | · Restart the session · ~Pause… · Reset context · | · " +
+			"~Convert to · MCP servers · Session info · ~Remote Control · | · " +
+			"~Pin the group · Stand under… · Rename… · ~Role… · ~Session messages… · | · Copy the session ID · Copy the resume command",
+		"scratch": "Open · Terminal of the project · | · Restart the session · ~Pause… · Reset context · Close the session · | · " +
+			"~Convert to · MCP servers · Session info · Move to the stream · Window on this machine · ~Remote Control · | · " +
+			"~Pin the group · ~Stand under… · ~Rename… · ~Role… · ~Session messages… · | · Copy the session ID · Copy the resume command",
+		"child": "Open · Terminal of the project · | · Restart the session · ~Pause… · Reset context · Close the session · | · " +
+			"~Convert to · MCP servers · Session info · ~Remote Control · | · " +
+			"~Pin the group of aacpanel · Stand under… · Detach from parent · Rename… · ~Role… · ~Session messages… · | · Copy the session ID · Copy the resume command",
 		"ext": "Open · | · ~Rename… · ~Role… · ~Session messages… · Session info · Copy the session ID · Copy the resume command",
-		"codex": "Open · ~Pin the group · ~Pause… · | · MCP servers · Skills · | · ~Role… · ~Session messages… · Copy the session ID · Copy the resume command · Stand under… · | · " +
-			"Stop the turn · Reset context · Restart the session · ~Convert session · Close the session",
-		"codexChild": "Open · ~Pin the group of aacpanel · ~Pause… · | · MCP servers · Skills · | · ~Role… · ~Session messages… · Copy the session ID · Copy the resume command · Detach from parent · Stand under… · | · " +
-			"~Stop the turn · Reset context · Restart the session · ~Convert session · Close the session",
+		"codex": "Open · | · Restart the session · ~Pause… · Stop the turn · Reset context · Close the session · | · " +
+			"~Convert to · MCP servers · Skills · | · " +
+			"~Pin the group · Stand under… · Rename… · ~Role… · ~Session messages… · | · Copy the session ID · Copy the resume command",
+		"codexChild": "Open · | · Restart the session · ~Pause… · Reset context · Close the session · | · " +
+			"~Convert to · MCP servers · Skills · | · " +
+			"~Pin the group of aacpanel · Stand under… · Detach from parent · Rename… · ~Role… · ~Session messages… · | · Copy the session ID · Copy the resume command",
 		"closed":       "Open · Resume · New session in the project · | · Copy the session ID · Copy the resume command",
 		"archive":      "Open · Resume · New session in the project · | · Copy the session ID · Copy the resume command",
 		"archiveCodex": "Open · Resume · New session in the project · | · Copy the thread ID · Copy the resume command",

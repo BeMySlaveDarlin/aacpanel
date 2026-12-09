@@ -200,10 +200,11 @@ window.done = (async () => {
     out.deskMarks = names(deskRow, ".scl1 .sctag");
     out.deskFacts = [text(deskRow.querySelector(".scagent"))];
     out.deskAgent = agentOf(deskRow.querySelector(".scagent"));
+    const btnName = (b) => b.getAttribute("aria-label") || text(b.querySelector(".toollabel")) || text(b);
     const openDeskMenu = async (card) => {
         const r = card.getBoundingClientRect();
         card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 10 }));
-        await until(() => document.querySelector(".ctxmenu .dkpanel .toolrow"), "the desktop card SessionTools list");
+        await until(() => document.querySelector(".ctxmenu .dkpanel button"), "the desktop card SessionTools list");
         return document.querySelector(".ctxmenu .dkpanel");
     };
     const closeDeskMenu = async () => {
@@ -212,15 +213,15 @@ window.done = (async () => {
             await until(() => !document.querySelector(".ctxmenu"));
         }
     };
-    const toolRow = (scope, label) => Array.from(scope.querySelectorAll(".toolrow"))
-        .find((b) => text(b.querySelector(".toollabel")) === label);
+    const toolRow = (scope, label) => Array.from(scope.querySelectorAll("button"))
+        .find((b) => btnName(b) === label);
 
-    // At a desk the actions of a card are the unified SessionTools list, opened by a right click.
+    // At a desk the actions of a card are the desktop session panel, opened by a right click.
     await quiet();
     const deskList = await openDeskMenu(deskRow);
-    out.deskActs = Array.from(deskList.querySelectorAll(".toolrow")).map((b) => ({
-        label: text(b.querySelector(".toollabel")),
-        tip: text(b.querySelector(".toolnote")),
+    out.deskActs = Array.from(deskList.querySelectorAll("button")).map((b) => ({
+        label: btnName(b),
+        tip: b.dataset.why || b.getAttribute("title") || text(b.querySelector(".toolnote")),
     }));
     await closeDeskMenu();
     out.deskSay = text(deskRow.querySelector(".scsay"));
@@ -308,24 +309,24 @@ window.done = (async () => {
     out.unqueued = sent.filter((s) => s.kind === "session.unqueue").map((s) => ({ target: s.target, params: s.params }));
     out.gone = !local();
 
-    // The session dropdown: where it lives, its id, and the stop of its turn.
+    // The session dropdown: lifecycle bar, domain columns and CLI copy bar.
     const pop = () => chat.querySelector(".dkpop .dkpanel");
     chat.querySelector(".dkplace").click();
-    await until(() => pop() && pop().querySelector(".toolrow"));
-    out.panel = Array.from(pop().querySelectorAll(".toolrow .toollabel, .toolconvert .toollabel")).map(text);
+    await until(() => pop() && pop().querySelector("button"));
+    out.panel = Array.from(pop().querySelectorAll("button")).map(btnName);
     const stop = toolRow(pop(), "Stop the turn");
     out.panelStopOff = stop ? stop.disabled : null;
     if (stop) stop.click();
     await until(() => sent.some((s) => s.kind === "session.stop"));
     out.stopSent = sent.filter((s) => s.kind === "session.stop").map((s) => s.target);
 
-    // The dropdown again, for the close at its end.
+    // The dropdown again, for Close in the top lifecycle bar.
     await until(() => !pop());
     chat.querySelector(".dkplace").click();
-    await until(() => pop() && pop().querySelector(".toolrow"));
+    await until(() => pop() && pop().querySelector("button"));
     const panelClose = toolRow(pop(), "Close the session");
     out.panelClose = panelClose
-        ? { note: text(panelClose.querySelector(".toolnote")), off: panelClose.disabled }
+        ? { note: panelClose.getAttribute("title") || text(panelClose.querySelector(".toolnote")), off: panelClose.disabled }
         : null;
     if (panelClose) {
         panelClose.click();
@@ -355,7 +356,7 @@ window.done = (async () => {
     out.restarts["phone row"] = await closeSheet(phone, 1);
     await settled();
     chat.querySelector(".dkplace").click();
-    await until(() => pop() && pop().querySelector(".toolrow"));
+    await until(() => pop() && pop().querySelector("button"));
     toolRow(pop(), "Copy the resume command")?.click();
     await until(() => copied.length > 0);
     out.resumeCopied = copied.slice();
@@ -443,14 +444,14 @@ window.done = (async () => {
             bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 20,
         }));
         await until(() => probe.querySelector(".ctxmenu .dkpanel"));
-        const menuAct = Array.from(probe.querySelectorAll(".ctxmenu .dkpanel .toolrow"))
-            .find((b) => text(b.querySelector(".toollabel")) === "Restart the session");
+        const menuAct = Array.from(probe.querySelectorAll(".ctxmenu .dkpanel button"))
+            .find((b) => btnName(b) === "Restart the session");
         menuAct?.click();
         if (!await quiet()) throw new Error(`The ${why} actions did not settle`);
         out.unavailable.push({ why,
             phone: phoneSays ? { off: phoneSays.off, note: phoneSays.why } : null,
             tool: toolAct ? { off: toolAct.disabled, note: text(toolAct.querySelector(".toolnote")) } : null,
-            menu: menuAct ? { off: menuAct.disabled, note: text(menuAct.querySelector(".toolnote")) } : null,
+            menu: menuAct ? { off: menuAct.disabled, note: menuAct.dataset.why || menuAct.getAttribute("title") || text(menuAct.querySelector(".toolnote")) } : null,
             sent: sent.length - before, gate: Boolean(probe.querySelector('.sheet.on[aria-label="action confirmation"]')),
         });
     }

@@ -19,7 +19,7 @@ import { CODEX_CLOSE, CODEX_NOTE, CODEX_RESET, CODEX_RESTART, CODEX_STOP, codexR
 import { Conversation } from "./conversation.js";
 import { useCatalog } from "./catalog.js";
 import { CodexSheets, CodexStrip, useCodexPick } from "./codexpick.js";
-import { ProcessesChip, ProcessesSheet, useCompact } from "./codexthread.js";
+import { ProcessesChip, ProcessesSheet, RenamePane, useCompact } from "./codexthread.js";
 import { LOOK_NAMES } from "./look.js";
 import { AgentsChip, HeldChip } from "./work.js";
 import { McpSheet } from "./mcp.js";
@@ -47,6 +47,7 @@ const PLACE = {
 // MCP servers, skills and background processes.
 const OWN_LOOKS = {
     mcp: LOOK_NAMES.mcp,
+    rename: LOOK_NAMES.rename,
     role: LOOK_NAMES.role,
     intent: LOOK_NAMES.intent,
     skills: "skills",
@@ -84,7 +85,9 @@ export function CodexChat(props) {
                                                   catalog=${catalog} set=${pick.set} cwd=${cwd} />`,
         look: (look, { setLook }) => {
             if (!OWN_LOOKS[look.kind]) return null;
-            const node = look.kind === "role"
+            const node = look.kind === "rename"
+                ? html`<div class="cmdsheet"><${RenamePane} name=${name} live=${live} exec=${exec} onDone=${() => setLook(null)} /></div>`
+                : look.kind === "role"
                 ? html`<${RoleSheet} name=${name} live=${live} exec=${exec} onDone=${() => setLook(null)} />`
                 : look.kind === "intent"
                 ? html`<${IntentSheet} name=${name} exec=${exec} onDone=${() => setLook(null)} />`

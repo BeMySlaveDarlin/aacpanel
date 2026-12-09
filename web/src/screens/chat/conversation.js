@@ -99,7 +99,7 @@ import { PlaceContext } from "./place.js";
 //
 // toAct is the act a tap on a push asked to be shown, as { id }: a new object
 // at every tap, so the same act asked for twice is shown twice.
-export function Conversation({ name, id, live, archive, exec, snapshot, onBack, onUsage, onOpenChat, onTerm, toAct, parts }) {
+export function Conversation({ name, id, live, archive, exec, snapshot, wait = null, onBack, onUsage, onOpenChat, onTerm, toAct, parts }) {
     const toast = useToast();
     useViewing(live ? name : "");
     const [sub, setSub] = useState(null);
@@ -652,7 +652,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, onBack, 
     }) } : live;
     const stand = stateOf(standing, still, move, snapshot && snapshot.limits);
     const tools = {
-        name, live, archive, pct, spent, exec, snapshot, cwd: here, view, sides, win, way, work: state.work,
+        name, live, archive, pct, spent, exec, snapshot, wait, cwd: here, view, sides, win, way, work: state.work,
         sections: parts.sections, onTerm: term.route ? onTerm : null, onWindow: place.onWindow, onLook: (kind) => setLook({ kind }),
     };
     const deskTools = html`

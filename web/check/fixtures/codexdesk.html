@@ -286,9 +286,10 @@ window.done = (async () => {
     const pop = () => document.querySelector(".dkpop .dkpanel");
     const ctx = () => document.querySelector(".ctxmenu .dkpanel");
     const hasPie = () => Boolean(document.querySelector(".pie"));
-    const panelItems = (scope) => Array.from(scope.querySelectorAll(".toollabel, .toolgo")).map(text);
-    const rowOf = (scope, label) => Array.from(scope.querySelectorAll(".toolrow"))
-        .find((el) => text(el.querySelector(".toollabel")) === label);
+    const btnName = (el) => el.getAttribute("aria-label") || text(el.querySelector(".toollabel")) || text(el);
+    const panelItems = (scope) => Array.from(scope.querySelectorAll("button")).map(btnName);
+    const rowOf = (scope, label) => Array.from(scope.querySelectorAll("button"))
+        .find((el) => btnName(el) === label);
     const closePop = async () => {
         if (pop()) {
             key("Escape");
@@ -350,7 +351,7 @@ window.done = (async () => {
     if (!await until(() => pop())) {
         throw new Error("Outside Agy SessionButton dropdown did not open");
     }
-    agyDesk.outsideSessionPie = Array.from(pop().querySelectorAll(".toolrow .toollabel")).map(text);
+    agyDesk.outsideSessionPie = panelItems(pop());
     await closePop();
     out.agyDesk = agyDesk;
 
@@ -416,9 +417,15 @@ window.done = (async () => {
     gate.querySelector(".btnrow .btn").click();
     await until(() => !document.querySelector(".sheet.on"));
 
+    // Waiting Gemini card shows Stop the turn while a turn is active.
+    const askMenu = await openCard("gem-ask");
+    agyCards.waitingPie = panelItems(askMenu);
+    key("Escape");
+    await until(() => !document.querySelector(".ctxmenu"));
+
     // Outside agy desktop card opens unified SessionTools list with Close, confirms through gate and sends session.close.
     const outAgyMenu = await openCard("agy-88888888");
-    agyCards.outsidePie = Array.from(outAgyMenu.querySelectorAll(".toolrow .toollabel")).map(text);
+    agyCards.outsidePie = panelItems(outAgyMenu);
     n = sent.length;
     rowOf(outAgyMenu, "Close the session").click();
     if (!await until(() => document.querySelector('.sheet.on[aria-label="action confirmation"] .btnrow .btn.danger'))) {
@@ -434,7 +441,7 @@ window.done = (async () => {
     // Outside codex desktop card opens unified SessionTools list without Close and never opens a pie.
     const codexOutMenu = await openCard("codex-000000e1");
     agyCards.outsideCodexPie = hasPie();
-    agyCards.outsideCodexMenu = Array.from(codexOutMenu.querySelectorAll(".toolrow .toollabel")).map(text);
+    agyCards.outsideCodexMenu = panelItems(codexOutMenu);
     key("Escape");
     await until(() => !document.querySelector(".ctxmenu"));
 

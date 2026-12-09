@@ -220,8 +220,8 @@ func TestACodexThreadIsOfferedOnlyWhatTheHostDoesForIt(t *testing.T) {
 		t.Errorf("taking it back sent %+v and left the row %v, expected session.unqueue by the name it went with", got.Unqueued, !got.Gone)
 	}
 
-	// The session dropdown: same sections and items as the phone's CodexSections.
-	if strings.Join(got.Panel, ",") != "MCP servers,Skills,Role…,Session messages…,Copy the session ID,Copy the resume command,Stand under…,Stop the turn,Reset context,Restart the session,Convert session,Close the session" {
+	// The session dropdown: desktop panel with lifecycle bar, domain columns and CLI copy bar.
+	if strings.Join(got.Panel, ",") != "Restart the session,Pause…,Stop the turn,Reset context,Close the session,Convert to Claude Code,Convert to Gemini,MCP servers,Skills,Pin the group,Stand under…,Rename…,Role…,Session messages…,Copy the session ID,Copy the resume command" {
 		t.Errorf("the session dropdown of a codex thread lists %v", got.Panel)
 	}
 	if got.PanelStopOff == nil || *got.PanelStopOff || strings.Join(got.StopSent, ",") != name {

@@ -117,9 +117,14 @@ func TestConvertButtonPickerAndDisabledReasons(t *testing.T) {
 		t.Errorf("agy convert note should explain both unavailable targets: why=%v note=%q", got.AgyTools.NoteWhy, got.AgyTools.Note)
 	}
 
-	// 4. Desktop card context menu reuses SessionTools: Convert targets enabled on personal, disabled with reasons on acme.
-	if strings.Join(got.CardEnabled.EndLabels, ",") != "Reset context,Convert session,Restart the session" {
-		t.Errorf("desktop card toolend labels: %v", got.CardEnabled.EndLabels)
+	// 4. Desktop card context menu opens the desktop session panel: lifecycle bar on top, Convert targets enabled on personal, disabled with reasons on acme.
+	if strings.Join(got.CardEnabled.EndLabels, ",") != "Restart the session,Pause…,Reset context" {
+		t.Errorf("desktop card lifecycle bar labels: %v", got.CardEnabled.EndLabels)
+	}
+	if len(got.CardEnabled.Buttons) != 2 ||
+		got.CardEnabled.Buttons[0].Target != "codex" || got.CardEnabled.Buttons[0].Disabled ||
+		got.CardEnabled.Buttons[1].Target != "agy" || got.CardEnabled.Buttons[1].Disabled {
+		t.Errorf("desktop card convert targets: %+v", got.CardEnabled.Buttons)
 	}
 	if got.CardConfirm.Error != "" || got.CardConfirm.Sent == nil ||
 		got.CardConfirm.Sent.Kind != "session.convert" ||
@@ -133,16 +138,21 @@ func TestConvertButtonPickerAndDisabledReasons(t *testing.T) {
 		t.Errorf("desktop card disabled convert note: %+v", got.CardDisabled)
 	}
 
-	// 5. Desktop header dropdown reuses SessionTools (not a pie), closes on Escape and outside click, and converts.
+	// 5. Desktop header dropdown opens the two-column desktop session panel (not a pie), closes on Escape and outside click, and converts.
 	hd := got.HeaderDropdown
 	if hd.Pie {
-		t.Error("desktop session button still opened a radial pie instead of the SessionTools dropdown")
+		t.Error("desktop session button still opened a radial pie instead of the desktop session panel")
 	}
-	if strings.Join(hd.Sections, ",") != "Where it lives,Remote Control,Session" {
+	if strings.Join(hd.Sections, ",") != "Engine & host,Session & map" {
 		t.Errorf("desktop header dropdown sections: %v", hd.Sections)
 	}
-	if strings.Join(hd.Tools.EndLabels, ",") != strings.Join(got.ClaudeTools.EndLabels, ",") {
-		t.Errorf("desktop header dropdown end labels %v differ from phone SessionTools %v", hd.Tools.EndLabels, got.ClaudeTools.EndLabels)
+	if strings.Join(hd.Tools.EndLabels, ",") != "Restart the session,Pause…,Reset context" {
+		t.Errorf("desktop header dropdown lifecycle bar labels: %v", hd.Tools.EndLabels)
+	}
+	if len(hd.Tools.Buttons) != 2 ||
+		hd.Tools.Buttons[0].Target != "codex" || hd.Tools.Buttons[0].Disabled ||
+		hd.Tools.Buttons[1].Target != "agy" || hd.Tools.Buttons[1].Disabled {
+		t.Errorf("desktop header dropdown convert targets: %+v", hd.Tools.Buttons)
 	}
 	if !hd.EscapeClosed || !hd.OutsideClosed {
 		t.Errorf("desktop header dropdown close: escape=%v outside=%v", hd.EscapeClosed, hd.OutsideClosed)

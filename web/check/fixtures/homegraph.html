@@ -704,12 +704,13 @@ window.done = (async () => {
     let ev = rightClick(spotOf("shop", "personal"));
     await until(menuNode);
     await quiet();
+    const menuBtnName = (el) => el.getAttribute("aria-label") || text(el.querySelector(".toollabel")) || text(el);
     out.menu = {
         prevented: ev.defaultPrevented,
         label: menuNode() ? menuNode().getAttribute("aria-label") : "",
-        items: menuNode() ? Array.from(menuNode().querySelectorAll(".dkpanel .toolrow .toollabel")).map(text) : [],
+        items: menuNode() ? Array.from(menuNode().querySelectorAll(".dkpanel button")).map(menuBtnName) : [],
     };
-    const openItem = Array.from(menuNode().querySelectorAll(".dkpanel .toolrow")).find((el) => text(el.querySelector(".toollabel")) === "Open");
+    const openItem = Array.from(menuNode().querySelectorAll(".dkpanel button")).find((el) => menuBtnName(el) === "Open");
     openItem.click();
     await until(() => !menuNode());
     out.menuOpened = opened[opened.length - 1];

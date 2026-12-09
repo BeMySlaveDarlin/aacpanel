@@ -1,0 +1,321 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>
+html,body{margin:0}
+.stage{padding:12px}
+#narrow-host{width:460px;position:relative;overflow:visible}
+#wide-host{width:1000px;position:relative;overflow:visible}
+</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<div class="stage" id="app"></div>
+<div class="stage deskshell" style="position:static;height:auto"><div class="dkcenter" id="wide-host"></div></div>
+<div class="stage deskshell" style="position:static;height:auto"><div class="dkcenter" id="narrow-host"></div></div>
+<script type="module">
+// Behavioral probe of the desktop session panel across Claude, Codex and Gemini
+// states, special views (home, closed, background, outside), card context menu
+// bar without duplication, header actions parity, and narrow-column stacking.
+import { h, render } from "preact";
+import { useState } from "preact/hooks";
+import { html } from "/src/html.js";
+import { GateHost } from "/src/actions/gate.js";
+import { setAgents, setLiveSessions, setProfileMap } from "/src/actions/registry.js";
+import { SessionButton } from "/src/screens/chat/sessionbutton.js";
+import { SessionSections } from "/src/screens/chat/sessiontools.js";
+import { CodexSections } from "/src/screens/chat/codex.js";
+import { AgySections } from "/src/screens/chat/agy.js";
+import { MenuHost } from "/src/desktop/menu.js";
+import { liveMenuOf } from "/src/desktop/sessionmenu.js";
+import { useMenu } from "/src/ui/menu.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const profileMap = [
+    {
+        id: 1, profile: "personal", default: true, codexHome: "/home/u/.codex",
+        groups: [{
+            name: "Apps",
+            projects: [
+                { id: 10, name: "shop", path: "/srv/shop", session: "shop", agent: "claude" },
+            ],
+        }],
+    },
+];
+
+const allKinds = [
+    "session.send", "session.stop", "session.set", "session.close", "session.restart",
+    "session.reset", "session.convert", "session.rename", "session.role", "session.intent",
+    "session.parent", "session.detach", "session.pin", "session.switch", "session.remote",
+    "window.open", "window.close", "project.pause", "term.start", "session.bgattach",
+    "session.bgstop", "session.bgadopt",
+];
+const fullExec = { available: true, kinds: allKinds };
+const emptyExec = { available: true, kinds: [] };
+
+const lead = {
+    session: "lead", sessionId: "00000000-0000-4000-8000-000000000001",
+    cwd: "/srv/shop", branch: "main", transport: "stream", status: "idle",
+    contour: 1, profile: "personal", holderProtocol: 3,
+    project: { id: 10, name: "shop", path: "/srv/shop" },
+};
+const baseClaude = {
+    session: "shop", sessionId: "11111111-1111-4111-8111-111111111111",
+    cwd: "/srv/shop", branch: "feat/menu", transport: "stream", status: "idle",
+    contour: 1, profile: "personal", holderProtocol: 3, parent: { session: "lead" },
+    project: { id: 10, name: "shop", path: "/srv/shop" }, role: "Desktop UI",
+    remote: "https://claude.ai/code/session_abc",
+};
+const baseCodex = {
+    session: "codex-2222bbbb", title: "billing", agent: "codex",
+    sessionId: "22222222-2222-4222-8222-222222222222",
+    cwd: "/srv/shop", branch: "fix/retry", transport: "stream", status: "idle",
+    contour: 1, profile: "personal", project: { id: 10, name: "shop", path: "/srv/shop" },
+};
+const baseAgy = {
+    session: "gem-desk", title: "gem-desk", agent: "agy",
+    sessionId: "33333333-3333-4333-8333-333333333333",
+    cwd: "/srv/shop", branch: "feat/gem", transport: "stream", status: "idle",
+    contour: 1, profile: "personal", holderProtocol: 2,
+    project: { id: 10, name: "shop", path: "/srv/shop" },
+};
+
+const sent = [];
+const looks = [];
+const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+window.fetch = counted(async (url, init) => {
+    const u = String(url);
+    if (u === "/api/actions" && init?.method === "POST") {
+        sent.push(JSON.parse(init.body));
+        return json({ ok: true, detail: "ok", logged: true });
+    }
+    if (u.startsWith("/api/session/switch")) {
+        const name = new URL(u, location.origin).searchParams.get("name") || "";
+        return json({ to: name.includes("tmux") ? "stream" : "console" });
+    }
+    if (u.startsWith("/api/session/window")) return json({ state: "closed" });
+    if (u === "/api/terms") return json({ terms: [] });
+    return json({});
+});
+window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() {} };
+
+const app = document.getElementById("app");
+const wideHost = document.getElementById("wide-host");
+const narrowHost = document.getElementById("narrow-host");
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const until = async (ok, label = "condition", ms = 3000) => {
+    const end = performance.now() + ms;
+    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    if (!ok()) throw new Error(`Timed out waiting for ${label}`);
+};
+const btnName = (b) => b.getAttribute("aria-label") || text(b.querySelector(".toollabel")) || text(b);
+const findBtn = (scope, label) => Array.from(scope.querySelectorAll("button")).find((b) => btnName(b) === label);
+
+const snapshotFor = (live) => {
+    const list = live ? [lead, live] : [lead];
+    setProfileMap(profileMap);
+    setLiveSessions(list);
+    setAgents(["claude", "codex", "agy"]);
+    return { at: 1, sessions: list, profileMap, profiles: [{ name: "personal", auth: "builtin" }], host: { home: "/home/u", agents: ["claude", "codex", "agy"] } };
+};
+
+const readPanel = (scope) => {
+    const panel = scope.querySelector(".dkpanel");
+    const buttons = Array.from(panel.querySelectorAll("button")).map((b) => ({
+        name: btnName(b),
+        text: text(b),
+        disabled: b.disabled,
+        why: b.dataset.why || "",
+        title: b.getAttribute("title") || "",
+    }));
+    const sections = Array.from(panel.querySelectorAll(".cmdsechead")).map(text);
+    const quietText = text(panel.querySelector(".dkp-quiet"));
+    const branch = text(panel.querySelector(".dkp-branch"));
+    const splitRow = Boolean(panel.querySelector(".dkp-split"));
+    const winCheck = Boolean(panel.querySelector(".toolmove input[type=checkbox]"));
+    const rcLink = panel.querySelector("a.toolrow")?.getAttribute("href") || "";
+    const isB = panel.classList.contains("dkpanel-b");
+    const note = text(panel.querySelector(".cmdnote, .outsidenote"));
+    return { isB, sections, buttons, quietText, branch, splitRow, winCheck, rcLink, note };
+};
+
+function HeaderProbe({ live, archive = null, exec = fullExec, sides = null, win = { kind: "none" }, way = { to: "" }, startOpen = true }) {
+    const [open, setOpen] = useState(startOpen);
+    const snap = snapshotFor(live);
+    const sections = live?.agent === "codex" ? CodexSections : live?.agent === "agy" ? AgySections : SessionSections;
+    const effectiveSides = sides || {
+        view: live?.transport === "tmux" ? "term" : "feed",
+        pair: live?.transport === "tmux",
+        moves: live?.agent === "codex" || live?.outside || live?.transport === "bg" ? ""
+            : live?.transport === "tmux" ? "stream" : "console",
+        tip: "", why: "",
+    };
+    return html`<div class="dkhead">
+        <${SessionButton}
+            name=${live ? live.session : "closed-one"}
+            live=${live}
+            archive=${archive}
+            exec=${exec}
+            snapshot=${snap}
+            cwd=${live ? live.cwd : "/srv/shop"}
+            sides=${effectiveSides}
+            win=${win}
+            way=${way}
+            sections=${sections}
+            onWindow=${() => {}}
+            onLook=${(k) => looks.push(k)}
+            onTerm=${() => {}}
+            open=${open}
+            onOpen=${setOpen}
+        />
+    </div>`;
+}
+
+const probeHeader = async (opts, container = app) => {
+    render(null, container);
+    render(h(ToastHost, null, h(GateHost, null, h(HeaderProbe, opts))), container);
+    await until(() => container.querySelector(".dkpop .dkpanel"), "header panel");
+    await quiet();
+    return readPanel(container.querySelector(".dkpop"));
+};
+
+const confirmAction = async (container, buttonLabel) => {
+    const before = sent.length;
+    const btn = findBtn(container.querySelector(".dkpop, .ctxmenu"), buttonLabel);
+    if (!btn) throw new Error(`missing button ${buttonLabel}`);
+    btn.click();
+    const gate = () => container.querySelector('.sheet.on[aria-label="action confirmation"]');
+    await until(() => sent.length > before || (gate() && gate().querySelector(".btnrow .btn:last-child")), `action ${buttonLabel}`);
+    const usedGate = Boolean(gate());
+    if (usedGate) {
+        gate().querySelector(".btnrow .btn:last-child").click();
+        await until(() => sent.length > before && !gate(), `confirm ${buttonLabel}`);
+    }
+    await quiet();
+    return { usedGate, sent: sent[sent.length - 1] };
+};
+
+function CardProbe({ live, exec = fullExec }) {
+    const menu = useMenu();
+    const snap = snapshotFor(live);
+    return html`<button class="cardprobe" type="button"
+        onContextMenu=${menu(...liveMenuOf(live, { exec, snapshot: snap, wait: null, onOpen: () => {}, onTerm: () => {} }))}>Card</button>`;
+}
+
+const openCard = async (live, exec = fullExec) => {
+    render(null, app);
+    render(h(ToastHost, null, h(GateHost, null, h(MenuHost, null, h(CardProbe, { live, exec })))), app);
+    await until(() => app.querySelector(".cardprobe"), "card probe");
+    app.querySelector(".cardprobe").dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, button: 2, clientX: 60, clientY: 60,
+    }));
+    await until(() => app.querySelector(".ctxmenu .dkpanel"), "card menu");
+    await quiet();
+    return app.querySelector(".ctxmenu");
+};
+
+window.done = (async () => {
+    const out = {};
+
+    // 1. Claude non-home stream: idle vs busy vs waiting, MCP/Status look, Pause dial, Restart action, Home.
+    out.claudeIdle = await probeHeader({ live: baseClaude });
+    findBtn(app.querySelector(".dkpop"), "MCP servers").click();
+    await until(() => !app.querySelector(".dkpop"), "mcp closed pop");
+    await probeHeader({ live: baseClaude });
+    findBtn(app.querySelector(".dkpop"), "Session info").click();
+    await until(() => !app.querySelector(".dkpop"), "status closed pop");
+    out.claudeLooks = looks.slice();
+
+    // Pause from header opens PausePie.
+    await probeHeader({ live: baseClaude });
+    findBtn(app.querySelector(".dkpop"), "Pause…").click();
+    await until(() => app.querySelector(".pie .piecrown"), "header pause pie");
+    out.headerPausePie = Boolean(app.querySelector(".pie .piecrown"));
+
+    // Non-home Claude Restart sends session.restart through the gate.
+    await probeHeader({ live: baseClaude });
+    out.claudeRestart = await confirmAction(app, "Restart the session");
+
+    // Non-home Claude Reset sends session.reset through the gate.
+    await probeHeader({ live: baseClaude });
+    out.claudeReset = await confirmAction(app, "Reset context");
+
+    // Non-home Claude Close sends session.close through the gate.
+    await probeHeader({ live: baseClaude });
+    out.claudeClose = await confirmAction(app, "Close the session");
+
+    // Non-home Claude Convert sends session.convert through the gate.
+    await probeHeader({ live: baseClaude });
+    out.claudeConvert = await confirmAction(app, "Convert to Codex");
+
+    // Claude busy and waiting show Stop; Stop sends session.stop immediately.
+    out.claudeBusy = await probeHeader({ live: { ...baseClaude, status: "busy" } });
+    out.claudeStop = await confirmAction(app, "Stop the turn");
+    out.claudeWaiting = await probeHeader({ live: { ...baseClaude, status: "waiting" } });
+    out.claudeNoParent = await probeHeader({ live: { ...baseClaude, parent: null } });
+    out.claudeHome = await probeHeader({ live: { ...baseClaude, home: true } });
+
+    // 2. Codex: idle, busy, busy+turnOver, tmux, RenamePane via card menu.
+    out.codexIdle = await probeHeader({ live: baseCodex });
+    out.codexBusy = await probeHeader({ live: { ...baseCodex, status: "busy", turnOver: false } });
+    out.codexTurnOver = await probeHeader({ live: { ...baseCodex, status: "busy", turnOver: true } });
+    out.codexTmux = await probeHeader({ live: { ...baseCodex, transport: "tmux" } });
+
+    const codexCard = await openCard(baseCodex);
+    out.codexCard = readPanel(codexCard);
+    findBtn(codexCard, "Rename…").click();
+    await until(() => app.querySelector(".sheet.on .rnname"), "codex rename pane");
+    out.codexCardRename = app.querySelector(".sheet.on .rnname").value;
+
+    // 3. Gemini (agy): stream idle, stream busy, tmux idle.
+    out.agyIdle = await probeHeader({ live: baseAgy });
+    out.agyBusy = await probeHeader({ live: { ...baseAgy, status: "busy" } });
+    out.agyTmux = await probeHeader({ live: { ...baseAgy, session: "gem-tmux", transport: "tmux" } });
+
+    // 4. Special states: closed (archive), bg, outside (claude/codex/agy), unknown exec.
+    // Closed session renders via SessionTools directly (SessionButton is only shown for live).
+    const { SessionTools } = await import("/src/screens/chat/sessiontools.js");
+    render(null, app);
+    render(h(ToastHost, null, h(GateHost, null, h(SessionTools, {
+        panel: true, name: "past", live: null, archive: { sessionId: "past-1" },
+        exec: fullExec, snapshot: snapshotFor(null), onDone() {},
+    }))), app);
+    await quiet();
+    out.closed = readPanel(app);
+
+    out.bg = await probeHeader({ live: { ...baseClaude, transport: "bg", outside: true } });
+    out.outsideClaude = await probeHeader({ live: { ...baseClaude, outside: true } });
+    out.outsideCodex = await probeHeader({ live: { ...baseCodex, outside: true } });
+    out.outsideAgy = await probeHeader({ live: { ...baseAgy, outside: true } });
+    out.unknownExec = await probeHeader({ live: { ...baseClaude, status: "busy" }, exec: emptyExec });
+
+    // 5. Card right-click parity: Open | Project terminal bar above panel B, no duplicated Pin/Pause,
+    //    and Restart/Close/Convert send the exact same actions as the header.
+    const claudeCard = await openCard(baseClaude);
+    out.claudeCard = readPanel(claudeCard);
+    out.claudeCardBar = Array.from(claudeCard.querySelectorAll(".dkp-cardbar button")).map(btnName);
+    out.cardRestart = await confirmAction(app, "Restart the session");
+    await openCard(baseClaude);
+    out.cardConvert = await confirmAction(app, "Convert to Codex");
+
+    // 6. Narrow desktop column folds panel B into 1 column and stays within the viewport.
+    await probeHeader({ live: baseClaude }, wideHost);
+    const wideCols = wideHost.querySelector(".dkpop .dkp-cols");
+    const wideTracks = getComputedStyle(wideCols).gridTemplateColumns.trim().split(/\s+/).length;
+
+    await probeHeader({ live: baseClaude }, narrowHost);
+    const narrowPop = narrowHost.querySelector(".dkpop");
+    const narrowCols = narrowPop.querySelector(".dkp-cols");
+    const narrowTracks = getComputedStyle(narrowCols).gridTemplateColumns.trim().split(/\s+/).length;
+    const box = narrowPop.getBoundingClientRect();
+    out.layout = {
+        wideTracks,
+        narrowTracks,
+        inViewport: box.left >= 0 && box.right <= window.innerWidth + 1,
+    };
+
+    render(null, app);
+    render(null, wideHost);
+    render(null, narrowHost);
+    return out;
+})();
+</script>
