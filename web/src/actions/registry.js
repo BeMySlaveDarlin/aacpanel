@@ -160,6 +160,8 @@ function restartChoice(target) {
     const agy = isAgy(live);
     const lost = stopsOf(live);
     const stops = lost ? ` Stops ${lost}.` : "";
+    const continueLost = stopsOf(live, { keepHeld: true });
+    const continueStops = continueLost ? ` Stops ${continueLost}.` : "";
     return {
         label: "restart mode", layout: "list", value: "clean",
         apply: (value) => value === "continue" ? { resume: true } : value === "prepare" ? { prepare: true } : { clean: true },
@@ -172,8 +174,8 @@ function restartChoice(target) {
             { value: "continue", label: "Restart and continue", note: codex
                 ? "Unload and reload this same thread with its conversation intact, without a first message. Interrupts the running turn and ends background terminals; the shared daemon keeps running."
                 : agy
-                ? "Restart the holder and reload this same Gemini conversation intact, without a first message." + stops
-                : "Restart the process and resume this same conversation." + stops },
+                ? "Restart the holder and reload this same Gemini conversation intact, without a first message." + continueStops
+                : "Restart the process and resume this same conversation." + continueStops },
             { value: "prepare", label: "Restart as auto-restart", note: "Ask the session to save its work and stop background work, wait for readiness, then start a fresh "
                 + (codex ? "thread with its restart message. After a reminder, unfinished preparation has five minutes."
                     : "conversation with its restart message." + stops) },
