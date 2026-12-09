@@ -1,6 +1,7 @@
 package check
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -205,15 +206,25 @@ func TestTheWideScreenKeepsTheWorkUnderTheComposer(t *testing.T) {
 }
 
 type worktreeHeadShot struct {
-	Mark        string `json:"mark"`
-	MarkTitle   string `json:"markTitle"`
-	Name        string `json:"name"`
-	NameTitle   string `json:"nameTitle"`
-	Branch      string `json:"branch"`
-	BranchTitle string `json:"branchTitle"`
-	Path        string `json:"path"`
-	PathTitle   string `json:"pathTitle"`
-	Desk        bool   `json:"desk"`
+	WhereCount         int      `json:"whereCount"`
+	WhereInFoot        bool     `json:"whereInFoot"`
+	WhereParts         []string `json:"whereParts"`
+	WhereText          string   `json:"whereText"`
+	WhereTitle         string   `json:"whereTitle"`
+	WhereWhiteSpace    string   `json:"whereWhiteSpace"`
+	WTNameScrollW      int      `json:"wtNameScrollW"`
+	WTNameClientW      int      `json:"wtNameClientW"`
+	BranchVisibleChars int      `json:"branchVisibleChars"`
+	Mark               string   `json:"mark"`
+	MarkTitle          string   `json:"markTitle"`
+	Name               string   `json:"name"`
+	NameTitle          string   `json:"nameTitle"`
+	Branch             string   `json:"branch"`
+	BranchIcon         bool     `json:"branchIcon"`
+	BranchTitle        string   `json:"branchTitle"`
+	Path               string   `json:"path"`
+	PathTitle          string   `json:"pathTitle"`
+	Desk               bool     `json:"desk"`
 }
 
 func TestConversationHeaderShowsWorktreeAndBranchAndFeedMarks(t *testing.T) {
@@ -225,6 +236,7 @@ func TestConversationHeaderShowsWorktreeAndBranchAndFeedMarks(t *testing.T) {
 			var seen struct {
 				Worktree struct {
 					WT         worktreeHeadShot `json:"wt"`
+					WTLong     worktreeHeadShot `json:"wtLong"`
 					Main       worktreeHeadShot `json:"main"`
 					Plain      worktreeHeadShot `json:"plain"`
 					Notes      []string         `json:"notes"`
@@ -234,20 +246,81 @@ func TestConversationHeaderShowsWorktreeAndBranchAndFeedMarks(t *testing.T) {
 			}
 			screen.run(t, "chathead.html", &seen)
 			got := seen.Worktree
-			if got.WT.Mark != "worktree" || !strings.Contains(got.WT.MarkTitle, "~/Projects/Acme/shop") {
-				t.Errorf("worktree header lost its mark or checkout tip: %+v", got.WT)
-			}
-			if got.WT.Name != "shop-ops" || got.WT.Branch != "fix/ops-timeout" || got.WT.BranchTitle != "fix/ops-timeout" {
-				t.Errorf("worktree header lost its name or branch: %+v", got.WT)
-			}
-			if got.WT.Path != "~/Projects/Acme/worktrees/shop-ops" || got.WT.PathTitle != "/home/owner/Projects/Acme/worktrees/shop-ops" {
-				t.Errorf("worktree header lost the full path: %+v", got.WT)
-			}
-			if got.Main.Mark != "" || got.Main.Name != "" || got.Main.Branch != "main" || got.Main.Path != "~/Projects/Acme/shop" {
-				t.Errorf("main checkout header should show branch and path without worktree mark: %+v", got.Main)
-			}
-			if got.Plain.Mark != "" || got.Plain.Branch != "" || got.Plain.Path != "~/notes" {
-				t.Errorf("non-git header should show path alone: %+v", got.Plain)
+			if screen.name == "phone" {
+				// On a phone the location row spans the full header width
+				// above the context bar as a single non-wrapping element:
+				// worktree shows mark, worktree name and branch with the full
+				// path only in its title; a main checkout shows branch and
+				// short path; outside git only the short path is shown.
+				for _, row := range []struct {
+					label string
+					shot  worktreeHeadShot
+					parts []string
+				}{
+					{"worktree", got.WT, []string{"wtmark", "wtname", "gitbranch"}},
+					{"long worktree", got.WTLong, []string{"wtmark", "wtname", "gitbranch"}},
+					{"main", got.Main, []string{"gitbranch", "chatpath"}},
+					{"plain", got.Plain, []string{"chatpath"}},
+				} {
+					if row.shot.WhereCount != 1 || !row.shot.WhereInFoot || !slices.Equal(row.shot.WhereParts, row.parts) {
+						t.Errorf("%s phone header location row = count %d inFoot %v parts %v, want 1 row in header foot with %v",
+							row.label, row.shot.WhereCount, row.shot.WhereInFoot, row.shot.WhereParts, row.parts)
+					}
+					if row.shot.WhereWhiteSpace != "nowrap" {
+						t.Errorf("%s phone header location row white-space = %q, want nowrap",
+							row.label, row.shot.WhereWhiteSpace)
+					}
+				}
+				if got.WT.Mark != "worktree" || got.WT.Name != "shop-ops" || !got.WT.BranchIcon || got.WT.Branch != "fix/ops-timeout" {
+					t.Errorf("phone worktree header lost its mark, name or branch: %+v", got.WT)
+				}
+				if got.WT.Path != "" || got.WT.WhereText != "worktreeshop-opsfix/ops-timeout" {
+					t.Errorf("phone worktree header should omit the path from visible text: %+v", got.WT)
+				}
+				if !strings.Contains(got.WT.WhereTitle, "/home/owner/Projects/Acme/worktrees/shop-ops") ||
+					!strings.Contains(got.WT.WhereTitle, "~/Projects/Acme/shop") ||
+					!strings.Contains(got.WT.WhereTitle, "fix/ops-timeout") {
+					t.Errorf("phone worktree header title lost the full path, checkout or branch: %q", got.WT.WhereTitle)
+				}
+				// Across the full header width a realistic worktree name stays
+				// untruncated and the branch keeps at least eight visible
+				// characters before any ellipsis.
+				if got.WTLong.WTNameClientW <= 0 || got.WTLong.WTNameScrollW > got.WTLong.WTNameClientW {
+					t.Errorf("phone worktree name was truncated: scrollWidth %d > clientWidth %d (%+v)",
+						got.WTLong.WTNameScrollW, got.WTLong.WTNameClientW, got.WTLong)
+				}
+				if got.WTLong.BranchVisibleChars < 8 {
+					t.Errorf("phone worktree branch shows only %d chars before ellipsis, want at least 8 (%+v)",
+						got.WTLong.BranchVisibleChars, got.WTLong)
+				}
+				if got.Main.Mark != "" || got.Main.Name != "" || !got.Main.BranchIcon || got.Main.Branch != "main" || got.Main.Path != "~/Projects/Acme/shop" {
+					t.Errorf("phone main checkout header should show branch and short path without worktree mark: %+v", got.Main)
+				}
+				if !strings.Contains(got.Main.WhereTitle, "/home/owner/Projects/Acme/shop") || !strings.Contains(got.Main.WhereTitle, "main") {
+					t.Errorf("phone main checkout header title lost full path or branch: %q", got.Main.WhereTitle)
+				}
+				if got.Plain.Mark != "" || got.Plain.Branch != "" || got.Plain.BranchIcon || got.Plain.Path != "~/notes" {
+					t.Errorf("phone non-git header should show short path alone: %+v", got.Plain)
+				}
+				if got.Plain.WhereTitle != "/home/owner/notes" {
+					t.Errorf("phone non-git header title = %q, want /home/owner/notes", got.Plain.WhereTitle)
+				}
+			} else {
+				if got.WT.Mark != "worktree" || !strings.Contains(got.WT.MarkTitle, "~/Projects/Acme/shop") {
+					t.Errorf("worktree header lost its mark or checkout tip: %+v", got.WT)
+				}
+				if got.WT.Name != "shop-ops" || !got.WT.BranchIcon || got.WT.Branch != "fix/ops-timeout" || got.WT.BranchTitle != "fix/ops-timeout" {
+					t.Errorf("worktree header lost its name or branch: %+v", got.WT)
+				}
+				if got.WT.Path != "~/Projects/Acme/worktrees/shop-ops" || got.WT.PathTitle != "/home/owner/Projects/Acme/worktrees/shop-ops" {
+					t.Errorf("worktree header lost the full path: %+v", got.WT)
+				}
+				if got.Main.Mark != "" || got.Main.Name != "" || !got.Main.BranchIcon || got.Main.Branch != "main" || got.Main.Path != "~/Projects/Acme/shop" {
+					t.Errorf("main checkout header should show branch and path without worktree mark: %+v", got.Main)
+				}
+				if got.Plain.Mark != "" || got.Plain.Branch != "" || got.Plain.BranchIcon || got.Plain.Path != "~/notes" {
+					t.Errorf("non-git header should show path alone: %+v", got.Plain)
+				}
 			}
 			wantNotes := "entered worktree shop-ops on branch fix/ops-timeout|exited worktree to ~/Projects/Acme/shop"
 			if strings.Join(got.Notes, "|") != wantNotes {

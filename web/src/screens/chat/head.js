@@ -79,31 +79,42 @@ export function whereOf(row, fallback = "") {
     return { cwd, checkout, worktree, worktreeName, branch };
 }
 
-// HeadWhere renders where the session works under the phone header: worktree
-// mark, name and branch on a line of their own when present, with the shortened
-// path right beneath so it stays readable on touchscreens without hover.
+// whereTitle builds the full tooltip for the phone header's location row so
+// parts truncated to keep the row on one line stay readable in full, including
+// the full directory and the main checkout of a worktree.
+function whereTitle(where) {
+    if (where.worktree) {
+        return [`Worktree of ${shortPath(where.checkout)}`, where.branch, where.cwd].filter(Boolean).join(" · ");
+    }
+    if (where.branch) {
+        return [where.branch, where.cwd].filter(Boolean).join(" · ");
+    }
+    return where.cwd;
+}
+
+// HeadWhere renders where the session works as a single non-wrapping row in
+// the phone header: worktree badge, name and branch in a worktree (full path
+// in the title only); branch and shortened path in a main checkout; or the
+// shortened path alone outside git.
 export function HeadWhere({ live, cwd }) {
     const where = whereOf(live, cwd);
     const path = where.cwd;
     if (!path && !where.worktree && !where.branch) return null;
+    const tip = whereTitle(where) || undefined;
     return html`
-        ${(where.worktree || where.branch) && html`
-            <div class="chatgit">
-                ${where.worktree && html`
-                    <span class="wtchip">
-                        <span class="wtmark" title=${`Worktree of ${shortPath(where.checkout)}`}>worktree</span>
-                        <span class="wtname" title=${where.worktreeName}>${where.worktreeName}</span>
-                    </span>
-                `}
-                ${where.branch && html`
-                    <span class="gitbranch" title=${where.branch}>
-                        <span class="gitbranchico" aria-hidden="true">${Icon.branch()}</span>
-                        <span class="gitbranchname">${where.branch}</span>
-                    </span>
-                `}
-            </div>
-        `}
-        ${path && html`<span class="chatpath" title=${path}><bdi>${shortPath(path)}</bdi></span>`}
+        <div class="chatwhere" title=${tip}>
+            ${where.worktree && html`
+                <span class="wtmark">worktree</span>
+                <span class="wtname">${where.worktreeName}</span>
+            `}
+            ${where.branch && html`
+                <span class="gitbranch">
+                    <span class="gitbranchico" aria-hidden="true">${Icon.branch()}</span>
+                    <span class="gitbranchname">${where.branch}</span>
+                </span>
+            `}
+            ${!where.worktree && path && html`<span class="chatpath"><bdi>${shortPath(path)}</bdi></span>`}
+        </div>
     `;
 }
 
