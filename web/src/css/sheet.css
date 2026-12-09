@@ -33,7 +33,7 @@
     display: grid;
     place-items: center;
     cursor: pointer;
-    z-index: 1;
+    z-index: 2;
 }
 
 .sheetclose:active { background: rgba(255, 255, 255, .08); }
@@ -345,6 +345,14 @@
     .shell.no-nav .sheet.win.inner:not(.doc):has(.callbody[data-file]) {
         width: min(1100px, 92vw);
         max-height: 90dvh;
+    }
+
+    /* A stand-up summary holds its period/model controls and grouped project
+       items, so it takes a wider dialog than a one-line confirmation. */
+    .sheet.win:not(.doc):has(.tqsumsheet),
+    .shell.no-nav .sheet.win.inner:not(.doc):has(.tqsumsheet) {
+        width: min(760px, 84vw);
+        max-height: 88dvh;
     }
 
     /* A document is not a dialog: it takes the room a page of the panel takes,

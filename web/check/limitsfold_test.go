@@ -20,25 +20,39 @@ type contourTaskScene struct {
 		Search, SearchClosed, EmptyUnfiled, SearchUnfiled, Empty taskBoardState
 		TaskBack, ReportBack, Reopened, WithoutUnfiled           taskBoardState
 	}
-	Unfiled                 string
-	QuietBefore             bool
-	QuietAfter              string
-	ClosedToday             string
-	Week                    string
-	Searched                bool
-	Task                    struct{ Body, People, Events string }
-	TaskBack                bool
-	Report                  string
-	ReportRows, ReportPages int
-	Yesterday               string
-	PeriodCalls             []struct{ From, Until, Offset string }
-	Summary                 struct {
-		FirstButton, Text, Markdown, Time, Copied, Again, Failure, Cached string
-		BeforeConfirm                                                     int
-		Busy, PeriodCleared                                               bool
-		Posts                                                             []struct {
-			Contour     int
-			From, Until string
+	Unfiled      string
+	QuietBefore  bool
+	QuietAfter   string
+	ClosedToday  string
+	Week         string
+	Searched     bool
+	Task         struct{ Body, People, Events string }
+	TaskBack     bool
+	OneTapButton string
+	Summary      struct {
+		OpenedOneTap, EmptyContourDisabled, Busy, PeriodCleared bool
+		Contours, Periods, Agents, Projects, Statuses, Items    []string
+		CodexModelsFetched                                      []string
+		AgyModelsFetched, DaysQueryWindows, DaysQueryCount      int
+		BeforeConfirm, CachedCount                              int
+		FirstButton, SinceLastBefore, SinceLastAfter            string
+		BadRangeWarn, NoEffortNote                              string
+		RememberedModel, RememberedEffort, ConfirmText          string
+		ProgressInitial, ProgressAfterOne, ProgressAfterAll     string
+		AllVoicedButton, Time, Copied, SourceLink, Again        string
+		Failure                                                 string
+		Posts                                                   []struct {
+			Contour              int
+			Mode, From, Until    string
+			Agent, Model, Effort string
+		}
+		Patches []struct {
+			ID     int
+			Voiced bool
+		}
+		MarkAll []struct {
+			ID     int
+			Voiced bool
 		}
 	}
 	ScreenBack                         bool
@@ -416,27 +430,70 @@ func TestContourTasksGroupWorkAndOpenDetailsAndPeriodReports(t *testing.T) {
 	if !strings.Contains(got.Task.People, "2 conversations") || !strings.Contains(got.Task.Events, "Changed") || !strings.Contains(got.Task.Events, "work-ser1063") {
 		t.Errorf("participants/events: %+v", got.Task)
 	}
-	if got.ReportRows != 2 || got.ReportPages != 2 || !strings.Contains(got.Report, "Changed") || !strings.Contains(got.Yesterday, "LMS-42") || len(got.PeriodCalls) != 7 || !strings.Contains(got.Week, "SER-1063") {
-		t.Errorf("period report: %+v", got)
-	}
 	if !strings.Contains(got.ClosedToday, "Completed inventory check") {
 		t.Errorf("closed period: %s", got.ClosedToday)
 	}
 	if !got.TaskBack || !got.ScreenBack || !got.EmptyBack {
 		t.Errorf("back failed to close a layer: %+v", got)
 	}
-	if got.Summary.FirstButton != "Summarize" || got.Summary.BeforeConfirm != 0 || !got.Summary.Busy || len(got.Summary.Posts) != 2 {
-		t.Errorf("summary confirmation and progress: %+v", got.Summary)
+	s := got.Summary
+	if got.OneTapButton != "Summary" || !s.OpenedOneTap {
+		t.Errorf("one-tap summary entry: button=%q opened=%v", got.OneTapButton, s.OpenedOneTap)
 	}
-	if got.Summary.Markdown != "verified" || got.Summary.Cached != "verified" || !strings.Contains(got.Summary.Text, "sonnet") || got.Summary.Time != "2025-01-01T10:00:00Z" || got.Summary.Copied != "Inventory was **verified** by work-ser1063." {
-		t.Errorf("summary content, metadata, copy and cache: %+v", got.Summary)
+	if strings.Join(s.Contours, "|") != "Acme|personal" {
+		t.Errorf("summary contours: %v", s.Contours)
 	}
-	if got.Summary.Again != "Summarize again" || !strings.Contains(got.Summary.Failure, "The model is unavailable.") || !got.Summary.PeriodCleared {
-		t.Errorf("summary retry, errors or period switch: %+v", got.Summary)
+	if strings.Join(s.Periods, "|") != "Today|Yesterday|Week|Since last|Interval|Days" {
+		t.Errorf("summary periods: %v", s.Periods)
 	}
-	for _, post := range got.Summary.Posts {
-		if post.Contour != 4 || post.From != got.PeriodCalls[0].From || post.Until != got.PeriodCalls[0].Until {
-			t.Errorf("summary requested a different contour or period: %+v", post)
+	if strings.Join(s.Agents, "|") != "Claude|Codex|Gemini" {
+		t.Errorf("summary agents: %v", s.Agents)
+	}
+	if !s.EmptyContourDisabled {
+		t.Errorf("empty contour did not disable Summarize")
+	}
+	if !strings.Contains(s.SinceLastBefore, "No stand-up marked voiced") || !strings.Contains(s.BadRangeWarn, "Start date") {
+		t.Errorf("period hints/validation: sinceLast=%q range=%q", s.SinceLastBefore, s.BadRangeWarn)
+	}
+	if s.DaysQueryWindows != 2 || s.DaysQueryCount != 2 {
+		t.Errorf("multi-day selection did not send 2 windows/days: %d/%d", s.DaysQueryWindows, s.DaysQueryCount)
+	}
+	if strings.Join(s.CodexModelsFetched, "|") != "Acme" || s.AgyModelsFetched != 1 || !strings.Contains(s.NoEffortNote, "has no effort") {
+		t.Errorf("agent model catalogs: codex=%v agy=%d noEffort=%q", s.CodexModelsFetched, s.AgyModelsFetched, s.NoEffortNote)
+	}
+	if s.RememberedModel != "opus" || s.RememberedEffort != "High" {
+		t.Errorf("summary prefs did not persist: model=%q effort=%q", s.RememberedModel, s.RememberedEffort)
+	}
+	if s.FirstButton != "Summarize" || s.BeforeConfirm != 0 || !strings.Contains(s.ConfirmText, "Claude (opus · high)") || !s.Busy || len(s.Posts) != 2 {
+		t.Errorf("summary confirmation and progress: %+v", s)
+	}
+	if strings.Join(s.Projects, "|") != "shop|api" || strings.Join(s.Statuses, "|") != "Done|In progress|Waiting" || len(s.Items) != 3 {
+		t.Errorf("grouped output lost projects/statuses/items: proj=%v st=%v items=%v", s.Projects, s.Statuses, s.Items)
+	}
+	if !strings.Contains(s.Copied, "Acme") || !strings.Contains(s.Copied, "shop") || !strings.Contains(s.Copied, "Done:") || !strings.Contains(s.Copied, "SER-1063") {
+		t.Errorf("copied summary text: %q", s.Copied)
+	}
+	if !strings.Contains(s.SourceLink, "#1") || !strings.Contains(s.SourceLink, "keep inventory current") {
+		t.Errorf("source task drill-down link: %q", s.SourceLink)
+	}
+	if !strings.Contains(s.ProgressInitial, "0 / 3 voiced") || !strings.Contains(s.ProgressAfterOne, "1 / 3 voiced") || !strings.Contains(s.ProgressAfterAll, "3 / 3 voiced") || s.AllVoicedButton != "All voiced" {
+		t.Errorf("voiced marks progress: init=%q one=%q all=%q btn=%q", s.ProgressInitial, s.ProgressAfterOne, s.ProgressAfterAll, s.AllVoicedButton)
+	}
+	if !strings.Contains(s.SinceLastAfter, "Since last voiced stand-up") || !s.PeriodCleared || s.CachedCount != 3 || s.Time != "2025-01-01T10:00:00Z" {
+		t.Errorf("since-last/cache state: %+v", s)
+	}
+	if s.Again != "Summarize again" || !strings.Contains(s.Failure, "The model is unavailable.") {
+		t.Errorf("summary retry/failure: again=%q failure=%q", s.Again, s.Failure)
+	}
+	if len(s.Patches) != 2 || s.Patches[0].ID != 501 || !s.Patches[0].Voiced || s.Patches[1].ID != 501 || s.Patches[1].Voiced {
+		t.Errorf("voiced item patches: %+v", s.Patches)
+	}
+	if len(s.MarkAll) != 1 || s.MarkAll[0].ID != 91 || !s.MarkAll[0].Voiced {
+		t.Errorf("mark all voiced calls: %+v", s.MarkAll)
+	}
+	for _, post := range s.Posts {
+		if post.Contour != 4 || post.Mode != "today" || post.Agent != "claude" || post.Model != "opus" || post.Effort != "high" {
+			t.Errorf("summary post carried wrong params: %+v", post)
 		}
 	}
 }

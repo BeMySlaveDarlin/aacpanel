@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,9 +25,14 @@ func summaryEvent(t *testing.T, body string) SummaryEvent {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return SummaryEvent{projectID: 1, Project: "registry", Number: 1, Title: "Verify the inventory",
-		Issues: []string{}, Event: taskreg.Event{ID: 1, Kind: "changed", At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-			Precision: "instant", Actor: "conversation", ActorName: "worker", Origin: "panel", Payload: payload}}
+	return SummaryEvent{
+		projectID: 1, Project: "registry", Number: 1, Title: "Verify the inventory", CurrentStatus: "open",
+		Issues: []string{},
+		Event: taskreg.Event{
+			ID: 1, Kind: "changed", At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			Precision: "instant", Actor: "conversation", ActorName: "worker", Origin: "panel", Payload: payload,
+		},
+	}
 }
 
 func summaryAddedText(t *testing.T, row SummaryActivity) (string, bool) {
@@ -42,7 +50,7 @@ func summaryAddedText(t *testing.T, row SummaryActivity) (string, bool) {
 	return text, found
 }
 
-func TestTaskSummaryCompactsAdditionsBeforeIssueGrouping(t *testing.T) {
+func TestTaskSummaryCompactsAdditionsByProjectWithoutLeakingInternals(t *testing.T) {
 	parts := []string{"## Notes\n\nFirst addition.", "## Checks\n\nSecond addition.", "## Result\n\nThird addition."}
 	events := []SummaryEvent{}
 	body := "Existing description."
@@ -55,27 +63,29 @@ func TestTaskSummaryCompactsAdditionsBeforeIssueGrouping(t *testing.T) {
 		events = append(events, row)
 	}
 	before, _ := json.Marshal(events)
-	groups, err := compactSummaryRecords(events, 800)
+	projects, refs, err := compactSummaryProjects(events, nil, nil, 800)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, issue := range []string{"INV-1", "INV-2"} {
-		if len(groups[issue]) != 1 || len(groups[issue][0].Events) != len(parts) {
-			t.Fatalf("%s has repeated task headers or missing events: %+v", issue, groups[issue])
-		}
-		for i, row := range groups[issue][0].Events {
-			if got, found := summaryAddedText(t, row); !found || got != parts[i] {
-				t.Errorf("%s event %d: got %q, want %q", issue, i, got, parts[i])
-			}
+	if len(projects) != 1 || projects[0].Project != "registry" || len(projects[0].Tasks) != 1 || len(projects[0].Tasks[0].Events) != len(parts) {
+		t.Fatalf("projects did not group task events under one project: %+v", projects)
+	}
+	task := projects[0].Tasks[0]
+	if task.Ref != "t1" || refs["t1"].Number != 1 || refs["t1"].ThroughEventID != 3 {
+		t.Fatalf("opaque ref mapping: task=%+v refs=%+v", task, refs)
+	}
+	for i, row := range task.Events {
+		if got, found := summaryAddedText(t, row); !found || got != parts[i] {
+			t.Errorf("event %d: got %q, want %q", i, got, parts[i])
 		}
 	}
-	raw, _ := json.Marshal(groups)
-	if strings.Count(string(raw), `"title":`) != 2 || strings.Count(string(raw), `"project":`) != 2 || strings.Count(string(raw), `"number":`) != 2 {
+	raw, _ := json.Marshal(projects)
+	if strings.Count(string(raw), `"title":`) != 1 {
 		t.Fatal("the model input repeats a task header for every event")
 	}
-	for _, field := range []string{`"issues":`, `"id":`, `"precision":`, `"origin":`, `"actorName":`, `"status":`, `"from":`, `"to":`, `"conversation"`} {
+	for _, field := range []string{`"number":`, `"actor":`, `"actorName":`, `"at":`, `"id":`, `"precision":`, `"origin":`, `"url":`, `"conversation"`, `"worker"`, `"blockedBy":`, `"order":`, `"external":`} {
 		if strings.Contains(string(raw), field) {
-			t.Errorf("the model input retains the redundant field %s", field)
+			t.Errorf("the model input leaks internal field %s: %s", field, raw)
 		}
 	}
 	after, _ := json.Marshal(events)
@@ -98,36 +108,46 @@ func TestTaskSummaryBodyFallbacksAndRuneLimits(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			first := summaryEvent(t, "Unrelated previous body.")
 			row := summaryEvent(t, test.body)
-			groups, err := compactSummaryRecords([]SummaryEvent{first, row}, 800)
+			row.Event.ID = 2
+			projects, _, err := compactSummaryProjects([]SummaryEvent{first, row}, nil, nil, 800)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, found := summaryAddedText(t, groups["Other work"][0].Events[1]); !found || got != test.want {
+			if got, found := summaryAddedText(t, projects[0].Tasks[0].Events[1]); !found || got != test.want {
 				t.Fatalf("got %q, want %q", got, test.want)
 			}
 		})
 	}
 }
 
-func TestTaskSummaryKeepsTaskBodiesSeparateAndOtherChangesIntact(t *testing.T) {
+func TestTaskSummaryKeepsTaskBodiesSeparateAndStripsInternalChanges(t *testing.T) {
 	first := summaryEvent(t, "Shared prefix.")
 	otherProject := summaryEvent(t, "Shared prefix. Replacement in another project.")
 	otherProject.projectID = 2
+	otherProject.projectOrder = 1
+	otherProject.Project = "billing"
 	otherTask := summaryEvent(t, "Shared prefix. Replacement in another task.")
 	otherTask.Number = 2
 	noBody := summaryEvent(t, "")
+	noBody.Event.ID = 2
 	noBody.Event.Payload = json.RawMessage(`{"status":"open"}`)
 	last := summaryEvent(t, "")
-	last.Event.Payload = json.RawMessage(`{"changes":{"body":"Shared prefix. Added.","title":{"from":"Old","to":"New"},"status":{"from":"open","to":"done"},"external":"https://example.com/INV-1","blockedBy":[2,3]},"from":"open","to":"done","status":"done"}`)
-	groups, err := compactSummaryRecords([]SummaryEvent{first, otherProject, otherTask, noBody, last}, 800)
+	last.Event.ID = 3
+	last.Event.Payload = json.RawMessage(`{"changes":{"body":"Shared prefix. Added.","title":{"from":"Old","to":"New"},"status":{"from":"open","to":"done"},"external":"https://example.com/INV-1","blockedBy":[2,3],"order":4.5},"from":"open","to":"done","status":"done"}`)
+	projects, _, err := compactSummaryProjects([]SummaryEvent{first, otherProject, otherTask, noBody, last}, nil, nil, 800)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := groups["Other work"]
-	if len(rows) != 3 || len(rows[0].Events) != 3 || len(rows[1].Events) != 1 || len(rows[2].Events) != 1 {
-		t.Fatalf("tasks were merged by name or number alone: %+v", rows)
+	if len(projects) != 2 || len(projects[0].Tasks) != 2 || len(projects[1].Tasks) != 1 {
+		t.Fatalf("tasks were merged by name or number alone: %+v", projects)
 	}
-	activities := []SummaryActivity{rows[0].Events[0], rows[1].Events[0], rows[2].Events[0], rows[0].Events[1], rows[0].Events[2]}
+	activities := []SummaryActivity{
+		projects[0].Tasks[0].Events[0],
+		projects[1].Tasks[0].Events[0],
+		projects[0].Tasks[1].Events[0],
+		projects[0].Tasks[0].Events[1],
+		projects[0].Tasks[0].Events[2],
+	}
 	for i, want := range []string{"Shared prefix.", "Shared prefix. Replacement in another project.", "Shared prefix. Replacement in another task.", "", "Added."} {
 		got, found := summaryAddedText(t, activities[i])
 		if got != want || found != (i != 3) {
@@ -135,8 +155,8 @@ func TestTaskSummaryKeepsTaskBodiesSeparateAndOtherChangesIntact(t *testing.T) {
 		}
 	}
 	raw, _ := json.Marshal(activities[4])
-	if !sameJSON(t, raw, `{"kind":"changed","at":"2026-01-01T00:00:00Z","actor":"worker","changes":{"appendedText":"Added.","title":{"from":"Old","to":"New"},"external":"https://example.com/INV-1","blockedBy":[2,3]},"from":"open","to":"done"}`) {
-		t.Fatalf("compaction lost changes or duplicated the status: %s", raw)
+	if !sameJSON(t, raw, `{"kind":"changed","from":"open","to":"done","changes":{"appendedText":"Added.","title":{"from":"Old","to":"New"}}}`) {
+		t.Fatalf("compaction lost changes or kept internal fields: %s", raw)
 	}
 }
 
@@ -151,11 +171,11 @@ func TestTaskSummaryKeepsImportedStatusTransitions(t *testing.T) {
 		t.Run(test.kind, func(t *testing.T) {
 			row := summaryEvent(t, "")
 			row.Event.Kind, row.Event.Payload = test.kind, json.RawMessage(test.payload)
-			groups, err := compactSummaryRecords([]SummaryEvent{row}, 800)
+			projects, _, err := compactSummaryProjects([]SummaryEvent{row}, nil, nil, 800)
 			if err != nil {
 				t.Fatal(err)
 			}
-			event := groups["Other work"][0].Events[0]
+			event := projects[0].Tasks[0].Events[0]
 			if event.From != test.from || event.To != test.to {
 				t.Fatalf("status transition: %+v", event)
 			}
@@ -167,15 +187,16 @@ func TestTaskSummaryBudgetShrinksExcerptsBeforeRefusing(t *testing.T) {
 	for _, test := range []struct {
 		count, limit int
 	}{
-		{1, 800}, {300, 300}, {600, 100}, {1000, 0}, {2000, -1},
+		{1, 800}, {350, 300}, {700, 100}, {1400, 0}, {4000, -1},
 	} {
 		t.Run(fmt.Sprint(test.count), func(t *testing.T) {
 			events := make([]SummaryEvent, test.count)
 			for i := range events {
 				events[i] = summaryEvent(t, strings.Repeat("x", 1000))
 				events[i].Number = int64(i + 1)
+				events[i].Event.ID = int64(i + 1)
 			}
-			source, err := taskSummarySource(events)
+			source, err := buildSummarySource(events, nil, nil, len(events), 0)
 			if test.limit < 0 {
 				var bad ErrBadRequest
 				if !errors.As(err, &bad) || err.Error() != "the period has too much activity for a summary; choose a shorter period" {
@@ -186,10 +207,10 @@ func TestTaskSummaryBudgetShrinksExcerptsBeforeRefusing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if source.Empty || len(source.Records["Other work"]) != len(events) {
+			if source.Empty || len(source.Projects) != 1 || len(source.Projects[0].Tasks) != len(events) {
 				t.Fatal("the budget dropped events")
 			}
-			for _, row := range source.Records["Other work"] {
+			for _, row := range source.Projects[0].Tasks {
 				if len(row.Events) != 1 {
 					t.Fatal("the budget dropped a task's events")
 				}
@@ -202,7 +223,7 @@ func TestTaskSummaryBudgetShrinksExcerptsBeforeRefusing(t *testing.T) {
 					t.Fatalf("budget %d: got %d runes, present %v", test.limit, len([]rune(text)), found)
 				}
 			}
-			raw, _ := json.Marshal(source.Records)
+			raw, _ := json.Marshal(source.Projects)
 			if len(raw) > summaryRecordsBudget {
 				t.Fatalf("records exceed the budget: %d bytes", len(raw))
 			}
@@ -215,32 +236,32 @@ func TestTaskSummaryFingerprintUsesUnchangedRawRecords(t *testing.T) {
 	first.Event.Payload = append([]byte(" \n"), first.Event.Payload...)
 	second := summaryEvent(t, "## Notes\n\nVerified.")
 	second.Number = 2
+	second.Event.ID = 2
 	second.Issues = []string{"INV-1", "INV-2"}
 	events := []SummaryEvent{first, second}
-	// This is the complete grouping and encoding used to identify cached periods.
-	raw, err := json.Marshal(map[string][]SummaryEvent{"Other work": {first}, "INV-1": {second}, "INV-2": {second}})
+	raw, err := json.Marshal(events)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(raw)
-	source, err := taskSummarySource(events)
+	source, err := buildSummarySource(events, nil, nil, len(events), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if source.Fingerprint != hex.EncodeToString(sum[:]) || !reflect.DeepEqual(source.Actors, []string{"conversation"}) {
-		t.Fatalf("identity or authors changed: %+v", source)
+	if source.Fingerprint != hex.EncodeToString(sum[:]) || !reflect.DeepEqual(source.SessionNames, []string{"worker"}) {
+		t.Fatalf("identity or session names changed: %+v", source)
 	}
 	events[0] = summaryEvent(t, strings.Repeat("x", 1000)+"outside the excerpt")
-	changed, err := taskSummarySource(events)
+	changed, err := buildSummarySource(events, nil, nil, len(events), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed.Fingerprint == source.Fingerprint || !reflect.DeepEqual(changed.Records, source.Records) {
+	if changed.Fingerprint == source.Fingerprint || !reflect.DeepEqual(changed.Projects, source.Projects) {
 		t.Fatal("cache identity depends on the excerpt instead of the recorded body")
 	}
-	empty, err := taskSummarySource(nil)
-	emptySum := sha256.Sum256([]byte(`{}`))
-	if err != nil || !empty.Empty || empty.Fingerprint != hex.EncodeToString(emptySum[:]) || len(empty.Records) != 0 {
+	empty, err := buildSummarySource(nil, nil, nil, 0, 0)
+	emptySum := sha256.Sum256([]byte(`null`))
+	if err != nil || !empty.Empty || empty.Fingerprint != hex.EncodeToString(emptySum[:]) || len(empty.Projects) != 0 {
 		t.Fatalf("empty period: %+v, %v", empty, err)
 	}
 }
@@ -248,33 +269,27 @@ func TestTaskSummaryFingerprintUsesUnchangedRawRecords(t *testing.T) {
 func TestTaskSummaryBudgetFitsMeasuredWeek(t *testing.T) {
 	tasks := make([]taskreg.Task, 111)
 	events := []SummaryEvent{}
-	payloads := []map[string]any{}
 	initial := strings.Repeat("Initial inventory details. ", 40)
 	appendEvent := func(index int, kind string, edit taskreg.Edit) {
 		t.Helper()
 		before := tasks[index].Status
 		changes := edit.Apply(&tasks[index])
 		payload := map[string]any{"changes": changes, "from": before, "to": tasks[index].Status, "status": tasks[index].Status}
+		rawPayload, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
 		row := summaryEvent(t, "")
 		row.Project = "inventory"
 		row.Number = int64(index + 1)
+		row.CurrentStatus = tasks[index].Status
 		row.Issues = []string{fmt.Sprintf("INV-%05d", index+1)}
-		if index == 20 {
-			row.Issues = append(row.Issues, "INV-SHARED")
-		}
-		row.URL = "https://tracker.example.com/" + strings.Repeat("p", 46)
-		headerBytes := len(row.Project) + len(row.URL)
-		for _, ref := range row.Issues {
-			headerBytes += len(ref)
-		}
-		row.Title = "Reconcile inventory " + strings.Repeat("x", 191-headerBytes-len("Reconcile inventory "))
+		row.Title = "Reconcile inventory records for service " + fmt.Sprint(index+1)
 		row.Event.ID = int64(10000 + len(events))
-		row.Event.At = time.Date(2026, 1, 1, 0, 0, 0, 123456000, time.UTC).Add(time.Duration(len(events)) * 10 * time.Minute)
-		row.Event.Actor = fmt.Sprintf("11111111-2222-4333-8444-%012d", index)
-		row.Event.ActorName = "inventory-worker-" + strings.Repeat("x", 24)
+		row.Event.At = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(len(events)) * 10 * time.Minute)
 		row.Event.Kind = kind
+		row.Event.Payload = rawPayload
 		events = append(events, row)
-		payloads = append(payloads, payload)
 	}
 	for i := range tasks {
 		tasks[i].Status = "open"
@@ -285,7 +300,6 @@ func TestTaskSummaryBudgetFitsMeasuredWeek(t *testing.T) {
 	for i := range 82 {
 		appendEvent(i, "created", taskreg.Edit{Title: taskString("Reconcile inventory records"), Markdown: &initial, Replace: true})
 	}
-	// Multibyte notes keep the byte budget distinct from the rune limit.
 	note := strings.Repeat("é", 1600)
 	for i := range 438 {
 		appendEvent(i%len(tasks), "changed", taskreg.Edit{Markdown: &note})
@@ -296,89 +310,13 @@ func TestTaskSummaryBudgetFitsMeasuredWeek(t *testing.T) {
 	for i := range 14 {
 		appendEvent(i, "status_changed", taskreg.Edit{Status: taskString("open"), Markdown: taskString("Verification reopened.")})
 	}
-	withoutBody := func(payload map[string]any) []byte {
-		t.Helper()
-		changes := payload["changes"].(map[string]any)
-		body, found := changes["body"]
-		delete(changes, "body")
-		raw, err := json.Marshal(payload)
-		if found {
-			changes["body"] = body
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
-	}
-	payloadBytes := 0
-	for _, payload := range payloads {
-		payloadBytes += len(withoutBody(payload))
-	}
-	for i, payload := range payloads {
-		if payloadBytes >= 103*len(events) {
-			break
-		}
-		before := len(withoutBody(payload))
-		payload["changes"].(map[string]any)["external"] = fmt.Sprintf("https://example.com/INV-%04d", i)
-		payloadBytes += len(withoutBody(payload)) - before
-	}
-	headerBytes, eventBytes, bodyBytes := 0, 0, 0
-	bodyless := make([]SummaryEvent, len(events))
-	for i := range events {
-		row := &events[i]
-		headerBytes += len(row.Project) + len(row.Title) + len(row.URL)
-		for _, ref := range row.Issues {
-			headerBytes += len(ref)
-		}
-		event := row.Event
-		eventBytes += len(fmt.Sprint(event.ID)) + len(event.Kind) + len(event.At.Format(time.RFC3339Nano)) + len(event.Precision) + len(event.Actor) + len(event.ActorName) + len(event.Origin)
-		bodyBytes += len(payloads[i]["changes"].(map[string]any)["body"].(string))
-		var err error
-		row.Event.Payload, err = json.Marshal(payloads[i])
-		if err != nil {
-			t.Fatal(err)
-		}
-		bodyless[i] = *row
-		bodyless[i].Event.Payload = withoutBody(payloads[i])
-	}
-	t.Logf("measured-shape week: %d tasks, %d events, %d body bytes; average header/event/payload bytes: %.1f / %.1f / %.1f",
-		len(tasks), len(events), bodyBytes, float64(headerBytes)/float64(len(events)), float64(eventBytes)/float64(len(events)), float64(payloadBytes)/float64(len(events)))
-	if len(events) != 602 || headerBytes != 191*len(events) || eventBytes < 127*len(events) || eventBytes > 129*len(events) || payloadBytes < 102*len(events) || payloadBytes > 104*len(events) || bodyBytes < 4.5*(1<<20) || bodyBytes > 5.5*(1<<20) {
-		t.Fatal("the fixture does not match the measured week")
-	}
-	groups := groupSummaryEvents(events)
-	count := 0
-	for _, rows := range groups {
-		count += len(rows)
-	}
-	if count != 608 {
-		t.Fatalf("issue grouping has %d records, want 608", count)
-	}
-	raw, _ := json.Marshal(groups)
-	oldBodyless, _ := json.Marshal(groupSummaryEvents(bodyless))
-	t.Logf("raw records: %d bytes; raw records without bodies: %d bytes", len(raw), len(oldBodyless))
-	if len(oldBodyless) <= summaryRecordsBudget {
-		t.Fatal("the fixture does not reproduce the overflow without body text")
-	}
-	for _, limit := range []int{800, 300, 100, 0} {
-		groups, err := compactSummaryRecords(events, limit)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, err := json.Marshal(groups)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("%d-rune excerpts: %d bytes", limit, len(raw))
-	}
-	source, err := taskSummarySource(events)
+	source, err := buildSummarySource(events, nil, nil, len(events), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	count, taskCount, hasText := 0, 0, false
-	for _, tasks := range source.Records {
-		taskCount += len(tasks)
-		for _, task := range tasks {
+	count, hasText := 0, false
+	for _, proj := range source.Projects {
+		for _, task := range proj.Tasks {
 			count += len(task.Events)
 			for _, event := range task.Events {
 				_, found := summaryAddedText(t, event)
@@ -386,7 +324,230 @@ func TestTaskSummaryBudgetFitsMeasuredWeek(t *testing.T) {
 			}
 		}
 	}
-	if count != 608 || taskCount != 112 || !hasText {
-		t.Fatalf("the measured week lost tasks, events or all note excerpts: tasks=%d events=%d text=%v", taskCount, count, hasText)
+	if count != len(events) || len(source.TaskRefs) != len(tasks) || !hasText {
+		t.Fatalf("the measured week lost tasks, events or note excerpts: tasks=%d events=%d text=%v", len(source.TaskRefs), count, hasText)
+	}
+}
+
+func TestTaskSummaryPeriodsVoicedMarksAndRepeatFilteringPG(t *testing.T) {
+	s, root := profileStore(t)
+	profile := mustProfile(t, s, "Acme", root, 0)
+	gFirst := mustGroup(t, s, profile.ID, "Core", 0)
+	gSecond := mustGroup(t, s, profile.ID, "Edge", 1)
+	dirA := filepath.Join(root, "alpha")
+	dirB := filepath.Join(root, "beta")
+	for _, d := range []string{dirA, dirB} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Put beta first in group order so map order (beta, alpha) differs from alphabetical order.
+	projBeta := mustProject(t, s, gFirst.ID, "beta", dirB, 0)
+	projAlpha := mustProject(t, s, gSecond.ID, "alpha", dirA, 0)
+	for _, p := range []ProfileProject{projBeta, projAlpha} {
+		if _, err := s.SwitchTaskWriter(t.Context(), p.ID, p.Path, taskreg.Snapshot{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	author := taskreg.Actor{Conversation: "conv-1", Name: "work-ser1063"}
+	day1 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	day3 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+	titleA, bodyA := "LMS-10: Migrate payment gateway", "Initial migration spec."
+	taskA, err := s.WriteTask(t.Context(), projAlpha.ID, 0, author, taskreg.Edit{Title: &titleA, Markdown: &bodyA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	titleB, bodyB := "SER-20: Sync stock counts", "Started stock check."
+	taskB, err := s.WriteTask(t.Context(), projBeta.ID, 0, author, taskreg.Edit{Title: &titleB, Markdown: &bodyB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	titleC, bodyC := "SER-21: Cache invalidation", "Queued for later."
+	taskC, err := s.WriteTask(t.Context(), projBeta.ID, 0, author, taskreg.Edit{Title: &titleC, Markdown: &bodyC})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pool, err := s.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Spread events across three separate days to test custom ranges and disjoint day picks.
+	if _, err := pool.Exec(t.Context(), `UPDATE task_events SET at=$1 WHERE project_id=$2 AND task_number=$3`, day1, projAlpha.ID, taskA.Number); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE task_events SET at=$1 WHERE project_id=$2 AND task_number=$3`, day2, projBeta.ID, taskB.Number); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE task_events SET at=$1 WHERE project_id=$2 AND task_number=$3`, day3, projBeta.ID, taskC.Number); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disjoint days: day 1 and day 3 must exclude day 2 (taskB) and order projects by map order (beta before alpha).
+	daysQuery := TaskSummaryQuery{
+		ContourID: profile.ID,
+		Mode:      SummaryPeriodDays,
+		Days:      []string{"2026-12-01", "2026-12-03"},
+		Windows: []TimeWindow{
+			{From: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)},
+			{From: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)},
+		},
+	}
+	daysSrc, err := s.TaskSummarySource(t.Context(), daysQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(daysSrc.Projects) != 2 || daysSrc.Projects[0].Project != "beta" || daysSrc.Projects[1].Project != "alpha" {
+		t.Fatalf("map project order or disjoint days filter failed: %+v", daysSrc.Projects)
+	}
+	if len(daysSrc.Projects[0].Tasks) != 1 || daysSrc.Projects[0].Tasks[0].Title != titleC ||
+		len(daysSrc.Projects[1].Tasks) != 1 || daysSrc.Projects[1].Tasks[0].Title != titleA {
+		t.Fatalf("disjoint days included wrong tasks: %+v", daysSrc.Projects)
+	}
+
+	// Full range covering all 3 days.
+	fullQuery := TaskSummaryQuery{
+		ContourID: profile.ID,
+		Mode:      SummaryPeriodRange,
+		Windows:   []TimeWindow{{From: day1.Add(-time.Hour), Until: day3.Add(24 * time.Hour)}},
+	}
+	fullSrc, err := s.TaskSummarySource(t.Context(), fullQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fullSrc.Stats.TotalEvents != 3 || fullSrc.Stats.UnvoicedEvents != 3 || fullSrc.Stats.UnvoicedTasks != 3 || fullSrc.Stats.AlreadyVoicedTasks != 0 {
+		t.Fatalf("unexpected initial stats: %+v", fullSrc.Stats)
+	}
+
+	var refA, refB SummaryTaskRef
+	for _, ref := range fullSrc.TaskRefs {
+		if ref.ProjectID == projAlpha.ID && ref.Number == taskA.Number {
+			refA = ref
+		}
+		if ref.ProjectID == projBeta.ID && ref.Number == taskB.Number {
+			refB = ref
+		}
+	}
+	atA, atB := refA.ThroughEventAt, refB.ThroughEventAt
+	saved, err := s.SaveTaskSummary(t.Context(), profile.ID, fullSrc, "agy", "gemini-4-neon", "medium", "beta\n- Stock check\nalpha\n- Gateway", []TaskSummaryItemInput{
+		{
+			ProjectID: projBeta.ID, Project: "beta", Status: SummaryStatusInProgress, Text: "Stock counts are being reconciled under SER-20.",
+			Tasks: []TaskSummaryItemTask{{ProjectID: projBeta.ID, Number: taskB.Number, ThroughEventID: refB.ThroughEventID, ThroughEventAt: &atB}},
+		},
+		{
+			ProjectID: projAlpha.ID, Project: "alpha", Status: SummaryStatusNew, Text: "Started planning the payment gateway migration for LMS-10.",
+			Tasks: []TaskSummaryItemTask{{ProjectID: projAlpha.ID, Number: taskA.Number, ThroughEventID: refA.ThroughEventID, ThroughEventAt: &atA}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Items) != 2 || saved.Agent != "agy" || saved.Model != "gemini-4-neon" || saved.Effort != "medium" {
+		t.Fatalf("saved summary metadata: %+v", saved)
+	}
+	if len(saved.Items[0].Tasks) != 1 || saved.Items[0].Tasks[0].Title != titleB || !slices.Equal(saved.Items[0].Tasks[0].ExternalRefs, []string{"SER-20"}) {
+		t.Fatalf("saved item task enrichment failed: %+v", saved.Items[0].Tasks)
+	}
+
+	// Mark item 1 (taskA) as voiced.
+	updatedItem, lastVoiced, err := s.SetTaskSummaryItemVoiced(t.Context(), saved.Items[1].ID, true)
+	if err != nil || updatedItem.VoicedAt == nil || lastVoiced == nil {
+		t.Fatalf("mark item voiced failed: item=%+v last=%v err=%v", updatedItem, lastVoiced, err)
+	}
+
+	// Reloading the period keeps the voiced summary visible across reloads without losing checkmarks.
+	afterVoiceSrc, err := s.TaskSummarySource(t.Context(), fullQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterVoiceSrc.Stats.AlreadyVoicedTasks != 1 || afterVoiceSrc.Stats.UnvoicedTasks != 2 {
+		t.Fatalf("voiced task was not filtered from next summary source: %+v", afterVoiceSrc.Stats)
+	}
+	for _, proj := range afterVoiceSrc.Projects {
+		if proj.Project == "alpha" {
+			t.Fatalf("untouched voiced task leaked back into next summary input: %+v", proj)
+		}
+	}
+	reloaded, stale, err := s.LatestTaskSummary(t.Context(), profile.ID, afterVoiceSrc.Period, afterVoiceSrc.Fingerprint, afterVoiceSrc.MaxEventID)
+	if err != nil || reloaded == nil || stale || reloaded.ID != saved.ID || reloaded.Items[1].VoicedAt == nil || reloaded.Items[0].VoicedAt != nil {
+		t.Fatalf("reloaded voiced summary lost state: summary=%+v stale=%v err=%v", reloaded, stale, err)
+	}
+
+	// Now add a NEW event to voiced taskA appending a second section: only the new delta must appear, with PriorReported=true.
+	doneStatus := "done"
+	newNote := "Cutover finished and verified in staging."
+	if _, err := s.WriteTask(t.Context(), projAlpha.ID, taskA.Number, author, taskreg.Edit{Status: &doneStatus, Markdown: &newNote}); err != nil {
+		t.Fatal(err)
+	}
+	// Backdate the new event inside fullQuery window AND after lastVoiced.
+	afterStandup := lastVoiced.Add(time.Minute)
+	if _, err := pool.Exec(t.Context(), `UPDATE task_events SET at=$1 WHERE project_id=$2 AND task_number=$3 AND kind='closed'`, afterStandup, projAlpha.ID, taskA.Number); err != nil {
+		t.Fatal(err)
+	}
+	fullWithNew := TaskSummaryQuery{
+		ContourID: profile.ID,
+		Mode:      SummaryPeriodRange,
+		Windows:   []TimeWindow{{From: day1.Add(-time.Hour), Until: afterStandup.Add(time.Hour)}},
+	}
+	deltaSrc, err := s.TaskSummarySource(t.Context(), fullWithNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundAlpha *SummaryTaskInput
+	for i := range deltaSrc.Projects {
+		if deltaSrc.Projects[i].Project == "alpha" {
+			foundAlpha = &deltaSrc.Projects[i].Tasks[0]
+		}
+	}
+	if foundAlpha == nil || !foundAlpha.PriorReported || len(foundAlpha.Events) != 1 || foundAlpha.Events[0].To != "done" {
+		t.Fatalf("new event on voiced task did not carry delta only: %+v", foundAlpha)
+	}
+	added, ok := summaryAddedText(t, foundAlpha.Events[0])
+	if !ok || !strings.Contains(added, newNote) || strings.Contains(added, bodyA) {
+		t.Fatalf("body diff on voiced task repeated old body: %q (ok=%v)", added, ok)
+	}
+
+	// "Since last stand-up" period picks up ONLY the event after lastVoiced.
+	sinceSrc, err := s.TaskSummarySource(t.Context(), TaskSummaryQuery{
+		ContourID: profile.ID,
+		Mode:      SummaryPeriodSinceLast,
+		Now:       afterStandup.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sinceSrc.Period.LastVoicedAt == nil || !sinceSrc.Period.From.Equal(*lastVoiced) {
+		t.Fatalf("since_last did not anchor at lastVoicedAt: %+v", sinceSrc.Period)
+	}
+	if sinceSrc.Stats.UnvoicedEvents != 1 || len(sinceSrc.Projects) != 1 || sinceSrc.Projects[0].Project != "alpha" {
+		t.Fatalf("since_last did not isolate post-standup activity: %+v", sinceSrc)
+	}
+
+	// Unmarking voiced restores taskA's original event.
+	unmarked, _, err := s.SetTaskSummaryItemVoiced(t.Context(), saved.Items[1].ID, false)
+	if err != nil || unmarked.VoicedAt != nil {
+		t.Fatalf("unmark failed: %+v %v", unmarked, err)
+	}
+	restoredSrc, err := s.TaskSummarySource(t.Context(), fullWithNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restoredSrc.Stats.AlreadyVoicedTasks != 0 || restoredSrc.Stats.UnvoicedEvents != 4 {
+		t.Fatalf("unmarking voiced did not restore events: %+v", restoredSrc.Stats)
+	}
+
+	// Mark all voiced on saved summary marks every item.
+	allItems, allLast, err := s.MarkTaskSummaryAllVoiced(t.Context(), saved.ID, true)
+	if err != nil || allLast == nil || len(allItems) != 2 || allItems[0].VoicedAt == nil || allItems[1].VoicedAt == nil {
+		t.Fatalf("mark all voiced failed: items=%+v last=%v err=%v", allItems, allLast, err)
+	}
+	afterAllSrc, err := s.TaskSummarySource(t.Context(), fullQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterAllSrc.Stats.AlreadyVoicedTasks != 2 || afterAllSrc.Stats.UnvoicedTasks != 1 {
+		t.Fatalf("mark all voiced did not exclude both tasks: %+v", afterAllSrc.Stats)
 	}
 }

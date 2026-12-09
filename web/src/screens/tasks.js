@@ -8,12 +8,12 @@ import { Icon } from "../ui/icons.js";
 import { Trouble } from "../ui/trouble.js";
 import { Empty, Heading, Issue, Person, PrioritySplit, TaskRows } from "./tasks/parts.js";
 import { TaskSheet } from "./tasks/detail.js";
-import { ReportSheet, TASK_PERIODS } from "./tasks/report.js";
+import { SummarySheet, TASK_PERIODS } from "./tasks/report.js";
 import { within } from "./tasks/state.js";
 
 const PAGE = 40;
 
-export function Tasks({ contour, name, onClose }) {
+export function Tasks({ contour, name, contours = [], snapshot = null, onClose }) {
     const [retry, setRetry] = useState(0);
     const [query, setQuery] = useState("");
     const [tab, setTab] = useState("work");
@@ -53,8 +53,13 @@ export function Tasks({ contour, name, onClose }) {
         list.push(row);
         months.set(key, list);
     }
+    const summaryTool = html`
+        <button class="tqsumhead" type="button" onClick=${() => setReport({ initialContour: null, period: null })}>
+            ${Icon.plan()}<span>Summary</span>
+        </button>
+    `;
     return html`
-        <${BackHead} onBack=${close} label="back to sessions"><h2>Tasks · ${name}</h2><//>
+        <${BackHead} onBack=${close} label="back to sessions" tools=${summaryTool}><h2>Tasks · ${name}</h2><//>
         <section class="tqscreen" aria-label=${`Tasks in ${name}`}>
             ${state.kind === "loading" && html`<p class="empty">Loading tasks…</p>`}
             ${state.error && html`<${Trouble} what="Tasks" error=${state.error} /><button class="btn" type="button" onClick=${() => setRetry(retry + 1)}>Retry</button>`}
@@ -89,7 +94,7 @@ export function Tasks({ contour, name, onClose }) {
                                     aria-pressed=${closedPeriod === item.id ? "true" : "false"} onClick=${() => setClosedPeriod(closedPeriod === item.id ? "" : item.id)}>
                                     <b>${closed.filter((row) => within(row.closedAt, item.id)).length}</b><span>${item.label}</span>
                                 </button>`)}
-                                <button class="tqtile report" type="button" onClick=${() => setReport(closedPeriod || "today")}>${Icon.list()}<span>Report</span></button>
+                                <button class="tqtile report" type="button" onClick=${() => setReport({ initialContour: contour, period: closedPeriod || "today" })}>${Icon.list()}<span>Summary</span></button>
                             </div>
                             ${closedPeriod && html`<${FoldGroup} key=${closedPeriod} label=${`${TASK_PERIODS.find((item) => item.id === closedPeriod).label}: closed`}
                                 tasks=${closed.filter((row) => within(row.closedAt, closedPeriod))} onOpen=${setTask} initial />`}
@@ -101,7 +106,7 @@ export function Tasks({ contour, name, onClose }) {
                 `}
             `}
         </section>
-        ${report && html`<${ReportSheet} contour=${contour} name=${name} period=${report} onClose=${() => setReport(null)} onOpen=${setTask} />`}
+        ${report && html`<${SummarySheet} contour=${contour} name=${name} contours=${contours} snapshot=${snapshot} initialContour=${report.initialContour} period=${report.period} onClose=${() => setReport(null)} onOpen=${setTask} />`}
         ${task && html`<${TaskSheet} key=${`${task.projectId}:${task.number}`} task=${task} onClose=${() => setTask(null)} />`}
     `;
 }

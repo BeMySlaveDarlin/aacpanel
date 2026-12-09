@@ -142,3 +142,39 @@ func (s *Setting) validate() error {
 	}
 	return nil
 }
+
+var summaryEfforts = map[string][]string{
+	"claude": {"low", "medium", "high", "xhigh", "max"},
+	"codex":  {"minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+	"agy":    {"low", "medium", "high", "xhigh", "max"},
+}
+
+func (o *TaskSummaryOptions) validate() error {
+	if o == nil {
+		return nil
+	}
+	agent := o.Agent
+	if agent == "" {
+		agent = "claude"
+	}
+	switch agent {
+	case "claude":
+		if o.Model != "" && !ModelName(o.Model) {
+			return badRequest("there is no claude model %q", o.Model)
+		}
+	case ResumeCodex:
+		if o.Model != "" && !codexModel.MatchString(o.Model) {
+			return badRequest("there is no codex model %q", o.Model)
+		}
+	case ResumeAgy:
+		if o.Model != "" && !agyModel.MatchString(o.Model) {
+			return badRequest("there is no Gemini model %q", o.Model)
+		}
+	default:
+		return badRequest("unknown summary agent %q", o.Agent)
+	}
+	if o.Effort != "" && !slices.Contains(summaryEfforts[agent], o.Effort) {
+		return badRequest("agent %s has no effort %q", agent, o.Effort)
+	}
+	return nil
+}

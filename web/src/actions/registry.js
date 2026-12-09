@@ -592,13 +592,28 @@ function sessionHint(one) {
 export const ACTIONS = {
     "task.summary": {
         title: () => "Summarize this period?",
-        effect: "Claude reads the recorded task activity and writes a summary using this contour's account. This spends its model allowance. The summary is cached; the conversation is not saved.",
+        effect: (params) => {
+            const label = { claude: "Claude", codex: "Codex", agy: "Gemini" }[(params && params.agent) || "claude"] || "Claude";
+            const picked = [params && params.model, params && params.effort].filter(Boolean).join(" · ");
+            const who = picked ? `${label} (${picked})` : label;
+            return `${who} reads the unvoiced task activity for this period and writes a stand-up summary. This spends its model allowance. The summary is saved; the conversation is not saved.`;
+        },
         ok: "Summarize",
         done: () => "Summary ready",
         send: {
             verb: "POST",
             path: () => "/api/tasks/summary",
-            body: (target, params) => ({ contour: params.contour, from: params.from, until: params.until }),
+            body: (target, params) => ({
+                contour: params.contour,
+                mode: params.mode || "range",
+                ...(params.from ? { from: params.from } : {}),
+                ...(params.until ? { until: params.until } : {}),
+                ...(params.windows && params.windows.length ? { windows: params.windows } : {}),
+                ...(params.days && params.days.length ? { days: params.days } : {}),
+                agent: params.agent || "claude",
+                model: params.model || "",
+                effort: params.effort || "",
+            }),
         },
     },
     "codex.update": {

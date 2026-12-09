@@ -60,6 +60,11 @@ func TestTheProjectsButtonOpensTheColumns(t *testing.T) {
 				Opened string
 				Boards []string
 			}
+			Summary struct {
+				Opened   bool
+				Contours []string
+				Agents   []string
+			}
 		} `json:"acts"`
 		Reveal struct {
 			Before                      string
@@ -131,6 +136,9 @@ func TestTheProjectsButtonOpensTheColumns(t *testing.T) {
 	}
 	if a.Other.Opened != "tasks: Tasks · Acme" || strings.Join(a.Other.Boards, ",") != "4" {
 		t.Errorf("Tasks on the tab of Acme opened %q, asking for %v — expected the registry of Acme by the id of its entry", a.Other.Opened, a.Other.Boards)
+	}
+	if !a.Summary.Opened || strings.Join(a.Summary.Contours, "|") != "personal|Acme|Globex Group" || strings.Join(a.Summary.Agents, "|") != "Claude|Codex|Gemini" {
+		t.Errorf("desktop one-tap Summary opened %+v, want opened with all contours and host agents", a.Summary)
 	}
 	if strings.Join(a.Profile, "|") != "Acme|" {
 		t.Errorf("Profile on the tab of Acme opened the settings on %v, expected the page of Acme", a.Profile)

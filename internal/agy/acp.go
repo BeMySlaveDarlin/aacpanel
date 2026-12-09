@@ -384,11 +384,21 @@ func nonNilServers(servers []MCPServer) []MCPServer {
 
 // NewSession starts a fresh ACP conversation in cwd.
 func (c *Client) NewSession(ctx context.Context, cwd string, mcpServers []MCPServer) (SessionResult, error) {
+	return c.NewSessionWithMeta(ctx, cwd, mcpServers, nil)
+}
+
+// NewSessionWithMeta starts a fresh ACP conversation in cwd with optional
+// session metadata (such as disableBuiltInTools on custom agents).
+func (c *Client) NewSessionWithMeta(ctx context.Context, cwd string, mcpServers []MCPServer, meta map[string]any) (SessionResult, error) {
 	var res SessionResult
-	err := c.Call(ctx, "session/new", map[string]any{
+	params := map[string]any{
 		"cwd":        cwd,
 		"mcpServers": nonNilServers(mcpServers),
-	}, &res)
+	}
+	if len(meta) > 0 {
+		params["_meta"] = meta
+	}
+	err := c.Call(ctx, "session/new", params, &res)
 	return res, err
 }
 

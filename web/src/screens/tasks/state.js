@@ -1,43 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
-
-// A report may cross the API's page boundary. Merge each issue's pages before
-// presenting totals; a second request replaces the whole report, never its tail.
-export function useTaskPeriod(contour, period) {
-    const [state, setState] = useState({ kind: "loading" });
-    const range = periodRange(period);
-    const from = range.from.toISOString();
-    const until = range.until.toISOString();
-    useEffect(() => {
-        const controller = new AbortController();
-        setState({ kind: "loading" });
-        (async () => {
-            try {
-                const groups = new Map();
-                let offset = 0;
-                let total = 0;
-                do {
-                    const query = new URLSearchParams({ contour, from, until, limit: 500, offset });
-                    const response = await fetch(`/api/tasks/period?${query}`, { credentials: "same-origin", signal: controller.signal });
-                    if (!response.ok) throw new Error(`The report is unavailable (${response.status}).`);
-                    const page = await response.json();
-                    total = page.totalTasks;
-                    for (const group of page.groups) {
-                        const own = groups.get(group.external) || [];
-                        own.push(...group.tasks);
-                        groups.set(group.external, own);
-                    }
-                    offset += page.limit;
-                    if (!page.limit && offset < total) throw new Error("The report page did not advance.");
-                } while (offset < total);
-                if (!controller.signal.aborted) setState({ kind: "ready", groups: [...groups].map(([external, tasks]) => ({ external, tasks })), total, from, until });
-            } catch (err) {
-                if (!controller.signal.aborted) setState({ kind: "failed", error: err.message });
-            }
-        })();
-        return () => controller.abort();
-    }, [contour, from, until]);
-    return state;
-}
+export const SUMMARY_PREFS_KEY = "aacpanel.tasks.summary.prefs";
 
 export function periodRange(period, now = new Date()) {
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -49,6 +10,155 @@ export function periodRange(period, now = new Date()) {
         until.setDate(until.getDate() - 1);
     } else if (period === "week") from.setDate(from.getDate() - 6);
     return { from, until };
+}
+
+export function localDateString(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+}
+
+export function parseLocalDate(str) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || "").trim());
+    if (!match) return null;
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const dt = new Date(y, m - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+    return dt;
+}
+
+export function localDayWindow(dateStr) {
+    const start = parseLocalDate(dateStr);
+    if (!start) return null;
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+    return { from: start.toISOString(), until: end.toISOString() };
+}
+
+export function recentLocalDays(count = 14, now = new Date()) {
+    const out = [];
+    const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    for (let i = 0; i < count; i += 1) {
+        const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() - i);
+        out.push({
+            date: localDateString(dt),
+            weekday: dt.toLocaleDateString("en-US", { weekday: "short" }),
+            day: dt.getDate(),
+            today: i === 0,
+        });
+    }
+    return out;
+}
+
+export function summaryPeriodParams({ mode, rangeFrom, rangeTo, days, now = new Date() }) {
+    if (mode === "today" || mode === "yesterday" || mode === "week") {
+        const range = periodRange(mode, now);
+        return {
+            mode,
+            from: range.from.toISOString(),
+            until: range.until.toISOString(),
+            windows: [],
+            days: [],
+            valid: true,
+            reason: "",
+        };
+    }
+    if (mode === "since_last") {
+        // Send today's local window as the fallback when the contour has no
+        // voiced stand-up mark yet.
+        const fallback = periodRange("today", now);
+        return {
+            mode: "since_last",
+            from: fallback.from.toISOString(),
+            until: fallback.until.toISOString(),
+            windows: [],
+            days: [],
+            valid: true,
+            reason: "",
+        };
+    }
+    if (mode === "range") {
+        const start = parseLocalDate(rangeFrom);
+        const end = parseLocalDate(rangeTo);
+        if (!start || !end) {
+            return { mode: "range", valid: false, reason: "Pick both start and end dates." };
+        }
+        if (start > end) {
+            return { mode: "range", valid: false, reason: "Start date must not be after end date." };
+        }
+        const until = new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1);
+        return {
+            mode: "range",
+            from: start.toISOString(),
+            until: until.toISOString(),
+            windows: [],
+            days: [],
+            valid: true,
+            reason: "",
+        };
+    }
+    if (mode === "days") {
+        const uniq = [...new Set((days || []).map((d) => String(d || "").trim()).filter((d) => parseLocalDate(d)))].sort();
+        if (uniq.length === 0) {
+            return { mode: "days", valid: false, reason: "Pick at least one day." };
+        }
+        if (uniq.length > 31) {
+            return { mode: "days", valid: false, reason: "Pick at most 31 days at a time." };
+        }
+        return {
+            mode: "days",
+            from: "",
+            until: "",
+            windows: uniq.map(localDayWindow),
+            days: uniq,
+            valid: true,
+            reason: "",
+        };
+    }
+    return { mode: "today", valid: false, reason: "Unknown period." };
+}
+
+export function summaryQueryString(contour, period) {
+    const query = new URLSearchParams();
+    query.set("contour", String(contour));
+    query.set("mode", period.mode);
+    if (period.mode === "days") {
+        for (const w of period.windows || []) {
+            query.append("window", `${w.from},${w.until}`);
+        }
+        if ((period.days || []).length > 0) {
+            query.set("days", period.days.join(","));
+        }
+    } else {
+        if (period.from) query.set("from", period.from);
+        if (period.until) query.set("until", period.until);
+    }
+    return query.toString();
+}
+
+export function loadSummaryPrefs() {
+    try {
+        const raw = JSON.parse(window.localStorage.getItem(SUMMARY_PREFS_KEY) || "null");
+        if (!raw || typeof raw !== "object") return {};
+        return {
+            contour: Number.isInteger(raw.contour) && raw.contour > 0 ? raw.contour : 0,
+            mode: typeof raw.mode === "string" ? raw.mode : "",
+            agent: typeof raw.agent === "string" ? raw.agent : "",
+            models: raw.models && typeof raw.models === "object" ? raw.models : {},
+            efforts: raw.efforts && typeof raw.efforts === "object" ? raw.efforts : {},
+        };
+    } catch {
+        return {};
+    }
+}
+
+export function saveSummaryPrefs(prefs) {
+    try {
+        window.localStorage.setItem(SUMMARY_PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+    }
 }
 
 export function within(at, period) {

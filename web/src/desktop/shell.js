@@ -416,7 +416,7 @@ export function DesktopShell({
         // inside it keep the whole window.
         if (tasks) {
             return html`<div class="dkpage"><div>
-                <${Tasks} key=${tasks.id} contour=${tasks.id} name=${tasks.profile} onClose=${() => setTasks(null)} />
+                <${Tasks} key=${tasks.id} contour=${tasks.id} name=${tasks.profile} contours=${(snapshot && snapshot.profileMap) || []} snapshot=${snapshot} onClose=${() => setTasks(null)} />
             </div></div>`;
         }
         if (!chat) return html`<${ChatEmpty} />`;
