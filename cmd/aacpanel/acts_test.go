@@ -163,9 +163,9 @@ func TestRequestFailureKeepsTheTaskAndDoesNotSendToAnotherSessionPG(t *testing.T
 		if w.Code == http.StatusOK {
 			t.Fatalf("failed send accepted: %s", target)
 		}
-	}
-	if got := <-fake.got; got.Target != "sentinel" {
-		t.Fatalf("wrong recipient: %+v", got)
+		if got := <-fake.got; got.Target != "sentinel" {
+			t.Fatalf("wrong recipient for %s: %+v", target, got)
+		}
 	}
 	select {
 	case got := <-fake.got:

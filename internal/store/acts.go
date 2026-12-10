@@ -78,6 +78,18 @@ func (s *Store) ActsOf(ctx context.Context, conversation string) ([]act.Record, 
 	return rows, err
 }
 
+func (s *Store) ActByID(ctx context.Context, id string) (act.Record, bool, error) {
+	pool, err := s.Pool()
+	if err != nil {
+		return act.Record{}, false, err
+	}
+	r, err := readAct(pool.QueryRow(ctx, `SELECT `+actColumns+` FROM acts WHERE id=$1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return act.Record{}, false, nil
+	}
+	return r, err == nil, err
+}
+
 func (s *Store) WithdrawAct(ctx context.Context, conversation, session, id string) error {
 	pool, err := s.Pool()
 	if err != nil {
@@ -120,7 +132,22 @@ func (s *Store) LockAct(ctx context.Context, id string) (*ActAnswer, error) {
 	return &ActAnswer{Record: r, tx: tx}, nil
 }
 func (a *ActAnswer) Close(ctx context.Context) { _ = a.tx.Rollback(ctx) }
+func (a *ActAnswer) Withdraw(ctx context.Context, session string) error {
+	if a.Record.Kind == "claim" || !a.Record.Open() {
+		return ErrActClosed
+	}
+	if _, err := a.tx.Exec(ctx, `UPDATE acts SET state='withdrawn',closed_at=now(),answered_by=$2 WHERE id=$1`, a.Record.ID, session); err != nil {
+		return err
+	}
+	return a.tx.Commit(ctx)
+}
 func (a *ActAnswer) Finish(ctx context.Context, answer, note string, answers ...question.Answer) error {
+	return a.finishAnswer(ctx, answer, note, false, answers...)
+}
+func (a *ActAnswer) FinishUndelivered(ctx context.Context, answer, note string, answers ...question.Answer) error {
+	return a.finishAnswer(ctx, answer, note, true, answers...)
+}
+func (a *ActAnswer) finishAnswer(ctx context.Context, answer, note string, undelivered bool, answers ...question.Answer) error {
 	if err := a.Record.ValidateAnswer(answer, note, answers...); err != nil {
 		return err
 	}
@@ -128,19 +155,25 @@ func (a *ActAnswer) Finish(ctx context.Context, answer, note string, answers ...
 	if answer == "cant" || answer == "decline" {
 		state = "declined"
 	}
-	reply := act.Answer{Outcome: answer, Note: strings.TrimSpace(note), Answers: answers}
+	reply := act.Answer{Outcome: answer, Note: strings.TrimSpace(note), Answers: answers, Undelivered: undelivered}
 	if a.Record.Kind == "ask" && answer != "decline" {
-		state, reply = "answered", act.Answer{Answers: answers}
+		state, reply = "answered", act.Answer{Answers: answers, Undelivered: undelivered}
 	} else if a.Record.Kind == "secret" {
 		reply.Outcome = ""
 	}
 	return a.finish(ctx, state, reply)
 }
 func (a *ActAnswer) SaveSecret(ctx context.Context, path string) error {
+	return a.saveSecret(ctx, path, false)
+}
+func (a *ActAnswer) SaveSecretUndelivered(ctx context.Context, path string) error {
+	return a.saveSecret(ctx, path, true)
+}
+func (a *ActAnswer) saveSecret(ctx context.Context, path string, undelivered bool) error {
 	if a.Record.Kind != "secret" || path == "" {
 		return errors.New("a saved secret needs its act and path")
 	}
-	return a.finish(ctx, "answered", act.Answer{Path: path})
+	return a.finish(ctx, "answered", act.Answer{Path: path, Undelivered: undelivered})
 }
 func (a *ActAnswer) finish(ctx context.Context, state string, answer act.Answer) error {
 	if _, err := a.tx.Exec(ctx, `UPDATE acts SET state=$2,closed_at=now(),answer=$3,answered_by='person' WHERE id=$1`, a.Record.ID, state, answer); err != nil {
@@ -194,7 +227,8 @@ func (s *Store) LockChain(ctx context.Context, id string) (*ActAnswer, error) {
 
 func (a *ActAnswer) SaveChain(ctx context.Context) error {
 	r := a.Record
-	_, err := a.tx.Exec(ctx, `UPDATE acts SET step=$2,outputs=$3,state=$4,closed_at=$5,notice=$6,notified=$7,answered_by=$8,answer=$9 WHERE id=$1`, r.ID, r.Step, r.Outputs, r.State, r.Closed, r.Notice, r.Notified, r.AnsweredBy, r.Answer)
+	_, err := a.tx.Exec(ctx, `UPDATE acts SET conversation=$2,session=$3,step=$4,outputs=$5,state=$6,closed_at=$7,notice=$8,notified=$9,answered_by=$10,answer=$11 WHERE id=$1`,
+		r.ID, r.Conversation, r.Session, r.Step, r.Outputs, r.State, r.Closed, r.Notice, r.Notified, r.AnsweredBy, r.Answer)
 	if err != nil {
 		return err
 	}

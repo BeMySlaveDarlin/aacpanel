@@ -70,6 +70,7 @@ export function ChainCard({ item, record, onAnswer, onChainRun, onChainStop, onC
             step=${step} number=${i + 1} current=${open && i + 1 === act.step} act=${act}
             output=${act.outputs?.[i]} onAnswer=${onAnswer} onRun=${onChainRun} onStop=${onChainStop} onTerm=${onTerm} />`)}</div>
         ${reason && html`<p class="requeststate">Your reason: ${reason}</p>`}
+        ${record?.answer?.undelivered && html`<p class="requeststate">Session was not live — not delivered.</p>`}
         ${open && onChainCancel && html`<${ChainCancel} key=${act.id} act=${act.id} onCancel=${onChainCancel} />`}
         ${error && html`<p class="requeststate crit" role="status">${error}</p>`}
         ${!record && !error && html`<p class="requeststate" role="status">Reading request state…</p>`}
