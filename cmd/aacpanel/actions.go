@@ -114,8 +114,33 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		s.pauseProject(w, r, body.Params)
 		return
 	}
+	if body.Kind == string(action.SessionLetter) {
+		if mail, ok := r.Context().Value(claimMail{}).(claimMail); ok && mail.PeerTarget != "" {
+			if peer, ok := s.peers.get(mail.PeerTarget); ok {
+				s.deliverToPeerInbox(w, r, peer, body.Params)
+				return
+			}
+			writeStatusJSON(w, http.StatusNotFound, map[string]any{
+				"code":  action.SessionNotFound,
+				"error": fmt.Sprintf("external peer %s is not configured", mail.PeerTarget),
+			})
+			return
+		}
+	}
 	if s.pausedAction(w, r, term, body.Kind, body.Target, body.Params) {
 		return
+	}
+	if body.Kind == string(action.SessionLetter) && r.Context().Value(peerKey{}) == nil {
+		if peer, ok := s.peers.get(body.Target); ok {
+			hasSession := false
+			if s.host != nil {
+				hasSession = len(s.host.SessionsNamed(body.Target)) > 0
+			}
+			if !hasSession {
+				s.deliverToPeerInbox(w, r, peer, body.Params)
+				return
+			}
+		}
 	}
 	if body.Kind == string(action.SessionRestart) && body.Params["prepare"] != nil {
 		s.prepareRestart(w, r, body.Target, body.Params)
@@ -502,6 +527,17 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		from, _ := body.Params["from"].(string)
 		req.Text, req.From = text, from
 		params = map[string]any{"chars": len([]rune(text)), "from": from}
+		if peer, ok := r.Context().Value(peerKey{}).(*peerEntry); ok && peer != nil {
+			req.Origin = action.OriginPeer
+			req.FromPeer = &action.PeerSender{
+				Name:  peer.Name,
+				About: peer.Config.About,
+				Inbox: peer.Config.Inbox,
+			}
+			req.From = ""
+			params["from"] = peerConversation(peer.Name)
+			params["peer"] = peer.Name
+		}
 		if mail, ok := r.Context().Value(claimMail{}).(claimMail); ok {
 			req.Claim, req.Conversation, req.MessageID = mail.ID, mail.Conversation, mail.MessageID
 			params["claim"], params["conversation"], params["message"] = mail.ID, mail.Conversation, mail.MessageID

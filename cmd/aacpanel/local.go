@@ -34,6 +34,9 @@ func (s *Server) deviceName(r *http.Request) string {
 	if voice, _ := r.Context().Value(voiceKey{}).(bool); voice {
 		return "voice"
 	}
+	if peer, ok := r.Context().Value(peerKey{}).(*peerEntry); ok && peer != nil {
+		return peerConversation(peer.Name)
+	}
 	var id int64
 	if s.auth != nil {
 		id = s.auth.CurrentDevice(r)

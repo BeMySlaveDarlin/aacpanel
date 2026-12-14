@@ -21,7 +21,12 @@ import (
 	"aacpanel/internal/store"
 )
 
-type claimMail struct{ ID, Conversation, MessageID string }
+type claimMail struct {
+	ID, Conversation, MessageID            string
+	Subject, RawText, Expects, Re, Outcome string
+	PeerTarget                             string
+	Due                                    *time.Time
+}
 
 func claimParams(params map[string]any) bool {
 	for _, key := range []string{"expects", "due", "subject", "re", "outcome"} {
@@ -116,11 +121,24 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 	}
 	from, _ := params["from"].(string)
 	text, _ := params["text"].(string)
+	callerPeer, fromPeer := r.Context().Value(peerKey{}).(*peerEntry)
+	if fromPeer && callerPeer == nil {
+		fromPeer = false
+	}
 	form := action.Request{ID: "claim", Kind: action.SessionLetter, Target: target, From: from, Text: text}
+	if fromPeer {
+		form.From = ""
+		form.Origin = action.OriginPeer
+		form.FromPeer = &action.PeerSender{
+			Name:  callerPeer.Name,
+			About: callerPeer.Config.About,
+			Inbox: callerPeer.Config.Inbox,
+		}
+	}
 	if form.Target == "" && input.Re != "" {
 		form.Target = "claim"
 	}
-	if sender, ok := params["fromCodex"].(map[string]any); ok {
+	if sender, ok := params["fromCodex"].(map[string]any); ok && !fromPeer {
 		home, _ := sender["home"].(string)
 		dir, _ := sender["dir"].(string)
 		form.FromCodex = &action.CodexSender{Home: home, Dir: dir}
@@ -129,10 +147,21 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	sender, ok := s.host.LiveSessionOf(from)
-	if !ok || sender.Name == "" || (sender.Outside && (sender.Agent == schema.AgentCodex || sender.Agent == schema.AgentAgy)) {
-		http.Error(w, "the claim has no live sender", http.StatusConflict)
-		return
+	var sender host.LiveSession
+	var senderName, senderConv string
+	if fromPeer {
+		senderName = callerPeer.Name
+		senderConv = peerConversation(callerPeer.Name)
+		sender = host.LiveSession{Name: callerPeer.Name, SessionID: senderConv}
+	} else {
+		var ok bool
+		sender, ok = s.host.LiveSessionOf(from)
+		if !ok || sender.Name == "" || (sender.Outside && (sender.Agent == schema.AgentCodex || sender.Agent == schema.AgentAgy)) {
+			http.Error(w, "the claim has no live sender", http.StatusConflict)
+			return
+		}
+		senderName = sender.Name
+		senderConv = from
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), execTimeout+5*time.Second)
 	defer cancel()
@@ -144,12 +173,56 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 			actError(w, err)
 			return
 		}
+		var targetPeer *peerEntry
+		if !fromPeer && !claimPresent(sessions, target) {
+			if p, ok := s.peers.get(target); ok {
+				targetPeer = p
+			}
+		}
+		if targetPeer != nil {
+			if !targetPeer.Config.Inbox {
+				writeStatusJSON(w, http.StatusForbidden, map[string]any{
+					"code":  "inbox_disabled",
+					"error": fmt.Sprintf("external agent %s has no inbox", targetPeer.Name),
+				})
+				return
+			}
+			row, err = s.db.CreateClaim(ctx, senderConv, senderName, targetPeer.Name, peerConversation(targetPeer.Name), input.Title(text), input)
+			if err != nil {
+				actError(w, err)
+				return
+			}
+			mail := claimMail{
+				ID:         row.ID,
+				Subject:    row.Title,
+				RawText:    text,
+				Expects:    input.Expects,
+				Due:        row.Due,
+				PeerTarget: targetPeer.Name,
+			}
+			delivery := s.deliverClaimLetter(r, targetPeer.Name, params, mail, row.ClaimLetter(text, time.Now()), term)
+			if delivery.status != http.StatusOK {
+				if err := s.db.DeleteClaim(ctx, row.ID); err != nil {
+					log.Printf("claim %s: rejected delivery cleanup: %v", row.ID, err)
+				}
+				copyClaimReply(w, delivery)
+				return
+			}
+			claimReply(w, delivery, row)
+			return
+		}
 		peer, err := claimRecipient(sessions, target)
 		if err != nil {
+			if fromPeer {
+				if status, code, msg := s.checkPeerTarget(ctx, callerPeer, target); status != 0 {
+					writeStatusJSON(w, status, map[string]any{"code": code, "error": msg})
+					return
+				}
+			}
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
-		if peer.SessionID == from {
+		if peer.SessionID == senderConv {
 			http.Error(w, "a session sends no claim to itself", http.StatusBadRequest)
 			return
 		}
@@ -160,12 +233,12 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 				return
 			}
 		}
-		row, err = s.db.CreateClaim(ctx, from, sender.Name, peer.Name, peer.SessionID, input.Title(text), input)
+		row, err = s.db.CreateClaim(ctx, senderConv, senderName, peer.Name, peer.SessionID, input.Title(text), input)
 		if err != nil {
 			actError(w, err)
 			return
 		}
-		delivery := s.deliverClaimLetter(r, target, params, row.ID, row.ClaimLetter(text, time.Now()), term)
+		delivery := s.deliverClaimLetter(r, target, params, claimMail{ID: row.ID}, row.ClaimLetter(text, time.Now()), term)
 		if delivery.status != http.StatusOK {
 			if err := s.db.DeleteClaim(ctx, row.ID); err != nil {
 				log.Printf("claim %s: rejected delivery cleanup: %v", row.ID, err)
@@ -176,18 +249,35 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 		claimReply(w, delivery, row)
 		return
 	}
+	if fromPeer && target != "" && input.Result() != "withdraw" {
+		if status, code, msg := s.checkPeerTarget(ctx, callerPeer, target); status == http.StatusForbidden {
+			writeStatusJSON(w, status, map[string]any{"code": code, "error": msg})
+			return
+		}
+	}
 	lease, err := s.db.LockClaim(ctx, input.Re)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	defer lease.Close(ctx)
-	target, err = s.claimAnswerTarget(ctx, lease.Record, sender, target, input.Result())
+	target, err = s.claimAnswerTarget(ctx, lease.Record, sender, target, input.Result(), fromPeer)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
+	targetConv := lease.Record.Conversation
 	if input.Result() == "withdraw" {
+		targetConv = lease.Record.PeerConversation
+	}
+	peerTarget, isPeerTarget := peerNameOfConversation(targetConv)
+	if fromPeer && input.Result() != "withdraw" {
+		if status, code, msg := s.checkPeerTarget(ctx, callerPeer, target); status != 0 {
+			writeStatusJSON(w, status, map[string]any{"code": code, "error": msg})
+			return
+		}
+	}
+	if input.Result() == "withdraw" && !isPeerTarget {
 		sessions, err := s.claimSessions(ctx)
 		if err != nil {
 			actError(w, err)
@@ -196,7 +286,7 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 		// A recipient that is gone has nobody left to tell: the sender takes
 		// its claim back all the same.
 		if len(sessions) > 0 && !claimPresent(sessions, target) {
-			if err := lease.FinishClaim(ctx, "withdraw", sender.Name); err != nil {
+			if err := lease.FinishClaim(ctx, "withdraw", senderName); err != nil {
 				actError(w, err)
 				return
 			}
@@ -204,19 +294,30 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 			return
 		}
 	}
-	delivery := s.deliverClaimLetter(r, target, params, lease.Record.ID, lease.Record.Reply(input.Result(), text), term)
+	replyMail := claimMail{
+		ID:      lease.Record.ID,
+		Subject: lease.Record.Title,
+		RawText: text,
+		Re:      lease.Record.ID,
+		Outcome: input.Result(),
+	}
+	if isPeerTarget {
+		replyMail.PeerTarget = peerTarget
+		target = peerTarget
+	}
+	delivery := s.deliverClaimLetter(r, target, params, replyMail, lease.Record.Reply(input.Result(), text), term)
 	if delivery.status != http.StatusOK {
 		copyClaimReply(w, delivery)
 		return
 	}
-	if err := lease.FinishClaim(ctx, input.Result(), sender.Name); err != nil {
+	if err := lease.FinishClaim(ctx, input.Result(), senderName); err != nil {
 		http.Error(w, "the claim reply was delivered but its mark was not saved; do not resend it blindly", http.StatusServiceUnavailable)
 		return
 	}
 	claimReply(w, delivery, lease.Record)
 }
 
-func (s *Server) deliverClaimLetter(r *http.Request, target string, params map[string]any, id, text string, term bool) *actionReply {
+func (s *Server) deliverClaimLetter(r *http.Request, target string, params map[string]any, mail claimMail, text string, term bool) *actionReply {
 	clean := map[string]any{"text": text}
 	for _, key := range []string{"from", "fromCodex"} {
 		if value, ok := params[key]; ok {
@@ -224,7 +325,7 @@ func (s *Server) deliverClaimLetter(r *http.Request, target string, params map[s
 		}
 	}
 	raw, _ := json.Marshal(map[string]any{"kind": action.SessionLetter, "target": target, "params": clean})
-	inner := r.Clone(context.WithValue(r.Context(), claimMail{}, claimMail{ID: id}))
+	inner := r.Clone(context.WithValue(r.Context(), claimMail{}, mail))
 	inner.Body = io.NopCloser(bytes.NewReader(raw))
 	reply := &actionReply{header: make(http.Header)}
 	s.runAction(reply, inner, term)
@@ -275,16 +376,17 @@ func (s *Server) claimDue(ctx context.Context, peer notify.Session) (*int, error
 // claimAnswerTarget checks claim ownership by conversation or by matching
 // session name within the same project (so restarts and conversions keep
 // claim access without letting another project reuse the same session name).
-func (s *Server) claimAnswerTarget(ctx context.Context, row act.Record, sender host.LiveSession, to, outcome string) (string, error) {
+// External peers match strictly by their peer conversation identifier.
+func (s *Server) claimAnswerTarget(ctx context.Context, row act.Record, sender host.LiveSession, to, outcome string, fromPeer bool) (string, error) {
 	if _, err := row.ClaimState(outcome); err != nil {
 		return "", err
 	}
-	sideConv, sideSession, target := row.PeerConversation, row.Peer, row.Session
+	sideConv, sideSession, target, targetConv := row.PeerConversation, row.Peer, row.Session, row.Conversation
 	if outcome == "withdraw" {
-		sideConv, sideSession, target = row.Conversation, row.Session, row.Peer
+		sideConv, sideSession, target, targetConv = row.Conversation, row.Session, row.Peer, row.PeerConversation
 	}
 	mine := sender.SessionID == sideConv
-	if !mine && sideSession != "" && sender.MatchesName(sideSession) {
+	if !mine && !fromPeer && sideSession != "" && sender.MatchesName(sideSession) {
 		same, err := s.sameConversationProject(ctx, sideConv, sender)
 		if err != nil {
 			return "", err
@@ -295,6 +397,9 @@ func (s *Server) claimAnswerTarget(ctx context.Context, row act.Record, sender h
 		return "", fmt.Errorf("the claim %s is not yours to answer", row.ID)
 	}
 	if to != "" && to != target {
+		if _, isPeerTarget := peerNameOfConversation(targetConv); isPeerTarget {
+			return "", fmt.Errorf("claim %s needs to=%s", row.ID, target)
+		}
 		if s.host == nil {
 			return "", fmt.Errorf("claim %s needs to=%s", row.ID, target)
 		}
@@ -328,8 +433,8 @@ func (s *Server) withdrawClaim(w http.ResponseWriter, r *http.Request, target st
 		http.Error(w, "the claim is closed", http.StatusConflict)
 		return
 	}
-	hasLive := false
-	if s.host != nil && s.exec != nil {
+	hasLive := s.peerHasInbox(row.PeerConversation) || s.peerHasInbox(row.Conversation)
+	if !hasLive && s.host != nil && s.exec != nil {
 		if sessions, serr := s.claimSessions(ctx); serr == nil {
 			_, peerOK := claimRecipient(sessions, row.Peer)
 			_, senderOK := claimRecipient(sessions, row.Session)
@@ -376,6 +481,38 @@ func (s *Server) withdrawClaim(w http.ResponseWriter, r *http.Request, target st
 }
 
 func (s *Server) claimPanelLetter(ctx context.Context, row act.Record, target, text, side string, rung int) {
+	var peerRecipient string
+	if name, ok := peerNameOfConversation(row.PeerConversation); ok && target == row.Peer {
+		peerRecipient = name
+	} else if name, ok := peerNameOfConversation(row.Conversation); ok && target == row.Session {
+		peerRecipient = name
+	}
+	if peerRecipient != "" {
+		if !s.peers.hasInbox(peerRecipient) {
+			return
+		}
+		entry := store.PeerInboxEntry{
+			Peer:      peerRecipient,
+			From:      "panel",
+			Subject:   row.Title,
+			Text:      text,
+			MessageID: row.ClaimMessageID(rung, side),
+		}
+		if side == "withdraw-peer" || side == "withdraw-sender" {
+			entry.Re = row.ID
+			entry.Outcome = "withdraw"
+		} else {
+			entry.Claim = row.ID
+			if side == "peer" {
+				entry.Expects = row.Body.Expects
+				entry.Due = row.Due
+			}
+		}
+		if _, err := s.enqueuePeerMessage(ctx, entry); err != nil {
+			log.Printf("claim %s: rung %d: peer %s: %v", row.ID, rung, peerRecipient, err)
+		}
+		return
+	}
 	sessions, err := s.claimSessions(ctx)
 	if err != nil {
 		log.Printf("claim %s: rung %d: %v", row.ID, rung, err)
@@ -446,7 +583,7 @@ func (s *Server) declineOrphanClaims(ctx context.Context, sessions []claimSessio
 	open := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		open[row.ID] = true
-		if claimPresent(sessions, row.Peer) {
+		if s.peerHasInbox(row.PeerConversation) || claimPresent(sessions, row.Peer) {
 			delete(gone, row.ID)
 			continue
 		}
@@ -507,6 +644,9 @@ func (s *Server) pollClaims(ctx context.Context, now time.Time) error {
 }
 
 func (s *Server) claimPeer(ctx context.Context, row act.Record) (claimSession, error) {
+	if _, ok := peerNameOfConversation(row.PeerConversation); ok {
+		return claimSession{LiveSession: host.LiveSession{Name: row.Peer, SessionID: row.PeerConversation}}, nil
+	}
 	sessions, err := s.claimSessions(ctx)
 	if err != nil {
 		return claimSession{}, err
@@ -555,7 +695,7 @@ func (s *Server) pollClaim(ctx context.Context, id string, now time.Time) error 
 			return nil
 		}
 		var opening *action.Opening
-		if next == 2 && on && s.exec != nil {
+		if _, isPeer := peerNameOfConversation(row.PeerConversation); !isPeer && next == 2 && on && s.exec != nil {
 			opening, err = s.exec.Opening(ctx, peer.Name, peer.SessionID)
 			if err != nil {
 				log.Printf("claim %s: rung 2: opening: %v", id, err)

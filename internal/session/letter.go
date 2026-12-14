@@ -233,10 +233,23 @@ func listing(ctx context.Context, h Host, self string) (string, bool) {
 		}
 		lines = append(lines, line)
 	}
+	for _, p := range s.Peers {
+		if p.Name == "" {
+			continue
+		}
+		line := fmt.Sprintf("- %s — external agent", p.Name)
+		if p.About != "" {
+			line += " — " + p.About
+		}
+		if named[p.Name] > 0 {
+			line += " (shares a name with a session; the session takes precedence)"
+		}
+		lines = append(lines, line)
+	}
 	if len(lines) == 0 {
 		return "There is no other session on this machine.", false
 	}
-	return "The sessions of this machine besides this one — the name, the account, the directory. A letter wakes a sleeping recipient and lifts its pause:\n" +
+	return "The sessions and external agents on this machine besides this one — the name, the account or role, the directory. A letter wakes a sleeping recipient and lifts its pause:\n" +
 		strings.Join(lines, "\n"), false
 }
 

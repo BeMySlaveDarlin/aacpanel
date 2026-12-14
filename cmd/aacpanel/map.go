@@ -137,6 +137,7 @@ func (s *Server) hostSnapshot(ctx context.Context) ([]byte, error) {
 	payload = s.sessionsSeen(ctx, payload)
 	payload = s.sessionsWaiting(ctx, payload)
 	payload = s.sessionsAtParent(ctx, payload, time.Now())
+	payload = s.sessionsPeers(payload)
 	if len(list) == 0 {
 		return payload, nil
 	}

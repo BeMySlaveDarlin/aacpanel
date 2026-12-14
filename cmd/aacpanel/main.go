@@ -72,6 +72,8 @@ type Server struct {
 	raiseMu      sync.Mutex
 	sleepConfig  reviveConfig
 	sleeper      *reviver
+	peers        *peerHub
+	peerClock    func() time.Time
 	// releases asks GitHub whether a newer release of the panel is out.
 	releases *release.Check
 
@@ -414,6 +416,14 @@ func run() error {
 				log.Printf("the voice listener died: %v", err)
 			}
 		}()
+	}
+
+	if peersDir := env("AACP_PEERS_DIR", ""); peersDir != "" {
+		hub, err := srv.startPeers(ctx, peersDir)
+		if err != nil {
+			return err
+		}
+		defer hub.Close()
 	}
 
 	if localAddr := env("AACP_LOCAL_ADDR", ""); localAddr != "" {

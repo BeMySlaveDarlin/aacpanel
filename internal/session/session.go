@@ -75,8 +75,14 @@ type row struct {
 // sessions and when they were read, in seconds of Unix time.
 type snapshot struct {
 	Sessions []row
+	Peers    []peerRow
 	At       float64
 	Dated    bool
+}
+
+type peerRow struct {
+	Name  string
+	About string
 }
 
 // read reads the snapshot, or reports it is not there. It is read field by
@@ -94,6 +100,7 @@ func (h Host) read() (snapshot, error) {
 func readSnapshot(raw []byte, source string) (snapshot, error) {
 	var file struct {
 		Sessions   []json.RawMessage `json:"sessions"`
+		Peers      []json.RawMessage `json:"peers"`
 		SessionsAt json.RawMessage   `json:"sessionsAt"`
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
@@ -115,6 +122,16 @@ func readSnapshot(raw []byte, source string) (snapshot, error) {
 			Agent: text(fields["agent"]), Outside: string(bytes.TrimSpace(fields["outside"])) == "true",
 			Title:    text(fields["title"]),
 			Sleeping: string(bytes.TrimSpace(fields["sleeping"])) == "true", PauseUntil: pause.Next,
+		})
+	}
+	for _, one := range file.Peers {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(one, &fields) != nil || fields == nil {
+			continue
+		}
+		out.Peers = append(out.Peers, peerRow{
+			Name:  text(fields["name"]),
+			About: text(fields["about"]),
 		})
 	}
 	if json.Unmarshal(file.SessionsAt, &out.At) == nil && string(bytes.TrimSpace(file.SessionsAt)) != "null" {

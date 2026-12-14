@@ -105,6 +105,10 @@ type Request struct {
 	// and where that thread runs.
 	FromCodex *CodexSender `json:"fromCodex,omitempty"`
 
+	// FromPeer says a session.letter comes from an external peer over its
+	// socket rather than a panel session.
+	FromPeer *PeerSender `json:"fromPeer,omitempty"`
+
 	// ParentQuestion sends a panel letter to the opener of this child
 	// conversation; Conversation binds the recipient found before the send.
 	ParentQuestion string `json:"parentQuestion,omitempty"`
@@ -192,7 +196,18 @@ type TaskSummaryOptions struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-const OriginVoice = "voice"
+// PeerSender names an external participant that delivered a letter over its
+// socket instead of inside a Claude or Codex session.
+type PeerSender struct {
+	Name  string `json:"name"`
+	About string `json:"about,omitempty"`
+	Inbox bool   `json:"inbox,omitempty"`
+}
+
+const (
+	OriginVoice = "voice"
+	OriginPeer  = "peer"
+)
 
 // HelperReport identifies conversations so a reused name receives no old report.
 type HelperReport struct {

@@ -157,7 +157,7 @@ func (e *Executor) agyAction(ctx context.Context, sum agy.Summary, req action.Re
 		}
 		return agySend(ctx, sum, req.Text, nil, req.MessageID)
 	case action.SessionLetter:
-		return e.agyLetterTo(ctx, sum, req.From, req.FromCodex, req.Text)
+		return e.agyLetterTo(ctx, sum, req.From, req.FromCodex, req.FromPeer, req.Text)
 	case action.SessionFile:
 		return agyFile(ctx, sum, req.Text, req.Files)
 	case action.SessionUnqueue:
@@ -690,12 +690,12 @@ func agySecretPut(ctx context.Context, sum agy.Summary, secret *action.Secret) (
 	})
 }
 
-func (e *Executor) agyLetterTo(ctx context.Context, sum agy.Summary, from string, fromCodex *action.CodexSender, text string) (string, error) {
-	sender, err := letterSenderOf(from, fromCodex)
+func (e *Executor) agyLetterTo(ctx context.Context, sum agy.Summary, from string, fromCodex *action.CodexSender, fromPeer *action.PeerSender, text string) (string, error) {
+	sender, err := letterSenderOf(from, fromCodex, fromPeer)
 	if err != nil {
 		return "", err
 	}
-	if sender.Conversation == sum.SessionID {
+	if sender.Conversation != "" && sender.Conversation == sum.SessionID {
 		return "", fmt.Errorf("session %s is the one writing: a session writes no letter to itself", sum.Name)
 	}
 	framed := codexLetter(sender, text)
