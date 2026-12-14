@@ -197,6 +197,7 @@ window.done = (async () => {
         text: text(line.querySelector(".wrow")),
         held: line.querySelector(".wrow").dataset.held || "",
         stop: Boolean(line.querySelector(".wstop")),
+        state: Array.from(line.querySelectorAll(".wkind.live, .wkind.gone")).map(text).join(","),
     }));
     root.querySelector(".worklist .wrow.task").click();
     await until(() => text(root.querySelector(".sheet.on .sheetbody")).includes("aacpanel/internal/chat"));

@@ -19,9 +19,10 @@ type agyWorkShot struct {
 	} `json:"fullChips"`
 	StopsSummary string `json:"stopsSummary"`
 	TaskLines    []struct {
-		Text string `json:"text"`
-		Held string `json:"held"`
-		Stop bool   `json:"stop"`
+		Text  string `json:"text"`
+		Held  string `json:"held"`
+		Stop  bool   `json:"stop"`
+		State string `json:"state"`
 	} `json:"taskLines"`
 	TaskURL      string `json:"taskUrl"`
 	TaskLogText  string `json:"taskLogText"`
@@ -111,6 +112,19 @@ func TestGeminiWorkChipsAndSessionChildren(t *testing.T) {
 		if line.Held == "" && line.Stop {
 			t.Errorf("Gemini background command unexpectedly drew a stop button: %+v", line)
 		}
+	}
+	// Without a stop button nothing else tells a live Gemini command from a
+	// finished one: the live row says running, the finished one over.
+	states := map[string]string{}
+	for _, line := range got.TaskLines {
+		for _, cmd := range []string{"make check", "go vet"} {
+			if line.Held == "" && strings.HasPrefix(line.Text, cmd) {
+				states[cmd] = line.State
+			}
+		}
+	}
+	if states["make check"] != "running" || states["go vet"] != "over" {
+		t.Errorf("Gemini command rows read states %v: the live one must say running, the finished one over", states)
 	}
 	if !strings.Contains(got.TaskURL, "task=task-487") || !strings.Contains(got.TaskLogText, "aacpanel/internal/chat") {
 		t.Errorf("tapping Gemini task did not load its log: url=%q text=%q", got.TaskURL, got.TaskLogText)

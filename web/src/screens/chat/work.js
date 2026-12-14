@@ -620,7 +620,8 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
                                 ${task.done
                                     ? html`<span class="wkind gone">over</span>`
                                     : stoppedWork.has(workKey(session, task.id))
-                                    && html`<span class="wkind gone">stopped</span>`}
+                                    ? html`<span class="wkind gone">stopped</span>`
+                                    : html`<span class="wkind live">running</span>`}
                                 ${fail[task.id] && html`<span class="wfail">${fail[task.id]}</span>`}
                             </span>
                             ${task.at && html`<span class="wage">
