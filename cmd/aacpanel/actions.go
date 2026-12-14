@@ -114,6 +114,10 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		s.pauseProject(w, r, body.Params)
 		return
 	}
+	if body.Kind == string(action.HostShutdown) {
+		s.hostShutdown(w, r, body.Params)
+		return
+	}
 	if body.Kind == string(action.SessionLetter) {
 		if mail, ok := r.Context().Value(claimMail{}).(claimMail); ok && mail.PeerTarget != "" {
 			if peer, ok := s.peers.get(mail.PeerTarget); ok {
@@ -2187,6 +2191,9 @@ func (s *Server) apiExecStatus(w http.ResponseWriter, r *http.Request) {
 				kinds = append(kinds, action.ProjectPause, action.SessionFinalize)
 				break
 			}
+		}
+		if slices.Contains(kinds, action.SessionSend) && slices.Contains(kinds, action.SessionStop) {
+			kinds = append(kinds, action.HostShutdown)
 		}
 	}
 	if s.db != nil && s.host != nil && slices.Contains(kinds, action.SessionLetter) {

@@ -150,6 +150,10 @@ const (
 	ProjectMove Kind = "project.move"
 	// ProjectPause coordinates messages in the service, with no new host action.
 	ProjectPause Kind = "project.pause"
+	// HostShutdown coordinates shutdown notifications, one-minute stop and
+	// final warning, and final census stamping in the service, with no new host
+	// action.
+	HostShutdown Kind = "host.shutdown"
 
 	// AccountMake makes the home of an account of a working contour under
 	// the panel's root. AccountDrop lets the home go before the map lets

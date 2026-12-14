@@ -762,6 +762,19 @@ func (s *Server) sessionReady(w http.ResponseWriter, r *http.Request, target str
 		http.Error(w, "readiness needs the live conversation the panel asked", http.StatusConflict)
 		return
 	}
+	if s.readyForShutdown(ready.Conversation) {
+		id, err := s.logActionAttempt(r, string(action.SessionReady), live.Name,
+			map[string]any{"conversation": ready.Conversation, "chars": len([]rune(ready.Intent)), "shutdown": true})
+		logged := err == nil
+		if err == nil {
+			err = s.db.LogResult(r.Context(), id, store.ActionOutcome{Result: store.ActionOK, Detail: "Readiness accepted for host shutdown; end the turn and wait."})
+		}
+		if err != nil {
+			log.Printf("readiness journal: %v", err)
+		}
+		writeJSON(w, map[string]any{"ok": true, "detail": "Readiness accepted for host shutdown; end the turn and wait.", "logged": logged})
+		return
+	}
 	accepted, err := s.db.ReadyRestartCycle(r.Context(), ready.Conversation, ready.Intent, time.Now())
 	if err != nil {
 		historyError(w, err)

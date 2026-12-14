@@ -183,6 +183,21 @@ function restartChoice(target) {
     };
 }
 
+function shutdownChoice(_target, params) {
+    if (params && params.cancel) return null;
+    return {
+        param: "minutes",
+        label: "countdown",
+        value: 5,
+        options: [
+            { value: 2, label: "2 min" },
+            { value: 5, label: "5 min" },
+            { value: 10, label: "10 min" },
+            { value: 15, label: "15 min" },
+        ],
+    };
+}
+
 function closeChoice(target, params) {
     if (params && params.conversation) return null;
     const live = liveTarget(target, params);
@@ -696,6 +711,16 @@ export const ACTIONS = {
         instant: true,
         effect: "Send a pause or resume instruction to the live sessions of the selected project or group.",
         done: () => "Pause request sent",
+    },
+    "host.shutdown": {
+        choice: shutdownChoice,
+        title: (_target, params) => (params && params.cancel ? "Cancel host shutdown?" : "Shut down all sessions?"),
+        effect: (params) => (params && params.cancel
+            ? "Stop waiting for remaining sessions to call session_ready. Sessions already warned keep their saved notes."
+            : "Send a shutdown notice into the running turn of every active session. One minute before the deadline, any session that has not called session_ready is stopped and warned in a new turn, then the final census records which conversations saved."),
+        done: (_target, params) => (params && params.cancel ? "Host shutdown cancelled" : "Host shutdown started"),
+        ok: (params) => (params && params.cancel ? "Cancel shutdown" : "Shut down all"),
+        danger: (params) => !(params && params.cancel),
     },
     "session.restart": {
         watch: "restart",
@@ -1606,6 +1631,7 @@ const NAMES = {
     "account.token": "Put the token of an account",
     "account.untoken": "Take the token of an account off",
     "project.pause": "Pause sessions",
+    "host.shutdown": "Shut down all sessions",
     "observer.start": "Start an observer",
     "alarm.set": "Set an alarm",
     "observer.stop": "Stop an observer",
