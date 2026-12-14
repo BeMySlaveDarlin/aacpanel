@@ -442,6 +442,61 @@ func TestDismissAndEscapeOnTheStreamRefuseWithAReason(t *testing.T) {
 	}
 }
 
+func TestStreamAskMissingOrReplaced(t *testing.T) {
+	checkMissing := func(t *testing.T, askedCount func() int) {
+		t.Helper()
+		e, _ := newTest(t, "")
+
+		dr := req(action.SessionDismiss, "demo")
+		dr.Answer = &action.Answer{AskID: "toolu_old"}
+		out, err := e.Execute(context.Background(), dr)
+		if err != nil {
+			t.Fatalf("dismiss without question failed: %v", err)
+		}
+		if !strings.Contains(out, "nothing to dismiss") {
+			t.Fatalf("dismiss without question = %q, want nothing to dismiss", out)
+		}
+
+		ar := req(action.SessionAnswer, "demo")
+		ar.Answer = &action.Answer{AskID: "toolu_old", Picks: [][]int{{1}, {1}, {1}}}
+		if _, err := e.Execute(context.Background(), ar); err == nil {
+			t.Fatal("answer without question went through")
+		} else if !strings.Contains(err.Error(), "restart") || !strings.Contains(err.Error(), "ordinary message") || strings.Contains(err.Error(), "asking something else") {
+			t.Fatalf("answer without question error = %q", err)
+		}
+		if askedCount() != 0 {
+			t.Fatalf("holder received %d responses without a question", askedCount())
+		}
+	}
+
+	t.Run("empty pending", func(t *testing.T) {
+		f := onTheStream(t, true)
+		checkMissing(t, func() int { return len(f.asked()) })
+	})
+	t.Run("permission only", func(t *testing.T) {
+		f := onTheStream(t, true, bash("cc-9", ""))
+		checkMissing(t, func() int { return len(f.asked()) })
+	})
+
+	f := onTheStream(t, true, question())
+	e, _ := newTest(t, "")
+
+	ar := req(action.SessionAnswer, "demo")
+	ar.Answer = &action.Answer{AskID: "toolu_old", Picks: [][]int{{1}, {1}, {1}}}
+	if _, err := e.Execute(context.Background(), ar); err == nil || !strings.Contains(err.Error(), "asking something else") {
+		t.Fatalf("answer with another question = %v, want asking something else", err)
+	}
+
+	dr := req(action.SessionDismiss, "demo")
+	dr.Answer = &action.Answer{AskID: "toolu_old"}
+	if _, err := e.Execute(context.Background(), dr); err == nil || !strings.Contains(err.Error(), "asking something else") {
+		t.Fatalf("dismiss with another question = %v, want asking something else", err)
+	}
+	if len(f.asked()) != 0 {
+		t.Fatalf("holder received responses for another question: %+v", f.asked())
+	}
+}
+
 func TestATerminalSessionNeverAsksAHolder(t *testing.T) {
 	if onStream(liveSession{Name: "demo", PID: 5001, SessionID: "s-5001"}) {
 		t.Fatal("a session with no holder was taken for a stream one")

@@ -430,6 +430,15 @@ func askPending(st stream.State, toolUseID string) (stream.Pending, bool) {
 	return stream.Pending{}, false
 }
 
+func hasPendingAsk(st stream.State) bool {
+	for _, p := range st.Pending {
+		if p.Tool == "AskUserQuestion" {
+			return true
+		}
+	}
+	return false
+}
+
 // streamAnswer answers a question with what was picked, by the words of the
 // options rather than by keys: every layout of a question — one or several,
 // with previews or without, own words — is the same answer on the stream.
@@ -440,6 +449,9 @@ func streamAnswer(ctx context.Context, s liveSession, toolUseID string, picks []
 	}
 	p, ok := askPending(st, toolUseID)
 	if !ok {
+		if !hasPendingAsk(st) {
+			return "", fmt.Errorf("session %s is not holding that question anymore (it went with the previous session process after a restart) — reply with an ordinary message", s.Name)
+		}
 		return "", fmt.Errorf("session %s is asking something else now: the previous question was answered outside the panel", s.Name)
 	}
 	var in askInput
@@ -533,6 +545,9 @@ func streamDismiss(ctx context.Context, s liveSession, toolUseID string) (string
 	}
 	p, ok := askPending(st, toolUseID)
 	if !ok {
+		if !hasPendingAsk(st) {
+			return fmt.Sprintf("nothing to dismiss in %s: the session is not holding a question", s.Name), nil
+		}
 		return "", fmt.Errorf("session %s is asking something else now: the previous question was answered outside the panel", s.Name)
 	}
 	if err := refuse(ctx, s, p.RequestID, dismissedByPanel); err != nil {

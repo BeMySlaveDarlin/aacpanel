@@ -2,6 +2,7 @@ package check
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -20,8 +21,53 @@ func TestAStreamQuestionOpensWhatATerminalCannot(t *testing.T) {
 			Kind   string         `json:"kind"`
 			Params map[string]any `json:"params"`
 		} `json:"sent"`
+		WaitingStale bool `json:"waitingStale"`
+		Idle         *struct {
+			HasForm     bool   `json:"hasForm"`
+			HasStale    bool   `json:"hasStale"`
+			Controls    int    `json:"controls"`
+			Text        string `json:"text"`
+			HeadWord    string `json:"headWord"`
+			MovePill    bool   `json:"movePill"`
+			Placeholder string `json:"placeholder"`
+			Sent        []struct {
+				Kind   string         `json:"kind"`
+				Params map[string]any `json:"params"`
+			} `json:"sent"`
+		} `json:"idle"`
 	}
 	runFixture(t, "askstream.html", &got)
+	if got.Idle == nil {
+		t.Fatal("missing idle state checks before waiting state")
+	}
+	if got.Idle.HasForm {
+		t.Error("an idle session opened an interactive question form")
+	}
+	if !got.Idle.HasStale {
+		t.Error("an idle session did not show the unanswered question read-only")
+	}
+	if got.Idle.Controls != 0 {
+		t.Errorf("read-only stale question has %d interactive controls", got.Idle.Controls)
+	}
+	lower := strings.ToLower(got.Idle.Text)
+	if !strings.Contains(lower, "restarted") || !strings.Contains(lower, "ordinary message") || !strings.Contains(got.Idle.Text, "Keep the side menu") {
+		t.Errorf("stale question card missed text or restart note: %q", got.Idle.Text)
+	}
+	if got.Idle.HeadWord != "idle" {
+		t.Errorf("idle session head word = %q, want idle", got.Idle.HeadWord)
+	}
+	if got.Idle.MovePill {
+		t.Error("idle session still drew a move pill for a stale question")
+	}
+	if got.Idle.Placeholder == "your words dismiss the question" {
+		t.Error("composer still claimed words dismiss the stale question")
+	}
+	if len(got.Idle.Sent) != 1 || got.Idle.Sent[0].Kind != "session.send" || got.Idle.Sent[0].Params["text"] != "Continue with option 1." {
+		t.Errorf("composer on stale question sent %+v, want single session.send", got.Idle.Sent)
+	}
+	if got.WaitingStale {
+		t.Error("waiting session still rendered the read-only stale question card")
+	}
 	checkQuestionProse(t, got.Prose)
 
 	if !got.Own {
