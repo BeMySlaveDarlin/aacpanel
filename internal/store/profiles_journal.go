@@ -9,16 +9,18 @@ import (
 	"slices"
 	"time"
 
+	"aacpanel/internal/contourrules"
 	"github.com/jackc/pgx/v5"
 )
 
 // The entities of the map a journal entry is about.
 const (
-	journalContour = "contour"
-	journalGroup   = "group"
-	journalProject = "project"
-	journalAccount = "account"
-	journalBinding = "binding"
+	journalContour     = "contour"
+	journalGroup       = "group"
+	journalProject     = "project"
+	journalAccount     = "account"
+	journalBinding     = "binding"
+	journalContourRule = "contour_rule"
 )
 
 // The ops a journal entry records.
@@ -162,6 +164,10 @@ func groupFields(g ProfileGroup) map[string]any {
 func projectFields(p ProfileProject) map[string]any {
 	return fieldsWithLaunch(map[string]any{"name": p.Name, "path": p.Path, "previousPaths": p.PreviousPaths, "session": p.Session,
 		"base": p.Base, "group": float64(p.GroupID)}, p.Launch)
+}
+
+func contourRuleFields(r contourrules.Rule) map[string]any {
+	return map[string]any{"contour": float64(r.ProfileID), "text": r.Text, "enabled": r.Enabled, "sort": float64(r.Sort)}
 }
 
 // normalized returns fields the way they come back from the journal's json,

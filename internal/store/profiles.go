@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"aacpanel/internal/contourrules"
 	"aacpanel/internal/schema"
 )
 
@@ -20,6 +21,9 @@ var ErrConflict = errors.New("conflict with an existing entry")
 
 // ErrNotEmpty means there are projects inside.
 var ErrNotEmpty = errors.New("there are projects inside")
+
+// ErrForbidden means the caller may not modify another contour's entry.
+var ErrForbidden = errors.New("forbidden")
 
 const (
 	profileNameMax = 200
@@ -61,6 +65,8 @@ type Profile struct {
 	Accounts []Account `json:"accounts"`
 	// Bindings is the account each agent's sessions start on, by agent.
 	Bindings map[string]int `json:"bindings"`
+	// Rules are the contour-scoped instructions delivered to new sessions.
+	Rules []contourrules.Rule `json:"rules"`
 }
 
 // ProfileRoute is what the router's registry says of an account: the
@@ -215,6 +221,9 @@ func (s *Store) Profiles(ctx context.Context) (out []Profile, err error) {
 	if err := fillAccounts(ctx, pool, profiles); err != nil {
 		return nil, err
 	}
+	if err := fillContourRules(ctx, pool, profiles); err != nil {
+		return nil, err
+	}
 	if profiles == nil {
 		profiles = []Profile{}
 	}
@@ -231,6 +240,7 @@ func scanProfile(r pgx.CollectableRow) (Profile, error) {
 	}
 	p.CreatedAt = created.Unix()
 	p.Groups = []ProfileGroup{}
+	p.Rules = []contourrules.Rule{}
 	return p, nil
 }
 
