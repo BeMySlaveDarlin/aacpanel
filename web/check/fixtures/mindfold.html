@@ -1,0 +1,265 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>
+html, body { height: 100%; margin: 0; }
+.shell { height: 100%; --nav-clear: 0px; --body-gap: .6rem; }
+.body { position: relative; height: 100%; display: flex; flex-direction: column; padding: 0 .7rem; box-sizing: border-box; }
+.deskshell { height: 100%; }
+.dkbody { height: 100%; }
+.dkcenter.dkchat { height: 100%; display: flex; flex-direction: column; }
+</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<div id="mount" style="height:100%"></div>
+<script type="module">
+// Consecutive thinking blocks fold under a toggle button on the first block
+// while keeping zero-height rows in the column for timeline marks, surviving
+// live SSE turns, maintaining independent chain toggles, and leaving search safe.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Chat } from "/src/screens/chat.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { MenuHost } from "/src/desktop/menu.js";
+import { paint } from "/src/screens/chat/find.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const wide = innerWidth >= 1100;
+const at = (s) => `2026-09-26T10:28:${String(s).padStart(2, "0")}Z`;
+const mount = document.getElementById("mount");
+const ID = "11111111-2222-4333-8444-555555555555";
+const exec = { available: true, kinds: ["session.send"] };
+const session = {
+    session: "worker",
+    sessionId: ID,
+    status: "idle",
+    transport: "stream",
+    cwd: "/srv/proj",
+    model: "claude-opus-4",
+    profile: "personal",
+};
+
+const baseItems = [
+    { role: "me", pos: 1, at: at(1), text: "Check the pipeline." },
+    { role: "mind", pos: 2, at: at(2), text: "Chain one alpha" },
+    { role: "tools", kind: "bash", run: 3, pos: 3, at: at(3), calls: [
+        { name: "Bash", arg: "make front", pos: 3, index: 0, at: at(3) },
+    ] },
+    { role: "mind", pos: 4, at: at(4), text: "Chain one beta\n\nDetail line two.\n\nDetail line three.\n\nDetail line four.\n\nDetail line five.\n\nDetail line six." },
+    { role: "tools", kind: "files", run: 5, pos: 5, at: at(5), calls: [
+        { name: "Read", arg: "timeline.js", pos: 5, index: 0, at: at(5) },
+    ] },
+    { role: "mind", pos: 6, at: at(6), text: "Chain one gamma" },
+    { role: "ai", pos: 7, at: at(7), text: "First answer with kestrel token." },
+    { role: "mind", pos: 8, at: at(8), text: "Lone thought before follow-up." },
+    { role: "ai", pos: 9, at: at(9), text: "Second answer." },
+    { role: "mind", pos: 10, at: at(10), text: "Chain two first" },
+    { role: "mind", pos: 11, at: at(11), text: "Chain two second" },
+];
+
+const searches = [];
+window.fetch = counted(async (url) => {
+    const u = new URL(String(url), location.href);
+    if (u.pathname === "/api/chat") {
+        return new Response(JSON.stringify({
+            items: baseItems,
+            first: 1,
+            last: baseItems.length,
+            total: baseItems.length,
+            moreBefore: false,
+            state: null,
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.pathname === "/api/chat/search") {
+        const q = u.searchParams.get("q") || "";
+        searches.push(q);
+        if (q === "kestrel") {
+            return new Response(JSON.stringify({
+                matches: [{ pos: 7, at: at(7), role: "assistant", snippet: "First answer with kestrel token.", hit: [18, 7] }],
+                total: 1,
+                cut: false,
+            }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ matches: [], total: 0, cut: false }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+        });
+    }
+    if (u.pathname === "/api/acts") return new Response(JSON.stringify({ acts: [] }), { status: 200 });
+    if (u.pathname.startsWith("/api/term")) return new Response(JSON.stringify({ available: false }), { status: 200 });
+    if (u.pathname.startsWith("/api/session/window")) return new Response(JSON.stringify({ state: "none" }), { status: 200 });
+    return new Response(JSON.stringify({}), { status: 200 });
+});
+
+const streams = [];
+window.EventSource = class {
+    constructor(url) {
+        this.url = url;
+        this.readyState = 1;
+        this.on = {};
+        streams.push(this);
+    }
+    addEventListener(type, fn) { (this.on[type] = this.on[type] || []).push(fn); }
+    close() { this.readyState = 2; }
+};
+const emit = (type, data) => {
+    for (const es of streams) {
+        if (es.readyState !== 2) for (const fn of es.on[type] || []) fn({ data: JSON.stringify(data) });
+    }
+};
+
+const until = async (ok, label = "condition") => {
+    const end = performance.now() + 5000;
+    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    if (!ok()) throw new Error(`Timed out waiting for ${label}`);
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const col = () => mount.querySelector(".feedcol");
+const box = () => mount.querySelector(".chatfeed");
+const row = (pos) => mount.querySelector(`.feedrow[data-pos="${pos}"]`);
+const buttons = () => Array.from(mount.querySelectorAll(".mmindmore"));
+const sheet = () => document.querySelector('.sheet.on[aria-label="tool calls"]');
+const field = () => mount.querySelector(".findbarin");
+const bar = () => mount.querySelector(".findbar");
+const findCount = () => text(mount.querySelector(".findbarn"));
+const gapBetween = (a, b) => (a && b ? Math.round(b.getBoundingClientRect().top - a.getBoundingClientRect().bottom) : -1);
+
+const shell = (node) => h(ToastHost, null, h(GateHost, null, h(MenuHost, null,
+    wide
+        ? html`<div class="deskshell"><div class="dkbody"><aside class="dkleft"></aside><section class="dkcenter dkchat">${node}</section></div></div>`
+        : html`<div class="shell no-nav"><div class="body">${node}</div></div>`)));
+
+const readState = () => ({
+    colText: text(col()),
+    minds: Array.from(mount.querySelectorAll(".feedcol .mmind")).map(text),
+    tags: Array.from(mount.querySelectorAll(".feedcol .mmtag")).map(text),
+    buttons: buttons().map((b) => ({
+        text: text(b),
+        expanded: b.getAttribute("aria-expanded") || "",
+        pos: Number(b.closest(".feedrow")?.dataset.pos || 0),
+    })),
+    folded: Array.from(mount.querySelectorAll(".feedrow.r-mind.mindfold")).map((r) => ({
+        pos: Number(r.dataset.pos || 0),
+        height: r.offsetHeight,
+        top: r.offsetTop,
+        minds: r.querySelectorAll(".mmind").length,
+    })),
+    head2Bottom: row(2) ? row(2).offsetTop + row(2).offsetHeight : -1,
+    gapAfterFold: gapBetween(row(2), row(7)),
+    normalGap: gapBetween(row(8), row(9)),
+    entries: Array.from(mount.querySelectorAll(".tlentry")).map((e) => ({
+        sum: text(e.querySelector(".tlsum")),
+        top: Math.round(e.offsetTop),
+    })),
+    badges: Array.from(mount.querySelectorAll(".rail .railbadge")).map((b) => ({
+        cls: b.className,
+        num: text(b.querySelector(".rbnum")),
+    })),
+});
+
+const openFind = async () => {
+    if (!wide) {
+        mount.querySelector(".phead .pmore").click();
+        await until(() => Array.from(document.querySelectorAll(".tools .toolrow")).some((b) => text(b) === "Find in the conversation"), "find menu item");
+        const item = Array.from(document.querySelectorAll(".tools .toolrow")).find((b) => text(b) === "Find in the conversation");
+        item.click();
+        await until(() => bar() && !document.querySelector(".sheet.on"), "phone find bar");
+        await quiet();
+        return;
+    }
+    const target = document.activeElement || document.body;
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true }));
+    await until(() => bar() && document.activeElement === field(), "desktop find bar");
+};
+
+const searchFor = async (q) => {
+    const prevCount = searches.length;
+    field().value = q;
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => searches.length > prevCount && searches[searches.length - 1] === q, `search ${q}`);
+    await quiet();
+};
+
+const markPositions = (name) => {
+    const set = typeof CSS !== "undefined" && CSS.highlights ? CSS.highlights.get(name) : null;
+    if (!set) return [];
+    return Array.from(set).map((r) => {
+        const el = r.startContainer.parentElement && r.startContainer.parentElement.closest(".feedrow");
+        return el ? Number(el.dataset.pos || 0) : 0;
+    });
+};
+
+window.done = (async () => {
+    await document.fonts.ready;
+    render(shell(html`<${Chat} name="worker" id=${ID} live=${session}
+        snapshot=${{ at: 1, sessions: [session] }} exec=${exec}
+        onBack=${() => {}} onUsage=${() => {}} />`), mount);
+    await until(() => row(11) && buttons().length === 2 && streams.length > 0 && mount.querySelector(wide ? ".tlentry" : ".railbadge"), "initial feed");
+    await quiet();
+
+    const out = { wide };
+    out.initial = readState();
+
+    // Verify tool calls between collapsed thoughts remain inspectable.
+    if (wide) {
+        mount.querySelectorAll(".tlentry")[1].click();
+    } else {
+        mount.querySelector(".railbadge.k-files").click();
+    }
+    await until(() => sheet()?.querySelectorAll(".callnode").length === 1, "files calls sheet");
+    out.sheetCall = text(sheet().querySelector(".callnode .cnname")) + " " + text(sheet().querySelector(".callnode .cnarg"));
+    sheet().querySelector(".sheetclose").click();
+    await until(() => !sheet(), "calls sheet close");
+    await quiet();
+
+    // Expand chain 1.
+    buttons()[0].click();
+    await until(() => text(col()).includes("Chain one gamma"), "expand chain 1");
+    await quiet();
+    out.expandedOne = readState();
+
+    // Append a live thinking block to the collapsed tail chain (chain 2).
+    emit("chat", { items: [{ role: "mind", pos: 12, at: at(25), text: "Chain two third live" }], total: 12 });
+    await until(() => buttons()[1] && text(buttons()[1]) === "Show more (2)" && row(12), "live mind folded into chain 2");
+    await quiet();
+    out.afterLive = readState();
+
+    // Expand chain 2 independently while chain 1 stays expanded.
+    buttons()[1].click();
+    await until(() => text(col()).includes("Chain two third live"), "expand chain 2");
+    await quiet();
+    out.expandedTwo = readState();
+
+    // Collapse chain 1 back down while chain 2 stays expanded.
+    buttons()[0].click();
+    await until(() => !text(col()).includes("Chain one beta"), "collapse chain 1");
+    await quiet();
+    out.collapsedOne = readState();
+
+    // Search over a feed with collapsed thinking chains does not crash:
+    // answers highlight as normal, searching words inside folded thoughts returns 0 matches,
+    // and paint() ignores a synthetic mind match safely.
+    await openFind();
+    await searchFor("kestrel");
+    await until(() => findCount() === "1 of 1" && markPositions("feedfindnow").includes(7), "search kestrel highlight");
+    out.searchHit = { count: findCount(), now: markPositions("feedfindnow") };
+
+    await searchFor("gamma");
+    await until(() => findCount() === "No matches", "search folded thought no matches");
+    out.searchCollapsed = { count: findCount(), all: markPositions("feedfind") };
+
+    let paintThrew = false;
+    try {
+        paint(box(), "gamma", { pos: 6, role: "mind", nth: 0 }, [{ pos: 6, role: "mind", nth: 0 }]);
+    } catch {
+        paintThrew = true;
+    }
+    out.paintMindThrew = paintThrew;
+
+    mount.querySelector(".findclose").click();
+    await until(() => !bar(), "find bar close");
+    await quiet();
+
+    return out;
+})();
+</script>

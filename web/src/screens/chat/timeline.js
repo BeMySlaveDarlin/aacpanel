@@ -41,11 +41,16 @@ function doneName(summary) {
     return quoted ? quoted[1] : (summary || "a background task");
 }
 
+function mindKey(r, fallback) {
+    return r.pos != null ? `${r.pos}:${r.nth || 0}` : `i:${fallback}`;
+}
+
 // book splits the rows into the column and the marks of the timeline. A mark
 // knows the index of the row it stands beside: the first row after its work,
 // or the end of the column when nothing has followed it yet. Tasks that ended
-// side by side become one row; a thought after a thought carries no word of
-// its own; a letter of a subagent is signed with the task the subagent ran.
+// side by side become one row; consecutive thoughts form one chain keyed by
+// its first block so the follower rows can fold without shifting mark indices;
+// a letter of a subagent is signed with the task the subagent ran.
 export function book(rows) {
     const names = new Map();
     for (const r of rows) {
@@ -56,6 +61,7 @@ export function book(rows) {
     const prose = [];
     const marks = [];
     let pending = [];
+    let mindHead = null;
     const push = (r) => {
         const had = pending.length > 0;
         if (had) {
@@ -64,6 +70,7 @@ export function book(rows) {
         }
         const last = prose[prose.length - 1];
         if (r.role === "taskdone") {
+            mindHead = null;
             if (!had && last && last.role === "tasks") {
                 last.list = [...last.list, r];
                 return;
@@ -72,9 +79,17 @@ export function book(rows) {
             return;
         }
         if (r.role === "mind") {
-            prose.push({ ...r, head: !(last && last.role === "mind") });
+            if (last && last.role === "mind" && mindHead) {
+                mindHead.mindMore += 1;
+                prose.push({ ...r, head: false, mindChain: mindHead.mindChain });
+            } else {
+                const entry = { ...r, head: true, mindChain: mindKey(r, prose.length), mindMore: 0 };
+                mindHead = entry;
+                prose.push(entry);
+            }
             return;
         }
+        mindHead = null;
         if (r.role === "mail" && names.has(r.from)) {
             prose.push({ ...r, whoName: names.get(r.from) });
             return;
@@ -200,7 +215,7 @@ export function filesOf(calls) {
 // useGeometry measures where every row of the column stands, and again
 // whenever the column changes its size: a block coloured, a letter opened, a
 // font come in.
-function useGeometry(box, count) {
+function useGeometry(box, count, layoutKey) {
     const [geo, setGeo] = useState(null);
     const measure = () => {
         const el = box.current;
@@ -215,7 +230,7 @@ function useGeometry(box, count) {
         }
         setGeo((was) => (was && same(was.tops, tops) && same(was.bottoms, bottoms) ? was : { tops, bottoms }));
     };
-    useLayoutEffect(measure, [count]);
+    useLayoutEffect(measure, [count, layoutKey]);
     useEffect(() => {
         const el = box.current;
         if (!el || typeof ResizeObserver === "undefined") return undefined;
@@ -482,11 +497,23 @@ function jumpBand(el) {
     return size + gap;
 }
 
-export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen }) {
+export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen, scope }) {
     const kept = useKept(rows);
     const { prose, marks } = useMemo(() => book(kept), [kept]);
+    const [expanded, setExpanded] = useState(() => new Set());
+    useEffect(() => {
+        setExpanded((was) => (was.size ? new Set() : was));
+    }, [scope]);
+    const toggleMind = (key) => {
+        setExpanded((was) => {
+            const next = new Set(was);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+        });
+    };
     const col = useRef(null);
-    const geo = useGeometry(col, prose.length);
+    const geo = useGeometry(col, prose.length, expanded);
     // The bar above the composer carries the unfinished run until it has a
     // reply or its turn ends. Filter before grouping so its work cannot leak
     // into the timeline or a neighbouring stack on the phone's rail.
@@ -507,10 +534,26 @@ export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen }) {
     return html`
         <div class=${`feedgrid${wide ? " desk" : ""}${endBadge ? " endbadge" : ""}`}>
             <div class="feedcol" ref=${col}>
-                ${prose.map((item, n) => html`
-                    <div class=${`feedrow r-${item.role}`} key=${`${item.pos}-${item.role}-${n}`}
-                         data-pos=${item.pos} data-nth=${item.nth || undefined}>${row(item, n)}</div>
-                `)}
+                ${prose.map((item, n) => {
+                    const isMind = item.role === "mind";
+                    const open = isMind && expanded.has(item.mindChain);
+                    const folded = isMind && item.head === false && !open;
+                    const toggle = isMind && item.head && item.mindMore > 0;
+                    return html`
+                        <div class=${`feedrow r-${item.role}${folded ? " mindfold" : ""}`} key=${`${item.pos}-${item.role}-${n}`}
+                             data-pos=${item.pos} data-nth=${item.nth || undefined}
+                             aria-hidden=${folded ? "true" : undefined}>
+                            ${!folded && row(item, n)}
+                            ${toggle && html`
+                                <button class="mmindmore" type="button"
+                                        aria-expanded=${open ? "true" : "false"}
+                                        onClick=${() => toggleMind(item.mindChain)}>
+                                    ${open ? "Show less" : `Show more (${item.mindMore})`}
+                                </button>
+                            `}
+                        </div>
+                    `;
+                })}
                 ${(tail || []).map((t) => html`<div class=${`feedrow r-${t.role}`} key=${t.key}>${t.node}</div>`)}
             </div>
             ${wide

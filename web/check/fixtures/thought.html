@@ -165,6 +165,11 @@ window.done = (async () => {
 
     // 1. Claude: two thoughts around Bash + silent think, plus a standalone thought.
     await mountChat("claude", { session: "claude", sessionId: "claude", status: "idle", transport: "stream", cwd: "/srv/proj" }, "Direct answer.", true);
+    const more = mount.querySelector(".mmindmore");
+    if (!more) throw new Error("expected collapsed thinking toggle in claude chain");
+    more.click();
+    await until(() => mount.querySelectorAll(".feedcol .mmind").length === 3, "expanded second thought");
+    await quiet();
     out.claudeCol = readColumn();
 
     const pathCode = mount.querySelector(".feedcol .mmind code.path");

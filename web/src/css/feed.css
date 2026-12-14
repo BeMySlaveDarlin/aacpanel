@@ -330,6 +330,20 @@
     text-transform: uppercase;
     color: var(--ink-faint);
 }
+.mmindmore {
+    align-self: flex-start;
+    padding: .25rem .55rem;
+    border: 0;
+    border-radius: var(--r-pill);
+    background: var(--glass);
+    box-shadow: var(--hairline);
+    color: var(--ink-dim);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+.mmindmore:active { background: var(--glass-2); }
 
 .msg.me.failed { box-shadow: var(--hairline), inset 2px 0 0 var(--crit); }
 .mclock { display: inline-flex; width: 11px; height: 11px; vertical-align: -1px; margin-right: .2rem; }
@@ -484,6 +498,16 @@ code.path {
 .feedrow.r-mind + .feedrow.r-mind {
     margin-top: calc(-1 * var(--s3));
     padding-top: var(--s3);
+}
+/* Collapsed thoughts in a chain keep their zero-height row in the column so
+   timeline marks anchored to them keep their indices and stack beside the
+   visible first block without adding vertical gaps. */
+.feedrow.r-mind + .feedrow.r-mind.mindfold {
+    height: 0;
+    margin-top: calc(-1 * var(--s3));
+    padding: 0;
+    overflow: hidden;
+    box-shadow: none;
 }
 
 /* The phone: a strip as wide as a finger, a hairline down its middle and, at

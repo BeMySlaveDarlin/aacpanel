@@ -800,6 +800,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                 <${FeedGrid}
                     rows=${rows(drawn, pending, goesOn && asksTurn && Boolean(live) && !live.outside)}
                     wide=${wide}
+                    scope=${`${name}\0${id || ""}`}
                     busy=${Boolean(live && live.status === "busy" && !live.turnOver
                         && !(live.transport === "stream" && live.compacting))}
                     checklist=${checklist}
