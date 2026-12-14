@@ -1121,7 +1121,7 @@ func (h *Holder) triggerSteerDrainLocked() {
 	if h.closing || h.closeAfterTurn || !h.canSteerTurnLocked() {
 		return
 	}
-	if len(h.panel) == 0 && len(h.state.Queue) == 0 && !h.draining {
+	if len(h.panel) == 0 && len(h.state.Queue) == 0 && len(h.letters) == 0 && !h.draining {
 		return
 	}
 	if h.draining {
@@ -1149,7 +1149,7 @@ func (h *Holder) drainQueueToTurn() {
 
 	for {
 		h.mu.Lock()
-		if h.closing || h.closeAfterTurn || !h.canSteerTurnLocked() || (len(h.panel) == 0 && len(h.state.Queue) == 0) {
+		if h.closing || h.closeAfterTurn || !h.canSteerTurnLocked() || (len(h.panel) == 0 && len(h.state.Queue) == 0 && len(h.letters) == 0) {
 			h.draining = false
 			h.drainAgain = false
 			cleared = true
@@ -1174,15 +1174,20 @@ func (h *Holder) drainQueueToTurn() {
 		prev := h.latestPrompt
 		sid := h.state.SessionID
 		var p *activePrompt
-		if len(h.panel) > 0 {
+		switch {
+		case len(h.panel) > 0:
 			next := h.panel[0]
 			h.panel = h.panel[1:]
 			p = h.addPromptLocked(true, sourcePanel, "", time.Now(), turnInput{text: next})
-		} else {
+		case len(h.state.Queue) > 0:
 			q := h.state.Queue[0]
 			h.state.Queue = h.state.Queue[1:]
 			p = h.addPromptLocked(true, sourceQueue, q.UUID, q.Since, turnInput{text: q.Text, images: slices.Clone(q.Images)})
 			h.recordDeliveredLocked(q.UUID)
+		default:
+			next := h.letters[0]
+			h.letters = h.letters[1:]
+			p = h.addPromptLocked(true, sourceLetter, "", time.Now(), turnInput{text: next})
 		}
 		sent := make(chan struct{})
 		h.turnSent = sent
@@ -1213,26 +1218,60 @@ func (h *Holder) drainQueueToTurn() {
 	}
 }
 
-func (h *Holder) letter(text string) error {
+func (h *Holder) letter(text string) (queued, steered bool, err error) {
 	if strings.TrimSpace(text) == "" {
-		return errors.New("the letter is empty")
+		return false, false, errors.New("the letter is empty")
 	}
-	h.mu.Lock()
-	if h.closing || h.closeAfterTurn {
+
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+
+	for {
+		h.mu.Lock()
+		if h.closing || h.closeAfterTurn {
+			h.mu.Unlock()
+			return false, false, errors.New("the session is closing and takes no more input")
+		}
+		if !h.runningPrompt && !h.resetting && len(h.state.Pending) == 0 && h.state.Ask == nil &&
+			len(h.panel) == 0 && len(h.state.Queue) == 0 && len(h.letters) == 0 {
+			h.startTurnLocked(turnInput{text: text}, "", sourceLetter)
+			h.mu.Unlock()
+			h.saveSummary()
+			return false, false, nil
+		}
+		if !h.canSteerLocked() || len(h.letters) > 0 {
+			h.letters = append(h.letters, text)
+			h.mu.Unlock()
+			h.syncPending()
+			return true, false, nil
+		}
+		if prevSent := h.turnSent; !channelClosed(prevSent) {
+			hook := h.beforeTurnSentWait
+			h.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
+			select {
+			case <-prevSent:
+				continue
+			case <-h.runCtx.Done():
+				return false, false, errors.New("the session is closing and takes no more input")
+			}
+		}
+
+		prev := h.latestPrompt
+		sid := h.state.SessionID
+		p := h.addPromptLocked(true, sourceLetter, "", time.Now(), turnInput{text: text})
+		sent := make(chan struct{})
+		h.turnSent = sent
 		h.mu.Unlock()
-		return errors.New("the session is closing and takes no more input")
+
+		queued, err := h.sendSteerRPC(p, prev, sid, sent)
+		if err != nil {
+			return false, false, err
+		}
+		return queued, !queued, nil
 	}
-	if !h.runningPrompt && !h.resetting && len(h.state.Pending) == 0 && h.state.Ask == nil &&
-		len(h.panel) == 0 && len(h.state.Queue) == 0 && len(h.letters) == 0 {
-		h.startTurnLocked(turnInput{text: text}, "", sourceLetter)
-		h.mu.Unlock()
-		h.saveSummary()
-		return nil
-	}
-	h.letters = append(h.letters, text)
-	h.mu.Unlock()
-	h.syncPending()
-	return nil
 }
 
 func (h *Holder) unqueue(id string) error {
@@ -1387,9 +1426,12 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 		queued := false
 		restored := false
 		if !startFailed && p.steer && isSteerRefusal(err) && !h.closing && !h.closeAfterTurn {
-			if p.source == sourcePanel {
+			switch p.source {
+			case sourcePanel:
 				h.panel = append([]string{p.input.text}, h.panel...)
-			} else {
+			case sourceLetter:
+				h.letters = append([]string{p.input.text}, h.letters...)
+			default:
 				h.removeDeliveredLocked(p.uuid)
 				h.prependQueueLocked(p.uuid, p.input.text, p.input.images, p.since)
 			}
@@ -1479,9 +1521,12 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 		h.state.LimitHit = nil
 	}
 	if retrySteer {
-		if p.source == sourcePanel {
+		switch p.source {
+		case sourcePanel:
 			h.panel = append([]string{p.input.text}, h.panel...)
-		} else {
+		case sourceLetter:
+			h.letters = append([]string{p.input.text}, h.letters...)
+		default:
 			h.removeDeliveredLocked(p.uuid)
 			h.prependQueueLocked(p.uuid, p.input.text, p.input.images, p.since)
 		}
@@ -1497,12 +1542,16 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 
 	// Pump the next urgent panel message, queued human message, or letter.
 	panelBefore := len(h.panel)
+	lettersBefore := len(h.letters)
 	h.pumpLocked(quotaHit)
 	stillQueued := false
 	if retrySteer {
-		if p.source == sourcePanel {
+		switch p.source {
+		case sourcePanel:
 			stillQueued = len(h.panel) >= panelBefore
-		} else {
+		case sourceLetter:
+			stillQueued = len(h.letters) >= lettersBefore
+		default:
 			stillQueued = slices.ContainsFunc(h.state.Queue, func(q Queued) bool { return q.UUID == p.uuid })
 		}
 	}
@@ -1641,7 +1690,7 @@ func (h *Holder) respond(requestID, optionID string) error {
 	h.state.Pending = slices.DeleteFunc(h.state.Pending, func(p Pending) bool {
 		return p.RequestID == requestID
 	})
-	if len(h.state.Pending) == 0 && len(h.state.Queue) > 0 && h.canSteerTurnLocked() {
+	if len(h.state.Pending) == 0 && (len(h.panel) > 0 || len(h.state.Queue) > 0 || len(h.letters) > 0) && h.canSteerTurnLocked() {
 		if asked.ToolUseID != "" {
 			h.answeredPerms[asked.ToolUseID] = true
 		}
@@ -1835,10 +1884,11 @@ func (h *Holder) do(req Request) Reply {
 		}
 		return Reply{OK: true, UUID: id, Queued: queued, Steered: steered}
 	case OpLetter:
-		if err := h.letter(req.Text); err != nil {
+		queued, steered, err := h.letter(req.Text)
+		if err != nil {
 			return Reply{Error: err.Error()}
 		}
-		return Reply{OK: true}
+		return Reply{OK: true, Queued: queued, Steered: steered}
 	case OpUnqueue:
 		if err := h.unqueue(req.UUID); err != nil {
 			return Reply{Error: err.Error()}

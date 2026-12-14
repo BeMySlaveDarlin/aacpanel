@@ -1473,21 +1473,29 @@ func TestHolderSteerMidTurnWithTextImageAndSingleReport(t *testing.T) {
 		t.Fatalf("second steer emitted premature report: %+v", got)
 	}
 
-	// Peer letter sent while busy must still wait until the steered turn ends.
-	if lr, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "peer_letter_after_turn"}); err != nil || !lr.OK {
-		t.Fatalf("OpLetter = %+v %v", lr, err)
+	// Peer letter sent while busy with empty queues steers directly into the running turn.
+	lr, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "peer_letter_mid_turn"})
+	if err != nil || !lr.OK || lr.Queued || !lr.Steered {
+		t.Fatalf("OpLetter = %+v %v, want OK+Steered", lr, err)
 	}
-	if strings.Contains(readFakeLog(t, rig.logPath), "peer_letter_after_turn") {
-		t.Fatalf("peer letter steered mid-turn instead of waiting for turn end")
+	if st, err := Do(context.Background(), rig.sid, Request{Op: OpState}); err != nil || !st.OK || len(st.State.Queue) != 0 {
+		t.Fatalf("state after steered letter = %+v %v, want empty human Queue", st, err)
+	}
+	if !strings.Contains(readFakeLog(t, rig.logPath), "peer_letter_mid_turn") {
+		t.Fatalf("peer letter did not steer mid-turn before release:\n%s", readFakeLog(t, rig.logPath))
 	}
 
-	// Release the active turn -> single helper report for initial + both steers, then letter drains.
+	// Release the active turn -> single helper report covering initial turn, steers, and steered letter.
 	if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(readSpooledReports(t)) >= 2 {
+		if len(readSpooledReports(t)) >= 1 {
+			after := waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+			if after.Busy {
+				t.Fatalf("busy stuck true after steered turn: %+v", after)
+			}
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -1498,22 +1506,146 @@ func TestHolderSteerMidTurnWithTextImageAndSingleReport(t *testing.T) {
 	}
 
 	reports := readSpooledReports(t)
-	if len(reports) != 2 {
-		t.Fatalf("spooled reports = %d (%+v), want 2 (one steered turn + one letter turn)", len(reports), reports)
+	if len(reports) != 1 {
+		t.Fatalf("spooled reports = %d (%+v), want 1 combined report", len(reports), reports)
 	}
 	if reports[0].Status != "completed" ||
 		!strings.Contains(reports[0].Text, "also reply BANANA") ||
 		!strings.Contains(reports[0].Text, "check image") ||
-		!strings.Contains(reports[0].Text, "images=1") {
-		t.Fatalf("steered turn report = %+v, want combined text and image count", reports[0])
+		!strings.Contains(reports[0].Text, "images=1") ||
+		!strings.Contains(reports[0].Text, "peer_letter_mid_turn") {
+		t.Fatalf("steered turn report = %+v, want combined text, image count, and steered letter", reports[0])
 	}
 
 	log := readFakeLog(t, rig.logPath)
 	imgIdx := strings.Index(log, `"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="`)
-	letterIdx := strings.Index(log, "peer_letter_after_turn")
+	letterIdx := strings.Index(log, "peer_letter_mid_turn")
 	if imgIdx < 0 || letterIdx < 0 || letterIdx < imgIdx {
-		t.Fatalf("expected image steer before post-turn letter in ACP log:\n%s", log)
+		t.Fatalf("expected image steer before mid-turn letter in ACP log:\n%s", log)
 	}
+}
+
+func TestHolderLetterSteerRefusalAndDrainAfterPending(t *testing.T) {
+	t.Run("steer refusal keeps letter in h.letters ahead of second letter", func(t *testing.T) {
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1", "FAKE_RELEASE_FILE="+releaseFile)
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("OpSend = %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy })
+
+		lr1, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "letter_first_refused"})
+		if err != nil || !lr1.OK || !lr1.Queued || lr1.Steered {
+			t.Fatalf("OpLetter 1 = %+v %v, want Queued=true Steered=false", lr1, err)
+		}
+		lr2, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "letter_second_queued"})
+		if err != nil || !lr2.OK || !lr2.Queued || lr2.Steered {
+			t.Fatalf("OpLetter 2 = %+v %v, want Queued=true Steered=false", lr2, err)
+		}
+		if st, err := Do(context.Background(), rig.sid, Request{Op: OpState}); err != nil || len(st.State.Queue) != 0 {
+			t.Fatalf("letters leaked into human Queue: %+v (%v)", st, err)
+		}
+		if sum, ok := Held(rig.sid, 0); !ok || len(sum.Queued) != 0 {
+			t.Fatalf("Summary.Queued exposed letters: %+v (ok=%v)", sum, ok)
+		}
+		rawPending, err := os.ReadFile(PendingPath(rig.sid))
+		if err != nil || !strings.Contains(string(rawPending), "letter_first_refused") || !strings.Contains(string(rawPending), "letter_second_queued") {
+			t.Fatalf("PendingPath missing letters: %s (%v)", rawPending, err)
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig.logPath), "letter_second_queued") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		log := readFakeLog(t, rig.logPath)
+		i1 := strings.Index(log, "letter_first_refused")
+		i2 := strings.Index(log, "letter_second_queued")
+		if i1 < 0 || i2 < 0 || i1 >= i2 {
+			t.Fatalf("expected letter_first_refused before letter_second_queued:\n%s", log)
+		}
+	})
+
+	t.Run("drains alone after OpRespond clears permission", func(t *testing.T) {
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_RELEASE_FILE="+releaseFile)
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "run_cmd"}); err != nil || !rep.OK {
+			t.Fatalf("send run_cmd: %+v %v", rep, err)
+		}
+		st := waitState(t, rig.sid, func(s State) bool { return len(s.Pending) == 1 })
+		reqID := st.Pending[0].RequestID
+
+		lr, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "letter_after_perm_respond"})
+		if err != nil || !lr.OK || !lr.Queued || lr.Steered {
+			t.Fatalf("OpLetter while perm pending = %+v %v, want Queued", lr, err)
+		}
+		if strings.Contains(readFakeLog(t, rig.logPath), "letter_after_perm_respond") {
+			t.Fatalf("letter reached ACP while permission pending")
+		}
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: reqID, OptionID: "allow"}); err != nil || !rep.OK {
+			t.Fatalf("OpRespond: %+v %v", rep, err)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig.logPath), "letter_after_perm_respond") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !strings.Contains(readFakeLog(t, rig.logPath), "letter_after_perm_respond") {
+			t.Fatalf("letter did not drain via steer after OpRespond cleared permission:\n%s", readFakeLog(t, rig.logPath))
+		}
+		_ = os.WriteFile(releaseFile, []byte("go"), 0o600)
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+	})
+
+	t.Run("drains behind human queue when self-clearing permission clears", func(t *testing.T) {
+		tmp := t.TempDir()
+		clearFile := filepath.Join(tmp, "perm-clear")
+		releaseFile := filepath.Join(tmp, "release")
+		rig := startFakeHolder(t, nil, "FAKE_PERM_CLEAR_FILE="+clearFile, "FAKE_RELEASE_FILE="+releaseFile)
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "perm_self_clear_slow"}); err != nil || !rep.OK {
+			t.Fatalf("OpSend = %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy && len(s.Pending) == 1 })
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "human_queued_first"}); err != nil || !rep.OK || !rep.Queued {
+			t.Fatalf("human OpSend = %+v %v, want Queued", rep, err)
+		}
+		if lr, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "letter_queued_after_human"}); err != nil || !lr.OK || !lr.Queued {
+			t.Fatalf("OpLetter = %+v %v, want Queued", lr, err)
+		}
+		if st, err := Do(context.Background(), rig.sid, Request{Op: OpState}); err != nil || len(st.State.Queue) != 1 || st.State.Queue[0].Text != "human_queued_first" {
+			t.Fatalf("Queue = %+v (%v), want human_queued_first only", st.State, err)
+		}
+
+		if err := os.WriteFile(clearFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig.logPath), "letter_queued_after_human") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		log := readFakeLog(t, rig.logPath)
+		hIdx := strings.Index(log, "human_queued_first")
+		lIdx := strings.Index(log, "letter_queued_after_human")
+		if hIdx < 0 || lIdx < 0 || hIdx >= lIdx {
+			t.Fatalf("expected human_queued_first before letter_queued_after_human:\n%s", log)
+		}
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+	})
 }
 
 func TestHolderSteerRefusalAndPermissionFallbackToQueue(t *testing.T) {
