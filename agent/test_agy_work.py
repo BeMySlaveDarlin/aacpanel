@@ -240,6 +240,60 @@ class AgyBackgroundTasksTest(unittest.TestCase):
         self.assertIsNone(agy_state.task_output(path, "task-8"))
         self.assertIsNone(agy_state.task_output(path, "task-999"))
 
+    def test_bg_clear_closes_open_bash_tasks_only_and_guards_newer_events(self):
+        sub_full = _agy_transcript(self.home, SUB_ID, [
+            _planner(1, "2026-12-08T10:00:05Z", [{"name": "read_file", "args": {"Path": "/srv/a.py"}}]),
+        ])
+        self.assertTrue(os.path.isfile(sub_full))
+        path = _agy_transcript(self.home, PARENT_ID, [
+            _planner(1, "2026-12-08T10:00:00Z", [
+                {"name": "run_command", "args": {"CommandLine": "chrome --headless"}},
+                {"name": "schedule", "args": {"DurationSeconds": 120, "Prompt": "check later"}},
+                {"name": "schedule", "args": {"CronExpression": "*/5 * * * *", "Prompt": "poll"}},
+                {"name": "invoke_subagent", "args": {"Role": "Scout", "TypeName": "research", "Prompt": "Look"}},
+            ]),
+            _generic(2, "2026-12-08T10:00:01Z",
+                     f"Tool is running as a background task with task id: {PARENT_ID}/task-2", status="RUNNING"),
+            _generic(3, "2026-12-08T10:00:01Z",
+                     f"Tool is running as a background task with task id: {PARENT_ID}/task-3", status="RUNNING"),
+            _generic(4, "2026-12-08T10:00:01Z",
+                     f"Tool is running as a background task with task id: {PARENT_ID}/task-4", status="RUNNING"),
+            _generic(5, "2026-12-08T10:00:01Z",
+                     "Created the following subagent:\n" + json.dumps({"conversationId": SUB_ID})),
+        ])
+
+        # Without bg_clear (live children or older holder): bash task stays open.
+        snap = self.cache.of(path)
+        by_id = {t["id"]: t for t in snap["tasks"]}
+        self.assertFalse(by_id["task-2"]["done"])
+
+        # A bgClearAt older than the GENERIC background-start record (even if after PLANNER)
+        # must not close the newly started bash task.
+        snap = self.cache.of(path, bg_clear="2026-12-08T10:00:00.500Z")
+        by_id = {t["id"]: t for t in snap["tasks"]}
+        self.assertFalse(by_id["task-2"]["done"])
+
+        # bgClearAt at or after start closes bash task, leaving alarms and subagent open.
+        snap = self.cache.of(path, bg_clear="2026-12-08T10:05:00Z")
+        by_id = {t["id"]: t for t in snap["tasks"]}
+        self.assertTrue(by_id["task-2"]["done"])
+        self.assertEqual(by_id["task-2"]["doneAt"], "2026-12-08T10:05:00Z")
+        self.assertFalse(by_id["task-3"]["done"])
+        self.assertFalse(by_id["task-4"]["done"])
+        self.assertEqual(snap["agents"][0]["status"], "active")
+
+        # Heartbeat newer than bgClearAt keeps task open; newer bgClearAt closes it with canonical UTC.
+        _append_jsonl(path, [
+            _sysmsg(6, "2026-12-08T10:06:00Z", "2026-12-08T10:06:00Z", f"{PARENT_ID}/task-2",
+                    "Background command is still running after 360s: chrome"),
+        ])
+        still = self.cache.of(path, bg_clear="2026-12-08T10:05:00Z")
+        self.assertFalse({t["id"]: t for t in still["tasks"]}["task-2"]["done"])
+        closed = self.cache.of(path, bg_clear="2026-12-08T10:06:00.500Z")
+        t2 = {t["id"]: t for t in closed["tasks"]}["task-2"]
+        self.assertTrue(t2["done"])
+        self.assertEqual(t2["doneAt"], "2026-12-08T10:06:00.500000Z")
+
 
 class AgyNativeSubagentsTest(unittest.TestCase):
     def setUp(self):
@@ -516,6 +570,58 @@ class AgyNativeSubagentsTest(unittest.TestCase):
         self.assertEqual(plain_row["status"], "busy")
         self.assertNotIn("turnOver", plain_row)
         self.assertNotIn("work", plain_row)
+
+    def test_agy_row_and_state_close_dead_bash_tasks_when_holder_reports_zero_bg_procs(self):
+        path = _agy_transcript(self.home, PARENT_ID, [
+            _planner(1, "2026-12-09T10:38:20Z", [
+                {"name": "run_command", "args": {"CommandLine": "node watch.js"}},
+                {"name": "schedule", "args": {"DurationSeconds": 120, "Prompt": "wake later"}},
+            ]),
+            _generic(2, "2026-12-09T10:38:21Z",
+                     f"Tool is running as a background task with task id: {PARENT_ID}/task-2", status="RUNNING"),
+            _generic(3, "2026-12-09T10:38:21Z",
+                     f"Tool is running as a background task with task id: {PARENT_ID}/task-3", status="RUNNING"),
+            _planner(4, "2026-12-09T10:38:22Z", []),
+        ])
+
+        # Live child (bgProcs=1) and legacy holders (no bgProcs) keep the bash task open.
+        for extra in ({}, {"bgProcs": 1}):
+            row = ctx.agy_row(self._held_data(path, busy=True, **extra))
+            self.assertEqual(row.get("work"), {"tasks": 2, "agents": 0, "wakes": 1})
+            self.assertTrue(row.get("turnOver"))
+
+        # bgProcs=0 closes the bash task and clears turnOver while keeping the wake.
+        cleared_row = ctx.agy_row(self._held_data(path, busy=True, bgProcs=0, bgClearAt="2026-12-09T10:42:00Z"))
+        self.assertEqual(cleared_row.get("work"), {"tasks": 1, "agents": 0, "wakes": 1})
+        self.assertNotIn("turnOver", cleared_row)
+
+        # Without a wake, work disappears completely once bgProcs=0 closes the bash task.
+        bash_only = _agy_transcript(self.home, SUB2_ID, [
+            _planner(1, "2026-12-09T10:38:20Z", [{"name": "run_command", "args": {"CommandLine": "node watch.js"}}]),
+            _generic(2, "2026-12-09T10:38:21Z",
+                     f"Tool is running as a background task with task id: {SUB2_ID}/task-2", status="RUNNING"),
+            _planner(3, "2026-12-09T10:38:22Z", []),
+        ])
+        bash_row = ctx.agy_row(self._held_data(
+            bash_only, busy=False, sessionId=SUB2_ID, bgProcs=0, bgClearAt="2026-12-09T10:42:00Z",
+        ))
+        self.assertNotIn("work", bash_row)
+
+        # chat/server state also closes the dead bash task when bgProcs=0.
+        with mock.patch("contours.agy_homes", return_value=[("work", self.home)]), \
+             mock.patch("ctx.agy_born", return_value=None):
+            with mock.patch("held.summary", return_value=self._held_data(path, busy=False, bgProcs=1)):
+                live_reply = server.answer({"session": PARENT_ID, "state": True})
+                by_id = {t["id"]: t for t in live_reply["state"]["tasks"]}
+                self.assertFalse(by_id["task-2"]["done"])
+            with mock.patch("held.summary", return_value=self._held_data(
+                path, busy=False, bgProcs=0, bgClearAt="2026-12-09T10:42:00Z",
+            )):
+                clear_reply = server.answer({"session": PARENT_ID, "state": True})
+                by_id = {t["id"]: t for t in clear_reply["state"]["tasks"]}
+                self.assertTrue(by_id["task-2"]["done"])
+                self.assertEqual(by_id["task-2"]["doneAt"], "2026-12-09T10:42:00Z")
+                self.assertFalse(by_id["task-3"]["done"])
 
     def test_update_steps_checklist_statuses_since_errors_clear_and_restart(self):
         first_steps = [

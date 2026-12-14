@@ -11,6 +11,7 @@ import agy_state
 import chat
 from chat import agy as agy_chat
 import ctx
+import held
 from sesstate.background import ACTIVE
 
 SOCKET_DIR = os.environ.get("AACP_SEEN_DIR", "/run/aacpanel-agent")
@@ -329,8 +330,9 @@ def answer(request):
         if not path or not agy_chat.is_transcript(path):
             return {"ok": True, "found": False, "tasks": [], "taskCount": 0, "agents": [], "agentCount": 0}
         pid = request.get("pid")
-        born = (ctx.started_at(pid) if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None) or ctx.agy_born(session)
-        found = agy_state.SHARED.of(path, born=born)
+        valid_pid = pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
+        born = (ctx.started_at(valid_pid) if valid_pid else None) or ctx.agy_born(session)
+        found = agy_state.SHARED.of(path, born=born, bg_clear=held.agy_bg_clear_of(session, valid_pid))
         if found is None:
             return {"ok": True, "found": False, "tasks": [], "taskCount": 0, "agents": [], "agentCount": 0}
         tasks = [

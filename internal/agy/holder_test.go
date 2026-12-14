@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -28,10 +29,18 @@ const (
 // TestMain lets the test binary play a faithful JSON-RPC 2.0 `agy acp` server
 // modeled after the live protocol captures without invoking the real agy binary.
 func TestMain(m *testing.M) {
+	if os.Getenv("AGY_FAKE_CHILD") == "1" {
+		os.Exit(fakeChild())
+	}
 	if os.Getenv("AGY_FAKE_ACP") == "1" {
 		os.Exit(fakeACPServer())
 	}
 	os.Exit(m.Run())
+}
+
+func fakeChild() int {
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	return 0
 }
 
 func fakeACPServer() int {
@@ -52,6 +61,53 @@ func fakeACPServer() int {
 		logMu.Lock()
 		fmt.Fprintln(logf, line)
 		logMu.Unlock()
+	}
+
+	var childrenMu sync.Mutex
+	var spawned []*exec.Cmd
+	var childPipes []io.WriteCloser
+	spawnFakeChild := func(args ...string) (int, error) {
+		self, err := os.Executable()
+		if err != nil {
+			return 0, err
+		}
+		cmd := exec.Command(self, args...)
+		cmd.Env = append(os.Environ(), "AGY_FAKE_CHILD=1")
+		stdinPipe, err := cmd.StdinPipe()
+		if err != nil {
+			return 0, err
+		}
+		if err := cmd.Start(); err != nil {
+			_ = stdinPipe.Close()
+			return 0, err
+		}
+		childrenMu.Lock()
+		spawned = append(spawned, cmd)
+		childPipes = append(childPipes, stdinPipe)
+		childrenMu.Unlock()
+		go func() {
+			_ = cmd.Wait()
+			_ = stdinPipe.Close()
+		}()
+		return cmd.Process.Pid, nil
+	}
+	defer func() {
+		childrenMu.Lock()
+		cmds := slices.Clone(spawned)
+		pipes := slices.Clone(childPipes)
+		childrenMu.Unlock()
+		for _, p := range pipes {
+			_ = p.Close()
+		}
+		for _, c := range cmds {
+			if c.Process != nil {
+				_ = c.Process.Kill()
+			}
+		}
+	}()
+	if os.Getenv("FAKE_SPAWN_MCP") == "1" {
+		_, _ = spawnFakeChild("-mcp")
+		_, _ = spawnFakeChild("--fake-mcp-srv", "db1")
 	}
 
 	var outMu sync.Mutex
@@ -429,6 +485,36 @@ func fakeACPServer() int {
 				"id":      "99",
 				"method":  "vendor/unknown",
 				"params":  map[string]any{},
+			})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "spawn_bg":
+			pid, err := spawnFakeChild("--fake-bg")
+			if err != nil {
+				send(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      id,
+					"error":   map[string]any{"code": -32000, "message": err.Error()},
+				})
+				return
+			}
+			if pidFile := os.Getenv("FAKE_BG_PID_FILE"); pidFile != "" {
+				_ = os.WriteFile(pidFile, []byte(strconv.Itoa(pid)), 0o600)
+			}
+			update(sid, map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_bg_1",
+				"name":          "run_command",
+				"args":          map[string]any{"CommandLine": "fake-bg"},
+				"status":        "in_progress",
+				"kind":          "execute",
+			})
+			update(sid, map[string]any{
+				"sessionUpdate": "tool_call_update",
+				"toolCallId":    "call_bg_1",
+				"name":          "run_command",
+				"status":        "completed",
+				"kind":          "execute",
 			})
 			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 

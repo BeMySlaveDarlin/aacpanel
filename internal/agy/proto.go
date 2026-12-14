@@ -356,6 +356,13 @@ type Summary struct {
 	Ask          *Ask       `json:"ask,omitempty"`
 	LimitHit     *time.Time `json:"limitHit,omitempty"`
 	AgentVersion string     `json:"agentVersion,omitempty"`
+	// BgProcs is the number of live non-MCP direct child processes of agy acp
+	// last observed by the holder. Nil until the first check and absent on older holders.
+	BgProcs *int `json:"bgProcs,omitempty"`
+	// BgClearAt is when the holder observed BgProcs reach 0 (or re-confirmed 0
+	// after a turn or run_command), used as doneAt for unrecorded finished bash
+	// tasks. Nil while BgProcs > 0 or before the first check.
+	BgClearAt *time.Time `json:"bgClearAt,omitempty"`
 }
 
 // State is the full holder snapshot returned over the Unix socket by OpState.

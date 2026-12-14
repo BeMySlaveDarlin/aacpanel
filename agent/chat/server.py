@@ -398,7 +398,7 @@ def _answer(request):
         if checklist:
             reply["state"]["checklist"] = checklist
     elif request.get("state") and not sub and agy_chat.is_transcript(path):
-        found = agy_state.SHARED.of(path, born=ctx.agy_born(session)) or {"tasks": [], "agents": []}
+        found = agy_state.SHARED.of(path, born=ctx.agy_born(session), bg_clear=held.agy_bg_clear_of(session)) or {"tasks": [], "agents": []}
         agents = opened.merge_agents(found["agents"], opened.children_of(session))
         reply["state"] = {"tasks": found["tasks"], "agents": agents, **held_by(session)}
         ask = held.agy_ask(session) or agy_chat.pending_ask(path)
