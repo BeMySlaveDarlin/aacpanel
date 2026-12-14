@@ -15,21 +15,55 @@ import { sizeOf, stampText } from "./labels.js";
 import { GOAL_WORDS } from "./codexthread.js";
 import { CutNotice } from "./fulltext.js";
 
-// PlanCard is a plan card written in plan mode, read whole with on-demand
-// expansion when the feed truncates long plans.
+// planLead returns the first non-empty line of a plan without heading hashes
+// so the collapsed card previews what the plan is about in one or two lines.
+function planLead(text) {
+    const line = String(text || "").replace(/\r\n?/g, "\n").split("\n")
+        .map((l) => l.trim()).find(Boolean) || "";
+    return line.replace(/^#{1,6}\s+/, "");
+}
+
+// planMeta counts numbered steps when the plan lists them, or non-empty lines
+// otherwise, adding "+" when the host truncated the plan text.
+function planMeta(text, cut) {
+    const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n")
+        .map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return "";
+    const steps = lines.filter((l) => /^\d+[.)]\s+/.test(l)).length;
+    const suffix = cut ? "+" : "";
+    if (steps >= 2) return `${steps}${suffix} steps`;
+    return `${lines.length}${suffix} ${lines.length === 1 ? "line" : "lines"}`;
+}
+
+// PlanCard is a plan card written in plan mode (Codex and Gemini). It starts
+// collapsed to its lead line and a toggle button; expanding renders the full
+// markdown and any truncation notice in place.
 export function PlanCard({ item, full }) {
+    const [open, setOpen] = useState(false);
     const text = full && full.ready ? full.ready.text : item.text;
+    const lead = planLead(text);
+    const meta = planMeta(text, item.cut && !(full && full.ready));
     return html`
-        <div class="sent xrplan">
+        <div class=${`sent xrplan${open ? " open" : ""}`}>
             <div class="senthead">
                 <span class="sentico">${Icon.plan()}</span>
                 <span class="sentlabel">plan</span>
                 ${item.at && html`<span class="sentat">${stampText(item.at)}</span>`}
             </div>
-            <div class="sentcap">${render(text)}</div>
-            ${item.cut && (full
+            ${!open && lead && html`<div class="xrplanlead">${inline(lead)}</div>`}
+            ${open && html`<div class="sentcap">${render(text)}</div>`}
+            ${open && item.cut && (full
                 ? html`<${CutNotice} item=${item} full=${full} kind="plan" />`
                 : html`<p class="hint warn">The plan is longer than shown — cut.</p>`)}
+            <div class="mflist">
+                <button class="mfile mlettermore xrplanmore" type="button"
+                        onClick=${() => setOpen(!open)}
+                        aria-expanded=${open ? "true" : "false"}>
+                    <span class="mfico">${open ? Icon.close() : Icon.plan()}</span>
+                    <span class="mfname">${open ? "Hide plan" : "Show plan"}</span>
+                    ${meta && html`<span class="mfsize">${meta}</span>`}
+                </button>
+            </div>
         </div>
     `;
 }

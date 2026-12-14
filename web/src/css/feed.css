@@ -782,12 +782,22 @@ div.mtask { cursor: default; }
 .askedwhy { flex: 1 1 auto; min-width: 0; color: var(--warn); }
 .asked.off { opacity: .78; }
 
-/* What codex alone writes. A plan is read whole, as an answer is. A review
-   says its verdict first, in the tone of a task's end, and a finding is a row
-   of a round of questions: its priority as the tag, the title, the place in
-   the code, and the body two lines long until the row is opened. A goal is
-   the build of a brief's card: what it is, its spend and the bar of its
-   budget, the head saying how it stands. */
+/* What codex and Gemini write in plan mode and review mode. A plan starts
+   collapsed to its lead line under a toggle button. A review says its verdict
+   first, in the tone of a task's end, and a finding is a row of a round of
+   questions: its priority as the tag, the title, the place in the code, and
+   the body two lines long until the row is opened. A goal is the build of a
+   brief's card: what it is, its spend and the bar of its budget, the head
+   saying how it stands. */
+.xrplanlead {
+    font-size: var(--t-md);
+    line-height: 1.45;
+    color: var(--ink);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
 .xrverdict {
     display: flex;
     flex-wrap: wrap;
