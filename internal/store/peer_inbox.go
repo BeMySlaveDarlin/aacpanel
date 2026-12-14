@@ -39,6 +39,12 @@ type PeerInboxEntry struct {
 	Re        string
 	Outcome   string
 	MessageID string
+	// RecordContact, when true, upserts (Peer, From) into peer_contacts in the
+	// same transaction so the peer can reply after acknowledging the inbox.
+	RecordContact bool
+	// ContactAt sets the timestamp stored in peer_contacts when RecordContact
+	// is true; zero uses the current UTC time.
+	ContactAt time.Time
 }
 
 // EnqueuePeerInbox stores a letter in the named peer's durable inbox. When
@@ -60,19 +66,55 @@ func (s *Store) EnqueuePeerInbox(ctx context.Context, entry PeerInboxEntry) (id 
 	if entry.MessageID != "" {
 		msgID = &entry.MessageID
 	}
-	err = pool.QueryRow(ctx, `
+	const insertInboxSQL = `
 		INSERT INTO peer_inbox (
 			peer, from_name, contour, project, subject, body,
 			claim_id, expects, due_at, re_id, outcome, message_id
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (peer, message_id) WHERE message_id IS NOT NULL DO NOTHING
 		RETURNING id
-	`, peer, from, entry.Contour, entry.Project, entry.Subject, entry.Text,
+	`
+	if !entry.RecordContact {
+		err = pool.QueryRow(ctx, insertInboxSQL,
+			peer, from, entry.Contour, entry.Project, entry.Subject, entry.Text,
+			entry.Claim, entry.Expects, entry.Due, entry.Re, entry.Outcome, msgID).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		return id, nil
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	err = tx.QueryRow(ctx, insertInboxSQL,
+		peer, from, entry.Contour, entry.Project, entry.Subject, entry.Text,
 		entry.Claim, entry.Expects, entry.Due, entry.Re, entry.Outcome, msgID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
 	if err != nil {
+		return 0, err
+	}
+	at := entry.ContactAt
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO peer_contacts (peer, session_name, last_message_at)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (peer, session_name) DO UPDATE
+		SET last_message_at = GREATEST(peer_contacts.last_message_at, EXCLUDED.last_message_at)
+	`, peer, from, at); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return id, nil
@@ -141,4 +183,40 @@ func (s *Store) AckPeerInbox(ctx context.Context, peer string, ids []int64) (del
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// PeerContacts returns the set of session names that have written to peer after
+// since, independent of whether their inbox letters were acknowledged.
+func (s *Store) PeerContacts(ctx context.Context, peer string, since time.Time) (contacts map[string]bool, err error) {
+	defer func() { err = Unavailable(err) }()
+	peer = strings.TrimSpace(peer)
+	if peer == "" {
+		return nil, badRequest("peer name is required")
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT session_name
+		FROM peer_contacts
+		WHERE peer = $1 AND last_message_at > $2
+	`, peer, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	contacts = make(map[string]bool)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		contacts[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return contacts, nil
 }

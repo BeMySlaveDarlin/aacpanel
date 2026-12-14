@@ -37,6 +37,8 @@ const (
 	peerDefaultChars   = 8000
 	peerDefaultPerHour = 60
 	peerInboxWaitMax   = 60
+	peerContactTTL     = 30 * 24 * time.Hour
+	peerViaContact     = "wrote to you"
 )
 
 func peerConversation(name string) string {
@@ -67,6 +69,7 @@ type peerSessionSummary struct {
 	Contour string `json:"contour"`
 	State   string `json:"state"`
 	Title   string `json:"title,omitempty"`
+	Via     string `json:"via,omitempty"`
 }
 
 type peerSessionRow struct {
@@ -486,10 +489,19 @@ func (s *Server) handlePeerSessions(w http.ResponseWriter, r *http.Request, entr
 		writeStatusJSON(w, http.StatusServiceUnavailable, map[string]any{"code": "host_unavailable", "error": err.Error()})
 		return
 	}
+	contacts, err := s.peerContacts(r.Context(), entry)
+	if err != nil {
+		writeStatusJSON(w, http.StatusServiceUnavailable, map[string]any{"code": "db_unavailable", "error": err.Error()})
+		return
+	}
 	out := make([]peerSessionSummary, 0)
 	for _, row := range rows {
+		via := ""
 		if !entry.allows(row) {
-			continue
+			if !rowInContacts(row, contacts) {
+				continue
+			}
+			via = peerViaContact
 		}
 		agent := row.Agent
 		if agent == "" {
@@ -515,6 +527,7 @@ func (s *Server) handlePeerSessions(w http.ResponseWriter, r *http.Request, entr
 			Contour: row.Contour,
 			State:   state,
 			Title:   title,
+			Via:     via,
 		})
 	}
 	writeJSON(w, map[string]any{"sessions": out})
@@ -577,11 +590,6 @@ func (s *Server) handlePeerLetter(w http.ResponseWriter, r *http.Request, entry 
 			return
 		}
 		if status, code, msg := s.checkPeerTarget(r.Context(), entry, body.To); status != 0 {
-			writeStatusJSON(w, status, map[string]any{"code": code, "error": msg})
-			return
-		}
-	} else if body.To != "" && body.Outcome != "withdraw" {
-		if status, code, msg := s.checkPeerTarget(r.Context(), entry, body.To); status != 0 && status != http.StatusNotFound {
 			writeStatusJSON(w, status, map[string]any{"code": code, "error": msg})
 			return
 		}
@@ -747,10 +755,37 @@ func (s *Server) handlePeerInboxAck(w http.ResponseWriter, r *http.Request, entr
 	writeJSON(w, map[string]any{"ok": true, "acked": acked})
 }
 
+func rowInContacts(row peerSessionRow, contacts map[string]bool) bool {
+	if len(contacts) == 0 {
+		return false
+	}
+	if contacts[row.Name] {
+		return true
+	}
+	if (row.Agent == schema.AgentCodex || row.Agent == schema.AgentAgy) && row.Title != "" && contacts[row.Title] {
+		return true
+	}
+	return false
+}
+
+func (s *Server) peerContacts(ctx context.Context, entry *peerEntry) (map[string]bool, error) {
+	if !entry.Config.Inbox || s.db == nil {
+		return nil, nil
+	}
+	return s.db.PeerContacts(ctx, entry.Name, s.peerNow().Add(-peerContactTTL))
+}
+
 func (s *Server) checkPeerTarget(ctx context.Context, entry *peerEntry, target string) (int, string, string) {
 	rows, err := s.peerSessions(ctx)
 	if err != nil {
 		return http.StatusServiceUnavailable, "host_unavailable", err.Error()
+	}
+	contacts, err := s.peerContacts(ctx, entry)
+	if err != nil {
+		return http.StatusServiceUnavailable, "db_unavailable", err.Error()
+	}
+	allowedRow := func(row peerSessionRow) bool {
+		return entry.allows(row) || rowInContacts(row, contacts)
 	}
 	var matches []peerSessionRow
 	var allowed int
@@ -759,12 +794,12 @@ func (s *Server) checkPeerTarget(ctx context.Context, entry *peerEntry, target s
 			continue
 		}
 		matches = append(matches, row)
-		if entry.allows(row) {
+		if allowedRow(row) {
 			allowed++
 		}
 	}
 	if len(matches) == 0 {
-		if entry.couldAllowName(target) {
+		if entry.couldAllowName(target) || contacts[target] {
 			return http.StatusNotFound, action.SessionNotFound, fmt.Sprintf("session %s is closed or not found — not delivered", target)
 		}
 		return http.StatusForbidden, "recipient_not_allowed", fmt.Sprintf("peer %s is not allowed to write to %s", entry.Name, target)
@@ -775,8 +810,31 @@ func (s *Server) checkPeerTarget(ctx context.Context, entry *peerEntry, target s
 		}
 		return http.StatusConflict, action.SessionAmbiguous, fmt.Sprintf("session name %s matches more than one session", target)
 	}
-	if !entry.allows(matches[0]) {
+	if !allowedRow(matches[0]) {
 		return http.StatusForbidden, "recipient_not_allowed", fmt.Sprintf("peer %s is not allowed to write to %s", entry.Name, target)
+	}
+	return 0, "", ""
+}
+
+// checkPeerSession checks only session liveness and uniqueness for claim replies,
+// because a claim addressed to the peer authorizes replying regardless of `to`
+// rules or contact expiry.
+func (s *Server) checkPeerSession(ctx context.Context, target string) (int, string, string) {
+	rows, err := s.peerSessions(ctx)
+	if err != nil {
+		return http.StatusServiceUnavailable, "host_unavailable", err.Error()
+	}
+	var matches int
+	for _, row := range rows {
+		if row.MatchesName(target) {
+			matches++
+		}
+	}
+	if matches == 0 {
+		return http.StatusNotFound, action.SessionNotFound, fmt.Sprintf("session %s is closed or not found — not delivered", target)
+	}
+	if matches > 1 {
+		return http.StatusConflict, action.SessionAmbiguous, fmt.Sprintf("session name %s matches more than one session", target)
 	}
 	return 0, "", ""
 }
@@ -954,11 +1012,13 @@ func (s *Server) deliverToPeerInbox(w http.ResponseWriter, r *http.Request, peer
 	}
 
 	entry := store.PeerInboxEntry{
-		Peer:    peer.Name,
-		From:    fromName,
-		Contour: contourName,
-		Project: projectName,
-		Text:    text,
+		Peer:          peer.Name,
+		From:          fromName,
+		Contour:       contourName,
+		Project:       projectName,
+		Text:          text,
+		RecordContact: true,
+		ContactAt:     s.peerNow(),
 	}
 	logParams := map[string]any{
 		"chars": len([]rune(text)),

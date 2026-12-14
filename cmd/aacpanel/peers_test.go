@@ -198,7 +198,8 @@ func newPeerTestFixture(t *testing.T, specs map[string]struct {
 		pool, _ := probe.db.Pool()
 		if pool != nil {
 			_, _ = pool.Exec(context.Background(), `DELETE FROM peer_inbox WHERE peer = ANY($1)`, peerNames)
-			_, _ = pool.Exec(context.Background(), `DELETE FROM acts WHERE kind='claim' AND (conversation=$1 OR peer_conversation=$1 OR peer = ANY($2) OR session = ANY($2))`, peerAtlasID, peerNames)
+			_, _ = pool.Exec(context.Background(), `DELETE FROM peer_contacts WHERE peer = ANY($1)`, peerNames)
+			_, _ = pool.Exec(context.Background(), `DELETE FROM acts WHERE kind='claim' AND (conversation IN ($1, $2) OR peer_conversation IN ($1, $2) OR peer = ANY($3) OR session = ANY($3))`, peerAtlasID, peerWorkID, peerNames)
 			_, _ = pool.Exec(context.Background(), `DELETE FROM session_pauses WHERE conversation=$1`, peerSleeperID)
 		}
 	})
@@ -900,4 +901,256 @@ func TestPeerClaimsBidirectionalOverdueAndWithdrawPG(t *testing.T) {
 func jsonInt64(v int64) string {
 	raw, _ := json.Marshal(v)
 	return string(raw)
+}
+
+func TestPeerBidirectionalContactsAndClaimRepliesPG(t *testing.T) {
+	f := newPeerTestFixture(t, map[string]struct {
+		tok string
+		cfg map[string]any
+	}{
+		"bot": {
+			tok: peerTestToken1,
+			cfg: map[string]any{
+				"to":    []string{"contour:personal"},
+				"inbox": true,
+				"about": "Personal assistant bot",
+			},
+		},
+		"other": {
+			tok: peerTestToken2,
+			cfg: map[string]any{
+				"to":    []string{"atlas"},
+				"inbox": true,
+				"about": "Second peer",
+			},
+		},
+	})
+
+	readSessions := func(peerName, tok string) (map[string]peerSessionSummary, string) {
+		t.Helper()
+		code, body := f.call(t, peerName, tok, http.MethodGet, "/sessions", "")
+		if code != http.StatusOK {
+			t.Fatalf("%s GET /sessions = (%d, %s)", peerName, code, body)
+		}
+		var resp struct {
+			Sessions []peerSessionSummary `json:"sessions"`
+		}
+		if err := json.Unmarshal([]byte(body), &resp); err != nil {
+			t.Fatalf("%s unmarshal /sessions: %v (%s)", peerName, err, body)
+		}
+		byName := make(map[string]peerSessionSummary, len(resp.Sessions))
+		for _, s := range resp.Sessions {
+			byName[s.Name] = s
+		}
+		return byName, body
+	}
+
+	// 1. Before workbot writes, bot cannot see or write to workbot (outside `to`).
+	sessions, _ := readSessions("bot", peerTestToken1)
+	if _, ok := sessions["workbot"]; ok {
+		t.Fatalf("workbot should not appear in bot /sessions before writing: %#v", sessions)
+	}
+	if atlas, ok := sessions["atlas"]; !ok || atlas.Via != "" {
+		t.Fatalf("atlas in /sessions = (%#v, %v), want empty via", atlas, ok)
+	}
+	code, body := f.call(t, "bot", peerTestToken1, http.MethodPost, "/letter", `{"to":"workbot","text":"unsolicited"}`)
+	if code != http.StatusForbidden || !strings.Contains(body, "recipient_not_allowed") {
+		t.Fatalf("unsolicited bot -> workbot = (%d, %s), want 403 recipient_not_allowed", code, body)
+	}
+
+	// 2. workbot (outside `to`) sends a letter to bot; bot reads and acks it.
+	resp := postLetterAction(t, f.srv, "bot", map[string]any{"from": peerWorkID, "text": "Please check Evirma MR"})
+	if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), "Queued for bot") {
+		t.Fatalf("workbot -> bot = (%d, %s), want 200 Queued for bot", resp.Code, resp.Body.String())
+	}
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodGet, "/inbox", "")
+	if code != http.StatusOK {
+		t.Fatalf("bot /inbox = (%d, %s)", code, body)
+	}
+	var inbox struct {
+		Messages []store.PeerInboxMessage `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(body), &inbox); err != nil || len(inbox.Messages) != 1 {
+		t.Fatalf("bot /inbox = %s (%v)", body, err)
+	}
+	code, ackBody := f.call(t, "bot", peerTestToken1, http.MethodPost, "/inbox/ack", `{"ids":[`+jsonInt64(inbox.Messages[0].ID)+`]}`)
+	if code != http.StatusOK || !strings.Contains(ackBody, `"acked":1`) {
+		t.Fatalf("bot ack = (%d, %s), want acked:1", code, ackBody)
+	}
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodGet, "/inbox", "")
+	if code != http.StatusOK || !strings.Contains(body, `"messages":[]`) {
+		t.Fatalf("bot /inbox after ack = (%d, %s), want empty", code, body)
+	}
+
+	// 3. After ack, workbot appears in GET /sessions with via="wrote to you" and accepts letters.
+	sessions, _ = readSessions("bot", peerTestToken1)
+	if wb, ok := sessions["workbot"]; !ok || wb.Via != "wrote to you" || wb.Contour != f.work {
+		t.Fatalf("workbot in bot /sessions = (%#v, %v), want via='wrote to you'", wb, ok)
+	}
+	if atlas, ok := sessions["atlas"]; !ok || atlas.Via != "" {
+		t.Fatalf("atlas should keep empty via: %#v", atlas)
+	}
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodPost, "/letter", `{"to":"workbot","text":"Reply after ack"}`)
+	if code != http.StatusOK {
+		t.Fatalf("bot -> workbot after ack = (%d, %s), want 200", code, body)
+	}
+	sent := f.exec.sent()
+	if len(sent) != 1 || sent[0].Target != "workbot" || sent[0].Text != "Reply after ack" ||
+		sent[0].FromPeer == nil || sent[0].FromPeer.Name != "bot" {
+		t.Fatalf("unexpected executor delivery for bot -> workbot: %#v", sent)
+	}
+
+	// 4. Another peer ("other") does not inherit bot's correspondent permission.
+	otherSessions, _ := readSessions("other", peerTestToken2)
+	if _, ok := otherSessions["workbot"]; ok {
+		t.Fatalf("workbot leaked into other /sessions: %#v", otherSessions)
+	}
+	code, body = f.call(t, "other", peerTestToken2, http.MethodPost, "/letter", `{"to":"workbot","text":"nope"}`)
+	if code != http.StatusForbidden || !strings.Contains(body, "recipient_not_allowed") {
+		t.Fatalf("other -> workbot = (%d, %s), want 403 recipient_not_allowed", code, body)
+	}
+
+	// 5. 30-day window on fake clock: active at 29d, expired at 30d.
+	f.now = f.now.Add(29 * 24 * time.Hour)
+	sessions, _ = readSessions("bot", peerTestToken1)
+	if wb, ok := sessions["workbot"]; !ok || wb.Via != "wrote to you" {
+		t.Fatalf("workbot at 29d = (%#v, %v), want via='wrote to you'", wb, ok)
+	}
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodPost, "/letter", `{"to":"workbot","text":"Still within 30d"}`)
+	if code != http.StatusOK {
+		t.Fatalf("bot -> workbot at 29d = (%d, %s), want 200", code, body)
+	}
+
+	f.now = f.now.Add(24 * time.Hour)
+	sessions, _ = readSessions("bot", peerTestToken1)
+	if _, ok := sessions["workbot"]; ok {
+		t.Fatalf("workbot should expire from /sessions at 30d: %#v", sessions)
+	}
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodPost, "/letter", `{"to":"workbot","text":"Expired"}`)
+	if code != http.StatusForbidden || !strings.Contains(body, "recipient_not_allowed") {
+		t.Fatalf("bot -> workbot at 30d = (%d, %s), want 403 recipient_not_allowed", code, body)
+	}
+
+	// 6. Claim from outside `to`: re passes both immediately and after 30d contact expiry.
+	resp = postLetterAction(t, f.srv, "bot", map[string]any{
+		"from":    peerWorkID,
+		"text":    "Review outside to",
+		"expects": "done",
+		"due":     10,
+		"subject": "External review",
+	})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("workbot -> bot claim c1 = (%d, %s)", resp.Code, resp.Body.String())
+	}
+	var c1Resp struct {
+		Claim act.Record `json:"claim"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &c1Resp); err != nil || c1Resp.Claim.ID == "" {
+		t.Fatalf("parse c1: %v (%s)", err, resp.Body.String())
+	}
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodGet, "/inbox", "")
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &inbox) != nil || len(inbox.Messages) != 1 {
+		t.Fatalf("bot /inbox c1 = (%d, %s)", code, body)
+	}
+	_, _ = f.call(t, "bot", peerTestToken1, http.MethodPost, "/inbox/ack", `{"ids":[`+jsonInt64(inbox.Messages[0].ID)+`]}`)
+
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodPost, "/letter",
+		`{"text":"Looks good","re":"`+c1Resp.Claim.ID+`","outcome":"done"}`)
+	if code != http.StatusOK {
+		t.Fatalf("bot re c1 (omitting to) = (%d, %s), want 200", code, body)
+	}
+	lease1, err := f.srv.db.LockClaim(t.Context(), c1Resp.Claim.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease1.Record.State != "answered" {
+		lease1.Close(t.Context())
+		t.Fatalf("c1 state = %q, want answered", lease1.Record.State)
+	}
+	lease1.Close(t.Context())
+
+	// Second claim from workbot: expire contact window past 30d, then reply with explicit `to`.
+	resp = postLetterAction(t, f.srv, "bot", map[string]any{
+		"from":    peerWorkID,
+		"text":    "Slow task",
+		"expects": "done",
+	})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("workbot -> bot claim c2 = (%d, %s)", resp.Code, resp.Body.String())
+	}
+	var c2Resp struct {
+		Claim act.Record `json:"claim"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &c2Resp); err != nil || c2Resp.Claim.ID == "" {
+		t.Fatalf("parse c2: %v (%s)", err, resp.Body.String())
+	}
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodGet, "/inbox", "")
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &inbox) != nil || len(inbox.Messages) != 1 {
+		t.Fatalf("bot /inbox c2 = (%d, %s)", code, body)
+	}
+	_, _ = f.call(t, "bot", peerTestToken1, http.MethodPost, "/inbox/ack", `{"ids":[`+jsonInt64(inbox.Messages[0].ID)+`]}`)
+
+	f.now = f.now.Add(31 * 24 * time.Hour)
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodPost, "/letter", `{"to":"workbot","text":"Plain after 31d"}`)
+	if code != http.StatusForbidden || !strings.Contains(body, "recipient_not_allowed") {
+		t.Fatalf("bot -> workbot plain after 31d = (%d, %s), want 403", code, body)
+	}
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodPost, "/letter",
+		`{"to":"workbot","text":"Answered after 31d","re":"`+c2Resp.Claim.ID+`","outcome":"done"}`)
+	if code != http.StatusOK {
+		t.Fatalf("bot re c2 with explicit to after 31d = (%d, %s), want 200", code, body)
+	}
+	lease2, err := f.srv.db.LockClaim(t.Context(), c2Resp.Claim.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease2.Record.State != "answered" {
+		lease2.Close(t.Context())
+		t.Fatalf("c2 state = %q, want answered", lease2.Record.State)
+	}
+	lease2.Close(t.Context())
+
+	// Foreign claim addressed to atlas (not bot) cannot be answered by bot even with valid `to`.
+	resp = postLetterAction(t, f.srv, "atlas", map[string]any{
+		"from":    peerWorkID,
+		"text":    "Atlas only claim",
+		"expects": "done",
+	})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("workbot -> atlas claim = (%d, %s)", resp.Code, resp.Body.String())
+	}
+	var cForeignResp struct {
+		Claim act.Record `json:"claim"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &cForeignResp); err != nil || cForeignResp.Claim.ID == "" {
+		t.Fatalf("parse cForeign: %v (%s)", err, resp.Body.String())
+	}
+	sentBefore := len(f.exec.sent())
+	code, body = f.call(t, "bot", peerTestToken1, http.MethodPost, "/letter",
+		`{"to":"workbot","text":"hijack","re":"`+cForeignResp.Claim.ID+`","outcome":"done"}`)
+	if code != http.StatusConflict {
+		t.Fatalf("bot answering foreign claim = (%d, %s), want 409", code, body)
+	}
+	if len(f.exec.sent()) != sentBefore {
+		t.Fatalf("foreign claim reply reached executor: %#v", f.exec.sent())
+	}
+
+	// 7. Closed correspondent yields 404 session_not_found, while unknown outside `to` yields 403.
+	resp = postLetterAction(t, f.srv, "other", map[string]any{"from": peerWorkID, "text": "Hello other"})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("workbot -> other = (%d, %s)", resp.Code, resp.Body.String())
+	}
+	f.srv.host = hostWith(t, `{
+		"sessions": [
+			{"session":"atlas","sessionId":"`+peerAtlasID+`","cwd":"`+f.appCWD+`","configDir":"`+f.personalCfg+`","status":"idle","agent":"claude"}
+		]
+	}`)
+	code, body = f.call(t, "other", peerTestToken2, http.MethodPost, "/letter", `{"to":"workbot","text":"Still there?"}`)
+	if code != http.StatusNotFound || !strings.Contains(body, "session_not_found") {
+		t.Fatalf("other -> closed workbot = (%d, %s), want 404 session_not_found", code, body)
+	}
+	code, body = f.call(t, "other", peerTestToken2, http.MethodPost, "/letter", `{"to":"neverwrote","text":"Hello"}`)
+	if code != http.StatusForbidden || !strings.Contains(body, "recipient_not_allowed") {
+		t.Fatalf("other -> neverwrote = (%d, %s), want 403 recipient_not_allowed", code, body)
+	}
 }
