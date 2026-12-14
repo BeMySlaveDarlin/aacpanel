@@ -249,12 +249,6 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 		claimReply(w, delivery, row)
 		return
 	}
-	if fromPeer && target != "" && input.Result() != "withdraw" {
-		if status, code, msg := s.checkPeerTarget(ctx, callerPeer, target); status == http.StatusForbidden {
-			writeStatusJSON(w, status, map[string]any{"code": code, "error": msg})
-			return
-		}
-	}
 	lease, err := s.db.LockClaim(ctx, input.Re)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -272,7 +266,10 @@ func (s *Server) sendClaim(w http.ResponseWriter, r *http.Request, target string
 	}
 	peerTarget, isPeerTarget := peerNameOfConversation(targetConv)
 	if fromPeer && input.Result() != "withdraw" {
-		if status, code, msg := s.checkPeerTarget(ctx, callerPeer, target); status != 0 {
+		// A claim addressed to the peer is permission to answer its sender
+		// regardless of `to` rules or contact expiry; still verify the target
+		// session is live and unambiguous.
+		if status, code, msg := s.checkPeerSession(ctx, target); status != 0 {
 			writeStatusJSON(w, status, map[string]any{"code": code, "error": msg})
 			return
 		}

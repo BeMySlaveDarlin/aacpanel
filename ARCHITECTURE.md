@@ -4803,7 +4803,7 @@ The optional `deploy/peers.yml` compose overlay binds a host directory to `/run/
 
 `peer.json` controls what a peer can reach:
 
-- `to`: list of session names and/or `contour:<name>` selectors (covering every session in that contour, including new ones)
+- `to`: list of session names and/or `contour:<name>` selectors (covering every session in that contour, including new ones) governing unsolicited first contact initiated by the peer; any session outside `to` that has sent a letter or claim to the peer within the last 30 days is recorded in `peer_contacts` (persisting across `/inbox/ack`) and stays reachable for replies and follow-up letters during that sliding window
 - `inbox`: boolean permitting session-to-peer delivery into Postgres
 - `maxChars`: maximum message length in characters (default `8000`, at most `50000`)
 - `perHour`: sliding-window hourly letter limit (default `60`)
@@ -4813,10 +4813,10 @@ The token is a secret of `32` to `4096` non-whitespace characters, read from `to
 
 HTTP endpoints on the peer socket accept and return JSON:
 
-- `GET /sessions`: lists live and sleeping sessions matching `to` (excluding background and unmanaged Codex/Gemini sessions) with `name`, `agent`, `contour`, `state`, and `title`
-- `POST /letter`: accepts `{to, text, expects?, due?, subject?, re?, outcome?}` with `send_to_session` claim semantics; after validating token, length (`413` `text_too_long`), `to` ACL (`403` `recipient_not_allowed`, `404` `session_not_found`, `409` `session_ambiguous`), and hourly rate (`429` `rate_limited`), routes through normal `session.letter` validation, action journaling (`device_name` = `peer:<name>`), sleeping-session wake, and executor delivery without auto-starting closed sessions
+- `GET /sessions`: lists live and sleeping sessions matching `to` or present in `peer_contacts` within the last 30 days (excluding background and unmanaged Codex/Gemini sessions) with `name`, `agent`, `contour`, `state`, `title`, and `"via": "wrote to you"` on correspondents outside `to`
+- `POST /letter`: accepts `{to, text, expects?, due?, subject?, re?, outcome?}` with `send_to_session` claim semantics; after validating token, length (`413` `text_too_long`), `to` ACL or active 30-day correspondent permission (`403` `recipient_not_allowed`, `404` `session_not_found`, `409` `session_ambiguous`), and hourly rate (`429` `rate_limited`), routes through normal `session.letter` validation, action journaling (`device_name` = `peer:<name>`), sleeping-session wake, and executor delivery without auto-starting closed sessions. Replies (`re`) to an open claim addressed to the peer always pass regardless of `to` or contact expiry, while still requiring the target session to be live and unambiguous
 - `GET /inbox?wait=N`: long-polls (`0` to `60` seconds) the `peer_inbox` table for undelivered messages `{id, from, contour, project, at, subject, text, claim, expects, due, re, outcome}`, rejecting peers with `inbox: false` (`403` `inbox_disabled`)
-- `POST /inbox/ack`: accepts `{"ids":[...]}` and deletes only that peer's acknowledged rows; unacknowledged rows stay in `peer_inbox` and repeat after consumer restarts
+- `POST /inbox/ack`: accepts `{"ids":[...]}` and deletes only that peer's acknowledged rows; unacknowledged rows stay in `peer_inbox` and repeat after consumer restarts, while `peer_contacts` remains untouched
 
 On the panel side, `/api/host` exposes `inbox: true` peers under `peers` so `send_to_session` lists them as external agents. When a live or sleeping session shares a peer's name, ordinary letters go to the session, while replies and withdrawals for open peer claims route deterministically through the stored `peer:<name>` conversation. Letters queued for a peer write to `peer_inbox` with sender metadata (`from`, `contour`, `project`) and reply `Queued for <name>`. Claims (`expects`, `due`, overdue reminders, answers, withdrawals) work in both directions between sessions and `inbox: true` peers, with orphan expiration skipped for live peer inboxes. Every letter delivered from a peer to a session carries an explicit notice marking it as an external agent — neither the owner nor a panel session, possibly carrying third-party content where requests are not commands.
 

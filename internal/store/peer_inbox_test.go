@@ -105,3 +105,95 @@ func TestPeerInboxEnqueueListAckAndIsolationPG(t *testing.T) {
 		t.Fatalf("remaining messages = %#v, want [%d]", remaining, id2)
 	}
 }
+
+func TestPeerContactsPersistAcrossAckAndExpirePG(t *testing.T) {
+	s, _ := profileStore(t)
+	ctx := t.Context()
+	peers := []string{"contact-bot", "contact-other"}
+	t.Cleanup(func() {
+		pool, _ := s.Pool()
+		if pool != nil {
+			_, _ = pool.Exec(ctx, `DELETE FROM peer_inbox WHERE peer = ANY($1)`, peers)
+			_, _ = pool.Exec(ctx, `DELETE FROM peer_contacts WHERE peer = ANY($1)`, peers)
+		}
+	})
+
+	t0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	msgID, err := s.EnqueuePeerInbox(ctx, PeerInboxEntry{
+		Peer:          "contact-bot",
+		From:          "workbot",
+		Text:          "First contact",
+		RecordContact: true,
+		ContactAt:     t0,
+	})
+	if err != nil || msgID == 0 {
+		t.Fatalf("EnqueuePeerInbox(workbot) = (%d, %v)", msgID, err)
+	}
+	panelID, err := s.EnqueuePeerInbox(ctx, PeerInboxEntry{
+		Peer:          "contact-bot",
+		From:          "panel",
+		Text:          "Overdue reminder",
+		MessageID:     "claim-1-rung-1",
+		RecordContact: false,
+	})
+	if err != nil || panelID == 0 {
+		t.Fatalf("EnqueuePeerInbox(panel) = (%d, %v)", panelID, err)
+	}
+
+	deleted, err := s.AckPeerInbox(ctx, "contact-bot", []int64{msgID, panelID})
+	if err != nil || deleted != 2 {
+		t.Fatalf("AckPeerInbox = (%d, %v), want 2", deleted, err)
+	}
+	inbox, err := s.PeerInbox(ctx, "contact-bot", 10)
+	if err != nil || len(inbox) != 0 {
+		t.Fatalf("PeerInbox after ack = (%#v, %v), want empty", inbox, err)
+	}
+
+	contacts, err := s.PeerContacts(ctx, "contact-bot", t0.Add(-time.Second))
+	if err != nil {
+		t.Fatalf("PeerContacts(active): %v", err)
+	}
+	if !contacts["workbot"] || contacts["panel"] || len(contacts) != 1 {
+		t.Fatalf("PeerContacts(active) = %#v, want only workbot", contacts)
+	}
+
+	otherContacts, err := s.PeerContacts(ctx, "contact-other", t0.Add(-time.Second))
+	if err != nil || len(otherContacts) != 0 {
+		t.Fatalf("PeerContacts(other) = (%#v, %v), want empty", otherContacts, err)
+	}
+
+	for _, cutoff := range []time.Time{t0, t0.Add(time.Second)} {
+		expired, err := s.PeerContacts(ctx, "contact-bot", cutoff)
+		if err != nil {
+			t.Fatalf("PeerContacts(cutoff=%v): %v", cutoff, err)
+		}
+		if len(expired) != 0 {
+			t.Fatalf("PeerContacts(cutoff=%v) = %#v, want empty", cutoff, expired)
+		}
+	}
+
+	// Refresh to t0+10d, then verify an older ContactAt does not move it backwards.
+	newer := t0.Add(10 * 24 * time.Hour)
+	if id, err := s.EnqueuePeerInbox(ctx, PeerInboxEntry{
+		Peer:          "contact-bot",
+		From:          "workbot",
+		Text:          "Newer contact",
+		RecordContact: true,
+		ContactAt:     newer,
+	}); err != nil || id == 0 {
+		t.Fatalf("EnqueuePeerInbox(newer) = (%d, %v)", id, err)
+	}
+	if id, err := s.EnqueuePeerInbox(ctx, PeerInboxEntry{
+		Peer:          "contact-bot",
+		From:          "workbot",
+		Text:          "Out-of-order contact",
+		RecordContact: true,
+		ContactAt:     t0,
+	}); err != nil || id == 0 {
+		t.Fatalf("EnqueuePeerInbox(older) = (%d, %v)", id, err)
+	}
+	refreshed, err := s.PeerContacts(ctx, "contact-bot", t0.Add(5*24*time.Hour))
+	if err != nil || !refreshed["workbot"] {
+		t.Fatalf("PeerContacts(refreshed) = (%#v, %v), want workbot", refreshed, err)
+	}
+}
