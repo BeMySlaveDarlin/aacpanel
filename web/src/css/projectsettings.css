@@ -993,6 +993,127 @@
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
+/* ── Contour rules table ─────────────────────────────────────────────────── */
+.crwrap {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+.crempty { padding: .68rem .75rem; margin: 0; }
+.crerr { padding: .5rem .75rem 0; margin: 0; }
+.craddlimit { padding: .62rem .75rem; margin: 0; border-top: var(--hair) solid var(--line); }
+
+.crtable {
+    display: block;
+    width: 100%;
+    min-width: 0;
+}
+.crtable thead { display: none; }
+.crtable tbody {
+    display: flex;
+    flex-direction: column;
+}
+.crrow {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+        "ord who on"
+        "text text text"
+        "act act act";
+    align-items: center;
+    gap: .4rem .55rem;
+    padding: .62rem .75rem;
+    min-width: 0;
+}
+.crrow + .crrow { border-top: var(--hair) solid var(--line); }
+.crord {
+    grid-area: ord;
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    min-width: 0;
+}
+.cridx {
+    font-family: var(--mono);
+    font-size: var(--t-xs);
+    color: var(--ink-dim);
+    min-width: 1.2rem;
+}
+.crmove { display: inline-flex; gap: .25rem; }
+.cron {
+    grid-area: on;
+    display: flex;
+    justify-content: flex-end;
+}
+.crtext {
+    grid-area: text;
+    min-width: 0;
+}
+.crbody {
+    display: block;
+    font-size: var(--t-sm);
+    line-height: 1.45;
+    color: var(--ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.crrow.croff .crbody {
+    opacity: .55;
+    color: var(--ink-dim);
+}
+.crwho {
+    grid-area: who;
+    min-width: 0;
+    font-size: var(--t-xs);
+    color: var(--ink-faint);
+    overflow-wrap: anywhere;
+}
+.crauthor { color: var(--ink-dim); }
+.cract {
+    grid-area: act;
+    display: flex;
+    justify-content: flex-end;
+}
+.crbtns {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: .3rem;
+}
+.crbtn {
+    padding: .24rem .52rem;
+    font-size: var(--t-xs);
+    line-height: 1.25;
+}
+.credit {
+    display: flex;
+    flex-direction: column;
+    gap: .38rem;
+}
+.cradd {
+    display: flex;
+    flex-direction: column;
+    gap: .42rem;
+    padding: .62rem .75rem;
+    border-top: var(--hair) solid var(--line);
+}
+.crarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    resize: vertical;
+    font-family: var(--code);
+    font-size: var(--t-sm);
+    line-height: 1.4;
+}
+.crcountrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .4rem .6rem;
+}
+.craddgo { padding: .36rem .78rem; font-size: var(--t-sm); }
+
 /* ═══════════════════════════════════════════════════════════════════════════
    DESKTOP (>= 1100px): Flat hairline language — no glass cards, no section
    box borders, crisp horizontal 2-column label/control alignment.
@@ -1102,4 +1223,33 @@
         margin-right: 0;
     }
     .pzsavebtn { box-shadow: none; }
+    .crtable { display: table; border-collapse: collapse; }
+    .crtable thead { display: table-header-group; }
+    .crtable tbody { display: table-row-group; }
+    .crtable th {
+        padding: .42rem .55rem;
+        text-align: left;
+        font-size: var(--t-xs);
+        font-weight: 600;
+        color: var(--ink-faint);
+        border-bottom: var(--hair) solid var(--line);
+        white-space: nowrap;
+    }
+    .crtable th.crcol-act { text-align: right; }
+    .crrow { display: table-row; padding: 0; }
+    .crrow + .crrow { border-top: 0; }
+    .crord, .cron, .crtext, .crwho, .cract {
+        display: table-cell;
+        vertical-align: top;
+        padding: .56rem .55rem;
+        border-bottom: var(--hair) solid var(--line);
+    }
+    .crord { display: table-cell; white-space: nowrap; width: 1%; }
+    .crord .cridx { display: inline-block; margin-right: .35rem; }
+    .cron { display: table-cell; white-space: nowrap; width: 1%; }
+    .crtext { width: auto; }
+    .crwho { width: 18%; max-width: 11rem; }
+    .cract { display: table-cell; white-space: nowrap; width: 1%; text-align: right; }
+    .cradd { padding: .65rem 0 .25rem; border-top: 0; }
+    .crempty { padding: .6rem 0; }
 }

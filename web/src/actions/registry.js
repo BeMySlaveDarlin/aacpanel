@@ -1564,6 +1564,57 @@ export const ACTIONS = {
             path: (target, params) => `/api/${BIND_PATHS[params.level]}/${params.id}/bindings/${params.agent}`,
         },
     },
+    "contourrule.add": {
+        title: (target) => `Add rule to ${target}?`,
+        effect: "New sessions of this contour receive it at start, and live ones on their next turn.",
+        done: (target) => `Rule added to ${target}`,
+        ok: "Add rule",
+        instant: true,
+        journaled: false,
+        send: {
+            verb: "POST",
+            path: (_, params) => `/api/profiles/${params.profileId}/rules`,
+            body: (_, params) => ({ text: params.text }),
+        },
+    },
+    "contourrule.save": {
+        title: (target) => `Update rule on ${target}?`,
+        effect: "The change reaches new sessions at start and live ones on their next turn.",
+        done: () => "Rule updated",
+        ok: "Save rule",
+        instant: true,
+        journaled: false,
+        send: {
+            verb: "PATCH",
+            path: (_, params) => `/api/contour-rules/${params.id}`,
+            body: (_, params) => params.fields,
+        },
+    },
+    "contourrule.reorder": {
+        title: (target) => `Reorder rules on ${target}?`,
+        effect: "Rules keep this order in every prompt that receives them.",
+        done: () => "Rules reordered",
+        ok: "Reorder",
+        instant: true,
+        journaled: false,
+        send: {
+            verb: "PUT",
+            path: (_, params) => `/api/profiles/${params.profileId}/rules/order`,
+            body: (_, params) => ({ ids: params.ids }),
+        },
+    },
+    "contourrule.remove": {
+        title: (target) => `Delete rule from ${target}?`,
+        effect: "New sessions stop receiving this rule, and live ones drop it on their next turn.",
+        done: () => "Rule deleted",
+        ok: "Delete",
+        danger: true,
+        journaled: false,
+        send: {
+            verb: "DELETE",
+            path: (_, params) => `/api/contour-rules/${params.id}`,
+        },
+    },
 };
 
 // The entry of the map a binding is on, by its level, in the paths of the service.
@@ -1682,6 +1733,10 @@ const NAMES = {
     "profile.reorder": "Reorder profile",
     "group.reorder": "Reorder group",
     "project.reorder": "Reorder project",
+    "contourrule.add": "Add contour rule",
+    "contourrule.save": "Update contour rule",
+    "contourrule.reorder": "Reorder contour rules",
+    "contourrule.remove": "Delete contour rule",
 };
 
 export function actionName(kind) {

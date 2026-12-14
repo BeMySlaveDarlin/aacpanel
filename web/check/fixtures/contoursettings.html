@@ -50,6 +50,14 @@ let contour = {
     ],
 };
 contour.effective = layered(contour.launch);
+let nextRuleId = 103;
+const nowSec = Math.floor(Date.now() / 1000) - 90;
+contour.rules = mode === "rules"
+    ? [
+        { id: 101, profileId: 3, sort: 10, text: "Always speak English in commits", enabled: true, author: "panel", createdAt: nowSec, updatedAt: nowSec },
+        { id: 102, profileId: 3, sort: 20, text: "Keep migrations append-only across very-long-unbroken-identifier-segment-for-mobile-wrap-check", enabled: false, author: "claude-main", createdAt: nowSec, updatedAt: nowSec },
+    ]
+    : [];
 const accounts = mode === "new" || mode === "bare"
     ? [{ name: "work", configDir: "/home/u/.claude-profiles/work", auth: "token", ...(mode === "new" ? { route: { prefix: "/srv/proj/Work/" } } : {}) }]
     : [];
@@ -91,6 +99,51 @@ window.fetch = async (url, init) => {
     }
     if (u === "/api/profiles/3/unpin") {
         return json({ profiles: [contour], unpinned: 3 });
+    }
+    if (u === "/api/profiles/3/rules" && method === "POST") {
+        const ts = Math.floor(Date.now() / 1000);
+        const rule = {
+            id: nextRuleId++,
+            profileId: 3,
+            sort: (contour.rules.length + 1) * 10,
+            text: body.text,
+            enabled: body.enabled !== undefined ? body.enabled : true,
+            author: "panel",
+            createdAt: ts,
+            updatedAt: ts,
+        };
+        contour = { ...contour, rules: [...contour.rules, rule] };
+        return json({ profiles: [contour], rule });
+    }
+    if (u.startsWith("/api/contour-rules/") && method === "PATCH") {
+        const rid = Number(u.split("/").pop());
+        let touched = null;
+        contour = {
+            ...contour,
+            rules: contour.rules.map((r) => {
+                if (r.id !== rid) return r;
+                touched = {
+                    ...r,
+                    ...(body.text !== undefined ? { text: body.text } : {}),
+                    ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+                    updatedAt: Math.floor(Date.now() / 1000),
+                };
+                return touched;
+            }),
+        };
+        return json({ profiles: [contour], rule: touched });
+    }
+    if (u === "/api/profiles/3/rules/order" && method === "PUT") {
+        contour = {
+            ...contour,
+            rules: body.ids.map((id, i) => ({ ...contour.rules.find((r) => r.id === id), sort: (i + 1) * 10 })),
+        };
+        return json({ profiles: [contour] });
+    }
+    if (u.startsWith("/api/contour-rules/") && method === "DELETE") {
+        const rid = Number(u.split("/").pop());
+        contour = { ...contour, rules: contour.rules.filter((r) => r.id !== rid) };
+        return json({ profiles: [contour] });
     }
     if (u.startsWith("/api/profiles/journal?")) {
         return json({ journal: [
@@ -153,7 +206,60 @@ const typeInto = async (el, value) => {
     await sleep(60);
 };
 
-window.done = mode === "paths" ? (async () => {
+window.done = mode === "rules" ? (async () => {
+    await until(() => all(".crrow").length === 2);
+    const rsec = document.querySelector('.pzsec[data-kind="rules"]');
+    const rowTexts = () => all(".crrow").map((r) => text(r.querySelector(".crbody")));
+    const hasOverflow = () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+        || rsec.scrollWidth > rsec.clientWidth;
+
+    const out = {
+        metaInitial: text(rsec.querySelector(".pzsecmeta")),
+        tableDisplay: getComputedStyle(rsec.querySelector(".crtable")).display,
+        initialRows: all(".crrow").map((r) => ({
+            text: text(r.querySelector(".crbody")),
+            author: text(r.querySelector(".crauthor")),
+            off: r.classList.contains("croff"),
+        })),
+        overflowInitial: hasOverflow(),
+    };
+
+    await typeInto(rsec.querySelector(".cradd textarea"), "Never push to main directly");
+    await until(() => !button("Add rule", rsec).disabled);
+    button("Add rule", rsec).click();
+    await until(() => all(".crrow").length === 3);
+    out.afterAddMeta = text(rsec.querySelector(".pzsecmeta"));
+    out.afterAddTexts = rowTexts();
+
+    button("Edit", all(".crrow")[2]).click();
+    await until(() => rsec.querySelector(".credit textarea"));
+    await typeInto(rsec.querySelector(".credit textarea"), "Never push directly to main");
+    await until(() => !button("Save", rsec.querySelector(".credit")).disabled);
+    button("Save", rsec.querySelector(".credit")).click();
+    await until(() => !rsec.querySelector(".credit") && text(all(".crrow")[2].querySelector(".crbody")) === "Never push directly to main");
+    out.afterEditTexts = rowTexts();
+
+    all(".crrow")[0].querySelector(".pzsw").click();
+    await until(() => all(".crrow")[0].classList.contains("croff"));
+    out.afterToggleMeta = text(rsec.querySelector(".pzsecmeta"));
+    out.firstOff = all(".crrow")[0].classList.contains("croff");
+    out.firstChecked = all(".crrow")[0].querySelector(".pzsw").getAttribute("aria-checked");
+
+    button("Up", all(".crrow")[2]).click();
+    await until(() => text(all(".crrow")[1].querySelector(".crbody")) === "Never push directly to main");
+    out.afterMoveTexts = rowTexts();
+
+    button("Delete", all(".crrow")[0]).click();
+    const s = await until(sheet);
+    out.deleteSheet = Boolean(s) && text(s).includes("Delete rule");
+    button("Delete", s).click();
+    await until(() => all(".crrow").length === 2 && !sheet());
+    out.afterDeleteTexts = rowTexts();
+    out.afterDeleteMeta = text(rsec.querySelector(".pzsecmeta"));
+    out.overflowFinal = hasOverflow();
+    out.sent = sent.map((x) => `${x.method} ${x.url}`);
+    return out;
+})() : mode === "paths" ? (async () => {
     await until(() => rowKey("paths"));
     rowKey("paths").querySelector(".pzlinkbtn").click();
     await until(() => field("What to launch with"));

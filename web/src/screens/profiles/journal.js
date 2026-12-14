@@ -9,7 +9,7 @@ import { useAction } from "../../actions/gate.js";
 import { ago } from "../../format.js";
 import { Layer } from "./kit.js";
 
-const WHAT = { profile: "contour", group: "group", project: "project" };
+const WHAT = { profile: "contour", group: "group", project: "project", contour_rule: "contour rule" };
 
 function shown(value) {
     if (value === null || value === undefined) return "—";
