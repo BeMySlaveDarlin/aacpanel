@@ -1052,6 +1052,9 @@ question or a permission is read off the screen and answered with keys. On
 the **stream** it is `claude -p` with stream-json on both pipes: a message is
 a line of JSON, a question and a permission are requests with an id, and an
 answer is a reply to that id — nothing is guessed from what a terminal drew.
+A `<panel-message>` sent via `OpSend` writes directly to `claude`'s stdin as
+a `type: "user"` frame absorbed mid-turn without entering `State.Queue` or
+`Summary.Queued`.
 
 The pipes of a stream session need a process that outlives the executor and
 the panel, the way the tmux server does for a terminal. That is the
@@ -2005,7 +2008,10 @@ answering round alone through `stop_hook_active`.
   takes them, or starts a turn with the first once the thread is free — the
   daemon says so to its clients, and the poll finds it besides — and a turn
   that follows another with no free moment between, as a goal codex works
-  towards starts the next, takes them too. A letter of another session goes
+  towards starts the next, takes them too. A `<panel-message>` attempts
+  `turn/steer` immediately even when human messages wait in `outbox`, and
+  enters the head of `outbox` ahead of human messages if an active turn
+  refuses steer (`errBusy`). A letter of another session goes
   the same way, into the turn that runs, where a busy claude reads a letter
   only once its turn is over: a codex turn lasts hours, and a letter held
   until its end comes after the work it was about. A message waiting in the
@@ -2227,6 +2233,10 @@ drains queued messages into the running turn in FIFO order once a blocking
 permission or question clears (restoring a refused steer to the queue head),
 and otherwise runs remaining items after turn end; already-delivered messages
 cannot be unqueued, and peer letters (`OpLetter`) still wait for turn end.
+A `<panel-message>` sent via `OpSend` steers into the running turn bypassing
+`h.state.Queue` whenever the turn accepts steer, and otherwise waits in its
+own `panel` slot in `agy-pending` (never exposed in `State.Queue` or
+`Summary.Queued`) to drain ahead of queued human messages and letters.
 
 **Gemini-only model catalog and controls.** `agy acp` advertises both Gemini
 and third-party models; the panel filters `availableModels`, `configOptions`,

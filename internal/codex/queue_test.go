@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/codex/codextest"
 )
 
@@ -301,5 +303,67 @@ func TestAQueueGoesWithItsThread(t *testing.T) {
 	until(t, "the queue of an unloaded thread to go", func() bool {
 		_, err := os.Stat(outboxPath("acme", threadA))
 		return os.IsNotExist(err)
+	})
+}
+
+func TestPanelMessageSteersPastQueueAndFrontQueuesOnCompaction(t *testing.T) {
+	t.Run("steers past existing outbox queue", func(t *testing.T) {
+		srv, l, id := started(t, Begin{Message: "first"})
+		ctx := context.Background()
+		l.enqueue(id, Queued{Message: Message{ID: "h1", Text: "human queued"}, Since: time.Now()})
+
+		panelMsg := action.PanelMessage("shutdown", "Save now.")
+		sent, err := l.Send(ctx, id, Message{Text: panelMsg})
+		if err != nil || !sent.Steered || sent.Place != 0 {
+			t.Fatalf("panel Send = %+v, %v, want Steered=true Place=0", sent, err)
+		}
+		steers := srv.Calls("turn/steer")
+		if len(steers) != 1 {
+			t.Fatalf("turn/steer calls = %d, want 1", len(steers))
+		}
+		var body struct {
+			Input []struct {
+				Text string `json:"text"`
+			} `json:"input"`
+		}
+		if err := json.Unmarshal(steers[0], &body); err != nil || len(body.Input) == 0 || body.Input[0].Text != panelMsg {
+			t.Fatalf("turn/steer payload = %s (%v)", steers[0], err)
+		}
+	})
+
+	t.Run("front-queues ahead of human messages during compaction", func(t *testing.T) {
+		srv, l := linked(t, idle(threadA))
+		until(t, "the state file", written(t, threadA))
+		ctx := context.Background()
+		if err := l.Compact(ctx, threadA); err != nil {
+			t.Fatal(err)
+		}
+		if sent, err := l.Send(ctx, threadA, Message{ID: "h-after", Text: "human_after"}); err != nil || sent.Place != 1 {
+			t.Fatalf("human Send = %+v, %v, want Place=1", sent, err)
+		}
+		panelMsg := action.PanelMessage("shutdown", "Save first.")
+		sent, err := l.Send(ctx, threadA, Message{Text: panelMsg})
+		if err != nil || sent.Steered || sent.Place != 1 {
+			t.Fatalf("panel Send = %+v, %v, want Steered=false Place=1", sent, err)
+		}
+		l.mu.Lock()
+		q := slices.Clone(l.boxes[threadA].Queue)
+		l.mu.Unlock()
+		if len(q) != 2 || q[0].Text != panelMsg || q[1].Text != "human_after" {
+			t.Fatalf("outbox order = %+v", q)
+		}
+		stateSays(t, threadA, "queue of two before clearing compaction", func(st State) bool {
+			return st.Busy && st.Queue == 2
+		})
+		srv.Set(threadA, "idle")
+		until(t, "the front-queued panel message to start", func() bool {
+			return len(srv.Calls("turn/start")) == 1 && len(steersOf(t, srv, "h-after")) == 2
+		})
+		if got := turnTexts(t, srv); len(got) != 1 || !strings.Contains(got[0], "Save first.") || strings.Contains(got[0], "human_after") {
+			t.Fatalf("turn/start = %q, want Save first. only", got)
+		}
+		if steers := steersOf(t, srv, "h-after"); len(steers) != 2 || steers[1]["expectedTurnId"] != "turn-2" {
+			t.Fatalf("h-after steers = %+v, want second steer into turn-2", steers)
+		}
 	})
 }

@@ -80,7 +80,11 @@ func streamSend(ctx context.Context, s liveSession, text, messageID string) (str
 	}
 	where := "free — it will read it right away"
 	if st.Busy {
-		where = "busy — the message waits in its queue"
+		if action.IsPanelMessage(text) {
+			where = "busy — the panel message joins the running turn"
+		} else {
+			where = "busy — the message waits in its queue"
+		}
 	}
 	return fmt.Sprintf("sent to %s on the stream (%s), %d characters", s.Name, where, len([]rune(text))), nil
 }

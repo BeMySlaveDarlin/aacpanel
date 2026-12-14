@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/stream"
 )
@@ -77,6 +78,7 @@ type Holder struct {
 	// conversation text never enters the holder's Summary state file.
 	turnMsg        strings.Builder
 	letters        []string
+	panel          []string
 	closing        bool
 	closeAfterTurn bool
 	resetting      bool
@@ -121,6 +123,7 @@ const (
 	sourceDirect promptSource = iota
 	sourceQueue
 	sourceLetter
+	sourcePanel
 )
 
 type turnInput struct {
@@ -871,7 +874,7 @@ func (h *Holder) canSteerTurnLocked() bool {
 }
 
 func (h *Holder) canSteerLocked() bool {
-	return h.canSteerTurnLocked() && len(h.state.Queue) == 0
+	return h.canSteerTurnLocked() && len(h.panel) == 0 && len(h.state.Queue) == 0
 }
 
 func channelClosed(ch <-chan struct{}) bool {
@@ -974,6 +977,7 @@ func (h *Holder) send(text string, images []Image, id string) (string, bool, boo
 	} else if !uuidLike(id) {
 		return "", false, false, fmt.Errorf("the message id %q is not a uuid", id)
 	}
+	isPanel := len(images) == 0 && action.IsPanelMessage(text)
 
 	h.sendMu.Lock()
 	defer h.sendMu.Unlock()
@@ -983,6 +987,47 @@ func (h *Holder) send(text string, images []Image, id string) (string, bool, boo
 		if h.closing || h.closeAfterTurn {
 			h.mu.Unlock()
 			return "", false, false, errors.New("the session is closing and takes no more input")
+		}
+		if isPanel {
+			if !h.runningPrompt && !h.resetting && len(h.state.Pending) == 0 {
+				h.startTurnLocked(turnInput{text: text}, "", sourcePanel)
+				h.mu.Unlock()
+				h.saveSummary()
+				return id, false, false, nil
+			}
+			if !h.canSteerTurnLocked() {
+				h.panel = append(h.panel, text)
+				h.mu.Unlock()
+				h.syncPending()
+				h.saveSummary()
+				return id, true, false, nil
+			}
+			if prevSent := h.turnSent; !channelClosed(prevSent) {
+				hook := h.beforeTurnSentWait
+				h.mu.Unlock()
+				if hook != nil {
+					hook()
+				}
+				select {
+				case <-prevSent:
+					continue
+				case <-h.runCtx.Done():
+					return "", false, false, errors.New("the session is closing and takes no more input")
+				}
+			}
+
+			prev := h.latestPrompt
+			sid := h.state.SessionID
+			p := h.addPromptLocked(true, sourcePanel, "", time.Now(), turnInput{text: text})
+			sent := make(chan struct{})
+			h.turnSent = sent
+			h.mu.Unlock()
+
+			queued, err := h.sendSteerRPC(p, prev, sid, sent)
+			if err != nil {
+				return "", false, false, err
+			}
+			return id, queued, !queued, nil
 		}
 		if handled, queued := h.tryStartOrQueueLocked(text, images, id); handled {
 			h.mu.Unlock()
@@ -1076,7 +1121,7 @@ func (h *Holder) triggerSteerDrainLocked() {
 	if h.closing || h.closeAfterTurn || !h.canSteerTurnLocked() {
 		return
 	}
-	if len(h.state.Queue) == 0 && !h.draining {
+	if len(h.panel) == 0 && len(h.state.Queue) == 0 && !h.draining {
 		return
 	}
 	if h.draining {
@@ -1104,7 +1149,7 @@ func (h *Holder) drainQueueToTurn() {
 
 	for {
 		h.mu.Lock()
-		if h.closing || h.closeAfterTurn || !h.canSteerTurnLocked() || len(h.state.Queue) == 0 {
+		if h.closing || h.closeAfterTurn || !h.canSteerTurnLocked() || (len(h.panel) == 0 && len(h.state.Queue) == 0) {
 			h.draining = false
 			h.drainAgain = false
 			cleared = true
@@ -1126,12 +1171,19 @@ func (h *Holder) drainQueueToTurn() {
 		}
 
 		h.drainAgain = false
-		q := h.state.Queue[0]
-		h.state.Queue = h.state.Queue[1:]
 		prev := h.latestPrompt
 		sid := h.state.SessionID
-		p := h.addPromptLocked(true, sourceQueue, q.UUID, q.Since, turnInput{text: q.Text, images: slices.Clone(q.Images)})
-		h.recordDeliveredLocked(q.UUID)
+		var p *activePrompt
+		if len(h.panel) > 0 {
+			next := h.panel[0]
+			h.panel = h.panel[1:]
+			p = h.addPromptLocked(true, sourcePanel, "", time.Now(), turnInput{text: next})
+		} else {
+			q := h.state.Queue[0]
+			h.state.Queue = h.state.Queue[1:]
+			p = h.addPromptLocked(true, sourceQueue, q.UUID, q.Since, turnInput{text: q.Text, images: slices.Clone(q.Images)})
+			h.recordDeliveredLocked(q.UUID)
+		}
 		sent := make(chan struct{})
 		h.turnSent = sent
 		h.mu.Unlock()
@@ -1171,7 +1223,7 @@ func (h *Holder) letter(text string) error {
 		return errors.New("the session is closing and takes no more input")
 	}
 	if !h.runningPrompt && !h.resetting && len(h.state.Pending) == 0 && h.state.Ask == nil &&
-		len(h.state.Queue) == 0 && len(h.letters) == 0 {
+		len(h.panel) == 0 && len(h.state.Queue) == 0 && len(h.letters) == 0 {
 		h.startTurnLocked(turnInput{text: text}, "", sourceLetter)
 		h.mu.Unlock()
 		h.saveSummary()
@@ -1257,6 +1309,9 @@ func (h *Holder) restorePendingLocked(p *activePrompt) bool {
 	case sourceLetter:
 		h.letters = append([]string{p.input.text}, h.letters...)
 		return true
+	case sourcePanel:
+		h.panel = append([]string{p.input.text}, h.panel...)
+		return true
 	default:
 		return false
 	}
@@ -1332,8 +1387,12 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 		queued := false
 		restored := false
 		if !startFailed && p.steer && isSteerRefusal(err) && !h.closing && !h.closeAfterTurn {
-			h.removeDeliveredLocked(p.uuid)
-			h.prependQueueLocked(p.uuid, p.input.text, p.input.images, p.since)
+			if p.source == sourcePanel {
+				h.panel = append([]string{p.input.text}, h.panel...)
+			} else {
+				h.removeDeliveredLocked(p.uuid)
+				h.prependQueueLocked(p.uuid, p.input.text, p.input.images, p.since)
+			}
 			queued = true
 		} else {
 			if startFailed && (h.closing || h.closeAfterTurn) && !h.dropPendingOnExit {
@@ -1420,8 +1479,12 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 		h.state.LimitHit = nil
 	}
 	if retrySteer {
-		h.removeDeliveredLocked(p.uuid)
-		h.prependQueueLocked(p.uuid, p.input.text, p.input.images, p.since)
+		if p.source == sourcePanel {
+			h.panel = append([]string{p.input.text}, h.panel...)
+		} else {
+			h.removeDeliveredLocked(p.uuid)
+			h.prependQueueLocked(p.uuid, p.input.text, p.input.images, p.since)
+		}
 		h.logf("mid-turn steer refused at turn boundary, queued for next turn: %v", err)
 	} else if effErr != nil && !h.closing {
 		h.logf("session/prompt ended with error: %v", effErr)
@@ -1432,9 +1495,17 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 		h.closing = true
 	}
 
-	// Pump the next queued message or panel letter if the session is ready.
+	// Pump the next urgent panel message, queued human message, or letter.
+	panelBefore := len(h.panel)
 	h.pumpLocked(quotaHit)
-	stillQueued := retrySteer && slices.ContainsFunc(h.state.Queue, func(q Queued) bool { return q.UUID == p.uuid })
+	stillQueued := false
+	if retrySteer {
+		if p.source == sourcePanel {
+			stillQueued = len(h.panel) >= panelBefore
+		} else {
+			stillQueued = slices.ContainsFunc(h.state.Queue, func(q Queued) bool { return q.UUID == p.uuid })
+		}
+	}
 	h.mu.Unlock()
 
 	if retrySteer || restored || closeNow {
@@ -1463,6 +1534,10 @@ func (h *Holder) pumpLocked(quotaHit bool) {
 		return
 	}
 	switch {
+	case len(h.panel) > 0:
+		next := h.panel[0]
+		h.panel = h.panel[1:]
+		h.startTurnLocked(turnInput{text: next}, "", sourcePanel)
 	case len(h.state.Queue) > 0:
 		next := h.state.Queue[0]
 		h.state.Queue = h.state.Queue[1:]
@@ -2317,6 +2392,7 @@ func (h *Holder) writeOutboxLocked(queue []Queued) {
 type pendingInput struct {
 	Queue   []Queued `json:"queue,omitempty"`
 	Letters []string `json:"letters,omitempty"`
+	Panel   []string `json:"panel,omitempty"`
 }
 
 // PendingPath keeps undelivered queued human messages (with inline images) and
@@ -2391,9 +2467,16 @@ func (h *Holder) loadPending(fromSID string) {
 		}
 		letters = append(letters, l)
 	}
+	panel := make([]string, 0, len(p.Panel))
+	for _, msg := range p.Panel {
+		if strings.TrimSpace(msg) == "" {
+			continue
+		}
+		panel = append(panel, msg)
+	}
 	h.pendingFile = path
 	h.pendingBody = string(raw)
-	if len(queue) == 0 && len(letters) == 0 {
+	if len(queue) == 0 && len(letters) == 0 && len(panel) == 0 {
 		if err := os.Remove(path); err == nil || os.IsNotExist(err) {
 			h.pendingFile = ""
 			h.pendingBody = ""
@@ -2403,6 +2486,7 @@ func (h *Holder) loadPending(fromSID string) {
 	h.mu.Lock()
 	h.state.Queue = append(h.state.Queue, queue...)
 	h.letters = append(h.letters, letters...)
+	h.panel = append(h.panel, panel...)
 	curSID := h.state.SessionID
 	h.mu.Unlock()
 	if curSID != "" && curSID != fromSID {
@@ -2425,10 +2509,11 @@ func (h *Holder) syncPending() {
 		queue[i] = q
 	}
 	letters := slices.Clone(h.letters)
+	panel := slices.Clone(h.panel)
 	h.mu.Unlock()
 
 	path := PendingPath(sid)
-	if drop || (len(queue) == 0 && len(letters) == 0) {
+	if drop || (len(queue) == 0 && len(letters) == 0 && len(panel) == 0) {
 		prevFile := h.pendingFile
 		if prevFile != "" {
 			if err := os.Remove(prevFile); err == nil || os.IsNotExist(err) {
@@ -2448,7 +2533,7 @@ func (h *Holder) syncPending() {
 	if path == "" {
 		return
 	}
-	body, err := json.Marshal(pendingInput{Queue: queue, Letters: letters})
+	body, err := json.Marshal(pendingInput{Queue: queue, Letters: letters, Panel: panel})
 	if err != nil {
 		h.logf("pending input was not serialized: %v", err)
 		return

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/stream"
 )
 
@@ -3577,6 +3578,139 @@ func TestOpCloseReportsWasBusy(t *testing.T) {
 		if err != nil || !rep.OK || rep.WasBusy == nil || *rep.WasBusy {
 			t.Fatalf("OpClose waiting = %+v (err=%v), want WasBusy=false", rep, err)
 		}
+		<-rig.done
+	})
+}
+
+func TestPanelMessageSteersMidTurnAndStaysOutOfHumanQueue(t *testing.T) {
+	waitLog := func(t *testing.T, logPath, substr string) string {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if log := readFakeLog(t, logPath); strings.Contains(log, substr) {
+				return log
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("ACP log did not receive %q:\n%s", substr, readFakeLog(t, logPath))
+		return ""
+	}
+
+	t.Run("steers immediately mid-turn without human queue", func(t *testing.T) {
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_RELEASE_FILE="+releaseFile)
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("OpSend slow = %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy })
+
+		panelMsg := action.PanelMessage("shutdown", "Save now.")
+		rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: panelMsg})
+		if err != nil || !rep.OK || !rep.Steered || rep.Queued {
+			t.Fatalf("panel OpSend = %+v %v, want Steered=true Queued=false", rep, err)
+		}
+		log := waitLog(t, rig.logPath, "Save now.")
+		if !strings.Contains(log, "Save now.") {
+			t.Fatalf("panel steer missing from log:\n%s", log)
+		}
+		if stRep, err := Do(context.Background(), rig.sid, Request{Op: OpState}); err != nil || len(stRep.State.Queue) != 0 {
+			t.Fatalf("panel message entered human Queue: %+v (%v)", stRep, err)
+		}
+		if sum, ok := Held(rig.sid, 0); !ok || len(sum.Queued) != 0 {
+			t.Fatalf("Summary.Queued exposed panel message: %+v (ok=%v)", sum, ok)
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+		_, _ = Do(context.Background(), rig.sid, Request{Op: OpClose})
+		<-rig.done
+	})
+
+	t.Run("drains ahead of human queue when permission clears", func(t *testing.T) {
+		tmp := t.TempDir()
+		clearFile := filepath.Join(tmp, "perm-clear")
+		releaseFile := filepath.Join(tmp, "release")
+		rig := startFakeHolder(t, nil, "FAKE_PERM_CLEAR_FILE="+clearFile, "FAKE_RELEASE_FILE="+releaseFile)
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "perm_self_clear_slow"}); err != nil || !rep.OK {
+			t.Fatalf("OpSend = %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy && len(s.Pending) == 1 })
+
+		humanRep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "human_wait"})
+		if err != nil || !humanRep.OK || !humanRep.Queued {
+			t.Fatalf("human OpSend = %+v %v, want Queued", humanRep, err)
+		}
+		panelRep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: action.PanelMessage("shutdown", "Urgent save")})
+		if err != nil || !panelRep.OK || !panelRep.Queued {
+			t.Fatalf("panel OpSend = %+v %v, want Queued while Pending active", panelRep, err)
+		}
+		if stRep, err := Do(context.Background(), rig.sid, Request{Op: OpState}); err != nil || len(stRep.State.Queue) != 1 || stRep.State.Queue[0].Text != "human_wait" {
+			t.Fatalf("Queue altered by panel message: %+v (%v)", stRep.State, err)
+		}
+		if sum, ok := Held(rig.sid, 0); !ok || len(sum.Queued) != 1 || sum.Queued[0].MessageID != humanRep.UUID {
+			t.Fatalf("Summary.Queued = %+v, want human_wait only", sum.Queued)
+		}
+		rawPending, err := os.ReadFile(PendingPath(rig.sid))
+		if err != nil || !strings.Contains(string(rawPending), `"panel"`) || !strings.Contains(string(rawPending), "Urgent save") {
+			t.Fatalf("PendingPath did not persist panel slot: %s (%v)", rawPending, err)
+		}
+
+		if err := os.WriteFile(clearFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		log := waitLog(t, rig.logPath, "human_wait")
+		panelIdx := strings.Index(log, "Urgent save")
+		humanIdx := strings.Index(log, "human_wait")
+		if panelIdx < 0 || humanIdx < 0 || panelIdx >= humanIdx {
+			t.Fatalf("expected panel message to drain before human_wait:\n%s", log)
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+		_, _ = Do(context.Background(), rig.sid, Request{Op: OpClose})
+		<-rig.done
+	})
+
+	t.Run("steer refusal keeps panel message out of human queue and pumps first", func(t *testing.T) {
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1", "FAKE_RELEASE_FILE="+releaseFile)
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("OpSend = %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy })
+
+		humanRep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "human_second"})
+		if err != nil || !humanRep.OK || !humanRep.Queued {
+			t.Fatalf("human OpSend = %+v %v, want Queued", humanRep, err)
+		}
+		panelRep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: action.PanelMessage("shutdown", "First after turn")})
+		if err != nil || !panelRep.OK || !panelRep.Queued {
+			t.Fatalf("panel OpSend = %+v %v, want Queued on steer refusal", panelRep, err)
+		}
+		if stRep, err := Do(context.Background(), rig.sid, Request{Op: OpState}); err != nil || len(stRep.State.Queue) != 1 || stRep.State.Queue[0].Text != "human_second" {
+			t.Fatalf("Queue after refusal = %+v (%v)", stRep.State, err)
+		}
+		if sum, ok := Held(rig.sid, 0); !ok || len(sum.Queued) != 1 {
+			t.Fatalf("Summary.Queued after refusal = %+v", sum.Queued)
+		}
+
+		beforeRelease := len(readFakeLog(t, rig.logPath))
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		log := waitLog(t, rig.logPath, "human_second")
+		after := log[beforeRelease:]
+		panelIdx := strings.Index(after, "First after turn")
+		humanIdx := strings.Index(after, "human_second")
+		if panelIdx < 0 || humanIdx < 0 || panelIdx >= humanIdx {
+			t.Fatalf("expected panel message to pump before human_second:\n%s", after)
+		}
+		_, _ = Do(context.Background(), rig.sid, Request{Op: OpClose})
 		<-rig.done
 	})
 }
