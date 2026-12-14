@@ -82,8 +82,9 @@ func scanLiving(row pgx.CollectableRow) (LivingSession, error) {
 
 // ClaimRevival marks a boot before any host action and persists its revival
 // list in the same transaction. A deployment or a crash during recovery cannot
-// start a second set of processes on the transcripts, and an unfinished boot
-// passes its unraised conversations on to the next boot.
+// start a second set of processes on the transcripts; the lookup walks back
+// through unclaimed boots to the closest claimed boot so neither unfinished
+// recoveries nor boots cut short before claiming lose unraised conversations.
 func (s *Store) ClaimRevival(ctx context.Context, host int, boot string) (previous string, live []LivingSession, claimed bool, err error) {
 	pool, err := s.Pool()
 	if err != nil {
@@ -106,8 +107,9 @@ func (s *Store) ClaimRevival(ctx context.Context, host int, boot string) (previo
 	if err != nil {
 		return "", nil, false, err
 	}
-	var prevFinished bool
-	err = tx.QueryRow(ctx, `SELECT boot_id, revival_finished_at IS NOT NULL FROM session_boots WHERE host_id=$1 AND id<$2 ORDER BY id DESC LIMIT 1`, host, id).Scan(&previous, &prevFinished)
+	var prevID int64
+	var prevClaimed, prevFinished bool
+	err = tx.QueryRow(ctx, `SELECT id, boot_id, claimed, revival_finished_at IS NOT NULL FROM session_boots WHERE host_id=$1 AND id<$2 ORDER BY id DESC LIMIT 1`, host, id).Scan(&prevID, &previous, &prevClaimed, &prevFinished)
 	if err == pgx.ErrNoRows {
 		if err = tx.Commit(ctx); err != nil {
 			return "", nil, false, err
@@ -117,21 +119,43 @@ func (s *Store) ClaimRevival(ctx context.Context, host int, boot string) (previo
 	if err != nil {
 		return "", nil, false, err
 	}
+	// Unclaimed boots died before recovery could claim them, so walk back
+	// through them to the closest claimed boot (or the beginning of history).
+	anchorID, anchorBoot, anchorFinished := prevID, previous, prevFinished
+	if !prevClaimed {
+		anchorID, anchorBoot, anchorFinished = 0, "", true
+		err = tx.QueryRow(ctx, `SELECT id, boot_id, revival_finished_at IS NOT NULL FROM session_boots WHERE host_id=$1 AND id<$2 AND claimed ORDER BY id DESC LIMIT 1`, host, prevID).Scan(&anchorID, &anchorBoot, &anchorFinished)
+		if err != nil && err != pgx.ErrNoRows {
+			return "", nil, false, err
+		}
+	}
 	if _, err = tx.Exec(ctx, `INSERT INTO session_revivals (host_id, boot_id, conversation, source_boot_id)
-		SELECT host_id, $2, conversation, boot_id
-		FROM session_living
-		WHERE host_id=$1 AND boot_id=$3 AND live`, host, boot, previous); err != nil {
+		SELECT host_id, $2, conversation, source_boot_id
+		FROM (
+			SELECT DISTINCT ON (l.conversation)
+				l.host_id,
+				l.conversation,
+				l.boot_id AS source_boot_id,
+				l.live
+			FROM session_living l
+			JOIN session_boots b ON b.host_id=l.host_id AND b.boot_id=l.boot_id
+			WHERE l.host_id=$1 AND b.id>=$3 AND b.id<$4
+			ORDER BY l.conversation, b.id DESC
+		) latest
+		WHERE latest.live`, host, boot, anchorID, id); err != nil {
 		return "", nil, false, err
 	}
-	if !prevFinished {
+	if anchorBoot != "" && !anchorFinished {
 		if _, err = tx.Exec(ctx, `INSERT INTO session_revivals (host_id, boot_id, conversation, source_boot_id)
 			SELECT r.host_id, $2, r.conversation, r.source_boot_id
 			FROM session_revivals r
 			WHERE r.host_id=$1 AND r.boot_id=$3
 			  AND NOT EXISTS (
 				SELECT 1 FROM session_living l
-				WHERE l.host_id=r.host_id AND l.boot_id=$3 AND l.conversation=r.conversation
-			  )`, host, boot, previous); err != nil {
+				JOIN session_boots b ON b.host_id=l.host_id AND b.boot_id=l.boot_id
+				WHERE l.host_id=r.host_id AND l.conversation=r.conversation
+				  AND b.id>=$4 AND b.id<$5
+			  )`, host, boot, anchorBoot, anchorID, id); err != nil {
 			return "", nil, false, err
 		}
 	}

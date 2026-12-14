@@ -360,3 +360,199 @@ func TestRevivalCarryoverPG(t *testing.T) {
 		}
 	})
 }
+
+func TestRevivalSkipsUnclaimedBootsPG(t *testing.T) {
+	s := requestStore(t)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+
+	seed := func(n int) LivingSession {
+		return LivingSession{
+			Conversation: "c" + string(rune('0'+n)),
+			Session:      "s" + string(rune('0'+n)),
+			ProjectID:    42,
+			Project:      "lab",
+			Contour:      "work",
+			ConfigDir:    "/srv/account",
+			CWD:          "/srv/lab",
+			Agent:        "claude",
+			Transport:    "stream",
+		}
+	}
+	byConv := func(rows []LivingSession) map[string]LivingSession {
+		out := make(map[string]LivingSession, len(rows))
+		for _, r := range rows {
+			out[r.Conversation] = r
+		}
+		return out
+	}
+	convNames := func(rows []LivingSession) []string {
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, r.Conversation)
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	t.Run("unclaimed boot with empty census is transparent", func(t *testing.T) {
+		host, err := s.HostID(t.Context(), t.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		five := []LivingSession{seed(1), seed(2), seed(3), seed(4), seed(5)}
+		if err := s.KeepLiving(t.Context(), host, "boot-a", at, five); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, claimed, err := s.ClaimRevival(t.Context(), host, "boot-a"); err != nil || !claimed {
+			t.Fatalf("claim boot-a: %v %v", claimed, err)
+		}
+		if err := s.FinishRevival(t.Context(), host, "boot-a"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KeepLiving(t.Context(), host, "boot-b", at.Add(time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KeepLiving(t.Context(), host, "boot-c", at.Add(2*time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		prev, rows, claimed, err := s.ClaimRevival(t.Context(), host, "boot-c")
+		if err != nil || !claimed || prev != "boot-b" {
+			t.Fatalf("claim boot-c: prev=%q claimed=%v err=%v", prev, claimed, err)
+		}
+		if got := convNames(rows); !slices.Equal(got, []string{"c1", "c2", "c3", "c4", "c5"}) {
+			t.Fatalf("boot-c conversations = %v, want [c1 c2 c3 c4 c5]", got)
+		}
+		for _, r := range rows {
+			if r.BootID != "boot-a" {
+				t.Fatalf("row %s BootID = %q, want boot-a", r.Conversation, r.BootID)
+			}
+		}
+	})
+
+	t.Run("unclaimed boot census overrides earlier boot", func(t *testing.T) {
+		host, err := s.HostID(t.Context(), t.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		five := []LivingSession{seed(1), seed(2), seed(3), seed(4), seed(5)}
+		if err := s.KeepLiving(t.Context(), host, "boot-a", at, five); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, claimed, err := s.ClaimRevival(t.Context(), host, "boot-a"); err != nil || !claimed {
+			t.Fatalf("claim boot-a: %v %v", claimed, err)
+		}
+		if err := s.FinishRevival(t.Context(), host, "boot-a"); err != nil {
+			t.Fatal(err)
+		}
+		c6 := seed(6)
+		if err := s.KeepLiving(t.Context(), host, "boot-b", at.Add(time.Second), []LivingSession{seed(2), c6}); err != nil {
+			t.Fatal(err)
+		}
+		// Closing c2 leaves a live=false row in boot-b while c6 stays live.
+		if err := s.KeepLiving(t.Context(), host, "boot-b", at.Add(2*time.Second), []LivingSession{c6}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KeepLiving(t.Context(), host, "boot-c", at.Add(3*time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		_, rows, claimed, err := s.ClaimRevival(t.Context(), host, "boot-c")
+		if err != nil || !claimed {
+			t.Fatalf("claim boot-c: %v %v", claimed, err)
+		}
+		if got := convNames(rows); !slices.Equal(got, []string{"c1", "c3", "c4", "c5", "c6"}) {
+			t.Fatalf("boot-c conversations = %v, want [c1 c3 c4 c5 c6]", got)
+		}
+		got := byConv(rows)
+		if got["c6"].BootID != "boot-b" {
+			t.Fatalf("c6 BootID = %q, want boot-b", got["c6"].BootID)
+		}
+		for _, id := range []string{"c1", "c3", "c4", "c5"} {
+			if got[id].BootID != "boot-a" {
+				t.Fatalf("%s BootID = %q, want boot-a", id, got[id].BootID)
+			}
+		}
+	})
+
+	t.Run("unclaimed boot preserves unfinished anchor debt and applies overrides", func(t *testing.T) {
+		host, err := s.HostID(t.Context(), t.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		initial := []LivingSession{seed(1), seed(2), seed(3), seed(7), seed(8), seed(9)}
+		if err := s.KeepLiving(t.Context(), host, "boot-0", at, initial); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KeepLiving(t.Context(), host, "boot-a", at.Add(time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, rows, claimed, err := s.ClaimRevival(t.Context(), host, "boot-a"); err != nil || !claimed || len(rows) != 6 {
+			t.Fatalf("claim boot-a: %+v %v %v", rows, claimed, err)
+		}
+		if err := s.KeepLiving(t.Context(), host, "boot-a", at.Add(2*time.Second), []LivingSession{seed(1), seed(2), seed(3), seed(9)}); err != nil {
+			t.Fatal(err)
+		}
+		// Close c9 in boot-a (live=false); c7 and c8 stay in boot-a's unfinished debt.
+		if err := s.KeepLiving(t.Context(), host, "boot-a", at.Add(3*time.Second), []LivingSession{seed(1), seed(2), seed(3)}); err != nil {
+			t.Fatal(err)
+		}
+		// Unclaimed boot-b records c2 and c8 and then closes both (live=false).
+		if err := s.KeepLiving(t.Context(), host, "boot-b", at.Add(4*time.Second), []LivingSession{seed(2), seed(8)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KeepLiving(t.Context(), host, "boot-b", at.Add(5*time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KeepLiving(t.Context(), host, "boot-c", at.Add(6*time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		_, rows, claimed, err := s.ClaimRevival(t.Context(), host, "boot-c")
+		if err != nil || !claimed {
+			t.Fatalf("claim boot-c: %v %v", claimed, err)
+		}
+		if got := convNames(rows); !slices.Equal(got, []string{"c1", "c3", "c7"}) {
+			t.Fatalf("boot-c conversations = %v, want [c1 c3 c7]", got)
+		}
+		got := byConv(rows)
+		if got["c1"].BootID != "boot-a" || got["c3"].BootID != "boot-a" || got["c7"].BootID != "boot-0" {
+			t.Fatalf("boot-c sources = %+v", got)
+		}
+	})
+
+	t.Run("multiple consecutive unclaimed boots are transparent", func(t *testing.T) {
+		host, err := s.HostID(t.Context(), t.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		five := []LivingSession{seed(1), seed(2), seed(3), seed(4), seed(5)}
+		if err := s.KeepLiving(t.Context(), host, "boot-a", at, five); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, claimed, err := s.ClaimRevival(t.Context(), host, "boot-a"); err != nil || !claimed {
+			t.Fatalf("claim boot-a: %v %v", claimed, err)
+		}
+		if err := s.FinishRevival(t.Context(), host, "boot-a"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KeepLiving(t.Context(), host, "boot-b", at.Add(time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KeepLiving(t.Context(), host, "boot-b2", at.Add(2*time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.KeepLiving(t.Context(), host, "boot-c", at.Add(3*time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		_, rows, claimed, err := s.ClaimRevival(t.Context(), host, "boot-c")
+		if err != nil || !claimed {
+			t.Fatalf("claim boot-c: %v %v", claimed, err)
+		}
+		if got := convNames(rows); !slices.Equal(got, []string{"c1", "c2", "c3", "c4", "c5"}) {
+			t.Fatalf("boot-c conversations = %v, want [c1 c2 c3 c4 c5]", got)
+		}
+		for _, r := range rows {
+			if r.BootID != "boot-a" {
+				t.Fatalf("row %s BootID = %q, want boot-a", r.Conversation, r.BootID)
+			}
+		}
+	})
+}

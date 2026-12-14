@@ -3007,22 +3007,25 @@ nothing. The metric archive is not used to infer this set.
 
 Recovery claims the new boot in `session_boots` and records its revival list
 in `session_revivals` in the same transaction, before any action. The first
-known boot only establishes the census. Each subsequent boot takes live rows
-from the immediately preceding boot's census plus, when that boot did not
-finish recovery, conversations from its saved revival list that never received
-a census row there (a conversation that appeared in its census, live or closed,
-is governed by that census alone). Because each boot saves its own revival list
-at claim time, a chain of interrupted boots carries unraised conversations
-forward while inspecting only the immediately preceding boot. Once recovery
-finishes its pass — whether every conversation came back or some failed — the
-service marks the boot finished in `session_boots`, clearing carryover so
-failed conversations remain for a manual resume. A restart of the service in
-the same boot does not repeat recovery and leaves the boot unfinished, so
-unraised conversations stay available for manual resume and carry over to the
-next boot. Sessions outside the panel, places with Revive after reboot off, and
-conversations already live are excluded; sessions another opened come back with
-the rest, after their parent. A reused session name cannot stand in for its
-previous conversation.
+known boot only establishes the census. Claiming a subsequent boot walks back
+from the immediately preceding boot through any unclaimed boots (boots that
+wrote a census before going down without reaching recovery) to the closest
+claimed boot, or the start of history. Across those walked boots, the latest
+census row for each conversation decides its fate: a live row enters the
+revival list from that boot, while a closed row excludes it. If that closest
+claimed boot did not finish recovery, conversations from its saved revival list
+with no census row in any of the walked boots also carry over. Because each
+boot saves its own revival list at claim time, a chain of interrupted boots
+carries unraised conversations forward while never walking past the closest
+claimed boot. Once recovery finishes its pass — whether every conversation came
+back or some failed — the service marks the boot finished in `session_boots`,
+clearing carryover so failed conversations remain for a manual resume. A
+restart of the service in the same boot does not repeat recovery and leaves the
+boot unfinished, so unraised conversations stay available for manual resume and
+carry over to the next boot. Sessions outside the panel, places with Revive
+after reboot off, and conversations already live are excluded; sessions another
+opened come back with the rest, after their parent. A reused session name cannot
+stand in for its previous conversation.
 
 Each conversation goes through `session.resume` and the ordinary action
 journal. Claude's comes back without an opening message from the map or a
