@@ -220,6 +220,7 @@ type Reply struct {
 	UUID      string `json:"uuid,omitempty"`
 	SessionID string `json:"sessionId,omitempty"`
 	Queued    bool   `json:"queued,omitempty"`
+	Steered   bool   `json:"steered,omitempty"`
 }
 
 // Context is how full the conversation's context window is, from usage_update.
@@ -285,8 +286,9 @@ type AskOption struct {
 	Description string `json:"description,omitempty"`
 }
 
-// Queued is a user message waiting in the holder's queue until the current turn
-// or pending permission clears.
+// Queued is a user message waiting in the holder's queue until it can be sent
+// (while a permission, question, reset, or compaction is active, or after a
+// steer refusal).
 type Queued struct {
 	UUID   string    `json:"uuid"`
 	Text   string    `json:"text"`
