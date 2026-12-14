@@ -17,6 +17,7 @@ import (
 	"aacpanel/internal/artifact"
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/collector"
+	"aacpanel/internal/contourrules"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/observer"
 	"aacpanel/internal/request"
@@ -52,6 +53,7 @@ func tools() []mcp.Tool {
 	return append([]mcp.Tool{
 		checklist.Tool(checklist.Dir(), time.Now),
 		role.Tool(role.Dir(), time.Now),
+		contourrules.Tool(session.Here().Panel),
 		collector.BriefPublish(collector.BriefSocket(), session.Here().Panel),
 		collector.BriefDelete(collector.BriefSocket()),
 		collector.Notify(collector.NotifySocket()),
@@ -123,6 +125,7 @@ func codexTools() []mcp.Tool {
 	return append([]mcp.Tool{
 		checklist.Tool(checklist.Dir(), time.Now),
 		role.Tool(role.Dir(), time.Now),
+		contourrules.Tool(session.Here().Panel),
 		collector.CodexBriefPublish(collector.BriefSocket(), session.Here().Panel),
 		collector.BriefDelete(collector.BriefSocket()),
 		collector.Notify(collector.NotifySocket()),
@@ -165,6 +168,7 @@ func agyTools() []mcp.Tool {
 	return append([]mcp.Tool{
 		checklist.Tool(checklist.Dir(), time.Now),
 		role.Tool(role.Dir(), time.Now),
+		contourrules.Tool(session.Here().Panel),
 		collector.AgyBriefPublish(collector.BriefSocket(), session.Here().Panel),
 		collector.BriefDelete(collector.BriefSocket()),
 		collector.Notify(collector.NotifySocket()),
