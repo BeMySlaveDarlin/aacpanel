@@ -156,6 +156,10 @@ type AgySpec struct {
 	// SwitchedFrom records the replaced live conversation id on a move so the
 	// feed and census healing link the new conversation back to the previous one.
 	SwitchedFrom string `json:"switchedFrom,omitempty"`
+	// PendingFrom names the previous conversation id on a fresh restart so the
+	// new holder adopts its persisted pending queue and letters before removing
+	// the old pending file.
+	PendingFrom string `json:"pendingFrom,omitempty"`
 }
 
 // AgyArgs are the arguments handed to `agy` to run its ACP stdio server on one
@@ -402,6 +406,7 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 	savedAgy.Owner = nil
 	savedAgy.Fork = false
 	savedAgy.SwitchedFrom = ""
+	savedAgy.PendingFrom = ""
 	launched, err := json.Marshal(Spec{
 		Dir:       spec.Dir,
 		Session:   name,
@@ -431,6 +436,7 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 		Load:         a.Load,
 		Fork:         a.Fork,
 		SwitchedFrom: a.SwitchedFrom,
+		PendingFrom:  a.PendingFrom,
 		Argv:         append([]string{bin}, AgyArgs(a.Home)...),
 		Env:          env,
 		Model:        a.Model,

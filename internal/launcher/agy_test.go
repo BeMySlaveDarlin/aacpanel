@@ -499,3 +499,50 @@ func TestRunAgyForkForwardsAndClearsLaunched(t *testing.T) {
 		t.Errorf("tmux fork err = %v, want ACP holder refusal", err)
 	}
 }
+
+func TestRunAgyPendingFromForwardsAndClearsLaunched(t *testing.T) {
+	shortRuntime(t)
+	fakeProc(t)
+	const (
+		oldSID = "11111111-1111-4111-8111-111111111111"
+		newSID = "22222222-2222-4222-8222-222222222222"
+	)
+	agyExe := fakeExecutable(t, "agy", "exit 0")
+	home := t.TempDir()
+	proj := t.TempDir()
+
+	specPath := fakeAgyHolder(t, "sleep 5")
+	playAgyHolder(t, specPath, newSID, 710)
+
+	rep, err := Run(context.Background(), Spec{
+		Dir:     proj,
+		Session: "gem-fresh",
+		Agy: &AgySpec{
+			Home:        home,
+			Contour:     "personal",
+			Bin:         agyExe,
+			PendingFrom: oldSID,
+			Intent:      "pick up",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run fresh restart failed: %v", err)
+	}
+	if rep.Conversation != newSID || rep.Session != "gem-fresh" {
+		t.Fatalf("report = %+v", rep)
+	}
+	var got agy.Spec
+	if err := json.Unmarshal(readFile(t, specPath), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Resumed || got.Fork || got.PendingFrom != oldSID {
+		t.Fatalf("holder spec did not forward PendingFrom: %+v", got)
+	}
+	var saved Spec
+	if err := json.Unmarshal(got.Launched, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Agy == nil || saved.Agy.PendingFrom != "" {
+		t.Fatalf("saved Launched kept transient PendingFrom: %+v", saved.Agy)
+	}
+}

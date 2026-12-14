@@ -224,8 +224,22 @@ func Run(ctx context.Context, spec Spec) error {
 	defer h.cleanup()
 
 	h.logf("agy acp started, pid %d, session %s", h.cmd.Process.Pid, sid)
-	if spec.Resumed && !spec.Fork {
-		h.loadPending(sid)
+	pendingFrom := ""
+	switch {
+	case spec.Resumed && !spec.Fork:
+		pendingFrom = sid
+	case spec.PendingFrom != "" && !spec.Fork:
+		pendingFrom = spec.PendingFrom
+	}
+	if pendingFrom != "" {
+		h.loadPending(pendingFrom)
+		if pendingFrom != sid {
+			// Persist adopted items under the new conversation id before
+			// removing the old pending file, and before starting any turn or
+			// signalling readiness. If writing fails, syncPending keeps the old
+			// file intact.
+			h.syncPending()
+		}
 	}
 
 	// Record helper ownership before signalling readiness or starting any
@@ -302,6 +316,8 @@ func checkSpec(spec Spec) error {
 		return errors.New("a session cannot use both fork and load")
 	case spec.SwitchedFrom != "" && !uuidLike(spec.SwitchedFrom):
 		return fmt.Errorf("the previous session id %q is not a uuid", spec.SwitchedFrom)
+	case spec.PendingFrom != "" && !uuidLike(spec.PendingFrom):
+		return fmt.Errorf("the previous pending session id %q is not a uuid", spec.PendingFrom)
 	case spec.Model != "" && !IsGeminiModel(spec.Model):
 		return fmt.Errorf("model %q is not a Gemini model", spec.Model)
 	case spec.Mode != "" && !slices.Contains(Modes, spec.Mode):
@@ -2211,8 +2227,8 @@ func writePrivateAtomic(path string, body []byte) error {
 	return nil
 }
 
-func (h *Holder) loadPending(sid string) {
-	path := PendingPath(sid)
+func (h *Holder) loadPending(fromSID string) {
+	path := PendingPath(fromSID)
 	if path == "" {
 		return
 	}
@@ -2262,8 +2278,13 @@ func (h *Holder) loadPending(sid string) {
 	h.mu.Lock()
 	h.state.Queue = append(h.state.Queue, queue...)
 	h.letters = append(h.letters, letters...)
+	curSID := h.state.SessionID
 	h.mu.Unlock()
-	h.logf("restored %d queued message(s) and %d letter(s) for session %s", len(queue), len(letters), sid)
+	if curSID != "" && curSID != fromSID {
+		h.logf("restored %d queued message(s) and %d letter(s) from session %s into %s", len(queue), len(letters), fromSID, curSID)
+	} else {
+		h.logf("restored %d queued message(s) and %d letter(s) for session %s", len(queue), len(letters), fromSID)
+	}
 }
 
 func (h *Holder) syncPending() {

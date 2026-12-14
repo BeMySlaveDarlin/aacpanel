@@ -488,6 +488,9 @@ func fakeACPServer() int {
 						count := newCount
 						if count == 1 {
 							curSID = fakeNewSID
+							if envSID := os.Getenv("FAKE_NEW_SID"); envSID != "" {
+								curSID = envSID
+							}
 						} else {
 							curSID = fakeResetSID
 							// Fresh ACP session starts with defaults until the holder reapplies settings.
@@ -2831,6 +2834,7 @@ func TestHolderForkRejectsBadSpecAndSameSourceID(t *testing.T) {
 			return s
 		}(),
 		"bad switchedFrom": func() Spec { s := base; s.SwitchedFrom = "not-a-uuid"; return s }(),
+		"bad pendingFrom":  func() Spec { s := base; s.PendingFrom = "not-a-uuid"; return s }(),
 	} {
 		if err := checkSpec(spec); err == nil {
 			t.Errorf("%s: expected checkSpec error", name)
@@ -3272,5 +3276,182 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 		}
 		_, _ = Do(context.Background(), fakeResetSID, Request{Op: OpClose})
 		<-rig.done
+	})
+
+	t.Run("fresh restart carries queue with image and letters after intent once and keeps file on failed start", func(t *testing.T) {
+		rig1 := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
+		oldSID := rig1.sid
+		if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("send slow: %+v %v", rep, err)
+		}
+		waitState(t, oldSID, func(s State) bool { return s.Busy })
+
+		q, err := Do(context.Background(), oldSID, Request{
+			Op:     OpSend,
+			Text:   "queued_fresh_user",
+			Images: []Image{{MIMEType: "image/png", Data: "iVBORw0KGgo="}},
+		})
+		if err != nil || !q.OK || !q.Queued {
+			t.Fatalf("queue: %+v %v", q, err)
+		}
+		if lr, err := Do(context.Background(), oldSID, Request{Op: OpLetter, Text: "letter_fresh_1"}); err != nil || !lr.OK {
+			t.Fatalf("letter 1: %+v %v", lr, err)
+		}
+		if lr, err := Do(context.Background(), oldSID, Request{Op: OpLetter, Text: "letter_fresh_2"}); err != nil || !lr.OK {
+			t.Fatalf("letter 2: %+v %v", lr, err)
+		}
+		if rep, err := Do(context.Background(), oldSID, Request{Op: OpClose}); err != nil || !rep.OK {
+			t.Fatalf("close holder 1: %+v %v", rep, err)
+		}
+		<-rig1.done
+
+		oldPending := PendingPath(oldSID)
+		rawBefore, err := os.ReadFile(oldPending)
+		if err != nil {
+			t.Fatalf("pending file missing before fresh start: %v", err)
+		}
+
+		// Failed fresh start must leave the old pending file intact on disk.
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		failErr := Run(context.Background(), Spec{
+			Name:        "demo",
+			Dir:         t.TempDir(),
+			Home:        t.TempDir(),
+			Contour:     "personal",
+			PendingFrom: oldSID,
+			Intent:      "fresh_restart_intent",
+			Argv:        []string{self},
+			Env:         append(os.Environ(), "AGY_FAKE_ACP=1", "FAKE_AUTH_FAIL=1"),
+			ReadyPath:   filepath.Join(t.TempDir(), "ready.json"),
+		})
+		if failErr == nil {
+			t.Fatal("failed fresh start succeeded unexpectedly")
+		}
+		rawAfterFail, err := os.ReadFile(oldPending)
+		if err != nil || string(rawAfterFail) != string(rawBefore) {
+			t.Fatalf("pending file after failed fresh start = %q (err=%v), want %q", rawAfterFail, err, rawBefore)
+		}
+
+		rt2, err := os.MkdirTemp("/tmp", "agyrt2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt2) })
+		rig2 := startFakeHolderIn(t, rt2, rig1.stateDir, func(s *Spec) {
+			s.PendingFrom = oldSID
+			s.Intent = "fresh_restart_intent"
+		}, "FAKE_NEW_SID="+fakeResetSID)
+		if rig2.sid != fakeResetSID || rig2.sid == oldSID {
+			t.Fatalf("fresh holder sid = %q, want %q (old=%q)", rig2.sid, fakeResetSID, oldSID)
+		}
+		waitState(t, fakeResetSID, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		prompts := waitLoggedPrompts(t, rig2.logPath, 4)
+		if len(prompts) != 4 {
+			t.Fatalf("holder 2 prompt count = %d, want 4 (%+v)", len(prompts), prompts)
+		}
+		want := []string{"fresh_restart_intent", "queued_fresh_user", "letter_fresh_1", "letter_fresh_2"}
+		for i, w := range want {
+			if prompts[i].sid != fakeResetSID || prompts[i].text != w {
+				t.Errorf("prompt[%d] = %+v, want text=%q on %s", i, prompts[i], w, fakeResetSID)
+			}
+		}
+		if !slices.Equal(prompts[1].images, []string{"iVBORw0KGgo="}) {
+			t.Errorf("restored fresh-restart user message lost image: %+v", prompts[1])
+		}
+		if _, err := os.Stat(oldPending); !os.IsNotExist(err) {
+			t.Fatalf("old pending file stayed after fresh holder adopted it: %v", err)
+		}
+		if _, err := os.Stat(PendingPath(fakeResetSID)); !os.IsNotExist(err) {
+			t.Fatalf("new pending file stayed after delivery: %v", err)
+		}
+
+		if rep, err := Do(context.Background(), fakeResetSID, Request{Op: OpClose}); err != nil || !rep.OK {
+			t.Fatalf("close holder 2: %+v %v", rep, err)
+		}
+		<-rig2.done
+
+		// Subsequent restart must not replay anything from either conversation.
+		rt3, err := os.MkdirTemp("/tmp", "agyrt3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt3) })
+		rig3 := startFakeHolderIn(t, rt3, rig1.stateDir, func(s *Spec) {
+			s.Resumed = true
+			s.SessionID = fakeResetSID
+		})
+		waitState(t, fakeResetSID, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		if got := loggedPrompts(rig3.logPath); len(got) != 0 {
+			t.Fatalf("subsequent restart replayed prompts: %+v", got)
+		}
+		_, _ = Do(context.Background(), fakeResetSID, Request{Op: OpClose})
+		<-rig3.done
+	})
+
+	t.Run("fresh restart preserves steer and end-of-turn letter order after intent", func(t *testing.T) {
+		rig1 := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
+		oldSID := rig1.sid
+		if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("send slow: %+v %v", rep, err)
+		}
+		waitState(t, oldSID, func(s State) bool { return s.Busy })
+
+		if q, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "steer_slow"}); err != nil || !q.OK || !q.Queued {
+			t.Fatalf("queue steer_slow: %+v %v", q, err)
+		}
+		if lr, err := Do(context.Background(), oldSID, Request{Op: OpLetter, Text: "letter_after_fresh_steer"}); err != nil || !lr.OK {
+			t.Fatalf("letter: %+v %v", lr, err)
+		}
+		if rep, err := Do(context.Background(), oldSID, Request{Op: OpClose}); err != nil || !rep.OK {
+			t.Fatalf("close holder 1: %+v %v", rep, err)
+		}
+		<-rig1.done
+
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rt2, err := os.MkdirTemp("/tmp", "agyrt2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt2) })
+		rig2 := startFakeHolderIn(t, rt2, rig1.stateDir, func(s *Spec) {
+			s.PendingFrom = oldSID
+			s.Intent = "fresh_intent"
+		}, "FAKE_NEW_SID="+fakeResetSID, "FAKE_RELEASE_FILE="+releaseFile)
+		waitState(t, fakeResetSID, func(s State) bool { return s.Busy && len(s.Queue) == 0 })
+		waitLoggedPrompts(t, rig2.logPath, 2)
+
+		steerRep, err := Do(context.Background(), fakeResetSID, Request{Op: OpSend, Text: "live_steer_after_fresh"})
+		if err != nil || !steerRep.OK || !steerRep.Steered || steerRep.Queued {
+			t.Fatalf("live steer = %+v %v, want Steered", steerRep, err)
+		}
+		if strings.Contains(readFakeLog(t, rig2.logPath), "letter_after_fresh_steer") {
+			t.Fatalf("peer letter jumped ahead before active steered turn ended")
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, fakeResetSID, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		prompts := waitLoggedPrompts(t, rig2.logPath, 4)
+		want := []string{"fresh_intent", "steer_slow", "live_steer_after_fresh", "letter_after_fresh_steer"}
+		if len(prompts) != len(want) {
+			t.Fatalf("prompts = %+v, want %v", prompts, want)
+		}
+		for i, w := range want {
+			if prompts[i].sid != fakeResetSID || prompts[i].text != w {
+				t.Fatalf("prompts = %+v, want %v on %s", prompts, want, fakeResetSID)
+			}
+		}
+		if _, err := os.Stat(PendingPath(oldSID)); !os.IsNotExist(err) {
+			t.Fatalf("old pending file remained: %v", err)
+		}
+		if _, err := os.Stat(PendingPath(fakeResetSID)); !os.IsNotExist(err) {
+			t.Fatalf("new pending file remained: %v", err)
+		}
+		_, _ = Do(context.Background(), fakeResetSID, Request{Op: OpClose})
+		<-rig2.done
 	})
 }

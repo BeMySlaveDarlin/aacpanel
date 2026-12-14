@@ -124,19 +124,20 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 			err = errors.Join(err, handoff(context.WithoutCancel(ctx), started))
 		}
 	}()
-	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpClose, DropPending: req.Resume == ""}); err != nil {
+	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpClose}); err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
 	}
 	if err := e.waitAgyGone(ctx, sum.Holder, sum.PID); err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
 	}
-	if req.Resume == "" {
-		agy.ClearPending(sum.SessionID)
-	}
 
 	bin, err := launcherPath()
 	if err != nil {
 		return "", nil, err
+	}
+	pendingFrom := ""
+	if req.Resume == "" {
+		pendingFrom = sum.SessionID
 	}
 	nextSpec := launcher.Spec{
 		Dir:       dir,
@@ -147,13 +148,14 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 		Parent:    parent,
 		IntentKey: intentKey,
 		Agy: &launcher.AgySpec{
-			Home:       home,
-			Contour:    contour,
-			Model:      model,
-			Effort:     effort,
-			Mode:       mode,
-			Intent:     intent,
-			PanelTools: panelTools,
+			Home:        home,
+			Contour:     contour,
+			Model:       model,
+			Effort:      effort,
+			Mode:        mode,
+			Intent:      intent,
+			PanelTools:  panelTools,
+			PendingFrom: pendingFrom,
 		},
 	}
 	rep, err := e.runInUnit(ctx, bin, launchFlag, "restarting agy session", e.memory.Session, nextSpec)

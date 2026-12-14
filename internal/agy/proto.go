@@ -147,6 +147,10 @@ type Spec struct {
 	// SwitchedFrom records the previous live conversation id when this holder
 	// replaces another live conversation (such as a directory move via fork).
 	SwitchedFrom string `json:"switchedFrom,omitempty"`
+	// PendingFrom names the previous conversation id whose persisted pending
+	// queue and letters this fresh holder adopts on startup and removes once
+	// accepted under its own conversation id.
+	PendingFrom string `json:"pendingFrom,omitempty"`
 	// Argv is the command that starts `agy acp`.
 	Argv []string `json:"argv"`
 	// Env is the prepared environment for agy. It travels on stdin only and

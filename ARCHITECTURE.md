@@ -2249,8 +2249,12 @@ file under `<stateDir>/agy-pending/<sid>.json` (never in `Summary` or
 `agy-outbox`) and removed from it before each `session/prompt` call. A
 replacement holder resuming the same conversation — after a restart, MCP reload
 or host reboot — loads that file and delivers remaining items once in order
-under the usual queue, steer and end-of-turn letter rules, while permanent close
-and fresh restart clear it. The collector reads `transcript_full.jsonl`
+under the usual queue, steer and end-of-turn letter rules. A fresh restart passes
+the previous conversation id in `PendingFrom`, so the new holder adopts the old
+pending file under its own conversation id before deleting the old file and
+delivers remaining items after its opening message (if any) under the same rules;
+if the new holder fails to start, the old file stays intact, while permanent close
+(not sleep) and kill clear it. The collector reads `transcript_full.jsonl`
 incrementally (`agent/chat/agy.py`), and `agy` shares the panel's context-cap
 auto-restart cycle and `session_ready` readiness gate.
 
