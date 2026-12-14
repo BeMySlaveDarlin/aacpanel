@@ -1002,12 +1002,16 @@ printf '{"session":"gem","dir":%q,"agent":4300,"transport":"stream","conversatio
 		t.Fatalf("McpReconnect while busy = %v, want busy refusal", err)
 	}
 
-	// Fresh restart transfers ownership of child-1 from testAgySID to testAgySID2.
+	// Fresh restart transfers ownership of child-1 from testAgySID to testAgySID2
+	// and drops any persisted pending items for the discarded conversation.
 	f.mu.Lock()
 	f.state.Busy = false
 	f.state.Parent = "lead"
 	f.mu.Unlock()
 	f.writeSummary()
+	if err := stream.Keep(agy.PendingPath(testAgySID), []byte(`{"letters":["stale"]}`)); err != nil {
+		t.Fatal(err)
+	}
 
 	detail, transfer, err := e.Restart(ctx, action.Request{
 		ID: "rs1", Kind: action.SessionRestart, Target: "gem",
@@ -1015,6 +1019,12 @@ printf '{"session":"gem","dir":%q,"agent":4300,"transport":"stream","conversatio
 	})
 	if err != nil || !strings.Contains(detail, "empty context") {
 		t.Fatalf("fresh restart = %q, %+v, %v", detail, transfer, err)
+	}
+	if got := f.lastReq(); got.Op != agy.OpClose || !got.DropPending {
+		t.Fatalf("fresh restart close req = %+v, want DropPending=true", got)
+	}
+	if _, err := os.Stat(agy.PendingPath(testAgySID)); !os.IsNotExist(err) {
+		t.Fatalf("fresh restart left pending file behind: %v", err)
 	}
 	if transfer == nil || transfer.From != testAgySID || transfer.Conversation != testAgySID2 {
 		t.Fatalf("owner transfer = %+v", transfer)
@@ -1029,16 +1039,26 @@ printf '{"session":"gem","dir":%q,"agent":4300,"transport":"stream","conversatio
 		t.Fatalf("fresh restart spec = %+v (agy=%+v)", nextSpec, nextSpec.Agy)
 	}
 
-	// Soft reload via SessionMcp McpReconnect when idle preserves conversation id, model, effort, and mode.
+	// Soft reload via SessionMcp McpReconnect when idle preserves conversation id,
+	// pending file, model, effort, and mode.
 	f2 := addFakeAgyHolder(t, f.proc, f.home, f.cwd, testAgySID2, "gem-mcp", 4205)
 	f2.mu.Lock()
 	f2.state.Model = "gemini-4-pro"
 	f2.state.Effort = "high"
 	f2.state.Mode = agy.ModeAuto
 	f2.mu.Unlock()
+	if err := stream.Keep(agy.PendingPath(testAgySID2), []byte(`{"letters":["keep-on-reload"]}`)); err != nil {
+		t.Fatal(err)
+	}
 	if detail, err := e.Execute(ctx, action.Request{ID: "mcp-ok", Kind: action.SessionMcp, Target: "gem-mcp",
 		Mcp: &action.McpChange{Server: "aacpanel", Do: action.McpReconnect}}); err != nil || !strings.Contains(detail, "reloading") {
 		t.Fatalf("McpReconnect idle = %q, %v", detail, err)
+	}
+	if got := f2.lastReq(); got.Op != agy.OpClose || got.DropPending {
+		t.Fatalf("mcp reconnect close req = %+v, want DropPending=false", got)
+	}
+	if _, err := os.Stat(agy.PendingPath(testAgySID2)); err != nil {
+		t.Fatalf("mcp reconnect removed pending file: %v", err)
 	}
 	rawSpec, _ = os.ReadFile(specFile)
 	nextSpec = launcher.Spec{}
@@ -1046,5 +1066,22 @@ printf '{"session":"gem","dir":%q,"agent":4300,"transport":"stream","conversatio
 	if nextSpec.Resume != testAgySID2 || nextSpec.Agy == nil ||
 		nextSpec.Agy.Model != "gemini-4-pro" || nextSpec.Agy.Effort != "high" || nextSpec.Agy.Mode != agy.ModeAuto {
 		t.Fatalf("mcp reconnect reload spec = %+v (agy=%+v)", nextSpec, nextSpec.Agy)
+	}
+
+	// Permanent close clears pending file.
+	const testAgySID3 = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+	f3 := addFakeAgyHolder(t, f.proc, f.home, f.cwd, testAgySID3, "gem-close", 4206)
+	if err := stream.Keep(agy.PendingPath(testAgySID3), []byte(`{"letters":["drop-on-close"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if detail, err := e.Execute(ctx, action.Request{ID: "cl-perm", Kind: action.SessionClose, Target: "gem-close",
+		Conversation: testAgySID3}); err != nil || !strings.Contains(detail, "closed gracefully") {
+		t.Fatalf("permanent close = %q, %v", detail, err)
+	}
+	if got := f3.lastReq(); got.Op != agy.OpClose || !got.DropPending {
+		t.Fatalf("permanent close req = %+v, want DropPending=true", got)
+	}
+	if _, err := os.Stat(agy.PendingPath(testAgySID3)); !os.IsNotExist(err) {
+		t.Fatalf("permanent close left pending file behind: %v", err)
 	}
 }

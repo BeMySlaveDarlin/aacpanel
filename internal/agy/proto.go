@@ -195,20 +195,21 @@ type Image struct {
 
 // Request is one call on the holder's Unix socket.
 type Request struct {
-	Op        string              `json:"op"`
-	Text      string              `json:"text,omitempty"`
-	Images    []Image             `json:"images,omitempty"`
-	UUID      string              `json:"uuid,omitempty"`
-	RequestID string              `json:"requestId,omitempty"`
-	OptionID  string              `json:"optionId,omitempty"`
-	ToolUseID string              `json:"toolUseId,omitempty"`
-	Answers   map[string][]string `json:"answers,omitempty"`
-	Subtype   string              `json:"subtype,omitempty"`
-	Fields    map[string]any      `json:"fields,omitempty"`
-	Name      string              `json:"name,omitempty"`
-	Parent    string              `json:"parent,omitempty"`
-	AfterTurn bool                `json:"afterTurn,omitempty"`
-	Force     bool                `json:"force,omitempty"`
+	Op          string              `json:"op"`
+	Text        string              `json:"text,omitempty"`
+	Images      []Image             `json:"images,omitempty"`
+	UUID        string              `json:"uuid,omitempty"`
+	RequestID   string              `json:"requestId,omitempty"`
+	OptionID    string              `json:"optionId,omitempty"`
+	ToolUseID   string              `json:"toolUseId,omitempty"`
+	Answers     map[string][]string `json:"answers,omitempty"`
+	Subtype     string              `json:"subtype,omitempty"`
+	Fields      map[string]any      `json:"fields,omitempty"`
+	Name        string              `json:"name,omitempty"`
+	Parent      string              `json:"parent,omitempty"`
+	AfterTurn   bool                `json:"afterTurn,omitempty"`
+	DropPending bool                `json:"dropPending,omitempty"`
+	Force       bool                `json:"force,omitempty"`
 }
 
 // Reply is the holder's answer to a Request.

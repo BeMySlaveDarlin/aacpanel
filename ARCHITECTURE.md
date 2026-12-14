@@ -2243,9 +2243,16 @@ children's opening records through `PassOwners`, update visual parents via
 opener through `keepAgyOwner`. MCP reconnect (`session.mcp` with `reconnect`)
 requires an idle session and reloads the holder via `session/resume` keeping
 conversation id, model, effort and mode; per-server enable/disable is refused
-because `agy` reads its servers from `mcp_config.json`. The collector reads
-`transcript_full.jsonl` incrementally (`agent/chat/agy.py`), and `agy` shares
-the panel's context-cap auto-restart cycle and `session_ready` readiness gate.
+because `agy` reads its servers from `mcp_config.json`. Undelivered queued human
+messages (with inline images) and peer letters are persisted in a private `0600`
+file under `<stateDir>/agy-pending/<sid>.json` (never in `Summary` or
+`agy-outbox`) and removed from it before each `session/prompt` call. A
+replacement holder resuming the same conversation — after a restart, MCP reload
+or host reboot — loads that file and delivers remaining items once in order
+under the usual queue, steer and end-of-turn letter rules, while permanent close
+and fresh restart clear it. The collector reads `transcript_full.jsonl`
+incrementally (`agent/chat/agy.py`), and `agy` shares the panel's context-cap
+auto-restart cycle and `session_ready` readiness gate.
 
 **Helper sessions and spooled turn reports.** A Claude, Codex or `agy` session
 opens a Gemini helper through `session_open` (`agent: "agy"`). A helper always

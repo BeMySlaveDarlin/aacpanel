@@ -124,11 +124,14 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 			err = errors.Join(err, handoff(context.WithoutCancel(ctx), started))
 		}
 	}()
-	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpClose}); err != nil {
+	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpClose, DropPending: req.Resume == ""}); err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
 	}
 	if err := e.waitAgyGone(ctx, sum.Holder, sum.PID); err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
+	}
+	if req.Resume == "" {
+		agy.ClearPending(sum.SessionID)
 	}
 
 	bin, err := launcherPath()
