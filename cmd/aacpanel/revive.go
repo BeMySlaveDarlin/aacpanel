@@ -374,7 +374,7 @@ func (r *reviver) recoverPhased(ctx context.Context, rows []store.LivingSession)
 		return len(rows), 0, []string{err.Error()}, true
 	}
 	if len(immediate) > 0 {
-		t1, r1, f1 := r.raise(ctx, immediate, len(immediate), r.restorePause)
+		t1, r1, f1 := r.raise(ctx, immediate, len(immediate), r.afterRevive)
 		total += t1
 		raised += r1
 		failed = append(failed, f1...)
@@ -410,7 +410,7 @@ func (r *reviver) recover(ctx context.Context, rows []store.LivingSession) (tota
 	if err != nil {
 		return len(rows), 0, []string{err.Error()}
 	}
-	total, raised, more := r.raise(ctx, pending, len(pending), r.restorePause)
+	total, raised, more := r.raise(ctx, pending, len(pending), r.afterRevive)
 	return total, raised, append(failed, more...)
 }
 
@@ -523,7 +523,7 @@ func (r *reviver) raise(ctx context.Context, pending []store.LivingSession, tota
 				continue
 			}
 			if err := after(ctx, row, current); err != nil {
-				failed = append(failed, row.Session+": pause: "+err.Error())
+				failed = append(failed, row.Session+": "+err.Error())
 				continue
 			}
 			raised++
@@ -538,28 +538,28 @@ func (r *reviver) raise(ctx context.Context, pending []store.LivingSession, tota
 	return total, raised, failed
 }
 
-func (r *reviver) restorePause(ctx context.Context, row store.LivingSession, current livingRow) error {
+func (r *reviver) restorePause(ctx context.Context, row store.LivingSession, current livingRow) (bool, error) {
 	if pauses, err := r.srv.sessionPauses(ctx); err != nil {
-		return err
+		return false, err
 	} else if p, ok := pauseConversation(pauses, row.Conversation); ok {
 		if p.Until == nil || p.Until.After(time.Now()) {
-			return nil
+			return true, nil
 		}
 		result, err := r.srv.applyPause(automaticRequest(ctx), action.Pause{Project: row.ProjectID, Resume: true}, []pauseSession{{LiveSession: current.LiveSession}}, row.Session, map[string]any{"resume": true}, time.Time{})
 		if err != nil {
-			return err
+			return false, err
 		}
 		if len(result.Failed) > 0 {
-			return fmt.Errorf("%s", result.Failed[0]["error"])
+			return false, fmt.Errorf("%s", result.Failed[0]["error"])
 		}
-		return nil
+		return true, nil
 	}
 	if len(row.Pause) == 0 || string(row.Pause) == "null" {
-		return nil
+		return false, nil
 	}
 	var alarm pauseAlarm
 	if err := json.Unmarshal(row.Pause, &alarm); err != nil {
-		return err
+		return false, err
 	}
 	p := action.Pause{Project: row.ProjectID, Session: current.Name}
 	var until time.Time
@@ -569,7 +569,7 @@ func (r *reviver) restorePause(ctx context.Context, row store.LivingSession, cur
 		var err error
 		until, err = time.Parse(time.RFC3339, alarm.Next)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !until.After(time.Now()) {
 			p.Resume = true
@@ -585,17 +585,50 @@ func (r *reviver) restorePause(ctx context.Context, row store.LivingSession, cur
 	selecting.Resume = false
 	targets, label, err := r.srv.pauseTargets(ctx, selecting)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(targets) == 0 {
-		return fmt.Errorf("the restored session is no longer in its project")
+		return false, fmt.Errorf("the restored session is no longer in its project")
 	}
 	result, err := r.srv.applyPause(automaticRequest(ctx), p, targets, label, params, until)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(result.Failed) > 0 {
-		return fmt.Errorf("%s", result.Failed[0]["error"])
+		return false, fmt.Errorf("%s", result.Failed[0]["error"])
+	}
+	return true, nil
+}
+
+func (r *reviver) afterRevive(ctx context.Context, row store.LivingSession, current livingRow) error {
+	paused, err := r.restorePause(ctx, row, current)
+	if err != nil {
+		return fmt.Errorf("pause: %w", err)
+	}
+	if paused || row.Waiting {
+		return nil
+	}
+	if !row.Busy && len(row.Work) == 0 && row.ShutdownSaved == nil {
+		return nil
+	}
+	text := action.ContinuationMessage(action.Interruption{
+		Cause:         action.InterruptReboot,
+		At:            row.SeenAt,
+		Busy:          row.Busy,
+		ActiveStep:    row.ActiveStep,
+		Work:          row.Work,
+		ShutdownSaved: row.ShutdownSaved,
+	})
+	target := current.Name
+	if target == "" {
+		target = row.Session
+	}
+	// runRevival holds pauseMu, so bypass pausedAction to avoid deadlocking if
+	// another session is asleep; a paused session already returned above.
+	sendCtx := context.WithValue(ctx, sleepActionKey{}, true)
+	sendCtx = context.WithValue(sendCtx, automaticActionKey{}, "reboot recovery")
+	if err := r.srv.automaticAction(sendCtx, string(action.SessionSend), target, map[string]any{"text": text}); err != nil {
+		return fmt.Errorf("continue: %w", err)
 	}
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/checklist"
 	"aacpanel/internal/codex"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/role"
@@ -195,6 +196,7 @@ func TestACodexRestartContinuesTheSameThread(t *testing.T) {
 				t.Fatal(err)
 			}
 			old := e.codex.Find(name)[0]
+			srv.Set(old.ID, "idle")
 			owner := stream.SessionOwner{Name: "report-recipient", Conversation: streamSID}
 			if err := stream.KeepOwner(old.ID, owner); err != nil {
 				t.Fatal(err)
@@ -442,4 +444,73 @@ func TestACodexRestartReadsSavedMessagesOnlyWhenTheyChooseItsFirstWords(t *testi
 			}
 		})
 	}
+}
+
+func TestACodexRestartContinuesInterruptedTurnAndSkipsWaiting(t *testing.T) {
+	t.Run("mid-turn with active step", func(t *testing.T) {
+		srv, e, p := onCodexContour(t)
+		newTmuxStub(t, nil, "")
+		_, name, err := open(t, e, p, `{"agent":"codex","intent":"work"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := e.codex.Find(name)[0]
+		if _, err := checklist.Keep(checklist.Dir(), mcp.Binding{
+			Place:     mcp.Place{ConfigDir: old.Link.Home(), Dir: p.Path},
+			Name:      name,
+			SessionID: old.ID,
+			Codex:     true,
+		}, []checklist.Item{{Text: "ship migration", Status: checklist.Active}}, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := e.Restart(t.Context(), action.Request{
+			Kind: action.SessionRestart, Target: name,
+			Agent: action.ResumeCodex, Project: p, Conversation: old.ID, Resume: old.ID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		turns := srv.Calls("turn/start")
+		if len(turns) != 2 {
+			t.Fatalf("turns = %d, want 2 (%s)", len(turns), turns)
+		}
+		var body struct {
+			Input []struct {
+				Text string `json:"text"`
+			} `json:"input"`
+		}
+		if err := json.Unmarshal(turns[1], &body); err != nil || len(body.Input) == 0 {
+			t.Fatalf("unmarshal second turn %s: %v", turns[1], err)
+		}
+		got := body.Input[0].Text
+		for _, want := range []string{
+			`<panel-message from="session restart">`,
+			"interrupted mid-turn by a panel restart",
+			"Active checklist step: ship migration.",
+			"Check the state and continue from where you stopped.",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("second turn missing %q:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("waiting on approval", func(t *testing.T) {
+		srv, e, p := onCodexContour(t)
+		newTmuxStub(t, nil, "")
+		_, name, err := open(t, e, p, `{"agent":"codex","intent":"work"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := e.codex.Find(name)[0]
+		srv.Set(old.ID, "active", "waitingOnApproval")
+		if _, _, err := e.Restart(t.Context(), action.Request{
+			Kind: action.SessionRestart, Target: name,
+			Agent: action.ResumeCodex, Project: p, Conversation: old.ID, Resume: old.ID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if turns := srv.Calls("turn/start"); len(turns) != 1 {
+			t.Fatalf("waiting reload started unexpected continuation turn: %s", turns)
+		}
+	})
 }

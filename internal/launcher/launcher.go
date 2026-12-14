@@ -227,7 +227,17 @@ func runStream(ctx context.Context, spec Spec, params Params, name, bin string, 
 	if conversation == "" {
 		conversation = stream.NewSessionID()
 	}
-	launched, err := json.Marshal(Spec{Dir: spec.Dir, Session: name, Launch: spec.Launch,
+	keepLaunch := spec.Launch
+	if action.IsPanelMessage(params.Intent) && len(keepLaunch) > 0 {
+		var obj map[string]any
+		if json.Unmarshal(keepLaunch, &obj) == nil {
+			delete(obj, keyIntent)
+			if stripped, err := json.Marshal(obj); err == nil {
+				keepLaunch = stripped
+			}
+		}
+	}
+	launched, err := json.Marshal(Spec{Dir: spec.Dir, Session: name, Launch: keepLaunch,
 		ClaudeBin: spec.ClaudeBin, ConfigDir: spec.ConfigDir, Parent: spec.Parent})
 	if err != nil {
 		return Report{}, err

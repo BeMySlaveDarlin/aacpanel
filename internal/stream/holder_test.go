@@ -1845,3 +1845,59 @@ func TestAProbeWithoutTheLimitsSaysSo(t *testing.T) {
 		t.Errorf("an answer without the limits reads %v", err)
 	}
 }
+
+func TestClosingReportsWasBusy(t *testing.T) {
+	waitExit := func(t *testing.T, r *rig) {
+		t.Helper()
+		select {
+		case err := <-r.done:
+			r.done <- err
+			if err != nil {
+				t.Fatalf("the holder ended with %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("closing did not end the session")
+		}
+	}
+
+	t.Run("mid-turn", func(t *testing.T) {
+		r := start(t, nil)
+		r.waitFor("the handshake", func(s State) bool { return len(s.Init) > 0 })
+		if reply := r.ask(Request{Op: OpSend, Text: "slow"}); !reply.OK {
+			t.Fatalf("send: %+v", reply)
+		}
+		r.waitFor("busy", func(s State) bool { return s.Busy })
+		reply := r.ask(Request{Op: OpClose})
+		if !reply.OK || reply.WasBusy == nil || !*reply.WasBusy {
+			t.Fatalf("close mid-turn = %+v, want WasBusy=true", reply)
+		}
+		waitExit(t, r)
+	})
+
+	t.Run("idle", func(t *testing.T) {
+		r := start(t, nil)
+		r.waitFor("the handshake", func(s State) bool { return len(s.Init) > 0 })
+		reply := r.ask(Request{Op: OpClose})
+		if !reply.OK || reply.WasBusy == nil || *reply.WasBusy {
+			t.Fatalf("close idle = %+v, want WasBusy=false", reply)
+		}
+		waitExit(t, r)
+	})
+
+	t.Run("waiting for question", func(t *testing.T) {
+		r := start(t, nil)
+		r.waitFor("the handshake", func(s State) bool { return len(s.Init) > 0 })
+		if reply := r.ask(Request{Op: OpSend, Text: "slow"}); !reply.OK {
+			t.Fatalf("send slow: %+v", reply)
+		}
+		if reply := r.ask(Request{Op: OpSend, Text: "ask"}); !reply.OK {
+			t.Fatalf("send ask: %+v", reply)
+		}
+		r.waitFor("pending", func(s State) bool { return s.Busy && len(s.Pending) == 1 })
+		reply := r.ask(Request{Op: OpClose})
+		if !reply.OK || reply.WasBusy == nil || *reply.WasBusy {
+			t.Fatalf("close waiting = %+v, want WasBusy=false", reply)
+		}
+		waitExit(t, r)
+	})
+}

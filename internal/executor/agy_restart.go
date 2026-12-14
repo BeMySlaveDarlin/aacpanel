@@ -124,11 +124,27 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 			err = errors.Join(err, handoff(context.WithoutCancel(ctx), started))
 		}
 	}()
-	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpClose}); err != nil {
+	var activeStep string
+	var lostWork []string
+	if req.Resume != "" && req.Text == "" {
+		activeStep = activeChecklistStep(agyPlace(sum), sum.Name)
+		lostWork = agyWorkNames(sum.SessionID, sum.PID)
+	}
+	closeRep, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpClose})
+	if err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
 	}
 	if err := e.waitAgyGone(ctx, sum.Holder, sum.PID); err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
+	}
+	if req.Resume != "" && req.Text == "" {
+		wasBusy := st.Busy && st.Ask == nil && len(st.Pending) == 0
+		if closeRep.WasBusy != nil {
+			wasBusy = *closeRep.WasBusy
+		}
+		if wasBusy {
+			intent = restartContinuation(activeStep, lostWork)
+		}
 	}
 
 	bin, err := launcherPath()

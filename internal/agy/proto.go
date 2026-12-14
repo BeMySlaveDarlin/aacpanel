@@ -226,6 +226,7 @@ type Reply struct {
 	SessionID string `json:"sessionId,omitempty"`
 	Queued    bool   `json:"queued,omitempty"`
 	Steered   bool   `json:"steered,omitempty"`
+	WasBusy   *bool  `json:"wasBusy,omitempty"`
 }
 
 // Context is how full the conversation's context window is, from usage_update.

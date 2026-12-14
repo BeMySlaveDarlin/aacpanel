@@ -293,7 +293,13 @@ block finalization; the installer removes that entry and offers no cap hook.
 **A restart can be prepared at the person's request.** The restart sheet offers
 an empty conversation with no opening message, a restart that resumes the same
 conversation, and the readiness cycle above. A clean restart suppresses the
-session's saved message as well as the map's. A requested preparation is kept
+session's saved message as well as the map's. On a same-conversation stream
+restart (`resume`) with no explicit message, `OpClose` reports whether a turn was
+running and not waiting on a request; if a turn was interrupted (and `Said` holds),
+the executor passes a `<panel-message from="session restart">` continuation naming
+the interruption time, active checklist step and lost tasks or panel shell commands
+to the replacement without double-wrapping or saving it in `Launched`, while idle,
+waiting and fresh restarts keep their own opening messages. A requested preparation is kept
 with `manual` in `session_restarts`; it needs a live Claude session in a mapped
 project, but no context threshold or enabled automatic restart. It waits for
 the same idle and readiness conditions, tells the session the person requested
@@ -1529,7 +1535,10 @@ A reload (`resume`) archives, unarchives and resumes the same thread. Archive
 unloads it even while subscribed, ending the running turn and background
 terminals; no daemon process is restarted. The held launch overrides and
 current settings are restored, and the directory, parent, report recipient
-and thread ID stay. Without an intent no new turn starts. A thread not yet
+and thread ID stay. Without an explicit intent, a thread whose reload interrupted an
+`inProgress` turn that was not waiting on approval or user input receives a
+`<panel-message from="session restart">` continuation naming the interruption time
+and active checklist step; an idle or waiting reload starts no turn. A thread not yet
 written to disk cannot be reloaded.
 
 The old thread stays open until the replacement starts and accepts its first
@@ -2243,7 +2252,13 @@ children's opening records through `PassOwners`, update visual parents via
 opener through `keepAgyOwner`. MCP reconnect (`session.mcp` with `reconnect`)
 requires an idle session and reloads the holder via `session/resume` keeping
 conversation id, model, effort and mode; per-server enable/disable is refused
-because `agy` reads its servers from `mcp_config.json`. Undelivered queued human
+because `agy` reads its servers from `mcp_config.json`. On any same-conversation
+restart or reload (`resume`) with no explicit message, `OpClose` reports whether a
+turn was running and not waiting on a question or permission; if interrupted mid-turn,
+the executor passes a `<panel-message from="session restart">` continuation naming the
+interruption time, active checklist step and lost background tasks and subagents from
+the collector without saving it in `Launched`, while idle, waiting and fresh restarts
+keep their own opening behavior. Undelivered queued human
 messages (with inline images) and peer letters are persisted in a private `0600`
 file under `<stateDir>/agy-pending/<sid>.json` (never in `Summary` or
 `agy-outbox`) and removed from it before each `session/prompt` call. A
@@ -3004,10 +3019,11 @@ restart must never look like a host reboot.
 
 The service keeps each complete census in `session_living`, separately for
 each host boot: the conversation, its name, project and contour, directory,
-transport, agent, parent conversation, outside flag, pause alarm and last-seen
-time. A census marks absent conversations no longer live, so a deliberate close
-or restart does not come back. Failed, partial and stale censuses replace
-nothing. The metric archive is not used to infer this set.
+transport, agent, parent conversation, outside flag, activity (`busy`, `waiting`,
+active checklist step, background work names and nullable `shutdown_saved`), pause
+alarm and last-seen time. A census marks absent conversations no longer live, so a
+deliberate close or restart does not come back. Failed, partial and stale
+censuses replace nothing. The metric archive is not used to infer this set.
 
 Recovery claims the new boot in `session_boots` and records its revival list
 in `session_revivals` in the same transaction, before any action. The first
@@ -3075,6 +3091,15 @@ still showed its process: only the panel's deadline timer or an explicit wake-up
 selects it. A saved process alarm without a panel record is restored through
 `project.pause`, becoming a service pause for Claude; an expired one receives
 Continue. The ordinary pause action and journal cover these deliveries.
+
+Once `session.resume` confirms a conversation is live and pause restoration does
+not handle it, reboot recovery sends a `<panel-message from="reboot recovery">`
+continuation through `session.send` and the ordinary journal when the last census
+recorded `busy`, non-empty `work`, or a `shutdown_saved` state, naming the
+interruption time (`seen_at`), cause, active checklist step and lost background
+commands, agents or terminals. Quiet conversations and conversations marked `waiting`
+on an ask or permission receive no message. Launchers pass `<panel-message>`
+envelopes through verbatim without double-wrapping or keeping them in `Launched`.
 
 
 One push reports the revived count and the conversations left behind after

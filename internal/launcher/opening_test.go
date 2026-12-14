@@ -126,3 +126,56 @@ func TestTmuxKeepsThePanelOpeningMessageInOneArgument(t *testing.T) {
 		t.Fatalf("claude received %q, want the intact multiline panel prompt", got)
 	}
 }
+
+func TestOpeningPanelMessageIsNotDoubleWrappedAndStrippedFromLaunched(t *testing.T) {
+	panelMsg := action.ContinuationMessage(action.Interruption{
+		Cause: action.InterruptRestart,
+		Busy:  true,
+	})
+	if got := openingMessage(sessionintent.Restart, panelMsg); got != panelMsg {
+		t.Fatalf("openingMessage wrapped panel message a second time:\ngot:  %q\nwant: %q", got, panelMsg)
+	}
+	if strings.Count(panelMsg, "<panel-message") != 1 {
+		t.Fatalf("unexpected envelope count in %q", panelMsg)
+	}
+
+	shortRuntime(t)
+	proc := fakeProc(t)
+	specPath := fakeHolder(t, "sleep 1")
+	machineClaude(t)
+	playHolder(t, proc, specPath)
+
+	raw, err := json.Marshal(map[string]string{
+		"transport": TransportStream,
+		"intent":    panelMsg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(context.Background(), Spec{
+		Dir:       t.TempDir(),
+		Session:   "demo",
+		IntentKey: sessionintent.Restart,
+		Launch:    raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var spec stream.Spec
+	if err := json.Unmarshal(readFile(t, specPath), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Intent != panelMsg {
+		t.Errorf("holder received %q, want verbatim %q", spec.Intent, panelMsg)
+	}
+	var kept Spec
+	if err := json.Unmarshal(spec.Launched, &kept); err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(kept.Launch, &obj); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := obj[keyIntent]; ok {
+		t.Errorf("Launched kept transient panel continuation intent: %s", kept.Launch)
+	}
+}

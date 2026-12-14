@@ -49,6 +49,32 @@ class WorkOfASession(unittest.TestCase):
         got = live.work_of({"tasks": [{"done": True}], "agents": [{"status": "reported"}]})
         self.assertEqual(got, {"tasks": 0, "agents": 0})
 
+    def test_work_names_collect_live_items_and_ignore_wakes_and_done_work(self):
+        got = live.work_of(
+            {
+                "tasks": [
+                    {"kind": "wake", "text": "sleep wake"},
+                    {"kind": "cron", "text": "nightly cron"},
+                    {"kind": "bash", "text": "npm run dev", "done": True},
+                    {"kind": "bash", "text": "make check"},
+                    {"kind": "monitor", "text": "CI watcher"},
+                ],
+                "agents": [
+                    {"name": "done-agent", "status": "reported"},
+                    {"name": "Researcher", "status": "active"},
+                ],
+                "workflows": [
+                    {"name": "old-flow", "status": "completed"},
+                    {"name": "audit-flow", "status": "running"},
+                ],
+            },
+            {"observers": 1, "alarms": 1, "observerNames": ["deploy-log"]},
+        )
+        self.assertEqual(
+            got.get("names"),
+            ["make check", "CI watcher", "Researcher", "audit-flow", "deploy-log"],
+        )
+
 
 class CallOfASession(unittest.TestCase):
     """A call waits on the board for the panel, which takes it from the chat socket.

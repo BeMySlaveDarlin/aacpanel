@@ -186,9 +186,21 @@ func (e *Executor) sessionRestart(ctx context.Context, req action.Request) (deta
 	}
 	var from string
 	var tmux bool
+	var (
+		wasBusy    bool
+		activeStep string
+		lostWork   []string
+	)
 	if s, err := findOneLiveSession(target); err == nil {
 		from = s.SessionID
 		tmux = !onStream(s)
+		if !tmux && resume != "" && req.Text == "" && !req.Clean {
+			if st, stErr := streamState(ctx, s); stErr == nil && st.Busy && len(st.Pending) == 0 {
+				wasBusy = true
+				activeStep = activeChecklistStep(placeOf(s), s.Name)
+				lostWork = streamWorkNames(st)
+			}
+		}
 	}
 	owner := openerOf(p.Agent)
 	var handoff func(context.Context, bool) error
@@ -211,6 +223,12 @@ func (e *Executor) sessionRestart(ctx context.Context, req action.Request) (deta
 	closed, err := e.closeAgent(ctx, p)
 	if err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
+	}
+	if wasBusy {
+		home.IntentKey = ""
+		if home.Launch, err = goingOnLaunch(home.Launch, restartContinuation(activeStep, lostWork)); err != nil {
+			return "", nil, fmt.Errorf("%s; the continuation message was not prepared: %w", closed, err)
+		}
 	}
 
 	rep, err := e.runLauncher(ctx, home, resume)
@@ -261,13 +279,24 @@ func (e *Executor) restartFromMap(ctx context.Context, target string, p agentPro
 		from = s.SessionID
 	}
 	var closed, afresh string
+	var (
+		preBusy    bool
+		activeStep string
+		lostWork   []string
+	)
 	// A conversation on the stream nobody has said a word in has no
 	// transcript to go on with: the session starts anew rather than close and
 	// bring nothing up.
 	if held && resume != "" {
-		if st, err := streamState(ctx, s); err == nil && !st.Said {
-			resume, afresh = "", "; nothing had been said in the conversation, so it started anew"
-			intent = ""
+		if st, stErr := streamState(ctx, s); stErr == nil {
+			if !st.Said {
+				resume, afresh = "", "; nothing had been said in the conversation, so it started anew"
+				intent = ""
+			} else if intent == "" && !clean {
+				preBusy = st.Busy && len(st.Pending) == 0
+				activeStep = activeChecklistStep(placeOf(s), s.Name)
+				lostWork = streamWorkNames(st)
+			}
 		}
 	}
 	next.IntentKey = restartIntentKey(intent)
@@ -295,13 +324,24 @@ func (e *Executor) restartFromMap(ctx context.Context, target string, p agentPro
 			err = errors.Join(err, handoff(context.WithoutCancel(ctx), started))
 		}
 	}()
+	var closeWasBusy *bool
 	if held && !anyway {
-		closed, err = e.closeGently(ctx, s, p, true)
+		closed, closeWasBusy, err = e.closeGentlyBusy(ctx, s, p, true)
 	} else {
 		closed, err = e.closeAgent(ctx, p)
 	}
 	if err != nil {
 		return "", nil, fmt.Errorf("the restart stopped at closing, nothing was started: %w", err)
+	}
+	wasBusy := preBusy
+	if closeWasBusy != nil {
+		wasBusy = *closeWasBusy
+	}
+	if resume != "" && intent == "" && !clean && wasBusy {
+		next.IntentKey = ""
+		if next.Launch, err = goingOnLaunch(next.Launch, restartContinuation(activeStep, lostWork)); err != nil {
+			return "", nil, fmt.Errorf("%s; the continuation message was not prepared: %w", closed, err)
+		}
 	}
 	rep, err := e.runLauncher(ctx, next, resume)
 	if err != nil {

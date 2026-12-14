@@ -223,6 +223,7 @@ def held_by_conversation():
         if "done" not in view:
             counts = out.setdefault(owner, {})
             counts["observers"] = counts.get("observers", 0) + 1
+            counts.setdefault("observerNames", []).append(view["name"])
     for owner, view in _all_alarms():
         counts = out.setdefault(owner, {})
         counts["alarms"] = counts.get("alarms", 0) + 1

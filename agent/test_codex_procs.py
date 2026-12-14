@@ -345,7 +345,7 @@ class Agents(Procs):
         self.addCleanup(agent.SESSION_STATE.forget, set())
         rows = live.sessions()["sessions"]
         self.assertEqual([r["session"] for r in rows], ["lab"], "a run of a live session is no session of its own")
-        self.assertEqual(rows[0].get("work"), {"tasks": 0, "agents": 1})
+        self.assertEqual(rows[0].get("work"), {"tasks": 0, "agents": 1, "names": ["reviewer"]})
         self.assertNotIn("codexRuns", rows[0], "what the reader of the state takes off stays out of the snapshot")
 
     def test_the_state_of_the_feed_has_the_run_among_its_agents(self):
@@ -458,7 +458,7 @@ class McpServer(Procs):
         self.addCleanup(agent.SESSION_STATE.forget, set())
         snapshot = live.sessions()
         self.assertEqual([r["session"] for r in snapshot["sessions"]], ["lab"])
-        self.assertEqual(snapshot["sessions"][0].get("work"), {"tasks": 0, "agents": 1})
+        self.assertEqual(snapshot["sessions"][0].get("work"), {"tasks": 0, "agents": 1, "names": ["codex mcp-server"]})
 
     def test_the_state_of_the_feed_has_the_threads_among_its_agents(self):
         reply = chat.answer({"session": SESSION, "limit": 10, "state": True})

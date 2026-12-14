@@ -1190,11 +1190,11 @@ class SecondAgents(Runtime):
         self.follow(busy=False)
         row = ctx.codex_sessions()[0]
         self.assertEqual((row["status"], row.get("turnOver"), row.get("work")),
-                         ("busy", True, {"tasks": 0, "agents": 1}))
+                         ("busy", True, {"tasks": 0, "agents": 1, "names": ["tests"]}))
         self.follow(busy=True)
         row = ctx.codex_sessions()[0]
         self.assertEqual((row["status"], row.get("turnOver"), row.get("work")),
-                         ("busy", None, {"tasks": 0, "agents": 1}), "a turn of its own is no turn over")
+                         ("busy", None, {"tasks": 0, "agents": 1, "names": ["tests"]}), "a turn of its own is no turn over")
         self.follow(busy=False, waiting=["AskUserQuestion"])
         self.assertEqual(ctx.codex_sessions()[0]["status"], "waiting", "a person waited for comes first")
         self.finish_tests()

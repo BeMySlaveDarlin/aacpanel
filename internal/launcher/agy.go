@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/agy"
 	"aacpanel/internal/hook"
 	"aacpanel/internal/hostcfg"
@@ -407,6 +408,9 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 	savedAgy.Fork = false
 	savedAgy.SwitchedFrom = ""
 	savedAgy.PendingFrom = ""
+	if action.IsPanelMessage(savedAgy.Intent) {
+		savedAgy.Intent = ""
+	}
 	launched, err := json.Marshal(Spec{
 		Dir:       spec.Dir,
 		Session:   name,

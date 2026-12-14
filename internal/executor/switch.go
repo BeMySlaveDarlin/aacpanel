@@ -209,13 +209,22 @@ func shownElsewhere(ctx context.Context, s liveSession) error {
 // session is young. A signal is kept for a session in tmux, and for a stream
 // session that did not end on its own.
 func (e *Executor) closeGently(ctx context.Context, s liveSession, proc agentProc, held bool) (string, error) {
+	detail, _, err := e.closeGentlyBusy(ctx, s, proc, held)
+	return detail, err
+}
+
+func (e *Executor) closeGentlyBusy(ctx context.Context, s liveSession, proc agentProc, held bool) (string, *bool, error) {
+	var wasBusy *bool
 	if held {
-		if _, err := streamAsk(ctx, s, stream.Request{Op: stream.OpClose}); err == nil &&
-			e.waitGone(ctx, proc.Agent, e.softWait()) {
-			return fmt.Sprintf("session %s closed gracefully, the transcript is complete", proc.Session), nil
+		if rep, err := streamAsk(ctx, s, stream.Request{Op: stream.OpClose}); err == nil {
+			wasBusy = rep.WasBusy
+			if e.waitGone(ctx, proc.Agent, e.softWait()) {
+				return fmt.Sprintf("session %s closed gracefully, the transcript is complete", proc.Session), wasBusy, nil
+			}
 		}
 	}
-	return e.closeAgent(ctx, proc)
+	detail, err := e.closeAgent(ctx, proc)
+	return detail, wasBusy, err
 }
 
 // leavingStream says what a session on the stream takes to tmux, or

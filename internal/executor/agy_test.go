@@ -50,6 +50,7 @@ type fakeAgyHolder struct {
 	reqs      []agy.Request
 	steer     bool
 	onClose   func(agy.Request)
+	wasBusy   *bool
 	resetSID  string
 	resetWarn string
 }
@@ -292,6 +293,7 @@ func (f *fakeAgyHolder) handle(req agy.Request) agy.Reply {
 		return agy.Reply{OK: true}
 	case agy.OpClose:
 		cb := f.onClose
+		wasBusy := f.wasBusy
 		f.mu.Unlock()
 		if cb != nil {
 			cb(req)
@@ -300,7 +302,7 @@ func (f *fakeAgyHolder) handle(req agy.Request) agy.Reply {
 			_ = os.RemoveAll(filepath.Join(f.proc, strconv.Itoa(f.child)))
 			_ = os.Remove(stream.StatePath(f.sid))
 		}
-		return agy.Reply{OK: true}
+		return agy.Reply{OK: true, WasBusy: wasBusy}
 	}
 	f.mu.Unlock()
 	return agy.Reply{Error: "unknown op"}
@@ -1165,4 +1167,174 @@ printf '{"session":"gem","dir":%q,"agent":4300,"transport":"stream","conversatio
 	if _, err := os.Stat(agy.PendingPath(testAgySID5)); !os.IsNotExist(err) {
 		t.Fatalf("kill left pending file behind: %v", err)
 	}
+}
+
+func TestAgyResumeRestartContinuation(t *testing.T) {
+	newRestartEnv := func(t *testing.T, f *fakeAgyHolder) string {
+		t.Helper()
+		t.Setenv(hostcfg.ProjectRootsEnv, f.cwd)
+		t.Setenv(registry.AgentsEnv, "claude,codex,agy")
+		specFile := filepath.Join(t.TempDir(), "restart-spec.json")
+		fakeRun := filepath.Join(t.TempDir(), "systemd-run")
+		script := fmt.Sprintf("#!/bin/sh\ncat > %q\nprintf '{\"session\":\"gem\",\"dir\":%q,\"agent\":4300,\"transport\":\"stream\",\"conversation\":%q}\\n'\n",
+			specFile, f.cwd, testAgySID)
+		if err := os.WriteFile(fakeRun, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(systemdRunEnv, fakeRun)
+		fakeAgyBin := filepath.Join(t.TempDir(), "agy")
+		if err := os.WriteFile(fakeAgyBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("AACP_AGY", fakeAgyBin)
+		return specFile
+	}
+
+	t.Run("mid-turn with step and work", func(t *testing.T) {
+		f := startFakeAgyHolder(t, testAgySID, "gem")
+		specFile := newRestartEnv(t, f)
+		seenDir, err := os.MkdirTemp("/tmp", "agyseen")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(seenDir) })
+		t.Setenv(seenDirEnv, seenDir)
+		seenLn, err := net.Listen("unix", filepath.Join(seenDir, seenSocketName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = seenLn.Close() })
+		seen := &fakeSeen{
+			found:     true,
+			end:       4210,
+			agyTasks:  []string{"build app"},
+			agyAgents: []string{"researcher"},
+		}
+		go seen.serve(seenLn)
+
+		wasBusy := true
+		f.mu.Lock()
+		f.state.Busy = true
+		f.wasBusy = &wasBusy
+		f.mu.Unlock()
+
+		if _, err := checklist.Keep(checklist.Dir(), mcp.Binding{
+			Place:     mcp.Place{ConfigDir: f.home, Dir: f.cwd},
+			Name:      "gem",
+			SessionID: testAgySID,
+			PID:       f.child,
+			Agy:       true,
+		}, []checklist.Item{{Text: "verify diff", Status: checklist.Active}}, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		e := New(nil, "")
+		if _, _, err := e.Restart(t.Context(), action.Request{
+			ID: "rs-busy", Kind: action.SessionRestart, Target: "gem",
+			Agent: action.ResumeAgy, Conversation: testAgySID, Resume: testAgySID,
+		}); err != nil {
+			t.Fatalf("Restart failed: %v", err)
+		}
+		rawSpec, err := os.ReadFile(specFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var nextSpec launcher.Spec
+		if err := json.Unmarshal(rawSpec, &nextSpec); err != nil {
+			t.Fatal(err)
+		}
+		if nextSpec.Resume != testAgySID || nextSpec.Agy == nil {
+			t.Fatalf("unexpected spec: %+v", nextSpec)
+		}
+		for _, want := range []string{
+			`<panel-message from="session restart">`,
+			"interrupted mid-turn by a panel restart",
+			"Active checklist step: verify diff.",
+			"build app, researcher",
+			"those processes are gone and their results are lost.",
+		} {
+			if !strings.Contains(nextSpec.Agy.Intent, want) {
+				t.Errorf("continuation missing %q:\n%s", want, nextSpec.Agy.Intent)
+			}
+		}
+	})
+
+	t.Run("idle", func(t *testing.T) {
+		f := startFakeAgyHolder(t, testAgySID, "gem")
+		specFile := newRestartEnv(t, f)
+		wasBusy := false
+		f.mu.Lock()
+		f.state.Busy = false
+		f.wasBusy = &wasBusy
+		f.mu.Unlock()
+
+		e := New(nil, "")
+		if _, _, err := e.Restart(t.Context(), action.Request{
+			ID: "rs-idle", Kind: action.SessionRestart, Target: "gem",
+			Agent: action.ResumeAgy, Conversation: testAgySID, Resume: testAgySID,
+		}); err != nil {
+			t.Fatalf("Restart failed: %v", err)
+		}
+		rawSpec, _ := os.ReadFile(specFile)
+		var nextSpec launcher.Spec
+		_ = json.Unmarshal(rawSpec, &nextSpec)
+		if nextSpec.Agy == nil || nextSpec.Agy.Intent != "" {
+			t.Fatalf("idle resume restart sent unexpected intent: %+v", nextSpec.Agy)
+		}
+	})
+
+	t.Run("waiting", func(t *testing.T) {
+		f := startFakeAgyHolder(t, testAgySID, "gem")
+		specFile := newRestartEnv(t, f)
+		f.mu.Lock()
+		f.state.Busy = true
+		f.state.Ask = &agy.Ask{
+			SessionID: testAgySID,
+			ToolUseID: "t1",
+			Questions: []agy.AskQuestion{{ID: "q1", Header: "Confirm", Text: "Proceed?"}},
+		}
+		f.mu.Unlock()
+
+		e := New(nil, "")
+		if _, _, err := e.Restart(t.Context(), action.Request{
+			ID: "rs-wait", Kind: action.SessionRestart, Target: "gem",
+			Agent: action.ResumeAgy, Conversation: testAgySID, Resume: testAgySID,
+		}); err != nil {
+			t.Fatalf("Restart failed: %v", err)
+		}
+		rawSpec, _ := os.ReadFile(specFile)
+		var nextSpec launcher.Spec
+		_ = json.Unmarshal(rawSpec, &nextSpec)
+		if nextSpec.Agy == nil || nextSpec.Agy.Intent != "" {
+			t.Fatalf("waiting resume restart sent unexpected intent: %+v", nextSpec.Agy)
+		}
+	})
+
+	t.Run("fresh restart while busy", func(t *testing.T) {
+		f := startFakeAgyHolder(t, testAgySID, "gem")
+		specFile := newRestartEnv(t, f)
+		wasBusy := true
+		f.mu.Lock()
+		f.state.Busy = true
+		f.wasBusy = &wasBusy
+		f.mu.Unlock()
+
+		e := New(nil, "")
+		if _, _, err := e.Restart(t.Context(), action.Request{
+			ID: "rs-fresh", Kind: action.SessionRestart, Target: "gem",
+			Agent: action.ResumeAgy, Conversation: testAgySID,
+			Project: &action.Project{
+				Path:   f.cwd,
+				Launch: json.RawMessage(`{"agent":"agy","intent":"start fresh"}`),
+			},
+		}); err != nil {
+			t.Fatalf("Restart failed: %v", err)
+		}
+		rawSpec, _ := os.ReadFile(specFile)
+		var nextSpec launcher.Spec
+		_ = json.Unmarshal(rawSpec, &nextSpec)
+		if nextSpec.Agy == nil || nextSpec.Agy.Intent != "start fresh" || action.IsPanelMessage(nextSpec.Agy.Intent) {
+			t.Fatalf("fresh restart got unexpected intent: %+v", nextSpec.Agy)
+		}
+	})
 }

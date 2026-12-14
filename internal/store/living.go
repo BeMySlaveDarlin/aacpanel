@@ -19,6 +19,11 @@ type LivingSession struct {
 	OpenedBy                                           string
 	Outside                                            bool
 	Pause                                              json.RawMessage
+	Busy                                               bool
+	Waiting                                            bool
+	ActiveStep                                         string
+	Work                                               []string
+	ShutdownSaved                                      *bool
 	BootID                                             string
 	SeenAt                                             time.Time
 }
@@ -56,13 +61,20 @@ func (s *Store) KeepLiving(ctx context.Context, host int, boot string, at time.T
 		if row.Conversation == "" {
 			continue
 		}
+		work := row.Work
+		if work == nil {
+			work = []string{}
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO session_living
 			(host_id,boot_id,conversation,session,project_id,project,contour,config_dir,cwd,transport,agent,
-			parent,parent_conversation,outside,pause,seen_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			parent,parent_conversation,outside,pause,busy,waiting,active_step,work,shutdown_saved,seen_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
 			ON CONFLICT (host_id,boot_id,conversation) DO UPDATE SET session=$4,project_id=$5,project=$6,contour=$7,
-			config_dir=$8,cwd=$9,transport=$10,agent=$11,parent=$12,parent_conversation=$13,outside=$14,pause=$15,seen_at=$16,live=true`,
+			config_dir=$8,cwd=$9,transport=$10,agent=$11,parent=$12,parent_conversation=$13,outside=$14,pause=$15,
+			busy=$16,waiting=$17,active_step=$18,work=$19,shutdown_saved=$20,seen_at=$21,live=true`,
 			host, boot, row.Conversation, row.Session, row.ProjectID, row.Project, row.Contour, row.ConfigDir, row.CWD,
-			row.Transport, row.Agent, row.Parent, row.ParentConversation, row.Outside, row.Pause, at)
+			row.Transport, row.Agent, row.Parent, row.ParentConversation, row.Outside, row.Pause,
+			row.Busy, row.Waiting, row.ActiveStep, work, row.ShutdownSaved, at)
 		if err != nil {
 			return err
 		}
@@ -71,12 +83,13 @@ func (s *Store) KeepLiving(ctx context.Context, host int, boot string, at time.T
 }
 
 const livingColumns = `conversation,session,project_id,project,contour,config_dir,cwd,transport,agent,
-	parent,parent_conversation,outside,pause,boot_id,seen_at`
+	parent,parent_conversation,outside,pause,busy,waiting,active_step,work,shutdown_saved,boot_id,seen_at`
 
 func scanLiving(row pgx.CollectableRow) (LivingSession, error) {
 	var s LivingSession
 	err := row.Scan(&s.Conversation, &s.Session, &s.ProjectID, &s.Project, &s.Contour, &s.ConfigDir, &s.CWD, &s.Transport,
-		&s.Agent, &s.Parent, &s.ParentConversation, &s.Outside, &s.Pause, &s.BootID, &s.SeenAt)
+		&s.Agent, &s.Parent, &s.ParentConversation, &s.Outside, &s.Pause,
+		&s.Busy, &s.Waiting, &s.ActiveStep, &s.Work, &s.ShutdownSaved, &s.BootID, &s.SeenAt)
 	return s, err
 }
 

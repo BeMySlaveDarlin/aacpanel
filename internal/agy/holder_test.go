@@ -3541,3 +3541,42 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 		<-rig2.done
 	})
 }
+
+func TestOpCloseReportsWasBusy(t *testing.T) {
+	t.Run("mid-turn", func(t *testing.T) {
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_RELEASE_FILE="+releaseFile)
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("OpSend = %+v, err=%v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy })
+		rep, err := Do(context.Background(), rig.sid, Request{Op: OpClose})
+		if err != nil || !rep.OK || rep.WasBusy == nil || !*rep.WasBusy {
+			t.Fatalf("OpClose mid-turn = %+v (err=%v), want WasBusy=true", rep, err)
+		}
+		<-rig.done
+	})
+
+	t.Run("idle", func(t *testing.T) {
+		rig := startFakeHolder(t, nil)
+		rep, err := Do(context.Background(), rig.sid, Request{Op: OpClose})
+		if err != nil || !rep.OK || rep.WasBusy == nil || *rep.WasBusy {
+			t.Fatalf("OpClose idle = %+v (err=%v), want WasBusy=false", rep, err)
+		}
+		<-rig.done
+	})
+
+	t.Run("waiting for permission", func(t *testing.T) {
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_RELEASE_FILE="+releaseFile)
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "perm_self_clear_slow"}); err != nil || !rep.OK {
+			t.Fatalf("OpSend = %+v, err=%v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy && len(s.Pending) == 1 })
+		rep, err := Do(context.Background(), rig.sid, Request{Op: OpClose})
+		if err != nil || !rep.OK || rep.WasBusy == nil || *rep.WasBusy {
+			t.Fatalf("OpClose waiting = %+v (err=%v), want WasBusy=false", rep, err)
+		}
+		<-rig.done
+	})
+}

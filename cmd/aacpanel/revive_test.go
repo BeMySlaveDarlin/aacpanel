@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -776,6 +777,7 @@ func TestRunRevivalDelayAndAtOncePG(t *testing.T) {
 		}
 
 		lead := s.row(1)
+		lead.Busy = true
 		kid := s.row(2)
 		kid.Parent = lead.Session
 		kid.ParentConversation = lead.Conversation
@@ -808,6 +810,17 @@ func TestRunRevivalDelayAndAtOncePG(t *testing.T) {
 		mu.Unlock()
 		if len(phase1) != 1 || phase1[0].Conversation != lead.Conversation {
 			t.Fatalf("phase 1 started = %+v, want only %s", phase1, lead.Conversation)
+		}
+		mu.Lock()
+		leadSends := 0
+		for _, req := range s.requests {
+			if req.Kind == action.SessionSend && req.Target == lead.Session && action.IsPanelMessage(req.Text) {
+				leadSends++
+			}
+		}
+		mu.Unlock()
+		if leadSends != 1 {
+			t.Fatalf("a root revived at once mid-turn got %d continuation messages before the threshold, want 1", leadSends)
 		}
 		attempts := attemptedMap(t, s.srv, hostID, "boot-phases")
 		if !attempts[lead.Conversation] || attempts[kid.Conversation] || attempts[worker.Conversation] {
@@ -971,4 +984,186 @@ func TestRunRevivalDelayAndAtOncePG(t *testing.T) {
 			t.Fatal("revival_finished_at is NULL after delay=0 recovery")
 		}
 	})
+}
+
+func TestLivingCensusCapturesActivityStepAndWorkPG(t *testing.T) {
+	s := newReviveScene(t)
+	busyRow, bgRow, waitRow, permRow, quietRow := s.row(1), s.row(2), s.row(3), s.row(4), s.row(5)
+	bgRow.Agent = "codex"
+	s.snap.Sessions = []livingRow{
+		{
+			LiveSession: host.LiveSession{Name: busyRow.Session, SessionID: busyRow.Conversation, CWD: s.dir, Transport: "stream"},
+			Status:      "busy",
+			Checklist: &livingChecklist{Items: []struct {
+				Text   string `json:"text"`
+				Status string `json:"status"`
+			}{
+				{Text: "check logs", Status: "done"},
+				{Text: "  deploy staging ", Status: "active"},
+			}},
+			Work: json.RawMessage(`{"tasks":1,"agents":1,"names":["build server","reviewer-agent"]}`),
+		},
+		{
+			LiveSession: host.LiveSession{Name: bgRow.Session, SessionID: bgRow.Conversation, CWD: s.dir, Agent: "codex"},
+			Profile:     "work",
+			Status:      "busy",
+			TurnOver:    true,
+			Work:        json.RawMessage(`{"tasks":1,"agents":0,"observers":1,"names":["watch CI"]}`),
+			Processes:   2,
+		},
+		{
+			LiveSession: host.LiveSession{Name: waitRow.Session, SessionID: waitRow.Conversation, CWD: s.dir, Transport: "stream"},
+			Status:      "waiting",
+			Ask:         json.RawMessage(`{"text":"Which env?"}`),
+		},
+		{
+			LiveSession: host.LiveSession{Name: permRow.Session, SessionID: permRow.Conversation, CWD: s.dir, Transport: "stream"},
+			Status:      "busy",
+			Permission:  json.RawMessage(`{"tool":"Bash"}`),
+		},
+		{
+			LiveSession: host.LiveSession{Name: quietRow.Session, SessionID: quietRow.Conversation, CWD: s.dir, Transport: "stream"},
+			Status:      "idle",
+			Work:        json.RawMessage(`{"tasks":1,"wakes":1,"alarms":1}`),
+		},
+	}
+	s.publish()
+	if err := s.srv.keepLiving(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	hostID, err := s.srv.db.HostID(t.Context(), s.srv.hostName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustLiving := func(conv string) *store.LivingSession {
+		t.Helper()
+		got, err := s.srv.db.LivingConversation(t.Context(), hostID, conv)
+		if err != nil || got == nil {
+			t.Fatalf("LivingConversation(%s) = %+v, %v", conv, got, err)
+		}
+		return got
+	}
+	gotBusy := mustLiving(busyRow.Conversation)
+	if !gotBusy.Busy || gotBusy.Waiting || gotBusy.ActiveStep != "deploy staging" ||
+		!slices.Equal(gotBusy.Work, []string{"build server", "reviewer-agent"}) {
+		t.Fatalf("busy row saved %+v", gotBusy)
+	}
+	gotBG := mustLiving(bgRow.Conversation)
+	if gotBG.Busy || gotBG.Waiting || gotBG.ActiveStep != "" ||
+		!slices.Equal(gotBG.Work, []string{"watch CI", "2 background terminals"}) {
+		t.Fatalf("turnOver bg row saved %+v", gotBG)
+	}
+	gotWait := mustLiving(waitRow.Conversation)
+	if !gotWait.Waiting || gotWait.Busy {
+		t.Fatalf("waiting ask row saved %+v", gotWait)
+	}
+	gotPerm := mustLiving(permRow.Conversation)
+	if !gotPerm.Waiting || gotPerm.Busy {
+		t.Fatalf("waiting permission row saved %+v", gotPerm)
+	}
+	gotQuiet := mustLiving(quietRow.Conversation)
+	if gotQuiet.Busy || gotQuiet.Waiting || len(gotQuiet.Work) != 0 {
+		t.Fatalf("quiet wake-only row saved %+v", gotQuiet)
+	}
+}
+
+func TestRecoveryContinuesInterruptedAndSkipsQuietAndWaitingPG(t *testing.T) {
+	s := newReviveScene(t)
+	seenAt := time.Date(2026, 5, 1, 14, 35, 0, 0, time.Local)
+	stamp := seenAt.Local().Format("15:04 (UTC-07:00)")
+	tTrue, tFalse := true, false
+
+	midTurn := s.row(1)
+	midTurn.Busy = true
+	midTurn.ActiveStep = "ship release"
+	midTurn.Work = []string{"make check"}
+	midTurn.SeenAt = seenAt
+
+	bgOnly := s.row(2)
+	bgOnly.Work = []string{"ci watcher"}
+	bgOnly.SeenAt = seenAt
+
+	quiet := s.row(3)
+
+	waiting := s.row(4)
+	waiting.Busy = true
+	waiting.Waiting = true
+	waiting.Work = []string{"bg"}
+
+	paused := s.row(5)
+	paused.Busy = true
+	paused.Pause, _ = json.Marshal(pauseAlarm{
+		ID:   "old-alarm",
+		Name: action.PauseNoEndAlarm,
+		Next: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+	})
+
+	saved := s.row(6)
+	saved.ShutdownSaved = &tTrue
+	saved.SeenAt = seenAt
+
+	unsaved := s.row(7)
+	unsaved.Busy = true
+	unsaved.ShutdownSaved = &tFalse
+	unsaved.SeenAt = seenAt
+
+	rows := []store.LivingSession{midTurn, bgOnly, quiet, waiting, paused, saved, unsaved}
+	s.remember(rows)
+
+	total, raised, failed := s.r.recover(t.Context(), rows)
+	s.drain()
+	if total != 7 || raised != 7 || len(failed) != 0 {
+		t.Fatalf("recovery counts = total:%d raised:%d failed:%v", total, raised, failed)
+	}
+
+	sends := map[string][]action.Request{}
+	for _, req := range s.requests {
+		if req.Kind == action.SessionSend {
+			sends[req.Target] = append(sends[req.Target], req)
+		}
+	}
+
+	if got := sends[midTurn.Session]; len(got) != 1 {
+		t.Fatalf("midTurn sends = %+v, want 1", got)
+	} else {
+		if got[0].Device != "reboot recovery" || !action.IsPanelMessage(got[0].Text) {
+			t.Fatalf("midTurn send origin/envelope unexpected: %+v", got[0])
+		}
+		for _, want := range []string{
+			`<panel-message from="reboot recovery">`,
+			"interrupted mid-turn by a host shutdown at " + stamp + ".",
+			"Active checklist step: ship release.",
+			"make check",
+			"Check the state and continue from where you stopped.",
+		} {
+			if !strings.Contains(got[0].Text, want) {
+				t.Errorf("midTurn continuation missing %q:\n%s", want, got[0].Text)
+			}
+		}
+	}
+
+	if got := sends[bgOnly.Session]; len(got) != 1 ||
+		!strings.Contains(got[0].Text, "interrupted by a host shutdown at "+stamp) ||
+		!strings.Contains(got[0].Text, "ci watcher") {
+		t.Fatalf("bgOnly sends = %+v", got)
+	}
+	if len(sends[quiet.Session]) != 0 {
+		t.Errorf("quiet session received unexpected send: %+v", sends[quiet.Session])
+	}
+	if len(sends[waiting.Session]) != 0 {
+		t.Errorf("waiting session received unexpected send: %+v", sends[waiting.Session])
+	}
+	if got := sends[paused.Session]; len(got) != 1 ||
+		!strings.Contains(got[0].Text, `from="pause with no end"`) ||
+		strings.Contains(got[0].Text, `from="reboot recovery"`) {
+		t.Fatalf("paused session sends = %+v", got)
+	}
+	if got := sends[saved.Session]; len(got) != 1 ||
+		!strings.Contains(got[0].Text, "saved its state before the planned host shutdown") {
+		t.Fatalf("saved shutdown session sends = %+v", got)
+	}
+	if got := sends[unsaved.Session]; len(got) != 1 ||
+		!strings.Contains(got[0].Text, "before it finished saving.") {
+		t.Fatalf("unsaved shutdown session sends = %+v", got)
+	}
 }
