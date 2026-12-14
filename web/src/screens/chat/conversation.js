@@ -51,7 +51,7 @@ import { moveKey, movesOf, MovePill, withActReplies } from "./actform.js";
 import { BackgroundActions } from "./claudebg.js";
 import { Composer, deliver, messageID, outcome } from "./composer.js";
 import { knows, whyNot } from "../../exec.js";
-import { ANSWER_LAG_MS, answered, hidesAsk, lagging, recall, remember, settle } from "./answered.js";
+import { ANSWER_LAG_MS, answered, hidesAsk, lagging, permitUseOf, recall, remember, settle } from "./answered.js";
 import { useAction } from "../../actions/gate.js";
 import { QuoteTip, useSelectionQuote } from "./quotetip.js";
 import { HeadWhere, modelTitle, stateOf } from "./head.js";
@@ -362,10 +362,11 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const liveStatus = live ? live.status : "";
     const liveWait = (live && live.waitingFor) || "";
     const liveStatusAt = (live && live.statusUpdatedAt) || 0;
+    const livePermitUse = permitUseOf(live);
     useEffect(() => {
         const next = settle(answer, live);
         if (next !== answer) mark(next);
-    }, [name, liveStatus, liveWait, liveStatusAt]);
+    }, [name, liveStatus, liveWait, liveStatusAt, livePermitUse]);
 
     useEffect(() => {
         if (!answer) return undefined;
@@ -532,7 +533,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
 
     const moves = movesOf(acts, waitingItems, [
         ...(asksTurn ? [{ kind: "asked", id: ask.toolUseId, blocking: !goesOn, at: ask.at || live?.statusUpdatedAt, pos: ask.pos }] : []),
-        ...(permits && !asksTurn ? [{ kind: "permit", blocking: true, at: live.statusUpdatedAt, pos: state.items.findLast((row) => row.role === "permitted")?.pos }] : []),
+        ...(permits && !asksTurn ? [{ kind: "permit", id: livePermitUse, blocking: true, at: live.statusUpdatedAt, pos: state.items.findLast((row) => row.role === "permitted")?.pos }] : []),
     ]);
     const yourMoves = moves.some(personsMove);
     // A chain is never docked in the form: it stays open for hours, and what
@@ -646,7 +647,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         ? html`<${Ask} key=${currentKey} ask=${ask} name=${name} exec=${exec} stream=${parts.askStream} codex=${isCodex(live)}
             onAnswered=${nativeAnswered} />`
         : current.kind === "permit"
-        ? html`<${Permit} name=${name} exec=${exec} waitingFor=${live.waitingFor} codex=${isCodex(live)}
+        ? html`<${Permit} key=${currentKey} name=${name} exec=${exec} waitingFor=${live.waitingFor} codex=${isCodex(live)}
             screen=${live.transport === "tmux"} onAnswered=${() => mark(answered(live, ""))} />`
         : current.kind === "request"
         ? html`<div onClick=${(event) => codecopy.fromClick(event, toast)}><${RequestCard} key=${currentKey} item=${current} record=${acts[current.id]}

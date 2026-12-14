@@ -1185,9 +1185,15 @@ func (l *Link) save(id string) {
 
 func (l *Link) state(t *thread) State {
 	waiting := []string{}
+	waitingUses := []string{}
 	var ask *Ask
 	for _, r := range l.ownerPendingLocked(t.info.ID) {
 		waiting = append(waiting, r.Tool())
+		use := r.Key()
+		if r.Asks() {
+			use = r.AskID()
+		}
+		waitingUses = append(waitingUses, use)
 		if ask == nil {
 			ask = r.Ask()
 		}
@@ -1201,6 +1207,7 @@ func (l *Link) state(t *thread) State {
 				continue
 			}
 			waiting = append(waiting, flag)
+			waitingUses = append(waitingUses, "")
 		}
 	}
 	st := State{
@@ -1208,7 +1215,7 @@ func (l *Link) state(t *thread) State {
 			Protocol: stream.Protocol, Name: SessionName(t.info.ID), SessionID: t.info.ID, Holder: l.holder,
 			Started: time.Unix(t.info.CreatedAt, 0), Busy: t.info.Status.Type == "active",
 			Model: t.info.Model, Effort: t.info.Effort, Mode: t.settings.mode(), Waiting: waiting,
-			Queue: l.queued(t.info.ID),
+			WaitingUses: waitingUses, Queue: l.queued(t.info.ID),
 		},
 		Agent: Agent, CWD: t.info.CWD, Contour: l.contour, CodexHome: l.home, Transcript: t.info.Path,
 	}

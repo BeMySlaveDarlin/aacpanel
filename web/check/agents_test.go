@@ -316,9 +316,9 @@ func TestAnsweredHidesStaleWaiting(t *testing.T) {
 		t.Errorf("%s: the snapshot is not checked against the mark (settle) — after busy a new dialog "+
 			"with the same reason stays hidden until the ceiling", chatFile)
 	}
-	if !regexp.MustCompile(`\[name, liveStatus, liveWait, liveStatusAt\]`).MatchString(body) ||
-		!strings.Contains(body, "live.statusUpdatedAt") {
-		t.Errorf("%s: checking the snapshot against the mark does not depend on the session and statusUpdatedAt — "+
+	if !regexp.MustCompile(`\[name, liveStatus, liveWait, liveStatusAt, livePermitUse\]`).MatchString(body) ||
+		!strings.Contains(body, "live.statusUpdatedAt") || !strings.Contains(body, "permitUseOf(live)") {
+		t.Errorf("%s: checking the snapshot against the mark does not depend on the session, statusUpdatedAt and permission call id — "+
 			"a new dialog with the same reason stays hidden until the ceiling", chatFile)
 	}
 	if !strings.Contains(body, "setTimeout(() => mark(null)") {

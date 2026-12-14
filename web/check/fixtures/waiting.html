@@ -32,6 +32,7 @@ let items = [
     ...Array.from({ length: 20 }, (_, n) => ({ role: "ai", pos: 20 + n, text: `Independent work ${n}\n\nMore work to read above the form.`, at })),
 ];
 let state = {};
+let currentPermit = null;
 const sent = [];
 let refuse = true;
 let hold = false, release;
@@ -41,6 +42,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 window.fetch = counted(async (input, options) => {
     const u = new URL(String(input), location.href);
     if (u.pathname === "/api/chat") return json({ items, first: 10, last: 39, total: items.length, moreBefore: false, state });
+    if (u.pathname === "/api/session/permission") return json({ state: "ok", permission: currentPermit });
     if (u.pathname === "/api/acts") { actReads += 1; return json({ acts }); }
     if (u.pathname === "/api/secrets") return json({ dir: "/srv/secrets", secrets: [] });
     if (u.pathname === "/api/actions") {
@@ -402,6 +404,49 @@ window.done = (async () => {
     const claudeWaits = sentCard();
     await land("toolu-ship");
     out.sentClaudeByUse = claudeWaits && !sentCard();
+
+    // Consecutive permissions on agents without statusUpdatedAt (agy and codex):
+    // answering A hides A while its snapshot lags, and B (different use id)
+    // opens immediately on the first snapshot without an intervening busy tick.
+    acts = acts.map((a) => (a.id === late.id ? { ...a, state: "answered", closed: at, answer: { outcome: "done", note: "" } } : a));
+    session.waiting = [];
+    delete session.claims;
+    exec.kinds = [...exec.kinds, "session.permit"];
+    const headWord = () => document.querySelector(".talkword, .dkword[data-tone]")?.textContent || "";
+    const permitDoc = (fp, cmd) => ({
+        tool: "Bash",
+        action: [cmd],
+        note: [],
+        options: [{ n: 1, text: "Allow once" }, { n: 2, text: "Reject once" }],
+        fingerprint: fp,
+        tail: "",
+        raw: [],
+    });
+    const permitFollows = async (liveBase, useA, useB) => {
+        draw({ ...liveBase, status: "idle", waitingFor: "" });
+        await quiet();
+        const rowA = { ...liveBase, status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: useA } };
+        const rowB = { ...liveBase, status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: useB } };
+        currentPermit = permitDoc(`fp-${useA}`, "ls -la");
+        draw(rowA);
+        await until(() => form()?.querySelector(".permit .askpick") && form().textContent.includes("ls -la"));
+        form().querySelector(".permit .askpick").click();
+        await until(() => !form()?.querySelector(".permit"));
+        await quiet();
+        const sentOk = sent.at(-1)?.kind === "session.permit" && sent.at(-1)?.params?.dialog === `fp-${useA}`;
+        draw({ ...rowA });
+        await quiet();
+        const staleHidden = !form()?.querySelector(".permit") && !headWord().includes("allow") && !headWord().includes("your move");
+        currentPermit = permitDoc(`fp-${useB}`, "git status");
+        draw(rowB);
+        await until(() => form()?.querySelector(".permit .askpick") && form().textContent.includes("git status"));
+        const nextShown = Boolean(form()?.querySelector(".permit")) && form().textContent.includes("git status");
+        draw({ ...liveBase, status: "idle", waitingFor: "" });
+        await quiet();
+        return sentOk && staleHidden && nextShown;
+    };
+    out.permitAgyNext = await permitFollows({ ...session, agent: "agy", model: "gemini-4-pro" }, "agy-call-a", "agy-call-b");
+    out.permitCodexNext = await permitFollows({ ...session, agent: "codex", model: "gpt-6-astra" }, "codex-req-a", "codex-req-b");
     return out;
 })();
 </script>

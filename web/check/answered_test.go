@@ -66,6 +66,26 @@ func TestAnsweredMarkAgainstSnapshot(t *testing.T) {
 		{"an early answer: a waiting long after the question is another", `lagging(` + early + `, { status: "waiting", waitingFor: "dialog open", statusUpdatedAt: 20000 }, 5000)`, false},
 		{"an early answer with no time of the question takes the first waiting", `lagging(answered({ status: "busy" }, "toolu_1", 1000), ` + itsWait + `, 5000)`, true},
 		{"the time of the question is read from the store's stamp", `answered({ status: "busy" }, "toolu_1", 1000, "1970-01-01T00:00:03Z").askedAt === 3000`, true},
+
+		// Call ids on permission rows distinguish consecutive dialogs even without statusUpdatedAt or a busy tick.
+		{"permission without stamp: same call id lags",
+			`lagging(answered({ status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_a" } }, "", 1000), { status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_a" } }, 5000)`, true},
+		{"permission without stamp: same call id keeps the mark unsettled",
+			`(() => { const m = answered({ status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_a" } }, "", 1000); return settle(m, { status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_a" } }) === m; })()`, true},
+		{"permission without stamp: another call id does not lag",
+			`lagging(answered({ status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_a" } }, "", 1000), { status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_b" } }, 5000)`, false},
+		{"permission without stamp: another call id settles the mark",
+			`settle(answered({ status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_a" } }, "", 1000), { status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_b" } }).settled`, true},
+		{"permission with identical stamp: another call id does not lag",
+			`lagging(answered({ status: "waiting", waitingFor: "dialog open", statusUpdatedAt: 700, permission: { tool: "Bash", head: "", use: "toolu_a" } }, "", 1000), { status: "waiting", waitingFor: "dialog open", statusUpdatedAt: 700, permission: { tool: "Bash", head: "", use: "toolu_b" } }, 5000)`, false},
+		{"permission with identical stamp: same call id lags",
+			`lagging(answered({ status: "waiting", waitingFor: "dialog open", statusUpdatedAt: 700, permission: { tool: "Bash", head: "", use: "toolu_a" } }, "", 1000), { status: "waiting", waitingFor: "dialog open", statusUpdatedAt: 700, permission: { tool: "Bash", head: "", use: "toolu_a" } }, 5000)`, true},
+		{"permission without id on snapshot falls back to stamp/reason",
+			`lagging(answered({ status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_a" } }, "", 1000), { status: "waiting", waitingFor: "dialog open" }, 5000)`, true},
+		{"permission without id on mark falls back to stamp/reason",
+			`lagging(answered({ status: "waiting", waitingFor: "dialog open", statusUpdatedAt: 700 }, "", 1000), { status: "waiting", waitingFor: "dialog open", statusUpdatedAt: 700, permission: { tool: "Bash", head: "", use: "call_b" } }, 5000)`, true},
+		{"non-string permission.use is ignored",
+			`permitUseOf({ permission: { use: 42 } }) === ""`, true},
 	}
 
 	exprs := make([]string, 0, len(cases))
@@ -153,6 +173,10 @@ func TestAShownRowDropsWhatWasAnswered(t *testing.T) {
 			`(() => { const r = ` + row(asks, "w4") + `; return shown(r, 5000) === r; })()`, true},
 		{"a permission answered no longer has the session waiting",
 			`(() => { remember("w5", answered({ status: "waiting", waitingFor: "dialog open" }, "", 1000)); return shown({ session: "w5", status: "waiting", waitingFor: "dialog open" }, 5000).status; })() === "busy"`, true},
+		{"a permission answered drops the stale permission block while lagging",
+			`(() => { remember("w8", answered({ status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_a" } }, "", 1000)); const s = shown({ session: "w8", status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_a" } }, 5000); return !s.permission && s.status === "busy"; })()`, true},
+		{"the next permission with a new call id stays waiting on the row",
+			`(() => { remember("w9", answered({ status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_a" } }, "", 1000)); const s = shown({ session: "w9", status: "waiting", waitingFor: "dialog open", permission: { tool: "Bash", head: "", use: "call_b" } }, 5000); return Boolean(s.permission) && s.permission.use === "call_b" && s.status === "waiting"; })()`, true},
 		{"a question codex did not wait for leaves its thread's row",
 			`(() => { remember("w6", ` + codex + `); const s = shown(` + row(threads, "w6") + `, 5000); return !s.ask && s.status === "busy"; })()`, true},
 		{"a question codex did not wait for holds no waiting of the thread",

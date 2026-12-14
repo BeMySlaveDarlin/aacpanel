@@ -234,6 +234,10 @@ class HeldSessions(AgyLiveBase):
         self.hold_agy(waiting=["run_command"], waitingUses=["call_1"])
         row = ctx.agy_sessions()[0]
         self.assertEqual((row["status"], row["waitingFor"]), ("waiting", "dialog open"))
+        self.assertEqual(row["permission"], {"tool": "Bash", "head": "", "use": "call_1"})
+
+        self.hold_agy(waiting=["run_command"], waitingUses=[])
+        row = ctx.agy_sessions()[0]
         self.assertEqual(row["permission"], {"tool": "Bash", "head": ""})
 
         ask = {

@@ -38,7 +38,8 @@ func TestAQuestionOfPlanModeWaitsAsAnAskAndTakesTheAnswer(t *testing.T) {
 	})
 	want := []AskQuestion{{ID: "indent", Text: "Tabs or spaces?", Header: "Indent", Other: true, Options: []AskOption{
 		{Label: "Tabs", Description: "one tab a level"}, {Label: "Spaces", Description: "four spaces a level"}}}}
-	if !slices.Equal(st.Waiting, []string{"AskUserQuestion"}) || st.Ask.ToolUseID != "call_q1" || st.Ask.SessionID != threadA ||
+	if !slices.Equal(st.Waiting, []string{"AskUserQuestion"}) || !slices.Equal(st.WaitingUses, []string{"call_q1"}) ||
+		st.Ask.ToolUseID != "call_q1" || st.Ask.SessionID != threadA ||
 		!reflect.DeepEqual(st.Ask.Questions, want) {
 		t.Errorf("the state says it waits on %v with %+v", st.Waiting, st.Ask)
 	}
@@ -315,7 +316,7 @@ func TestTheStatusTheDaemonTellsReachesTheRow(t *testing.T) {
 	srv.Set(threadA, "active", "waitingOnApproval")
 	until(t, "the row to wait", func() bool {
 		st, _, _ := stateOf(t, threadA)
-		return slices.Equal(st.Waiting, []string{"waitingOnApproval"})
+		return slices.Equal(st.Waiting, []string{"waitingOnApproval"}) && slices.Equal(st.WaitingUses, []string{""})
 	})
 	srv.Set(threadA, "active")
 	until(t, "the row to be busy and wait for nobody", func() bool {
