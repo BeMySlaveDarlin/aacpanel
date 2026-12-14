@@ -122,3 +122,71 @@ func TestFirstCensusDoesNotPretendThereWasARebootPG(t *testing.T) {
 		t.Fatalf("first boot: %q %+v %v %v", previous, rows, claimed, err)
 	}
 }
+
+func TestLivingCensusActivityStepWorkAndShutdownSavedPG(t *testing.T) {
+	s := requestStore(t)
+	host, err := s.HostID(t.Context(), t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedTrue := true
+	savedFalse := false
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	rows := []LivingSession{
+		{
+			Conversation:  "busy-conv",
+			Session:       "busy",
+			CWD:           "/srv/lab",
+			Agent:         "claude",
+			Busy:          true,
+			ActiveStep:    "Run migration",
+			Work:          []string{"make check", "Auditor"},
+			ShutdownSaved: &savedTrue,
+		},
+		{
+			Conversation:  "wait-conv",
+			Session:       "wait",
+			CWD:           "/srv/lab",
+			Agent:         "agy",
+			Waiting:       true,
+			Work:          nil,
+			ShutdownSaved: &savedFalse,
+		},
+		{
+			Conversation: "plain-conv",
+			Session:      "plain",
+			CWD:          "/srv/lab",
+			Agent:        "codex",
+		},
+	}
+	if err := s.KeepLiving(t.Context(), host, "boot-a", at, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepLiving(t.Context(), host, "boot-b", at.Add(time.Second), nil); err != nil {
+		t.Fatal(err)
+	}
+	prev, revived, claimed, err := s.ClaimRevival(t.Context(), host, "boot-b")
+	if err != nil || !claimed || prev != "boot-a" || len(revived) != 3 {
+		t.Fatalf("claim = %q %+v %v %v", prev, revived, claimed, err)
+	}
+	byID := map[string]LivingSession{}
+	for _, r := range revived {
+		byID[r.Conversation] = r
+	}
+	b := byID["busy-conv"]
+	if !b.Busy || b.Waiting || b.ActiveStep != "Run migration" || !slices.Equal(b.Work, []string{"make check", "Auditor"}) || b.ShutdownSaved == nil || !*b.ShutdownSaved {
+		t.Fatalf("busy-conv = %+v", b)
+	}
+	w := byID["wait-conv"]
+	if w.Busy || !w.Waiting || len(w.Work) != 0 || w.ShutdownSaved == nil || *w.ShutdownSaved {
+		t.Fatalf("wait-conv = %+v", w)
+	}
+	p := byID["plain-conv"]
+	if p.Busy || p.Waiting || p.ActiveStep != "" || len(p.Work) != 0 || p.ShutdownSaved != nil {
+		t.Fatalf("plain-conv = %+v", p)
+	}
+	got, err := s.LivingConversation(t.Context(), host, "busy-conv")
+	if err != nil || got == nil || !got.Busy || got.ActiveStep != "Run migration" || !slices.Equal(got.Work, []string{"make check", "Auditor"}) || got.ShutdownSaved == nil || !*got.ShutdownSaved {
+		t.Fatalf("LivingConversation(busy-conv) = %+v, err=%v", got, err)
+	}
+}

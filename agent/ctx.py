@@ -21,7 +21,7 @@ import roles
 from chat import agy as agy_chat, codex
 from sesstate import ordered_agents
 from sesstate.background import ACTIVE
-from sesstate.limits import MAX_ITEMS
+from sesstate.limits import MAX_ITEMS, work_names
 from sesstate.wake import ALARMS
 
 SESSION_MODELS = os.environ.get("AACP_SESSION_MODELS")
@@ -518,7 +518,13 @@ def codex_row(data, waits=None):
     row = _with_crew(row, path)
     counts = {k: v for k, v in (waits or {}).items() if k in ("observers", "alarms") and v}
     if counts:
-        row["work"] = {"tasks": 0, "agents": 0, **row.get("work", {}), **counts}
+        work = {"tasks": 0, "agents": 0, **row.get("work", {}), **counts}
+        obs_names = (waits or {}).get("observerNames") or ()
+        if obs_names:
+            merged = work_names(observers=[*(work.get("names") or ()), *obs_names])
+            if merged:
+                work["names"] = merged
+        row["work"] = work
     return _with_codex_account(row)
 
 
@@ -682,10 +688,14 @@ def _with_crew(row, path, asks=True):
     if asked:
         row["ask"] = {"header": "", "text": asked["text"], "count": asked["count"], "at": asked["at"],
                       "async": True, "toolUseId": asked["id"]}
-    working = sum(1 for agent in codex_crew(path) if agent["status"] == ACTIVE)
-    if not working:
+    active_agents = [agent for agent in codex_crew(path) if agent["status"] == ACTIVE]
+    if not active_agents:
         return row
-    row["work"] = {"tasks": 0, "agents": working}
+    work = {"tasks": 0, "agents": len(active_agents)}
+    names = work_names(agents=active_agents)
+    if names:
+        work["names"] = names
+    row["work"] = work
     if row.get("status") == "idle":
         row["status"], row["turnOver"] = "busy", True
     return row
@@ -1301,14 +1311,19 @@ def _with_agy_work(row, path, born, waits=None, bg_clear=None):
     if checklist:
         row["checklist"] = checklist
     live_tasks = [t for t in (busy or {}).get("tasks", []) if not t.get("done")]
+    running_tasks = [t for t in live_tasks if t.get("kind") not in ALARMS]
+    active_agents = [a for a in (busy or {}).get("agents", []) if a.get("status") == ACTIVE]
     tasks = len(live_tasks)
-    agents = sum(1 for a in (busy or {}).get("agents", []) if a.get("status") == ACTIVE)
+    agents = len(active_agents)
     wakes = sum(1 for t in live_tasks if t.get("kind") in ALARMS)
     counts = {k: v for k, v in (waits or {}).items() if k in ("observers", "alarms") and v}
     if tasks or agents or counts:
         work = {"tasks": tasks, "agents": agents, **counts}
         if wakes:
             work["wakes"] = wakes
+        names = work_names(running_tasks, active_agents, observers=(waits or {}).get("observerNames") or ())
+        if names:
+            work["names"] = names
         row["work"] = work
     # agy keeps the ACP turn open while its own background commands or native
     # subagents run, long after the model's final reply. Mark the turn over

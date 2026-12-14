@@ -6,9 +6,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/checklist"
 	"aacpanel/internal/launcher"
+	"aacpanel/internal/mcp"
 	"aacpanel/internal/stream"
 )
 
@@ -344,6 +347,87 @@ func TestARestartReportsAnOpeningRecordFailureAfterStarting(t *testing.T) {
 			}
 			if ownership == nil || ownership.From != consoleSID || ownership.Conversation != anew {
 				t.Fatalf("the failed record hid the completed children's transfer: %+v", ownership)
+			}
+		})
+	}
+}
+
+func TestStreamResumeRestartContinuation(t *testing.T) {
+	cases := []struct {
+		name      string
+		setup     func(*stream.State)
+		seedCheck bool
+		wantCont  bool
+	}{
+		{
+			name: "mid-turn with step and work",
+			setup: func(s *stream.State) {
+				s.Busy = true
+				s.Tasks = []stream.Task{{ID: "t1", Description: "build image"}}
+				s.Shells = []stream.Shell{{UUID: "u1", Command: "make vet"}}
+			},
+			seedCheck: true,
+			wantCont:  true,
+		},
+		{
+			name:  "idle",
+			setup: func(*stream.State) {},
+		},
+		{
+			name: "waiting on permission",
+			setup: func(s *stream.State) {
+				s.Busy = true
+				s.Pending = []stream.Pending{bash("r1", "")}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			dir, _ := streamStand(t, tc.setup)
+			if tc.seedCheck {
+				s, err := findOneLiveSession("demo")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := checklist.Keep(checklist.Dir(), mcp.Binding{
+					Place: placeOf(s), Name: "demo", SessionID: streamSID, PID: s.PID,
+				}, []checklist.Item{{Text: "check logs", Status: checklist.Active}}, "", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			log := fakeLauncher(t, launcher.Report{Session: "demo", Transport: launcher.TransportStream, Conversation: streamSID})
+			e, _ := newTest(t, "")
+			withSignals(t, e, map[int]bool{5001: true}, map[int]int{5001: 1})
+
+			if _, _, err := e.Restart(t.Context(), restartOf(dir, streamSID)); err != nil {
+				t.Fatal(err)
+			}
+			spec := launchedSpec(t, log)
+			var params map[string]any
+			if err := json.Unmarshal(spec.Launch, &params); err != nil {
+				t.Fatal(err)
+			}
+			intent, _ := params["intent"].(string)
+			if !tc.wantCont {
+				if intent != "Carry on" || action.IsPanelMessage(intent) {
+					t.Fatalf("non-interrupted restart got unexpected intent %q", intent)
+				}
+				return
+			}
+			if spec.IntentKey != "" || spec.Resume != streamSID {
+				t.Fatalf("interrupted resume restart spec = %+v", spec)
+			}
+			for _, want := range []string{
+				`<panel-message from="session restart">`,
+				"interrupted mid-turn by a panel restart",
+				"Active checklist step: check logs.",
+				"build image, make vet",
+				"those processes are gone and their results are lost.",
+			} {
+				if !strings.Contains(intent, want) {
+					t.Errorf("continuation missing %q:\n%s", want, intent)
+				}
 			}
 		})
 	}

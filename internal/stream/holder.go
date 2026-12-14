@@ -1465,8 +1465,11 @@ func (h *Holder) do(req Request) Reply {
 		}
 		return Reply{OK: true, SessionID: newID, Warning: warn}
 	case OpClose:
+		h.mu.Lock()
+		busy := h.state.Busy && len(h.state.Pending) == 0
+		h.mu.Unlock()
 		h.closeStdin()
-		return Reply{OK: true}
+		return Reply{OK: true, WasBusy: &busy}
 	}
 	return Reply{Error: fmt.Sprintf("%s: %q", NoSuchOp, req.Op)}
 }

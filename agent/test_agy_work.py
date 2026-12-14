@@ -425,7 +425,7 @@ class AgyNativeSubagentsTest(unittest.TestCase):
             "transcript": parent, "busy": False,
         }
         row = ctx.agy_row(data, waits={"observers": 1})
-        self.assertEqual(row["work"], {"tasks": 2, "agents": 1, "wakes": 1, "observers": 1})
+        self.assertEqual(row["work"], {"tasks": 2, "agents": 1, "wakes": 1, "observers": 1, "names": ["make build", "Worker"]})
 
         # Same count for panel tmux and outside agy rows.
         proc = {
@@ -435,9 +435,9 @@ class AgyNativeSubagentsTest(unittest.TestCase):
             "remoteControl": False, "envParent": "",
         }
         trow = ctx.agy_tmux_row(proc)
-        self.assertEqual(trow["work"], {"tasks": 2, "agents": 1, "wakes": 1})
+        self.assertEqual(trow["work"], {"tasks": 2, "agents": 1, "wakes": 1, "names": ["make build", "Worker"]})
         orow = ctx.agy_own_row(proc)
-        self.assertEqual(orow["work"], {"tasks": 2, "agents": 1, "wakes": 1})
+        self.assertEqual(orow["work"], {"tasks": 2, "agents": 1, "wakes": 1, "names": ["make build", "Worker"]})
 
     def _held_data(self, path, busy=True, **extra):
         data = {
@@ -465,7 +465,7 @@ class AgyNativeSubagentsTest(unittest.TestCase):
         row = ctx.agy_row(self._held_data(path, busy=True))
         self.assertEqual(row["status"], "busy")
         self.assertTrue(row.get("turnOver"))
-        self.assertEqual(row.get("work"), {"tasks": 1, "agents": 0})
+        self.assertEqual(row.get("work"), {"tasks": 1, "agents": 0, "names": ["python3 watch-ci.py --wait-seconds 600"]})
 
         # Idle and waiting sessions stay idle / waiting without turnOver.
         idle = ctx.agy_row(self._held_data(path, busy=False))
@@ -483,7 +483,7 @@ class AgyNativeSubagentsTest(unittest.TestCase):
         woken = ctx.agy_row(self._held_data(path, busy=True))
         self.assertEqual(woken["status"], "busy")
         self.assertNotIn("turnOver", woken)
-        self.assertEqual(woken.get("work"), {"tasks": 1, "agents": 0})
+        self.assertEqual(woken.get("work"), {"tasks": 1, "agents": 0, "names": ["python3 watch-ci.py --wait-seconds 600"]})
 
         # Once the model replies again with no calls, turnOver returns while the task runs.
         _append_jsonl(path, [_planner(7, "2026-12-09T10:40:05Z", [])])
@@ -511,7 +511,7 @@ class AgyNativeSubagentsTest(unittest.TestCase):
         ])
         row = ctx.agy_row(self._held_data(path, busy=True))
         self.assertTrue(row.get("turnOver"))
-        self.assertEqual(row.get("work"), {"tasks": 0, "agents": 1})
+        self.assertEqual(row.get("work"), {"tasks": 0, "agents": 1, "names": ["Auditor"]})
 
     def test_agy_no_turn_over_mid_turn_even_with_background_running(self):
         # (c) Mid-turn: last step is a tool result or a tool call without a final reply after it.
@@ -524,7 +524,7 @@ class AgyNativeSubagentsTest(unittest.TestCase):
                      f"Tool is running as a background task with task id: {PARENT_ID}/task-2", status="RUNNING"),
         ])
         after_bg = ctx.agy_row(self._held_data(path, busy=True))
-        self.assertEqual(after_bg.get("work"), {"tasks": 1, "agents": 0})
+        self.assertEqual(after_bg.get("work"), {"tasks": 1, "agents": 0, "names": ["python3 watch-ci.py"]})
         self.assertNotIn("turnOver", after_bg)
 
         _append_jsonl(path, [
@@ -587,7 +587,7 @@ class AgyNativeSubagentsTest(unittest.TestCase):
         # Live child (bgProcs=1) and legacy holders (no bgProcs) keep the bash task open.
         for extra in ({}, {"bgProcs": 1}):
             row = ctx.agy_row(self._held_data(path, busy=True, **extra))
-            self.assertEqual(row.get("work"), {"tasks": 2, "agents": 0, "wakes": 1})
+            self.assertEqual(row.get("work"), {"tasks": 2, "agents": 0, "wakes": 1, "names": ["node watch.js"]})
             self.assertTrue(row.get("turnOver"))
 
         # bgProcs=0 closes the bash task and clears turnOver while keeping the wake.

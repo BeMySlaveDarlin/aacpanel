@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"aacpanel/internal/stream"
 )
@@ -14,31 +15,47 @@ import (
 // Restart reloads a held thread, interrupting its turn and background terminals.
 // Resume alone can join an already loaded thread; archive forces the unload.
 // The retained launch overrides and current settings both survive the reload.
-func (l *Link) Restart(ctx context.Context, id string) error {
+func (l *Link) Restart(ctx context.Context, id string) (bool, error) {
 	c, err := l.client()
 	if err != nil {
-		return err
+		return false, err
 	}
 	l.sub.Lock()
 	defer l.sub.Unlock()
 	l.mu.Lock()
 	held := l.held[id]
+	waiting := len(l.pending[id]) > 0
+	if !waiting {
+		if t := l.threads[id]; t != nil {
+			waiting = slices.Contains(t.info.Status.Flags, flagApproval) || slices.Contains(t.info.Status.Flags, flagUserInput)
+		}
+	}
 	l.mu.Unlock()
 	if !held {
-		return fmt.Errorf("the panel does not hold thread %s and cannot reload it", id)
+		return false, fmt.Errorf("the panel does not hold thread %s and cannot reload it", id)
 	}
-	if _, _, err := lastTurn(ctx, c, id); err != nil {
-		return fmt.Errorf("thread %s cannot be reloaded before its conversation is saved: %w", id, err)
+	_, status, err := lastTurn(ctx, c, id)
+	if err != nil {
+		return false, fmt.Errorf("thread %s cannot be reloaded before its conversation is saved: %w", id, err)
 	}
+	if status == "inProgress" && !waiting {
+		if info, err := read(ctx, c, id); err == nil {
+			waiting = slices.Contains(info.Status.Flags, flagApproval) || slices.Contains(info.Status.Flags, flagUserInput)
+		}
+	}
+	wasBusy := status == "inProgress" && !waiting
 	params, err := l.resumeParams(id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var before json.RawMessage
 	if err := within(ctx, c, "thread/resume", map[string]any{"threadId": id, "excludeTurns": true}, &before); err != nil {
-		return err
+		return false, err
 	}
-	return l.reload(ctx, c, id, before, params)
+	if err := l.reload(ctx, c, id, before, params); err != nil {
+		return false, err
+	}
+	return wasBusy, nil
 }
 
 // RestartSettings carries only what the link knows, with the name the panel

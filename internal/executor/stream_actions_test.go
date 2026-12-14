@@ -95,6 +95,10 @@ func onTheStream(t *testing.T, busy bool, pending ...stream.Pending) *fakeHolder
 			if r.Op == stream.OpState {
 				reply.State = &st
 			}
+			if r.Op == stream.OpClose {
+				busy := st.Busy && len(st.Pending) == 0
+				reply.WasBusy = &busy
+			}
 			if r.Op == stream.OpReset && failed == "" {
 				if nextSID == "" {
 					nextSID = "99999999-8888-4777-8666-555555555555"

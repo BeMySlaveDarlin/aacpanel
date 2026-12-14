@@ -153,8 +153,8 @@ class Held(OnDisk):
         self.ring(alarm(WOKE, "standup"))
         self.ring(alarm(WAITS, "thread", conversation=THREAD))
         self.assertEqual(observers.held_by_conversation(), {
-            SESSION: {"observers": 1, "alarms": 1, "nextAlarm": {"id": WOKE, "name": "standup", "next": "2026-10-11T21:00:00+03:00"}},
-            THREAD: {"observers": 1, "alarms": 1, "nextAlarm": {"id": WAITS, "name": "thread", "next": "2026-10-11T21:00:00+03:00"}},
+            SESSION: {"observers": 1, "observerNames": ["ci"], "alarms": 1, "nextAlarm": {"id": WOKE, "name": "standup", "next": "2026-10-11T21:00:00+03:00"}},
+            THREAD: {"observers": 1, "observerNames": ["codex"], "alarms": 1, "nextAlarm": {"id": WAITS, "name": "thread", "next": "2026-10-11T21:00:00+03:00"}},
         })
 
     def test_snapshot_keeps_the_pause_and_the_nearest_alarm_without_changing_counts(self):
@@ -182,8 +182,8 @@ class Held(OnDisk):
     def test_held_work_is_counted_apart_from_the_tasks_a_restart_waits_for(self):
         busy = {"tasks": [{"id": "b1", "kind": "bash"}], "agents": []}
         work = live.work_of(busy, {"observers": 2, "alarms": 1})
-        self.assertEqual(work, {"tasks": 1, "agents": 0, "observers": 2, "alarms": 1})
-        self.assertEqual(live.work_of(busy), {"tasks": 1, "agents": 0})
+        self.assertEqual(work, {"tasks": 1, "agents": 0, "observers": 2, "alarms": 1, "names": ["b1"]})
+        self.assertEqual(live.work_of(busy), {"tasks": 1, "agents": 0, "names": ["b1"]})
 
 
 class Tail(OnDisk):

@@ -1821,10 +1821,11 @@ func (h *Holder) do(req Request) Reply {
 			h.mu.Unlock()
 			return Reply{OK: true}
 		}
+		busy := h.runningPrompt && h.state.Ask == nil && len(h.state.Pending) == 0
 		h.closing = true
 		h.mu.Unlock()
 		h.runCancel()
-		return Reply{OK: true}
+		return Reply{OK: true, WasBusy: &busy}
 	}
 	return Reply{Error: fmt.Sprintf("%s: %q", stream.NoSuchOp, req.Op)}
 }

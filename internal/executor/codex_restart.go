@@ -36,11 +36,16 @@ func (e *Executor) codexRestart(ctx context.Context, th codex.Thread, req action
 		return "", nil, fmt.Errorf("session %s runs in tmux: restart from the Codex terminal", th.Name)
 	}
 	if req.Resume != "" {
-		if err := th.Link.Restart(ctx, th.ID); err != nil {
+		wasBusy, err := th.Link.Restart(ctx, th.ID)
+		if err != nil {
 			return "", nil, err
 		}
-		if req.Text != "" {
-			if _, err := th.Link.Send(ctx, th.ID, codex.Message{Text: req.Text}); err != nil {
+		text := req.Text
+		if text == "" && wasBusy {
+			text = restartContinuation(activeThreadChecklistStep(th.ID), nil)
+		}
+		if text != "" {
+			if _, err := th.Link.Send(ctx, th.ID, codex.Message{Text: text}); err != nil {
 				return "", nil, fmt.Errorf("session %s reloaded, but did not take its continuation message: %w", th.Name, err)
 			}
 		}

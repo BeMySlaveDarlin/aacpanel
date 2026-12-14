@@ -255,6 +255,7 @@ type Reply struct {
 	UUID      string          `json:"uuid,omitempty"`
 	SessionID string          `json:"sessionId,omitempty"`
 	Response  json.RawMessage `json:"response,omitempty"`
+	WasBusy   *bool           `json:"wasBusy,omitempty"`
 }
 
 // Pending is a request of claude that waits for a person: a permission for a

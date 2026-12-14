@@ -19,6 +19,7 @@ import pins
 import agent
 from chat.tools import tool_label
 from sesstate import calls
+from sesstate.limits import work_names
 from sesstate.wake import ALARMS
 from . import resources
 
@@ -271,19 +272,24 @@ def work_of(busy, held=None):
     ends with the restart and an observer waits as long as its command does.
     """
     live = [t for t in busy["tasks"] if not t.get("done")]
+    running_tasks = [t for t in live if t.get("kind") not in ALARMS]
+    active_agents = [a for a in busy["agents"] if a.get("status") == "active"]
+    running_flows = [f for f in busy.get("workflows") or [] if f.get("status") == "running"]
     work = {
         "tasks": len(live),
-        "agents": sum(1 for a in busy["agents"] if a.get("status") == "active"),
+        "agents": len(active_agents),
     }
     wakes = sum(1 for t in live if t.get("kind") in ALARMS)
     if wakes:
         work["wakes"] = wakes
-    flows = sum(1 for f in busy.get("workflows") or [] if f.get("status") == "running")
-    if flows:
-        work["workflows"] = flows
+    if running_flows:
+        work["workflows"] = len(running_flows)
     for key in HELD:
         if (held or {}).get(key):
             work[key] = held[key]
+    names = work_names(running_tasks, active_agents, running_flows, (held or {}).get("observerNames") or ())
+    if names:
+        work["names"] = names
     return work
 
 
@@ -518,7 +524,13 @@ def _collect_sessions():
         alarms = held_by.get(s.get("sessionId")) or {}
         counts = {key: alarms[key] for key in HELD if alarms.get(key)}
         if counts:
-            s.setdefault("work", {}).update(counts)
+            w = s.setdefault("work", {})
+            w.update(counts)
+            obs_names = alarms.get("observerNames") or ()
+            if obs_names:
+                merged = work_names(observers=[*(w.get("names") or ()), *obs_names])
+                if merged:
+                    w["names"] = merged
         for key in ("nextAlarm", "pauseAlarm"):
             if alarms.get(key):
                 s[key] = alarms[key]

@@ -5,28 +5,93 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/host"
 	"aacpanel/internal/schema"
+	"aacpanel/internal/session"
 	"aacpanel/internal/store"
 )
 
 const livingEvery = 5 * time.Second
 const livingFresh = 30 * time.Second
 
+type livingChecklist struct {
+	Items []struct {
+		Text   string `json:"text"`
+		Status string `json:"status"`
+	} `json:"items"`
+}
+
 type livingRow struct {
 	host.LiveSession
-	Profile       string          `json:"profile"`
-	ConfigDir     string          `json:"configDir"`
-	CodexHome     string          `json:"codexHome"`
-	Pause         *pauseAlarm     `json:"pauseAlarm"`
-	Status        string          `json:"status,omitempty"`
-	StatusAt      int64           `json:"statusUpdatedAt,omitempty"`
-	LastRequestAt string          `json:"lastRequestAt,omitempty"`
-	TurnOver      bool            `json:"turnOver,omitempty"`
-	Work          json.RawMessage `json:"work,omitempty"`
+	Profile       string           `json:"profile"`
+	ConfigDir     string           `json:"configDir"`
+	CodexHome     string           `json:"codexHome"`
+	Pause         *pauseAlarm      `json:"pauseAlarm"`
+	Status        string           `json:"status,omitempty"`
+	StatusAt      int64            `json:"statusUpdatedAt,omitempty"`
+	LastRequestAt string           `json:"lastRequestAt,omitempty"`
+	TurnOver      bool             `json:"turnOver,omitempty"`
+	Work          json.RawMessage  `json:"work,omitempty"`
+	Ask           json.RawMessage  `json:"ask,omitempty"`
+	Permission    json.RawMessage  `json:"permission,omitempty"`
+	Checklist     *livingChecklist `json:"checklist,omitempty"`
+	Processes     int              `json:"processes,omitempty"`
+}
+
+func hasJSONValue(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s != "" && s != "null" && s != "{}" && s != "[]"
+}
+
+func activeChecklistStep(c *livingChecklist) string {
+	if c == nil {
+		return ""
+	}
+	for _, it := range c.Items {
+		if it.Status == "active" {
+			if text := strings.TrimSpace(it.Text); text != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+func livingWorkNames(workRaw json.RawMessage, processes int) []string {
+	var parsed struct {
+		Names []string `json:"names"`
+	}
+	if len(workRaw) > 0 {
+		_ = json.Unmarshal(workRaw, &parsed)
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	for _, n := range parsed.Names {
+		add(n)
+	}
+	if len(out) == 0 && len(workRaw) > 0 {
+		if ok, desc := session.BackgroundWork(workRaw); ok && desc != "" {
+			add(desc)
+		}
+	}
+	if processes == 1 {
+		add("1 background terminal")
+	} else if processes > 1 {
+		add(fmt.Sprintf("%d background terminals", processes))
+	}
+	return out
 }
 
 type accountRun struct {
@@ -119,8 +184,21 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 			}
 			onAccounts = append(onAccounts, store.AccountSeen{Conversation: row.SessionID, Session: spanSession, AccountID: id})
 		}
-		item := store.LivingSession{Conversation: row.SessionID, Session: row.Name, CWD: row.CWD, Contour: row.Profile,
-			ConfigDir: ranOn, Transport: row.Transport, Agent: agent, Outside: row.Outside}
+		waiting := row.Status == "waiting" || hasJSONValue(row.Ask) || hasJSONValue(row.Permission)
+		item := store.LivingSession{
+			Conversation: row.SessionID,
+			Session:      row.Name,
+			CWD:          row.CWD,
+			Contour:      row.Profile,
+			ConfigDir:    ranOn,
+			Transport:    row.Transport,
+			Agent:        agent,
+			Outside:      row.Outside,
+			Busy:         !waiting && row.Status == "busy" && !row.TurnOver,
+			Waiting:      waiting,
+			ActiveStep:   activeChecklistStep(row.Checklist),
+			Work:         livingWorkNames(row.Work, row.Processes),
+		}
 		if row.Parent != nil {
 			item.Parent = row.Parent.Session
 			item.ParentConversation = parents[item.Parent]

@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/agy"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/schema"
+	"aacpanel/internal/sessionintent"
 	"aacpanel/internal/stream"
 )
 
@@ -544,5 +546,50 @@ func TestRunAgyPendingFromForwardsAndClearsLaunched(t *testing.T) {
 	}
 	if saved.Agy == nil || saved.Agy.PendingFrom != "" {
 		t.Fatalf("saved Launched kept transient PendingFrom: %+v", saved.Agy)
+	}
+}
+
+func TestRunAgyPanelContinuationIsNotDoubleWrappedAndClearedFromLaunched(t *testing.T) {
+	shortRuntime(t)
+	fakeProc(t)
+	const sid = "33333333-3333-4333-8333-333333333333"
+	agyExe := fakeExecutable(t, "agy", "exit 0")
+	home := t.TempDir()
+	proj := t.TempDir()
+
+	specPath := fakeAgyHolder(t, "sleep 5")
+	playAgyHolder(t, specPath, sid, 711)
+
+	panelMsg := action.ContinuationMessage(action.Interruption{
+		Cause: action.InterruptRestart,
+		Busy:  true,
+	})
+	if _, err := Run(context.Background(), Spec{
+		Dir:       proj,
+		Session:   "gem-cont",
+		Resume:    sid,
+		IntentKey: sessionintent.Restart,
+		Agy: &AgySpec{
+			Home:    home,
+			Contour: "personal",
+			Bin:     agyExe,
+			Intent:  panelMsg,
+		},
+	}); err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	var got agy.Spec
+	if err := json.Unmarshal(readFile(t, specPath), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Intent != panelMsg {
+		t.Errorf("holder received %q, want verbatim %q", got.Intent, panelMsg)
+	}
+	var saved Spec
+	if err := json.Unmarshal(got.Launched, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Agy == nil || saved.Agy.Intent != "" {
+		t.Fatalf("saved Launched kept transient panel continuation intent: %+v", saved.Agy)
 	}
 }
