@@ -1472,6 +1472,12 @@ another and the note about an unsent brief go through it, and so do S13 and the
 check. Close it only on a machine whose other users must not drive its sessions,
 and those go with it.
 
+`AACP_REVIVE_DELAY` sets how long after a host boot automatic reboot recovery
+waits before resuming sessions (`10m` by default; `0` resumes at once). Root
+sessions of places with `Revive at once` enabled start immediately without
+waiting for this delay; their children and all other sessions wait until the
+host reaches it.
+
 ### Optional voice input from a host container
 
 Only an installation using a local voice consumer needs this. The installer

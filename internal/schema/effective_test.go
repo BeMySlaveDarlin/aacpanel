@@ -50,6 +50,7 @@ func TestEffectiveNamesTheLayerOfEveryValue(t *testing.T) {
 		{"autoRestart", false, LayerPanel},
 		{"restartIntent", nil, LayerClaude},
 		{"panelTools", true, LayerPanel},
+		{"reviveAtOnce", false, LayerPanel},
 		{"parentQuestions", true, LayerPanel},
 		{"parentQuestionWait", 5, LayerPanel},
 		{"agent", nil, LayerClaude},

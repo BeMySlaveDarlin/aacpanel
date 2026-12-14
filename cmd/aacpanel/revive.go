@@ -21,14 +21,14 @@ import (
 )
 
 type reviveConfig struct {
-	Reserve, Session  uint64
-	SlicePercent      uint64
-	PSI               float64
-	Wait, Alive, Poll time.Duration
+	Reserve, Session         uint64
+	SlicePercent             uint64
+	PSI                      float64
+	Wait, Alive, Poll, Delay time.Duration
 }
 
 func readReviveConfig() (reviveConfig, error) {
-	c := reviveConfig{SlicePercent: 90, PSI: 5, Wait: 5 * time.Minute, Alive: 2 * time.Minute, Poll: 2 * time.Second}
+	c := reviveConfig{SlicePercent: 90, PSI: 5, Wait: 5 * time.Minute, Alive: 2 * time.Minute, Poll: 2 * time.Second, Delay: 10 * time.Minute}
 	for _, s := range []struct {
 		key, def string
 		to       *uint64
@@ -61,16 +61,23 @@ func readReviveConfig() (reviveConfig, error) {
 			return c, fmt.Errorf("%s must be positive", s.key)
 		}
 	}
+	if c.Delay, err = envDuration("AACP_REVIVE_DELAY", c.Delay); err != nil {
+		return c, err
+	}
+	if c.Delay < 0 {
+		return c, fmt.Errorf("AACP_REVIVE_DELAY must not be negative")
+	}
 	return c, nil
 }
 
 type reviver struct {
-	srv     *Server
-	config  reviveConfig
-	read    func(time.Time) (livingSnapshot, error)
-	measure func(context.Context) (*action.Headroom, error)
-	boot    string
-	sleep   bool
+	srv          *Server
+	config       reviveConfig
+	read         func(time.Time) (livingSnapshot, error)
+	measure      func(context.Context) (*action.Headroom, error)
+	beforeResume func(context.Context, store.LivingSession) (bool, error)
+	boot         string
+	sleep        bool
 }
 
 func (r *reviver) wait(ctx context.Context) error {
@@ -88,7 +95,10 @@ func (s *Server) runRevival(ctx context.Context, c reviveConfig) {
 	if s.exec == nil {
 		return
 	}
-	r := &reviver{srv: s, config: c, read: s.livingSnapshot, measure: s.exec.Headroom}
+	s.runRevivalWith(ctx, &reviver{srv: s, config: c, read: s.livingSnapshot, measure: s.exec.Headroom})
+}
+
+func (s *Server) runRevivalWith(ctx context.Context, r *reviver) {
 	lastErr := ""
 	for ctx.Err() == nil {
 		snap, err := r.read(time.Now())
@@ -127,17 +137,32 @@ func (s *Server) runRevival(ctx context.Context, c reviveConfig) {
 			}
 			continue
 		}
-		if !claimed || previous == "" {
+		if claimed && previous == "" {
 			return
+		}
+		if !claimed {
+			var pending bool
+			rows, pending, err = s.db.PendingRevival(ctx, hostID, snap.BootID)
+			if err != nil {
+				log.Printf("reboot recovery pending: %v", err)
+				if r.wait(ctx) != nil {
+					return
+				}
+				continue
+			}
+			if !pending {
+				return
+			}
 		}
 		if local, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
 			log.Printf("reboot recovery: container boot identity matches the host: %t", strings.TrimSpace(string(local)) == snap.BootID)
 		}
 		r.boot = snap.BootID
-		s.pauseMu.Lock()
-		total, raised, failed := r.recover(ctx, rows)
-		s.pauseMu.Unlock()
-		if ctx.Err() != nil {
+		r.beforeResume = func(ctx context.Context, row store.LivingSession) (bool, error) {
+			return s.db.MarkRevivalAttempted(ctx, hostID, snap.BootID, row.Conversation)
+		}
+		total, raised, failed, completed := r.recoverPhased(ctx, rows)
+		if !completed || ctx.Err() != nil {
 			return
 		}
 		if err := s.db.FinishRevival(ctx, hostID, snap.BootID); err != nil {
@@ -169,19 +194,55 @@ func (r *reviver) census() (livingSnapshot, error) {
 	return snap, err
 }
 
-func (r *reviver) candidates(ctx context.Context, rows []store.LivingSession) ([]store.LivingSession, error) {
+func revivePolicy(list []store.Profile, row store.LivingSession) (enabled, atOnce bool, err error) {
+	var contour, group, project map[string]any
+	for _, profile := range list {
+		if ofContour(profile, row.ConfigDir) || ((row.ConfigDir == "" || row.Agent == schema.AgentAgy) && row.Contour != "" && row.Contour == profile.Name) {
+			if err := json.Unmarshal(profile.Launch, &contour); err != nil {
+				return false, false, err
+			}
+			break
+		}
+	}
+	if found, ok := projectByID(list, row.ProjectID); ok {
+		if err := json.Unmarshal(found.profile.Launch, &contour); err != nil {
+			return false, false, err
+		}
+		if raw := found.groupLaunch(); len(raw) > 0 {
+			if err := json.Unmarshal(raw, &group); err != nil {
+				return false, false, err
+			}
+		}
+		if err := json.Unmarshal(found.project.Launch, &project); err != nil {
+			return false, false, err
+		}
+	}
+	enabled = true
+	for _, v := range schema.Effective(nil, contour, group, project) {
+		switch v.Key {
+		case "reviveAfterReboot":
+			enabled, _ = v.Value.(bool)
+		case "reviveAtOnce":
+			atOnce, _ = v.Value.(bool)
+		}
+	}
+	return enabled, atOnce, nil
+}
+
+func (r *reviver) planPhases(ctx context.Context, rows []store.LivingSession) (immediate, delayed []store.LivingSession, err error) {
 	list, err := r.srv.db.Profiles(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	snap, err := r.census()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := []store.LivingSession{}
+	immediate = []store.LivingSession{}
+	delayed = []store.LivingSession{}
 	pauses, err := r.srv.sessionPauses(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, row := range rows {
 		if p, ok := pauseConversation(pauses, row.Conversation); ok && p.Sleeping {
@@ -193,40 +254,28 @@ func (r *reviver) candidates(ctx context.Context, rows []store.LivingSession) ([
 		if _, alive := liveConversation(snap, row.Conversation); alive {
 			continue
 		}
-		var contour, group, project map[string]any
-		for _, profile := range list {
-			if ofContour(profile, row.ConfigDir) || ((row.ConfigDir == "" || row.Agent == schema.AgentAgy) && row.Contour != "" && row.Contour == profile.Name) {
-				if err := json.Unmarshal(profile.Launch, &contour); err != nil {
-					return nil, err
-				}
-				break
-			}
-		}
-		if found, ok := projectByID(list, row.ProjectID); ok {
-			if err := json.Unmarshal(found.profile.Launch, &contour); err != nil {
-				return nil, err
-			}
-			if raw := found.groupLaunch(); len(raw) > 0 {
-				if err := json.Unmarshal(raw, &group); err != nil {
-					return nil, err
-				}
-			}
-			if err := json.Unmarshal(found.project.Launch, &project); err != nil {
-				return nil, err
-			}
-		}
-		enabled := true
-		for _, v := range schema.Effective(nil, contour, group, project) {
-			if v.Key == "reviveAfterReboot" {
-				enabled, _ = v.Value.(bool)
-			}
+		enabled, atOnce, err := revivePolicy(list, row)
+		if err != nil {
+			return nil, nil, err
 		}
 		if !enabled {
 			continue
 		}
-		out = append(out, row)
+		if atOnce && row.Parent == "" && row.ParentConversation == "" {
+			immediate = append(immediate, row)
+		} else {
+			delayed = append(delayed, row)
+		}
 	}
-	return out, nil
+	return immediate, delayed, nil
+}
+
+func (r *reviver) candidates(ctx context.Context, rows []store.LivingSession) ([]store.LivingSession, error) {
+	immediate, delayed, err := r.planPhases(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	return append(immediate, delayed...), nil
 }
 
 // Capacity uses exactly the queue's admission calculation, including growth
@@ -282,6 +331,78 @@ func (r *reviver) waitAlive(ctx context.Context, batch []store.LivingSession) (m
 			return live, fmt.Errorf("the previous batch did not appear in a fresh census")
 		}
 	}
+}
+
+func (r *reviver) waitDelay(ctx context.Context) error {
+	if r.config.Delay <= 0 {
+		return nil
+	}
+	waiting := false
+	lastErr := ""
+	for {
+		room, err := r.measure(ctx)
+		if err == nil {
+			if room.BootID != r.boot {
+				return fmt.Errorf("the host boot changed during recovery")
+			}
+			if room.Uptime >= r.config.Delay {
+				return nil
+			}
+			lastErr = ""
+			if !waiting {
+				log.Printf("reboot recovery waits until host uptime reaches %s (now %s)", r.config.Delay, room.Uptime.Truncate(time.Second))
+				waiting = true
+			}
+		} else if ctx.Err() == nil && err.Error() != lastErr {
+			log.Printf("reboot recovery waits: %v", err)
+			lastErr = err.Error()
+		}
+		if err := r.wait(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+func (r *reviver) recoverPhased(ctx context.Context, rows []store.LivingSession) (total, raised int, failed []string, completed bool) {
+	r.srv.pauseMu.Lock()
+	immediate, delayed, err := r.planPhases(ctx, rows)
+	if err != nil {
+		r.srv.pauseMu.Unlock()
+		if ctx.Err() != nil {
+			return 0, 0, nil, false
+		}
+		return len(rows), 0, []string{err.Error()}, true
+	}
+	if len(immediate) > 0 {
+		t1, r1, f1 := r.raise(ctx, immediate, len(immediate), r.restorePause)
+		total += t1
+		raised += r1
+		failed = append(failed, f1...)
+	}
+	// Release pauseMu before waiting on host uptime so live pauses and cap
+	// restarts keep running while reboot recovery waits for the threshold.
+	r.srv.pauseMu.Unlock()
+	if ctx.Err() != nil {
+		return total, raised, failed, false
+	}
+	if len(delayed) > 0 {
+		if err := r.waitDelay(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Printf("reboot recovery waits: %v", err)
+			}
+			return total, raised, failed, false
+		}
+		r.srv.pauseMu.Lock()
+		t2, r2, f2 := r.recover(ctx, delayed)
+		r.srv.pauseMu.Unlock()
+		if ctx.Err() != nil {
+			return total, raised, failed, false
+		}
+		total += t2
+		raised += r2
+		failed = append(failed, f2...)
+	}
+	return total, raised, failed, true
 }
 
 func (r *reviver) recover(ctx context.Context, rows []store.LivingSession) (total, raised int, failed []string) {
@@ -362,6 +483,14 @@ func (r *reviver) raise(ctx context.Context, pending []store.LivingSession, tota
 					} else {
 						raised++
 					}
+					continue
+				}
+			}
+			if err == nil && r.beforeResume != nil {
+				var ok bool
+				ok, err = r.beforeResume(ctx, row)
+				if err == nil && !ok {
+					total--
 					continue
 				}
 			}

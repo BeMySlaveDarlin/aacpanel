@@ -111,6 +111,9 @@ func (s *Store) ClaimRevival(ctx context.Context, host int, boot string) (previo
 	var prevClaimed, prevFinished bool
 	err = tx.QueryRow(ctx, `SELECT id, boot_id, claimed, revival_finished_at IS NOT NULL FROM session_boots WHERE host_id=$1 AND id<$2 ORDER BY id DESC LIMIT 1`, host, id).Scan(&prevID, &previous, &prevClaimed, &prevFinished)
 	if err == pgx.ErrNoRows {
+		if _, err = tx.Exec(ctx, `UPDATE session_boots SET revival_finished_at=now() WHERE host_id=$1 AND boot_id=$2`, host, boot); err != nil {
+			return "", nil, false, err
+		}
 		if err = tx.Commit(ctx); err != nil {
 			return "", nil, false, err
 		}
@@ -186,6 +189,51 @@ func (s *Store) FinishRevival(ctx context.Context, host int, boot string) error 
 	}
 	_, err = pool.Exec(ctx, `UPDATE session_boots SET revival_finished_at=coalesce(revival_finished_at, now()) WHERE host_id=$1 AND boot_id=$2 AND claimed`, host, boot)
 	return err
+}
+
+// PendingRevival returns the unattempted conversations of an open claimed boot
+// so a service restart mid-recovery resumes only what has not been tried yet.
+func (s *Store) PendingRevival(ctx context.Context, host int, boot string) (live []LivingSession, pending bool, err error) {
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, false, err
+	}
+	var open bool
+	err = pool.QueryRow(ctx, `SELECT claimed AND revival_finished_at IS NULL FROM session_boots WHERE host_id=$1 AND boot_id=$2`, host, boot).Scan(&open)
+	if err == pgx.ErrNoRows || (err == nil && !open) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	rows, err := pool.Query(ctx, `SELECT `+livingColumns+` FROM session_living
+		WHERE host_id=$1 AND (boot_id, conversation) IN (
+			SELECT source_boot_id, conversation FROM session_revivals
+			WHERE host_id=$1 AND boot_id=$2 AND attempted_at IS NULL
+		)
+		ORDER BY session, conversation`, host, boot)
+	if err != nil {
+		return nil, false, err
+	}
+	live, err = pgx.CollectRows(rows, scanLiving)
+	if err != nil {
+		return nil, false, err
+	}
+	return live, true, nil
+}
+
+// MarkRevivalAttempted records that recovery is about to try resuming a
+// conversation in this boot so a service restart will not try it a second time.
+func (s *Store) MarkRevivalAttempted(ctx context.Context, host int, boot, conversation string) (bool, error) {
+	pool, err := s.Pool()
+	if err != nil {
+		return false, err
+	}
+	tag, err := pool.Exec(ctx, `UPDATE session_revivals SET attempted_at=now() WHERE host_id=$1 AND boot_id=$2 AND conversation=$3 AND attempted_at IS NULL`, host, boot, conversation)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // LivingConversation finds the parent and place of an archived conversation,

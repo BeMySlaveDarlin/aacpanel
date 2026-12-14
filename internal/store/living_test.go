@@ -556,3 +556,90 @@ func TestRevivalSkipsUnclaimedBootsPG(t *testing.T) {
 		}
 	})
 }
+
+func TestPendingRevivalAndAttemptMarkPG(t *testing.T) {
+	s := requestStore(t)
+	host, err := s.HostID(t.Context(), t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	seed := func(n int) LivingSession {
+		return LivingSession{
+			Conversation: "c" + string(rune('0'+n)),
+			Session:      "s" + string(rune('0'+n)),
+			ProjectID:    42,
+			Project:      "lab",
+			Contour:      "work",
+			ConfigDir:    "/srv/account",
+			CWD:          "/srv/lab",
+			Agent:        "claude",
+			Transport:    "stream",
+		}
+	}
+	convNames := func(rows []LivingSession) []string {
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, r.Conversation)
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	if err := s.KeepLiving(t.Context(), host, "boot1", at, []LivingSession{seed(1), seed(2), seed(3)}); err != nil {
+		t.Fatal(err)
+	}
+	// Unclaimed boot has no pending revival.
+	if rows, pending, err := s.PendingRevival(t.Context(), host, "boot1"); err != nil || pending || len(rows) != 0 {
+		t.Fatalf("unclaimed boot1 pending = (%+v, %v, %v)", rows, pending, err)
+	}
+	// First boot claims and marks finished immediately so PendingRevival stays false.
+	if prev, _, claimed, err := s.ClaimRevival(t.Context(), host, "boot1"); err != nil || !claimed || prev != "" {
+		t.Fatalf("claim boot1: prev=%q claimed=%v err=%v", prev, claimed, err)
+	}
+	if rows, pending, err := s.PendingRevival(t.Context(), host, "boot1"); err != nil || pending || len(rows) != 0 {
+		t.Fatalf("first boot1 pending = (%+v, %v, %v)", rows, pending, err)
+	}
+
+	if err := s.KeepLiving(t.Context(), host, "boot2", at.Add(time.Second), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, rows, claimed, err := s.ClaimRevival(t.Context(), host, "boot2"); err != nil || !claimed || len(rows) != 3 {
+		t.Fatalf("claim boot2: %+v %v %v", rows, claimed, err)
+	}
+	rows, pending, err := s.PendingRevival(t.Context(), host, "boot2")
+	if err != nil || !pending || !slices.Equal(convNames(rows), []string{"c1", "c2", "c3"}) {
+		t.Fatalf("boot2 pending = (%v, %v, %v)", convNames(rows), pending, err)
+	}
+
+	ok, err := s.MarkRevivalAttempted(t.Context(), host, "boot2", "c1")
+	if err != nil || !ok {
+		t.Fatalf("MarkRevivalAttempted(c1) = (%v, %v), want (true, nil)", ok, err)
+	}
+	ok, err = s.MarkRevivalAttempted(t.Context(), host, "boot2", "c1")
+	if err != nil || ok {
+		t.Fatalf("second MarkRevivalAttempted(c1) = (%v, %v), want (false, nil)", ok, err)
+	}
+	rows, pending, err = s.PendingRevival(t.Context(), host, "boot2")
+	if err != nil || !pending || !slices.Equal(convNames(rows), []string{"c2", "c3"}) {
+		t.Fatalf("boot2 pending after c1 attempt = (%v, %v, %v)", convNames(rows), pending, err)
+	}
+
+	// Next boot carryover reads session_living + revival_finished_at rather than
+	// attempted_at: c1 attempted on unfinished boot2 without appearing in boot2's
+	// census still carries over to boot3.
+	if err := s.KeepLiving(t.Context(), host, "boot3", at.Add(2*time.Second), nil); err != nil {
+		t.Fatal(err)
+	}
+	_, boot3Rows, claimed, err := s.ClaimRevival(t.Context(), host, "boot3")
+	if err != nil || !claimed || !slices.Equal(convNames(boot3Rows), []string{"c1", "c2", "c3"}) {
+		t.Fatalf("boot3 carryover = (%v, %v, %v), want [c1 c2 c3]", convNames(boot3Rows), claimed, err)
+	}
+
+	if err := s.FinishRevival(t.Context(), host, "boot2"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, pending, err := s.PendingRevival(t.Context(), host, "boot2"); err != nil || pending || len(rows) != 0 {
+		t.Fatalf("finished boot2 pending = (%+v, %v, %v)", rows, pending, err)
+	}
+}

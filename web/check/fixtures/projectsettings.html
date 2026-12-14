@@ -28,6 +28,7 @@ const codexMode = mode === "codex";
 const account = { model: "opus[1m]", effort: "xhigh", permissionMode: "auto" };
 const contourEff = [
     { key: "reviveAfterReboot", value: true, layer: "panel" },
+    { key: "reviveAtOnce", value: false, layer: "panel" },
     { key: "parentQuestions", value: true, layer: "panel" },
     { key: "parentQuestionWait", value: 5, layer: "panel" },
     { key: "panelTools", value: true, layer: "panel" },
@@ -434,6 +435,19 @@ window.done = codexMode ? (async () => {
     await until(() => patches.at(-1)?.launchSet?.reviveAfterReboot === false && !bar());
     out.revivePatch = patches.at(-1);
     row("Revive after reboot").querySelector(".pzreset").click();
+    await until(() => bar());
+    bar().querySelector(".btn.primary").click();
+    await until(() => !bar());
+    patches.length = 0;
+
+    // Revive at once toggle on -> save -> restore.
+    out.reviveAtOnceInherited = row("Revive at once").querySelector(".pzsw").getAttribute("aria-checked");
+    row("Revive at once").querySelector(".pzsw").click();
+    await until(() => bar());
+    bar().querySelector(".btn.primary").click();
+    await until(() => patches.at(-1)?.launchSet?.reviveAtOnce === true && !bar());
+    out.reviveAtOncePatch = patches.at(-1);
+    row("Revive at once").querySelector(".pzreset").click();
     await until(() => bar());
     bar().querySelector(".btn.primary").click();
     await until(() => !bar());

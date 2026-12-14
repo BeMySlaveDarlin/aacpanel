@@ -101,6 +101,8 @@ func TestTheProjectSettingsPageKeepsADraft(t *testing.T) {
 		ParentWaitDraft        int            `json:"parentWaitDraft"`
 		ReviveInherited        string         `json:"reviveInherited"`
 		RevivePatch            map[string]any `json:"revivePatch"`
+		ReviveAtOnceInherited  string         `json:"reviveAtOnceInherited"`
+		ReviveAtOncePatch      map[string]any `json:"reviveAtOncePatch"`
 		Account                []string       `json:"account"`
 		Hints                  []string       `json:"hints"`
 		BarAtStart             bool           `json:"barAtStart"`
@@ -147,7 +149,7 @@ func TestTheProjectSettingsPageKeepsADraft(t *testing.T) {
 	checkRestartSettings(t, got.Restart)
 
 	wantRows := "Model|Effort|Permissions|Where it lives|Panel tools|Remote Control|Process & env|" +
-		"Context cap|Auto restart|Revive after reboot|Questions to parent|Claim due|First message|After restart|Quick phrases|" +
+		"Context cap|Auto restart|Revive after reboot|Revive at once|Questions to parent|Claim due|First message|After restart|Quick phrases|" +
 		"Group|Move to another contour"
 	if strings.Join(got.Rows, "|") != wantRows {
 		t.Errorf("project rows = %v, want %s", got.Rows, wantRows)
@@ -169,6 +171,9 @@ func TestTheProjectSettingsPageKeepsADraft(t *testing.T) {
 	}
 	if got.ReviveInherited != "true" || got.RevivePatch["launchSet"].(map[string]any)["reviveAfterReboot"] != false {
 		t.Errorf("reboot recovery toggle: inherited=%q patch=%v", got.ReviveInherited, got.RevivePatch)
+	}
+	if got.ReviveAtOnceInherited != "false" || got.ReviveAtOncePatch["launchSet"].(map[string]any)["reviveAtOnce"] != true {
+		t.Errorf("revive at once toggle: inherited=%q patch=%v", got.ReviveAtOnceInherited, got.ReviveAtOncePatch)
 	}
 	if len(got.Account) != 2 || got.Account[1] != "from the account, not in the command: opus[1m]" {
 		t.Errorf("account lines read %v", got.Account)

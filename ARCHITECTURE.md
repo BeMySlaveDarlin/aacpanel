@@ -2337,9 +2337,12 @@ reason, not silently dropped.
 
 **Revive after reboot is on unless a place turns it off.** The common
 `reviveAfterReboot` switch belongs to a contour, a group or a project; the
-nearest level's explicit value wins. It governs automatic recovery of root
-sessions after the host reboots, independently of the context restart switch.
-It changes no agent flag and does not start anything when the setting is saved.
+nearest level's explicit value wins. Next to it, `reviveAtOnce` (off by
+default) lets root sessions of that place resume immediately after a host
+reboot instead of waiting for `AACP_REVIVE_DELAY`, while its children still
+wait with the rest. They govern automatic recovery of sessions after the host
+reboots, independently of the context restart switch, change no agent flag and
+start nothing when saved.
 
 **Every key is of an agent.** `agent` — Claude Code or Codex, Claude Code where
 nothing is said — is what New and a restart of a project start; it, the first
@@ -2993,10 +2996,11 @@ action was added or removed.
 
 The collector carries the host's `/proc/sys/kernel/random/boot_id` in its
 snapshot, beside the timestamp of the session census. The executor reads the
-same host file for its read-only `headroom` answer. Recovery waits until both
-identify the same boot and the census is complete and fresh. The service's
-container view of proc is not an authority for the host's boot: its runtime
-can substitute files, and a stack restart must never look like a host reboot.
+same host file and the host's `/proc/uptime` for its read-only `headroom`
+answer. Recovery waits until both identify the same boot and the census is
+complete and fresh. The service's container view of proc is not an authority
+for the host's boot or uptime: its runtime can substitute files, and a stack
+restart must never look like a host reboot.
 
 The service keeps each complete census in `session_living`, separately for
 each host boot: the conversation, its name, project and contour, directory,
@@ -3007,25 +3011,36 @@ nothing. The metric archive is not used to infer this set.
 
 Recovery claims the new boot in `session_boots` and records its revival list
 in `session_revivals` in the same transaction, before any action. The first
-known boot only establishes the census. Claiming a subsequent boot walks back
-from the immediately preceding boot through any unclaimed boots (boots that
-wrote a census before going down without reaching recovery) to the closest
-claimed boot, or the start of history. Across those walked boots, the latest
-census row for each conversation decides its fate: a live row enters the
-revival list from that boot, while a closed row excludes it. If that closest
-claimed boot did not finish recovery, conversations from its saved revival list
-with no census row in any of the walked boots also carry over. Because each
-boot saves its own revival list at claim time, a chain of interrupted boots
-carries unraised conversations forward while never walking past the closest
-claimed boot. Once recovery finishes its pass — whether every conversation came
-back or some failed — the service marks the boot finished in `session_boots`,
-clearing carryover so failed conversations remain for a manual resume. A
-restart of the service in the same boot does not repeat recovery and leaves the
-boot unfinished, so unraised conversations stay available for manual resume and
-carry over to the next boot. Sessions outside the panel, places with Revive
-after reboot off, and conversations already live are excluded; sessions another
-opened come back with the rest, after their parent. A reused session name cannot
-stand in for its previous conversation.
+known boot only establishes the census and is marked finished at claim time.
+Claiming a subsequent boot walks back from the immediately preceding boot
+through any unclaimed boots (boots that wrote a census before going down
+without reaching recovery) to the closest claimed boot, or the start of history.
+Across those walked boots, the latest census row for each conversation decides
+its fate: a live row enters the revival list from that boot, while a closed row
+excludes it. If that closest claimed boot did not finish recovery,
+conversations from its saved revival list with no census row in any of the
+walked boots also carry over. Because each boot saves its own revival list at
+claim time, a chain of interrupted boots carries unraised conversations forward
+while never walking past the closest claimed boot.
+
+Recovery runs in two phases. First, root sessions (those without a parent) of
+places with `reviveAtOnce` enabled are resumed right after the claim. Next, if
+any sessions remain — all other places and children of immediate roots — the
+service releases `pauseMu` and polls the executor's `headroom` until the host's
+uptime reaches `AACP_REVIVE_DELAY` (`10m` by default; `0` skips the wait), then
+re-evaluates those remaining candidates and resumes them. Before `session.resume`
+runs on a conversation, its `session_revivals` row records `attempted_at`. A
+service restart during the same unfinished boot does not re-claim the boot;
+instead, it continues with `session_revivals` rows whose `attempted_at` is still
+null, running the remaining phases without starting any transcript twice. Once
+the second phase finishes — whether every conversation came back or some failed
+— the service marks the boot finished in `session_boots` and sends one `reboot`
+push, clearing carryover so failed conversations remain for a manual resume. If
+the host goes down before the second phase completes, unattempted and unraised
+conversations carry over to the next boot. Sessions outside the panel, places
+with Revive after reboot off, and conversations already live are excluded;
+sessions another opened come back with the rest, after their parent. A reused
+session name cannot stand in for its previous conversation.
 
 Each conversation goes through `session.resume` and the ordinary action
 journal. Claude's comes back without an opening message from the map or a
@@ -3045,10 +3060,12 @@ Recovery limits are service environment parameters, passed by compose from
 `AACP_REVIVE_SESSION_MEMORY` allows 768M per new session,
 `AACP_REVIVE_SLICE_PERCENT` admits up to 90 percent of the slice's MemoryHigh,
 and `AACP_REVIVE_MEMORY_PSI` requires memory full avg10 below 5 percent.
-The heavy queue's I/O pressure gate applies as well. `AACP_REVIVE_WAIT` bounds
-a headroom wait to 5m, `AACP_REVIVE_ALIVE_WAIT` bounds a census confirmation to
-2m, and `AACP_REVIVE_POLL` is 2s. A timeout stops further batches and reports
-the remaining conversations with the reason.
+The heavy queue's I/O pressure gate applies as well. `AACP_REVIVE_DELAY` waits
+until host uptime reaches `10m` before the second phase (`0` starts all
+sessions at once), `AACP_REVIVE_WAIT` bounds a headroom wait to 5m,
+`AACP_REVIVE_ALIVE_WAIT` bounds a census confirmation to 2m, and
+`AACP_REVIVE_POLL` is 2s. A timeout stops further batches and reports the
+remaining conversations with the reason.
 
 A paused Claude conversation still awake at shutdown is recovered as live work;
 its pause and deadline remain in the panel's database. Recovery leaves that

@@ -24,6 +24,7 @@ const mode = await real("/mode").then((r) => (r.ok ? r.text() : ""));
 const account = { model: "opus[1m]", effort: "xhigh", permissionMode: "auto" };
 const layered = (launch) => [
     ["reviveAfterReboot", true, "panel"],
+    ["reviveAtOnce", false, "panel"],
     ["parentQuestions", true, "panel"], ["parentQuestionWait", 5, "panel"],
     ["panelTools", true, "panel"],
     ["agent", null, "claude"],

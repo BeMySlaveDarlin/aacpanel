@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,7 +159,27 @@ func (h *HeavyHost) Headroom(ctx context.Context) (*action.Headroom, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &action.Headroom{BootID: strings.TrimSpace(string(raw)), High: high, Measure: m}, nil
+	uptime, err := readUptime(procRoot)
+	if err != nil {
+		return nil, err
+	}
+	return &action.Headroom{BootID: strings.TrimSpace(string(raw)), Uptime: uptime, High: high, Measure: m}, nil
+}
+
+func readUptime(root string) (time.Duration, error) {
+	raw, err := os.ReadFile(filepath.Join(root, "uptime"))
+	if err != nil {
+		return 0, err
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) == 0 {
+		return 0, fmt.Errorf("proc uptime is empty")
+	}
+	secs, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil || math.IsNaN(secs) || math.IsInf(secs, 0) || secs < 0 {
+		return 0, fmt.Errorf("invalid proc uptime %q", fields[0])
+	}
+	return time.Duration(secs * float64(time.Second)), nil
 }
 
 // Measure reads the host once. The runs going are the scopes of the queue in
