@@ -3,6 +3,7 @@ package action
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"aacpanel/internal/heavy"
 )
@@ -13,6 +14,7 @@ const AskHeadroom = "headroom"
 
 type Headroom struct {
 	BootID  string        `json:"bootId"`
+	Uptime  time.Duration `json:"uptime"`
 	High    uint64        `json:"high"`
 	Measure heavy.Measure `json:"measure"`
 }

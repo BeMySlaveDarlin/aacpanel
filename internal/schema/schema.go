@@ -148,6 +148,13 @@ var params = []Param{
 		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
 	},
 	{
+		Key: "reviveAtOnce", Label: "Revive at once", Kind: KindBool,
+		Levels: allLevels, Default: false, Host: true,
+		Help:  "resume root sessions right after the host boots without waiting for the reboot delay; children still wait with the rest",
+		Unset: "Off", Merge: MergeOverride,
+		Live: map[string]Live{TransportTmux: LiveNow, TransportStream: LiveNow},
+	},
+	{
 		Key: "agent", Label: "Agent", Kind: KindEnum,
 		Levels: allLevels,
 		Help:   "what New and a restart of a project start; a session that runs keeps its agent",

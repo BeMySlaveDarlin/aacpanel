@@ -35,7 +35,7 @@ const SECTION_FOLDS = "aacpanel.settings.folds";
 
 // LIFE_KEYS are the settings Session life holds.
 const LIFE_KEYS = [
-    "contextCap", "autoRestart", "reviveAfterReboot", "parentQuestions", "parentQuestionWait", "claimDue",
+    "contextCap", "autoRestart", "reviveAfterReboot", "reviveAtOnce", "parentQuestions", "parentQuestionWait", "claimDue",
     "intent", "restartIntent", "quick",
 ];
 
@@ -751,6 +751,11 @@ export function SessionLife({ place, schema, draft, owner, effective, below, tab
     const revOwn = own(draft, owner, "reviveAfterReboot") !== null;
     const revVal = revEff.value !== false;
 
+    const revNowParam = paramOf(schema, "reviveAtOnce");
+    const revNowEff = effOf("reviveAtOnce");
+    const revNowOwn = own(draft, owner, "reviveAtOnce") !== null;
+    const revNowVal = Boolean(revNowEff.value);
+
     const pqParam = paramOf(schema, "parentQuestions");
     const pwParam = paramOf(schema, "parentQuestionWait");
     const pqEff = effOf("parentQuestions");
@@ -907,6 +912,24 @@ export function SessionLife({ place, schema, draft, owner, effective, below, tab
                     <div class="pzrowright">
                         <${Toggle} checked=${revVal} isOwn=${revOwn} label="Revive after reboot"
                                    onToggle=${() => toggleBool("reviveAfterReboot", revVal, revOwn, revEff.below)} />
+                    </div>
+                </div>
+
+                <div class="pzrow inline" data-key="reviveAtOnce" data-own=${revNowOwn ? "1" : "0"}
+                     data-unsaved=${touched(draft, "reviveAtOnce") ? "1" : "0"}>
+                    <${RowLabel}
+                        label="Revive at once"
+                        isOwn=${revNowOwn}
+                        unsaved=${touched(draft, "reviveAtOnce")}
+                        fallback=${fallbackText(revNowParam, revNowEff.below, ag)}
+                        sourceLayer=${revNowEff.layer}
+                        sourceName=${groupName}
+                        place=${place}
+                        onReset=${() => onSet("reviveAtOnce", null)}
+                    />
+                    <div class="pzrowright">
+                        <${Toggle} checked=${revNowVal} isOwn=${revNowOwn} label="Revive at once"
+                                   onToggle=${() => toggleBool("reviveAtOnce", revNowVal, revNowOwn, revNowEff.below)} />
                     </div>
                 </div>
 

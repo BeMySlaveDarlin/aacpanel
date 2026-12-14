@@ -234,9 +234,14 @@ func TestTheHostOfTheQueueIsReadFromTheKernel(t *testing.T) {
 	procRoot = t.TempDir()
 	t.Cleanup(func() { procRoot = beforeProc })
 	write(filepath.Join(procRoot, "sys/kernel/random/boot_id"), "host-boot\n")
+	write(filepath.Join(procRoot, "uptime"), "612.50 1200.00\n")
 	room, err := h.Headroom(t.Context())
-	if err != nil || room == nil || room.BootID != "host-boot" || room.High != 30*testGiB || room.Measure.Slice != 5*testGiB {
+	if err != nil || room == nil || room.BootID != "host-boot" || room.Uptime != 612500*time.Millisecond || room.High != 30*testGiB || room.Measure.Slice != 5*testGiB {
 		t.Fatalf("recovery headroom: %+v %v", room, err)
+	}
+	write(filepath.Join(procRoot, "uptime"), "bad\n")
+	if _, err := h.Headroom(t.Context()); err == nil {
+		t.Fatal("malformed uptime was accepted")
 	}
 
 	// A kernel that keeps no account of pressure has none to wait for.

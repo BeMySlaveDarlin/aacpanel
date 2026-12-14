@@ -88,7 +88,7 @@ func TestTheContourSettingsPage(t *testing.T) {
 	checkCodexTmuxSettings(t, got.TmuxRows)
 
 	wantRows := "Model|Effort|Permissions|Where it lives|Panel tools|Remote Control|Process & env|" +
-		"Context cap|Auto restart|Revive after reboot|Questions to parent|Claim due|First message|After restart|Quick phrases|" +
+		"Context cap|Auto restart|Revive after reboot|Revive at once|Questions to parent|Claim due|First message|After restart|Quick phrases|" +
 		"Paths & routing|Map journal"
 	if strings.Join(got.Rows, "|") != wantRows {
 		t.Errorf("contour Claude rows = %v, want %s", got.Rows, wantRows)

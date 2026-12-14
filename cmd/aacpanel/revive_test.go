@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -612,6 +616,359 @@ func TestRunRevivalMarksFinishPG(t *testing.T) {
 		_, rows, nextClaimed, err := s.srv.db.ClaimRevival(t.Context(), hostID, "boot-next")
 		if err != nil || !nextClaimed || len(rows) != 2 {
 			t.Fatalf("boot-next after interrupted boot-cut: %+v claimed=%v err=%v", rows, nextClaimed, err)
+		}
+	})
+}
+
+func TestRunRevivalDelayAndAtOncePG(t *testing.T) {
+	finishedAt := func(t *testing.T, srv *Server, hostID int, boot string) *time.Time {
+		t.Helper()
+		pool, _ := srv.db.Pool()
+		var finished *time.Time
+		if err := pool.QueryRow(t.Context(), `SELECT revival_finished_at FROM session_boots WHERE host_id=$1 AND boot_id=$2`, hostID, boot).Scan(&finished); err != nil {
+			t.Fatalf("querying revival_finished_at for %s: %v", boot, err)
+		}
+		return finished
+	}
+	attemptedMap := func(t *testing.T, srv *Server, hostID int, boot string) map[string]bool {
+		t.Helper()
+		pool, _ := srv.db.Pool()
+		rows, err := pool.Query(t.Context(), `SELECT conversation, attempted_at IS NOT NULL FROM session_revivals WHERE host_id=$1 AND boot_id=$2`, hostID, boot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]bool{}
+		for rows.Next() {
+			var conv string
+			var attempted bool
+			if err := rows.Scan(&conv, &attempted); err != nil {
+				t.Fatal(err)
+			}
+			out[conv] = attempted
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	startRun := func(t *testing.T, s *reviveScene, boot string, delay time.Duration, initialUptime time.Duration) (ctx context.Context, cancel context.CancelFunc, done chan struct{}, mu *sync.Mutex, uptime, polls *atomic.Int64) {
+		t.Helper()
+		var lock sync.Mutex
+		var up, cnt atomic.Int64
+		up.Store(int64(initialUptime))
+		baseRead := s.r.read
+		r := &reviver{
+			srv: s.srv,
+			config: reviveConfig{
+				Reserve: 1, Session: 1, SlicePercent: 90, PSI: 5,
+				Wait: time.Second, Alive: time.Second, Poll: time.Millisecond, Delay: delay,
+			},
+			read: func(now time.Time) (livingSnapshot, error) {
+				lock.Lock()
+				defer lock.Unlock()
+				return baseRead(now)
+			},
+			measure: func(context.Context) (*action.Headroom, error) {
+				cnt.Add(1)
+				lock.Lock()
+				s.drain()
+				lock.Unlock()
+				return &action.Headroom{
+					BootID:  boot,
+					Uptime:  time.Duration(up.Load()),
+					High:    1000,
+					Measure: heavy.Measure{Available: 1000},
+				}, nil
+			},
+		}
+		runCtx, cancelFn := context.WithCancel(t.Context())
+		doneCh := make(chan struct{})
+		go func() {
+			s.srv.runRevivalWith(runCtx, r)
+			close(doneCh)
+		}()
+		return runCtx, cancelFn, doneCh, &lock, &up, &cnt
+	}
+	waitUntil := func(t *testing.T, msg string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if cond() {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for: %s", msg)
+	}
+	waitDone := func(t *testing.T, done chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("runRevivalWith did not exit")
+		}
+	}
+
+	t.Run("waits for host uptime before resuming normal sessions", func(t *testing.T) {
+		s := newReviveScene(t)
+		s.srv.push = notify.New(nil, "")
+		r1, r2 := s.row(1), s.row(2)
+		s.remember([]store.LivingSession{r1, r2})
+		s.snap = livingSnapshot{BootID: "boot-wait", At: time.Now().Unix(), Sessions: []livingRow{}}
+		s.publish()
+
+		_, cancel, done, mu, uptime, polls := startRun(t, s, "boot-wait", 10*time.Minute, 2*time.Minute)
+		defer cancel()
+
+		waitUntil(t, "uptime wait polling", func() bool { return polls.Load() >= 4 })
+		mu.Lock()
+		startedBefore := len(s.started)
+		mu.Unlock()
+		if startedBefore != 0 {
+			t.Fatalf("sessions started before uptime reached delay: %d", startedBefore)
+		}
+		if !s.srv.pauseMu.TryLock() {
+			t.Fatal("pauseMu remained locked while waiting for host uptime")
+		}
+		s.srv.pauseMu.Unlock()
+		hostID, err := s.srv.db.HostID(t.Context(), s.srv.hostName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if finishedAt(t, s.srv, hostID, "boot-wait") != nil {
+			t.Fatal("revival_finished_at set before uptime wait finished")
+		}
+
+		uptime.Store(int64(10 * time.Minute))
+		waitDone(t, done)
+
+		mu.Lock()
+		startedAfter := len(s.started)
+		mu.Unlock()
+		if startedAfter != 2 {
+			t.Fatalf("started after threshold = %d, want 2", startedAfter)
+		}
+		if finishedAt(t, s.srv, hostID, "boot-wait") == nil {
+			t.Fatal("revival_finished_at is NULL after completing delayed recovery")
+		}
+	})
+
+	t.Run("reviveAtOnce root starts before threshold while its child waits", func(t *testing.T) {
+		s := newReviveScene(t)
+		s.srv.push = notify.New(nil, "")
+		if _, err := s.srv.db.UpdateProject(t.Context(), s.project.ID, store.ProjectEdit{LaunchSet: map[string]any{"reviveAtOnce": true}}); err != nil {
+			t.Fatal(err)
+		}
+		profiles, err := s.srv.db.Profiles(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherName, otherDir := "other", filepath.Join(filepath.Dir(s.dir), "other")
+		if err := os.MkdirAll(otherDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		otherProj, err := s.srv.db.CreateProject(t.Context(), profiles[0].Groups[0].ID, store.ProjectEdit{
+			Name: &otherName, Path: &otherDir, Launch: json.RawMessage(`{"reviveAtOnce":false}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		lead := s.row(1)
+		kid := s.row(2)
+		kid.Parent = lead.Session
+		kid.ParentConversation = lead.Conversation
+		worker := s.row(3)
+		worker.ProjectID = otherProj.ID
+		worker.CWD = otherDir
+
+		s.remember([]store.LivingSession{lead, kid, worker})
+		s.snap = livingSnapshot{BootID: "boot-phases", At: time.Now().Unix(), Sessions: []livingRow{}}
+		s.publish()
+
+		hostID, err := s.srv.db.HostID(t.Context(), s.srv.hostName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, cancel, done, mu, uptime, polls := startRun(t, s, "boot-phases", 10*time.Minute, time.Minute)
+		defer cancel()
+
+		waitUntil(t, "phase 1 root started and waitDelay polling", func() bool {
+			mu.Lock()
+			n := len(s.started)
+			mu.Unlock()
+			return n == 1 && polls.Load() >= 4
+		})
+		basePolls := polls.Load()
+		waitUntil(t, "more polls while waiting below threshold", func() bool { return polls.Load() >= basePolls+3 })
+
+		mu.Lock()
+		phase1 := append([]store.LivingSession(nil), s.started...)
+		mu.Unlock()
+		if len(phase1) != 1 || phase1[0].Conversation != lead.Conversation {
+			t.Fatalf("phase 1 started = %+v, want only %s", phase1, lead.Conversation)
+		}
+		attempts := attemptedMap(t, s.srv, hostID, "boot-phases")
+		if !attempts[lead.Conversation] || attempts[kid.Conversation] || attempts[worker.Conversation] {
+			t.Fatalf("attempts mid-wait = %+v, want only lead true", attempts)
+		}
+		if finishedAt(t, s.srv, hostID, "boot-phases") != nil {
+			t.Fatal("revival_finished_at set before phase 2")
+		}
+
+		uptime.Store(int64(10 * time.Minute))
+		waitDone(t, done)
+
+		mu.Lock()
+		all := append([]store.LivingSession(nil), s.started...)
+		mu.Unlock()
+		if len(all) != 3 {
+			t.Fatalf("total started = %d, want 3 (%+v)", len(all), all)
+		}
+		if finishedAt(t, s.srv, hostID, "boot-phases") == nil {
+			t.Fatal("revival_finished_at is NULL after phase 2")
+		}
+	})
+
+	t.Run("service restart mid-wait resumes only unattempted sessions", func(t *testing.T) {
+		s := newReviveScene(t)
+		s.srv.push = notify.New(nil, "")
+		if _, err := s.srv.db.UpdateProject(t.Context(), s.project.ID, store.ProjectEdit{LaunchSet: map[string]any{"reviveAtOnce": true}}); err != nil {
+			t.Fatal(err)
+		}
+		profiles, err := s.srv.db.Profiles(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherName, otherDir := "other", filepath.Join(filepath.Dir(s.dir), "other")
+		if err := os.MkdirAll(otherDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		otherProj, err := s.srv.db.CreateProject(t.Context(), profiles[0].Groups[0].ID, store.ProjectEdit{
+			Name: &otherName, Path: &otherDir, Launch: json.RawMessage(`{"reviveAtOnce":false}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		lead := s.row(1)
+		kid := s.row(2)
+		kid.Parent = lead.Session
+		kid.ParentConversation = lead.Conversation
+		worker := s.row(3)
+		worker.ProjectID = otherProj.ID
+		worker.CWD = otherDir
+
+		s.remember([]store.LivingSession{lead, kid, worker})
+		s.snap = livingSnapshot{BootID: "boot-restart", At: time.Now().Unix(), Sessions: []livingRow{}}
+		s.publish()
+
+		hostID, err := s.srv.db.HostID(t.Context(), s.srv.hostName)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, cancel1, done1, mu1, _, polls1 := startRun(t, s, "boot-restart", 10*time.Minute, time.Minute)
+		waitUntil(t, "phase 1 finished and phase 2 waiting", func() bool {
+			mu1.Lock()
+			n := len(s.started)
+			mu1.Unlock()
+			if n != 1 || polls1.Load() < 4 {
+				return false
+			}
+			if !s.srv.pauseMu.TryLock() {
+				return false
+			}
+			s.srv.pauseMu.Unlock()
+			return true
+		})
+		cancel1()
+		waitDone(t, done1)
+
+		attempts := attemptedMap(t, s.srv, hostID, "boot-restart")
+		if !attempts[lead.Conversation] || attempts[kid.Conversation] || attempts[worker.Conversation] {
+			t.Fatalf("attempts after run 1 = %+v", attempts)
+		}
+		if finishedAt(t, s.srv, hostID, "boot-restart") != nil {
+			t.Fatal("revival_finished_at set after interrupted run 1")
+		}
+
+		// Clear live snapshot so lead is absent from census: run 2 must still skip
+		// lead because attempted_at is already recorded.
+		s.snap = livingSnapshot{BootID: "boot-restart", At: time.Now().Unix(), Sessions: []livingRow{}}
+		s.started = nil
+		s.publish()
+
+		_, cancel2, done2, mu2, uptime2, polls2 := startRun(t, s, "boot-restart", 10*time.Minute, 3*time.Minute)
+		defer cancel2()
+		waitUntil(t, "run 2 polling below threshold", func() bool { return polls2.Load() >= 4 })
+		mu2.Lock()
+		before2 := len(s.started)
+		mu2.Unlock()
+		if before2 != 0 {
+			t.Fatalf("run 2 started %d sessions below threshold", before2)
+		}
+
+		uptime2.Store(int64(10 * time.Minute))
+		waitDone(t, done2)
+
+		mu2.Lock()
+		resumed2 := append([]store.LivingSession(nil), s.started...)
+		mu2.Unlock()
+		if len(resumed2) != 2 {
+			t.Fatalf("run 2 resumed %d sessions (%+v), want only kid and worker", len(resumed2), resumed2)
+		}
+		for _, r := range resumed2 {
+			if r.Conversation == lead.Conversation {
+				t.Fatalf("run 2 re-resumed lead despite attempted_at")
+			}
+		}
+		attempts = attemptedMap(t, s.srv, hostID, "boot-restart")
+		if !attempts[lead.Conversation] || !attempts[kid.Conversation] || !attempts[worker.Conversation] {
+			t.Fatalf("attempts after run 2 = %+v, want all true", attempts)
+		}
+		if finishedAt(t, s.srv, hostID, "boot-restart") == nil {
+			t.Fatal("revival_finished_at is NULL after run 2 completed")
+		}
+
+		s.started = nil
+		s.snap.Sessions = []livingRow{}
+		s.publish()
+		_, cancel3, done3, mu3, _, _ := startRun(t, s, "boot-restart", 10*time.Minute, 15*time.Minute)
+		defer cancel3()
+		waitDone(t, done3)
+		mu3.Lock()
+		resumed3 := len(s.started)
+		mu3.Unlock()
+		if resumed3 != 0 {
+			t.Fatalf("run 3 after finished boot resumed %d sessions", resumed3)
+		}
+	})
+
+	t.Run("delay zero resumes everything immediately", func(t *testing.T) {
+		s := newReviveScene(t)
+		s.srv.push = notify.New(nil, "")
+		s.remember([]store.LivingSession{s.row(1), s.row(2)})
+		s.snap = livingSnapshot{BootID: "boot-zero", At: time.Now().Unix(), Sessions: []livingRow{}}
+		s.publish()
+
+		_, cancel, done, mu, _, _ := startRun(t, s, "boot-zero", 0, 0)
+		defer cancel()
+		waitDone(t, done)
+
+		mu.Lock()
+		started := len(s.started)
+		mu.Unlock()
+		if started != 2 {
+			t.Fatalf("delay=0 started %d sessions, want 2", started)
+		}
+		hostID, err := s.srv.db.HostID(t.Context(), s.srv.hostName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if finishedAt(t, s.srv, hostID, "boot-zero") == nil {
+			t.Fatal("revival_finished_at is NULL after delay=0 recovery")
 		}
 	})
 }
