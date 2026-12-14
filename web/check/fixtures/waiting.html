@@ -188,6 +188,7 @@ window.done = (async () => {
         && closed.querySelector(".requestreply")?.textContent === "No power." && !closed.querySelector(".actfoot, .requeststate");
     // A round goes a question at a time under strips of its steps; Back
     // returns to an answered step, and a review comes before the answer goes.
+    draw({ ...session, status: "waiting", waitingFor: "input needed", statusUpdatedAt: Date.now() - 1000 });
     state = { ask: { toolUseId: "round", at, questions: [
         { header: "Plan", text: "Choose the plan", options: [{ label: "A" }, { label: "B" }] },
         { header: "Region", text: "Choose the region", options: [{ label: "West" }, { label: "East" }] },
@@ -211,6 +212,7 @@ window.done = (async () => {
     out.sentStays = document.querySelector(".chatfeed .actsent")?.textContent.includes("B") === true
         && document.querySelector(".chatfeed .actsent")?.textContent.includes("West") === true
         && Boolean(document.querySelector(".chatfeed .actsent .spin"));
+    draw({ ...session, status: "waiting", waitingFor: "input needed", statusUpdatedAt: Date.now() });
     state = { ask: { toolUseId: "discussion", at, questions: [{ text: "What next?", options: [{ label: "Proceed" }] }] } };
     await publish();
     // The field under the form dismisses the question with words, and the form
@@ -237,6 +239,7 @@ window.done = (async () => {
     out.dropPress = sent.length === beforeDrop + 1 && sent.at(-1).kind === "session.dismiss" && sent.at(-1).target === "work"
         && JSON.stringify(sent.at(-1).params) === JSON.stringify({ ask: "set-aside" }) && !document.querySelector(".askround");
     state = {};
+    draw();
     await publish();
     // Both sources agree that only an open act counts; a closed API row wins.
     const normalized = Object.fromEntries(acts.map(a => [a.id, a]));
@@ -377,7 +380,7 @@ window.done = (async () => {
     const sentCard = () => Boolean(document.querySelector(".chatfeed .actsent"));
     const answerAsk = async (live, id) => {
         state = { ask: { toolUseId: id, at, questions: [{ text: "Ship it?", options: [{ label: "Ship" }, { label: "Hold" }] }] } };
-        draw(live);
+        draw({ ...live, status: "waiting", waitingFor: "input needed" });
         await until(() => form()?.querySelector(".askpick"));
         form().querySelector(".askpick").click();
         await until(sentCard);

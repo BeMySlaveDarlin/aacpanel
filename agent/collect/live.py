@@ -472,8 +472,9 @@ def _collect_sessions():
             ask = asked.BOOK.of(sid) if sid else None
             # The row names the question by the id its answer goes under: a
             # screen that answered it stops saying the session asks before
-            # the next snapshot drops the question.
-            if ask:
+            # the next snapshot drops the question. A live stream holder only
+            # holds the question while its own waiting state names it.
+            if ask and (not hold or held.holds_ask(hold, ask.get("toolUseId") or "")):
                 first = (ask.get("questions") or [{}])[0]
                 s["ask"] = {
                     "header": first.get("header") or "",

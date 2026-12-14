@@ -26,6 +26,43 @@ export function Ask(props) {
         : html`<${Round} ...${props} />`;
 }
 
+// StaleAsk renders an unanswered transcript question whose live session no
+// longer holds it after a restart: read-only, with the options and a note
+// to answer as an ordinary message.
+export function StaleAsk({ ask }) {
+    const rows = (ask && ask.questions) || [];
+    if (!rows.length) return null;
+    return html`
+        <div class="sent asked off askstale">
+            <div class="senthead">
+                <span class="sentico">${Icon.ask()}</span>
+                <span class="sentlabel">${rows.length > 1 ? "questions" : "question"}</span>
+                <span class="askedwhy">session restarted</span>
+                ${ask.at && html`<span class="sentat">${stampText(ask.at)}</span>`}
+            </div>
+            <div class="mflist">
+                ${rows.map((row, n) => html`
+                    <div class="mfile askedrow askstalerow" key=${row.id || n}>
+                        ${row.header && html`<span class="mftag">${row.header}</span>`}
+                        <div class="askedq"><${AskText} text=${row.text} /></div>
+                        ${row.options && row.options.length > 0 && html`
+                            <ul class="askstaleopts">
+                                ${row.options.map((opt, k) => html`
+                                    <li key=${k}>
+                                        <span class="askstalename">${opt.label}</span>
+                                        ${opt.description && html`<span class="askstaledesc">${opt.description}</span>`}
+                                    </li>
+                                `)}
+                            </ul>
+                        `}
+                    </div>
+                `)}
+            </div>
+            <p class="askstalenote">The session was restarted after this question — reply with an ordinary message below.</p>
+        </div>
+    `;
+}
+
 // askLabel names who asks over a question: its header for claude, and for
 // codex the header beside the word that the question is codex's — a question
 // of codex that holds its turn comes from plan mode, and one it asked without

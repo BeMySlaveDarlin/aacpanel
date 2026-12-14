@@ -335,6 +335,20 @@ def asked_uses(data):
     return {use for tool, use in zip(tools, uses) if tool == "AskUserQuestion" and isinstance(use, str) and use}
 
 
+def holds_ask(data, tool_use_id=""):
+    """Reports whether a held session currently waits on AskUserQuestion, matching tool_use_id when named."""
+    tools = data.get("waiting") if isinstance(data, dict) else None
+    if not isinstance(tools, list) or "AskUserQuestion" not in tools:
+        return False
+    if not tool_use_id:
+        return True
+    uses = data.get("waitingUses")
+    if not isinstance(uses, list) or len(uses) != len(tools):
+        return True
+    ask_uses = [use for tool, use in zip(tools, uses) if tool == "AskUserQuestion"]
+    return any(not isinstance(use, str) or not use or use == tool_use_id for use in ask_uses)
+
+
 def permission_of(data):
     """Returns the tool a held session asks a permission for and the id of its call, or None.
 

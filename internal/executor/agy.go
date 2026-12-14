@@ -536,7 +536,10 @@ func agyAnswer(ctx context.Context, sum agy.Summary, ans *action.Answer) (string
 	if err != nil {
 		return "", err
 	}
-	if st.Ask == nil || st.Ask.ToolUseID != ans.AskID {
+	if st.Ask == nil {
+		return "", fmt.Errorf("session %s is not holding that question anymore (it went with the previous session process after a restart) — reply with an ordinary message", sum.Name)
+	}
+	if st.Ask.ToolUseID != ans.AskID {
 		return "", fmt.Errorf("session %s is asking something else now: the previous question was answered outside the panel", sum.Name)
 	}
 	if len(ans.Picks) != len(st.Ask.Questions) {
@@ -596,7 +599,10 @@ func agyDismiss(ctx context.Context, sum agy.Summary, ans *action.Answer) (strin
 	if err != nil {
 		return "", err
 	}
-	if st.Ask == nil || st.Ask.ToolUseID != ans.AskID {
+	if st.Ask == nil {
+		return fmt.Sprintf("nothing to dismiss in %s: the session is not holding a question", sum.Name), nil
+	}
+	if st.Ask.ToolUseID != ans.AskID {
 		return "", fmt.Errorf("session %s is asking something else now: the previous question was answered outside the panel", sum.Name)
 	}
 	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpDismiss, ToolUseID: ans.AskID}); err != nil {

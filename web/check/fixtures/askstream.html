@@ -53,16 +53,57 @@ window.EventSource = class {
 };
 
 const exec = { available: true, kinds: ["session.answer", "session.dismiss", "session.send"] };
-const live = { status: "waiting", transport: "stream", pct: 12.4, tokens: 124000, limit: 1000000, cwd: "/srv/proj" };
-function Page() {
-    return html`<${Chat} name="acme" id="s1" live=${live} exec=${exec} onBack=${() => {}} onUsage=${() => {}} />`;
-}
-render(h(ToastHost, null, h(GateHost, null, h(Page))), document.getElementById("root"));
+const idleLive = { status: "idle", agent: "agy", transport: "stream", pct: 12.4, tokens: 124000, limit: 1000000, cwd: "/srv/proj" };
+const waitingLive = {
+    status: "waiting",
+    waitingFor: "input needed",
+    transport: "stream",
+    pct: 12.4,
+    tokens: 124000,
+    limit: 1000000,
+    cwd: "/srv/proj",
+    ask: { toolUseId: ask.toolUseId, header: "Menu", text: ask.questions[0].text, count: 1 },
+};
+const root = document.getElementById("root");
+const draw = (next) => render(
+    h(ToastHost, null, h(GateHost, null, html`<${Chat} name="acme" id="s1" live=${next} exec=${exec} onBack=${() => {}} onUsage=${() => {}} />`)),
+    root
+);
+draw(preview === "short" || preview === "long" ? waitingLive : idleLive);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const type = (el, value) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+};
 
 window.done = (async () => {
     await document.fonts.ready;
+    let idle = null;
+    if (preview !== "short" && preview !== "long") {
+        for (let i = 0; i < 80 && !document.querySelector(".askstale"); i += 1) await sleep(50);
+        await quiet();
+        const field = document.querySelector(".composer > textarea");
+        idle = {
+            hasForm: Boolean(document.querySelector(".actform, .askround, .askpick, .askdrop")),
+            hasStale: Boolean(document.querySelector(".askstale")),
+            controls: document.querySelectorAll(".askstale button, .askstale input, .askstale textarea, .askstale select").length,
+            text: document.querySelector(".askstale")?.textContent?.replace(/\s+/g, " ").trim() || "",
+            headWord: document.querySelector(".talkword, .dkword[data-tone]")?.textContent?.trim() || "",
+            movePill: Boolean(document.querySelector(".movepill")),
+            placeholder: field?.placeholder || "",
+            sent: [],
+        };
+        if (field) {
+            type(field, "Continue with option 1.");
+            await quiet();
+            document.querySelector(".composer .sendbtn")?.click();
+            for (let i = 0; i < 30 && !sent.length; i += 1) await sleep(50);
+            await quiet();
+            idle.sent = sent.splice(0, sent.length);
+        }
+        draw(waitingLive);
+    }
     for (let i = 0; i < 80 && !document.querySelector(".askpick"); i += 1) await sleep(50);
     await quiet();
     const own = document.querySelector(".askown .askpick");
@@ -71,7 +112,7 @@ window.done = (async () => {
     const field = document.querySelector(".composer > textarea");
     const dismiss = document.querySelector(".actform .askdrop");
     const drop = Boolean(dismiss && !dismiss.disabled) && field?.placeholder === "your words dismiss the question";
-    const result = { own: Boolean(own && !own.disabled), drop, prose: readQuestion(document) };
+    const result = { own: Boolean(own && !own.disabled), drop, prose: readQuestion(document), idle, waitingStale: Boolean(document.querySelector(".askstale")) };
     if (preview === "short" || preview === "long") return result;
     // A single choice takes a pick or words of one's own: each takes the
     // other's place.

@@ -75,6 +75,15 @@ class Summary(Runtime):
         self.assertIsNone(held.waiting_for({"waiting": []}))
         self.assertIsNone(held.waiting_for({}))
 
+    def test_holds_ask_matches_the_live_holders_waiting_state(self):
+        self.assertFalse(held.holds_ask({"waiting": []}))
+        self.assertFalse(held.holds_ask({"waiting": ["Bash"], "waitingUses": ["toolu_b"]}))
+        self.assertFalse(held.holds_ask({"waiting": ["Bash"]}, "toolu_q"))
+        self.assertTrue(held.holds_ask({"waiting": ["AskUserQuestion"]}, "toolu_q"))
+        self.assertTrue(held.holds_ask({"waiting": ["AskUserQuestion"], "waitingUses": [""]}, "toolu_q"))
+        self.assertTrue(held.holds_ask({"waiting": ["AskUserQuestion"], "waitingUses": ["toolu_q"]}, "toolu_q"))
+        self.assertFalse(held.holds_ask({"waiting": ["AskUserQuestion"], "waitingUses": ["toolu_other"]}, "toolu_q"))
+
 
 class InputQueue(Runtime):
     def test_the_stream_queue_names_the_full_input_without_its_words(self):
@@ -514,6 +523,26 @@ class OnTheCard(Runtime):
         live.live_session_status = lambda: {"held": "idle"}
         self.hold(SID, 1, busy=False)
         self.assertNotIn("turnOver", self.card())
+
+    def test_a_book_question_not_held_by_the_stream_holder_is_left_off_the_card(self):
+        self.addCleanup(setattr, asked, "BOOK", asked.BOOK)
+        asked.BOOK = asked.Book(os.path.join(self.dir.name, "asks.json"))
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        asked.BOOK.put({"sessionId": SID, "toolUseId": "toolu_old", "at": now, "questions": [{"question": "Which form?"}]})
+        self.transcript(("toolu_old", "AskUserQuestion", {"questions": [{"question": "Which form?"}]}))
+        self.hold(SID, 1, busy=False, waiting=[], waitingUses=[])
+        self.assertNotIn("ask", self.card())
+        self.hold(SID, 1, busy=True, waiting=["AskUserQuestion"], waitingUses=["toolu_other"])
+        self.assertNotIn("ask", self.card())
+
+    def test_a_book_question_held_by_the_stream_holder_stays_on_the_card(self):
+        self.addCleanup(setattr, asked, "BOOK", asked.BOOK)
+        asked.BOOK = asked.Book(os.path.join(self.dir.name, "asks.json"))
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        asked.BOOK.put({"sessionId": SID, "toolUseId": "toolu_held", "at": now, "questions": [{"question": "Which form?"}]})
+        self.transcript(("toolu_held", "AskUserQuestion", {"questions": [{"question": "Which form?"}]}))
+        self.hold(SID, 1, busy=True, waiting=["AskUserQuestion"], waitingUses=["toolu_held"])
+        self.assertEqual(self.card()["ask"]["toolUseId"], "toolu_held")
 
 
 class Withdrawn(unittest.TestCase):

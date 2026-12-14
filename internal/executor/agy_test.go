@@ -524,6 +524,63 @@ func TestAgyPermissionProtocolOnlyAndAskAnswerDismiss(t *testing.T) {
 	}
 }
 
+func TestAgyAskMissingOrReplaced(t *testing.T) {
+	f := startFakeAgyHolder(t, testAgySID, "gem")
+	e := New(nil, "")
+	ctx := t.Context()
+
+	assertNoAskOps := func(label string) {
+		t.Helper()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, r := range f.reqs {
+			if r.Op == agy.OpAnswer || r.Op == agy.OpDismiss {
+				t.Fatalf("%s sent unexpected holder op %+v", label, r)
+			}
+		}
+	}
+
+	out, err := e.Execute(ctx, action.Request{
+		ID: "d-empty", Kind: action.SessionDismiss, Target: "gem",
+		Answer: &action.Answer{AskID: "ask-old"},
+	})
+	if err != nil {
+		t.Fatalf("dismiss without question failed: %v", err)
+	}
+	if !strings.Contains(out, "nothing to dismiss") {
+		t.Fatalf("dismiss without question = %q, want nothing to dismiss", out)
+	}
+	assertNoAskOps("dismiss without question")
+
+	if _, err := e.Execute(ctx, action.Request{
+		ID: "a-empty", Kind: action.SessionAnswer, Target: "gem",
+		Answer: &action.Answer{AskID: "ask-old", Picks: [][]int{{1}}},
+	}); err == nil {
+		t.Fatal("answer without question went through")
+	} else if !strings.Contains(err.Error(), "restart") || !strings.Contains(err.Error(), "ordinary message") || strings.Contains(err.Error(), "asking something else") {
+		t.Fatalf("answer without question error = %q", err)
+	}
+	assertNoAskOps("answer without question")
+
+	f.mu.Lock()
+	f.state.Ask = &agy.Ask{SessionID: testAgySID, ToolUseID: "ask-new", Questions: []agy.AskQuestion{{ID: "q1", Text: "New?"}}}
+	f.mu.Unlock()
+
+	if _, err := e.Execute(ctx, action.Request{
+		ID: "a-other", Kind: action.SessionAnswer, Target: "gem",
+		Answer: &action.Answer{AskID: "ask-old", Picks: [][]int{{1}}},
+	}); err == nil || !strings.Contains(err.Error(), "asking something else") {
+		t.Fatalf("answer with another question = %v, want asking something else", err)
+	}
+	if _, err := e.Execute(ctx, action.Request{
+		ID: "d-other", Kind: action.SessionDismiss, Target: "gem",
+		Answer: &action.Answer{AskID: "ask-old"},
+	}); err == nil || !strings.Contains(err.Error(), "asking something else") {
+		t.Fatalf("dismiss with another question = %v, want asking something else", err)
+	}
+	assertNoAskOps("other question")
+}
+
 func TestAgyRenameMetadataLettersAskersAndAmbiguity(t *testing.T) {
 	f1 := startFakeAgyHolder(t, testAgySID, "gem")
 	f2 := addFakeAgyHolder(t, f1.proc, t.TempDir(), t.TempDir(), testAgySID2, "peer", 4202)
