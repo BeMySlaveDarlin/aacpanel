@@ -106,6 +106,13 @@ type Holder struct {
 	stderr *tail
 	log    *os.File
 	clean  bool
+
+	bgSeq        uint64
+	bgCheckedSeq uint64
+	bgCheckCh    chan struct{}
+	mcpMatch     *mcpMatcher
+	selfExe      string
+	selfReal     string
 }
 
 type promptSource uint8
@@ -151,6 +158,14 @@ func Run(ctx context.Context, spec Spec) error {
 	runCtx, runCancel := context.WithCancel(ctx)
 	defer runCancel()
 
+	selfExe, _ := os.Executable()
+	selfReal := ""
+	if selfExe != "" {
+		if resolved, err := filepath.EvalSymlinks(selfExe); err == nil {
+			selfReal = resolved
+		}
+	}
+
 	h := &Holder{
 		spec:          spec,
 		allowedTools:  panelToolAllowlist(spec.AllowedTools),
@@ -160,6 +175,10 @@ func Run(ctx context.Context, spec Spec) error {
 		activePrompts: map[uint64]*activePrompt{},
 		answeredPerms: map[string]bool{},
 		stderr:        &tail{limit: stderrKeep},
+		bgCheckCh:     make(chan struct{}, 1),
+		mcpMatch:      newMCPMatcher(spec.Home, spec.MCPServers),
+		selfExe:       selfExe,
+		selfReal:      selfReal,
 		state: State{
 			Summary: Summary{
 				Summary: stream.Summary{
@@ -257,6 +276,7 @@ func Run(ctx context.Context, spec Spec) error {
 		}
 	}
 
+	h.pollBgProcs(false)
 	h.mu.Lock()
 	if strings.TrimSpace(spec.Intent) != "" {
 		h.startTurnLocked(turnInput{text: spec.Intent}, newUUID(), sourceDirect)
@@ -265,6 +285,14 @@ func Run(ctx context.Context, spec Spec) error {
 	}
 	h.mu.Unlock()
 	h.saveSummary()
+
+	watchCtx, watchCancel := context.WithCancel(runCtx)
+	watchDone := make(chan struct{})
+	defer func() {
+		watchCancel()
+		<-watchDone
+	}()
+	go h.watchBgProcs(watchCtx, watchDone)
 
 	go h.serve(ln)
 
@@ -711,8 +739,13 @@ func (h *Holder) onToolUpdate(d UpdateDetail) bool {
 		}
 		return false
 	}
+	isBgCandidate := (d.Name == "run_command" || d.Kind == "execute" || d.Name == "") &&
+		(d.Status == "completed" || d.Status == "failed")
 	if d.ToolCallID != "" && (d.Status == "in_progress" || d.Status == "completed" || d.Status == "failed") {
 		h.mu.Lock()
+		if isBgCandidate {
+			h.bgSeq++
+		}
 		before := len(h.state.Pending)
 		h.state.Pending = slices.DeleteFunc(h.state.Pending, func(p Pending) bool {
 			return p.ToolUseID == d.ToolCallID
@@ -726,7 +759,16 @@ func (h *Holder) onToolUpdate(d UpdateDetail) bool {
 			h.triggerSteerDrainLocked()
 		}
 		h.mu.Unlock()
+		if isBgCandidate {
+			h.triggerBgCheck()
+		}
 		return after != before
+	}
+	if isBgCandidate {
+		h.mu.Lock()
+		h.bgSeq++
+		h.mu.Unlock()
+		h.triggerBgCheck()
 	}
 	return false
 }
@@ -1363,6 +1405,7 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 	h.turnAnswerAskID = ""
 	h.latestPrompt = nil
 	h.state.Busy = false
+	h.bgSeq++
 	h.state.Compacting = nil
 	h.state.Pending = []Pending{}
 	clear(h.answeredPerms)
@@ -1398,6 +1441,7 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 		h.syncPending()
 	}
 	h.saveSummary()
+	h.triggerBgCheck()
 	if turnDone != nil {
 		close(turnDone)
 	}
@@ -1816,6 +1860,14 @@ func (h *Holder) snapshot() State {
 		t := *h.state.SwitchedAt
 		s.SwitchedAt = &t
 	}
+	if h.state.BgProcs != nil {
+		n := *h.state.BgProcs
+		s.BgProcs = &n
+	}
+	if h.state.BgClearAt != nil {
+		t := *h.state.BgClearAt
+		s.BgClearAt = &t
+	}
 	waiting := make([]string, 0, len(s.Pending)+1)
 	uses := make([]string, 0, len(s.Pending)+1)
 	if s.Ask != nil {
@@ -2017,6 +2069,7 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	h.state.Compacting = nil
 	h.state.Busy = false
 	h.state.Said = false
+	h.bgSeq++
 	h.delivered = nil
 	h.askArgs = map[string]json.RawMessage{}
 	clear(h.answeredPerms)
@@ -2080,6 +2133,7 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	}
 	h.mu.Unlock()
 	h.saveSummary()
+	h.triggerBgCheck()
 	return newSID, warn, nil
 }
 
@@ -2115,6 +2169,76 @@ func configValues(opts []ConfigOption, sessRes SessionResult) (model, effort, mo
 }
 
 // ------------------------------------------------------------ state file and shutdown
+
+func (h *Holder) triggerBgCheck() {
+	if h.bgCheckCh == nil {
+		return
+	}
+	select {
+	case h.bgCheckCh <- struct{}{}:
+	default:
+	}
+}
+
+func (h *Holder) pollBgProcs(save bool) {
+	if h.cmd == nil || h.cmd.Process == nil {
+		return
+	}
+	h.mu.Lock()
+	seq := h.bgSeq
+	h.mu.Unlock()
+
+	count, ok := countBgProcsFrom(procRoot, h.cmd.Process.Pid, h.mcpMatch, h.selfExe, h.selfReal)
+	if !ok {
+		return
+	}
+	now := time.Now().UTC()
+
+	h.mu.Lock()
+	prevKnown := h.state.BgProcs != nil
+	prevCount := 0
+	if prevKnown {
+		prevCount = *h.state.BgProcs
+	}
+	prevClear := h.state.BgClearAt != nil
+	dirty := seq != h.bgCheckedSeq
+	changed := false
+	if count > 0 {
+		if !prevKnown || prevCount != count || prevClear {
+			n := count
+			h.state.BgProcs = &n
+			h.state.BgClearAt = nil
+			changed = true
+		}
+	} else if !prevKnown || prevCount > 0 || dirty || !prevClear {
+		zero := 0
+		h.state.BgProcs = &zero
+		h.state.BgClearAt = &now
+		changed = true
+	}
+	h.bgCheckedSeq = seq
+	h.mu.Unlock()
+
+	if save && changed {
+		h.saveSummary()
+	}
+}
+
+func (h *Holder) watchBgProcs(ctx context.Context, done chan<- struct{}) {
+	defer close(done)
+	tick := time.NewTicker(bgPollInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			h.pollBgProcs(true)
+		case <-h.bgCheckCh:
+			h.pollBgProcs(true)
+		}
+	}
+}
 
 func (h *Holder) saveSummary() {
 	h.saveMu.Lock()

@@ -2289,6 +2289,20 @@ running `agentInfo.version` beside the embedded
 `agyReleases` in the host snapshot, and the service warns once per new release
 to run `make agy-contract`.
 
+**Background command liveness from the holder's process tree.** Because `agy`
+only records a background command's exit in `transcript_full.jsonl` when a
+later turn runs, the holder watches direct children of `agy acp` via `/proc`
+(`stat`, `cmdline`, `task/*/children`), excluding `aacpanel-exec -mcp` and
+configured stdio MCP servers (`spec.MCPServers` and
+`<agyHome>/config/mcp_config.json` plus plugin `mcp_config.json`) in `agy`'s
+own session, and publishes `bgProcs` and `bgClearAt` in `Summary`. When a live
+holder reports `bgProcs: 0`, the collector closes open bash background tasks
+started no later than `bgClearAt` (leaving tasks open while any non-MCP child
+lives or on older holders without `bgProcs`, and leaving schedules and native
+subagents untouched). Accepted trade-off: an unsandboxed command that detaches
+from `agy`'s process tree (`setsid`, double-fork, `nohup ... &`) after its shell
+exits is marked finished early.
+
 **What Gemini (`agy`) sessions deliberately do not have:**
 
 - **No Remote Control on ACP or live RC toggle:** Remote Control for `agy`

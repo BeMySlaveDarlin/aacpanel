@@ -476,3 +476,39 @@ class AgyWork(unittest.TestCase):
         with patch.object(seen, "locate", return_value=""):
             reply = seen.answer({"session": self.sid, "ask": "agy_work"})
         self.assertEqual(reply, {"ok": True, "found": False, "tasks": [], "taskCount": 0, "agents": [], "agentCount": 0})
+
+    def test_agy_work_closes_dead_bash_tasks_when_holder_reports_zero_bg_procs(self):
+        self.write([
+            {
+                "type": "PLANNER_RESPONSE", "created_at": "2026-12-10T10:01:00Z",
+                "tool_calls": [
+                    {"id": "c1", "name": "run_command", "args": {"CommandLine": "npm run dev"}},
+                    {"id": "c2", "name": "invoke_subagent", "args": {"Role": "Worker", "TypeName": "research"}},
+                ],
+            },
+            {
+                "type": "GENERIC", "created_at": "2026-12-10T10:01:01Z", "tool_call_id": "c1",
+                "content": "Tool is running as a background task with task id: task-2\n",
+            },
+            {
+                "type": "GENERIC", "created_at": "2026-12-10T10:01:02Z", "tool_call_id": "c2",
+                "content": "Created the following subagent:\n" + json.dumps({"conversationId": self.sub_live}),
+            },
+        ])
+        born = datetime.datetime(2026, 12, 10, 10, 0, 0, tzinfo=datetime.timezone.utc).timestamp()
+        with patch.object(seen, "locate", return_value=self.path), \
+                patch.object(seen.ctx, "agy_born", return_value=born):
+            with patch.object(seen.held, "summary", return_value={
+                "agent": "agy", "sessionId": self.sid, "bgProcs": 1,
+            }):
+                live_reply = seen.answer({"session": self.sid, "ask": "agy_work"})
+            self.assertEqual(live_reply["taskCount"], 1)
+            self.assertEqual(live_reply["agentCount"], 1)
+
+            with patch.object(seen.held, "summary", return_value={
+                "agent": "agy", "sessionId": self.sid, "bgProcs": 0, "bgClearAt": "2026-12-10T10:05:00Z",
+            }):
+                clear_reply = seen.answer({"session": self.sid, "ask": "agy_work"})
+            self.assertEqual(clear_reply["taskCount"], 0)
+            self.assertEqual(clear_reply["tasks"], [])
+            self.assertEqual(clear_reply["agentCount"], 1)

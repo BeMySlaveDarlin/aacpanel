@@ -84,6 +84,28 @@ class Summary(Runtime):
         self.assertTrue(held.holds_ask({"waiting": ["AskUserQuestion"], "waitingUses": ["toolu_q"]}, "toolu_q"))
         self.assertFalse(held.holds_ask({"waiting": ["AskUserQuestion"], "waitingUses": ["toolu_other"]}, "toolu_q"))
 
+    def test_agy_bg_clear_reports_zero_procs_clear_timestamp_only(self):
+        clear = "2026-12-14T14:56:00Z"
+        self.assertEqual(
+            held.agy_bg_clear({"agent": "agy", "bgProcs": 0, "bgClearAt": clear}),
+            clear,
+        )
+        for data in (
+            None,
+            {"bgProcs": 0, "bgClearAt": clear},
+            {"agent": "codex", "bgProcs": 0, "bgClearAt": clear},
+            {"agent": "agy", "bgProcs": 1, "bgClearAt": clear},
+            {"agent": "agy", "bgProcs": False, "bgClearAt": clear},
+            {"agent": "agy", "bgClearAt": clear},
+            {"agent": "agy", "bgProcs": 0},
+            {"agent": "agy", "bgProcs": 0, "bgClearAt": ""},
+        ):
+            self.assertIsNone(held.agy_bg_clear(data), f"unexpected clear for {data!r}")
+
+        self.hold(SID, 4321, agent="agy", bgProcs=0, bgClearAt=clear)
+        self.assertEqual(held.agy_bg_clear_of(SID, 4321), clear)
+        self.assertIsNone(held.agy_bg_clear_of(SID, 9999))
+
 
 class InputQueue(Runtime):
     def test_the_stream_queue_names_the_full_input_without_its_words(self):

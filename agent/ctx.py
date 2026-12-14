@@ -1291,12 +1291,12 @@ def agy_row(data, waits=None):
     else:
         row["status"] = "busy" if data.get("busy") is True else "idle"
     born = started_at(pid) if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
-    return _with_agy_work(row, path, born, waits)
+    return _with_agy_work(row, path, born, waits, bg_clear=held.agy_bg_clear(data))
 
 
-def _with_agy_work(row, path, born, waits=None):
+def _with_agy_work(row, path, born, waits=None, bg_clear=None):
     """Counts live agy background commands, alarms and native subagents into row['work']."""
-    busy = agy_state.SHARED.of(path, born=born) if path else None
+    busy = agy_state.SHARED.of(path, born=born, bg_clear=bg_clear) if path else None
     checklist = checklists.fresher(row.get("checklist"), (busy or {}).get("checklist"))
     if checklist:
         row["checklist"] = checklist

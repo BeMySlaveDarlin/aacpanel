@@ -144,7 +144,7 @@ def _sub_context(path):
     return found
 
 
-def _prune_done_tasks(tasks):
+def _prune_done_tasks(tasks, task_seen=None):
     """Drops the oldest finished tasks once the dict grows past MAX_ITEMS."""
     if len(tasks) <= MAX_ITEMS:
         return
@@ -152,6 +152,8 @@ def _prune_done_tasks(tasks):
     done.sort(key=lambda tid: _task_seen(tasks[tid]))
     for tid in done[:len(tasks) - MAX_ITEMS]:
         tasks.pop(tid, None)
+        if task_seen is not None:
+            task_seen.pop(tid, None)
 
 
 class AgyState:
@@ -160,6 +162,7 @@ class AgyState:
     def __init__(self, path=""):
         self.path = path
         self.tasks = {}
+        self.task_seen = {}
         self.agents = {}
         self.sub_meta = {}
         self.checklist = None
@@ -180,20 +183,34 @@ class AgyState:
              for sub_id, raw in self.agents.items()],
             checklist,
             self.replied,
+            dict(self.task_seen),
         )
 
-    def snapshot(self, born=None):
+    def snapshot(self, born=None, bg_clear=None):
         """Returns {tasks, agents, replied, checklist?} ordered live-first and newest-first.
 
-        Enriches native subagents from their own transcripts and closes open
-        in-process work started before born (the live agy process birth time).
+        Enriches native subagents from their own transcripts, closes open
+        in-process work started before born (the live agy process birth time),
+        and closes open bash tasks when the holder reports zero non-MCP child
+        processes at bg_clear.
         """
-        raw_tasks, raw_agents, checklist, replied = self._copy_raw()
-        return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born, replied=replied)
+        raw_tasks, raw_agents, checklist, replied, task_seen = self._copy_raw()
+        return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born, replied=replied,
+                            bg_clear=bg_clear, task_seen=task_seen)
 
 
-def _materialize(raw_tasks, raw_agents, checklist=None, born=None, replied=False):
+def _materialize(raw_tasks, raw_agents, checklist=None, born=None, replied=False, bg_clear=None, task_seen=None):
     since = _stamp(born) if born else ""
+    clear_ts = None
+    clear_at = ""
+    if isinstance(bg_clear, str) and bg_clear:
+        clear_ts = _epoch(bg_clear)
+        if clear_ts is not None:
+            clear_at = _utc_iso(bg_clear)
+    elif isinstance(bg_clear, (int, float)) and not isinstance(bg_clear, bool) and bg_clear > 0:
+        clear_ts = float(bg_clear)
+        clear_at = _stamp(clear_ts)
+    seen_map = task_seen or {}
 
     tasks = []
     for task in raw_tasks:
@@ -204,6 +221,15 @@ def _materialize(raw_tasks, raw_agents, checklist=None, born=None, replied=False
                     continue
                 task["done"] = True
                 task["doneAt"] = since
+        if clear_ts is not None and not task.get("done") and task.get("kind") == TASK_BASH:
+            latest = max(
+                (t for t in (_epoch(task.get("at") or ""), seen_map.get(task.get("id")), _epoch(task.get("event") or ""))
+                 if t is not None),
+                default=None,
+            )
+            if latest is None or latest <= clear_ts:
+                task["done"] = True
+                task["doneAt"] = clear_at
         tasks.append(task)
     tasks = _live_first(tasks, lambda t: not t.get("done"), _task_seen)
 
@@ -266,7 +292,7 @@ def _finish_task(state, task_id, at):
     if not task.get("done"):
         task["done"] = True
         task["doneAt"] = at or task.get("doneAt") or ""
-        _prune_done_tasks(state.tasks)
+        _prune_done_tasks(state.tasks, state.task_seen)
 
 
 def _stop_all_open(state, at):
@@ -388,6 +414,12 @@ def _handle_generic(state, record, at):
                 "id": tid, "text": _short(cmd), "at": started_at,
                 "kind": TASK_BASH, "done": False,
             }
+            seen_ts = max(
+                (t for t in (_epoch(started_at), _epoch(at)) if t is not None),
+                default=None,
+            )
+            if seen_ts is not None:
+                state.task_seen[tid] = seen_ts
         else:
             cron = str(args.get("CronExpression") or "").strip()
             prompt = args.get("Prompt") or desc
@@ -404,7 +436,7 @@ def _handle_generic(state, record, at):
                     "kind": TASK_WAKE, "due": _due_after(started_at, args.get("DurationSeconds")),
                     "done": False,
                 }
-        _prune_done_tasks(state.tasks)
+        _prune_done_tasks(state.tasks, state.task_seen)
         return
 
     if name in ("manage_task", "command_status"):
@@ -650,7 +682,7 @@ class Cache:
         self._states = {}
         self._lock = threading.Lock()
 
-    def of(self, path, born=None):
+    def of(self, path, born=None, bg_clear=None):
         """Returns {tasks, agents} for an agy transcript, or None when unreadable."""
         try:
             size = os.path.getsize(path)
@@ -661,8 +693,9 @@ class Cache:
             if path not in self._states and len(self._states) >= MAX_SUB_CONTEXTS:
                 self._states.clear()
             self._states[path] = state
-            raw_tasks, raw_agents, checklist, replied = state._copy_raw()
-        return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born, replied=replied)
+            raw_tasks, raw_agents, checklist, replied, task_seen = state._copy_raw()
+        return _materialize(raw_tasks, raw_agents, checklist=checklist, born=born, replied=replied,
+                            bg_clear=bg_clear, task_seen=task_seen)
 
     def has_subagent(self, path, sub_id):
         """Reports whether an agy transcript proves it spawned sub_id via invoke_subagent."""

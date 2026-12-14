@@ -198,6 +198,22 @@ def agy_ask(sid):
     return ask
 
 
+def agy_bg_clear(data):
+    """Returns when an agy holder last observed zero non-MCP child processes, or None."""
+    if not isinstance(data, dict) or data.get("agent") != "agy":
+        return None
+    procs = data.get("bgProcs")
+    if isinstance(procs, bool) or not isinstance(procs, int) or procs != 0:
+        return None
+    clear_at = data.get("bgClearAt")
+    return clear_at if isinstance(clear_at, str) and clear_at else None
+
+
+def agy_bg_clear_of(sid, pid=None):
+    """Returns when sid's live agy holder last observed zero non-MCP child processes, or None."""
+    return agy_bg_clear(summary(sid, pid))
+
+
 def codex_limits():
     """Returns the rate limits of the codex accounts, by contour, as live executors last heard them.
 
