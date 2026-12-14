@@ -18,6 +18,7 @@ import (
 
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/mcp"
+	"aacpanel/internal/request"
 	"aacpanel/internal/role"
 	"aacpanel/internal/stream"
 	"aacpanel/internal/taskreg"
@@ -481,6 +482,31 @@ func TestTheGuideKeepsEveryToolLineWithoutCallingThePanel(t *testing.T) {
 		if got, want := Guide(registry), strings.Join(lines, "\n"); got != want {
 			t.Fatalf("the guide changed the tool lines (registry %v):\n%s\nwant:\n%s", registry, got, want)
 		}
+	}
+}
+
+// A Gemini session starts with the word the panel's server gives agy: agy
+// keeps that word in a file its model opens only by choice, so the start hook
+// carries it. The guide holds the request line, no tool of claude's, and the
+// task registry's lines when the project keeps its tasks in the panel.
+func TestAGeminiSessionStartsWithTheAgyServersWord(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	replies := exchange(t, AgyServer(agyCaller),
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`)
+	hello, _ := replies[1]["result"].(map[string]any)
+	said, _ := hello["instructions"].(string)
+	gemini := GuideFor(true, false)
+	if gemini != said {
+		t.Errorf("the Gemini guide is not agy's server word:\n%s\nwant:\n%s", gemini, said)
+	}
+	if !strings.Contains(gemini, request.Instructions) || strings.Contains(gemini, "AskUserQuestion") {
+		t.Errorf("the Gemini guide = %q", gemini)
+	}
+	if got := GuideFor(true, true); !strings.HasPrefix(got, gemini+"\n") || !strings.Contains(got, "task_list") {
+		t.Errorf("the Gemini guide with the registry = %q", got)
+	}
+	if GuideFor(false, true) != Guide(true) || GuideFor(false, false) != Guide(false) {
+		t.Error("claude's guide changed")
 	}
 }
 

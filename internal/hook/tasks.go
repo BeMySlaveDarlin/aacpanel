@@ -17,7 +17,7 @@ func taskContext(_ string, payload []byte, _ time.Time) Reply {
 	return taskContextWithGuide(payload, nil)
 }
 
-func taskContextWithGuide(payload []byte, guide func(bool) string) Reply {
+func taskContextWithGuide(payload []byte, guide Guide) Reply {
 	p, ok := loadNumbers(payload).(map[string]any)
 	if !ok {
 		return Reply{}
@@ -34,10 +34,11 @@ func taskContextWithGuide(payload []byte, guide func(bool) string) Reply {
 	if registry {
 		parts = append(parts, taskRegistryContext(out))
 	}
-	// The guide speaks of claude's tools; codex and agy are told of the
-	// panel's tools by its server.
-	if _, codex := codexHome(nil, p); !codex && !fromAgy() && guide != nil {
-		parts = append(parts, "## Panel tools\n\n"+guide(registry))
+	// Codex is told of the panel's tools by its server. Agy keeps a server's
+	// instructions in a file its model reads only when it opens it, so a
+	// Gemini session is given its own guide here, as claude is given claude's.
+	if _, codex := codexHome(nil, p); !codex && guide != nil {
+		parts = append(parts, "## Panel tools\n\n"+guide(fromAgy(), registry))
 	}
 	return Reply{Context: strings.Join(parts, "\n\n")}
 }

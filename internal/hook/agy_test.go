@@ -218,21 +218,26 @@ func TestAgyStampsOncePerInput(t *testing.T) {
 	}
 }
 
-// TestAgySessionStartTakesNoGuideOfClaudes: the guide of the panel's tools
-// speaks of claude's tools and goes to claude alone; with nothing else to
-// say, agy is answered an empty object.
-func TestAgySessionStartTakesNoGuideOfClaudes(t *testing.T) {
-	guide := func(bool) string { return "the guide" }
+// TestAgySessionStartTakesItsOwnGuide: agy keeps the panel server's word in
+// a file its model opens only by choice, so the start hook gives a Gemini
+// session the guide of its own tools, and claude keeps claude's.
+func TestAgySessionStartTakesItsOwnGuide(t *testing.T) {
+	guide := func(agy, _ bool) string {
+		if agy {
+			return "the guide of agy"
+		}
+		return "the guide of claude"
+	}
 	var out, errs bytes.Buffer
 	RunWithGuide([]string{"task-context"}, strings.NewReader(`{"session_id": "s", "cwd": "/workspace/project"}`), &out, &errs, guide)
-	if !strings.Contains(out.String(), "the guide") {
-		t.Fatalf("claude is not given the guide: %q %q", out.String(), errs.String())
+	if !strings.Contains(out.String(), "the guide of claude") || strings.Contains(out.String(), "the guide of agy") {
+		t.Fatalf("claude is given %q %q", out.String(), errs.String())
 	}
 	t.Setenv(AgyEnv, "1")
 	out.Reset()
 	RunWithGuide([]string{"task-context"}, strings.NewReader(agySessionStart), &out, &errs, guide)
-	if out.String() != "{}\n" {
-		t.Errorf("agy is answered %q", out.String())
+	if !strings.Contains(out.String(), "the guide of agy") || strings.Contains(out.String(), "the guide of claude") {
+		t.Errorf("agy is answered %q %q", out.String(), errs.String())
 	}
 }
 

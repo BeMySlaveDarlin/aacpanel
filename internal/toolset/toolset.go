@@ -80,6 +80,25 @@ func Guide(registry bool) string {
 	return mcp.Guide(lead, list)
 }
 
+// AgyGuide is the guide a Gemini session starts with: its lead and the lines
+// of the tools the panel gives agy. Agy keeps a server's instructions in a
+// file the model reads only when it opens it, so the guide goes in at start.
+func AgyGuide(registry bool) string {
+	list := agyTools()
+	if registry {
+		list = append(list, taskreg.Tools(session.Here().Panel)...)
+	}
+	return mcp.Guide(agyLead, list)
+}
+
+// GuideFor picks the guide by the agent a session runs.
+func GuideFor(agy, registry bool) string {
+	if agy {
+		return AgyGuide(registry)
+	}
+	return Guide(registry)
+}
+
 // Server is the panel's MCP server for the claude bind finds.
 func Server(bind mcp.Bind) *mcp.Server {
 	srv := &mcp.Server{Lead: lead, Tools: tools(), Bind: bind, StandingOnly: true}

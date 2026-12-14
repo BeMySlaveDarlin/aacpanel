@@ -12,7 +12,10 @@ import (
 	"aacpanel/internal/taskreg"
 )
 
-func taskGuideForTest(registry bool) string {
+func taskGuideForTest(agy, registry bool) string {
+	if agy {
+		return "Gemini's guide."
+	}
 	if registry {
 		return "Use the panel's task registry."
 	}
@@ -104,10 +107,10 @@ func TestTaskContextGuideReachesEveryClaudeStartAndNoCodexStart(t *testing.T) {
 				}
 				at := strings.Index(got, "## Panel tools\n\n")
 				if agent == "claude" {
-					if at < 0 || got[at:] != "## Panel tools\n\n"+taskGuideForTest(true) {
+					if at < 0 || got[at:] != "## Panel tools\n\n"+taskGuideForTest(false, true) {
 						t.Fatalf("start lost the complete guide: %s", got)
 					}
-				} else if at >= 0 || strings.Contains(got, taskGuideForTest(false)) {
+				} else if at >= 0 || strings.Contains(got, taskGuideForTest(false, false)) {
 					t.Fatalf("codex start got tool guidance: %s", got)
 				}
 			})
@@ -142,7 +145,7 @@ func TestTaskContextGuideSurvivesAnUnavailableRegistry(t *testing.T) {
 				panel.Close()
 			}
 			got := taskContextOutput(t, `{"cwd":"/srv/proj","source":"startup","session_id":"conversation"}`)
-			if want := "## Panel tools\n\n" + taskGuideForTest(false); got != want {
+			if want := "## Panel tools\n\n" + taskGuideForTest(false, false); got != want {
 				t.Fatalf("registry failure lost the local guide: %s", got)
 			}
 			t.Setenv(CodexHomeEnv, "/home/u/.codex")

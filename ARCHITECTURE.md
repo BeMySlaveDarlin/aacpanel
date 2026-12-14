@@ -3454,7 +3454,8 @@ long document does not crowd the queue out of the client's start context. No
 registry context is added for cctm projects or an unavailable service, so file
 projects keep their own start hook. Claude also receives the compiled-in Panel
 tools guide on startup, resume, compact and clear, even when the registry
-request fails or times out; Codex receives only the registry context.
+request fails or times out; a Gemini session receives the guide of its own
+tools the same way, and Codex receives only the registry context.
 Period reads use a half-open interval, include all event kinds and paginate tasks before grouping
 them by issue. Reads and filters are under `/api/tasks`, task details under
 `/api/projects/{id}/tasks/{number}`, and period reads under `/api/tasks/period`;
@@ -3933,7 +3934,10 @@ have. A guide carries the lead and a line from every tool, since a tool of a
 server is often deferred and its description unread. Claude receives it under
 Panel tools through the existing `task-context` SessionStart hook, including on
 resume, compact and clear: a reconnect does not refresh the server's word in
-the conversation. The guide and the MCP instructions use the same formatter and
+the conversation. Agy keeps a server's instructions in a file
+(`mcp/<server>/instructions.md`) its model reads only when it opens it, so a
+Gemini session gets its own guide — agy's lead and agy's tools — from the same
+hook. The guide and the MCP instructions use the same formatter and
 tool lines; the guide reads no standing and makes no panel request. Registry
 lines are included only when the hook's registry lookup confirms a panel-written
 project. A failed lookup still leaves the ordinary tools' guide available.

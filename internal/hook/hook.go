@@ -149,9 +149,13 @@ func Run(args []string, in io.Reader, out, errs io.Writer) int {
 	return RunWithGuide(args, in, out, errs, nil)
 }
 
+// Guide is the panel's tool guide a session starts with: agy's for a Gemini
+// session, claude's otherwise, with the task registry's tools when registry.
+type Guide func(agy, registry bool) string
+
 // RunWithGuide supplies the compiled-in tool guide from the entry point. The
 // toolset depends on the stream holder, which itself uses hooks.
-func RunWithGuide(args []string, in io.Reader, out, errs io.Writer, guide func(bool) string) int {
+func RunWithGuide(args []string, in io.Reader, out, errs io.Writer, guide Guide) int {
 	if len(args) == 0 {
 		fmt.Fprintf(errs, "aacpanel-exec hook: no hook named; the executor serves %s\n", strings.Join(Names(), ", "))
 		return 0
