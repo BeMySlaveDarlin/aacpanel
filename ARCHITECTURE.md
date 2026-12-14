@@ -2232,7 +2232,11 @@ holds the message in its cancellable queue (`Summary.Queued` and `agy-outbox`),
 drains queued messages into the running turn in FIFO order once a blocking
 permission or question clears (restoring a refused steer to the queue head),
 and otherwise runs remaining items after turn end; already-delivered messages
-cannot be unqueued, and peer letters (`OpLetter`) still wait for turn end.
+cannot be unqueued. Peer letters (`OpLetter`) also steer mid-turn when `panel`,
+human `Queue`, and `h.letters` are empty and steer is allowed; when blocked
+on a permission, question, non-empty queue, or steer refusal, they wait in
+`h.letters` (head-restored on refusal, never exposed in `State.Queue`) and
+drain after the block clears behind panel notices and queued human messages.
 A `<panel-message>` sent via `OpSend` steers into the running turn bypassing
 `h.state.Queue` whenever the turn accepts steer, and otherwise waits in its
 own `panel` slot in `agy-pending` (never exposed in `State.Queue` or
