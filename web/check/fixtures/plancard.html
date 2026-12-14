@@ -1,0 +1,152 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>
+html, body { height: 100%; margin: 0; }
+.shell { height: 100%; --nav-clear: 0px; --body-gap: .6rem; }
+.body { position: relative; height: 100%; display: flex; flex-direction: column; padding: 0 .7rem; box-sizing: border-box; }
+.deskshell { height: 100%; }
+.dkbody { height: 100%; }
+.dkcenter.dkchat { height: 100%; display: flex; flex-direction: column; }
+</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<div id="mount" style="height:100%"></div>
+<script type="module">
+// PlanCard starts collapsed to its lead line under Show plan across phone and
+// desktop, expands to full markdown (and CutNotice when cut) on tap, preserves
+// open state across live SSE arrivals, and collapses back under Hide plan.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Chat } from "/src/screens/chat.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { MenuHost } from "/src/desktop/menu.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const wide = innerWidth >= 1100;
+const at = (s) => `2026-10-10T12:00:${String(s).padStart(2, "0")}Z`;
+const mount = document.getElementById("mount");
+const ID = "22222222-3333-4444-8555-666666666666";
+const session = {
+    session: "planner",
+    sessionId: ID,
+    agent: "codex",
+    status: "idle",
+    transport: "stream",
+    cwd: "/srv/proj",
+};
+
+const cutPlanFull = "## Storage clean-up\n\n1. Archive old tables\n2. Vacuum WAL files\n3. Verify backup checksums";
+const baseItems = [
+    { role: "me", pos: 1, at: at(1), text: "Draft the rollout and cleanup plans." },
+    { role: "plan", pos: 10, at: at(10), text: "## Migration rollout\n\n1. Snapshot the current rows\n2. Switch traffic to the new router\n3. Drop the legacy endpoint", cut: false },
+    { role: "plan", pos: 20, at: at(20), text: "Audit the CSS tokens in feed.css.\nVerify dark theme contrast across both sheets.", cut: false },
+    { role: "plan", pos: 30, at: at(30), text: "## Storage clean-up\n\n1. Archive old tables\n2. Vacuum WAL files", cut: true },
+];
+
+window.fetch = counted(async (url) => {
+    const u = new URL(String(url), location.href);
+    if (u.pathname === "/api/chat") {
+        return new Response(JSON.stringify({
+            items: baseItems,
+            first: 1,
+            last: 30,
+            total: baseItems.length,
+            moreBefore: false,
+            state: null,
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.pathname === "/api/chat/text" && u.searchParams.get("pos") === "30") {
+        return new Response(JSON.stringify({ text: cutPlanFull, cut: false }), {
+            status: 200, headers: { "Content-Type": "application/json" },
+        });
+    }
+    if (u.pathname === "/api/acts") return new Response(JSON.stringify({ acts: [] }), { status: 200 });
+    if (u.pathname.startsWith("/api/term")) return new Response(JSON.stringify({ available: false }), { status: 200 });
+    if (u.pathname.startsWith("/api/session/window")) return new Response(JSON.stringify({ state: "none" }), { status: 200 });
+    return new Response(JSON.stringify({}), { status: 200 });
+});
+
+const streams = [];
+window.EventSource = class {
+    constructor(url) {
+        this.url = url;
+        this.readyState = 1;
+        this.on = {};
+        streams.push(this);
+    }
+    addEventListener(type, fn) { (this.on[type] = this.on[type] || []).push(fn); }
+    close() { this.readyState = 2; }
+};
+const emit = (type, data) => {
+    for (const es of streams) {
+        if (es.readyState !== 2) for (const fn of es.on[type] || []) fn({ data: JSON.stringify(data) });
+    }
+};
+
+const until = async (ok, label = "condition") => {
+    const end = performance.now() + 5000;
+    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    if (!ok()) throw new Error(`Timed out waiting for ${label}`);
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const cards = () => Array.from(mount.querySelectorAll(".feedcol .xrplan"));
+const readCard = (card) => ({
+    label: text(card.querySelector(".sentlabel")),
+    lead: text(card.querySelector(".xrplanlead")),
+    body: text(card.querySelector(".sentcap")),
+    hasBody: Boolean(card.querySelector(".sentcap")),
+    button: text(card.querySelector(".xrplanmore .mfname")),
+    meta: text(card.querySelector(".xrplanmore .mfsize")),
+    expanded: card.querySelector(".xrplanmore")?.getAttribute("aria-expanded") || "",
+    hasCutBtn: Boolean(card.querySelector(".mcutbtn")),
+    text: text(card),
+});
+const readAll = () => cards().map(readCard);
+
+const shell = (node) => h(ToastHost, null, h(GateHost, null, h(MenuHost, null,
+    wide
+        ? html`<div class="deskshell"><div class="dkbody"><aside class="dkleft"></aside><section class="dkcenter dkchat">${node}</section></div></div>`
+        : html`<div class="shell no-nav"><div class="body">${node}</div></div>`)));
+
+window.done = (async () => {
+    await document.fonts.ready;
+    render(shell(html`<${Chat} name="planner" id=${ID} live=${session}
+        snapshot=${{ at: 1, sessions: [session] }} exec=${{ available: true, kinds: [] }}
+        onBack=${() => {}} onUsage=${() => {}} />`), mount);
+    await until(() => cards().length === 3 && streams.length > 0, "plan cards rendered");
+    await quiet();
+
+    const out = { wide };
+    out.initial = readAll();
+
+    // Expand card 1.
+    cards()[0].querySelector(".xrplanmore").click();
+    await until(() => cards()[0].querySelector(".sentcap"), "expand plan 1");
+    await quiet();
+    out.expandedOne = readAll();
+
+    // Live SSE message arrives without resetting card 1 or opening card 2.
+    emit("chat", { items: [{ role: "ai", pos: 40, at: at(40), text: "Proceeding with step 1." }], total: 5 });
+    await until(() => text(mount.querySelector(".feedcol")).includes("Proceeding with step 1."), "live ai reply");
+    await quiet();
+    out.afterLive = readAll();
+
+    // Expand truncated card 3 and load its full plan text in place.
+    cards()[2].querySelector(".xrplanmore").click();
+    await until(() => cards()[2].querySelector(".mcutbtn"), "open cut plan 3");
+    await quiet();
+    cards()[2].querySelector(".mcutbtn").click();
+    await until(() => text(cards()[2]).includes("Verify backup checksums"), "full text loaded for plan 3");
+    await quiet();
+    out.cutLoaded = readCard(cards()[2]);
+
+    // Collapse card 1 back down.
+    cards()[0].querySelector(".xrplanmore").click();
+    await until(() => !cards()[0].querySelector(".sentcap"), "collapse plan 1");
+    await quiet();
+    out.collapsedOne = readAll();
+
+    return out;
+})();
+</script>

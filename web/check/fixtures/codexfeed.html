@@ -145,6 +145,11 @@ window.done = (async () => {
         exec=${exec} onBack=${() => {}} onUsage=${() => {}} />`)), root);
     if (!await until(() => all(".chatfeed .xrgoal").length === 2)) throw new Error("the goals did not come");
     await settled();
+    for (const btn of all(".chatfeed .xrplan .xrplanmore")) btn.click();
+    if (!await until(() => all(".chatfeed .xrplan .sentcap").length === all(".chatfeed .xrplan").length)) {
+        throw new Error("the plans did not open");
+    }
+    await settled();
 
     const out = {
         ai: all(".chatfeed .msg.ai").map(text),

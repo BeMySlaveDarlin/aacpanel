@@ -181,8 +181,8 @@ window.done = (async () => {
         mountLive();
         await document.fonts.ready;
         await until(() => document.querySelector(".composerbox .ckline")
-            && document.querySelector('.feedrow.r-plan[data-pos="10"]')
-            && document.querySelector('.feedrow.r-plan[data-pos="20"] .mcutbtn')
+            && document.querySelector('.feedrow.r-plan[data-pos="10"] .xrplanmore')
+            && document.querySelector('.feedrow.r-plan[data-pos="20"] .xrplanmore')
             && document.querySelector(".railbadge"));
         await quiet();
 
@@ -211,6 +211,9 @@ window.done = (async () => {
 
         // 2. Short plan card and cut plan card expansion via /api/chat/text.
         const shortRow = document.querySelector('.feedrow.r-plan[data-pos="10"]');
+        shortRow.querySelector(".xrplanmore").click();
+        await until(() => shortRow.querySelector(".sentcap"));
+        await quiet();
         out.shortPlan = {
             tag: text(shortRow.querySelector(".sentlabel")),
             headings: shortRow.querySelectorAll("h2, .mdh").length,
@@ -221,6 +224,9 @@ window.done = (async () => {
         };
 
         const cutRow = document.querySelector('.feedrow.r-plan[data-pos="20"]');
+        cutRow.querySelector(".xrplanmore").click();
+        await until(() => cutRow.querySelector(".mcutbtn"));
+        await quiet();
         out.cutPlanBefore = {
             tag: text(cutRow.querySelector(".sentlabel")),
             button: text(cutRow.querySelector(".mcutbtn")),
