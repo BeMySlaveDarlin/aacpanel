@@ -80,8 +80,10 @@ func scanLiving(row pgx.CollectableRow) (LivingSession, error) {
 	return s, err
 }
 
-// ClaimRevival marks a boot before any host action. A deployment or a crash
-// during recovery cannot start a second set of processes on the transcripts.
+// ClaimRevival marks a boot before any host action and persists its revival
+// list in the same transaction. A deployment or a crash during recovery cannot
+// start a second set of processes on the transcripts, and an unfinished boot
+// passes its unraised conversations on to the next boot.
 func (s *Store) ClaimRevival(ctx context.Context, host int, boot string) (previous string, live []LivingSession, claimed bool, err error) {
 	pool, err := s.Pool()
 	if err != nil {
@@ -92,6 +94,10 @@ func (s *Store) ClaimRevival(ctx context.Context, host int, boot string) (previo
 		return "", nil, false, err
 	}
 	defer tx.Rollback(context.Background())
+	// Serialize with KeepLiving on the host row in the same lock order.
+	if _, err = tx.Exec(ctx, `SELECT id FROM hosts WHERE id=$1 FOR UPDATE`, host); err != nil {
+		return "", nil, false, err
+	}
 	var id int64
 	err = tx.QueryRow(ctx, `UPDATE session_boots SET claimed=true WHERE host_id=$1 AND boot_id=$2 AND NOT claimed RETURNING id`, host, boot).Scan(&id)
 	if err == pgx.ErrNoRows {
@@ -100,11 +106,40 @@ func (s *Store) ClaimRevival(ctx context.Context, host int, boot string) (previo
 	if err != nil {
 		return "", nil, false, err
 	}
-	err = tx.QueryRow(ctx, `SELECT boot_id FROM session_boots WHERE host_id=$1 AND id<$2 ORDER BY id DESC LIMIT 1`, host, id).Scan(&previous)
-	if err != nil && err != pgx.ErrNoRows {
+	var prevFinished bool
+	err = tx.QueryRow(ctx, `SELECT boot_id, revival_finished_at IS NOT NULL FROM session_boots WHERE host_id=$1 AND id<$2 ORDER BY id DESC LIMIT 1`, host, id).Scan(&previous, &prevFinished)
+	if err == pgx.ErrNoRows {
+		if err = tx.Commit(ctx); err != nil {
+			return "", nil, false, err
+		}
+		return "", nil, true, nil
+	}
+	if err != nil {
 		return "", nil, false, err
 	}
-	rows, err := tx.Query(ctx, `SELECT `+livingColumns+` FROM session_living WHERE host_id=$1 AND boot_id=$2 AND live ORDER BY session,conversation`, host, previous)
+	if _, err = tx.Exec(ctx, `INSERT INTO session_revivals (host_id, boot_id, conversation, source_boot_id)
+		SELECT host_id, $2, conversation, boot_id
+		FROM session_living
+		WHERE host_id=$1 AND boot_id=$3 AND live`, host, boot, previous); err != nil {
+		return "", nil, false, err
+	}
+	if !prevFinished {
+		if _, err = tx.Exec(ctx, `INSERT INTO session_revivals (host_id, boot_id, conversation, source_boot_id)
+			SELECT r.host_id, $2, r.conversation, r.source_boot_id
+			FROM session_revivals r
+			WHERE r.host_id=$1 AND r.boot_id=$3
+			  AND NOT EXISTS (
+				SELECT 1 FROM session_living l
+				WHERE l.host_id=r.host_id AND l.boot_id=$3 AND l.conversation=r.conversation
+			  )`, host, boot, previous); err != nil {
+			return "", nil, false, err
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT `+livingColumns+` FROM session_living
+		WHERE host_id=$1 AND (boot_id, conversation) IN (
+			SELECT source_boot_id, conversation FROM session_revivals WHERE host_id=$1 AND boot_id=$2
+		)
+		ORDER BY session, conversation`, host, boot)
 	if err != nil {
 		return "", nil, false, err
 	}
@@ -116,6 +151,17 @@ func (s *Store) ClaimRevival(ctx context.Context, host int, boot string) (previo
 		return "", nil, false, err
 	}
 	return previous, live, true, nil
+}
+
+// FinishRevival records that a boot completed its recovery pass, so
+// conversations left unraised do not carry over to the next boot.
+func (s *Store) FinishRevival(ctx context.Context, host int, boot string) error {
+	pool, err := s.Pool()
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, `UPDATE session_boots SET revival_finished_at=coalesce(revival_finished_at, now()) WHERE host_id=$1 AND boot_id=$2 AND claimed`, host, boot)
+	return err
 }
 
 // LivingConversation finds the parent and place of an archived conversation,
