@@ -173,6 +173,13 @@ func TestATableCopiesItsMarkdownAndAListIsProse(t *testing.T) {
 				copyBtn("| # | what |\n|---|---|\n| 374 | the map |", "Copy the table") + `</div>`,
 		},
 		{
+			"a break in a cell: <br> outside code breaks the line, in code it stays as written",
+			"| a | b |\n|---|---|\n| one<br>two <BR/> three | `x<br>y` |",
+			`<div class="mdtab mdfit"><div class="mdtable"><table><thead><tr><th>a</th><th>b</th></tr></thead>` +
+				`<tbody><tr><td>one<br></br>two <br></br> three</td><td><code class="copyable">x&lt;br&gt;y</code></td></tr></tbody></table></div>` +
+				copyBtn("| a | b |\n|---|---|\n| one&lt;br&gt;two &lt;BR/&gt; three | `x&lt;br&gt;y` |", "Copy the table") + `</div>`,
+		},
+		{
 			"a table of more than three columns keeps its own width",
 			"| a | b | c | d |\n|---|---|---|---|\n| w | x | y | z |",
 			`<div class="mdtab"><div class="mdtable"><table><thead><tr><th>a</th><th>b</th><th>c</th><th>d</th></tr></thead>` +

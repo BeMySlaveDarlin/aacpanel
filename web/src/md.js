@@ -283,9 +283,9 @@ export function render(text, opts) {
                 <div class=${`mdtab${head.length <= 3 ? " mdfit" : ""}`}>
                     <div class="mdtable">
                         <table>
-                            <thead><tr>${head.map((c, col) => html`<th class=${cls[col]}>${inline(c)}</th>`)}</tr></thead>
+                            <thead><tr>${head.map((c, col) => html`<th class=${cls[col]}>${hard(cellLines(c))}</th>`)}</tr></thead>
                             <tbody>
-                                ${rows.map((r, n) => html`<tr key=${n}>${r.map((c, col) => html`<td class=${cls[col]}>${inline(c)}</td>`)}</tr>`)}
+                                ${rows.map((r, n) => html`<tr key=${n}>${r.map((c, col) => html`<td class=${cls[col]}>${hard(cellLines(c))}</td>`)}</tr>`)}
                             </tbody>
                         </table>
                     </div>
@@ -424,6 +424,16 @@ export function leadOf(text) {
         i += 1;
     }
     return para.join("\n") || lines.find((l) => l.trim()) || "";
+}
+
+// cellLines splits a table cell at its <br> tags: a row stands on one line, so
+// a break in a cell is written as the tag, as GitHub draws it. Only a tag
+// outside code breaks the line; in code it is shown as written.
+function cellLines(cell) {
+    return String(cell).split(/(`[^`]+`)/)
+        .map((part, n) => (n % 2 ? part : part.replace(/<br\s*\/?>/gi, "\n")))
+        .join("")
+        .split("\n");
 }
 
 function hard(lines) {
