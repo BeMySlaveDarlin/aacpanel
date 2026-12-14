@@ -596,32 +596,38 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
         </div>
 
         <div class="worklist">
-            ${kind === "tasks" && tasks.map((task) => (ALARMS.has(task.kind)
-                ? html`
-                    <div class="wrow task still" key=${task.id}>
-                        <span class="wicon">${taskKind(task)[0]()}</span>
-                        <span class="wtext">
-                            ${task.text}
-                            <span class="wkind">${alarmWord(task)}</span>
-                        </span>
-                        <span class="wage">${alarmWhen(task)}</span>
-                    </div>
-                `
-                : html`
+            ${kind === "tasks" && tasks.map((task) => {
+                if (ALARMS.has(task.kind)) {
+                    return html`
+                        <div class=${`wrow task still workrow ${task.done ? "gone" : "live"}`} key=${task.id}>
+                            <span class="wicon">${taskKind(task)[0]()}</span>
+                            <span class="wcol wtext">
+                                <span class="wtitle">${task.text}</span>
+                                <span class="wstate"><span class="wkind">${alarmWord(task)}</span></span>
+                            </span>
+                            <span class="wage">${alarmWhen(task)}</span>
+                        </div>
+                    `;
+                }
+                const stopped = stoppedWork.has(workKey(session, task.id));
+                const liveTask = !task.done && !stopped;
+                return html`
                     <div class="wline" key=${task.id}>
-                        <button class="wrow task" type="button"
+                        <button class=${`wrow task workrow ${liveTask ? "live" : "gone"}`} type="button"
                                 onClick=${() => setPick({ kind: "task", id: task.id, text: task.text })}>
                             <span class="wicon">${taskKind(task)[0]()}</span>
-                            <span class="wtext">
-                                ${task.text}
-                                <span class="wkind">${taskKind(task)[1]}</span>
-                                ${task.agent && html`<span class="wwhose">${task.agent}</span>`}
-                                ${voice(task)}
-                                ${task.done
-                                    ? html`<span class="wkind gone">over</span>`
-                                    : stoppedWork.has(workKey(session, task.id))
-                                    ? html`<span class="wkind gone">stopped</span>`
-                                    : html`<span class="wkind live">running</span>`}
+                            <span class="wcol wtext">
+                                <span class="wtitle">${task.text}</span>
+                                <span class="wstate">
+                                    <span class="wkind">${taskKind(task)[1]}</span>
+                                    ${task.agent && html`<span class="wwhose">${task.agent}</span>`}
+                                    ${voice(task)}
+                                    ${task.done
+                                        ? html`<span class="wkind gone">over</span>`
+                                        : stopped
+                                        ? html`<span class="wkind gone">stopped</span>`
+                                        : html`<span class="wkind live">running</span>`}
+                                </span>
                                 ${fail[task.id] && html`<span class="wfail">${fail[task.id]}</span>`}
                             </span>
                             ${task.at && html`<span class="wage">
@@ -633,15 +639,16 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
                             <${StopButton} ready=${canStopTask(exec, task)}
                                            why=${whyStopTask(exec, task)}
                                            busy=${busy === task.id}
-                                           done=${stoppedWork.has(workKey(session, task.id))}
+                                           done=${stopped}
                                            label=${`stop: ${task.text}`}
                                            onStop=${() => stopTask(task)} />
                         `}
                     </div>
-                `))}
+                `;
+            })}
             ${kind === "tasks" && observers.map((o) => html`
                 <${ObserverRow} key=${`observer-${o.id}`} observer=${o} stop=${observerStopper(o)}
-                                onOpen=${() => setPick({ kind: "observer", id: o.id, text: o.name })} />
+                                onOpen=${() => setPick({ kind: "observer", id: o.id, text: o.name, command: o.command })} />
             `)}
             ${kind === "tasks" && alarms.map((a) => html`
                 <${AlarmRow} key=${`alarm-${a.id}`} alarm=${a} cancel=${alarmCanceller(a)} />
@@ -750,9 +757,10 @@ function ObserverRow({ observer: o, stop, onOpen }) {
     const state = o.done
         ? `the command ended: ${endSay(o)} · ${wokeSay(o)}`
         : `${wakeSay(o)} · ${wokeSay(o)}`;
+    const liveObs = !o.done && !stop.done;
     return html`
-      <div class="wline tall">
-        <button class="wrow held" data-held="observer" type="button" onClick=${onOpen}>
+      <div class="wline">
+        <button class=${`wrow held workrow ${liveObs ? "live" : "gone"}`} data-held="observer" type="button" onClick=${onOpen}>
             <span class="wicon">${Icon.eye()}</span>
             <span class="wcol">
                 <span class="wname">
@@ -760,7 +768,6 @@ function ObserverRow({ observer: o, stop, onOpen }) {
                     <span class="wkind">${OBSERVER_WORD}</span>
                     ${stop.done && html`<span class="wkind gone">stopped</span>`}
                 </span>
-                <span class="wcmd">${o.command}</span>
                 <span class="wstate">${state}</span>
                 ${stop.fail && html`<span class="wfail">${stop.fail}</span>`}
             </span>
@@ -777,9 +784,10 @@ function ObserverRow({ observer: o, stop, onOpen }) {
 // itself, when it rings and how often it has. It runs nothing, so it opens
 // nothing; it is cancelled.
 function AlarmRow({ alarm: a, cancel }) {
+    const liveAlarm = !cancel.done;
     return html`
-      <div class="wline tall">
-        <div class="wrow held" data-held="alarm">
+      <div class="wline">
+        <div class=${`wrow held workrow ${liveAlarm ? "live" : "gone"}`} data-held="alarm">
             <span class="wicon">${Icon.alerts()}</span>
             <span class="wcol">
                 <span class="wname">
@@ -787,8 +795,9 @@ function AlarmRow({ alarm: a, cancel }) {
                     <span class="wkind">${ALARM_WORD}</span>
                     ${cancel.done && html`<span class="wkind gone">cancelled</span>`}
                 </span>
-                ${a.note && html`<span class="wsub">${a.note}</span>`}
-                <span class="wstate">${ringSay(a)}</span>
+                <span class="wstate">
+                    ${a.note && html`<span class="wsub">${a.note}</span>${" · "}`}${ringSay(a)}
+                </span>
                 ${cancel.fail && html`<span class="wfail">${cancel.fail}</span>`}
             </span>
             <span class="wage">${nextSay(a)}</span>

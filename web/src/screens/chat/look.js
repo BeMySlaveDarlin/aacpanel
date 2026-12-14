@@ -211,6 +211,7 @@ export function Look({ session, id, look, onBack, onClose, onFile, back = false 
             : html`<div class="sheethead">${who}${tools && html`<span class="sheettools">${tools}</span>`}</div>`}
 
         <div class="callbody" data-file=${file ? "" : undefined} onClick=${(event) => copy.fromClick(event, toast)}>
+            ${observer && look.command && html`<pre class="lookcmd">${look.command}</pre>`}
             ${state.kind === "loading" && !photo && html`<p class="hint">Reading…</p>`}
             ${state.kind === "failed" && !photo && html`<p class="hint crit">${state.error}</p>`}
             ${state.kind === "ready" && task && html`

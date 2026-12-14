@@ -138,6 +138,7 @@ const press = async (row) => {
     lineOf("#look", "wake-2030msk").querySelector(".wrow").click();
     await until(() => document.querySelector("#look .callpre") && asked.length > 0);
     out.log = { title: text(document, "#look h2"), sub: text(document, "#look .chatsub"),
+                command: text(document, "#look .lookcmd"),
                 text: document.querySelector("#look .callpre").textContent,
                 cut: text(document, "#look .hint.warn"), asked: asked[0] };
     window.done = out;

@@ -28,6 +28,55 @@
    their column. */
 div.wrow.held { padding: 1px 6px; cursor: default; }
 
+/* Uniform two-line grid for every row in the background work sheet: live items
+   stand out as full cards with an accent edge, while ended or stopped ones
+   recede, and every kind keeps the same row height. */
+.worklist :is(button, div).wrow.workrow {
+    align-items: center;
+    gap: .55rem;
+    padding: .5rem .65rem;
+    border-radius: var(--r-card);
+    box-sizing: border-box;
+}
+.wrow.workrow .wicon,
+.wrow.workrow .crgo { margin-top: 0; }
+.wrow.workrow .wcol { gap: .12rem; }
+.wrow.workrow .wtitle,
+.wrow.workrow .wname,
+.wrow.workrow .wstate {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.wrow.workrow .wtitle,
+.wrow.workrow .wname {
+    font-size: var(--t-sm);
+    line-height: 1.4;
+    color: var(--ink);
+    font-weight: 500;
+}
+.wrow.workrow .wstate {
+    font-size: var(--t-xs);
+    line-height: 1.35;
+}
+.wrow.workrow .wstate .wsub { font-size: inherit; color: var(--ink-dim); }
+.wrow.workrow .wstate > :first-child { margin-left: 0; }
+.wrow.workrow.live {
+    background: var(--glass);
+    box-shadow: var(--hairline), inset 2px 0 0 var(--accent);
+}
+.wrow.workrow.live .wicon { color: var(--accent); }
+.wrow.workrow.live:active { background: var(--glass-2); }
+.wrow.workrow.gone {
+    opacity: .55;
+    background: transparent;
+    box-shadow: inset 0 0 0 var(--hair) var(--line);
+}
+.wrow.workrow.gone .wtitle,
+.wrow.workrow.gone .wname { color: var(--ink-dim); font-weight: 400; }
+.wrow.workrow.gone .wicon { color: var(--ink-faint); }
+
 .wrow.agent.reported { opacity: .6; }
 .wrow.agent.reported .wname { color: var(--ink-dim); }
 

@@ -1,0 +1,154 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>
+html, body { height: 100%; margin: 0; }
+.shell, .deskshell { height: 100%; --nav-clear: 0px; --body-gap: .6rem; }
+.body, .dkbody { position: relative; height: 100%; }
+</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<div id="mount" style="height:100%"></div>
+<script type="module">
+// Background work sheet renders commands, observers, and alarms at one
+// uniform two-line height while distinguishing live from finished rows and
+// keeping full commands in the detail card on tap.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { WorkList } from "/src/screens/chat/work.js";
+import { Sheet } from "/src/ui/sheet.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const wide = innerWidth >= 1100;
+const shot = new URLSearchParams(location.search).has("shot");
+const mount = document.getElementById("mount");
+const now = Date.now();
+const ago = (min) => new Date(now - min * 60000).toISOString();
+const ahead = (min) => new Date(now + min * 60000).toISOString();
+
+const LONG_CMD = "make check GOTEST_PARALLEL=2 GOTEST_PACKAGES=2 CHECK_JOBS=4 && go test -race ./internal/executor/... ./internal/store/... && echo finished-all-checks";
+const OBS_CMD = "gh run watch 4242 --interval 30 --exit-status";
+
+const work = {
+    artifacts: [], docs: [], sent: [], agents: [],
+    tasks: [
+        { id: "t-live", text: LONG_CMD, kind: "bash", at: ago(4), line: "make check" },
+        { id: "t-done", text: "git status --short", kind: "bash", done: true, at: ago(18), doneAt: ago(16) },
+        { id: "t-mon", text: "Watching staging deploy rollout and health probes across nodes", kind: "monitor", at: ago(7), line: "watch deploy" },
+        { id: "t-wake", text: "watching CI pipeline after merge", kind: "wake", at: ago(2), due: ahead(15) },
+    ],
+    observers: [
+        { id: "obs-live", name: "ci-watch", command: OBS_CMD, dir: "/srv/proj", wake: "match", pattern: "FAIL", at: ago(12), woken: 2, lastWake: ago(3) },
+        { id: "obs-done", name: "old-deploy", command: "tail -F /var/log/deploy.log", dir: "/srv/proj", wake: "line", at: ago(45), woken: 1, lastWake: ago(32), done: true, doneAt: ago(30), ending: { code: 0 } },
+    ],
+    alarms: [
+        { id: "alm-note", name: "standup-summary", note: "Post the summary of the overnight checks and deployments to the team channel", at: ago(60), next: ahead(25), every: 3600, rang: 2, lastRing: ago(35) },
+        { id: "alm-plain", name: "check-cache", at: ago(5), next: ahead(12), rang: 0 },
+    ],
+};
+
+window.fetch = counted(async (url) => {
+    const u = String(url);
+    if (u.startsWith("/api/chat/task?")) {
+        return new Response(JSON.stringify({ text: "ok: 120 tests passed\nfinished-all-checks\n", cut: false }), {
+            status: 200, headers: { "Content-Type": "application/json" },
+        });
+    }
+    if (u.startsWith("/api/chat/observer?")) {
+        return new Response(JSON.stringify({ text: "run 4242: in progress\n", cut: false }), {
+            status: 200, headers: { "Content-Type": "application/json" },
+        });
+    }
+    return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+});
+
+const until = async (ok, label = "condition") => {
+    const end = performance.now() + 5000;
+    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    if (!ok()) throw new Error(`Timed out waiting for ${label}`);
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const lineCount = (el) => {
+    if (!el) return 0;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const bands = [];
+    for (const r of range.getClientRects()) {
+        if (r.height <= 0 || r.width <= 0) continue;
+        const band = bands.find((b) => Math.max(b.top, r.top) < Math.min(b.bottom, r.bottom) - 1);
+        if (band) {
+            band.top = Math.min(band.top, r.top);
+            band.bottom = Math.max(band.bottom, r.bottom);
+        } else {
+            bands.push({ top: r.top, bottom: r.bottom });
+        }
+    }
+    return bands.length || 1;
+};
+
+const app = html`
+    <${ToastHost}><${GateHost}>
+        <${Sheet} open=${true} tall=${true} onClose=${() => {}} label="background work">
+            <${WorkList} session="lab" id="1" kind="tasks" work=${work}
+                         exec=${{ available: true, kinds: ["task.stop", "observer.stop", "alarm.cancel"] }} />
+        <//>
+    <//><//>
+`;
+
+window.done = (async () => {
+    await document.fonts.ready;
+    render(wide
+        ? html`<div class="deskshell"><div class="dkbody">${app}</div></div>`
+        : html`<div class="shell no-nav"><main class="body">${app}</main></div>`, mount);
+    await until(() => document.querySelectorAll(".worklist .workrow").length === 8, "work rows");
+    await quiet();
+
+    if (shot) return { shot: true, count: document.querySelectorAll(".worklist .workrow").length };
+
+    const rows = Array.from(document.querySelectorAll(".worklist .workrow")).map((r) => {
+        const titleEl = r.querySelector(".wtitle, .wname");
+        const stateEl = r.querySelector(".wstate");
+        const iconEl = r.querySelector(".wicon");
+        return {
+            title: text(titleEl),
+            live: r.classList.contains("live"),
+            gone: r.classList.contains("gone"),
+            height: r.offsetHeight,
+            titleLines: lineCount(titleEl),
+            stateLines: lineCount(stateEl),
+            scrollHeight: titleEl ? titleEl.scrollHeight : 0,
+            clientHeight: titleEl ? titleEl.clientHeight : 0,
+            overflows: Boolean(titleEl && titleEl.scrollWidth > titleEl.clientWidth),
+            opacity: getComputedStyle(r).opacity,
+            iconColor: iconEl ? getComputedStyle(iconEl).color : "",
+        };
+    });
+
+    // Tap the long running bash command to read the full unwrapped text in the detail card.
+    document.querySelector(".worklist .wrow.task.workrow.live").click();
+    await until(() => text(document.querySelector(".sheet .chatsub")).includes("finished-all-checks"), "task detail opened");
+    await quiet();
+    const taskDetail = {
+        head: text(document.querySelector(".sheet h2")),
+        sub: text(document.querySelector(".sheet .chatsub")),
+        output: text(document.querySelector(".sheet .callpre")),
+    };
+    document.querySelector(".sheet .pback").click();
+    await until(() => document.querySelectorAll(".worklist .workrow").length === 8, "back to work list");
+    await quiet();
+
+    // Tap the live observer to verify its full watched command moved into the detail card.
+    document.querySelector('.worklist .wrow.held[data-held="observer"]').click();
+    await until(() => text(document.querySelector(".sheet .lookcmd")).includes("gh run watch 4242"), "observer detail opened");
+    await quiet();
+    const observerDetail = {
+        head: text(document.querySelector(".sheet h2")),
+        sub: text(document.querySelector(".sheet .chatsub")),
+        command: text(document.querySelector(".sheet .lookcmd")),
+        log: text(document.querySelector(".sheet .callpre")),
+    };
+
+    return { wide, rows, taskDetail, observerDetail };
+})();
+</script>
