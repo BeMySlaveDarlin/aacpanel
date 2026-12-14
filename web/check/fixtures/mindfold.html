@@ -53,8 +53,8 @@ const baseItems = [
     { role: "ai", pos: 7, at: at(7), text: "First answer with kestrel token." },
     { role: "mind", pos: 8, at: at(8), text: "Lone thought before follow-up." },
     { role: "ai", pos: 9, at: at(9), text: "Second answer." },
-    { role: "mind", pos: 10, at: at(10), text: "Chain two first" },
-    { role: "mind", pos: 11, at: at(11), text: "Chain two second" },
+    { role: "mind", pos: 10, at: at(10), text: "Chain two first para\n\nChain two second para with code:\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\nChain two third para" },
+    { role: "mind", pos: 11, at: at(11), text: "Chain two block two" },
 ];
 
 const searches = [];
@@ -218,15 +218,15 @@ window.done = (async () => {
     await quiet();
     out.expandedOne = readState();
 
-    // Append a live thinking block to the collapsed tail chain (chain 2).
-    emit("chat", { items: [{ role: "mind", pos: 12, at: at(25), text: "Chain two third live" }], total: 12 });
-    await until(() => buttons()[1] && text(buttons()[1]) === "Show more (2)" && row(12), "live mind folded into chain 2");
+    // Append a live multi-paragraph thinking block to the collapsed tail chain (chain 2).
+    emit("chat", { items: [{ role: "mind", pos: 12, at: at(25), text: "Chain two live para one\n\nChain two live para two" }], total: 12 });
+    await until(() => buttons()[1] && text(buttons()[1]) === "Show more (5)" && row(12), "live mind folded into chain 2");
     await quiet();
     out.afterLive = readState();
 
     // Expand chain 2 independently while chain 1 stays expanded.
     buttons()[1].click();
-    await until(() => text(col()).includes("Chain two third live"), "expand chain 2");
+    await until(() => text(col()).includes("Chain two live para two"), "expand chain 2");
     await quiet();
     out.expandedTwo = readState();
 
@@ -261,9 +261,9 @@ window.done = (async () => {
     await quiet();
 
     // Collapse open chain 2 back so it displays its live count, then close it
-    // with an answer row and open a new chain after the answer.
+    // with an answer row and open a new single-block multi-paragraph chain.
     buttons()[1].click();
-    await until(() => text(buttons()[1]) === "Show more (2)", "collapse open chain 2");
+    await until(() => text(buttons()[1]) === "Show more (5)" && !text(col()).includes("Chain two second para"), "collapse open chain 2");
     await quiet();
 
     emit("chat", { items: [{ role: "ai", pos: 13, at: at(26), text: "Third answer closes chain two." }], total: 13 });
@@ -273,14 +273,18 @@ window.done = (async () => {
 
     emit("chat", {
         items: [
-            { role: "mind", pos: 14, at: at(27), text: "Chain three first" },
-            { role: "mind", pos: 15, at: at(28), text: "Chain three second" },
+            { role: "mind", pos: 14, at: at(27), text: "Chain three para one\n\nChain three para two\n\nChain three para three" },
         ],
-        total: 15,
+        total: 14,
     });
-    await until(() => buttons().length === 3 && text(buttons()[2]) === "Show more (1)" && row(15), "chain 3 open with counter");
+    await until(() => buttons().length === 3 && text(buttons()[2]) === "Show more (2)" && row(14), "chain 3 open with counter");
     await quiet();
     out.afterChainThree = readState();
+
+    buttons()[2].click();
+    await until(() => text(col()).includes("Chain three para three"), "expand chain 3");
+    await quiet();
+    out.expandedThree = readState();
 
     return out;
 })();

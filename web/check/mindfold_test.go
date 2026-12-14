@@ -48,6 +48,7 @@ type mindFoldOut struct {
 	CollapsedOne    mindFoldState `json:"collapsedOne"`
 	AfterClose      mindFoldState `json:"afterClose"`
 	AfterChainThree mindFoldState `json:"afterChainThree"`
+	ExpandedThree   mindFoldState `json:"expandedThree"`
 	SearchHit       struct {
 		Count string `json:"count"`
 		Now   []int  `json:"now"`
@@ -82,17 +83,20 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 			if len(init.Minds) != 3 ||
 				!strings.Contains(init.Minds[0], "Chain one alpha") ||
 				!strings.Contains(init.Minds[1], "Lone thought before follow-up.") ||
-				!strings.Contains(init.Minds[2], "Chain two first") {
+				!strings.Contains(init.Minds[2], "Chain two first para") {
 				t.Fatalf("initial visible minds = %q, want 3 head/lone thoughts", init.Minds)
 			}
-			for _, hidden := range []string{"Chain one beta", "Chain one gamma", "Chain two second"} {
+			for _, hidden := range []string{
+				"Chain one beta", "Chain one gamma",
+				"Chain two second para", "Chain two third para", "Chain two block two",
+			} {
 				if strings.Contains(init.ColText, hidden) {
 					t.Errorf("collapsed follower %q leaked into initial column: %q", hidden, init.ColText)
 				}
 			}
 			wantBtns := []mindFoldBtn{
 				{Text: "Show more", Expanded: "false", Pos: 2},
-				{Text: "Show more (1)", Expanded: "false", Pos: 10},
+				{Text: "Show more (3)", Expanded: "false", Pos: 10},
 			}
 			if !slices.Equal(init.Buttons, wantBtns) {
 				t.Fatalf("initial buttons = %+v, want %+v", init.Buttons, wantBtns)
@@ -124,11 +128,11 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 				t.Errorf("calls sheet from collapsed mark = %q, want Read timeline.js", got.SheetCall)
 			}
 
-			// 2. Expanding chain 1 reveals all 3 blocks and switches only button 1 to Show less.
+			// 2. Expanding chain 1 reveals all 3 blocks and moves Show less to the last block (pos 6).
 			exp1 := got.ExpandedOne
 			wantBtnsExp1 := []mindFoldBtn{
-				{Text: "Show less", Expanded: "true", Pos: 2},
-				{Text: "Show more (1)", Expanded: "false", Pos: 10},
+				{Text: "Show less", Expanded: "true", Pos: 6},
+				{Text: "Show more (3)", Expanded: "false", Pos: 10},
 			}
 			if !slices.Equal(exp1.Buttons, wantBtnsExp1) {
 				t.Fatalf("after expand chain 1 buttons = %+v, want %+v", exp1.Buttons, wantBtnsExp1)
@@ -138,8 +142,8 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 					t.Errorf("after expand chain 1 missing %q", shown)
 				}
 			}
-			if strings.Contains(exp1.ColText, "Chain two second") {
-				t.Errorf("expanding chain 1 leaked chain 2 follower")
+			if strings.Contains(exp1.ColText, "Chain two second para") || strings.Contains(exp1.ColText, "Chain two block two") {
+				t.Errorf("expanding chain 1 leaked chain 2 paragraphs")
 			}
 			if len(exp1.Tags) != 3 {
 				t.Errorf("thinking tags after expand = %q, want 3 (one per run)", exp1.Tags)
@@ -152,28 +156,40 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 					init.Entries[1].Top, exp1.Entries[1].Top)
 			}
 
-			// 3. Live SSE thought appended to chain 2 folds into chain 2 and increments its counter.
+			// 3. Live SSE thought appended to chain 2 folds into chain 2 and increments its paragraph counter.
 			live := got.AfterLive
 			wantBtnsLive := []mindFoldBtn{
-				{Text: "Show less", Expanded: "true", Pos: 2},
-				{Text: "Show more (2)", Expanded: "false", Pos: 10},
+				{Text: "Show less", Expanded: "true", Pos: 6},
+				{Text: "Show more (5)", Expanded: "false", Pos: 10},
 			}
 			if !slices.Equal(live.Buttons, wantBtnsLive) {
 				t.Fatalf("after live turn buttons = %+v, want %+v", live.Buttons, wantBtnsLive)
 			}
-			if strings.Contains(live.ColText, "Chain two second") || strings.Contains(live.ColText, "Chain two third live") {
-				t.Errorf("live thought rendered instead of folding into collapsed chain 2")
+			for _, hidden := range []string{"Chain two second para", "Chain two block two", "Chain two live para one", "Chain two live para two"} {
+				if strings.Contains(live.ColText, hidden) {
+					t.Errorf("live paragraph %q rendered instead of folding into collapsed chain 2", hidden)
+				}
 			}
 			if len(live.Folded) != 2 || live.Folded[0].Pos != 11 || live.Folded[1].Pos != 12 || live.Folded[1].Height != 0 {
 				t.Errorf("folded after live turn = %+v, want zero-height pos [11 12]", live.Folded)
 			}
 
-			// 4. Expanding chain 2 and collapsing chain 1 keep independent states.
+			// 4. Expanding chain 2 and collapsing chain 1 keep independent states, with Show less under each chain's last block.
 			exp2 := got.ExpandedTwo
 			if len(exp2.Folded) != 0 {
 				t.Errorf("folded when both chains expanded = %+v, want empty", exp2.Folded)
 			}
-			for _, shown := range []string{"Chain two first", "Chain two second", "Chain two third live"} {
+			wantBtnsExp2 := []mindFoldBtn{
+				{Text: "Show less", Expanded: "true", Pos: 6},
+				{Text: "Show less", Expanded: "true", Pos: 12},
+			}
+			if !slices.Equal(exp2.Buttons, wantBtnsExp2) {
+				t.Fatalf("after expand chain 2 buttons = %+v, want %+v", exp2.Buttons, wantBtnsExp2)
+			}
+			for _, shown := range []string{
+				"Chain two first para", "Chain two second para with code:", "const a = 1;", "const b = 2;",
+				"Chain two third para", "Chain two block two", "Chain two live para one", "Chain two live para two",
+			} {
 				if !strings.Contains(exp2.ColText, shown) {
 					t.Errorf("after expand chain 2 missing %q", shown)
 				}
@@ -182,7 +198,7 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 			col1 := got.CollapsedOne
 			wantBtnsCol1 := []mindFoldBtn{
 				{Text: "Show more", Expanded: "false", Pos: 2},
-				{Text: "Show less", Expanded: "true", Pos: 10},
+				{Text: "Show less", Expanded: "true", Pos: 12},
 			}
 			if !slices.Equal(col1.Buttons, wantBtnsCol1) {
 				t.Fatalf("after collapse chain 1 buttons = %+v, want %+v", col1.Buttons, wantBtnsCol1)
@@ -190,7 +206,7 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 			if strings.Contains(col1.ColText, "Chain one beta") || strings.Contains(col1.ColText, "Chain one gamma") {
 				t.Errorf("collapsed chain 1 still shows follower text")
 			}
-			if !strings.Contains(col1.ColText, "Chain two third live") {
+			if !strings.Contains(col1.ColText, "Chain two live para two") {
 				t.Errorf("collapsing chain 1 closed chain 2")
 			}
 			if len(col1.Folded) != 2 || col1.Folded[0].Pos != 4 || col1.Folded[1].Pos != 6 ||
@@ -209,7 +225,7 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 				t.Error("paint() threw on synthetic mind match")
 			}
 
-			// 6. An open chain drops its count once another prose row closes it, and a new trailing chain gets its own count.
+			// 6. An open chain drops its count once another prose row closes it, and a new single multi-paragraph block folds after its first paragraph.
 			closed := got.AfterClose
 			wantBtnsClosed := []mindFoldBtn{
 				{Text: "Show more", Expanded: "false", Pos: 2},
@@ -219,8 +235,8 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 				t.Fatalf("after closing chain 2 buttons = %+v, want %+v", closed.Buttons, wantBtnsClosed)
 			}
 			if !strings.Contains(closed.ColText, "Third answer closes chain two.") ||
-				strings.Contains(closed.ColText, "Chain two second") ||
-				strings.Contains(closed.ColText, "Chain two third live") {
+				strings.Contains(closed.ColText, "Chain two second para") ||
+				strings.Contains(closed.ColText, "Chain two live para two") {
 				t.Errorf("after closing chain 2 col = %q", closed.ColText)
 			}
 			if len(closed.Folded) != 4 || closed.Folded[2].Pos != 11 || closed.Folded[3].Pos != 12 ||
@@ -232,16 +248,30 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 			wantBtnsThree := []mindFoldBtn{
 				{Text: "Show more", Expanded: "false", Pos: 2},
 				{Text: "Show more", Expanded: "false", Pos: 10},
-				{Text: "Show more (1)", Expanded: "false", Pos: 14},
+				{Text: "Show more (2)", Expanded: "false", Pos: 14},
 			}
 			if !slices.Equal(c3.Buttons, wantBtnsThree) {
 				t.Fatalf("after chain 3 buttons = %+v, want %+v", c3.Buttons, wantBtnsThree)
 			}
-			if !strings.Contains(c3.ColText, "Chain three first") || strings.Contains(c3.ColText, "Chain three second") {
+			if !strings.Contains(c3.ColText, "Chain three para one") ||
+				strings.Contains(c3.ColText, "Chain three para two") ||
+				strings.Contains(c3.ColText, "Chain three para three") {
 				t.Errorf("after chain 3 col = %q", c3.ColText)
 			}
-			if len(c3.Folded) != 5 || c3.Folded[4].Pos != 15 || c3.Folded[4].Height != 0 {
-				t.Errorf("folded after chain 3 = %+v, want pos 15 at zero height", c3.Folded)
+
+			exp3 := got.ExpandedThree
+			wantBtnsExp3 := []mindFoldBtn{
+				{Text: "Show more", Expanded: "false", Pos: 2},
+				{Text: "Show more", Expanded: "false", Pos: 10},
+				{Text: "Show less", Expanded: "true", Pos: 14},
+			}
+			if !slices.Equal(exp3.Buttons, wantBtnsExp3) {
+				t.Fatalf("after expand chain 3 buttons = %+v, want %+v", exp3.Buttons, wantBtnsExp3)
+			}
+			for _, shown := range []string{"Chain three para one", "Chain three para two", "Chain three para three"} {
+				if !strings.Contains(exp3.ColText, shown) {
+					t.Errorf("after expand chain 3 missing %q", shown)
+				}
 			}
 		})
 	}

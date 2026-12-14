@@ -45,13 +45,55 @@ function mindKey(r, fallback) {
     return r.pos != null ? `${r.pos}:${r.nth || 0}` : `i:${fallback}`;
 }
 
+// mindParagraphs splits markdown text into paragraph blocks separated by blank
+// lines without breaking inside fenced code blocks.
+export function mindParagraphs(text) {
+    const src = String(text || "").replace(/\r\n?/g, "\n");
+    const lines = src.split("\n");
+    const parts = [];
+    let buf = [];
+    let fenceChar = "";
+    let fenceLen = 0;
+    const flush = () => {
+        const chunk = buf.join("\n").trim();
+        if (chunk) parts.push(chunk);
+        buf = [];
+    };
+    for (const line of lines) {
+        const trimmed = line.trim();
+        if (!fenceChar) {
+            const open = /^(`{3,}|~{3,})/.exec(trimmed);
+            if (open) {
+                fenceChar = open[1][0];
+                fenceLen = open[1].length;
+                buf.push(line);
+                continue;
+            }
+            if (trimmed === "") {
+                flush();
+                continue;
+            }
+            buf.push(line);
+            continue;
+        }
+        buf.push(line);
+        if (trimmed.length >= fenceLen && trimmed.startsWith(fenceChar.repeat(fenceLen))
+            && new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`).test(trimmed)) {
+            fenceChar = "";
+            fenceLen = 0;
+        }
+    }
+    flush();
+    return parts;
+}
+
 // book splits the rows into the column and the marks of the timeline. A mark
 // knows the index of the row it stands beside: the first row after its work,
 // or the end of the column when nothing has followed it yet. Tasks that ended
 // side by side become one row; consecutive thoughts form one chain keyed by
-// its first block so the follower rows can fold without shifting mark indices,
-// and only an open trailing chain keeps its count so activity stays visible;
-// a letter of a subagent is signed with the task the subagent ran.
+// its first block so extra paragraphs and follower blocks fold to the first
+// paragraph under one toggle at the end of an open run; a letter of a
+// subagent is signed with the task the subagent ran.
 export function book(rows) {
     const names = new Map();
     for (const r of rows) {
@@ -63,6 +105,12 @@ export function book(rows) {
     const marks = [];
     let pending = [];
     let mindHead = null;
+    let mindLast = null;
+    const closeMind = () => {
+        if (mindHead && mindHead.mindMore > 0 && mindLast) mindLast.mindTail = true;
+        mindHead = null;
+        mindLast = null;
+    };
     const push = (r) => {
         const had = pending.length > 0;
         if (had) {
@@ -71,7 +119,7 @@ export function book(rows) {
         }
         const last = prose[prose.length - 1];
         if (r.role === "taskdone") {
-            mindHead = null;
+            closeMind();
             if (!had && last && last.role === "tasks") {
                 last.list = [...last.list, r];
                 return;
@@ -80,17 +128,29 @@ export function book(rows) {
             return;
         }
         if (r.role === "mind") {
+            const paras = mindParagraphs(r.text);
+            const count = Math.max(1, paras.length);
             if (last && last.role === "mind" && mindHead) {
-                mindHead.mindMore += 1;
-                prose.push({ ...r, head: false, mindChain: mindHead.mindChain });
+                mindHead.mindMore += count;
+                const entry = { ...r, head: false, mindChain: mindHead.mindChain };
+                mindLast = entry;
+                prose.push(entry);
             } else {
-                const entry = { ...r, head: true, mindChain: mindKey(r, prose.length), mindMore: 0, mindOpen: false };
+                const entry = {
+                    ...r,
+                    head: true,
+                    mindChain: mindKey(r, prose.length),
+                    mindMore: count - 1,
+                    mindLead: paras.length > 1 ? paras[0] : null,
+                    mindOpen: false,
+                };
                 mindHead = entry;
+                mindLast = entry;
                 prose.push(entry);
             }
             return;
         }
-        mindHead = null;
+        closeMind();
         if (r.role === "mail" && names.has(r.from)) {
             prose.push({ ...r, whoName: names.get(r.from) });
             return;
@@ -106,7 +166,10 @@ export function book(rows) {
         push(r);
     }
     if (pending.length) marks.push({ at: prose.length, rows: pending, end: true });
-    if (mindHead) mindHead.mindOpen = true;
+    if (mindHead) {
+        mindHead.mindOpen = true;
+        if (mindHead.mindMore > 0 && mindLast) mindLast.mindTail = true;
+    }
     return { prose, marks };
 }
 
@@ -540,17 +603,26 @@ export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen, scope
                     const isMind = item.role === "mind";
                     const open = isMind && expanded.has(item.mindChain);
                     const folded = isMind && item.head === false && !open;
-                    const toggle = isMind && item.head && item.mindMore > 0;
+                    const showMore = isMind && item.head && item.mindMore > 0 && !open;
+                    const showLess = isMind && item.mindTail && open;
+                    const shown = isMind && item.head && !open && item.mindLead != null
+                        ? { ...item, text: item.mindLead, cut: false }
+                        : item;
                     return html`
                         <div class=${`feedrow r-${item.role}${folded ? " mindfold" : ""}`} key=${`${item.pos}-${item.role}-${n}`}
                              data-pos=${item.pos} data-nth=${item.nth || undefined}
                              aria-hidden=${folded ? "true" : undefined}>
-                            ${!folded && row(item, n)}
-                            ${toggle && html`
-                                <button class="mmindmore" type="button"
-                                        aria-expanded=${open ? "true" : "false"}
+                            ${!folded && row(shown, n)}
+                            ${showMore && html`
+                                <button class="mmindmore" type="button" aria-expanded="false"
                                         onClick=${() => toggleMind(item.mindChain)}>
-                                    ${open ? "Show less" : item.mindOpen ? `Show more (${item.mindMore})` : "Show more"}
+                                    ${item.mindOpen ? `Show more (${item.mindMore})` : "Show more"}
+                                </button>
+                            `}
+                            ${showLess && html`
+                                <button class="mmindmore" type="button" aria-expanded="true"
+                                        onClick=${() => toggleMind(item.mindChain)}>
+                                    Show less
                                 </button>
                             `}
                         </div>

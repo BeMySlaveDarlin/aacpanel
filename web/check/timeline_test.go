@@ -108,9 +108,40 @@ func TestTheFeedSplitsIntoTheColumnAndTheTimeline(t *testing.T) {
 	}
 }
 
-// A chain of consecutive thoughts carries the key of its first block and the
-// count of follower blocks to fold under it; tool calls between thoughts keep
-// the chain intact, while any other row in the column starts a new chain.
+// mindParagraphs splits markdown thoughts on blank lines without breaking inside
+// fenced code blocks.
+func TestMindParagraphsSplitsBlankLinesOutsideFences(t *testing.T) {
+	got := runModuleJS(t, "src/screens/chat/timeline.js", "mindParagraphs", [][]any{
+		{"single paragraph"},
+		{"first paragraph\n\nsecond paragraph\n\nthird paragraph"},
+		{"first\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\nlast"},
+		{"~~~sh\necho a\n\necho b\n~~~\n\nafter tilde"},
+	})
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parts [][]string
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		t.Fatal(err)
+	}
+	if len(parts[0]) != 1 || parts[0][0] != "single paragraph" {
+		t.Errorf("single paragraph split = %q", parts[0])
+	}
+	if len(parts[1]) != 3 || parts[1][0] != "first paragraph" || parts[1][2] != "third paragraph" {
+		t.Errorf("three paragraphs split = %q", parts[1])
+	}
+	if len(parts[2]) != 3 || !strings.Contains(parts[2][1], "const a = 1;\n\nconst b = 2;") || parts[2][2] != "last" {
+		t.Errorf("fenced backticks split inside fence = %q", parts[2])
+	}
+	if len(parts[3]) != 2 || !strings.Contains(parts[3][0], "echo a\n\necho b") || parts[3][1] != "after tilde" {
+		t.Errorf("fenced tildes split inside fence = %q", parts[3])
+	}
+}
+
+// A chain of consecutive thoughts carries the key of its first block, counts
+// all hidden paragraphs (in the head block and all following blocks), marks
+// the last block of an expandable chain for Show less, and keeps tool calls intact.
 func TestBookMarksMindChainsWithFirstBlockKeyAndRestCount(t *testing.T) {
 	run := func(pos int) map[string]any {
 		return map[string]any{"role": "toolrow", "run": pos, "pos": pos, "groups": []any{
@@ -127,7 +158,7 @@ func TestBookMarksMindChainsWithFirstBlockKeyAndRestCount(t *testing.T) {
 		map[string]any{"role": "ai", "text": "answer", "pos": 8},
 		map[string]any{"role": "mind", "text": "lone", "pos": 9},
 		map[string]any{"role": "me", "text": "next", "pos": 10},
-		map[string]any{"role": "mind", "text": "alpha", "pos": 11, "nth": 1},
+		map[string]any{"role": "mind", "text": "alpha one\n\nalpha two\n\nalpha three", "pos": 11, "nth": 1},
 		map[string]any{"role": "mind", "text": "beta", "pos": 12},
 	}
 	got := runModuleJS(t, "src/screens/chat/timeline.js", "book", [][]any{{rows}})
@@ -143,6 +174,8 @@ func TestBookMarksMindChainsWithFirstBlockKeyAndRestCount(t *testing.T) {
 			MindChain string `json:"mindChain"`
 			MindMore  int    `json:"mindMore"`
 			MindOpen  bool   `json:"mindOpen"`
+			MindTail  bool   `json:"mindTail"`
+			MindLead  string `json:"mindLead"`
 		} `json:"prose"`
 		Marks []struct {
 			At int `json:"at"`
@@ -157,21 +190,22 @@ func TestBookMarksMindChainsWithFirstBlockKeyAndRestCount(t *testing.T) {
 	if len(out.Marks) != 2 || out.Marks[0].At != 2 || out.Marks[1].At != 3 {
 		t.Fatalf("marks = %+v, want indices [2, 3]", out.Marks)
 	}
-	checkMind := func(idx int, wantHead bool, wantChain string, wantMore int, wantOpen bool) {
+	checkMind := func(idx int, wantHead bool, wantChain string, wantMore int, wantOpen, wantTail bool, wantLead string) {
 		t.Helper()
 		p := out.Prose[idx]
 		if p.Role != "mind" || p.Head == nil || *p.Head != wantHead ||
-			p.MindChain != wantChain || p.MindMore != wantMore || p.MindOpen != wantOpen {
-			t.Errorf("prose[%d] = %+v, want head=%v chain=%q more=%d open=%v",
-				idx, p, wantHead, wantChain, wantMore, wantOpen)
+			p.MindChain != wantChain || p.MindMore != wantMore ||
+			p.MindOpen != wantOpen || p.MindTail != wantTail || p.MindLead != wantLead {
+			t.Errorf("prose[%d] = %+v, want head=%v chain=%q more=%d open=%v tail=%v lead=%q",
+				idx, p, wantHead, wantChain, wantMore, wantOpen, wantTail, wantLead)
 		}
 	}
-	checkMind(1, true, "3:0", 2, false)
-	checkMind(2, false, "3:0", 0, false)
-	checkMind(3, false, "3:0", 0, false)
-	checkMind(5, true, "9:0", 0, false)
-	checkMind(7, true, "11:1", 1, true)
-	checkMind(8, false, "11:1", 0, false)
+	checkMind(1, true, "3:0", 2, false, false, "")
+	checkMind(2, false, "3:0", 0, false, false, "")
+	checkMind(3, false, "3:0", 0, false, true, "")
+	checkMind(5, true, "9:0", 0, false, false, "")
+	checkMind(7, true, "11:1", 3, true, false, "alpha one")
+	checkMind(8, false, "11:1", 0, false, true, "")
 }
 
 // Every work stands on the strip as a stack of badges, a badge for each kind
