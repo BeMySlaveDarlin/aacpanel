@@ -176,7 +176,7 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 	if req.ParentQuestion != "" {
 		return e.parentQuestionLetter(ctx, req)
 	}
-	if req.Claim != "" && req.From == "" {
+	if req.Claim != "" && req.From == "" && req.FromPeer == nil {
 		return e.claimLetter(ctx, req)
 	}
 	if req.Report != nil {
@@ -276,7 +276,7 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		}
 		return e.sessionSend(ctx, req.Target, req.Text, req.MessageID, req.Origin)
 	case action.SessionLetter:
-		return e.sessionLetter(ctx, req.Target, req.From, req.FromCodex, req.Text)
+		return e.sessionLetter(ctx, req.Target, req.From, req.FromCodex, req.FromPeer, req.Text)
 	case action.SessionUnqueue:
 		return e.sessionUnqueue(ctx, req.Target, req.MessageID)
 	case action.SessionAnswer:

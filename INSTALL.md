@@ -1525,6 +1525,58 @@ request, and the consumer must do so too. Mounting the directory keeps the
 replacement file and a recreated socket visible without restarting the
 consumer. Remove the overlay to disable this listener.
 
+### Optional external peers from host containers
+
+Only an installation connecting external bots or bridges needs this. Create one
+dedicated `0700` subdirectory per peer under a private peers root as `AACP_UID:AACP_GID`,
+write `peer.json`, and create a `0600` token without printing it:
+
+```bash
+peers_dir="$HOME/.local/share/aacpanel/peers"
+install -d -m 0700 "$peers_dir" "$peers_dir/bot"
+cat > "$peers_dir/bot/peer.json" <<'EOF'
+{
+  "to": ["contour:personal"],
+  "inbox": true,
+  "maxChars": 8000,
+  "perHour": 60,
+  "about": "External bridge bot"
+}
+EOF
+chmod 0600 "$peers_dir/bot/peer.json"
+(umask 077; openssl rand -hex 32 > "$peers_dir/bot/token.next")
+mv "$peers_dir/bot/token.next" "$peers_dir/bot/token"
+```
+
+Set `AACP_PEERS_DIR` in `.env` to `$HOME/.local/share/aacpanel/peers` (its
+absolute host path) and include `deploy/peers.yml` in **every `docker compose`
+call**, for example in `.env`:
+
+```dotenv
+COMPOSE_FILE=docker-compose.yml:deploy/peers.yml
+```
+
+Keep any other active overlays in that list, and include `-f deploy/peers.yml`
+when passing explicit `-f` flags so plain compose runs do not drop the mount.
+Start or recreate the service with:
+
+```bash
+docker compose up -d --build aacpanel
+```
+
+Mount only a peer's own subdirectory read-only into that consumer's container —
+for example `<AACP_PEERS_DIR>/bot:/run/aacpanel-peer:ro` — running under
+`AACP_UID:AACP_GID` without uid remapping. Never mount the parent peers
+directory, the voice directory, or the executor socket into a peer consumer.
+
+Inside the consumer container, read `/run/aacpanel-peer/token` on every request
+and speak HTTP with `Authorization: Bearer <token>` over `/run/aacpanel-peer/sock`:
+`GET /sessions`, `POST /letter`, `GET /inbox?wait=30`, and `POST /inbox/ack`.
+Rotate `token` with the same `umask 077` + `mv` sequence; the running service and
+consumer pick up the replaced file with no restart. See
+[External peers](ARCHITECTURE.md#external-peers) for payloads, status codes, and
+claim fields.
+
 ## S7. `exec-build` — Build the executor
 
 The service travels as an image, the executor as a binary built on the machine.

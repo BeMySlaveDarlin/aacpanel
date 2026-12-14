@@ -947,7 +947,7 @@ func (e *Executor) agyTmuxAction(ctx context.Context, ts agyTmux, req action.Req
 			return ts.Name, nil
 		})
 	case action.SessionLetter:
-		return e.agyTmuxLetterTo(ctx, ts, req.From, req.FromCodex, req.Text)
+		return e.agyTmuxLetterTo(ctx, ts, req.From, req.FromCodex, req.FromPeer, req.Text)
 	case action.SessionFreeze, action.SessionThaw:
 		return "", fmt.Errorf("session %s runs in tmux: tmux sessions sleep by closing and resuming, not freezing", ts.Name)
 	case action.SessionMcp:
@@ -1435,12 +1435,12 @@ func agyTmuxParent(ts agyTmux, parent string) (string, error) {
 	return fmt.Sprintf("session %s stands under %s now", ts.Name, parent), nil
 }
 
-func (e *Executor) agyTmuxLetterTo(ctx context.Context, ts agyTmux, from string, fromCodex *action.CodexSender, text string) (string, error) {
-	sender, err := letterSenderOf(from, fromCodex)
+func (e *Executor) agyTmuxLetterTo(ctx context.Context, ts agyTmux, from string, fromCodex *action.CodexSender, fromPeer *action.PeerSender, text string) (string, error) {
+	sender, err := letterSenderOf(from, fromCodex, fromPeer)
 	if err != nil {
 		return "", err
 	}
-	if ts.SessionID != "" && sender.Conversation == ts.SessionID {
+	if sender.Conversation != "" && ts.SessionID != "" && sender.Conversation == ts.SessionID {
 		return "", fmt.Errorf("session %s is the one writing: a session writes no letter to itself", ts.Name)
 	}
 	framed := codexLetter(sender, text)

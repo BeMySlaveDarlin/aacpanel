@@ -69,6 +69,13 @@ func (s *Server) voiceHandler(tokenPath string) http.Handler {
 // Read on each request so replacing the file revokes the old token even on an
 // existing connection. Mount the directory, not the token's inode, in consumers.
 func voiceToken(path string) (string, error) {
+	return readBearerToken(path, "voice")
+}
+
+// readBearerToken loads a secret bearer token from path and enforces 0600 file
+// permissions and length bounds on every call so atomic rename rotation takes
+// effect without restarting listeners or dropping active clients.
+func readBearerToken(path, label string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -79,7 +86,7 @@ func voiceToken(path string) (string, error) {
 		return "", err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-		return "", fmt.Errorf("the voice token must be a regular file with mode 0600")
+		return "", fmt.Errorf("the %s token must be a regular file with mode 0600", label)
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil {
@@ -87,7 +94,7 @@ func voiceToken(path string) (string, error) {
 	}
 	token := strings.TrimSpace(string(raw))
 	if len(token) < 32 || len(raw) > 4096 || strings.ContainsAny(token, " \t\r\n") {
-		return "", fmt.Errorf("the voice token must have 32 to 4096 characters without whitespace")
+		return "", fmt.Errorf("the %s token must have 32 to 4096 characters without whitespace", label)
 	}
 	return token, nil
 }

@@ -1,0 +1,9 @@
+# Optional local letter sockets for external host peers. Each peer lives in its
+# own 0700 subdirectory with its own token and socket; never share the executor
+# directory or mount the whole peers root into a single consumer.
+services:
+  aacpanel:
+    environment:
+      AACP_PEERS_DIR: /run/aacpanel-peers
+    volumes:
+      - ${AACP_PEERS_DIR:?set AACP_PEERS_DIR to the private peers directory}:/run/aacpanel-peers

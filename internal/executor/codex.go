@@ -186,7 +186,7 @@ func (e *Executor) codexAction(ctx context.Context, th codex.Thread, req action.
 		}
 		return codexSend(ctx, th, codex.Message{ID: req.MessageID, Text: req.Text})
 	case action.SessionLetter:
-		return e.codexLetterTo(ctx, th, req.From, req.FromCodex, req.Text)
+		return e.codexLetterTo(ctx, th, req.From, req.FromCodex, req.FromPeer, req.Text)
 	case action.SessionFile:
 		return codexFile(ctx, th, req.Text, req.Files)
 	case action.SessionShell:

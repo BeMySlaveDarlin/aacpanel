@@ -70,10 +70,10 @@ func (r Request) Validate() error {
 		if r.Kind != SessionLetter || len(r.Claim) != 32 || strings.Trim(r.Claim, "abcdef0123456789") != "" || r.ParentQuestion != "" || r.Report != nil {
 			return badRequest("a claim letter needs its claim id and no other panel event")
 		}
-		if r.From == "" && (!safeUUID(r.Conversation) || r.FromCodex != nil || r.Caller != "" || r.MessageID == "") {
+		if r.From == "" && r.FromPeer == nil && (!safeUUID(r.Conversation) || r.FromCodex != nil || r.Caller != "" || r.MessageID == "") {
 			return badRequest("panel claim mail needs its recipient conversation and message id, with no agent sender")
 		}
-		if r.From != "" && r.MessageID != "" {
+		if (r.From != "" || r.FromPeer != nil) && r.MessageID != "" {
 			return badRequest("only panel claim mail names a message")
 		}
 	}
@@ -633,13 +633,24 @@ func (r Request) Validate() error {
 		}
 	}
 	if r.Kind == SessionLetter {
-		if r.From == "" && r.ParentQuestion == "" && r.Report == nil && r.Claim == "" {
+		if r.From == "" && r.FromPeer == nil && r.ParentQuestion == "" && r.Report == nil && r.Claim == "" {
 			return badRequest("a letter without the conversation it comes from: it would have no sender")
+		}
+		if r.From != "" && r.FromPeer != nil {
+			return badRequest("a letter carries one sender, session or peer")
 		}
 		if r.From != "" && !safeUUID(r.From) {
 			return badRequest("the conversation a letter comes from does not look like a uuid")
 		}
-	} else if r.From != "" {
+		if r.FromPeer != nil {
+			if r.ParentQuestion != "" || r.Report != nil || r.FromCodex != nil || r.Conversation != "" || r.Caller != "" {
+				return badRequest("external peer mail cannot carry a session sender or panel event")
+			}
+			if err := validatePeerSender(r.FromPeer); err != nil {
+				return err
+			}
+		}
+	} else if r.From != "" || r.FromPeer != nil {
 		return badRequest("action %s carries no letter", r.Kind)
 	}
 	if r.FromCodex != nil {
