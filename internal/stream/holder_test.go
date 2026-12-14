@@ -1901,3 +1901,93 @@ func TestClosingReportsWasBusy(t *testing.T) {
 		waitExit(t, r)
 	})
 }
+
+func TestPanelMessageMidTurnWritesToStdinWithoutEnteringHumanQueue(t *testing.T) {
+	panelMsg := action.PanelMessage("shutdown", "Save now.")
+
+	t.Run("direct holder keeps State.Queue and Summary.Queued free", func(t *testing.T) {
+		dir := t.TempDir()
+		input, err := os.Create(filepath.Join(dir, "input.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = input.Close() })
+		h := &Holder{stdin: input, statePath: filepath.Join(dir, "state.json")}
+
+		if rep := h.do(Request{Op: OpSend, Text: "human slow"}); !rep.OK {
+			t.Fatalf("human send: %+v", rep)
+		}
+		if rep := h.do(Request{Op: OpSend, Text: panelMsg}); !rep.OK {
+			t.Fatalf("panel send: %+v", rep)
+		}
+		st := h.do(Request{Op: OpState}).State
+		if len(st.Queue) != 1 || st.Queue[0].Text != "human slow" || !st.Busy {
+			t.Fatalf("State after panel send = %+v, want only human slow in Queue and Busy=true", st)
+		}
+		rawSum, err := os.ReadFile(h.statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sum Summary
+		if err := json.Unmarshal(rawSum, &sum); err != nil {
+			t.Fatal(err)
+		}
+		if len(sum.Queued) != 1 || sum.Queued[0].Fingerprint != Fingerprint("human slow") {
+			t.Fatalf("Summary.Queued = %+v, want only human slow", sum.Queued)
+		}
+		rawIn, err := os.ReadFile(filepath.Join(dir, "input.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(rawIn)), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("stdin lines = %d (%s), want 2", len(lines), rawIn)
+		}
+		var frame struct {
+			Type    string         `json:"type"`
+			Origin  map[string]any `json:"origin"`
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(lines[1]), &frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Type != "user" || frame.Message.Content != panelMsg || frame.Origin != nil {
+			t.Fatalf("unexpected stdin frame for panel message: %+v", frame)
+		}
+	})
+
+	t.Run("fake claude absorbs panel message mid-turn without peer origin", func(t *testing.T) {
+		r := start(t, nil)
+		r.waitFor("the handshake", func(s State) bool { return len(s.Init) > 0 })
+		if reply := r.ask(Request{Op: OpSend, Text: "slow"}); !reply.OK {
+			t.Fatalf("send slow: %+v", reply)
+		}
+		r.waitFor("busy with human prompt queued", func(s State) bool { return s.Busy && len(s.Queue) == 1 })
+		if reply := r.ask(Request{Op: OpSend, Text: panelMsg}); !reply.OK {
+			t.Fatalf("send panel message: %+v", reply)
+		}
+		got := r.eventually("Save now.")
+		var frame struct {
+			Type    string         `json:"type"`
+			Origin  map[string]any `json:"origin"`
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		}
+		found := false
+		for _, line := range strings.Split(strings.TrimSpace(got), "\n") {
+			if !strings.Contains(line, "Save now.") {
+				continue
+			}
+			if err := json.Unmarshal([]byte(line), &frame); err != nil {
+				t.Fatal(err)
+			}
+			found = true
+		}
+		if !found || frame.Type != "user" || frame.Message.Content != panelMsg || frame.Origin != nil {
+			t.Fatalf("unexpected stdin frame for panel message: found=%v frame=%+v", found, frame)
+		}
+	})
+}

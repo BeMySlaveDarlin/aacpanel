@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/hook"
 )
 
@@ -1058,14 +1059,19 @@ func (h *Holder) say(text, id string, extra map[string]any) (string, error) {
 	for key, value := range extra {
 		msg[key] = value
 	}
+	panel := action.IsPanelMessage(text)
 	h.mu.Lock()
-	h.state.Queue = append(h.state.Queue, Queued{UUID: id, Text: text, Since: time.Now()})
+	if !panel {
+		h.state.Queue = append(h.state.Queue, Queued{UUID: id, Text: text, Since: time.Now()})
+	}
 	h.state.Busy = true
 	h.mu.Unlock()
 	if err := h.write(msg); err != nil {
-		h.mu.Lock()
-		h.state.Queue = h.state.Queue[:len(h.state.Queue)-1]
-		h.mu.Unlock()
+		if !panel {
+			h.mu.Lock()
+			h.state.Queue = h.state.Queue[:len(h.state.Queue)-1]
+			h.mu.Unlock()
+		}
 		return "", err
 	}
 	h.mu.Lock()

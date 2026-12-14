@@ -921,3 +921,17 @@ func TestAStreamTaskThatKeepsRunningIsNotReportedStopped(t *testing.T) {
 		t.Fatalf("a task that kept running was reported: %v", err)
 	}
 }
+
+func TestStreamSendPanelMessageWhileBusyReportsJoiningTurn(t *testing.T) {
+	onTheStream(t, true)
+	e, _ := newTest(t, "")
+	r := req(action.SessionSend, "demo")
+	r.Text = action.PanelMessage("shutdown", "Save now.")
+	detail, err := e.Execute(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail, "busy — the panel message joins the running turn") {
+		t.Fatalf("detail = %q, want panel mid-turn confirmation", detail)
+	}
+}

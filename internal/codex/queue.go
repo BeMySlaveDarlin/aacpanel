@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/stream"
 )
 
@@ -183,16 +184,21 @@ func (l *Link) Send(ctx context.Context, threadID string, m Message) (Sent, erro
 	}
 	l.sub.Lock()
 	defer l.sub.Unlock()
+	panel := action.IsPanelMessage(m.Text)
 	l.mu.Lock()
 	waiting := l.queued(threadID) > 0
 	l.mu.Unlock()
-	if !waiting {
+	if !waiting || panel {
 		steered, err := l.deliver(ctx, c, threadID, m)
 		if !errors.Is(err, errBusy) {
 			return Sent{Steered: steered}, err
 		}
 	}
-	return Sent{Place: l.enqueue(threadID, Queued{Message: m, Since: time.Now()})}, nil
+	q := Queued{Message: m, Since: time.Now()}
+	if panel {
+		return Sent{Place: l.enqueueFront(threadID, q)}, nil
+	}
+	return Sent{Place: l.enqueue(threadID, q)}, nil
 }
 
 // Answer gives a thread the answer to a question it asked without waiting. A
@@ -266,6 +272,17 @@ func (l *Link) enqueue(id string, q Queued) int {
 	l.save(id)
 	l.nudge()
 	return n
+}
+
+func (l *Link) enqueueFront(id string, q Queued) int {
+	l.mu.Lock()
+	b := l.box(id)
+	b.Queue = append([]Queued{q}, b.Queue...)
+	l.keepOutbox(id)
+	l.mu.Unlock()
+	l.save(id)
+	l.nudge()
+	return 1
 }
 
 // Unqueue takes a message back from the panel's queue of a thread before it
