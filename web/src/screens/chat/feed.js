@@ -59,7 +59,15 @@ export function arrived(items, local) {
     const after = (item) => local.after === undefined || item.pos > local.after;
     return items.some((item) => after(item)
         && (((item.role === "me" || item.role === "command") && sameReply(item.text, local))
-            || (item.role === "shell" && sameShell(item.text, local))));
+            || (item.role === "shell" && sameShell(item.text, local))
+            || (item.role === "shots" && onlyPictures(local))));
+}
+
+// onlyPictures reports a row sent as files with no words. Gemini echoes such a
+// message as its pictures alone, with no row of words to match.
+function onlyPictures(local) {
+    const files = (local.from && local.from.files) || 0;
+    return files > 0 && bare(local.sent !== undefined ? local.sent : local.text) === "";
 }
 
 // lastPos is where the feed ends now: a row sent from here on is echoed past it.

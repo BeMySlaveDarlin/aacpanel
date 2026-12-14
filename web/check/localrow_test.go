@@ -64,6 +64,33 @@ func TestARowSentWithFilesLeavesOnItsEcho(t *testing.T) {
 	}
 }
 
+// Gemini echoes a message of pictures alone as a row of pictures, with no row
+// of words: the local row leaves on it, or it hangs as queued under the
+// delivered pictures. A row of words with pictures still waits for its words,
+// and pictures echoed before the row was sent are not its echo.
+func TestAPictureOnlyRowLeavesOnItsPictures(t *testing.T) {
+	local := []any{
+		map[string]any{"key": "pic", "text": "shot.png", "sent": "", "state": "queued", "after": 5,
+			"from": map[string]any{"files": 1}},
+		map[string]any{"key": "words", "text": "look", "sent": "look", "state": "queued", "after": 5,
+			"from": map[string]any{"files": 1}},
+		map[string]any{"key": "late", "text": "later.png", "sent": "", "state": "queued", "after": 50,
+			"from": map[string]any{"files": 1}},
+	}
+	items := []any{
+		map[string]any{"role": "shots", "pos": 20, "shots": []any{map[string]any{"index": 0}}},
+	}
+	got := runModuleJS(t, "src/screens/chat/feed.js", "unarrived", [][]any{{local, items}})
+	var left []string
+	for _, row := range got[0].([]any) {
+		left = append(left, row.(map[string]any)["key"].(string))
+	}
+	if strings.Join(left, ",") != "words,late" {
+		t.Errorf("rows left waiting: %v, want words,late — a picture-only row must leave on the pictures echoed "+
+			"after it, and only on those", left)
+	}
+}
+
 func TestUnarrivedRowsAreTheOnesTheFeedHasNotEchoed(t *testing.T) {
 	local := []any{
 		map[string]any{"key": "a", "text": "hello", "sent": "hello", "state": "queued"},
