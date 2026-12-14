@@ -23,6 +23,7 @@ const ask = {
     sessionId: "s1",
     toolUseId: "toolu_ask_s",
     cwd: "/srv/proj",
+    at: "2026-12-14T09:00:00Z",
     questions: [{
         text: preview === "short" ? "Where does the menu go on a phone?" : questionProse,
         header: "Menu",
@@ -53,7 +54,14 @@ window.EventSource = class {
 };
 
 const exec = { available: true, kinds: ["session.answer", "session.dismiss", "session.send"] };
-const idleLive = { status: "idle", agent: "agy", transport: "stream", pct: 12.4, tokens: 124000, limit: 1000000, cwd: "/srv/proj" };
+// The process of the session started after the question: a restart took the
+// question with the process before it.
+const idleLive = { status: "idle", agent: "agy", transport: "stream", pct: 12.4, tokens: 124000, limit: 1000000, cwd: "/srv/proj",
+    startedAt: "2026-12-14T09:05:00Z" };
+// The process holds the question, but the snapshot has not caught up with it:
+// it still says the session works, as it does for seconds after the question.
+const laggingLive = { status: "busy", agent: "agy", transport: "stream", pct: 12.4, tokens: 124000, limit: 1000000, cwd: "/srv/proj",
+    startedAt: "2026-12-14T08:00:00Z" };
 const waitingLive = {
     status: "waiting",
     waitingFor: "input needed",
@@ -62,6 +70,7 @@ const waitingLive = {
     tokens: 124000,
     limit: 1000000,
     cwd: "/srv/proj",
+    startedAt: "2026-12-14T08:00:00Z",
     ask: { toolUseId: ask.toolUseId, header: "Menu", text: ask.questions[0].text, count: 1 },
 };
 const root = document.getElementById("root");
@@ -102,6 +111,11 @@ window.done = (async () => {
             await quiet();
             idle.sent = sent.splice(0, sent.length);
         }
+        draw(laggingLive);
+        for (let i = 0; i < 80 && !document.querySelector(".askpick"); i += 1) await sleep(50);
+        await quiet();
+        idle.lagForm = Boolean(document.querySelector(".askpick"));
+        idle.lagStale = Boolean(document.querySelector(".askstale"));
         draw(waitingLive);
     }
     for (let i = 0; i < 80 && !document.querySelector(".askpick"); i += 1) await sleep(50);

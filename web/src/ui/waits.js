@@ -27,8 +27,3 @@ export function waitWords(reason) {
     if (!reason) return { word: "waits", subject: "for an answer", permission: false };
     return WAITS[reason] || { word: "waits", subject: reason, permission: false };
 }
-
-// asksInput reports whether a waiting reason may correspond to an open question.
-export function asksInput(reason) {
-    return !reason || reason === "input needed";
-}

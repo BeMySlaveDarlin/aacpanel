@@ -23,7 +23,6 @@ import { Ask, StaleAsk } from "../ask.js";
 import { Permit } from "./permit.js";
 import { ago, tokens } from "../../format.js";
 import { Icon } from "../../ui/icons.js";
-import { asksInput } from "../../ui/waits.js";
 import { closed, landed, lastPos, outboxRows, queuedLocal, queuedRows, rows, runCalls, turnCalls, unarrived, weld } from "./feed.js";
 import { JumpToEnd, JumpToPrevious, useFeedWindow } from "./feedwindow.js";
 import { FindBar, useFeedFind } from "./find.js";
@@ -492,17 +491,14 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const permits = Boolean(live) && live.status === "waiting" && !holding;
     const goesOn = Boolean(ask && ask.async);
     const askOpen = Boolean(ask && !closed(state.items, ask.toolUseId) && !hidesAsk(answer, ask.toolUseId));
-    // A blocking question can only be answered through the form while the
-    // live session still holds it: after a restart the transcript keeps the
-    // unanswered call while the new process is idle without it.
-    const askHeld = goesOn || Boolean(
-        live && !live.outside && live.status === "waiting"
-        && asksInput(live.waitingFor)
-        && (!live.ask?.toolUseId || !ask?.toolUseId || live.ask.toolUseId === ask.toolUseId)
-    );
-    const asksTurn = Boolean(askOpen && askHeld
+    // A blocking question asked before the live process started went with the
+    // process before it: a restart keeps the unanswered call in the transcript
+    // while the new process holds no question. It is read-only then. The
+    // snapshot's waiting is not the test: it lags the feed by seconds, and a
+    // question just asked would read as gone until the snapshot caught up.
+    const staleAsk = Boolean(askOpen && !goesOn && live && !live.outside && askedBefore(ask, live));
+    const asksTurn = Boolean(askOpen && !staleAsk
         && !(goesOn && (permits || pending.some((row) => row.asked === ask.toolUseId))));
-    const staleAsk = Boolean(askOpen && !goesOn && !askHeld && live && !live.outside);
     const onRequestAnswer = !live?.outside && knows(exec, "session.send") ? steadyAnswerRequest : null;
     const requestUnavailable = "This session cannot receive an answer.";
     // What an open chain is worked with in its own row. The rows are drawn
@@ -991,6 +987,14 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         <//>
         <//>
     `;
+}
+
+// askedBefore tells whether a question was asked before the live process of
+// its session started. Either moment unknown says no: the form stays open.
+function askedBefore(ask, live) {
+    const asked = Date.parse((ask && ask.at) || "");
+    const started = Date.parse((live && live.startedAt) || "");
+    return Number.isFinite(asked) && Number.isFinite(started) && asked < started;
 }
 
 function ClosedResume({ row, exec }) {

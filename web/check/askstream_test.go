@@ -30,6 +30,8 @@ func TestAStreamQuestionOpensWhatATerminalCannot(t *testing.T) {
 			HeadWord    string `json:"headWord"`
 			MovePill    bool   `json:"movePill"`
 			Placeholder string `json:"placeholder"`
+			LagForm     bool   `json:"lagForm"`
+			LagStale    bool   `json:"lagStale"`
 			Sent        []struct {
 				Kind   string         `json:"kind"`
 				Params map[string]any `json:"params"`
@@ -64,6 +66,9 @@ func TestAStreamQuestionOpensWhatATerminalCannot(t *testing.T) {
 	}
 	if len(got.Idle.Sent) != 1 || got.Idle.Sent[0].Kind != "session.send" || got.Idle.Sent[0].Params["text"] != "Continue with option 1." {
 		t.Errorf("composer on stale question sent %+v, want single session.send", got.Idle.Sent)
+	}
+	if !got.Idle.LagForm || got.Idle.LagStale {
+		t.Errorf("a question asked after the process started was not its form while the snapshot lagged: form %v, read-only %v", got.Idle.LagForm, got.Idle.LagStale)
 	}
 	if got.WaitingStale {
 		t.Error("waiting session still rendered the read-only stale question card")
