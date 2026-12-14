@@ -1566,7 +1566,7 @@ export const ACTIONS = {
     },
     "contourrule.add": {
         title: (target) => `Add rule to ${target}?`,
-        effect: "New sessions of this contour receive it at start, and live ones on their next turn.",
+        effect: "New sessions of this contour receive it at start; live ones keep what they started with.",
         done: (target) => `Rule added to ${target}`,
         ok: "Add rule",
         instant: true,
@@ -1579,7 +1579,7 @@ export const ACTIONS = {
     },
     "contourrule.save": {
         title: (target) => `Update rule on ${target}?`,
-        effect: "The change reaches new sessions at start and live ones on their next turn.",
+        effect: "New sessions of this contour receive the updated rule at start; live ones keep what they started with.",
         done: () => "Rule updated",
         ok: "Save rule",
         instant: true,
@@ -1592,7 +1592,7 @@ export const ACTIONS = {
     },
     "contourrule.reorder": {
         title: (target) => `Reorder rules on ${target}?`,
-        effect: "Rules keep this order in every prompt that receives them.",
+        effect: "New sessions of this contour receive rules in this order at start; live ones keep what they started with.",
         done: () => "Rules reordered",
         ok: "Reorder",
         instant: true,
@@ -1605,7 +1605,7 @@ export const ACTIONS = {
     },
     "contourrule.remove": {
         title: (target) => `Delete rule from ${target}?`,
-        effect: "New sessions stop receiving this rule, and live ones drop it on their next turn.",
+        effect: "New sessions stop receiving this rule at start; live ones keep what they started with.",
         done: () => "Rule deleted",
         ok: "Delete",
         danger: true,

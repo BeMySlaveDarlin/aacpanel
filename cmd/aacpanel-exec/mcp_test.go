@@ -16,7 +16,6 @@ import (
 
 	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
-	"aacpanel/internal/contourrules"
 	"aacpanel/internal/hook"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/toolset"
@@ -573,7 +572,7 @@ func TestTheCodexServerDeliversContourRulesAtHandshake(t *testing.T) {
 			if body["agent"] != "codex" || body["codexHome"] != codexHome {
 				t.Errorf("unexpected Codex lookup from runMCP: %v", body)
 			}
-			_, _ = w.Write([]byte(`{"contourId":2,"contour":"work","hash":"h1","rules":["Follow work rules."]}`))
+			_, _ = w.Write([]byte(`{"contourId":2,"contour":"work","rules":["Follow work rules."]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -589,10 +588,5 @@ func TestTheCodexServerDeliversContourRulesAtHandshake(t *testing.T) {
 	said, _ := res["instructions"].(string)
 	if !strings.Contains(said, "## Contour rules (work)") || !strings.Contains(said, "1. Follow work rules.") {
 		t.Fatalf("Codex runMCP initialize missed contour rules:\n%s", said)
-	}
-	// Note: macOS/Linux clean cwd matches os.Getwd(), so check marker exists.
-	wd, _ := os.Getwd()
-	if _, err := os.Stat(contourrules.CodexMCPPath(state, codexHome, wd)); err != nil {
-		t.Errorf("Codex MCP delivery marker missing: %v", err)
 	}
 }

@@ -48,7 +48,7 @@ func taskContextWithGuide(payload []byte, guide Guide) Reply {
 		}
 		dir := hostcfg.Load().StateDir
 		state := readState(filepath.Join(dir, "state.json"))
-		if rules := startContourRules(dir, state, p); rules != "" {
+		if rules := startContourRules(state, p); rules != "" {
 			parts = append(parts, rules)
 		}
 	}

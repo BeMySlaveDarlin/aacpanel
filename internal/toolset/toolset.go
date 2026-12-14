@@ -299,9 +299,10 @@ func AgyAllowedFor(directory string) []string {
 }
 
 // CodexContourRules returns a handshake helper that fetches active contour rules
-// for a Codex thread's home/directory on MCP initialize and records the
-// delivered hash so the first UserPromptSubmit prompt does not duplicate them.
-func CodexContourRules(panelURL, stateDir, codexHome, cwd string) func() string {
+// for a Codex thread's home and working directory on MCP initialize. Rules are
+// delivered at session start only; live edits reach new sessions or fresh MCP
+// initialize handshakes rather than running turns.
+func CodexContourRules(panelURL, codexHome, cwd string) func() string {
 	return func() string {
 		if codexHome == "" && cwd == "" {
 			return ""
@@ -316,7 +317,6 @@ func CodexContourRules(panelURL, stateDir, codexHome, cwd string) func() string 
 		if err != nil {
 			return ""
 		}
-		_ = contourrules.RecordCodexMCPDelivery(stateDir, codexHome, cwd, set.Hash)
 		return contourrules.Format(set.Contour, set.Rules)
 	}
 }

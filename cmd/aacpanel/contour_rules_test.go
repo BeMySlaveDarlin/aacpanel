@@ -370,7 +370,7 @@ func TestEndToEndContourRulesDeliveryAllVendorsPG(t *testing.T) {
 	// 3. Codex (MCP initialize handshake)
 	t.Setenv(hook.AgyEnv, "")
 	codexSrv := toolset.CodexServer(func(json.RawMessage) (mcp.Binding, error) { return mcp.Binding{}, nil })
-	codexSrv.ExtraInstructions = toolset.CodexContourRules(ts.URL, stateDir, workCodexHome, workProj)
+	codexSrv.ExtraInstructions = toolset.CodexContourRules(ts.URL, workCodexHome, workProj)
 	var mcpOut strings.Builder
 	if err := codexSrv.Serve(context.Background(), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`+"\n"), &mcpOut); err != nil {
 		t.Fatal(err)

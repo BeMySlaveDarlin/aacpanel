@@ -5,9 +5,6 @@ package contourrules
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,10 +26,6 @@ const (
 	// MaxEnabledChars caps total runes across active rules of one contour so
 	// session startup injection stays bounded across all vendors.
 	MaxEnabledChars = 8000
-
-	// ClearedNotice is delivered once when a live conversation previously saw
-	// contour rules and all of them have been disabled or removed.
-	ClearedNotice = "Contour rules: none now (all contour rules were disabled or removed)"
 )
 
 // Rule is one rule stored on a contour.
@@ -47,12 +40,11 @@ type Rule struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
-// ActiveSet is the ordered list of enabled rule texts for a session's contour
-// along with a stable digest used to detect live updates without resending.
+// ActiveSet is the ordered list of enabled rule texts injected into a session
+// starting in the resolved contour.
 type ActiveSet struct {
 	ContourID int      `json:"contourId,omitempty"`
 	Contour   string   `json:"contour,omitempty"`
-	Hash      string   `json:"hash,omitempty"`
 	Rules     []string `json:"rules"`
 }
 
@@ -104,23 +96,6 @@ func CleanText(raw string) (string, error) {
 	return s, nil
 }
 
-// Hash returns a short digest over the ordered active rule texts, or empty when
-// rules is empty. Length-prefixing avoids boundary ambiguity across newlines.
-func Hash(rules []string) string {
-	if len(rules) == 0 {
-		return ""
-	}
-	h := sha256.New()
-	var lenBuf [8]byte
-	for _, r := range rules {
-		binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(r)))
-		_, _ = h.Write(lenBuf[:])
-		_, _ = io.WriteString(h, r)
-	}
-	sum := h.Sum(nil)
-	return hex.EncodeToString(sum[:8])
-}
-
 // Format renders active contour rules as a markdown section for session context.
 func Format(contour string, rules []string) string {
 	if len(rules) == 0 {
@@ -135,68 +110,11 @@ func Format(contour string, rules []string) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// FormatBounded formats rules within maxRunes by dropping trailing rules and
-// appending a pointer to the contour_rules MCP tool when a client caps hook
-// output (such as Codex UserPromptSubmit at 2500 runes).
-func FormatBounded(contour string, rules []string, maxRunes int) string {
-	if len(rules) == 0 {
-		return ""
-	}
-	full := Format(contour, rules)
-	if maxRunes <= 0 || utf8.RuneCountInString(full) <= maxRunes {
-		return full
-	}
-	head := heading(contour) + "Follow these rules in every session of this contour:\n"
-	for keep := len(rules) - 1; keep >= 1; keep-- {
-		var b strings.Builder
-		b.WriteString(head)
-		for i := range keep {
-			fmt.Fprintf(&b, "%d. %s\n", i+1, strings.TrimSpace(rules[i]))
-		}
-		omitted := len(rules) - keep
-		noun := "rules"
-		if omitted == 1 {
-			noun = "rule"
-		}
-		fmt.Fprintf(&b, "... and %d more contour %s omitted (hook size limit); call %s(action=\"list\") to read all.",
-			omitted, noun, ToolName)
-		candidate := b.String()
-		if utf8.RuneCountInString(candidate) <= maxRunes {
-			return candidate
-		}
-	}
-	var fallback string
-	if contour != "" {
-		fallback = fmt.Sprintf("Contour rules (%s, %d active): call %s(action=\"list\") to read all.", contour, len(rules), ToolName)
-	} else {
-		fallback = fmt.Sprintf("Contour rules (%d active): call %s(action=\"list\") to read all.", len(rules), ToolName)
-	}
-	if utf8.RuneCountInString(fallback) <= maxRunes {
-		return fallback
-	}
-	short := fmt.Sprintf("Contour rules updated: call %s(action=\"list\").", ToolName)
-	if utf8.RuneCountInString(short) <= maxRunes {
-		return short
-	}
-	return trimRunes(short, maxRunes)
-}
-
 func heading(contour string) string {
 	if contour != "" {
 		return fmt.Sprintf("## Contour rules (%s)\n", contour)
 	}
 	return "## Contour rules\n"
-}
-
-func trimRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxRunes {
-		return s
-	}
-	return string(runes[:maxRunes])
 }
 
 // Lookup fetches active contour rules for a starting or live session from the panel.

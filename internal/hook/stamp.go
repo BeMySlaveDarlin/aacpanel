@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/contours"
@@ -92,9 +91,6 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 	}
 	if role != "" {
 		lines = append(lines, role)
-	}
-	if rules := stampContourRules(dir, state, fields, id, isCodex, codexDir, now, utf8.RuneCountInString(strings.Join(lines, "\n"))); rules != "" {
-		lines = append(lines, rules)
 	}
 	sweepStamps(dir, float64(now.Unix()-stampKeep))
 	return Reply{Context: strings.Join(lines, "\n")}
@@ -687,7 +683,7 @@ func sweepStamps(dir string, before float64) {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		own := strings.HasPrefix(name, "stamp-") || strings.HasPrefix(name, "role-") || strings.HasPrefix(name, "contour-rules-")
+		own := strings.HasPrefix(name, "stamp-") || strings.HasPrefix(name, "role-")
 		if !own || !(strings.HasSuffix(name, ".state") || strings.HasSuffix(name, ".state.tmp")) {
 			continue
 		}

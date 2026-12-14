@@ -4272,48 +4272,43 @@ its start. The price is that the name is
 the key: a session renamed outside the panel, or opened again under another
 name, starts without its role. A thread of codex has no role.
 
-**Contour rules inject shared instructions into every session of a contour.**
-Rules belong to a contour in PostgreSQL (`contour_rules`), ordered by `sort`,
-individually toggled `enabled` or disabled, bounded to 500 runes per rule, 50
-rules per contour and 8000 active runes per contour, and audited in
+**Contour rules inject shared instructions into every session starting in a
+contour.** Rules belong to a contour in PostgreSQL (`contour_rules`), ordered by
+`sort`, individually toggled `enabled` or disabled, bounded to 500 runes per
+rule, 50 rules per contour and 8000 active runes per contour, and audited in
 `profile_journal` under entity `contour_rule` with the author (person's device
-or live session name) and timestamps. The Contour settings screen edits them in
-a table, and the allowed `contour_rules` MCP tool exposes `list`, `add`,
-`update`, `delete` and `move` across all three vendors; the service binds the
-caller from the live session snapshot alone, rejects cross-contour edits and
-`peer:*` callers with 403, and keeps `contour_rules` off external peer
-listeners. Delivery matches each client's protocol before the model's first
-word:
+or live session name) and timestamps. Contours start empty — nothing is seeded
+from `CLAUDE.md` or agent configuration files. The Contour settings screen
+edits them in a table, and `contour_rules` is in the panel's allowed tool list
+for any session without asking permission (like `checklist`), exposing `list`,
+`add`, `update`, `delete` and `move` scoped strictly to the caller's own
+contour: the service binds the caller from the live session snapshot alone,
+rejects cross-contour edits and `peer:*` callers with 403, and keeps
+`contour_rules` off external peer listeners.
+
+Rules are delivered **only at session start** — edits reach new sessions only,
+live conversations are never modified on the fly, and `prompt-stamp` does not
+carry or inject contour rules:
 
 - **Claude (stream and tmux):** `task-context` (`SessionStart`) reads active
-  rules from `/api/contour-rules/session` and injects `## Contour rules`,
-  seeding `<stateDir>/contour-rules-<session_id>.state` (`<hash>:<compacts>`).
-  `SessionStart` fires again on `resume`, `compact` and `clear`, and
-  `prompt-stamp` (`UserPromptSubmit`, skipped for subagents) compares the active
-  hash and `compacts` to deliver live edits or a one-time cleared notice (and
-  serves as a first-prompt fallback when `SessionStart` did not run).
+  rules from `/api/contour-rules/session` and injects `## Contour rules` before
+  the model's first word. `SessionStart` re-fires on `resume`, `compact` and
+  `clear`, rebuilding the session context with the contour's current active
+  rules; `prompt-stamp` (`UserPromptSubmit`) does not inject contour rules.
 - **Codex (app-server thread and tmux):** `aacpanel-exec -mcp` fetches active
-  rules during MCP `initialize` (`ExtraInstructions`) using the parent `codex`
-  process's `CODEX_HOME` and working directory, avoiding Codex's 2500-rune
-  `SessionStart` hook cap, and records `<stateDir>/contour-rules-mcp-<place>.state`
-  so prompt #1 does not duplicate them. `prompt-stamp` (`UserPromptSubmit`)
-  delivers first-prompt fallback rules when `panelTools: false` disables MCP,
-  delivers live updates bounded within the 2500-rune hook allowance (falling
-  back to a pointer to `contour_rules(action="list")` when exceeded), and skips
-  nothing on `thread/resume` or `session.mcp` reconnect where `initialize` runs
-  anew. Caveat: live Codex rows in `state.json` do not track `compacts`, so an
-  edit injected mid-thread only through `UserPromptSubmit` is not automatically
-  re-injected after compaction until resume, MCP reconnect or another change.
+  rules from `/api/contour-rules/session` during MCP `initialize`
+  (`ExtraInstructions`) using the parent `codex` process's `CODEX_HOME` and
+  working directory, avoiding Codex's 2500-rune `SessionStart` hook cap.
+  Opening a new thread or reconnecting MCP reads the current active rules;
+  `prompt-stamp` (`UserPromptSubmit`) does not inject contour rules into running
+  threads. Caveat: disabling `panelTools` omits the panel MCP server and
+  therefore omits contour rules for Codex.
 - **Gemini (`agy` ACP and tmux):** `task-context` (`SessionStart`,
-  `AACP_HOOK_AGY=1`) injects `## Contour rules` via `injectSteps` using `agyHome`
-  from `artifactDirectoryPath` and seeds `contour-rules-<conversationId>.state`.
-  `PreInvocation` (`prompt-stamp`, debounced per new user input and skipped for
-  subagents) delivers fallback rules on prompt #1 and live updates or cleared
-  notices via `injectSteps`. Caveat: `agy` runs `SessionStart` only at
-  conversation creation and writes a `CHECKPOINT` summary on `/compact` without
-  re-firing `SessionStart` or counting `compacts` in `state.json`, so rules
-  survive `/compact` only inside the checkpoint summary until rules change or a
-  new session starts.
+  `AACP_HOOK_AGY=1`) reads `/api/contour-rules/session` using `agyHome` from
+  `artifactDirectoryPath` and injects `## Contour rules` via `injectSteps` at
+  conversation creation. `PreInvocation` (`prompt-stamp`) does not inject
+  contour rules and running conversations are not updated; on `/compact`,
+  rules survive only inside the checkpoint summary until a new session starts.
 
 **A session restarts and closes itself, writes to other sessions and opens new
 ones with tools of the panel.** They go to the panel's local listener as actions

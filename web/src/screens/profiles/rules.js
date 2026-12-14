@@ -1,5 +1,5 @@
 // Contour rules table: ordered instructions delivered to every session in the
-// contour at start and refreshed live when edited here or through MCP.
+// contour at start; live sessions keep what they started with.
 import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";

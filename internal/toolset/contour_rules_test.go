@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,8 +11,7 @@ import (
 	"aacpanel/internal/contourrules"
 )
 
-func TestCodexMCPInitializeDeliversContourRulesAndRecordsMarker(t *testing.T) {
-	stateDir := t.TempDir()
+func TestCodexMCPInitializeDeliversContourRules(t *testing.T) {
 	codexHome := "/home/u/.codex-profiles/work"
 	cwd := "/srv/work/repo"
 
@@ -47,7 +44,6 @@ func TestCodexMCPInitializeDeliversContourRulesAndRecordsMarker(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(contourrules.ActiveSet{
 				ContourID: 2,
 				Contour:   "work",
-				Hash:      contourrules.Hash(longRules),
 				Rules:     longRules,
 			})
 		default:
@@ -58,29 +54,20 @@ func TestCodexMCPInitializeDeliversContourRulesAndRecordsMarker(t *testing.T) {
 	t.Setenv("AACP_PANEL_URL", panel.URL)
 
 	srv := CodexServer(codexCaller)
-	srv.ExtraInstructions = CodexContourRules(panel.URL, stateDir, codexHome, cwd)
+	srv.ExtraInstructions = CodexContourRules(panel.URL, codexHome, cwd)
 	replies := exchange(t, srv, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`)
 	hello, _ := replies[1]["result"].(map[string]any)
 	said, _ := hello["instructions"].(string)
 	if !strings.Contains(said, "## Contour rules (work)") || !strings.Contains(said, longRules[5]) {
 		t.Fatalf("Codex initialize missed full contour rules:\n%s", said)
 	}
-	markerPath := contourrules.CodexMCPPath(stateDir, codexHome, cwd)
-	raw, err := os.ReadFile(markerPath)
-	if err != nil || string(raw) != contourrules.Hash(longRules) {
-		t.Fatalf("MCP marker mismatch: %q (%v), want %q", string(raw), err, contourrules.Hash(longRules))
-	}
 
-	// Outage fails open cleanly without leaving a marker.
-	_ = os.Remove(markerPath)
+	// Outage fails open cleanly with standard lead instructions intact.
 	fail.Store(true)
 	repliesFail := exchange(t, srv, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`)
 	helloFail, _ := repliesFail[1]["result"].(map[string]any)
 	saidFail, _ := helloFail["instructions"].(string)
 	if !strings.HasPrefix(saidFail, codexLead) || strings.Contains(saidFail, "Contour rules") {
 		t.Fatalf("panel failure broke Codex initialize instructions:\n%s", saidFail)
-	}
-	if _, err := os.Stat(markerPath); !os.IsNotExist(err) {
-		t.Errorf("panel failure left MCP marker %s behind", filepath.Base(markerPath))
 	}
 }

@@ -35,46 +35,12 @@ func TestCleanText(t *testing.T) {
 	}
 }
 
-func TestHashAndFormat(t *testing.T) {
-	if Hash(nil) != "" || Hash([]string{}) != "" {
-		t.Error("empty rules produced non-empty hash")
-	}
+func TestFormat(t *testing.T) {
 	if Format("work", nil) != "" {
 		t.Error("empty rules formatted non-empty string")
 	}
-	h1 := Hash([]string{"a", "b"})
-	h2 := Hash([]string{"a\nb"})
-	if h1 == "" || h1 == h2 {
-		t.Errorf("hash collision or empty: h1=%q h2=%q", h1, h2)
-	}
 	if got, want := Format("work", []string{"first", "second"}), "## Contour rules (work)\nFollow these rules in every session of this contour:\n1. first\n2. second"; got != want {
 		t.Errorf("Format =\n%s\nwant:\n%s", got, want)
-	}
-}
-
-func TestFormatBounded(t *testing.T) {
-	rules := []string{
-		strings.Repeat("a", 80),
-		strings.Repeat("b", 80),
-		strings.Repeat("c", 80),
-		strings.Repeat("d", 80),
-	}
-	got := FormatBounded("work", rules, 280)
-	if n := utf8.RuneCountInString(got); n > 280 {
-		t.Fatalf("FormatBounded exceeded budget: %d > 280:\n%s", n, got)
-	}
-	if !strings.Contains(got, "1. "+rules[0]) || !strings.Contains(got, `contour_rules(action="list")`) {
-		t.Fatalf("FormatBounded missed expected prefix/hint:\n%s", got)
-	}
-	if strings.Contains(got, rules[3]) {
-		t.Fatalf("FormatBounded kept tail rule past budget:\n%s", got)
-	}
-
-	// Single huge rule exceeding budget falls back to the list pointer.
-	huge := []string{strings.Repeat("x", 450)}
-	fb := FormatBounded("work", huge, 140)
-	if utf8.RuneCountInString(fb) > 140 || !strings.Contains(fb, `contour_rules(action="list")`) {
-		t.Fatalf("FormatBounded fallback failed (%d runes): %s", utf8.RuneCountInString(fb), fb)
 	}
 }
 
@@ -89,7 +55,7 @@ func TestHTTPClients(t *testing.T) {
 			if in.Agent != "codex" || in.CodexHome != "/home/u/.codex" {
 				t.Errorf("unexpected lookup body: %+v", in)
 			}
-			_ = json.NewEncoder(w).Encode(ActiveSet{ContourID: 2, Contour: "work", Hash: "deadbeef", Rules: []string{"Rule one"}})
+			_ = json.NewEncoder(w).Encode(ActiveSet{ContourID: 2, Contour: "work", Rules: []string{"Rule one"}})
 		case "/api/contour-rules/tool":
 			var in ToolRequest
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {

@@ -132,7 +132,6 @@ func (s *Server) apiContourRulesSession(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, contourrules.ActiveSet{
 		ContourID: profile.ID,
 		Contour:   profile.Name,
-		Hash:      contourrules.Hash(texts),
 		Rules:     texts,
 	})
 }

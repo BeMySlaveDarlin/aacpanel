@@ -343,7 +343,7 @@ func runMCP(in io.Reader, out io.Writer, parent int) int {
 		srv = toolset.CodexServer(func(meta json.RawMessage) (mcp.Binding, error) {
 			return launcher.CodexCaller(parent, meta)
 		}, dir)
-		srv.ExtraInstructions = toolset.CodexContourRules(hostcfg.PanelURL(), hostcfg.Load().StateDir, codexHome, dir)
+		srv.ExtraInstructions = toolset.CodexContourRules(hostcfg.PanelURL(), codexHome, dir)
 	} else if launcher.IsAgy(parent) {
 		srv = toolset.AgyServer(func(meta json.RawMessage) (mcp.Binding, error) {
 			return launcher.AgyCaller(parent, meta)
