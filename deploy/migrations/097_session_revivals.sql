@@ -3,6 +3,10 @@
 ALTER TABLE session_boots
     ADD COLUMN revival_finished_at timestamptz;
 
+-- A boot claimed before its revival list was kept has nothing left to resume:
+-- without the mark the service would take it for a recovery cut short.
+UPDATE session_boots SET revival_finished_at = now() WHERE claimed;
+
 CREATE TABLE session_revivals (
     host_id        integer NOT NULL,
     boot_id        text    NOT NULL,
