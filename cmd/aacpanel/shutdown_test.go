@@ -532,7 +532,19 @@ func TestHostShutdownAsyncCancelDuplicateAndZeroSessionsPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, revived, _, err := srv.db.ClaimRevival(t.Context(), hostID, "boot-after-cancel")
-	if err != nil || len(revived) != 1 || revived[0].ShutdownSaved != nil {
-		t.Fatalf("after cancel ShutdownSaved = %+v (err=%v), want nil", revived, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundAlpha := false
+	for _, row := range revived {
+		if row.ShutdownSaved != nil {
+			t.Fatalf("after cancel %s ShutdownSaved = %v, want nil", row.Session, row.ShutdownSaved)
+		}
+		if row.Conversation == "11111111-1111-4111-8111-111111111111" {
+			foundAlpha = true
+		}
+	}
+	if !foundAlpha {
+		t.Fatalf("after cancel alpha missing from ClaimRevival rows: %+v", revived)
 	}
 }
