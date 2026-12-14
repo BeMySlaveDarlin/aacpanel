@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,8 +14,11 @@ import (
 	"testing"
 
 	"aacpanel/internal/contourrules"
+	"aacpanel/internal/hook"
 	"aacpanel/internal/host"
+	"aacpanel/internal/mcp"
 	"aacpanel/internal/store"
+	"aacpanel/internal/toolset"
 )
 
 func TestContourRulesAPIAndToolIsolationPG(t *testing.T) {
@@ -259,3 +264,126 @@ func TestContourRulesAPIAndToolIsolationPG(t *testing.T) {
 		t.Fatalf("ui delete: %d %s", res.Code, res.Body.String())
 	}
 }
+
+func TestEndToEndContourRulesDeliveryAllVendorsPG(t *testing.T) {
+	srv, root := profilesServer(t)
+	ctx := t.Context()
+
+	personalDir := filepath.Join(root, "homes", ".claude")
+	workDir := filepath.Join(root, "homes", ".claude-work")
+	workCodexHome := filepath.Join(root, "panel", "contours", "work", "codex", "accounts", "w1")
+	workAgyHome := filepath.Join(root, "panel", "contours", "work", "agy", "accounts", "g1")
+	workProj := filepath.Join(root, "work-repo")
+	for _, dir := range []string{personalDir, workDir, workCodexHome, workAgyHome, workProj} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	personal, err := srv.db.CreateProfile(ctx, store.ProfileEdit{Name: newString("personal"), ConfigDir: newString(personalDir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := srv.db.CreateProfile(ctx, store.ProfileEdit{Name: newString("work"), ConfigDir: newString(workDir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := false
+	enabled := true
+	if _, err := srv.db.CreateContourRule(ctx, personal.ID, store.ContourRuleEdit{Text: newString("PERSONAL ONLY RULE"), Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.db.CreateContourRule(ctx, work.ID, store.ContourRuleEdit{Text: newString("WORK ENABLED RULE"), Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.db.CreateContourRule(ctx, work.ID, store.ContourRuleEdit{Text: newString("WORK DISABLED RULE"), Enabled: &disabled}); err != nil {
+		t.Fatal(err)
+	}
+
+	ts := httptest.NewServer(srv.routes(srv.localGate()))
+	t.Cleanup(ts.Close)
+
+	stateDir := t.TempDir()
+	t.Setenv("AACP_PANEL_URL", ts.URL)
+	t.Setenv("AACP_STATE_DIR", stateDir)
+	t.Setenv("AACP_HOSTCFG", filepath.Join(t.TempDir(), "host.env"))
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AACP_CLAUDE_HOME", "")
+	t.Setenv("AACP_CLAUDE_REGISTRY", "")
+	t.Setenv("AACP_CODEX_HOMES", "")
+	t.Setenv("AACP_AGY_HOMES", "")
+
+	checkText := func(vendor, got string) {
+		t.Helper()
+		if !strings.Contains(got, "## Contour rules (work)") || !strings.Contains(got, "1. WORK ENABLED RULE") {
+			t.Errorf("%s missed active contour rule:\n%s", vendor, got)
+		}
+		if strings.Contains(got, "WORK DISABLED RULE") {
+			t.Errorf("%s leaked disabled rule:\n%s", vendor, got)
+		}
+		if strings.Contains(got, "PERSONAL ONLY RULE") {
+			t.Errorf("%s leaked rule from another contour:\n%s", vendor, got)
+		}
+	}
+
+	// 1. Claude (SessionStart task-context)
+	t.Setenv("CLAUDE_CONFIG_DIR", workDir)
+	t.Setenv(hook.CodexHomeEnv, "")
+	t.Setenv(hook.AgyEnv, "")
+	var out, errs bytes.Buffer
+	if code := hook.RunWithGuide([]string{"task-context"}, strings.NewReader(`{"cwd":"`+workProj+`","session_id":"11111111-1111-4111-8111-111111111111"}`), &out, &errs, toolset.GuideFor); code != 0 {
+		t.Fatalf("claude hook failed: %d %s", code, errs.String())
+	}
+	var claudeReply struct {
+		Out struct {
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &claudeReply); err != nil {
+		t.Fatalf("decode claude reply: %v (%s)", err, out.String())
+	}
+	checkText("claude", claudeReply.Out.Context)
+
+	// 2. Gemini / agy (SessionStart task-context under AACP_HOOK_AGY=1)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv(hook.AgyEnv, "1")
+	out.Reset()
+	errs.Reset()
+	const agyID = "22222222-2222-4222-8222-222222222222"
+	agyStart := fmt.Sprintf(`{"hookEventName":"SessionStart","cwd":%q,"conversationId":%q,"artifactDirectoryPath":%q}`,
+		workProj, agyID, filepath.Join(workAgyHome, "antigravity-cli", "brain", agyID))
+	if code := hook.RunWithGuide([]string{"task-context"}, strings.NewReader(agyStart), &out, &errs, toolset.GuideFor); code != 0 {
+		t.Fatalf("agy hook failed: %d %s", code, errs.String())
+	}
+	var agyReply struct {
+		InjectSteps []struct {
+			SystemMessage struct {
+				Text string `json:"systemMessage"`
+			} `json:"systemMessage"`
+		} `json:"injectSteps"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &agyReply); err != nil || len(agyReply.InjectSteps) == 0 {
+		t.Fatalf("decode agy reply: %v (%s)", err, out.String())
+	}
+	checkText("agy", agyReply.InjectSteps[0].SystemMessage.Text)
+
+	// 3. Codex (MCP initialize handshake)
+	t.Setenv(hook.AgyEnv, "")
+	codexSrv := toolset.CodexServer(func(json.RawMessage) (mcp.Binding, error) { return mcp.Binding{}, nil })
+	codexSrv.ExtraInstructions = toolset.CodexContourRules(ts.URL, stateDir, workCodexHome, workProj)
+	var mcpOut strings.Builder
+	if err := codexSrv.Serve(context.Background(), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`+"\n"), &mcpOut); err != nil {
+		t.Fatal(err)
+	}
+	var codexReply struct {
+		Result struct {
+			Instructions string `json:"instructions"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(mcpOut.String()), &codexReply); err != nil {
+		t.Fatalf("decode codex reply: %v (%s)", err, mcpOut.String())
+	}
+	checkText("codex", codexReply.Result.Instructions)
+}
+
+func newString(s string) *string { return &s }

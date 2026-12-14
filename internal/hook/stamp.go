@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/contours"
@@ -75,8 +76,9 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 		}
 	}
 	limits := lineLimits(state, os.Getenv("CLAUDE_CONFIG_DIR"))
-	if home, codex := codexHome(state, fields); codex {
-		limits = lineCodexLimits(state, home)
+	codexDir, isCodex := codexHome(state, fields)
+	if isCodex {
+		limits = lineCodexLimits(state, codexDir)
 	}
 	if fromAgy() {
 		limits = lineAgyLimits(state, id, fields)
@@ -90,6 +92,9 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 	}
 	if role != "" {
 		lines = append(lines, role)
+	}
+	if rules := stampContourRules(dir, state, fields, id, isCodex, codexDir, now, utf8.RuneCountInString(strings.Join(lines, "\n"))); rules != "" {
+		lines = append(lines, rules)
 	}
 	sweepStamps(dir, float64(now.Unix()-stampKeep))
 	return Reply{Context: strings.Join(lines, "\n")}
@@ -682,7 +687,7 @@ func sweepStamps(dir string, before float64) {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		own := strings.HasPrefix(name, "stamp-") || strings.HasPrefix(name, "role-")
+		own := strings.HasPrefix(name, "stamp-") || strings.HasPrefix(name, "role-") || strings.HasPrefix(name, "contour-rules-")
 		if !own || !(strings.HasSuffix(name, ".state") || strings.HasSuffix(name, ".state.tmp")) {
 			continue
 		}

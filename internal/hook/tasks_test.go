@@ -26,6 +26,10 @@ func TestTaskContextHookKeepsTheRegistryAlongsideTheGuide(t *testing.T) {
 	t.Setenv(CodexHomeEnv, "")
 	writer := taskreg.PanelWriter
 	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/tasks/registry" {
+			http.NotFound(w, r)
+			return
+		}
 		var in taskreg.Request
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			t.Error(err)
@@ -126,6 +130,10 @@ func TestTaskContextGuideSurvivesAnUnavailableRegistry(t *testing.T) {
 	for _, failure := range []string{"refusal", "invalid response", "timeout", "connection refused"} {
 		t.Run(failure, func(t *testing.T) {
 			panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/tasks/registry" {
+					http.NotFound(w, r)
+					return
+				}
 				var in taskreg.Request
 				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 					t.Error(err)

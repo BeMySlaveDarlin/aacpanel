@@ -16,6 +16,7 @@ import (
 
 	"aacpanel/internal/agy"
 	"aacpanel/internal/checklist"
+	"aacpanel/internal/contourrules"
 	"aacpanel/internal/hook"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/toolset"
@@ -321,6 +322,10 @@ func TestTheServerUnderCodexWritesFromTheThreadTheCallNames(t *testing.T) {
 			_, _ = w.Write([]byte(`{"briefs":[]}`))
 			return
 		}
+		if r.URL.Path == "/api/contour-rules/session" {
+			_, _ = w.Write([]byte(`{"rules":[]}`))
+			return
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		asked = append(asked, body)
@@ -413,6 +418,10 @@ func TestTheServerClosesOnlyTheSessionItServes(t *testing.T) {
 		}
 		if r.URL.Path == "/api/briefs" {
 			_, _ = w.Write([]byte(`{"briefs":[]}`))
+			return
+		}
+		if r.URL.Path == "/api/contour-rules/session" {
+			_, _ = w.Write([]byte(`{"rules":[]}`))
 			return
 		}
 		var body map[string]any
@@ -538,5 +547,52 @@ func TestTheServerUnderAgyBindsByMetaAndHonorsMCPOff(t *testing.T) {
 	}
 	if offReplies[2]["error"] == nil {
 		t.Errorf("AACP_MCP_OFF=1 allowed checklist call: %v", offReplies[2])
+	}
+}
+
+func TestTheCodexServerDeliversContourRulesAtHandshake(t *testing.T) {
+	proc, dir, state := t.TempDir(), t.TempDir(), t.TempDir()
+	codexHome := filepath.Join(t.TempDir(), ".codex-work")
+	t.Setenv("AACP_PROC", proc)
+	t.Setenv("AACP_STATE_DIR", state)
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("AACP_HOSTCFG", filepath.Join(t.TempDir(), "host.env"))
+	t.Chdir(dir)
+	fakeCodex(t, proc, codexHome, 800, "019a1f00-0000-7000-8000-00000000aaaa")
+	if err := os.WriteFile(filepath.Join(proc, "800", "environ"), []byte("HOME=/home/u\x00CODEX_HOME="+codexHome+"\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tasks/registry":
+			_, _ = w.Write([]byte(`{"project":{"writer":"files"}}`))
+		case "/api/contour-rules/session":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["agent"] != "codex" || body["codexHome"] != codexHome {
+				t.Errorf("unexpected Codex lookup from runMCP: %v", body)
+			}
+			_, _ = w.Write([]byte(`{"contourId":2,"contour":"work","hash":"h1","rules":["Follow work rules."]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(panel.Close)
+	t.Setenv("AACP_PANEL_URL", panel.URL)
+
+	replies := talk(t, 800, handshake)
+	if len(replies) != 1 {
+		t.Fatalf("expected 1 reply, got %d: %v", len(replies), replies)
+	}
+	res, _ := replies[0]["result"].(map[string]any)
+	said, _ := res["instructions"].(string)
+	if !strings.Contains(said, "## Contour rules (work)") || !strings.Contains(said, "1. Follow work rules.") {
+		t.Fatalf("Codex runMCP initialize missed contour rules:\n%s", said)
+	}
+	// Note: macOS/Linux clean cwd matches os.Getwd(), so check marker exists.
+	wd, _ := os.Getwd()
+	if _, err := os.Stat(contourrules.CodexMCPPath(state, codexHome, wd)); err != nil {
+		t.Errorf("Codex MCP delivery marker missing: %v", err)
 	}
 }

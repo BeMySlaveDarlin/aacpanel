@@ -325,6 +325,10 @@ func TestStampPromisesARestartOnlyAfterThePanelConfirmsIt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/contour-rules/session" {
+					_, _ = w.Write([]byte(`{"rules":[]}`))
+					return
+				}
 				if r.Method != http.MethodGet || r.URL.Path != "/api/session/restart-policy" || r.URL.Query().Get("conversation") != "thread" {
 					t.Errorf("unexpected policy request: %s %s", r.Method, r.URL)
 				}
@@ -378,6 +382,10 @@ func TestAWorktreeOutsideItsProjectTakesTheGuardOfItsMainCheckout(t *testing.T) 
 			}
 			asked := false
 			panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/contour-rules/session" {
+					_, _ = w.Write([]byte(`{"rules":[]}`))
+					return
+				}
 				asked = true
 				w.Write([]byte(`{"automatic":true,"cap":70}`))
 			}))

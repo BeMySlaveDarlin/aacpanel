@@ -30,6 +30,9 @@ type Server struct {
 	StandingOnly bool
 	// More supplies tools scoped to this server's project at its handshake.
 	More func() []Tool
+	// ExtraInstructions supplies additional instructions appended at initialize
+	// (used by Codex to deliver active contour rules without hook truncation).
+	ExtraInstructions func() string
 	// Bind finds where the claude this server serves works.
 	Bind Bind
 	// Caller, where the server has it, finds who makes one call from what the
@@ -161,7 +164,18 @@ func (s *Server) instructions() string {
 			bound = &b
 		}
 	}
-	return instructionText(s.Lead, s.available(), bound, s.StandingOnly)
+	base := instructionText(s.Lead, s.available(), bound, s.StandingOnly)
+	if s.ExtraInstructions == nil {
+		return base
+	}
+	extra := strings.TrimSpace(s.ExtraInstructions())
+	if extra == "" {
+		return base
+	}
+	if base == "" {
+		return extra
+	}
+	return base + "\n\n" + extra
 }
 
 func instructionText(lead string, tools []Tool, bound *Binding, standingOnly bool) string {
