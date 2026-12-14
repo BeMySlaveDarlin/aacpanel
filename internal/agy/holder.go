@@ -32,7 +32,12 @@ var (
 	maxRequest = int64(16 << 20)
 	stderrKeep = 4 << 10
 	startGrace = time.Minute
+	// How long send waits after writing a mid-turn steer session/prompt for
+	// agy acp to yield the earlier prompt or return an immediate RPC refusal.
+	steerAckWait = 250 * time.Millisecond
 )
+
+const maxDelivered = 64
 
 // Holder keeps one `agy acp` child process alive, manages its Unix socket and
 // state file, auto-approves allowed panel MCP tools, and serializes turns.
@@ -45,12 +50,28 @@ type Holder struct {
 	runCtx    context.Context
 	runCancel context.CancelFunc
 	resetMu   sync.Mutex
+	// sendMu serializes mid-turn steer handshakes without holding h.mu.
+	// Lock order is always sendMu -> h.mu.
+	sendMu sync.Mutex
 
-	mu            sync.Mutex
-	state         State
-	runningPrompt bool
-	turnSent      chan struct{}
-	turnDone      chan struct{}
+	mu                 sync.Mutex
+	state              State
+	runningPrompt      bool
+	turnID             string
+	turnAnswerAskID    string
+	turnLastErr        error
+	turnLastStop       string
+	turnSent           chan struct{}
+	turnDone           chan struct{}
+	nextPromptSeq      uint64
+	activePrompts      map[uint64]*activePrompt
+	latestPrompt       *activePrompt
+	updateSeq          uint64
+	delivered          []string
+	draining           bool
+	drainAgain         bool
+	answeredPerms      map[string]bool
+	beforeTurnSentWait func() // test hook invoked before waiting on turnSent
 	// turnMsg accumulates text chunks for the active turn in memory only so
 	// conversation text never enters the holder's Summary state file.
 	turnMsg        strings.Builder
@@ -84,6 +105,17 @@ type turnInput struct {
 	answerToolUseID string
 }
 
+type activePrompt struct {
+	seq              uint64
+	steer            bool
+	uuid             string
+	since            time.Time
+	input            turnInput
+	soleOwnerUpdates uint64
+	done             chan struct{}
+	outcome          chan bool
+}
+
 // Run starts `agy acp` under a holder, completes the ACP handshake and initial
 // configuration, serves its Unix control socket, and returns when the child
 // exits.
@@ -102,12 +134,14 @@ func Run(ctx context.Context, spec Spec) error {
 	defer runCancel()
 
 	h := &Holder{
-		spec:         spec,
-		allowedTools: panelToolAllowlist(spec.AllowedTools),
-		runCtx:       runCtx,
-		runCancel:    runCancel,
-		askArgs:      map[string]json.RawMessage{},
-		stderr:       &tail{limit: stderrKeep},
+		spec:          spec,
+		allowedTools:  panelToolAllowlist(spec.AllowedTools),
+		runCtx:        runCtx,
+		runCancel:     runCancel,
+		askArgs:       map[string]json.RawMessage{},
+		activePrompts: map[uint64]*activePrompt{},
+		answeredPerms: map[string]bool{},
+		stderr:        &tail{limit: stderrKeep},
 		state: State{
 			Summary: Summary{
 				Summary: stream.Summary{
@@ -197,7 +231,7 @@ func Run(ctx context.Context, spec Spec) error {
 	})
 
 	if strings.TrimSpace(spec.Intent) != "" {
-		if _, _, err := h.send(spec.Intent, nil, ""); err != nil {
+		if _, _, _, err := h.send(spec.Intent, nil, ""); err != nil {
 			h.logf("the opening message was not sent: %v", err)
 		}
 	}
@@ -562,27 +596,34 @@ func (h *Holder) onNotify(method string, params json.RawMessage) {
 			changed = true
 		}
 	case "usage_update":
+		h.mu.Lock()
+		h.updateSeq++
 		if d.Size > 0 || d.Used > 0 {
-			h.mu.Lock()
 			h.state.Context = &Context{Tokens: d.Used, Window: d.Size, At: time.Now()}
-			h.mu.Unlock()
 			changed = true
 		}
+		h.mu.Unlock()
 	case "agent_message_chunk":
 		var block ContentBlock
-		if len(d.Content) > 0 && json.Unmarshal(d.Content, &block) == nil && block.Type == "text" && block.Text != "" {
-			h.mu.Lock()
+		ok := len(d.Content) > 0 && json.Unmarshal(d.Content, &block) == nil && block.Type == "text" && block.Text != ""
+		h.mu.Lock()
+		h.updateSeq++
+		if ok {
 			h.turnMsg.WriteString(block.Text)
-			h.mu.Unlock()
 		}
+		h.mu.Unlock()
 	case "tool_call":
 		// Reset accumulated assistant prose when a tool runs so a helper turn
 		// report carries only the final message rather than earlier progress.
 		h.mu.Lock()
+		h.updateSeq++
 		h.turnMsg.Reset()
 		h.mu.Unlock()
 		changed = h.onToolUpdate(d)
 	case "tool_call_update":
+		h.mu.Lock()
+		h.updateSeq++
+		h.mu.Unlock()
 		changed = h.onToolUpdate(d)
 	}
 
@@ -622,6 +663,7 @@ func (h *Holder) onToolUpdate(d UpdateDetail) bool {
 			delete(h.askArgs, d.ToolCallID)
 			if h.state.Ask != nil && (d.ToolCallID == "" || h.state.Ask.ToolUseID == d.ToolCallID) {
 				h.state.Ask = nil
+				h.triggerSteerDrainLocked()
 				h.mu.Unlock()
 				return true
 			}
@@ -629,13 +671,20 @@ func (h *Holder) onToolUpdate(d UpdateDetail) bool {
 		}
 		return false
 	}
-	if d.ToolCallID != "" && (d.Status == "completed" || d.Status == "failed") {
+	if d.ToolCallID != "" && (d.Status == "in_progress" || d.Status == "completed" || d.Status == "failed") {
 		h.mu.Lock()
 		before := len(h.state.Pending)
 		h.state.Pending = slices.DeleteFunc(h.state.Pending, func(p Pending) bool {
 			return p.ToolUseID == d.ToolCallID
 		})
 		after := len(h.state.Pending)
+		wasAnswered := h.answeredPerms[d.ToolCallID]
+		if wasAnswered {
+			delete(h.answeredPerms, d.ToolCallID)
+		}
+		if (before > 0 && after == 0) || (wasAnswered && after == 0) {
+			h.triggerSteerDrainLocked()
+		}
 		h.mu.Unlock()
 		return after != before
 	}
@@ -710,40 +759,317 @@ func (h *Holder) onServerRequest(req ServerRequest) {
 
 // ------------------------------------------------------------ turns and queue
 
-func (h *Holder) send(text string, images []Image, id string) (string, bool, error) {
-	if strings.TrimSpace(text) == "" && len(images) == 0 {
-		return "", false, errors.New("the message is empty")
+func promptBlocks(in turnInput) []ContentBlock {
+	blocks := make([]ContentBlock, 0, 1+len(in.images))
+	if in.text != "" {
+		blocks = append(blocks, ContentBlock{Type: "text", Text: in.text})
 	}
-	if id == "" {
-		id = newUUID()
-	} else if !uuidLike(id) {
-		return "", false, fmt.Errorf("the message id %q is not a uuid", id)
+	for _, img := range in.images {
+		if img.Data != "" {
+			blocks = append(blocks, ContentBlock{Type: "image", MIMEType: img.MIMEType, Data: img.Data})
+		}
 	}
+	return blocks
+}
 
-	h.mu.Lock()
-	if h.closing || h.closeAfterTurn {
-		h.mu.Unlock()
-		return "", false, errors.New("the session is closing and takes no more input")
+func isSteerRefusal(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || isQuotaError(err) {
+		return false
 	}
+	var rpcErr *RPCError
+	return errors.As(err, &rpcErr)
+}
+
+// canSteerTurnLocked reports whether the running turn itself can accept a
+// mid-turn steer prompt, ignoring whether earlier messages wait in Queue.
+func (h *Holder) canSteerTurnLocked() bool {
+	return h.runningPrompt && len(h.activePrompts) > 0 &&
+		!h.resetting && len(h.state.Pending) == 0 &&
+		h.state.Ask == nil && h.state.Compacting == nil
+}
+
+func (h *Holder) canSteerLocked() bool {
+	return h.canSteerTurnLocked() && len(h.state.Queue) == 0
+}
+
+func channelClosed(ch <-chan struct{}) bool {
+	if ch == nil {
+		return true
+	}
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *Holder) addPromptLocked(steer bool, uuid string, since time.Time, in turnInput) *activePrompt {
+	h.nextPromptSeq++
+	p := &activePrompt{
+		seq:              h.nextPromptSeq,
+		steer:            steer,
+		uuid:             uuid,
+		since:            since,
+		input:            in,
+		soleOwnerUpdates: h.updateSeq,
+		done:             make(chan struct{}),
+		outcome:          make(chan bool, 1),
+	}
+	h.activePrompts[p.seq] = p
+	h.latestPrompt = p
+	return p
+}
+
+func (h *Holder) highestActivePromptLocked() *activePrompt {
+	var top *activePrompt
+	for _, p := range h.activePrompts {
+		if top == nil || p.seq > top.seq {
+			top = p
+		}
+	}
+	return top
+}
+
+func (h *Holder) recordDeliveredLocked(id string) {
+	if id == "" || slices.Contains(h.delivered, id) {
+		return
+	}
+	h.delivered = append(h.delivered, id)
+	if len(h.delivered) > maxDelivered {
+		h.delivered = h.delivered[len(h.delivered)-maxDelivered:]
+	}
+}
+
+func (h *Holder) removeDeliveredLocked(id string) {
+	if id == "" {
+		return
+	}
+	h.delivered = slices.DeleteFunc(h.delivered, func(v string) bool { return v == id })
+}
+
+func (h *Holder) enqueueLocked(id, text string, images []Image, since time.Time) {
+	h.state.Queue = append(h.state.Queue, Queued{
+		UUID:   id,
+		Text:   text,
+		Images: slices.Clone(images),
+		Since:  since,
+	})
+}
+
+func (h *Holder) prependQueueLocked(id, text string, images []Image, since time.Time) {
+	h.state.Queue = append([]Queued{{
+		UUID:   id,
+		Text:   text,
+		Images: slices.Clone(images),
+		Since:  since,
+	}}, h.state.Queue...)
+}
+
+func (h *Holder) tryStartOrQueueLocked(text string, images []Image, id string) (handled, queued bool) {
 	if !h.runningPrompt && !h.resetting && len(h.state.Pending) == 0 {
 		askID := ""
 		if h.state.Ask != nil {
 			askID = h.state.Ask.ToolUseID
 		}
-		h.startTurnLocked(turnInput{text: text, images: images, answerToolUseID: askID})
-		h.mu.Unlock()
-		h.saveSummary()
-		return id, false, nil
+		h.startTurnLocked(turnInput{text: text, images: slices.Clone(images), answerToolUseID: askID}, id)
+		return true, false
 	}
-	h.state.Queue = append(h.state.Queue, Queued{
-		UUID:   id,
-		Text:   text,
-		Images: slices.Clone(images),
-		Since:  time.Now(),
+	if !h.canSteerLocked() {
+		h.enqueueLocked(id, text, images, time.Now())
+		return true, true
+	}
+	return false, false
+}
+
+func (h *Holder) send(text string, images []Image, id string) (string, bool, bool, error) {
+	if strings.TrimSpace(text) == "" && len(images) == 0 {
+		return "", false, false, errors.New("the message is empty")
+	}
+	if id == "" {
+		id = newUUID()
+	} else if !uuidLike(id) {
+		return "", false, false, fmt.Errorf("the message id %q is not a uuid", id)
+	}
+
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+
+	for {
+		h.mu.Lock()
+		if h.closing || h.closeAfterTurn {
+			h.mu.Unlock()
+			return "", false, false, errors.New("the session is closing and takes no more input")
+		}
+		if handled, queued := h.tryStartOrQueueLocked(text, images, id); handled {
+			h.mu.Unlock()
+			h.saveSummary()
+			return id, queued, false, nil
+		}
+		if prevSent := h.turnSent; !channelClosed(prevSent) {
+			hook := h.beforeTurnSentWait
+			h.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
+			// Wait for the active turn's prompt line to reach stdin before writing a
+			// steer so the follow-up never overtakes the turn it steers, even if the
+			// prior turn finished and pumpLocked started a new one while we waited.
+			select {
+			case <-prevSent:
+				continue
+			case <-h.runCtx.Done():
+				return "", false, false, errors.New("the session is closing and takes no more input")
+			}
+		}
+
+		prev := h.latestPrompt
+		sid := h.state.SessionID
+		p := h.addPromptLocked(true, id, time.Now(), turnInput{text: text, images: slices.Clone(images)})
+		h.recordDeliveredLocked(id)
+		sent := make(chan struct{})
+		h.turnSent = sent
+		h.mu.Unlock()
+
+		queued, err := h.sendSteerRPC(p, prev, sid, sent)
+		if err != nil {
+			return "", false, false, err
+		}
+		if queued {
+			return id, true, false, nil
+		}
+		return id, false, true, nil
+	}
+}
+
+func (h *Holder) sendSteerRPC(p, prev *activePrompt, sid string, sent chan struct{}) (queued bool, err error) {
+	wait, err := h.client.StartCall("session/prompt", map[string]any{
+		"sessionId": sid,
+		"prompt":    promptBlocks(p.input),
 	})
-	h.mu.Unlock()
-	h.saveSummary()
-	return id, true, nil
+	close(sent)
+	if err != nil {
+		h.finishPrompt(p, PromptResult{}, err, true)
+		return false, err
+	}
+
+	go func() {
+		var res PromptResult
+		waitErr := wait(h.runCtx, &res)
+		h.finishPrompt(p, res, waitErr, false)
+	}()
+
+	var prevDone <-chan struct{}
+	if prev != nil {
+		prevDone = prev.done
+	}
+	timer := time.NewTimer(steerAckWait)
+	defer timer.Stop()
+	select {
+	case q := <-p.outcome:
+		return q, nil
+	case <-prevDone:
+		select {
+		case q := <-p.outcome:
+			if q {
+				return true, nil
+			}
+		default:
+		}
+		return false, nil
+	case <-timer.C:
+		return false, nil
+	case <-h.runCtx.Done():
+		return false, errors.New("the session is closing and takes no more input")
+	}
+}
+
+// triggerSteerDrainLocked schedules draining Queue into the active turn when a
+// blocking permission or ask has cleared. Called under h.mu; never takes sendMu.
+func (h *Holder) triggerSteerDrainLocked() {
+	if h.closing || h.closeAfterTurn || !h.canSteerTurnLocked() {
+		return
+	}
+	if len(h.state.Queue) == 0 && !h.draining {
+		return
+	}
+	if h.draining {
+		h.drainAgain = true
+		return
+	}
+	h.draining = true
+	h.drainAgain = false
+	go h.drainQueueToTurn()
+}
+
+func (h *Holder) drainQueueToTurn() {
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+
+	cleared := false
+	defer func() {
+		if !cleared {
+			h.mu.Lock()
+			h.draining = false
+			h.drainAgain = false
+			h.mu.Unlock()
+		}
+	}()
+
+	for {
+		h.mu.Lock()
+		if h.closing || h.closeAfterTurn || !h.canSteerTurnLocked() || len(h.state.Queue) == 0 {
+			h.draining = false
+			h.drainAgain = false
+			cleared = true
+			h.mu.Unlock()
+			return
+		}
+		if prevSent := h.turnSent; !channelClosed(prevSent) {
+			hook := h.beforeTurnSentWait
+			h.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
+			select {
+			case <-prevSent:
+				continue
+			case <-h.runCtx.Done():
+				return
+			}
+		}
+
+		h.drainAgain = false
+		q := h.state.Queue[0]
+		h.state.Queue = h.state.Queue[1:]
+		prev := h.latestPrompt
+		sid := h.state.SessionID
+		p := h.addPromptLocked(true, q.UUID, q.Since, turnInput{text: q.Text, images: slices.Clone(q.Images)})
+		h.recordDeliveredLocked(q.UUID)
+		sent := make(chan struct{})
+		h.turnSent = sent
+		h.mu.Unlock()
+
+		queued, err := h.sendSteerRPC(p, prev, sid, sent)
+		if err != nil {
+			return
+		}
+		if queued {
+			// Refused by agy acp and restored to the head of Queue. Retry once
+			// only if a permission-clear update arrived while this steer was in flight.
+			h.mu.Lock()
+			if !h.drainAgain {
+				h.draining = false
+				cleared = true
+				h.mu.Unlock()
+				return
+			}
+			h.drainAgain = false
+			h.mu.Unlock()
+			continue
+		}
+		h.saveSummary()
+	}
 }
 
 func (h *Holder) letter(text string) error {
@@ -756,7 +1082,7 @@ func (h *Holder) letter(text string) error {
 		return errors.New("the session is closing and takes no more input")
 	}
 	if !h.runningPrompt && !h.resetting && len(h.state.Pending) == 0 && h.state.Ask == nil {
-		h.startTurnLocked(turnInput{text: text})
+		h.startTurnLocked(turnInput{text: text}, "")
 		h.mu.Unlock()
 		h.saveSummary()
 		return nil
@@ -773,7 +1099,11 @@ func (h *Holder) unqueue(id string) error {
 	h.mu.Lock()
 	idx := slices.IndexFunc(h.state.Queue, func(q Queued) bool { return q.UUID == id })
 	if idx < 0 {
+		delivered := slices.Contains(h.delivered, id)
 		h.mu.Unlock()
+		if delivered {
+			return fmt.Errorf("message %s was already delivered and cannot be taken back", id)
+		}
 		return fmt.Errorf("message %s is not waiting in the queue", id)
 	}
 	h.state.Queue = append(h.state.Queue[:idx], h.state.Queue[idx+1:]...)
@@ -818,7 +1148,7 @@ func (h *Holder) answerAsk(toolUseID string, answers map[string][]string, text s
 		return err
 	}
 	askID := h.state.Ask.ToolUseID
-	h.startTurnLocked(turnInput{text: promptText, answerToolUseID: askID})
+	h.startTurnLocked(turnInput{text: promptText, answerToolUseID: askID}, "")
 	h.mu.Unlock()
 	h.saveSummary()
 	return nil
@@ -826,11 +1156,14 @@ func (h *Holder) answerAsk(toolUseID string, answers map[string][]string, text s
 
 // startTurnLocked marks a turn active and launches its RPC goroutine. Called
 // under h.mu.
-func (h *Holder) startTurnLocked(in turnInput) {
+func (h *Holder) startTurnLocked(in turnInput, id string) {
 	h.runningPrompt = true
 	// Each turn gets a fresh UUID so resumed or woken holder processes for the
 	// same SessionID never collide on turn IDs or >32 KiB report filenames.
-	turnID := newUUID()
+	h.turnID = newUUID()
+	h.turnAnswerAskID = in.answerToolUseID
+	h.turnLastErr = nil
+	h.turnLastStop = ""
 	h.turnMsg.Reset()
 	sent := make(chan struct{})
 	done := make(chan struct{})
@@ -842,68 +1175,127 @@ func (h *Holder) startTurnLocked(in turnInput) {
 		now := time.Now()
 		h.state.Compacting = &now
 	}
-	go h.runTurn(in, turnID, sent, done)
+	p := h.addPromptLocked(false, id, time.Now(), in)
+	if id != "" {
+		h.recordDeliveredLocked(id)
+	}
+	go h.runInitialPrompt(p, sent)
 }
 
-func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) {
-	defer close(done)
-
-	blocks := make([]ContentBlock, 0, 1+len(in.images))
-	if in.text != "" {
-		blocks = append(blocks, ContentBlock{Type: "text", Text: in.text})
-	}
-	for _, img := range in.images {
-		if img.Data != "" {
-			blocks = append(blocks, ContentBlock{Type: "image", MIMEType: img.MIMEType, Data: img.Data})
-		}
-	}
-
+func (h *Holder) runInitialPrompt(p *activePrompt, sent chan struct{}) {
 	wait, err := h.client.StartCall("session/prompt", map[string]any{
 		"sessionId": h.sessionID(),
-		"prompt":    blocks,
+		"prompt":    promptBlocks(p.input),
 	})
 	close(sent)
+	if err != nil {
+		h.finishPrompt(p, PromptResult{}, err, true)
+		return
+	}
 	var res PromptResult
-	if err == nil {
-		err = wait(h.runCtx, &res)
+	err = wait(h.runCtx, &res)
+	h.finishPrompt(p, res, err, false)
+}
+
+func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, startFailed bool) {
+	h.mu.Lock()
+	delete(h.activePrompts, p.seq)
+	if h.latestPrompt == p {
+		h.latestPrompt = h.highestActivePromptLocked()
+	}
+
+	if len(h.activePrompts) > 0 {
+		if len(h.activePrompts) == 1 {
+			for _, rem := range h.activePrompts {
+				rem.soleOwnerUpdates = h.updateSeq
+			}
+		}
+		queued := false
+		if !startFailed && p.steer && isSteerRefusal(err) && !h.closing && !h.closeAfterTurn {
+			h.removeDeliveredLocked(p.uuid)
+			h.prependQueueLocked(p.uuid, p.input.text, p.input.images, p.since)
+			queued = true
+		} else {
+			if startFailed && p.uuid != "" {
+				h.removeDeliveredLocked(p.uuid)
+			}
+			if !startFailed {
+				h.turnLastErr = err
+				h.turnLastStop = res.StopReason
+			}
+		}
+		wasClosing := h.closing
+		h.mu.Unlock()
+		if queued {
+			h.logf("mid-turn steer refused by agy acp, queued for turn end: %v", err)
+			h.saveSummary()
+		} else if err != nil && !startFailed && !wasClosing {
+			h.logf("session/prompt ended with error while newer prompt active: %v", err)
+		}
+		p.outcome <- queued
+		close(p.done)
+		return
 	}
 
 	// Capture the finished turn's payload while keeping Busy/runningPrompt set
 	// so the report file is safely on disk in ReportsDir before any observer
 	// (OpState, state file, or a pumped next turn) can see the turn as ended.
-	h.mu.Lock()
+	retrySteer := !startFailed && p.steer && isSteerRefusal(err) && h.updateSeq == p.soleOwnerUpdates && !h.closing && !h.closeAfterTurn
+	effErr := err
+	effStop := res.StopReason
+	if retrySteer {
+		effErr = h.turnLastErr
+		effStop = h.turnLastStop
+	} else if startFailed && p.uuid != "" {
+		h.removeDeliveredLocked(p.uuid)
+	}
+	h.turnLastErr = nil
+	h.turnLastStop = ""
+
 	sid := h.state.SessionID
 	name := h.state.Name
 	transcript := h.state.Transcript
+	turnID := h.turnID
+	answerAskID := h.turnAnswerAskID
 	replyText := strings.TrimSpace(h.turnMsg.String())
 	h.turnMsg.Reset()
-	clearAsk := (in.answerToolUseID != "" && h.state.Ask != nil && h.state.Ask.ToolUseID == in.answerToolUseID) ||
-		(err == nil && res.StopReason == "cancelled")
+	clearAsk := (answerAskID != "" && h.state.Ask != nil && h.state.Ask.ToolUseID == answerAskID) ||
+		(effErr == nil && effStop == "cancelled")
 	hasAsk := h.state.Ask != nil && !clearAsk
 	wasClosing := h.closing || h.closeAfterTurn
 	h.mu.Unlock()
 
-	status, errText := turnOutcome(res.StopReason, err, wasClosing)
+	status, errText := turnOutcome(effStop, effErr, wasClosing)
 	spooled := h.spoolTurnReport(sid, name, turnID, status, errText, replyText, transcript, hasAsk)
 
 	h.mu.Lock()
 	h.runningPrompt = false
 	h.turnSent = nil
+	turnDone := h.turnDone
+	h.turnDone = nil
+	h.turnID = ""
+	h.turnAnswerAskID = ""
+	h.latestPrompt = nil
 	h.state.Busy = false
 	h.state.Compacting = nil
 	h.state.Pending = []Pending{}
+	clear(h.answeredPerms)
 	if clearAsk {
 		h.state.Ask = nil
 	}
-	quotaHit := isQuotaError(err)
+	quotaHit := isQuotaError(effErr)
 	if quotaHit {
 		now := time.Now()
 		h.state.LimitHit = &now
-	} else if err == nil {
+	} else if effErr == nil {
 		h.state.LimitHit = nil
 	}
-	if err != nil && !h.closing {
-		h.logf("session/prompt ended with error: %v", err)
+	if retrySteer {
+		h.removeDeliveredLocked(p.uuid)
+		h.prependQueueLocked(p.uuid, p.input.text, p.input.images, p.since)
+		h.logf("mid-turn steer refused at turn boundary, queued for next turn: %v", err)
+	} else if effErr != nil && !h.closing {
+		h.logf("session/prompt ended with error: %v", effErr)
 	}
 
 	closeNow := h.closeAfterTurn
@@ -913,8 +1305,15 @@ func (h *Holder) runTurn(in turnInput, turnID string, sent, done chan struct{}) 
 
 	// Pump the next queued message or panel letter if the session is ready.
 	h.pumpLocked(quotaHit)
+	stillQueued := retrySteer && slices.ContainsFunc(h.state.Queue, func(q Queued) bool { return q.UUID == p.uuid })
 	h.mu.Unlock()
+
 	h.saveSummary()
+	if turnDone != nil {
+		close(turnDone)
+	}
+	p.outcome <- stillQueued
+	close(p.done)
 	if spooled {
 		WakeReportWorker()
 	}
@@ -934,11 +1333,11 @@ func (h *Holder) pumpLocked(quotaHit bool) {
 	case len(h.state.Queue) > 0:
 		next := h.state.Queue[0]
 		h.state.Queue = h.state.Queue[1:]
-		h.startTurnLocked(turnInput{text: next.Text, images: next.Images})
+		h.startTurnLocked(turnInput{text: next.Text, images: next.Images}, next.UUID)
 	case len(h.letters) > 0:
 		next := h.letters[0]
 		h.letters = h.letters[1:]
-		h.startTurnLocked(turnInput{text: next})
+		h.startTurnLocked(turnInput{text: next}, "")
 	}
 }
 
@@ -1034,6 +1433,12 @@ func (h *Holder) respond(requestID, optionID string) error {
 	h.state.Pending = slices.DeleteFunc(h.state.Pending, func(p Pending) bool {
 		return p.RequestID == requestID
 	})
+	if len(h.state.Pending) == 0 && len(h.state.Queue) > 0 && h.canSteerTurnLocked() {
+		if asked.ToolUseID != "" {
+			h.answeredPerms[asked.ToolUseID] = true
+		}
+		h.triggerSteerDrainLocked()
+	}
 	h.mu.Unlock()
 	h.saveSummary()
 	return nil
@@ -1216,11 +1621,11 @@ func (h *Holder) do(req Request) Reply {
 		s := h.snapshot()
 		return Reply{OK: true, State: &s}
 	case OpSend:
-		id, queued, err := h.send(req.Text, req.Images, req.UUID)
+		id, queued, steered, err := h.send(req.Text, req.Images, req.UUID)
 		if err != nil {
 			return Reply{Error: err.Error()}
 		}
-		return Reply{OK: true, UUID: id, Queued: queued}
+		return Reply{OK: true, UUID: id, Queued: queued, Steered: steered}
 	case OpLetter:
 		if err := h.letter(req.Text); err != nil {
 			return Reply{Error: err.Error()}
@@ -1520,7 +1925,9 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	h.state.Compacting = nil
 	h.state.Busy = false
 	h.state.Said = false
+	h.delivered = nil
 	h.askArgs = map[string]json.RawMessage{}
+	clear(h.answeredPerms)
 	h.turnMsg.Reset()
 	h.ln = newLn
 	h.socketPath = stream.SocketPath(newSID)
@@ -1573,7 +1980,7 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 		if h.closing || h.closeAfterTurn {
 			warn = "the opening message was not sent: the session is closing and takes no more input"
 		} else {
-			h.startTurnLocked(turnInput{text: intent})
+			h.startTurnLocked(turnInput{text: intent}, "")
 		}
 	} else {
 		h.pumpLocked(quotaHit)

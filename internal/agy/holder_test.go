@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -96,6 +98,14 @@ func fakeACPServer() int {
 	permSeq := 0
 	permWaiters := map[string]chan string{}
 	var cancelCh chan struct{}
+	type fakeTurn struct {
+		sid           string
+		ownerID       json.RawMessage
+		cancel        chan struct{}
+		steeredText   []string
+		steeredImages int
+	}
+	var curTurn *fakeTurn
 
 	buildConfigOptions := func() []map[string]any {
 		opts := []map[string]any{
@@ -366,7 +376,7 @@ func fakeACPServer() int {
 			mu.Unlock()
 			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 
-		case "slow":
+		case "slow", "steer_slow":
 			select {
 			case <-slowCancel:
 				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "cancelled"}})
@@ -590,14 +600,218 @@ func fakeACPServer() int {
 							Prompt    []ContentBlock `json:"prompt"`
 						}
 						_ = json.Unmarshal(msg.Params, &p)
-						var slowCancel chan struct{}
-						if len(p.Prompt) > 0 && (p.Prompt[0].Text == "slow" || p.Prompt[0].Text == "helper_slow_msg") {
-							slowCancel = make(chan struct{})
+						mu.Lock()
+						active := curTurn
+						hasPerm := len(permWaiters) > 0
+						mu.Unlock()
+						if (active != nil && active.sid == p.SessionID) || hasPerm {
+							if hasPerm || os.Getenv("FAKE_REFUSE_STEER") == "1" {
+								reqID := slices.Clone(msg.ID)
+								go func() {
+									if d, err := time.ParseDuration(os.Getenv("FAKE_REFUSE_STEER_DELAY")); err == nil && d > 0 {
+										time.Sleep(d)
+									}
+									send(map[string]any{
+										"jsonrpc": "2.0",
+										"id":      reqID,
+										"error": map[string]any{
+											"code":    -32603,
+											"message": "Can't add this prompt to session " + p.SessionID + ": busy",
+										},
+									})
+								}()
+								continue
+							}
 							mu.Lock()
-							cancelCh = slowCancel
+							active = curTurn
+							if active != nil && active.sid == p.SessionID {
+								prevID := active.ownerID
+								active.ownerID = slices.Clone(msg.ID)
+								for _, b := range p.Prompt {
+									switch b.Type {
+									case "text":
+										if b.Text != "" {
+											active.steeredText = append(active.steeredText, b.Text)
+										}
+									case "image":
+										active.steeredImages++
+									}
+								}
+								mu.Unlock()
+								send(map[string]any{
+									"jsonrpc": "2.0",
+									"id":      prevID,
+									"result":  map[string]any{"stopReason": "end_turn"},
+								})
+								continue
+							}
 							mu.Unlock()
 						}
-						go handlePrompt(msg.ID, p.SessionID, p.Prompt, slowCancel)
+
+						firstText := ""
+						if len(p.Prompt) > 0 {
+							firstText = p.Prompt[0].Text
+						}
+						if firstText == "slow" || firstText == "steer_slow" || firstText == "helper_slow_msg" ||
+							firstText == "perm_steer_slow" || firstText == "perm_self_clear_slow" {
+							ft := &fakeTurn{
+								sid:     p.SessionID,
+								ownerID: slices.Clone(msg.ID),
+								cancel:  make(chan struct{}),
+							}
+							mu.Lock()
+							curTurn = ft
+							cancelCh = ft.cancel
+							mu.Unlock()
+							go func(turn *fakeTurn, kind string) {
+								if kind == "helper_slow_msg" {
+									update(turn.sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "partial before stop"}})
+									update(turn.sid, map[string]any{"sessionUpdate": "session_info_update", "title": "Partial Ready"})
+								}
+								permChoice := ""
+								switch kind {
+								case "perm_steer_slow":
+									tc := map[string]any{
+										"sessionUpdate": "tool_call",
+										"toolCallId":    "call_perm_slow_1",
+										"name":          "run_command",
+										"args":          map[string]any{"CommandLine": "sleep 10"},
+										"status":        "pending",
+										"kind":          "execute",
+										"title":         "sleep 10",
+									}
+									update(turn.sid, tc)
+									permChoice = askPermission(turn.sid, tc)
+									update(turn.sid, map[string]any{
+										"sessionUpdate": "tool_call_update",
+										"toolCallId":    "call_perm_slow_1",
+										"name":          "run_command",
+										"status":        "in_progress",
+									})
+								case "perm_self_clear_slow":
+									tc := map[string]any{
+										"sessionUpdate": "tool_call",
+										"toolCallId":    "call_perm_self_1",
+										"name":          "run_command",
+										"args":          map[string]any{"CommandLine": "sleep 10"},
+										"status":        "pending",
+										"kind":          "execute",
+										"title":         "sleep 10",
+									}
+									update(turn.sid, tc)
+									mu.Lock()
+									permSeq++
+									rid := strconv.Itoa(permSeq)
+									permCh := make(chan string, 1)
+									permWaiters[rid] = permCh
+									mu.Unlock()
+									send(map[string]any{
+										"jsonrpc": "2.0",
+										"id":      rid,
+										"method":  "session/request_permission",
+										"params": map[string]any{
+											"sessionId": turn.sid,
+											"toolCall":  tc,
+											"options": []map[string]any{
+												{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+												{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+											},
+										},
+									})
+									clearFile := os.Getenv("FAKE_PERM_CLEAR_FILE")
+									clearTick := time.NewTicker(10 * time.Millisecond)
+									selfCleared := false
+									for !selfCleared {
+										select {
+										case <-turn.cancel:
+											selfCleared = true
+										case <-permCh:
+											selfCleared = true
+										case <-clearTick.C:
+											if clearFile != "" {
+												if _, err := os.Stat(clearFile); err == nil {
+													selfCleared = true
+												}
+											}
+										}
+									}
+									clearTick.Stop()
+									mu.Lock()
+									delete(permWaiters, rid)
+									mu.Unlock()
+									update(turn.sid, map[string]any{
+										"sessionUpdate": "tool_call_update",
+										"toolCallId":    "call_perm_self_1",
+										"name":          "run_command",
+										"status":        "completed",
+									})
+								}
+								releaseFile := os.Getenv("FAKE_RELEASE_FILE")
+								var tick *time.Ticker
+								var tickC <-chan time.Time
+								if releaseFile != "" && kind != "helper_slow_msg" {
+									tick = time.NewTicker(10 * time.Millisecond)
+									tickC = tick.C
+									defer tick.Stop()
+								}
+								cancelled := false
+								released := false
+								timeout := time.After(10 * time.Second)
+								for !cancelled && !released {
+									select {
+									case <-turn.cancel:
+										cancelled = true
+									case <-tickC:
+										if _, err := os.Stat(releaseFile); err == nil {
+											released = true
+										}
+									case <-timeout:
+										released = true
+									}
+								}
+								if kind == "perm_steer_slow" {
+									status := "completed"
+									if cancelled || permChoice == "deny" {
+										status = "failed"
+									}
+									update(turn.sid, map[string]any{
+										"sessionUpdate": "tool_call_update",
+										"toolCallId":    "call_perm_slow_1",
+										"name":          "run_command",
+										"status":        status,
+									})
+								}
+								mu.Lock()
+								ownerID := turn.ownerID
+								texts := slices.Clone(turn.steeredText)
+								imgs := turn.steeredImages
+								if curTurn == turn {
+									curTurn = nil
+									cancelCh = nil
+								}
+								mu.Unlock()
+								if cancelled {
+									send(map[string]any{"jsonrpc": "2.0", "id": ownerID, "result": map[string]any{"stopReason": "cancelled"}})
+									return
+								}
+								if kind == "steer_slow" {
+									reply := fmt.Sprintf("DONE|%s|images=%d", strings.Join(texts, "|"), imgs)
+									update(turn.sid, map[string]any{
+										"sessionUpdate": "agent_message_chunk",
+										"content":       map[string]any{"type": "text", "text": reply},
+									})
+								} else if kind == "perm_steer_slow" || kind == "perm_self_clear_slow" {
+									reply := fmt.Sprintf("PERM_DONE|%s|images=%d", strings.Join(texts, "|"), imgs)
+									update(turn.sid, map[string]any{
+										"sessionUpdate": "agent_message_chunk",
+										"content":       map[string]any{"type": "text", "text": reply},
+									})
+								}
+								send(map[string]any{"jsonrpc": "2.0", "id": ownerID, "result": map[string]any{"stopReason": "end_turn"}})
+							}(ft, firstText)
+							continue
+						}
+						go handlePrompt(msg.ID, p.SessionID, p.Prompt, nil)
 					case "session/cancel":
 						mu.Lock()
 						ch := cancelCh
@@ -1017,7 +1231,7 @@ func TestHolderAskQuestionAnswerMultiAndDismiss(t *testing.T) {
 }
 
 func TestHolderQueueUnqueueCancelAndLetter(t *testing.T) {
-	rig := startFakeHolder(t, nil)
+	rig := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
 
 	// Start a slow turn.
 	rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "slow"})
@@ -1089,14 +1303,743 @@ func TestHolderQueueUnqueueCancelAndLetter(t *testing.T) {
 	if !strings.Contains(log, `"method":"session/cancel"`) {
 		t.Errorf("session/cancel not logged")
 	}
-	if strings.Contains(log, "drop me please") {
-		t.Errorf("unqueued message was still sent to agy acp")
+	if strings.Count(log, "drop me please") != 1 {
+		t.Errorf("unqueued message count = %d, want 1 (refused steer attempt only, not re-sent after cancel)", strings.Count(log, "drop me please"))
 	}
 	if !strings.Contains(log, "deliver_after_cancel") || !strings.Contains(log, "panel_letter_body") {
 		t.Errorf("remaining queue or letter did not drain after cancel:\n%s", log)
 	}
 	if _, err := os.Stat(outbox); !os.IsNotExist(err) {
 		t.Errorf("outbox of an empty queue is still there (err=%v)", err)
+	}
+}
+
+func TestHolderSteerMidTurnWithTextImageAndSingleReport(t *testing.T) {
+	releaseFile := filepath.Join(t.TempDir(), "release")
+	rig := startFakeHolder(t, nil, "FAKE_RELEASE_FILE="+releaseFile)
+
+	parentSID := "77777777-7777-4777-8777-777777777777"
+	if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+		Session:      "demo",
+		Agent:        Agent,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r0, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "steer_slow"})
+	if err != nil || !r0.OK || r0.Queued || r0.Steered {
+		t.Fatalf("initial OpSend = %+v %v, want OK free", r0, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return s.Busy })
+
+	// Steer mid-turn with text: delivered right away without queueing.
+	r1, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "also reply BANANA"})
+	if err != nil || !r1.OK || r1.Queued || !r1.Steered || r1.UUID == "" {
+		t.Fatalf("first steer = %+v %v, want OK+Steered", r1, err)
+	}
+	st := waitState(t, rig.sid, func(s State) bool { return s.Busy })
+	if len(st.Queue) != 0 {
+		t.Fatalf("steered message remained in queue: %+v", st.Queue)
+	}
+	if got := readSpooledReports(t); len(got) != 0 {
+		t.Fatalf("early prompt yield emitted premature report: %+v", got)
+	}
+
+	// Already-delivered steer message cannot be unqueued.
+	uq, err := Do(context.Background(), rig.sid, Request{Op: OpUnqueue, UUID: r1.UUID})
+	if err != nil || uq.OK || !strings.Contains(uq.Error, "already delivered") {
+		t.Fatalf("unqueue after steer = %+v %v, want already delivered refusal", uq, err)
+	}
+
+	// Second mid-turn steer carrying an image.
+	r2, err := Do(context.Background(), rig.sid, Request{
+		Op:     OpSend,
+		Text:   "check image",
+		Images: []Image{{MIMEType: "image/png", Data: "iVBORw0KGgo="}},
+	})
+	if err != nil || !r2.OK || r2.Queued || !r2.Steered {
+		t.Fatalf("second steer with image = %+v %v, want OK+Steered", r2, err)
+	}
+	if st, err := Do(context.Background(), rig.sid, Request{Op: OpState}); err != nil || !st.OK || !st.State.Busy || len(st.State.Queue) != 0 {
+		t.Fatalf("state after second steer = %+v %v, want Busy with empty queue", st, err)
+	}
+	if got := readSpooledReports(t); len(got) != 0 {
+		t.Fatalf("second steer emitted premature report: %+v", got)
+	}
+
+	// Peer letter sent while busy must still wait until the steered turn ends.
+	if lr, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "peer_letter_after_turn"}); err != nil || !lr.OK {
+		t.Fatalf("OpLetter = %+v %v", lr, err)
+	}
+	if strings.Contains(readFakeLog(t, rig.logPath), "peer_letter_after_turn") {
+		t.Fatalf("peer letter steered mid-turn instead of waiting for turn end")
+	}
+
+	// Release the active turn -> single helper report for initial + both steers, then letter drains.
+	if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(readSpooledReports(t)) >= 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	after := waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+	if after.Busy {
+		t.Fatalf("busy stuck true after steered turn: %+v", after)
+	}
+
+	reports := readSpooledReports(t)
+	if len(reports) != 2 {
+		t.Fatalf("spooled reports = %d (%+v), want 2 (one steered turn + one letter turn)", len(reports), reports)
+	}
+	if reports[0].Status != "completed" ||
+		!strings.Contains(reports[0].Text, "also reply BANANA") ||
+		!strings.Contains(reports[0].Text, "check image") ||
+		!strings.Contains(reports[0].Text, "images=1") {
+		t.Fatalf("steered turn report = %+v, want combined text and image count", reports[0])
+	}
+
+	log := readFakeLog(t, rig.logPath)
+	imgIdx := strings.Index(log, `"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="`)
+	letterIdx := strings.Index(log, "peer_letter_after_turn")
+	if imgIdx < 0 || letterIdx < 0 || letterIdx < imgIdx {
+		t.Fatalf("expected image steer before post-turn letter in ACP log:\n%s", log)
+	}
+}
+
+func TestHolderSteerRefusalAndPermissionFallbackToQueue(t *testing.T) {
+	t.Run("pending permission queues without steering", func(t *testing.T) {
+		rig := startFakeHolder(t, nil)
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "run_cmd"}); err != nil || !rep.OK {
+			t.Fatalf("send run_cmd: %+v %v", rep, err)
+		}
+		st := waitState(t, rig.sid, func(s State) bool { return len(s.Pending) == 1 })
+		reqID := st.Pending[0].RequestID
+
+		m1, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "drop while perm"})
+		if err != nil || !m1.OK || !m1.Queued || m1.Steered {
+			t.Fatalf("m1 while pending perm = %+v %v, want Queued", m1, err)
+		}
+		m2, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "deliver after perm"})
+		if err != nil || !m2.OK || !m2.Queued || m2.Steered {
+			t.Fatalf("m2 while pending perm = %+v %v, want Queued", m2, err)
+		}
+		preLog := readFakeLog(t, rig.logPath)
+		if strings.Contains(preLog, "drop while perm") || strings.Contains(preLog, "deliver after perm") {
+			t.Fatalf("message reached ACP while permission pending:\n%s", preLog)
+		}
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpUnqueue, UUID: m1.UUID}); err != nil || !rep.OK {
+			t.Fatalf("unqueue m1: %+v %v", rep, err)
+		}
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: reqID, OptionID: "allow"}); err != nil || !rep.OK {
+			t.Fatalf("approve permission: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 && len(s.Pending) == 0 })
+
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig.logPath), "deliver after perm") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		log := readFakeLog(t, rig.logPath)
+		if !strings.Contains(log, "deliver after perm") || strings.Contains(log, "drop while perm") {
+			t.Fatalf("unexpected post-permission log:\n%s", log)
+		}
+	})
+
+	t.Run("immediate refusal falls back to queue with image", func(t *testing.T) {
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1", "FAKE_RELEASE_FILE="+releaseFile)
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "steer_slow"}); err != nil || !rep.OK {
+			t.Fatalf("send steer_slow: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy })
+
+		q1, err := Do(context.Background(), rig.sid, Request{
+			Op:     OpSend,
+			Text:   "refused steer with image",
+			Images: []Image{{MIMEType: "image/png", Data: "iVBORw0KGgo="}},
+		})
+		if err != nil || !q1.OK || !q1.Queued || q1.Steered {
+			t.Fatalf("refused steer = %+v %v, want OK+Queued", q1, err)
+		}
+		q2, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "drop after refusal"})
+		if err != nil || !q2.OK || !q2.Queued || q2.Steered {
+			t.Fatalf("queued behind refusal = %+v %v, want OK+Queued", q2, err)
+		}
+		st := waitState(t, rig.sid, func(s State) bool { return s.Busy && len(s.Queue) == 2 })
+		if st.Queue[0].UUID != q1.UUID || st.Queue[1].UUID != q2.UUID {
+			t.Fatalf("queue order = %+v", st.Queue)
+		}
+		outbox := outboxPath(stream.StatePath(rig.sid))
+		if got := outboxWords(t, outbox); len(got) != 2 || got[0] != q1.UUID+" refused steer with image" {
+			t.Fatalf("outbox = %+v", got)
+		}
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpUnqueue, UUID: q2.UUID}); err != nil || !rep.OK {
+			t.Fatalf("unqueue q2: %+v %v", rep, err)
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			log := readFakeLog(t, rig.logPath)
+			if strings.Count(log, "refused steer with image") >= 2 {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		log := readFakeLog(t, rig.logPath)
+		if strings.Count(log, "refused steer with image") != 2 || strings.Count(log, `"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="`) != 2 {
+			t.Fatalf("refused steer with image did not retry after turn:\n%s", log)
+		}
+		if strings.Contains(log, "drop after refusal") {
+			t.Fatalf("unqueued second message was sent:\n%s", log)
+		}
+	})
+
+	t.Run("delayed refusal past steerAckWait recovers into queue", func(t *testing.T) {
+		wasAckWait := steerAckWait
+		steerAckWait = 20 * time.Millisecond
+		t.Cleanup(func() { steerAckWait = wasAckWait })
+
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1", "FAKE_REFUSE_STEER_DELAY=60ms", "FAKE_RELEASE_FILE="+releaseFile)
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "steer_slow"}); err != nil || !rep.OK {
+			t.Fatalf("send steer_slow: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy })
+
+		rep, err := Do(context.Background(), rig.sid, Request{
+			Op:     OpSend,
+			Text:   "delayed refusal fallback",
+			Images: []Image{{MIMEType: "image/png", Data: "iVBORw0KGgo="}},
+		})
+		if err != nil || !rep.OK || rep.Queued || !rep.Steered {
+			t.Fatalf("delayed steer initial reply = %+v %v, want OK+Steered after steerAckWait", rep, err)
+		}
+
+		// Once the delayed RPC refusal arrives, the holder must recover the message into Queue.
+		st := waitState(t, rig.sid, func(s State) bool { return len(s.Queue) == 1 })
+		if !st.Busy || st.Queue[0].UUID != rep.UUID || st.Queue[0].Text != "delayed refusal fallback" {
+			t.Fatalf("state after delayed refusal = %+v", st)
+		}
+		outbox := outboxPath(stream.StatePath(rig.sid))
+		if got := outboxWords(t, outbox); !slices.Equal(got, []string{rep.UUID + " delayed refusal fallback"}) {
+			t.Fatalf("outbox after delayed refusal = %q", got)
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Count(readFakeLog(t, rig.logPath), "delayed refusal fallback") >= 2 {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if cnt := strings.Count(readFakeLog(t, rig.logPath), "delayed refusal fallback"); cnt != 2 {
+			t.Fatalf("delayed refusal fallback prompt count = %d, want 2", cnt)
+		}
+	})
+
+	t.Run("turn boundary refusal retries on next turn and spools prior report", func(t *testing.T) {
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1", "FAKE_REFUSE_STEER_DELAY=120ms", "FAKE_RELEASE_FILE="+releaseFile)
+
+		const parentSID = "66666666-6666-4666-8666-666666666666"
+		if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+			SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+			Session:      "demo",
+			Agent:        Agent,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "steer_slow"}); err != nil || !rep.OK {
+			t.Fatalf("send steer_slow: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy })
+
+		sendCh := make(chan Reply, 1)
+		sendErr := make(chan error, 1)
+		go func() {
+			rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "boundary fallback"})
+			sendCh <- rep
+			sendErr <- err
+		}()
+
+		// Wait until the steer request is on agy's stdin, then finish steer_slow
+		// before the delayed -32603 refusal returns.
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig.logPath), "boundary fallback") {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		rep := <-sendCh
+		if err := <-sendErr; err != nil || !rep.OK {
+			t.Fatalf("boundary OpSend = %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if len(readSpooledReports(t)) >= 2 && strings.Count(readFakeLog(t, rig.logPath), "boundary fallback") >= 2 {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		reports := readSpooledReports(t)
+		if len(reports) != 2 || reports[0].Status != "completed" || !strings.Contains(reports[0].Text, "DONE||images=0") || reports[1].Status != "completed" {
+			t.Fatalf("boundary refusal reports = %+v", reports)
+		}
+		if cnt := strings.Count(readFakeLog(t, rig.logPath), "boundary fallback"); cnt != 2 {
+			t.Fatalf("boundary fallback prompt count = %d, want 2", cnt)
+		}
+	})
+}
+
+func TestHolderSteerCancelMidTurn(t *testing.T) {
+	releaseFile := filepath.Join(t.TempDir(), "release")
+	rig := startFakeHolder(t, nil, "FAKE_RELEASE_FILE="+releaseFile)
+
+	const parentSID = "55555555-5555-4555-8555-555555555555"
+	if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+		Session:      "demo",
+		Agent:        Agent,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "steer_slow"}); err != nil || !rep.OK {
+		t.Fatalf("send steer_slow: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return s.Busy })
+
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "steered before cancel"}); err != nil || !rep.OK || !rep.Steered {
+		t.Fatalf("steer = %+v %v, want OK+Steered", rep, err)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpControl, Subtype: "cancel"}); err != nil || !rep.OK {
+		t.Fatalf("cancel = %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+	reports := readSpooledReports(t)
+	if len(reports) != 1 || reports[0].Status != "interrupted" {
+		t.Fatalf("cancelled steered turn reports = %+v, want 1 interrupted report", reports)
+	}
+}
+
+func TestHolderQueueDrainsViaSteerAfterPermissionClears(t *testing.T) {
+	t.Run("respond approves permission and drains two queued messages in order", func(t *testing.T) {
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_RELEASE_FILE="+releaseFile)
+
+		const parentSID = "44444444-4444-4444-8444-444444444441"
+		if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+			SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+			Session:      "demo",
+			Agent:        Agent,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		r0, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "perm_steer_slow"})
+		if err != nil || !r0.OK || r0.Queued || r0.Steered {
+			t.Fatalf("initial OpSend = %+v %v", r0, err)
+		}
+		st := waitState(t, rig.sid, func(s State) bool { return s.Busy && len(s.Pending) == 1 })
+		reqID := st.Pending[0].RequestID
+
+		m1, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "first_steered_after_perm"})
+		if err != nil || !m1.OK || !m1.Queued || m1.Steered {
+			t.Fatalf("m1 while pending perm = %+v %v, want Queued", m1, err)
+		}
+		m2, err := Do(context.Background(), rig.sid, Request{
+			Op:     OpSend,
+			Text:   "second_steered_after_perm",
+			Images: []Image{{MIMEType: "image/png", Data: "iVBORw0KGgo="}},
+		})
+		if err != nil || !m2.OK || !m2.Queued || m2.Steered {
+			t.Fatalf("m2 while pending perm = %+v %v, want Queued", m2, err)
+		}
+		st = waitState(t, rig.sid, func(s State) bool { return len(s.Queue) == 2 })
+		if st.Queue[0].UUID != m1.UUID || st.Queue[1].UUID != m2.UUID {
+			t.Fatalf("queue order while pending = %+v", st.Queue)
+		}
+		outbox := outboxPath(stream.StatePath(rig.sid))
+		if got := outboxWords(t, outbox); !slices.Equal(got, []string{m1.UUID + " first_steered_after_perm", m2.UUID + " second_steered_after_perm"}) {
+			t.Fatalf("outbox while pending = %q", got)
+		}
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: reqID, OptionID: "allow"}); err != nil || !rep.OK {
+			t.Fatalf("respond allow: %+v %v", rep, err)
+		}
+
+		// Both queued messages must steer into the still-running turn before FAKE_RELEASE_FILE exists.
+		deadline := time.Now().Add(2 * time.Second)
+		drained := false
+		for time.Now().Before(deadline) {
+			rep, err := Do(context.Background(), rig.sid, Request{Op: OpState})
+			if err == nil && rep.OK && rep.State != nil &&
+				rep.State.Busy && len(rep.State.Pending) == 0 && len(rep.State.Queue) == 0 &&
+				strings.Contains(readFakeLog(t, rig.logPath), "second_steered_after_perm") {
+				drained = true
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !drained {
+			rep, _ := Do(context.Background(), rig.sid, Request{Op: OpState})
+			t.Fatalf("queued messages did not drain mid-turn after respond (state=%+v, log=%s)", rep.State, readFakeLog(t, rig.logPath))
+		}
+		if _, err := os.Stat(outbox); !os.IsNotExist(err) {
+			t.Fatalf("outbox remained after permission drain (err=%v)", err)
+		}
+		if got := readSpooledReports(t); len(got) != 0 {
+			t.Fatalf("mid-turn drain emitted premature report: %+v", got)
+		}
+		for _, id := range []string{m1.UUID, m2.UUID} {
+			uq, err := Do(context.Background(), rig.sid, Request{Op: OpUnqueue, UUID: id})
+			if err != nil || uq.OK || !strings.Contains(uq.Error, "already delivered") {
+				t.Fatalf("unqueue %s after drain = %+v %v, want already delivered refusal", id, uq, err)
+			}
+		}
+
+		m3, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "third_direct_steer"})
+		if err != nil || !m3.OK || m3.Queued || !m3.Steered {
+			t.Fatalf("third direct steer after drain = %+v %v, want OK+Steered", m3, err)
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if len(readSpooledReports(t)) >= 1 {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		reports := readSpooledReports(t)
+		if len(reports) != 1 || reports[0].Status != "completed" ||
+			reports[0].Text != "PERM_DONE|first_steered_after_perm|second_steered_after_perm|third_direct_steer|images=1" {
+			t.Fatalf("spooled reports = %+v, want single combined report", reports)
+		}
+		log := readFakeLog(t, rig.logPath)
+		i1 := strings.Index(log, "first_steered_after_perm")
+		i2 := strings.Index(log, "second_steered_after_perm")
+		i3 := strings.Index(log, "third_direct_steer")
+		if i1 < 0 || i2 < i1 || i3 < i2 {
+			t.Fatalf("steered prompt order wrong in ACP log (%d, %d, %d):\n%s", i1, i2, i3, log)
+		}
+	})
+
+	t.Run("turn clears permission on its own and drains queue", func(t *testing.T) {
+		tmp := t.TempDir()
+		clearFile := filepath.Join(tmp, "perm-clear")
+		releaseFile := filepath.Join(tmp, "release")
+		rig := startFakeHolder(t, nil, "FAKE_PERM_CLEAR_FILE="+clearFile, "FAKE_RELEASE_FILE="+releaseFile)
+
+		const parentSID = "44444444-4444-4444-8444-444444444442"
+		if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+			SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+			Session:      "demo",
+			Agent:        Agent,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "perm_self_clear_slow"}); err != nil || !rep.OK {
+			t.Fatalf("initial OpSend = %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy && len(s.Pending) == 1 })
+
+		m1, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "self_clear_first"})
+		if err != nil || !m1.OK || !m1.Queued {
+			t.Fatalf("m1 = %+v %v, want Queued", m1, err)
+		}
+		m2, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "self_clear_second"})
+		if err != nil || !m2.OK || !m2.Queued {
+			t.Fatalf("m2 = %+v %v, want Queued", m2, err)
+		}
+
+		if err := os.WriteFile(clearFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		drained := false
+		for time.Now().Before(deadline) {
+			rep, err := Do(context.Background(), rig.sid, Request{Op: OpState})
+			if err == nil && rep.OK && rep.State != nil &&
+				rep.State.Busy && len(rep.State.Pending) == 0 && len(rep.State.Queue) == 0 &&
+				strings.Contains(readFakeLog(t, rig.logPath), "self_clear_second") {
+				drained = true
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !drained {
+			rep, _ := Do(context.Background(), rig.sid, Request{Op: OpState})
+			t.Fatalf("queue did not drain when turn cleared permission on its own (state=%+v)", rep.State)
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if len(readSpooledReports(t)) >= 1 {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		reports := readSpooledReports(t)
+		if len(reports) != 1 || reports[0].Status != "completed" ||
+			reports[0].Text != "PERM_DONE|self_clear_first|self_clear_second|images=0" {
+			t.Fatalf("spooled reports = %+v, want single combined report", reports)
+		}
+	})
+
+	t.Run("refused drain restores message to head of queue", func(t *testing.T) {
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1", "FAKE_RELEASE_FILE="+releaseFile)
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "perm_steer_slow"}); err != nil || !rep.OK {
+			t.Fatalf("initial OpSend = %+v %v", rep, err)
+		}
+		st := waitState(t, rig.sid, func(s State) bool { return s.Busy && len(s.Pending) == 1 })
+		reqID := st.Pending[0].RequestID
+
+		m1, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "head_order_first"})
+		if err != nil || !m1.OK || !m1.Queued {
+			t.Fatalf("m1 = %+v %v, want Queued", m1, err)
+		}
+		m2, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "head_order_second"})
+		if err != nil || !m2.OK || !m2.Queued {
+			t.Fatalf("m2 = %+v %v, want Queued", m2, err)
+		}
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: reqID, OptionID: "allow"}); err != nil || !rep.OK {
+			t.Fatalf("respond allow: %+v %v", rep, err)
+		}
+
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig.logPath), "head_order_first") {
+				rep, err := Do(context.Background(), rig.sid, Request{Op: OpState})
+				if err == nil && rep.OK && rep.State != nil && len(rep.State.Pending) == 0 && len(rep.State.Queue) == 2 {
+					break
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+
+		// Sending m3 serializes on sendMu, ensuring the refused drain has completely settled.
+		m3, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "head_order_third"})
+		if err != nil || !m3.OK || !m3.Queued {
+			t.Fatalf("m3 = %+v %v, want Queued", m3, err)
+		}
+		st = waitState(t, rig.sid, func(s State) bool { return len(s.Queue) == 3 })
+		if st.Queue[0].UUID != m1.UUID || st.Queue[1].UUID != m2.UUID || st.Queue[2].UUID != m3.UUID {
+			t.Fatalf("queue order after refused drain = %+v, want [%s %s %s]", st.Queue, m1.UUID, m2.UUID, m3.UUID)
+		}
+		outbox := outboxPath(stream.StatePath(rig.sid))
+		if got := outboxWords(t, outbox); !slices.Equal(got, []string{
+			m1.UUID + " head_order_first",
+			m2.UUID + " head_order_second",
+			m3.UUID + " head_order_third",
+		}) {
+			t.Fatalf("outbox after refused drain = %q", got)
+		}
+		if strings.Contains(readFakeLog(t, rig.logPath), "head_order_second") {
+			t.Fatalf("second queued message was attempted after first drain steer was refused")
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig.logPath), "head_order_third") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+
+		log := readFakeLog(t, rig.logPath)
+		i1 := strings.LastIndex(log, "head_order_first")
+		i2 := strings.Index(log, "head_order_second")
+		i3 := strings.Index(log, "head_order_third")
+		if i1 < 0 || i2 < i1 || i3 < i2 {
+			t.Fatalf("post-turn drain order wrong (%d, %d, %d):\n%s", i1, i2, i3, log)
+		}
+	})
+}
+
+func TestHolderSteerWaitsForNewTurnInitialPromptBeforeWriting(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	client := NewClient(inW, outR, nil, nil)
+
+	runCtx, runCancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		runCancel()
+		_ = client.Close()
+		_ = outW.Close()
+		_ = outR.Close()
+		_ = inR.Close()
+	})
+
+	sent1 := make(chan struct{})
+	sent2 := make(chan struct{})
+	p1 := &activePrompt{seq: 1, uuid: "11111111-1111-4111-8111-111111111111", done: make(chan struct{}), outcome: make(chan bool, 1)}
+	p2 := &activePrompt{seq: 2, uuid: "22222222-2222-4222-8222-222222222222", done: make(chan struct{}), outcome: make(chan bool, 1)}
+
+	var seenMu sync.Mutex
+	var seen []string
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		r := bufio.NewReaderSize(inR, 1<<16)
+		var prevID json.RawMessage
+		for {
+			line, err := r.ReadBytes('\n')
+			if len(line) > 0 {
+				var msg rpcMessage
+				if json.Unmarshal(line, &msg) == nil && msg.Method == "session/prompt" {
+					var p struct {
+						Prompt []ContentBlock `json:"prompt"`
+					}
+					_ = json.Unmarshal(msg.Params, &p)
+					text := ""
+					if len(p.Prompt) > 0 {
+						text = p.Prompt[0].Text
+					}
+					seenMu.Lock()
+					seen = append(seen, text)
+					seenMu.Unlock()
+					if len(prevID) > 0 {
+						yielded, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": prevID, "result": map[string]any{"stopReason": "end_turn"}})
+						_, _ = outW.Write(append(yielded, '\n'))
+						final, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"stopReason": "end_turn"}})
+						_, _ = outW.Write(append(final, '\n'))
+						prevID = nil
+					} else {
+						prevID = slices.Clone(msg.ID)
+					}
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	h := &Holder{
+		client:        client,
+		runCtx:        runCtx,
+		runCancel:     runCancel,
+		runningPrompt: true,
+		turnSent:      sent1,
+		activePrompts: map[uint64]*activePrompt{1: p1},
+		latestPrompt:  p1,
+		answeredPerms: map[string]bool{},
+		state: State{
+			Summary: Summary{Summary: stream.Summary{SessionID: fakeNewSID}},
+		},
+	}
+
+	waitCalls := 0
+	turn2Done := make(chan struct{})
+	h.beforeTurnSentWait = func() {
+		waitCalls++
+		switch waitCalls {
+		case 1:
+			// Simulate Turn 1 finishing and pumpLocked opening Turn 2 before send retries.
+			h.mu.Lock()
+			delete(h.activePrompts, 1)
+			close(p1.done)
+			h.activePrompts[2] = p2
+			h.latestPrompt = p2
+			h.turnSent = sent2
+			h.mu.Unlock()
+			close(sent1)
+		case 2:
+			seenMu.Lock()
+			written := slices.Clone(seen)
+			seenMu.Unlock()
+			if len(written) != 0 {
+				t.Errorf("steer reached stdin before turn 2 initial prompt: %v", written)
+			}
+			wait2, err := h.client.StartCall("session/prompt", map[string]any{
+				"sessionId": fakeNewSID,
+				"prompt":    []ContentBlock{{Type: "text", Text: "turn2_initial"}},
+			})
+			close(sent2)
+			if err != nil {
+				close(turn2Done)
+				t.Errorf("turn 2 initial StartCall: %v", err)
+				return
+			}
+			go func() {
+				defer close(turn2Done)
+				var res PromptResult
+				err := wait2(runCtx, &res)
+				h.finishPrompt(p2, res, err, false)
+			}()
+		}
+	}
+
+	_, queued, steered, err := h.send("steer_after_turn2", nil, "")
+	if waitCalls != 2 {
+		t.Fatalf("turnSent wait calls = %d, want 2", waitCalls)
+	}
+	if err != nil || queued || !steered {
+		t.Fatalf("send = (queued=%v, steered=%v, err=%v), want steered", queued, steered, err)
+	}
+	select {
+	case <-turn2Done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for turn 2 completion")
+	}
+	_ = inW.Close()
+	<-serverDone
+
+	seenMu.Lock()
+	got := slices.Clone(seen)
+	seenMu.Unlock()
+	if !slices.Equal(got, []string{"turn2_initial", "steer_after_turn2"}) {
+		t.Fatalf("prompt order on ACP stdin = %v, want [turn2_initial steer_after_turn2]", got)
 	}
 }
 
@@ -1532,7 +2475,7 @@ func TestHolderResetSwitchesSessionInSameProcess(t *testing.T) {
 		s.Model = "gemini-4-carbon"
 		s.Effort = "low"
 		s.Mode = ModeAuto
-	})
+	}, "FAKE_REFUSE_STEER=1")
 	oldSID := rig.sid
 	before := waitState(t, oldSID, func(s State) bool { return s.SessionID == oldSID })
 	if before.Model != "gemini-4-carbon" || before.Effort != "low" || before.Mode != ModeAuto || before.Parent != "lead" {
@@ -1605,7 +2548,7 @@ func TestHolderResetSwitchesSessionInSameProcess(t *testing.T) {
 		t.Errorf("ACP log missing session/close for old session:\n%s", logText)
 	}
 	intentIdx := strings.Index(logText, "Continue from handoff")
-	queuedIdx := strings.Index(logText, "queued follow-up")
+	queuedIdx := strings.LastIndex(logText, "queued follow-up")
 	if intentIdx < 0 || queuedIdx < 0 || queuedIdx < intentIdx {
 		t.Errorf("expected intent before carried queued follow-up in ACP log:\n%s", logText)
 	}

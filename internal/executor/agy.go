@@ -220,7 +220,10 @@ func agySend(ctx context.Context, sum agy.Summary, text string, images []agy.Ima
 		return "", err
 	}
 	where := "free — a turn started with it"
-	if reply.Queued {
+	switch {
+	case reply.Steered:
+		where = "busy — the message joins the running turn"
+	case reply.Queued:
 		where = "busy — the message waits in its queue"
 	}
 	return fmt.Sprintf("sent to %s (%s), %d characters", sum.Name, where, utf8.RuneCountInString(text)), nil

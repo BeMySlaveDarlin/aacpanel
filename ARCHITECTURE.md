@@ -2207,6 +2207,18 @@ through `_meta` (`antigravity.google/conversation_id` and
 `antigravity.google/artifacts_dir`) cross-checked against the caller process's
 `--gemini_dir` argument (`launcher.AgyCaller`).
 
+**Mid-turn steering.** A human message sent to a busy ACP session steers the
+active turn with a follow-up `session/prompt` (text and images alike): `agy acp`
+hands turn ownership to the new prompt and yields the earlier one with
+`end_turn`, so the holder keeps `Busy` set across the handoff and spools a
+single turn report when the last prompt completes. While a permission, question,
+reset or compaction is active — or if `agy` refuses the steer RPC — the holder
+holds the message in its cancellable queue (`Summary.Queued` and `agy-outbox`),
+drains queued messages into the running turn in FIFO order once a blocking
+permission or question clears (restoring a refused steer to the queue head),
+and otherwise runs remaining items after turn end; already-delivered messages
+cannot be unqueued, and peer letters (`OpLetter`) still wait for turn end.
+
 **Gemini-only model catalog and controls.** `agy acp` advertises both Gemini
 and third-party models; the panel filters `availableModels`, `configOptions`,
 `agy models` and launch validation strictly to `gemini-*` models

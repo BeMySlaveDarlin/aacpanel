@@ -46,6 +46,7 @@ type fakeAgyHolder struct {
 	mu        sync.Mutex
 	state     agy.State
 	reqs      []agy.Request
+	steer     bool
 	onClose   func(agy.Request)
 	resetSID  string
 	resetWarn string
@@ -193,7 +194,8 @@ func (f *fakeAgyHolder) handle(req agy.Request) agy.Reply {
 		f.mu.Unlock()
 		return agy.Reply{OK: true, State: &st}
 	case agy.OpSend:
-		queued := f.state.Busy
+		steered := f.state.Busy && f.steer
+		queued := f.state.Busy && !steered
 		id := req.UUID
 		if id == "" {
 			id = testAgySID2
@@ -202,7 +204,7 @@ func (f *fakeAgyHolder) handle(req agy.Request) agy.Reply {
 			f.state.Queue = append(f.state.Queue, agy.Queued{UUID: id, Text: req.Text, Images: req.Images, Since: time.Now()})
 		}
 		f.mu.Unlock()
-		return agy.Reply{OK: true, UUID: id, Queued: queued}
+		return agy.Reply{OK: true, UUID: id, Queued: queued, Steered: steered}
 	case agy.OpLetter:
 		f.mu.Unlock()
 		return agy.Reply{OK: true}
@@ -433,6 +435,36 @@ func TestAgyActionsSendFileUnqueueSetStopEscapeAndCommand(t *testing.T) {
 		if _, err := e.Execute(ctx, action.Request{ID: "u-" + string(kind), Kind: kind, Target: "gem"}); err == nil || !strings.Contains(err.Error(), "Gemini session") {
 			t.Errorf("%s: got %v, want Gemini refusal", kind, err)
 		}
+	}
+}
+
+func TestAgySendDetailOutcomes(t *testing.T) {
+	f := startFakeAgyHolder(t, testAgySID, "gem")
+	e := New(nil, "")
+	ctx := t.Context()
+
+	detail, err := e.Execute(ctx, action.Request{ID: "free", Kind: action.SessionSend, Target: "gem", Text: "first"})
+	if err != nil || !strings.Contains(detail, "free — a turn started with it") || strings.Contains(detail, "busy") {
+		t.Fatalf("send free = %q, %v", detail, err)
+	}
+
+	f.mu.Lock()
+	f.state.Busy = true
+	f.steer = true
+	f.mu.Unlock()
+	detail, err = e.Execute(ctx, action.Request{ID: "steer", Kind: action.SessionSend, Target: "gem", Text: "second"})
+	if err != nil || !strings.Contains(detail, "busy — the message joins the running turn") ||
+		strings.Contains(detail, "free") || strings.Contains(detail, "queue") {
+		t.Fatalf("send steer = %q, %v", detail, err)
+	}
+
+	f.mu.Lock()
+	f.steer = false
+	f.mu.Unlock()
+	detail, err = e.Execute(ctx, action.Request{ID: "queued", Kind: action.SessionSend, Target: "gem", Text: "third"})
+	if err != nil || !strings.Contains(detail, "busy — the message waits in its queue") ||
+		strings.Contains(detail, "free") || strings.Contains(detail, "joins") {
+		t.Fatalf("send queued = %q, %v", detail, err)
 	}
 }
 
