@@ -135,6 +135,10 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 	if err != nil {
 		return "", nil, err
 	}
+	pendingFrom := ""
+	if req.Resume == "" {
+		pendingFrom = sum.SessionID
+	}
 	nextSpec := launcher.Spec{
 		Dir:       dir,
 		Session:   sum.Name,
@@ -144,13 +148,14 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 		Parent:    parent,
 		IntentKey: intentKey,
 		Agy: &launcher.AgySpec{
-			Home:       home,
-			Contour:    contour,
-			Model:      model,
-			Effort:     effort,
-			Mode:       mode,
-			Intent:     intent,
-			PanelTools: panelTools,
+			Home:        home,
+			Contour:     contour,
+			Model:       model,
+			Effort:      effort,
+			Mode:        mode,
+			Intent:      intent,
+			PanelTools:  panelTools,
+			PendingFrom: pendingFrom,
 		},
 	}
 	rep, err := e.runInUnit(ctx, bin, launchFlag, "restarting agy session", e.memory.Session, nextSpec)

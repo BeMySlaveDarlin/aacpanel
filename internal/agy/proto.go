@@ -147,6 +147,10 @@ type Spec struct {
 	// SwitchedFrom records the previous live conversation id when this holder
 	// replaces another live conversation (such as a directory move via fork).
 	SwitchedFrom string `json:"switchedFrom,omitempty"`
+	// PendingFrom names the previous conversation id whose persisted pending
+	// queue and letters this fresh holder adopts on startup and removes once
+	// accepted under its own conversation id.
+	PendingFrom string `json:"pendingFrom,omitempty"`
 	// Argv is the command that starts `agy acp`.
 	Argv []string `json:"argv"`
 	// Env is the prepared environment for agy. It travels on stdin only and
@@ -195,20 +199,21 @@ type Image struct {
 
 // Request is one call on the holder's Unix socket.
 type Request struct {
-	Op        string              `json:"op"`
-	Text      string              `json:"text,omitempty"`
-	Images    []Image             `json:"images,omitempty"`
-	UUID      string              `json:"uuid,omitempty"`
-	RequestID string              `json:"requestId,omitempty"`
-	OptionID  string              `json:"optionId,omitempty"`
-	ToolUseID string              `json:"toolUseId,omitempty"`
-	Answers   map[string][]string `json:"answers,omitempty"`
-	Subtype   string              `json:"subtype,omitempty"`
-	Fields    map[string]any      `json:"fields,omitempty"`
-	Name      string              `json:"name,omitempty"`
-	Parent    string              `json:"parent,omitempty"`
-	AfterTurn bool                `json:"afterTurn,omitempty"`
-	Force     bool                `json:"force,omitempty"`
+	Op          string              `json:"op"`
+	Text        string              `json:"text,omitempty"`
+	Images      []Image             `json:"images,omitempty"`
+	UUID        string              `json:"uuid,omitempty"`
+	RequestID   string              `json:"requestId,omitempty"`
+	OptionID    string              `json:"optionId,omitempty"`
+	ToolUseID   string              `json:"toolUseId,omitempty"`
+	Answers     map[string][]string `json:"answers,omitempty"`
+	Subtype     string              `json:"subtype,omitempty"`
+	Fields      map[string]any      `json:"fields,omitempty"`
+	Name        string              `json:"name,omitempty"`
+	Parent      string              `json:"parent,omitempty"`
+	AfterTurn   bool                `json:"afterTurn,omitempty"`
+	DropPending bool                `json:"dropPending,omitempty"`
+	Force       bool                `json:"force,omitempty"`
 }
 
 // Reply is the holder's answer to a Request.

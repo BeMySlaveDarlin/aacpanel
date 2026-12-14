@@ -488,6 +488,9 @@ func fakeACPServer() int {
 						count := newCount
 						if count == 1 {
 							curSID = fakeNewSID
+							if envSID := os.Getenv("FAKE_NEW_SID"); envSID != "" {
+								curSID = envSID
+							}
 						} else {
 							curSID = fakeResetSID
 							// Fresh ACP session starts with defaults until the holder reapplies settings.
@@ -844,6 +847,8 @@ func fakeACPServer() int {
 
 type testRig struct {
 	sid       string
+	rtDir     string
+	stateDir  string
 	home      string
 	dir       string
 	logPath   string
@@ -854,13 +859,24 @@ type testRig struct {
 
 func startFakeHolder(t *testing.T, modify func(*Spec), extraEnv ...string) *testRig {
 	t.Helper()
-	rt, err := os.MkdirTemp("/tmp", "agyrt")
-	if err != nil {
-		t.Fatal(err)
+	return startFakeHolderIn(t, "", "", modify, extraEnv...)
+}
+
+func startFakeHolderIn(t *testing.T, rtDir, stateDir string, modify func(*Spec), extraEnv ...string) *testRig {
+	t.Helper()
+	if rtDir == "" {
+		var err error
+		rtDir, err = os.MkdirTemp("/tmp", "agyrt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rtDir) })
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(rt) })
-	t.Setenv("XDG_RUNTIME_DIR", rt)
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if stateDir == "" {
+		stateDir = t.TempDir()
+	}
+	t.Setenv("XDG_RUNTIME_DIR", rtDir)
+	t.Setenv("XDG_STATE_HOME", stateDir)
 
 	self, err := os.Executable()
 	if err != nil {
@@ -895,6 +911,8 @@ func startFakeHolder(t *testing.T, modify func(*Spec), extraEnv ...string) *test
 	}()
 
 	rig := &testRig{
+		rtDir:     rtDir,
+		stateDir:  stateDir,
 		home:      home,
 		dir:       dir,
 		logPath:   logPath,
@@ -2816,6 +2834,7 @@ func TestHolderForkRejectsBadSpecAndSameSourceID(t *testing.T) {
 			return s
 		}(),
 		"bad switchedFrom": func() Spec { s := base; s.SwitchedFrom = "not-a-uuid"; return s }(),
+		"bad pendingFrom":  func() Spec { s := base; s.PendingFrom = "not-a-uuid"; return s }(),
 	} {
 		if err := checkSpec(spec); err == nil {
 			t.Errorf("%s: expected checkSpec error", name)
@@ -2842,4 +2861,597 @@ func TestHolderForkRejectsBadSpecAndSameSourceID(t *testing.T) {
 	if err := Run(context.Background(), spec); err == nil || !strings.Contains(err.Error(), "source conversation id") {
 		t.Fatalf("Run with same fork sid = %v, want source conversation id error", err)
 	}
+}
+
+type loggedPrompt struct {
+	sid    string
+	text   string
+	images []string
+}
+
+func loggedPrompts(logPath string) []loggedPrompt {
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		return nil
+	}
+	var out []loggedPrompt
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var m struct {
+			Method string `json:"method"`
+			Params struct {
+				SessionID string `json:"sessionId"`
+				Prompt    []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+					Data string `json:"data"`
+				} `json:"prompt"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &m) != nil || m.Method != "session/prompt" {
+			continue
+		}
+		var lp loggedPrompt
+		lp.sid = m.Params.SessionID
+		for _, b := range m.Params.Prompt {
+			if b.Type == "text" && lp.text == "" {
+				lp.text = b.Text
+			}
+			if b.Type == "image" && b.Data != "" {
+				lp.images = append(lp.images, b.Data)
+			}
+		}
+		out = append(out, lp)
+	}
+	return out
+}
+
+func waitLoggedPrompts(t *testing.T, logPath string, n int) []loggedPrompt {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := loggedPrompts(logPath)
+		if len(got) >= n {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected at least %d prompts in %s, got %+v\nlog:\n%s", n, logPath, got, readFakeLog(t, logPath))
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
+	t.Run("queued user message with image unqueue and letters survive restart and reboot once", func(t *testing.T) {
+		rig1 := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
+		sid := rig1.sid
+
+		if rep, err := Do(context.Background(), sid, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK || rep.Queued {
+			t.Fatalf("send slow: %+v %v", rep, err)
+		}
+		waitState(t, sid, func(s State) bool { return s.Busy })
+
+		q1, err := Do(context.Background(), sid, Request{Op: OpSend, Text: "drop before restart"})
+		if err != nil || !q1.OK || !q1.Queued {
+			t.Fatalf("q1: %+v %v", q1, err)
+		}
+		q2, err := Do(context.Background(), sid, Request{
+			Op:     OpSend,
+			Text:   "queued_after_restart",
+			Images: []Image{{MIMEType: "image/png", Data: "iVBORw0KGgo="}},
+		})
+		if err != nil || !q2.OK || !q2.Queued {
+			t.Fatalf("q2: %+v %v", q2, err)
+		}
+		if lr, err := Do(context.Background(), sid, Request{Op: OpLetter, Text: "letter_first"}); err != nil || !lr.OK {
+			t.Fatalf("letter 1: %+v %v", lr, err)
+		}
+		if lr, err := Do(context.Background(), sid, Request{Op: OpLetter, Text: "letter_second"}); err != nil || !lr.OK {
+			t.Fatalf("letter 2: %+v %v", lr, err)
+		}
+
+		// Summary and agy-outbox never leak peer letters; pending file is private (0600 inside 0700).
+		rawSum, err := os.ReadFile(stream.StatePath(sid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{"drop before restart", "queued_after_restart", "letter_first", "letter_second"} {
+			if strings.Contains(string(rawSum), secret) {
+				t.Fatalf("state file leaked %q: %s", secret, rawSum)
+			}
+		}
+		outbox := outboxPath(stream.StatePath(sid))
+		if got := outboxWords(t, outbox); !slices.Equal(got, []string{q1.UUID + " drop before restart", q2.UUID + " queued_after_restart"}) {
+			t.Fatalf("outbox = %q", got)
+		}
+		pendingFile := PendingPath(sid)
+		dirInfo, err := os.Stat(filepath.Dir(pendingFile))
+		if err != nil || dirInfo.Mode().Perm() != 0o700 {
+			t.Fatalf("pending dir mode = %v (err=%v), want 0700", dirInfo, err)
+		}
+		fileInfo, err := os.Stat(pendingFile)
+		if err != nil || fileInfo.Mode().Perm() != 0o600 {
+			t.Fatalf("pending file mode = %v (err=%v), want 0600", fileInfo, err)
+		}
+
+		// Unqueue q1 and verify removal from both outbox and pending file.
+		if rep, err := Do(context.Background(), sid, Request{Op: OpUnqueue, UUID: q1.UUID}); err != nil || !rep.OK {
+			t.Fatalf("unqueue q1: %+v %v", rep, err)
+		}
+		if got := outboxWords(t, outbox); !slices.Equal(got, []string{q2.UUID + " queued_after_restart"}) {
+			t.Fatalf("outbox after unqueue = %q", got)
+		}
+		rawPending, err := os.ReadFile(pendingFile)
+		if err != nil || strings.Contains(string(rawPending), "drop before restart") {
+			t.Fatalf("pending file after unqueue = %q (err=%v)", rawPending, err)
+		}
+
+		// Close holder 1 without DropPending (restart / reboot path).
+		if rep, err := Do(context.Background(), sid, Request{Op: OpClose}); err != nil || !rep.OK {
+			t.Fatalf("close holder 1: %+v %v", rep, err)
+		}
+		if err := <-rig1.done; err != nil {
+			t.Fatalf("holder 1 exited with err: %v", err)
+		}
+		if _, err := os.Stat(pendingFile); err != nil {
+			t.Fatalf("pending file disappeared across non-permanent close: %v", err)
+		}
+		if _, err := os.Stat(outbox); !os.IsNotExist(err) {
+			t.Fatalf("outbox remained after holder exit: %v", err)
+		}
+
+		// Start holder 2 with a fresh runtime directory (simulating reboot) and the same state dir.
+		rt2, err := os.MkdirTemp("/tmp", "agyrt2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt2) })
+		rig2 := startFakeHolderIn(t, rt2, rig1.stateDir, func(s *Spec) {
+			s.Resumed = true
+			s.SessionID = sid
+		})
+		waitState(t, sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		prompts := waitLoggedPrompts(t, rig2.logPath, 3)
+		if len(prompts) != 3 {
+			t.Fatalf("holder 2 prompt count = %d, want 3 (%+v)", len(prompts), prompts)
+		}
+		want := []string{"queued_after_restart", "letter_first", "letter_second"}
+		for i, w := range want {
+			if prompts[i].sid != sid || prompts[i].text != w {
+				t.Errorf("prompt[%d] = %+v, want text=%q on %s", i, prompts[i], w, sid)
+			}
+		}
+		if !slices.Equal(prompts[0].images, []string{"iVBORw0KGgo="}) {
+			t.Errorf("restored user message lost image: %+v", prompts[0])
+		}
+		if strings.Contains(readFakeLog(t, rig2.logPath), "drop before restart") {
+			t.Errorf("unqueued message reached holder 2")
+		}
+		if _, err := os.Stat(pendingFile); !os.IsNotExist(err) {
+			t.Fatalf("pending file still present after delivery: %v", err)
+		}
+
+		if rep, err := Do(context.Background(), sid, Request{Op: OpClose}); err != nil || !rep.OK {
+			t.Fatalf("close holder 2: %+v %v", rep, err)
+		}
+		if err := <-rig2.done; err != nil {
+			t.Fatalf("holder 2 exited with err: %v", err)
+		}
+
+		// Second restart must deliver nothing extra.
+		rt3, err := os.MkdirTemp("/tmp", "agyrt3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt3) })
+		rig3 := startFakeHolderIn(t, rt3, rig1.stateDir, func(s *Spec) {
+			s.Resumed = true
+			s.SessionID = sid
+		})
+		st3 := waitState(t, sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		if st3.SessionID != sid {
+			t.Fatalf("holder 3 sid = %q, want %q", st3.SessionID, sid)
+		}
+		if got := loggedPrompts(rig3.logPath); len(got) != 0 {
+			t.Fatalf("second restart duplicated prompts: %+v", got)
+		}
+		_, _ = Do(context.Background(), sid, Request{Op: OpClose})
+		<-rig3.done
+	})
+
+	t.Run("restored queue and letter preserve steer and end-of-turn rules", func(t *testing.T) {
+		rig1 := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
+		sid := rig1.sid
+		if rep, err := Do(context.Background(), sid, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("send slow: %+v %v", rep, err)
+		}
+		waitState(t, sid, func(s State) bool { return s.Busy })
+
+		if q, err := Do(context.Background(), sid, Request{Op: OpSend, Text: "steer_slow"}); err != nil || !q.OK || !q.Queued {
+			t.Fatalf("queue steer_slow: %+v %v", q, err)
+		}
+		if lr, err := Do(context.Background(), sid, Request{Op: OpLetter, Text: "letter_after_steer"}); err != nil || !lr.OK {
+			t.Fatalf("letter: %+v %v", lr, err)
+		}
+		if rep, err := Do(context.Background(), sid, Request{Op: OpClose}); err != nil || !rep.OK {
+			t.Fatalf("close holder 1: %+v %v", rep, err)
+		}
+		<-rig1.done
+
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rt2, err := os.MkdirTemp("/tmp", "agyrt2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt2) })
+		rig2 := startFakeHolderIn(t, rt2, rig1.stateDir, func(s *Spec) {
+			s.Resumed = true
+			s.SessionID = sid
+		}, "FAKE_RELEASE_FILE="+releaseFile)
+		waitState(t, sid, func(s State) bool { return s.Busy && len(s.Queue) == 0 })
+		waitLoggedPrompts(t, rig2.logPath, 1)
+
+		steerRep, err := Do(context.Background(), sid, Request{Op: OpSend, Text: "live_steer_msg"})
+		if err != nil || !steerRep.OK || !steerRep.Steered || steerRep.Queued {
+			t.Fatalf("live steer = %+v %v, want Steered", steerRep, err)
+		}
+		if strings.Contains(readFakeLog(t, rig2.logPath), "letter_after_steer") {
+			t.Fatalf("peer letter jumped ahead before active steered turn ended")
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		prompts := waitLoggedPrompts(t, rig2.logPath, 3)
+		want := []string{"steer_slow", "live_steer_msg", "letter_after_steer"}
+		for i, w := range want {
+			if i >= len(prompts) || prompts[i].text != w {
+				t.Fatalf("prompts = %+v, want %v", prompts, want)
+			}
+		}
+		if _, err := os.Stat(PendingPath(sid)); !os.IsNotExist(err) {
+			t.Fatalf("pending file remained: %v", err)
+		}
+		_, _ = Do(context.Background(), sid, Request{Op: OpClose})
+		<-rig2.done
+	})
+
+	t.Run("concurrent queue and letter writes survive restart in order", func(t *testing.T) {
+		rig1 := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
+		sid := rig1.sid
+		if rep, err := Do(context.Background(), sid, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("send slow: %+v %v", rep, err)
+		}
+		waitState(t, sid, func(s State) bool { return s.Busy })
+
+		var wg sync.WaitGroup
+		userIDs := make([]string, 3)
+		for i := range 3 {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				rep, err := Do(context.Background(), sid, Request{Op: OpSend, Text: fmt.Sprintf("user_%d", idx)})
+				if err != nil || !rep.OK || !rep.Queued {
+					t.Errorf("concurrent OpSend %d = %+v %v", idx, rep, err)
+					return
+				}
+				userIDs[idx] = rep.UUID
+			}(i)
+		}
+		for i := range 3 {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				rep, err := Do(context.Background(), sid, Request{Op: OpLetter, Text: fmt.Sprintf("letter_%d", idx)})
+				if err != nil || !rep.OK {
+					t.Errorf("concurrent OpLetter %d = %+v %v", idx, rep, err)
+				}
+			}(i)
+		}
+		wg.Wait()
+
+		if rep, err := Do(context.Background(), sid, Request{Op: OpUnqueue, UUID: userIDs[0]}); err != nil || !rep.OK {
+			t.Fatalf("unqueue user_0: %+v %v", rep, err)
+		}
+		if rep, err := Do(context.Background(), sid, Request{Op: OpClose}); err != nil || !rep.OK {
+			t.Fatalf("close holder 1: %+v %v", rep, err)
+		}
+		<-rig1.done
+
+		rt2, err := os.MkdirTemp("/tmp", "agyrt2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt2) })
+		rig2 := startFakeHolderIn(t, rt2, rig1.stateDir, func(s *Spec) {
+			s.Resumed = true
+			s.SessionID = sid
+		})
+		waitState(t, sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		prompts := waitLoggedPrompts(t, rig2.logPath, 5)
+		if len(prompts) != 5 {
+			t.Fatalf("prompts = %+v, want 5", prompts)
+		}
+		seen := map[string]int{}
+		for i, p := range prompts {
+			seen[p.text]++
+			if i < 2 && !strings.HasPrefix(p.text, "user_") {
+				t.Errorf("expected user message before letters at index %d: %+v", i, prompts)
+			}
+			if i >= 2 && !strings.HasPrefix(p.text, "letter_") {
+				t.Errorf("expected letter after user messages at index %d: %+v", i, prompts)
+			}
+		}
+		if seen["user_0"] != 0 || seen["user_1"] != 1 || seen["user_2"] != 1 ||
+			seen["letter_0"] != 1 || seen["letter_1"] != 1 || seen["letter_2"] != 1 {
+			t.Fatalf("unexpected delivery counts: %+v", seen)
+		}
+		if _, err := os.Stat(PendingPath(sid)); !os.IsNotExist(err) {
+			t.Fatalf("pending file remained: %v", err)
+		}
+		_, _ = Do(context.Background(), sid, Request{Op: OpClose})
+		<-rig2.done
+	})
+
+	t.Run("permanent close with DropPending clears pending file", func(t *testing.T) {
+		rig1 := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
+		sid := rig1.sid
+		if rep, err := Do(context.Background(), sid, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("send slow: %+v %v", rep, err)
+		}
+		waitState(t, sid, func(s State) bool { return s.Busy })
+
+		if q, err := Do(context.Background(), sid, Request{Op: OpSend, Text: "drop_on_close"}); err != nil || !q.OK || !q.Queued {
+			t.Fatalf("queue: %+v %v", q, err)
+		}
+		if lr, err := Do(context.Background(), sid, Request{Op: OpLetter, Text: "drop_letter_on_close"}); err != nil || !lr.OK {
+			t.Fatalf("letter: %+v %v", lr, err)
+		}
+		if _, err := os.Stat(PendingPath(sid)); err != nil {
+			t.Fatalf("pending file missing before close: %v", err)
+		}
+		if rep, err := Do(context.Background(), sid, Request{Op: OpClose, DropPending: true}); err != nil || !rep.OK {
+			t.Fatalf("close DropPending: %+v %v", rep, err)
+		}
+		<-rig1.done
+		if _, err := os.Stat(PendingPath(sid)); !os.IsNotExist(err) {
+			t.Fatalf("pending file still exists after DropPending close: %v", err)
+		}
+
+		rt2, err := os.MkdirTemp("/tmp", "agyrt2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt2) })
+		rig2 := startFakeHolderIn(t, rt2, rig1.stateDir, func(s *Spec) {
+			s.Resumed = true
+			s.SessionID = sid
+		})
+		waitState(t, sid, func(s State) bool { return !s.Busy })
+		if got := loggedPrompts(rig2.logPath); len(got) != 0 {
+			t.Fatalf("dropped pending items replayed: %+v", got)
+		}
+		_, _ = Do(context.Background(), sid, Request{Op: OpClose})
+		<-rig2.done
+	})
+
+	t.Run("in-process reset migrates pending file to new session id", func(t *testing.T) {
+		rig := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
+		oldSID := rig.sid
+		if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("send slow: %+v %v", rep, err)
+		}
+		waitState(t, oldSID, func(s State) bool { return s.Busy })
+
+		if q, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "carry_reset_user"}); err != nil || !q.OK || !q.Queued {
+			t.Fatalf("queue: %+v %v", q, err)
+		}
+		if lr, err := Do(context.Background(), oldSID, Request{Op: OpLetter, Text: "carry_reset_letter"}); err != nil || !lr.OK {
+			t.Fatalf("letter: %+v %v", lr, err)
+		}
+		if _, err := os.Stat(PendingPath(oldSID)); err != nil {
+			t.Fatalf("pending file missing before reset: %v", err)
+		}
+
+		rep, err := Do(context.Background(), oldSID, Request{Op: OpReset, Force: true, Text: "reset_intent"})
+		if err != nil || !rep.OK || rep.SessionID != fakeResetSID {
+			t.Fatalf("reset = %+v %v", rep, err)
+		}
+		waitState(t, fakeResetSID, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		prompts := waitLoggedPrompts(t, rig.logPath, 5)
+		var onNew []string
+		for _, p := range prompts {
+			if p.sid == fakeResetSID {
+				onNew = append(onNew, p.text)
+			}
+		}
+		if !slices.Equal(onNew, []string{"reset_intent", "carry_reset_user", "carry_reset_letter"}) {
+			t.Fatalf("prompts on %s = %q (all=%+v), want [reset_intent carry_reset_user carry_reset_letter]", fakeResetSID, onNew, prompts)
+		}
+		if _, err := os.Stat(PendingPath(oldSID)); !os.IsNotExist(err) {
+			t.Fatalf("old pending file stayed after reset: %v", err)
+		}
+		if _, err := os.Stat(PendingPath(fakeResetSID)); !os.IsNotExist(err) {
+			t.Fatalf("new pending file stayed after delivery: %v", err)
+		}
+		_, _ = Do(context.Background(), fakeResetSID, Request{Op: OpClose})
+		<-rig.done
+	})
+
+	t.Run("fresh restart carries queue with image and letters after intent once and keeps file on failed start", func(t *testing.T) {
+		rig1 := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
+		oldSID := rig1.sid
+		if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("send slow: %+v %v", rep, err)
+		}
+		waitState(t, oldSID, func(s State) bool { return s.Busy })
+
+		q, err := Do(context.Background(), oldSID, Request{
+			Op:     OpSend,
+			Text:   "queued_fresh_user",
+			Images: []Image{{MIMEType: "image/png", Data: "iVBORw0KGgo="}},
+		})
+		if err != nil || !q.OK || !q.Queued {
+			t.Fatalf("queue: %+v %v", q, err)
+		}
+		if lr, err := Do(context.Background(), oldSID, Request{Op: OpLetter, Text: "letter_fresh_1"}); err != nil || !lr.OK {
+			t.Fatalf("letter 1: %+v %v", lr, err)
+		}
+		if lr, err := Do(context.Background(), oldSID, Request{Op: OpLetter, Text: "letter_fresh_2"}); err != nil || !lr.OK {
+			t.Fatalf("letter 2: %+v %v", lr, err)
+		}
+		if rep, err := Do(context.Background(), oldSID, Request{Op: OpClose}); err != nil || !rep.OK {
+			t.Fatalf("close holder 1: %+v %v", rep, err)
+		}
+		<-rig1.done
+
+		oldPending := PendingPath(oldSID)
+		rawBefore, err := os.ReadFile(oldPending)
+		if err != nil {
+			t.Fatalf("pending file missing before fresh start: %v", err)
+		}
+
+		// Failed fresh start must leave the old pending file intact on disk.
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		failErr := Run(context.Background(), Spec{
+			Name:        "demo",
+			Dir:         t.TempDir(),
+			Home:        t.TempDir(),
+			Contour:     "personal",
+			PendingFrom: oldSID,
+			Intent:      "fresh_restart_intent",
+			Argv:        []string{self},
+			Env:         append(os.Environ(), "AGY_FAKE_ACP=1", "FAKE_AUTH_FAIL=1"),
+			ReadyPath:   filepath.Join(t.TempDir(), "ready.json"),
+		})
+		if failErr == nil {
+			t.Fatal("failed fresh start succeeded unexpectedly")
+		}
+		rawAfterFail, err := os.ReadFile(oldPending)
+		if err != nil || string(rawAfterFail) != string(rawBefore) {
+			t.Fatalf("pending file after failed fresh start = %q (err=%v), want %q", rawAfterFail, err, rawBefore)
+		}
+
+		rt2, err := os.MkdirTemp("/tmp", "agyrt2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt2) })
+		rig2 := startFakeHolderIn(t, rt2, rig1.stateDir, func(s *Spec) {
+			s.PendingFrom = oldSID
+			s.Intent = "fresh_restart_intent"
+		}, "FAKE_NEW_SID="+fakeResetSID)
+		if rig2.sid != fakeResetSID || rig2.sid == oldSID {
+			t.Fatalf("fresh holder sid = %q, want %q (old=%q)", rig2.sid, fakeResetSID, oldSID)
+		}
+		waitState(t, fakeResetSID, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		prompts := waitLoggedPrompts(t, rig2.logPath, 4)
+		if len(prompts) != 4 {
+			t.Fatalf("holder 2 prompt count = %d, want 4 (%+v)", len(prompts), prompts)
+		}
+		want := []string{"fresh_restart_intent", "queued_fresh_user", "letter_fresh_1", "letter_fresh_2"}
+		for i, w := range want {
+			if prompts[i].sid != fakeResetSID || prompts[i].text != w {
+				t.Errorf("prompt[%d] = %+v, want text=%q on %s", i, prompts[i], w, fakeResetSID)
+			}
+		}
+		if !slices.Equal(prompts[1].images, []string{"iVBORw0KGgo="}) {
+			t.Errorf("restored fresh-restart user message lost image: %+v", prompts[1])
+		}
+		if _, err := os.Stat(oldPending); !os.IsNotExist(err) {
+			t.Fatalf("old pending file stayed after fresh holder adopted it: %v", err)
+		}
+		if _, err := os.Stat(PendingPath(fakeResetSID)); !os.IsNotExist(err) {
+			t.Fatalf("new pending file stayed after delivery: %v", err)
+		}
+
+		if rep, err := Do(context.Background(), fakeResetSID, Request{Op: OpClose}); err != nil || !rep.OK {
+			t.Fatalf("close holder 2: %+v %v", rep, err)
+		}
+		<-rig2.done
+
+		// Subsequent restart must not replay anything from either conversation.
+		rt3, err := os.MkdirTemp("/tmp", "agyrt3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt3) })
+		rig3 := startFakeHolderIn(t, rt3, rig1.stateDir, func(s *Spec) {
+			s.Resumed = true
+			s.SessionID = fakeResetSID
+		})
+		waitState(t, fakeResetSID, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		if got := loggedPrompts(rig3.logPath); len(got) != 0 {
+			t.Fatalf("subsequent restart replayed prompts: %+v", got)
+		}
+		_, _ = Do(context.Background(), fakeResetSID, Request{Op: OpClose})
+		<-rig3.done
+	})
+
+	t.Run("fresh restart preserves steer and end-of-turn letter order after intent", func(t *testing.T) {
+		rig1 := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
+		oldSID := rig1.sid
+		if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
+			t.Fatalf("send slow: %+v %v", rep, err)
+		}
+		waitState(t, oldSID, func(s State) bool { return s.Busy })
+
+		if q, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "steer_slow"}); err != nil || !q.OK || !q.Queued {
+			t.Fatalf("queue steer_slow: %+v %v", q, err)
+		}
+		if lr, err := Do(context.Background(), oldSID, Request{Op: OpLetter, Text: "letter_after_fresh_steer"}); err != nil || !lr.OK {
+			t.Fatalf("letter: %+v %v", lr, err)
+		}
+		if rep, err := Do(context.Background(), oldSID, Request{Op: OpClose}); err != nil || !rep.OK {
+			t.Fatalf("close holder 1: %+v %v", rep, err)
+		}
+		<-rig1.done
+
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rt2, err := os.MkdirTemp("/tmp", "agyrt2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rt2) })
+		rig2 := startFakeHolderIn(t, rt2, rig1.stateDir, func(s *Spec) {
+			s.PendingFrom = oldSID
+			s.Intent = "fresh_intent"
+		}, "FAKE_NEW_SID="+fakeResetSID, "FAKE_RELEASE_FILE="+releaseFile)
+		waitState(t, fakeResetSID, func(s State) bool { return s.Busy && len(s.Queue) == 0 })
+		waitLoggedPrompts(t, rig2.logPath, 2)
+
+		steerRep, err := Do(context.Background(), fakeResetSID, Request{Op: OpSend, Text: "live_steer_after_fresh"})
+		if err != nil || !steerRep.OK || !steerRep.Steered || steerRep.Queued {
+			t.Fatalf("live steer = %+v %v, want Steered", steerRep, err)
+		}
+		if strings.Contains(readFakeLog(t, rig2.logPath), "letter_after_fresh_steer") {
+			t.Fatalf("peer letter jumped ahead before active steered turn ended")
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, fakeResetSID, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+		prompts := waitLoggedPrompts(t, rig2.logPath, 4)
+		want := []string{"fresh_intent", "steer_slow", "live_steer_after_fresh", "letter_after_fresh_steer"}
+		if len(prompts) != len(want) {
+			t.Fatalf("prompts = %+v, want %v", prompts, want)
+		}
+		for i, w := range want {
+			if prompts[i].sid != fakeResetSID || prompts[i].text != w {
+				t.Fatalf("prompts = %+v, want %v on %s", prompts, want, fakeResetSID)
+			}
+		}
+		if _, err := os.Stat(PendingPath(oldSID)); !os.IsNotExist(err) {
+			t.Fatalf("old pending file remained: %v", err)
+		}
+		if _, err := os.Stat(PendingPath(fakeResetSID)); !os.IsNotExist(err) {
+			t.Fatalf("new pending file remained: %v", err)
+		}
+		_, _ = Do(context.Background(), fakeResetSID, Request{Op: OpClose})
+		<-rig2.done
+	})
 }

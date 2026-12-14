@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/stream"
 )
 
@@ -94,10 +95,26 @@ type Holder struct {
 	// leaves the queue as it was writes nothing.
 	outbox, outboxBody string
 
+	// pendingMu serializes reads and writes of the private pending-input file
+	// (agy-pending/<sid>.json). Lock order is sendMu/resetMu -> pendingMu -> mu;
+	// saveMu and pendingMu are never nested.
+	pendingMu         sync.Mutex
+	pendingFile       string
+	pendingBody       string
+	dropPendingOnExit bool
+
 	stderr *tail
 	log    *os.File
 	clean  bool
 }
+
+type promptSource uint8
+
+const (
+	sourceDirect promptSource = iota
+	sourceQueue
+	sourceLetter
+)
 
 type turnInput struct {
 	text            string
@@ -108,6 +125,7 @@ type turnInput struct {
 type activePrompt struct {
 	seq              uint64
 	steer            bool
+	source           promptSource
 	uuid             string
 	since            time.Time
 	input            turnInput
@@ -206,12 +224,27 @@ func Run(ctx context.Context, spec Spec) error {
 	defer h.cleanup()
 
 	h.logf("agy acp started, pid %d, session %s", h.cmd.Process.Pid, sid)
-	h.saveSummary()
+	pendingFrom := ""
+	switch {
+	case spec.Resumed && !spec.Fork:
+		pendingFrom = sid
+	case spec.PendingFrom != "" && !spec.Fork:
+		pendingFrom = spec.PendingFrom
+	}
+	if pendingFrom != "" {
+		h.loadPending(pendingFrom)
+		if pendingFrom != sid {
+			// Persist adopted items under the new conversation id before
+			// removing the old pending file, and before starting any turn or
+			// signalling readiness. If writing fails, syncPending keeps the old
+			// file intact.
+			h.syncPending()
+		}
+	}
 
-	go h.serve(ln)
-
-	// Record helper ownership before signalling readiness or starting an
-	// opening intent turn so a fast or failed first turn never misses its report.
+	// Record helper ownership before signalling readiness or starting any
+	// opening or restored turn so a fast or failed first turn never misses its
+	// report.
 	if h.spec.Owner != nil && h.spec.Owner.Conversation != "" {
 		if err := stream.KeepOpened(sid, stream.OpenedSession{
 			SessionOwner: *h.spec.Owner,
@@ -224,17 +257,22 @@ func Run(ctx context.Context, spec Spec) error {
 		}
 	}
 
+	h.mu.Lock()
+	if strings.TrimSpace(spec.Intent) != "" {
+		h.startTurnLocked(turnInput{text: spec.Intent}, newUUID(), sourceDirect)
+	} else {
+		h.pumpLocked(false)
+	}
+	h.mu.Unlock()
+	h.saveSummary()
+
+	go h.serve(ln)
+
 	writeReady(spec.ReadyPath, Ready{
 		SessionID: sid,
 		PID:       h.cmd.Process.Pid,
 		Holder:    os.Getpid(),
 	})
-
-	if strings.TrimSpace(spec.Intent) != "" {
-		if _, _, _, err := h.send(spec.Intent, nil, ""); err != nil {
-			h.logf("the opening message was not sent: %v", err)
-		}
-	}
 
 	select {
 	case err := <-exit:
@@ -278,6 +316,8 @@ func checkSpec(spec Spec) error {
 		return errors.New("a session cannot use both fork and load")
 	case spec.SwitchedFrom != "" && !uuidLike(spec.SwitchedFrom):
 		return fmt.Errorf("the previous session id %q is not a uuid", spec.SwitchedFrom)
+	case spec.PendingFrom != "" && !uuidLike(spec.PendingFrom):
+		return fmt.Errorf("the previous pending session id %q is not a uuid", spec.PendingFrom)
 	case spec.Model != "" && !IsGeminiModel(spec.Model):
 		return fmt.Errorf("model %q is not a Gemini model", spec.Model)
 	case spec.Mode != "" && !slices.Contains(Modes, spec.Mode):
@@ -804,11 +844,12 @@ func channelClosed(ch <-chan struct{}) bool {
 	}
 }
 
-func (h *Holder) addPromptLocked(steer bool, uuid string, since time.Time, in turnInput) *activePrompt {
+func (h *Holder) addPromptLocked(steer bool, src promptSource, uuid string, since time.Time, in turnInput) *activePrompt {
 	h.nextPromptSeq++
 	p := &activePrompt{
 		seq:              h.nextPromptSeq,
 		steer:            steer,
+		source:           src,
 		uuid:             uuid,
 		since:            since,
 		input:            in,
@@ -872,7 +913,7 @@ func (h *Holder) tryStartOrQueueLocked(text string, images []Image, id string) (
 		if h.state.Ask != nil {
 			askID = h.state.Ask.ToolUseID
 		}
-		h.startTurnLocked(turnInput{text: text, images: slices.Clone(images), answerToolUseID: askID}, id)
+		h.startTurnLocked(turnInput{text: text, images: slices.Clone(images), answerToolUseID: askID}, id, sourceDirect)
 		return true, false
 	}
 	if !h.canSteerLocked() {
@@ -903,6 +944,9 @@ func (h *Holder) send(text string, images []Image, id string) (string, bool, boo
 		}
 		if handled, queued := h.tryStartOrQueueLocked(text, images, id); handled {
 			h.mu.Unlock()
+			if queued {
+				h.syncPending()
+			}
 			h.saveSummary()
 			return id, queued, false, nil
 		}
@@ -925,7 +969,7 @@ func (h *Holder) send(text string, images []Image, id string) (string, bool, boo
 
 		prev := h.latestPrompt
 		sid := h.state.SessionID
-		p := h.addPromptLocked(true, id, time.Now(), turnInput{text: text, images: slices.Clone(images)})
+		p := h.addPromptLocked(true, sourceDirect, id, time.Now(), turnInput{text: text, images: slices.Clone(images)})
 		h.recordDeliveredLocked(id)
 		sent := make(chan struct{})
 		h.turnSent = sent
@@ -1044,12 +1088,15 @@ func (h *Holder) drainQueueToTurn() {
 		h.state.Queue = h.state.Queue[1:]
 		prev := h.latestPrompt
 		sid := h.state.SessionID
-		p := h.addPromptLocked(true, q.UUID, q.Since, turnInput{text: q.Text, images: slices.Clone(q.Images)})
+		p := h.addPromptLocked(true, sourceQueue, q.UUID, q.Since, turnInput{text: q.Text, images: slices.Clone(q.Images)})
 		h.recordDeliveredLocked(q.UUID)
 		sent := make(chan struct{})
 		h.turnSent = sent
 		h.mu.Unlock()
 
+		// Persist removal of q before writing the steer RPC so a replacement
+		// holder never replays a message already sent to agy.
+		h.syncPending()
 		queued, err := h.sendSteerRPC(p, prev, sid, sent)
 		if err != nil {
 			return
@@ -1081,14 +1128,16 @@ func (h *Holder) letter(text string) error {
 		h.mu.Unlock()
 		return errors.New("the session is closing and takes no more input")
 	}
-	if !h.runningPrompt && !h.resetting && len(h.state.Pending) == 0 && h.state.Ask == nil {
-		h.startTurnLocked(turnInput{text: text}, "")
+	if !h.runningPrompt && !h.resetting && len(h.state.Pending) == 0 && h.state.Ask == nil &&
+		len(h.state.Queue) == 0 && len(h.letters) == 0 {
+		h.startTurnLocked(turnInput{text: text}, "", sourceLetter)
 		h.mu.Unlock()
 		h.saveSummary()
 		return nil
 	}
 	h.letters = append(h.letters, text)
 	h.mu.Unlock()
+	h.syncPending()
 	return nil
 }
 
@@ -1108,6 +1157,7 @@ func (h *Holder) unqueue(id string) error {
 	}
 	h.state.Queue = append(h.state.Queue[:idx], h.state.Queue[idx+1:]...)
 	h.mu.Unlock()
+	h.syncPending()
 	h.saveSummary()
 	return nil
 }
@@ -1148,15 +1198,31 @@ func (h *Holder) answerAsk(toolUseID string, answers map[string][]string, text s
 		return err
 	}
 	askID := h.state.Ask.ToolUseID
-	h.startTurnLocked(turnInput{text: promptText, answerToolUseID: askID}, "")
+	h.startTurnLocked(turnInput{text: promptText, answerToolUseID: askID}, "", sourceDirect)
 	h.mu.Unlock()
 	h.saveSummary()
 	return nil
 }
 
+func (h *Holder) restorePendingLocked(p *activePrompt) bool {
+	if p.uuid != "" {
+		h.removeDeliveredLocked(p.uuid)
+	}
+	switch p.source {
+	case sourceQueue:
+		h.prependQueueLocked(p.uuid, p.input.text, p.input.images, p.since)
+		return true
+	case sourceLetter:
+		h.letters = append([]string{p.input.text}, h.letters...)
+		return true
+	default:
+		return false
+	}
+}
+
 // startTurnLocked marks a turn active and launches its RPC goroutine. Called
 // under h.mu.
-func (h *Holder) startTurnLocked(in turnInput, id string) {
+func (h *Holder) startTurnLocked(in turnInput, id string, src promptSource) {
 	h.runningPrompt = true
 	// Each turn gets a fresh UUID so resumed or woken holder processes for the
 	// same SessionID never collide on turn IDs or >32 KiB report filenames.
@@ -1175,7 +1241,7 @@ func (h *Holder) startTurnLocked(in turnInput, id string) {
 		now := time.Now()
 		h.state.Compacting = &now
 	}
-	p := h.addPromptLocked(false, id, time.Now(), in)
+	p := h.addPromptLocked(false, src, id, time.Now(), in)
 	if id != "" {
 		h.recordDeliveredLocked(id)
 	}
@@ -1183,6 +1249,17 @@ func (h *Holder) startTurnLocked(in turnInput, id string) {
 }
 
 func (h *Holder) runInitialPrompt(p *activePrompt, sent chan struct{}) {
+	h.mu.Lock()
+	closing := h.closing
+	h.mu.Unlock()
+	if closing {
+		close(sent)
+		h.finishPrompt(p, PromptResult{}, context.Canceled, true)
+		return
+	}
+	// Remove the popped item from the durable pending file before writing
+	// session/prompt to agy so a restart or crash never delivers it twice.
+	h.syncPending()
 	wait, err := h.client.StartCall("session/prompt", map[string]any{
 		"sessionId": h.sessionID(),
 		"prompt":    promptBlocks(p.input),
@@ -1211,12 +1288,15 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 			}
 		}
 		queued := false
+		restored := false
 		if !startFailed && p.steer && isSteerRefusal(err) && !h.closing && !h.closeAfterTurn {
 			h.removeDeliveredLocked(p.uuid)
 			h.prependQueueLocked(p.uuid, p.input.text, p.input.images, p.since)
 			queued = true
 		} else {
-			if startFailed && p.uuid != "" {
+			if startFailed && (h.closing || h.closeAfterTurn) && !h.dropPendingOnExit {
+				restored = h.restorePendingLocked(p)
+			} else if startFailed && p.uuid != "" {
 				h.removeDeliveredLocked(p.uuid)
 			}
 			if !startFailed {
@@ -1226,9 +1306,12 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 		}
 		wasClosing := h.closing
 		h.mu.Unlock()
+		if queued || restored {
+			h.syncPending()
+			h.saveSummary()
+		}
 		if queued {
 			h.logf("mid-turn steer refused by agy acp, queued for turn end: %v", err)
-			h.saveSummary()
 		} else if err != nil && !startFailed && !wasClosing {
 			h.logf("session/prompt ended with error while newer prompt active: %v", err)
 		}
@@ -1241,11 +1324,14 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 	// so the report file is safely on disk in ReportsDir before any observer
 	// (OpState, state file, or a pumped next turn) can see the turn as ended.
 	retrySteer := !startFailed && p.steer && isSteerRefusal(err) && h.updateSeq == p.soleOwnerUpdates && !h.closing && !h.closeAfterTurn
+	restored := false
 	effErr := err
 	effStop := res.StopReason
 	if retrySteer {
 		effErr = h.turnLastErr
 		effStop = h.turnLastStop
+	} else if startFailed && (h.closing || h.closeAfterTurn) && !h.dropPendingOnExit {
+		restored = h.restorePendingLocked(p)
 	} else if startFailed && p.uuid != "" {
 		h.removeDeliveredLocked(p.uuid)
 	}
@@ -1266,7 +1352,7 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 	h.mu.Unlock()
 
 	status, errText := turnOutcome(effStop, effErr, wasClosing)
-	spooled := h.spoolTurnReport(sid, name, turnID, status, errText, replyText, transcript, hasAsk)
+	spooled := !restored && h.spoolTurnReport(sid, name, turnID, status, errText, replyText, transcript, hasAsk)
 
 	h.mu.Lock()
 	h.runningPrompt = false
@@ -1308,6 +1394,9 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 	stillQueued := retrySteer && slices.ContainsFunc(h.state.Queue, func(q Queued) bool { return q.UUID == p.uuid })
 	h.mu.Unlock()
 
+	if retrySteer || restored || closeNow {
+		h.syncPending()
+	}
 	h.saveSummary()
 	if turnDone != nil {
 		close(turnDone)
@@ -1333,11 +1422,11 @@ func (h *Holder) pumpLocked(quotaHit bool) {
 	case len(h.state.Queue) > 0:
 		next := h.state.Queue[0]
 		h.state.Queue = h.state.Queue[1:]
-		h.startTurnLocked(turnInput{text: next.Text, images: next.Images}, next.UUID)
+		h.startTurnLocked(turnInput{text: next.Text, images: next.Images}, next.UUID, sourceQueue)
 	case len(h.letters) > 0:
 		next := h.letters[0]
 		h.letters = h.letters[1:]
-		h.startTurnLocked(turnInput{text: next}, "")
+		h.startTurnLocked(turnInput{text: next}, "", sourceLetter)
 	}
 }
 
@@ -1680,6 +1769,9 @@ func (h *Holder) do(req Request) Reply {
 		return Reply{OK: true, SessionID: newID, Warning: warn}
 	case OpClose:
 		h.mu.Lock()
+		if req.DropPending {
+			h.dropPendingOnExit = true
+		}
 		if req.AfterTurn && h.runningPrompt && !h.closing {
 			h.closeAfterTurn = true
 			h.mu.Unlock()
@@ -1940,6 +2032,7 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 		_ = os.Remove(oldStatePath)
 	}
 	h.saveMu.Unlock()
+	h.syncPending()
 
 	if oldLn != nil {
 		_ = oldLn.Close()
@@ -1980,7 +2073,7 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 		if h.closing || h.closeAfterTurn {
 			warn = "the opening message was not sent: the session is closing and takes no more input"
 		} else {
-			h.startTurnLocked(turnInput{text: intent}, "")
+			h.startTurnLocked(turnInput{text: intent}, "", sourceDirect)
 		}
 	} else {
 		h.pumpLocked(quotaHit)
@@ -2096,6 +2189,162 @@ func (h *Holder) writeOutboxLocked(queue []Queued) {
 	}
 }
 
+type pendingInput struct {
+	Queue   []Queued `json:"queue,omitempty"`
+	Letters []string `json:"letters,omitempty"`
+}
+
+// PendingPath keeps undelivered queued human messages (with inline images) and
+// peer letters for a conversation across holder replacement and host reboot.
+// It lives under hostpaths.Stream() rather than the tmpfs runtime directory,
+// and carries no Summary or agy-outbox exposure.
+func PendingPath(sessionID string) string {
+	if !uuidLike(sessionID) {
+		return ""
+	}
+	return filepath.Join(hostpaths.Stream(), "agy-pending", sessionID+".json")
+}
+
+// ClearPending removes any persisted pending input for sessionID.
+func ClearPending(sessionID string) {
+	if path := PendingPath(sessionID); path != "" {
+		_ = os.Remove(path)
+	}
+}
+
+func writePrivateAtomic(path string, body []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func (h *Holder) loadPending(fromSID string) {
+	path := PendingPath(fromSID)
+	if path == "" {
+		return
+	}
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			h.logf("pending input %s was not read: %v", path, err)
+		}
+		return
+	}
+	var p pendingInput
+	if err := json.Unmarshal(raw, &p); err != nil {
+		h.logf("pending input %s did not parse, dropping: %v", path, err)
+		_ = os.Remove(path)
+		return
+	}
+	queue := make([]Queued, 0, len(p.Queue))
+	for _, q := range p.Queue {
+		if strings.TrimSpace(q.Text) == "" && len(q.Images) == 0 {
+			continue
+		}
+		if !uuidLike(q.UUID) {
+			q.UUID = newUUID()
+		}
+		q.Images = slices.Clone(q.Images)
+		queue = append(queue, q)
+	}
+	letters := make([]string, 0, len(p.Letters))
+	for _, l := range p.Letters {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		letters = append(letters, l)
+	}
+	h.pendingFile = path
+	h.pendingBody = string(raw)
+	if len(queue) == 0 && len(letters) == 0 {
+		if err := os.Remove(path); err == nil || os.IsNotExist(err) {
+			h.pendingFile = ""
+			h.pendingBody = ""
+		}
+		return
+	}
+	h.mu.Lock()
+	h.state.Queue = append(h.state.Queue, queue...)
+	h.letters = append(h.letters, letters...)
+	curSID := h.state.SessionID
+	h.mu.Unlock()
+	if curSID != "" && curSID != fromSID {
+		h.logf("restored %d queued message(s) and %d letter(s) from session %s into %s", len(queue), len(letters), fromSID, curSID)
+	} else {
+		h.logf("restored %d queued message(s) and %d letter(s) for session %s", len(queue), len(letters), fromSID)
+	}
+}
+
+func (h *Holder) syncPending() {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+
+	h.mu.Lock()
+	sid := h.state.SessionID
+	drop := h.dropPendingOnExit
+	queue := make([]Queued, len(h.state.Queue))
+	for i, q := range h.state.Queue {
+		q.Images = slices.Clone(q.Images)
+		queue[i] = q
+	}
+	letters := slices.Clone(h.letters)
+	h.mu.Unlock()
+
+	path := PendingPath(sid)
+	if drop || (len(queue) == 0 && len(letters) == 0) {
+		prevFile := h.pendingFile
+		if prevFile != "" {
+			if err := os.Remove(prevFile); err == nil || os.IsNotExist(err) {
+				h.pendingFile = ""
+				h.pendingBody = ""
+			} else {
+				h.logf("pending file %s was not removed: %v", prevFile, err)
+			}
+		}
+		if drop && path != "" && path != prevFile {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				h.logf("pending file %s was not removed: %v", path, err)
+			}
+		}
+		return
+	}
+	if path == "" {
+		return
+	}
+	body, err := json.Marshal(pendingInput{Queue: queue, Letters: letters})
+	if err != nil {
+		h.logf("pending input was not serialized: %v", err)
+		return
+	}
+	if h.pendingFile == path && h.pendingBody == string(body) {
+		return
+	}
+	oldFile := h.pendingFile
+	if err := writePrivateAtomic(path, body); err != nil {
+		h.logf("pending input was not written to %s: %v", path, err)
+		return
+	}
+	h.pendingFile = path
+	h.pendingBody = string(body)
+	if oldFile != "" && oldFile != path {
+		if err := os.Remove(oldFile); err != nil && !os.IsNotExist(err) {
+			h.logf("previous pending file %s was not removed: %v", oldFile, err)
+		}
+	}
+}
+
 func (h *Holder) shutdown(exit <-chan error) {
 	h.mu.Lock()
 	h.closing = true
@@ -2159,6 +2408,12 @@ func (h *Holder) isClosing() bool {
 }
 
 func (h *Holder) cleanup() {
+	h.mu.Lock()
+	drop := h.dropPendingOnExit
+	h.mu.Unlock()
+	if drop {
+		h.syncPending()
+	}
 	h.saveMu.Lock()
 	h.finished = true
 	statePath := h.statePath

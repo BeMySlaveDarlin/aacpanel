@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -936,6 +938,7 @@ func TestAgyRestartFreshResumeMcpReconnectCloseAndModels(t *testing.T) {
 	}
 
 	specFile := filepath.Join(t.TempDir(), "restart-spec.json")
+	failLaunchFile := filepath.Join(t.TempDir(), "fail-launch")
 	fakeRun := filepath.Join(t.TempDir(), "systemd-run")
 	script := fmt.Sprintf(`#!/bin/sh
 for a in "$@"; do last="$a"; done
@@ -943,9 +946,13 @@ if [ "$last" = "%s" ]; then
   printf '{"models":[{"model":"gemini-4-neon","name":"Gemini 4 Neon","effort":"medium","efforts":["low","medium"]}]}\n'
   exit 0
 fi
+if [ -f %q ]; then
+  echo "simulated launch failure" >&2
+  exit 1
+fi
 cat > %q
 printf '{"session":"gem","dir":%q,"agent":4300,"transport":"stream","conversation":%q}\n'
-`, agy.ModelsFlag, specFile, f.cwd, testAgySID2)
+`, agy.ModelsFlag, failLaunchFile, specFile, f.cwd, testAgySID2)
 	if err := os.WriteFile(fakeRun, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1002,12 +1009,16 @@ printf '{"session":"gem","dir":%q,"agent":4300,"transport":"stream","conversatio
 		t.Fatalf("McpReconnect while busy = %v, want busy refusal", err)
 	}
 
-	// Fresh restart transfers ownership of child-1 from testAgySID to testAgySID2.
+	// Fresh restart transfers ownership of child-1 from testAgySID to testAgySID2
+	// and hands the pending file to the new holder via PendingFrom.
 	f.mu.Lock()
 	f.state.Busy = false
 	f.state.Parent = "lead"
 	f.mu.Unlock()
 	f.writeSummary()
+	if err := stream.Keep(agy.PendingPath(testAgySID), []byte(`{"letters":["carry"]}`)); err != nil {
+		t.Fatal(err)
+	}
 
 	detail, transfer, err := e.Restart(ctx, action.Request{
 		ID: "rs1", Kind: action.SessionRestart, Target: "gem",
@@ -1015,6 +1026,12 @@ printf '{"session":"gem","dir":%q,"agent":4300,"transport":"stream","conversatio
 	})
 	if err != nil || !strings.Contains(detail, "empty context") {
 		t.Fatalf("fresh restart = %q, %+v, %v", detail, transfer, err)
+	}
+	if got := f.lastReq(); got.Op != agy.OpClose || got.DropPending {
+		t.Fatalf("fresh restart close req = %+v, want DropPending=false", got)
+	}
+	if _, err := os.Stat(agy.PendingPath(testAgySID)); err != nil {
+		t.Fatalf("fresh restart removed pending file before new holder adopted it: %v", err)
 	}
 	if transfer == nil || transfer.From != testAgySID || transfer.Conversation != testAgySID2 {
 		t.Fatalf("owner transfer = %+v", transfer)
@@ -1025,26 +1042,127 @@ printf '{"session":"gem","dir":%q,"agent":4300,"transport":"stream","conversatio
 	rawSpec, _ := os.ReadFile(specFile)
 	var nextSpec launcher.Spec
 	_ = json.Unmarshal(rawSpec, &nextSpec)
-	if nextSpec.Resume != "" || nextSpec.Parent != "lead" || nextSpec.Agy == nil || nextSpec.Agy.Intent != "pick up the baton" {
+	if nextSpec.Resume != "" || nextSpec.Parent != "lead" || nextSpec.Agy == nil ||
+		nextSpec.Agy.Intent != "pick up the baton" || nextSpec.Agy.PendingFrom != testAgySID {
 		t.Fatalf("fresh restart spec = %+v (agy=%+v)", nextSpec, nextSpec.Agy)
 	}
 
-	// Soft reload via SessionMcp McpReconnect when idle preserves conversation id, model, effort, and mode.
+	// Failed fresh restart leaves the old pending file intact on disk.
+	const testAgySID4 = "88888888-9999-4aaa-8bbb-cccccccccccc"
+	f4 := addFakeAgyHolder(t, f.proc, f.home, f.cwd, testAgySID4, "gem-fail", 4207)
+	pendingBody := `{"queue":[{"uuid":"aaaaaaaa-1111-4222-8333-444444444444","text":"keep-on-fail"}],"letters":["keep-letter"]}`
+	if err := stream.Keep(agy.PendingPath(testAgySID4), []byte(pendingBody)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(failLaunchFile, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, failErr := e.Restart(ctx, action.Request{
+		ID: "rs-fail", Kind: action.SessionRestart, Target: "gem-fail",
+		Agent: action.ResumeAgy, Conversation: testAgySID4, Text: "try restart",
+	})
+	_ = os.Remove(failLaunchFile)
+	if failErr == nil {
+		t.Fatal("failed fresh restart succeeded unexpectedly")
+	}
+	if got := f4.lastReq(); got.Op != agy.OpClose || got.DropPending {
+		t.Fatalf("failed fresh restart close req = %+v, want DropPending=false", got)
+	}
+	if gotPending, readErr := os.ReadFile(agy.PendingPath(testAgySID4)); readErr != nil || string(gotPending) != pendingBody {
+		t.Fatalf("pending file after failed restart = %q (err=%v), want %q", gotPending, readErr, pendingBody)
+	}
+
+	// Soft reload via SessionMcp McpReconnect when idle preserves conversation id,
+	// pending file, model, effort, and mode.
 	f2 := addFakeAgyHolder(t, f.proc, f.home, f.cwd, testAgySID2, "gem-mcp", 4205)
 	f2.mu.Lock()
 	f2.state.Model = "gemini-4-pro"
 	f2.state.Effort = "high"
 	f2.state.Mode = agy.ModeAuto
 	f2.mu.Unlock()
+	if err := stream.Keep(agy.PendingPath(testAgySID2), []byte(`{"letters":["keep-on-reload"]}`)); err != nil {
+		t.Fatal(err)
+	}
 	if detail, err := e.Execute(ctx, action.Request{ID: "mcp-ok", Kind: action.SessionMcp, Target: "gem-mcp",
 		Mcp: &action.McpChange{Server: "aacpanel", Do: action.McpReconnect}}); err != nil || !strings.Contains(detail, "reloading") {
 		t.Fatalf("McpReconnect idle = %q, %v", detail, err)
 	}
+	if got := f2.lastReq(); got.Op != agy.OpClose || got.DropPending {
+		t.Fatalf("mcp reconnect close req = %+v, want DropPending=false", got)
+	}
+	if _, err := os.Stat(agy.PendingPath(testAgySID2)); err != nil {
+		t.Fatalf("mcp reconnect removed pending file: %v", err)
+	}
 	rawSpec, _ = os.ReadFile(specFile)
 	nextSpec = launcher.Spec{}
 	_ = json.Unmarshal(rawSpec, &nextSpec)
-	if nextSpec.Resume != testAgySID2 || nextSpec.Agy == nil ||
+	if nextSpec.Resume != testAgySID2 || nextSpec.Agy == nil || nextSpec.Agy.PendingFrom != "" ||
 		nextSpec.Agy.Model != "gemini-4-pro" || nextSpec.Agy.Effort != "high" || nextSpec.Agy.Mode != agy.ModeAuto {
 		t.Fatalf("mcp reconnect reload spec = %+v (agy=%+v)", nextSpec, nextSpec.Agy)
+	}
+
+	// Permanent close clears pending file.
+	const testAgySID3 = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+	f3 := addFakeAgyHolder(t, f.proc, f.home, f.cwd, testAgySID3, "gem-close", 4206)
+	if err := stream.Keep(agy.PendingPath(testAgySID3), []byte(`{"letters":["drop-on-close"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if detail, err := e.Execute(ctx, action.Request{ID: "cl-perm", Kind: action.SessionClose, Target: "gem-close",
+		Conversation: testAgySID3}); err != nil || !strings.Contains(detail, "closed gracefully") {
+		t.Fatalf("permanent close = %q, %v", detail, err)
+	}
+	if got := f3.lastReq(); got.Op != agy.OpClose || !got.DropPending {
+		t.Fatalf("permanent close req = %+v, want DropPending=true", got)
+	}
+	if _, err := os.Stat(agy.PendingPath(testAgySID3)); !os.IsNotExist(err) {
+		t.Fatalf("permanent close left pending file behind: %v", err)
+	}
+
+	// Kill clears pending file.
+	const testAgySID5 = "99999999-aaaa-4bbb-8ccc-dddddddddddd"
+	f5 := addFakeAgyHolder(t, f.proc, f.home, f.cwd, testAgySID5, "gem-kill", 4208)
+	dummyHolder := exec.Command("cat")
+	dummyIn, err := dummyHolder.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dummyHolder.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = dummyIn.Close()
+		_ = dummyHolder.Wait()
+	})
+	fakeHolderPID := dummyHolder.Process.Pid
+	writeFakeProcStat(t, f.proc, fakeHolderPID, "aacpanel-exec", "12340")
+	f5.mu.Lock()
+	f5.holder = fakeHolderPID
+	f5.state.Holder = fakeHolderPID
+	f5.mu.Unlock()
+	f5.writeSummary()
+	if err := stream.Keep(agy.PendingPath(testAgySID5), []byte(`{"letters":["drop-on-kill"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	prevSignal := e.sendSignal
+	e.sendSignal = func(pid int, sig syscall.Signal) error {
+		procEntry := filepath.Join(f.proc, strconv.Itoa(pid))
+		if sig == 0 {
+			if _, err := os.Stat(procEntry); err != nil {
+				return syscall.ESRCH
+			}
+			return nil
+		}
+		if sig == syscall.SIGKILL {
+			_ = os.RemoveAll(procEntry)
+		}
+		return nil
+	}
+	detail, err = e.Execute(ctx, action.Request{ID: "kill-perm", Kind: action.SessionKill, Target: "gem-kill"})
+	e.sendSignal = prevSignal
+	if err != nil || !strings.Contains(detail, "killed") {
+		t.Fatalf("kill = %q, %v", detail, err)
+	}
+	if _, err := os.Stat(agy.PendingPath(testAgySID5)); !os.IsNotExist(err) {
+		t.Fatalf("kill left pending file behind: %v", err)
 	}
 }

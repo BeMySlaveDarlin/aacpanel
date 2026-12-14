@@ -438,7 +438,7 @@ func (e *Executor) agyClose(ctx context.Context, sum agy.Summary, conversation s
 			afterTurn = false
 		}
 	}
-	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpClose, AfterTurn: afterTurn}); err != nil {
+	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpClose, AfterTurn: afterTurn, DropPending: !sleeping}); err != nil {
 		return "", fmt.Errorf("session %s was not closed: %w", sum.Name, err)
 	}
 	if afterTurn {
@@ -446,6 +446,9 @@ func (e *Executor) agyClose(ctx context.Context, sum agy.Summary, conversation s
 	}
 	if err := e.waitAgyGone(ctx, sum.Holder, sum.PID); err != nil {
 		return "", fmt.Errorf("session %s did not finish closing: %w", sum.Name, err)
+	}
+	if !sleeping {
+		agy.ClearPending(sum.SessionID)
 	}
 	clearSuperseded(sum.SessionID)
 	return fmt.Sprintf("session %s closed gracefully", sum.Name), nil
@@ -473,6 +476,7 @@ func (e *Executor) agyKill(ctx context.Context, sum agy.Summary) (string, error)
 	}
 	_ = os.Remove(stream.StatePath(sum.SessionID))
 	_ = os.Remove(stream.SocketPath(sum.SessionID))
+	agy.ClearPending(sum.SessionID)
 	clearSuperseded(sum.SessionID)
 	return fmt.Sprintf("session %s killed", sum.Name), nil
 }
