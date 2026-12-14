@@ -531,8 +531,20 @@ func TestHostShutdownAsyncCancelDuplicateAndZeroSessionsPG(t *testing.T) {
 	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-after-cancel", time.Now().Add(2*time.Second), nil); err != nil {
 		t.Fatal(err)
 	}
+	// The boots of this test were never claimed, so the claim walks through
+	// all of them; what matters is that the cancelled sweep stamped nobody.
 	_, revived, _, err := srv.db.ClaimRevival(t.Context(), hostID, "boot-after-cancel")
-	if err != nil || len(revived) != 1 || revived[0].ShutdownSaved != nil {
-		t.Fatalf("after cancel ShutdownSaved = %+v (err=%v), want nil", revived, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alpha := false
+	for _, row := range revived {
+		if row.ShutdownSaved != nil {
+			t.Fatalf("after cancel %s ShutdownSaved = %v, want nil", row.Session, *row.ShutdownSaved)
+		}
+		alpha = alpha || row.Session == "alpha"
+	}
+	if !alpha {
+		t.Fatalf("after cancel the revival list lost alpha: %+v", revived)
 	}
 }
