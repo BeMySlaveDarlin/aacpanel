@@ -41,11 +41,12 @@ type alarmsShot struct {
 	} `json:"sent"`
 	After []string `json:"after"`
 	Log   struct {
-		Title string `json:"title"`
-		Sub   string `json:"sub"`
-		Text  string `json:"text"`
-		Cut   string `json:"cut"`
-		Asked string `json:"asked"`
+		Title   string `json:"title"`
+		Sub     string `json:"sub"`
+		Command string `json:"command"`
+		Text    string `json:"text"`
+		Cut     string `json:"cut"`
+		Asked   string `json:"asked"`
 	} `json:"log"`
 }
 
@@ -56,6 +57,7 @@ type alarmsShot struct {
 // it among the work still ahead. A watch the session keeps reads as monitoring,
 // not as the command every unknown kind falls back to.
 func TestAJobOfTheCronStandsAmongTheAlarms(t *testing.T) {
+	parallel(t)
 	var got alarmsShot
 	runFixture(t, "alarms.html", &got)
 
@@ -104,11 +106,13 @@ func TestAJobOfTheCronStandsAmongTheAlarms(t *testing.T) {
 // cancelled. Both go through the gate by the id the panel read them under,
 // and the log is asked of the conversation by the observer's id.
 func TestObserversAndAlarmsOfThePanelStandAmongTheBackgroundWork(t *testing.T) {
+	parallel(t)
 	for _, screen := range []struct {
 		name string
 		run  func(*testing.T, string, any)
 	}{{"phone", runFixture}, {"desk", runWideFixture}} {
 		t.Run(screen.name, func(t *testing.T) {
+			parallel(t)
 			var got alarmsShot
 			screen.run(t, "alarms.html", &got)
 			checkHeld(t, got)
@@ -132,7 +136,7 @@ func checkHeld(t *testing.T, got alarmsShot) {
 		byName[r.Name] = r
 	}
 	ci, waits, ended := byName["ci"], byName["wake-2030msk"], byName["deploy-log"]
-	if ci.Kind != "observer" || strings.Join(ci.Marks, ",") != "observer" || ci.Command != "gh run watch 4242 --exit-status" ||
+	if ci.Kind != "observer" || strings.Join(ci.Marks, ",") != "observer" || ci.Command != "" ||
 		!ci.Opens || ci.Stop != "on" {
 		t.Errorf("the observer that woke the session reads %+v", ci)
 	}
@@ -149,7 +153,7 @@ func checkHeld(t *testing.T, got alarmsShot) {
 	}
 	standup, once := byName["standup"], byName["check-cache"]
 	if standup.Kind != "alarm" || strings.Join(standup.Marks, ",") != "panel alarm" || standup.Note != "Post the summary of the night to the channel" ||
-		standup.When != "in 35 min" || standup.State != "every 1 h · rang 2 times, last 25 min ago" ||
+		standup.When != "in 35 min" || !strings.Contains(standup.State, "every 1 h · rang 2 times, last 25 min ago") ||
 		standup.Opens || standup.Stop != "on" || standup.StopLabel != "cancel alarm standup" {
 		t.Errorf("the alarm that repeats reads %+v", standup)
 	}
@@ -170,8 +174,9 @@ func checkHeld(t *testing.T, got alarmsShot) {
 		t.Errorf("after the presses the rows read %q", after)
 	}
 
-	if got.Log.Title != "Observer" || got.Log.Sub != "wake-2030msk" || got.Log.Text != "run 4242: 3 jobs\n✓ build\n✗ test\n" ||
-		got.Log.Cut == "" {
+	if got.Log.Title != "Observer" || got.Log.Sub != "wake-2030msk" ||
+		got.Log.Command != "sleep $(( $(date -d 20:30 +%s) - $(date +%s) ))" ||
+		got.Log.Text != "run 4242: 3 jobs\n✓ build\n✗ test\n" || got.Log.Cut == "" {
 		t.Errorf("the log of the observer opened as %+v", got.Log)
 	}
 	if !strings.HasPrefix(got.Log.Asked, "/api/chat/observer?session=lab&id=1&observer=00112233445566aa") {

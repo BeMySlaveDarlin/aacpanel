@@ -158,6 +158,19 @@
     line-height: 1.5;
 }
 .callpre.code { font-family: var(--code); }
+.lookcmd {
+    margin: 0 0 .5rem;
+    padding: .45rem .65rem;
+    border: var(--hair) solid var(--line);
+    border-radius: var(--r-card);
+    background: var(--glass);
+    color: var(--ink-dim);
+    font-family: var(--code);
+    font-size: var(--t-xs);
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
 
 .cdcm { color: var(--ink-dim); font-style: italic; }
 .cdstr { color: var(--ok); }
