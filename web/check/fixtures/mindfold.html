@@ -260,6 +260,28 @@ window.done = (async () => {
     await until(() => !bar(), "find bar close");
     await quiet();
 
+    // Collapse open chain 2 back so it displays its live count, then close it
+    // with an answer row and open a new chain after the answer.
+    buttons()[1].click();
+    await until(() => text(buttons()[1]) === "Show more (2)", "collapse open chain 2");
+    await quiet();
+
+    emit("chat", { items: [{ role: "ai", pos: 13, at: at(26), text: "Third answer closes chain two." }], total: 13 });
+    await until(() => row(13) && text(buttons()[1]) === "Show more", "chain 2 drops counter after answer");
+    await quiet();
+    out.afterClose = readState();
+
+    emit("chat", {
+        items: [
+            { role: "mind", pos: 14, at: at(27), text: "Chain three first" },
+            { role: "mind", pos: 15, at: at(28), text: "Chain three second" },
+        ],
+        total: 15,
+    });
+    await until(() => buttons().length === 3 && text(buttons()[2]) === "Show more (1)" && row(15), "chain 3 open with counter");
+    await quiet();
+    out.afterChainThree = readState();
+
     return out;
 })();
 </script>

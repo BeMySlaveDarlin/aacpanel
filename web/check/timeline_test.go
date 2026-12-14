@@ -142,6 +142,7 @@ func TestBookMarksMindChainsWithFirstBlockKeyAndRestCount(t *testing.T) {
 			Head      *bool  `json:"head"`
 			MindChain string `json:"mindChain"`
 			MindMore  int    `json:"mindMore"`
+			MindOpen  bool   `json:"mindOpen"`
 		} `json:"prose"`
 		Marks []struct {
 			At int `json:"at"`
@@ -156,19 +157,21 @@ func TestBookMarksMindChainsWithFirstBlockKeyAndRestCount(t *testing.T) {
 	if len(out.Marks) != 2 || out.Marks[0].At != 2 || out.Marks[1].At != 3 {
 		t.Fatalf("marks = %+v, want indices [2, 3]", out.Marks)
 	}
-	checkMind := func(idx int, wantHead bool, wantChain string, wantMore int) {
+	checkMind := func(idx int, wantHead bool, wantChain string, wantMore int, wantOpen bool) {
 		t.Helper()
 		p := out.Prose[idx]
-		if p.Role != "mind" || p.Head == nil || *p.Head != wantHead || p.MindChain != wantChain || p.MindMore != wantMore {
-			t.Errorf("prose[%d] = %+v, want head=%v chain=%q more=%d", idx, p, wantHead, wantChain, wantMore)
+		if p.Role != "mind" || p.Head == nil || *p.Head != wantHead ||
+			p.MindChain != wantChain || p.MindMore != wantMore || p.MindOpen != wantOpen {
+			t.Errorf("prose[%d] = %+v, want head=%v chain=%q more=%d open=%v",
+				idx, p, wantHead, wantChain, wantMore, wantOpen)
 		}
 	}
-	checkMind(1, true, "3:0", 2)
-	checkMind(2, false, "3:0", 0)
-	checkMind(3, false, "3:0", 0)
-	checkMind(5, true, "9:0", 0)
-	checkMind(7, true, "11:1", 1)
-	checkMind(8, false, "11:1", 0)
+	checkMind(1, true, "3:0", 2, false)
+	checkMind(2, false, "3:0", 0, false)
+	checkMind(3, false, "3:0", 0, false)
+	checkMind(5, true, "9:0", 0, false)
+	checkMind(7, true, "11:1", 1, true)
+	checkMind(8, false, "11:1", 0, false)
 }
 
 // Every work stands on the strip as a stack of badges, a badge for each kind

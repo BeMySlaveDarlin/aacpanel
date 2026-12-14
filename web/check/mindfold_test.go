@@ -39,14 +39,16 @@ type mindFoldState struct {
 }
 
 type mindFoldOut struct {
-	Wide         bool          `json:"wide"`
-	Initial      mindFoldState `json:"initial"`
-	SheetCall    string        `json:"sheetCall"`
-	ExpandedOne  mindFoldState `json:"expandedOne"`
-	AfterLive    mindFoldState `json:"afterLive"`
-	ExpandedTwo  mindFoldState `json:"expandedTwo"`
-	CollapsedOne mindFoldState `json:"collapsedOne"`
-	SearchHit    struct {
+	Wide            bool          `json:"wide"`
+	Initial         mindFoldState `json:"initial"`
+	SheetCall       string        `json:"sheetCall"`
+	ExpandedOne     mindFoldState `json:"expandedOne"`
+	AfterLive       mindFoldState `json:"afterLive"`
+	ExpandedTwo     mindFoldState `json:"expandedTwo"`
+	CollapsedOne    mindFoldState `json:"collapsedOne"`
+	AfterClose      mindFoldState `json:"afterClose"`
+	AfterChainThree mindFoldState `json:"afterChainThree"`
+	SearchHit       struct {
 		Count string `json:"count"`
 		Now   []int  `json:"now"`
 	} `json:"searchHit"`
@@ -89,7 +91,7 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 				}
 			}
 			wantBtns := []mindFoldBtn{
-				{Text: "Show more (2)", Expanded: "false", Pos: 2},
+				{Text: "Show more", Expanded: "false", Pos: 2},
 				{Text: "Show more (1)", Expanded: "false", Pos: 10},
 			}
 			if !slices.Equal(init.Buttons, wantBtns) {
@@ -179,7 +181,7 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 
 			col1 := got.CollapsedOne
 			wantBtnsCol1 := []mindFoldBtn{
-				{Text: "Show more (2)", Expanded: "false", Pos: 2},
+				{Text: "Show more", Expanded: "false", Pos: 2},
 				{Text: "Show less", Expanded: "true", Pos: 10},
 			}
 			if !slices.Equal(col1.Buttons, wantBtnsCol1) {
@@ -205,6 +207,41 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 			}
 			if got.PaintMindThrew {
 				t.Error("paint() threw on synthetic mind match")
+			}
+
+			// 6. An open chain drops its count once another prose row closes it, and a new trailing chain gets its own count.
+			closed := got.AfterClose
+			wantBtnsClosed := []mindFoldBtn{
+				{Text: "Show more", Expanded: "false", Pos: 2},
+				{Text: "Show more", Expanded: "false", Pos: 10},
+			}
+			if !slices.Equal(closed.Buttons, wantBtnsClosed) {
+				t.Fatalf("after closing chain 2 buttons = %+v, want %+v", closed.Buttons, wantBtnsClosed)
+			}
+			if !strings.Contains(closed.ColText, "Third answer closes chain two.") ||
+				strings.Contains(closed.ColText, "Chain two second") ||
+				strings.Contains(closed.ColText, "Chain two third live") {
+				t.Errorf("after closing chain 2 col = %q", closed.ColText)
+			}
+			if len(closed.Folded) != 4 || closed.Folded[2].Pos != 11 || closed.Folded[3].Pos != 12 ||
+				closed.Folded[2].Height != 0 || closed.Folded[3].Height != 0 {
+				t.Errorf("folded after closing chain 2 = %+v, want zero-height [4 6 11 12]", closed.Folded)
+			}
+
+			c3 := got.AfterChainThree
+			wantBtnsThree := []mindFoldBtn{
+				{Text: "Show more", Expanded: "false", Pos: 2},
+				{Text: "Show more", Expanded: "false", Pos: 10},
+				{Text: "Show more (1)", Expanded: "false", Pos: 14},
+			}
+			if !slices.Equal(c3.Buttons, wantBtnsThree) {
+				t.Fatalf("after chain 3 buttons = %+v, want %+v", c3.Buttons, wantBtnsThree)
+			}
+			if !strings.Contains(c3.ColText, "Chain three first") || strings.Contains(c3.ColText, "Chain three second") {
+				t.Errorf("after chain 3 col = %q", c3.ColText)
+			}
+			if len(c3.Folded) != 5 || c3.Folded[4].Pos != 15 || c3.Folded[4].Height != 0 {
+				t.Errorf("folded after chain 3 = %+v, want pos 15 at zero height", c3.Folded)
 			}
 		})
 	}

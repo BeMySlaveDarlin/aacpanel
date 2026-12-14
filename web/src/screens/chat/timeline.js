@@ -49,7 +49,8 @@ function mindKey(r, fallback) {
 // knows the index of the row it stands beside: the first row after its work,
 // or the end of the column when nothing has followed it yet. Tasks that ended
 // side by side become one row; consecutive thoughts form one chain keyed by
-// its first block so the follower rows can fold without shifting mark indices;
+// its first block so the follower rows can fold without shifting mark indices,
+// and only an open trailing chain keeps its count so activity stays visible;
 // a letter of a subagent is signed with the task the subagent ran.
 export function book(rows) {
     const names = new Map();
@@ -83,7 +84,7 @@ export function book(rows) {
                 mindHead.mindMore += 1;
                 prose.push({ ...r, head: false, mindChain: mindHead.mindChain });
             } else {
-                const entry = { ...r, head: true, mindChain: mindKey(r, prose.length), mindMore: 0 };
+                const entry = { ...r, head: true, mindChain: mindKey(r, prose.length), mindMore: 0, mindOpen: false };
                 mindHead = entry;
                 prose.push(entry);
             }
@@ -105,6 +106,7 @@ export function book(rows) {
         push(r);
     }
     if (pending.length) marks.push({ at: prose.length, rows: pending, end: true });
+    if (mindHead) mindHead.mindOpen = true;
     return { prose, marks };
 }
 
@@ -548,7 +550,7 @@ export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen, scope
                                 <button class="mmindmore" type="button"
                                         aria-expanded=${open ? "true" : "false"}
                                         onClick=${() => toggleMind(item.mindChain)}>
-                                    ${open ? "Show less" : `Show more (${item.mindMore})`}
+                                    ${open ? "Show less" : item.mindOpen ? `Show more (${item.mindMore})` : "Show more"}
                                 </button>
                             `}
                         </div>
