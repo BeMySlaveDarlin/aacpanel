@@ -12,6 +12,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/heavy"
 	"aacpanel/internal/host"
+	"aacpanel/internal/notify"
 	"aacpanel/internal/store"
 )
 
@@ -467,4 +468,150 @@ func TestArchivedCodexChildResumesUnderItsLiveParentPG(t *testing.T) {
 	if req := <-s.exec.got; req.Parent != "lead" {
 		t.Fatalf("codex resume lost its parent: %+v", req)
 	}
+}
+
+func TestRunRevivalMarksFinishPG(t *testing.T) {
+	finishedAt := func(t *testing.T, srv *Server, hostID int, boot string) *time.Time {
+		t.Helper()
+		pool, _ := srv.db.Pool()
+		var finished *time.Time
+		if err := pool.QueryRow(t.Context(), `SELECT revival_finished_at FROM session_boots WHERE host_id=$1 AND boot_id=$2`, hostID, boot).Scan(&finished); err != nil {
+			t.Fatalf("querying revival_finished_at for %s: %v", boot, err)
+		}
+		return finished
+	}
+
+	t.Run("finished without failures", func(t *testing.T) {
+		s := newReviveScene(t)
+		s.srv.push = notify.New(nil, "")
+		row1 := s.row(1)
+		s.remember([]store.LivingSession{row1})
+		s.snap = livingSnapshot{
+			BootID:   "boot-ok",
+			At:       time.Now().Unix(),
+			Sessions: []livingRow{{LiveSession: host.LiveSession{Name: row1.Session, SessionID: row1.Conversation, CWD: s.dir}}},
+		}
+		s.publish()
+		s.exec.resp = action.Response{
+			OK:       true,
+			Headroom: &action.Headroom{BootID: "boot-ok", High: 1000, Measure: heavy.Measure{Available: 1000}},
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		s.srv.runRevival(ctx, reviveConfig{Reserve: 1, Session: 1, SlicePercent: 90, PSI: 5, Wait: 35 * time.Millisecond, Alive: 35 * time.Millisecond, Poll: time.Millisecond})
+
+		hostID, err := s.srv.db.HostID(t.Context(), s.srv.hostName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if finishedAt(t, s.srv, hostID, "boot-ok") == nil {
+			t.Fatal("revival_finished_at is NULL after completed recovery")
+		}
+	})
+
+	t.Run("finished with failures", func(t *testing.T) {
+		s := newReviveScene(t)
+		s.srv.push = notify.New(nil, "")
+		row1, row2 := s.row(1), s.row(2)
+		s.remember([]store.LivingSession{row1, row2})
+		s.snap = livingSnapshot{
+			BootID:   "boot-fail",
+			At:       time.Now().Unix(),
+			Sessions: []livingRow{{LiveSession: host.LiveSession{Name: row1.Session, SessionID: row1.Conversation, CWD: s.dir}}},
+		}
+		s.publish()
+		s.exec.resp = action.Response{
+			OK:       true,
+			Headroom: &action.Headroom{BootID: "boot-fail", High: 1000, Measure: heavy.Measure{Available: 1000}},
+		}
+		s.exec.failures = map[action.Kind]string{action.SessionResume: "resume refused"}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		s.srv.runRevival(ctx, reviveConfig{Reserve: 1, Session: 1, SlicePercent: 90, PSI: 5, Wait: 35 * time.Millisecond, Alive: 35 * time.Millisecond, Poll: time.Millisecond})
+
+		hostID, err := s.srv.db.HostID(t.Context(), s.srv.hostName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if finishedAt(t, s.srv, hostID, "boot-fail") == nil {
+			t.Fatal("revival_finished_at is NULL after recovery with failures")
+		}
+		if err := s.srv.db.KeepLiving(t.Context(), hostID, "boot-after-fail", time.Now().Add(time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		_, rows, claimed, err := s.srv.db.ClaimRevival(t.Context(), hostID, "boot-after-fail")
+		if err != nil || !claimed || len(rows) != 1 || rows[0].Conversation != row1.Conversation {
+			t.Fatalf("finished boot with failures carried over row2: %+v claimed=%v err=%v", rows, claimed, err)
+		}
+	})
+
+	t.Run("interrupted by context cancellation", func(t *testing.T) {
+		s := newReviveScene(t)
+		s.srv.push = notify.New(nil, "")
+		row1, row2 := s.row(1), s.row(2)
+		s.remember([]store.LivingSession{row1, row2})
+		s.snap = livingSnapshot{BootID: "boot-cut", At: time.Now().Unix(), Sessions: []livingRow{}}
+		s.publish()
+		s.exec.resp = action.Response{
+			OK:       true,
+			Headroom: &action.Headroom{BootID: "boot-cut", High: 1000, Measure: heavy.Measure{Available: 1000, MemoryFull: 20}},
+		}
+
+		runCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			s.srv.runRevival(runCtx, reviveConfig{Reserve: 1, Session: 1, SlicePercent: 90, PSI: 5, Wait: time.Minute, Alive: time.Minute, Poll: time.Millisecond})
+			close(done)
+		}()
+
+		timeout := time.NewTimer(5 * time.Second)
+		defer timeout.Stop()
+		seenHeadroom := 0
+		for seenHeadroom < 2 {
+			select {
+			case req := <-s.exec.got:
+				if req.Ask == action.AskHeadroom {
+					seenHeadroom++
+				}
+			case <-timeout.C:
+				t.Fatal("timed out waiting for recovery capacity probe")
+			}
+		}
+		cancel()
+		for {
+			select {
+			case <-done:
+				goto stopped
+			case <-s.exec.got:
+			case <-timeout.C:
+				t.Fatal("runRevival did not stop after cancellation")
+			}
+		}
+	stopped:
+
+		hostID, err := s.srv.db.HostID(t.Context(), s.srv.hostName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool, _ := s.srv.db.Pool()
+		var claimed bool
+		var finished *time.Time
+		if err := pool.QueryRow(t.Context(), `SELECT claimed, revival_finished_at FROM session_boots WHERE host_id=$1 AND boot_id='boot-cut'`, hostID).Scan(&claimed, &finished); err != nil {
+			t.Fatal(err)
+		}
+		if !claimed || finished != nil {
+			t.Fatalf("boot-cut state = (claimed=%v, finished=%v), want (true, nil)", claimed, finished)
+		}
+		if _, _, again, err := s.srv.db.ClaimRevival(t.Context(), hostID, "boot-cut"); err != nil || again {
+			t.Fatalf("second claim on boot-cut = (%v, %v), want (false, nil)", again, err)
+		}
+		if err := s.srv.db.KeepLiving(t.Context(), hostID, "boot-next", time.Now().Add(time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		_, rows, nextClaimed, err := s.srv.db.ClaimRevival(t.Context(), hostID, "boot-next")
+		if err != nil || !nextClaimed || len(rows) != 2 {
+			t.Fatalf("boot-next after interrupted boot-cut: %+v claimed=%v err=%v", rows, nextClaimed, err)
+		}
+	})
 }

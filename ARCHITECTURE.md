@@ -3001,19 +3001,31 @@ can substitute files, and a stack restart must never look like a host reboot.
 The service keeps each complete census in `session_living`, separately for
 each host boot: the conversation, its name, project and contour, directory,
 transport, agent, parent conversation, outside flag, pause alarm and last-seen
-time. A census marks absent conversations no longer live. Only the last live
-set of the immediately preceding boot is considered, so a deliberate close
+time. A census marks absent conversations no longer live, so a deliberate close
 or restart does not come back. Failed, partial and stale censuses replace
 nothing. The metric archive is not used to infer this set.
 
-Recovery claims the new boot in `session_boots` before any action. The first
-known boot only establishes the census. A restart of the service in the same
-boot does not repeat recovery, including after a partially completed attempt;
-conversations left behind remain available for a manual resume. Sessions
-outside the panel, places with Revive after reboot off, and conversations
-already live are excluded; sessions another opened come back with the rest,
-after their parent. A reused session name cannot stand in for its previous
-conversation.
+Recovery claims the new boot in `session_boots` and records its revival list
+in `session_revivals` in the same transaction, before any action. The first
+known boot only establishes the census. Claiming a subsequent boot walks back
+from the immediately preceding boot through any unclaimed boots (boots that
+wrote a census before going down without reaching recovery) to the closest
+claimed boot, or the start of history. Across those walked boots, the latest
+census row for each conversation decides its fate: a live row enters the
+revival list from that boot, while a closed row excludes it. If that closest
+claimed boot did not finish recovery, conversations from its saved revival list
+with no census row in any of the walked boots also carry over. Because each
+boot saves its own revival list at claim time, a chain of interrupted boots
+carries unraised conversations forward while never walking past the closest
+claimed boot. Once recovery finishes its pass — whether every conversation came
+back or some failed — the service marks the boot finished in `session_boots`,
+clearing carryover so failed conversations remain for a manual resume. A
+restart of the service in the same boot does not repeat recovery and leaves the
+boot unfinished, so unraised conversations stay available for manual resume and
+carry over to the next boot. Sessions outside the panel, places with Revive
+after reboot off, and conversations already live are excluded; sessions another
+opened come back with the rest, after their parent. A reused session name cannot
+stand in for its previous conversation.
 
 Each conversation goes through `session.resume` and the ordinary action
 journal. Claude's comes back without an opening message from the map or a

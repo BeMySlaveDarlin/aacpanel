@@ -137,6 +137,12 @@ func (s *Server) runRevival(ctx context.Context, c reviveConfig) {
 		s.pauseMu.Lock()
 		total, raised, failed := r.recover(ctx, rows)
 		s.pauseMu.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		if err := s.db.FinishRevival(ctx, hostID, snap.BootID); err != nil {
+			log.Printf("reboot recovery finish: %v", err)
+		}
 		message := notify.RevivalMessage(snap.BootID, total, raised, failed)
 		log.Printf("reboot recovery: %s", message.Body)
 		if s.pushPrefs(ctx).Allows(message) {
