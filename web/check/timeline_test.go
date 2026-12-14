@@ -108,6 +108,72 @@ func TestTheFeedSplitsIntoTheColumnAndTheTimeline(t *testing.T) {
 	}
 }
 
+// A chain of consecutive thoughts carries the key of its first block and the
+// count of follower blocks to fold under it; tool calls between thoughts keep
+// the chain intact, while any other row in the column starts a new chain.
+func TestBookMarksMindChainsWithFirstBlockKeyAndRestCount(t *testing.T) {
+	run := func(pos int) map[string]any {
+		return map[string]any{"role": "toolrow", "run": pos, "pos": pos, "groups": []any{
+			map[string]any{"role": "tools", "kind": "bash", "run": pos, "pos": pos,
+				"calls": []any{map[string]any{"name": "Bash", "arg": "ls", "pos": pos, "index": 0}}}}}
+	}
+	rows := []any{
+		map[string]any{"role": "me", "text": "go", "pos": 1},
+		map[string]any{"role": "mind", "text": "one", "pos": 3},
+		run(4),
+		map[string]any{"role": "mind", "text": "two", "pos": 5},
+		run(6),
+		map[string]any{"role": "mind", "text": "three", "pos": 7},
+		map[string]any{"role": "ai", "text": "answer", "pos": 8},
+		map[string]any{"role": "mind", "text": "lone", "pos": 9},
+		map[string]any{"role": "me", "text": "next", "pos": 10},
+		map[string]any{"role": "mind", "text": "alpha", "pos": 11, "nth": 1},
+		map[string]any{"role": "mind", "text": "beta", "pos": 12},
+	}
+	got := runModuleJS(t, "src/screens/chat/timeline.js", "book", [][]any{{rows}})
+	raw, err := json.Marshal(got[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Prose []struct {
+			Role      string `json:"role"`
+			Pos       int    `json:"pos"`
+			Head      *bool  `json:"head"`
+			MindChain string `json:"mindChain"`
+			MindMore  int    `json:"mindMore"`
+			MindOpen  bool   `json:"mindOpen"`
+		} `json:"prose"`
+		Marks []struct {
+			At int `json:"at"`
+		} `json:"marks"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Prose) != 9 {
+		t.Fatalf("prose len = %d, want 9: %+v", len(out.Prose), out.Prose)
+	}
+	if len(out.Marks) != 2 || out.Marks[0].At != 2 || out.Marks[1].At != 3 {
+		t.Fatalf("marks = %+v, want indices [2, 3]", out.Marks)
+	}
+	checkMind := func(idx int, wantHead bool, wantChain string, wantMore int, wantOpen bool) {
+		t.Helper()
+		p := out.Prose[idx]
+		if p.Role != "mind" || p.Head == nil || *p.Head != wantHead ||
+			p.MindChain != wantChain || p.MindMore != wantMore || p.MindOpen != wantOpen {
+			t.Errorf("prose[%d] = %+v, want head=%v chain=%q more=%d open=%v",
+				idx, p, wantHead, wantChain, wantMore, wantOpen)
+		}
+	}
+	checkMind(1, true, "3:0", 2, false)
+	checkMind(2, false, "3:0", 0, false)
+	checkMind(3, false, "3:0", 0, false)
+	checkMind(5, true, "9:0", 0, false)
+	checkMind(7, true, "11:1", 1, true)
+	checkMind(8, false, "11:1", 0, false)
+}
+
 // Every work stands on the strip as a stack of badges, a badge for each kind
 // of what it did — its thinking, its calls kind by kind in the order of the
 // labels, the end of its turns — at the row it led to, and a stack is as tall

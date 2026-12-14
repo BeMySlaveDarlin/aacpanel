@@ -119,6 +119,7 @@ export function SubChat({ session, id, parent = "", agent, live, onBack }) {
                 <${FeedGrid}
                     rows=${rows(feed)}
                     wide=${wide}
+                    scope=${`${session}\0${id || ""}`}
                     onOpen=${(g, badge) => setCalls(callsOf(g, feed, runCalls, turnCalls, badge))}
                     row=${(item, n) => html`<${FeedRow}
                         key=${`${item.pos}-${n}`}

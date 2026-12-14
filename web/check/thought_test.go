@@ -181,7 +181,9 @@ func checkClaudeThoughtColumn(t *testing.T, where string, col thoughtCol, opened
 // onto the timeline — while silent thinking blocks without text stay on the
 // timeline badge.
 func TestAThoughtCarriesOneWordOverItsRunAndNoIcon(t *testing.T) {
+	parallel(t)
 	t.Run("phone", func(t *testing.T) {
+		parallel(t)
 		var got struct {
 			Wide       bool       `json:"wide"`
 			ClaudeCol  thoughtCol `json:"claudeCol"`
@@ -223,6 +225,7 @@ func TestAThoughtCarriesOneWordOverItsRunAndNoIcon(t *testing.T) {
 	})
 
 	t.Run("desktop", func(t *testing.T) {
+		parallel(t)
 		var got struct {
 			Wide       bool       `json:"wide"`
 			ClaudeCol  thoughtCol `json:"claudeCol"`
