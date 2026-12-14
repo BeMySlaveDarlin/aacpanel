@@ -63,6 +63,7 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("GET /api/stream", g.stream(s.apiStream))
 	mux.Handle("GET /api/logs", g.stream(s.apiLogs))
 	mux.Handle("GET /api/host", g.page(s.apiHost))
+	mux.Handle("GET /api/shutdown", g.page(s.apiShutdown))
 	mux.Handle("GET /api/procs", g.page(s.apiProcs))
 	mux.Handle("GET /api/history", g.page(s.apiHistory))
 	mux.Handle("GET /api/history/top", g.page(s.apiHistoryTop))

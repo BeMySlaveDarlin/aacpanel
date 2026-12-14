@@ -4,6 +4,7 @@ import "strings"
 
 const (
 	PanelContextRestart = "context restart"
+	PanelHostShutdown   = "host shutdown"
 	PanelRebootRecovery = "reboot recovery"
 	PanelSessionStart   = "session start"
 	PanelSessionRestart = "session restart"

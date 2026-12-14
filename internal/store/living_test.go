@@ -711,3 +711,43 @@ func TestLivingCensusActivityStepWorkAndShutdownSavedPG(t *testing.T) {
 		t.Fatalf("LivingConversation(busy-conv) = %+v, err=%v", got, err)
 	}
 }
+
+func TestMarkShutdownSavedPersistsAcrossSameTimestampPG(t *testing.T) {
+	s := requestStore(t)
+	host, err := s.HostID(t.Context(), t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	rows := []LivingSession{
+		{Conversation: "conv-a", Session: "alpha", CWD: "/srv/lab", Agent: "claude", Busy: true},
+		{Conversation: "conv-b", Session: "beta", CWD: "/srv/lab", Agent: "agy", Busy: true},
+	}
+	if err := s.KeepLiving(t.Context(), host, "boot-a", at, rows); err != nil {
+		t.Fatal(err)
+	}
+	// A duplicate KeepLiving tick with the same snapshot_at is ignored without wiping marks.
+	if err := s.MarkShutdownSaved(t.Context(), host, "boot-a", map[string]bool{"conv-a": true, "conv-b": false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepLiving(t.Context(), host, "boot-a", at, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepLiving(t.Context(), host, "boot-b", at.Add(time.Second), nil); err != nil {
+		t.Fatal(err)
+	}
+	_, revived, claimed, err := s.ClaimRevival(t.Context(), host, "boot-b")
+	if err != nil || !claimed || len(revived) != 2 {
+		t.Fatalf("ClaimRevival = %+v, claimed=%v, err=%v", revived, claimed, err)
+	}
+	byID := map[string]LivingSession{}
+	for _, r := range revived {
+		byID[r.Conversation] = r
+	}
+	if a := byID["conv-a"]; a.ShutdownSaved == nil || !*a.ShutdownSaved {
+		t.Fatalf("conv-a ShutdownSaved = %v, want true", a.ShutdownSaved)
+	}
+	if b := byID["conv-b"]; b.ShutdownSaved == nil || *b.ShutdownSaved {
+		t.Fatalf("conv-b ShutdownSaved = %v, want false", b.ShutdownSaved)
+	}
+}

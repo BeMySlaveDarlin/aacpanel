@@ -8,6 +8,7 @@ import { level, uptime } from "../format.js";
 import { useProbes } from "../alerts.js";
 import { Certificate } from "./certificate.js";
 import { Programs } from "./programs.js";
+import { HostShutdown } from "./shutdown.js";
 import { PanelRelease } from "./release.js";
 import { Resources } from "./resources.js";
 import { HeavyRuns } from "./heavy.js";
@@ -63,6 +64,7 @@ export function Machine({ snapshot, error, ageSec, history = [], faults = [], ex
                 history=${history} faults=${faults} />
 
             <${Programs} programs=${snapshot && snapshot.programs} exec=${exec} onDone=${onDone} />
+            <${HostShutdown} shutdown=${snapshot && snapshot.shutdown} sessions=${snapshot && snapshot.sessions} exec=${exec} onDone=${onDone} />
             <${HeavyRuns} queue=${snapshot?.heavy} error=${snapshot?.heavyError} />
             <${PanelRelease} panel=${snapshot && snapshot.panel} />
             <${Certificate} certificate=${snapshot && snapshot.lanCertificate} />

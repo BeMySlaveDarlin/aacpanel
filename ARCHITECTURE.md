@@ -3111,6 +3111,26 @@ commands, agents or terminals. Quiet conversations and conversations marked `wai
 on an ask or permission receive no message. Launchers pass `<panel-message>`
 envelopes through verbatim without double-wrapping or keeping them in `Launched`.
 
+### Planned host shutdown (`host.shutdown`)
+
+Before a planned host shutdown, either a tap on **Shut down all** in the Machine
+view or a host script calling `POST /api/actions` with `{"kind":"host.shutdown","target":"host","params":{"minutes":N,"wait":true}}`
+(where `minutes` defaults to 5) notifies every active non-sleeping panel session
+mid-turn with a `<panel-message from="host shutdown">` instruction to save notes,
+stop background work, and call `session_ready`. `GET /api/shutdown` and the
+`shutdown` field on `/api/host` report live progress, and `{"cancel":true}` stops
+waiting cleanly.
+
+Calls to `session_ready` for tracked conversations record readiness in memory
+for the active shutdown (even when arriving after the deadline before poweroff)
+and complete early when every target finishes. One minute before the deadline
+(or halfway through a 1-minute countdown), any session still unready receives
+`session.stop` followed by a final urgent `<panel-message from="host shutdown">`
+warning in a new turn. When all targets finish or the deadline expires, the
+service records the final census (`keepLiving`), stamps `shutdown_saved` (`true`
+or `false`) per conversation in `session_living`, preserves those marks across
+subsequent periodic ticks on the same boot, and returns a summary (`allReady`,
+`ready`, `unfinished`, `detail`).
 
 One push reports the revived count and the conversations left behind after
 recovery finishes. Its `reboot` kind follows `push_prefs` and can be disabled

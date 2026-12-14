@@ -82,6 +82,45 @@ func (s *Store) KeepLiving(ctx context.Context, host int, boot string, at time.T
 	return tx.Commit(ctx)
 }
 
+// MarkShutdownSaved records which conversations of a boot saved before a
+// planned host shutdown so recovery can report saved vs interrupted accurately.
+func (s *Store) MarkShutdownSaved(ctx context.Context, host int, boot string, saved map[string]bool) error {
+	if len(saved) == 0 {
+		return nil
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return err
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(ctx, `SELECT id FROM hosts WHERE id=$1 FOR UPDATE`, host); err != nil {
+		return err
+	}
+	if boot == "" {
+		err = tx.QueryRow(ctx, `SELECT boot_id FROM session_boots WHERE host_id=$1 ORDER BY id DESC LIMIT 1`, host).Scan(&boot)
+		if err == pgx.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for conversation, isSaved := range saved {
+		if conversation == "" {
+			continue
+		}
+		if _, err = tx.Exec(ctx, `UPDATE session_living SET shutdown_saved=$4 WHERE host_id=$1 AND boot_id=$2 AND conversation=$3`,
+			host, boot, conversation, isSaved); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
 const livingColumns = `conversation,session,project_id,project,contour,config_dir,cwd,transport,agent,
 	parent,parent_conversation,outside,pause,busy,waiting,active_step,work,shutdown_saved,boot_id,seen_at`
 

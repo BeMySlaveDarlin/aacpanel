@@ -186,18 +186,19 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 		}
 		waiting := row.Status == "waiting" || hasJSONValue(row.Ask) || hasJSONValue(row.Permission)
 		item := store.LivingSession{
-			Conversation: row.SessionID,
-			Session:      row.Name,
-			CWD:          row.CWD,
-			Contour:      row.Profile,
-			ConfigDir:    ranOn,
-			Transport:    row.Transport,
-			Agent:        agent,
-			Outside:      row.Outside,
-			Busy:         !waiting && row.Status == "busy" && !row.TurnOver,
-			Waiting:      waiting,
-			ActiveStep:   activeChecklistStep(row.Checklist),
-			Work:         livingWorkNames(row.Work, row.Processes),
+			Conversation:  row.SessionID,
+			Session:       row.Name,
+			CWD:           row.CWD,
+			Contour:       row.Profile,
+			ConfigDir:     ranOn,
+			Transport:     row.Transport,
+			Agent:         agent,
+			Outside:       row.Outside,
+			Busy:          !waiting && row.Status == "busy" && !row.TurnOver,
+			Waiting:       waiting,
+			ActiveStep:    activeChecklistStep(row.Checklist),
+			Work:          livingWorkNames(row.Work, row.Processes),
+			ShutdownSaved: s.shutdownSavedFor(snap.BootID, row.SessionID),
 		}
 		if row.Parent != nil {
 			item.Parent = row.Parent.Session

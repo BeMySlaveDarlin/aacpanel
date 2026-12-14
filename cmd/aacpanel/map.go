@@ -113,6 +113,11 @@ func (s *Server) hostSnapshot(ctx context.Context) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if snap := s.shutdownSnapshot(); snap != nil {
+		if payload, err = spliceField(payload, "shutdown", snap); err != nil {
+			return nil, err
+		}
+	}
 	if payload, err = spliceField(payload, "panel", s.panelRelease()); err != nil {
 		return nil, err
 	}
