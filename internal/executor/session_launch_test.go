@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/launcher"
 )
 
@@ -151,5 +152,22 @@ func TestLaunchJournalShortensALongIntent(t *testing.T) {
 	}
 	if !strings.Contains(detail, "first line second") {
 		t.Errorf("no beginning of the intent is left in the action log: %q", detail)
+	}
+}
+
+// The knobs agy reads from its environment reach a launched session, and the
+// rest of the executor's environment stays behind.
+func TestLaunchHandsAgyKnobsToTheSession(t *testing.T) {
+	args := launchArgs([]string{
+		"AGY_CLI_AUTO_COMPACT_OVERRIDE=95%",
+		"GITHUB_TOKEN=secret",
+		"PATH=/usr/bin",
+	}, "/opt/bin/aacpanel-exec", launchFlag, "", hostcfg.Ceilings{}, "")
+	joined := strings.Join(args, "\n")
+	if !strings.Contains(joined, "--setenv=AGY_CLI_AUTO_COMPACT_OVERRIDE=95%") {
+		t.Errorf("the agy knob does not reach the session:\n%s", joined)
+	}
+	if strings.Contains(joined, "GITHUB_TOKEN") {
+		t.Errorf("a variable outside the list reaches the session:\n%s", joined)
 	}
 }

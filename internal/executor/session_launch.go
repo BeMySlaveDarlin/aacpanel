@@ -199,7 +199,11 @@ func passEnv(name string) bool {
 	case "LANG", "LANGUAGE":
 		return true
 	}
-	return strings.HasPrefix(name, "AACP_") || strings.HasPrefix(name, "LC_")
+	// AGY_CLI_ are the knobs agy reads from its environment, such as the
+	// threshold of its automatic compaction: the host sets them for every
+	// Gemini session, and the launcher hands them on as they are.
+	return strings.HasPrefix(name, "AACP_") || strings.HasPrefix(name, "LC_") ||
+		strings.HasPrefix(name, "AGY_CLI_")
 }
 
 func describeConsole(rep launcher.Report) string {
