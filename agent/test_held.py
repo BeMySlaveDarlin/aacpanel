@@ -455,9 +455,9 @@ class OnTheCard(Runtime):
     def test_a_permission_on_the_stream_names_the_tool_and_what_its_call_runs(self):
         self.transcript(("toolu_1", "Bash", {"command": "sleep 1000"}), ("toolu_2", "Bash", {"command": "tar -xf a.tgz -C /srv"}))
         self.hold(SID, 1, waiting=["Bash"], waitingUses=["toolu_2"])
-        self.assertEqual(self.card()["permission"], {"tool": "Bash", "head": "tar -xf a.tgz"})
+        self.assertEqual(self.card()["permission"], {"tool": "Bash", "head": "tar -xf a.tgz", "use": "toolu_2"})
         self.hold(SID, 1, waiting=["Bash"], waitingUses=["toolu_1"])
-        self.assertEqual(self.card()["permission"], {"tool": "Bash", "head": "sleep 1000"},
+        self.assertEqual(self.card()["permission"], {"tool": "Bash", "head": "sleep 1000", "use": "toolu_1"},
                          "the holder names the call; the newest of the tool is not always it")
 
     def test_a_holder_without_the_ids_names_the_newest_call_of_the_tool(self):
@@ -467,7 +467,7 @@ class OnTheCard(Runtime):
 
     def test_a_permission_whose_call_is_not_read_names_the_tool_alone(self):
         self.hold(SID, 1, waiting=["mcp__claude-in-chrome__navigate"], waitingUses=["toolu_9"])
-        self.assertEqual(self.card()["permission"], {"tool": "claude-in-chrome: navigate", "head": ""},
+        self.assertEqual(self.card()["permission"], {"tool": "claude-in-chrome: navigate", "head": "", "use": "toolu_9"},
                          "a session with no transcript read yet, or a call of its agent, still says the tool")
 
     def test_a_question_the_holder_waits_on_outlives_a_day_in_the_book(self):

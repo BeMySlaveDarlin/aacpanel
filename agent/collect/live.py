@@ -295,6 +295,7 @@ def permission_of(s, hold, state):
     without a result. The call is found in the transcript, so a session with
     none read yet names the tool alone.
     """
+    use = ""
     if hold:
         asked = held.permission_of(hold)
         if not asked:
@@ -308,7 +309,10 @@ def permission_of(s, hold, state):
         tool = call["tool"]
     else:
         return None
-    return {"tool": tool_label(tool), "head": call["head"] if call else ""}
+    out = {"tool": tool_label(tool), "head": call["head"] if call else ""}
+    if use:
+        out["use"] = use
+    return out
 
 
 def sessions():

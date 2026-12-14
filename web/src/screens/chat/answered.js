@@ -55,6 +55,7 @@ export function answered(live, use, now = Date.now(), askedAt = "", goesOn = fal
     return {
         at: now,
         use: use || "",
+        permitUse: permitUseOf(live),
         waitingFor: (live && live.waitingFor) || "",
         statusAt: stampOf(live),
         early: !live || live.status !== "waiting",
@@ -97,6 +98,7 @@ export function shown(live, now = Date.now()) {
     const waits = lagging(mark, live, now);
     if (!asked && !waits) return live;
     const out = { ...live, ask: asked ? undefined : live.ask };
+    if (waits) out.permission = undefined;
     if (waits || (asked && live.status === "waiting")) {
         out.status = "busy";
         out.waitingFor = "";
@@ -108,11 +110,23 @@ function fresh(mark, now) {
     return Boolean(mark) && now - mark.at < ANSWER_LAG_MS;
 }
 
+// permitUseOf reads the waiting permission's call id from a snapshot row, or "".
+export function permitUseOf(live) {
+    const value = live && live.permission && live.permission.use;
+    return typeof value === "string" ? value : "";
+}
+
 function sameWait(mark, live) {
     if (!live || live.status !== "waiting") return false;
     const stamp = stampOf(live);
     if (mark.early) return !mark.askedAt || !stamp || Math.abs(stamp - mark.askedAt) <= ASKED_SLACK_MS;
     if ((live.waitingFor || "") !== mark.waitingFor) return false;
+    // Snapshot rows from agy and codex carry no statusUpdatedAt, and two
+    // stream permissions can arrive back to back without a busy tick
+    // between them; when both sides carry a call id, it identifies the
+    // request directly. Sessions without ids fall back to the timestamp.
+    const liveUse = permitUseOf(live);
+    if (mark.permitUse && liveUse) return liveUse === mark.permitUse;
     return !mark.statusAt || !stamp || stamp === mark.statusAt;
 }
 

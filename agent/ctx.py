@@ -509,7 +509,10 @@ def codex_row(data, waits=None):
         # the rollout of codex is not read for it.
         asked = held.permission_of(data)
         if asked:
-            row["permission"] = {"tool": asked[0], "head": ""}
+            perm = {"tool": asked[0], "head": ""}
+            if asked[1]:
+                perm["use"] = asked[1]
+            row["permission"] = perm
     else:
         row["status"] = "busy" if data.get("busy") is True else "idle"
     row = _with_crew(row, path)
@@ -1281,7 +1284,10 @@ def agy_row(data, waits=None):
         row["waitingFor"] = wait
         asked = held.permission_of(data)
         if asked:
-            row["permission"] = {"tool": agy_chat.permission_label(asked[0]), "head": ""}
+            perm = {"tool": agy_chat.permission_label(asked[0]), "head": ""}
+            if asked[1]:
+                perm["use"] = asked[1]
+            row["permission"] = perm
     else:
         row["status"] = "busy" if data.get("busy") is True else "idle"
     born = started_at(pid) if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None

@@ -230,7 +230,7 @@ func TestPollWritesTheStateOfAThreadAndNothingOfTheConversation(t *testing.T) {
 		st.Effort != "low" || !st.Started.Equal(time.Unix(1791554348, 0)) || st.Protocol != stream.Protocol {
 		t.Errorf("the state file says %s", raw)
 	}
-	if !strings.Contains(string(raw), `"waiting":[]`) {
+	if !strings.Contains(string(raw), `"waiting":[]`) || !strings.Contains(string(raw), `"waitingUses":[]`) {
 		t.Errorf("a thread that waits on nothing has to say so with an empty list: %s", raw)
 	}
 	if strings.Contains(string(raw), "the first words") {
@@ -309,7 +309,8 @@ func TestAnApprovalReachesThePanelAndTakesTheDecisionAsItIs(t *testing.T) {
 	}
 	until(t, "the state to say what waits", func() bool {
 		st, _, _ := stateOf(t, threadA)
-		return st.Busy && slices.Equal(st.Waiting, []string{"Bash"})
+		return st.Busy && slices.Equal(st.Waiting, []string{"Bash"}) &&
+			slices.Equal(st.WaitingUses, []string{fmt.Sprintf("%d", id)})
 	})
 
 	r := l.Pending(threadA)[0]
@@ -337,7 +338,7 @@ func TestAnApprovalReachesThePanelAndTakesTheDecisionAsItIs(t *testing.T) {
 	until(t, "the link to leave the free thread", func() bool { return !srv.Subscribed(threadA) })
 	until(t, "the state to wait on nothing", func() bool {
 		st, _, _ := stateOf(t, threadA)
-		return !st.Busy && len(st.Waiting) == 0
+		return !st.Busy && len(st.Waiting) == 0 && len(st.WaitingUses) == 0
 	})
 }
 

@@ -331,6 +331,10 @@ class Rows(Runtime):
         self.assertEqual(row["permission"], {"tool": "Bash", "head": ""},
                          "the executor names the tool and keeps the command to itself")
 
+        self.follow(busy=True, waiting=["Bash"], waitingUses=["7"])
+        row = ctx.codex_sessions()[0]
+        self.assertEqual(row["permission"], {"tool": "Bash", "head": "", "use": "7"})
+
     def test_a_flag_of_the_thread_is_no_permission(self):
         for flags in (["waitingOnApproval"], ["AskUserQuestion"]):
             self.follow(busy=True, waiting=flags)
