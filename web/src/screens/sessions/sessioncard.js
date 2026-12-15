@@ -366,7 +366,7 @@ export function SessionCard({ s, limits, wait, exec, profile = null, profiles = 
 // a thread of codex keeps no share of its context, and says what it spent;
 // Resume at the right of its name. contour names the contour of
 // a card on a shelf of several.
-export function PastCard({ row, about = "", exec, known = "", contour = "", current = false, desk = false, onOpen, onMenu }) {
+export function PastCard({ row, about = "", exec, known = "", contour = "", projectName = "", depth = 0, from = "", current = false, desk = false, onOpen, onMenu }) {
     const run = useAction();
     const last = row.last || {};
     const who = { agent: last.agent || row.agent };
@@ -376,12 +376,14 @@ export function PastCard({ row, about = "", exec, known = "", contour = "", curr
     const agy = isAgy(who);
     const place = last.transport || (codex ? "daemon" : agy ? "stream" : row.transport || "");
     return html`
-        <div class=${`sc scpast${current ? " sccur" : ""}${desk ? " scdesk" : ""}`} data-name=${row.name} data-tone="closed" data-kind="closed"
+        <div class=${`sc scpast${depth ? " sckid" : ""}${current ? " sccur" : ""}${desk ? " scdesk" : ""}`}
+             data-name=${row.name} data-tone="closed" data-kind="closed"
+             style=${depth ? `--depth:${depth}` : undefined}
              onContextMenu=${menuOn(onMenu)}>
             <button class="scopen" type="button" aria-label=${`open conversation ${row.name}`}
                     onClick=${() => onOpen && onOpen(row)}></button>
             <div class="scl1">
-                <${Name} full=${row.name} own=${nameOf(row.name, known)} tag=${contour} />
+                <${Name} full=${row.name} own=${nameOf(row.name, known)} project=${projectName} tag=${from ? `opened by ${from}` : contour} />
                 ${row.sessionId && html`
                     <span class="scacts">
                         <button class="scresume" type="button" aria-label=${`resume conversation of ${row.name}`}

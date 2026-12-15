@@ -9,6 +9,7 @@ import { plural } from "../format.js";
 import { Icon } from "../ui/icons.js";
 import { ContourDoor } from "./profiles/door.js";
 import { useSessionsArchive } from "../history.js";
+import { useSessionPrefs } from "../data/sessionprefs.js";
 import { spoke } from "../agent.js";
 import { Chat } from "./chat.js";
 import { blocksOf, ProjectBlock, RANK, splitNotes, stateOf, useAnswers } from "./sessions/blocks.js";
@@ -25,9 +26,8 @@ export function sessionChips() {
     return null;
 }
 
-// The last conversations the page lays out by project: the quiet projects
-// under the live ones, each with its last conversation. The ones that said
-// nothing are dropped, so the page asks the archive for more than it shows.
+// The default minimum floor asked of the archive when fetching recent spoken
+// conversations; enlarged dynamically from the "Cards in the list" setting.
 const RECENT_ASK = 20;
 
 // Sessions renders the sessions tab, under the host of the pies of its cards.
@@ -79,7 +79,11 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
         return () => { if (onChat) onChat(false); };
     }, [Boolean(chat), onChat]);
 
-    const recentState = useSessionsArchive({ limit: RECENT_ASK, profile, contour });
+    const { prefs } = useSessionPrefs();
+    const archiveAsk = prefs.showClosed ? Math.min(100, Math.max((prefs.listCards || 30) + 20, 50)) : RECENT_ASK;
+    const allSessions = (snapshot && snapshot.sessions) || [];
+    const skip = allSessions.map((s) => s.sessionId).filter(Boolean).sort();
+    const recentState = useSessionsArchive({ limit: archiveAsk, profile, contour, skip });
     const recent = recentState.kind === "ready" ? spoken(recentState.archive.rows) : [];
 
     // The open conversation follows its session: to a new name when it is
@@ -189,6 +193,8 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
                     snapshot=${snapshot}
                     opening=${profiles.length > 0 ? ghosts.get(name) || [] : wait.opening()}
                     recent=${name === profile ? recent : []}
+                    showClosed=${prefs.showClosed}
+                    listCards=${prefs.listCards}
                     notes=${notes.own}
                     blind=${blind}
                     exec=${exec}
@@ -248,9 +254,9 @@ function useKeptScroll(name) {
     return ref;
 }
 
-function Page({ name, profile, limits, stale, sessions, everyone, snapshot, opening, recent, notes, blind, exec, wait, onProject, onChat, onPast, onSettings, onTasks, onAccount }) {
+function Page({ name, profile, limits, stale, sessions, everyone, snapshot, opening, recent, showClosed = true, listCards = 30, notes, blind, exec, wait, onProject, onChat, onPast, onSettings, onTasks, onAccount }) {
     const keep = useKeptScroll(name);
-    const blocks = blocksOf({ profile, sessions, recent, opening, wait, limits });
+    const blocks = blocksOf({ profile, sessions, recent, opening, wait, limits, showClosed, listCards, live: everyone });
     const toProject = (project, group) => onProject({ ...project, profile: name, contour: profile ? profile.id : 0, group });
     // The same folds as the desktop column: one device keeps one set of folded projects.
     const [projectFolds, toggleProject] = useFolds("aacpanel.project-folds");
@@ -271,7 +277,8 @@ function Page({ name, profile, limits, stale, sessions, everyone, snapshot, open
                         <${ProjectBlock} limits=${limits} key=${block.key} block=${block} profile=${profile} exec=${exec} wait=${wait} notes=${notes}
                                          live=${everyone} past=${recent} profiles=${snapshot?.profileMap || []}
                                          onOpen=${onChat} onProject=${toProject}
-                                         folded=${projectFolds.has(block.key)} onToggle=${() => toggleProject(block.key)} />
+                                         folded=${projectFolds.has(block.key)} onToggle=${() => toggleProject(block.key)}
+                                         showClosed=${showClosed} />
                     `)}
                 `;
             })}

@@ -185,12 +185,11 @@ func TestDeskColumnShowsTheContourOfItsTabWithItsLimitAndTheClosedOnAShelf(t *te
 		Settings []map[string]int `json:"settings"`
 	}
 	type tab struct {
-		Tab       string         `json:"tab"`
-		Sections  []deskSection  `json:"sections"`
-		Asked     []string       `json:"asked"`
-		Shelf     []deskShelfRow `json:"shelf"`
-		ShelfLast bool           `json:"shelfLast"`
-		Details   struct {
+		Tab      string         `json:"tab"`
+		Sections []deskSection  `json:"sections"`
+		Asked    []string       `json:"asked"`
+		Shelf    []deskShelfRow `json:"shelf"`
+		Details  struct {
 			Windows []string `json:"windows"`
 			Note    string   `json:"note"`
 			Closed  bool     `json:"closed"`
@@ -243,8 +242,8 @@ func TestDeskColumnShowsTheContourOfItsTabWithItsLimitAndTheClosedOnAShelf(t *te
 		if strings.Contains(sec.Head, "live") {
 			t.Errorf("%q: the heading still counts live sessions: %q", sec.Name, sec.Head)
 		}
-		if sec.Closed != 0 {
-			t.Errorf("%q holds %d closed conversations among its live sessions — the closed ones stand on the shelf", sec.Name, sec.Closed)
+		if sec.Closed != 3 {
+			t.Errorf("%q holds %d closed conversations inside its section, expected 3", sec.Name, sec.Closed)
 		}
 		if strings.Join(sec.Live, ",") != w.live {
 			t.Errorf("%q holds live %v, expected %q", sec.Name, sec.Live, w.live)
@@ -276,9 +275,6 @@ func TestDeskColumnShowsTheContourOfItsTabWithItsLimitAndTheClosedOnAShelf(t *te
 				t.Errorf("%q: the shelf asked %q without leaving the live conversations out", w.name, tab.Asked[0])
 			}
 		}
-		if !tab.ShelfLast {
-			t.Errorf("%q: the shelf is not the last of the column: it goes under the contour", w.name)
-		}
 		var names []string
 		for _, row := range tab.Shelf {
 			names = append(names, row.Name)
@@ -296,16 +292,17 @@ func TestDeskColumnShowsTheContourOfItsTabWithItsLimitAndTheClosedOnAShelf(t *te
 
 	loose := got.Loose
 	if len(loose.Sections) != 1 || loose.Sections[0].Name != "lab" || strings.Join(loose.Sections[0].Acts, ",") != "Tasks off,Profile off" ||
+		loose.Sections[0].Empty != "nothing live" ||
 		len(loose.Handed.Tasks) != 0 || len(loose.Handed.Settings) != 0 {
 		t.Errorf("the contour the map does not hold shows %+v and its actions handed on %+v — expected its tab with Tasks and Profile off",
 			loose.Sections, loose.Handed)
 	}
 
 	acme, globex := got.Tabs[0], got.Tabs[1]
-	if head := acme.Sections[0]; strings.Contains(head.Head, "ago") || !head.Grouped || len(head.Live) != 0 || head.Empty != "nothing live" || !head.Old {
-		t.Errorf("the contour with no live session and numbers an hour old reads %q, shows live %v, says %q, dimmed %v: "+
-			"expected an old subscription group without an age line or tracks, and a word that nothing lives there",
-			head.Head, head.Live, head.Empty, head.Old)
+	if head := acme.Sections[0]; strings.Contains(head.Head, "ago") || !head.Grouped || len(head.Live) != 0 || head.Closed != 3 || head.Empty != "" || !head.Old {
+		t.Errorf("the contour with no live session and numbers an hour old reads %q, shows live %v, closed %d, says %q, dimmed %v: "+
+			"expected an old subscription group without an age line or tracks, and 3 closed cards",
+			head.Head, head.Live, head.Closed, head.Empty, head.Old)
 	}
 	if !strings.Contains(acme.Details.Note, "Updated 1 h ago") {
 		t.Errorf("the details of numbers an hour old say %q — they have to say how old they are", acme.Details.Note)

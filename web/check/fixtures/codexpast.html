@@ -14,7 +14,7 @@
 import { h, render } from "preact";
 import { Past } from "/src/screens/sessions/past.js";
 import { Archive } from "/src/desktop/panels/archive.js";
-import { shelfOf } from "/src/desktop/sessions.js";
+import { spoken } from "/src/screens/sessions.js";
 import { Chat } from "/src/screens/chat.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
@@ -114,10 +114,10 @@ window.done = (async () => {
             num: text(row.querySelector(".dknum")),
             model: text(row.querySelector(".dkarchmodel")),
         })),
-        // The shelf keeps a conversation a project; check codex and Gemini spoke rules.
-        shelf: shelfOf([rows[1]]).map((r) => r.sessionId),
-        shelfAgy: shelfOf([rows[2]]).map((r) => r.sessionId),
-        shelfAgyEmpty: shelfOf([{ ...rows[2], messages: 0 }]).length,
+        // Codex threads with spent tokens and Gemini conversations with turns count as spoken.
+        shelf: spoken([rows[1]]).map((r) => r.sessionId),
+        shelfAgy: spoken([rows[2]]).map((r) => r.sessionId),
+        shelfAgyEmpty: spoken([{ ...rows[2], messages: 0 }]).length,
     };
 
     const codexRow = Array.from(phone.querySelectorAll(".sc.scpast")).find((row) => row.querySelector('.agentword[data-agent="codex"]'));

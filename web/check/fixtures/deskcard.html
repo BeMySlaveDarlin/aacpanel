@@ -159,15 +159,15 @@ const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 // words reads a line made of several pieces the way it reads on the screen.
 const words = (el) => (el ? Array.from(el.children).map(text).filter(Boolean).join(" ") : "");
 const root = () => document.getElementById("root");
-const live = () => Array.from(root().querySelectorAll(".dkscroll > section:not(.dkshelf) .sc:not(.scghost)"));
+const live = () => Array.from(root().querySelectorAll(".dkscroll > section:not(.dkshelf) .sc:not(.scghost):not(.scpast)"));
 const rowOf = (name) => live().find((r) => r.dataset.name === name);
 // lay reads the contour the column shows: its name, how many wait, and its
-// cards in order — the heading of a project as "# name · group", and a card
-// by the name of its session.
+// live cards in order — the heading of a project as "# name · group", and a
+// live card by the name of its session.
 const lay = () => Array.from(root().querySelectorAll(".dkscroll > section:not(.dkshelf)")).map((sec) => ({
     name: text(sec.querySelector(".dkcontourname")),
     waits: text(sec.querySelector(".dkwaitn")),
-    rows: Array.from(sec.querySelectorAll(".dkproj, .sc:not(.scghost)")).map((r) => (r.classList.contains("dkproj")
+    rows: Array.from(sec.querySelectorAll(".dkproj, .sc:not(.scghost):not(.scpast)")).map((r) => (r.classList.contains("dkproj")
         ? `# ${text(r.querySelector(".dkprojname"))} · ${text(r.querySelector(".dkprojgroup"))}`
         : r.dataset.name)),
 }));
@@ -208,10 +208,10 @@ const tab = async ([name, closedOne]) => {
         .find((b) => text(b.querySelector(".dkpickname")) === name);
     if (button) button.click();
     await until(() => text(root().querySelector(".dkcontourname")) === name
-        && root().querySelector(`.dkshelf .sc.scpast[data-name="${closedOne}"]`), `the tab of ${name}`);
+        && root().querySelector(`.dkscroll > section:not(.dkshelf) .sc.scpast[data-name="${closedOne}"]`), `the tab of ${name}`);
     await quiet();
 };
-const shelfRows = () => Array.from(root().querySelectorAll(".dkshelf .sc.scpast")).map((r) => ({
+const shelfRows = () => Array.from(root().querySelectorAll(".dkscroll > section:not(.dkshelf) .sc.scpast")).map((r) => ({
     name: r.dataset.name, contour: text(r.querySelector(".sctag")),
     when: text(r.querySelector(".sctime")), about: text(r.querySelector(".scstep")),
     dot: Boolean(r.querySelector(".scedge:not(.scpeak)")),
@@ -223,7 +223,7 @@ window.done = (async () => {
     const out = { clock: now };
 
     column(first, "aacpanel");
-    await until(() => root().querySelector(".dkshelf .sc.scpast") && orders.length, "the column and its shelf");
+    await until(() => root().querySelector(".dkscroll > section:not(.dkshelf) .sc.scpast") && orders.length, "the column and its closed cards");
     const shelfHead = root().querySelector(".dkshelfhead");
     out.shelfHead = {
         title: text(shelfHead.querySelector(".dkshelftitle")),
@@ -260,7 +260,7 @@ window.done = (async () => {
     }
     root().querySelector(".dkshelfall").click();
     out.archiveOpened = archiveOpened;
-    Array.from(root().querySelectorAll(".dkshelf .sc.scpast .scopen")).pop().click();
+    Array.from(root().querySelectorAll(".dkscroll > section:not(.dkshelf) .sc.scpast .scopen")).pop().click();
     out.pickedClosed = picked[picked.length - 1];
 
     // The new session of a contour.
@@ -308,7 +308,7 @@ window.done = (async () => {
     sent.length = 0;
     column(first, "shop-admin", "c-shop-admin");
     await quiet();
-    const open = root().querySelector(".dkshelf .sc.scpast.sccur");
+    const open = root().querySelector(".dkscroll > section:not(.dkshelf) .sc.scpast.sccur");
     out.openClosed = open ? { name: open.dataset.name } : null;
     if (open) {
         open.querySelector(".scresume").click();

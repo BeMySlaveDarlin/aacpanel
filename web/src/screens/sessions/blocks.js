@@ -10,7 +10,7 @@ import { html } from "../../html.js";
 import { plural } from "../../format.js";
 import { Icon } from "../../ui/icons.js";
 import { sessionsOf } from "./of.js";
-import { kinLabel, kinOf, layoutOf, openedLabel } from "./kin.js";
+import { itemKey, kinLabel, kinOf, layoutOf, openedLabel } from "./kin.js";
 import { useFolds } from "./folds.js";
 import { shownName } from "../../agent.js";
 import { listen } from "../chat/answered.js";
@@ -23,9 +23,10 @@ import { comparePins, pinAt } from "./pin.js";
 // on an answer or in its background — and who is quiet.
 export const RANK = { wait: 0, busy: 1, quiet: 2 };
 
-// How many projects with nothing live the list shows under the live ones: the
-// rest is a tap away in the archive, which holds every project.
-export const QUIET_MAX = 5;
+// Default visible card budget (live sessions plus freshest closed cards) and
+// the 5-minute window during which any newly closed conversation stays visible.
+export const LIST_CARDS_DEFAULT = 30;
+export const RECENT_WINDOW_MS = 5 * 60 * 1000;
 
 // A message that says nothing about the work: "go on", "yes", the word a
 // restart opens with. The card is named by the last one that says something.
@@ -96,25 +97,74 @@ function projectsIn(profile) {
     return out;
 }
 
-// liveBlocksOf lays the live sessions of a contour out as blocks of their
-// projects, in the order of the map: every live session in the block of its
-// project, and a session being raised in the block of the project it is
-// raised in, at the place of the project whether anything there lives yet or
-// not; a session no project holds, or raised in no project, in a block of its
-// own after them.
-// A session another started — opened through the panel or run inside its
-// work — stands in the block of the eldest of them, whatever its own project:
-// the group is read as one. A block keeps its sessions in the order of the
-// list it is given, the ones another started after the rest; how they stand
-// is the business of the screen that draws them.
-export function liveBlocksOf({ profile, sessions = [], opening = [], wait = null }) {
-    const { rootOf } = kinOf(sessions);
-    const tops = sessions.filter((s) => rootOf(s) === s);
+// asClosedItem wraps an archive row as a tree node for kinOf and layoutOf.
+// Explicit null on project prevents sessionsOf from guessing by name.
+export function asClosedItem(row) {
+    return {
+        ...row,
+        session: row.name,
+        project: row.project || null,
+        startedAt: row.startedAt || row.lastAt || "",
+        closed: true,
+        row,
+    };
+}
+
+// blockItems returns the combined live and closed items rendered in a block.
+export function blockItems(block) {
+    return [...(block.live || []), ...(block.closed || [])];
+}
+
+// selectClosed chooses which archived conversations join a contour list:
+// newest-first up to max(0, listCards - sessions.length), plus any closed
+// within RECENT_WINDOW_MS even when live sessions fill or exceed listCards.
+export function selectClosed({ sessions = [], recent = [], showClosed = true, listCards = LIST_CARDS_DEFAULT, now = Date.now(), live = null } = {}) {
+    if (!showClosed) return [];
+    const liveIds = new Set((live || sessions).map((s) => s.sessionId).filter(Boolean));
+    const seen = new Set();
+    const deduped = [];
+    for (const row of recent || []) {
+        if (!row || (row.sessionId && liveIds.has(row.sessionId))) continue;
+        const key = row.sessionId || `${row.name}\0${row.lastAt || ""}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(row);
+    }
+    const closedAt = (row) => Date.parse((row && (row.lastAt || row.startedAt)) || "") || 0;
+    const sorted = [...deduped].sort((a, b) => closedAt(b) - closedAt(a));
+    const n = Number(listCards);
+    const cap = Number.isFinite(n) && n > 0 ? Math.trunc(n) : LIST_CARDS_DEFAULT;
+    const quota = Math.max(0, cap - sessions.length);
+    return sorted.filter((row, index) => {
+        if (index < quota) return true;
+        const at = closedAt(row);
+        return at > 0 && now - at <= RECENT_WINDOW_MS;
+    });
+}
+
+// liveBlocksOf lays the sessions of a contour out as blocks of their
+// projects, in the order of the map: every live session and selected closed
+// conversation in the block of its project, and a session being raised in the
+// block of the project it is raised in; items no project holds stand in blocks
+// of their own after them.
+// A session another started — live or closed — stands in the block of the
+// eldest of them, whatever its own project: the group is read as one.
+export function liveBlocksOf({ profile, sessions = [], recent = [], opening = [], wait = null, showClosed = true, listCards = LIST_CARDS_DEFAULT, now = Date.now(), live = null } = {}) {
+    const picked = selectClosed({ sessions, recent, showClosed, listCards, now, live });
+    const closedItems = picked.map(asClosedItem);
+    const combined = [...sessions, ...closedItems];
+    const { rootOf } = kinOf(combined);
+    const tops = combined.filter((s) => rootOf(s) === s);
     const projects = projectsIn(profile);
     const out = new Map();
     const put = (key, init) => {
-        if (!out.has(key)) out.set(key, { key, live: [], ghosts: [], home: false, ...init });
+        if (!out.has(key)) out.set(key, { key, live: [], closed: [], ghosts: [], home: false, ...init });
         return out.get(key);
+    };
+    const pushItem = (block, item) => {
+        if (item.closed) block.closed.push(item);
+        else block.live.push(item);
+        block.home = block.home || Boolean(item.home);
     };
 
     const claimed = new Set();
@@ -125,9 +175,8 @@ export function liveBlocksOf({ profile, sessions = [], opening = [], wait = null
         if (own.length === 0 && ghosts.length === 0) continue;
         const block = put(`p${project.id}`, { name: project.name, group, project });
         for (const s of own) {
-            block.live.push(s);
-            block.home = block.home || Boolean(s.home);
-            claimed.add(s.session);
+            pushItem(block, s);
+            claimed.add(itemKey(s));
         }
         for (const task of ghosts) {
             block.ghosts.push(task);
@@ -135,18 +184,24 @@ export function liveBlocksOf({ profile, sessions = [], opening = [], wait = null
         }
     }
     for (const s of tops) {
-        if (claimed.has(s.session)) continue;
-        const block = put(`s:${s.session}`, { name: s.session, group: s.home ? "the home session" : "outside the map", project: null });
-        block.live.push(s);
-        block.home = block.home || Boolean(s.home);
+        if (claimed.has(itemKey(s))) continue;
+        const key = s.closed
+            ? (s.project && s.project.id ? `p${s.project.id}` : `d:${s.cwd || s.session}`)
+            : `s:${s.session}`;
+        const name = s.closed && s.project && s.project.name ? s.project.name : s.session;
+        const group = s.closed
+            ? ((s.project && s.project.group) || (s.home ? "the home session" : "outside the map"))
+            : (s.home ? "the home session" : "outside the map");
+        const block = put(key, { name, group, project: null });
+        pushItem(block, s);
     }
     const blockOf = new Map();
     for (const block of out.values()) {
-        for (const s of block.live) blockOf.set(s.session, block);
+        for (const s of blockItems(block)) blockOf.set(itemKey(s), block);
     }
-    for (const s of sessions) {
+    for (const s of combined) {
         const root = rootOf(s);
-        if (root !== s && blockOf.has(root.session)) blockOf.get(root.session).live.push(s);
+        if (root !== s && blockOf.has(itemKey(root))) pushItem(blockOf.get(itemKey(root)), s);
     }
     for (const task of opening) {
         if (!raised.has(task)) put(`s:${task.target}`, { name: task.target, group: "", project: null }).ghosts.push(task);
@@ -158,67 +213,37 @@ export function liveBlocksOf({ profile, sessions = [], opening = [], wait = null
     for (const block of out.values()) {
         const roots = block.live.filter((s) => rootOf(s) === s && pinAt(s, wait));
         for (const root of roots) {
-            const live = block.live.filter((s) => rootOf(s) === root);
-            pinned.push({ ...block, key: `pin:${root.session}`, live, ghosts: [],
-                home: live.some((s) => s.home), pinnedAt: pinAt(root, wait) });
+            const pinnedLive = block.live.filter((s) => rootOf(s) === root);
+            const pinnedClosed = block.closed.filter((s) => rootOf(s) === root);
+            pinned.push({ ...block, key: `pin:${root.session}`, live: pinnedLive, closed: pinnedClosed, ghosts: [],
+                home: [...pinnedLive, ...pinnedClosed].some((s) => s.home), pinnedAt: pinAt(root, wait) });
         }
         block.live = block.live.filter((s) => !roots.includes(rootOf(s)));
-        if (block.live.length || block.ghosts.length) rest.push(block);
+        block.closed = block.closed.filter((s) => !roots.includes(rootOf(s)));
+        if (block.live.length || block.closed.length || block.ghosts.length) rest.push(block);
     }
     return [...pinned.sort((a, b) => comparePins(a.pinnedAt, b.pinnedAt)), ...rest];
 }
 
-// blocksOf lays the sessions of a contour out as the blocks of the list: the
-// live ones as liveBlocksOf has them, and the last conversation of a block
-// with nothing live. After the pins, a block that needs the person comes
-// first; the rest keep the map's order whatever their activity. A block with
-// a live session shows none of its past: the way into the project is the live
-// session, and a closed conversation beside it reads as that session.
-// Projects with nothing live come last and at most QUIET_MAX of them.
-export function blocksOf({ profile, sessions = [], recent = [], opening = [], wait = null, limits = null }) {
-    const projects = projectsIn(profile);
+// blocksOf lays the sessions of a contour out as the blocks of the list: live
+// sessions uncapped, with closed conversations filling up to listCards
+// newest-first plus any closed in the last 5 minutes, each standing in its
+// project and parent hierarchy. After the pins, a block that needs the person
+// comes first; the rest keep the map's order whatever their activity.
+export function blocksOf({ profile, sessions = [], recent = [], opening = [], wait = null, limits = null, showClosed = true, listCards = LIST_CARDS_DEFAULT, now = Date.now(), live = null } = {}) {
     // The snapshot follows context fill; names keep rows within a project
     // and outside the map from moving whenever their work changes.
     const ordered = [...sessions].sort((a, b) => a.session.localeCompare(b.session));
-    const out = new Map(liveBlocksOf({ profile, sessions: ordered, opening, wait }).map((block) => [block.key, { ...block, past: null }]));
-    const put = (key, init) => {
-        if (!out.has(key)) out.set(key, { key, live: [], ghosts: [], past: null, home: false, ...init });
-        return out.get(key);
-    };
-
-    const live = new Set(sessions.map((s) => s.sessionId).filter(Boolean));
-    const liveProjects = new Set([...out.values()].filter((b) => b.live.length && b.project).map((b) => b.project.id));
-    let quiet = 0;
-    for (const row of recent) {
-        if (live.has(row.sessionId)) continue;
-        if (row.project && liveProjects.has(row.project.id)) continue;
-        const key = row.project ? `p${row.project.id}` : `d:${row.cwd || row.name}`;
-        let block = out.get(key);
-        if (!block) {
-            if (quiet >= QUIET_MAX) continue;
-            quiet++;
-            const known = row.project && projects.find((p) => p.project.id === row.project.id);
-            block = put(key, {
-                name: (row.project && row.project.name) || row.name,
-                group: (row.project && row.project.group) || (row.home ? "the home session" : ""),
-                project: known ? known.project : null,
-                home: Boolean(row.home),
-            });
-        }
-        if (block.live.length > 0) continue;
-        if (!block.past) block.past = row;
-    }
-
-    for (const block of out.values()) {
+    const blocks = liveBlocksOf({ profile, sessions: ordered, recent, opening, wait, showClosed, listCards, now, live });
+    for (const block of blocks) {
         const tones = block.live.map((s) => stateOf(s, limits).tone);
         block.rank = tones.includes("wait") ? RANK.wait
             : tones.includes("busy") || tones.includes("bg") || block.ghosts.length > 0 ? RANK.busy
                 : RANK.quiet;
     }
-    // liveBlocksOf supplies the map's order and the archive is appended.
-    // Only attention lifts an unpinned block; activity cannot move the rest.
+    // liveBlocksOf supplies the map's order; only attention lifts an unpinned block.
     const attention = (b) => !b.pinnedAt && b.rank === RANK.wait ? 0 : 1;
-    return [...out.values()].sort((a, b) => comparePins(a.pinnedAt, b.pinnedAt) || attention(a) - attention(b));
+    return blocks.sort((a, b) => comparePins(a.pinnedAt, b.pinnedAt) || attention(a) - attention(b));
 }
 
 // headed says whether a block stands under a heading of its own: every
@@ -228,7 +253,7 @@ export function blocksOf({ profile, sessions = [], recent = [], opening = [], wa
 // no project holds has no heading and reads by its whole name. Without the
 // heading a card named as its project reads as a session outside the map.
 export function headed(block) {
-    return Boolean(block.project) || block.live.length + block.ghosts.length > 1;
+    return Boolean(block.project) || block.live.length + block.ghosts.length + (block.closed ? block.closed.length : 0) > 1;
 }
 
 // knownOf is what the heading of a block says of the names of its cards
@@ -244,11 +269,12 @@ export function knownOf(block) {
 // way the desktop column does — the folded heading keeps how many sessions it
 // holds and who of them waits — and the page of the project moves to a button
 // of the heading; the rows stay mounted so their own folds survive.
-export function ProjectBlock({ block, profile, profiles, exec, wait, notes, live, past, onOpen, onProject, limits, folded = false, onToggle = null }) {
+export function ProjectBlock({ block, profile, profiles, exec, wait, notes, live, past, onOpen, onProject, limits, folded = false, onToggle = null, showClosed = true }) {
     const project = block.project;
     const known = knownOf(block);
     const sessions = live || block.live;
     const closed = headed(block) && folded;
+    const count = block.live.length + (block.closed ? block.closed.length : 0);
     const waits = closed ? block.live.filter((s) => stateOf(s, limits).tone === "wait").length : 0;
     const toPage = project && onProject ? () => onProject(project, block.group) : null;
     return html`
@@ -263,18 +289,17 @@ export function ProjectBlock({ block, profile, profiles, exec, wait, notes, live
                                        onClick=${toPage}>${block.name}</button>`
                         : html`<span class="pjname">${block.name}</span>`}
                     ${block.group && html`<span class="pjgroup">${block.group}</span>`}
-                    ${closed && html`<span class="pjgroup pjfoldcount">${block.live.length} ${plural(block.live.length, "session", "sessions")}</span>`}
+                    ${closed && html`<span class="pjgroup pjfoldcount">${count} ${plural(count, "session", "sessions")}</span>`}
                     ${closed && waits > 0 && html`<span class="waitn" role="img" aria-label=${`${waits} waiting for you`}><i></i>${waits}</span>`}
                     <${HeadActs} block=${block} profile=${profile} sessions=${sessions} exec=${exec} wait=${wait}
                                  onPage=${onToggle ? toPage : null} />
                 </div>
             `}
             <div class="pjrows" hidden=${closed}>
-                <${LiveLines} limits=${limits} list=${block.live} live=${live} past=${past} notes=${notes} wait=${wait}
-                              onOpen=${onOpen} exec=${exec} profile=${profile} profiles=${profiles} project=${project} known=${known} />
+                <${LiveLines} limits=${limits} list=${blockItems(block)} live=${live} past=${past} notes=${notes} wait=${wait}
+                              onOpen=${onOpen} exec=${exec} profile=${profile} profiles=${profiles} project=${project} known=${known}
+                              showClosed=${showClosed} />
                 ${block.ghosts.map((task) => html`<${GhostCard} key=${task.target} task=${task} known=${known} />`)}
-                ${block.past && html`<${PastCard} row=${block.past} about=${aboutOf(block.past, project)} exec=${exec} known=${known}
-                                                onOpen=${(row) => onOpen && onOpen(row.name, row.sessionId)} />`}
             </div>
         </section>
     `;
@@ -292,7 +317,7 @@ export function ProjectBlock({ block, profile, profiles, exec, wait, notes, live
 // open beside the column (current), the menu of a card (menuOf) and how a
 // closed parent opens (onStub).
 export function LiveLines({ list, live = null, past = [], notes, wait, exec, onOpen, limits, profile = null, profiles = [], project = null, known = "",
-    folds = null, desk = false, current = "", menuOf = null, onStub = null }) {
+    folds = null, desk = false, current = "", currentId = "", menuOf = null, closedMenuOf = null, onStub = null, showClosed = true }) {
     const own = useFolds();
     const [folded, fold] = folds || own;
     const projects = projectsIn(profile);
@@ -304,33 +329,45 @@ export function LiveLines({ list, live = null, past = [], notes, wait, exec, onO
         const at = projects.find((p) => sessionsOf(p.project, [s]).length)?.project || s.project;
         if (!at || !project || at.id === project.id) return "";
         const names = namesOf(at);
-        const name = shownName(s);
+        const name = s.closed ? s.session : shownName(s);
         return names.includes(name) || nameOf(name, names) !== name ? "" : at.name;
     };
-    const card = (s, depth = 0, from = "", parent = "") => html`
+    const openStub = onStub || ((row) => onOpen && onOpen(row.name, row.sessionId));
+    const card = (s, depth = 0, from = "", parent = "") => s.closed ? html`
+        <${PastCard} key=${itemKey(s)} row=${s.row || s} about=${aboutOf(s.row || s, project)} exec=${exec}
+                     known=${parent ? [parent, known] : known} projectName=${projectName(s)} depth=${depth} from=${from}
+                     desk=${desk} current=${Boolean(currentId) && currentId === (s.row || s).sessionId}
+                     onMenu=${closedMenuOf ? closedMenuOf(s.row || s) : null} onOpen=${openStub} />
+    ` : html`
         <${SessionCard} key=${s.session} s=${s} depth=${depth} from=${from} limits=${limits} wait=${wait} exec=${exec}
                         profile=${profile} profiles=${profiles} notes=${notes && notes.get(s.session)}
                         known=${parent ? [parent, known] : known} projectName=${projectName(s)}
                         desk=${desk} current=${current === s.session} onMenu=${menuOf ? menuOf(s) : null}
                         onOpen=${(row) => onOpen && onOpen(row.session, row.sessionId)} />
     `;
-    const openStub = onStub || ((row) => onOpen && onOpen(row.name, row.sessionId));
     const row = (e) => {
         switch (e.kind) {
         case "fold":
-            return html`<${OpenedFold} limits=${limits} key=${`fold:${e.parent.session}`} kids=${e.kids} hidden=${e.hidden} open=${e.open}
-                                      depth=${e.depth} known=${known} onToggle=${() => fold(e.parent.session)} />`;
+            return html`<${OpenedFold} limits=${limits} key=${`fold:${itemKey(e.parent)}`} kids=${e.kids} hidden=${e.hidden} open=${e.open}
+                                      depth=${e.depth} known=${known} onToggle=${() => fold(itemKey(e.parent))} />`;
         case "runs":
-            return html`<${KinFold} limits=${limits} key=${`kin:${e.parent.session}`} kids=${e.kids} depth=${e.depth}
+            return html`<${KinFold} limits=${limits} key=${`kin:${itemKey(e.parent)}`} kids=${e.kids} depth=${e.depth}
                                    line=${(s) => card(s, e.depth, "", e.parent.session)} />`;
-        case "stub":
-            return html`<${ParentStub} key=${`stub:${e.parent}`} parent=${e.parent} row=${closedRow(past, e.parent)} onOpen=${openStub} />`;
+        case "stub": {
+            const parentRow = closedRow(past, e.parent);
+            if (showClosed && parentRow) {
+                return html`<${PastCard} key=${`stub:${e.parent}`} row=${parentRow} about=${aboutOf(parentRow, project)} exec=${exec}
+                                         known=${known} desk=${desk} current=${Boolean(currentId) && currentId === parentRow.sessionId}
+                                         onMenu=${closedMenuOf ? closedMenuOf(parentRow) : null} onOpen=${openStub} />`;
+            }
+            return html`<${ParentStub} key=${`stub:${e.parent}`} parent=${e.parent} row=${parentRow} onOpen=${openStub} />`;
+        }
         default:
             return card(e.s, e.depth - 1, e.from || "", e.s.parent ? e.s.parent.session : "");
         }
     };
     return layoutOf(list, live, folded).map((e) => html`
-        <div key=${`${e.kind}:${e.s ? e.s.session : e.parent.session || e.parent}`} class="pjtree">${row(e)}</div>
+        <div key=${`${e.kind}:${e.s ? itemKey(e.s) : (typeof e.parent === "string" ? e.parent : itemKey(e.parent))}`} class="pjtree">${row(e)}</div>
     `);
 }
 
@@ -338,7 +375,7 @@ export function LiveLines({ list, live = null, past = [], notes, wait, exec, onO
 // its name and the state its glyph is drawn from, or how many do. Its name
 // drops its parent's part, or the project's (known), as its card does.
 export function waitsOf(kids, limits = null, known = "") {
-    const waiting = kids.map((s) => ({ s, state: stateOf(s, limits) })).filter((k) => k.state.tone === "wait");
+    const waiting = kids.filter((s) => !s.closed).map((s) => ({ s, state: stateOf(s, limits) })).filter((k) => k.state.tone === "wait");
     if (waiting.length === 0) return null;
     if (waiting.length > 1) return { count: waiting.length, name: "", state: waiting[0].state };
     const s = waiting[0].s;
@@ -399,7 +436,7 @@ function ParentStub({ parent, row, onOpen }) {
 // the fold, where it is seen; the fold keeps the rest.
 function KinFold({ kids, line, limits, depth = 1 }) {
     const [open, setOpen] = useState(false);
-    const waiting = kids.filter((s) => stateOf(s, limits).tone === "wait");
+    const waiting = kids.filter((s) => !s.closed && stateOf(s, limits).tone === "wait");
     const rest = kids.filter((s) => !waiting.includes(s));
     return html`
         ${waiting.map((s) => line(s))}

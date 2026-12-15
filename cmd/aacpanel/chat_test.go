@@ -1196,3 +1196,54 @@ func TestProjectArchivePassesWorktreesAndSavedOwnershipPG(t *testing.T) {
 		t.Errorf("the search and pagination did not reach the collector: %+v", req)
 	}
 }
+
+func TestArchiveRowsCarryParentFromLivingPG(t *testing.T) {
+	srv, _ := profilesServer(t)
+	srv.hostName = t.Name()
+	hostID, err := srv.db.HostID(t.Context(), srv.hostName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-parent", at, []store.LivingSession{
+		{Conversation: "conv-child", Session: "child", Parent: "lead", ParentConversation: "conv-lead", CWD: "/srv/proj", Agent: "claude"},
+		{Conversation: "conv-outside", Session: "run", Parent: "lead", ParentConversation: "conv-lead", Outside: true, CWD: "/srv/proj", Agent: "claude"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agent := startAgent(t, map[string]any{
+		"ok": true,
+		"archive": chat.ArchivePage{
+			Total: 3,
+			Limit: 10,
+			Rows: []chat.ArchiveRow{
+				{SessionID: "conv-child", Name: "child", CWD: "/srv/proj"},
+				{SessionID: "conv-outside", Name: "run", CWD: "/srv/proj"},
+				{SessionID: "conv-lone", Name: "lone", CWD: "/srv/proj"},
+			},
+		},
+	})
+	srv.chat = chat.New(agent.path)
+
+	w := httptest.NewRecorder()
+	srv.apiSessionsArchive(w, httptest.NewRequest(http.MethodGet, "/api/sessions/archive?limit=10", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("archive gave %d %s", w.Code, w.Body.String())
+	}
+	var got chat.ArchivePage
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Rows) != 3 {
+		t.Fatalf("got %d rows, want 3", len(got.Rows))
+	}
+	if got.Rows[0].Parent == nil || got.Rows[0].Parent.Session != "lead" || got.Rows[0].Parent.SessionID != "conv-lead" {
+		t.Errorf("child row parent = %+v, want lead (conv-lead)", got.Rows[0].Parent)
+	}
+	if got.Rows[1].Parent != nil {
+		t.Errorf("outside run unexpectedly got parent %+v", got.Rows[1].Parent)
+	}
+	if got.Rows[2].Parent != nil {
+		t.Errorf("lone row unexpectedly got parent %+v", got.Rows[2].Parent)
+	}
+}

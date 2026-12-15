@@ -186,6 +186,7 @@ type ArchiveRow struct {
 	Slug        string          `json:"slug,omitempty"`
 	Profile     string          `json:"profile,omitempty"`
 	Project     *ArchiveProject `json:"project,omitempty"`
+	Parent      *ArchiveParent  `json:"parent,omitempty"`
 	Home        bool            `json:"home,omitempty"`
 	Model       string          `json:"model,omitempty"`
 	Effort      string          `json:"effort,omitempty"`
@@ -222,6 +223,12 @@ type ArchiveProject struct {
 	Session string `json:"session"`
 	Path    string `json:"path"`
 	Group   string `json:"group"`
+}
+
+// ArchiveParent identifies the parent session that opened an archived child.
+type ArchiveParent struct {
+	Session   string `json:"session"`
+	SessionID string `json:"sessionId,omitempty"`
 }
 
 // ArchivePage is one page of the archive.

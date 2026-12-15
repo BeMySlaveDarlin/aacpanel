@@ -238,11 +238,7 @@ func checkSessionCards(t *testing.T, got sessionCardsRun) {
 	// controls — one of a lone session as one of three, and on the phone one
 	// with nothing live over its last conversation; a session no project
 	// holds has none.
-	wantHeads := []string{"aacpanel", "kkam-smart-home", "llm-ops", "nightly", "person", "tg-ai-shadow", "watchdog"}
-	if !got.Desk {
-		wantHeads = append(wantHeads, "notes-bot", "old-shelf")
-		slices.Sort(wantHeads)
-	}
+	wantHeads := []string{"aacpanel", "kkam-smart-home", "llm-ops", "nightly", "notes-bot", "old-shelf", "person", "tg-ai-shadow", "watchdog"}
 	var heads []string
 	for _, head := range got.Heads {
 		heads = append(heads, head.Name)

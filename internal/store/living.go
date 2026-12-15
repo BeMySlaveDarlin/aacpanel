@@ -345,3 +345,36 @@ func (s *Store) LivingConversationsOf(ctx context.Context, host, project int) ([
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
+
+// LivingParent keeps the latest recorded opener-parent link of a conversation.
+type LivingParent struct {
+	Parent             string
+	ParentConversation string
+	Outside            bool
+}
+
+// LivingParents returns the latest recorded parent link for each conversation,
+// across boots on this host.
+func (s *Store) LivingParents(ctx context.Context, host int, conversations []string) (map[string]LivingParent, error) {
+	out := make(map[string]LivingParent)
+	if len(conversations) == 0 {
+		return out, nil
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `SELECT DISTINCT ON (conversation) conversation, parent, parent_conversation, outside
+		FROM session_living WHERE host_id=$1 AND conversation=ANY($2)
+		ORDER BY conversation, seen_at DESC`, host, conversations)
+	if err != nil {
+		return nil, err
+	}
+	var conversation string
+	var p LivingParent
+	_, err = pgx.ForEachRow(rows, []any{&conversation, &p.Parent, &p.ParentConversation, &p.Outside}, func() error {
+		out[conversation] = p
+		return nil
+	})
+	return out, err
+}

@@ -109,7 +109,7 @@ const sections = () => Array.from(document.querySelectorAll(".dkscroll > section
 
 const tabOf = (name) => Array.from(document.querySelectorAll(".dkpick [role=tab]"))
     .find((b) => text(b.querySelector(".dkpickname")) === name);
-const shelfOf = (contour) => document.querySelector(`.dkshelf .sc.scpast[data-name^="old-${contour}-"]`);
+const shelfOf = (contour) => document.querySelector(`.dkscroll > section:not(.dkshelf) .sc.scpast[data-name^="old-${contour}-"]`);
 // Read each window separately, then put its details down with Escape.
 const details = async () => {
     const windows = [];
@@ -148,18 +148,16 @@ window.done = (async () => {
         tab.click();
         await until(() => shelfOf(entry.id));
         await quiet();
-        const shelf = document.querySelector(".dkshelf");
         out.tabs.push({
             tab: entry.profile,
             sections: sections(),
             // The first tab is the one the column starts on: its request went
             // out with the first draw.
             asked: asked.slice(out.tabs.length === 0 ? 0 : from),
-            shelf: Array.from(document.querySelectorAll(".dkshelf .sc.scpast")).map((r) => ({
+            shelf: Array.from(document.querySelectorAll(".dkscroll > section:not(.dkshelf) .sc.scpast")).map((r) => ({
                 name: r.dataset.name, contour: text(r.querySelector(".sctag")),
                 about: text(r.querySelector(".scstep")), when: text(r.querySelector(".sctime")),
             })),
-            shelfLast: Boolean(shelf) && shelf === shelf.parentElement.lastElementChild,
             details: await details(),
             handed: await hand(),
         });

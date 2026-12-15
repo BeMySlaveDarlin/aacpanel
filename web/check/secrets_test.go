@@ -39,6 +39,35 @@ type secretsShot struct {
 		Failed                                   struct{ Text, Message, Saved string }
 		Saves                                    []struct{ Text string }
 	} `json:"guide"`
+	Sessions struct {
+		Initial struct {
+			ShowClosed              bool
+			ListCards               string
+			Disabled                bool
+			SwitchLabel, CountLabel string
+		} `json:"initial"`
+		Validation struct {
+			ZeroDisabled bool
+			ZeroHint     string
+			OverDisabled bool
+		} `json:"validation"`
+		Failed struct {
+			Value, Message string
+			SavedListCards int
+		} `json:"failed"`
+		Saved struct {
+			ShowClosed bool
+			ListCards  int
+		} `json:"saved"`
+		Reopened struct {
+			ShowClosed bool
+			ListCards  string
+		} `json:"reopened"`
+		Saves []struct {
+			ShowClosed bool `json:"showClosed"`
+			ListCards  int  `json:"listCards"`
+		} `json:"saves"`
+	} `json:"sessions"`
 }
 
 // The secrets of the host stand in the settings, on the phone and at a desk:
@@ -64,7 +93,26 @@ func TestSecretsListInTheSettings(t *testing.T) {
 			}
 			checkSecretsList(t, got)
 			checkBriefGuide(t, got)
+			checkSessionListPrefs(t, got)
 		})
+	}
+}
+
+func checkSessionListPrefs(t *testing.T, got secretsShot) {
+	t.Helper()
+	s := got.Sessions
+	if !s.Initial.ShowClosed || s.Initial.ListCards != "30" || !s.Initial.Disabled ||
+		s.Initial.SwitchLabel != "Show closed sessions" || s.Initial.CountLabel != "Cards in the list" {
+		t.Errorf("session list preferences did not load defaults cleanly: %+v", s.Initial)
+	}
+	if !s.Validation.ZeroDisabled || !s.Validation.OverDisabled || !strings.Contains(s.Validation.ZeroHint, "1 and 100") {
+		t.Errorf("out-of-range list card validation failed: %+v", s.Validation)
+	}
+	if s.Failed.Value != "12" || s.Failed.SavedListCards != 30 || s.Failed.Message != "the database is unavailable" {
+		t.Errorf("a failed save lost the draft or mutated server state: %+v", s.Failed)
+	}
+	if s.Saved.ShowClosed || s.Saved.ListCards != 12 || s.Reopened.ShowClosed || s.Reopened.ListCards != "12" || len(s.Saves) != 3 {
+		t.Errorf("saving or reopening session list preferences failed: saved=%+v reopened=%+v saves=%+v", s.Saved, s.Reopened, s.Saves)
 	}
 }
 

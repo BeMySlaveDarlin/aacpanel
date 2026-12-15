@@ -1,15 +1,15 @@
-// The left column of the sessions section: the switch of contours, the live
-// sessions of the contour it stands on under its heading, and the
-// closed conversations of that contour on a shelf of their own below.
+// The left column of the sessions section: the switch of contours, and under
+// the selected contour heading the blocks of its projects holding both live
+// sessions and dimmed closed conversations in their hierarchy, with a bar to
+// open the full archive below.
 //
-// Live and closed stand apart. A contour holds its live sessions only, in
-// blocks of their projects as the phone has them — a heading over every
-// project, a card a session, the card the phone draws — in an
+// A contour lays out its live sessions uncapped in blocks of their projects as
+// the phone has them — a heading over every project, a card a session, in an
 // order that does not follow their state: a place that moved whenever a
 // session started or stopped working could not be learned, and the eye and
-// the arrow keys go down the column by those places. What waits for the
-// person is said by its card and counted in the heading of its contour.
-// Pinned groups keep their creation order before the rest of that contour.
+// the arrow keys go down the column by those places. Closed conversations fill
+// the remaining budget up to the configured card count newest-first (plus any
+// closed in the last 5 minutes) inside their projects and under their parents.
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 
 import { html } from "../html.js";
@@ -25,21 +25,19 @@ import { kinOf, layoutOf } from "../screens/sessions/kin.js";
 import { comparePins, pinAt } from "../screens/sessions/pin.js";
 import { useFolds } from "../screens/sessions/folds.js";
 import { spoke } from "../agent.js";
-import { LiveLines, aboutOf, headed, knownOf, liveBlocksOf, splitNotes, stateOf, useAnswers } from "../screens/sessions/blocks.js";
-import { GhostCard, HeadActs, PastCard } from "../screens/sessions/sessioncard.js";
+import { LiveLines, aboutOf, blockItems, headed, knownOf, liveBlocksOf, splitNotes, stateOf, useAnswers } from "../screens/sessions/blocks.js";
+import { GhostCard, HeadActs } from "../screens/sessions/sessioncard.js";
 import { NewSessionList, newSessionGroups } from "../screens/sessions/new.js";
 import { useSessionsArchive } from "../history.js";
+import { useSessionPrefs } from "../data/sessionprefs.js";
 import { Popover } from "../ui/popover.js";
 import { useMenu } from "../ui/menu.js";
 import { plural } from "../format.js";
 import { ClosedMenu, ProjectMenu, liveMenuOf } from "./sessionmenu.js";
 
-// How many closed conversations the shelf shows, and how many it asks the
-// archive for to find them: the shelf keeps the latest conversation of a
-// project and drops the rest, so it asks for more than it shows.
-const SHELF = 6;
-
-const SHELF_ASK = 30;
+// Minimum rows fetched from archive when closed cards are hidden so closed
+// parents remain available for ParentStub fallbacks.
+const ARCHIVE_MIN_ASK = 20;
 
 // ContourTabs is the switch of the column, as the tabs of the phone are: a tab
 // a contour, and the column shows the one pressed. live and waits, maps by
@@ -181,6 +179,7 @@ function ProjectHead({ block, entry, snapshot, exec, wait, onTerm, onSettings, f
         if (!knows(exec, "session.open")) return;
         return run("session.open", p.session || p.name, { project: p.id });
     } : null;
+    const total = block.live.length + (block.closed ? block.closed.length : 0);
     return html`
         <div class="dkproj" onClick=${(event) => { if (!event.target.closest("button")) onToggle(); }}
              onContextMenu=${menu && p && menu(ProjectMenu, {
@@ -193,7 +192,7 @@ function ProjectHead({ block, entry, snapshot, exec, wait, onTerm, onSettings, f
                 <span class="dkprojlabel">${block.name}</span>
             </button>
             ${block.group && html`<span class="dkprojgroup">${block.group}</span>`}
-            ${folded && html`<span class="dkprojcount">${block.live.length} ${plural(block.live.length, "session", "sessions")}</span>`}
+            ${folded && html`<span class="dkprojcount">${total} ${plural(total, "session", "sessions")}</span>`}
             ${folded && waits > 0 && html`<span class="waitn dkwaitn" role="img" aria-label=${`${waits} waiting for you`}><i></i>${waits}</span>`}
             <${HeadActs} block=${block} profile=${entry} sessions=${sessions} exec=${exec} wait=${wait} />
         </div>
@@ -210,13 +209,17 @@ function ProjectHead({ block, entry, snapshot, exec, wait, onTerm, onSettings, f
 // their live sessions, the sessions those opened and the runs they started
 // under them, and the sessions being raised in them. blocks holds the
 // projects as the column lays them out.
-function ContourSection({ name, entry, list, blocks, archive, folds, projectFolds, limits, map, snapshot, current, onPick, onTerm, onSettings, onTasks, exec, wait }) {
+function ContourSection({ name, entry, list, blocks, archive, folds, projectFolds, limits, map, snapshot, current, currentId, showClosed, onPick, onTerm, onSettings, onTasks, exec, wait }) {
     const menu = useMenu();
     const waits = list.filter((s) => stateOf(s, snapshot && snapshot.limits).tone === "wait").length;
     const open = (session, id) => onPick({ name: session, id });
+    const openClosed = (row) => onPick({ name: row.name, id: row.sessionId, archived: true, row });
     const menuOf = (s) => menu && menu(...liveMenuOf(s, {
         exec, snapshot, wait, onOpen: () => open(s.session, s.sessionId), onTerm, profile: entry,
     }));
+    const closedMenuOf = (row) => menu && menu(ClosedMenu, {
+        row, exec, onOpen: () => openClosed(row), snapshot,
+    }, `conversation ${row.name}`);
     const notes = splitNotes((snapshot && snapshot.sessionNotes) || [], (snapshot && snapshot.sessions) || []).own;
     const [folded, toggle] = projectFolds;
     return html`
@@ -251,10 +254,10 @@ function ContourSection({ name, entry, list, blocks, archive, folds, projectFold
                                                                 onTerm=${onTerm} onSettings=${onSettings} folded=${closed}
                                                                 onToggle=${() => toggle(block.key)} />`}
                         <div class="dkprojectrows" hidden=${closed}>
-                        <${LiveLines} list=${block.live} live=${snapshot?.sessions || []} past=${archive} limits=${limits} wait=${wait} notes=${notes}
+                        <${LiveLines} list=${blockItems(block)} live=${snapshot?.sessions || []} past=${archive} limits=${limits} wait=${wait} notes=${notes}
                                       exec=${exec} profile=${entry} profiles=${map} project=${block.project} known=${known}
-                                      folds=${folds} desk current=${current} menuOf=${menuOf} onOpen=${open}
-                                      onStub=${(row) => onPick({ name: row.name, id: row.sessionId, archived: true, row })} />
+                                      folds=${folds} desk current=${current} currentId=${currentId} showClosed=${showClosed}
+                                      menuOf=${menuOf} closedMenuOf=${closedMenuOf} onOpen=${open} onStub=${openClosed} />
                         ${block.ghosts.map((task) => html`<${GhostCard} key=${`+${task.target}`} task=${task} known=${known} />`)}
                         </div>
                     </div>
@@ -265,49 +268,19 @@ function ContourSection({ name, entry, list, blocks, archive, folds, projectFold
     `;
 }
 
-// shelfOf picks what the shelf shows out of the latest closed conversations:
-// the ones where something was said, one per project — a session at work
-// leaves a string of short runs in its project behind it, reviews and agents
-// of its own, and those would push every other project off the shelf.
-export function shelfOf(rows, max = SHELF) {
-    const seen = new Set();
-    const out = [];
-    for (const row of rows || []) {
-        if (!spoke(row)) continue;
-        const key = row.project && row.project.id ? `p${row.project.id}` : `d:${row.cwd || row.name}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push(row);
-        if (out.length >= max) break;
-    }
-    return out;
-}
-
-// Shelf is the closed conversations of the contour shown, newest first, under
-// a heading of its own below its live sessions, each a card of its own
-// dimmed; the archive panel holds the rest. A right click opens the menu of a
-// closed one.
-function Shelf({ past, projectOf, currentId, onPick, onArchive, exec, snapshot }) {
-    const menu = useMenu();
-    if (past.kind === "loading") return null;
-    const rows = past.kind === "ready" ? shelfOf((past.archive && past.archive.rows) || []) : [];
-    if (past.kind === "ready" && rows.length === 0) return null;
-    const open = (row) => onPick({ name: row.name, id: row.sessionId, archived: true, row });
+// ArchiveBar closes the contour column with the button to open the full archive
+// panel and surfaces any archive fetch error.
+function ArchiveBar({ past, onArchive }) {
+    if (!onArchive && past.kind !== "error") return null;
     return html`
         <section class="dkshelf">
             <div class="dkshelfhead">
-                <span class="dkshelftitle">closed</span>
+                <span class="dkshelftitle">archive</span>
                 ${onArchive && html`
                     <button class="dkshelfall" type="button" onClick=${onArchive}>the archive <${Icon.chevron} /></button>
                 `}
             </div>
-            ${past.kind !== "ready" && html`<p class="dkempty">${past.error}</p>`}
-            ${rows.map((row) => html`
-                <${PastCard} key=${row.sessionId || row.name} row=${row} about=${aboutOf(row, projectOf(row))} exec=${exec}
-                             desk current=${Boolean(currentId) && currentId === row.sessionId}
-                             onOpen=${open}
-                             onMenu=${menu && menu(ClosedMenu, { row, exec, onOpen: () => open(row), snapshot }, `conversation ${row.name}`)} />
-            `)}
+            ${past.kind === "error" && html`<p class="dkempty">${past.error}</p>`}
         </section>
     `;
 }
@@ -408,11 +381,31 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
     // open. The arrow keys go down the same rows, block after block; a run and
     // a session still being raised are not among them.
     const entry = map.find((p) => p.profile === shown) || null;
+    const { prefs } = useSessionPrefs();
+    // Closed conversations are fetched for the contour shown, in snapshot order
+    // for skip, so live sessions are never duplicated as closed cards.
+    const skip = all.map((s) => s.sessionId).filter(Boolean);
+    const archiveAsk = prefs.showClosed ? Math.min(100, Math.max((prefs.listCards || 30) + 20, 50)) : ARCHIVE_MIN_ASK;
+    const past = useSessionsArchive(entry && entry.id
+        ? { limit: archiveAsk, contour: entry.id, skip }
+        : { limit: archiveAsk, profile: shown, skip });
+    const archive = past.kind === "ready" ? (past.archive && past.archive.rows) || [] : [];
+    const recent = archive.filter(spoke);
+
     const folds = useFolds();
     const projectFolds = useFolds("aacpanel.project-folds");
     const [folded] = folds;
     const [projectsFolded] = projectFolds;
-    const blocks = liveBlocksOf({ profile: entry, sessions: list, opening, wait });
+    const blocks = liveBlocksOf({
+        profile: entry,
+        sessions: list,
+        recent,
+        opening,
+        wait,
+        showClosed: prefs.showClosed,
+        listCards: prefs.listCards,
+        live: all,
+    });
     const flat = blocks.flatMap((block) =>
         headed(block) && projectsFolded.has(block.key) ? [] : layoutOf(block.live, all, folded))
         .filter((e) => e.kind === "row").map((e) => e.s);
@@ -421,26 +414,6 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
         if (onOrder) onOrder(flat.map((s) => ({ name: s.session, id: s.sessionId })));
     }, [flat.map((s) => s.session).join("\n")]);
 
-    // The shelf asks for the contour shown: one of the map by the id of its
-    // entry, any other by the name the collector knows it by.
-    const skip = all.map((s) => s.sessionId).filter(Boolean);
-    // The closed conversations are read once for the shelf and for the
-    // parents that closed: a stub says when its parent closed and opens it.
-    const past = useSessionsArchive(entry && entry.id
-        ? { limit: SHELF_ASK, contour: entry.id, skip }
-        : { limit: SHELF_ASK, profile: shown, skip });
-    const archive = past.kind === "ready" ? (past.archive && past.archive.rows) || [] : [];
-    const projects = useMemo(() => {
-        const byId = new Map();
-        for (const e of map) {
-            for (const group of e.groups || []) {
-                for (const p of group.projects || []) byId.set(p.id, p);
-            }
-        }
-        return byId;
-    }, [map]);
-    const projectOf = (row) => (row.project && projects.get(row.project.id)) || null;
-
     return html`
         <aside class="dkleft">
             <${ContourTabs} names=${names} current=${shown} onPick=${show} live=${live} waits=${waits} />
@@ -448,10 +421,9 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
                 ${shown && html`
                     <${ContourSection} key=${shown} name=${shown} entry=${entry} list=${list} blocks=${blocks}
                                        archive=${archive} folds=${folds} projectFolds=${projectFolds} limits=${limits} map=${map}
-                                       snapshot=${snapshot} current=${current} onPick=${onPick}
-                                       onTerm=${onTerm} onSettings=${onSettings} onTasks=${onTasks} exec=${exec} wait=${wait} />
-                    <${Shelf} past=${past} projectOf=${projectOf}
-                              currentId=${currentId} onPick=${onPick} onArchive=${onArchive} exec=${exec} snapshot=${snapshot} />
+                                       snapshot=${snapshot} current=${current} currentId=${currentId} showClosed=${prefs.showClosed}
+                                       onPick=${onPick} onTerm=${onTerm} onSettings=${onSettings} onTasks=${onTasks} exec=${exec} wait=${wait} />
+                    <${ArchiveBar} past=${past} onArchive=${onArchive} />
                 `}
                 ${!shown && ghosts.map((task) => html`<${GhostCard} key=${`+${task.target}`} task=${task} />`)}
                 ${!shown && ghosts.length === 0 && html`<p class="dkempty">there are no live sessions</p>`}
