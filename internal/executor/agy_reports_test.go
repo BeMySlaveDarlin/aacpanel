@@ -587,6 +587,34 @@ func fakeExecACP() int {
 			},
 		}
 	}
+	appendTranscript := func(sid string, lines ...string) {
+		home := os.Getenv("EXEC_FAKE_HOME")
+		if home == "" || len(lines) == 0 {
+			return
+		}
+		tp := agy.TranscriptPath(home, sid)
+		_ = os.MkdirAll(filepath.Dir(tp), 0o700)
+		f, err := os.OpenFile(tp, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return
+		}
+		_, _ = f.WriteString(strings.Join(lines, "\n") + "\n")
+		_ = f.Close()
+	}
+	appendPromptLog := func(text string) {
+		logPath := os.Getenv("EXEC_FAKE_PROMPT_LOG")
+		if logPath == "" {
+			return
+		}
+		raw, _ := json.Marshal(text)
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return
+		}
+		_, _ = f.Write(append(raw, '\n'))
+		_ = f.Close()
+	}
+	retryErrs := 0
 	r := bufio.NewReaderSize(os.Stdin, 1<<16)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -626,21 +654,33 @@ func fakeExecACP() int {
 					if len(p.Prompt) > 0 {
 						text = p.Prompt[0].Text
 					}
+					appendPromptLog(text)
 					reply := "reply: " + text
-					if text == "model-error-end-turn" {
-						if home := os.Getenv("EXEC_FAKE_HOME"); home != "" {
-							tp := agy.TranscriptPath(home, p.SessionID)
-							_ = os.MkdirAll(filepath.Dir(tp), 0o700)
-							lines := strings.Join([]string{
-								`{"type":"USER_INPUT","status":"DONE","content":"run task"}`,
-								`{"type":"PLANNER_RESPONSE","status":"DONE","content":"","tool_calls":[{"name":"run_command","args":{"CommandLine":"git commit -m \"step done\""}}]}`,
-								`{"type":"GENERIC","status":"DONE","content":"Command exited with code 0."}`,
-								`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.","content":"","tool_calls":[{"name":"call_mcp_tool","args":{"ServerName":"aacpanel","ToolName":"checklist","Arguments":{"items":[]}}}]}`,
-							}, "\n") + "\n"
-							_ = os.WriteFile(tp, []byte(lines), 0o600)
-						}
+					switch {
+					case text == "model-error-end-turn":
+						appendTranscript(p.SessionID,
+							`{"type":"USER_INPUT","status":"DONE","content":"run task"}`,
+							`{"type":"PLANNER_RESPONSE","status":"DONE","content":"","tool_calls":[{"name":"run_command","args":{"CommandLine":"git commit -m \"step done\""}}]}`,
+							`{"type":"GENERIC","status":"DONE","content":"Command exited with code 0."}`,
+							`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.","content":"","tool_calls":[{"name":"call_mcp_tool","args":{"ServerName":"aacpanel","ToolName":"checklist","Arguments":{"items":[]}}}]}`,
+						)
 						reply = "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n"
-					} else if strings.HasPrefix(text, "large-") {
+					case action.IsPanelMessage(text) && strings.Contains(text, `from="`+action.PanelModelRetry+`"`):
+						if os.Getenv("EXEC_FAKE_RETRY_MODE") == "error" && retryErrs < 3 {
+							retryErrs++
+							appendTranscript(p.SessionID,
+								`{"type":"USER_INPUT","status":"DONE","content":"retry"}`,
+								`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.","content":"","tool_calls":[{"name":"call_mcp_tool","args":{"ServerName":"aacpanel","ToolName":"checklist","Arguments":{"items":[]}}}]}`,
+							)
+							reply = "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n"
+						} else {
+							appendTranscript(p.SessionID,
+								`{"type":"USER_INPUT","status":"DONE","content":"retry"}`,
+								`{"type":"PLANNER_RESPONSE","status":"DONE","content":"recovered after retry"}`,
+							)
+							reply = "recovered after retry"
+						}
+					case strings.HasPrefix(text, "large-"):
 						reply = strings.Repeat(text+" Unicode λ\n", 2500)
 					}
 					send(map[string]any{
@@ -667,6 +707,10 @@ func fakeExecACP() int {
 }
 
 func startRealAgyHolder(t *testing.T, dir, home, sid string, resumed bool) (context.CancelFunc, <-chan error) {
+	return startRealAgyHolderEnv(t, dir, home, sid, resumed)
+}
+
+func startRealAgyHolderEnv(t *testing.T, dir, home, sid string, resumed bool, extraEnv ...string) (context.CancelFunc, <-chan error) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -675,6 +719,8 @@ func startRealAgyHolder(t *testing.T, dir, home, sid string, resumed bool) (cont
 	readyPath := filepath.Join(t.TempDir(), "ready.json")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	env := append(os.Environ(), "EXEC_FAKE_ACP=1", "EXEC_FAKE_HOME="+home)
+	env = append(env, extraEnv...)
 	go func() {
 		done <- agy.Run(ctx, agy.Spec{
 			Name:      "gem-helper",
@@ -684,7 +730,7 @@ func startRealAgyHolder(t *testing.T, dir, home, sid string, resumed bool) (cont
 			SessionID: sid,
 			Resumed:   resumed,
 			Argv:      []string{self},
-			Env:       append(os.Environ(), "EXEC_FAKE_ACP=1", "EXEC_FAKE_HOME="+home),
+			Env:       env,
 			ReadyPath: readyPath,
 		})
 		close(done)
@@ -853,12 +899,33 @@ func TestAResumedAgyHelperDeliversReportsAcrossHolderRuns(t *testing.T) {
 	}
 }
 
+func readExecPromptLog(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read prompt log: %v", err)
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal([]byte(line), &text); err != nil {
+			t.Fatalf("decode prompt log line %q: %v", line, err)
+		}
+		out = append(out, text)
+	}
+	return out
+}
+
 func TestAgyFailedTurnReportShowsErrorAndLastStep(t *testing.T) {
 	body, err := agyReportBody(agy.TurnReport{
 		Session:  testAgySID,
 		Name:     "gem-helper",
 		Turn:     "turn-err",
 		Status:   "failed",
+		Retried:  true,
 		Error:    "transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
 		LastStep: `run_command: git commit -m "step done"`,
 	})
@@ -868,16 +935,33 @@ func TestAgyFailedTurnReportShowsErrorAndLastStep(t *testing.T) {
 	if !strings.Contains(body, "ended turn turn-err: failed.") || strings.Contains(body, ": completed") {
 		t.Fatalf("unexpected report status header: %s", body)
 	}
-	if !strings.Contains(body, "Last completed step: run_command: git commit -m \"step done\"") ||
+	if !strings.Contains(body, "The model interrupted the turn; the panel retried once.") ||
+		!strings.Contains(body, "Last completed step: run_command: git commit -m \"step done\"") ||
 		!strings.Contains(body, "InvalidArgument") ||
 		!strings.Contains(body, "The turn has no agent message.") {
 		t.Fatalf("unexpected failed report body: %s", body)
+	}
+
+	okBody, err := agyReportBody(agy.TurnReport{
+		Session: testAgySID,
+		Name:    "gem-helper",
+		Turn:    "turn-ok",
+		Status:  "completed",
+		Retried: true,
+		Text:    "recovered after retry",
+	})
+	if err != nil {
+		t.Fatalf("agyReportBody completed error = %v", err)
+	}
+	if !strings.Contains(okBody, "ended turn turn-ok: completed.\nThe model interrupted the turn; the panel retried once.\n\nrecovered after retry") {
+		t.Fatalf("unexpected retried completed body: %s", okBody)
 	}
 
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	parent := onTheStream(t, true)
 	dir := t.TempDir()
 	home := t.TempDir()
+	promptLog := filepath.Join(t.TempDir(), "prompts.jsonl")
 
 	if err := stream.KeepOpened(testAgySID, stream.OpenedSession{
 		SessionOwner: stream.SessionOwner{Name: "demo", Conversation: streamSID},
@@ -897,20 +981,96 @@ func TestAgyFailedTurnReportShowsErrorAndLastStep(t *testing.T) {
 	})
 	e.StartAgyReports(ctx)
 
-	_, done := startRealAgyHolder(t, dir, home, "", false)
+	_, done := startRealAgyHolderEnv(t, dir, home, "", false,
+		"EXEC_FAKE_RETRY_MODE=error",
+		"EXEC_FAKE_PROMPT_LOG="+promptLog,
+	)
 	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpLetter, Text: "model-error-end-turn"}); err != nil || !rep.OK {
 		t.Fatalf("letter model-error-end-turn: %+v %v", rep, err)
 	}
 	waitFor(t, "failed model error report", func() bool { return len(parent.asked()) >= 1 })
+	if len(parent.asked()) != 1 {
+		t.Fatalf("parent received %d reports, want 1 final report (%+v)", len(parent.asked()), parent.asked())
+	}
+	prompts := readExecPromptLog(t, promptLog)
+	if len(prompts) != 2 {
+		t.Fatalf("prompts sent = %d, want exactly 2 (initial + 1 retry): %+v", len(prompts), prompts)
+	}
 	letter := parent.asked()[0].Text
 	if !strings.Contains(letter, ": failed.") || strings.Contains(letter, ": completed") {
 		t.Fatalf("parent received non-failed status for model error: %s", letter)
 	}
-	if !strings.Contains(letter, "InvalidArgument") ||
+	if !strings.Contains(letter, "The model interrupted the turn; the panel retried once.") ||
+		!strings.Contains(letter, "InvalidArgument") ||
 		!strings.Contains(letter, `Last completed step: run_command: git commit -m "step done"`) ||
 		strings.Contains(letter, "checklist") ||
 		!strings.Contains(letter, "The turn has no agent message.") {
-		t.Fatalf("failed turn letter missing error/last-step or leaked unexecuted call: %s", letter)
+		t.Fatalf("failed turn letter missing error/retry/last-step or leaked unexecuted call: %s", letter)
+	}
+
+	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpClose}); err != nil || !rep.OK {
+		t.Fatalf("close holder: %+v %v", rep, err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("holder exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("holder did not exit")
+	}
+}
+
+func TestAgyModelErrorAutoRetryReportsCompletedWithNote(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	parent := onTheStream(t, true)
+	dir := t.TempDir()
+	home := t.TempDir()
+	promptLog := filepath.Join(t.TempDir(), "prompts.jsonl")
+
+	if err := stream.KeepOpened(testAgySID, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "demo", Conversation: streamSID},
+		Session:      "gem-helper", SessionID: testAgySID, Agent: agy.Agent,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	e := New(nil, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	wasSweep := agyReportSweep
+	agyReportSweep = 20 * time.Millisecond
+	t.Cleanup(func() {
+		agyReportSweep = wasSweep
+		cancel()
+		e.WaitAgyReports()
+	})
+	e.StartAgyReports(ctx)
+
+	_, done := startRealAgyHolderEnv(t, dir, home, "", false, "EXEC_FAKE_PROMPT_LOG="+promptLog)
+	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpLetter, Text: "model-error-end-turn"}); err != nil || !rep.OK {
+		t.Fatalf("letter model-error-end-turn: %+v %v", rep, err)
+	}
+	waitFor(t, "completed retried report", func() bool { return len(parent.asked()) >= 1 })
+	if len(parent.asked()) != 1 {
+		t.Fatalf("parent received %d reports, want 1 final report (%+v)", len(parent.asked()), parent.asked())
+	}
+	prompts := readExecPromptLog(t, promptLog)
+	if len(prompts) != 2 {
+		t.Fatalf("prompts sent = %d, want 2: %+v", len(prompts), prompts)
+	}
+	if !action.IsPanelMessage(prompts[1]) ||
+		!strings.Contains(prompts[1], `<panel-message from="`+action.PanelModelRetry+`">`) ||
+		!strings.Contains(prompts[1], "InvalidArgument") ||
+		!strings.Contains(prompts[1], `run_command: git commit -m "step done"`) {
+		t.Fatalf("unexpected retry prompt sent to holder:\n%s", prompts[1])
+	}
+	letter := parent.asked()[0].Text
+	if !strings.Contains(letter, ": completed.") || strings.Contains(letter, "failed") || strings.Contains(letter, "⚠") {
+		t.Fatalf("expected clean completed status after retry, got: %s", letter)
+	}
+	if !strings.Contains(letter, "The model interrupted the turn; the panel retried once.") ||
+		!strings.Contains(letter, "recovered after retry") {
+		t.Fatalf("completed report missing retry note or reply: %s", letter)
 	}
 
 	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpClose}); err != nil || !rep.OK {

@@ -507,9 +507,16 @@ func isQuotaError(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
+	return isQuotaMessage(err.Error())
+}
+
+// isQuotaMessage reports whether an error string indicates an exhausted quota
+// or rate limit (HTTP 429 / RESOURCE_EXHAUSTED), whether from an ACP RPC error
+// or from a PLANNER_RESPONSE ERROR step in transcript_full.jsonl.
+func isQuotaMessage(msg string) bool {
+	low := strings.ToLower(msg)
 	for _, needle := range []string{"resource_exhausted", "quota", "rate limit", "too many requests", "429"} {
-		if strings.Contains(msg, needle) {
+		if strings.Contains(low, needle) {
 			return true
 		}
 	}

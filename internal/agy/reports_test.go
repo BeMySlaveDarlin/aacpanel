@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"aacpanel/internal/action"
 )
 
 func TestInspectTranscriptTurn(t *testing.T) {
@@ -140,5 +142,29 @@ func TestStripTurnErrorNotice(t *testing.T) {
 				t.Fatalf("stripTurnErrorNotice(%q) = (%q, %q), want (%q, %q)", tc.in, clean, notice, tc.wantClean, tc.wantNotice)
 			}
 		})
+	}
+}
+
+func TestModelErrorRetryMessage(t *testing.T) {
+	withStep := modelErrorRetryMessage(
+		"transport error (InvalidArgument, HTTP 400):\n  Request contains an invalid argument.",
+		`run_command: git commit -m "step done"`,
+	)
+	if !action.IsPanelMessage(withStep) {
+		t.Fatalf("expected panel-message envelope, got %q", withStep)
+	}
+	for _, want := range []string{
+		`<panel-message from="` + action.PanelModelRetry + `">`,
+		"The previous turn was interrupted by a model error (transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.).",
+		`Continue from the last completed step: run_command: git commit -m "step done"`,
+	} {
+		if !strings.Contains(withStep, want) {
+			t.Fatalf("retry message missing %q:\n%s", want, withStep)
+		}
+	}
+
+	withoutStep := modelErrorRetryMessage("", "")
+	if !strings.Contains(withoutStep, "The previous turn was interrupted by a model error.\nContinue from where the turn stopped.") {
+		t.Fatalf("fallback retry message unexpected:\n%s", withoutStep)
 	}
 }

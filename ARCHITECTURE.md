@@ -2303,10 +2303,16 @@ final assistant reply only in memory (reset on `tool_call`, never entering
 `Summary`), inspects `transcript_full.jsonl` on `end_turn` to fall back to the
 reply when no chunks arrived and to promote turns whose final
 `PLANNER_RESPONSE` ended with `status: ERROR` from `completed` to `failed`
-(stripping the duplicate `⚠` warning chunk and reporting the error plus the
+(stripping the duplicate `⚠` warning chunk and extracting the error plus the
 last completed step before the failure, excluding unexecuted tool calls from the
-errored response; `agyReportBody` prints `Last completed step:` when present),
-suppresses premature reports while a blocking `ask_question`
+errored response). On a mid-stream model error without human cancellation, quota
+exhaustion, closing, or session reset, the holder automatically continues the
+interrupted turn chain once via a `<panel-message from="model error retry">`
+prompt carrying the error and last completed step (resetting the retry counter
+when a new human, letter, or external panel turn starts). If that retry also
+fails or no retry is permitted, the holder emits a single helper turn report for
+the chain (noting the automatic retry when one occurred, and printing
+`Last completed step:` in `agyReportBody` on failure), suppresses premature reports while a blocking `ask_question`
 waits for `session_answer`, and assigns each turn a fresh UUIDv4 so resumed or
 woken holders never collide on turn ids or large-report filenames. Before
 clearing `Busy` or writing `Summary`, the holder atomically writes a private
