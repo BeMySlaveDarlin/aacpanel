@@ -177,13 +177,13 @@ function wakeOf(s) {
 // n/N; under it a segment a step over the whole width — done in grey, the
 // one at work in the colour of the state, those ahead dark. A list with
 // every step behind it is done, and its bar is whole. A session with no
-// checklist draws neither line; an archived conversation with none says on
-// the line of the step what it was about, with no bar under it.
-function Steps({ step = "", n, total, segs, over }) {
+// checklist draws neither line; an archived conversation omits the segment
+// bar (bar=false) and shows either its step or what it was about.
+function Steps({ step = "", n, total, segs, over, bar = true }) {
     if (!total) return step ? html`<div class="scl3"><span class="scstep">${step}</span></div>` : null;
     return html`
         <div class="scl3"><span class="scstep" title=${step}>${step}</span><span class=${`scn${over ? " scover" : ""}`}><b>${n}</b>/${total}</span></div>
-        <div class=${`scsegs${over ? " scover" : ""}`} aria-hidden="true">${segs.map((cls, i) => html`<i key=${i} class=${cls}></i>`)}</div>
+        ${bar && html`<div class=${`scsegs${over ? " scover" : ""}`} aria-hidden="true">${segs.map((cls, i) => html`<i key=${i} class=${cls}></i>`)}</div>`}
     `;
 }
 
@@ -217,10 +217,9 @@ function pastSteps(last, about) {
 
 // Agent is who runs the session, in the hue of its agent, on which model at
 // which effort; then what waits in its queue and how often it was compacted,
-// in words — for a closed thread of codex, what it spent; an archived
-// conversation keeps the time of its state at the right, a live one says it
-// on the line of its state.
-function Agent({ who, model, effort, queued = 0, compacts = 0, spent = "", time, tone }) {
+// in words; tail closes the line at its right edge with context peak or spend
+// when a card has no settings row beneath it.
+function Agent({ who, model, effort, queued = 0, compacts = 0, spent = "", time, tone, tail = "" }) {
     const tip = isCodex(who) ? CODEX_NOTE : isAgy(who) ? AGY_NOTE : undefined;
     return html`
         <div class="scl4">
@@ -229,6 +228,7 @@ function Agent({ who, model, effort, queued = 0, compacts = 0, spent = "", time,
             ${queued > 0 && html`<span class="scmore">${queued} queued</span>`}
             ${compacts > 0 && html`<span class="scmore">${compacts} ${compacts === 1 ? "compaction" : "compactions"}</span>`}
             ${time && html`<${When} time=${time} tone=${tone} />`}
+            ${tail && html`<span class="scctx">${tail}</span>`}
         </div>
     `;
 }
@@ -360,12 +360,11 @@ export function SessionCard({ s, limits, wait, exec, profile = null, profiles = 
     `;
 }
 
-// PastCard is an archived conversation on the same five lines, dimmed: what
-// its checklist stood at when it closed — or what the person last said in
-// it — who ran it on what, its settings as they were, and how full it got —
-// a thread of codex keeps no share of its context, and says what it spent;
-// Resume at the right of its name. contour names the contour of
-// a card on a shelf of several.
+// PastCard is an archived conversation in a lighter four-line skeleton:
+// name with Resume, "closed" with its closing time at the right, what its
+// checklist stood at or what the person last said (without segment bars),
+// who ran it on which model with peak context or tokens spent at the right
+// (without settings badges or effort), and a thin peak bar on the edge.
 export function PastCard({ row, about = "", exec, known = "", contour = "", projectName = "", depth = 0, from = "", current = false, desk = false, onOpen, onMenu }) {
     const run = useAction();
     const last = row.last || {};
@@ -373,8 +372,10 @@ export function PastCard({ row, about = "", exec, known = "", contour = "", proj
     const steps = pastSteps(row.last, about ? `«${about}»` : "");
     const ready = knows(exec, "session.resume");
     const codex = isCodex(who);
-    const agy = isAgy(who);
-    const place = last.transport || (codex ? "daemon" : agy ? "stream" : row.transport || "");
+    const closedAt = archiveTime(row.lastAt);
+    const metric = codex
+        ? (row.tokensUsed ? `${tokens(row.tokensUsed)} tokens` : "—")
+        : `peak ${Math.round(row.pctMax || 0)}%`;
     return html`
         <div class=${`sc scpast${depth ? " sckid" : ""}${current ? " sccur" : ""}${desk ? " scdesk" : ""}`}
              data-name=${row.name} data-tone="closed" data-kind="closed"
@@ -393,13 +394,12 @@ export function PastCard({ row, about = "", exec, known = "", contour = "", proj
                     </span>
                 `}
             </div>
-            <div class="scl2"><span class="scsay"><span class="scglyph" data-tone="closed" data-kind="closed" aria-hidden="true"><i class="scshape"></i></span><span class="scword">closed</span></span></div>
-            <${Steps} ...${steps} />
-            <${Agent} who=${who} model=${modelOf(last.model || row.model)} effort=${last.effort || row.effort ? effortName(last.effort || row.effort) : ""}
-                      spent=${codex && row.tokensUsed ? `${tokens(row.tokensUsed)} tokens` : ""}
-                      time=${{ until: false, text: archiveTime(row.lastAt) }} tone="quiet" />
-            <${Badges} mode=${last.mode || row.mode || ""} place=${place} cap=${last.cap} auto=${false} remote=${Boolean(last.remote)} known=${Boolean(row.last)}
-                       worktree=${last.checkout || ""} ctx=${codex ? "—" : `peak ${Math.round(row.pctMax || 0)}%`} />
+            <div class="scl2">
+                <span class="scsay"><span class="scglyph" data-tone="closed" data-kind="closed" aria-hidden="true"><i class="scshape"></i></span><span class="scword">closed</span></span>
+                ${closedAt && html`<${When} time=${{ until: false, text: closedAt }} tone="quiet" />`}
+            </div>
+            <${Steps} ...${steps} bar=${false} />
+            <${Agent} who=${who} model=${modelOf(last.model || row.model)} effort="" tail=${metric} />
             <${Edge} pct=${row.pctMax || 0} past />
         </div>
     `;

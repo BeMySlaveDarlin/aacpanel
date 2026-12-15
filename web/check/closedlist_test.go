@@ -3,14 +3,23 @@ package check
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
 type closedListCard struct {
-	Name   string `json:"name"`
-	Closed bool   `json:"closed"`
-	Kid    bool   `json:"kid"`
-	Depth  int    `json:"depth"`
+	Name        string `json:"name"`
+	Closed      bool   `json:"closed"`
+	Kid         bool   `json:"kid"`
+	Depth       int    `json:"depth"`
+	HasSettings bool   `json:"hasSettings"`
+	HasSegs     bool   `json:"hasSegs"`
+	HasEffort   bool   `json:"hasEffort"`
+	HasPeakEdge bool   `json:"hasPeakEdge"`
+	Line2       string `json:"line2"`
+	Time        string `json:"time"`
+	Line3       string `json:"line3"`
+	Line4       string `json:"line4"`
 }
 
 type closedListCase struct {
@@ -115,6 +124,25 @@ func TestClosedList(t *testing.T) {
 			if len(hon.Opened) != 1 || hon.Opened[0].Name != "closed-parent" || hon.Opened[0].ID != "arch-closed-parent" ||
 				(screen.name == "desk" && !hon.Opened[0].Archived) {
 				t.Errorf("hierarchyOn: clicking closed parent opened %+v", hon.Opened)
+			}
+
+			for _, name := range []string{"closed-kid", "closed-parent", "closed-grandparent", "closed-grandkid"} {
+				c, ok := hon.ByName[name]
+				if !ok {
+					continue
+				}
+				if c.HasSettings || c.HasSegs || c.HasEffort || !c.HasPeakEdge {
+					t.Errorf("hierarchyOn: closed card %q layout flags=%+v, want no .scl5/.scsegs/.sceffort and present .scedge.scpeak", name, c)
+				}
+				if !strings.HasPrefix(c.Line2, "closed") || c.Time == "" || !strings.Contains(c.Line2, c.Time) {
+					t.Errorf("hierarchyOn: closed card %q line2=%q time=%q, want closed and timestamp", name, c.Line2, c.Time)
+				}
+			}
+			if cp, ok := hon.ByName["closed-parent"]; ok {
+				if !strings.Contains(cp.Line3, "Verify migration") || !strings.Contains(cp.Line3, "4/5") ||
+					!strings.Contains(cp.Line4, "Claude Opus 5.5") || !strings.Contains(cp.Line4, "peak 35%") {
+					t.Errorf("hierarchyOn: closed-parent lines read line3=%q line4=%q", cp.Line3, cp.Line4)
+				}
 			}
 
 			// 4. showClosed=false -> 0 closed cards, ParentStub returns for closed parent.

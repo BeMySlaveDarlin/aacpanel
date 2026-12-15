@@ -456,6 +456,8 @@
         padding: .35rem .22rem .49rem calc(.56rem + var(--depth) * var(--step));
     }
 
+    .dkleft .sc.scpast { padding-bottom: .42rem; }
+
     .dkleft .sc.sckid::before, .dkleft .sc.sckid > .scedge { left: calc(.56rem + (var(--depth) - 1) * var(--step) + .3rem); }
 
     .dkleft .scglyph { width: .89rem; height: 1rem; }
@@ -476,6 +478,8 @@
     .dkleft .scact { width: 1.33rem; height: 1.33rem; }
 
     .dkleft .scresume { min-height: 1.33rem; padding: 0 .3rem; font-size: var(--t-xs); }
+
+    .dkleft .sc.scpast .scresume { min-height: 1.25rem; padding: 0 .35rem; }
 
     .dkleft .scl2 { min-height: .96rem; column-gap: .5rem; font-size: var(--t-xs); }
 

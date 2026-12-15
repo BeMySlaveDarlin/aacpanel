@@ -777,9 +777,39 @@ span.pjname { cursor: default; }
 .sccap { position: absolute; top: -2px; bottom: 0; width: 1.5px; background: rgba(var(--tint), .35); }
 .sccap.scauto { background: var(--accent); }
 
-/* An archived conversation: the same lines, dimmer, Resume in the ink. */
-.sc.scpast > :not(.scopen, .scl1) { opacity: .58; }
-.sc.scpast .scname { opacity: .58; }
+/* An archived conversation: lightened four-line card with a quiet diagonal
+   hatch, dimmed ink, Resume pill, closing time beside closed, and a thin peak edge. */
+.sc.scpast {
+    padding-bottom: .58rem;
+}
+.sc.scpast:not(.sccur) {
+    background: repeating-linear-gradient(135deg, transparent 0 7px, rgba(var(--tint), .028) 8px 15px, transparent 16px);
+}
+.sc.scpast > :not(.scopen, .scl1, .scedge) { opacity: .64; }
+.sc.scpast .scname { opacity: .72; font-weight: 500; }
+.sc.scpast .scresume {
+    min-height: 1.55rem;
+    padding: 0 .5rem;
+    border-radius: var(--r-pill);
+    box-shadow: inset 0 0 0 var(--hair) var(--edge);
+    font-size: var(--t-xs);
+    color: var(--ink-dim);
+}
+.sc.scpast .scl2 .sctime {
+    margin-left: auto;
+    font-size: var(--t-xs);
+    font-weight: 500;
+    color: var(--ink-faint);
+}
+.sc.scpast .scl4 .scctx {
+    margin-left: auto;
+    flex: none;
+    font-size: var(--t-xs);
+    color: var(--ink-faint);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.sc.scpast > .scedge { height: 2px; opacity: .7; }
 
 /* A session being raised has none of its lines yet: one line. */
 .sc.scghost .scl1 .scword { font-size: var(--t-md); color: var(--ink-faint); }

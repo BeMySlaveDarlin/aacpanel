@@ -158,6 +158,8 @@ async function runCase(name, { prefs, sessions, archive }, inspect) {
 const cardSel = wide ? ".dkscroll > section:not(.dkshelf) .sc:not(.scghost)" : ".pjblock .sc:not(.scghost)";
 const listRoot = () => wide ? root.querySelector(".dkscroll > section:not(.dkshelf)") : root;
 
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+
 function readCards() {
     const host = listRoot();
     if (!host) return [];
@@ -166,6 +168,14 @@ function readCards() {
         closed: el.classList.contains("scpast"),
         kid: el.classList.contains("sckid"),
         depth: Number(el.style.getPropertyValue("--depth") || 0),
+        hasSettings: Boolean(el.querySelector(".scl5")),
+        hasSegs: Boolean(el.querySelector(".scsegs")),
+        hasEffort: Boolean(el.querySelector(".sceffort")),
+        hasPeakEdge: Boolean(el.querySelector(":scope > .scedge.scpeak")),
+        line2: text(el.querySelector(".scl2")),
+        time: text(el.querySelector(".scl2 .sctime")),
+        line3: text(el.querySelector(".scl3")),
+        line4: text(el.querySelector(".scl4")),
     }));
 }
 
@@ -215,7 +225,13 @@ window.done = (async () => {
         ],
         archive: [
             closedRow("closed-kid", 20, projA, { parent: { session: "live-parent", sessionId: "live-live-parent" } }),
-            closedRow("closed-parent", 25, projB),
+            closedRow("closed-parent", 25, projB, {
+                last: {
+                    step: "Verify migration", done: 3, total: 5,
+                    agent: "claude", model: "claude-opus-5-5", effort: "high",
+                    mode: "auto", transport: "stream", cap: 80,
+                },
+            }),
             closedRow("closed-grandparent", 30, projC),
             closedRow("closed-grandkid", 28, projC, { parent: { session: "closed-grandparent", sessionId: "arch-closed-grandparent" } }),
         ],

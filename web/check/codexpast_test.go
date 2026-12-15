@@ -18,13 +18,16 @@ func TestAThreadOfCodexInTheArchiveReadsAsCodexResumesAndOpens(t *testing.T) {
 		t.Skip("web/dist/bundle.css is not built — run make front first")
 	}
 	type line struct {
-		Word   string `json:"word"`
-		Agent  string `json:"agent"`
-		About  string `json:"about"`
-		Runs   string `json:"runs"`
-		Place  string `json:"place"`
-		Ctx    string `json:"ctx"`
-		Resume bool   `json:"resume"`
+		Word        string `json:"word"`
+		Agent       string `json:"agent"`
+		About       string `json:"about"`
+		Runs        string `json:"runs"`
+		Line2       string `json:"line2"`
+		Time        string `json:"time"`
+		HasSettings bool   `json:"hasSettings"`
+		HasSegs     bool   `json:"hasSegs"`
+		Ctx         string `json:"ctx"`
+		Resume      bool   `json:"resume"`
 	}
 	type sent struct {
 		Kind   string         `json:"kind"`
@@ -65,21 +68,25 @@ func TestAThreadOfCodexInTheArchiveReadsAsCodexResumesAndOpens(t *testing.T) {
 		t.Fatalf("the phone's archive shows %d lines: %+v", len(got.Phone), got.Phone)
 	}
 	claude, codex, agy := got.Phone[0], got.Phone[1], got.Phone[2]
-	// Every card says who ran it; a conversation of claude says what it was
-	// about and the peak of its context.
+	for i, c := range got.Phone {
+		if c.HasSettings || c.HasSegs || !strings.HasPrefix(c.Line2, "closed") || c.Time == "" || !strings.Contains(c.Line2, c.Time) {
+			t.Errorf("closed phone card %d should have no settings or segment bar and keep closed+time on line2: %+v", i, c)
+		}
+	}
+	// Every card says who ran it; Claude/Gemini show peak while Codex shows spent tokens.
 	if claude.Word != "Claude" || !strings.Contains(claude.About, "login page") || claude.Ctx != "peak 40%" {
 		t.Errorf("the conversation of claude reads %+v", claude)
 	}
 	if codex.Word != "Codex" || codex.Agent != "codex" {
 		t.Errorf("the thread of codex is not signed by its agent: %+v", codex)
 	}
-	if !strings.Contains(codex.Runs, "gpt-6-astra") || !strings.Contains(codex.Runs, "Extra") ||
-		!strings.Contains(codex.Runs, "29.4m tokens") || strings.Contains(codex.Ctx, "peak") || !codex.Resume {
-		t.Errorf("the thread of codex reads %+v: its model, its effort and what it spent were meant", codex)
+	if !strings.Contains(codex.Runs, "gpt-6-astra") || strings.Contains(codex.Runs, "Extra") ||
+		!strings.Contains(codex.Runs, "29.4m tokens") || codex.Ctx != "29.4m tokens" || strings.Contains(codex.Ctx, "peak") || !codex.Resume {
+		t.Errorf("the thread of codex reads %+v: its model and tokens without effort or peak were meant", codex)
 	}
-	if agy.Word != "Gemini" || agy.Agent != "agy" || agy.Place != "stream" ||
+	if agy.Word != "Gemini" || agy.Agent != "agy" ||
 		!strings.Contains(agy.About, "Gemini router") || !strings.Contains(agy.Runs, "gemini-4-pro") ||
-		!strings.Contains(agy.Runs, "High") || agy.Ctx != "peak 35%" || !agy.Resume {
+		strings.Contains(agy.Runs, "High") || !strings.Contains(agy.Runs, "peak 35%") || agy.Ctx != "peak 35%" || !agy.Resume {
 		t.Errorf("the archived Gemini conversation reads %+v", agy)
 	}
 

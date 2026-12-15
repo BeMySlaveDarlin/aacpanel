@@ -102,7 +102,10 @@ window.done = (async () => {
         agent: (row.querySelector(".agentword") || { dataset: {} }).dataset.agent || "",
         about: text(row.querySelector(".scstep")),
         runs: text(row.querySelector(".scl4")),
-        place: text(row.querySelector(".scl5 .scb:nth-child(2)")),
+        line2: text(row.querySelector(".scl2")),
+        time: text(row.querySelector(".scl2 .sctime")),
+        hasSettings: Boolean(row.querySelector(".scl5")),
+        hasSegs: Boolean(row.querySelector(".scsegs")),
         ctx: text(row.querySelector(".scctx")),
         resume: Boolean(row.querySelector(".scresume")),
     });
