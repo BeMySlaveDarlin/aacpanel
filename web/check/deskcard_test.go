@@ -386,11 +386,12 @@ func TestDeskShelfHoldsTheClosedConversations(t *testing.T) {
 	for _, row := range got.Shelf {
 		names = append(names, row.Name)
 	}
-	if strings.Join(names, ",") != "person-e8,person,career,shop-admin" {
-		t.Errorf("the contour closed cards hold %v, expected spoken conversations in their project blocks, empty ones dropped", names)
+	if strings.Join(names, ",") != "person-e8,career,shop-admin" {
+		t.Errorf("the contour closed cards hold %v, expected spoken conversations in their project blocks, empty ones dropped, "+
+			"and none of a name a live session holds: the closed person is the live person's earlier conversation", names)
 	}
-	if len(got.Shelf) == 4 {
-		first, last := got.Shelf[0], got.Shelf[3]
+	if len(got.Shelf) == 3 {
+		first, last := got.Shelf[0], got.Shelf[2]
 		for _, row := range got.Shelf {
 			if row.Contour != "" {
 				t.Errorf("%s on the shelf names the contour %q — the shelf holds the contour of its tab alone", row.Name, row.Contour)

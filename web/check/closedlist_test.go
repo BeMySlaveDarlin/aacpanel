@@ -58,6 +58,10 @@ func TestClosedList(t *testing.T) {
 				HierarchyOff closedListCase `json:"hierarchyOff"`
 				Cap10        closedListCase `json:"cap10"`
 				FoldMixed    closedListCase `json:"foldMixed"`
+				Restarts     struct {
+					closedListCase
+					WorkerSteps []string `json:"workerSteps"`
+				} `json:"restarts"`
 			}
 			screen.run(t, "closedlist.html", &got)
 			if got.Wide != (screen.name == "desk") {
@@ -154,6 +158,19 @@ func TestClosedList(t *testing.T) {
 			}
 			if !slices.Equal(got.FoldMixed.Folds, []string{"1 opened · 2 closed"}) {
 				t.Errorf("foldMixed: fold reads %q, want [\"1 opened · 2 closed\"]", got.FoldMixed.Folds)
+			}
+
+			// A restart leaves its conversation behind under the same name:
+			// the live session's earlier conversations are no closed cards,
+			// not even inside the five-minute window, and of one name in one
+			// project only the freshest closed conversation stands.
+			rs := got.Restarts
+			if !slices.Equal(rs.LiveNames, []string{"lead"}) || slices.Contains(rs.ClosedNames, "lead") {
+				t.Errorf("restarts: live=%v closed=%v, want live [lead] and no closed lead", rs.LiveNames, rs.ClosedNames)
+			}
+			steps := slices.Sorted(slices.Values(rs.WorkerSteps))
+			if len(steps) != 2 || !strings.Contains(steps[0], "worker-12") || !strings.Contains(steps[1], "worker-c") {
+				t.Errorf("restarts: closed worker cards read %q, want the freshest of project B (worker-12) and the one of project C (worker-c)", rs.WorkerSteps)
 			}
 
 			// 4. showClosed=false -> 0 closed cards, ParentStub returns for closed parent.

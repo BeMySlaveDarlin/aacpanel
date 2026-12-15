@@ -118,20 +118,27 @@ export function blockItems(block) {
 // selectClosed chooses which archived conversations join a contour list:
 // newest-first up to max(0, listCards - sessions.length), plus any closed
 // within RECENT_WINDOW_MS even when live sessions fill or exceed listCards.
+// A closed session is a name, not a conversation: a restart, a reset or a
+// switch of agent ends a conversation while its session goes on under the
+// same name. So a conversation whose name a live session holds does not
+// stand in the list, and of the closed ones of one name in one project only
+// the freshest does.
 export function selectClosed({ sessions = [], recent = [], showClosed = true, listCards = LIST_CARDS_DEFAULT, now = Date.now(), live = null } = {}) {
     if (!showClosed) return [];
     const liveIds = new Set((live || sessions).map((s) => s.sessionId).filter(Boolean));
-    const seen = new Set();
-    const deduped = [];
-    for (const row of recent || []) {
-        if (!row || (row.sessionId && liveIds.has(row.sessionId))) continue;
-        const key = row.sessionId || `${row.name}\0${row.lastAt || ""}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        deduped.push(row);
-    }
+    const liveNames = new Set((live || sessions).map((s) => s.session).filter(Boolean));
     const closedAt = (row) => Date.parse((row && (row.lastAt || row.startedAt)) || "") || 0;
-    const sorted = [...deduped].sort((a, b) => closedAt(b) - closedAt(a));
+    const seen = new Set();
+    const sorted = [];
+    for (const row of [...(recent || [])].filter(Boolean).sort((a, b) => closedAt(b) - closedAt(a))) {
+        if ((row.sessionId && liveIds.has(row.sessionId)) || (row.name && liveNames.has(row.name))) continue;
+        const key = row.sessionId || `${row.name}\0${row.lastAt || ""}`;
+        const named = row.name ? `${row.project?.name || row.cwd || ""}\0${row.name}` : "";
+        if (seen.has(key) || (named && seen.has(named))) continue;
+        seen.add(key);
+        if (named) seen.add(named);
+        sorted.push(row);
+    }
     const n = Number(listCards);
     const cap = Number.isFinite(n) && n > 0 ? Math.trunc(n) : LIST_CARDS_DEFAULT;
     const quota = Math.max(0, cap - sessions.length);

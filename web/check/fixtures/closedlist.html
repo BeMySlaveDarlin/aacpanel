@@ -265,6 +265,29 @@ window.done = (async () => {
         archive: [closedRow("done-1", 5, projA, { parent: lead }), closedRow("done-2", 6, projA, { parent: lead })],
     });
 
+    // 7. Restarts: conversations a session left on restart are not closed
+    //    sessions. The live "lead" drops its two earlier conversations, even
+    //    the one inside the 5-minute window; of three closed "worker"
+    //    conversations in one project only the freshest stands; a "worker"
+    //    of another project is another session.
+    const stepOf = (step) => ({ step, done: 1, total: 2, agent: "claude", model: "claude-opus-5-5", transport: "stream" });
+    out.restarts = await runCase("restarts", {
+        prefs: { showClosed: true, listCards: 30 },
+        sessions: [liveSession("lead", projA)],
+        archive: [
+            closedRow("lead", 2, projA, { sessionId: "arch-lead-2" }),
+            closedRow("lead", 40, projA, { sessionId: "arch-lead-40" }),
+            closedRow("worker", 30, projB, { sessionId: "arch-worker-30", last: stepOf("worker-30") }),
+            closedRow("worker", 12, projB, { sessionId: "arch-worker-12", last: stepOf("worker-12") }),
+            closedRow("worker", 50, projB, { sessionId: "arch-worker-50", last: stepOf("worker-50") }),
+            closedRow("worker", 45, projC, { sessionId: "arch-worker-c", last: stepOf("worker-c") }),
+        ],
+    }, () => {
+        const snap = readState();
+        snap.workerSteps = [...listRoot().querySelectorAll('.sc.scpast[data-name="worker"] .scl3')].map(text);
+        return snap;
+    });
+
     return out;
 })();
 </script>

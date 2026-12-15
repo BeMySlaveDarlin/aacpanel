@@ -3941,7 +3941,11 @@ says without moving it. On both phone and desktop, live sessions are uncapped;
 when `Show closed sessions` is enabled (the default in panel settings via
 `/api/settings/sessions`), closed conversations fill the contour list up to
 `Cards in the list` (`30` by default) newest-first by closing time, plus any
-conversation closed within the last five minutes. Each closed conversation stands
+conversation closed within the last five minutes. A closed session is a name,
+not a conversation: a restart, a reset or a switch of agent ends a conversation
+while the session goes on under the same name. So a conversation whose name a
+live session holds is not listed, and of the closed conversations of one name
+in one project only the freshest is. Each closed conversation stands
 dimmed in its own project and under its live or closed parent (carrying the
 parent link from `session_living` in archive rows), and a closed parent over
 live children renders as its closed card when available rather than falling back
