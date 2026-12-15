@@ -1465,6 +1465,11 @@ func (e *Executor) agyTmuxRestart(ctx context.Context, ts agyTmux, req action.Re
 		return "", nil, fmt.Errorf("session %s runs conversation %s, not %s: a restart resumes only its own conversation",
 			ts.Name, ts.SessionID, req.Resume)
 	}
+	if req.Resume != "" && ts.AgyHome != "" {
+		if err := agy.CheckRoot(ctx, ts.AgyHome, req.Resume); err != nil {
+			return "", nil, err
+		}
+	}
 	if !e.restarting.take(ts.Name) {
 		return "", nil, fmt.Errorf("session %s is being restarted already", ts.Name)
 	}
@@ -1514,6 +1519,11 @@ func (e *Executor) agyTmuxRestart(ctx context.Context, ts agyTmux, req action.Re
 					mode = acpMode
 				}
 			}
+		}
+	}
+	if req.Resume != "" && home != "" && home != ts.AgyHome {
+		if err := agy.CheckRoot(ctx, home, req.Resume); err != nil {
+			return "", nil, err
 		}
 	}
 
@@ -1631,6 +1641,11 @@ func (e *Executor) agySwitchFromStream(ctx context.Context, sum agy.Summary, sw 
 	}
 	if sum.SessionID == "" {
 		return "", fmt.Errorf("session %s has no conversation id the panel can resume", sum.Name)
+	}
+	if sum.AgyHome != "" {
+		if err := agy.CheckRoot(ctx, sum.AgyHome, sum.SessionID); err != nil {
+			return "", err
+		}
 	}
 	if agyFrozen(sum) {
 		if _, err := e.agySleep(ctx, sum, sum.SessionID, false); err != nil {
@@ -1773,6 +1788,11 @@ func (e *Executor) agySwitchFromTmux(ctx context.Context, ts agyTmux, sw *action
 	}
 	if ts.SessionID == "" {
 		return "", fmt.Errorf("session %s has no conversation id yet: send a message before moving to ACP", ts.Name)
+	}
+	if ts.AgyHome != "" {
+		if err := agy.CheckRoot(ctx, ts.AgyHome, ts.SessionID); err != nil {
+			return "", err
+		}
 	}
 
 	pane, err := tmuxPaneFor(ctx, ts.PID)

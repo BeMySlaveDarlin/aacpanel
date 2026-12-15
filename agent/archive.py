@@ -384,6 +384,11 @@ class Index:
             sid = conv["id"]
             if not wanted_id(sid):
                 continue
+            lin = agy_archive.lineage(conv["home"], sid)
+            if lin["subagent"]:
+                if not wanted_ids:
+                    continue
+                conv = dict(conv, lineage=lin)
             cwd = None
             if ownership:
                 cwd = self.agy_directory(conv)
@@ -451,7 +456,7 @@ class Index:
             if extra and "rollout" in extra:
                 rows.append(codex_archive.present(extra))
             elif extra and "transcript" in extra:
-                rows.append(agy_archive.present(self.agy_entry(extra), self.names))
+                rows.append(agy_archive.present(self.agy_entry(extra), self.names, lineage=extra.get("lineage")))
             else:
                 rows.append(present(self.entry(path, size, mtime, contour), self.names))
             if len(rows) >= limit:

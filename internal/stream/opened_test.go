@@ -13,6 +13,10 @@ func TestPassingOwnershipPreservesTheChildsIdentity(t *testing.T) {
 	if err := KeepOpened("child", child); err != nil {
 		t.Fatal(err)
 	}
+	before := OpenedOf("child")
+	if before.OpenedAt == 0 {
+		t.Fatal("KeepOpened did not record OpenedAt")
+	}
 	owner := SessionOwner{Name: "lead", Conversation: "new"}
 	passed, err := PassOwners("old", owner)
 	if err != nil || passed == nil || passed.From != "old" || passed.Name != owner.Name || passed.Conversation != owner.Conversation {
@@ -22,7 +26,7 @@ func TestPassingOwnershipPreservesTheChildsIdentity(t *testing.T) {
 		t.Fatalf("a continued conversation emitted a transfer: %+v %v", again, err)
 	}
 	records, err := OpenedSessions()
-	child.SessionOwner, child.Key = owner, "child"
+	child.SessionOwner, child.Key, child.OpenedAt = owner, "child", before.OpenedAt
 	if err != nil || len(records) != 1 || records[0] != child || OwnerOf("child") != owner {
 		t.Fatalf("passing ownership lost the child: %+v, %v", records, err)
 	}

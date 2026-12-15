@@ -954,13 +954,16 @@ type codexResume struct {
 // where it ran, the name it ran under, its saved home directory, contour, and
 // recorded map project ID.
 type resumeOrigin struct {
-	sessionID string
-	cwd       string
-	ranAs     string
-	ranOn     string
-	contour   string
-	project   int
-	agent     string
+	sessionID    string
+	cwd          string
+	ranAs        string
+	ranOn        string
+	contour      string
+	project      int
+	agent        string
+	subagent     bool
+	subagentOf   string
+	subagentName string
 }
 
 // lookupConversation resolves a conversation's saved origin for resume across
@@ -1031,7 +1034,22 @@ func (s *Server) lookupConversation(ctx context.Context, agent, id string, wakin
 			return resumeOrigin{}, err
 		}
 		for _, archived := range page.Rows {
-			if archived.SessionID != id || archived.CWD == "" {
+			if archived.SessionID != id {
+				continue
+			}
+			if archived.Subagent {
+				return resumeOrigin{
+					sessionID:    id,
+					cwd:          archived.CWD,
+					ranAs:        archived.Name,
+					contour:      archived.Profile,
+					agent:        archived.Agent,
+					subagent:     true,
+					subagentOf:   archived.SubagentOf,
+					subagentName: archived.SubagentName,
+				}, nil
+			}
+			if archived.CWD == "" {
 				continue
 			}
 			switch agent {

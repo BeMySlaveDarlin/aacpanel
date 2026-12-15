@@ -2332,6 +2332,20 @@ subagents untouched). Accepted trade-off: an unsandboxed command that detaches
 from `agy`'s process tree (`setsid`, double-fork, `nohup ... &`) after its shell
 exits is marked finished early.
 
+**Root-only resumes and closed-child resume by name.** Any path that resumes
+or reloads an `agy` conversation (`session_open`, `session.resume`,
+`session.restart` with `resume`, `session.mcp` reconnect, `session.switch` and
+reboot revival) verifies in `<agyHome>/antigravity-cli/conversation_summaries.db`
+that the conversation is a root conversation (`nesting_depth == 0` and empty
+`parent_conversation_id`) and refuses subagent conversations, walking
+`parent_conversation_id` up to depth 0 to name the root conversation in the
+error. Archive browsing hides `agy` subagents while exact-id lookups return
+their subagent lineage so the service refuses them with the root even when a
+subagent carries no directory. `session_open` with `resume` also accepts the
+name of a closed child opened by the calling conversation, resolving it from
+the host's `opened/` records (whose `openedAt` timestamps survive `PassOwners`)
+to the child's newest root conversation while skipping any subagent records.
+
 **What Gemini (`agy`) sessions deliberately do not have:**
 
 - **No Remote Control on ACP or live RC toggle:** Remote Control for `agy`

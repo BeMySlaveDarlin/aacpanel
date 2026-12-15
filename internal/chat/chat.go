@@ -178,22 +178,25 @@ type Permitted struct {
 // ArchiveRow is one archived session: a conversation of claude, or a thread of
 // codex — Agent says which, empty for claude.
 type ArchiveRow struct {
-	SessionID   string          `json:"sessionId"`
-	Agent       string          `json:"agent,omitempty"`
-	Name        string          `json:"name"`
-	NameGuessed bool            `json:"nameGuessed,omitempty"`
-	CWD         string          `json:"cwd,omitempty"`
-	Slug        string          `json:"slug,omitempty"`
-	Profile     string          `json:"profile,omitempty"`
-	Project     *ArchiveProject `json:"project,omitempty"`
-	Parent      *ArchiveParent  `json:"parent,omitempty"`
-	Home        bool            `json:"home,omitempty"`
-	Model       string          `json:"model,omitempty"`
-	Effort      string          `json:"effort,omitempty"`
-	Pct         float64         `json:"pct"`
-	PctMax      float64         `json:"pctMax"`
-	Tokens      int64           `json:"tokens"`
-	TokensMax   int64           `json:"tokensMax"`
+	SessionID    string          `json:"sessionId"`
+	Agent        string          `json:"agent,omitempty"`
+	Subagent     bool            `json:"subagent,omitempty"`
+	SubagentOf   string          `json:"subagentOf,omitempty"`
+	SubagentName string          `json:"subagentName,omitempty"`
+	Name         string          `json:"name"`
+	NameGuessed  bool            `json:"nameGuessed,omitempty"`
+	CWD          string          `json:"cwd,omitempty"`
+	Slug         string          `json:"slug,omitempty"`
+	Profile      string          `json:"profile,omitempty"`
+	Project      *ArchiveProject `json:"project,omitempty"`
+	Parent       *ArchiveParent  `json:"parent,omitempty"`
+	Home         bool            `json:"home,omitempty"`
+	Model        string          `json:"model,omitempty"`
+	Effort       string          `json:"effort,omitempty"`
+	Pct          float64         `json:"pct"`
+	PctMax       float64         `json:"pctMax"`
+	Tokens       int64           `json:"tokens"`
+	TokensMax    int64           `json:"tokensMax"`
 	// TokensUsed is what a thread of codex spent over its life, as codex
 	// counts it; a thread's archive knows no fill of its context.
 	TokensUsed    int64  `json:"tokensUsed,omitempty"`

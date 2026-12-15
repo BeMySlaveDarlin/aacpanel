@@ -341,6 +341,11 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 	if err := checkAgyHome(a.Home); err != nil {
 		return Report{}, err
 	}
+	if spec.Resume != "" {
+		if err := agy.CheckRoot(ctx, a.Home, spec.Resume); err != nil {
+			return Report{}, err
+		}
+	}
 	if a.Model != "" && !agy.IsGeminiModel(a.Model) {
 		return Report{}, fmt.Errorf("model %q is not a Gemini model", a.Model)
 	}
