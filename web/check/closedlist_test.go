@@ -29,6 +29,7 @@ type closedListCase struct {
 	Names       []string                  `json:"names"`
 	ByName      map[string]closedListCard `json:"byName"`
 	Stubs       []string                  `json:"stubs"`
+	Folds       []string                  `json:"folds"`
 	Opened      []struct {
 		Name     string `json:"name"`
 		ID       string `json:"id"`
@@ -56,6 +57,7 @@ func TestClosedList(t *testing.T) {
 				HierarchyOn  closedListCase `json:"hierarchyOn"`
 				HierarchyOff closedListCase `json:"hierarchyOff"`
 				Cap10        closedListCase `json:"cap10"`
+				FoldMixed    closedListCase `json:"foldMixed"`
 			}
 			screen.run(t, "closedlist.html", &got)
 			if got.Wide != (screen.name == "desk") {
@@ -143,6 +145,15 @@ func TestClosedList(t *testing.T) {
 					!strings.Contains(cp.Line4, "Claude Opus 5.5") || !strings.Contains(cp.Line4, "peak 35%") {
 					t.Errorf("hierarchyOn: closed-parent lines read line3=%q line4=%q", cp.Line3, cp.Line4)
 				}
+			}
+
+			// The fold under a parent counts its closed children as closed,
+			// never as opened: a closed child counted as opened reads as live.
+			if folds := slices.Sorted(slices.Values(hon.Folds)); !slices.Equal(folds, []string{"1 closed", "1 closed", "1 opened"}) {
+				t.Errorf("hierarchyOn: folds read %q, want two \"1 closed\" (live-parent, closed-grandparent) and \"1 opened\" (closed-parent)", hon.Folds)
+			}
+			if !slices.Equal(got.FoldMixed.Folds, []string{"1 opened · 2 closed"}) {
+				t.Errorf("foldMixed: fold reads %q, want [\"1 opened · 2 closed\"]", got.FoldMixed.Folds)
 			}
 
 			// 4. showClosed=false -> 0 closed cards, ParentStub returns for closed parent.

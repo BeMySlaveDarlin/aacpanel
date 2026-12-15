@@ -98,10 +98,15 @@ export function branchesOf(kids) {
     return { opened, runs };
 }
 
-// openedLabel says how many sessions a session had the panel open, for the
-// fold under it.
-export function openedLabel(count) {
-    return `${count} opened`;
+// openedLabel says what became of the sessions a session had the panel open,
+// for the fold under it: the live ones are opened, the closed ones closed. A
+// closed child counted as opened reads as one still at work.
+export function openedLabel(kids) {
+    const closed = (kids || []).filter((s) => s.closed).length;
+    const opened = (kids || []).length - closed;
+    if (closed === 0) return `${opened} opened`;
+    if (opened === 0) return `${closed} closed`;
+    return `${opened} opened · ${closed} closed`;
 }
 
 // layoutOf lays the live and closed sessions of a list out as the rows a screen draws, in

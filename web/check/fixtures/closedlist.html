@@ -183,6 +183,7 @@ function readState() {
     const cards = readCards();
     const host = listRoot();
     const stubs = host ? Array.from(host.querySelectorAll(".scstub")).map((s) => s.textContent.replace(/\s+/g, " ").trim()) : [];
+    const folds = host ? Array.from(host.querySelectorAll(".scfold .scfoldtext")).map(text) : [];
     const byName = Object.fromEntries(cards.map((c) => [c.name, c]));
     return {
         total: cards.length,
@@ -191,6 +192,7 @@ function readState() {
         names: cards.map((c) => c.name),
         byName,
         stubs,
+        folds,
     };
 }
 
@@ -252,6 +254,15 @@ window.done = (async () => {
         prefs: { showClosed: true, listCards: 10 },
         sessions: threeLive,
         archive: makeUnsortedClosed(40),
+    });
+
+    // 6. A parent with one live and two closed children: the fold under it
+    //    counts them apart, a closed child is not counted as opened.
+    const lead = { session: "lead", sessionId: "live-lead" };
+    out.foldMixed = await runCase("foldMixed", {
+        prefs: { showClosed: true, listCards: 30 },
+        sessions: [liveSession("lead", projA), liveSession("helper", projA, { parent: lead })],
+        archive: [closedRow("done-1", 5, projA, { parent: lead }), closedRow("done-2", 6, projA, { parent: lead })],
     });
 
     return out;

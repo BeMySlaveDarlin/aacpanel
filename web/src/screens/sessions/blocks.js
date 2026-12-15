@@ -405,7 +405,7 @@ function OpenedFold({ kids, hidden, open, onToggle, limits, depth = 1, known = "
         <button class="scfold" type="button" aria-expanded=${open ? "true" : "false"} style=${`--depth:${depth}`}
                 onClick=${onToggle}>
             <span class=${`scfoldchev${open ? " open" : ""}`}>${Icon.chevron()}</span>
-            <span class="scfoldtext">${openedLabel(kids.length)}</span>
+            <span class="scfoldtext">${openedLabel(kids)}</span>
             <${Waits} waits=${waitsOf(hidden, limits, known)} />
         </button>
     `;
