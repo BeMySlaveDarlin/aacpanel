@@ -367,7 +367,7 @@ const confirmClick = async (el) => {
 const press = (label) => confirmClick(itemOf(label));
 
 window.done = (async () => {
-    await until(() => document.querySelector(".dkshelf .sc.scpast") && document.querySelector(".dkarch") && rowOf("aacpanel"));
+    await until(() => document.querySelector(".dkleft .sc.scpast") && document.querySelector(".dkarch") && rowOf("aacpanel"));
     await quiet();
     const out = {};
     out.layers = { closed: layers() };
@@ -714,10 +714,10 @@ window.done = (async () => {
     await until(shutDown, 1500);
     out.layers.shut = layers([".scrim", ".sheet"]);
     out.detached = sent.length > detachedBefore ? sent[sent.length - 1] : null;
-    await openOn(document.querySelector(".dkshelf .sc.scpast"));
+    await openOn(document.querySelector(".dkleft .sc.scpast"));
     out.lists.closed = read();
     out.resumed = await press("Resume");
-    out.resumedByButton = await confirmClick(document.querySelector(".dkshelf .sc.scpast .scresume"));
+    out.resumedByButton = await confirmClick(document.querySelector(".dkleft .sc.scpast .scresume"));
     const archRows = Array.from(document.querySelectorAll(".dkarch"));
     await openOn(archRows[0]);
     out.lists.archive = read();

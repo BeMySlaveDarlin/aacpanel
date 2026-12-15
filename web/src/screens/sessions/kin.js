@@ -26,34 +26,57 @@ export function placeOf(s) {
     return "tmux";
 }
 
-// kinOf splits live sessions into those standing on their own and, under each
-// of them, the sessions it started: the runs started inside its work and the
-// sessions it had the panel open. kids keeps the immediate links; one whose
-// parent is not in the list stands on its own. rootOf is the eldest ancestor
-// in the list, or the session itself, for groups that move as a whole. A
-// chain that loops leaves each affected session on its own.
+// itemKey identifies a live or closed row inside layout trees without name
+// collisions across archived runs that share a session name.
+export function itemKey(s) {
+    if (!s) return "";
+    return s.closed ? `closed:${s.sessionId || s.session}` : s.session;
+}
+
+// kinOf splits sessions (live and closed) into those standing on their own
+// and, under each of them, the sessions it started: the runs started inside
+// its work and the sessions it had the panel open. kids keeps the immediate
+// links keyed by itemKey(parent); one whose parent is not in the list stands
+// on its own. rootOf is the eldest ancestor in the list, or the item itself.
+// A chain that loops leaves each affected item on its own.
 export function kinOf(list) {
-    const by = new Map((list || []).map((s) => [s.session, s]));
+    const byName = new Map();
+    const byId = new Map();
+    for (const s of list || []) {
+        if (s.session && (!byName.has(s.session) || !s.closed)) byName.set(s.session, s);
+        if (s.sessionId && (!byId.has(s.sessionId) || !s.closed)) byId.set(s.sessionId, s);
+    }
+    const parentOf = (s) => {
+        if (!s || !s.parent) return null;
+        const bySessionId = s.parent.sessionId ? byId.get(s.parent.sessionId) : null;
+        if (bySessionId && bySessionId !== s) return bySessionId;
+        const bySessionName = s.parent.session ? byName.get(s.parent.session) : null;
+        if (bySessionName && bySessionName !== s) return bySessionName;
+        return null;
+    };
     const rootOf = (s) => {
         let at = s;
         const seen = new Set();
-        while (at.parent && by.has(at.parent.session)) {
-            if (seen.has(at.session)) return s;
-            seen.add(at.session);
-            at = by.get(at.parent.session);
+        for (;;) {
+            const next = parentOf(at);
+            if (!next) return at;
+            const key = itemKey(at);
+            if (seen.has(key)) return s;
+            seen.add(key);
+            at = next;
         }
-        return at;
     };
     const own = [];
     const kids = new Map();
     for (const s of list || []) {
-        const parent = s.parent && by.get(s.parent.session);
-        if (rootOf(s) === s) {
+        const parent = parentOf(s);
+        if (rootOf(s) === s || !parent) {
             own.push(s);
             continue;
         }
-        if (!kids.has(parent.session)) kids.set(parent.session, []);
-        kids.get(parent.session).push(s);
+        const pk = itemKey(parent);
+        if (!kids.has(pk)) kids.set(pk, []);
+        kids.get(pk).push(s);
     }
     return { own, kids, rootOf };
 }
@@ -69,7 +92,7 @@ export function openedBy(s) {
 // branchesOf splits what a session started into the sessions it had the panel
 // open, in the order they were opened, and the runs started inside its work.
 export function branchesOf(kids) {
-    const at = (s) => Date.parse(s.startedAt || "") || 0;
+    const at = (s) => Date.parse(s.startedAt || s.lastAt || "") || 0;
     const opened = (kids || []).filter((s) => openedBy(s)).sort((a, b) => at(a) - at(b));
     const runs = (kids || []).filter((s) => !openedBy(s));
     return { opened, runs };
@@ -81,15 +104,15 @@ export function openedLabel(count) {
     return `${count} opened`;
 }
 
-// layoutOf lays the live sessions of a list out as the rows a screen draws, in
+// layoutOf lays the live and closed sessions of a list out as the rows a screen draws, in
 // order, as entries of four kinds:
-//   row  — a live session: on its own, or a step in under the session that
+//   row  — a live or closed session: on its own, or a step in under the session that
 //          opened it (branch "mid" or "last"), or on its own saying which
 //          session opened it when that one stands elsewhere (from);
 //   fold — the sessions a session had the panel open, under it: open unless
 //          the person folded it, and then its sessions follow as rows;
 //   runs — the runs started inside a session's work, under it;
-//   stub — a parent that closed, over the sessions it opened: they keep
+//   stub — a parent that closed, over the live sessions it opened: they keep
 //          standing together, under what is left of it.
 // live is every live session the screen knows of, the other contours among
 // them: a parent there is alive and elsewhere, one nowhere has closed. Without
@@ -107,11 +130,12 @@ export function layoutOf(list, live = null, folded = new Set()) {
     const out = [];
     const descendants = (s) => {
         const found = [];
-        const seen = new Set([s.session]);
+        const seen = new Set([itemKey(s)]);
         const visit = (parent) => {
-            for (const child of kids.get(parent.session) || []) {
-                if (seen.has(child.session)) continue;
-                seen.add(child.session);
+            for (const child of kids.get(itemKey(parent)) || []) {
+                const ck = itemKey(child);
+                if (seen.has(ck)) continue;
+                seen.add(ck);
                 found.push(child);
                 visit(child);
             }
@@ -119,15 +143,16 @@ export function layoutOf(list, live = null, folded = new Set()) {
         visit(s);
         return found;
     };
-    const bareFirst = (sisters) => [...sisters.filter((k) => !kids.has(k.session)),
-        ...sisters.filter((k) => kids.has(k.session))];
+    const bareFirst = (sisters) => [...sisters.filter((k) => !kids.has(itemKey(k))),
+        ...sisters.filter((k) => kids.has(itemKey(k)))];
     const under = (s, depth, trail = false) => {
-        const family = (kids.get(s.session) || [])
+        const family = (kids.get(itemKey(s)) || [])
             .flatMap((k) => k.outside ? [k, ...descendants(k)] : [k]);
         const { opened: byTime, runs } = branchesOf(family);
         const opened = depth < 2 ? bareFirst(byTime) : byTime;
         if (opened.length > 0) {
-            const open = !folded.has(s.session);
+            const pk = itemKey(s);
+            const open = !folded.has(pk);
             const hidden = opened.flatMap((k) => [k, ...descendants(k)]);
             out.push({ kind: "fold", parent: s, kids: opened, hidden, open, depth: Math.min(depth, 3), trail });
             if (open) opened.forEach((k, i) => {
@@ -141,21 +166,23 @@ export function layoutOf(list, live = null, folded = new Set()) {
     };
     const placed = new Set();
     for (const s of own) {
-        if (placed.has(s.session)) continue;
+        if (placed.has(itemKey(s))) continue;
         const parent = openedBy(s);
         const away = parent && !here.has(parent);
         if (away && alive && !alive.has(parent)) {
             const orphans = bareFirst(branchesOf(own.filter((o) => openedBy(o) === parent)).opened);
-            out.push({ kind: "stub", parent, depth: 1 });
-            orphans.forEach((o, i) => {
-                placed.add(o.session);
-                const branch = i === orphans.length - 1 ? "last" : "mid";
-                out.push({ kind: "row", s: o, branch, depth: 2 });
-                under(o, 2, branch === "mid");
-            });
-            continue;
+            if (orphans.some((o) => !o.closed)) {
+                out.push({ kind: "stub", parent, depth: 1 });
+                orphans.forEach((o, i) => {
+                    placed.add(itemKey(o));
+                    const branch = i === orphans.length - 1 ? "last" : "mid";
+                    out.push({ kind: "row", s: o, branch, depth: 2 });
+                    under(o, 2, branch === "mid");
+                });
+                continue;
+            }
         }
-        placed.add(s.session);
+        placed.add(itemKey(s));
         out.push({ kind: "row", s, from: away ? parent : "", depth: 1 });
         under(s, 1);
     }

@@ -8,11 +8,15 @@ import (
 
 // The sessions of a contour are laid out by project, and the list is read in
 // the order of what needs the person: a project whose session asks stands
-// above the rest, which keep the map's order. A project with a live
-// session shows none of its past; one with nothing live closes the list with
-// its last conversation, and not more of them than the page is meant to hold.
+// above the rest, which keep the map's order. Live sessions are never capped,
+// and closed conversations fill the contour list up to listCards newest-first
+// (plus any closed within 5 minutes), standing inside their own project even
+// alongside a live session.
 func TestSessionsAreLaidOutByProjectInTheOrderOfWhatWaits(t *testing.T) {
 	now := "2026-09-27T10:00:00Z"
+	ago := func(mins int) string {
+		return time.Date(2026, 9, 27, 10, 0, 0, 0, time.UTC).Add(-time.Duration(mins) * time.Minute).Format(time.RFC3339)
+	}
 	profile := map[string]any{"groups": []any{
 		map[string]any{"name": "Infra", "projects": []any{
 			map[string]any{"id": 1, "name": "aacpanel", "session": "aacpanel", "path": "/p/aacpanel"},
@@ -26,41 +30,52 @@ func TestSessionsAreLaidOutByProjectInTheOrderOfWhatWaits(t *testing.T) {
 		map[string]any{"session": "stray", "sessionId": "s1", "status": "idle"},
 	}
 	recent := []any{
-		map[string]any{"sessionId": "a1", "name": "aacpanel", "project": map[string]any{"id": 1, "name": "aacpanel"}, "lastAt": now},
-		map[string]any{"sessionId": "a0", "name": "aacpanel", "project": map[string]any{"id": 1, "name": "aacpanel"}, "lastAt": now},
-		map[string]any{"sessionId": "x0", "name": "proxy", "project": map[string]any{"id": 2, "name": "proxy", "group": "Infra"}, "lastAt": now},
+		map[string]any{"sessionId": "a1", "name": "aacpanel", "project": map[string]any{"id": 1, "name": "aacpanel"}, "lastAt": ago(10)},
+		map[string]any{"sessionId": "a0", "name": "aacpanel-old", "project": map[string]any{"id": 1, "name": "aacpanel"}, "lastAt": ago(15)},
+		map[string]any{"sessionId": "x0", "name": "proxy", "project": map[string]any{"id": 2, "name": "proxy", "group": "Infra"}, "lastAt": ago(12)},
 	}
-	for i := 0; i < 8; i++ {
-		recent = append(recent, map[string]any{"sessionId": "q" + string(rune('a'+i)), "name": "old", "cwd": "/p/old" + string(rune('a'+i)), "lastAt": now})
+	for i := 0; i < 12; i++ {
+		recent = append(recent, map[string]any{
+			"sessionId": "q" + string(rune('a'+i)),
+			"name":      "old-" + string(rune('a'+i)),
+			"cwd":       "/p/old" + string(rune('a'+i)),
+			"lastAt":    ago(40 - i),
+		})
 	}
 	got := runModuleJS(t, "src/screens/sessions/blocks.js", "blocksOf", [][]any{
-		{map[string]any{"profile": profile, "sessions": sessions, "recent": recent}},
+		{map[string]any{
+			"profile":   profile,
+			"sessions":  sessions,
+			"recent":    recent,
+			"listCards": 10,
+			"now":       time.Date(2026, 9, 27, 10, 0, 0, 0, time.UTC).UnixMilli(),
+		}},
 	})[0].([]any)
 
 	var order []string
-	past := map[string]string{}
-	quiet := 0
+	closedByBlock := map[string][]string{}
+	closedTotal := 0
 	for _, raw := range got {
 		b := raw.(map[string]any)
-		order = append(order, b["name"].(string))
-		if p, ok := b["past"].(map[string]any); ok {
-			past[b["name"].(string)] = p["sessionId"].(string)
+		name := b["name"].(string)
+		order = append(order, name)
+		for _, c := range b["closed"].([]any) {
+			row := c.(map[string]any)
+			closedByBlock[name] = append(closedByBlock[name], row["sessionId"].(string))
+			closedTotal++
 		}
-		if len(b["live"].([]any)) == 0 {
-			quiet++
-		}
 	}
-	if strings.Join(order[:3], ",") != "person,aacpanel,stray" {
-		t.Errorf("the list reads %v — the project that asks comes first, then the map and the sessions outside it", order)
+	if strings.Join(order[:4], ",") != "person,aacpanel,proxy,stray" {
+		t.Errorf("the list reads %v — expected waiting project first, then map order (aacpanel, proxy), then sessions outside it", order)
 	}
-	if p, ok := past["aacpanel"]; ok {
-		t.Errorf("aacpanel has a live session and still shows its past %q — a closed conversation beside it reads as the session", p)
+	if ids := closedByBlock["aacpanel"]; len(ids) != 1 || ids[0] != "a0" {
+		t.Errorf("aacpanel closed rows = %v, want [a0] (live a1 filtered, a0 placed in its project)", ids)
 	}
-	if past["proxy"] != "x0" {
-		t.Errorf("a project with nothing live lost its last conversation: %v", past)
+	if ids := closedByBlock["proxy"]; len(ids) != 1 || ids[0] != "x0" {
+		t.Errorf("proxy closed rows = %v, want [x0]", ids)
 	}
-	if quiet != 5 {
-		t.Errorf("%d projects with nothing live are on the list, expected the page's five", quiet)
+	if closedTotal != 7 {
+		t.Errorf("got %d closed cards with 3 live and listCards=10, want 7 freshest closed", closedTotal)
 	}
 }
 

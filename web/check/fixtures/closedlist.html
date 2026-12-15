@@ -1,0 +1,259 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0} .deskshell{position:static;height:100%} .dkbody{height:100%}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<div id="root"></div>
+<script type="module">
+// Verifies closed-session list visibility, card budget N, 5-minute grace
+// window, freshness ordering, hierarchy placement and showClosed toggle on
+// both phone and desktop views.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Sessions } from "/src/screens/sessions.js";
+import { SessionColumn } from "/src/desktop/sessions.js";
+import { WIDE } from "/src/ui/wide.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { quiet } from "/check/fixtures/quiet.js";
+
+const NOW = Date.parse("2026-12-15T12:00:00Z");
+Date.now = () => NOW;
+
+const iso = (minsAgo) => new Date(NOW - minsAgo * 60_000).toISOString();
+const P = (id, name) => ({ id, name, session: name, path: `/srv/${name}`, group: "Core" });
+const projA = P(1, "alpha");
+const projB = P(2, "beta");
+const projC = P(3, "gamma");
+const PROJECTS = [projA, projB, projC];
+
+const profileMap = [
+    { id: 1, profile: "work", name: "work", default: true, groups: [{ name: "Core", projects: PROJECTS }] },
+];
+const limits = {
+    contours: [
+        { profile: "work", contour: 1, ageSec: 30, fiveHour: { pct: 15, resetsAt: NOW / 1000 + 3600 } },
+    ],
+};
+const liveSession = (name, project, extra = {}) => ({
+    session: name,
+    sessionId: `live-${name}`,
+    profile: "work",
+    contour: 1,
+    transport: "stream",
+    model: "claude-opus-5",
+    status: "idle",
+    pct: 20,
+    project: project ? { id: project.id, name: project.name } : null,
+    cwd: project ? project.path : `/srv/${name}`,
+    startedAt: iso(90),
+    lastRequestAt: iso(10),
+    ...extra,
+});
+const closedRow = (name, minsAgo, project, extra = {}) => ({
+    sessionId: `arch-${name}`,
+    name,
+    profile: "work",
+    contour: 1,
+    project: project ? { id: project.id, name: project.name, group: "Core" } : null,
+    cwd: project ? project.path : `/srv/${name}`,
+    model: "claude-opus-5",
+    pctMax: 35,
+    messages: 6,
+    prompts: [`Inspect recent work in ${name}`],
+    startedAt: iso(minsAgo + 15),
+    lastAt: iso(minsAgo),
+    ...extra,
+});
+
+// Build 40 closed rows (10..49 minutes old) in scrambled order so removing
+// descending lastAt sort visibly changes which rows are selected.
+function makeUnsortedClosed(count = 40) {
+    const ordered = Array.from({ length: count }, (_, i) => {
+        const minsAgo = 10 + i;
+        return closedRow(`closed-${minsAgo}m`, minsAgo, PROJECTS[i % PROJECTS.length]);
+    });
+    const used = new Set();
+    const out = [];
+    for (let i = 0; i < count; i++) {
+        let idx = (i * 17 + 5) % count;
+        while (used.has(idx)) idx = (idx + 1) % count;
+        used.add(idx);
+        out.push(ordered[idx]);
+    }
+    return out;
+}
+
+const server = {
+    prefs: { showClosed: true, listCards: 30 },
+    archive: [],
+    prefsCount: 0,
+    archiveCount: 0,
+    inflight: 0,
+};
+
+const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+window.fetch = async (url) => {
+    const u = new URL(String(url), location.href);
+    server.inflight++;
+    try {
+        if (u.pathname === "/api/settings/sessions") {
+            server.prefsCount++;
+            return json(server.prefs);
+        }
+        if (u.pathname === "/api/sessions/archive") {
+            const limit = Number(u.searchParams.get("limit") || 100);
+            const skip = new Set((u.searchParams.get("skip") || "").split(",").filter(Boolean));
+            const rows = server.archive.filter((r) => !skip.has(r.sessionId)).slice(0, limit);
+            server.archiveCount++;
+            return json({ rows, total: rows.length, limit, offset: 0 });
+        }
+        if (u.pathname === "/api/term") return json({ available: false });
+        return new Response("", { status: 404 });
+    } finally {
+        server.inflight--;
+    }
+};
+window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() {} };
+
+const wide = matchMedia(WIDE).matches;
+const exec = { available: true, kinds: ["session.open", "session.resume", "session.close"] };
+const wait = { opening: () => [], of: () => null };
+const root = document.getElementById("root");
+const picked = [];
+
+const until = async (ok, ms = 3000) => {
+    const end = performance.now() + ms;
+    while (!ok() && performance.now() < end) await new Promise((r) => requestAnimationFrame(r));
+    return ok();
+};
+
+async function runCase(name, { prefs, sessions, archive }, inspect) {
+    picked.length = 0;
+    render(null, root);
+    await quiet();
+
+    server.prefs = prefs;
+    server.archive = archive;
+    server.prefsCount = 0;
+    server.archiveCount = 0;
+    const snapshot = { at: NOW / 1000, sessions, profileMap, limits };
+    const node = wide
+        ? html`<div class="deskshell"><div class="dkbody"><${SessionColumn}
+            key=${name} snapshot=${snapshot} limits=${limits} current="" currentId=""
+            onPick=${(item) => picked.push(item)} onNames=${() => {}} onOrder=${() => {}}
+            exec=${exec} wait=${wait} /></div></div>`
+        : html`<div class="shell no-nav"><main class="body"><${Sessions}
+            key=${name} snapshot=${snapshot} error=${null} ageSec=${1} exec=${exec} wait=${wait}
+            faults=${[]} pick=${(item) => picked.push(item)} onLayer=${() => {}} onUsage=${() => {}} /></main></div>`;
+    render(h(ToastHost, { key: name }, h(GateHost, null, node)), root);
+
+    await until(() => server.prefsCount >= 1 && server.archiveCount >= 1 && server.inflight === 0);
+    await quiet();
+    await until(() => server.inflight === 0);
+    await quiet();
+    return inspect ? inspect() : readState();
+}
+
+const cardSel = wide ? ".dkscroll > section:not(.dkshelf) .sc:not(.scghost)" : ".pjblock .sc:not(.scghost)";
+const listRoot = () => wide ? root.querySelector(".dkscroll > section:not(.dkshelf)") : root;
+
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+
+function readCards() {
+    const host = listRoot();
+    if (!host) return [];
+    return Array.from(host.querySelectorAll(cardSel)).map((el) => ({
+        name: el.dataset.name,
+        closed: el.classList.contains("scpast"),
+        kid: el.classList.contains("sckid"),
+        depth: Number(el.style.getPropertyValue("--depth") || 0),
+        hasSettings: Boolean(el.querySelector(".scl5")),
+        hasSegs: Boolean(el.querySelector(".scsegs")),
+        hasEffort: Boolean(el.querySelector(".sceffort")),
+        hasPeakEdge: Boolean(el.querySelector(":scope > .scedge.scpeak")),
+        line2: text(el.querySelector(".scl2")),
+        time: text(el.querySelector(".scl2 .sctime")),
+        line3: text(el.querySelector(".scl3")),
+        line4: text(el.querySelector(".scl4")),
+    }));
+}
+
+function readState() {
+    const cards = readCards();
+    const host = listRoot();
+    const stubs = host ? Array.from(host.querySelectorAll(".scstub")).map((s) => s.textContent.replace(/\s+/g, " ").trim()) : [];
+    const byName = Object.fromEntries(cards.map((c) => [c.name, c]));
+    return {
+        total: cards.length,
+        liveNames: cards.filter((c) => !c.closed).map((c) => c.name),
+        closedNames: cards.filter((c) => c.closed).map((c) => c.name),
+        names: cards.map((c) => c.name),
+        byName,
+        stubs,
+    };
+}
+
+window.done = (async () => {
+    const out = { wide };
+
+    // 1. 3 live + 40 unsorted closed -> 30 cards (3 live + 27 freshest closed).
+    const threeLive = [liveSession("live-1", projA), liveSession("live-2", projB), liveSession("live-3", projC)];
+    out.cap30 = await runCase("cap30", {
+        prefs: { showClosed: true, listCards: 30 },
+        sessions: threeLive,
+        archive: makeUnsortedClosed(40),
+    });
+
+    // 2. 35 live + 2m closed + 10m closed -> 36 cards (2m shown, 10m dropped).
+    const thirtyFiveLive = Array.from({ length: 35 }, (_, i) => {
+        const id = String(i + 1).padStart(2, "0");
+        return liveSession(`live-${id}`, PROJECTS[i % PROJECTS.length]);
+    });
+    out.window5m = await runCase("window5m", {
+        prefs: { showClosed: true, listCards: 30 },
+        sessions: thirtyFiveLive,
+        archive: [closedRow("closed-10m", 10, projB), closedRow("closed-2m", 2, projA)],
+    });
+
+    // 3. Hierarchy with showClosed: true:
+    //    closed child under live parent, closed parent over live child, closed child under closed parent.
+    const hierarchyData = {
+        sessions: [
+            liveSession("live-parent", projA),
+            liveSession("orphan-live", projB, { parent: { session: "closed-parent" } }),
+        ],
+        archive: [
+            closedRow("closed-kid", 20, projA, { parent: { session: "live-parent", sessionId: "live-live-parent" } }),
+            closedRow("closed-parent", 25, projB, {
+                last: {
+                    step: "Verify migration", done: 3, total: 5,
+                    agent: "claude", model: "claude-opus-5-5", effort: "high",
+                    mode: "auto", transport: "stream", cap: 80,
+                },
+            }),
+            closedRow("closed-grandparent", 30, projC),
+            closedRow("closed-grandkid", 28, projC, { parent: { session: "closed-grandparent", sessionId: "arch-closed-grandparent" } }),
+        ],
+    };
+    out.hierarchyOn = await runCase("hierarchyOn", { prefs: { showClosed: true, listCards: 30 }, ...hierarchyData }, () => {
+        const snap = readState();
+        const openBtn = root.querySelector('.sc.scpast[data-name="closed-parent"] .scopen');
+        if (openBtn) openBtn.click();
+        snap.openedClosedParent = picked.slice();
+        return snap;
+    });
+
+    // 4. showClosed: false -> 0 closed cards, closed parent falls back to ParentStub.
+    out.hierarchyOff = await runCase("hierarchyOff", { prefs: { showClosed: false, listCards: 30 }, ...hierarchyData });
+
+    // 5. listCards: 10 (3 live + 40 unsorted closed) -> 10 cards (7 freshest closed).
+    out.cap10 = await runCase("cap10", {
+        prefs: { showClosed: true, listCards: 10 },
+        sessions: threeLive,
+        archive: makeUnsortedClosed(40),
+    });
+
+    return out;
+})();
+</script>

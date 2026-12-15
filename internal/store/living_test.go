@@ -751,3 +751,46 @@ func TestMarkShutdownSavedPersistsAcrossSameTimestampPG(t *testing.T) {
 		t.Fatalf("conv-b ShutdownSaved = %v, want false", b.ShutdownSaved)
 	}
 }
+
+func TestLivingParentsReturnsLatestPerConversationPG(t *testing.T) {
+	s := requestStore(t)
+	host, err := s.HostID(t.Context(), t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherHost, err := s.HostID(t.Context(), t.Name()+"-other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	if err := s.KeepLiving(t.Context(), host, "boot-1", at, []LivingSession{
+		{Conversation: "kid-1", Session: "k1", Parent: "old-parent", ParentConversation: "old-pid", CWD: "/srv/a", Agent: "claude"},
+		{Conversation: "kid-out", Session: "ko", Parent: "lead", ParentConversation: "lead-id", Outside: true, CWD: "/srv/a", Agent: "claude"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepLiving(t.Context(), host, "boot-2", at.Add(time.Second), []LivingSession{
+		{Conversation: "kid-1", Session: "k1", Parent: "new-parent", ParentConversation: "new-pid", CWD: "/srv/a", Agent: "claude"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepLiving(t.Context(), otherHost, "boot-x", at.Add(2*time.Second), []LivingSession{
+		{Conversation: "kid-1", Session: "k1", Parent: "foreign", ParentConversation: "foreign-id", CWD: "/srv/a", Agent: "claude"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.LivingParents(t.Context(), host, []string{"kid-1", "kid-out", "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["kid-1"] != (LivingParent{Parent: "new-parent", ParentConversation: "new-pid"}) {
+		t.Errorf("kid-1 parent = %+v, want new-parent", got["kid-1"])
+	}
+	if got["kid-out"] != (LivingParent{Parent: "lead", ParentConversation: "lead-id", Outside: true}) {
+		t.Errorf("kid-out parent = %+v, want outside true", got["kid-out"])
+	}
+	if _, ok := got["missing"]; ok {
+		t.Errorf("missing conversation unexpectedly present: %+v", got["missing"])
+	}
+}

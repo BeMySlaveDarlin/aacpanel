@@ -3902,8 +3902,16 @@ section whatever their state. An unpinned block with a session waiting for
 the person stands in needs you; the rest keep the map's order, with sessions
 outside the map after its projects. Rows within a project and outside the map
 stand by name, with children under their parents. Activity changes what a row
-says without moving it. Projects with only a past conversation close the list
-in archive order, at most `QUIET_MAX` of them.
+says without moving it. On both phone and desktop, live sessions are uncapped;
+when `Show closed sessions` is enabled (the default in panel settings via
+`/api/settings/sessions`), closed conversations fill the contour list up to
+`Cards in the list` (`30` by default) newest-first by closing time, plus any
+conversation closed within the last five minutes. Each closed conversation stands
+dimmed in its own project and under its live or closed parent (carrying the
+parent link from `session_living` in archive rows), and a closed parent over
+live children renders as its closed card when available rather than falling back
+to `ParentStub`. Disabling `Show closed sessions` hides closed cards everywhere,
+leaving only `ParentStub` over orphaned live children.
 
 The executor keeps each pin under `aacpanel/pins/` in the owner's state,
 using the role's key: the config directory of the account, the common git

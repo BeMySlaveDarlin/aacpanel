@@ -710,6 +710,7 @@ func (s *Server) apiSessionsArchive(w http.ResponseWriter, r *http.Request) {
 	}
 	s.placeArchive(r.Context(), page.Rows)
 	s.lastOfArchive(r.Context(), page.Rows)
+	s.parentOfArchive(r.Context(), page.Rows)
 	writeJSON(w, page)
 }
 
@@ -796,6 +797,38 @@ func (s *Server) placeArchive(ctx context.Context, rows []chat.ArchiveRow) {
 		if found, ok := projectByID(list, projects[rows[i].SessionID]); ok {
 			rows[i].Project = found.ref()
 		}
+	}
+}
+
+func (s *Server) parentOfArchive(ctx context.Context, rows []chat.ArchiveRow) {
+	if s.db == nil || len(rows) == 0 {
+		return
+	}
+	var conversations []string
+	for _, row := range rows {
+		if row.SessionID != "" {
+			conversations = append(conversations, row.SessionID)
+		}
+	}
+	if len(conversations) == 0 {
+		return
+	}
+	hostID, err := s.db.HostID(ctx, s.hostName)
+	if err != nil {
+		log.Printf("session archive: the host of parent links is unavailable: %v", err)
+		return
+	}
+	parents, err := s.db.LivingParents(ctx, hostID, conversations)
+	if err != nil {
+		log.Printf("session archive: parent links are unavailable: %v", err)
+		return
+	}
+	for i := range rows {
+		lp, ok := parents[rows[i].SessionID]
+		if !ok || lp.Parent == "" || lp.Outside {
+			continue
+		}
+		rows[i].Parent = &chat.ArchiveParent{Session: lp.Parent, SessionID: lp.ParentConversation}
 	}
 }
 

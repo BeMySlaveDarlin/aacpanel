@@ -30,11 +30,12 @@ type sessionCardsRun struct {
 	Command bool `json:"command"`
 	Desk    bool `json:"desk"`
 	// AccountPlaces says, badge by badge, what it is and on which line.
-	AccountPlaces map[string][]string         `json:"accountPlaces"`
-	Six           map[string]*sessionCardSeen `json:"six"`
-	Accounts      map[string][]string         `json:"accounts"`
-	BareArchive   string                      `json:"bareArchive"`
-	Heads         []struct {
+	AccountPlaces    map[string][]string         `json:"accountPlaces"`
+	Six              map[string]*sessionCardSeen `json:"six"`
+	Accounts         map[string][]string         `json:"accounts"`
+	BareArchive      string                      `json:"bareArchive"`
+	BareArchiveLine4 string                      `json:"bareArchiveLine4"`
+	Heads            []struct {
 		Name  string   `json:"name"`
 		Group string   `json:"group"`
 		Acts  []string `json:"acts"`
@@ -150,8 +151,11 @@ func checkSessionCards(t *testing.T, got sessionCardsRun) {
 			t.Errorf("a session with no waiting heavy run has a queue mark: %q", c.Line5)
 		}
 		want := []int{1, 1, 1, 1, 1, 1}
-		if state == "quiet" {
+		switch state {
+		case "quiet":
 			want = []int{1, 1, 0, 0, 1, 1}
+		case "archived":
+			want = []int{1, 1, 1, 0, 1, 0}
 		}
 		for i, n := range c.Lines {
 			if i < len(want) && n != want[i] {
@@ -225,24 +229,22 @@ func checkSessionCards(t *testing.T, got sessionCardsRun) {
 	if c := got.Six["quiet"]; c != nil && c.Block {
 		t.Error("a session with no cap sets apart a share of its context bar")
 	}
-	// A conversation that ended before the panel kept its settings knows no cap.
-	if !strings.Contains(got.BareArchive, "—") || strings.Contains(got.BareArchive, "no cap") {
-		t.Errorf("an archived card that kept no settings reads %q, want its cap unknown, not no cap", got.BareArchive)
+	// Closed conversations use the four-line card without settings badges, effort, or segment bars.
+	if got.BareArchive != "" || !strings.Contains(got.BareArchiveLine4, "peak 23%") || strings.Contains(got.BareArchiveLine4, "High") {
+		t.Errorf("an archived card should omit .scl5 and effort and keep peak 23%% on .scl4: scl5=%q scl4=%q", got.BareArchive, got.BareArchiveLine4)
 	}
-	if c := got.Six["archived"]; c != nil && (c.Line2 != "closed" || !strings.HasPrefix(c.Line3, "Write the README") ||
-		!strings.Contains(c.Line5, "peak 41%")) {
-		t.Errorf("the archived card reads %q / %q / %q, want closed, its last step and its peak", c.Line2, c.Line3, c.Line5)
+	if c := got.Six["archived"]; c != nil && (!strings.HasPrefix(c.Line2, "closed") || c.Time == "" || !strings.Contains(c.Line2, c.Time) ||
+		!strings.HasPrefix(c.Line3, "Write the README") || !strings.Contains(c.Line3, "6/6") ||
+		!strings.Contains(c.Line4, "Claude Opus 5.5") || !strings.Contains(c.Line4, "peak 41%") || strings.Contains(c.Line4, "High") || c.Line5 != "") {
+		t.Errorf("the archived card reads line2=%q time=%q line3=%q line4=%q line5=%q, want closed+time, step 6/6, model+peak without effort or settings",
+			c.Line2, c.Time, c.Line3, c.Line4, c.Line5)
 	}
 
 	// Every project stands under its heading — its name, its group and its
 	// controls — one of a lone session as one of three, and on the phone one
 	// with nothing live over its last conversation; a session no project
 	// holds has none.
-	wantHeads := []string{"aacpanel", "kkam-smart-home", "llm-ops", "nightly", "person", "tg-ai-shadow", "watchdog"}
-	if !got.Desk {
-		wantHeads = append(wantHeads, "notes-bot", "old-shelf")
-		slices.Sort(wantHeads)
-	}
+	wantHeads := []string{"aacpanel", "kkam-smart-home", "llm-ops", "nightly", "notes-bot", "old-shelf", "person", "tg-ai-shadow", "watchdog"}
 	var heads []string
 	for _, head := range got.Heads {
 		heads = append(heads, head.Name)

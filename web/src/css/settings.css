@@ -86,3 +86,41 @@
 }
 
 .setclash .hint { margin: .2rem 0 0; }
+
+.setsesscard {
+    display: flex;
+    flex-direction: column;
+}
+
+.setsessnum {
+    display: flex;
+    flex-direction: column;
+    gap: .45rem;
+    padding: 13px 14px;
+    border-top: var(--hair) solid var(--line);
+}
+
+.setsessnum .hint { margin: 0; }
+
+.setsessctl {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    flex-wrap: wrap;
+}
+
+.setsessinput {
+    width: 5.5rem;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: var(--r-small);
+    padding: .4rem .55rem;
+}
+
+.setsesserr {
+    margin: 0;
+    padding: 0 14px 12px;
+}

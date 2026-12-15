@@ -357,7 +357,7 @@ func TestDeskContourHeadingStartsASession(t *testing.T) {
 func TestDeskShelfHeadingMatchesProjectGroups(t *testing.T) {
 	got := runDeskCard(t)
 	head := got.ShelfHead
-	if head.Title != "closed" || head.Archive != "the archive" {
+	if head.Title != "archive" || head.Archive != "the archive" {
 		t.Errorf("the closed heading reads %q with archive link %q", head.Title, head.Archive)
 	}
 	if head.Background == "" || head.Background == "rgba(0, 0, 0, 0)" || head.Background != head.ProjectBackground {
@@ -368,13 +368,13 @@ func TestDeskShelfHeadingMatchesProjectGroups(t *testing.T) {
 	}
 }
 
-// The closed conversations of the contour shown stand on a shelf below it:
-// one request for the contour, by the id of its entry, newest first, one per
-// project and none where nothing was said; each a card of the live skeleton,
-// dimmed, with its name, what it was about and how long ago — no contour, the
-// tab says it — and the bar of its edge drawn as the peak it reached rather
-// than a fill. The time and Resume are on every card. The archive is a press
-// away.
+// The closed conversations of the contour shown stand inside their project
+// blocks: one request for the contour, by the id of its entry, newest first,
+// dropping conversations where nothing was said; each a card of the live
+// skeleton, dimmed, with its name, what it was about and how long ago — no
+// contour, the tab says it — and the bar of its edge drawn as the peak it
+// reached rather than a fill. The time and Resume are on every card. The
+// archive is a press away.
 func TestDeskShelfHoldsTheClosedConversations(t *testing.T) {
 	got := runDeskCard(t)
 
@@ -386,11 +386,11 @@ func TestDeskShelfHoldsTheClosedConversations(t *testing.T) {
 	for _, row := range got.Shelf {
 		names = append(names, row.Name)
 	}
-	if strings.Join(names, ",") != "person-e8,career,shop-admin" {
-		t.Errorf("the shelf holds %v, expected one conversation per project, the empty one dropped", names)
+	if strings.Join(names, ",") != "person-e8,person,career,shop-admin" {
+		t.Errorf("the contour closed cards hold %v, expected spoken conversations in their project blocks, empty ones dropped", names)
 	}
-	if len(got.Shelf) == 3 {
-		first, last := got.Shelf[0], got.Shelf[2]
+	if len(got.Shelf) == 4 {
+		first, last := got.Shelf[0], got.Shelf[3]
 		for _, row := range got.Shelf {
 			if row.Contour != "" {
 				t.Errorf("%s on the shelf names the contour %q — the shelf holds the contour of its tab alone", row.Name, row.Contour)

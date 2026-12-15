@@ -72,6 +72,9 @@ const archive = [
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 window.fetch = counted(async (url) => {
     const u = String(url);
+    // Isolate live parent-child trees and the ParentStub fallback; showing
+    // closed parent cards in the tree is tested in closedlist.html.
+    if (u === "/api/settings/sessions") return json({ showClosed: false, listCards: 30 });
     if (u.startsWith("/api/sessions/archive")) return json({ rows: archive, total: archive.length, limit: 30, offset: 0 });
     return new Response("", { status: 404 });
 });
@@ -91,7 +94,7 @@ const opened = [];
 const page = (id, contour, list) => {
     const blocks = blocksOf({ profile: profileMap.find((p) => p.id === contour), sessions: list });
     render(wrap(html`${blocks.map((block) => html`
-        <${ProjectBlock} key=${block.key} block=${block} profile=${profileMap.find((p) => p.id === contour)} exec=${exec} live=${sessions} past=${archive}
+        <${ProjectBlock} key=${block.key} block=${block} profile=${profileMap.find((p) => p.id === contour)} exec=${exec} live=${sessions} past=${archive} showClosed=${false}
                          onOpen=${(name, sid) => opened.push({ name, id: sid })} />
     `)}`), document.getElementById(id));
 };
@@ -107,7 +110,7 @@ function FoldingPage() {
     const blocks = blocksOf({ profile, sessions: sessions.filter((s) => s.contour === 1) });
     const [folded, toggle] = useFolds("aacpanel.project-folds");
     return html`${blocks.map((block) => html`
-        <${ProjectBlock} key=${block.key} block=${block} profile=${profile} exec=${exec} live=${sessions} past=${archive}
+        <${ProjectBlock} key=${block.key} block=${block} profile=${profile} exec=${exec} live=${sessions} past=${archive} showClosed=${false}
                          onProject=${(project) => pages.push(project.name)}
                          folded=${folded.has(block.key)} onToggle=${() => toggle(block.key)} />
     `)}`;

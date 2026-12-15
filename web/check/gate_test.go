@@ -47,6 +47,10 @@ var ceremonies = map[string]ceremony{
 		paths:   []string{"/api/push/prefs"},
 		methods: []string{"PUT"},
 	},
+	"src/data/sessionprefs.js": {
+		paths:   []string{"/api/settings/sessions"},
+		methods: []string{"PUT"},
+	},
 	"src/data/usage.js": {
 		paths:   []string{"/api/usage/"},
 		methods: []string{"POST"},

@@ -61,5 +61,8 @@ func (s *Server) apiProbes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) apiSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"settings": settings.Collect("")})
+	writeJSON(w, map[string]any{
+		"settings": settings.Collect(""),
+		"sessions": s.sessionPrefsOrDefault(r.Context()),
+	})
 }

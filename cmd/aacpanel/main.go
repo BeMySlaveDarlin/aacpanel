@@ -67,6 +67,7 @@ type Server struct {
 	// guard of every place; nil where there is no map.
 	guards         chan struct{}
 	briefGuideMu   sync.Mutex
+	panelPrefsMu   sync.Mutex
 	taskImportMu   sync.Mutex
 	pauseMu        sync.Mutex
 	raiseMu        sync.Mutex
