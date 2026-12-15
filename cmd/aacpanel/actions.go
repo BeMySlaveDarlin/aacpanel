@@ -1245,6 +1245,11 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), action.Timeout(req.Kind, execTimeout))
 	defer cancel()
 
+	var closedName, closedConv string
+	if (req.Kind == action.SessionClose || req.Kind == action.SessionKill) && !req.Sleeping {
+		closedName, closedConv = s.closedSessionTarget(req)
+	}
+
 	resp, err := s.doAction(ctx, req)
 	if resp.OK && parentNote != "" {
 		resp.Detail += "; " + parentNote
@@ -1346,6 +1351,13 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		if err := actAnswer.lease.Finish(ctx, actAnswer.answer, actAnswer.note); err != nil {
 			http.Error(w, "the answer was delivered but its mark was not saved; do not resend it blindly", http.StatusServiceUnavailable)
 			return
+		}
+	}
+	if (req.Kind == action.SessionClose || req.Kind == action.SessionKill) && !req.Sleeping {
+		// A close coming from pausedAction holds pauseMu and declines claims
+		// itself once that lock is released, so waking a sleeping sender cannot deadlock.
+		if internal, _ := r.Context().Value(sleepActionKey{}).(bool); !internal {
+			s.declineClosedSessionClaims(ctx, closedName, closedConv)
 		}
 	}
 

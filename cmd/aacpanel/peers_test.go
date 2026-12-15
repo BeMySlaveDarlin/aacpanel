@@ -843,11 +843,10 @@ func TestPeerClaimsBidirectionalOverdueAndWithdrawPG(t *testing.T) {
 	}
 	_, _ = f.call(t, "bot", peerTestToken1, http.MethodPost, "/inbox/ack", `{"ids":[`+jsonInt64(inbox.Messages[0].ID)+`]}`)
 
-	gone := map[string]time.Time{}
-	if err := f.srv.sweepOrphanClaims(t.Context(), gone, time.Now()); err != nil {
+	if err := f.srv.sweepOrphanClaims(t.Context(), time.Now()); err != nil {
 		t.Fatalf("sweepOrphanClaims #1: %v", err)
 	}
-	if err := f.srv.sweepOrphanClaims(t.Context(), gone, time.Now().Add(2*time.Hour)); err != nil {
+	if err := f.srv.sweepOrphanClaims(t.Context(), time.Now().Add(2*time.Hour)); err != nil {
 		t.Fatalf("sweepOrphanClaims #2: %v", err)
 	}
 	lease3, err := f.srv.db.LockClaim(t.Context(), c3.ID)

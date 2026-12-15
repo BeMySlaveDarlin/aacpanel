@@ -821,10 +821,16 @@ the claim id. Only an explicit `re` from its recipient can answer it; `done`
 settles either expectation, `cant` declines, and `reply` settles a reply claim
 but leaves a work claim open. The sender can withdraw by letter; a recipient
 that is neither live nor sleeping gets no letter, and the claim closes all the
-same. A claim whose recipient stays gone for an hour is declined by the panel:
-a closed session answers nothing, and its claims would keep the sender waiting
-for good. A recipient back under its name within the hour keeps its claims and
-starts the hour over; an empty host snapshot declines nothing. The person's
+same. When the panel permanently closes or kills a session — by direct close or
+kill, prepared close, close of a sleeping session, or `session_close` of a
+session or child, excluding sleep closes and conversions — open incoming claims
+addressed to it are declined immediately (`cant`, by `panel`) and each sender
+receives a panel letter naming the claim, its subject and the closed recipient.
+When a recipient disappears outside the panel, `acts.peer_seen_at` keeps when it
+was last seen live or sleeping so service restarts do not reset the countdown;
+after an hour absent the panel declines the claim and mails the sender the same
+way. A recipient back under its name within the hour refreshes that timestamp
+and keeps its claims; an empty host snapshot declines nothing. The person's
 `act.withdraw` journals the withdrawal in the service and tells both sides,
 without adding a host action. Reply delivery precedes closure under a row lock,
 so failed delivery leaves the claim open.

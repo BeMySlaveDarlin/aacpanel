@@ -270,7 +270,14 @@ func (s *Server) runPauses(ctx context.Context) {
 
 func (s *Server) pauseOnce(ctx context.Context, now time.Time) error {
 	s.pauseMu.Lock()
-	defer s.pauseMu.Unlock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			s.pauseMu.Unlock()
+		}
+	}
+	defer unlock()
 	return s.advancePauses(ctx, now)
 }
 
@@ -428,7 +435,14 @@ func (s *Server) pausedAction(w http.ResponseWriter, r *http.Request, term bool,
 		return false
 	}
 	s.pauseMu.Lock()
-	defer s.pauseMu.Unlock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			s.pauseMu.Unlock()
+		}
+	}
+	defer unlock()
 	pauses, err = s.sessionPauses(r.Context())
 	if err != nil {
 		historyError(w, err)
@@ -497,6 +511,8 @@ func (s *Server) pausedAction(w http.ResponseWriter, r *http.Request, term bool,
 			if err != nil {
 				historyError(w, err)
 			} else {
+				unlock()
+				s.declineClosedSessionClaims(r.Context(), p.Session, p.Conversation)
 				writeJSON(w, map[string]any{"ok": true, "logged": true, "detail": outcome.Detail})
 			}
 			return true
@@ -521,6 +537,10 @@ func (s *Server) pausedAction(w http.ResponseWriter, r *http.Request, term bool,
 		if err != nil {
 			historyError(w, err)
 			return true
+		}
+		if kind == string(action.SessionClose) {
+			unlock()
+			s.declineClosedSessionClaims(r.Context(), p.Session, p.Conversation)
 		}
 	}
 	for key, values := range reply.header {

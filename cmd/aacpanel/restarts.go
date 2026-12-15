@@ -322,59 +322,67 @@ func (s *Server) runRestarts(ctx context.Context) {
 }
 
 func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
+	closedName, closedConv, err := s.restartOnceLocked(ctx, now)
+	if err == nil && (closedName != "" || closedConv != "") {
+		s.declineClosedSessionClaims(ctx, closedName, closedConv)
+	}
+	return err
+}
+
+func (s *Server) restartOnceLocked(ctx context.Context, now time.Time) (string, string, error) {
 	s.pauseMu.Lock()
 	defer s.pauseMu.Unlock()
 	if s.host == nil || s.db == nil || s.exec == nil {
-		return nil
+		return "", "", nil
 	}
 	raw, err := s.host.JSON()
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	var snap restartCensus
 	if err := json.Unmarshal(raw, &snap); err != nil {
-		return err
+		return "", "", err
 	}
 	at := time.Unix(snap.At, 0)
 	if snap.At == 0 || now.Sub(at) > restartSnapshotAge {
-		return nil
+		return "", "", nil
 	}
 	list, err := s.db.Profiles(ctx)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	cycles, err := s.db.RestartCycles(ctx)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	converts, err := s.db.ConvertTargets(ctx)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	live := make([]string, 0, len(snap.Sessions))
 	for _, row := range snap.Sessions {
 		live = append(live, row.SessionID)
 	}
 	if acted, err := s.recoverRestarts(ctx, cycles, snap, now); acted || err != nil {
-		return err
+		return "", "", err
 	}
 	if err := s.db.PruneRestartCycles(ctx, live, now.Add(-restartKeep)); err != nil {
-		return err
+		return "", "", err
 	}
 	if err := s.db.PruneConverts(ctx, live, now.Add(-restartKeep)); err != nil {
-		return err
+		return "", "", err
 	}
 	byID := make(map[string]store.RestartCycle, len(cycles))
 	pauses, err := s.sessionPauses(ctx)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	for _, c := range cycles {
 		byID[c.Conversation] = c
 	}
 	marks, err := s.finalizations(ctx, snap)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	for _, row := range snap.Sessions {
 		if c, exists := byID[row.SessionID]; exists && !c.Done && c.Finish == store.PrepareConvert {
@@ -382,7 +390,7 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 				if _, paused := pauseConversation(pauses, row.SessionID); !paused && row.Pause == nil && managedLiveSession(row.LiveSession) {
 					acted, err := s.stepConvert(ctx, c, conv, row, snap.Sessions, at, now)
 					if acted || err != nil {
-						return err
+						return "", "", err
 					}
 				}
 			}
@@ -390,7 +398,7 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		}
 		guard, ok, err := s.restartGuard(ctx, row, list, pauses)
 		if err != nil {
-			return err
+			return "", "", err
 		}
 		if !ok {
 			continue
@@ -426,17 +434,25 @@ func (s *Server) restartOnce(ctx context.Context, now time.Time) error {
 		if step.Kind == "" {
 			continue
 		}
+		closed := false
 		acted, err := s.runCycleStep(ctx, c, row, step, now, startingCap, "context restart", func(ctx context.Context, c store.RestartCycle, step restartStep) (string, error) {
-			return "", s.restartAction(ctx, c, step)
+			err := s.restartAction(ctx, c, step)
+			if err == nil && c.Finish == store.PrepareClose && step.Kind == action.SessionClose {
+				closed = true
+			}
+			return "", err
 		})
 		if err != nil {
-			return err
+			return "", "", err
 		}
 		if acted {
-			return nil
+			if closed {
+				return c.Session, c.Conversation, nil
+			}
+			return "", "", nil
 		}
 	}
-	return nil
+	return "", "", nil
 }
 
 // runCycleStep persists a cycle step before delivery, updates the cycle state

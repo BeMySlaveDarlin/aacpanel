@@ -33,8 +33,8 @@ func (s *Store) CreateClaim(ctx context.Context, conversation, session, peer, pe
 		at := time.Now().Add(time.Duration(*input.Due) * time.Minute)
 		due = &at
 	}
-	return readAct(pool.QueryRow(ctx, `INSERT INTO acts (id,conversation,session,kind,title,body,peer,peer_conversation,due_at)
- VALUES ($1,$2,$3,'claim',$4,$5,$6,$7,$8) RETURNING `+actColumns,
+	return readAct(pool.QueryRow(ctx, `INSERT INTO acts (id,conversation,session,kind,title,body,peer,peer_conversation,peer_seen_at,due_at)
+ VALUES ($1,$2,$3,'claim',$4,$5,$6,$7,now(),$8) RETURNING `+actColumns,
 		hex.EncodeToString(id[:]), conversation, session, title, body, peer, peerConversation, due))
 }
 
@@ -82,6 +82,9 @@ func (a *ActAnswer) finishClaim(ctx context.Context, outcome, sender string, und
 		return err
 	}
 	if state == "open" {
+		if _, err := a.tx.Exec(ctx, `UPDATE acts SET peer_seen_at = greatest(coalesce(peer_seen_at, created_at), now()) WHERE id=$1`, a.Record.ID); err != nil {
+			return err
+		}
 		return a.tx.Commit(ctx)
 	}
 	answer := act.Answer{Outcome: outcome, Undelivered: undelivered}
@@ -118,6 +121,43 @@ func (s *Store) AllOpenClaims(ctx context.Context) ([]act.Record, error) {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (act.Record, error) { return readAct(row) })
+}
+
+// OpenClaimsForPeer lists open incoming claims addressed to a recipient by
+// session name or conversation. Either argument may be empty to match only
+// the other.
+func (s *Store) OpenClaimsForPeer(ctx context.Context, peer, peerConversation string) ([]act.Record, error) {
+	if peer == "" && peerConversation == "" {
+		return nil, nil
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `SELECT `+actColumns+` FROM acts
+		WHERE kind='claim' AND state='open'
+		  AND (($1 <> '' AND peer=$1) OR ($2 <> '' AND peer_conversation=$2))
+		ORDER BY created_at,id`, peer, peerConversation)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (act.Record, error) { return readAct(row) })
+}
+
+// TouchClaimPeers records when open claims' recipients were last seen live or
+// sleeping so the orphan timeout survives service restarts.
+func (s *Store) TouchClaimPeers(ctx context.Context, ids []string, at time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, `UPDATE acts SET peer_seen_at=$2
+		WHERE id=ANY($1) AND kind='claim' AND state='open'
+		  AND (peer_seen_at IS NULL OR peer_seen_at < $2)`, ids, at)
+	return err
 }
 
 func (s *Store) DueClaims(ctx context.Context, now time.Time) ([]act.Record, error) {
