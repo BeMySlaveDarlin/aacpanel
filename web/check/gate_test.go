@@ -263,7 +263,10 @@ var instantActions = map[string]bool{
 	"account.signin": true,
 	// The term of a token is picked and saved with its card's own button,
 	// and the token itself stays as it is.
-	"account.tokenuntil": true,
+	"account.tokenuntil":  true,
+	"contourrule.add":     true,
+	"contourrule.save":    true,
+	"contourrule.reorder": true,
 }
 
 var instantExecActions = map[string]bool{

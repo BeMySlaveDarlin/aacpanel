@@ -1235,6 +1235,8 @@ func profilesError(w http.ResponseWriter, err error) {
 		http.Error(w, bad.Error(), http.StatusBadRequest)
 	case errors.Is(err, store.ErrNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, store.ErrForbidden):
+		http.Error(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrNotEmpty):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, store.ErrUnavailable), errors.Is(err, store.ErrClosed):

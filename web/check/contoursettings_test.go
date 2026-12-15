@@ -290,3 +290,79 @@ func TestAContourOfAccountsIsMadeWithoutADirectory(t *testing.T) {
 		t.Errorf("a contour of accounts went as %v", got.Sent)
 	}
 }
+
+// Contour rules on the contour settings page add, edit, toggle, reorder, and
+// delete through the confirmation gate across both phone cards and desktop table.
+func TestTheContourRulesTable(t *testing.T) {
+	parallel(t)
+	type ruleRow struct {
+		Text   string `json:"text"`
+		Author string `json:"author"`
+		Off    bool   `json:"off"`
+	}
+	type answer struct {
+		MetaInitial      string    `json:"metaInitial"`
+		TableDisplay     string    `json:"tableDisplay"`
+		InitialRows      []ruleRow `json:"initialRows"`
+		OverflowInitial  bool      `json:"overflowInitial"`
+		AfterAddMeta     string    `json:"afterAddMeta"`
+		AfterAddTexts    []string  `json:"afterAddTexts"`
+		AfterEditTexts   []string  `json:"afterEditTexts"`
+		AfterToggleMeta  string    `json:"afterToggleMeta"`
+		FirstOff         bool      `json:"firstOff"`
+		FirstChecked     string    `json:"firstChecked"`
+		AfterMoveTexts   []string  `json:"afterMoveTexts"`
+		DeleteSheet      bool      `json:"deleteSheet"`
+		AfterDeleteMeta  string    `json:"afterDeleteMeta"`
+		AfterDeleteTexts []string  `json:"afterDeleteTexts"`
+		OverflowFinal    bool      `json:"overflowFinal"`
+		Sent             []string  `json:"sent"`
+	}
+
+	const rule1 = "Always speak English in commits"
+	const rule2 = "Keep migrations append-only across very-long-unbroken-identifier-segment-for-mobile-wrap-check"
+
+	for _, tc := range []struct {
+		name    string
+		screen  string
+		pointer string
+		display string
+	}{
+		{name: "phone", screen: phoneScreen, pointer: phonePointer, display: "block"},
+		{name: "desk", screen: deskScreen, pointer: deskPointer, display: "table"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got answer
+			serve := schemaAnswer(map[string]any{})
+			serve["/mode"] = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte("rules"))
+			})
+			runFixtureServing(t, "contoursettings.html", tc.screen, tc.pointer, serve, &got)
+
+			if got.MetaInitial != "1 of 2 active" || got.TableDisplay != tc.display {
+				t.Fatalf("initial meta=%q display=%q, want 1 of 2 active / %s", got.MetaInitial, got.TableDisplay, tc.display)
+			}
+			if len(got.InitialRows) != 2 || got.InitialRows[0].Author != "panel" || got.InitialRows[0].Off || got.InitialRows[1].Author != "claude-main" || !got.InitialRows[1].Off {
+				t.Fatalf("initial rows = %+v", got.InitialRows)
+			}
+			if got.AfterAddMeta != "2 of 3 active" || strings.Join(got.AfterAddTexts, "|") != rule1+"|"+rule2+"|Never push to main directly" {
+				t.Errorf("after add: meta=%q texts=%v", got.AfterAddMeta, got.AfterAddTexts)
+			}
+			if strings.Join(got.AfterEditTexts, "|") != rule1+"|"+rule2+"|Never push directly to main" {
+				t.Errorf("after edit: texts=%v", got.AfterEditTexts)
+			}
+			if got.AfterToggleMeta != "1 of 3 active" || !got.FirstOff || got.FirstChecked != "false" {
+				t.Errorf("after toggle: meta=%q firstOff=%v firstChecked=%q", got.AfterToggleMeta, got.FirstOff, got.FirstChecked)
+			}
+			if strings.Join(got.AfterMoveTexts, "|") != rule1+"|Never push directly to main|"+rule2 {
+				t.Errorf("after move: texts=%v", got.AfterMoveTexts)
+			}
+			if !got.DeleteSheet || got.AfterDeleteMeta != "1 of 2 active" || strings.Join(got.AfterDeleteTexts, "|") != "Never push directly to main|"+rule2 {
+				t.Errorf("after delete: sheet=%v meta=%q texts=%v", got.DeleteSheet, got.AfterDeleteMeta, got.AfterDeleteTexts)
+			}
+			if got.OverflowInitial || got.OverflowFinal {
+				t.Errorf("horizontal overflow detected: initial=%v final=%v", got.OverflowInitial, got.OverflowFinal)
+			}
+		})
+	}
+}

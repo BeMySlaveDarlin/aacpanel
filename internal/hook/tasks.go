@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -23,22 +24,33 @@ func taskContextWithGuide(payload []byte, guide Guide) Reply {
 		return Reply{}
 	}
 	cwd, _ := p["cwd"].(string)
-	if cwd == "" {
+	id, _ := p["session_id"].(string)
+	if cwd == "" && id == "" {
 		return Reply{}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), taskContextTimeout)
-	defer cancel()
 	var out taskreg.Context
-	registry := taskreg.Call(ctx, hostcfg.PanelURL(), taskreg.Request{Operation: "context", CWD: cwd}, &out) == nil && out.Project.Writer == taskreg.PanelWriter
+	var registry bool
+	if cwd != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), taskContextTimeout)
+		defer cancel()
+		registry = taskreg.Call(ctx, hostcfg.PanelURL(), taskreg.Request{Operation: "context", CWD: cwd}, &out) == nil && out.Project.Writer == taskreg.PanelWriter
+	}
 	var parts []string
 	if registry {
 		parts = append(parts, taskRegistryContext(out))
 	}
-	// Codex is told of the panel's tools by its server. Agy keeps a server's
-	// instructions in a file its model reads only when it opens it, so a
-	// Gemini session is given its own guide here, as claude is given claude's.
-	if _, codex := codexHome(nil, p); !codex && guide != nil {
-		parts = append(parts, "## Panel tools\n\n"+guide(fromAgy(), registry))
+	// Codex is told of the panel's tools and contour rules by its MCP server
+	// (its SessionStart hook allowance is capped at 2500 characters). Agy and
+	// Claude receive their guide and contour rules here at startup.
+	if _, codex := codexHome(nil, p); !codex {
+		if guide != nil {
+			parts = append(parts, "## Panel tools\n\n"+guide(fromAgy(), registry))
+		}
+		dir := hostcfg.Load().StateDir
+		state := readState(filepath.Join(dir, "state.json"))
+		if rules := startContourRules(state, p); rules != "" {
+			parts = append(parts, rules)
+		}
 	}
 	return Reply{Context: strings.Join(parts, "\n\n")}
 }

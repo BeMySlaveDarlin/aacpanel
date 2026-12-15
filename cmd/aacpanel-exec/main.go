@@ -338,9 +338,12 @@ func runMCP(in io.Reader, out io.Writer, parent int) int {
 	checklist.Sweep(checklist.Dir(), time.Now())
 	srv := toolset.Server(func() (mcp.Binding, error) { return launcher.Where(parent) })
 	if launcher.IsCodex(parent) {
+		dir := mcpDirectory()
+		codexHome := launcher.CodexHomeOfPID(parent)
 		srv = toolset.CodexServer(func(meta json.RawMessage) (mcp.Binding, error) {
 			return launcher.CodexCaller(parent, meta)
-		}, mcpDirectory())
+		}, dir)
+		srv.ExtraInstructions = toolset.CodexContourRules(hostcfg.PanelURL(), codexHome, dir)
 	} else if launcher.IsAgy(parent) {
 		srv = toolset.AgyServer(func(meta json.RawMessage) (mcp.Binding, error) {
 			return launcher.AgyCaller(parent, meta)

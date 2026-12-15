@@ -22,6 +22,7 @@ import { authState } from "./pick.js";
 import { hooksWarning } from "./page.js";
 import { effortOffer, pickList, useAgentModels } from "./codex.js";
 import { ContourAccounts } from "./accounts.js";
+import { ContourRules, rulesSummary } from "./rules.js";
 import { bridgeless, useAccountsOn } from "../../accounts.js";
 import {
     AgentSettingsCard, AgentTabs, AgentsSection, Bar, DragRows, HeaderSubline, Layer, LeaveSheet, Section, SessionLife,
@@ -445,6 +446,12 @@ export function ContourSettings({ contour, catalog, order, onClose, onDone, onRe
                 followersOf=${(key) => followers(contour, key)}
                 onSet=${set}
             />
+
+            <${Section} kind="rules" title="Contour rules" meta=${rulesSummary(contour)}>
+                <div class="pzcard">
+                    <${ContourRules} contour=${contour} onDone=${onDone} />
+                </div>
+            <//>
 
             ${accountsOn && html`
                 <${Section} kind="accounts" title="Accounts"

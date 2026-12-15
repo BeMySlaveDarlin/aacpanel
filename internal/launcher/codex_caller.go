@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"aacpanel/internal/codex"
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/hostproc"
 	"aacpanel/internal/mcp"
 )
@@ -62,6 +63,33 @@ func CodexCaller(parent int, meta json.RawMessage) (mcp.Binding, error) {
 	}
 	return mcp.Binding{Place: mcp.Place{ConfigDir: home, Dir: dir}, Name: codex.SessionName(said.Thread),
 		SessionID: said.Thread, PID: parent, Codex: true}, nil
+}
+
+// CodexHomeOfPID resolves the CODEX_HOME of codex process pid from its
+// environment, falling back to ~/.codex under its HOME when CODEX_HOME is unset.
+func CodexHomeOfPID(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	home := hostproc.Getenv(procRoot(), pid, "CODEX_HOME")
+	if home == "" {
+		userHome := hostproc.Getenv(procRoot(), pid, "HOME")
+		if userHome == "" {
+			if h, err := os.UserHomeDir(); err == nil {
+				userHome = h
+			}
+		}
+		if userHome != "" {
+			home = filepath.Join(userHome, ".codex")
+		}
+	}
+	if home == "" {
+		return ""
+	}
+	if resolved, ok := contourhome.HomeOf(home); ok {
+		return resolved
+	}
+	return filepath.Clean(home)
 }
 
 // codexHomeOf is the home of a thread a codex process holds the lock of.

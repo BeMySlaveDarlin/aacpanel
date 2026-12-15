@@ -75,8 +75,9 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 		}
 	}
 	limits := lineLimits(state, os.Getenv("CLAUDE_CONFIG_DIR"))
-	if home, codex := codexHome(state, fields); codex {
-		limits = lineCodexLimits(state, home)
+	codexDir, isCodex := codexHome(state, fields)
+	if isCodex {
+		limits = lineCodexLimits(state, codexDir)
 	}
 	if fromAgy() {
 		limits = lineAgyLimits(state, id, fields)

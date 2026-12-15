@@ -17,6 +17,7 @@ import (
 	"aacpanel/internal/artifact"
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/collector"
+	"aacpanel/internal/contourrules"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/observer"
 	"aacpanel/internal/request"
@@ -52,6 +53,7 @@ func tools() []mcp.Tool {
 	return append([]mcp.Tool{
 		checklist.Tool(checklist.Dir(), time.Now),
 		role.Tool(role.Dir(), time.Now),
+		contourrules.Tool(session.Here().Panel),
 		collector.BriefPublish(collector.BriefSocket(), session.Here().Panel),
 		collector.BriefDelete(collector.BriefSocket()),
 		collector.Notify(collector.NotifySocket()),
@@ -123,6 +125,7 @@ func codexTools() []mcp.Tool {
 	return append([]mcp.Tool{
 		checklist.Tool(checklist.Dir(), time.Now),
 		role.Tool(role.Dir(), time.Now),
+		contourrules.Tool(session.Here().Panel),
 		collector.CodexBriefPublish(collector.BriefSocket(), session.Here().Panel),
 		collector.BriefDelete(collector.BriefSocket()),
 		collector.Notify(collector.NotifySocket()),
@@ -165,6 +168,7 @@ func agyTools() []mcp.Tool {
 	return append([]mcp.Tool{
 		checklist.Tool(checklist.Dir(), time.Now),
 		role.Tool(role.Dir(), time.Now),
+		contourrules.Tool(session.Here().Panel),
 		collector.AgyBriefPublish(collector.BriefSocket(), session.Here().Panel),
 		collector.BriefDelete(collector.BriefSocket()),
 		collector.Notify(collector.NotifySocket()),
@@ -292,4 +296,27 @@ func AgyAllowedFor(directory string) []string {
 		}
 	}
 	return out
+}
+
+// CodexContourRules returns a handshake helper that fetches active contour rules
+// for a Codex thread's home and working directory on MCP initialize. Rules are
+// delivered at session start only; live edits reach new sessions or fresh MCP
+// initialize handshakes rather than running turns.
+func CodexContourRules(panelURL, codexHome, cwd string) func() string {
+	return func() string {
+		if codexHome == "" && cwd == "" {
+			return ""
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		set, err := contourrules.Lookup(ctx, panelURL, contourrules.SessionLookup{
+			Agent:     "codex",
+			CodexHome: codexHome,
+			CWD:       cwd,
+		})
+		if err != nil {
+			return ""
+		}
+		return contourrules.Format(set.Contour, set.Rules)
+	}
 }
