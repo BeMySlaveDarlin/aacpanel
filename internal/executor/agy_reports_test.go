@@ -627,7 +627,20 @@ func fakeExecACP() int {
 						text = p.Prompt[0].Text
 					}
 					reply := "reply: " + text
-					if strings.HasPrefix(text, "large-") {
+					if text == "model-error-end-turn" {
+						if home := os.Getenv("EXEC_FAKE_HOME"); home != "" {
+							tp := agy.TranscriptPath(home, p.SessionID)
+							_ = os.MkdirAll(filepath.Dir(tp), 0o700)
+							lines := strings.Join([]string{
+								`{"type":"USER_INPUT","status":"DONE","content":"run task"}`,
+								`{"type":"PLANNER_RESPONSE","status":"DONE","content":"","tool_calls":[{"name":"run_command","args":{"CommandLine":"git commit -m \"step done\""}}]}`,
+								`{"type":"GENERIC","status":"DONE","content":"Command exited with code 0."}`,
+								`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.","content":"","tool_calls":[{"name":"call_mcp_tool","args":{"ServerName":"aacpanel","ToolName":"checklist","Arguments":{"items":[]}}}]}`,
+							}, "\n") + "\n"
+							_ = os.WriteFile(tp, []byte(lines), 0o600)
+						}
+						reply = "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n"
+					} else if strings.HasPrefix(text, "large-") {
 						reply = strings.Repeat(text+" Unicode λ\n", 2500)
 					}
 					send(map[string]any{
@@ -671,7 +684,7 @@ func startRealAgyHolder(t *testing.T, dir, home, sid string, resumed bool) (cont
 			SessionID: sid,
 			Resumed:   resumed,
 			Argv:      []string{self},
-			Env:       append(os.Environ(), "EXEC_FAKE_ACP=1"),
+			Env:       append(os.Environ(), "EXEC_FAKE_ACP=1", "EXEC_FAKE_HOME="+home),
 			ReadyPath: readyPath,
 		})
 		close(done)
@@ -837,5 +850,78 @@ func TestAResumedAgyHelperDeliversReportsAcrossHolderRuns(t *testing.T) {
 	}
 	if len(parent.asked()) != 4 {
 		t.Fatalf("expected 4 delivered reports across both holder runs, got %d", len(parent.asked()))
+	}
+}
+
+func TestAgyFailedTurnReportShowsErrorAndLastStep(t *testing.T) {
+	body, err := agyReportBody(agy.TurnReport{
+		Session:  testAgySID,
+		Name:     "gem-helper",
+		Turn:     "turn-err",
+		Status:   "failed",
+		Error:    "transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
+		LastStep: `run_command: git commit -m "step done"`,
+	})
+	if err != nil {
+		t.Fatalf("agyReportBody error = %v", err)
+	}
+	if !strings.Contains(body, "ended turn turn-err: failed.") || strings.Contains(body, ": completed") {
+		t.Fatalf("unexpected report status header: %s", body)
+	}
+	if !strings.Contains(body, "Last completed step: run_command: git commit -m \"step done\"") ||
+		!strings.Contains(body, "InvalidArgument") ||
+		!strings.Contains(body, "The turn has no agent message.") {
+		t.Fatalf("unexpected failed report body: %s", body)
+	}
+
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	parent := onTheStream(t, true)
+	dir := t.TempDir()
+	home := t.TempDir()
+
+	if err := stream.KeepOpened(testAgySID, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "demo", Conversation: streamSID},
+		Session:      "gem-helper", SessionID: testAgySID, Agent: agy.Agent,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	e := New(nil, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	wasSweep := agyReportSweep
+	agyReportSweep = 20 * time.Millisecond
+	t.Cleanup(func() {
+		agyReportSweep = wasSweep
+		cancel()
+		e.WaitAgyReports()
+	})
+	e.StartAgyReports(ctx)
+
+	_, done := startRealAgyHolder(t, dir, home, "", false)
+	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpLetter, Text: "model-error-end-turn"}); err != nil || !rep.OK {
+		t.Fatalf("letter model-error-end-turn: %+v %v", rep, err)
+	}
+	waitFor(t, "failed model error report", func() bool { return len(parent.asked()) >= 1 })
+	letter := parent.asked()[0].Text
+	if !strings.Contains(letter, ": failed.") || strings.Contains(letter, ": completed") {
+		t.Fatalf("parent received non-failed status for model error: %s", letter)
+	}
+	if !strings.Contains(letter, "InvalidArgument") ||
+		!strings.Contains(letter, `Last completed step: run_command: git commit -m "step done"`) ||
+		strings.Contains(letter, "checklist") ||
+		!strings.Contains(letter, "The turn has no agent message.") {
+		t.Fatalf("failed turn letter missing error/last-step or leaked unexecuted call: %s", letter)
+	}
+
+	if rep, err := agy.Do(ctx, testAgySID, agy.Request{Op: agy.OpClose}); err != nil || !rep.OK {
+		t.Fatalf("close holder: %+v %v", rep, err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("holder exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("holder did not exit")
 	}
 }

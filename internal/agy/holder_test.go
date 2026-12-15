@@ -458,6 +458,24 @@ func fakeACPServer() int {
 		case "helper_transcript":
 			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 
+		case "model_error_end_turn":
+			if home := os.Getenv("FAKE_AGY_HOME"); home != "" {
+				tp := TranscriptPath(home, sid)
+				_ = os.MkdirAll(filepath.Dir(tp), 0o700)
+				lines := strings.Join([]string{
+					`{"type":"USER_INPUT","status":"DONE","content":"run task"}`,
+					`{"type":"PLANNER_RESPONSE","status":"DONE","content":"","tool_calls":[{"name":"run_command","args":{"CommandLine":"git commit -m \"step done\""}}]}`,
+					`{"type":"GENERIC","status":"DONE","content":"Command exited with code 0."}`,
+					`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.","content":"","tool_calls":[{"name":"call_mcp_tool","args":{"ServerName":"aacpanel","ToolName":"checklist","Arguments":{"items":[]}}}]}`,
+				}, "\n") + "\n"
+				_ = os.WriteFile(tp, []byte(lines), 0o600)
+			}
+			update(sid, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n"},
+			})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
 		case "helper_slow_msg":
 			update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "partial before stop"}})
 			update(sid, map[string]any{"sessionUpdate": "session_info_update", "title": "Partial Ready"})
@@ -4072,4 +4090,50 @@ func TestHolderStartupDrainsPendingIntoRunningTurn(t *testing.T) {
 		_, _ = Do(context.Background(), sid, Request{Op: OpClose})
 		<-rig.done
 	})
+}
+
+func TestHolderReportsModelErrorPlannerResponseAsFailed(t *testing.T) {
+	home := t.TempDir()
+	rig := startFakeHolder(t, func(s *Spec) {
+		s.Home = home
+	}, "FAKE_AGY_HOME="+home)
+
+	const parentSID = "99999999-9999-4999-8999-999999999998"
+	if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+		Session:      "demo",
+		Agent:        Agent,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "model_error_end_turn"}); err != nil || !rep.OK {
+		t.Fatalf("send model_error_end_turn: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(readSpooledReports(t)) >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	got := readSpooledReports(t)
+	if len(got) != 1 {
+		t.Fatalf("spooled reports = %+v, want 1", got)
+	}
+	r := got[0]
+	if r.Status != "failed" {
+		t.Fatalf("report Status = %q, want failed (%+v)", r.Status, r)
+	}
+	if !strings.Contains(r.Error, "InvalidArgument") {
+		t.Fatalf("report Error = %q, want InvalidArgument error", r.Error)
+	}
+	if !strings.Contains(r.LastStep, `run_command: git commit -m "step done"`) || strings.Contains(r.LastStep, "checklist") {
+		t.Fatalf("report LastStep = %q, want completed run_command without unexecuted checklist", r.LastStep)
+	}
+	if r.Text != "" {
+		t.Fatalf("report Text = %q, want empty after stripping error warning chunk", r.Text)
+	}
 }

@@ -2300,8 +2300,13 @@ the parent's task (`parentTaskLetter`). Because each `agy` holder is an
 independent process that outlives executor restarts, turn reports do not travel
 over a shared daemon stream as Codex's do: the holder keeps the active turn's
 final assistant reply only in memory (reset on `tool_call`, never entering
-`Summary`), falls back to `transcript_full.jsonl` only on `completed` turns
-without chunks, suppresses premature reports while a blocking `ask_question`
+`Summary`), inspects `transcript_full.jsonl` on `end_turn` to fall back to the
+reply when no chunks arrived and to promote turns whose final
+`PLANNER_RESPONSE` ended with `status: ERROR` from `completed` to `failed`
+(stripping the duplicate `⚠` warning chunk and reporting the error plus the
+last completed step before the failure, excluding unexecuted tool calls from the
+errored response; `agyReportBody` prints `Last completed step:` when present),
+suppresses premature reports while a blocking `ask_question`
 waits for `session_answer`, and assigns each turn a fresh UUIDv4 so resumed or
 woken holders never collide on turn ids or large-report filenames. Before
 clearing `Busy` or writing `Summary`, the holder atomically writes a private

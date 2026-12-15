@@ -2,6 +2,7 @@ package agy
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,13 +27,14 @@ import (
 // immediate delivery without leaking conversation text into the holder's
 // public Summary state file.
 type TurnReport struct {
-	Session string              `json:"session"`
-	Name    string              `json:"name"`
-	Owner   stream.SessionOwner `json:"owner"`
-	Turn    string              `json:"turn"`
-	Status  string              `json:"status"`
-	Error   string              `json:"error,omitempty"`
-	Text    string              `json:"text,omitempty"`
+	Session  string              `json:"session"`
+	Name     string              `json:"name"`
+	Owner    stream.SessionOwner `json:"owner"`
+	Turn     string              `json:"turn"`
+	Status   string              `json:"status"`
+	Error    string              `json:"error,omitempty"`
+	LastStep string              `json:"lastStep,omitempty"`
+	Text     string              `json:"text,omitempty"`
 }
 
 // ReportsDir holds transient 0600 helper turn reports waiting for the
@@ -91,19 +93,33 @@ func WakeReportWorker() {
 }
 
 // transcriptTailMax bounds how much of transcript_full.jsonl is scanned when
-// falling back to disk for a turn's final assistant reply.
+// inspecting the latest turn's outcome, error, completed step, and reply text.
 const transcriptTailMax = 4 << 20
 
-// lastTranscriptReply extracts the final PLANNER_RESPONSE text written after
-// the last USER_INPUT in agy's transcript_full.jsonl. It returns empty when
-// the file is absent or the latest turn wrote no assistant text.
-func lastTranscriptReply(path string) string {
+type transcriptTurn struct {
+	reply    string
+	failed   bool
+	errText  string
+	lastStep string
+}
+
+type transcriptToolCall struct {
+	Name string          `json:"name"`
+	Args json.RawMessage `json:"args"`
+}
+
+// inspectTranscriptTurn summarizes the latest turn after the last USER_INPUT or
+// CHECKPOINT in agy's transcript_full.jsonl. When the latest PLANNER_RESPONSE
+// ends with status "ERROR", agy acp still returns stopReason "end_turn", so the
+// holder uses this to report the model error as failed with the last completed
+// step before the failing response.
+func inspectTranscriptTurn(path string) transcriptTurn {
 	if path == "" {
-		return ""
+		return transcriptTurn{}
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return transcriptTurn{}
 	}
 	defer f.Close()
 
@@ -119,27 +135,203 @@ func lastTranscriptReply(path string) string {
 
 	sc := bufio.NewScanner(reader)
 	sc.Buffer(make([]byte, 64<<10), transcriptTailMax)
-	last := ""
+	var turn transcriptTurn
+	var pendingCalls []string
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
 		var step struct {
-			Type    string `json:"type"`
-			Content string `json:"content"`
+			Type      string               `json:"type"`
+			Status    string               `json:"status"`
+			Content   string               `json:"content"`
+			Error     string               `json:"error"`
+			ToolCalls []transcriptToolCall `json:"tool_calls"`
 		}
 		if json.Unmarshal([]byte(line), &step) != nil {
 			continue
 		}
 		switch step.Type {
-		case "USER_INPUT":
-			last = ""
+		case "USER_INPUT", "CHECKPOINT":
+			turn = transcriptTurn{}
+			pendingCalls = nil
 		case "PLANNER_RESPONSE":
+			if step.Status == "ERROR" {
+				turn.failed = true
+				turn.errText = strings.TrimSpace(step.Error)
+				// Tool calls emitted in an errored PLANNER_RESPONSE were rejected
+				// or interrupted before execution and are not completed steps.
+				pendingCalls = nil
+				continue
+			}
+			turn.failed = false
+			turn.errText = ""
 			if text := strings.TrimSpace(step.Content); text != "" {
-				last = text
+				turn.reply = text
+				turn.lastStep = summarizeStepText(text)
+			}
+			if len(step.ToolCalls) > 0 {
+				pendingCalls = make([]string, len(step.ToolCalls))
+				for i, tc := range step.ToolCalls {
+					pendingCalls[i] = summarizeToolCall(tc)
+				}
+			} else {
+				pendingCalls = nil
+			}
+		case "GENERIC":
+			if len(pendingCalls) > 0 {
+				call := pendingCalls[0]
+				pendingCalls = pendingCalls[1:]
+				if call != "" {
+					turn.lastStep = call
+				}
 			}
 		}
 	}
-	return last
+	return turn
+}
+
+func formatACPToolStep(d UpdateDetail) string {
+	raw := d.Args
+	if len(raw) == 0 {
+		raw = d.RawInput
+	}
+	if step := summarizeToolCall(transcriptToolCall{Name: d.Name, Args: raw}); step != "" {
+		return step
+	}
+	return clipOneLine(d.Title, 120)
+}
+
+func summarizeToolCall(tc transcriptToolCall) string {
+	name := strings.TrimSpace(tc.Name)
+	if name == "" {
+		return ""
+	}
+	var args map[string]any
+	if len(tc.Args) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(tc.Args))
+		dec.UseNumber()
+		_ = dec.Decode(&args)
+	}
+	switch name {
+	case "run_command":
+		if cmd := firstArg(args, "CommandLine", "command"); cmd != "" {
+			return "run_command: " + clipOneLine(cmd, 120)
+		}
+		return "run_command"
+	case "read_file", "write_file", "edit_file", "view_file", "replace_file_content", "multi_replace_file_content":
+		if p := firstArg(args, "Path", "TargetFile", "AbsolutePath", "file_path"); p != "" {
+			return name + ": " + clipOneLine(p, 120)
+		}
+		return name
+	case "call_mcp_tool":
+		server := firstArg(args, "ServerName")
+		tool := firstArg(args, "ToolName")
+		if tool == "" {
+			return "call_mcp_tool"
+		}
+		label := tool
+		if server != "" && server != "aacpanel" {
+			label = server + "/" + tool
+		}
+		if sub, ok := args["Arguments"].(map[string]any); ok {
+			if hint := firstArg(sub, "to", "name"); hint != "" {
+				return label + " (" + clipOneLine(hint, 60) + ")"
+			}
+			if num, ok := sub["number"].(json.Number); ok && num.String() != "" {
+				return label + " (#" + num.String() + ")"
+			}
+		}
+		return label
+	case "update_steps":
+		if title := activeOrDoneStepTitle(args); title != "" {
+			return "update_steps: " + clipOneLine(title, 120)
+		}
+		return "update_steps"
+	default:
+		return name
+	}
+}
+
+func activeOrDoneStepTitle(args map[string]any) string {
+	if args == nil {
+		return ""
+	}
+	steps, ok := args["steps"].([]any)
+	if !ok {
+		return ""
+	}
+	var first, lastDone string
+	for _, entry := range steps {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		title, _ := m["title"].(string)
+		title = strings.TrimSpace(title)
+		if title == "" {
+			continue
+		}
+		if first == "" {
+			first = title
+		}
+		switch status, _ := m["status"].(string); status {
+		case "in_progress":
+			return title
+		case "done":
+			lastDone = title
+		}
+	}
+	if lastDone != "" {
+		return lastDone
+	}
+	return first
+}
+
+func firstArg(args map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s, ok := args[k].(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+func summarizeStepText(s string) string {
+	return clipOneLine(s, 160)
+}
+
+func clipOneLine(s string, maxRunes int) string {
+	one := strings.Join(strings.Fields(s), " ")
+	if one == "" || maxRunes <= 0 {
+		return one
+	}
+	runes := []rune(one)
+	if len(runes) <= maxRunes {
+		return one
+	}
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return string(runes[:maxRunes-3]) + "..."
+}
+
+// stripTurnErrorNotice separates the trailing "⚠ <error>" warning chunk emitted
+// by agy acp on model errors from any preceding assistant prose.
+func stripTurnErrorNotice(text string) (clean, notice string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", ""
+	}
+	if text == "⚠" || strings.HasPrefix(text, "⚠ ") {
+		return "", strings.TrimSpace(strings.TrimPrefix(text, "⚠"))
+	}
+	if idx := strings.LastIndex(text, "\n⚠"); idx >= 0 {
+		rest := text[idx+len("\n⚠"):]
+		if rest == "" || strings.HasPrefix(rest, " ") {
+			return strings.TrimSpace(text[:idx]), strings.TrimSpace(rest)
+		}
+	}
+	return text, ""
 }

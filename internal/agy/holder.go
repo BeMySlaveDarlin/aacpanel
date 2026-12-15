@@ -63,6 +63,7 @@ type Holder struct {
 	turnAnswerAskID    string
 	turnLastErr        error
 	turnLastStop       string
+	turnLastStep       string
 	turnSent           chan struct{}
 	turnDone           chan struct{}
 	nextPromptSeq      uint64
@@ -743,10 +744,17 @@ func (h *Holder) onToolUpdate(d UpdateDetail) bool {
 		}
 		return false
 	}
+	completedStep := ""
+	if d.Status == "completed" {
+		completedStep = formatACPToolStep(d)
+	}
 	isBgCandidate := (d.Name == "run_command" || d.Kind == "execute" || d.Name == "") &&
 		(d.Status == "completed" || d.Status == "failed")
 	if d.ToolCallID != "" && (d.Status == "in_progress" || d.Status == "completed" || d.Status == "failed") {
 		h.mu.Lock()
+		if completedStep != "" {
+			h.turnLastStep = completedStep
+		}
 		if isBgCandidate {
 			h.bgSeq++
 		}
@@ -768,11 +776,18 @@ func (h *Holder) onToolUpdate(d UpdateDetail) bool {
 		}
 		return after != before
 	}
-	if isBgCandidate {
+	if completedStep != "" || isBgCandidate {
 		h.mu.Lock()
-		h.bgSeq++
+		if completedStep != "" {
+			h.turnLastStep = completedStep
+		}
+		if isBgCandidate {
+			h.bgSeq++
+		}
 		h.mu.Unlock()
-		h.triggerBgCheck()
+		if isBgCandidate {
+			h.triggerBgCheck()
+		}
 	}
 	return false
 }
@@ -1367,6 +1382,7 @@ func (h *Holder) startTurnLocked(in turnInput, id string, src promptSource) {
 	h.turnAnswerAskID = in.answerToolUseID
 	h.turnLastErr = nil
 	h.turnLastStop = ""
+	h.turnLastStep = ""
 	h.turnMsg.Reset()
 	sent := make(chan struct{})
 	done := make(chan struct{})
@@ -1487,6 +1503,8 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 	transcript := h.state.Transcript
 	turnID := h.turnID
 	answerAskID := h.turnAnswerAskID
+	lastStep := h.turnLastStep
+	h.turnLastStep = ""
 	replyText := strings.TrimSpace(h.turnMsg.String())
 	h.turnMsg.Reset()
 	clearAsk := (answerAskID != "" && h.state.Ask != nil && h.state.Ask.ToolUseID == answerAskID) ||
@@ -1497,7 +1515,7 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 	h.mu.Unlock()
 
 	status, errText := turnOutcome(effStop, effErr, wasClosing)
-	spooled := !restored && h.spoolTurnReport(sid, name, turnID, status, errText, replyText, transcript, hasAsk)
+	spooled := !restored && h.spoolTurnReport(sid, name, turnID, status, errText, lastStep, replyText, transcript, hasAsk)
 
 	h.mu.Lock()
 	h.runningPrompt = false
@@ -1620,7 +1638,7 @@ func turnOutcome(stopReason string, err error, closing bool) (status, errText st
 // session has an opening owner. A completed turn that stopped on a blocking
 // ask_question is omitted: the panel routes the question to the parent so it
 // can reply through session_answer instead of treating the turn as finished.
-func (h *Holder) spoolTurnReport(sid, name, turnID, status, errText, text, transcript string, hasAsk bool) bool {
+func (h *Holder) spoolTurnReport(sid, name, turnID, status, errText, lastStep, text, transcript string, hasAsk bool) bool {
 	if sid == "" || (status == "completed" && hasAsk) {
 		return false
 	}
@@ -1628,20 +1646,47 @@ func (h *Holder) spoolTurnReport(sid, name, turnID, status, errText, text, trans
 	if owner.Conversation == "" {
 		return false
 	}
-	// Only fall back to transcript_full.jsonl on completed turns; a failed turn
-	// (such as an immediate quota error) may never have written a new USER_INPUT
-	// and would otherwise pick up the previous turn's reply.
-	if text == "" && status == "completed" && transcript != "" {
-		text = lastTranscriptReply(transcript)
+	// Inspect transcript_full.jsonl only on completed turns; an RPC-failed turn
+	// (such as an immediate quota error) may never have written a new
+	// USER_INPUT and would otherwise pick up the previous turn's state. When
+	// agy acp finishes with end_turn after a model error (PLANNER_RESPONSE
+	// status ERROR), promote the report to failed with that error and the last
+	// completed step before the failure.
+	if status == "completed" && transcript != "" {
+		tt := inspectTranscriptTurn(transcript)
+		if tt.failed {
+			status = "failed"
+			var notice string
+			text, notice = stripTurnErrorNotice(text)
+			errText = tt.errText
+			if errText == "" {
+				errText = notice
+			}
+			if errText == "" {
+				errText = "model turn ended with an error"
+			}
+			if tt.lastStep != "" {
+				lastStep = tt.lastStep
+			}
+		} else {
+			lastStep = ""
+			if text == "" {
+				text = tt.reply
+			}
+		}
+	}
+	if status != "failed" {
+		lastStep = ""
 	}
 	wrote, err := SpoolReport(TurnReport{
-		Session: sid,
-		Name:    name,
-		Owner:   owner,
-		Turn:    turnID,
-		Status:  status,
-		Error:   errText,
-		Text:    text,
+		Session:  sid,
+		Name:     name,
+		Owner:    owner,
+		Turn:     turnID,
+		Status:   status,
+		Error:    errText,
+		LastStep: lastStep,
+		Text:     text,
 	})
 	if err != nil {
 		h.logf("helper turn report %s was not spooled: %v", turnID, err)
@@ -2204,6 +2249,7 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	h.delivered = nil
 	h.askArgs = map[string]json.RawMessage{}
 	clear(h.answeredPerms)
+	h.turnLastStep = ""
 	h.turnMsg.Reset()
 	h.ln = newLn
 	h.socketPath = stream.SocketPath(newSID)
