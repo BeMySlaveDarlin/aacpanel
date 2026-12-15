@@ -16,11 +16,11 @@ import (
 
 var ErrActClosed = errors.New("the act has already been answered or withdrawn")
 
-const actColumns = `id, conversation, session, kind, blocking, title, body, state, created_at, closed_at, answer, answered_by, step, outputs, notice, notified, coalesce(peer,''), coalesce(peer_conversation,''), due_at, rung, rung_at`
+const actColumns = `id, conversation, session, kind, blocking, title, body, state, created_at, closed_at, answer, answered_by, step, outputs, notice, notified, coalesce(peer,''), coalesce(peer_conversation,''), peer_seen_at, due_at, rung, rung_at`
 
 func readAct(row pgx.Row) (act.Record, error) {
 	var r act.Record
-	err := row.Scan(&r.ID, &r.Conversation, &r.Session, &r.Kind, &r.Blocking, &r.Title, &r.Body, &r.State, &r.Created, &r.Closed, &r.Answer, &r.AnsweredBy, &r.Step, &r.Outputs, &r.Notice, &r.Notified, &r.Peer, &r.PeerConversation, &r.Due, &r.Rung, &r.RungAt)
+	err := row.Scan(&r.ID, &r.Conversation, &r.Session, &r.Kind, &r.Blocking, &r.Title, &r.Body, &r.State, &r.Created, &r.Closed, &r.Answer, &r.AnsweredBy, &r.Step, &r.Outputs, &r.Notice, &r.Notified, &r.Peer, &r.PeerConversation, &r.PeerSeen, &r.Due, &r.Rung, &r.RungAt)
 	r.Overdue = r.Kind == "claim" && r.Open() && r.Due != nil && !time.Now().Before(*r.Due)
 	return r, err
 }

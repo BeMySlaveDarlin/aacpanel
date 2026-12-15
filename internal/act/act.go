@@ -172,6 +172,7 @@ type Record struct {
 	Notice           *Notice           `json:"-"`
 	Peer             string            `json:"peer,omitempty"`
 	PeerConversation string            `json:"-"`
+	PeerSeen         *time.Time        `json:"-"`
 	Due              *time.Time        `json:"due"`
 	Rung             int               `json:"rung"`
 	RungAt           *time.Time        `json:"-"`

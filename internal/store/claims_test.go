@@ -126,3 +126,85 @@ func TestClaimStoreSelectsOnlyDueOpenClaimsAndPersistsRungsPG(t *testing.T) {
 		t.Fatal("rejected claim survived deletion")
 	}
 }
+
+func TestClaimStoreTracksPeerSeenAndFindsOpenClaimsForPeerPG(t *testing.T) {
+	s := requestStore(t)
+	pool, _ := s.Pool()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(t.Context(), `DELETE FROM acts WHERE conversation='claim-seen-send' OR peer_conversation='claim-seen-peer'`)
+	})
+	row, err := s.CreateClaim(t.Context(), "claim-seen-send", "sender", "seen-peer", "claim-seen-peer", "Check", act.ClaimInput{Expects: "done"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.PeerSeen == nil {
+		t.Fatal("CreateClaim did not initialize peer_seen_at")
+	}
+	closed, err := s.CreateClaim(t.Context(), "claim-seen-send", "sender", "seen-peer", "claim-seen-peer", "Closed", act.ClaimInput{Expects: "done"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := s.LockClaim(t.Context(), closed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.FinishClaim(t.Context(), "cant", "panel"); err != nil {
+		lease.Close(t.Context())
+		t.Fatal(err)
+	}
+	lease.Close(t.Context())
+
+	future := row.PeerSeen.Add(10 * time.Minute).Truncate(time.Microsecond)
+	if err := s.TouchClaimPeers(t.Context(), []string{row.ID, closed.ID}, future); err != nil {
+		t.Fatal(err)
+	}
+	// An older timestamp must not move peer_seen_at backward.
+	if err := s.TouchClaimPeers(t.Context(), []string{row.ID}, future.Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	gotOpen, ok, err := s.ActByID(t.Context(), row.ID)
+	if err != nil || !ok || gotOpen.PeerSeen == nil || !gotOpen.PeerSeen.Equal(future) {
+		t.Fatalf("open claim peer_seen_at = %v, want %v (ok=%v err=%v)", gotOpen.PeerSeen, future, ok, err)
+	}
+	gotClosed, ok, err := s.ActByID(t.Context(), closed.ID)
+	if err != nil || !ok || gotClosed.PeerSeen == nil || !gotClosed.PeerSeen.Equal(*closed.PeerSeen) {
+		t.Fatalf("closed claim peer_seen_at moved: %v -> %v (err=%v)", closed.PeerSeen, gotClosed.PeerSeen, err)
+	}
+
+	byName, err := s.CreateClaim(t.Context(), "claim-seen-send", "sender", "seen-peer", "other-peer-conv", "By name", act.ClaimInput{Expects: "reply"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byConv, err := s.CreateClaim(t.Context(), "claim-seen-send", "sender", "other-peer", "claim-seen-peer", "By conv", act.ClaimInput{Expects: "reply"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{byName.ID, byConv.ID} {
+		t.Cleanup(func() { _, _ = pool.Exec(t.Context(), `DELETE FROM acts WHERE id=$1`, id) })
+	}
+
+	both, err := s.OpenClaimsForPeer(t.Context(), "seen-peer", "claim-seen-peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs := map[string]bool{row.ID: true, byName.ID: true, byConv.ID: true}
+	if len(both) != len(wantIDs) {
+		t.Fatalf("OpenClaimsForPeer(both) = %+v, want %d open claims", both, len(wantIDs))
+	}
+	for _, r := range both {
+		if !wantIDs[r.ID] {
+			t.Fatalf("unexpected claim in OpenClaimsForPeer(both): %+v", r)
+		}
+	}
+	onlyConv, err := s.OpenClaimsForPeer(t.Context(), "", "claim-seen-peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(onlyConv) != 2 || (onlyConv[0].ID != row.ID && onlyConv[1].ID != row.ID) || (onlyConv[0].ID != byConv.ID && onlyConv[1].ID != byConv.ID) {
+		t.Fatalf("OpenClaimsForPeer(conv only) = %+v", onlyConv)
+	}
+	none, err := s.OpenClaimsForPeer(t.Context(), "", "")
+	if err != nil || len(none) != 0 {
+		t.Fatalf("OpenClaimsForPeer(empty) = (%+v, %v)", none, err)
+	}
+}

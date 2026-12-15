@@ -104,9 +104,10 @@ func moveActsTx(ctx context.Context, tx pgx.Tx, from, to, session, askReason str
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE acts SET peer_conversation = $2,
-		    peer = CASE WHEN $3 <> '' THEN $3 ELSE peer END
+		    peer = CASE WHEN $3 <> '' THEN $3 ELSE peer END,
+		    peer_seen_at = greatest(coalesce(peer_seen_at, created_at), $4)
 		WHERE peer_conversation = $1 AND kind = 'claim' AND state = 'open'`,
-		from, to, session); err != nil {
+		from, to, session, at); err != nil {
 		return fmt.Errorf("moving open claims for peer %s to %s: %w", from, to, err)
 	}
 	return nil

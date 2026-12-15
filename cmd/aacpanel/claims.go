@@ -498,6 +498,9 @@ func (s *Server) claimPanelLetter(ctx context.Context, row act.Record, target, t
 		if side == "withdraw-peer" || side == "withdraw-sender" {
 			entry.Re = row.ID
 			entry.Outcome = "withdraw"
+		} else if side == "closed-sender" {
+			entry.Re = row.ID
+			entry.Outcome = "cant"
 		} else {
 			entry.Claim = row.ID
 			if side == "peer" {
@@ -531,7 +534,6 @@ func (s *Server) claimPanelLetter(ctx context.Context, row act.Record, target, t
 func (s *Server) runClaims(ctx context.Context) {
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
-	gone := map[string]time.Time{}
 	var swept time.Time
 	for {
 		select {
@@ -543,7 +545,7 @@ func (s *Server) runClaims(ctx context.Context) {
 			}
 			if now.Sub(swept) >= time.Minute {
 				swept = now
-				if err := s.sweepOrphanClaims(ctx, gone, now); err != nil {
+				if err := s.sweepOrphanClaims(ctx, now); err != nil {
 					log.Printf("claims: %v", err)
 				}
 			}
@@ -556,11 +558,107 @@ func (s *Server) runClaims(ctx context.Context) {
 // session back under its name in minutes, and the claim stays with it.
 const claimGoneAfter = time.Hour
 
+func claimClosedText(row act.Record) string {
+	return fmt.Sprintf("The panel: claim %s to %s (%s) was declined: the recipient is closed and no answer will come.", row.ID, row.Peer, row.Title)
+}
+
+// declineClaimClosed marks an open claim declined by the panel because its
+// recipient closed or disappeared, then tells the sender once. Committing
+// before delivery releases the row lock and guarantees a racing close, sweep
+// or answer cannot mail the sender twice.
+func (s *Server) declineClaimClosed(ctx context.Context, id string) (act.Record, bool, error) {
+	lease, err := s.db.LockClaim(ctx, id)
+	if err != nil {
+		return act.Record{}, false, err
+	}
+	defer lease.Close(ctx)
+	if !lease.Record.Open() {
+		return act.Record{}, false, nil
+	}
+	if err := lease.FinishClaim(ctx, "cant", "panel"); err != nil {
+		return act.Record{}, false, err
+	}
+	row := lease.Record
+	s.claimPanelLetter(ctx, row, row.Session, claimClosedText(row), "closed-sender", 0)
+	return row, true, nil
+}
+
+// closedSessionTarget captures the session name and conversation that a
+// permanent close or kill is about to end. A child close sets req.Conversation
+// to req.Caller for executor validation, so the child's own conversation comes
+// from the snapshot instead.
+func (s *Server) closedSessionTarget(req action.Request) (name, conversation string) {
+	name = req.Target
+	if req.Caller == "" {
+		conversation = req.Conversation
+	}
+	if s.host == nil {
+		return name, conversation
+	}
+	if conversation != "" {
+		if live, ok := s.host.LiveSessionOf(conversation); ok {
+			if live.Name != "" {
+				name = live.Name
+			}
+			return name, conversation
+		}
+	}
+	if name != "" {
+		if live, ok := s.host.LiveSession(name); ok {
+			return live.Name, live.SessionID
+		}
+	}
+	return name, conversation
+}
+
+// declineClosedSessionClaims immediately declines every open incoming claim to
+// a session the panel just closed or killed, and tells each sender. Callers
+// must not hold pauseMu: notifying a sleeping sender wakes it through pausedAction.
+func (s *Server) declineClosedSessionClaims(ctx context.Context, name, conversation string) {
+	if s.db == nil || (name == "" && conversation == "") {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), execTimeout)
+	defer cancel()
+	peerName := name
+	// When another live or sleeping session already runs under the same name
+	// (such as a replacement after a conversion), match only the closed
+	// conversation so the replacement keeps its inherited claims.
+	if peerName != "" && conversation != "" {
+		if sessions, err := s.claimSessions(ctx); err == nil {
+			for _, row := range sessions {
+				if row.MatchesName(peerName) && row.SessionID != "" && row.SessionID != conversation {
+					peerName = ""
+					break
+				}
+			}
+		}
+	}
+	rows, err := s.db.OpenClaimsForPeer(ctx, peerName, conversation)
+	if err != nil {
+		log.Printf("claims on close of %s: %v", name, err)
+		return
+	}
+	for _, row := range rows {
+		if _, isPeer := peerNameOfConversation(row.PeerConversation); isPeer {
+			continue
+		}
+		declined, changed, err := s.declineClaimClosed(ctx, row.ID)
+		if err != nil {
+			log.Printf("claim %s: decline on close: %v", row.ID, err)
+			continue
+		}
+		if changed {
+			log.Printf("claim %s: declined, %s was closed", declined.ID, declined.Peer)
+		}
+	}
+}
+
 // sweepOrphanClaims declines the open claims whose recipient has been gone for
 // claimGoneAfter: a closed session answers nothing, and its claims would keep
 // its sender waiting for good. An empty snapshot tells nothing about anyone and
 // is skipped.
-func (s *Server) sweepOrphanClaims(ctx context.Context, gone map[string]time.Time, now time.Time) error {
+func (s *Server) sweepOrphanClaims(ctx context.Context, now time.Time) error {
 	sessions, err := s.claimSessions(ctx)
 	if err != nil || len(sessions) == 0 {
 		return err
@@ -569,53 +667,46 @@ func (s *Server) sweepOrphanClaims(ctx context.Context, gone map[string]time.Tim
 	if err != nil {
 		return err
 	}
-	s.declineOrphanClaims(ctx, sessions, rows, gone, now)
-	return nil
+	return s.declineOrphanClaims(ctx, sessions, rows, now)
 }
 
-// declineOrphanClaims declines those of rows whose recipient is missing from
-// sessions for claimGoneAfter. gone keeps when each claim's recipient was
-// first missed; a recipient back under its name inherits its claims again.
-func (s *Server) declineOrphanClaims(ctx context.Context, sessions []claimSession, rows []act.Record, gone map[string]time.Time, now time.Time) {
-	open := make(map[string]bool, len(rows))
+// declineOrphanClaims records when open claims' recipients were last seen live
+// or sleeping in the database and declines those missing for claimGoneAfter.
+// A recipient back under its name within the hour refreshes its seen time and
+// keeps its claims.
+func (s *Server) declineOrphanClaims(ctx context.Context, sessions []claimSession, rows []act.Record, now time.Time) error {
+	var seen []string
+	var expired []act.Record
 	for _, row := range rows {
-		open[row.ID] = true
-		if s.peerHasInbox(row.PeerConversation) || claimPresent(sessions, row.Peer) {
-			delete(gone, row.ID)
+		if s.peerHasInbox(row.PeerConversation) {
 			continue
 		}
-		since, ok := gone[row.ID]
-		if !ok {
-			gone[row.ID] = now
+		if claimPresent(sessions, row.Peer) {
+			seen = append(seen, row.ID)
 			continue
 		}
-		if now.Sub(since) < claimGoneAfter {
-			continue
+		lastSeen := row.Created
+		if row.PeerSeen != nil {
+			lastSeen = *row.PeerSeen
 		}
-		if err := s.declineOrphanClaim(ctx, row.ID); err != nil {
+		if now.Sub(lastSeen) >= claimGoneAfter {
+			expired = append(expired, row)
+		}
+	}
+	if err := s.db.TouchClaimPeers(ctx, seen, now); err != nil {
+		return err
+	}
+	for _, row := range expired {
+		declined, changed, err := s.declineClaimClosed(ctx, row.ID)
+		if err != nil {
 			log.Printf("claim %s: %v", row.ID, err)
 			continue
 		}
-		delete(gone, row.ID)
-		log.Printf("claim %s: declined, %s is gone", row.ID, row.Peer)
-	}
-	for id := range gone {
-		if !open[id] {
-			delete(gone, id)
+		if changed {
+			log.Printf("claim %s: declined, %s is gone", declined.ID, declined.Peer)
 		}
 	}
-}
-
-func (s *Server) declineOrphanClaim(ctx context.Context, id string) error {
-	lease, err := s.db.LockClaim(ctx, id)
-	if err != nil {
-		return err
-	}
-	defer lease.Close(ctx)
-	if !lease.Record.Open() {
-		return nil
-	}
-	return lease.FinishClaim(ctx, "cant", "panel")
+	return nil
 }
 
 func claimPresent(rows []claimSession, name string) bool {

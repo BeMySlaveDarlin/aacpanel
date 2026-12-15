@@ -11,7 +11,9 @@ import (
 
 	"aacpanel/internal/act"
 	"aacpanel/internal/action"
+	"aacpanel/internal/host"
 	"aacpanel/internal/notify"
+	"aacpanel/internal/store"
 )
 
 const claimPeerID = "44444444-4444-4444-8444-444444444444"
@@ -433,6 +435,29 @@ func claimState(t *testing.T, s *Server, id string) (string, string) {
 }
 
 const claimSenderOnly = `{"sessions":[{"sessionId":"` + requestConversation + `","session":"sentinel","cwd":"/srv/claim-sender"}]}`
+const claimBoth = `{"sessions":[{"sessionId":"` + requestConversation + `","session":"sentinel","cwd":"/srv/claim-sender"},{"sessionId":"` + claimPeerID + `","session":"claim-peer","cwd":"/srv/claim-peer","configDir":"/account/claims"}]}`
+
+func assertClosedClaimLetter(t *testing.T, letters []action.Request, row act.Record) {
+	t.Helper()
+	var matched []action.Request
+	for _, l := range letters {
+		if l.Kind == action.SessionLetter && l.Claim == row.ID && l.Target == row.Session {
+			matched = append(matched, l)
+		}
+	}
+	if len(matched) != 1 {
+		t.Fatalf("expected 1 closed-claim letter for %s to %s, got %+v (all=%+v)", row.ID, row.Session, matched, letters)
+	}
+	l := matched[0]
+	if l.From != "" || l.MessageID == "" {
+		t.Fatalf("closed-claim letter must be a deduplicated panel letter: %+v", l)
+	}
+	for _, want := range []string{row.ID, row.Title, row.Peer, "closed"} {
+		if !strings.Contains(l.Text, want) {
+			t.Fatalf("closed-claim letter missing %q: %s", want, l.Text)
+		}
+	}
+}
 
 func TestClaimWithdrawalReachesNoGoneRecipientAndStillClosesPG(t *testing.T) {
 	s, e := newClaimsServer(t)
@@ -451,57 +476,355 @@ func TestClaimWithdrawalReachesNoGoneRecipientAndStillClosesPG(t *testing.T) {
 }
 
 func TestClaimsOfARecipientGoneForAnHourAreDeclinedPG(t *testing.T) {
-	s, _ := newClaimsServer(t)
-	dropped, back, kept := sentClaim(t, s, "done", nil), sentClaim(t, s, "reply", nil), sentClaim(t, s, "done", nil)
-	present, err := s.claimSessions(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.host = hostWith(t, claimSenderOnly)
-	missing, err := s.claimSessions(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
+	s, e := newClaimsServer(t)
 	state := func(row act.Record) string {
 		got, _ := claimState(t, s, row.ID)
 		return got
 	}
 
-	gone := map[string]time.Time{}
+	dropped := sentClaim(t, s, "done", nil)
+	start := time.Now()
+	s.host = hostWith(t, claimSenderOnly)
 	for _, at := range []time.Duration{0, 59 * time.Minute} {
-		s.declineOrphanClaims(t.Context(), missing, []act.Record{dropped}, gone, start.Add(at))
+		if err := s.sweepOrphanClaims(t.Context(), start.Add(at)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if got := state(dropped); got != "open" {
 		t.Fatalf("closed before the hour: %s", got)
 	}
-	s.declineOrphanClaims(t.Context(), missing, []act.Record{dropped}, gone, start.Add(61*time.Minute))
-	if got, by := claimState(t, s, dropped.ID); got != "declined" || by != "panel" {
-		t.Fatalf("claim of a recipient gone for an hour: %s by %s", got, by)
+	before := len(e.sent())
+	if err := s.sweepOrphanClaims(t.Context(), start.Add(61*time.Minute)); err != nil {
+		t.Fatal(err)
 	}
+	lease, err := s.db.LockClaim(t.Context(), dropped.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease.Record.State != "declined" || lease.Record.AnsweredBy != "panel" ||
+		lease.Record.Answer == nil || lease.Record.Answer.Outcome != "cant" {
+		lease.Close(t.Context())
+		t.Fatalf("claim of a recipient gone for an hour: %+v answer=%+v", lease.Record, lease.Record.Answer)
+	}
+	lease.Close(t.Context())
+	assertClosedClaimLetter(t, e.sent()[before:], dropped)
 
-	// A recipient back for a while starts the hour over.
-	gone = map[string]time.Time{}
-	for _, step := range []struct {
-		sessions []claimSession
-		at       time.Duration
-	}{{missing, 0}, {present, 30 * time.Minute}, {missing, 40 * time.Minute}, {missing, 61 * time.Minute}} {
-		s.declineOrphanClaims(t.Context(), step.sessions, []act.Record{back}, gone, start.Add(step.at))
+	// A recipient back for a while starts the hour over from when it was last seen.
+	s.host = hostWith(t, claimBoth)
+	back := sentClaim(t, s, "reply", nil)
+	start = time.Now()
+	s.host = hostWith(t, claimSenderOnly)
+	if err := s.sweepOrphanClaims(t.Context(), start); err != nil {
+		t.Fatal(err)
 	}
-	if got := state(back); got != "open" {
-		t.Fatalf("claim of a recipient back within the hour: %s", got)
+	s.host = hostWith(t, claimBoth)
+	if err := s.sweepOrphanClaims(t.Context(), start.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
 	}
-	s.declineOrphanClaims(t.Context(), missing, []act.Record{back}, gone, start.Add(101*time.Minute))
+	s.host = hostWith(t, claimSenderOnly)
+	for _, at := range []time.Duration{40 * time.Minute, 61 * time.Minute, 89 * time.Minute} {
+		if err := s.sweepOrphanClaims(t.Context(), start.Add(at)); err != nil {
+			t.Fatal(err)
+		}
+		if got := state(back); got != "open" {
+			t.Fatalf("claim of a recipient back within the hour (%s): %s", at, got)
+		}
+	}
+	before = len(e.sent())
+	if err := s.sweepOrphanClaims(t.Context(), start.Add(91*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	if got := state(back); got != "declined" {
 		t.Fatalf("claim of a recipient gone an hour after it came back: %s", got)
 	}
+	assertClosedClaimLetter(t, e.sent()[before:], back)
 
+	s.host = hostWith(t, claimBoth)
+	kept := sentClaim(t, s, "done", nil)
 	s.host = hostWith(t, `{"sessions":[]}`)
-	gone = map[string]time.Time{kept.ID: start}
-	if err := s.sweepOrphanClaims(t.Context(), gone, start.Add(3*time.Hour)); err != nil {
+	if err := s.sweepOrphanClaims(t.Context(), start.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got := state(kept); got != "open" {
 		t.Fatalf("an empty snapshot declined a claim: %s", got)
 	}
+}
+
+func TestClaimDeclinesAndNotifiesSenderOnSessionClosePG(t *testing.T) {
+	senderOutgoing := func(s *Server) []claimItem {
+		raw, err := s.host.JSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data struct {
+			Sessions []struct {
+				Session string        `json:"session"`
+				Claims  sessionClaims `json:"claims"`
+			} `json:"sessions"`
+		}
+		if err := json.Unmarshal(s.sessionsWaiting(t.Context(), raw), &data); err != nil {
+			t.Fatal(err)
+		}
+		for _, sess := range data.Sessions {
+			if sess.Session == "sentinel" {
+				return sess.Claims.Out
+			}
+		}
+		t.Fatalf("sentinel missing from sessionsWaiting: %+v", data.Sessions)
+		return nil
+	}
+
+	assertDeclined := func(t *testing.T, s *Server, e *parentQuestionExecutor, row act.Record, before int) {
+		t.Helper()
+		lease, err := s.db.LockClaim(t.Context(), row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.Close(t.Context())
+		if lease.Record.State != "declined" || lease.Record.AnsweredBy != "panel" ||
+			lease.Record.Answer == nil || lease.Record.Answer.Outcome != "cant" {
+			t.Fatalf("closed claim = %+v answer=%+v, want declined/cant by panel", lease.Record, lease.Record.Answer)
+		}
+		assertClosedClaimLetter(t, e.sent()[before:], row)
+	}
+
+	t.Run("direct close", func(t *testing.T) {
+		s, e := newClaimsServer(t)
+		row := sentClaim(t, s, "done", nil)
+		if out := senderOutgoing(s); len(out) != 1 || out[0].Peer != "claim-peer" {
+			t.Fatalf("initial outgoing claims = %+v", out)
+		}
+		before := len(e.sent())
+		if w := post(t, s, `{"kind":"session.close","target":"claim-peer","params":{}}`); w.Code != http.StatusOK {
+			t.Fatalf("close: %d %s", w.Code, w.Body.String())
+		}
+		assertDeclined(t, s, e, row, before)
+		if out := senderOutgoing(s); len(out) != 0 {
+			t.Fatalf("outgoing claims after close = %+v, want empty", out)
+		}
+	})
+
+	t.Run("direct kill", func(t *testing.T) {
+		s, e := newClaimsServer(t)
+		row := sentClaim(t, s, "reply", nil)
+		before := len(e.sent())
+		if w := post(t, s, `{"kind":"session.kill","target":"claim-peer","params":{}}`); w.Code != http.StatusOK {
+			t.Fatalf("kill: %d %s", w.Code, w.Body.String())
+		}
+		assertDeclined(t, s, e, row, before)
+	})
+
+	t.Run("child session_close", func(t *testing.T) {
+		s, e := newClaimsServer(t)
+		pool, _ := s.db.Pool()
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM acts WHERE kind='claim' AND peer='claim-opener'`)
+		})
+		childClaim := sentClaim(t, s, "done", nil)
+		w := claimPost(t, s, "claim-opener", map[string]any{"from": requestConversation, "text": "Parent work\nDetails", "expects": "done"})
+		if w.Code != http.StatusOK {
+			t.Fatalf("parent claim: %d %s", w.Code, w.Body.String())
+		}
+		var parentReply struct {
+			Claim act.Record `json:"claim"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &parentReply); err != nil {
+			t.Fatal(err)
+		}
+		before := len(e.sent())
+		if w := post(t, s, `{"kind":"session.close","target":"claim-peer","params":{"caller":"`+claimOpenerID+`"}}`); w.Code != http.StatusOK {
+			t.Fatalf("child close: %d %s", w.Code, w.Body.String())
+		}
+		assertDeclined(t, s, e, childClaim, before)
+		if state, _ := claimState(t, s, parentReply.Claim.ID); state != "open" {
+			t.Fatalf("parent claim declined by child close: %s", state)
+		}
+	})
+
+	t.Run("self session_close", func(t *testing.T) {
+		s, e := newClaimsServer(t)
+		row := sentClaim(t, s, "done", nil)
+		before := len(e.sent())
+		if w := post(t, s, `{"kind":"session.close","target":"","params":{"conversation":"`+claimPeerID+`"}}`); w.Code != http.StatusOK {
+			t.Fatalf("self close: %d %s", w.Code, w.Body.String())
+		}
+		assertDeclined(t, s, e, row, before)
+	})
+
+	t.Run("sleep close keeps claim open", func(t *testing.T) {
+		s, e := newClaimsServer(t)
+		row := sentClaim(t, s, "done", nil)
+		before := len(e.sent())
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/actions", strings.NewReader(`{"kind":"session.close","target":"claim-peer","params":{"conversation":"`+claimPeerID+`","sleeping":true}}`))
+		req = req.WithContext(context.WithValue(req.Context(), sleepActionKey{}, true))
+		s.runAction(w, req, true)
+		if w.Code != http.StatusOK {
+			t.Fatalf("sleep close: %d %s", w.Code, w.Body.String())
+		}
+		if state, _ := claimState(t, s, row.ID); state != "open" {
+			t.Fatalf("sleep close declined claim: %s", state)
+		}
+		for _, req := range e.sent()[before:] {
+			if req.Kind == action.SessionLetter {
+				t.Fatalf("sleep close sent unexpected letter: %+v", req)
+			}
+		}
+	})
+
+	t.Run("failed close keeps claim open", func(t *testing.T) {
+		s, e := newClaimsServer(t)
+		row := sentClaim(t, s, "done", nil)
+		before := len(e.sent())
+		failed, _ := startFakeExec(t, action.Response{OK: false, Error: "session busy"})
+		s.exec = failed
+		if w := post(t, s, `{"kind":"session.close","target":"claim-peer","params":{}}`); w.Code == http.StatusOK {
+			t.Fatalf("expected failed close, got 200")
+		}
+		if state, _ := claimState(t, s, row.ID); state != "open" {
+			t.Fatalf("failed close declined claim: %s", state)
+		}
+		if len(e.sent()) != before {
+			t.Fatalf("failed close sent letter: %+v", e.sent()[before:])
+		}
+	})
+
+	t.Run("sleeping session close", func(t *testing.T) {
+		s, e := newClaimsServer(t)
+		s.hostName = "claims-sleep-host"
+		row := sentClaim(t, s, "done", nil)
+		hostID, err := s.db.HostID(t.Context(), s.hostName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool, _ := s.db.Pool()
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM session_pauses WHERE host_id=$1 AND conversation=$2`, hostID, claimPeerID)
+		})
+		snapBytes, _ := json.Marshal(host.LiveSession{Name: "claim-peer", SessionID: claimPeerID, CWD: "/srv/claim-peer", Transport: "stream"})
+		if err := s.db.PutSessionPause(t.Context(), hostID, store.SessionPause{
+			LivingSession: store.LivingSession{Conversation: claimPeerID, Session: "claim-peer", CWD: "/srv/claim-peer", Transport: "stream"},
+			Snapshot:      snapBytes,
+			Sleeping:      true,
+			CommandAt:     time.Now().Add(-time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s.host = hostWith(t, claimSenderOnly)
+		before := len(e.sent())
+		if w := post(t, s, `{"kind":"session.close","target":"claim-peer","params":{}}`); w.Code != http.StatusOK {
+			t.Fatalf("sleeping close: %d %s", w.Code, w.Body.String())
+		}
+		assertDeclined(t, s, e, row, before)
+	})
+
+	t.Run("prepared close", func(t *testing.T) {
+		srv, fake, dir := restartServer(t)
+		pool, _ := srv.db.Pool()
+		now := time.Now().UTC().Truncate(time.Second)
+		rawSnap, err := json.Marshal(map[string]any{
+			"at":         now.Add(2 * time.Second).Unix(),
+			"sessionsAt": now.Add(2 * time.Second).Unix(),
+			"sessions": []restartSession{
+				{LiveSession: host.LiveSession{Name: "sentinel", SessionID: requestConversation, CWD: "/srv/claim-sender"}, Status: "idle"},
+				{LiveSession: host.LiveSession{Name: "aacpanel-2", SessionID: switchSID, CWD: dir, Transport: "stream"}, Status: "idle"},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.host = host.NewReader(snapshotWith(t, string(rawSnap)))
+		w := claimPost(t, srv, "aacpanel-2", map[string]any{"from": requestConversation, "text": "Finish audit\nDetails", "expects": "done"})
+		if w.Code != http.StatusOK {
+			t.Fatalf("send claim: %d %s", w.Code, w.Body.String())
+		}
+		var reply struct {
+			Claim act.Record `json:"claim"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM acts WHERE id=$1`, reply.Claim.ID) })
+		<-fake.got // initial claim letter
+
+		if err := srv.db.BeginPreparation(t.Context(), switchSID, "aacpanel-2", store.PrepareClose, now); err != nil {
+			t.Fatal(err)
+		}
+		if accepted, err := srv.db.ReadyRestartCycle(t.Context(), switchSID, "", now.Add(time.Second)); err != nil || !accepted {
+			t.Fatalf("ReadyRestartCycle = (%v, %v)", accepted, err)
+		}
+		if err := srv.restartOnce(t.Context(), now.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		var reqs []action.Request
+		for len(fake.got) > 0 {
+			req := <-fake.got
+			if req.Ask == "" {
+				reqs = append(reqs, req)
+			}
+		}
+		if len(reqs) != 2 || reqs[0].Kind != action.SessionClose || reqs[0].Target != "aacpanel-2" {
+			t.Fatalf("prepared close requests = %+v, want [SessionClose, SessionLetter]", reqs)
+		}
+		lease, err := srv.db.LockClaim(t.Context(), reply.Claim.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.Close(t.Context())
+		if lease.Record.State != "declined" || lease.Record.AnsweredBy != "panel" ||
+			lease.Record.Answer == nil || lease.Record.Answer.Outcome != "cant" {
+			t.Fatalf("prepared close claim = %+v answer=%+v", lease.Record, lease.Record.Answer)
+		}
+		assertClosedClaimLetter(t, reqs[1:], reply.Claim)
+	})
+}
+
+func TestOrphanClaimCountdownSurvivesServerRestartPG(t *testing.T) {
+	s1, e := newClaimsServer(t)
+	row := sentClaim(t, s1, "done", nil)
+	start := time.Now()
+	initLease, err := s1.db.LockClaim(t.Context(), row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initLease.Record.PeerSeen == nil {
+		initLease.Close(t.Context())
+		t.Fatal("CreateClaim did not record peer_seen_at")
+	}
+	initLease.Close(t.Context())
+	if err := s1.sweepOrphanClaims(t.Context(), start.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	s1.host = hostWith(t, claimSenderOnly)
+	if err := s1.sweepOrphanClaims(t.Context(), start.Add(40*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := claimState(t, s1, row.ID); state != "open" {
+		t.Fatalf("declined early at +40m: %s", state)
+	}
+
+	// Simulate a service restart: fresh Server with no in-memory orphan state.
+	s2 := &Server{db: s1.db, host: s1.host, exec: s1.exec, hostName: s1.hostName}
+	for _, at := range []time.Duration{40 * time.Minute, 69 * time.Minute} {
+		if err := s2.sweepOrphanClaims(t.Context(), start.Add(at)); err != nil {
+			t.Fatal(err)
+		}
+		if state, _ := claimState(t, s2, row.ID); state != "open" {
+			t.Fatalf("declined before 1h from last seen (+%s): %s", at, state)
+		}
+	}
+	before := len(e.sent())
+	if err := s2.sweepOrphanClaims(t.Context(), start.Add(71*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := s2.db.LockClaim(t.Context(), row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close(t.Context())
+	if lease.Record.State != "declined" || lease.Record.AnsweredBy != "panel" ||
+		lease.Record.Answer == nil || lease.Record.Answer.Outcome != "cant" {
+		t.Fatalf("orphan claim after restart and 1h absent: %+v answer=%+v", lease.Record, lease.Record.Answer)
+	}
+	assertClosedClaimLetter(t, e.sent()[before:], row)
 }
