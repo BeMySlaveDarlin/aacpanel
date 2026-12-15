@@ -303,3 +303,36 @@ func TestATmuxLaunchIsNotTouchedByTheStream(t *testing.T) {
 		t.Fatalf("a launch with no transport did not go to tmux: %+v %v", rep, err)
 	}
 }
+
+func TestRunStreamPendingFromForwardsAndOmitsLaunched(t *testing.T) {
+	shortRuntime(t)
+	proc := fakeProc(t)
+	specPath := fakeHolder(t, "sleep 5")
+	machineClaude(t)
+	playHolder(t, proc, specPath)
+
+	const oldSID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	if _, err := Run(context.Background(), Spec{
+		Dir:         t.TempDir(),
+		Session:     "demo",
+		ConfigDir:   t.TempDir(),
+		PendingFrom: oldSID,
+		Launch:      json.RawMessage(`{"transport":"stream","intent":"continue work"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var spec stream.Spec
+	if err := json.Unmarshal(readFile(t, specPath), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Resumed || spec.PendingFrom != oldSID {
+		t.Fatalf("stream.Spec did not forward PendingFrom: %+v", spec)
+	}
+	var kept Spec
+	if err := json.Unmarshal(spec.Launched, &kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept.PendingFrom != "" || strings.Contains(string(spec.Launched), "pendingFrom") {
+		t.Fatalf("stream.Spec.Launched retained transient PendingFrom: %s", spec.Launched)
+	}
+}

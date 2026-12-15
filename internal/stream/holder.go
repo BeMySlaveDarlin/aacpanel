@@ -92,10 +92,21 @@ type Holder struct {
 	hookCtx  context.Context
 
 	writeMu sync.Mutex
+	sendMu  sync.Mutex
 	resetMu sync.Mutex
 
 	mu    sync.Mutex
 	state State
+	// pendingMu serializes reads and writes of stream-pending/<sid>.json.
+	// Lock order is resetMu -> sendMu -> pendingMu -> mu; saveMu and pendingMu
+	// are never nested.
+	pendingMu         sync.Mutex
+	pendingFile       string
+	pendingBody       string
+	pending           []pendingItem
+	dropPendingOnExit bool
+	replayOnce        sync.Once
+	replayDone        chan struct{}
 	// One writer of the state file at a time. Two writing it at once through
 	// one temporary file leave whichever renamed last — not the newest — and a
 	// collector reading it would see a question already gone or not yet there.
@@ -192,6 +203,26 @@ func Run(ctx context.Context, spec Spec) error {
 		return err
 	}
 	h.logf("claude started, pid %d", h.cmd.Process.Pid)
+	pendingFrom := ""
+	switch {
+	case spec.Resumed:
+		pendingFrom = spec.SessionID
+	case spec.PendingFrom != "":
+		pendingFrom = spec.PendingFrom
+	}
+	if pendingFrom != "" {
+		h.loadPending(pendingFrom)
+		if pendingFrom != spec.SessionID {
+			// Adopt the old file onto the new conversation id before any turn
+			// starts; a write error leaves the previous file intact.
+			h.syncPending()
+		}
+	}
+	h.mu.Lock()
+	if len(h.pending) > 0 {
+		h.replayDone = make(chan struct{})
+	}
+	h.mu.Unlock()
 	h.saveSummary()
 
 	go h.serve(ln)
@@ -233,6 +264,8 @@ func checkSpec(spec Spec) error {
 		return fmt.Errorf("the project directory %q is not absolute", spec.Dir)
 	case len(spec.Argv) == 0:
 		return errors.New("there is no command to start")
+	case spec.PendingFrom != "" && !uuidLike(spec.PendingFrom):
+		return fmt.Errorf("the previous pending session id %q is not a uuid", spec.PendingFrom)
 	}
 	return nil
 }
@@ -293,16 +326,29 @@ func (h *Holder) start() error {
 	return nil
 }
 
+func (h *Holder) finishReplay() {
+	if h.replayDone != nil {
+		h.replayOnce.Do(func() { close(h.replayDone) })
+	}
+}
+
+func (h *Holder) waitReplay() {
+	if h.replayDone != nil {
+		<-h.replayDone
+	}
+}
+
 // handshake asks claude what it is and, once it has answered, sends the
-// first message. A message sent before the handshake is read all the same,
-// but a session that failed to start would then take a message nobody knows
-// was lost.
+// first message and replays any restored pending input in order. A message sent
+// before the handshake is read all the same, but a session that failed to
+// start would then take a message nobody knows was lost.
 func (h *Holder) handshake() {
 	defer func() {
 		if p := recover(); p != nil {
 			h.logf("the handshake failed inside the holder: %v\n%s", p, debug.Stack())
 		}
 	}()
+	defer h.finishReplay()
 	resp, err := h.control(context.Background(), "initialize", handshakeFields, initWait)
 	if err != nil {
 		h.logf("claude did not answer the handshake: %v", err)
@@ -334,11 +380,17 @@ func (h *Holder) handshake() {
 			h.logf("remote control was not switched on: %v", err)
 		}
 	}
+	h.sendMu.Lock()
 	if strings.TrimSpace(h.spec.Intent) != "" {
-		if _, err := h.send(h.spec.Intent, ""); err != nil {
+		if _, err := h.sayLocked(h.spec.Intent, "", nil, false); err != nil {
 			h.logf("the opening message was not sent: %v", err)
+		} else {
+			h.picked(h.spec.Intent)
 		}
 	}
+	h.replayPendingLocked()
+	h.sendMu.Unlock()
+	h.saveSummary()
 }
 
 // ------------------------------------------------------------ reading claude
@@ -364,6 +416,7 @@ type event struct {
 	Status          json.RawMessage `json:"status"`
 	CompactResult   string          `json:"compact_result"`
 	CommandUUID     string          `json:"command_uuid"`
+	MessageUUID     string          `json:"message_uuid"`
 	State           string          `json:"state"`
 }
 
@@ -515,6 +568,7 @@ func (h *Holder) switchSession(newID string) {
 		_ = os.Remove(oldState)
 	}
 	h.saveMu.Unlock()
+	h.syncPending()
 
 	if oldLn != nil {
 		_ = oldLn.Close()
@@ -791,18 +845,32 @@ func (h *Holder) onCommand(ev event) {
 	}
 }
 
-// take removes a message claude has read from the queue, found by its id or,
-// for an echo that lost it, by its text, and says whether it was there.
+// take removes a message or letter claude has read from the queue and the
+// durable pending list, found by its id or, for an echo that lost it, by its
+// text, and says whether the visible queue changed.
 func (h *Holder) take(id, text string) bool {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	queueChanged := false
 	for i, q := range h.state.Queue {
 		if (id != "" && q.UUID == id) || (text != "" && q.Text == text) {
 			h.state.Queue = append(h.state.Queue[:i], h.state.Queue[i+1:]...)
-			return true
+			queueChanged = true
+			break
 		}
 	}
-	return false
+	pendingChanged := false
+	for i, item := range h.pending {
+		if (id != "" && item.UUID == id) || (item.Kind == pendingMessage && text != "" && item.Text == text) {
+			h.pending = append(h.pending[:i], h.pending[i+1:]...)
+			pendingChanged = true
+			break
+		}
+	}
+	h.mu.Unlock()
+	if pendingChanged {
+		h.syncPending()
+	}
+	return queueChanged
 }
 
 func (h *Holder) onSystem(ev event) {
@@ -839,6 +907,17 @@ func (h *Holder) onSystem(ev event) {
 			})
 		}
 		h.mu.Unlock()
+		return
+	case "peer_message_hold":
+		h.mu.Unlock()
+		// Held peer letters stay pending on disk until claude either accepts
+		// them (onUser / onCommand) or reports them discarded.
+		if ev.MessageUUID != "" {
+			switch ev.State {
+			case "dismissed", "denied", "rejected", "dropped":
+				h.dropPendingItem(ev.MessageUUID)
+			}
+		}
 		return
 	default:
 		h.mu.Unlock()
@@ -922,7 +1001,10 @@ func (h *Holder) send(text, id string) (string, error) {
 	if fields := strings.Fields(text); clearing[fields[0]] {
 		return "", fmt.Errorf("%s clears the conversation under a new id and bypasses handoff and ownership transfer: use Reset context instead", fields[0])
 	}
-	id, err := h.say(text, id, nil)
+	h.waitReplay()
+	h.sendMu.Lock()
+	id, err := h.sayLocked(text, id, nil, true)
+	h.sendMu.Unlock()
 	if err != nil {
 		return "", err
 	}
@@ -1044,76 +1126,130 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	return newID, "", nil
 }
 
-// say writes a message to claude and keeps it in the queue until claude reads
-// it. Extra are fields of the message beside its text.
+// say writes a transient message to claude without persisting it across
+// restarts. Extra are fields of the message beside its text.
 func (h *Holder) say(text, id string, extra map[string]any) (string, error) {
+	h.sendMu.Lock()
+	id, err := h.sayLocked(text, id, extra, false)
+	h.sendMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	h.saveSummary()
+	return id, nil
+}
+
+// sayLocked writes a message to claude and keeps it in the queue (and, when
+// persist is true for non-panel input, on disk) until claude accepts it.
+// Caller holds h.sendMu.
+func (h *Holder) sayLocked(text, id string, extra map[string]any, persist bool) (string, error) {
 	if id == "" {
 		id = newUUID()
 	} else if !uuidLike(id) {
 		return "", fmt.Errorf("the message id %q is not a uuid", id)
 	}
+	panel := action.IsPanelMessage(text)
+	keep := persist && !panel
+	h.mu.Lock()
+	if h.dropPendingOnExit {
+		h.mu.Unlock()
+		return "", errors.New("the session is closing and takes no more input")
+	}
+	sid := h.state.SessionID
+	if sid == "" {
+		sid = h.spec.SessionID
+	}
+	now := time.Now()
+	if !panel {
+		h.state.Queue = append(h.state.Queue, Queued{UUID: id, Text: text, Since: now})
+	}
+	if keep {
+		h.pending = append(h.pending, pendingItem{Kind: pendingMessage, UUID: id, Text: text, Since: now})
+	}
+	h.state.Busy = true
+	h.mu.Unlock()
+	if keep {
+		// Persist before writing so a hard shutdown cannot lose the message
+		// without claude having acknowledged it.
+		h.syncPending()
+	}
 	msg := map[string]any{
-		"type": "user", "session_id": h.sessionID(), "parent_tool_use_id": nil, "uuid": id,
+		"type": "user", "session_id": sid, "parent_tool_use_id": nil, "uuid": id,
 		"message": map[string]any{"role": "user", "content": text},
 	}
 	for key, value := range extra {
 		msg[key] = value
 	}
-	panel := action.IsPanelMessage(text)
-	h.mu.Lock()
-	if !panel {
-		h.state.Queue = append(h.state.Queue, Queued{UUID: id, Text: text, Since: time.Now()})
-	}
-	h.state.Busy = true
-	h.mu.Unlock()
 	if err := h.write(msg); err != nil {
+		h.mu.Lock()
 		if !panel {
-			h.mu.Lock()
-			h.state.Queue = h.state.Queue[:len(h.state.Queue)-1]
-			h.mu.Unlock()
+			h.removeQueuedLocked(id)
+		}
+		if keep {
+			h.removePendingLocked(id)
+		}
+		h.mu.Unlock()
+		if keep {
+			h.syncPending()
 		}
 		return "", err
 	}
 	h.mu.Lock()
 	h.state.Said = true
 	h.mu.Unlock()
-	h.saveSummary()
 	return id, nil
 }
 
-// letter writes a letter of the panel to claude. Claude takes a message on
-// its input as its person's words unless the message says where it came
-// from: this one names another session as its origin, so claude reads the
-// envelope in it as it reads a letter come on its message socket, frames it
-// for the model as one and keeps it for the end of a turn that runs. A
-// letter that names no permission class of its sender is held for the
-// person by a session that runs without prompts, and nobody is there to let
-// it through; the holder names this session's own class, the one such a
-// session takes a letter of at once. The letter is not the person's message
-// and does not wait in the queue the panel shows.
-func (h *Holder) letter(text string, ids ...string) error {
-	if strings.TrimSpace(text) == "" {
+// letter writes a peer letter to claude. Claude takes a message on its input
+// as its person's words unless origin names peer; unasserted cross-session
+// letters omit fromMode so bypass recipients run their own crossSessionInbound
+// check while panel letters assert the recipient class to avoid prompt holds.
+func (h *Holder) letter(req Request) error {
+	if strings.TrimSpace(req.Text) == "" {
 		return errors.New("the letter is empty")
 	}
-	h.mu.Lock()
-	class := peerClass(h.state.Mode, h.spec.Argv)
-	h.mu.Unlock()
-	id := ""
-	if len(ids) > 0 {
-		id = ids[0]
-	}
+	id := req.UUID
 	if id == "" {
 		id = newUUID()
 	} else if !uuidLike(id) {
 		return errors.New("the letter id is not a uuid")
 	}
-	msg := letterMessage(h.sessionID(), id, text, class)
+	h.waitReplay()
+	h.sendMu.Lock()
+	h.mu.Lock()
+	if h.dropPendingOnExit {
+		h.mu.Unlock()
+		h.sendMu.Unlock()
+		return errors.New("the session is closing and takes no more input")
+	}
+	sid := h.state.SessionID
+	if sid == "" {
+		sid = h.spec.SessionID
+	}
+	from, class := letterOrigin(req.PeerFrom, req.Unasserted, h.state.Mode, h.spec.Argv)
+	h.pending = append(h.pending, pendingItem{
+		Kind:       pendingLetter,
+		UUID:       id,
+		Text:       req.Text,
+		PeerFrom:   from,
+		Unasserted: req.Unasserted,
+		Since:      time.Now(),
+	})
+	h.mu.Unlock()
+	h.syncPending()
+	msg := letterMessage(sid, id, req.Text, from, class)
 	if err := h.write(msg); err != nil {
+		h.mu.Lock()
+		h.removePendingLocked(id)
+		h.mu.Unlock()
+		h.syncPending()
+		h.sendMu.Unlock()
 		return err
 	}
 	h.mu.Lock()
 	h.state.Said = true
 	h.mu.Unlock()
+	h.sendMu.Unlock()
 	h.saveSummary()
 	return nil
 }
@@ -1172,10 +1308,18 @@ func (h *Holder) unqueue(id string) {
 		gone = append(gone, q.Text)
 	}
 	h.state.Queue = kept
+	pendingChanged := h.removePendingLocked(id)
+	sid := h.state.SessionID
+	if sid == "" {
+		sid = h.spec.SessionID
+	}
 	h.mu.Unlock()
+	if pendingChanged {
+		h.syncPending()
+	}
 	h.saveSummary()
 	for _, text := range gone {
-		if err := withdraw(h.sessionID(), text); err != nil {
+		if err := withdraw(sid, text); err != nil {
 			h.logf("a message taken back was not marked as such: %v", err)
 		}
 	}
@@ -1416,7 +1560,7 @@ func (h *Holder) do(req Request) Reply {
 		}
 		return Reply{OK: true, UUID: id}
 	case OpLetter:
-		if err := h.letter(req.Text, req.UUID); err != nil {
+		if err := h.letter(req); err != nil {
 			return Reply{Error: err.Error()}
 		}
 		return Reply{OK: true}
@@ -1472,8 +1616,15 @@ func (h *Holder) do(req Request) Reply {
 		return Reply{OK: true, SessionID: newID, Warning: warn}
 	case OpClose:
 		h.mu.Lock()
+		if req.DropPending {
+			h.dropPendingOnExit = true
+			h.pending = nil
+		}
 		busy := h.state.Busy && len(h.state.Pending) == 0
 		h.mu.Unlock()
+		if req.DropPending {
+			h.syncPending()
+		}
 		h.closeStdin()
 		return Reply{OK: true, WasBusy: &busy}
 	}

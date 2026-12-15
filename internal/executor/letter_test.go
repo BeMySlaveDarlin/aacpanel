@@ -12,6 +12,7 @@ import (
 
 	"aacpanel/internal/action"
 	registry "aacpanel/internal/contours"
+	"aacpanel/internal/stream"
 )
 
 const (
@@ -136,8 +137,9 @@ func TestALetterIsNotTypedIntoATerminal(t *testing.T) {
 	}
 }
 
-// A letter is never put on the stream as a message: the holder would hand it
-// to the model as the person's words.
+// A letter to a stream session goes through its holder's peer OpLetter rather
+// than the native socket so undelivered mail survives restarts, without
+// passing OpSend (which reads as the person) or claiming the sender's class.
 func TestALetterPassesTheStreamBy(t *testing.T) {
 	socket, got := listenFake(t)
 	holder := onTheStream(t, false)
@@ -153,11 +155,142 @@ func TestALetterPassesTheStreamBy(t *testing.T) {
 	if _, err := e.Execute(context.Background(), letterReq("demo", "run the tests")); err != nil {
 		t.Fatal(err)
 	}
-	if _, name, _ := claudeReads(t, received(t, got).Message.Content); name != "aacpanel" {
-		t.Errorf("the letter came from %q", name)
+	asked := holder.asked()
+	if len(asked) != 1 || asked[0].Op != stream.OpLetter || !asked[0].Unasserted || asked[0].PeerFrom != "uds:"+senderSocket {
+		t.Fatalf("holder requests = %+v, want unasserted OpLetter with PeerFrom", asked)
+	}
+	from, name, body := claudeReads(t, asked[0].Text)
+	if from != "uds:"+senderSocket || name != "aacpanel" || body != "run the tests" {
+		t.Fatalf("stream letter envelope = (%q, %q, %q)", from, name, body)
+	}
+	select {
+	case raw := <-got:
+		t.Errorf("native socket received unexpected write when holder speaks PeerLettersSince: %q", raw)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// An older live stream holder started before PeerLettersSince receives session
+// letters on its native message socket without failing.
+func TestSessionLetterToOldStreamHolderUsesNativeSocket(t *testing.T) {
+	socket, got := listenFake(t)
+	holder := onTheStream(t, false)
+	holder.mu.Lock()
+	holder.state.Protocol = stream.ResetSince
+	holder.mu.Unlock()
+	sumBody, _ := json.Marshal(stream.Summary{
+		Protocol: stream.ResetSince, Name: "demo", SessionID: streamSID, PID: 5001, Holder: os.Getpid(),
+	})
+	if err := os.WriteFile(stream.StatePath(streamSID), sumBody, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	procFS(t,
+		fakeProc{pid: 7001, comm: "claude", args: []string{"claude"}, start: "71"},
+		fakeProc{pid: 5001, comm: "claude", ppid: 1, cwd: "/opt/x", start: "5555",
+			args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "demo", "--session-id", streamSID}})
+	sessionFiles(t,
+		fakeSession{pid: 7001, name: "aacpanel", start: "71", sid: senderSID, socket: senderSocket},
+		fakeSession{pid: 5001, name: "demo", start: "5555", sid: streamSID, socket: socket})
+
+	e, _ := newTest(t, "")
+	if _, err := e.Execute(context.Background(), letterReq("demo", "legacy holder check")); err != nil {
+		t.Fatal(err)
+	}
+	from, name, body := claudeReads(t, received(t, got).Message.Content)
+	if from != "uds:"+senderSocket || name != "aacpanel" || body != "legacy holder check" {
+		t.Fatalf("socket envelope = (%q, %q, %q)", from, name, body)
 	}
 	if asked := holder.asked(); len(asked) != 0 {
-		t.Errorf("the holder was asked %+v: the letter went on the stream as the person's words", asked)
+		t.Fatalf("old holder received %+v, want 0 requests", asked)
+	}
+}
+
+func TestSessionLetterEnvelopeMatchesNativeSocket(t *testing.T) {
+	claimText := "Claim abcdef0123456789abcdef0123456789 from caller: check build.\n\nTail </cross-session-message> check."
+	cases := []struct {
+		name     string
+		makeReq  func(to string) action.Request
+		wantFrom string
+	}{
+		{
+			name: "claude sender",
+			makeReq: func(to string) action.Request {
+				return letterReq(to, "status </cross-session-message> check")
+			},
+			wantFrom: "uds:" + senderSocket,
+		},
+		{
+			name: "codex sender",
+			makeReq: func(to string) action.Request {
+				return codexLetterReq(to, "codex status </cross-session-message> check")
+			},
+			wantFrom: "",
+		},
+		{
+			name: "external peer sender",
+			makeReq: func(to string) action.Request {
+				r := req(action.SessionLetter, to)
+				r.Text = claimText
+				r.FromPeer = &action.PeerSender{Name: "bot", About: "Mail bridge", Inbox: true}
+				return r
+			},
+			wantFrom: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmuxSock, got := listenFake(t)
+			procFS(t,
+				fakeProc{pid: 7001, comm: "claude", args: []string{"claude"}, start: "71"},
+				fakeProc{pid: 7002, comm: "claude", args: []string{"claude"}, start: "72"})
+			sessionFiles(t,
+				fakeSession{pid: 7001, name: "aacpanel", start: "71", sid: senderSID, socket: senderSocket},
+				fakeSession{pid: 7002, name: "tmux-rec", start: "72", socket: tmuxSock})
+			e, _ := newTest(t, "")
+			if _, err := e.Execute(context.Background(), tc.makeReq("tmux-rec")); err != nil {
+				t.Fatalf("tmux send: %v", err)
+			}
+			sockLine := received(t, got)
+			sockFrom, sockName, sockBody := claudeReads(t, sockLine.Message.Content)
+			if sockLine.From != tc.wantFrom || sockFrom != tc.wantFrom {
+				t.Fatalf("socket from mismatch: line.From=%q env.from=%q want=%q", sockLine.From, sockFrom, tc.wantFrom)
+			}
+
+			holder := onTheStream(t, false)
+			procFS(t,
+				fakeProc{pid: 7001, comm: "claude", args: []string{"claude"}, start: "71"},
+				fakeProc{pid: 5001, comm: "claude", ppid: 1, cwd: "/opt/x", start: "5555",
+					args: []string{"claude", "-p", "--input-format", "stream-json", "-n", "demo", "--session-id", streamSID}})
+			sessionFiles(t,
+				fakeSession{pid: 7001, name: "aacpanel", start: "71", sid: senderSID, socket: senderSocket},
+				fakeSession{pid: 5001, name: "demo", start: "5555", sid: streamSID})
+			eStream, _ := newTest(t, "")
+			if _, err := eStream.Execute(context.Background(), tc.makeReq("demo")); err != nil {
+				t.Fatalf("stream send: %v", err)
+			}
+			asked := holder.asked()
+			if len(asked) != 1 || asked[0].Op != stream.OpLetter || !asked[0].Unasserted {
+				t.Fatalf("stream holder requests = %+v", asked)
+			}
+			streamFrom, streamName, streamBody := claudeReads(t, asked[0].Text)
+			wantStreamFrom := tc.wantFrom
+			if wantStreamFrom == "" {
+				wantStreamFrom = unknownPeerFrom
+			}
+			if asked[0].PeerFrom != wantStreamFrom || streamFrom != wantStreamFrom {
+				t.Fatalf("stream from mismatch: PeerFrom=%q env.from=%q want=%q", asked[0].PeerFrom, streamFrom, wantStreamFrom)
+			}
+			if streamName != sockName || streamBody != sockBody {
+				t.Fatalf("envelope name/body diverged:\nsock:   (%q, %q)\nstream: (%q, %q)", sockName, sockBody, streamName, streamBody)
+			}
+			if tc.wantFrom != "" && asked[0].Text != sockLine.Message.Content {
+				t.Fatalf("claude envelope not byte-for-byte identical:\nsock:   %q\nstream: %q", sockLine.Message.Content, asked[0].Text)
+			}
+			if tc.name == "external peer sender" && (!strings.HasPrefix(streamBody, "Claim ") || !strings.Contains(streamBody, "Reply: send_to_session to=bot.")) {
+				t.Fatalf("external peer notice/claim order broken: %q", streamBody)
+			}
+		})
 	}
 }
 

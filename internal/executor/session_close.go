@@ -70,14 +70,20 @@ func (e *Executor) sessionClose(ctx context.Context, target, conversation string
 		}
 	}
 	if s, err := findOneLiveSession(target); err == nil {
-		detail, err = e.closeClaudeSession(ctx, s, p, true)
+		detail, err = e.closeClaudeSession(ctx, s, p, true, !sleeping)
 		if err == nil {
+			if !sleeping {
+				stream.ClearPending(s.SessionID)
+			}
 			clearSuperseded(s.SessionID)
 		}
 		return detail, err
 	}
 	detail, err = e.closeAgent(ctx, p)
 	if err == nil && conversation != "" {
+		if !sleeping {
+			stream.ClearPending(conversation)
+		}
 		clearSuperseded(conversation)
 	}
 	return detail, err
@@ -117,14 +123,17 @@ func (e *Executor) sessionCloseLive(ctx context.Context, s liveSession, p agentP
 			return "", err
 		}
 	}
-	detail, err = e.closeClaudeSession(ctx, s, p, true)
+	detail, err = e.closeClaudeSession(ctx, s, p, true, !sleeping)
 	if err == nil {
+		if !sleeping {
+			stream.ClearPending(s.SessionID)
+		}
 		clearSuperseded(s.SessionID)
 	}
 	return detail, err
 }
 
-func (e *Executor) closeClaudeSession(ctx context.Context, s liveSession, proc agentProc, gentle bool) (string, error) {
+func (e *Executor) closeClaudeSession(ctx context.Context, s liveSession, proc agentProc, gentle, dropPending bool) (string, error) {
 	if onStream(s) {
 		if streamFrozen(s) {
 			if _, err := e.sessionSleepLive(ctx, s, s.SessionID, false); err != nil {
@@ -132,7 +141,7 @@ func (e *Executor) closeClaudeSession(ctx context.Context, s liveSession, proc a
 			}
 		}
 		if gentle {
-			return e.closeGently(ctx, s, proc, true)
+			return e.closeGently(ctx, s, proc, true, dropPending)
 		}
 	}
 	return e.closeAgent(ctx, proc)
@@ -231,6 +240,9 @@ func (e *Executor) sessionRestart(ctx context.Context, req action.Request) (deta
 		}
 	}
 
+	if resume == "" && !tmux && from != "" {
+		home.PendingFrom = from
+	}
 	rep, err := e.runLauncher(ctx, home, resume)
 	if err != nil {
 		return "", nil, fmt.Errorf("%s; the new session did not start: %w", closed, err)
@@ -326,7 +338,7 @@ func (e *Executor) restartFromMap(ctx context.Context, target string, p agentPro
 	}()
 	var closeWasBusy *bool
 	if held && !anyway {
-		closed, closeWasBusy, err = e.closeGentlyBusy(ctx, s, p, true)
+		closed, closeWasBusy, err = e.closeGentlyBusy(ctx, s, p, true, false)
 	} else {
 		closed, err = e.closeAgent(ctx, p)
 	}
@@ -342,6 +354,9 @@ func (e *Executor) restartFromMap(ctx context.Context, target string, p agentPro
 		if next.Launch, err = goingOnLaunch(next.Launch, restartContinuation(activeStep, lostWork)); err != nil {
 			return "", nil, fmt.Errorf("%s; the continuation message was not prepared: %w", closed, err)
 		}
+	}
+	if resume == "" && held && from != "" {
+		next.PendingFrom = from
 	}
 	rep, err := e.runLauncher(ctx, next, resume)
 	if err != nil {
@@ -441,7 +456,15 @@ func (e *Executor) sessionKill(ctx context.Context, target string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return e.killAgentProc(ctx, p)
+	var conv string
+	if s, lerr := findOneLiveSession(target); lerr == nil {
+		conv = s.SessionID
+	}
+	detail, err := e.killAgentProc(ctx, p)
+	if err == nil && conv != "" {
+		stream.ClearPending(conv)
+	}
+	return detail, err
 }
 
 func (e *Executor) killAgentProc(ctx context.Context, p agentProc) (string, error) {

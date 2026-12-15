@@ -54,6 +54,9 @@ type Spec struct {
 	// as taken while the replacement opens first.
 	ReplaceConversation string `json:"replaceConversation,omitempty"`
 	ReplaceTmux         string `json:"replaceTmux,omitempty"`
+	// Resumed or replaced stream holders recover undelivered messages and peer
+	// letters; on a fresh restart PendingFrom names the previous conversation id.
+	PendingFrom string `json:"pendingFrom,omitempty"`
 	// Codex starts codex in tmux on a thread instead of claude.
 	Codex *CodexSpec `json:"codex,omitempty"`
 	// Agy starts an agy ACP session under its holder instead of claude.
@@ -252,6 +255,7 @@ func runStream(ctx context.Context, spec Spec, params Params, name, bin string, 
 		// Remote control is on only when the map says so, the same as in a terminal.
 		RemoteControl: params.RemoteControl != nil && *params.RemoteControl,
 		Resumed:       spec.Resume != "",
+		PendingFrom:   spec.PendingFrom,
 		Launched:      launched,
 	})
 	if err != nil {

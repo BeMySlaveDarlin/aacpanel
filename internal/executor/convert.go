@@ -565,6 +565,7 @@ func (e *Executor) stopLiveClaude(ctx context.Context, req action.Request, s liv
 		}
 		detail, err := e.killAgentProc(ctx, proc)
 		if err == nil {
+			stream.ClearPending(s.SessionID)
 			clearSuperseded(s.SessionID)
 		}
 		return detail, err
@@ -758,13 +759,21 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 		owner:    owner,
 		ownerKey: ownerKey,
 		closeFunc: func(ctx context.Context) (string, error) {
-			return e.closeClaudeSession(ctx, s, proc, !req.Anyway)
+			detail, err := e.closeClaudeSession(ctx, s, proc, !req.Anyway, true)
+			if err == nil {
+				stream.ClearPending(s.SessionID)
+			}
+			return detail, err
 		},
 		killFunc: func(ctx context.Context) (string, error) {
 			if onStream(s) && streamFrozen(s) {
 				_, _ = e.sessionSleepLive(ctx, s, s.SessionID, false)
 			}
-			return e.killAgentProc(ctx, proc)
+			detail, err := e.killAgentProc(ctx, proc)
+			if err == nil {
+				stream.ClearPending(s.SessionID)
+			}
+			return detail, err
 		},
 	}, nil
 }

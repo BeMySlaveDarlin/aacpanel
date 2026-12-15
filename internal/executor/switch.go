@@ -107,7 +107,7 @@ func (e *Executor) sessionSwitch(ctx context.Context, target string, sw *action.
 		return "", err
 	}
 
-	closed, err := e.closeGently(ctx, s, proc, held)
+	closed, err := e.closeGently(ctx, s, proc, held, false)
 	if err != nil {
 		return "", fmt.Errorf("the switch stopped at closing, nothing was started: %w", err)
 	}
@@ -208,15 +208,15 @@ func shownElsewhere(ctx context.Context, s liveSession) error {
 // nothing behind — a signal would read as a launch that failed when the
 // session is young. A signal is kept for a session in tmux, and for a stream
 // session that did not end on its own.
-func (e *Executor) closeGently(ctx context.Context, s liveSession, proc agentProc, held bool) (string, error) {
-	detail, _, err := e.closeGentlyBusy(ctx, s, proc, held)
+func (e *Executor) closeGently(ctx context.Context, s liveSession, proc agentProc, held, dropPending bool) (string, error) {
+	detail, _, err := e.closeGentlyBusy(ctx, s, proc, held, dropPending)
 	return detail, err
 }
 
-func (e *Executor) closeGentlyBusy(ctx context.Context, s liveSession, proc agentProc, held bool) (string, *bool, error) {
+func (e *Executor) closeGentlyBusy(ctx context.Context, s liveSession, proc agentProc, held, dropPending bool) (string, *bool, error) {
 	var wasBusy *bool
 	if held {
-		if rep, err := streamAsk(ctx, s, stream.Request{Op: stream.OpClose}); err == nil {
+		if rep, err := streamAsk(ctx, s, stream.Request{Op: stream.OpClose, DropPending: dropPending}); err == nil {
 			wasBusy = rep.WasBusy
 			if e.waitGone(ctx, proc.Agent, e.softWait()) {
 				return fmt.Sprintf("session %s closed gracefully, the transcript is complete", proc.Session), wasBusy, nil

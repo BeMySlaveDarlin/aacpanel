@@ -68,6 +68,7 @@ func fakeClaude() int {
 		}
 	}
 	model, ultra, effort := "claude-sonnet-5", false, "xhigh"
+	busy := false
 	// The calls a turn waits on, as claude -p 2.1.283 registers them: a
 	// task in the foreground, named by the call that started it.
 	var foreground []map[string]any
@@ -132,8 +133,12 @@ func fakeClaude() int {
 			body := map[string]any{}
 			switch req["subtype"] {
 			case "initialize":
+				permMode := os.Getenv("FAKE_PERMISSION_MODE")
+				if permMode == "" {
+					permMode = "default"
+				}
 				body = map[string]any{"commands": []any{map[string]any{"name": "context"}},
-					"models": []any{map[string]any{"value": "haiku"}}, "current_permission_mode": "default", "held": os.Getenv("AACP_HOOKS_HELD"), "hook_pid": os.Getenv("AACP_HOOK_PID"), "config": os.Getenv("CLAUDE_CONFIG_DIR")}
+					"models": []any{map[string]any{"value": "haiku"}}, "current_permission_mode": permMode, "held": os.Getenv("AACP_HOOKS_HELD"), "hook_pid": os.Getenv("AACP_HOOK_PID"), "config": os.Getenv("CLAUDE_CONFIG_DIR")}
 			case "interrupt":
 				body = map[string]any{"still_queued": []any{}}
 			case "set_model":
@@ -215,9 +220,42 @@ func fakeClaude() int {
 			result()
 		case "user":
 			text := msg["message"].(map[string]any)["content"].(string)
+			if strings.Contains(text, "hold-peer") {
+				out(map[string]any{
+					"type": "system", "subtype": "peer_message_hold", "state": "held",
+					"message_uuid": msg["uuid"], "lane": "stdin", "cause": "no-mode-asserted", "session_class": "bypass",
+				})
+				continue
+			}
+			if strings.Contains(text, "dismiss-peer") {
+				out(map[string]any{
+					"type": "system", "subtype": "peer_message_hold", "state": "dismissed",
+					"message_uuid": msg["uuid"], "lane": "stdin",
+				})
+				continue
+			}
 			switch text {
 			case "slow":
 				held = append(held, msg)
+				continue
+			case "start-busy":
+				busy = true
+				lifecycle(msg["uuid"], "started")
+				out(map[string]any{"type": "user", "uuid": msg["uuid"], "isReplay": true, "message": msg["message"]})
+				out(map[string]any{"type": "system", "subtype": "init", "model": model})
+				continue
+			case "finish-busy":
+				busy = false
+				lifecycle(msg["uuid"], "started")
+				out(map[string]any{"type": "user", "uuid": msg["uuid"], "isReplay": true, "message": msg["message"]})
+				for _, h := range held {
+					lifecycle(h["uuid"], "started")
+					out(map[string]any{"type": "user", "uuid": h["uuid"], "isReplay": true, "message": h["message"]})
+					lifecycle(h["uuid"], "completed")
+				}
+				held = nil
+				result()
+				lifecycle(msg["uuid"], "completed")
 				continue
 			case "wake":
 				// The message itself is read and answered as any other.
@@ -366,6 +404,16 @@ func fakeClaude() int {
 					map[string]any{"task_id": text}}})
 				continue
 			}
+			if busy {
+				held = append(held, msg)
+				lifecycle(msg["uuid"], "queued")
+				continue
+			}
+			acceptLifecycle := os.Getenv("FAKE_ACCEPT_LIFECYCLE") == "1" || strings.HasPrefix(text, "accept:")
+			if acceptLifecycle {
+				lifecycle(msg["uuid"], "queued")
+				lifecycle(msg["uuid"], "started")
+			}
 			for _, h := range append(held, msg) {
 				out(map[string]any{"type": "user", "uuid": h["uuid"], "message": h["message"]})
 			}
@@ -394,6 +442,9 @@ func fakeClaude() int {
 			out(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
 				map[string]any{"type": "text", "text": "ok"}}}})
 			result()
+			if acceptLifecycle {
+				lifecycle(msg["uuid"], "completed")
+			}
 		}
 	}
 	return 0

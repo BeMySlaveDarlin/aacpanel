@@ -1124,6 +1124,20 @@ where claude itself keeps it, and passes the flag when it is on. The setting
 is read at the start: turned on later, it reaches a stream session with its
 next start.
 
+**Undelivered stream input survives restarts.** Queued human messages (`OpSend`,
+excluding transient `<panel-message>` frames) and peer letters (`OpLetter`) are
+written atomically to `<stateDir>/stream-pending/<sid>.json` before writing to
+`claude` and never enter the public state file (`Summary`). Items leave that file
+when `claude` accepts them (`command_lifecycle started` or `completed`, or an
+echoed `user` message), when withdrawn (`cancel_async_message`), or when rejected
+from a permission hold (`peer_message_hold`). A held peer letter remains pending
+until accepted or rejected. A resumed session reloads its own pending file at
+startup; a fresh restart or reboot revival receives the previous conversation id
+in `PendingFrom` so the replacement holder adopts the file and replays items in
+order after any restart opening message while holding concurrent input until
+replay finishes. Permanent `session.close` and `session.kill` remove the pending
+file.
+
 **A holder runs the program it was started with until its session ends.** It is
 the process claude's pipes belong to, so a new build of the executor reaches it
 only through a new start. An operation or a control request the running holder
@@ -4438,19 +4452,22 @@ call the person for that answered question.
 `send_to_session` lists the live sessions of
 every account from the snapshot, and sends a letter as `session.letter` with
 the sender's conversation: the executor finds the sender and the recipient
-among the sessions of every contour and writes the letter to the recipient's
-message socket in the envelope claude uses between sessions, with the sender's
-name and the address of its socket, escaped as claude escapes one. The
-recipient's claude frames it as a message from another session, not typed by
-its person, and the recipient can answer to that address. Typed into a
-terminal or sent on the stream, the same words would reach the model as its
-person's, so a letter goes no other way: a recipient without a socket is
-refused. That is also why a letter is a kind of its own and not a field of
-`session.send`: an executor that did not know the field would type the letter
-in, where one that does not know the kind refuses it. The letter does not
-claim the sender's permission class, which the panel does not know for sure,
-so a recipient that runs without permission prompts and has no
-`crossSessionInbound` setting holds it for its person. A codex thread writes and
+among the sessions of every contour. To a Claude session on the stream whose
+holder supports peer letters (`PeerLettersSince`), the executor delivers the
+letter through the holder's `OpLetter` so it is tracked until acceptance and
+survives restarts; to a tmux session or an older stream holder, it writes to
+the recipient's native message socket (and refuses if no socket is published).
+Either way the text travels in the `<cross-session-message>` envelope claude
+uses between sessions, escaped as claude escapes one, with the sender's name
+and reply address (or `"unknown"` when an addressless sender reaches a stream
+holder over stdin so `claude` preserves peer origin). Neither path claims
+`fromMode`, which the panel does not know for a sender session, so a bypass
+recipient without `crossSessionInbound` still holds it via `peer_message_hold`
+for its person. Typed into a terminal or sent via `OpSend`, the same words
+would reach the model as its person's, so a letter goes no other way. That is
+also why a letter is a kind of its own and not a field of `session.send`: an
+executor that did not know the field would type the letter in, where one that
+does not know the kind refuses it. A codex thread writes and
 is written to the same way. Codex starts a server of its own for every thread
 it holds — a daemon holds many from one process — in the thread's directory,
 with an environment that names no thread, and names the thread in the `_meta`

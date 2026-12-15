@@ -34,6 +34,13 @@ import (
 // letterTag is the envelope of a letter between sessions, as claude names it.
 const letterTag = "cross-session-message"
 
+// unknownPeerFrom marks senders without a Claude message socket when delivering
+// over stream-json stdin: claude parses peer origin and enforces
+// peer_message_hold / crossSessionInbound only when <cross-session-message>
+// carries a non-empty from attribute, and uses "unknown" itself on the native
+// socket when from is absent.
+const unknownPeerFrom = "unknown"
+
 // sessionLetter sends a letter to target from the live session that runs the
 // conversation from, in whichever account either of them lives, or from the
 // codex thread from names. The sender is found by its conversation, which a
@@ -52,13 +59,30 @@ func (e *Executor) sessionLetter(ctx context.Context, target, from string, fromC
 	if sender.PID != 0 && s.PID == sender.PID {
 		return "", fmt.Errorf("session %s is the one writing: a session writes no letter to itself", s.Name)
 	}
-	if s.Socket == "" {
-		return "", fmt.Errorf("session %s takes no letters: its claude publishes no message socket, "+
-			"and a letter is not typed into a session instead — it would read as the words of its person", s.Name)
-	}
 	body := text
 	if sender.Peer {
 		body = insertPeerNotice(sender, text)
+	}
+	if sum, held := stream.Held(s.SessionID, s.PID); held && sum.Protocol >= stream.PeerLettersSince {
+		peerFrom := sender.Address
+		if peerFrom == "" {
+			peerFrom = unknownPeerFrom
+		}
+		envelope := letterEnvelope(peerFrom, sender.Signed, body)
+		if _, err := streamAsk(ctx, s, stream.Request{
+			Op:         stream.OpLetter,
+			Text:       envelope,
+			PeerFrom:   peerFrom,
+			Unasserted: true,
+		}); err != nil {
+			return "", fmt.Errorf("session %s did not take the letter: %w", s.Name, err)
+		}
+		return fmt.Sprintf("a letter from %s to %s (%s), %d characters",
+			sender.Name, s.Name, sessionWhere(s), utf8.RuneCountInString(text)), nil
+	}
+	if s.Socket == "" {
+		return "", fmt.Errorf("session %s takes no letters: its claude publishes no message socket, "+
+			"and a letter is not typed into a session instead — it would read as the words of its person", s.Name)
 	}
 	line := map[string]any{
 		"type":    "user",
