@@ -14,6 +14,7 @@ import (
 
 	"aacpanel/internal/act"
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/auth"
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/host"
@@ -408,6 +409,14 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 				status = http.StatusServiceUnavailable
 			}
 			http.Error(w, err.Error(), status)
+			return
+		}
+		if origin.subagent {
+			http.Error(w, (&agy.SubagentError{
+				Conversation: origin.sessionID,
+				AgentName:    origin.subagentName,
+				Root:         origin.subagentOf,
+			}).Error(), http.StatusBadRequest)
 			return
 		}
 		if !agyResume && origin.agent == schema.AgentCodex {
@@ -2245,7 +2254,7 @@ func (s *Server) resumeConversation(ctx context.Context, agent, name string, par
 		if err != nil {
 			return resumeOrigin{}, err
 		}
-		if origin.cwd == "" {
+		if origin.cwd == "" && !origin.subagent {
 			return resumeOrigin{}, fmt.Errorf("conversation %q is not in the archive of this machine", id)
 		}
 		return origin, nil

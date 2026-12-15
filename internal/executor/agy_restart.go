@@ -25,6 +25,11 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 		return "", nil, fmt.Errorf("session %s runs conversation %s, not %s: a restart resumes only its own conversation",
 			sum.Name, sum.SessionID, req.Resume)
 	}
+	if req.Resume != "" && sum.AgyHome != "" {
+		if err := agy.CheckRoot(ctx, sum.AgyHome, req.Resume); err != nil {
+			return "", nil, err
+		}
+	}
 	if !e.restarting.take(sum.Name) {
 		return "", nil, fmt.Errorf("session %s is being restarted already", sum.Name)
 	}
@@ -88,6 +93,11 @@ func (e *Executor) agyRestart(ctx context.Context, sum agy.Summary, req action.R
 					mode = acpMode
 				}
 			}
+		}
+	}
+	if req.Resume != "" && home != "" && home != sum.AgyHome {
+		if err := agy.CheckRoot(ctx, home, req.Resume); err != nil {
+			return "", nil, err
 		}
 	}
 

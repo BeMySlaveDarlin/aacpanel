@@ -17,6 +17,7 @@ import os
 import re
 import sqlite3
 import sys
+import threading
 import urllib.parse
 
 import contours
@@ -36,6 +37,8 @@ PROMPT_MAX = 240
 
 _said = set()
 _meta_cache = {}
+_summaries_cache = {}
+_summaries_lock = threading.Lock()
 MAX_META_CACHE = 1024
 
 
@@ -65,6 +68,117 @@ def connect(path):
     except sqlite3.OperationalError:
         db.close()
     return sqlite3.connect(f"file:{quoted}?mode=ro&immutable=1", uri=True)
+
+
+def _connect_ro(path, table):
+    """Opens a SQLite database read-only, returning None when table is missing."""
+    quoted = urllib.parse.quote(path, safe="/")
+    db = sqlite3.connect(f"file:{quoted}?mode=ro", uri=True)
+    try:
+        db.execute(f"SELECT 1 FROM {table} LIMIT 1")
+        return db
+    except sqlite3.OperationalError as err:
+        db.close()
+        if "no such table" in str(err).lower():
+            return None
+    db = sqlite3.connect(f"file:{quoted}?mode=ro&immutable=1", uri=True)
+    try:
+        db.execute(f"SELECT 1 FROM {table} LIMIT 1")
+        return db
+    except sqlite3.OperationalError as err:
+        db.close()
+        if "no such table" in str(err).lower():
+            return None
+        raise
+
+
+def summaries(home):
+    """Reads conversation lineage rows from <home>/antigravity-cli/conversation_summaries.db."""
+    if not home:
+        return {}
+    db_path = os.path.join(home, "antigravity-cli", "conversation_summaries.db")
+    try:
+        st = os.stat(db_path)
+    except OSError:
+        return {}
+    try:
+        wst = os.stat(db_path + "-wal")
+        wal_key = (wst.st_size, wst.st_mtime_ns)
+    except OSError:
+        wal_key = (0, 0)
+    key = (st.st_size, st.st_mtime_ns, wal_key[0], wal_key[1])
+    with _summaries_lock:
+        hit = _summaries_cache.get(db_path)
+        if hit and hit[0] == key:
+            return hit[1]
+    try:
+        db = _connect_ro(db_path, "conversation_summaries")
+        if db is None:
+            return {}
+        try:
+            rows = db.execute(
+                "SELECT conversation_id, nesting_depth, parent_conversation_id, agent_name "
+                "FROM conversation_summaries"
+            ).fetchall()
+        finally:
+            db.close()
+    except (sqlite3.Error, OSError) as e:
+        say(db_path, e)
+        return {}
+    table = {}
+    for cid, depth, parent, agent_name in rows:
+        if not isinstance(cid, str) or not cid:
+            continue
+        table[cid] = (
+            int(depth or 0),
+            parent.strip() if isinstance(parent, str) else "",
+            agent_name.strip() if isinstance(agent_name, str) else "",
+        )
+    with _summaries_lock:
+        if len(_summaries_cache) >= MAX_META_CACHE:
+            _summaries_cache.clear()
+        _summaries_cache[db_path] = (key, table)
+    return table
+
+
+def lineage(home, sid):
+    """Returns subagent status, depth, agentName and root ancestor id for sid in home."""
+    empty = {"subagent": False, "depth": 0, "agentName": "", "root": ""}
+    if not home or not sid:
+        return empty
+    rows = summaries(home)
+    row = rows.get(sid)
+    if row is None:
+        return empty
+    depth, parent, agent_name = row
+    if depth <= 0 and not parent:
+        return {"subagent": False, "depth": depth, "agentName": agent_name, "root": ""}
+    cur = parent
+    seen = {sid}
+    root = ""
+    for _ in range(64):
+        if not cur or cur in seen:
+            root = ""
+            break
+        seen.add(cur)
+        prow = rows.get(cur)
+        if prow is None:
+            root = cur
+            break
+        pdepth, pparent, _ = prow
+        if pdepth == 0 and not pparent:
+            root = cur
+            break
+        if not pparent or pparent in seen:
+            root = ""
+            break
+        cur = pparent
+    return {
+        "subagent": True,
+        "depth": depth,
+        "agentName": agent_name,
+        "root": root,
+    }
 
 
 def _varint(buf, pos):
@@ -365,7 +479,7 @@ def name_of(sid, cwd, names):
     return os.path.basename((cwd or "").rstrip("/")) or cwd or f"agy-{sid[-8:]}", True
 
 
-def present(found, names):
+def present(found, names, lineage=None):
     """Returns the archive row of an agy conversation, in the shape of a claude conversation's."""
     sid = found["sessionId"]
     cwd = found.get("cwd") or ""
@@ -377,7 +491,7 @@ def present(found, names):
     peak = found.get("tokensMax") or 0
     if peak > limit:
         limit, known = models.DEFAULT_LIMIT_TOKENS, False
-    return {
+    row = {
         "sessionId": sid,
         "agent": AGENT,
         "name": name,
@@ -403,6 +517,13 @@ def present(found, names):
         "noRequests": not found.get("lastRequestAt"),
         "prompts": list(found.get("prompts") or []),
     }
+    if lineage and lineage.get("subagent"):
+        row["subagent"] = True
+        if lineage.get("root"):
+            row["subagentOf"] = lineage["root"]
+        if lineage.get("agentName"):
+            row["subagentName"] = lineage["agentName"]
+    return row
 
 
 def matches_under(cwd, under):

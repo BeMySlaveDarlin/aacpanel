@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/auth"
 	"aacpanel/internal/chat"
 	"aacpanel/internal/checklist"
@@ -357,6 +358,49 @@ func TestAgyResumePG(t *testing.T) {
 		t.Fatalf("unserved agy resume: %d %q", w.Code, w.Body.String())
 	}
 	notAsked(t, sc.fake, action.SessionResume)
+
+	// Subagent archive row (even with empty cwd) refuses at the service with the root id.
+	const agySubConv = "ffff6666-6666-4666-8666-666666666666"
+	sc.srv.host = hostWith(t, `{"at":1,"sessions":[]}`)
+	sc.srv.chat = chat.New(startAgent(t, map[string]any{"ok": true, "archive": chat.ArchivePage{Rows: []chat.ArchiveRow{
+		{SessionID: agySubConv, Agent: schema.AgentAgy, CWD: "", Name: "sub", Profile: "work",
+			Subagent: true, SubagentName: "investigator", SubagentOf: agyConvWork},
+	}}}).path)
+	for _, body := range []string{
+		`{"kind":"session.resume","target":"","params":{"agent":"agy","session":"` + agySubConv + `"}}`,
+		`{"kind":"session.resume","target":"","params":{"session":"` + agySubConv + `"}}`,
+	} {
+		w = post(t, sc.srv, body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "investigator") || !strings.Contains(w.Body.String(), agyConvWork) {
+			t.Fatalf("subagent resume %s: %d %q, want 400 naming investigator and root %s", body, w.Code, w.Body.String(), agyConvWork)
+		}
+	}
+	notAsked(t, sc.fake, action.SessionResume)
+}
+
+func TestAgyReviveRefusesSubagentPG(t *testing.T) {
+	s := newReviveScene(t)
+	ctx := t.Context()
+	profiles, err := s.srv.db.Profiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pName := contours.Personal
+	if _, err := s.srv.db.UpdateProfile(ctx, profiles[0].ID, store.ProfileEdit{Name: &pName}); err != nil {
+		t.Fatal(err)
+	}
+	const subConv = "eeee7777-7777-4777-8777-777777777777"
+	subErr := (&agy.SubagentError{Conversation: subConv, AgentName: "investigator", Root: agyConvPersonal}).Error()
+	s.exec.failures = map[action.Kind]string{action.SessionResume: subErr}
+
+	rows := []store.LivingSession{
+		{Conversation: subConv, Session: "gem-sub", CWD: s.dir, Contour: contours.Personal, ConfigDir: "/home/u/.gemini", ProjectID: s.project.ID, Agent: schema.AgentAgy, Transport: "stream"},
+	}
+	total, raised, failed := s.r.recover(ctx, rows)
+	s.drain()
+	if total != 1 || raised != 0 || len(failed) != 1 || !strings.Contains(failed[0], agyConvPersonal) {
+		t.Fatalf("subagent revive: total=%d raised=%d failed=%v, want failure naming root %s", total, raised, failed, agyConvPersonal)
+	}
 }
 
 // TestAgyHelperResumesInParentsProjectUnderParentPG verifies the scenario where

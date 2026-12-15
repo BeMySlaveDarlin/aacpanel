@@ -53,6 +53,7 @@ class ProtobufMetadata(unittest.TestCase):
 class AgyArchiveBase(unittest.TestCase):
     def setUp(self):
         agy_archive._meta_cache.clear()
+        agy_archive._summaries_cache.clear()
         self.root = os.path.realpath(test_barrier.tmp_path(prefix="agyarch-"))
         self.addCleanup(shutil.rmtree, self.root, True)
         self.addCleanup(self.unlock)
@@ -120,6 +121,28 @@ class AgyArchiveBase(unittest.TestCase):
                  "message": {"model": "claude-opus-5", "usage": {"input_tokens": 1000}}},
             ):
                 f.write(json.dumps(record) + "\n")
+
+    def seed_summaries(self, home, rows, wal=False):
+        db_path = os.path.join(home, "antigravity-cli", "conversation_summaries.db")
+        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        db = sqlite3.connect(db_path)
+        if wal:
+            db.execute("PRAGMA journal_mode=wal")
+        db.execute(
+            "CREATE TABLE conversation_summaries ("
+            "conversation_id text PRIMARY KEY, "
+            "agent_name text NOT NULL DEFAULT '', "
+            "parent_conversation_id text NOT NULL DEFAULT '', "
+            "nesting_depth integer NOT NULL DEFAULT 0)"
+        )
+        for cid, depth, parent, agent in rows:
+            db.execute(
+                "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)",
+                (cid, agent, parent, depth),
+            )
+        db.commit()
+        db.close()
+        return db_path
 
     def page(self, **want):
         return self.index.page(limit=50, **want)["rows"]
@@ -214,6 +237,63 @@ class ArchiveIndex(AgyArchiveBase):
         self.make_conv(1)
         put_env(self, contours.AGENTS_ENV, "claude")
         self.assertEqual(self.page(), [])
+
+    def test_lineage_walks_root_handles_cycles_and_reads_wal_readonly(self):
+        root_id, mid_id, sub1, sub2 = aid(1), aid(2), aid(3), aid(4)
+        orphan, missing_root, cyc_a, cyc_b = aid(5), aid(6), aid(7), aid(8)
+        db_path = self.seed_summaries(self.work, [
+            (root_id, 0, "", ""),
+            (mid_id, 1, root_id, "coordinator"),
+            (sub1, 1, root_id, "investigator"),
+            (sub2, 2, mid_id, "research"),
+            (orphan, 1, missing_root, "worker"),
+            (cyc_a, 1, cyc_b, "looper"),
+            (cyc_b, 1, cyc_a, "looper"),
+        ], wal=True)
+        for suffix in ("-shm", "-wal"):
+            p = db_path + suffix
+            if os.path.exists(p):
+                os.unlink(p)
+        conv_dir = os.path.dirname(db_path)
+        os.chmod(conv_dir, 0o555)
+        self.locked.append(conv_dir)
+
+        self.assertFalse(agy_archive.lineage(self.work, root_id)["subagent"])
+        self.assertEqual(
+            agy_archive.lineage(self.work, sub1),
+            {"subagent": True, "depth": 1, "agentName": "investigator", "root": root_id},
+        )
+        self.assertEqual(
+            agy_archive.lineage(self.work, sub2),
+            {"subagent": True, "depth": 2, "agentName": "research", "root": root_id},
+        )
+        self.assertEqual(
+            agy_archive.lineage(self.work, orphan),
+            {"subagent": True, "depth": 1, "agentName": "worker", "root": missing_root},
+        )
+        self.assertEqual(
+            agy_archive.lineage(self.work, cyc_a),
+            {"subagent": True, "depth": 1, "agentName": "looper", "root": ""},
+        )
+
+    def test_archive_hides_subagents_in_browsing_but_marks_exact_lookup(self):
+        root_id, _, _ = self.make_conv(1, cwd="/srv/app", last="2026-10-10T11:00:00Z")
+        sub_id, _, _ = self.make_conv(2, cwd="", last="2026-10-10T12:00:00Z")
+        self.seed_summaries(self.work, [
+            (root_id, 0, "", ""),
+            (sub_id, 1, root_id, "investigator"),
+        ])
+
+        browsed = self.page()
+        self.assertEqual([r["sessionId"] for r in browsed], [root_id])
+        self.assertNotIn("subagent", browsed[0])
+
+        exact = self.page(conversations=[sub_id])
+        self.assertEqual(len(exact), 1)
+        self.assertEqual(exact[0]["sessionId"], sub_id)
+        self.assertTrue(exact[0]["subagent"])
+        self.assertEqual(exact[0]["subagentOf"], root_id)
+        self.assertEqual(exact[0]["subagentName"], "investigator")
 
 
 if __name__ == "__main__":

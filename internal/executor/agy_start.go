@@ -319,6 +319,9 @@ func (e *Executor) agyResume(ctx context.Context, req action.Request) (string, s
 	if err != nil {
 		return "", "", err
 	}
+	if err := agy.CheckRoot(ctx, home.Dir, req.Resume); err != nil {
+		return "", "", err
+	}
 	owner, err := e.resumedOpening(req.Resume, opened)
 	if err != nil && opened != "" {
 		return "", "", err

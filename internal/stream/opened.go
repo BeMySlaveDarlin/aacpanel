@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"aacpanel/internal/action"
 )
@@ -26,6 +27,7 @@ type OpenedSession struct {
 	SessionID string `json:"sessionId,omitempty"`
 	Agent     string `json:"agent,omitempty"`
 	Profile   string `json:"profile,omitempty"`
+	OpenedAt  int64  `json:"openedAt,omitempty"`
 }
 
 // OpenedPath is separate from ParentPath: standing a session under another
@@ -54,11 +56,24 @@ func KeepOpenedConversation(id, conversation string) error {
 // KeepOpened writes identity into the same record that grants child closes;
 // no status is kept here, since only the live snapshot knows that.
 func KeepOpened(id string, record OpenedSession) error {
+	if record.OpenedAt == 0 {
+		record.OpenedAt = time.Now().UnixNano()
+	}
 	body, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
 	return Keep(OpenedPath(id), body)
+}
+
+// OpenedModTime returns the modification timestamp in Unix nanoseconds of id's
+// opening record, or 0 when the file cannot be read.
+func OpenedModTime(id string) int64 {
+	info, err := os.Stat(OpenedPath(id))
+	if err != nil {
+		return 0
+	}
+	return info.ModTime().UnixNano()
 }
 
 func openedSession(id string) OpenedSession {

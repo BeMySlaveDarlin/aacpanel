@@ -2,16 +2,22 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
+	"aacpanel/internal/contours"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/role"
 	"aacpanel/internal/schema"
+	"aacpanel/internal/stream"
 )
 
 // OpenName is the tool's name on the panel's server: the model calls it
@@ -37,8 +43,8 @@ const openRole = " role, at most 500 characters, is told to the session as its r
 
 const openDescription = "Opens only on the person's request: another session spends its account's limits. " +
 	"Give absolute dir in a mapped project or its worktree; outside the map it is not opened. Optional name " +
-	"overrides the map's; a busy name gets a free one. To resume a closed Claude or Gemini (agy) conversation, give " +
-	"resume (its id); dir is optional (other same-project dir forks Gemini), agent/launch options forbidden. " +
+	"overrides the map's; a busy name gets a free one. To resume a closed Claude or Gemini (agy) session, give " +
+	"resume (id or closed child name); dir is optional (same-project dir forks agy), agent/launch options forbidden. " +
 	"Same-project opens sit under the caller. Account and launch come from the map; agent, account, model " +
 	"and effort override them. Codex uses on-request + auto_review; sandbox: call, map, config.toml, else " +
 	"workspace-write (network, roots, writableRoots, git metadata, Go caches). Gemini (agy) runs on its ACP " +
@@ -105,7 +111,7 @@ func openSchema() map[string]any {
 			"name": map[string]any{"type": "string",
 				"description": "The name of the new session. Left out, the project's session name from the map, or for resume the name the conversation had; when a live session answers to the name, the panel takes a free one."},
 			"resume": map[string]any{"type": "string",
-				"description": "The id of a closed Claude or Gemini (agy) conversation to go on with instead of a new one. Optional dir in the same project/worktree forks Gemini there. No agent, account, model, effort, sandbox or writableRoots with it."},
+				"description": "The id of a closed Claude or Gemini (agy) conversation, or the name of a closed child opened by this conversation, to go on with instead of a new one. Optional dir in the same project/worktree forks Gemini there. No agent, account, model, effort, sandbox or writableRoots with it."},
 			"role": map[string]any{"type": "string", "maxLength": role.MaxText,
 				"description": "The role of the new session in its project: which work of the repository is its. " +
 					"Left out, a session keeps the role its name has; empty, it clears it."},
@@ -167,6 +173,10 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 	}
 	hasLaunch := args.Model != "" || args.Effort != "" || args.Sandbox != "" || args.WritableRoots != nil
 	kind := action.SessionOpen
+	resolvedResume := args.Resume
+	resolvedAgent := ""
+	resolvedProfile := ""
+	resolvedByName := false
 	if args.Resume != "" {
 		if args.Agent != "" || args.Account != "" || hasLaunch {
 			return "Nothing was opened: resume goes on with a closed conversation as the map launches it; agent, " +
@@ -175,7 +185,14 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 		kind = action.SessionResume
 		probe := action.Request{ID: "open", Kind: kind, Target: "open", Resume: args.Resume}
 		if err := probe.Validate(); err != nil {
-			return "Nothing was opened: " + err.Error() + ".", true
+			rec, rerr := resolveClosedChild(ctx, bind, args.Resume)
+			if rerr != nil {
+				return "Nothing was opened: " + rerr.Error(), true
+			}
+			resolvedResume = rec.SessionID
+			resolvedAgent = rec.Agent
+			resolvedProfile = rec.Profile
+			resolvedByName = true
 		}
 	} else if args.Dir == "" {
 		return "Nothing was opened: name dir, the directory of a project of the map to open a session in, or " +
@@ -185,13 +202,17 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 		return fmt.Sprintf("Nothing was opened: dir %q is not an absolute directory — name the directory of a "+
 			"project of the map.", args.Dir), true
 	}
-	if args.Name != "" {
+	resumeTarget := args.Name
+	if kind == action.SessionResume && resumeTarget == "" && resolvedByName {
+		resumeTarget = args.Resume
+	}
+	if resumeTarget != "" {
 		at := args.Dir
 		if at == "" {
 			at = "/"
 		}
-		req := action.Request{ID: "open", Kind: action.SessionOpen, Target: args.Name,
-			Project: &action.Project{Path: at, Session: args.Name}}
+		req := action.Request{ID: "open", Kind: action.SessionOpen, Target: resumeTarget,
+			Project: &action.Project{Path: at, Session: resumeTarget}}
 		if err := req.Validate(); err != nil {
 			return "Nothing was opened: " + err.Error() + ".", true
 		}
@@ -207,7 +228,13 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 	// The name goes along even when empty: empty, the session comes back under
 	// the name the conversation had.
 	if kind == action.SessionResume {
-		params["session"], params["name"] = args.Resume, args.Name
+		params["session"], params["name"] = resolvedResume, resumeTarget
+		if resolvedByName && resolvedAgent == schema.AgentAgy {
+			params["agent"] = action.ResumeAgy
+			if resolvedProfile != "" {
+				params["contour"] = resolvedProfile
+			}
+		}
 	}
 	if args.Agent != "" {
 		params["agent"] = args.Agent
@@ -229,7 +256,7 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 	if hasLaunch {
 		params["codex"] = args.CodexLaunch
 	}
-	got, err := h.act(ctx, string(kind), args.Name, params, openWait)
+	got, err := h.act(ctx, string(kind), resumeTarget, params, openWait)
 	switch {
 	case err != nil:
 		return "Nothing was opened: " + err.Error() + ".", true
@@ -241,7 +268,11 @@ func open(ctx context.Context, h Host, bind mcp.Bind, raw json.RawMessage) (stri
 	}
 	what := "opened a session in " + args.Dir
 	if kind == action.SessionResume {
-		what = "resumed conversation " + args.Resume
+		if resolvedByName {
+			what = fmt.Sprintf("resumed child %s (conversation %s)", args.Resume, resolvedResume)
+		} else {
+			what = "resumed conversation " + resolvedResume
+		}
 	}
 	return "The panel " + what + ", account " + orUnknown(got.Contour) + ": " + got.Said +
 		". Tell the person its name and account. A Codex or Gemini (agy) session can take send_to_session immediately; " +
@@ -269,4 +300,103 @@ func callerName(bind mcp.Bind) string {
 		return ""
 	}
 	return b.Name
+}
+
+// resolveClosedChild finds the newest root conversation opened by the calling
+// conversation under childName in stream.OpenedSessions. Subagent records are
+// skipped so resuming a child by name never lands on an agy subagent.
+func resolveClosedChild(ctx context.Context, bind mcp.Bind, childName string) (stream.OpenedSession, error) {
+	childName = strings.TrimSpace(childName)
+	if childName == "" || bind == nil {
+		return stream.OpenedSession{}, fmt.Errorf("the conversation id does not look like a uuid.")
+	}
+	b, err := bind()
+	if err != nil || b.SessionID == "" {
+		return stream.OpenedSession{}, fmt.Errorf("the conversation id does not look like a uuid.")
+	}
+	records, err := stream.OpenedSessions()
+	if err != nil {
+		return stream.OpenedSession{}, fmt.Errorf("could not read child opening records: %w.", err)
+	}
+	var matches []stream.OpenedSession
+	for _, rec := range records {
+		if rec.Conversation != b.SessionID || rec.Session != childName ||
+			rec.SessionID == "" || rec.SessionID == b.SessionID || !validResumeID(rec.SessionID) {
+			continue
+		}
+		matches = append(matches, rec)
+	}
+	if len(matches) == 0 {
+		return stream.OpenedSession{}, fmt.Errorf("%q does not look like a conversation uuid and matches no child opened by this conversation.", childName)
+	}
+	slices.SortStableFunc(matches, func(a, b stream.OpenedSession) int {
+		ta, tb := openedRecordTime(a), openedRecordTime(b)
+		if ta != tb {
+			return cmp.Compare(tb, ta)
+		}
+		return strings.Compare(b.SessionID, a.SessionID)
+	})
+	seen := make(map[string]bool, len(matches))
+	var firstSubagent *agy.SubagentError
+	for _, rec := range matches {
+		if seen[rec.SessionID] {
+			continue
+		}
+		seen[rec.SessionID] = true
+		if rec.Agent == schema.AgentCodex {
+			return stream.OpenedSession{}, fmt.Errorf("child %q ran as a Codex thread (%s): session_open resumes only Claude or Gemini (agy) conversations.", childName, rec.SessionID)
+		}
+		if rec.Agent == schema.AgentAgy || rec.Agent == "" {
+			lin, lerr := agy.LookupLineageInHomes(ctx, agyHomesFor(rec.Profile, b), rec.SessionID)
+			if lerr != nil {
+				return stream.OpenedSession{}, fmt.Errorf("could not verify child %q conversation %s: %w.", childName, rec.SessionID, lerr)
+			}
+			if lin.IsSubagent() {
+				if firstSubagent == nil {
+					firstSubagent = &agy.SubagentError{
+						Conversation: rec.SessionID,
+						AgentName:    lin.AgentName,
+						Root:         lin.Root,
+					}
+				}
+				continue
+			}
+		}
+		return rec, nil
+	}
+	return stream.OpenedSession{}, fmt.Errorf("child %q has no root conversation recorded (%w).", childName, firstSubagent)
+}
+
+func validResumeID(id string) bool {
+	if id == "" {
+		return false
+	}
+	probe := action.Request{ID: "open", Kind: action.SessionResume, Target: "open", Resume: id}
+	return probe.Validate() == nil
+}
+
+func openedRecordTime(rec stream.OpenedSession) int64 {
+	if rec.OpenedAt > 0 {
+		return rec.OpenedAt
+	}
+	return stream.OpenedModTime(rec.Key)
+}
+
+func agyHomesFor(profile string, b mcp.Binding) []string {
+	homes := contours.AgyHomes()
+	var out []string
+	if profile != "" {
+		for _, h := range homes {
+			if h.Contour == profile {
+				out = append(out, h.Dir)
+			}
+		}
+	}
+	if b.Agy && b.Place.ConfigDir != "" {
+		out = append(out, b.Place.ConfigDir)
+	}
+	for _, h := range homes {
+		out = append(out, h.Dir)
+	}
+	return out
 }
