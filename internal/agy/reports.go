@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/rundir"
 	"aacpanel/internal/stream"
 )
@@ -34,6 +35,7 @@ type TurnReport struct {
 	Status   string              `json:"status"`
 	Error    string              `json:"error,omitempty"`
 	LastStep string              `json:"lastStep,omitempty"`
+	Retried  bool                `json:"retried,omitempty"`
 	Text     string              `json:"text,omitempty"`
 }
 
@@ -334,4 +336,64 @@ func stripTurnErrorNotice(text string) (clean, notice string) {
 		}
 	}
 	return text, ""
+}
+
+// resolveTurnTranscript reconciles ACP stop/error results with the latest turn
+// in transcript_full.jsonl. Only completed turns are inspected so an RPC-failed
+// turn (such as an immediate quota error) never picks up an earlier turn's
+// transcript state.
+func resolveTurnTranscript(status, errText, lastStep, prevRetryStep, text, transcript string) (outStatus, outErr, outLastStep, outText string, modelErrFailed bool) {
+	outStatus = status
+	outErr = errText
+	outLastStep = lastStep
+	outText = text
+	if status == "completed" && transcript != "" {
+		tt := inspectTranscriptTurn(transcript)
+		if tt.failed {
+			modelErrFailed = true
+			outStatus = "failed"
+			var notice string
+			outText, notice = stripTurnErrorNotice(text)
+			outErr = tt.errText
+			if outErr == "" {
+				outErr = notice
+			}
+			if outErr == "" {
+				outErr = "model turn ended with an error"
+			}
+			switch {
+			case tt.lastStep != "":
+				outLastStep = tt.lastStep
+			case outLastStep == "" && prevRetryStep != "":
+				outLastStep = prevRetryStep
+			}
+		} else {
+			outLastStep = ""
+			if outText == "" {
+				outText = tt.reply
+			}
+		}
+	}
+	if outStatus != "failed" {
+		outLastStep = ""
+	}
+	return outStatus, outErr, outLastStep, outText, modelErrFailed
+}
+
+// modelErrorRetryMessage formats the automatic panel continuation sent when a
+// Gemini turn stops mid-stream on a model error.
+func modelErrorRetryMessage(errText, lastStep string) string {
+	reason := clipOneLine(errText, 300)
+	var b strings.Builder
+	if reason != "" {
+		fmt.Fprintf(&b, "The previous turn was interrupted by a model error (%s).", reason)
+	} else {
+		b.WriteString("The previous turn was interrupted by a model error.")
+	}
+	if step := clipOneLine(lastStep, 160); step != "" {
+		fmt.Fprintf(&b, "\nContinue from the last completed step: %s", step)
+	} else {
+		b.WriteString("\nContinue from where the turn stopped.")
+	}
+	return action.PanelMessage(action.PanelModelRetry, b.String())
 }

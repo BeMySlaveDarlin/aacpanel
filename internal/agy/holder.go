@@ -39,7 +39,12 @@ var (
 	steerAckWait = 250 * time.Millisecond
 )
 
-const maxDelivered = 64
+const (
+	maxDelivered = 64
+	// maxModelErrorRetries caps automatic continuation turns after a mid-stream
+	// model error (PLANNER_RESPONSE status ERROR) per turn chain.
+	maxModelErrorRetries = 1
+)
 
 // Holder keeps one `agy acp` child process alive, manages its Unix socket and
 // state file, auto-approves allowed panel MCP tools, and serializes turns.
@@ -64,6 +69,9 @@ type Holder struct {
 	turnLastErr        error
 	turnLastStop       string
 	turnLastStep       string
+	turnCanceled       bool
+	modelRetries       int
+	modelRetryLastStep string
 	turnSent           chan struct{}
 	turnDone           chan struct{}
 	nextPromptSeq      uint64
@@ -125,6 +133,7 @@ const (
 	sourceQueue
 	sourceLetter
 	sourcePanel
+	sourceModelRetry
 )
 
 type turnInput struct {
@@ -1383,6 +1392,11 @@ func (h *Holder) startTurnLocked(in turnInput, id string, src promptSource) {
 	h.turnLastErr = nil
 	h.turnLastStop = ""
 	h.turnLastStep = ""
+	h.turnCanceled = false
+	if src != sourceModelRetry {
+		h.modelRetries = 0
+		h.modelRetryLastStep = ""
+	}
 	h.turnMsg.Reset()
 	sent := make(chan struct{})
 	done := make(chan struct{})
@@ -1511,19 +1525,43 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 		(effErr == nil && effStop == "cancelled")
 	hasAsk := h.state.Ask != nil && !clearAsk
 	wasClosing := h.closing || h.closeAfterTurn
+	wasResetting := h.resetting
 	wasDraining := h.draining
+	turnCanceled := h.turnCanceled
+	prevRetryStep := h.modelRetryLastStep
 	h.mu.Unlock()
 
 	status, errText := turnOutcome(effStop, effErr, wasClosing)
-	spooled := !restored && h.spoolTurnReport(sid, name, turnID, status, errText, lastStep, replyText, transcript, hasAsk)
+	status, errText, lastStep, replyText, modelErrFailed := resolveTurnTranscript(status, errText, lastStep, prevRetryStep, replyText, transcript)
+	quotaHit := isQuotaError(effErr) || (modelErrFailed && isQuotaMessage(errText))
 
 	h.mu.Lock()
+	willRetry := modelErrFailed &&
+		!restored &&
+		!quotaHit &&
+		!hasAsk &&
+		!turnCanceled &&
+		!h.turnCanceled &&
+		!wasClosing && !h.closing && !h.closeAfterTurn &&
+		!wasResetting && !h.resetting &&
+		h.modelRetries < maxModelErrorRetries
+	retried := h.modelRetries > 0
+	spooled := false
+	if !willRetry {
+		// Release h.mu while keeping runningPrompt/Busy true so the spool file
+		// lands in ReportsDir before any observer sees the turn as ended.
+		h.mu.Unlock()
+		spooled = !restored && h.spoolTurnReport(sid, name, turnID, status, errText, lastStep, replyText, hasAsk, retried)
+		h.mu.Lock()
+	}
+
 	h.runningPrompt = false
 	h.turnSent = nil
 	turnDone := h.turnDone
 	h.turnDone = nil
 	h.turnID = ""
 	h.turnAnswerAskID = ""
+	h.turnCanceled = false
 	h.latestPrompt = nil
 	h.state.Busy = false
 	h.bgSeq++
@@ -1533,11 +1571,10 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 	if clearAsk {
 		h.state.Ask = nil
 	}
-	quotaHit := isQuotaError(effErr)
 	if quotaHit {
 		now := time.Now()
 		h.state.LimitHit = &now
-	} else if effErr == nil {
+	} else if effErr == nil && !modelErrFailed {
 		h.state.LimitHit = nil
 	}
 	if retrySteer {
@@ -1560,10 +1597,20 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 		h.closing = true
 	}
 
-	// Pump the next urgent panel message, queued human message, or letter.
+	// Continue automatically once on a mid-stream model error, or pump the next
+	// urgent panel message, queued human message, or letter.
 	panelBefore := len(h.panel)
 	lettersBefore := len(h.letters)
-	h.pumpLocked(quotaHit)
+	if willRetry && !h.closing && !h.resetting && h.state.Ask == nil {
+		h.modelRetries++
+		h.modelRetryLastStep = lastStep
+		h.logf("turn %s interrupted by model error (%s); retrying once automatically", turnID, clipOneLine(errText, 200))
+		h.startTurnLocked(turnInput{text: modelErrorRetryMessage(errText, lastStep)}, "", sourceModelRetry)
+	} else {
+		h.modelRetries = 0
+		h.modelRetryLastStep = ""
+		h.pumpLocked(quotaHit)
+	}
 	if wasDraining && !retrySteer && h.runningPrompt {
 		h.triggerSteerDrainLocked()
 	}
@@ -1638,42 +1685,13 @@ func turnOutcome(stopReason string, err error, closing bool) (status, errText st
 // session has an opening owner. A completed turn that stopped on a blocking
 // ask_question is omitted: the panel routes the question to the parent so it
 // can reply through session_answer instead of treating the turn as finished.
-func (h *Holder) spoolTurnReport(sid, name, turnID, status, errText, lastStep, text, transcript string, hasAsk bool) bool {
+func (h *Holder) spoolTurnReport(sid, name, turnID, status, errText, lastStep, text string, hasAsk, retried bool) bool {
 	if sid == "" || (status == "completed" && hasAsk) {
 		return false
 	}
 	owner := stream.OwnerOf(sid)
 	if owner.Conversation == "" {
 		return false
-	}
-	// Inspect transcript_full.jsonl only on completed turns; an RPC-failed turn
-	// (such as an immediate quota error) may never have written a new
-	// USER_INPUT and would otherwise pick up the previous turn's state. When
-	// agy acp finishes with end_turn after a model error (PLANNER_RESPONSE
-	// status ERROR), promote the report to failed with that error and the last
-	// completed step before the failure.
-	if status == "completed" && transcript != "" {
-		tt := inspectTranscriptTurn(transcript)
-		if tt.failed {
-			status = "failed"
-			var notice string
-			text, notice = stripTurnErrorNotice(text)
-			errText = tt.errText
-			if errText == "" {
-				errText = notice
-			}
-			if errText == "" {
-				errText = "model turn ended with an error"
-			}
-			if tt.lastStep != "" {
-				lastStep = tt.lastStep
-			}
-		} else {
-			lastStep = ""
-			if text == "" {
-				text = tt.reply
-			}
-		}
 	}
 	if status != "failed" {
 		lastStep = ""
@@ -1686,6 +1704,7 @@ func (h *Holder) spoolTurnReport(sid, name, turnID, status, errText, lastStep, t
 		Status:   status,
 		Error:    errText,
 		LastStep: lastStep,
+		Retried:  retried,
 		Text:     text,
 	})
 	if err != nil {
@@ -1802,6 +1821,9 @@ func (h *Holder) control(subtype string, fields map[string]any) error {
 		// Ensure an in-flight session/prompt has been written to stdin before
 		// session/cancel so the cancellation never overtakes the prompt.
 		h.mu.Lock()
+		if h.runningPrompt {
+			h.turnCanceled = true
+		}
 		sent := h.turnSent
 		h.mu.Unlock()
 		if sent != nil {
@@ -2250,6 +2272,9 @@ func (h *Holder) reset(intent string, force bool) (string, string, error) {
 	h.askArgs = map[string]json.RawMessage{}
 	clear(h.answeredPerms)
 	h.turnLastStep = ""
+	h.turnCanceled = false
+	h.modelRetries = 0
+	h.modelRetryLastStep = ""
 	h.turnMsg.Reset()
 	h.ln = newLn
 	h.socketPath = stream.SocketPath(newSID)

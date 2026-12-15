@@ -10,6 +10,7 @@ const (
 	PanelSessionRestart = "session restart"
 	PanelSessionConvert = "session convert"
 	PanelSessionNote    = "the session's note"
+	PanelModelRetry     = "model error retry"
 )
 
 // IsPanelMessage reports whether text already carries a whole panel-message

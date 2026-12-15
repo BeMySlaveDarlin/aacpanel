@@ -153,6 +153,7 @@ func fakeACPServer() int {
 	newCount := 0
 	pendingAskID := ""
 	permSeq := 0
+	retryErrs := 0
 	permWaiters := map[string]chan string{}
 	var cancelCh chan struct{}
 	type fakeTurn struct {
@@ -215,6 +216,21 @@ func fakeACPServer() int {
 		})
 	}
 
+	appendTranscript := func(sid string, lines ...string) {
+		home := os.Getenv("FAKE_AGY_HOME")
+		if home == "" || len(lines) == 0 {
+			return
+		}
+		tp := TranscriptPath(home, sid)
+		_ = os.MkdirAll(filepath.Dir(tp), 0o700)
+		f, err := os.OpenFile(tp, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return
+		}
+		_, _ = f.WriteString(strings.Join(lines, "\n") + "\n")
+		_ = f.Close()
+	}
+
 	askPermission := func(sid string, tc map[string]any) string {
 		mu.Lock()
 		permSeq++
@@ -269,6 +285,37 @@ func fakeACPServer() int {
 			update(sid, map[string]any{
 				"sessionUpdate": "agent_message_chunk",
 				"content":       map[string]any{"type": "text", "text": "ANSWERED: " + text},
+			})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+			return
+		}
+
+		if action.IsPanelMessage(text) && strings.Contains(text, `from="`+action.PanelModelRetry+`"`) {
+			if os.Getenv("FAKE_RETRY_MODE") == "error" {
+				mu.Lock()
+				retryErrs++
+				n := retryErrs
+				mu.Unlock()
+				if n < 3 {
+					appendTranscript(sid,
+						`{"type":"USER_INPUT","status":"DONE","content":"retry"}`,
+						`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.","content":"","tool_calls":[{"name":"call_mcp_tool","args":{"ServerName":"aacpanel","ToolName":"checklist","Arguments":{"items":[]}}}]}`,
+					)
+					update(sid, map[string]any{
+						"sessionUpdate": "agent_message_chunk",
+						"content":       map[string]any{"type": "text", "text": "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n"},
+					})
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+					return
+				}
+			}
+			appendTranscript(sid,
+				`{"type":"USER_INPUT","status":"DONE","content":"retry"}`,
+				`{"type":"PLANNER_RESPONSE","status":"DONE","content":"recovered after retry"}`,
+			)
+			update(sid, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "recovered after retry"},
 			})
 			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 			return
@@ -459,20 +506,26 @@ func fakeACPServer() int {
 			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 
 		case "model_error_end_turn":
-			if home := os.Getenv("FAKE_AGY_HOME"); home != "" {
-				tp := TranscriptPath(home, sid)
-				_ = os.MkdirAll(filepath.Dir(tp), 0o700)
-				lines := strings.Join([]string{
-					`{"type":"USER_INPUT","status":"DONE","content":"run task"}`,
-					`{"type":"PLANNER_RESPONSE","status":"DONE","content":"","tool_calls":[{"name":"run_command","args":{"CommandLine":"git commit -m \"step done\""}}]}`,
-					`{"type":"GENERIC","status":"DONE","content":"Command exited with code 0."}`,
-					`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.","content":"","tool_calls":[{"name":"call_mcp_tool","args":{"ServerName":"aacpanel","ToolName":"checklist","Arguments":{"items":[]}}}]}`,
-				}, "\n") + "\n"
-				_ = os.WriteFile(tp, []byte(lines), 0o600)
-			}
+			appendTranscript(sid,
+				`{"type":"USER_INPUT","status":"DONE","content":"run task"}`,
+				`{"type":"PLANNER_RESPONSE","status":"DONE","content":"","tool_calls":[{"name":"run_command","args":{"CommandLine":"git commit -m \"step done\""}}]}`,
+				`{"type":"GENERIC","status":"DONE","content":"Command exited with code 0."}`,
+				`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.","content":"","tool_calls":[{"name":"call_mcp_tool","args":{"ServerName":"aacpanel","ToolName":"checklist","Arguments":{"items":[]}}}]}`,
+			)
 			update(sid, map[string]any{
 				"sessionUpdate": "agent_message_chunk",
 				"content":       map[string]any{"type": "text", "text": "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n"},
+			})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "model_error_quota_end_turn":
+			appendTranscript(sid,
+				`{"type":"USER_INPUT","status":"DONE","content":"run task"}`,
+				`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (ResourceExhausted, HTTP 429): quota exceeded","content":""}`,
+			)
+			update(sid, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "\n⚠ RESOURCE_EXHAUSTED: quota exceeded\n"},
 			})
 			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 
@@ -761,6 +814,7 @@ func fakeACPServer() int {
 							firstText = p.Prompt[0].Text
 						}
 						if firstText == "slow" || firstText == "steer_slow" || firstText == "helper_slow_msg" ||
+							firstText == "model_error_on_cancel" ||
 							firstText == "perm_steer_slow" || firstText == "perm_self_clear_slow" {
 							ft := &fakeTurn{
 								sid:     p.SessionID,
@@ -775,6 +829,8 @@ func fakeACPServer() int {
 								if kind == "helper_slow_msg" {
 									update(turn.sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "partial before stop"}})
 									update(turn.sid, map[string]any{"sessionUpdate": "session_info_update", "title": "Partial Ready"})
+								} else if kind == "model_error_on_cancel" {
+									update(turn.sid, map[string]any{"sessionUpdate": "session_info_update", "title": "Cancel Model Error Ready"})
 								}
 								permChoice := ""
 								switch kind {
@@ -857,7 +913,7 @@ func fakeACPServer() int {
 								releaseFile := os.Getenv("FAKE_RELEASE_FILE")
 								var tick *time.Ticker
 								var tickC <-chan time.Time
-								if releaseFile != "" && kind != "helper_slow_msg" {
+								if releaseFile != "" && kind != "helper_slow_msg" && kind != "model_error_on_cancel" {
 									tick = time.NewTicker(10 * time.Millisecond)
 									tickC = tick.C
 									defer tick.Stop()
@@ -899,6 +955,18 @@ func fakeACPServer() int {
 								}
 								mu.Unlock()
 								if cancelled {
+									if kind == "model_error_on_cancel" {
+										appendTranscript(turn.sid,
+											`{"type":"USER_INPUT","status":"DONE","content":"cancel check"}`,
+											`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.","content":""}`,
+										)
+										update(turn.sid, map[string]any{
+											"sessionUpdate": "agent_message_chunk",
+											"content":       map[string]any{"type": "text", "text": "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n"},
+										})
+										send(map[string]any{"jsonrpc": "2.0", "id": ownerID, "result": map[string]any{"stopReason": "end_turn"}})
+										return
+									}
 									send(map[string]any{"jsonrpc": "2.0", "id": ownerID, "result": map[string]any{"stopReason": "cancelled"}})
 									return
 								}
@@ -4096,7 +4164,7 @@ func TestHolderReportsModelErrorPlannerResponseAsFailed(t *testing.T) {
 	home := t.TempDir()
 	rig := startFakeHolder(t, func(s *Spec) {
 		s.Home = home
-	}, "FAKE_AGY_HOME="+home)
+	}, "FAKE_AGY_HOME="+home, "FAKE_RETRY_MODE=error")
 
 	const parentSID = "99999999-9999-4999-8999-999999999998"
 	if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
@@ -4119,13 +4187,17 @@ func TestHolderReportsModelErrorPlannerResponseAsFailed(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
+	prompts := loggedPrompts(rig.logPath)
+	if len(prompts) != 2 {
+		t.Fatalf("prompts sent = %d, want 2 (initial + 1 retry): %+v", len(prompts), prompts)
+	}
 	got := readSpooledReports(t)
 	if len(got) != 1 {
 		t.Fatalf("spooled reports = %+v, want 1", got)
 	}
 	r := got[0]
-	if r.Status != "failed" {
-		t.Fatalf("report Status = %q, want failed (%+v)", r.Status, r)
+	if r.Status != "failed" || !r.Retried {
+		t.Fatalf("report Status=%q Retried=%v, want failed and Retried=true (%+v)", r.Status, r.Retried, r)
 	}
 	if !strings.Contains(r.Error, "InvalidArgument") {
 		t.Fatalf("report Error = %q, want InvalidArgument error", r.Error)
@@ -4136,4 +4208,190 @@ func TestHolderReportsModelErrorPlannerResponseAsFailed(t *testing.T) {
 	if r.Text != "" {
 		t.Fatalf("report Text = %q, want empty after stripping error warning chunk", r.Text)
 	}
+}
+
+func TestHolderAutoRetriesModelErrorOnce(t *testing.T) {
+	waitReports := func(t *testing.T, want int) []TurnReport {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if got := readSpooledReports(t); len(got) >= want {
+				return got
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		got := readSpooledReports(t)
+		t.Fatalf("spooled reports = %d, want %d (%+v)", len(got), want, got)
+		return nil
+	}
+
+	const parentSID = "99999999-9999-4999-8999-999999999998"
+
+	t.Run("model error retries once with panel message and reports completed", func(t *testing.T) {
+		home := t.TempDir()
+		rig := startFakeHolder(t, func(s *Spec) {
+			s.Home = home
+		}, "FAKE_AGY_HOME="+home)
+
+		if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+			SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+			Session:      "demo",
+			Agent:        Agent,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "model_error_end_turn"}); err != nil || !rep.OK {
+			t.Fatalf("send model_error_end_turn: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+		prompts := loggedPrompts(rig.logPath)
+		if len(prompts) != 2 {
+			t.Fatalf("prompts = %d, want 2: %+v", len(prompts), prompts)
+		}
+		retryText := prompts[1].text
+		if !action.IsPanelMessage(retryText) ||
+			!strings.Contains(retryText, `<panel-message from="`+action.PanelModelRetry+`">`) ||
+			!strings.Contains(retryText, "InvalidArgument") ||
+			!strings.Contains(retryText, `run_command: git commit -m "step done"`) {
+			t.Fatalf("unexpected retry prompt:\n%s", retryText)
+		}
+
+		got := waitReports(t, 1)
+		if len(got) != 1 {
+			t.Fatalf("spooled reports = %d, want only final report (%+v)", len(got), got)
+		}
+		r := got[0]
+		if r.Status != "completed" || !r.Retried || r.Error != "" || r.LastStep != "" || r.Text != "recovered after retry" {
+			t.Fatalf("unexpected final report after retry: %+v", r)
+		}
+	})
+
+	t.Run("two consecutive model errors report failed after one retry and reset on next turn", func(t *testing.T) {
+		home := t.TempDir()
+		rig := startFakeHolder(t, func(s *Spec) {
+			s.Home = home
+		}, "FAKE_AGY_HOME="+home, "FAKE_RETRY_MODE=error")
+
+		if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+			SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+			Session:      "demo",
+			Agent:        Agent,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "model_error_end_turn"}); err != nil || !rep.OK {
+			t.Fatalf("send chain 1: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+		prompts := loggedPrompts(rig.logPath)
+		if len(prompts) != 2 {
+			t.Fatalf("chain 1 prompts = %d, want exactly 2 (1 initial + 1 retry): %+v", len(prompts), prompts)
+		}
+		got := waitReports(t, 1)
+		if len(got) != 1 || got[0].Status != "failed" || !got[0].Retried ||
+			!strings.Contains(got[0].Error, "InvalidArgument") ||
+			!strings.Contains(got[0].LastStep, `run_command: git commit -m "step done"`) {
+			t.Fatalf("chain 1 report = %+v", got)
+		}
+
+		// A new human turn starts a fresh chain whose retry budget resets to 1.
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "model_error_end_turn"}); err != nil || !rep.OK {
+			t.Fatalf("send chain 2: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+		prompts = loggedPrompts(rig.logPath)
+		if len(prompts) != 4 {
+			t.Fatalf("prompts after chain 2 = %d, want 4 (retry budget reset on new turn): %+v", len(prompts), prompts)
+		}
+		got = waitReports(t, 2)
+		if len(got) != 2 || got[1].Status != "failed" || !got[1].Retried {
+			t.Fatalf("chain 2 report = %+v", got)
+		}
+	})
+
+	t.Run("human cancel does not retry", func(t *testing.T) {
+		home := t.TempDir()
+		rig := startFakeHolder(t, func(s *Spec) {
+			s.Home = home
+		}, "FAKE_AGY_HOME="+home)
+
+		if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+			SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+			Session:      "demo",
+			Agent:        Agent,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "helper_slow_msg"}); err != nil || !rep.OK {
+			t.Fatalf("send helper_slow_msg: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy && s.Title == "Partial Ready" })
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpControl, Subtype: "cancel"}); err != nil || !rep.OK {
+			t.Fatalf("cancel helper_slow_msg: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+		if prompts := loggedPrompts(rig.logPath); len(prompts) != 1 {
+			t.Fatalf("prompts after cancel = %d, want 1: %+v", len(prompts), prompts)
+		}
+		got := waitReports(t, 1)
+		if len(got) != 1 || got[0].Status != "interrupted" || got[0].Retried {
+			t.Fatalf("cancelled report = %+v", got)
+		}
+
+		// Even if agy acp still returns end_turn with PLANNER_RESPONSE ERROR after
+		// session/cancel, human cancellation prevents an automatic retry.
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "model_error_on_cancel"}); err != nil || !rep.OK {
+			t.Fatalf("send model_error_on_cancel: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return s.Busy && s.Title == "Cancel Model Error Ready" })
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpControl, Subtype: "cancel"}); err != nil || !rep.OK {
+			t.Fatalf("cancel model_error_on_cancel: %+v %v", rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+		if prompts := loggedPrompts(rig.logPath); len(prompts) != 2 {
+			t.Fatalf("prompts after cancelled model error = %d, want 2 (no retry): %+v", len(prompts), prompts)
+		}
+		got = waitReports(t, 2)
+		if len(got) != 2 || got[1].Retried {
+			t.Fatalf("cancelled model error report = %+v, want Retried=false", got)
+		}
+	})
+
+	t.Run("quota error in planner response does not retry", func(t *testing.T) {
+		home := t.TempDir()
+		rig := startFakeHolder(t, func(s *Spec) {
+			s.Home = home
+		}, "FAKE_AGY_HOME="+home)
+
+		if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+			SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+			Session:      "demo",
+			Agent:        Agent,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "model_error_quota_end_turn"}); err != nil || !rep.OK {
+			t.Fatalf("send model_error_quota_end_turn: %+v %v", rep, err)
+		}
+		st := waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+		if st.LimitHit == nil {
+			t.Fatalf("expected LimitHit to be set after quota PLANNER_RESPONSE error")
+		}
+		if prompts := loggedPrompts(rig.logPath); len(prompts) != 1 {
+			t.Fatalf("prompts after quota model error = %d, want 1 (no retry): %+v", len(prompts), prompts)
+		}
+		got := waitReports(t, 1)
+		if len(got) != 1 || got[0].Status != "failed" || got[0].Retried || !strings.Contains(got[0].Error, "ResourceExhausted") {
+			t.Fatalf("quota model error report = %+v", got)
+		}
+	})
 }

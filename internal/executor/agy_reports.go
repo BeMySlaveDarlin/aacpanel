@@ -156,6 +156,9 @@ func agyReportBody(r agy.TurnReport) (string, error) {
 		name = r.Session
 	}
 	body := fmt.Sprintf("Gemini helper %s ended turn %s: %s.", name, r.Turn, r.Status)
+	if r.Retried {
+		body += "\nThe model interrupted the turn; the panel retried once."
+	}
 	if r.Error != "" {
 		body += "\n" + r.Error
 	}
