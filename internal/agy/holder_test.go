@@ -458,6 +458,24 @@ func fakeACPServer() int {
 		case "helper_transcript":
 			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 
+		case "model_error_end_turn":
+			if home := os.Getenv("FAKE_AGY_HOME"); home != "" {
+				tp := TranscriptPath(home, sid)
+				_ = os.MkdirAll(filepath.Dir(tp), 0o700)
+				lines := strings.Join([]string{
+					`{"type":"USER_INPUT","status":"DONE","content":"run task"}`,
+					`{"type":"PLANNER_RESPONSE","status":"DONE","content":"","tool_calls":[{"name":"run_command","args":{"CommandLine":"git commit -m \"step done\""}}]}`,
+					`{"type":"GENERIC","status":"DONE","content":"Command exited with code 0."}`,
+					`{"type":"PLANNER_RESPONSE","status":"ERROR","error":"transport error (InvalidArgument, HTTP 400): Request contains an invalid argument.: INVALID_ARGUMENT (code 400): Request contains an invalid argument.","content":"","tool_calls":[{"name":"call_mcp_tool","args":{"ServerName":"aacpanel","ToolName":"checklist","Arguments":{"items":[]}}}]}`,
+				}, "\n") + "\n"
+				_ = os.WriteFile(tp, []byte(lines), 0o600)
+			}
+			update(sid, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n"},
+			})
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
 		case "helper_slow_msg":
 			update(sid, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "partial before stop"}})
 			update(sid, map[string]any{"sessionUpdate": "session_info_update", "title": "Partial Ready"})
@@ -3277,7 +3295,7 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 		<-rig3.done
 	})
 
-	t.Run("restored queue and letter preserve steer and end-of-turn rules", func(t *testing.T) {
+	t.Run("restored queue and letter drain via steer on startup", func(t *testing.T) {
 		rig1 := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
 		sid := rig1.sid
 		if rep, err := Do(context.Background(), sid, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
@@ -3306,15 +3324,27 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 			s.Resumed = true
 			s.SessionID = sid
 		}, "FAKE_RELEASE_FILE="+releaseFile)
-		waitState(t, sid, func(s State) bool { return s.Busy && len(s.Queue) == 0 })
-		waitLoggedPrompts(t, rig2.logPath, 1)
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig2.logPath), "letter_after_steer") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !strings.Contains(readFakeLog(t, rig2.logPath), "letter_after_steer") {
+			t.Fatalf("restored peer letter did not drain via steer before release:\n%s", readFakeLog(t, rig2.logPath))
+		}
+		st := waitState(t, sid, func(s State) bool { return s.Busy && len(s.Queue) == 0 })
+		if !st.Busy {
+			t.Fatalf("turn finished unexpectedly before release: %+v", st)
+		}
+		if _, err := os.Stat(PendingPath(sid)); !os.IsNotExist(err) {
+			t.Fatalf("pending file remained after startup drain: %v", err)
+		}
 
 		steerRep, err := Do(context.Background(), sid, Request{Op: OpSend, Text: "live_steer_msg"})
 		if err != nil || !steerRep.OK || !steerRep.Steered || steerRep.Queued {
 			t.Fatalf("live steer = %+v %v, want Steered", steerRep, err)
-		}
-		if strings.Contains(readFakeLog(t, rig2.logPath), "letter_after_steer") {
-			t.Fatalf("peer letter jumped ahead before active steered turn ended")
 		}
 
 		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
@@ -3322,7 +3352,7 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 		}
 		waitState(t, sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
 		prompts := waitLoggedPrompts(t, rig2.logPath, 3)
-		want := []string{"steer_slow", "live_steer_msg", "letter_after_steer"}
+		want := []string{"steer_slow", "letter_after_steer", "live_steer_msg"}
 		for i, w := range want {
 			if i >= len(prompts) || prompts[i].text != w {
 				t.Fatalf("prompts = %+v, want %v", prompts, want)
@@ -3610,7 +3640,7 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 		<-rig3.done
 	})
 
-	t.Run("fresh restart preserves steer and end-of-turn letter order after intent", func(t *testing.T) {
+	t.Run("fresh restart drains restored queue and letter via steer after intent", func(t *testing.T) {
 		rig1 := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1")
 		oldSID := rig1.sid
 		if rep, err := Do(context.Background(), oldSID, Request{Op: OpSend, Text: "slow"}); err != nil || !rep.OK {
@@ -3639,15 +3669,30 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 			s.PendingFrom = oldSID
 			s.Intent = "fresh_intent"
 		}, "FAKE_NEW_SID="+fakeResetSID, "FAKE_RELEASE_FILE="+releaseFile)
-		waitState(t, fakeResetSID, func(s State) bool { return s.Busy && len(s.Queue) == 0 })
-		waitLoggedPrompts(t, rig2.logPath, 2)
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig2.logPath), "letter_after_fresh_steer") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !strings.Contains(readFakeLog(t, rig2.logPath), "letter_after_fresh_steer") {
+			t.Fatalf("restored peer letter did not drain via steer after fresh intent before release:\n%s", readFakeLog(t, rig2.logPath))
+		}
+		st := waitState(t, fakeResetSID, func(s State) bool { return s.Busy && len(s.Queue) == 0 })
+		if !st.Busy {
+			t.Fatalf("turn finished unexpectedly before release: %+v", st)
+		}
+		if _, err := os.Stat(PendingPath(oldSID)); !os.IsNotExist(err) {
+			t.Fatalf("old pending file remained: %v", err)
+		}
+		if _, err := os.Stat(PendingPath(fakeResetSID)); !os.IsNotExist(err) {
+			t.Fatalf("new pending file remained: %v", err)
+		}
 
 		steerRep, err := Do(context.Background(), fakeResetSID, Request{Op: OpSend, Text: "live_steer_after_fresh"})
 		if err != nil || !steerRep.OK || !steerRep.Steered || steerRep.Queued {
 			t.Fatalf("live steer = %+v %v, want Steered", steerRep, err)
-		}
-		if strings.Contains(readFakeLog(t, rig2.logPath), "letter_after_fresh_steer") {
-			t.Fatalf("peer letter jumped ahead before active steered turn ended")
 		}
 
 		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
@@ -3655,7 +3700,7 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 		}
 		waitState(t, fakeResetSID, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
 		prompts := waitLoggedPrompts(t, rig2.logPath, 4)
-		want := []string{"fresh_intent", "steer_slow", "live_steer_after_fresh", "letter_after_fresh_steer"}
+		want := []string{"fresh_intent", "steer_slow", "letter_after_fresh_steer", "live_steer_after_fresh"}
 		if len(prompts) != len(want) {
 			t.Fatalf("prompts = %+v, want %v", prompts, want)
 		}
@@ -3663,12 +3708,6 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 			if prompts[i].sid != fakeResetSID || prompts[i].text != w {
 				t.Fatalf("prompts = %+v, want %v on %s", prompts, want, fakeResetSID)
 			}
-		}
-		if _, err := os.Stat(PendingPath(oldSID)); !os.IsNotExist(err) {
-			t.Fatalf("old pending file remained: %v", err)
-		}
-		if _, err := os.Stat(PendingPath(fakeResetSID)); !os.IsNotExist(err) {
-			t.Fatalf("new pending file remained: %v", err)
 		}
 		_, _ = Do(context.Background(), fakeResetSID, Request{Op: OpClose})
 		<-rig2.done
@@ -3845,4 +3884,256 @@ func TestPanelMessageSteersMidTurnAndStaysOutOfHumanQueue(t *testing.T) {
 		_, _ = Do(context.Background(), rig.sid, Request{Op: OpClose})
 		<-rig.done
 	})
+}
+
+func TestHolderStartupDrainsPendingIntoRunningTurn(t *testing.T) {
+	seedPending := func(t *testing.T, stateDir, sid string, p pendingInput) {
+		t.Helper()
+		t.Setenv("XDG_STATE_HOME", stateDir)
+		path := PendingPath(sid)
+		body, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writePrivateAtomic(path, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("drains panel, human queue, and two letters into running intent turn in order", func(t *testing.T) {
+		const sid = fakeResetSID
+		const parentSID = "88888888-8888-4888-8888-888888888881"
+		stateDir := t.TempDir()
+		rtDir, err := os.MkdirTemp("/tmp", "agyrt-drain")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rtDir) })
+
+		panelMsg := action.PanelMessage("shutdown", "panel_startup_first")
+		seedPending(t, stateDir, sid, pendingInput{
+			Panel: []string{panelMsg},
+			Queue: []Queued{{
+				UUID:  newUUID(),
+				Text:  "human_startup_second",
+				Since: time.Now().UTC(),
+			}},
+			Letters: []string{"letter_startup_third", "letter_startup_fourth"},
+		})
+
+		t.Setenv("XDG_STATE_HOME", stateDir)
+		if err := stream.KeepOpened(sid, stream.OpenedSession{
+			SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+			Session:      "demo",
+			Agent:        Agent,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolderIn(t, rtDir, stateDir, func(s *Spec) {
+			s.Resumed = true
+			s.SessionID = sid
+			s.Intent = "steer_slow"
+		}, "FAKE_RELEASE_FILE="+releaseFile)
+
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig.logPath), "letter_startup_fourth") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !strings.Contains(readFakeLog(t, rig.logPath), "letter_startup_fourth") {
+			t.Fatalf("loaded pending items did not steer into running turn before release:\n%s", readFakeLog(t, rig.logPath))
+		}
+
+		st := waitState(t, sid, func(s State) bool { return s.Busy && len(s.Queue) == 0 })
+		if !st.Busy {
+			t.Fatalf("expected active turn before release, got %+v", st)
+		}
+		if sum, ok := Held(sid, 0); !ok || len(sum.Queued) != 0 {
+			t.Fatalf("Summary.Queued not empty after startup drain: %+v (ok=%v)", sum, ok)
+		}
+		if _, err := os.Stat(PendingPath(sid)); !os.IsNotExist(err) {
+			t.Fatalf("pending file remained after startup drain: %v", err)
+		}
+		if reports := readSpooledReports(t); len(reports) != 0 {
+			t.Fatalf("startup drain emitted premature report: %+v", reports)
+		}
+
+		prompts := loggedPrompts(rig.logPath)
+		want := []string{"steer_slow", panelMsg, "human_startup_second", "letter_startup_third", "letter_startup_fourth"}
+		if len(prompts) != len(want) {
+			t.Fatalf("pre-release prompts = %+v, want %v", prompts, want)
+		}
+		for i, w := range want {
+			if prompts[i].sid != sid || prompts[i].text != w {
+				t.Fatalf("prompt[%d] = %+v, want %q on %s", i, prompts[i], w, sid)
+			}
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, sid, func(s State) bool { return !s.Busy && len(s.Queue) == 0 })
+
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if len(readSpooledReports(t)) >= 1 {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		reports := readSpooledReports(t)
+		if len(reports) != 1 || reports[0].Status != "completed" ||
+			!strings.Contains(reports[0].Text, "panel_startup_first") ||
+			!strings.Contains(reports[0].Text, "human_startup_second") ||
+			!strings.Contains(reports[0].Text, "letter_startup_third") ||
+			!strings.Contains(reports[0].Text, "letter_startup_fourth") {
+			t.Fatalf("combined startup turn report = %+v", reports)
+		}
+		_, _ = Do(context.Background(), sid, Request{Op: OpClose})
+		<-rig.done
+	})
+
+	t.Run("refused startup steer restores first letter to head and runs both after turn", func(t *testing.T) {
+		const sid = fakeResetSID
+		stateDir := t.TempDir()
+		rtDir, err := os.MkdirTemp("/tmp", "agyrt-refuse")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rtDir) })
+
+		seedPending(t, stateDir, sid, pendingInput{
+			Letters: []string{"letter_refused_1", "letter_refused_2"},
+		})
+
+		releaseFile := filepath.Join(t.TempDir(), "release")
+		rig := startFakeHolderIn(t, rtDir, stateDir, func(s *Spec) {
+			s.Resumed = true
+			s.SessionID = sid
+			s.Intent = "steer_slow"
+		}, "FAKE_REFUSE_STEER=1", "FAKE_RELEASE_FILE="+releaseFile)
+
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig.logPath), "letter_refused_1") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !strings.Contains(readFakeLog(t, rig.logPath), "letter_refused_1") {
+			t.Fatalf("first startup letter was not attempted via steer:\n%s", readFakeLog(t, rig.logPath))
+		}
+		// Give any delayed refusal callback time to settle on sendMu before checking PendingPath.
+		if _, err := Do(context.Background(), sid, Request{Op: OpLetter, Text: "letter_live_third"}); err != nil {
+			t.Fatalf("live OpLetter: %v", err)
+		}
+		if strings.Contains(readFakeLog(t, rig.logPath), "letter_refused_2") {
+			t.Fatalf("second letter attempted while first startup steer was refused:\n%s", readFakeLog(t, rig.logPath))
+		}
+		rawPending, err := os.ReadFile(PendingPath(sid))
+		if err != nil {
+			t.Fatalf("pending file lost after refused startup steer: %v", err)
+		}
+		i1 := strings.Index(string(rawPending), "letter_refused_1")
+		i2 := strings.Index(string(rawPending), "letter_refused_2")
+		i3 := strings.Index(string(rawPending), "letter_live_third")
+		if i1 < 0 || i2 < i1 || i3 < i2 {
+			t.Fatalf("pending file order wrong after refusal: %s", rawPending)
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(readFakeLog(t, rig.logPath), "letter_live_third") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		waitState(t, sid, func(s State) bool { return !s.Busy })
+		log := readFakeLog(t, rig.logPath)
+		p1 := strings.LastIndex(log, "letter_refused_1")
+		p2 := strings.Index(log, "letter_refused_2")
+		p3 := strings.Index(log, "letter_live_third")
+		if p1 < 0 || p2 < p1 || p3 < p2 {
+			t.Fatalf("post-turn letter order wrong (%d, %d, %d):\n%s", p1, p2, p3, log)
+		}
+		if _, err := os.Stat(PendingPath(sid)); !os.IsNotExist(err) {
+			t.Fatalf("pending file remained after post-turn delivery: %v", err)
+		}
+		_, _ = Do(context.Background(), sid, Request{Op: OpClose})
+		<-rig.done
+	})
+
+	t.Run("idle startup with no intent and no pending items stays idle", func(t *testing.T) {
+		const sid = fakeResetSID
+		stateDir := t.TempDir()
+		rtDir, err := os.MkdirTemp("/tmp", "agyrt-idle")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(rtDir) })
+
+		rig := startFakeHolderIn(t, rtDir, stateDir, func(s *Spec) {
+			s.Resumed = true
+			s.SessionID = sid
+		})
+		st := waitState(t, sid, func(s State) bool { return s.SessionID == sid && !s.Busy })
+		if st.Busy || len(loggedPrompts(rig.logPath)) != 0 {
+			t.Fatalf("idle startup started work: state=%+v prompts=%+v", st, loggedPrompts(rig.logPath))
+		}
+		_, _ = Do(context.Background(), sid, Request{Op: OpClose})
+		<-rig.done
+	})
+}
+
+func TestHolderReportsModelErrorPlannerResponseAsFailed(t *testing.T) {
+	home := t.TempDir()
+	rig := startFakeHolder(t, func(s *Spec) {
+		s.Home = home
+	}, "FAKE_AGY_HOME="+home)
+
+	const parentSID = "99999999-9999-4999-8999-999999999998"
+	if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
+		SessionOwner: stream.SessionOwner{Name: "lead", Conversation: parentSID},
+		Session:      "demo",
+		Agent:        Agent,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpLetter, Text: "model_error_end_turn"}); err != nil || !rep.OK {
+		t.Fatalf("send model_error_end_turn: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(readSpooledReports(t)) >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	got := readSpooledReports(t)
+	if len(got) != 1 {
+		t.Fatalf("spooled reports = %+v, want 1", got)
+	}
+	r := got[0]
+	if r.Status != "failed" {
+		t.Fatalf("report Status = %q, want failed (%+v)", r.Status, r)
+	}
+	if !strings.Contains(r.Error, "InvalidArgument") {
+		t.Fatalf("report Error = %q, want InvalidArgument error", r.Error)
+	}
+	if !strings.Contains(r.LastStep, `run_command: git commit -m "step done"`) || strings.Contains(r.LastStep, "checklist") {
+		t.Fatalf("report LastStep = %q, want completed run_command without unexecuted checklist", r.LastStep)
+	}
+	if r.Text != "" {
+		t.Fatalf("report Text = %q, want empty after stripping error warning chunk", r.Text)
+	}
 }

@@ -159,6 +159,9 @@ func agyReportBody(r agy.TurnReport) (string, error) {
 	if r.Error != "" {
 		body += "\n" + r.Error
 	}
+	if r.LastStep != "" {
+		body += "\nLast completed step: " + r.LastStep
+	}
 	if r.Text != "" {
 		body += "\n\n" + r.Text
 	} else {

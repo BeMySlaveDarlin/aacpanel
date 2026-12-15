@@ -2283,8 +2283,12 @@ messages (with inline images) and peer letters are persisted in a private `0600`
 file under `<stateDir>/agy-pending/<sid>.json` (never in `Summary` or
 `agy-outbox`) and removed from it before each `session/prompt` call. A
 replacement holder resuming the same conversation — after a restart, MCP reload
-or host reboot — loads that file and delivers remaining items once in order
-under the usual queue, steer and end-of-turn letter rules. A fresh restart passes
+or host reboot — loads that file and drains remaining items once in order
+(`panel` first, then human `Queue`, then peer letters in FIFO order): when
+startup runs a turn (from an opening intent or from the first restored item),
+remaining items steer into that active turn via `triggerSteerDrainLocked`,
+falling back to turn-end delivery when blocked or refused, while an idle startup
+with no pending items stays idle. A fresh restart passes
 the previous conversation id in `PendingFrom`, so the new holder adopts the old
 pending file under its own conversation id before deleting the old file and
 delivers remaining items after its opening message (if any) under the same rules;
@@ -2302,8 +2306,13 @@ the parent's task (`parentTaskLetter`). Because each `agy` holder is an
 independent process that outlives executor restarts, turn reports do not travel
 over a shared daemon stream as Codex's do: the holder keeps the active turn's
 final assistant reply only in memory (reset on `tool_call`, never entering
-`Summary`), falls back to `transcript_full.jsonl` only on `completed` turns
-without chunks, suppresses premature reports while a blocking `ask_question`
+`Summary`), inspects `transcript_full.jsonl` on `end_turn` to fall back to the
+reply when no chunks arrived and to promote turns whose final
+`PLANNER_RESPONSE` ended with `status: ERROR` from `completed` to `failed`
+(stripping the duplicate `⚠` warning chunk and reporting the error plus the
+last completed step before the failure, excluding unexecuted tool calls from the
+errored response; `agyReportBody` prints `Last completed step:` when present),
+suppresses premature reports while a blocking `ask_question`
 waits for `session_answer`, and assigns each turn a fresh UUIDv4 so resumed or
 woken holders never collide on turn ids or large-report filenames. Before
 clearing `Busy` or writing `Summary`, the holder atomically writes a private
