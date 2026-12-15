@@ -286,6 +286,7 @@ func Run(ctx context.Context, spec Spec) error {
 	} else {
 		h.pumpLocked(false)
 	}
+	h.triggerSteerDrainLocked()
 	h.mu.Unlock()
 	h.saveSummary()
 
@@ -995,7 +996,7 @@ func (h *Holder) send(text string, images []Image, id string) (string, bool, boo
 				h.saveSummary()
 				return id, false, false, nil
 			}
-			if !h.canSteerTurnLocked() {
+			if !h.canSteerTurnLocked() || len(h.panel) > 0 {
 				h.panel = append(h.panel, text)
 				h.mu.Unlock()
 				h.syncPending()
@@ -1492,6 +1493,7 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 		(effErr == nil && effStop == "cancelled")
 	hasAsk := h.state.Ask != nil && !clearAsk
 	wasClosing := h.closing || h.closeAfterTurn
+	wasDraining := h.draining
 	h.mu.Unlock()
 
 	status, errText := turnOutcome(effStop, effErr, wasClosing)
@@ -1544,6 +1546,9 @@ func (h *Holder) finishPrompt(p *activePrompt, res PromptResult, err error, star
 	panelBefore := len(h.panel)
 	lettersBefore := len(h.letters)
 	h.pumpLocked(quotaHit)
+	if wasDraining && !retrySteer && h.runningPrompt {
+		h.triggerSteerDrainLocked()
+	}
 	stillQueued := false
 	if retrySteer {
 		switch p.source {

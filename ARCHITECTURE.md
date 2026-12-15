@@ -2277,8 +2277,12 @@ messages (with inline images) and peer letters are persisted in a private `0600`
 file under `<stateDir>/agy-pending/<sid>.json` (never in `Summary` or
 `agy-outbox`) and removed from it before each `session/prompt` call. A
 replacement holder resuming the same conversation — after a restart, MCP reload
-or host reboot — loads that file and delivers remaining items once in order
-under the usual queue, steer and end-of-turn letter rules. A fresh restart passes
+or host reboot — loads that file and drains remaining items once in order
+(`panel` first, then human `Queue`, then peer letters in FIFO order): when
+startup runs a turn (from an opening intent or from the first restored item),
+remaining items steer into that active turn via `triggerSteerDrainLocked`,
+falling back to turn-end delivery when blocked or refused, while an idle startup
+with no pending items stays idle. A fresh restart passes
 the previous conversation id in `PendingFrom`, so the new holder adopts the old
 pending file under its own conversation id before deleting the old file and
 delivers remaining items after its opening message (if any) under the same rules;
