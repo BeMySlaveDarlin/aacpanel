@@ -1,8 +1,11 @@
 package stream
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A letter of the panel goes to claude as a message that names another
@@ -68,5 +71,70 @@ func TestAClaimLetterRetainsItsMessageIdentity(t *testing.T) {
 	got := r.eventually(`"uuid":"` + id + `"`)
 	if !strings.Contains(got, `"kind":"peer"`) {
 		t.Fatalf("claim letter lost its origin: %s", got)
+	}
+}
+
+func TestUnassertedPeerLetterOmitsFromModeInBypassMode(t *testing.T) {
+	t.Setenv("FAKE_PERMISSION_MODE", "bypassPermissions")
+	r := start(t, func(s *Spec) {
+		s.Argv = append(s.Argv, "--permission-mode", "bypassPermissions")
+	})
+	r.waitFor("the handshake", func(s State) bool { return len(s.Init) > 0 && s.Mode == "bypassPermissions" })
+
+	panelEnv := "<cross-session-message from-name=\"observer ci\">\npanel note\n</cross-session-message>"
+	if reply := r.ask(Request{Op: OpLetter, Text: panelEnv}); !reply.OK {
+		t.Fatalf("panel OpLetter failed: %+v", reply)
+	}
+	r.eventually(`"fromMode":"bypass"`)
+
+	const sockID = "22222222-2222-4222-8222-222222222222"
+	peerEnv := "<cross-session-message from=\"uds:/tmp/s.sock\" from-name=\"lab\">\npeer note\n</cross-session-message>"
+	if reply := r.ask(Request{Op: OpLetter, UUID: sockID, Text: peerEnv, PeerFrom: "uds:/tmp/s.sock", Unasserted: true}); !reply.OK {
+		t.Fatalf("unasserted uds OpLetter failed: %+v", reply)
+	}
+	line := r.eventually(`"uuid":"` + sockID + `"`)
+	var frame struct {
+		Origin map[string]any `json:"origin"`
+	}
+	for _, raw := range strings.Split(line, "\n") {
+		if strings.Contains(raw, sockID) {
+			if err := json.Unmarshal([]byte(raw), &frame); err != nil {
+				t.Fatalf("decode logged frame: %v", err)
+			}
+		}
+	}
+	if frame.Origin["kind"] != "peer" || frame.Origin["from"] != "uds:/tmp/s.sock" {
+		t.Fatalf("unexpected peer origin: %#v", frame.Origin)
+	}
+	if _, hasMode := frame.Origin["fromMode"]; hasMode {
+		t.Fatalf("unasserted peer letter must omit fromMode, got %#v", frame.Origin)
+	}
+
+	const heldID = "33333333-3333-4333-8333-333333333333"
+	heldEnv := "<cross-session-message from=\"unknown\" from-name=\"codex\">\nhold-peer\n</cross-session-message>"
+	if reply := r.ask(Request{Op: OpLetter, UUID: heldID, Text: heldEnv, PeerFrom: "unknown", Unasserted: true}); !reply.OK {
+		t.Fatalf("held OpLetter failed: %+v", reply)
+	}
+	waitPendingCondition(t, r.spec.SessionID, "held peer letter stays pending", func(body string) bool {
+		return strings.Contains(body, heldID)
+	})
+	// Give reader a moment to process peer_message_hold(state=held) and assert it stays pending.
+	time.Sleep(100 * time.Millisecond)
+	raw, err := os.ReadFile(PendingPath(r.spec.SessionID))
+	if err != nil || !strings.Contains(string(raw), heldID) {
+		t.Fatalf("peer_message_hold(held) must keep item pending, got %q (%v)", raw, err)
+	}
+
+	const dismissID = "44444444-4444-4444-8444-444444444444"
+	dismissEnv := "<cross-session-message from=\"unknown\" from-name=\"codex\">\ndismiss-peer\n</cross-session-message>"
+	if reply := r.ask(Request{Op: OpLetter, UUID: dismissID, Text: dismissEnv, PeerFrom: "unknown", Unasserted: true}); !reply.OK {
+		t.Fatalf("dismiss OpLetter failed: %+v", reply)
+	}
+	waitPendingCondition(t, r.spec.SessionID, "dismissed peer letter drops from pending", func(body string) bool {
+		return !strings.Contains(body, dismissID)
+	})
+	raw, err = os.ReadFile(PendingPath(r.spec.SessionID))
+	if err != nil || !strings.Contains(string(raw), heldID) || strings.Contains(string(raw), dismissID) {
+		t.Fatalf("expected held item kept and dismissed item dropped, got %q (%v)", raw, err)
 	}
 }

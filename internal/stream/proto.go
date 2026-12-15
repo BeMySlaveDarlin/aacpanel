@@ -32,11 +32,14 @@ import (
 // Protocol is the version of the socket protocol. A holder outlives the
 // executor that started it, so an executor may be talking to an older one.
 // From LettersSince on a holder takes OpLetter; from ResetSince on it takes
-// OpReset and follows conversation id changes on /clear.
+// OpReset and follows conversation id changes on /clear; from PeerLettersSince
+// on OpLetter carries cross-session letters with an explicit sender address
+// and unasserted permission class, and undelivered input survives restarts.
 const (
-	Protocol     = 3
-	LettersSince = 2
-	ResetSince   = 3
+	Protocol         = 4
+	LettersSince     = 2
+	ResetSince       = 3
+	PeerLettersSince = 4
 )
 
 const dirName = "aacpanel-stream"
@@ -193,6 +196,9 @@ type Spec struct {
 	// Resumed says the session goes on with a conversation already on the
 	// disk, rather than starting one.
 	Resumed bool `json:"resumed,omitempty"`
+	// PendingFrom names the previous conversation id on a fresh restart so the
+	// new holder adopts undelivered messages and letters from that conversation.
+	PendingFrom string `json:"pendingFrom,omitempty"`
 	// Launched is what the launcher started the session with — the project,
 	// its launch parameters and its contour. The session is started again from
 	// it where the panel that knows the project is not there to ask.
@@ -244,6 +250,14 @@ type Request struct {
 	Subtype   string          `json:"subtype,omitempty"`
 	Fields    map[string]any  `json:"fields,omitempty"`
 	Force     bool            `json:"force,omitempty"`
+	// PeerFrom names the sender address for a cross-session OpLetter ("uds:..."
+	// or "unknown"); Unasserted omits fromMode from origin so claude applies
+	// its own crossSessionInbound check instead of trusting the recipient class.
+	PeerFrom   string `json:"peerFrom,omitempty"`
+	Unasserted bool   `json:"unasserted,omitempty"`
+	// DropPending tells OpClose to delete persisted undelivered input because
+	// the session is closing permanently rather than restarting or sleeping.
+	DropPending bool `json:"dropPending,omitempty"`
 }
 
 // Reply is what a holder answers.

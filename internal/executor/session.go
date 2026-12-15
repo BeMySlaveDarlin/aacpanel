@@ -60,6 +60,9 @@ type project struct {
 	// place so open-before-close keeps its name; see launcher.Spec.
 	ReplaceConversation string
 	ReplaceTmux         string
+	// PendingFrom passes the previous conversation id across a fresh stream
+	// restart or reboot revival so its holder adopts undelivered input.
+	PendingFrom string
 }
 
 // Open starts a session of a project, as New does, or goes on with a thread
@@ -161,6 +164,9 @@ func (e *Executor) sessionOpenTransfer(ctx context.Context, req action.Request) 
 		return "", "", nil, err
 	}
 
+	if req.Conversation != "" {
+		p.PendingFrom = req.Conversation
+	}
 	detail, rep, err := e.openClaude(ctx, p, owner, sessionintent.First)
 	if err != nil {
 		return detail, rep.Session, nil, err
