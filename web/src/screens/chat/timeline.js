@@ -12,8 +12,8 @@
 //           together for a stack of each share one that sums them; a badge
 //           opens its calls.
 //   desk  — a column with the time, what the work was, its calls by name and
-//           the files it touched; an entry that would run into the one above
-//           it stands under it instead.
+//           the files it touched; works too close together for an entry of
+//           each share one that sums them.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
@@ -33,8 +33,16 @@ export const BADGE_H = 26;
 export const BADGE_GAP = 4;
 export const STACK_GAP = 8;
 
-// The room between two entries of the desk column.
+// Heights of the rows inside a desk entry and the gaps between them, in rem
+// (scaled by the root font size, as feed.css is), plus the gap between two
+// entries in pixels. DeskColumn passes the rem constants to CSS so layout and
+// drawing read the same numbers at every desktop scale.
+export const ENTRY_LINE = 1.15;
+export const ENTRY_ROW_GAP = 0.12;
+export const ENTRY_FILES = 1.25;
+export const ENTRY_FILES_GAP = 0.15;
 export const ENTRY_GAP = 10;
+const BASE_REM = 15;
 
 function doneName(summary) {
     const quoted = /"(.+)"/.exec(summary || "");
@@ -293,7 +301,8 @@ function useGeometry(box, count, layoutKey) {
             tops.push(kid.offsetTop - zero);
             bottoms.push(kid.offsetTop - zero + kid.offsetHeight);
         }
-        setGeo((was) => (was && same(was.tops, tops) && same(was.bottoms, bottoms) ? was : { tops, bottoms }));
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || BASE_REM;
+        setGeo((was) => (was && was.rem === rem && same(was.tops, tops) && same(was.bottoms, bottoms) ? was : { tops, bottoms, rem }));
     };
     useLayoutEffect(measure, [count, layoutKey]);
     useEffect(() => {
@@ -394,14 +403,76 @@ export function railStacks(marks, geo) {
     });
 }
 
-// stack lays the entries of the desk column out top down: each at the height
-// of its row, or under the entry above when that one is still in the way.
-export function stack(ys, heights, gap = ENTRY_GAP) {
-    let floor = -Infinity;
-    return ys.map((y, n) => {
-        const at = Math.max(y, floor);
-        floor = at + (heights[n] || 0) + gap;
-        return at;
+function entryShape(sum) {
+    let lineCalls = 0;
+    let hasFiles = false;
+    for (const c of sum.calls) {
+        if (FILE_TOOLS.has(c.name)) {
+            if (c.arg) hasFiles = true;
+        } else {
+            lineCalls += 1;
+        }
+    }
+    return { lineCalls, hasFiles };
+}
+
+export function entryH(lineCalls, hasFiles, rem = BASE_REM) {
+    const lines = 1 + Math.min(3, lineCalls) + (lineCalls > 3 ? 1 : 0);
+    const items = lines + (hasFiles ? 1 : 0);
+    const hRem = lines * ENTRY_LINE
+        + (hasFiles ? ENTRY_FILES + ENTRY_FILES_GAP : 0)
+        + (items - 1) * ENTRY_ROW_GAP;
+    return Math.ceil(hRem * rem);
+}
+
+// deskGroups lays the works out on the desk column. A work stands at the
+// height of the row it led to, sized from its rows (head, up to three
+// non-file call lines, an overflow line and a single-line row of file chips).
+// A work whose row starts before the entry above ends, with ENTRY_GAP after
+// it, joins that entry instead of being shifted down. The entry above ends
+// where the lowest of its works would end standing alone, or where their sum
+// ends, whichever is further down; a chain of overlapping works becomes one
+// entry. It stands at the row of its first work, takes the first work's start
+// time and spans until the prose row after its last work. The joining reads
+// only the rows and the works, never a drawn entry, so a sum cannot undo
+// itself and the layout stays stable across frames.
+export function deskGroups(marks, geo, prose = []) {
+    const rem = (geo && geo.rem) || BASE_REM;
+    const groups = [];
+    for (const m of marks) {
+        const sum = sumOf(m.rows);
+        const { lineCalls, hasFiles } = entryShape(sum);
+        const y = anchorY(m, geo);
+        const alone = y + entryH(lineCalls, hasFiles, rem);
+        const g = groups[groups.length - 1];
+        if (g && y < Math.max(g.alone, g.y + entryH(g.lineCalls, g.hasFiles, rem)) + ENTRY_GAP) {
+            g.marks.push(m);
+            g.alone = Math.max(g.alone, alone);
+            g.lineCalls += lineCalls;
+            g.hasFiles = g.hasFiles || hasFiles;
+            continue;
+        }
+        groups.push({ y, alone, marks: [m], sum, lineCalls, hasFiles });
+    }
+    return groups.map((g) => {
+        const rows = g.marks.length === 1 ? g.marks[0].rows : g.marks.flatMap((m) => m.rows);
+        const sum = g.marks.length === 1 ? g.sum : sumOf(rows);
+        const first = (g.sum.calls[0] && g.sum.calls[0].at)
+            || (g.marks[0].rows[0] && g.marks[0].rows[0].at)
+            || (sum.calls[0] && sum.calls[0].at)
+            || "";
+        const last = g.marks[g.marks.length - 1];
+        const next = prose && prose[last.at];
+        return {
+            at: g.marks[0].at,
+            y: g.y,
+            h: entryH(g.lineCalls, g.hasFiles, rem),
+            rows,
+            sum,
+            first,
+            from: ms(first),
+            until: next ? ms(next.at) : NaN,
+        };
     });
 }
 
@@ -445,19 +516,7 @@ function RailStack({ g, onOpen }) {
     `;
 }
 
-function deskGroups(marks, geo, prose) {
-    return marks.map((m) => {
-        const sum = sumOf(m.rows);
-        const first = (sum.calls[0] && sum.calls[0].at) || (m.rows[0] && m.rows[0].at) || "";
-        const next = prose[m.at];
-        return {
-            y: anchorY(m, geo), rows: m.rows, sum, at: m.at,
-            first, from: ms(first), until: next ? ms(next.at) : NaN,
-        };
-    });
-}
-
-function DeskEntry({ g, y, onOpen, entryRef }) {
+function DeskEntry({ g, onOpen }) {
     const s = g.sum;
     // A file tool says itself by its file: those calls are the chips under
     // the lines, the rest are lines.
@@ -471,15 +530,15 @@ function DeskEntry({ g, y, onOpen, entryRef }) {
     const words = said(s) || "work";
     return html`
         <button type="button" class=${`tlentry ${toneOf(s)}${s.failed ? " failed" : ""}`}
-                ref=${entryRef} style=${`top:${Math.round(y)}px`} onClick=${() => onOpen(g)}
+                style=${`top:${Math.round(g.y)}px;height:${g.h}px`} onClick=${() => onOpen(g)}
                 aria-label=${`${words} — open the calls`}>
             <span class="tlhead">
                 <span class="tltime">${hhmm(g.first)}</span>
                 <span class="tlsum">${words}</span>
                 ${took && html`<span class="tldur">${took}</span>`}
             </span>
-            ${shown.map((c) => html`
-                <span class=${`tlcall k-${c.kind}${c.failed ? " failed" : ""}`} key=${`${c.pos}-${c.index}`}>
+            ${shown.map((c, i) => html`
+                <span class=${`tlcall k-${c.kind}${c.failed ? " failed" : ""}`} key=${`${c.pos}-${c.index}-${i}`}>
                     <span class="tlicon">${kindIcon(c.kind)}</span>
                     <span class="tlarg">${callLabel(c)}</span>
                 </span>
@@ -500,34 +559,18 @@ function DeskEntry({ g, y, onOpen, entryRef }) {
 // The checklist of the work stands first in the column and is held at its top
 // while the feed scrolls: the entries under it are the past of the checklist,
 // and the checklist is what the eye comes to the column for.
-function DeskColumn({ groups, checklist, onOpen }) {
-    const refs = useRef([]);
-    const [heights, setHeights] = useState([]);
-    // The heights of the entries are read when the entries change and when
-    // one of them changes its size — a font come in, the column narrowed.
-    // Reading them right after a render is a layout of the whole page, and
-    // the screen renders on every snapshot of the host, far more often than
-    // either happens. The observer is told once the page is laid out, so its
-    // reading costs no layout of its own.
-    const measure = () => {
-        const hs = groups.map((_, n) => (refs.current[n] ? refs.current[n].offsetHeight : 0));
-        setHeights((was) => (same(was, hs) ? was : hs));
-    };
-    useLayoutEffect(measure, [groups]);
-    useEffect(() => {
-        if (typeof ResizeObserver === "undefined") return undefined;
-        const eye = new ResizeObserver(measure);
-        for (const el of refs.current) if (el) eye.observe(el);
-        return () => eye.disconnect();
-    }, [groups]);
-    const ys = stack(groups.map((g) => g.y), heights);
+function DeskColumn({ groups, floor, checklist, onOpen }) {
+    const style = [
+        floor ? `min-height:${floor}px` : "",
+        `--entry-line:${ENTRY_LINE}rem`,
+        `--entry-row-gap:${ENTRY_ROW_GAP}rem`,
+        `--entry-files:${ENTRY_FILES}rem`,
+        `--entry-files-gap:${ENTRY_FILES_GAP}rem`,
+    ].filter(Boolean).join(";");
     return html`
-        <div class="tline" aria-label="timeline of the work">
+        <div class="tline" aria-label="timeline of the work" style=${style}>
             <${ChecklistBlock} checklist=${checklist} />
-            ${groups.map((g, n) => html`
-                <${DeskEntry} key=${g.at} g=${g} y=${ys[n]} onOpen=${onOpen}
-                              entryRef=${(el) => { refs.current[n] = el; }} />
-            `)}
+            ${groups.map((g) => html`<${DeskEntry} key=${g.at} g=${g} onOpen=${onOpen} />`)}
         </div>
     `;
 }
@@ -587,15 +630,15 @@ export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen, scope
         const shown = busy ? marks.filter((m) => !m.end) : marks;
         return wide ? deskGroups(shown, geo, prose) : railStacks(shown, geo);
     }, [marks, geo, wide, prose, busy]);
-    // A stack can reach past the last row: the strip is as tall as its
-    // lowest stack, so the feed scrolls to it.
-    const last = !wide && groups[groups.length - 1];
+    // A group can reach past the last row: the timeline column is as tall as
+    // its lowest group, so the feed scrolls to it.
+    const last = groups[groups.length - 1];
     const floor = last ? Math.ceil(last.y + last.h) : 0;
     // The jump to the previous message stands over the end of the strip. Only
     // a stack reaching into its band asks for room under the feed instead, so
     // a feed without work at its end keeps no gap above the composer.
     const end = geo && geo.bottoms.length ? geo.bottoms[geo.bottoms.length - 1] : 0;
-    const endBadge = Boolean(last) && floor > end - jumpBand(col.current);
+    const endBadge = !wide && Boolean(last) && floor > end - jumpBand(col.current);
     return html`
         <div class=${`feedgrid${wide ? " desk" : ""}${endBadge ? " endbadge" : ""}`}>
             <div class="feedcol" ref=${col}>
@@ -631,7 +674,7 @@ export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen, scope
                 ${(tail || []).map((t) => html`<div class=${`feedrow r-${t.role}`} key=${t.key}>${t.node}</div>`)}
             </div>
             ${wide
-                ? html`<${DeskColumn} groups=${groups} checklist=${checklist} onOpen=${onOpen} />`
+                ? html`<${DeskColumn} groups=${groups} floor=${floor} checklist=${checklist} onOpen=${onOpen} />`
                 : html`
                     <div class="rail" aria-label="timeline of the work" style=${`min-height:${floor}px`}>
                         ${groups.map((g) => html`<${RailStack} key=${g.at} g=${g} onOpen=${onOpen} />`)}
@@ -654,7 +697,15 @@ export function callsOf(g, feed, runCalls, turnCalls, badge) {
     const turn = g.rows.find((r) => r.role === "turn");
     const list = g.sum.runs.flatMap((run) => runCalls(feed, run))
         .sort((a, b) => (a.pos - b.pos) || ((a.index || 0) - (b.index || 0)));
-    if (!badge) return turn && !list.length ? { list: turnCalls(feed, turn.pos), turn } : { list };
+    if (!badge) {
+        if (!list.length && g.sum.turns.length) {
+            const turns = g.sum.turns;
+            const all = turns.flatMap((t) => turnCalls(feed, t.pos))
+                .sort((a, b) => (a.pos - b.pos) || ((a.index || 0) - (b.index || 0)));
+            return { list: all, turn: turnOf(turns) };
+        }
+        return { list };
+    }
     const own = list.filter((c) => c.kind === badge.kind);
     return { list: own.length ? own : list };
 }

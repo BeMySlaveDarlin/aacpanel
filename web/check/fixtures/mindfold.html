@@ -149,7 +149,6 @@ const readState = () => ({
     normalGap: gapBetween(row(8), row(9)),
     entries: Array.from(mount.querySelectorAll(".tlentry")).map((e) => ({
         sum: text(e.querySelector(".tlsum")),
-        top: Math.round(e.offsetTop),
     })),
     badges: Array.from(mount.querySelectorAll(".rail .railbadge")).map((b) => ({
         cls: b.className,
@@ -202,12 +201,15 @@ window.done = (async () => {
 
     // Verify tool calls between collapsed thoughts remain inspectable.
     if (wide) {
-        mount.querySelectorAll(".tlentry")[1].click();
+        mount.querySelector(".tlentry").click();
+        await until(() => sheet()?.querySelectorAll(".callnode").length === 2, "merged desktop calls sheet");
     } else {
         mount.querySelector(".railbadge.k-files").click();
+        await until(() => sheet()?.querySelectorAll(".callnode").length === 1, "files calls sheet");
     }
-    await until(() => sheet()?.querySelectorAll(".callnode").length === 1, "files calls sheet");
-    out.sheetCall = text(sheet().querySelector(".callnode .cnname")) + " " + text(sheet().querySelector(".callnode .cnarg"));
+    out.sheetCalls = Array.from(sheet().querySelectorAll(".callnode")).map(
+        (n) => `${text(n.querySelector(".cnname"))} ${text(n.querySelector(".cnarg"))}`.trim(),
+    );
     sheet().querySelector(".sheetclose").click();
     await until(() => !sheet(), "calls sheet close");
     await quiet();

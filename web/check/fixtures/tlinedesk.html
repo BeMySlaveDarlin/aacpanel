@@ -1,53 +1,212 @@
 <!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/dist/bundle.css">
-<div class="deskshell"><div class="dkbody"><aside class="dkleft"></aside><section class="dkcenter dkchat" id="root"></section></div></div>
+<style>
+html, body { height: 100%; margin: 0; }
+.deskshell { height: 100%; }
+.dkbody { height: 100%; }
+.dkcenter.dkchat { height: 100%; display: flex; flex-direction: column; overflow-y: auto; gap: 1rem; }
+.chatfeed.scene { flex: 1 0 auto; overflow: visible; }
+.chatfeed.only { flex: 1 1 auto; }
+</style>
+<div class="deskshell"><div class="dkbody"><aside class="dkleft"></aside><section class="dkcenter dkchat" id="root">
+    <div class="chatfeed scene" id="crowd"></div>
+    <div class="chatfeed scene" id="apart"></div>
+    <div class="chatfeed scene" id="folded"></div>
+</section></div></div>
+<div id="sheet" hidden></div>
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
 <script type="module">
-// Runs of work between short replies at a desk, each said by an entry of the
-// column of the timeline.
+// Three desktop timeline scenes: crowded runs between one-line replies merge into
+// one entry, runs separated by multi-paragraph replies stay separate, and a
+// collapsed chain of thoughts merges all its works into one entry beside the
+// head thought while clicking opens every call of all merged works.
 import { render } from "preact";
 import { html } from "/src/html.js";
 import { Row } from "/src/screens/chat/rows.js";
-import { rows, weld } from "/src/screens/chat/feed.js";
-import { FeedGrid } from "/src/screens/chat/timeline.js";
+import { rows, runCalls, turnCalls, weld } from "/src/screens/chat/feed.js";
+import { book, callsOf, deskGroups, FeedGrid, said } from "/src/screens/chat/timeline.js";
+import { Calls } from "/src/screens/chat/calls.js";
 
 const at = (s) => `2026-09-26T10:00:${String(s).padStart(2, "0")}Z`;
-const items = [{ role: "me", text: "go", pos: 1, at: at(0) }];
+const onlyScene = new URLSearchParams(location.search).get("scene");
+
+const crowdItems = [{ role: "me", text: "go", pos: 1, at: at(0) }];
 let pos = 2;
 for (let n = 0; n < 4; n++) {
-    items.push({ role: "tools", kind: "bash", run: pos, pos, at: at(n * 10 + 1), calls: [
+    crowdItems.push({ role: "tools", kind: "bash", run: pos, pos, at: at(n * 10 + 1), calls: [
         { name: "Bash", arg: `make step${n}`, pos, index: 0, at: at(n * 10 + 1) },
         { name: "Bash", arg: "git status --short", pos, index: 1, at: at(n * 10 + 2) },
         { name: "Bash", arg: "go vet ./...", pos, index: 2, at: at(n * 10 + 3) },
         { name: "Bash", arg: "ls", pos, index: 3, at: at(n * 10 + 3) },
     ] });
-    items.push({ role: "tools", kind: "files", run: pos, pos: pos + 1, at: at(n * 10 + 4), calls: [
+    crowdItems.push({ role: "tools", kind: "files", run: pos, pos: pos + 1, at: at(n * 10 + 4), calls: [
         { name: "Edit", arg: "/srv/proj/web/src/md.js", pos: pos + 1, index: 0, at: at(n * 10 + 4) },
         { name: "Read", arg: "/srv/proj/web/src/hl.js", pos: pos + 1, index: 1, at: at(n * 10 + 5) },
     ] });
-    items.push({ role: "ai", text: `Step ${n} is done.`, pos: pos + 2, at: at(n * 10 + 9) });
+    crowdItems.push({ role: "ai", text: `Step ${n} is done.`, pos: pos + 2, at: at(n * 10 + 9) });
     pos += 3;
 }
-render(html`<div class="chatfeed"><${FeedGrid} rows=${rows(weld(items))} wide=${true} onOpen=${() => {}}
-    row=${(item) => html`<${Row} item=${item} session="lab" id="1" />`} /></div>`,
-    document.getElementById("root"));
+
+const longReply = [
+    "Step 0 is done and the build output is clean.",
+    "Second paragraph explaining the layout constraints and why separate entries keep room between works when replies hold enough prose.",
+    "Third paragraph listing the checks and verifying that the entry above ends well before the next run starts.",
+    "Fourth paragraph with additional context about desktop column sizing and scale independence.",
+    "Fifth paragraph completing the detailed explanation before the next search.",
+].join("\n\n");
+
+const apartItems = [
+    { role: "me", text: "run checks and look up hooks", pos: 1, at: at(0) },
+    { role: "tools", kind: "bash", run: 2, pos: 2, at: at(1), calls: [
+        { name: "Bash", arg: "make step0", pos: 2, index: 0, at: at(1) },
+        { name: "Bash", arg: "git status --short", pos: 2, index: 1, at: at(2) },
+        { name: "Bash", arg: "go vet ./...", pos: 2, index: 2, at: at(3) },
+        { name: "Bash", arg: "ls", pos: 2, index: 3, at: at(3) },
+    ] },
+    { role: "tools", kind: "files", run: 2, pos: 3, at: at(4), calls: [
+        { name: "Edit", arg: "/srv/proj/web/src/md.js", pos: 3, index: 0, at: at(4) },
+        { name: "Read", arg: "/srv/proj/web/src/hl.js", pos: 3, index: 1, at: at(5) },
+    ] },
+    { role: "ai", text: longReply, pos: 4, at: at(9) },
+    { role: "tools", kind: "web", run: 5, pos: 5, at: at(10), calls: [
+        { name: "WebSearch", arg: "preact hooks", pos: 5, index: 0, at: at(10) },
+        { name: "WebSearch", arg: "css flex nowrap", pos: 5, index: 1, at: at(11) },
+    ] },
+    { role: "ai", text: "Web search is done.", pos: 6, at: at(15) },
+];
+
+const foldedItems = [
+    { role: "me", text: "Inspect the layout and update the timeline.", pos: 1, at: at(0) },
+    { role: "mind", text: "Checking the timeline layout module.", pos: 2, at: at(1) },
+    { role: "tools", kind: "bash", run: 3, pos: 3, at: at(2), calls: [
+        { name: "Bash", arg: "make front", pos: 3, index: 0, at: at(2) },
+    ] },
+    { role: "tools", kind: "files", run: 3, pos: 4, at: at(3), calls: [
+        { name: "Read", arg: "/srv/proj/web/src/timeline.js", pos: 4, index: 0, at: at(3) },
+    ] },
+    { role: "mind", text: "Looking at deskGroups and entry heights.", pos: 5, at: at(4) },
+    { role: "tools", kind: "web", run: 6, pos: 6, at: at(5), calls: [
+        { name: "WebSearch", arg: "preact layout effect", pos: 6, index: 0, at: at(5) },
+    ] },
+    { role: "mind", text: "Checking CSS rules in feed.css.", pos: 7, at: at(6) },
+    { role: "tools", kind: "files", run: 8, pos: 8, at: at(7), calls: [
+        { name: "Edit", arg: "/srv/proj/web/src/feed.css", pos: 8, index: 0, at: at(7) },
+        { name: "Read", arg: "/srv/proj/web/src/tokens.css", pos: 8, index: 1, at: at(8) },
+    ] },
+    { role: "mind", text: "Comparing mobile strip merging with desktop.", pos: 9, at: at(9) },
+    { role: "tools", kind: "bash", run: 10, pos: 10, at: at(10), calls: [
+        { name: "Bash", arg: "git diff --stat", pos: 10, index: 0, at: at(10) },
+    ] },
+    { role: "tools", kind: "web", run: 10, pos: 11, at: at(11), calls: [
+        { name: "WebFetch", arg: "https://example.com/spec", pos: 11, index: 0, at: at(11) },
+    ] },
+    { role: "mind", text: "Verifying calls sheet aggregation.", pos: 12, at: at(12) },
+    { role: "tools", kind: "bash", run: 13, pos: 13, at: at(13), calls: [
+        { name: "Bash", arg: "go vet ./...", pos: 13, index: 0, at: at(13) },
+    ] },
+    { role: "tools", kind: "files", run: 13, pos: 14, at: at(14), calls: [
+        { name: "Edit", arg: "/srv/proj/web/src/timeline.js", pos: 14, index: 0, at: at(14) },
+    ] },
+    { role: "mind", text: "Checking file chips row wrapping.", pos: 15, at: at(15) },
+    { role: "tools", kind: "web", run: 16, pos: 16, at: at(16), calls: [
+        { name: "WebSearch", arg: "css flex nowrap", pos: 16, index: 0, at: at(16) },
+    ] },
+    { role: "tools", kind: "files", run: 16, pos: 17, at: at(17), calls: [
+        { name: "Read", arg: "/srv/proj/web/src/labels.js", pos: 17, index: 0, at: at(17) },
+    ] },
+    { role: "mind", text: "Checking test expectations.", pos: 18, at: at(18) },
+    { role: "tools", kind: "bash", run: 19, pos: 19, at: at(19), calls: [
+        { name: "Bash", arg: "make test-web", pos: 19, index: 0, at: at(19) },
+        { name: "Bash", arg: "git status --short", pos: 19, index: 1, at: at(20) },
+    ] },
+    { role: "tools", kind: "files", run: 19, pos: 20, at: at(21), calls: [
+        { name: "Read", arg: "/srv/proj/web/src/calls.js", pos: 20, index: 0, at: at(21) },
+    ] },
+    { role: "mind", text: "Ready to summarize.", pos: 21, at: at(22) },
+];
+
+const scenes = {
+    crowd: weld(crowdItems),
+    apart: weld(apartItems),
+    folded: weld(foldedItems),
+};
+const opened = {};
+
+for (const [id, feed] of Object.entries(scenes)) {
+    const el = document.getElementById(id);
+    if (onlyScene && onlyScene !== id) {
+        el.hidden = true;
+        continue;
+    }
+    if (onlyScene === id) {
+        el.classList.remove("scene");
+        el.classList.add("only");
+    }
+    render(html`<${FeedGrid} rows=${rows(feed)} wide=${true}
+        onOpen=${(g, badge) => { opened[id] = callsOf(g, feed, runCalls, turnCalls, badge); }}
+        row=${(item) => html`<${Row} item=${item} session="lab" id="1" />`} />`, el);
+}
 
 const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
-(async () => {
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+
+function readScene(id) {
+    const box = document.getElementById(id);
+    const col = box.querySelector(".feedcol");
+    const zero = col.offsetTop;
+    const tops = [];
+    const bottoms = [];
+    for (const kid of col.children) {
+        tops.push(kid.offsetTop - zero);
+        bottoms.push(kid.offsetTop - zero + kid.offsetHeight);
+    }
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 15;
+    const { prose, marks } = book(rows(scenes[id]));
+    const expected = deskGroups(marks, { tops, bottoms, rem }, prose).map((g) => said(g.sum) || "work");
+    const entries = Array.from(box.querySelectorAll(".tlentry")).map((e) => ({
+        time: text(e.querySelector(".tltime")),
+        sum: text(e.querySelector(".tlsum")),
+        took: text(e.querySelector(".tldur")),
+        calls: Array.from(e.querySelectorAll(".tlarg")).map(text),
+        more: text(e.querySelector(".tlmore")),
+        files: Array.from(e.querySelectorAll(".tlfile")).map((f) => f.textContent + (f.classList.contains("wrote") ? "*" : "")),
+    }));
+    const btns = Array.from(box.querySelectorAll(".mmindmore")).map(text);
+    return { expected, entries, mindButtons: btns };
+}
+
+function openEntry(id) {
+    const entry = document.querySelector(`#${id} .tlentry`);
+    if (!entry) return [];
+    entry.click();
+    const got = opened[id];
+    const sheet = document.getElementById("sheet");
+    render(html`<${Calls} session="lab" id="1" calls=${got.list} turn=${got.turn} onFile=${() => {}} />`, sheet);
+    return Array.from(sheet.querySelectorAll(".callnode")).map((n) =>
+        `${text(n.querySelector(".cnname"))} ${text(n.querySelector(".cnarg"))}`.trim());
+}
+
+window.done = (async () => {
+    await document.fonts.ready;
+    const targets = onlyScene ? [onlyScene] : ["crowd", "apart", "folded"];
     const end = performance.now() + 3000;
-    const ready = () => document.querySelectorAll(".tlentry").length === 4;
-    while (!ready() && performance.now() < end) await frame();
-    const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
-    window.done = {
-        entries: Array.from(document.querySelectorAll(".tlentry")).map((e) => ({
-            time: text(e.querySelector(".tltime")),
-            sum: text(e.querySelector(".tlsum")),
-            took: text(e.querySelector(".tldur")),
-            calls: Array.from(e.querySelectorAll(".tlarg")).map(text),
-            more: text(e.querySelector(".tlmore")),
-            files: Array.from(e.querySelectorAll(".tlfile")).map((f) => f.textContent + (f.classList.contains("wrote") ? "*" : "")),
-        })),
+    let was = "";
+    let still = 0;
+    const ready = () => targets.every((id) => document.querySelectorAll(`#${id} .tlentry`).length > 0);
+    while ((!ready() || still < 10) && performance.now() < end) {
+        await frame();
+        const now = JSON.stringify(targets.map(readScene));
+        still = ready() && now === was ? still + 1 : 0;
+        was = now;
+    }
+    if (onlyScene) return { [onlyScene]: readScene(onlyScene) };
+    return {
+        crowd: readScene("crowd"),
+        apart: readScene("apart"),
+        folded: readScene("folded"),
+        crowdCalls: openEntry("crowd"),
+        foldedCalls: openEntry("folded"),
     };
 })();
 </script>
