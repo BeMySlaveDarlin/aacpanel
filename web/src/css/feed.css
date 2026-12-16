@@ -318,9 +318,11 @@
 .mtools.mtfail .mtnum { color: var(--crit); }
 .mthink .mtnum { color: var(--ink-dim); font-weight: 600; }
 
-/* A thought is set as an answer is: the same face, size and ink. What marks
-   it is a hairline on its left and the word over the first of a run of
-   thoughts; a run of them has one line, unbroken (see .feedrow.r-mind). */
+/* A thought is set as an answer is, in the same face and size, a fifth
+   dimmer: it is read past on the way to the answer. What marks it is a
+   hairline on its left and the word over the first of a run of thoughts; a
+   run of them has one line, unbroken (see .feedrow.r-mind). */
+.msg.mmind > :not(.mmtag, .hint) { opacity: .8; }
 .mmtag {
     margin: 0 0 var(--s1);
     font-family: var(--mono);

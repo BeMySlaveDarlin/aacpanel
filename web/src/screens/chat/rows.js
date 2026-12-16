@@ -69,9 +69,9 @@ export function Row({ item, session, id, onFile, onBrief, briefs, onCommand, onS
     if (item.role === "notice") {
         return html`<${Line} item=${item} />`;
     }
-    // A thought is set as an answer is: the same face, size and ink. What
-    // marks it is a hairline on its left, and the word over the first thought
-    // of a run of them.
+    // A thought is set as an answer is, in the same face and size, a fifth
+    // dimmer. What marks it is a hairline on its left, and the word over the
+    // first thought of a run of them.
     if (item.role === "mind") {
         return html`
             <div class="msg ai mmind">
