@@ -502,7 +502,7 @@ code.path {
     padding-top: var(--s3);
 }
 /* Collapsed thoughts in a chain keep their zero-height row in the column so
-   timeline marks anchored to them keep their indices and stack beside the
+   timeline marks anchored to them keep their indices and merge beside the
    visible first block without adding vertical gaps. */
 .feedrow.r-mind + .feedrow.r-mind.mindfold {
     height: 0;
@@ -605,7 +605,7 @@ code.path {
     right: 0;
     display: flex;
     flex-direction: column;
-    gap: .12rem;
+    gap: var(--entry-row-gap, .12rem);
     padding: 0 0 0 .9rem;
     border: 0;
     background: none;
@@ -631,25 +631,29 @@ code.path {
 .tlentry:is(.k-web, .k-browser)::before { background: var(--warn); }
 .tlentry.failed::before { background: var(--crit); }
 .tlhead {
+    flex: 0 0 var(--entry-line, 1.15rem);
+    height: var(--entry-line, 1.15rem);
     display: flex;
     align-items: baseline;
     gap: .5rem;
     min-width: 0;
     font-size: var(--t-xs);
-    line-height: 1.5;
+    line-height: var(--entry-line, 1.15rem);
     white-space: nowrap;
 }
 .tltime { flex: none; font-family: var(--mono); color: var(--ink-faint); }
 .tlsum { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
 .tldur { flex: none; font-family: var(--mono); color: var(--ink-faint); }
 .tlcall {
+    flex: 0 0 var(--entry-line, 1.15rem);
+    height: var(--entry-line, 1.15rem);
     display: flex;
     align-items: center;
     gap: .4rem;
     min-width: 0;
     font-family: var(--mono);
     font-size: var(--t-xs);
-    line-height: 1.5;
+    line-height: var(--entry-line, 1.15rem);
     color: var(--ink-dim);
     white-space: nowrap;
 }
@@ -657,8 +661,30 @@ code.path {
 .tlicon { flex: none; display: flex; width: .8rem; height: .8rem; }
 .tlicon svg { width: 100%; height: 100%; }
 .tlarg { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.tlmore { padding-left: 1.2rem; font-size: var(--t-xs); line-height: 1.5; color: var(--ink-faint); }
-.tlfiles { display: flex; gap: .3rem; min-width: 0; overflow: hidden; margin-top: .15rem; }
+.tlmore {
+    flex: 0 0 var(--entry-line, 1.15rem);
+    height: var(--entry-line, 1.15rem);
+    padding-left: 1.2rem;
+    font-size: var(--t-xs);
+    line-height: var(--entry-line, 1.15rem);
+    color: var(--ink-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* Single non-wrapping row so the entry height is determined by its content
+   without reading the DOM. */
+.tlfiles {
+    flex: 0 0 var(--entry-files, 1.25rem);
+    height: var(--entry-files, 1.25rem);
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: .3rem;
+    min-width: 0;
+    overflow: hidden;
+    margin-top: var(--entry-files-gap, .15rem);
+}
 .tlfile {
     flex: none;
     padding: .05rem .35rem;

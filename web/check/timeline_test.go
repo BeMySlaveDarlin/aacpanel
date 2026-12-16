@@ -2,6 +2,7 @@ package check
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -306,15 +307,234 @@ func TestWorksCloseTogetherAreSummedIntoOneStackOnTheStrip(t *testing.T) {
 	}
 }
 
-// An entry of the desk column stands at the height of its row, or under the
-// entry above it with the gap between them when that one is still in the way.
-func TestAnEntryOfTheDeskColumnStandsUnderTheOneInItsWay(t *testing.T) {
-	got := runModuleJS(t, "src/screens/chat/timeline.js", "stack", [][]any{
-		{[]int{0, 10, 100, 104}, []int{50, 20, 10, 10}},
+// Works too close together on the desk column join into one entry rather than
+// drifting below their rows: a collapsed thinking chain merges all seven of its
+// works onto the first row's entry with summed counts, a chain of works whose
+// standalone bottoms push past the sum still keeps merging, well-spaced works
+// keep separate entries, and repeated runs produce identical groups.
+func TestWorksCloseTogetherAreSummedIntoOneEntryOnTheDeskColumn(t *testing.T) {
+	at := func(sec int) string {
+		return fmt.Sprintf("2026-09-26T10:00:%02dZ", sec)
+	}
+	call := func(name, arg string, pos, index, sec int) map[string]any {
+		return map[string]any{"name": name, "arg": arg, "pos": pos, "index": index, "at": at(sec)}
+	}
+	runWith := func(id, sec int, groups ...map[string]any) map[string]any {
+		g := make([]any, 0, len(groups))
+		for _, item := range groups {
+			g = append(g, item)
+		}
+		return map[string]any{"role": "toolrow", "run": id, "pos": id, "at": at(sec), "groups": g}
+	}
+	kindGroup := func(kind string, calls ...map[string]any) map[string]any {
+		c := make([]any, 0, len(calls))
+		for _, item := range calls {
+			c = append(c, item)
+		}
+		return map[string]any{"kind": kind, "calls": c}
+	}
+	thinkRun := func(id, sec int) map[string]any {
+		return map[string]any{
+			"role": "toolrow", "run": id, "pos": id, "at": at(sec),
+			"think": map[string]any{"count": 1}, "groups": []any{},
+		}
+	}
+	mark := func(atRow int, rows ...any) map[string]any {
+		return map[string]any{"at": atRow, "rows": rows}
+	}
+	geoOf := func(tops []int) map[string]any {
+		bottoms := make([]int, len(tops))
+		for i, y := range tops {
+			bottoms[i] = y + 20
+		}
+		return map[string]any{"tops": tops, "bottoms": bottoms, "rem": 15}
+	}
+	proseOf := func(secs ...int) []any {
+		out := make([]any, 0, len(secs))
+		for i, s := range secs {
+			out = append(out, map[string]any{"pos": i + 1, "at": at(s)})
+		}
+		return out
+	}
+
+	// 1. Seven works anchored to collapsed thinking rows at the same height:
+	// merged into one entry at the first work's row, summing all kinds and
+	// spanning from the first work until the prose after the last.
+	chainMarks := []any{
+		mark(2, runWith(2, 2, kindGroup("bash", call("Bash", "make front", 2, 0, 2)))),
+		mark(3, runWith(3, 5, kindGroup("web", call("WebSearch", "layout", 3, 0, 5)))),
+		mark(4, runWith(4, 9,
+			kindGroup("bash", call("Bash", "git status", 4, 0, 9)),
+			kindGroup("files", call("Read", "/srv/proj/a.js", 4, 1, 10)))),
+		mark(5, runWith(5, 13, kindGroup("web", call("WebFetch", "https://example.com", 5, 0, 13)))),
+		mark(6, runWith(6, 17, kindGroup("bash",
+			call("Bash", "go vet ./...", 6, 0, 17),
+			call("Bash", "gofmt -l .", 6, 1, 18)))),
+		mark(7, runWith(7, 21,
+			kindGroup("web", call("WebSearch", "flex", 7, 0, 21)),
+			kindGroup("files", call("Edit", "/srv/proj/b.js", 7, 1, 22)))),
+		mark(8, runWith(8, 25, kindGroup("bash", call("Bash", "make check", 8, 0, 25)))),
+	}
+	chainGeo := geoOf([]int{0, 50, 50, 50, 50, 50, 50, 50, 50})
+	chainProse := proseOf(0, 1, 4, 8, 12, 16, 20, 24, 30)
+
+	// 2. Three works with enough room beside their rows stay separate.
+	apartMarks := []any{
+		mark(0, runWith(1, 1,
+			kindGroup("bash", call("Bash", "make step0", 1, 0, 1)),
+			kindGroup("files", call("Read", "/srv/proj/x.js", 1, 1, 2)))),
+		mark(1, runWith(2, 10, kindGroup("web", call("WebSearch", "css", 2, 0, 10)))),
+		mark(2, runWith(3, 20, kindGroup("bash", call("Bash", "make test", 3, 0, 20)))),
+	}
+	apartGeo := geoOf([]int{0, 220, 440})
+	apartProse := proseOf(5, 15, 25)
+
+	// 3. Overlapping chain where an already merged work reaches lower alone
+	// than the combined entry's own sum height: both the file-only triple
+	// and the short-tall-short triple must keep merging into one entry.
+	overlapMarks := []any{
+		mark(0, runWith(10, 1, kindGroup("files", call("Read", "/srv/proj/f1.js", 10, 0, 1)))),
+		mark(1, runWith(11, 2, kindGroup("files", call("Read", "/srv/proj/f2.js", 11, 0, 2)))),
+		mark(2, runWith(12, 3, kindGroup("files", call("Read", "/srv/proj/f3.js", 12, 0, 3)))),
+		mark(3, runWith(13, 10, kindGroup("bash", call("Bash", "short 1", 13, 0, 10)))),
+		mark(4, runWith(14, 12,
+			kindGroup("bash",
+				call("Bash", "tall a", 14, 0, 12),
+				call("Bash", "tall b", 14, 1, 13),
+				call("Bash", "tall c", 14, 2, 14),
+				call("Bash", "tall d", 14, 3, 15)),
+			kindGroup("files", call("Edit", "/srv/proj/tall.js", 14, 4, 16)))),
+		mark(5, runWith(15, 18, kindGroup("bash", call("Bash", "short 2", 15, 0, 18)))),
+	}
+	overlapGeo := geoOf([]int{0, 30, 65, 300, 340, 435})
+	overlapProse := proseOf(4, 5, 6, 17, 18, 22)
+
+	// 4. Combined sum taller than every member's individual bottom catches the
+	// next work before room opens for a fresh entry after the chain.
+	sumTallMarks := []any{
+		mark(0, runWith(20, 1, kindGroup("bash", call("Bash", "c1", 20, 0, 1)))),
+		mark(1, runWith(21, 2, kindGroup("bash", call("Bash", "c2", 21, 0, 2)))),
+		mark(2, runWith(22, 3, kindGroup("bash", call("Bash", "c3", 22, 0, 3)))),
+		mark(3, runWith(23, 4,
+			kindGroup("bash", call("Bash", "c4", 23, 0, 4)),
+			kindGroup("files", call("Read", "/srv/proj/s.js", 23, 1, 5)))),
+		mark(4, runWith(24, 6, kindGroup("bash", call("Bash", "c5", 24, 0, 6)))),
+		mark(5, runWith(25, 10, kindGroup("bash", call("Bash", "c6", 25, 0, 10)))),
+	}
+	sumTallGeo := geoOf([]int{500, 510, 520, 530, 610, 700})
+	sumTallProse := proseOf(2, 3, 4, 6, 8, 12)
+
+	// 5. A call-less first work (silent thinking) merged with a later command
+	// keeps the first work's timestamp as the group's start time.
+	thinkFirstMarks := []any{
+		mark(0, thinkRun(30, 1)),
+		mark(1, runWith(31, 15, kindGroup("bash", call("Bash", "make", 31, 0, 15)))),
+	}
+	thinkFirstGeo := geoOf([]int{0, 10})
+	thinkFirstProse := proseOf(5, 25)
+
+	got := runModuleJS(t, "src/screens/chat/timeline.js", "deskGroups", [][]any{
+		{chainMarks, chainGeo, chainProse},
+		{chainMarks, chainGeo, chainProse},
+		{apartMarks, apartGeo, apartProse},
+		{overlapMarks, overlapGeo, overlapProse},
+		{sumTallMarks, sumTallGeo, sumTallProse},
+		{thinkFirstMarks, thinkFirstGeo, thinkFirstProse},
 	})
-	raw, _ := json.Marshal(got[0])
-	if string(raw) != "[0,60,100,120]" {
-		t.Errorf("entries at 0, 10, 100 and 104px, 50, 20, 10 and 10px tall, stand at %s, want [0,60,100,120]", raw)
+
+	type deskGroup struct {
+		At    int     `json:"at"`
+		First string  `json:"first"`
+		From  float64 `json:"from"`
+		Until float64 `json:"until"`
+		Sum   struct {
+			Runs  []int `json:"runs"`
+			Calls []struct {
+				Name string `json:"name"`
+				Arg  string `json:"arg"`
+			} `json:"calls"`
+		} `json:"sum"`
+	}
+	decode := func(v any) []deskGroup {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []deskGroup
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	saidOf := func(v any) []string {
+		t.Helper()
+		raw, _ := json.Marshal(v)
+		var arr []struct {
+			Sum any `json:"sum"`
+		}
+		if err := json.Unmarshal(raw, &arr); err != nil {
+			t.Fatal(err)
+		}
+		calls := make([][]any, len(arr))
+		for i, g := range arr {
+			calls[i] = []any{g.Sum}
+		}
+		res := runModuleJS(t, "src/screens/chat/timeline.js", "said", calls)
+		words := make([]string, len(res))
+		for i, w := range res {
+			words[i], _ = w.(string)
+		}
+		return words
+	}
+
+	// Purity: identical inputs produce identical serialized output.
+	r1, _ := json.Marshal(got[0])
+	r2, _ := json.Marshal(got[1])
+	if string(r1) != string(r2) {
+		t.Fatalf("deskGroups is not deterministic across identical runs:\n  %s\nvs\n  %s", r1, r2)
+	}
+
+	chain := decode(got[0])
+	chainSaid := saidOf(got[0])
+	if len(chain) != 1 || chain[0].At != 2 || chainSaid[0] != "5 commands · 3 web · 2 files" {
+		t.Fatalf("7 crowded works merged as %+v (%v), want 1 entry at 2 saying 5 commands · 3 web · 2 files", chain, chainSaid)
+	}
+	if chain[0].First != at(2) || int(chain[0].Until-chain[0].From) != 28000 {
+		t.Errorf("merged chain span = first %q dur %.0fms, want %q and 28000ms",
+			chain[0].First, chain[0].Until-chain[0].From, at(2))
+	}
+	if wantRuns := "[2 3 4 5 6 7 8]"; fmt.Sprint(chain[0].Sum.Runs) != wantRuns || len(chain[0].Sum.Calls) != 10 {
+		t.Errorf("merged chain runs=%v calls=%d, want %s and 10 calls", chain[0].Sum.Runs, len(chain[0].Sum.Calls), wantRuns)
+	}
+
+	apart := decode(got[2])
+	apartSaid := saidOf(got[2])
+	if len(apart) != 3 || apart[0].At != 0 || apart[1].At != 1 || apart[2].At != 2 {
+		t.Fatalf("well-spaced works produced %+v, want 3 entries at [0 1 2]", apart)
+	}
+	if strings.Join(apartSaid, " | ") != "1 command · 1 file | 1 web | 1 command" {
+		t.Errorf("well-spaced entries say %v, want 3 separate summaries", apartSaid)
+	}
+
+	overlap := decode(got[3])
+	overlapSaid := saidOf(got[3])
+	if len(overlap) != 2 || overlap[0].At != 0 || overlap[1].At != 3 ||
+		strings.Join(overlapSaid, " | ") != "3 files | 6 commands · 1 file" {
+		t.Fatalf("overlapping chains produced %+v (%v), want 2 merged entries [3 files | 6 commands · 1 file]",
+			overlap, overlapSaid)
+	}
+
+	sumTall := decode(got[4])
+	sumTallSaid := saidOf(got[4])
+	if len(sumTall) != 2 || sumTall[0].At != 0 || sumTall[1].At != 5 ||
+		strings.Join(sumTallSaid, " | ") != "5 commands · 1 file | 1 command" {
+		t.Fatalf("sum-taller chain produced %+v (%v), want [5 commands · 1 file | 1 command]", sumTall, sumTallSaid)
+	}
+
+	thinkFirst := decode(got[5])
+	if len(thinkFirst) != 1 || thinkFirst[0].First != at(1) || int(thinkFirst[0].Until-thinkFirst[0].From) != 24000 {
+		t.Fatalf("call-less first work span = %+v, want first=%q dur=24000ms", thinkFirst, at(1))
 	}
 }
 

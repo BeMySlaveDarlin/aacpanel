@@ -30,7 +30,6 @@ type mindFoldState struct {
 	NormalGap   int             `json:"normalGap"`
 	Entries     []struct {
 		Sum string `json:"sum"`
-		Top int    `json:"top"`
 	} `json:"entries"`
 	Badges []struct {
 		Cls string `json:"cls"`
@@ -41,7 +40,7 @@ type mindFoldState struct {
 type mindFoldOut struct {
 	Wide            bool          `json:"wide"`
 	Initial         mindFoldState `json:"initial"`
-	SheetCall       string        `json:"sheetCall"`
+	SheetCalls      []string      `json:"sheetCalls"`
 	ExpandedOne     mindFoldState `json:"expandedOne"`
 	AfterLive       mindFoldState `json:"afterLive"`
 	ExpandedTwo     mindFoldState `json:"expandedTwo"`
@@ -115,17 +114,20 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 
 			// Tool runs between collapsed thoughts stay intact on the timeline.
 			if got.Wide {
-				if len(init.Entries) != 2 || init.Entries[0].Sum != "1 command" || init.Entries[1].Sum != "1 file" {
-					t.Errorf("desktop timeline entries = %+v, want [1 command, 1 file]", init.Entries)
+				if len(init.Entries) != 1 || init.Entries[0].Sum != "1 command · 1 file" {
+					t.Errorf("desktop timeline entries = %+v, want [1 command · 1 file]", init.Entries)
+				}
+				if want := []string{"Bash make front", "Read timeline.js"}; !slices.Equal(got.SheetCalls, want) {
+					t.Errorf("calls sheet from merged collapsed entry = %v, want %v", got.SheetCalls, want)
 				}
 			} else {
 				if len(init.Badges) != 2 || !strings.Contains(init.Badges[0].Cls, "k-bash") || init.Badges[0].Num != "1" ||
 					!strings.Contains(init.Badges[1].Cls, "k-files") || init.Badges[1].Num != "1" {
 					t.Errorf("phone timeline badges = %+v, want [k-bash:1, k-files:1]", init.Badges)
 				}
-			}
-			if got.SheetCall != "Read timeline.js" {
-				t.Errorf("calls sheet from collapsed mark = %q, want Read timeline.js", got.SheetCall)
+				if want := []string{"Read timeline.js"}; !slices.Equal(got.SheetCalls, want) {
+					t.Errorf("calls sheet from collapsed mark = %v, want %v", got.SheetCalls, want)
+				}
 			}
 
 			// 2. Expanding chain 1 reveals all 3 blocks and moves Show less to the last block (pos 6).
@@ -151,9 +153,8 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 			if len(exp1.Folded) != 1 || exp1.Folded[0].Pos != 11 {
 				t.Errorf("folded after expand chain 1 = %+v, want only pos 11", exp1.Folded)
 			}
-			if got.Wide && len(exp1.Entries) == 2 && exp1.Entries[1].Top <= init.Entries[1].Top {
-				t.Errorf("desktop second timeline entry did not move down on expand: before=%d after=%d",
-					init.Entries[1].Top, exp1.Entries[1].Top)
+			if got.Wide && (len(exp1.Entries) != 2 || exp1.Entries[0].Sum != "1 command" || exp1.Entries[1].Sum != "1 file") {
+				t.Errorf("desktop entries after expand = %+v, want [1 command, 1 file]", exp1.Entries)
 			}
 
 			// 3. Live SSE thought appended to chain 2 folds into chain 2 and increments its paragraph counter.
@@ -212,6 +213,9 @@ func TestMindChainCollapsesAfterFirstBlock(t *testing.T) {
 			if len(col1.Folded) != 2 || col1.Folded[0].Pos != 4 || col1.Folded[1].Pos != 6 ||
 				col1.Folded[0].Height != 0 || col1.Folded[1].Height != 0 {
 				t.Errorf("folded after collapse chain 1 = %+v, want zero-height pos [4 6]", col1.Folded)
+			}
+			if got.Wide && (len(col1.Entries) != 1 || col1.Entries[0].Sum != "1 command · 1 file") {
+				t.Errorf("desktop entries after collapsing chain 1 = %+v, want [1 command · 1 file]", col1.Entries)
 			}
 
 			// 5. Search keeps working when chains are collapsed and never crashes on mind hits.
