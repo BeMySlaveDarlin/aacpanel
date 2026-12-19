@@ -25,7 +25,7 @@ import { useTermAvailable } from "../screens/chat/term.js";
 import { StackColumn, ContainersCenter } from "./containers.js";
 import { MachineCats, MachineCenter } from "./machine.js";
 import { routeChip } from "../ui/route.js";
-import { useToastHide } from "../ui/toasts.js";
+import { useToast, useToastHide } from "../ui/toasts.js";
 import { Home } from "./home.js";
 import { accountsOn, contourAccounts } from "../accounts.js";
 import { JOURNAL, PANELS, RightPanel } from "./panels.js";
@@ -245,9 +245,13 @@ export function DesktopShell({
     const [panel, setPanel] = useState(null);
 
     // The note about an action belongs to the section and the conversation it was taken in.
+    const showToast = useToast();
     const hideToast = useToastHide();
     useEffect(() => { hideToast(); }, [section, chat, hideToast]);
-    useEffect(() => { hideToast(); }, [pluginRoute, hideToast]);
+    useEffect(() => {
+        if (pluginRoute && pluginRoute.toast) showToast(pluginRoute.toast);
+        else hideToast();
+    }, [pluginRoute, showToast, hideToast]);
     // The open conversation follows its session: to a new name when it is
     // renamed, to a new conversation when it is restarted.
     useEffect(() => {
@@ -418,10 +422,10 @@ export function DesktopShell({
             if (!cur) return cur;
             let next = cur;
             if (routeMatch && cur.name && !cur.contour) {
-                next = { ...next, contour: routeMatch.id, name: routeMatch.name };
+                next = { ...next, contour: routeMatch.id, name: routeMatch.name, toast: "" };
             }
             if (retMatch && cur.returnTo && cur.returnTo.name && !cur.returnTo.contour) {
-                next = { ...next, returnTo: { ...cur.returnTo, contour: retMatch.id, name: retMatch.name } };
+                next = { ...next, returnTo: { ...cur.returnTo, contour: retMatch.id, name: retMatch.name }, toast: "" };
             }
             return next;
         });
@@ -570,6 +574,21 @@ export function DesktopShell({
                                 ? pluginRoute.returnTo
                                 : { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name },
                         )}
+                        onOpenSettings=${openPluginSettings}
+                        onAttached=${(instance, pluginName) => {
+                            if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
+                            const cName = pluginRoute.name || (instance && instance.contourName) || "contour";
+                            const pName = pluginName || (instance && (instance.pluginName || instance.pluginId)) || "Plugin";
+                            setPluginRoute({
+                                kind: "settings",
+                                contour: pluginRoute.contour,
+                                name: pluginRoute.name,
+                                instance,
+                                instanceId: instance ? instance.id : "",
+                                returnTo: { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name },
+                                toast: `${pName} added to ${cName}`,
+                            });
+                        }}
                         onDone=${() => {
                             if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
                         }}

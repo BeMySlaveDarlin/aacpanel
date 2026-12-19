@@ -67,6 +67,14 @@ export function unhush() {
     open();
 }
 
+// request sends a panel API call through window.fetch while honoring hush()
+// even when called before install() or under a fixture fetch stub.
+export function request(path, init) {
+    const send = () => window.fetch(path, init);
+    if (hushed && apiPath(path)) return hushed.done.then(send);
+    return send();
+}
+
 // install puts the interception in place; call it once before the first request.
 export function install() {
     if (!nativeFetch) return;

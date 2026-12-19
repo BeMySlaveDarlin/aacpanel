@@ -167,7 +167,7 @@ export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot
     const box = useRef(null);
     const bar = useRef(null);
     const { tucked, stuck } = useFold(box, bar, profile);
-    const pluginChips = useContourChips(contour, profile);
+    const pluginChips = useContourChips(contour, profile, { passive: true });
     const hasPluginAlert = pluginChips.some((chip) => chip.tone === "bad");
     // Folding moves and shrinks the controls, so a bubble cannot keep its anchor.
     useEffect(() => setOpened(null), [tucked, stuck, profile]);

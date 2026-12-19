@@ -119,6 +119,10 @@ const actionPosts = [];
 const pluginRequests = [];
 let forceViewError = null;
 const optionsMode = { repos: "needs_secret", defaultRepo: "ok" };
+const attachPostCounts = {};
+let stagingAttachMode = "conflict";
+let releaseSentryAttach = null;
+const sentryAttachGate = new Promise((resolve) => { releaseSentryAttach = resolve; });
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
     status,
@@ -172,6 +176,56 @@ window.fetch = counted(async (url, init = {}) => {
     }
     if (u.pathname === "/api/plugins/instances" && method === "GET") {
         return json({ instances: Array.from(instanceStore.values()) });
+    }
+    if (u.pathname === "/api/plugins/instances" && method === "POST") {
+        const pid = (reqBody && reqBody.pluginId) || "";
+        attachPostCounts[pid] = (attachPostCounts[pid] || 0) + 1;
+        if (pid === "staging") {
+            if (stagingAttachMode === "conflict") {
+                return json({
+                    error: 'conflict with an existing entry: plugin "staging" is already installed on contour "Acme"',
+                    code: "conflict",
+                }, 409);
+            }
+            return json({ error: "executor failed to start plugin", code: "internal" }, 500);
+        }
+        if (pid === "sentry") {
+            await sentryAttachGate;
+            const inst = {
+                id: "inst-sentry-4",
+                pluginId: "sentry",
+                pluginName: "Sentry",
+                description: "Error tracking",
+                versionId: 3,
+                version: "1.2.0",
+                hash: "de34fa56bc78",
+                apiVersion: 1,
+                profileId: Number(reqBody.profileId) || 4,
+                contourName: "Acme",
+                hasIcon: false,
+                iconUrl: "",
+                icons: {},
+                hasChip: false,
+                views: [],
+                pages: [],
+                actions: [],
+                events: [],
+                secrets: [{ id: "dsn", title: "Sentry DSN", hint: "Project DSN", required: true, set: false }],
+                settingsSchema: {},
+                settings: {},
+                exposeToAgents: false,
+                toolPolicy: {},
+                pushPrefs: {},
+                status: { state: "needs_secret", code: "needs_secret", message: "required secret(s) not set: dsn", missingSecrets: ["dsn"], checkedAt: new Date().toISOString() },
+                chip: null,
+                pendingUpdate: null,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+            };
+            instanceStore.set(inst.id, inst);
+            return json({ instance: inst }, 201);
+        }
+        return json({ error: "unexpected attach " + pid }, 400);
     }
     if (u.pathname.startsWith("/api/plugins/instances/")) {
         const parts = u.pathname.split("/").filter(Boolean);
@@ -488,9 +542,59 @@ window.done = (async () => {
     (await until(() => document.querySelector('[data-settings-save="true"]'), "github settings save")).click();
     await until(() => pluginRequests.some((r) => r.method === "PATCH" && r.path === "/api/plugins/instances/inst-github-4"), "PATCH github settings");
 
-    // Return to ContourPlugins list -> Install review (Place 5a).
+    // Return to ContourPlugins list -> Add plugin host-row attach UX + Install review (Place 5a).
     (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
     await until(() => document.querySelector('[data-plugin-route="list"]'), "back to list");
+    (await until(() => document.querySelector('[data-plugin-add="true"]'), '[data-plugin-add="true"]')).click();
+    await until(() => document.querySelector('[data-host-plugin="github"]'), "github host row");
+
+    const githubRow = document.querySelector('[data-host-plugin="github"]');
+    const githubHasAdd = Boolean(githubRow.querySelector('[data-host-add="github"]'));
+    const githubInstalledText = text(githubRow.querySelector('[data-host-installed="true"]'));
+    const githubSettingsBtn = githubRow.querySelector('[data-host-settings="github"]');
+    githubSettingsBtn.click();
+    await until(() => document.querySelector('[data-plugin-route="settings"][data-plugin="inst-github-4"]'), "github settings from host row");
+    (await until(() => document.querySelector('.phead .pclose'), "back from github settings to add plugin")).click();
+    await until(() => document.querySelector('[data-host-plugin="staging"]'), "return to add plugin");
+
+    // 409 conflict and 500 error appear inside the staging row, never under the host path input.
+    (await until(() => document.querySelector('[data-host-add="staging"]'), "staging add 409")).click();
+    const staging409Err = text(await until(() => document.querySelector('[data-host-plugin-error="staging"]'), "staging 409 error"));
+    const pathErrAfter409 = Boolean(document.querySelector('[data-install-path-error="true"], .plg-install-form [role="alert"]'));
+    stagingAttachMode = "error";
+    (await until(() => document.querySelector('[data-host-add="staging"]'), "staging add 500")).click();
+    const staging500Err = text(await until(
+        () => {
+            const el = document.querySelector('[data-host-plugin-error="staging"]');
+            return el && el.textContent.includes("executor failed") ? el : null;
+        },
+        "staging 500 error",
+    ));
+    const pathErrAfter500 = Boolean(document.querySelector('[data-install-path-error="true"], .plg-install-form [role="alert"]'));
+
+    // Double-tap sentry -> single POST, button shows "Adding…" disabled, success opens settings with toast, Back -> list.
+    const sentryAddBtn = await until(() => document.querySelector('[data-host-add="sentry"]'), "sentry add button");
+    sentryAddBtn.click();
+    sentryAddBtn.click();
+    await until(() => attachPostCounts.sentry === 1, "sentry POST started");
+    const sentryBusyBtn = await until(
+        () => {
+            const el = document.querySelector('[data-host-add="sentry"]');
+            return el && el.disabled && text(el) === "Adding…" ? el : null;
+        },
+        "sentry Adding button state",
+    );
+    const sentryBusyText = text(sentryBusyBtn);
+    const sentryBusyDisabled = sentryBusyBtn.disabled;
+    sentryBusyBtn.click();
+    releaseSentryAttach();
+    await until(() => document.querySelector('[data-plugin-route="settings"][data-plugin="inst-sentry-4"]'), "sentry settings after attach");
+    const sentryToast = text(await until(() => document.querySelector(".toast.on .tmain"), "sentry added toast"));
+    const sentryPostCount = attachPostCounts.sentry || 0;
+    (await until(() => document.querySelector('.phead .pclose'), "back from sentry settings")).click();
+    const sentryBackToList = Boolean(await until(() => document.querySelector('[data-plugin-route="list"][data-contour="4"]'), "back to contour list from sentry settings"));
+
+    // Now reopen Add plugin for Place 5a install review.
     (await until(() => document.querySelector('[data-plugin-add="true"]'), '[data-plugin-add="true"]')).click();
     const pathInput = await until(() => document.querySelector('[data-install-path="true"]'), "install path input");
     setInput(pathInput, "/srv/plugins/gitlab-plugin");
@@ -629,6 +733,19 @@ window.done = (async () => {
         updateHasDiffHost: updateReviewText.includes("uploads.github.com"),
         updateHasStillRunning: updateReviewText.includes("still running"),
         needsUpdateOpenedReview,
+        hostAttach: {
+            githubHasAdd,
+            githubInstalledText,
+            staging409Err,
+            pathErrAfter409,
+            staging500Err,
+            pathErrAfter500,
+            sentryBusyText,
+            sentryBusyDisabled,
+            sentryPostCount,
+            sentryToast,
+            sentryBackToList,
+        },
         optionsPicker: {
             jiraHasManualStatuses,
             reposFieldHasManual,

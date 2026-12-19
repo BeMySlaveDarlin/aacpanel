@@ -29,6 +29,7 @@ export function PluginStrip({ chips, variant, active = null, onOpen }) {
                             data-plugin=${chip.id}
                             data-view=${seg.view}
                             data-tone=${seg.tone}
+                            data-placeholder=${chip.placeholder ? "true" : undefined}
                             data-fault=${chip.status && (chip.status.state === "error" || chip.status.state === "needs_secret" || chip.status.state === "needs_update") ? chip.status.state : undefined}
                             aria-label=${label}
                             title=${label}

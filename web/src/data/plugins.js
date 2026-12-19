@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
 import { useAction } from "../actions/gate.js";
+import { request as apiFetch } from "../api.js";
 import { knows, whyNot } from "../exec.js";
 import { clearPluginMeta, pluginActionMeta, rememberPluginInstance } from "./pluginmeta.js";
 
@@ -13,6 +14,9 @@ const TONES = new Set(["ok", "warn", "bad", "idle"]);
 const TONE_RANK = { idle: 0, ok: 1, warn: 2, bad: 3 };
 const MAX_SEGMENTS = 3;
 const FAULT_STATES = new Set(["error", "needs_secret", "needs_update"]);
+export const CONTOUR_RETRY_MS = [5000, 15000, 60000];
+export const MIN_CHIP_REFRESH_MS = 60 * 1000;
+export const DEFAULT_CHIP_REFRESH_MS = 5 * 60 * 1000;
 
 let chipSourceOverride = null;
 let revision = 0;
@@ -20,8 +24,14 @@ const listeners = new Set();
 
 const contourCache = new Map();
 const contourInFlight = new Map();
+const contourGen = new Map();
+const contourFailCount = new Map();
+const contourRetryTimer = new Map();
+const contourWatchers = new Map();
 const instanceCache = new Map();
 const instanceInFlight = new Map();
+const chipInFlight = new Map();
+const chipAttemptAt = new Map();
 
 function bump() {
     revision += 1;
@@ -82,6 +92,7 @@ function normalizeChip(raw) {
         iconUrl: typeof raw.iconUrl === "string" ? raw.iconUrl : "",
         tone,
         label: typeof raw.label === "string" ? raw.label : "",
+        placeholder: Boolean(raw.placeholder),
         status: raw.status || null,
         instance: raw.instance || null,
         segments,
@@ -102,7 +113,27 @@ function instanceToChip(inst) {
     const isFault = FAULT_STATES.has(state);
     const hasSegments = inst.chip && Array.isArray(inst.chip.segments) && inst.chip.segments.length > 0;
     if (!hasSegments) {
-        if (!isFault) return null;
+        if (!isFault) {
+            return normalizeChip({
+                id: inst.id,
+                pluginId: inst.pluginId || inst.id,
+                name,
+                icon,
+                iconUrl: inst.iconUrl || "",
+                tone: "idle",
+                label: name,
+                placeholder: true,
+                status: inst.status || null,
+                instance: inst,
+                segments: [{
+                    icon: "",
+                    value: "—",
+                    tone: "idle",
+                    view: firstViewId(inst),
+                    label: name,
+                }],
+            });
+        }
         const detail = (inst.status && inst.status.message) || state;
         const segIcon = state === "needs_secret" ? "key" : "";
         const segValue = state === "needs_update" ? "↑" : "!";
@@ -228,11 +259,64 @@ function updateCachedChip(instanceId, chip, status) {
     bump();
 }
 
+function isDocumentHidden() {
+    return typeof document !== "undefined" && Boolean(document.hidden);
+}
+
+function chipIntervalMs(inst) {
+    const mins = Number(inst && inst.chipRefreshMin);
+    return Number.isFinite(mins) && mins > 0
+        ? Math.max(MIN_CHIP_REFRESH_MS, Math.round(mins * 60 * 1000))
+        : DEFAULT_CHIP_REFRESH_MS;
+}
+
+function clearContourRetry(profileId) {
+    const timer = contourRetryTimer.get(profileId);
+    if (!timer) return;
+    clearTimeout(timer);
+    contourRetryTimer.delete(profileId);
+}
+
+function scheduleContourRetry(profileId) {
+    if ((contourWatchers.get(profileId) || 0) <= 0 || chipSourceOverride || isDocumentHidden()) return;
+    clearContourRetry(profileId);
+    const fails = contourFailCount.get(profileId) || 1;
+    const delay = CONTOUR_RETRY_MS[Math.min(fails - 1, CONTOUR_RETRY_MS.length - 1)];
+    const timer = setTimeout(() => {
+        contourRetryTimer.delete(profileId);
+        if (!isDocumentHidden() && !chipSourceOverride && (contourWatchers.get(profileId) || 0) > 0) {
+            loadContourInstances(profileId, true);
+        }
+    }, delay);
+    contourRetryTimer.set(profileId, timer);
+}
+
+function preserveFresherChip(inst) {
+    if (!inst || !inst.id) return inst;
+    const prev = instanceCache.get(inst.id);
+    if (!prev || !prev.chip || !prev.chip.updatedAt) return inst;
+    if (FAULT_STATES.has(inst.status && inst.status.state)) return inst;
+    const prevAt = Date.parse(prev.chip.updatedAt);
+    if (!Number.isFinite(prevAt)) return inst;
+    const nextAt = inst.chip && inst.chip.updatedAt ? Date.parse(inst.chip.updatedAt) : NaN;
+    if (!inst.chip || !Number.isFinite(nextAt) || prevAt > nextAt) {
+        return { ...inst, chip: prev.chip };
+    }
+    return inst;
+}
+
 export function resetPluginCache() {
+    for (const timer of contourRetryTimer.values()) clearTimeout(timer);
+    contourRetryTimer.clear();
+    contourFailCount.clear();
+    contourGen.clear();
+    contourWatchers.clear();
     contourCache.clear();
     contourInFlight.clear();
     instanceCache.clear();
     instanceInFlight.clear();
+    chipInFlight.clear();
+    chipAttemptAt.clear();
     clearPluginMeta();
     bump();
 }
@@ -248,28 +332,38 @@ export async function loadContourInstances(contour, force = false) {
     if (!force && contourCache.has(profileId)) return contourCache.get(profileId);
     if (!force && contourInFlight.has(profileId)) return contourInFlight.get(profileId);
 
+    const gen = (contourGen.get(profileId) || 0) + 1;
+    contourGen.set(profileId, gen);
     const req = (async () => {
         try {
-            const res = await fetch(`${API_INSTANCES}?profileId=${encodeURIComponent(String(profileId))}`, {
+            const res = await apiFetch(`${API_INSTANCES}?profileId=${encodeURIComponent(String(profileId))}`, {
                 credentials: "same-origin",
             });
             if (!res.ok) {
-                contourCache.set(profileId, []);
-                bump();
-                return [];
+                if (gen === contourGen.get(profileId)) {
+                    contourFailCount.set(profileId, (contourFailCount.get(profileId) || 0) + 1);
+                    scheduleContourRetry(profileId);
+                }
+                return contourCache.get(profileId) || [];
             }
             const body = await res.json();
-            const list = body && Array.isArray(body.instances) ? body.instances : [];
-            for (const inst of list) storeInstance(inst);
-            contourCache.set(profileId, list);
+            if (gen !== contourGen.get(profileId)) return contourCache.get(profileId) || [];
+            const rawList = body && Array.isArray(body.instances) ? body.instances : [];
+            const merged = rawList.map(preserveFresherChip);
+            for (const inst of merged) storeInstance(inst);
+            contourCache.set(profileId, merged);
+            contourFailCount.delete(profileId);
+            clearContourRetry(profileId);
             bump();
-            return list;
+            return merged;
         } catch {
-            contourCache.set(profileId, []);
-            bump();
-            return [];
+            if (gen === contourGen.get(profileId)) {
+                contourFailCount.set(profileId, (contourFailCount.get(profileId) || 0) + 1);
+                scheduleContourRetry(profileId);
+            }
+            return contourCache.get(profileId) || [];
         } finally {
-            contourInFlight.delete(profileId);
+            if (contourInFlight.get(profileId) === req) contourInFlight.delete(profileId);
         }
     })();
 
@@ -281,7 +375,7 @@ export function useContourInstances(contour) {
     usePluginRevision();
     const profileId = Number(contour) || 0;
     useEffect(() => {
-        if (profileId <= 0 || chipSourceOverride) return;
+        if (profileId <= 0 || chipSourceOverride || isDocumentHidden()) return;
         if (!contourCache.has(profileId)) loadContourInstances(profileId);
     }, [profileId]);
     if (profileId <= 0 || chipSourceOverride) return [];
@@ -301,13 +395,91 @@ export function contourChips(contour, name = "") {
     return list.map(instanceToChip).filter(Boolean);
 }
 
-export function useContourChips(contour, name = "") {
+export function useContourChips(contour, name = "", { passive = false } = {}) {
     usePluginRevision();
     const profileId = Number(contour) || 0;
+    const overridden = Boolean(chipSourceOverride);
     useEffect(() => {
-        if (profileId <= 0 || chipSourceOverride) return;
-        if (!contourCache.has(profileId)) loadContourInstances(profileId);
-    }, [profileId]);
+        if (profileId <= 0 || passive || overridden) return undefined;
+        contourWatchers.set(profileId, (contourWatchers.get(profileId) || 0) + 1);
+        let alive = true;
+        let chipTimer = null;
+        const clearChipTimer = () => {
+            if (!chipTimer) return;
+            clearTimeout(chipTimer);
+            chipTimer = null;
+        };
+        const syncChips = () => {
+            clearChipTimer();
+            if (!alive || isDocumentHidden() || chipSourceOverride) return;
+            const list = contourCache.get(profileId);
+            if (!Array.isArray(list) || list.length === 0) return;
+            const now = Date.now();
+            let nextDue = Infinity;
+            for (const inst of list) {
+                if (!inst || !inst.id || inst.hasChip === false) continue;
+                const st = inst.status && inst.status.state;
+                if (st === "needs_secret" || st === "needs_update") continue;
+                const interval = chipIntervalMs(inst);
+                const updatedMs = inst.chip && inst.chip.updatedAt ? Date.parse(inst.chip.updatedAt) : NaN;
+                const attemptMs = chipAttemptAt.get(inst.id) || 0;
+                const dueAt = (!inst.chip || !Number.isFinite(updatedMs))
+                    ? (attemptMs > 0 ? attemptMs + interval : 0)
+                    : Math.max(updatedMs, attemptMs) + interval;
+                if (dueAt <= now) {
+                    if (!chipInFlight.has(inst.id)) fetchPluginChip(inst.id, { refresh: true });
+                    nextDue = Math.min(nextDue, now + interval);
+                } else {
+                    nextDue = Math.min(nextDue, dueAt);
+                }
+            }
+            if (Number.isFinite(nextDue)) {
+                chipTimer = setTimeout(() => {
+                    if (!alive || isDocumentHidden()) return;
+                    syncChips();
+                }, Math.max(1000, nextDue - Date.now()));
+            }
+        };
+        const reloadList = () => {
+            if (!alive || isDocumentHidden() || chipSourceOverride) return;
+            loadContourInstances(profileId, true);
+        };
+        const onRev = () => {
+            syncChips();
+        };
+        const onVis = () => {
+            if (isDocumentHidden()) {
+                clearChipTimer();
+                clearContourRetry(profileId);
+                return;
+            }
+            reloadList();
+            syncChips();
+        };
+        listeners.add(onRev);
+        if (typeof document !== "undefined") {
+            document.addEventListener("visibilitychange", onVis);
+        }
+        if (!isDocumentHidden()) {
+            reloadList();
+            syncChips();
+        }
+        return () => {
+            alive = false;
+            clearChipTimer();
+            listeners.delete(onRev);
+            if (typeof document !== "undefined") {
+                document.removeEventListener("visibilitychange", onVis);
+            }
+            const left = (contourWatchers.get(profileId) || 1) - 1;
+            if (left <= 0) {
+                contourWatchers.delete(profileId);
+                clearContourRetry(profileId);
+            } else {
+                contourWatchers.set(profileId, left);
+            }
+        };
+    }, [profileId, passive, overridden]);
     return contourChips(contour, name);
 }
 
@@ -316,7 +488,7 @@ export async function loadPluginInstance(instanceId) {
     if (instanceInFlight.has(instanceId)) return instanceInFlight.get(instanceId);
     const req = (async () => {
         try {
-            const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}`, {
+            const res = await apiFetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}`, {
                 credentials: "same-origin",
             });
             if (!res.ok) return null;
@@ -354,12 +526,33 @@ export function usePluginInstance(plugin) {
 
 export async function fetchPluginChip(instanceId, { refresh = false } = {}) {
     if (!instanceId) return null;
+    if (chipInFlight.has(instanceId)) return chipInFlight.get(instanceId);
     const url = `${API_INSTANCES}/${encodeURIComponent(instanceId)}/chip`;
-    const res = await fetch(url, refresh ? { method: "POST", credentials: "same-origin" } : { credentials: "same-origin" });
-    if (!res.ok) return null;
-    const body = await res.json();
-    if (body) updateCachedChip(instanceId, body.chip, body.status);
-    return body;
+    chipAttemptAt.set(instanceId, Date.now());
+    const req = (async () => {
+        try {
+            const res = await apiFetch(
+                url,
+                refresh ? { method: "POST", credentials: "same-origin" } : { credentials: "same-origin" },
+            );
+            chipAttemptAt.set(instanceId, Date.now());
+            if (!res.ok) {
+                const err = await parseErrorPayload(res);
+                if (err.instanceStatus) updateCachedStatus(instanceId, err.instanceStatus);
+                return null;
+            }
+            const body = await res.json();
+            if (body) updateCachedChip(instanceId, body.chip, body.status);
+            return body;
+        } catch {
+            chipAttemptAt.set(instanceId, Date.now());
+            return null;
+        } finally {
+            chipInFlight.delete(instanceId);
+        }
+    })();
+    chipInFlight.set(instanceId, req);
+    return req;
 }
 
 export { pluginActionMeta };
@@ -392,7 +585,7 @@ export function pluginPageUrl(instanceId, pageId) {
 
 export async function listPlugins() {
     try {
-        const res = await fetch(API_PLUGINS, { credentials: "same-origin" });
+        const res = await apiFetch(API_PLUGINS, { credentials: "same-origin" });
         if (!res.ok) {
             const err = await parseErrorPayload(res);
             return { ok: false, plugins: [], error: err.error, errorCode: err.errorCode };
@@ -409,7 +602,7 @@ export async function installPlugin({ path = "", pluginId = "" } = {}) {
     if (path && String(path).trim()) payload.path = String(path).trim();
     if (pluginId && String(pluginId).trim()) payload.pluginId = String(pluginId).trim();
     try {
-        const res = await fetch(`${API_PLUGINS}/install`, {
+        const res = await apiFetch(`${API_PLUGINS}/install`, {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
@@ -429,7 +622,7 @@ export async function installPlugin({ path = "", pluginId = "" } = {}) {
 export async function loadPluginVersion(versionId) {
     if (!versionId) return { ok: false, version: null, review: null, error: "Plugin version is missing.", errorCode: "bad_request" };
     try {
-        const res = await fetch(`${API_PLUGINS}/versions/${encodeURIComponent(String(versionId))}`, {
+        const res = await apiFetch(`${API_PLUGINS}/versions/${encodeURIComponent(String(versionId))}`, {
             credentials: "same-origin",
         });
         if (!res.ok) {
@@ -446,7 +639,7 @@ export async function loadPluginVersion(versionId) {
 export async function approvePluginVersion(versionId) {
     if (!versionId) return { ok: false, version: null, updatedInstances: [], error: "Plugin version is missing.", errorCode: "bad_request" };
     try {
-        const res = await fetch(`${API_PLUGINS}/versions/${encodeURIComponent(String(versionId))}/approve`, {
+        const res = await apiFetch(`${API_PLUGINS}/versions/${encodeURIComponent(String(versionId))}/approve`, {
             method: "POST",
             credentials: "same-origin",
         });
@@ -471,7 +664,7 @@ export async function approvePluginVersion(versionId) {
 export async function rejectPluginVersion(versionId) {
     if (!versionId) return { ok: false, version: null, error: "Plugin version is missing.", errorCode: "bad_request" };
     try {
-        const res = await fetch(`${API_PLUGINS}/versions/${encodeURIComponent(String(versionId))}/reject`, {
+        const res = await apiFetch(`${API_PLUGINS}/versions/${encodeURIComponent(String(versionId))}/reject`, {
             method: "POST",
             credentials: "same-origin",
         });
@@ -490,7 +683,7 @@ export async function rejectPluginVersion(versionId) {
 export async function deletePlugin(pluginId) {
     if (!pluginId) return { ok: false, error: "Plugin ID is missing." };
     try {
-        const res = await fetch(`${API_PLUGINS}/${encodeURIComponent(pluginId)}`, {
+        const res = await apiFetch(`${API_PLUGINS}/${encodeURIComponent(pluginId)}`, {
             method: "DELETE",
             credentials: "same-origin",
         });
@@ -509,7 +702,7 @@ export async function createPluginInstance({ pluginId, profileId, settings = {},
     const payload = { pluginId, profileId: Number(profileId) || 0, settings: settings || {} };
     if (typeof exposeToAgents === "boolean") payload.exposeToAgents = exposeToAgents;
     try {
-        const res = await fetch(API_INSTANCES, {
+        const res = await apiFetch(API_INSTANCES, {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
@@ -536,7 +729,7 @@ export async function updatePluginInstance(instanceId, patch = {}) {
     if (Object.hasOwn(patch, "toolPolicy") && patch.toolPolicy !== undefined) payload.toolPolicy = patch.toolPolicy;
     if (Object.hasOwn(patch, "pushPrefs") && patch.pushPrefs !== undefined) payload.pushPrefs = patch.pushPrefs;
     try {
-        const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}`, {
+        const res = await apiFetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}`, {
             method: "PATCH",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
@@ -558,7 +751,7 @@ export async function updatePluginInstance(instanceId, patch = {}) {
 export async function deletePluginInstance(instanceId) {
     if (!instanceId) return { ok: false, error: "Plugin instance is missing." };
     try {
-        const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}`, {
+        const res = await apiFetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}`, {
             method: "DELETE",
             credentials: "same-origin",
         });
@@ -576,7 +769,7 @@ export async function deletePluginInstance(instanceId) {
 export async function putPluginSecret(instanceId, secretId, value) {
     if (!instanceId || !secretId) return { ok: false, secret: null, status: null, error: "Instance or secret is missing." };
     try {
-        const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}/secrets/${encodeURIComponent(secretId)}`, {
+        const res = await apiFetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}/secrets/${encodeURIComponent(secretId)}`, {
             method: "PUT",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
@@ -597,7 +790,7 @@ export async function putPluginSecret(instanceId, secretId, value) {
 export async function deletePluginSecret(instanceId, secretId) {
     if (!instanceId || !secretId) return { ok: false, secret: null, status: null, error: "Instance or secret is missing." };
     try {
-        const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}/secrets/${encodeURIComponent(secretId)}`, {
+        const res = await apiFetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}/secrets/${encodeURIComponent(secretId)}`, {
             method: "DELETE",
             credentials: "same-origin",
         });
@@ -626,7 +819,7 @@ export async function loadPluginSettingOptions(instanceId, fieldName) {
         };
     }
     try {
-        const res = await fetch(
+        const res = await apiFetch(
             `${API_INSTANCES}/${encodeURIComponent(instanceId)}/settings/${encodeURIComponent(fieldName)}/options`,
             { credentials: "same-origin" },
         );
@@ -684,7 +877,7 @@ export async function loadPluginSettingOptions(instanceId, fieldName) {
 export async function loadPluginTools(instanceId) {
     if (!instanceId) return { ok: false, tools: [], status: null, error: "Plugin instance is missing.", errorCode: "bad_request" };
     try {
-        const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}/tools`, {
+        const res = await apiFetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}/tools`, {
             credentials: "same-origin",
         });
         if (!res.ok) {
@@ -727,13 +920,13 @@ export async function fetchPluginView(instanceId, viewId, args = {}) {
     const url = `${API_INSTANCES}/${encodeURIComponent(instanceId)}/views/${encodeURIComponent(viewId)}`;
     try {
         const res = hasArgs
-            ? await fetch(url, {
+            ? await apiFetch(url, {
                 method: "POST",
                 credentials: "same-origin",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ args: parsedArgs }),
             })
-            : await fetch(url, { credentials: "same-origin" });
+            : await apiFetch(url, { credentials: "same-origin" });
         if (!res.ok) {
             const err = await parseErrorPayload(res);
             if (err.instanceStatus) updateCachedStatus(instanceId, err.instanceStatus);
