@@ -118,8 +118,8 @@ func TestTheProjectsButtonOpensTheColumns(t *testing.T) {
 	}
 
 	a := got.Acts
-	if strings.Join(a.Heading, ",") != "Tasks,Profile,a new session in contour personal" {
-		t.Fatalf("the heading of personal holds %v, expected Tasks, Profile and the new session", a.Heading)
+	if strings.Join(a.Heading, ",") != "Plugins,Tasks,Profile,a new session in contour personal" {
+		t.Fatalf("the heading of personal holds %v, expected Plugins, Tasks, Profile and the new session", a.Heading)
 	}
 	if a.Before != "nothing" || a.Picked != "conversation: helios" {
 		t.Errorf("the centre read %q, then %q after a press on the card — the fixture did not open the conversation", a.Before, a.Picked)

@@ -1,0 +1,357 @@
+/* Contour plugin chip strip, action button badge, and stub route pages. */
+
+.pfaction.plg-btn {
+    position: relative;
+}
+
+.plg-dot-alert {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--limit-crit);
+    box-shadow: 0 0 6px var(--limit-crit);
+}
+
+:root.sky .plg-dot-alert {
+    box-shadow: none;
+}
+
+.plg-strip {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    flex: none;
+    max-width: 100%;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent);
+}
+
+.plg-strip::-webkit-scrollbar {
+    display: none;
+}
+
+.plg-strip.above-nav {
+    height: 34px;
+    padding: 4px var(--phone-gutter);
+    border-top: var(--hair) solid var(--line);
+    background: var(--chips-bg);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+.plg-badge {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: var(--r-pill);
+    border: var(--hair) solid var(--edge);
+    background: var(--glass);
+    color: var(--ink-dim);
+    font: 600 var(--t-xs)/1 var(--mono);
+    letter-spacing: -.01em;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.plg-badge svg {
+    width: var(--i-sm);
+    height: var(--i-sm);
+    flex: none;
+}
+
+.plg-badge-val {
+    color: var(--ink);
+}
+
+.plg-badge[data-tone="ok"] {
+    border-color: color-mix(in srgb, var(--ok) 44%, transparent);
+    background: color-mix(in srgb, var(--ok) 11%, transparent);
+    color: var(--ok);
+}
+
+.plg-badge:not(.plg-multi)[data-tone="ok"] .plg-badge-val {
+    color: var(--ok);
+}
+
+.plg-badge[data-tone="warn"] {
+    border-color: color-mix(in srgb, var(--wait) 50%, transparent);
+    background: color-mix(in srgb, var(--wait) 12%, transparent);
+    color: var(--wait);
+}
+
+.plg-badge:not(.plg-multi)[data-tone="warn"] .plg-badge-val {
+    color: var(--wait);
+}
+
+.plg-badge[data-tone="bad"] {
+    border-color: color-mix(in srgb, var(--limit-crit) 52%, transparent);
+    background: color-mix(in srgb, var(--limit-crit) 13%, transparent);
+    color: var(--limit-crit);
+}
+
+.plg-badge:not(.plg-multi)[data-tone="bad"] .plg-badge-val {
+    color: var(--limit-crit);
+}
+
+.plg-badge.on {
+    border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+    background: var(--accent-bg);
+    color: var(--ink);
+}
+
+.plg-badge.on .plg-badge-val {
+    color: var(--accent);
+}
+
+.plg-badge.plg-multi {
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+    background: var(--glass);
+    color: var(--ink-dim);
+}
+
+.plg-badge.plg-multi[data-tone="bad"] {
+    border-color: color-mix(in srgb, var(--limit-crit) 44%, transparent);
+    background: var(--glass);
+    color: var(--ink-dim);
+}
+
+.plg-badge.plg-multi[data-tone="warn"] {
+    border-color: color-mix(in srgb, var(--wait) 42%, transparent);
+    background: var(--glass);
+    color: var(--ink-dim);
+}
+
+.plg-badge.plg-multi[data-tone="ok"] {
+    border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+    background: var(--glass);
+    color: var(--ink-dim);
+}
+
+.plg-badge-brand {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    padding: 0 6px 0 7px;
+    color: var(--ink-dim);
+}
+
+.plg-multi .plg-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 100%;
+    padding: 0 7px 0 6px;
+    border: 0;
+    border-left: var(--hair) solid var(--line);
+    background: none;
+    color: var(--ink-dim);
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.plg-multi .plg-seg svg {
+    width: 1.05em;
+    height: 1.05em;
+    flex: none;
+}
+
+.plg-multi .plg-seg[data-tone="ok"] {
+    background: color-mix(in srgb, var(--ok) 12%, transparent);
+    color: var(--ok);
+}
+
+.plg-multi .plg-seg[data-tone="ok"] .plg-badge-val {
+    color: var(--ok);
+}
+
+.plg-multi .plg-seg[data-tone="warn"] {
+    background: color-mix(in srgb, var(--wait) 15%, transparent);
+    color: var(--wait);
+}
+
+.plg-multi .plg-seg[data-tone="warn"] .plg-badge-val {
+    color: var(--wait);
+}
+
+.plg-multi .plg-seg[data-tone="bad"] {
+    background: color-mix(in srgb, var(--limit-crit) 17%, transparent);
+    border-left-color: color-mix(in srgb, var(--limit-crit) 40%, transparent);
+    color: var(--limit-crit);
+}
+
+.plg-multi .plg-seg[data-tone="bad"] .plg-badge-val {
+    color: var(--limit-crit);
+}
+
+.plg-multi .plg-seg.on {
+    background: var(--accent-bg);
+    color: var(--ink);
+}
+
+.plg-multi .plg-seg.on .plg-badge-val {
+    color: var(--accent);
+}
+
+.plg-stub {
+    display: flex;
+    flex-direction: column;
+    gap: .6rem;
+}
+
+.plg-stub-list {
+    display: flex;
+    flex-direction: column;
+    border: var(--hair) solid var(--edge);
+    border-radius: var(--r-card);
+    background: var(--glass);
+    overflow: hidden;
+}
+
+.plg-stub-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .6rem;
+    width: 100%;
+    min-height: 44px;
+    padding: .55rem .75rem;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    font-size: var(--t-base);
+    text-align: left;
+    cursor: pointer;
+}
+
+.plg-stub-row + .plg-stub-row {
+    border-top: var(--hair) solid var(--line);
+}
+
+.plg-stub-row:active {
+    background: var(--glass-2);
+}
+
+.plg-stub-name {
+    min-width: 0;
+    font-weight: 600;
+}
+
+.plg-stub-row .chev {
+    color: var(--ink-faint);
+}
+
+.plg-stub-tabs {
+    margin-bottom: 0;
+}
+
+@media (min-width: 1100px) {
+    .plg-dknew-btn {
+        position: relative;
+    }
+
+    .plg-dknew-btn .plg-dot-alert {
+        top: 2px;
+        right: 2px;
+        width: 5px;
+        height: 5px;
+    }
+
+    .plg-strip.dk-contour-strip {
+        height: auto;
+        padding: .3rem 0 .06rem;
+        margin-top: .16rem;
+        gap: .33rem;
+        border-top: var(--hair) solid var(--line);
+    }
+
+    .plg-strip.dk-contour-strip .plg-badge {
+        height: 1.47rem;
+        padding: 0 .45rem;
+        border-radius: var(--r-small);
+        background: none;
+        box-shadow: none;
+        font-size: var(--t-xs);
+        gap: .27rem;
+    }
+
+    .plg-strip.dk-contour-strip .plg-badge svg {
+        width: calc(var(--i-sm) * .87);
+        height: calc(var(--i-sm) * .87);
+    }
+
+    .plg-strip.dk-contour-strip .plg-badge[data-tone="ok"] {
+        background: color-mix(in srgb, var(--ok) 10%, transparent);
+        border-color: color-mix(in srgb, var(--ok) 44%, transparent);
+        color: var(--ok);
+    }
+
+    .plg-strip.dk-contour-strip .plg-badge[data-tone="warn"] {
+        background: color-mix(in srgb, var(--wait) 11%, transparent);
+        border-color: color-mix(in srgb, var(--wait) 48%, transparent);
+        color: var(--wait);
+    }
+
+    .plg-strip.dk-contour-strip .plg-badge[data-tone="bad"] {
+        background: color-mix(in srgb, var(--limit-crit) 12%, transparent);
+        border-color: color-mix(in srgb, var(--limit-crit) 50%, transparent);
+        color: var(--limit-crit);
+    }
+
+    .plg-strip.dk-contour-strip .plg-badge.plg-multi {
+        padding: 0;
+        background: none;
+        color: var(--ink-dim);
+    }
+
+    .plg-strip.dk-contour-strip .plg-badge-brand {
+        padding: 0 .33rem 0 .4rem;
+    }
+
+    .plg-strip.dk-contour-strip .plg-multi .plg-seg {
+        padding: 0 .4rem 0 .33rem;
+    }
+
+    .plg-strip.dk-contour-strip .plg-multi .plg-seg svg {
+        width: 1em;
+        height: 1em;
+    }
+
+    .plg-strip.dk-contour-strip .plg-badge.on {
+        border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+        background: var(--accent-bg);
+        color: var(--ink);
+    }
+
+    .plg-strip.dk-contour-strip .plg-badge.on .plg-badge-val {
+        color: var(--accent);
+    }
+
+    .plg-stub-list {
+        border: 0;
+        border-top: var(--hair) solid var(--line);
+        border-bottom: var(--hair) solid var(--line);
+        border-radius: 0;
+        background: none;
+    }
+
+    .plg-stub-row {
+        min-height: 2.4rem;
+        padding: .5rem .4rem;
+    }
+}

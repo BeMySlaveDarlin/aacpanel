@@ -19,6 +19,8 @@ import { useAction } from "../actions/gate.js";
 import { liveOf, settled } from "../catchup.js";
 import { accountGroups, contourOf, limitGroups, LimitGroup, windowTone, CODEX_NO_WEEK, CODEX_REACHED } from "../screens/sessions/limits.js";
 import { contourName } from "../contour.js";
+import { useContourChips } from "../data/plugins.js";
+import { PluginStrip } from "../ui/pluginchips.js";
 import { pageNames, useProfilePage } from "../screens/sessions/pages.js";
 import { contourOfLive } from "../screens/sessions/map.js";
 import { kinOf, layoutOf } from "../screens/sessions/kin.js";
@@ -209,9 +211,11 @@ function ProjectHead({ block, entry, snapshot, exec, wait, onTerm, onSettings, f
 // their live sessions, the sessions those opened and the runs they started
 // under them, and the sessions being raised in them. blocks holds the
 // projects as the column lays them out.
-function ContourSection({ name, entry, list, blocks, archive, folds, projectFolds, limits, map, snapshot, current, currentId, showClosed, onPick, onTerm, onSettings, onTasks, exec, wait }) {
+function ContourSection({ name, entry, list, blocks, archive, folds, projectFolds, limits, map, snapshot, current, currentId, showClosed, onPick, onTerm, onSettings, onTasks, onPlugins, onOpenPlugin, activePlugin, exec, wait }) {
     const menu = useMenu();
     const waits = list.filter((s) => stateOf(s, snapshot && snapshot.limits).tone === "wait").length;
+    const pluginChips = useContourChips(entry ? entry.id : 0, name);
+    const hasPluginAlert = pluginChips.some((c) => c.tone === "bad");
     const open = (session, id) => onPick({ name: session, id });
     const openClosed = (row) => onPick({ name: row.name, id: row.sessionId, archived: true, row });
     const menuOf = (s) => menu && menu(...liveMenuOf(s, {
@@ -233,6 +237,13 @@ function ContourSection({ name, entry, list, blocks, archive, folds, projectFold
                         </span>
                     `}
                     <span class="dkcontouracts" role="group" aria-label=${`the actions of contour ${name}`}>
+                        ${onPlugins && html`
+                            <button class="dknew plg-dknew-btn" type="button" aria-label="Plugins" data-tip="Plugins"
+                                    onClick=${() => onPlugins({ contour: entry ? entry.id : 0, name })}>
+                                <${Icon.plug} />
+                                ${hasPluginAlert && html`<span class="plg-dot-alert" aria-hidden="true"></span>`}
+                            </button>
+                        `}
                         ${onTasks && html`
                             <button class="dknew" type="button" aria-label="Tasks" data-tip="Tasks" disabled=${!entry}
                                     onClick=${() => onTasks(entry)}><${Icon.checklist} /></button>
@@ -244,6 +255,12 @@ function ContourSection({ name, entry, list, blocks, archive, folds, projectFold
                         <${NewSession} name=${name} entry=${entry} snapshot=${snapshot} exec=${exec} />
                     </span>
                 </div>
+                <${PluginStrip}
+                    chips=${pluginChips}
+                    variant="dk-contour-strip"
+                    active=${activePlugin}
+                    onOpen=${(chip, seg) => onOpenPlugin && onOpenPlugin({ contour: entry ? entry.id : 0, name, plugin: chip, view: (seg && seg.view) || "" })}
+                />
             </div>
             ${blocks.map((block) => {
                 const known = knownOf(block);
@@ -318,7 +335,7 @@ function contourOfTalk(talk, { all, pageOf, map, limits }) {
     return entry ? entry.profile : contourName(row.profile);
 }
 
-export function SessionColumn({ snapshot, limits, current, currentId, onPick, onTerm, onSettings, onTasks, onNames, onShown, onOrder, onArchive, reveal, onRevealed, exec, wait }) {
+export function SessionColumn({ snapshot, limits, current, currentId, onPick, onTerm, onSettings, onTasks, onPlugins, onOpenPlugin, activePlugin = null, onNames, onShown, onOrder, onArchive, reveal, onRevealed, exec, wait }) {
     const all = (snapshot && snapshot.sessions) || [];
     // A row stops waiting with the head of its conversation, not at the next
     // snapshot.
@@ -422,7 +439,9 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
                     <${ContourSection} key=${shown} name=${shown} entry=${entry} list=${list} blocks=${blocks}
                                        archive=${archive} folds=${folds} projectFolds=${projectFolds} limits=${limits} map=${map}
                                        snapshot=${snapshot} current=${current} currentId=${currentId} showClosed=${prefs.showClosed}
-                                       onPick=${onPick} onTerm=${onTerm} onSettings=${onSettings} onTasks=${onTasks} exec=${exec} wait=${wait} />
+                                       onPick=${onPick} onTerm=${onTerm} onSettings=${onSettings} onTasks=${onTasks}
+                                       onPlugins=${onPlugins} onOpenPlugin=${onOpenPlugin} activePlugin=${activePlugin}
+                                       exec=${exec} wait=${wait} />
                     <${ArchiveBar} past=${past} onArchive=${onArchive} />
                 `}
                 ${!shown && ghosts.map((task) => html`<${GhostCard} key=${`+${task.target}`} task=${task} />`)}

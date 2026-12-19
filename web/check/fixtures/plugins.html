@@ -1,0 +1,593 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<div id="root"></div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { App } from "/src/app.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { setChipSource } from "/src/data/plugins.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const params = new URLSearchParams(location.search);
+const shot = params.get("shot") || "";
+const wide = window.innerWidth >= 1100;
+const now = Math.floor(Date.now() / 1000);
+const isoAgo = (sec) => new Date(Date.now() - sec * 1000).toISOString();
+
+const win = (pct, leftSec, forecast) => ({
+    pct,
+    resetsAt: now + leftSec,
+    ...(forecast ? { forecast } : {}),
+});
+
+const profileMap = [
+    {
+        id: 4,
+        profile: "Acme",
+        name: "Acme",
+        groups: [
+            {
+                id: 41,
+                name: "Core",
+                projects: [
+                    { id: 401, name: "shop", path: "/srv/shop", session: "shop" },
+                    { id: 402, name: "api", path: "/srv/api", session: "api" },
+                ],
+            },
+            {
+                id: 42,
+                name: "Platform",
+                projects: [
+                    { id: 403, name: "worker", path: "/srv/worker", session: "worker" },
+                ],
+            },
+        ],
+    },
+    {
+        id: 3,
+        profile: "personal",
+        name: "personal",
+        default: true,
+        groups: [
+            {
+                id: 31,
+                name: "Home",
+                projects: [
+                    { id: 301, name: "helios", path: "/home/u", session: "helios" },
+                ],
+            },
+        ],
+    },
+];
+
+const sessions = [
+    {
+        session: "shop",
+        sessionId: "live-shop",
+        contour: 4,
+        profile: "Acme",
+        agent: "claude",
+        model: "claude-opus-5-5",
+        effort: "high",
+        permissionMode: "auto",
+        transport: "stream",
+        status: "idle",
+        ask: { header: "Retry auth test?", count: 1 },
+        pct: 38,
+        tokens: 380000,
+        limit: 1000000,
+        limitKnown: true,
+        messages: 24,
+        cwd: "/srv/shop",
+        branch: "feat/oauth-refresh",
+        startedAt: isoAgo(3900),
+        lastRequestAt: isoAgo(120),
+        checklist: {
+            at: isoAgo(3000),
+            items: [
+                { text: "Verify token check", status: "done", since: isoAgo(2400) },
+                { text: "Fix clock skew test", status: "active", since: isoAgo(120) },
+                { text: "Re-run checks", status: "pending" },
+            ],
+        },
+        res: { mem: 540 * 1024 * 1024, cpu: 4.2 },
+        project: { id: 401, name: "shop", path: "/srv/shop", group: "Core" },
+    },
+    {
+        session: "api",
+        sessionId: "live-api",
+        contour: 4,
+        profile: "Acme",
+        agent: "codex",
+        model: "gpt-6-sol",
+        effort: "high",
+        permissionMode: "acceptEdits",
+        transport: "stream",
+        status: "busy",
+        pct: 24,
+        tokens: 240000,
+        limit: 1000000,
+        limitKnown: true,
+        messages: 15,
+        cwd: "/srv/api",
+        branch: "fix/queue-race",
+        startedAt: isoAgo(2100),
+        lastRequestAt: isoAgo(10),
+        res: { mem: 390 * 1024 * 1024, cpu: 18.5 },
+        project: { id: 402, name: "api", path: "/srv/api", group: "Core" },
+    },
+    {
+        session: "worker",
+        sessionId: "live-worker",
+        contour: 4,
+        profile: "Acme",
+        agent: "claude",
+        model: "claude-opus-5-5",
+        effort: "medium",
+        permissionMode: "auto",
+        transport: "stream",
+        status: "idle",
+        pct: 16,
+        tokens: 160000,
+        limit: 1000000,
+        limitKnown: true,
+        messages: 11,
+        cwd: "/srv/worker",
+        branch: "main",
+        startedAt: isoAgo(5800),
+        lastRequestAt: isoAgo(720),
+        res: { mem: 410 * 1024 * 1024, cpu: 0.4 },
+        project: { id: 403, name: "worker", path: "/srv/worker", group: "Platform" },
+    },
+    {
+        session: "helios",
+        sessionId: "live-helios",
+        contour: 3,
+        profile: "personal",
+        home: true,
+        agent: "claude",
+        model: "claude-opus-5-5",
+        effort: "high",
+        permissionMode: "auto",
+        transport: "stream",
+        status: "idle",
+        pct: 19,
+        tokens: 190000,
+        limit: 1000000,
+        limitKnown: true,
+        messages: 18,
+        cwd: "/home/u",
+        branch: "main",
+        startedAt: isoAgo(7200),
+        lastRequestAt: isoAgo(540),
+        project: { id: 301, name: "helios", path: "/home/u", group: "Home" },
+    },
+];
+
+const limits = {
+    profile: "Acme",
+    contour: 4,
+    at: now - 40,
+    ageSec: 40,
+    fiveHour: win(42, 3 * 3600 + 900, { pace: 10, pct: 68, tone: "fine" }),
+    sevenDay: win(67, 2 * 86400 + 7200, { pace: 0.5, pct: 84, tone: "tight" }),
+    contours: [
+        {
+            profile: "Acme",
+            contour: 4,
+            at: now - 40,
+            ageSec: 40,
+            fiveHour: win(42, 3 * 3600 + 900, { pace: 10, pct: 68, tone: "fine" }),
+            sevenDay: win(67, 2 * 86400 + 7200, { pace: 0.5, pct: 84, tone: "tight" }),
+            codex: {
+                at: now - 90,
+                ageSec: 90,
+                fiveHour: win(28, 3 * 3600, { pace: 4, pct: 40, tone: "fine" }),
+                sevenDay: win(35, 5 * 86400, { pace: 0.3, pct: 52, tone: "fine" }),
+            },
+        },
+        {
+            profile: "personal",
+            contour: 3,
+            at: now - 45,
+            ageSec: 45,
+            fiveHour: win(34, 2 * 3600 + 1800, { pace: 8, pct: 56, tone: "fine" }),
+            sevenDay: win(49, 4 * 86400, { pace: 0.4, pct: 68, tone: "fine" }),
+        },
+    ],
+};
+
+const snapshot = {
+    at: now,
+    hostName: "helios",
+    host: {
+        home: "/home/u",
+        layout: 0,
+        cpuPct: 18,
+        cpus: 16,
+        load: [1.14, 0.96, 0.82],
+        uptime: 18 * 86400,
+        mem: { pct: 42, used: 13.4 * (1 << 30), total: 32 * (1 << 30) },
+        disks: [{ mount: "/", pct: 46 }],
+        net: [{ iface: "eth0", rxRate: 42000, txRate: 18000 }],
+        agents: ["claude", "codex"],
+    },
+    profileMap,
+    sessions,
+    limits,
+    sessionNotes: [],
+};
+
+const archiveRows = [
+    {
+        sessionId: "arch-billing",
+        name: "billing",
+        profile: "Acme",
+        cwd: "/srv/billing",
+        model: "claude-opus-5-5",
+        pct: 44,
+        pctMax: 44,
+        tokens: 440000,
+        limit: 1000000,
+        messages: 14,
+        prompts: ["Check webhook retry backoff on 502 responses"],
+        lastAt: isoAgo(5 * 3600),
+        startedAt: isoAgo(6 * 3600),
+        project: { id: 404, name: "billing", group: "Core", path: "/srv/billing" },
+    },
+];
+
+const chatItems = [
+    { role: "me", pos: 1, at: isoAgo(1100), text: "Check why CI failed on acme/shop and fix the flaky refresh test." },
+    { role: "ai", pos: 2, at: isoAgo(640), text: "Pinned the monotonic clock in `internal/auth/pkce_test.go` and verified the suite." },
+    { role: "ai", pos: 3, at: isoAgo(140), text: "Ready to push and re-run the failed job." },
+];
+
+const json = (body) => new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json", "X-Aacpanel": "1" },
+});
+
+window.fetch = counted(async (url) => {
+    const u = new URL(String(url), location.href);
+    if (u.pathname === "/api/host") return json(snapshot);
+    if (u.pathname === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
+    if (u.pathname === "/api/endpoints") return json({ endpoints: [] });
+    if (u.pathname === "/api/faults") return json({ faults: [] });
+    if (u.pathname === "/api/session/token") return json({ token: "" });
+    if (u.pathname === "/probe") return json({ panel: "fixture", kind: "lan" });
+    if (u.pathname === "/api/exec") return json({ available: true, kinds: ["session.open", "session.close", "session.restart", "session.send"] });
+    if (u.pathname === "/api/profiles") return json({ profiles: profileMap, models: null, accounts: [] });
+    if (u.pathname === "/api/alerts") return json({ alerts: [], open: 0, unread: 0 });
+    if (u.pathname === "/api/probes") return json({ probes: [] });
+    if (u.pathname === "/api/term") return json({ available: true });
+    if (u.pathname === "/api/sessions/archive") return json({ rows: archiveRows, total: archiveRows.length, limit: 30, offset: 0 });
+    if (u.pathname === "/api/sessions/history") return json({ resolution: "1h", stepSec: 3600, t: [], pctMax: [], live: [] });
+    if (u.pathname === "/api/chat") {
+        const id = u.searchParams.get("id") || "";
+        const items = id === "live-shop" ? chatItems : [];
+        return json({ items, first: items[0]?.pos || 0, last: items.at(-1)?.pos || 0, total: items.length, moreBefore: false, state: null });
+    }
+    if (u.pathname === "/api/tasks/board") return json({ tasks: [], noTask: [], notes: [] });
+    if (u.pathname.startsWith("/api/session/")) return json({ to: "" });
+    return json({});
+});
+
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+localStorage.clear();
+localStorage.setItem("aacpanel.tab", "sessions");
+localStorage.setItem("aacpanel.sessions.profile", "Acme");
+localStorage.setItem("aacpanel.theme", "space");
+localStorage.setItem("aacpanel.desktop.labels", "true");
+localStorage.setItem("aacpanel.desktop.column", "20.5");
+localStorage.setItem("aacpanel.desktop.place", JSON.stringify({
+    section: "sessions",
+    from: "",
+    chat: wide ? { name: "shop", id: "live-shop" } : null,
+}));
+
+const testChips = (contour) => (contour === 4 ? [
+    {
+        id: "github",
+        name: "GitHub",
+        icon: "github",
+        segments: [
+            { icon: "pr", value: "5", tone: "idle", view: "prs", label: "GitHub PRs: 5" },
+            { icon: "ci", value: "2", tone: "bad", view: "runs", label: "GitHub CI/CD: 2 failed" },
+            { icon: "servers", value: "1", tone: "ok", view: "checks", label: "GitHub checks: 1 ok" },
+            { icon: "sentry", value: "9", tone: "warn", view: "extra", label: "Dropped fourth segment" },
+        ],
+    },
+    {
+        id: "servers",
+        name: "Servers",
+        icon: "servers",
+        segments: [{ value: "3/4", tone: "warn", view: "tiles", label: "Servers: 3/4 healthy" }],
+    },
+    {
+        id: "vpn",
+        name: "VPN",
+        icon: "vpn",
+        segments: [{ value: "1", tone: "ok", view: "status", label: "VPN: connected" }],
+    },
+] : []);
+
+const shotChips = (contour) => (contour === 4 ? [
+    {
+        id: "github",
+        name: "GitHub",
+        icon: "github",
+        segments: [
+            { icon: "pr", value: "5", tone: "idle", view: "prs", label: "GitHub PRs: 5" },
+            { icon: "ci", value: "2", tone: "bad", view: "runs", label: "GitHub CI/CD: 2 failed" },
+        ],
+    },
+    { id: "servers", name: "Servers", icon: "servers", segments: [{ value: "3/4", tone: "warn", view: "tiles" }] },
+    { id: "yougile", name: "YouGile", icon: "yougile", segments: [{ value: "5", tone: "idle", view: "board" }] },
+    { id: "deploy", name: "Deploy", icon: "deploy", segments: [{ value: "!", tone: "bad", view: "status" }] },
+    { id: "staging", name: "Staging", icon: "staging", segments: [{ value: "3/3", tone: "ok", view: "tiles" }] },
+    { id: "sentry", name: "Sentry", icon: "sentry", segments: [{ value: "2", tone: "warn", view: "issues" }] },
+] : []);
+
+render(h(ToastHost, null, h(GateHost, null, h(App, {
+    updateReady: false,
+    updating: false,
+    onApplyUpdate() {},
+    installable: false,
+    onInstall() {},
+}))), document.getElementById("root"));
+
+const until = async (ok, label) => {
+    const end = performance.now() + 5000;
+    while (!ok() && performance.now() < end) await new Promise((r) => requestAnimationFrame(r));
+    if (!ok()) throw new Error(`timed out waiting for ${label}`);
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const readStrip = () => {
+    const strip = document.querySelector(".plg-strip");
+    if (!strip) return null;
+    const prev = strip.previousElementSibling ? strip.previousElementSibling.className : "";
+    const next = strip.nextElementSibling ? strip.nextElementSibling.tagName.toLowerCase() + "." + strip.nextElementSibling.className : "";
+    const items = all("[data-plugin]", strip).filter((el) => el.parentElement === strip).map((el) => ({
+        id: el.dataset.plugin,
+        tone: el.dataset.tone || "",
+        text: text(el),
+        segments: el.classList.contains("plg-multi")
+            ? all("button.plg-seg", el).map((b) => ({
+                view: b.dataset.view || "",
+                tone: b.dataset.tone || "",
+                value: text(b),
+                hasIcon: Boolean(b.querySelector("svg")),
+                label: b.getAttribute("aria-label") || "",
+            }))
+            : [{
+                view: el.dataset.view || "",
+                tone: el.dataset.tone || "",
+                value: text(el),
+                hasIcon: Boolean(el.querySelector("svg")),
+                label: el.getAttribute("aria-label") || "",
+            }],
+    }));
+    return {
+        className: strip.className,
+        parentClass: strip.parentElement ? strip.parentElement.className : "",
+        prev,
+        next,
+        items,
+    };
+};
+
+const readRoute = () => {
+    const sec = document.querySelector("[data-plugin-route]");
+    if (!sec) return null;
+    return {
+        kind: sec.dataset.pluginRoute || "",
+        plugin: sec.dataset.plugin || "",
+        view: sec.dataset.view || "",
+        title: text(document.querySelector(".phead h2")),
+        where: text(document.querySelector(".phead .where")),
+        empty: text(sec.querySelector(".empty")),
+        rows: all(".plg-stub-row", sec).map((b) => text(b)),
+        tabs: all('[role="tab"]', sec).map((b) => b.dataset.view || text(b)),
+        selected: text(sec.querySelector('[role="tab"][aria-selected="true"]')),
+    };
+};
+
+async function runShot() {
+    if (shot === "phone-chips" || shot === "desk-chips") setChipSource(shotChips);
+    else setChipSource(null);
+    await until(() => document.querySelector(wide ? ".dkleft .sc" : ".pfpage .sc"), "sessions");
+    if (wide) await until(() => document.querySelector(".dkchat .dkhead"), "desktop chat");
+    if (shot === "phone-chips" || shot === "desk-chips") await until(() => document.querySelector(".plg-strip"), "plugin strip");
+    await document.fonts.ready;
+    await quiet();
+    window.__ready = true;
+    return { shot, ready: true };
+}
+
+async function runPhone() {
+    const out = {};
+    await until(() => document.querySelector(".pfpage .pfactions"), "phone sessions");
+    await quiet();
+
+    const activePage = () => {
+        const pages = all(".pfpage");
+        const idx = all(".pftab").findIndex((b) => b.classList.contains("on"));
+        return pages[idx >= 0 ? idx : 0] || pages[0];
+    };
+    const phoneActs = () => all(".pfactions .pfaction", activePage()).map((b) => b.getAttribute("aria-label"));
+    const phoneHasAlert = () => Boolean(activePage()?.querySelector(".pfactions .plg-btn .plg-dot-alert"));
+    const contourTab = (label) => all(".pftab").find((b) => text(b).startsWith(label));
+
+    out.empty = {
+        stripCount: all(".plg-strip").length,
+        actions: phoneActs(),
+        alertDot: phoneHasAlert(),
+    };
+
+    document.querySelector('.pfpage .pfaction[aria-label="Plugins"]').click();
+    await until(() => document.querySelector('[data-plugin-route="list"]'), "empty plugins list");
+    await quiet();
+    out.emptyList = { route: readRoute(), navCount: all("nav.tabs").length };
+    document.querySelector(".pclose").click();
+    await until(() => document.querySelector(".pfpage .pfactions"), "return from empty list");
+    await quiet();
+
+    setChipSource(testChips);
+    await until(() => document.querySelector(".plg-strip.above-nav"), "phone chip strip");
+    await quiet();
+    out.populated = { strip: readStrip(), actions: phoneActs(), alertDot: phoneHasAlert() };
+
+    document.querySelector('.plg-strip button[data-plugin="github"][data-view="runs"]').click();
+    await until(() => document.querySelector('[data-plugin-route="plugin"]'), "github runs route");
+    await quiet();
+    out.runsRoute = { route: readRoute(), navCount: all("nav.tabs").length };
+    document.querySelector(".pclose").click();
+    await until(() => document.querySelector(".plg-strip.above-nav"), "return from runs");
+    await quiet();
+
+    document.querySelector('.plg-strip button[data-plugin="github"][data-view="prs"]').click();
+    await until(() => document.querySelector('[data-plugin-route="plugin"]'), "github prs route");
+    await quiet();
+    out.prsRoute = readRoute();
+    document.querySelector(".pclose").click();
+    await until(() => document.querySelector(".plg-strip.above-nav"), "return from prs");
+    await quiet();
+
+    document.querySelector('.pfpage .pfaction[aria-label="Plugins"]').click();
+    await until(() => document.querySelector('[data-plugin-route="list"]'), "populated plugins list");
+    await quiet();
+    out.listRoute = readRoute();
+    document.querySelector(".pclose").click();
+    await until(() => document.querySelector(".plg-strip.above-nav"), "return from list");
+    await quiet();
+
+    contourTab("personal").click();
+    await until(() => !document.querySelector(".plg-strip"), "strip hidden on personal");
+    await quiet();
+    out.personal = { stripCount: all(".plg-strip").length, actions: all(".pfpage")[1] ? all(".pfpage")[1].querySelectorAll('.pfactions .pfaction[aria-label="Plugins"]').length : 0, alertDot: Boolean(all(".pfpage")[1]?.querySelector(".plg-btn .plg-dot-alert")) };
+
+    contourTab("Acme").click();
+    await until(() => document.querySelector(".plg-strip.above-nav"), "strip restored on Acme");
+    await quiet();
+    all("nav.tabs > button").find((b) => text(b) === "Host").click();
+    await until(() => !document.querySelector(".plg-strip"), "strip hidden on Host");
+    await quiet();
+    out.hostTab = { stripCount: all(".plg-strip").length };
+
+    all("nav.tabs > button").find((b) => text(b) === "Sessions").click();
+    await until(() => document.querySelector(".plg-strip.above-nav"), "strip back on Sessions");
+    await quiet();
+    setChipSource(null);
+    await until(() => !document.querySelector(".plg-strip"), "strip removed after clearing source");
+    await quiet();
+    out.cleared = { stripCount: all(".plg-strip").length, alertDot: phoneHasAlert() };
+    return out;
+}
+
+async function runDesktop() {
+    const out = {};
+    await until(() => document.querySelector(".dkleft .dkcontouracts") && document.querySelector(".dkchat .dkhead"), "desktop shell");
+    await quiet();
+
+    const headActs = () => all(".dkleft .dkcontouracts button").map((b) => b.getAttribute("aria-label"));
+    const railPanels = () => all(".dkstripe .dksectionpanels .dkrailbtn").map((b) => b.getAttribute("aria-label"));
+    const headHasAlert = () => Boolean(document.querySelector(".dkleft .dkcontouracts .plg-dknew-btn .plg-dot-alert"));
+    const contourTab = (label) => all(".dkpickbtn").find((b) => text(b.querySelector(".dkpickname")) === label);
+
+    out.empty = {
+        stripCount: all(".plg-strip").length,
+        headActs: headActs(),
+        railPanels: railPanels(),
+        alertDot: headHasAlert(),
+    };
+
+    document.querySelector('.dkstripe .dksectionpanels button[aria-label="Plugins"]').click();
+    await until(() => document.querySelector('[data-plugin-route="list"]'), "rail empty plugins list");
+    await quiet();
+    out.emptyRail = {
+        route: readRoute(),
+        pressed: document.querySelector('.dkstripe .dksectionpanels button[aria-label="Plugins"]').getAttribute("aria-pressed"),
+    };
+    document.querySelector(".dkpage .pclose").click();
+    await until(() => document.querySelector(".dkchat"), "back to chat from rail");
+    await quiet();
+
+    document.querySelector('.dkleft .dkcontouracts button[aria-label="Plugins"]').click();
+    await until(() => document.querySelector('[data-plugin-route="list"]'), "head empty plugins list");
+    await quiet();
+    out.emptyHead = readRoute();
+    document.querySelector(".dkpage .pclose").click();
+    await until(() => document.querySelector(".dkchat"), "back to chat from head");
+    await quiet();
+
+    setChipSource(testChips);
+    await until(() => document.querySelector(".plg-strip.dk-contour-strip"), "desktop chip strip");
+    await quiet();
+    out.populated = { strip: readStrip(), headActs: headActs(), alertDot: headHasAlert() };
+
+    document.querySelector('.plg-strip button[data-plugin="github"][data-view="runs"]').click();
+    await until(() => document.querySelector('[data-plugin-route="plugin"]'), "desktop github runs");
+    await quiet();
+    out.runsRoute = readRoute();
+
+    document.querySelector('.plg-strip button[data-plugin="github"][data-view="prs"]').click();
+    await until(() => document.querySelector('[data-plugin-route="plugin"]')?.dataset.view === "prs", "desktop github prs");
+    await quiet();
+    out.prsRoute = readRoute();
+
+    document.querySelector('.dkleft .sc[data-name="shop"] .scopen').click();
+    await until(() => document.querySelector(".dkchat") && !document.querySelector("[data-plugin-route]"), "session replaces stub");
+    await quiet();
+    out.afterSession = { hasChat: Boolean(document.querySelector(".dkchat")), hasPlugin: Boolean(document.querySelector("[data-plugin-route]")) };
+
+    document.querySelector('.dkstripe .dksectionpanels button[aria-label="Plugins"]').click();
+    await until(() => document.querySelector('[data-plugin-route="list"]'), "rail opens list over chat");
+    await quiet();
+    out.railList = readRoute();
+    document.querySelector('.dkstripe .dksectionpanels button[aria-label="Plugins"]').click();
+    await until(() => document.querySelector(".dkchat") && !document.querySelector("[data-plugin-route]"), "rail toggles back to chat");
+    await quiet();
+    out.railClosed = { hasChat: Boolean(document.querySelector(".dkchat")) };
+
+    contourTab("personal").click();
+    await until(() => !document.querySelector(".plg-strip"), "strip hidden on personal desktop");
+    await quiet();
+    out.personal = { stripCount: all(".plg-strip").length, headActs: headActs(), railPanels: railPanels(), alertDot: headHasAlert() };
+
+    all(".dkrail .dksections button").find((b) => b.getAttribute("aria-label") === "Containers").click();
+    await until(() => !document.querySelector('.dkstripe .dksectionpanels button[aria-label="Plugins"]'), "plugins removed outside sessions");
+    await quiet();
+    out.containers = { railPanels: railPanels() };
+
+    all(".dkrail .dksections button").find((b) => b.getAttribute("aria-label") === "Sessions").click();
+    await until(() => document.querySelector('.dkstripe .dksectionpanels button[aria-label="Plugins"]'), "plugins restored in sessions");
+    contourTab("Acme").click();
+    await until(() => document.querySelector(".plg-strip.dk-contour-strip"), "strip restored on Acme");
+    setChipSource(null);
+    await until(() => !document.querySelector(".plg-strip"), "strip cleared on desktop");
+    await quiet();
+    out.cleared = { stripCount: all(".plg-strip").length, alertDot: headHasAlert() };
+    return out;
+}
+
+window.done = (async () => {
+    try {
+        if (shot) return await runShot();
+        return wide ? await runDesktop() : await runPhone();
+    } catch (err) {
+        return { error: String(err.stack || err) };
+    }
+})();
+</script>

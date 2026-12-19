@@ -6,6 +6,7 @@ import { html } from "../../html.js";
 import { alarmTime, plural, share } from "../../format.js";
 import { pageNames, pickedPage } from "./pages.js";
 import { contourOf } from "../../contour.js";
+import { useContourChips } from "../../data/plugins.js";
 import {
     ACCOUNT_AGENTS, accountsOn, agentLabel, contourAccounts, markOf, sessionsOf, windowsOf,
 } from "../../accounts.js";
@@ -160,12 +161,14 @@ export function LimitNotes({ contour, groups, stale, compact }) {
 // available without taking the list's room for the full columns. A contour
 // with accounts reads them in place of its own windows, a column an account
 // (see accountGroups); onAccount opens one in the page of the accounts.
-export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot, exec, onTasks, onSettings, onAccount }) {
+export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot, exec, onTasks, onSettings, onAccount, onPlugins }) {
     const [newSession, setNewSession] = useState(false);
     const [opened, setOpened] = useState(null);
     const box = useRef(null);
     const bar = useRef(null);
     const { tucked, stuck } = useFold(box, bar, profile);
+    const pluginChips = useContourChips(contour, profile);
+    const hasPluginAlert = pluginChips.some((chip) => chip.tone === "bad");
     // Folding moves and shrinks the controls, so a bubble cannot keep its anchor.
     useEffect(() => setOpened(null), [tucked, stuck, profile]);
     const toggleLimit = (key, event) => {
@@ -184,6 +187,11 @@ export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot
                     ${groups.map((group) => html`<${LimitGroup} key=${group.agent} group=${group}
                         opened=${opened} onToggle=${toggleLimit} onClose=${closeLimit} onAccount=${onAccount} />`)}
                     <div class="pfactions" role="group" aria-label=${`${profile} actions`}>
+                        <button class="pfaction plg-btn" type="button" aria-label="Plugins" title="Plugins"
+                                onClick=${() => onPlugins && onPlugins({ contour, name: profile })}>
+                            ${Icon.plug()}
+                            ${hasPluginAlert && html`<span class="plg-dot-alert" aria-hidden="true"></span>`}
+                        </button>
                         <button class="pfaction" type="button" aria-label="Tasks" title="Tasks" disabled=${!contour}
                                 onClick=${onTasks}>${Icon.checklist()}</button>
                         <button class="pfaction" type="button" aria-label="Profile" title="Profile" disabled=${!contour}

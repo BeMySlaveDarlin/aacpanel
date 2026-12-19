@@ -149,7 +149,7 @@ func TestContourToolbarShowsLimitColumnsAndStartsMappedSessions(t *testing.T) {
 	if !strings.Contains(got.Columns[0].Label, "99.5%") {
 		t.Errorf("column details: %+v", got.Columns)
 	}
-	if strings.Join(got.Actions, "|") != "Tasks|Profile|New session" {
+	if strings.Join(got.Actions, "|") != "Plugins|Tasks|Profile|New session" {
 		t.Errorf("toolbar actions: %v", got.Actions)
 	}
 	if got.StaleColumns != 3 || !strings.Contains(got.StaleNote, "the agent is silent") {
@@ -283,11 +283,11 @@ func TestTheLimitsFoldOverTheListScrolledPastThem(t *testing.T) {
 		t.Errorf("half the row down folds it by %v, and half the row back up by %v", half, back)
 	}
 	for _, state := range []limitToolbarState{got.TuckedNew, got.TuckedProfile, got.TuckedTasks} {
-		if !state.Tucked || len(state.Actions) != 3 {
+		if !state.Tucked || len(state.Actions) != 4 {
 			t.Fatalf("folded controls: %+v", state)
 		}
 		for i, action := range state.Actions {
-			if !action.Available || !action.Icon || action.Words != "" || action.FramedByVendor || action.Label != []string{"Tasks", "Profile", "New session"}[i] || action.Title != action.Label {
+			if !action.Available || !action.Icon || action.Words != "" || action.FramedByVendor || action.Label != []string{"Plugins", "Tasks", "Profile", "New session"}[i] || action.Title != action.Label {
 				t.Errorf("folded action: %+v", action)
 			}
 		}
