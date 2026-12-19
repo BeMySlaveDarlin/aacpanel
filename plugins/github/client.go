@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,14 +38,45 @@ type ghClient struct {
 	viewer string
 }
 
+type ghHTTPError struct {
+	Method     string
+	Path       string
+	StatusCode int
+	Message    string
+}
+
+func (e *ghHTTPError) Error() string {
+	return fmt.Sprintf("GitHub API %s %s returned %d: %s", e.Method, e.Path, e.StatusCode, e.Message)
+}
+
+func isRepoAccessError(err error) (int, bool) {
+	var he *ghHTTPError
+	if !errors.As(err, &he) {
+		return 0, false
+	}
+	switch he.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return he.StatusCode, true
+	default:
+		return 0, false
+	}
+}
+
 func newGHClient() *ghClient {
 	base := strings.TrimRight(strings.TrimSpace(os.Getenv(envAPIBase)), "/")
 	if base == "" {
 		base = defaultAPIBase
 	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// Keep warm connections for the 4-worker repo pool instead of Go's default 2 idle per host.
+	transport.MaxIdleConnsPerHost = 8
+	transport.MaxConnsPerHost = 8
 	return &ghClient{
 		baseURL: base,
-		http:    &http.Client{Timeout: 20 * time.Second},
+		http: &http.Client{
+			Timeout:   20 * time.Second,
+			Transport: transport,
+		},
 	}
 }
 
@@ -61,21 +93,26 @@ func splitRepo(repo string) (owner, name string, err error) {
 }
 
 func (c *ghClient) do(ctx context.Context, method, path string, body any, out any) error {
+	_, err := c.doWithHeaders(ctx, method, path, body, out)
+	return err
+}
+
+func (c *ghClient) doWithHeaders(ctx context.Context, method, path string, body any, out any) (http.Header, error) {
 	token, err := sdk.ReadSecret("token")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		reader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -86,13 +123,13 @@ func (c *ghClient) do(ctx context.Context, method, path string, body any, out an
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("GitHub API %s %s: %w", method, path, err)
+		return nil, fmt.Errorf("GitHub API %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
 	if err != nil {
-		return fmt.Errorf("read GitHub API response: %w", err)
+		return nil, fmt.Errorf("read GitHub API response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var apiErr struct {
@@ -105,15 +142,20 @@ func (c *ghClient) do(ctx context.Context, method, path string, body any, out an
 		if len(msg) > 200 {
 			msg = msg[:200] + "..."
 		}
-		return fmt.Errorf("GitHub API %s %s returned %d: %s", method, path, resp.StatusCode, msg)
+		return resp.Header, &ghHTTPError{
+			Method:     method,
+			Path:       path,
+			StatusCode: resp.StatusCode,
+			Message:    msg,
+		}
 	}
 	if out == nil || len(bytes.TrimSpace(respBody)) == 0 {
-		return nil
+		return resp.Header, nil
 	}
 	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("decode GitHub API %s %s: %w", method, path, err)
+		return resp.Header, fmt.Errorf("decode GitHub API %s %s: %w", method, path, err)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 type ghUser struct {
@@ -221,12 +263,15 @@ func (c *ghClient) ViewerLogin(ctx context.Context) (string, error) {
 	return user.Login, nil
 }
 
-func (c *ghClient) ListPulls(ctx context.Context, owner, repo, state string) ([]ghPull, error) {
+func (c *ghClient) ListPulls(ctx context.Context, owner, repo, state string, perPage int) ([]ghPull, error) {
+	if perPage <= 0 {
+		perPage = 50
+	}
 	q := url.Values{}
 	q.Set("state", state)
 	q.Set("sort", "updated")
 	q.Set("direction", "desc")
-	q.Set("per_page", "50")
+	q.Set("per_page", fmt.Sprintf("%d", perPage))
 	var out []ghPull
 	path := fmt.Sprintf("/repos/%s/%s/pulls?%s", owner, repo, q.Encode())
 	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
@@ -490,4 +535,70 @@ func (c *ghClient) MergePull(ctx context.Context, owner, repo string, number int
 	}
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/merge", owner, repo, number)
 	return c.do(ctx, http.MethodPut, path, payload, nil)
+}
+
+type ghRepo struct {
+	FullName string `json:"full_name"`
+	Private  bool   `json:"private"`
+	Archived bool   `json:"archived"`
+	PushedAt string `json:"pushed_at"`
+	Owner    ghUser `json:"owner"`
+}
+
+func hasNextLink(linkHeader string) bool {
+	for _, part := range strings.Split(linkHeader, ",") {
+		if strings.Contains(part, `rel="next"`) {
+			return true
+		}
+	}
+	return false
+}
+
+// ListUserRepos sequentially pages through GET /user/repos sorted by pushed_at
+// until exhausted, maxPages is reached, or limit unique repositories are collected.
+func (c *ghClient) ListUserRepos(ctx context.Context, limit int) ([]ghRepo, bool, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	const perPage = 100
+	const maxPages = 20
+
+	seen := make(map[string]bool)
+	out := make([]ghRepo, 0, min(limit, perPage))
+	truncated := false
+
+	for page := 1; page <= maxPages; page++ {
+		path := fmt.Sprintf("/user/repos?per_page=%d&sort=pushed&direction=desc&page=%d", perPage, page)
+		var batch []ghRepo
+		headers, err := c.doWithHeaders(ctx, http.MethodGet, path, nil, &batch)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, r := range batch {
+			name := strings.TrimSpace(r.FullName)
+			if name == "" {
+				continue
+			}
+			key := strings.ToLower(name)
+			if seen[key] {
+				continue
+			}
+			if len(out) >= limit {
+				truncated = true
+				return out, truncated, nil
+			}
+			seen[key] = true
+			r.FullName = name
+			out = append(out, r)
+		}
+		link := headers.Get("Link")
+		more := hasNextLink(link) || (link == "" && len(batch) == perPage)
+		if !more {
+			return out, false, nil
+		}
+		if len(out) >= limit {
+			return out, true, nil
+		}
+	}
+	return out, true, nil
 }

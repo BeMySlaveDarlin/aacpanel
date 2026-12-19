@@ -7,17 +7,24 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"aacpanel/plugins/sdk"
 )
 
+// maxRepoConcurrency caps simultaneous GitHub API repository workers so views
+// stay well inside host call timeouts without flooding api.github.com.
+var maxRepoConcurrency = 4
+
 type repoData struct {
-	repo  string
-	owner string
-	name  string
-	pulls []ghPull
-	runs  []ghWorkflowRun
+	repo   string
+	owner  string
+	name   string
+	pulls  []ghPull
+	runs   []ghWorkflowRun
+	closed []ghPull
+	err    error
 }
 
 type githubPlugin struct {
@@ -53,7 +60,70 @@ func (p *githubPlugin) repos(filter string) ([]string, error) {
 	return discovered, nil
 }
 
-func (p *githubPlugin) loadReposData(ctx context.Context, filter string) (string, []repoData, error) {
+func fetchRepos(ctx context.Context, repoList []string, fn func(ctx context.Context, full, owner, name string) repoData) ([]repoData, error) {
+	type target struct {
+		full, owner, name string
+	}
+	targets := make([]target, len(repoList))
+	for i, full := range repoList {
+		owner, name, err := splitRepo(full)
+		if err != nil {
+			return nil, err
+		}
+		targets[i] = target{full: full, owner: owner, name: name}
+	}
+	results := make([]repoData, len(targets))
+	if len(targets) == 0 {
+		return results, nil
+	}
+	workers := maxRepoConcurrency
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(targets) {
+		workers = len(targets)
+	}
+	jobs := make(chan int, len(targets))
+	for i := range targets {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				t := targets[idx]
+				rd := fn(ctx, t.full, t.owner, t.name)
+				rd.repo = t.full
+				rd.owner = t.owner
+				rd.name = t.name
+				results[idx] = rd
+			}
+		}()
+	}
+	wg.Wait()
+
+	okCount := 0
+	var firstErr *repoData
+	for i := range results {
+		if results[i].err == nil {
+			okCount++
+			continue
+		}
+		if firstErr == nil {
+			firstErr = &results[i]
+		}
+	}
+	if okCount == 0 && firstErr != nil {
+		return nil, fmt.Errorf("all %d repositories failed (first: %s: %w)", len(results), firstErr.repo, firstErr.err)
+	}
+	return results, nil
+}
+
+func (p *githubPlugin) loadReposData(ctx context.Context, filter string, onlyRunsIfRelevant bool, runsPerPage int) (string, []repoData, error) {
 	repoList, err := p.repos(filter)
 	if err != nil {
 		return "", nil, err
@@ -62,29 +132,62 @@ func (p *githubPlugin) loadReposData(ctx context.Context, filter string) (string
 	if err != nil {
 		return "", nil, err
 	}
-	out := make([]repoData, 0, len(repoList))
-	for _, full := range repoList {
-		owner, name, err := splitRepo(full)
+	results, err := fetchRepos(ctx, repoList, func(ctx context.Context, full, owner, name string) repoData {
+		pulls, err := p.gh.ListPulls(ctx, owner, name, "open", 50)
 		if err != nil {
-			return "", nil, err
+			return repoData{err: err}
 		}
-		pulls, err := p.gh.ListPulls(ctx, owner, name, "open")
+		if onlyRunsIfRelevant {
+			relevant := false
+			for _, pr := range pulls {
+				if isMinePR(pr, viewer) || requestsMyReview(pr, viewer) {
+					relevant = true
+					break
+				}
+			}
+			if !relevant {
+				return repoData{pulls: pulls}
+			}
+		}
+		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, "", runsPerPage)
 		if err != nil {
-			return "", nil, err
+			return repoData{err: err}
 		}
-		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, "", 30)
-		if err != nil {
-			return "", nil, err
-		}
-		out = append(out, repoData{
-			repo:  full,
-			owner: owner,
-			name:  name,
-			pulls: pulls,
-			runs:  runs,
-		})
+		return repoData{pulls: pulls, runs: runs}
+	})
+	if err != nil {
+		return "", nil, err
 	}
-	return viewer, out, nil
+	return viewer, results, nil
+}
+
+func repoErrorItem(rd repoData) map[string]any {
+	if code, ok := isRepoAccessError(rd.err); ok {
+		return map[string]any{
+			"id":        "error:" + rd.repo,
+			"title":     rd.repo,
+			"subtitle":  fmt.Sprintf("No access (%d) — token does not cover this repository", code),
+			"group":     "No access",
+			"badges":    []map[string]any{{"label": "no access", "tone": "warn"}},
+			"relations": map[string]any{"repo": rd.repo},
+		}
+	}
+	return map[string]any{
+		"id":        "error:" + rd.repo,
+		"title":     rd.repo,
+		"subtitle":  "Unavailable — " + shortRepoErr(rd.err),
+		"group":     "Unavailable",
+		"badges":    []map[string]any{{"label": "error", "tone": "bad"}},
+		"relations": map[string]any{"repo": rd.repo},
+	}
+}
+
+func shortRepoErr(err error) string {
+	msg := strings.TrimSpace(err.Error())
+	if len(msg) > 120 {
+		return msg[:117] + "..."
+	}
+	return msg
 }
 
 func isMinePR(pr ghPull, viewer string) bool {
@@ -230,7 +333,7 @@ func runRelations(repo string, run ghWorkflowRun) map[string]any {
 }
 
 func (p *githubPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
-	viewer, repos, err := p.loadReposData(ctx, "")
+	viewer, repos, err := p.loadReposData(ctx, "", false, 30)
 	if err != nil {
 		return nil, err
 	}
@@ -239,8 +342,13 @@ func (p *githubPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 	runCount := 0
 	ciFailed := false
 	ciActive := false
+	failedRepos := 0
 
 	for _, rd := range repos {
+		if rd.err != nil {
+			failedRepos++
+			continue
+		}
 		branches := myBranches(rd.pulls, viewer)
 		for _, pr := range rd.pulls {
 			mine := isMinePR(pr, viewer)
@@ -284,14 +392,26 @@ func (p *githubPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 		ciTone = "bad"
 	}
 
-	data := map[string]any{
-		"tone": worseTone(prTone, ciTone),
-		"segments": []map[string]any{
-			{"icon": "pr", "value": capChipValue(prCount), "tone": prTone, "view": "prs"},
-			{"icon": "ci", "value": capChipValue(runCount), "tone": ciTone, "view": "runs"},
-		},
+	segments := []map[string]any{
+		{"icon": "pr", "value": capChipValue(prCount), "tone": prTone, "view": "prs"},
+		{"icon": "ci", "value": capChipValue(runCount), "tone": ciTone, "view": "runs"},
 	}
-	return sdk.StructuredResult(fmt.Sprintf("%d PR, %d CI runs", prCount, runCount), data), nil
+	overallTone := worseTone(prTone, ciTone)
+	summary := fmt.Sprintf("%d PR, %d CI runs", prCount, runCount)
+	if failedRepos > 0 {
+		segments = append(segments, map[string]any{
+			"value": "!" + capChipValue(failedRepos),
+			"tone":  "warn",
+			"view":  "prs",
+		})
+		overallTone = worseTone(overallTone, "warn")
+		summary = fmt.Sprintf("%s (%d unavailable)", summary, failedRepos)
+	}
+	data := map[string]any{
+		"tone":     overallTone,
+		"segments": segments,
+	}
+	return sdk.StructuredResult(summary, data), nil
 }
 
 func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
@@ -300,7 +420,7 @@ func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*s
 	}
 	_ = json.Unmarshal(rawArgs, &args)
 
-	viewer, repos, err := p.loadReposData(ctx, args.Repo)
+	viewer, repos, err := p.loadReposData(ctx, args.Repo, true, 20)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +430,12 @@ func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*s
 		item    map[string]any
 	}
 	var rows []prRow
+	var errItems []map[string]any
 	for _, rd := range repos {
+		if rd.err != nil {
+			errItems = append(errItems, repoErrorItem(rd))
+			continue
+		}
 		for _, pr := range rd.pulls {
 			mine := isMinePR(pr, viewer)
 			rev := requestsMyReview(pr, viewer)
@@ -362,16 +487,17 @@ func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*s
 	slices.SortFunc(rows, func(a, b prRow) int {
 		return strings.Compare(b.updated, a.updated)
 	})
-	items := make([]map[string]any, len(rows))
-	for i, r := range rows {
-		items[i] = r.item
+	items := make([]map[string]any, 0, len(rows)+len(errItems))
+	for _, r := range rows {
+		items = append(items, r.item)
 	}
+	items = append(items, errItems...)
 	data := map[string]any{
 		"title":     "Pull Requests",
 		"emptyText": "No open pull requests for this contour.",
 		"items":     items,
 	}
-	return sdk.StructuredResult(fmt.Sprintf("%d pull requests", len(items)), data), nil
+	return sdk.StructuredResult(fmt.Sprintf("%d pull requests", len(rows)), data), nil
 }
 
 func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
@@ -390,29 +516,41 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 		return nil, err
 	}
 
+	results, err := fetchRepos(ctx, repoList, func(ctx context.Context, full, owner, name string) repoData {
+		var pulls []ghPull
+		if args.Branch == "" {
+			var err error
+			pulls, err = p.gh.ListPulls(ctx, owner, name, "open", 50)
+			if err != nil {
+				return repoData{err: err}
+			}
+		}
+		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, args.Branch, 30)
+		if err != nil {
+			return repoData{err: err}
+		}
+		return repoData{pulls: pulls, runs: runs}
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	type runRow struct {
 		updated string
 		item    map[string]any
 	}
 	var rows []runRow
-	for _, full := range repoList {
-		owner, name, err := splitRepo(full)
-		if err != nil {
-			return nil, err
+	var errItems []map[string]any
+	for _, rd := range results {
+		if rd.err != nil {
+			errItems = append(errItems, repoErrorItem(rd))
+			continue
 		}
 		var branches map[string]bool
 		if args.Branch == "" {
-			pulls, err := p.gh.ListPulls(ctx, owner, name, "open")
-			if err != nil {
-				return nil, err
-			}
-			branches = myBranches(pulls, viewer)
+			branches = myBranches(rd.pulls, viewer)
 		}
-		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, args.Branch, 30)
-		if err != nil {
-			return nil, err
-		}
-		for _, run := range runs {
+		for _, run := range rd.runs {
 			if args.Branch == "" && !isMyRun(run, viewer, branches) {
 				continue
 			}
@@ -422,17 +560,17 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 				title = run.Name
 			}
 			item := map[string]any{
-				"id":        fmt.Sprintf("%s#%d", full, run.ID),
+				"id":        fmt.Sprintf("%s#%d", rd.repo, run.ID),
 				"title":     title,
-				"subtitle":  fmt.Sprintf("%s · %s · %s", full, run.HeadBranch, shortSHA(run.HeadSHA)),
+				"subtitle":  fmt.Sprintf("%s · %s · %s", rd.repo, run.HeadBranch, shortSHA(run.HeadSHA)),
 				"badges":    []map[string]any{{"label": runLabelOf(st), "tone": runToneOf(st), "icon": "ci"}},
-				"openArgs":  map[string]any{"repo": full, "run_id": run.ID},
-				"relations": runRelations(full, run),
+				"openArgs":  map[string]any{"repo": rd.repo, "run_id": run.ID},
+				"relations": runRelations(rd.repo, run),
 				"actions": []map[string]any{
 					{
 						"tool":  "rerun_ci",
 						"title": "Rerun CI",
-						"args":  map[string]any{"repo": full, "run_id": run.ID, "failed_only": st == "bad"},
+						"args":  map[string]any{"repo": rd.repo, "run_id": run.ID, "failed_only": st == "bad"},
 					},
 				},
 			}
@@ -449,10 +587,11 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 	slices.SortFunc(rows, func(a, b runRow) int {
 		return strings.Compare(b.updated, a.updated)
 	})
-	items := make([]map[string]any, len(rows))
-	for i, r := range rows {
-		items[i] = r.item
+	items := make([]map[string]any, 0, len(rows)+len(errItems))
+	for _, r := range rows {
+		items = append(items, r.item)
 	}
+	items = append(items, errItems...)
 	title := "CI/CD Runs"
 	if args.Branch != "" {
 		title = "CI/CD · " + args.Branch
@@ -462,7 +601,7 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 		"emptyText": "No workflow runs found.",
 		"items":     items,
 	}
-	return sdk.StructuredResult(fmt.Sprintf("%d workflow runs", len(items)), data), nil
+	return sdk.StructuredResult(fmt.Sprintf("%d workflow runs", len(rows)), data), nil
 }
 
 func (p *githubPlugin) viewPR(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
@@ -484,23 +623,45 @@ func (p *githubPlugin) viewPR(ctx context.Context, rawArgs json.RawMessage) (*sd
 	if err != nil {
 		return nil, err
 	}
-	issueComments, err := p.gh.ListIssueComments(ctx, owner, name, args.Number)
-	if err != nil {
-		return nil, err
+	var (
+		issueComments []ghComment
+		pullComments  []ghComment
+		reviews       []ghReview
+		runs          []ghWorkflowRun
+		resolvedMap   map[int64]bool
+		issueErr      error
+		pullErr       error
+		reviewErr     error
+		runsErr       error
+		wg            sync.WaitGroup
+	)
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		issueComments, issueErr = p.gh.ListIssueComments(ctx, owner, name, args.Number)
+	}()
+	go func() {
+		defer wg.Done()
+		pullComments, pullErr = p.gh.ListPullComments(ctx, owner, name, args.Number)
+	}()
+	go func() {
+		defer wg.Done()
+		reviews, reviewErr = p.gh.ListPullReviews(ctx, owner, name, args.Number)
+	}()
+	go func() {
+		defer wg.Done()
+		runs, runsErr = p.gh.ListWorkflowRuns(ctx, owner, name, pr.Head.Ref, 10)
+	}()
+	go func() {
+		defer wg.Done()
+		resolvedMap = p.gh.ListReviewThreadStates(ctx, owner, name, args.Number)
+	}()
+	wg.Wait()
+	for _, err := range []error{issueErr, pullErr, reviewErr, runsErr} {
+		if err != nil {
+			return nil, err
+		}
 	}
-	pullComments, err := p.gh.ListPullComments(ctx, owner, name, args.Number)
-	if err != nil {
-		return nil, err
-	}
-	reviews, err := p.gh.ListPullReviews(ctx, owner, name, args.Number)
-	if err != nil {
-		return nil, err
-	}
-	runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, pr.Head.Ref, 10)
-	if err != nil {
-		return nil, err
-	}
-	resolvedMap := p.gh.ListReviewThreadStates(ctx, owner, name, args.Number)
 
 	latestRun := latestRunByBranch(runs, pr.Head.Ref)
 	tone := "ok"
@@ -782,13 +943,28 @@ func (p *githubPlugin) viewRun(ctx context.Context, rawArgs json.RawMessage) (*s
 	if err != nil {
 		return nil, err
 	}
-	run, err := p.gh.GetWorkflowRun(ctx, owner, name, args.RunID)
-	if err != nil {
-		return nil, err
+	var (
+		run     *ghWorkflowRun
+		jobs    []ghJob
+		runErr  error
+		jobsErr error
+		wg      sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		run, runErr = p.gh.GetWorkflowRun(ctx, owner, name, args.RunID)
+	}()
+	go func() {
+		defer wg.Done()
+		jobs, jobsErr = p.gh.ListRunJobs(ctx, owner, name, args.RunID)
+	}()
+	wg.Wait()
+	if runErr != nil {
+		return nil, runErr
 	}
-	jobs, err := p.gh.ListRunJobs(ctx, owner, name, args.RunID)
-	if err != nil {
-		return nil, err
+	if jobsErr != nil {
+		return nil, jobsErr
 	}
 	wfDefs := p.gh.GetWorkflowNeeds(ctx, owner, name, run.Path, run.HeadSHA)
 	needsByJobID := resolveJobNeeds(jobs, wfDefs)

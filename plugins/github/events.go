@@ -11,7 +11,29 @@ import (
 )
 
 func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
-	viewer, repos, err := p.loadReposData(ctx, "")
+	repoList, err := p.repos("")
+	if err != nil {
+		return nil, err
+	}
+	viewer, err := p.gh.ViewerLogin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := fetchRepos(ctx, repoList, func(ctx context.Context, full, owner, name string) repoData {
+		pulls, err := p.gh.ListPulls(ctx, owner, name, "open", 50)
+		if err != nil {
+			return repoData{err: err}
+		}
+		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, "", 20)
+		if err != nil {
+			return repoData{err: err}
+		}
+		closed, err := p.gh.ListPulls(ctx, owner, name, "closed", 10)
+		if err != nil {
+			return repoData{err: err}
+		}
+		return repoData{pulls: pulls, runs: runs, closed: closed}
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -23,6 +45,9 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 	var rows []eventRow
 
 	for _, rd := range repos {
+		if rd.err != nil {
+			continue
+		}
 		branches := myBranches(rd.pulls, viewer)
 		for _, run := range rd.runs {
 			if !isMyRun(run, viewer, branches) {
@@ -81,11 +106,7 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 			rows = append(rows, eventRow{at: pr.UpdatedAt, key: key, item: ev})
 		}
 
-		closed, err := p.gh.ListPulls(ctx, rd.owner, rd.name, "closed")
-		if err != nil {
-			return nil, err
-		}
-		for _, pr := range closed {
+		for _, pr := range rd.closed {
 			if pr.MergedAt == nil || !isMinePR(pr, viewer) {
 				continue
 			}
