@@ -174,6 +174,12 @@ window.fetch = counted(async (url, init = {}) => {
         rev.version.status = "rejected";
         return json({ version: rev.version });
     }
+    if (u.pathname === "/api/plugins/versions/13" && method === "GET") {
+        const rev = mockInstallReview();
+        rev.version.id = 13;
+        rev.review.network = [];
+        return json(rev);
+    }
     if (u.pathname === "/api/plugins/instances" && method === "GET") {
         return json({ instances: Array.from(instanceStore.values()) });
     }
@@ -262,6 +268,18 @@ window.fetch = counted(async (url, init = {}) => {
         }
         if (parts.length === 7 && parts[4] === "settings" && parts[6] === "options" && method === "GET") {
             const fieldName = decodeURIComponent(parts[5] || "");
+            if (instId === "inst-gitlab-4") {
+                const stored = instanceStore.get(instId);
+                if (fieldName === "projects" && stored && stored.status && stored.status.state === "needs_secret") {
+                    return json({
+                        error: "required secret(s) not set: token",
+                        code: "needs_secret",
+                        missingSecrets: ["token"],
+                    }, 422);
+                }
+                const opt = mockSettingOptions(instId, fieldName);
+                return opt ? json(opt) : json({ error: "options not found", code: "not_found" }, 404);
+            }
             const mode = optionsMode[fieldName] || "ok";
             if (mode === "needs_secret") {
                 return json({
@@ -536,11 +554,78 @@ window.done = (async () => {
     }
     (await until(() => document.querySelector('[data-options-field="defaultRepo"] [data-option-value="acme/api"]'), "defaultRepo acme/api")).click();
     await quiet();
+    const defaultRepoChipCount = document.querySelectorAll('[data-options-field="defaultRepo"] [data-option-chip]').length;
+    const defaultRepoOpenText = text(document.querySelector('[data-options-open="defaultRepo"]'));
+    const defaultRepoHasClear = Boolean(document.querySelector('[data-options-field="defaultRepo"] [data-option-remove="acme/api"]'));
 
     setInput(document.querySelector('input[name="labelFilter"]'), "priority");
     await quiet();
     (await until(() => document.querySelector('[data-settings-save="true"]'), "github settings save")).click();
     await until(() => pluginRequests.some((r) => r.method === "PATCH" && r.path === "/api/plugins/instances/inst-github-4"), "PATCH github settings");
+
+    // Return to ContourPlugins list -> GitLab needs_secret with x-options.secrets: false and x-network.
+    (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
+    await until(() => document.querySelector('[data-plugin-route="list"]'), "back to list");
+    const curGitlab = instanceStore.get("inst-gitlab-4");
+    instanceStore.set("inst-gitlab-4", {
+        ...curGitlab,
+        secrets: (curGitlab.secrets || []).map((s) => ({ ...s, set: false })),
+        status: {
+            state: "needs_secret",
+            code: "needs_secret",
+            message: "required secret(s) not set: token",
+            missingSecrets: ["token"],
+            checkedAt: new Date().toISOString(),
+        },
+    });
+    (await until(() => document.querySelector('[data-plugin-settings="inst-gitlab-4"]'), "gitlab settings button")).click();
+    await until(() => document.querySelector('[data-plugin-route="settings"][data-plugin="inst-gitlab-4"]'), "gitlab settings");
+    const projectsNeedsSecretBox = await until(
+        () => document.querySelector('[data-options-field="projects"] [data-options-state="needs_secret"]'),
+        "gitlab projects needs_secret",
+    );
+    const projectsNeedsSecretText = text(projectsNeedsSecretBox);
+    const gitlabFieldOrder = Array.from(document.querySelectorAll('[data-options-field]')).map((el) => el.getAttribute("data-options-field"));
+    const baseUrlNeedsSecret = Boolean(document.querySelector('[data-options-field="baseUrl"] [data-options-state="needs_secret"]'));
+    if (!baseUrlNeedsSecret) {
+        if (!wide) {
+            await until(() => document.querySelector('[data-options-open="baseUrl"]'), "baseUrl phone trigger");
+        } else {
+            await until(() => document.querySelector('[data-options-field="baseUrl"] [data-option-value="https://gitlab.acme.internal"]'), "baseUrl desktop options");
+        }
+    }
+    const baseUrlChipCount = document.querySelectorAll('[data-options-field="baseUrl"] [data-option-chip]').length;
+    const baseUrlOpenCount = document.querySelectorAll('[data-options-open="baseUrl"]').length;
+    const baseUrlOpenText = text(document.querySelector('[data-options-open="baseUrl"]'));
+    const baseUrlHasClear = Boolean(document.querySelector('[data-options-field="baseUrl"] [data-option-remove="https://gitlab.acme.internal"]'));
+    const baseUrlHintInitial = text(document.querySelector('[data-network-hint="baseUrl"]'));
+    let baseUrlHintPicked = "";
+    let baseUrlHintCleared = "";
+    if (!baseUrlNeedsSecret) {
+        if (!wide) {
+            (await until(() => document.querySelector('[data-options-open="baseUrl"]'), "open baseUrl sheet")).click();
+            await until(() => document.querySelector('[data-options-sheet="baseUrl"]'), "baseUrl sheet");
+        }
+        (await until(() => document.querySelector('[data-options-field="baseUrl"] [data-option-value="https://gitlab.partner.internal"]'), "baseUrl partner option")).click();
+        if (!wide) {
+            await until(() => !document.querySelector('[data-options-sheet="baseUrl"]'), "baseUrl sheet close");
+        }
+        baseUrlHintPicked = text(await until(
+            () => {
+                const el = document.querySelector('[data-network-hint="baseUrl"]');
+                return el && el.textContent.includes("gitlab.partner.internal") ? el : null;
+            },
+            "baseUrl picked hint",
+        ));
+        (await until(() => document.querySelector('[data-options-field="baseUrl"] [data-option-remove="https://gitlab.partner.internal"]'), "clear baseUrl")).click();
+        baseUrlHintCleared = text(await until(
+            () => {
+                const el = document.querySelector('[data-network-hint="baseUrl"]');
+                return el && el.textContent.includes("Detected from contour remotes") ? el : null;
+            },
+            "baseUrl cleared hint",
+        ));
+    }
 
     // Return to ContourPlugins list -> Add plugin host-row attach UX + Install review (Place 5a).
     (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
@@ -715,6 +800,14 @@ window.done = (async () => {
     await quiet();
     const link5ClosedToMain = !document.querySelector("[data-plugin-route]");
 
+    // 6. Install review with empty manifest.network still displays networkFromSettings.
+    await remountAt("?plugin=gitlab&version=13&contour=Acme");
+    const emptyNetCard = await until(
+        () => document.querySelector('[data-plugin-review="install"][data-version-id="13"] [data-review-network="true"]'),
+        "empty network review card",
+    );
+    const emptyNetText = text(emptyNetCard);
+
     return {
         faultChips,
         boardLayout,
@@ -729,6 +822,9 @@ window.done = (async () => {
         secretLeakedInHtml,
         secretLeakedInInput,
         installHasHost: installReviewText.includes("gitlab.acme.internal:443"),
+        installHasNetworkSetting: installReviewText.includes('host from the "GitLab URL" setting (set per contour)'),
+        emptyNetHasSetting: emptyNetText.includes('host from the "GitLab URL" setting (set per contour)'),
+        emptyNetHasNone: emptyNetText.includes("No external hosts declared."),
         installHasDanger: installReviewText.includes("merge_mr"),
         updateHasDiffHost: updateReviewText.includes("uploads.github.com"),
         updateHasStillRunning: updateReviewText.includes("still running"),
@@ -764,6 +860,21 @@ window.done = (async () => {
             selectedAfterArchivedClick,
             searchMatchValue,
             singleAutoClosed,
+            defaultRepoChipCount,
+            defaultRepoOpenText,
+            defaultRepoHasClear,
+        },
+        gitlabNetwork: {
+            fieldOrder: gitlabFieldOrder,
+            baseUrlNeedsSecret,
+            projectsNeedsSecretText,
+            baseUrlChipCount,
+            baseUrlOpenCount,
+            baseUrlOpenText,
+            baseUrlHasClear,
+            baseUrlHintInitial,
+            baseUrlHintPicked,
+            baseUrlHintCleared,
         },
         deepLink: {
             explicitSearch: link1Search,

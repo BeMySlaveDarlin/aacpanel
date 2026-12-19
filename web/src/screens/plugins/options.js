@@ -22,6 +22,47 @@ export function hasOptionsConfig(prop) {
     return false;
 }
 
+export function optionsRequiresSecrets(prop) {
+    if (!prop || typeof prop !== "object") return true;
+    const opt = prop["x-options"];
+    if (opt && typeof opt === "object" && opt.secrets === false) return false;
+    return true;
+}
+
+export function hasNetworkFlag(prop) {
+    return Boolean(prop && typeof prop === "object" && prop["x-network"] === true);
+}
+
+function extractHostFromUrl(raw) {
+    const text = typeof raw === "string" ? raw.trim() : "";
+    if (!text) return "";
+    try {
+        return new URL(text).host;
+    } catch {
+        if (!/\s/.test(text) && text.includes(".")) {
+            try {
+                return new URL(`https://${text}`).host;
+            } catch {
+                return "";
+            }
+        }
+        return "";
+    }
+}
+
+export function resolveNetworkHost(name, value, savedValue, networkHosts) {
+    const raw = typeof value === "string" ? value.trim() : "";
+    if (!raw) return "";
+    const saved = typeof savedValue === "string" ? savedValue.trim() : "";
+    const match = Array.isArray(networkHosts)
+        ? networkHosts.find((entry) => entry && entry.field === name && typeof entry.host === "string" && entry.host.trim())
+        : null;
+    if (raw === saved && match) return match.host.trim();
+    const parsed = extractHostFromUrl(raw);
+    if (parsed) return parsed;
+    return match ? match.host.trim() : "";
+}
+
 function organizeOptions(options, query) {
     const q = String(query || "").trim().toLowerCase();
     const filtered = q
@@ -93,23 +134,46 @@ export function SettingsOptionsField({
     prop,
     value,
     reloadTick = 0,
+    instanceStatus = null,
+    savedValue = undefined,
+    networkHosts = null,
     onChange,
     onFocusSecret,
 }) {
     const wide = useWide();
     const multi = prop.type === "array";
+    const isNetwork = hasNetworkFlag(prop);
+    const requiresSecrets = optionsRequiresSecrets(prop);
+    // Gate only when the host reports needs_secret on the instance status, not
+    // when an individual secret is unset on an ok instance (HTTP 422 handles that).
+    const instanceNeedsSecret = Boolean(instanceStatus && instanceStatus.state === "needs_secret");
+    const blockedBySecret = requiresSecrets && instanceNeedsSecret;
+    const statusRef = useRef(instanceStatus);
+    statusRef.current = instanceStatus;
     const label = fieldLabel(name, prop);
     const [sheetOpen, setSheetOpen] = useState(false);
     const [query, setQuery] = useState("");
-    const [state, setState] = useState({
-        loading: Boolean(instanceId),
-        options: [],
-        note: "",
-        error: "",
-        errorCode: "",
-        status: 0,
-        missingSecrets: [],
-    });
+    const [state, setState] = useState(() => (blockedBySecret
+        ? {
+            loading: false,
+            options: [],
+            note: "",
+            error: (instanceStatus && instanceStatus.message) || "",
+            errorCode: "needs_secret",
+            status: 422,
+            missingSecrets: Array.isArray(instanceStatus && instanceStatus.missingSecrets)
+                ? instanceStatus.missingSecrets
+                : [],
+        }
+        : {
+            loading: Boolean(instanceId),
+            options: [],
+            note: "",
+            error: "",
+            errorCode: "",
+            status: 0,
+            missingSecrets: [],
+        }));
     const reqGenRef = useRef(0);
 
     const load = useCallback(async () => {
@@ -150,8 +214,22 @@ export function SettingsOptionsField({
     }, [instanceId, name]);
 
     useEffect(() => {
+        if (blockedBySecret) {
+            reqGenRef.current += 1;
+            const st = statusRef.current;
+            setState({
+                loading: false,
+                options: [],
+                note: "",
+                error: (st && st.message) || "",
+                errorCode: "needs_secret",
+                status: 422,
+                missingSecrets: Array.isArray(st && st.missingSecrets) ? st.missingSecrets : [],
+            });
+            return;
+        }
         load();
-    }, [load, reloadTick]);
+    }, [blockedBySecret, load, reloadTick]);
 
     const selected = useMemo(() => {
         if (multi) return Array.isArray(value) ? value.map((v) => String(v)) : [];
@@ -203,6 +281,11 @@ export function SettingsOptionsField({
 
     const isNeedsSecret = state.errorCode === "needs_secret" || state.status === 422;
     const hasError = Boolean(state.error && !isNeedsSecret);
+    const networkHost = isNetwork
+        ? resolveNetworkHost(name, typeof value === "string" ? value : "", savedValue, networkHosts)
+        : "";
+    const showingPhoneTrigger = !wide && !isNeedsSecret && !hasError && !(state.loading && state.options.length === 0);
+    const hideDuplicateChip = showingPhoneTrigger && !multi && selected.length > 0;
 
     const gotoSecret = () => {
         setSheetOpen(false);
@@ -213,8 +296,14 @@ export function SettingsOptionsField({
         if (selected.length === 0) {
             if (isSheet) return null;
             return html`
-                <div class="plg-opt-empty" data-options-empty-hint="true">
-                    ${prop.description || "None selected"}
+                <div
+                    class="plg-opt-empty"
+                    data-options-empty-hint="true"
+                    data-network-hint=${isNetwork ? name : undefined}
+                >
+                    ${isNetwork
+                        ? (prop.description || "Detected from contour remotes")
+                        : (prop.description || "None selected")}
                 </div>
             `;
         }
@@ -379,7 +468,7 @@ export function SettingsOptionsField({
                 </div>
             </div>
 
-            ${renderChips(false)}
+            ${!hideDuplicateChip && renderChips(false)}
 
             ${isNeedsSecret || hasError
                 ? renderNotice()
@@ -387,6 +476,27 @@ export function SettingsOptionsField({
                 ? html`<${OptionsSkeleton} />`
                 : wide
                 ? html`<div class="plg-opt-box">${renderSearchAndList("")}</div>`
+                : !multi && selected.length > 0
+                ? html`
+                    <div class="plg-opt-single-row" data-options-selected=${name}>
+                        <button
+                            type="button"
+                            class="plg-opt-trigger"
+                            data-options-open=${name}
+                            onClick=${() => setSheetOpen(true)}
+                        >
+                            <span>${triggerText}</span>
+                            <span class="chev" aria-hidden="true">${Icon.chevron()}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="plg-opt-clear"
+                            data-option-remove=${selected[0]}
+                            aria-label=${`Remove ${triggerText}`}
+                            onClick=${() => removeValue(selected[0])}
+                        >×</button>
+                    </div>
+                `
                 : html`
                     <button
                         type="button"
@@ -399,9 +509,11 @@ export function SettingsOptionsField({
                     </button>
                 `}
 
-            ${selected.length > 0 && prop.description && html`
-                <span class="plg-dim plg-field-desc">${prop.description}</span>
-            `}
+            ${isNetwork && networkHost
+                ? html`<span class="plg-dim plg-field-desc plg-network-hint" data-network-hint=${name}>The plugin connects to <code>${networkHost}</code></span>`
+                : selected.length > 0 && prop.description && html`
+                    <span class="plg-dim plg-field-desc">${prop.description}</span>
+                `}
 
             ${!wide && html`
                 <${Sheet} open=${sheetOpen} onClose=${() => setSheetOpen(false)} label=${label} tall=${true}>
@@ -426,7 +538,7 @@ export function SettingsOptionsField({
                                 `}
                             </div>
                         </div>
-                        ${renderChips(true)}
+                        ${multi && renderChips(true)}
                         ${isNeedsSecret || hasError
                             ? renderNotice()
                             : state.loading && state.options.length === 0

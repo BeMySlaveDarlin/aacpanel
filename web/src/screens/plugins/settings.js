@@ -12,7 +12,13 @@ import {
 } from "../../data/plugins.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
 import { coerceFieldValue, fieldLabel } from "./actionform.js";
-import { SettingsOptionsField, hasOptionsConfig } from "./options.js";
+import {
+    SettingsOptionsField,
+    hasNetworkFlag,
+    hasOptionsConfig,
+    optionsRequiresSecrets,
+    resolveNetworkHost,
+} from "./options.js";
 
 const POLICIES = [
     { id: "allow", label: "Allow" },
@@ -171,7 +177,18 @@ function StringArrayField({ name, prop, value, onChange }) {
     `;
 }
 
-function SettingsField({ instanceId, name, prop, value, optionsReloadTick = 0, onChange, onFocusSecret }) {
+function SettingsField({
+    instanceId,
+    name,
+    prop,
+    value,
+    optionsReloadTick = 0,
+    instanceStatus = null,
+    savedValue = undefined,
+    networkHosts = null,
+    onChange,
+    onFocusSecret,
+}) {
     if (hasOptionsConfig(prop)) {
         return html`
             <${SettingsOptionsField}
@@ -180,6 +197,9 @@ function SettingsField({ instanceId, name, prop, value, optionsReloadTick = 0, o
                 prop=${prop}
                 value=${value}
                 reloadTick=${optionsReloadTick}
+                instanceStatus=${instanceStatus}
+                savedValue=${savedValue}
+                networkHosts=${networkHosts}
                 onChange=${onChange}
                 onFocusSecret=${onFocusSecret}
             />
@@ -241,6 +261,10 @@ function SettingsField({ instanceId, name, prop, value, optionsReloadTick = 0, o
             </label>
         `;
     }
+    const isNetwork = hasNetworkFlag(prop);
+    const netHost = isNetwork
+        ? resolveNetworkHost(name, value === undefined || value === null ? "" : String(value), savedValue, networkHosts)
+        : "";
     return html`
         <label class="plg2-field">
             <span class="plg2-field-label">${label}</span>
@@ -251,7 +275,11 @@ function SettingsField({ instanceId, name, prop, value, optionsReloadTick = 0, o
                 value=${value === undefined || value === null ? "" : String(value)}
                 onInput=${(e) => onChange(name, e.currentTarget.value)}
             />
-            ${prop.description && html`<span class="plg-dim plg-field-desc">${prop.description}</span>`}
+            ${isNetwork
+                ? netHost
+                    ? html`<span class="plg-dim plg-field-desc plg-network-hint" data-network-hint=${name}>The plugin connects to <code>${netHost}</code></span>`
+                    : html`<span class="plg-dim plg-field-desc" data-network-hint=${name}>${prop.description || "Detected from contour remotes"}</span>`
+                : prop.description && html`<span class="plg-dim plg-field-desc">${prop.description}</span>`}
         </label>
     `;
 }
@@ -427,9 +455,15 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
         return () => { alive = false; };
     }, [id]);
 
-    const schemaProps = (inst && inst.settingsSchema && inst.settingsSchema.properties)
-        ? Object.entries(inst.settingsSchema.properties)
-        : [];
+    const schemaProps = useMemo(() => {
+        if (!inst || !inst.settingsSchema || !inst.settingsSchema.properties) return [];
+        const entries = Object.entries(inst.settingsSchema.properties);
+        const rank = (prop) => (hasOptionsConfig(prop) && !optionsRequiresSecrets(prop) ? 0 : 1);
+        return entries
+            .map((entry, idx) => ({ entry, idx, rank: rank(entry[1]) }))
+            .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+            .map((it) => it.entry);
+    }, [inst]);
     const secrets = inst && Array.isArray(inst.secrets) ? inst.secrets : [];
     const focusSecret = useCallback((wantedId) => {
         if (secrets.length === 0) return;
@@ -549,6 +583,9 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
                                     prop=${prop}
                                     value=${settingsDraft[key]}
                                     optionsReloadTick=${optionsReloadTick}
+                                    instanceStatus=${inst.status}
+                                    savedValue=${inst.settings ? inst.settings[key] : undefined}
+                                    networkHosts=${inst.networkHosts}
                                     onFocusSecret=${focusSecret}
                                     onChange=${(k, v) => {
                                         setSettingsDraft((prev) => ({ ...prev, [k]: v }));

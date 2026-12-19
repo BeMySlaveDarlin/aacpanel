@@ -552,6 +552,27 @@ const GITLAB_MANIFEST = {
     description: "Merge requests and staged CI pipelines.",
     icon: "icons/gitlab.svg",
     server: { command: ["./bin/gitlab-plugin"] },
+    secrets: [
+        { id: "token", title: "GitLab token", hint: "Personal access token with read_api and api scopes", required: true },
+    ],
+    settings: {
+        type: "object",
+        properties: {
+            projects: {
+                type: "array",
+                items: { type: "string" },
+                title: "Projects",
+                description: "Leave empty to use git remotes from contour projects.",
+                "x-options": { tool: "list_projects" },
+            },
+            baseUrl: {
+                type: "string",
+                title: "GitLab URL",
+                "x-network": true,
+                "x-options": { tool: "list_hosts", secrets: false },
+            },
+        },
+    },
     chip: { tool: "get_chip", refresh: { onOpen: true, everyMin: 5 } },
     views: [
         { id: "mrs", title: "MR", kind: "list", tool: "list_mrs", tab: true, open: "mr_detail" },
@@ -1286,6 +1307,11 @@ const REGISTRY = {
         manifest: GITLAB_MANIFEST,
         tools: GITLAB_TOOLS,
         chip: GITLAB_CHIP,
+        secrets: [
+            { id: "token", title: "GitLab token", hint: "Personal access token with read_api and api scopes", required: true, set: true, updatedAt: MOCK_AT },
+        ],
+        settings: { baseUrl: "https://gitlab.acme.internal", projects: [] },
+        networkHosts: [{ field: "baseUrl", host: "gitlab.acme.internal" }],
         getView(viewId, args) {
             if (viewId === "mrs") return filterByBranch(GITLAB_MRS, args);
             if (viewId === "mr_detail") return clone(GITLAB_MR_142);
@@ -1375,6 +1401,7 @@ function buildInstance(instanceId, entry) {
         secrets: clone(entry.secrets || []),
         settingsSchema: clone(m.settings || {}),
         settings: clone(entry.settings || {}),
+        networkHosts: clone(entry.networkHosts || []),
         exposeToAgents: Boolean(entry.exposeToAgents),
         toolPolicy: clone(entry.toolPolicy || {}),
         pushPrefs: clone(entry.pushPrefs || {}),
@@ -1516,6 +1543,7 @@ export function mockInstallReview() {
                 { id: "mr_merged", title: "MR merged", push: false },
             ],
             network: ["gitlab.acme.internal:443"],
+            networkFromSettings: [{ field: "baseUrl", title: "GitLab URL" }],
             secrets: [
                 { id: "token", title: "GitLab token", hint: "read_api + api", required: true },
             ],
@@ -1763,6 +1791,23 @@ export function mockSettingOptions(instanceId, fieldName) {
                 { value: "acme/web-portal", label: "acme/web-portal", group: "acme" },
                 { value: "acme/archived-legacy", label: "acme/archived-legacy", group: "acme", hint: "Archived repository", unavailable: true },
                 { value: "partner/sdk-go", label: "partner/sdk-go", group: "partner", hint: "Shared Go client" },
+            ],
+        };
+    }
+    if (instanceId === "inst-gitlab-4" && fieldName === "baseUrl") {
+        return {
+            note: "Detected from contour git remotes",
+            options: [
+                { value: "https://gitlab.acme.internal", label: "gitlab.acme.internal", suggested: true },
+                { value: "https://gitlab.partner.internal", label: "gitlab.partner.internal" },
+            ],
+        };
+    }
+    if (instanceId === "inst-gitlab-4" && fieldName === "projects") {
+        return {
+            note: "Accessible projects",
+            options: [
+                { value: "north/lms-core", label: "north/lms-core", group: "north", suggested: true },
             ],
         };
     }

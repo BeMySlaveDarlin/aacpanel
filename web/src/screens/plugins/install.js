@@ -57,6 +57,7 @@ function ReviewView({ data, contour, name, busy, error, decision, onApprove, onR
     const actions = Array.isArray(review.actions) ? review.actions : [];
     const events = Array.isArray(review.events) ? review.events : [];
     const network = Array.isArray(review.network) ? review.network : [];
+    const networkFromSettings = Array.isArray(review.networkFromSettings) ? review.networkFromSettings : [];
     const secrets = Array.isArray(review.secrets) ? review.secrets : [];
     const agentTools = Array.isArray(review.agentTools) ? review.agentTools : [];
 
@@ -164,14 +165,25 @@ function ReviewView({ data, contour, name, busy, error, decision, onApprove, onR
                 `)}
             </div>
 
-            <div class="plg2-rowcard">
+            <div class="plg2-rowcard" data-review-network="true">
                 <div class="plg2-sec-title">Declared network hosts (review only)</div>
-                ${network.length === 0
+                ${network.length === 0 && networkFromSettings.length === 0
                     ? html`<div class="plg-dim plg-field-desc">No external hosts declared.</div>`
                     : html`
-                        <div class="plg-host-list">
-                            ${network.map((h) => html`<span key=${h} class="plg-host-chip">${h}</span>`)}
-                        </div>
+                        ${network.length > 0 && html`
+                            <div class="plg-host-list">
+                                ${network.map((h) => html`<span key=${h} class="plg-host-chip">${h}</span>`)}
+                            </div>
+                        `}
+                        ${networkFromSettings.map((entry, idx) => {
+                            const field = (entry && entry.field) || "";
+                            const title = (entry && entry.title) || field || "host";
+                            return html`
+                                <div key=${field || idx} class="plg-perm-row" data-review-network-setting=${field}>
+                                    <span class="plg-perm-v">${`host from the "${title}" setting (set per contour)`}</span>
+                                </div>
+                            `;
+                        })}
                         <div class="plg-dim plg-field-desc">Shown for review from manifest; outbound network locking is not enforced yet.</div>
                     `}
             </div>

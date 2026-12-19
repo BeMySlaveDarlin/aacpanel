@@ -544,15 +544,18 @@ type pluginPartBShot struct {
 		ID     string `json:"id"`
 		Status string `json:"status"`
 	} `json:"listRows"`
-	HasScopeSwitcher        bool `json:"hasScopeSwitcher"`
-	SecretLeakedInHtml      bool `json:"secretLeakedInHtml"`
-	SecretLeakedInInput     bool `json:"secretLeakedInInput"`
-	InstallHasHost          bool `json:"installHasHost"`
-	InstallHasDanger        bool `json:"installHasDanger"`
-	UpdateHasDiffHost       bool `json:"updateHasDiffHost"`
-	UpdateHasStillRunning   bool `json:"updateHasStillRunning"`
-	NeedsUpdateOpenedReview bool `json:"needsUpdateOpenedReview"`
-	HostAttach              struct {
+	HasScopeSwitcher         bool `json:"hasScopeSwitcher"`
+	SecretLeakedInHtml       bool `json:"secretLeakedInHtml"`
+	SecretLeakedInInput      bool `json:"secretLeakedInInput"`
+	InstallHasHost           bool `json:"installHasHost"`
+	InstallHasNetworkSetting bool `json:"installHasNetworkSetting"`
+	EmptyNetHasSetting       bool `json:"emptyNetHasSetting"`
+	EmptyNetHasNone          bool `json:"emptyNetHasNone"`
+	InstallHasDanger         bool `json:"installHasDanger"`
+	UpdateHasDiffHost        bool `json:"updateHasDiffHost"`
+	UpdateHasStillRunning    bool `json:"updateHasStillRunning"`
+	NeedsUpdateOpenedReview  bool `json:"needsUpdateOpenedReview"`
+	HostAttach               struct {
 		GithubHasAdd        bool   `json:"githubHasAdd"`
 		GithubInstalledText string `json:"githubInstalledText"`
 		Staging409Err       string `json:"staging409Err"`
@@ -583,7 +586,22 @@ type pluginPartBShot struct {
 		SelectedAfterArchivedClick int      `json:"selectedAfterArchivedClick"`
 		SearchMatchValue           string   `json:"searchMatchValue"`
 		SingleAutoClosed           bool     `json:"singleAutoClosed"`
+		DefaultRepoChipCount       int      `json:"defaultRepoChipCount"`
+		DefaultRepoOpenText        string   `json:"defaultRepoOpenText"`
+		DefaultRepoHasClear        bool     `json:"defaultRepoHasClear"`
 	} `json:"optionsPicker"`
+	GitlabNetwork struct {
+		FieldOrder              []string `json:"fieldOrder"`
+		BaseUrlNeedsSecret      bool     `json:"baseUrlNeedsSecret"`
+		ProjectsNeedsSecretText string   `json:"projectsNeedsSecretText"`
+		BaseUrlChipCount        int      `json:"baseUrlChipCount"`
+		BaseUrlOpenCount        int      `json:"baseUrlOpenCount"`
+		BaseUrlOpenText         string   `json:"baseUrlOpenText"`
+		BaseUrlHasClear         bool     `json:"baseUrlHasClear"`
+		BaseUrlHintInitial      string   `json:"baseUrlHintInitial"`
+		BaseUrlHintPicked       string   `json:"baseUrlHintPicked"`
+		BaseUrlHintCleared      string   `json:"baseUrlHintCleared"`
+	} `json:"gitlabNetwork"`
 	DeepLink struct {
 		ExplicitSearch         string `json:"explicitSearch"`
 		ExplicitHasContour     bool   `json:"explicitHasContour"`
@@ -680,9 +698,12 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 	if got.SecretLeakedInHtml || got.SecretLeakedInInput {
 		t.Errorf("secret leaked back to DOM: html=%v input=%v", got.SecretLeakedInHtml, got.SecretLeakedInInput)
 	}
-	if !got.InstallHasHost || !got.InstallHasDanger || !got.UpdateHasDiffHost || !got.UpdateHasStillRunning || !got.NeedsUpdateOpenedReview {
-		t.Errorf("review content missing: installHost=%v installDanger=%v updateHost=%v stillRunning=%v needsUpdateOpened=%v",
-			got.InstallHasHost, got.InstallHasDanger, got.UpdateHasDiffHost, got.UpdateHasStillRunning, got.NeedsUpdateOpenedReview)
+	if !got.InstallHasHost || !got.InstallHasNetworkSetting || !got.InstallHasDanger || !got.UpdateHasDiffHost || !got.UpdateHasStillRunning || !got.NeedsUpdateOpenedReview {
+		t.Errorf("review content missing: installHost=%v installNetSetting=%v installDanger=%v updateHost=%v stillRunning=%v needsUpdateOpened=%v",
+			got.InstallHasHost, got.InstallHasNetworkSetting, got.InstallHasDanger, got.UpdateHasDiffHost, got.UpdateHasStillRunning, got.NeedsUpdateOpenedReview)
+	}
+	if !got.EmptyNetHasSetting || got.EmptyNetHasNone {
+		t.Errorf("review with empty manifest.network failed: hasSetting=%v hasNone=%v", got.EmptyNetHasSetting, got.EmptyNetHasNone)
 	}
 	wantReq := func(method, path string, check func(map[string]any) bool) bool {
 		return slices.ContainsFunc(got.PluginRequests, func(r struct {
@@ -763,6 +784,41 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 	}
 	if op.SearchMatchValue != "acme/billing" || !op.SingleAutoClosed {
 		t.Errorf("options search/single-select failed: %+v", op)
+	}
+	if !wide {
+		if op.DefaultRepoChipCount != 0 || op.DefaultRepoOpenText != "acme/api" || !op.DefaultRepoHasClear {
+			t.Errorf("phone single-select defaultRepo duplicated value: chipCount=%d openText=%q hasClear=%v",
+				op.DefaultRepoChipCount, op.DefaultRepoOpenText, op.DefaultRepoHasClear)
+		}
+	} else {
+		if op.DefaultRepoChipCount != 1 || op.DefaultRepoOpenText != "" || !op.DefaultRepoHasClear {
+			t.Errorf("desktop single-select defaultRepo unexpected state: chipCount=%d openText=%q hasClear=%v",
+				op.DefaultRepoChipCount, op.DefaultRepoOpenText, op.DefaultRepoHasClear)
+		}
+	}
+	gn := got.GitlabNetwork
+	if !slices.Equal(gn.FieldOrder, []string{"baseUrl", "projects"}) {
+		t.Errorf("gitlab options field order = %v, want [baseUrl projects]", gn.FieldOrder)
+	}
+	if gn.BaseUrlNeedsSecret {
+		t.Errorf("x-options field with secrets:false showed Set the token first: %+v", gn)
+	}
+	if !strings.Contains(gn.ProjectsNeedsSecretText, "Set the token first") {
+		t.Errorf("normal x-options field did not show Set the token first during needs_secret: %+v", gn)
+	}
+	if !wide {
+		if gn.BaseUrlChipCount != 0 || gn.BaseUrlOpenCount != 1 || gn.BaseUrlOpenText != "gitlab.acme.internal" || !gn.BaseUrlHasClear {
+			t.Errorf("phone single-select baseUrl duplicated value: %+v", gn)
+		}
+	} else {
+		if gn.BaseUrlChipCount != 1 || gn.BaseUrlOpenCount != 0 {
+			t.Errorf("desktop single-select baseUrl unexpected state: %+v", gn)
+		}
+	}
+	if gn.BaseUrlHintInitial != "The plugin connects to gitlab.acme.internal" ||
+		gn.BaseUrlHintPicked != "The plugin connects to gitlab.partner.internal" ||
+		gn.BaseUrlHintCleared != "Detected from contour remotes" {
+		t.Errorf("x-network host hints unexpected: %+v", gn)
 	}
 	if !wantReq("PATCH", "/api/plugins/instances/inst-github-4", func(b map[string]any) bool {
 		s, _ := b["settings"].(map[string]any)
