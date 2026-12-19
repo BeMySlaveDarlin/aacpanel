@@ -6,6 +6,7 @@ package plugin
 import (
 	"bytes"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -44,6 +45,7 @@ const (
 	KindToggle   = "toggle"
 	KindChip     = "chip"
 	KindEvents   = "events"
+	KindOptions  = "options"
 )
 
 //go:embed schema/*.json
@@ -60,6 +62,7 @@ var schemaFiles = []string{
 	"toggle.schema.json",
 	"chip.schema.json",
 	"events.schema.json",
+	"options.schema.json",
 }
 
 // SchemaNames returns the embedded JSON Schema filenames in load order.
@@ -86,6 +89,7 @@ type compiledSchemas struct {
 	manifest *jsonschema.Schema
 	views    map[string]*jsonschema.Schema
 	events   *jsonschema.Schema
+	options  *jsonschema.Schema
 }
 
 var (
@@ -142,10 +146,16 @@ func loadSchemas() (*compiledSchemas, error) {
 			schemasErr = err
 			return
 		}
+		options, err := compile("options.schema.json")
+		if err != nil {
+			schemasErr = err
+			return
+		}
 		schemasSet = &compiledSchemas{
 			manifest: manifest,
 			views:    views,
 			events:   events,
+			options:  options,
 		}
 	})
 	return schemasSet, schemasErr
@@ -196,6 +206,51 @@ func ValidateEvents(raw []byte) error {
 		return err
 	}
 	return validateAgainst("events response", set.events, raw)
+}
+
+// ValidateOptions checks a JSON dynamic settings options response against
+// options.schema.json and verifies that option values are unique.
+func ValidateOptions(raw []byte) error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return &ValidationError{
+			Target: "options response",
+			Fields: []FieldError{{Path: "$", Message: "options tool returned no structuredContent"}},
+		}
+	}
+	set, err := loadSchemas()
+	if err != nil {
+		return err
+	}
+	if err := validateAgainst("options response", set.options, raw); err != nil {
+		return err
+	}
+	var payload struct {
+		Options []struct {
+			Value string `json:"value"`
+		} `json:"options"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return &ValidationError{
+			Target: "options response",
+			Fields: []FieldError{{Path: "$", Message: "invalid JSON: " + err.Error()}},
+		}
+	}
+	seen := make(map[string]bool, len(payload.Options))
+	var dups []FieldError
+	for i, opt := range payload.Options {
+		if seen[opt.Value] {
+			dups = append(dups, FieldError{
+				Path:    fmt.Sprintf("options[%d].value", i),
+				Message: fmt.Sprintf("duplicate option value %q", opt.Value),
+			})
+			continue
+		}
+		seen[opt.Value] = true
+	}
+	if len(dups) > 0 {
+		return &ValidationError{Target: "options response", Fields: dups}
+	}
+	return nil
 }
 
 func validateAgainst(target string, sch *jsonschema.Schema, raw []byte) error {

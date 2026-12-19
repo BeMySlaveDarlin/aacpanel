@@ -336,6 +336,23 @@ type PluginChipResponse struct {
 	Status PluginInstanceStatus `json:"status"`
 }
 
+// PluginSettingOption is one selectable choice returned by a field's x-options tool.
+type PluginSettingOption struct {
+	Value       string `json:"value"`
+	Label       string `json:"label"`
+	Group       string `json:"group,omitempty"`
+	Hint        string `json:"hint,omitempty"`
+	Suggested   bool   `json:"suggested,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
+}
+
+// PluginSettingOptionsResponse is returned by
+// GET /api/plugins/instances/{id}/settings/{field}/options.
+type PluginSettingOptionsResponse struct {
+	Options []PluginSettingOption `json:"options"`
+	Note    string                `json:"note,omitempty"`
+}
+
 // PluginToolsResponse is returned by GET /api/plugins/instances/{id}/tools.
 type PluginToolsResponse struct {
 	Tools  []plugin.MCPTool     `json:"tools"`

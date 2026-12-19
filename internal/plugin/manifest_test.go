@@ -238,3 +238,119 @@ func TestLoadManifestChecksIconFiles(t *testing.T) {
 		t.Fatalf("expected valid manifest after writing icons: %v", err)
 	}
 }
+
+func TestParseManifestSettingsXOptions(t *testing.T) {
+	validRaw := `{
+		"apiVersion": 1,
+		"id": "demo",
+		"name": "Demo",
+		"version": "0.1.0",
+		"server": { "command": ["bin/server"] },
+		"views": [{ "id": "items", "kind": "list", "tool": "view_items" }],
+		"actions": [{ "tool": "do_thing", "title": "Do thing", "changes": true }],
+		"settings": {
+			"type": "object",
+			"properties": {
+				"repo": { "type": "string", "x-options": { "tool": "list_repos" } },
+				"extraRepos": { "type": "array", "items": { "type": "string" }, "x-options": { "tool": "list_repos" } },
+				"limit": { "type": "integer" }
+			}
+		}
+	}`
+	m, err := ParseManifest([]byte(validRaw))
+	if err != nil {
+		t.Fatalf("expected valid x-options manifest, got %v", err)
+	}
+	if tool, ok := m.SettingsOptionTool("repo"); !ok || tool != "list_repos" {
+		t.Fatalf("SettingsOptionTool(repo) = (%q, %v)", tool, ok)
+	}
+	if tool, ok := m.SettingsOptionTool("extraRepos"); !ok || tool != "list_repos" {
+		t.Fatalf("SettingsOptionTool(extraRepos) = (%q, %v)", tool, ok)
+	}
+	if _, ok := m.SettingsOptionTool("limit"); ok {
+		t.Fatal("limit should not have an x-options tool")
+	}
+	if got := m.SettingsOptionTools(); len(got) != 1 || got[0] != "list_repos" {
+		t.Fatalf("SettingsOptionTools() = %v, want [list_repos]", got)
+	}
+	if !m.HasSettingsOptionTool("list_repos") {
+		t.Fatal("HasSettingsOptionTool(list_repos) = false")
+	}
+	if err := ValidateSettings(m, map[string]any{"repo": "any/unlisted", "extraRepos": []any{"foo/bar"}, "limit": 5}); err != nil {
+		t.Fatalf("ValidateSettings should ignore x-options annotation: %v", err)
+	}
+
+	cases := []struct {
+		name      string
+		settings  string
+		wantField string
+	}{
+		{
+			name:      "number property",
+			settings:  `{"type":"object","properties":{"n":{"type":"number","x-options":{"tool":"list_nums"}}}}`,
+			wantField: "settings.properties.n.x-options",
+		},
+		{
+			name:      "integer property",
+			settings:  `{"type":"object","properties":{"n":{"type":"integer","x-options":{"tool":"list_nums"}}}}`,
+			wantField: "settings.properties.n.x-options",
+		},
+		{
+			name:      "boolean property",
+			settings:  `{"type":"object","properties":{"flag":{"type":"boolean","x-options":{"tool":"list_flags"}}}}`,
+			wantField: "settings.properties.flag.x-options",
+		},
+		{
+			name:      "array of numbers",
+			settings:  `{"type":"object","properties":{"ids":{"type":"array","items":{"type":"number"},"x-options":{"tool":"list_ids"}}}}`,
+			wantField: "settings.properties.ids.x-options",
+		},
+		{
+			name:      "empty tool name",
+			settings:  `{"type":"object","properties":{"repo":{"type":"string","x-options":{"tool":""}}}}`,
+			wantField: "settings.properties.repo.x-options.tool",
+		},
+		{
+			name:      "missing tool field",
+			settings:  `{"type":"object","properties":{"repo":{"type":"string","x-options":{}}}}`,
+			wantField: "settings.properties.repo.x-options.tool",
+		},
+		{
+			name:      "invalid tool name",
+			settings:  `{"type":"object","properties":{"repo":{"type":"string","x-options":{"tool":"bad tool!"}}}}`,
+			wantField: "settings.properties.repo.x-options.tool",
+		},
+		{
+			name:      "extra key inside x-options",
+			settings:  `{"type":"object","properties":{"repo":{"type":"string","x-options":{"tool":"list_repos","extra":true}}}}`,
+			wantField: "settings.properties.repo.x-options.extra",
+		},
+		{
+			name:      "root x-options",
+			settings:  `{"type":"object","x-options":{"tool":"list_repos"},"properties":{}}`,
+			wantField: "settings.x-options",
+		},
+		{
+			name:      "collides with view tool",
+			settings:  `{"type":"object","properties":{"repo":{"type":"string","x-options":{"tool":"view_items"}}}}`,
+			wantField: "settings.properties.repo.x-options.tool",
+		},
+		{
+			name:      "collides with action tool",
+			settings:  `{"type":"object","properties":{"repo":{"type":"string","x-options":{"tool":"do_thing"}}}}`,
+			wantField: "settings.properties.repo.x-options.tool",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]},"views":[{"id":"items","kind":"list","tool":"view_items"}],"actions":[{"tool":"do_thing","title":"Do thing","changes":true}],"settings":` + tc.settings + `}`
+			_, err := ParseManifest([]byte(raw))
+			if err == nil {
+				t.Fatalf("expected error mentioning %q, got nil", tc.wantField)
+			}
+			if !strings.Contains(err.Error(), tc.wantField) {
+				t.Fatalf("error %q does not mention %q", err.Error(), tc.wantField)
+			}
+		})
+	}
+}

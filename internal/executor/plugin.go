@@ -533,13 +533,21 @@ func (e *Executor) pluginCallView(ctx context.Context, req action.PluginOpReques
 	m := p.manifest
 	client := p.client
 	tools := slices.Clone(p.tools)
+	_, toolExists := p.toolByID[req.Tool]
 	p.mu.Unlock()
 
 	if !isReadOnlyManifestTool(m, req.Tool) {
 		mgr.finishCall(req.InstanceID, p, false)
 		return nil, &action.PluginError{
 			Code:    action.PluginCodeToolError,
-			Message: fmt.Sprintf("tool %q is not a declared read-only view or chip tool", req.Tool),
+			Message: fmt.Sprintf("tool %q is not a declared read-only view, chip, poll or settings option tool", req.Tool),
+		}
+	}
+	if !toolExists {
+		mgr.finishCall(req.InstanceID, p, false)
+		return nil, &action.PluginError{
+			Code:    action.PluginCodeToolError,
+			Message: fmt.Sprintf("plugin server does not advertise tool %q", req.Tool),
 		}
 	}
 
@@ -710,7 +718,7 @@ func isReadOnlyManifestTool(m *plugin.Manifest, tool string) bool {
 			return true
 		}
 	}
-	return false
+	return m.HasSettingsOptionTool(tool)
 }
 
 func firstToolText(res *plugin.ToolCallResult) string {

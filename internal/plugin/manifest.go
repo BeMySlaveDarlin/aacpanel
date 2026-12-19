@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -14,6 +15,8 @@ import (
 )
 
 const maxManifestBytes = 1 << 20
+
+var toolNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
 
 // ErrUnsupportedAPIVersion marks a manifest whose apiVersion this panel build
 // does not accept.
@@ -145,6 +148,71 @@ func (m *Manifest) HasEvent(id string) bool {
 		}
 	}
 	return false
+}
+
+// SettingsOptionTool returns the x-options tool declared on settings.properties[field].
+func (m *Manifest) SettingsOptionTool(field string) (string, bool) {
+	if m == nil || len(m.Settings) == 0 || field == "" {
+		return "", false
+	}
+	props, ok := m.Settings["properties"].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	prop, ok := props[field].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	xopt, ok := prop["x-options"].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	tool, ok := xopt["tool"].(string)
+	if !ok || tool == "" {
+		return "", false
+	}
+	return tool, true
+}
+
+// SettingsOptionTools returns the sorted, deduplicated list of all x-options
+// tool names declared under settings.properties.
+func (m *Manifest) SettingsOptionTools() []string {
+	if m == nil || len(m.Settings) == 0 {
+		return nil
+	}
+	props, ok := m.Settings["properties"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, rawProp := range props {
+		prop, ok := rawProp.(map[string]any)
+		if !ok {
+			continue
+		}
+		xopt, ok := prop["x-options"].(map[string]any)
+		if !ok {
+			continue
+		}
+		tool, ok := xopt["tool"].(string)
+		if !ok || tool == "" || seen[tool] {
+			continue
+		}
+		seen[tool] = true
+		out = append(out, tool)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// HasSettingsOptionTool reports whether tool is declared via x-options on any
+// settings property.
+func (m *Manifest) HasSettingsOptionTool(tool string) bool {
+	if tool == "" {
+		return false
+	}
+	return slices.Contains(m.SettingsOptionTools(), tool)
 }
 
 // SupportsAPIVersion reports whether a panel speaking current accepts apiVersion.
@@ -307,6 +375,66 @@ func validateManifestSemantics(m *Manifest) []FieldError {
 		if _, err := compileSettingsSchema(m.Settings); err != nil {
 			add("settings", fmt.Sprintf("invalid JSON Schema: %v", err))
 		}
+		if _, hasRootXOpt := m.Settings["x-options"]; hasRootXOpt {
+			add("settings.x-options", "x-options is only allowed on properties of type string or array of string")
+		}
+		if props, ok := m.Settings["properties"].(map[string]any); ok {
+			propKeys := make([]string, 0, len(props))
+			for k := range props {
+				propKeys = append(propKeys, k)
+			}
+			slices.Sort(propKeys)
+			for _, field := range propKeys {
+				prop, ok := props[field].(map[string]any)
+				if !ok {
+					continue
+				}
+				rawXOpt, hasXOpt := prop["x-options"]
+				if !hasXOpt {
+					continue
+				}
+				path := "settings.properties." + field + ".x-options"
+				if !isStringOrStringArraySchema(prop) {
+					add(path, "x-options is only allowed on string or array of string properties")
+					continue
+				}
+				xopt, ok := rawXOpt.(map[string]any)
+				if !ok {
+					add(path, "x-options must be an object with a non-empty tool name")
+					continue
+				}
+				extraKeys := make([]string, 0, len(xopt))
+				for k := range xopt {
+					if k != "tool" {
+						extraKeys = append(extraKeys, k)
+					}
+				}
+				slices.Sort(extraKeys)
+				for _, k := range extraKeys {
+					add(path+"."+k, "unexpected property")
+				}
+				rawTool, hasTool := xopt["tool"]
+				if !hasTool {
+					add(path+".tool", "missing required property")
+					continue
+				}
+				tool, ok := rawTool.(string)
+				if !ok || tool == "" {
+					add(path+".tool", "tool must be a non-empty string")
+					continue
+				}
+				if !toolNamePattern.MatchString(tool) {
+					add(path+".tool", fmt.Sprintf("invalid tool name %q", tool))
+					continue
+				}
+				if prev, clash := readOnlyTools[tool]; clash {
+					add(path+".tool", fmt.Sprintf("tool %q collides with read-only declaration %s", tool, prev))
+				}
+				if actionTools[tool] {
+					add(path+".tool", fmt.Sprintf("tool %q collides with action declaration", tool))
+				}
+			}
+		}
 	}
 
 	slices.SortFunc(errs, func(a, b FieldError) int {
@@ -316,6 +444,23 @@ func validateManifestSemantics(m *Manifest) []FieldError {
 		return strings.Compare(a.Message, b.Message)
 	})
 	return errs
+}
+
+func isStringOrStringArraySchema(prop map[string]any) bool {
+	typ, _ := prop["type"].(string)
+	switch typ {
+	case "string":
+		return true
+	case "array":
+		items, ok := prop["items"].(map[string]any)
+		if !ok {
+			return false
+		}
+		itemType, _ := items["type"].(string)
+		return itemType == "string"
+	default:
+		return false
+	}
 }
 
 func compileSettingsSchema(settings map[string]any) (*jsonschema.Schema, error) {

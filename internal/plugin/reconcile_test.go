@@ -102,4 +102,29 @@ func TestReconcileTools(t *testing.T) {
 			}
 		})
 	}
+
+	optManifest := &Manifest{
+		APIVersion: 1,
+		ID:         "demo",
+		Name:       "Demo",
+		Version:    "0.1.0",
+		Server:     ServerSpec{Command: []string{"bin/server"}},
+		Views:      []ViewSpec{{ID: "items", Kind: KindList, Tool: "view_items"}},
+		Settings: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"repo": map[string]any{"type": "string", "x-options": map[string]any{"tool": "list_repos"}},
+			},
+		},
+	}
+	baseView := MCPTool{Name: "view_items", Annotations: &MCPToolAnnotations{ReadOnlyHint: boolPtr(true)}}
+	if err := ReconcileTools(optManifest, []MCPTool{baseView, {Name: "list_repos", Annotations: &MCPToolAnnotations{ReadOnlyHint: boolPtr(true)}}}); err != nil {
+		t.Fatalf("read-only x-options tool should pass reconcile: %v", err)
+	}
+	if err := ReconcileTools(optManifest, []MCPTool{baseView}); err != nil {
+		t.Fatalf("omitted x-options tool should be deferred to call time, got: %v", err)
+	}
+	if err := ReconcileTools(optManifest, []MCPTool{baseView, {Name: "list_repos"}}); err == nil || !strings.Contains(err.Error(), "list_repos") {
+		t.Fatalf("non-readOnly x-options tool should fail reconcile, got: %v", err)
+	}
 }

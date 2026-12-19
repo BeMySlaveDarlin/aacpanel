@@ -10,11 +10,11 @@ func TestAllEmbeddedSchemasCompile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadSchemas: %v", err)
 	}
-	if set.manifest == nil || set.events == nil || len(set.views) != 7 {
+	if set.manifest == nil || set.events == nil || set.options == nil || len(set.views) != 7 {
 		t.Fatalf("incomplete compiled schema set: views=%d", len(set.views))
 	}
-	if len(SchemaNames()) != 10 {
-		t.Fatalf("SchemaNames() = %d, want 10", len(SchemaNames()))
+	if len(SchemaNames()) != 11 {
+		t.Fatalf("SchemaNames() = %d, want 11", len(SchemaNames()))
 	}
 	for _, name := range SchemaNames() {
 		raw, err := SchemaBytes(name)
@@ -207,4 +207,95 @@ func TestValidateViewRejectsUnknownKind(t *testing.T) {
 	if err := ValidateView("unknown", []byte(`{}`)); err == nil {
 		t.Fatal("expected error for unknown kind")
 	}
+}
+
+func TestValidateOptions(t *testing.T) {
+	var overLimit strings.Builder
+	overLimit.WriteString(`{"options":[`)
+	for i := range 1001 {
+		if i > 0 {
+			overLimit.WriteByte(',')
+		}
+		overLimit.WriteString(`{"value":"v`)
+		overLimit.WriteString(itoaForTest(i))
+		overLimit.WriteString(`","label":"Label"}`)
+	}
+	overLimit.WriteString(`]}`)
+
+	cases := []struct {
+		name      string
+		raw       string
+		wantField string
+	}{
+		{
+			name: "valid with all fields",
+			raw:  `{"note":"Showing accessible repos","options":[{"value":"org/a","label":"org/a","group":"org","hint":"private","suggested":true,"unavailable":false},{"value":"org/b","label":"org/b","unavailable":true,"hint":"archived"}]}`,
+		},
+		{
+			name: "valid empty options",
+			raw:  `{"options":[]}`,
+		},
+		{
+			name:      "empty structured content",
+			raw:       ``,
+			wantField: "no structuredContent",
+		},
+		{
+			name:      "missing label",
+			raw:       `{"options":[{"value":"org/a"}]}`,
+			wantField: "options[0].label",
+		},
+		{
+			name:      "missing value",
+			raw:       `{"options":[{"label":"Repo A"}]}`,
+			wantField: "options[0].value",
+		},
+		{
+			name:      "duplicate value",
+			raw:       `{"options":[{"value":"org/a","label":"A"},{"value":"org/b","label":"B"},{"value":"org/a","label":"A dup"}]}`,
+			wantField: "options[2].value",
+		},
+		{
+			name:      "over 1000 options",
+			raw:       overLimit.String(),
+			wantField: "options",
+		},
+		{
+			name:      "unexpected field",
+			raw:       `{"options":[{"value":"org/a","label":"A","extra":true}]}`,
+			wantField: "options[0].extra",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateOptions([]byte(tc.raw))
+			if tc.wantField == "" {
+				if err != nil {
+					t.Fatalf("expected valid options, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error mentioning %q, got nil", tc.wantField)
+			}
+			if !strings.Contains(err.Error(), tc.wantField) {
+				t.Fatalf("error %q does not mention %q", err.Error(), tc.wantField)
+			}
+		})
+	}
+}
+
+func itoaForTest(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [12]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
 }

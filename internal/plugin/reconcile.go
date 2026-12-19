@@ -53,6 +53,14 @@ func ReconcileTools(m *Manifest, tools []MCPTool) error {
 	if m.Poll != nil {
 		requireReadOnly("poll", m.PollTool())
 	}
+	// Settings option tools are checked at call time when absent so a missing
+	// tool reports a clear error on demand instead of blocking plugin startup.
+	for _, optTool := range m.SettingsOptionTools() {
+		declared[optTool] = true
+		if tool, ok := byName[optTool]; ok && !isReadOnly(tool) {
+			problems = append(problems, fmt.Sprintf("settings option tool %q must set annotations.readOnlyHint to true", optTool))
+		}
+	}
 
 	for _, a := range m.Actions {
 		declared[a.Tool] = true

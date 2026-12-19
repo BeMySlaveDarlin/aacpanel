@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aacpanel.dev/schema/v1/options.schema.json",
+  "title": "Plugin dynamic settings options response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["options"],
+  "properties": {
+    "options": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value", "label"],
+        "properties": {
+          "value": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "group": { "type": "string", "maxLength": 120 },
+          "hint": { "type": "string", "maxLength": 300 },
+          "suggested": { "type": "boolean" },
+          "unavailable": { "type": "boolean" }
+        }
+      }
+    },
+    "note": { "type": "string", "maxLength": 500 }
+  }
+}
