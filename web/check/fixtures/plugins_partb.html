@@ -270,17 +270,17 @@ window.done = (async () => {
     }));
 
     // Board: open Jira board, switch columns on phone, test direct move + sheet-gated move + detail navigation.
-    document.querySelector('.plg-strip button[data-plugin="inst-jira-4"]').click();
+    (await until(() => document.querySelector('.plg-strip button[data-plugin="inst-jira-4"]'), '.plg-strip button[data-plugin="inst-jira-4"]')).click();
     await until(() => document.querySelector('[data-plugin-view-kind="board"]'), "jira board");
     const boardLayout = document.querySelector('[data-plugin-view-kind="board"]').getAttribute("data-board-layout");
     const initialCols = document.querySelectorAll("[data-board-drop-col]").length;
 
     let phoneSwitchedCol = "";
     if (!wide) {
-        document.querySelector('[data-board-col-tab="in_progress"]').click();
+        (await until(() => document.querySelector('[data-board-col-tab="in_progress"]'), '[data-board-col-tab="in_progress"]')).click();
         await quiet();
         phoneSwitchedCol = document.querySelector('[data-plugin-view-kind="board"]').getAttribute("data-active-col");
-        document.querySelector('[data-board-col-tab="todo"]').click();
+        (await until(() => document.querySelector('[data-board-col-tab="todo"]'), '[data-board-col-tab="todo"]')).click();
         await quiet();
     }
 
@@ -296,7 +296,7 @@ window.done = (async () => {
 
     // Sheet-gated move (in_progress -> done): resolution + comment required by schema allOf/if/then.
     if (!wide) {
-        document.querySelector('[data-board-col-tab="in_progress"]').click();
+        (await until(() => document.querySelector('[data-board-col-tab="in_progress"]'), '[data-board-col-tab="in_progress"]')).click();
         await quiet();
     }
     const handle1234 = await until(() => document.querySelector('[data-board-drag-handle="ACME-1234"]'), "ACME-1234 handle");
@@ -321,32 +321,32 @@ window.done = (async () => {
     card1234.click();
     await until(() => document.querySelector('[data-detail="true"]') && document.querySelector(".plg2-pr-h1"), "task detail");
     const taskTitle = text(document.querySelector(".plg2-pr-h1"));
-    document.querySelector('[data-plugin-back="true"]').click();
+    (await until(() => document.querySelector('[data-plugin-back="true"]'), '[data-plugin-back="true"]')).click();
     await until(() => document.querySelector('[data-plugin-view-kind="board"]'), "return to board");
 
     // Close Jira page back to sessions.
-    document.querySelector('.phead .pclose').click();
+    (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
     await until(() => document.querySelector('.plg-strip button[data-plugin="inst-servers-4"]'), "servers chip");
 
     // Tiles view + inline action.
-    document.querySelector('.plg-strip button[data-plugin="inst-servers-4"]').click();
+    (await until(() => document.querySelector('.plg-strip button[data-plugin="inst-servers-4"]'), '.plg-strip button[data-plugin="inst-servers-4"]')).click();
     await until(() => document.querySelector('[data-plugin-view-kind="tiles"]'), "servers tiles");
     const tileCount = document.querySelectorAll("[data-plugin-tile]").length;
-    document.querySelector('[data-plugin-tile="worker-01"] [data-tile-action="restart_unit"]').click();
+    (await until(() => document.querySelector('[data-plugin-tile="worker-01"] [data-tile-action="restart_unit"]'), '[data-plugin-tile="worker-01"] [data-tile-action="restart_unit"]')).click();
     const tileSubmit = await until(() => document.querySelector('[data-plugin-tile="worker-01"] .plg2-inline-confirm button.plg-btn-sm.warn, [data-plugin-tile="worker-01"] .plg2-inline-confirm button.plg-btn-sm.primary'), "tile confirm");
     tileSubmit.click();
     await until(() => actionPosts.some((p) => p.params && p.params.tool === "restart_unit"), "restart_unit post");
-    document.querySelector('.phead .pclose').click();
+    (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
     await until(() => document.querySelector('.plg-strip button[data-plugin="inst-network-4"]'), "network chip");
 
     // Toggle view: switching on -> off and off -> on.
-    document.querySelector('.plg-strip button[data-plugin="inst-network-4"]').click();
+    (await until(() => document.querySelector('.plg-strip button[data-plugin="inst-network-4"]'), '.plg-strip button[data-plugin="inst-network-4"]')).click();
     await until(() => document.querySelector('[data-plugin-view-kind="toggle"]'), "network toggles");
-    document.querySelector('[data-toggle-switch="wg0"]').click();
+    (await until(() => document.querySelector('[data-toggle-switch="wg0"]'), '[data-toggle-switch="wg0"]')).click();
     await until(() => actionPosts.some((p) => p.params && p.params.tool === "vpn_disconnect"), "vpn_disconnect post");
-    document.querySelector('[data-toggle-switch="teleport"]').click();
+    (await until(() => document.querySelector('[data-toggle-switch="teleport"]'), '[data-toggle-switch="teleport"]')).click();
     await until(() => actionPosts.some((p) => p.params && p.params.tool === "teleport_connect"), "teleport_connect post");
-    document.querySelector('.phead .pclose').click();
+    (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
     await until(() => document.querySelector('button[aria-label="Plugins"], .pfaction.plg-btn'), "plugins button");
 
     // ContourPlugins list + Settings (Place 4).
@@ -358,54 +358,54 @@ window.done = (async () => {
         status: el.getAttribute("data-status"),
     }));
 
-    document.querySelector('[data-plugin-settings="inst-jira-4"]').click();
+    (await until(() => document.querySelector('[data-plugin-settings="inst-jira-4"]'), '[data-plugin-settings="inst-jira-4"]')).click();
     await until(() => document.querySelector('[data-plugin-route="settings"]'), "jira settings");
     const hasScopeSwitcher = /Group.*Project/.test(text(document.querySelector('[data-plugin-route="settings"]')));
     setInput(document.querySelector('input[name="projectKey"]'), "NORTH");
-    document.querySelector('[data-expose-agents="true"]').click();
-    document.querySelector('[data-tool-policy-row="move_card"] [data-policy="allow"]').click();
-    document.querySelector('[data-push-switch="mentioned"]').click();
+    (await until(() => document.querySelector('[data-expose-agents="true"]'), '[data-expose-agents="true"]')).click();
+    (await until(() => document.querySelector('[data-tool-policy-row="move_card"] [data-policy="allow"]'), '[data-tool-policy-row="move_card"] [data-policy="allow"]')).click();
+    (await until(() => document.querySelector('[data-push-switch="mentioned"]'), '[data-push-switch="mentioned"]')).click();
     await quiet();
-    document.querySelector('[data-settings-save="true"]').click();
+    (await until(() => document.querySelector('[data-settings-save="true"]'), '[data-settings-save="true"]')).click();
     await until(() => pluginRequests.some((r) => r.method === "PATCH" && r.path === "/api/plugins/instances/inst-jira-4"), "PATCH settings");
 
     const secretToken = "super-secret-value-xyz-991";
-    document.querySelector('[data-secret-replace="api_token"]').click();
+    (await until(() => document.querySelector('[data-secret-replace="api_token"]'), '[data-secret-replace="api_token"]')).click();
     const secretInput = await until(() => document.querySelector('[data-secret-input="api_token"]'), "secret input");
     setInput(secretInput, secretToken);
     await quiet();
-    document.querySelector('[data-secret-save="api_token"]').click();
+    (await until(() => document.querySelector('[data-secret-save="api_token"]'), '[data-secret-save="api_token"]')).click();
     await until(() => pluginRequests.some((r) => r.method === "PUT" && r.path === "/api/plugins/instances/inst-jira-4/secrets/api_token"), "PUT secret");
     await quiet();
     const secretLeakedInHtml = document.getElementById("root").innerHTML.includes(secretToken);
     const secretLeakedInInput = Array.from(document.querySelectorAll("input")).some((inp) => inp.value.includes(secretToken));
-    document.querySelector('[data-secret-remove="api_token"]').click();
+    (await until(() => document.querySelector('[data-secret-remove="api_token"]'), '[data-secret-remove="api_token"]')).click();
     await until(() => pluginRequests.some((r) => r.method === "DELETE" && r.path === "/api/plugins/instances/inst-jira-4/secrets/api_token"), "DELETE secret");
 
     // Return to ContourPlugins list -> Install review (Place 5a).
-    document.querySelector('.phead .pclose').click();
+    (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
     await until(() => document.querySelector('[data-plugin-route="list"]'), "back to list");
-    document.querySelector('[data-plugin-add="true"]').click();
+    (await until(() => document.querySelector('[data-plugin-add="true"]'), '[data-plugin-add="true"]')).click();
     const pathInput = await until(() => document.querySelector('[data-install-path="true"]'), "install path input");
     setInput(pathInput, "/srv/plugins/gitlab-plugin");
     await quiet();
-    document.querySelector('[data-install-inspect="true"]').click();
+    (await until(() => document.querySelector('[data-install-inspect="true"]'), '[data-install-inspect="true"]')).click();
     await until(() => document.querySelector('[data-plugin-review="install"]'), "install review");
     const installReviewText = text(document.querySelector('[data-plugin-review="install"]'));
-    document.querySelector('[data-review-approve="true"]').click();
+    (await until(() => document.querySelector('[data-review-approve="true"]'), '[data-review-approve="true"]')).click();
     await until(() => pluginRequests.some((r) => r.method === "POST" && r.path === "/api/plugins/versions/11/approve"), "approve version 11");
 
     // Update diff review (Place 5b).
-    document.querySelector('.phead .pclose').click();
+    (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
     await until(() => document.querySelector('[data-plugin-update="inst-legacy-upd"]'), "update button");
-    document.querySelector('[data-plugin-update="inst-legacy-upd"]').click();
+    (await until(() => document.querySelector('[data-plugin-update="inst-legacy-upd"]'), '[data-plugin-update="inst-legacy-upd"]')).click();
     await until(() => document.querySelector('[data-plugin-review="update"]'), "update review");
     const updateReviewText = text(document.querySelector('[data-plugin-review="update"]'));
-    document.querySelector('[data-review-reject="true"]').click();
+    (await until(() => document.querySelector('[data-review-reject="true"]'), '[data-review-reject="true"]')).click();
     await until(() => pluginRequests.some((r) => r.method === "POST" && r.path === "/api/plugins/versions/12/reject"), "reject version 12");
 
     // Place 7: needs_secret error -> Open settings; needs_update error -> Review v0.2.0.
-    document.querySelector('.phead .pclose').click();
+    (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
     await until(() => document.querySelector('[data-plugin-route="list"] [data-plugin="inst-yougile-sec"]'), "yougile row");
     forceViewError = {
         instanceId: "inst-yougile-sec",
@@ -416,15 +416,15 @@ window.done = (async () => {
             status: { state: "needs_secret", code: "needs_secret", message: "required secret(s) not set: api_token", missingSecrets: ["api_token"] },
         },
     };
-    document.querySelector('[data-plugin-route="list"] [data-plugin="inst-yougile-sec"]').click();
+    (await until(() => document.querySelector('[data-plugin-route="list"] [data-plugin="inst-yougile-sec"]'), '[data-plugin-route="list"] [data-plugin="inst-yougile-sec"]')).click();
     await until(() => document.querySelector('[data-plugin-state="needs_secret"]'), "needs_secret card");
-    document.querySelector('[data-state-settings="true"]').click();
+    (await until(() => document.querySelector('[data-state-settings="true"]'), '[data-state-settings="true"]')).click();
     await until(() => document.querySelector('[data-plugin-route="settings"][data-plugin="inst-yougile-sec"]'), "yougile settings from error");
 
     // Place 7: needs_update error -> Review v0.2.0.
-    document.querySelector('.phead .pclose').click();
+    (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
     await until(() => document.querySelector('[data-plugin-route="plugin"][data-plugin="inst-yougile-sec"]'), "return to yougile plugin");
-    document.querySelector('.phead .pclose').click();
+    (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
     await until(() => document.querySelector('.plg-strip button[data-plugin="inst-legacy-upd"]'), "legacy update chip");
     forceViewError = {
         instanceId: "inst-legacy-upd",
@@ -434,9 +434,9 @@ window.done = (async () => {
             status: { state: "needs_update", code: "needs_update", message: "plugin requires apiVersion 0, panel supports 1", missingSecrets: [] },
         },
     };
-    document.querySelector('.plg-strip button[data-plugin="inst-legacy-upd"]').click();
+    (await until(() => document.querySelector('.plg-strip button[data-plugin="inst-legacy-upd"]'), '.plg-strip button[data-plugin="inst-legacy-upd"]')).click();
     await until(() => document.querySelector('[data-plugin-state="needs_update"]'), "needs_update card");
-    document.querySelector('[data-state-update="true"]').click();
+    (await until(() => document.querySelector('[data-state-update="true"]'), '[data-state-update="true"]')).click();
     await until(() => document.querySelector('[data-plugin-review="update"]'), "update review from error");
 
     return {
