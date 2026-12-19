@@ -1,7 +1,7 @@
 GOVULNCHECK_VERSION ?= v1.7.0
 GOVULNCHECK ?= go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 
-.PHONY: check fmt vet test test-go test-web vuln build image front agent-import agent-test agent-confined usage-replay stream-contract codex-contract agy-contract shellcheck release release-notes
+.PHONY: check fmt vet test test-go test-web vuln build image front plugins agent-import agent-test agent-confined usage-replay stream-contract codex-contract agy-contract shellcheck release release-notes
 
 # check — everything that runs before a commit. front is here as a check, not for
 # the bundle: an error in the screen markup is caught by no test. It goes first,
@@ -190,6 +190,14 @@ build:
 # Builds the bundle with the same toolchain as the service: there is no npm here.
 front:
 	go run ./cmd/webbuild
+
+# Plugins are built reproducibly so identical sources yield the same directory
+# hash and avoid triggering re-approval on rebuild.
+PLUGINS = github
+plugins:
+	@for p in $(PLUGINS); do \
+		CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o plugins/$$p/bin/server ./plugins/$$p || exit 1; \
+	done
 
 image:
 	docker compose build aacpanel

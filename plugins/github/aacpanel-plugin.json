@@ -1,0 +1,122 @@
+{
+  "apiVersion": 1,
+  "id": "github",
+  "name": "GitHub",
+  "version": "0.1.0",
+  "description": "Pull requests, Actions runs, review actions, and event notifications",
+  "icon": "icon.svg",
+  "icons": {
+    "pr": "icons/pr.svg",
+    "ci": "icons/ci.svg"
+  },
+  "chip": {
+    "tool": "view_chip",
+    "refresh": { "everyMin": 5 }
+  },
+  "server": {
+    "command": ["bin/server"]
+  },
+  "network": ["api.github.com"],
+  "secrets": [
+    {
+      "id": "token",
+      "title": "GitHub token",
+      "hint": "Fine-grained PAT with pull requests and Actions read/write permissions",
+      "required": true
+    }
+  ],
+  "settings": {
+    "type": "object",
+    "properties": {
+      "repos": {
+        "type": "array",
+        "items": { "type": "string" },
+        "title": "Repositories",
+        "description": "owner/repo entries; leave empty to use contour git remotes"
+      }
+    }
+  },
+  "views": [
+    {
+      "id": "prs",
+      "title": "PR",
+      "kind": "list",
+      "tool": "view_prs",
+      "tab": true,
+      "open": "pr",
+      "refresh": { "onOpen": true, "everyMin": 5 }
+    },
+    {
+      "id": "runs",
+      "title": "CI/CD",
+      "kind": "list",
+      "tool": "view_runs",
+      "tab": true,
+      "open": "run",
+      "refresh": { "onOpen": true }
+    },
+    {
+      "id": "pr",
+      "kind": "card",
+      "tool": "view_pr"
+    },
+    {
+      "id": "run",
+      "kind": "pipeline",
+      "tool": "view_run"
+    }
+  ],
+  "pages": [
+    {
+      "id": "insights",
+      "title": "Insights",
+      "resource": "ui://github/insights"
+    }
+  ],
+  "actions": [
+    {
+      "tool": "review_pr",
+      "title": "Review PR (approve / request changes / comment)",
+      "changes": true
+    },
+    {
+      "tool": "comment_pr",
+      "title": "Comment on PR",
+      "changes": true
+    },
+    {
+      "tool": "reply_thread",
+      "title": "Reply to review thread",
+      "changes": true
+    },
+    {
+      "tool": "rerun_ci",
+      "title": "Rerun CI workflow",
+      "changes": true
+    },
+    {
+      "tool": "merge_pr",
+      "title": "Merge PR",
+      "changes": true,
+      "danger": true
+    }
+  ],
+  "events": [
+    {
+      "id": "ci_failed",
+      "title": "CI failed on my PR",
+      "push": true
+    },
+    {
+      "id": "review_requested",
+      "title": "Review requested from me",
+      "push": true
+    },
+    {
+      "id": "pr_merged",
+      "title": "My PR merged",
+      "push": false
+    }
+  ],
+  "poll": { "everyMin": 5 }
+}
