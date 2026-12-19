@@ -2090,7 +2090,15 @@ func TestHolderQueueDrainsViaSteerAfterPermissionClears(t *testing.T) {
 			rep, _ := Do(context.Background(), rig.sid, Request{Op: OpState})
 			t.Fatalf("queued messages did not drain mid-turn after respond (state=%+v, log=%s)", rep.State, readFakeLog(t, rig.logPath))
 		}
-		if _, err := os.Stat(outbox); !os.IsNotExist(err) {
+		// The queue file follows the queue when the holder saves its summary,
+		// after the state the request above reads has already emptied.
+		gone := time.Now().Add(2 * time.Second)
+		_, err = os.Stat(outbox)
+		for !os.IsNotExist(err) && time.Now().Before(gone) {
+			time.Sleep(15 * time.Millisecond)
+			_, err = os.Stat(outbox)
+		}
+		if !os.IsNotExist(err) {
 			t.Fatalf("outbox remained after permission drain (err=%v)", err)
 		}
 		if got := readSpooledReports(t); len(got) != 0 {
