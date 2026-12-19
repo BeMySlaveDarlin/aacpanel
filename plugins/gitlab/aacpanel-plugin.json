@@ -1,0 +1,129 @@
+{
+  "apiVersion": 1,
+  "id": "gitlab",
+  "name": "GitLab",
+  "version": "0.1.0",
+  "description": "Merge requests, CI/CD pipelines, review actions, and event notifications for self-hosted GitLab",
+  "icon": "icon.svg",
+  "icons": {
+    "mr": "icons/mr.svg",
+    "ci": "icons/ci.svg"
+  },
+  "chip": {
+    "tool": "view_chip",
+    "refresh": { "everyMin": 5 }
+  },
+  "server": {
+    "command": ["bin/server"]
+  },
+  "network": [],
+  "secrets": [
+    {
+      "id": "token",
+      "title": "GitLab token",
+      "hint": "Personal access token with the api scope",
+      "required": true
+    }
+  ],
+  "settings": {
+    "type": "object",
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "format": "uri",
+        "title": "GitLab URL",
+        "description": "Base URL of the self-hosted GitLab instance; leave empty to detect a single GitLab host from contour git remotes",
+        "x-network": true,
+        "x-options": { "tool": "list_hosts", "secrets": false }
+      },
+      "projects": {
+        "type": "array",
+        "items": { "type": "string" },
+        "title": "Projects",
+        "description": "Projects to monitor (supports subgroups like group/sub/project); leave empty to use contour project git remotes on the selected GitLab host",
+        "x-options": { "tool": "list_projects" }
+      }
+    }
+  },
+  "views": [
+    {
+      "id": "mrs",
+      "title": "MR",
+      "kind": "list",
+      "tool": "view_mrs",
+      "tab": true,
+      "open": "mr",
+      "refresh": { "onOpen": true, "everyMin": 5 }
+    },
+    {
+      "id": "pipelines",
+      "title": "CI/CD",
+      "kind": "list",
+      "tool": "view_pipelines",
+      "tab": true,
+      "open": "pipeline",
+      "refresh": { "onOpen": true }
+    },
+    {
+      "id": "mr",
+      "kind": "card",
+      "tool": "view_mr"
+    },
+    {
+      "id": "pipeline",
+      "kind": "pipeline",
+      "tool": "view_pipeline"
+    }
+  ],
+  "actions": [
+    {
+      "tool": "approve_mr",
+      "title": "Approve MR",
+      "changes": true
+    },
+    {
+      "tool": "unapprove_mr",
+      "title": "Unapprove MR",
+      "changes": true
+    },
+    {
+      "tool": "comment_mr",
+      "title": "Comment on MR",
+      "changes": true
+    },
+    {
+      "tool": "reply_thread",
+      "title": "Reply to discussion thread",
+      "changes": true
+    },
+    {
+      "tool": "retry_pipeline",
+      "title": "Retry failed pipeline jobs",
+      "changes": true
+    },
+    {
+      "tool": "merge_mr",
+      "title": "Merge MR",
+      "changes": true,
+      "danger": true
+    }
+  ],
+  "events": [
+    {
+      "id": "pipeline_failed",
+      "title": "Pipeline failed on my MR",
+      "push": true
+    },
+    {
+      "id": "review_requested",
+      "title": "Review requested from me",
+      "push": true
+    },
+    {
+      "id": "mr_merged",
+      "title": "My MR merged",
+      "push": false
+    }
+  ],
+  "poll": { "everyMin": 5 }
+}
