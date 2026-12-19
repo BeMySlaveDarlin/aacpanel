@@ -29,6 +29,7 @@ export function PluginStrip({ chips, variant, active = null, onOpen }) {
                             data-plugin=${chip.id}
                             data-view=${seg.view}
                             data-tone=${seg.tone}
+                            data-fault=${chip.status && (chip.status.state === "error" || chip.status.state === "needs_secret" || chip.status.state === "needs_update") ? chip.status.state : undefined}
                             aria-label=${label}
                             title=${label}
                             aria-current=${isActive ? "page" : undefined}
@@ -47,6 +48,7 @@ export function PluginStrip({ chips, variant, active = null, onOpen }) {
                         role="group"
                         data-plugin=${chip.id}
                         data-tone=${chip.tone}
+                        data-fault=${chip.status && (chip.status.state === "error" || chip.status.state === "needs_secret" || chip.status.state === "needs_update") ? chip.status.state : undefined}
                         aria-label=${chipLabel}
                     >
                         <span class="plg-badge-brand" aria-hidden="true">${pluginIcon(chip.icon)}</span>

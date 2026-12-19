@@ -2,8 +2,12 @@ package check
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"aacpanel/internal/plugin"
@@ -477,4 +481,325 @@ func TestPluginPageViewsAndActionsDesktop(t *testing.T) {
 	var got pluginViewsShot
 	runWideFixture(t, "plugins_views.html", &got)
 	checkPluginViewsFlow(t, &got, true)
+}
+
+type pluginPartBShot struct {
+	Error      string `json:"error"`
+	FaultChips []struct {
+		ID    string `json:"id"`
+		Fault string `json:"fault"`
+		Tone  string `json:"tone"`
+	} `json:"faultChips"`
+	BoardLayout         string `json:"boardLayout"`
+	InitialCols         int    `json:"initialCols"`
+	PhoneSwitchedCol    string `json:"phoneSwitchedCol"`
+	DirectMoveSheetOpen bool   `json:"directMoveSheetOpen"`
+	MoveBlockedCount    int    `json:"moveBlockedCount"`
+	TaskTitle           string `json:"taskTitle"`
+	TileCount           int    `json:"tileCount"`
+	ListRows            []struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	} `json:"listRows"`
+	HasScopeSwitcher        bool               `json:"hasScopeSwitcher"`
+	SecretLeakedInHtml      bool               `json:"secretLeakedInHtml"`
+	SecretLeakedInInput     bool               `json:"secretLeakedInInput"`
+	InstallHasHost          bool               `json:"installHasHost"`
+	InstallHasDanger        bool               `json:"installHasDanger"`
+	UpdateHasDiffHost       bool               `json:"updateHasDiffHost"`
+	UpdateHasStillRunning   bool               `json:"updateHasStillRunning"`
+	NeedsUpdateOpenedReview bool               `json:"needsUpdateOpenedReview"`
+	ActionPosts             []pluginActionPost `json:"actionPosts"`
+	PluginRequests          []struct {
+		Method string         `json:"method"`
+		Path   string         `json:"path"`
+		Body   map[string]any `json:"body"`
+	} `json:"pluginRequests"`
+}
+
+func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
+	t.Helper()
+	if got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	if len(got.FaultChips) != 3 {
+		t.Fatalf("expected 3 fault chips when chip payload is null, got %+v", got.FaultChips)
+	}
+	for _, fc := range got.FaultChips {
+		if fc.Tone != "bad" {
+			t.Errorf("fault chip %+v must render with tone bad", fc)
+		}
+	}
+	wantLayout := "phone"
+	wantCols := 1
+	if wide {
+		wantLayout = "desktop"
+		wantCols = 4
+	}
+	if got.BoardLayout != wantLayout || got.InitialCols != wantCols {
+		t.Errorf("board layout=%q cols=%d, want %q and %d", got.BoardLayout, got.InitialCols, wantLayout, wantCols)
+	}
+	if !wide && got.PhoneSwitchedCol != "in_progress" {
+		t.Errorf("phone board column tab did not switch to in_progress: %q", got.PhoneSwitchedCol)
+	}
+	if got.DirectMoveSheetOpen {
+		t.Error("direct move without missing required fields unexpectedly opened a sheet")
+	}
+	if got.MoveBlockedCount != 0 {
+		t.Errorf("move sheet submitted while required fields were empty: blockedCount=%d", got.MoveBlockedCount)
+	}
+	if !strings.Contains(got.TaskTitle, "Gradebook bulk export") {
+		t.Errorf("clicking board card opened wrong detail title: %q", got.TaskTitle)
+	}
+	if got.TileCount != 4 {
+		t.Errorf("expected 4 server tiles, got %d", got.TileCount)
+	}
+	if len(got.ActionPosts) != 5 {
+		t.Fatalf("expected 5 POST /api/actions calls, got %d: %+v", len(got.ActionPosts), got.ActionPosts)
+	}
+	directMove := got.ActionPosts[0]
+	if directMove.Target != "inst-jira-4" || directMove.Params.Tool != "move_card" ||
+		directMove.Params.Args["cardId"] != "ACME-1248" || directMove.Params.Args["columnId"] != "review" {
+		t.Errorf("direct move payload = %+v", directMove)
+	}
+	sheetMove := got.ActionPosts[1]
+	if sheetMove.Target != "inst-jira-4" || sheetMove.Params.Tool != "move_card" ||
+		sheetMove.Params.Args["cardId"] != "ACME-1234" || sheetMove.Params.Args["columnId"] != "done" ||
+		sheetMove.Params.Args["resolution"] != "Fixed" || sheetMove.Params.Args["comment"] != "Shipped in release 42" {
+		t.Errorf("sheet move payload = %+v", sheetMove)
+	}
+	restart := got.ActionPosts[2]
+	if restart.Target != "inst-servers-4" || restart.Params.Tool != "restart_unit" ||
+		restart.Params.Args["node"] != "worker-01" || restart.Params.Args["unit"] != "acme-worker.service" {
+		t.Errorf("tiles restart_unit payload = %+v", restart)
+	}
+	vpnOff := got.ActionPosts[3]
+	if vpnOff.Target != "inst-network-4" || vpnOff.Params.Tool != "vpn_disconnect" || vpnOff.Params.Args["iface"] != "wg0" {
+		t.Errorf("toggle off payload = %+v", vpnOff)
+	}
+	tpOn := got.ActionPosts[4]
+	if tpOn.Target != "inst-network-4" || tpOn.Params.Tool != "teleport_connect" || tpOn.Params.Args["cluster"] != "prod-k8s" {
+		t.Errorf("toggle on payload = %+v", tpOn)
+	}
+	if len(got.ListRows) < 6 {
+		t.Errorf("contour plugins list missing instances: %+v", got.ListRows)
+	}
+	if got.HasScopeSwitcher {
+		t.Error("settings screen unexpectedly showed a Group/Project scope switcher")
+	}
+	if got.SecretLeakedInHtml || got.SecretLeakedInInput {
+		t.Errorf("secret leaked back to DOM: html=%v input=%v", got.SecretLeakedInHtml, got.SecretLeakedInInput)
+	}
+	if !got.InstallHasHost || !got.InstallHasDanger || !got.UpdateHasDiffHost || !got.UpdateHasStillRunning || !got.NeedsUpdateOpenedReview {
+		t.Errorf("review content missing: installHost=%v installDanger=%v updateHost=%v stillRunning=%v needsUpdateOpened=%v",
+			got.InstallHasHost, got.InstallHasDanger, got.UpdateHasDiffHost, got.UpdateHasStillRunning, got.NeedsUpdateOpenedReview)
+	}
+	wantReq := func(method, path string, check func(map[string]any) bool) bool {
+		return slices.ContainsFunc(got.PluginRequests, func(r struct {
+			Method string         `json:"method"`
+			Path   string         `json:"path"`
+			Body   map[string]any `json:"body"`
+		}) bool {
+			return r.Method == method && r.Path == path && (check == nil || check(r.Body))
+		})
+	}
+	if !wantReq("PATCH", "/api/plugins/instances/inst-jira-4", func(b map[string]any) bool {
+		s, _ := b["settings"].(map[string]any)
+		tp, _ := b["toolPolicy"].(map[string]any)
+		pp, _ := b["pushPrefs"].(map[string]any)
+		return s != nil && s["projectKey"] == "NORTH" &&
+			b["exposeToAgents"] == false &&
+			tp != nil && tp["move_card"] == "allow" &&
+			pp != nil && pp["mentioned"] == true
+	}) {
+		t.Errorf("expected PATCH settings/policy/pushPrefs request not found: %+v", got.PluginRequests)
+	}
+	if !wantReq("PUT", "/api/plugins/instances/inst-jira-4/secrets/api_token", func(b map[string]any) bool {
+		return b != nil && b["value"] == "super-secret-value-xyz-991"
+	}) {
+		t.Errorf("PUT secret request missing: %+v", got.PluginRequests)
+	}
+	if !wantReq("DELETE", "/api/plugins/instances/inst-jira-4/secrets/api_token", nil) {
+		t.Errorf("DELETE secret request missing: %+v", got.PluginRequests)
+	}
+	if !wantReq("POST", "/api/plugins/install", func(b map[string]any) bool {
+		return b != nil && b["path"] == "/srv/plugins/gitlab-plugin"
+	}) {
+		t.Errorf("POST install request missing: %+v", got.PluginRequests)
+	}
+	if !wantReq("POST", "/api/plugins/versions/11/approve", nil) {
+		t.Errorf("POST approve request missing: %+v", got.PluginRequests)
+	}
+	if !wantReq("POST", "/api/plugins/versions/12/reject", nil) {
+		t.Errorf("POST reject request missing: %+v", got.PluginRequests)
+	}
+}
+
+func TestPluginBoardTilesToggleAndLifecyclePhone(t *testing.T) {
+	var got pluginPartBShot
+	runFixture(t, "plugins_partb.html", &got)
+	checkPluginPartBFlow(t, &got, false)
+}
+
+func TestPluginBoardTilesToggleAndLifecycleDesktop(t *testing.T) {
+	var got pluginPartBShot
+	runWideFixture(t, "plugins_partb.html", &got)
+	checkPluginPartBFlow(t, &got, true)
+}
+
+func TestPluginSandboxIsolationAndBridge(t *testing.T) {
+	const pageCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'"
+	pageHTML := `<!doctype html><meta charset="utf-8"><body><script>
+const send = (id, method, params) => parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+let cookieDenied = false, parentCookieDenied = false;
+try { document.cookie; } catch (e) { cookieDenied = e.name === "SecurityError"; }
+try { parent.document.cookie; } catch (e) { parentCookieDenied = e.name === "SecurityError"; }
+parent.postMessage({
+  kind: "sandbox-probe",
+  phase: "isolation",
+  origin: window.origin,
+  cookieDenied,
+  parentCookieDenied,
+}, "*");
+addEventListener("securitypolicyviolation", (ev) => {
+  parent.postMessage({ kind: "sandbox-probe", phase: "csp", directive: ev.effectiveDirective }, "*");
+});
+fetch("/api/host").then(() => {
+  parent.postMessage({ kind: "sandbox-probe", phase: "fetch", denied: false }, "*");
+}).catch(() => {
+  parent.postMessage({ kind: "sandbox-probe", phase: "fetch", denied: true }, "*");
+});
+addEventListener("message", (ev) => {
+  const msg = ev.data;
+  if (!msg || msg.jsonrpc !== "2.0" || msg.id === undefined) return;
+  parent.postMessage({ kind: "sandbox-rpc", id: msg.id, result: msg.result || null, error: msg.error || null }, "*");
+});
+send(1, "ui/initialize", {});
+send(2, "tools/call", { name: "jira__move_card", arguments: { cardId: "ACME-1", columnId: "done" } });
+send(3, "tools/call", { name: "secret_dump", arguments: {} });
+send(4, "tools/call", { name: "view_summary", arguments: {} });
+send(5, "tools/call", { name: "rerun_job", arguments: { jobId: "test-auth" } });
+</script></body>`
+
+	for _, sc := range []struct{ name, size, pointer string }{
+		{"phone", phoneScreen, phonePointer},
+		{"desktop", deskScreen, deskPointer},
+	} {
+		t.Run(sc.name, func(t *testing.T) {
+			var hostHits atomic.Int32
+			var mu sync.Mutex
+			var actions []pluginActionPost
+			serve := map[string]http.Handler{
+				"/api/host": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					hostHits.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"hostName":"helios"}`))
+				}),
+				"/api/plugins/instances/inst-insights-4/pages/insights": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
+					w.Header().Set("Content-Security-Policy", pageCSP)
+					w.Header().Set("X-Content-Type-Options", "nosniff")
+					w.Header().Set("Referrer-Policy", "no-referrer")
+					w.Header().Set("Cache-Control", "no-store")
+					_, _ = w.Write([]byte(pageHTML))
+				}),
+				"/api/plugins/instances/inst-insights-4/views/summary": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"viewId":"summary","kind":"tiles","data":{"title":"Build summary","tiles":[{"id":"pass","label":"Pass rate","value":"94%","tone":"ok"}]},"actionSchemas":{},"status":{"state":"ok","missingSecrets":[]},"fetchedAt":"2026-12-19T11:00:00Z"}`))
+				}),
+				"/api/actions": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					var post pluginActionPost
+					_ = json.Unmarshal(body, &post)
+					mu.Lock()
+					actions = append(actions, post)
+					mu.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"ok":true,"result":{"content":[{"type":"text","text":"rerun queued"}]},"status":{"state":"ok","missingSecrets":[]}}`))
+				}),
+			}
+			var got struct {
+				Error           string `json:"error"`
+				SandboxAttr     string `json:"sandboxAttr"`
+				ReferrerAttr    string `json:"referrerAttr"`
+				ParentHasCookie bool   `json:"parentHasCookie"`
+				Probe           struct {
+					Origin             string `json:"origin"`
+					CookieDenied       bool   `json:"cookieDenied"`
+					ParentCookieDenied bool   `json:"parentCookieDenied"`
+				} `json:"probe"`
+				FetchProbe struct {
+					Denied bool `json:"denied"`
+				} `json:"fetchProbe"`
+				CspProbe *struct {
+					Directive string `json:"directive"`
+				} `json:"cspProbe"`
+				InitReply struct {
+					Result map[string]any `json:"result"`
+				} `json:"initReply"`
+				ForeignReply struct {
+					Error struct {
+						Code int `json:"code"`
+					} `json:"error"`
+				} `json:"foreignReply"`
+				UndeclaredReply struct {
+					Error struct {
+						Code int `json:"code"`
+					} `json:"error"`
+				} `json:"undeclaredReply"`
+				ViewReply struct {
+					Result struct {
+						StructuredContent struct {
+							Title string `json:"title"`
+						} `json:"structuredContent"`
+					} `json:"result"`
+				} `json:"viewReply"`
+				ActionReply struct {
+					Result struct {
+						Content []struct {
+							Text string `json:"text"`
+						} `json:"content"`
+					} `json:"result"`
+				} `json:"actionReply"`
+			}
+			runFixtureServing(t, "plugins_sandbox.html", sc.size, sc.pointer, serve, &got)
+			if got.Error != "" {
+				t.Fatal(got.Error)
+			}
+			if got.SandboxAttr != "allow-scripts allow-forms" || strings.Contains(got.SandboxAttr, "allow-same-origin") {
+				t.Errorf("unsafe sandbox attribute: %q", got.SandboxAttr)
+			}
+			if got.ReferrerAttr != "no-referrer" {
+				t.Errorf("expected referrerpolicy=no-referrer, got %q", got.ReferrerAttr)
+			}
+			if !got.ParentHasCookie || got.Probe.Origin != "null" || !got.Probe.CookieDenied || !got.Probe.ParentCookieDenied {
+				t.Errorf("iframe isolation broken: parentCookie=%v probe=%+v", got.ParentHasCookie, got.Probe)
+			}
+			if !got.FetchProbe.Denied || hostHits.Load() != 0 {
+				t.Errorf("iframe fetch reached panel API: denied=%v hostHits=%d", got.FetchProbe.Denied, hostHits.Load())
+			}
+			if got.CspProbe == nil || got.CspProbe.Directive != "connect-src" {
+				t.Errorf("expected connect-src CSP violation, got %+v", got.CspProbe)
+			}
+			if got.InitReply.Result["protocolVersion"] != "2025-11-21" {
+				t.Errorf("ui/initialize reply mismatch: %+v", got.InitReply)
+			}
+			if got.ForeignReply.Error.Code != -32602 || got.UndeclaredReply.Error.Code != -32602 {
+				t.Errorf("bridge did not reject foreign/undeclared tools: foreign=%+v undeclared=%+v", got.ForeignReply, got.UndeclaredReply)
+			}
+			if got.ViewReply.Result.StructuredContent.Title != "Build summary" {
+				t.Errorf("declared view tool reply mismatch: %+v", got.ViewReply)
+			}
+			if len(got.ActionReply.Result.Content) == 0 || got.ActionReply.Result.Content[0].Text != "rerun queued" {
+				t.Errorf("declared action tool reply mismatch: %+v", got.ActionReply)
+			}
+			mu.Lock()
+			gotActions := slices.Clone(actions)
+			mu.Unlock()
+			if len(gotActions) != 1 || gotActions[0].Kind != "plugin.action" || gotActions[0].Target != "inst-insights-4" ||
+				gotActions[0].Params.Tool != "rerun_job" || gotActions[0].Params.Args["jobId"] != "test-auth" {
+				t.Errorf("sandbox action posts = %+v, want exactly 1 rerun_job post", gotActions)
+			}
+		})
+	}
 }

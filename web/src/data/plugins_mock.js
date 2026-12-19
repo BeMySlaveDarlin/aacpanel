@@ -807,6 +807,431 @@ function okStatus() {
     return { state: "ok", code: "", message: "", missingSecrets: [], checkedAt: MOCK_AT };
 }
 
+const JIRA_MANIFEST = {
+    apiVersion: 1,
+    id: "jira",
+    name: "Jira",
+    version: "1.0.0",
+    description: "Sprint board and issue cards.",
+    icon: "icons/jira.svg",
+    server: { command: ["./bin/jira-plugin"] },
+    network: ["jira.acme.example"],
+    secrets: [
+        { id: "api_token", title: "API token", hint: "Personal access token with read and write issues scope", required: true },
+    ],
+    settings: {
+        type: "object",
+        properties: {
+            projectKey: { type: "string", title: "Project key", description: "Jira project key such as ACME" },
+            boardId: { type: "integer", title: "Board ID" },
+            includeSubtasks: { type: "boolean", title: "Include subtasks" },
+            statuses: { type: "array", items: { type: "string" }, title: "Chip statuses" },
+        },
+    },
+    chip: { tool: "get_chip", refresh: { onOpen: true, everyMin: 5 } },
+    views: [
+        { id: "board", title: "Board", kind: "board", tool: "get_board", tab: true, open: "task_detail" },
+        { id: "mine", title: "Mine", kind: "list", tool: "list_my_tasks", tab: true, open: "task_detail" },
+        { id: "task_detail", title: "Issue detail", kind: "card", tool: "get_task", tab: false },
+    ],
+    actions: [
+        { tool: "move_card", title: "Move issue", changes: true },
+        { tool: "comment_task", title: "Comment issue", changes: true },
+    ],
+    events: [
+        { id: "assigned", title: "Issue assigned to me", push: true },
+        { id: "mentioned", title: "Mentioned in a comment", push: false },
+    ],
+    poll: { everyMin: 5 },
+};
+
+const JIRA_TOOLS = {
+    move_card: {
+        type: "object",
+        required: ["cardId", "columnId"],
+        properties: {
+            cardId: { type: "string", title: "Issue key" },
+            columnId: { type: "string", title: "Target status" },
+            resolution: { type: "string", title: "Resolution", enum: ["Fixed", "Done", "Won't Do", "Duplicate"] },
+            comment: { type: "string", title: "Comment", format: "multiline" },
+            fixVersion: { type: "string", title: "Fix version" },
+        },
+        allOf: [
+            {
+                if: { properties: { columnId: { const: "done" } } },
+                then: { required: ["resolution", "comment"] },
+            },
+        ],
+    },
+    comment_task: {
+        type: "object",
+        required: ["cardId", "body"],
+        properties: {
+            cardId: { type: "string", title: "Issue key" },
+            body: { type: "string", title: "Comment", format: "multiline" },
+        },
+    },
+};
+
+const JIRA_CHIP = {
+    tone: "idle",
+    segments: [
+        { icon: "jira", value: "7", tone: "idle", view: "board" },
+    ],
+};
+
+const JIRA_BOARD = {
+    title: "Sprint 42",
+    updatedAt: "24s ago",
+    move: {
+        tool: "move_card",
+        cardArg: "cardId",
+        columnArg: "columnId",
+    },
+    columns: [
+        {
+            id: "todo",
+            title: "To Do",
+            tone: "idle",
+            cards: [
+                {
+                    id: "ACME-1248",
+                    key: "ACME-1248",
+                    title: "Retry webhook on 502 from gateway",
+                    subtitle: "acme-api",
+                    assignee: "alex",
+                    badges: [{ label: "backend", tone: "idle" }, { label: "p2", tone: "warn" }],
+                    url: "https://jira.acme.example/browse/ACME-1248",
+                    openArgs: { key: "ACME-1248" },
+                    relations: { externalKey: "ACME-1248", repo: "acme/api" },
+                },
+                {
+                    id: "ACME-1251",
+                    key: "ACME-1251",
+                    title: "Audit role scopes for parent portal",
+                    subtitle: "acme-web",
+                    assignee: "maria",
+                    badges: [{ label: "security", tone: "idle" }],
+                    openArgs: { key: "ACME-1251" },
+                    relations: { externalKey: "ACME-1251", repo: "acme/web" },
+                },
+            ],
+        },
+        {
+            id: "in_progress",
+            title: "In Progress",
+            tone: "ok",
+            cards: [
+                {
+                    id: "ACME-1234",
+                    key: "ACME-1234",
+                    title: "Gradebook bulk export and CSV stream",
+                    subtitle: "acme-api · MR !142 · CI fail",
+                    assignee: "sam",
+                    badges: [{ label: "P1", tone: "bad" }, { label: "backend", tone: "idle" }],
+                    url: "https://jira.acme.example/browse/ACME-1234",
+                    openArgs: { key: "ACME-1234" },
+                    relations: { externalKey: "ACME-1234", repo: "acme/api", branch: "feat/oauth-refresh" },
+                },
+                {
+                    id: "ACME-1241",
+                    key: "ACME-1241",
+                    title: "Roster pagination glitch on mobile",
+                    subtitle: "acme-web",
+                    assignee: "sam",
+                    badges: [{ label: "web", tone: "idle" }],
+                    openArgs: { key: "ACME-1241" },
+                    relations: { externalKey: "ACME-1241", repo: "acme/web", branch: "fix/roster-page" },
+                },
+            ],
+        },
+        {
+            id: "review",
+            title: "Review",
+            tone: "warn",
+            cards: [
+                {
+                    id: "ACME-1229",
+                    key: "ACME-1229",
+                    title: "OAuth PKCE refresh token rotation",
+                    subtitle: "acme-api · MR !142",
+                    assignee: "sam",
+                    badges: [{ label: "P1", tone: "bad" }, { label: "auth", tone: "idle" }],
+                    openArgs: { key: "ACME-1229" },
+                    relations: { externalKey: "ACME-1229", repo: "acme/api", branch: "feat/oauth-refresh" },
+                },
+            ],
+        },
+        {
+            id: "done",
+            title: "Done",
+            tone: "ok",
+            cards: [
+                {
+                    id: "ACME-1219",
+                    key: "ACME-1219",
+                    title: "Migrate primary Postgres cluster to 18",
+                    subtitle: "acme-infra",
+                    assignee: "sam",
+                    badges: [{ label: "infra", tone: "ok" }],
+                    openArgs: { key: "ACME-1219" },
+                    relations: { externalKey: "ACME-1219", repo: "acme/infra" },
+                },
+            ],
+        },
+    ],
+};
+
+const JIRA_MINE = {
+    title: "My issues",
+    updatedAt: "24s ago",
+    emptyText: "No issues assigned to you.",
+    items: [
+        {
+            id: "ACME-1234",
+            title: "Gradebook bulk export and CSV stream",
+            subtitle: "In Progress · acme-api",
+            badges: [{ label: "P1", tone: "bad" }],
+            openArgs: { key: "ACME-1234" },
+            relations: { externalKey: "ACME-1234", repo: "acme/api", branch: "feat/oauth-refresh" },
+            updatedAt: "24m",
+        },
+    ],
+};
+
+const JIRA_TASK_1234 = {
+    id: "ACME-1234",
+    title: "Gradebook bulk export and CSV stream",
+    subtitle: "In Progress · Sprint 42 · @sam",
+    tone: "bad",
+    badges: [{ label: "P1", tone: "bad" }, { label: "backend", tone: "idle" }],
+    fields: [
+        { label: "Status", value: "In Progress", tone: "ok" },
+        { label: "Assignee", value: "@sam" },
+        { label: "Repo", value: "acme/api" },
+        { label: "Branch", value: "feat/oauth-refresh" },
+    ],
+    markdown: "Stream CSV exports row by row so large cohorts never exceed the API memory cap.",
+    links: [
+        { title: "Back to Board", view: "board" },
+        { title: "Open in Jira", url: "https://jira.acme.example/browse/ACME-1234" },
+    ],
+    relations: { externalKey: "ACME-1234", repo: "acme/api", branch: "feat/oauth-refresh" },
+    actions: [
+        { tool: "comment_task", title: "Comment", args: { cardId: "ACME-1234" } },
+    ],
+    threads: [],
+};
+
+const SERVERS_MANIFEST = {
+    apiVersion: 1,
+    id: "servers",
+    name: "Servers",
+    version: "1.0.0",
+    description: "Host health tiles and service recovery actions.",
+    icon: "icons/servers.svg",
+    server: { command: ["./bin/servers-plugin"] },
+    network: ["metrics.acme.internal"],
+    chip: { tool: "get_chip", refresh: { onOpen: true, everyMin: 1 } },
+    views: [
+        { id: "tiles", title: "Health", kind: "tiles", tool: "get_tiles", tab: true },
+    ],
+    actions: [
+        { tool: "vacuum_stats", title: "Vacuum stats", changes: true },
+        { tool: "restart_unit", title: "Restart unit", changes: true },
+    ],
+    events: [
+        { id: "node_down", title: "Server node went down", push: true },
+    ],
+    poll: { everyMin: 1 },
+};
+
+const SERVERS_TOOLS = {
+    vacuum_stats: {
+        type: "object",
+        required: ["node"],
+        properties: { node: { type: "string", title: "Node" } },
+    },
+    restart_unit: {
+        type: "object",
+        required: ["node", "unit"],
+        properties: {
+            node: { type: "string", title: "Node" },
+            unit: { type: "string", title: "Unit" },
+        },
+    },
+};
+
+const SERVERS_CHIP = {
+    tone: "warn",
+    segments: [
+        { icon: "servers", value: "3/4", tone: "warn", view: "tiles" },
+    ],
+};
+
+const SERVERS_TILES = {
+    title: "Production nodes",
+    updatedAt: "18s ago",
+    tiles: [
+        { id: "acme-prod-1", label: "acme-prod-1", value: "24% CPU", tone: "ok", hint: "RAM 61% · disk 44% · up 42d" },
+        { id: "acme-prod-2", label: "acme-prod-2", value: "19% CPU", tone: "ok", hint: "RAM 58% · disk 39% · up 42d" },
+        {
+            id: "pg-primary",
+            label: "pg-primary",
+            value: "86% Disk",
+            tone: "warn",
+            hint: "142/200 conn · repl lag 12 ms",
+            actions: [
+                { tool: "vacuum_stats", title: "Vacuum stats", args: { node: "pg-primary" } },
+            ],
+        },
+        {
+            id: "worker-01",
+            label: "worker-01",
+            value: "Down",
+            tone: "bad",
+            hint: "exit 137 · OOM killed 6m ago",
+            url: "https://metrics.acme.internal/nodes/worker-01",
+            actions: [
+                { tool: "restart_unit", title: "Restart unit", args: { node: "worker-01", unit: "acme-worker.service" }, primary: true, tone: "warn" },
+            ],
+        },
+    ],
+};
+
+const NETWORK_MANIFEST = {
+    apiVersion: 1,
+    id: "network",
+    name: "Network",
+    version: "1.0.0",
+    description: "VPN and tunnel switches.",
+    icon: "icons/vpn.svg",
+    server: { command: ["./bin/network-plugin"] },
+    network: ["vpn.acme.internal"],
+    chip: { tool: "get_chip", refresh: { onOpen: true, everyMin: 2 } },
+    views: [
+        { id: "status", title: "Tunnels", kind: "toggle", tool: "get_tunnels", tab: true },
+    ],
+    actions: [
+        { tool: "vpn_connect", title: "Connect VPN", changes: true },
+        { tool: "vpn_disconnect", title: "Disconnect VPN", changes: true },
+        { tool: "vpn_reconnect", title: "Reconnect VPN", changes: true },
+        { tool: "teleport_connect", title: "Connect Teleport", changes: true },
+        { tool: "teleport_disconnect", title: "Disconnect Teleport", changes: true },
+    ],
+};
+
+const NETWORK_TOOLS = {
+    vpn_connect: { type: "object", required: ["iface"], properties: { iface: { type: "string", title: "Interface" } } },
+    vpn_disconnect: { type: "object", required: ["iface"], properties: { iface: { type: "string", title: "Interface" } } },
+    vpn_reconnect: { type: "object", required: ["iface"], properties: { iface: { type: "string", title: "Interface" } } },
+    teleport_connect: { type: "object", required: ["cluster"], properties: { cluster: { type: "string", title: "Cluster" } } },
+    teleport_disconnect: { type: "object", required: ["cluster"], properties: { cluster: { type: "string", title: "Cluster" } } },
+};
+
+const NETWORK_CHIP = {
+    tone: "ok",
+    segments: [
+        { icon: "vpn", value: "1", tone: "ok", view: "status" },
+    ],
+};
+
+const NETWORK_TOGGLES = {
+    title: "Tunnels",
+    updatedAt: "9s ago",
+    items: [
+        {
+            id: "wg0",
+            label: "VPN · acme-wg0",
+            state: "on",
+            hint: "Connected · 10.42.0.14 · 28 ms",
+            tone: "ok",
+            on: { tool: "vpn_connect", title: "Connect", args: { iface: "wg0" } },
+            off: { tool: "vpn_disconnect", title: "Disconnect", args: { iface: "wg0" } },
+            actions: [
+                { tool: "vpn_reconnect", title: "Reconnect", args: { iface: "wg0" } },
+            ],
+        },
+        {
+            id: "teleport",
+            label: "Teleport · prod-k8s",
+            state: "off",
+            hint: "Disconnected · cert expired 2h ago",
+            tone: "warn",
+            on: { tool: "teleport_connect", title: "Connect", args: { cluster: "prod-k8s" } },
+            off: { tool: "teleport_disconnect", title: "Disconnect", args: { cluster: "prod-k8s" } },
+        },
+    ],
+};
+
+const INSIGHTS_MANIFEST = {
+    apiVersion: 1,
+    id: "insights",
+    name: "Insights",
+    version: "1.0.0",
+    description: "CI waterfall summary and sandboxed custom page.",
+    icon: "icons/ci.svg",
+    server: { command: ["./bin/insights-plugin"] },
+    network: ["api.acme.example"],
+    views: [
+        { id: "summary", title: "Summary", kind: "tiles", tool: "view_summary", tab: true },
+    ],
+    pages: [
+        { id: "insights", title: "Waterfall", resource: "ui://insights/waterfall" },
+    ],
+    actions: [
+        { tool: "rerun_job", title: "Retry job", changes: true },
+        { tool: "purge_cache", title: "Purge cache", changes: true, danger: true },
+    ],
+};
+
+const INSIGHTS_TOOLS = {
+    rerun_job: {
+        type: "object",
+        required: ["jobId"],
+        properties: { jobId: { type: "string", title: "Job ID" } },
+    },
+    purge_cache: {
+        type: "object",
+        required: ["scope"],
+        properties: { scope: { type: "string", title: "Cache scope" } },
+    },
+};
+
+const INSIGHTS_SUMMARY = {
+    title: "Build summary",
+    updatedAt: "5s ago",
+    tiles: [
+        { id: "pass", label: "Pass rate", value: "94%", tone: "ok", hint: "Last 50 runs" },
+        { id: "p95", label: "p95 duration", value: "4m 18s", tone: "warn", hint: "Up 22s vs baseline" },
+    ],
+};
+
+const GITHUB_V2_MANIFEST = {
+    apiVersion: 1,
+    id: "github",
+    name: "GitHub",
+    version: "0.2.0",
+    description: "Pull requests, review threads, workflow runs, and CI timeline.",
+    icon: "icons/github.svg",
+    server: { command: ["./bin/github-plugin"] },
+    network: ["api.github.com", "uploads.github.com"],
+    secrets: [
+        { id: "token", title: "GitHub token", hint: "Fine-grained, read PR and actions", required: true },
+    ],
+    views: GITHUB_MANIFEST.views,
+    pages: [
+        { id: "ci_timeline", title: "CI Timeline", resource: "ui://github/ci-timeline" },
+    ],
+    actions: GITHUB_MANIFEST.actions,
+    events: [
+        { id: "ci_failed", title: "CI failed on my PR", push: true },
+        { id: "review_requested", title: "Review requested on me", push: true },
+        { id: "deploy_failed", title: "Production deploy failed", push: true },
+    ],
+    poll: { everyMin: 5 },
+};
+
 const REGISTRY = {
     "inst-github-4": {
         profileId: 4,
@@ -833,6 +1258,57 @@ const REGISTRY = {
             if (viewId === "mr_detail") return clone(GITLAB_MR_142);
             if (viewId === "pipelines") return filterByBranch(GITLAB_PIPELINES, args);
             if (viewId === "pipeline_detail") return clone(GITLAB_PIPELINE_48219);
+            return null;
+        },
+    },
+    "inst-jira-4": {
+        profileId: 4,
+        contourName: "Acme",
+        manifest: JIRA_MANIFEST,
+        tools: JIRA_TOOLS,
+        chip: JIRA_CHIP,
+        secrets: [{ id: "api_token", title: "API token", hint: "Personal access token", required: true, set: true, updatedAt: MOCK_AT }],
+        settings: { projectKey: "ACME", boardId: 42, includeSubtasks: false, statuses: ["In Progress", "Review"] },
+        exposeToAgents: true,
+        toolPolicy: { get_chip: "allow", get_board: "allow", list_my_tasks: "allow", get_task: "allow", move_card: "ask", comment_task: "ask" },
+        pushPrefs: { assigned: true, mentioned: false },
+        getView(viewId) {
+            if (viewId === "board") return clone(JIRA_BOARD);
+            if (viewId === "mine") return clone(JIRA_MINE);
+            if (viewId === "task_detail") return clone(JIRA_TASK_1234);
+            return null;
+        },
+    },
+    "inst-servers-4": {
+        profileId: 4,
+        contourName: "Acme",
+        manifest: SERVERS_MANIFEST,
+        tools: SERVERS_TOOLS,
+        chip: SERVERS_CHIP,
+        getView(viewId) {
+            if (viewId === "tiles") return clone(SERVERS_TILES);
+            return null;
+        },
+    },
+    "inst-network-4": {
+        profileId: 4,
+        contourName: "Acme",
+        manifest: NETWORK_MANIFEST,
+        tools: NETWORK_TOOLS,
+        chip: NETWORK_CHIP,
+        getView(viewId) {
+            if (viewId === "status") return clone(NETWORK_TOGGLES);
+            return null;
+        },
+    },
+    "inst-insights-4": {
+        profileId: 4,
+        contourName: "Acme",
+        manifest: INSIGHTS_MANIFEST,
+        tools: INSIGHTS_TOOLS,
+        chip: null,
+        getView(viewId) {
+            if (viewId === "summary") return clone(INSIGHTS_SUMMARY);
             return null;
         },
     },
@@ -863,19 +1339,19 @@ function buildInstance(instanceId, entry) {
         pages: clone(m.pages || []),
         actions: clone(m.actions || []),
         events: clone(m.events || []),
-        secrets: [],
-        settingsSchema: {},
-        settings: {},
-        exposeToAgents: false,
-        toolPolicy: {},
-        pushPrefs: {},
-        status: okStatus(),
-        chip: {
+        secrets: clone(entry.secrets || []),
+        settingsSchema: clone(m.settings || {}),
+        settings: clone(entry.settings || {}),
+        exposeToAgents: Boolean(entry.exposeToAgents),
+        toolPolicy: clone(entry.toolPolicy || {}),
+        pushPrefs: clone(entry.pushPrefs || {}),
+        status: clone(entry.status || okStatus()),
+        chip: entry.chip ? {
             tone: entry.chip.tone,
             segments: clone(entry.chip.segments),
             updatedAt: MOCK_AT,
-        },
-        pendingUpdate: null,
+        } : null,
+        pendingUpdate: entry.pendingUpdate ? clone(entry.pendingUpdate) : null,
         createdAt: MOCK_AT,
         updatedAt: MOCK_AT,
     };
@@ -887,6 +1363,282 @@ export function mockInstances(profileId) {
         .filter(([, entry]) => !target || entry.profileId === target)
         .map(([id, entry]) => buildInstance(id, entry));
     return { instances };
+}
+
+export function mockFaultInstances(profileId = 4) {
+    const pid = Number(profileId) || 4;
+    return [
+        {
+            ...buildInstance("inst-deploy-err", {
+                profileId: pid,
+                contourName: "Acme",
+                manifest: {
+                    apiVersion: 1,
+                    id: "deploy",
+                    name: "Deploy",
+                    version: "1.0.0",
+                    server: { command: ["./bin/deploy-plugin"] },
+                    views: [{ id: "status", title: "Status", kind: "tiles", tool: "view_status", tab: true }],
+                },
+                tools: {},
+                chip: null,
+                status: {
+                    state: "error",
+                    code: "crashed",
+                    message: "exit 137: process exceeded memory limit",
+                    missingSecrets: [],
+                    checkedAt: MOCK_AT,
+                },
+            }),
+        },
+        {
+            ...buildInstance("inst-yougile-sec", {
+                profileId: pid,
+                contourName: "Acme",
+                manifest: {
+                    apiVersion: 1,
+                    id: "yougile",
+                    name: "YouGile",
+                    version: "1.0.0",
+                    server: { command: ["./bin/yougile-plugin"] },
+                    secrets: [{ id: "api_token", title: "API token", hint: "Workspace token", required: true }],
+                    views: [{ id: "board", title: "Board", kind: "board", tool: "get_board", tab: true }],
+                },
+                tools: {},
+                chip: null,
+                secrets: [{ id: "api_token", title: "API token", hint: "Workspace token", required: true, set: false }],
+                status: {
+                    state: "needs_secret",
+                    code: "needs_secret",
+                    message: "required secret(s) not set: api_token",
+                    missingSecrets: ["api_token"],
+                    checkedAt: MOCK_AT,
+                },
+            }),
+        },
+        {
+            ...buildInstance("inst-legacy-upd", {
+                profileId: pid,
+                contourName: "Acme",
+                manifest: {
+                    apiVersion: 0,
+                    id: "github",
+                    name: "Legacy GitHub",
+                    version: "0.0.9",
+                    server: { command: ["./bin/github-plugin"] },
+                    views: [{ id: "prs", title: "PR", kind: "list", tool: "list_prs", tab: true }],
+                },
+                tools: {},
+                chip: null,
+                status: {
+                    state: "needs_update",
+                    code: "needs_update",
+                    message: "plugin requires apiVersion 0, panel supports 1",
+                    missingSecrets: [],
+                    checkedAt: MOCK_AT,
+                },
+                pendingUpdate: {
+                    id: 12,
+                    pluginId: "github",
+                    version: "0.2.0",
+                    apiVersion: 1,
+                    apiSupported: true,
+                    hash: "c71d4e890abc",
+                    sourcePath: "/srv/plugins/github-plugin",
+                    status: "pending",
+                    createdAt: MOCK_AT,
+                },
+            }),
+        },
+    ];
+}
+
+export function mockInstallReview() {
+    return {
+        version: {
+            id: 11,
+            pluginId: "gitlab",
+            version: "0.1.0",
+            apiVersion: 1,
+            apiSupported: true,
+            hash: "4b8e9a1c02ff",
+            sourcePath: "/srv/plugins/gitlab-plugin",
+            status: "pending",
+            createdAt: MOCK_AT,
+            iconUrl: "/api/plugins/icons/gitlab?version=11",
+            icons: {},
+            manifest: clone(GITLAB_MANIFEST),
+        },
+        review: {
+            views: clone(GITLAB_MANIFEST.views),
+            pages: [{ id: "pipeline", title: "Pipeline graph", resource: "ui://gitlab/pipeline" }],
+            actions: [
+                { tool: "approve_mr", title: "Approve MR", changes: true, danger: false, defaultAgentPolicy: "ask" },
+                { tool: "retry_job", title: "Retry job", changes: true, danger: false, defaultAgentPolicy: "ask" },
+                { tool: "merge_mr", title: "Merge MR", changes: true, danger: true, defaultAgentPolicy: "off" },
+            ],
+            events: [
+                { id: "pipeline_failed", title: "Pipeline failed", push: true },
+                { id: "review_requested", title: "Review requested", push: true },
+                { id: "mr_merged", title: "MR merged", push: false },
+            ],
+            network: ["gitlab.acme.internal:443"],
+            secrets: [
+                { id: "token", title: "GitLab token", hint: "read_api + api", required: true },
+            ],
+            agentTools: [
+                { tool: "list_mrs", kind: "view", title: "MR", changes: false, danger: false, defaultPolicy: "allow" },
+                { tool: "get_mr", kind: "view", title: "MR detail", changes: false, danger: false, defaultPolicy: "allow" },
+                { tool: "retry_job", kind: "action", title: "Retry job", changes: true, danger: false, defaultPolicy: "ask" },
+                { tool: "merge_mr", kind: "action", title: "Merge MR", changes: true, danger: true, defaultPolicy: "off" },
+            ],
+            isUpdate: false,
+            approvedVersion: null,
+            diff: null,
+        },
+    };
+}
+
+export function mockUpdateReview() {
+    return {
+        version: {
+            id: 12,
+            pluginId: "github",
+            version: "0.2.0",
+            apiVersion: 1,
+            apiSupported: true,
+            hash: "c71d4e890abc",
+            sourcePath: "/srv/plugins/github-plugin",
+            status: "pending",
+            createdAt: MOCK_AT,
+            iconUrl: "/api/plugins/icons/github?version=12",
+            icons: {},
+            manifest: clone(GITHUB_V2_MANIFEST),
+        },
+        review: {
+            views: clone(GITHUB_V2_MANIFEST.views),
+            pages: clone(GITHUB_V2_MANIFEST.pages),
+            actions: GITHUB_V2_MANIFEST.actions.map((a) => ({
+                tool: a.tool,
+                title: a.title,
+                changes: Boolean(a.changes),
+                danger: Boolean(a.danger),
+                defaultAgentPolicy: a.danger ? "off" : (a.changes ? "ask" : "allow"),
+            })),
+            events: clone(GITHUB_V2_MANIFEST.events),
+            network: clone(GITHUB_V2_MANIFEST.network),
+            secrets: clone(GITHUB_V2_MANIFEST.secrets),
+            agentTools: [
+                { tool: "list_prs", kind: "view", title: "PR", changes: false, danger: false, defaultPolicy: "allow" },
+                { tool: "merge_pr", kind: "action", title: "Merge PR", changes: true, danger: true, defaultPolicy: "off" },
+            ],
+            isUpdate: true,
+            approvedVersion: {
+                id: 1,
+                pluginId: "github",
+                version: "0.1.0",
+                apiVersion: 1,
+                apiSupported: true,
+                hash: "9f3a1c2001aa",
+                sourcePath: "/srv/plugins/github-plugin",
+                status: "approved",
+                createdAt: MOCK_AT,
+            },
+            diff: {
+                versionFrom: "0.1.0",
+                versionTo: "0.2.0",
+                hashFrom: "9f3a1c2001aa",
+                hashTo: "c71d4e890abc",
+                apiVersionFrom: 1,
+                apiVersionTo: 1,
+                views: { added: [], removed: [], changed: [] },
+                pages: {
+                    added: [{ key: "ci_timeline", summary: "CI Timeline (ui://github/ci-timeline)" }],
+                    removed: [],
+                    changed: [],
+                },
+                actions: {
+                    added: [{ key: "merge_pr", summary: "Merge PR (changes, danger)" }],
+                    removed: [],
+                    changed: [],
+                },
+                events: {
+                    added: [{ key: "deploy_failed", summary: "Production deploy failed" }],
+                    removed: [],
+                    changed: [],
+                },
+                secrets: { added: [], removed: [], changed: [] },
+                agentTools: {
+                    added: [{ key: "merge_pr", summary: "Merge PR (action, default off)" }],
+                    removed: [],
+                    changed: [],
+                },
+                network: { added: ["uploads.github.com"], removed: [] },
+                settingsChanged: false,
+                serverCommandChanged: false,
+                codeChangedOnly: false,
+            },
+        },
+    };
+}
+
+export function mockPluginList() {
+    return {
+        plugins: [
+            {
+                id: "github",
+                name: "GitHub",
+                sourcePath: "/srv/plugins/github-plugin",
+                approvedVersion: {
+                    id: 1,
+                    pluginId: "github",
+                    version: "0.1.0",
+                    apiVersion: 1,
+                    apiSupported: true,
+                    hash: "9f3a1c2001aa",
+                    sourcePath: "/srv/plugins/github-plugin",
+                    status: "approved",
+                    createdAt: MOCK_AT,
+                },
+                pendingVersion: {
+                    id: 12,
+                    pluginId: "github",
+                    version: "0.2.0",
+                    apiVersion: 1,
+                    apiSupported: true,
+                    hash: "c71d4e890abc",
+                    sourcePath: "/srv/plugins/github-plugin",
+                    status: "pending",
+                    createdAt: MOCK_AT,
+                },
+                versions: [],
+                instanceCount: 1,
+                createdAt: MOCK_AT,
+                updatedAt: MOCK_AT,
+            },
+            {
+                id: "servers",
+                name: "Servers",
+                sourcePath: "/srv/plugins/servers-plugin",
+                approvedVersion: {
+                    id: 2,
+                    pluginId: "servers",
+                    version: "1.0.0",
+                    apiVersion: 1,
+                    apiSupported: true,
+                    hash: "ab12cd34ef56",
+                    sourcePath: "/srv/plugins/servers-plugin",
+                    status: "approved",
+                    createdAt: MOCK_AT,
+                },
+                pendingVersion: null,
+                versions: [],
+                instanceCount: 0,
+                createdAt: MOCK_AT,
+                updatedAt: MOCK_AT,
+            },
+        ],
+    };
 }
 
 export function mockInstanceById(instanceId) {
@@ -929,11 +1681,19 @@ export function mockPluginPayloads() {
     return {
         manifests: [
             { instance: "github", data: clone(GITHUB_MANIFEST) },
+            { instance: "github_v2", data: clone(GITHUB_V2_MANIFEST) },
             { instance: "gitlab", data: clone(GITLAB_MANIFEST) },
+            { instance: "jira", data: clone(JIRA_MANIFEST) },
+            { instance: "servers", data: clone(SERVERS_MANIFEST) },
+            { instance: "network", data: clone(NETWORK_MANIFEST) },
+            { instance: "insights", data: clone(INSIGHTS_MANIFEST) },
         ],
         chips: [
             { instance: "github", data: clone(GITHUB_CHIP) },
             { instance: "gitlab", data: clone(GITLAB_CHIP) },
+            { instance: "jira", data: clone(JIRA_CHIP) },
+            { instance: "servers", data: clone(SERVERS_CHIP) },
+            { instance: "network", data: clone(NETWORK_CHIP) },
         ],
         views: [
             { instance: "github", view: "prs", kind: "list", data: clone(GITHUB_PRS) },
@@ -944,6 +1704,12 @@ export function mockPluginPayloads() {
             { instance: "gitlab", view: "mr_detail", kind: "card", data: clone(GITLAB_MR_142) },
             { instance: "gitlab", view: "pipelines", kind: "list", data: clone(GITLAB_PIPELINES) },
             { instance: "gitlab", view: "pipeline_detail", kind: "pipeline", data: clone(GITLAB_PIPELINE_48219) },
+            { instance: "jira", view: "board", kind: "board", data: clone(JIRA_BOARD) },
+            { instance: "jira", view: "mine", kind: "list", data: clone(JIRA_MINE) },
+            { instance: "jira", view: "task_detail", kind: "card", data: clone(JIRA_TASK_1234) },
+            { instance: "servers", view: "tiles", kind: "tiles", data: clone(SERVERS_TILES) },
+            { instance: "network", view: "status", kind: "toggle", data: clone(NETWORK_TOGGLES) },
+            { instance: "insights", view: "summary", kind: "tiles", data: clone(INSIGHTS_SUMMARY) },
         ],
     };
 }

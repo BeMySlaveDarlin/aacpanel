@@ -4,13 +4,64 @@ import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 
-function isMissingValue(value) {
+export function isMissingValue(value) {
     return value === undefined || value === null || (typeof value === "string" && value.trim() === "");
 }
 
+function matchesIfSchema(ifSchema, args) {
+    if (!ifSchema || typeof ifSchema !== "object" || !ifSchema.properties || typeof ifSchema.properties !== "object") {
+        return false;
+    }
+    const given = args && typeof args === "object" ? args : {};
+    for (const [key, cond] of Object.entries(ifSchema.properties)) {
+        if (!cond || typeof cond !== "object") continue;
+        const val = given[key];
+        if (Object.hasOwn(cond, "const") && val !== cond.const) return false;
+        if (Array.isArray(cond.enum) && !cond.enum.includes(val)) return false;
+    }
+    return true;
+}
+
+export function effectiveSchemaForArgs(schema, args) {
+    if (!schema || typeof schema !== "object") return schema;
+    const props = schema.properties && typeof schema.properties === "object" ? { ...schema.properties } : {};
+    const reqSet = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const branches = [];
+    if (schema.if && schema.then) branches.push(schema);
+    if (Array.isArray(schema.allOf)) {
+        for (const item of schema.allOf) {
+            if (item && item.if && item.then) branches.push(item);
+        }
+    }
+    let changed = false;
+    for (const branch of branches) {
+        if (!matchesIfSchema(branch.if, args)) continue;
+        const thenSchema = branch.then;
+        if (Array.isArray(thenSchema.required)) {
+            for (const key of thenSchema.required) {
+                if (!reqSet.has(key)) {
+                    reqSet.add(key);
+                    changed = true;
+                }
+            }
+        }
+        if (thenSchema.properties && typeof thenSchema.properties === "object") {
+            Object.assign(props, thenSchema.properties);
+            changed = true;
+        }
+    }
+    if (!changed) return schema;
+    return {
+        ...schema,
+        properties: props,
+        required: Array.from(reqSet),
+    };
+}
+
 export function missingRequiredFields(schema, args) {
-    if (!schema || typeof schema !== "object") return [];
-    const required = Array.isArray(schema.required) ? schema.required : [];
+    const eff = effectiveSchemaForArgs(schema, args);
+    if (!eff || typeof eff !== "object") return [];
+    const required = Array.isArray(eff.required) ? eff.required : [];
     const given = args && typeof args === "object" ? args : {};
     return required.filter((key) => isMissingValue(given[key]));
 }
@@ -25,12 +76,12 @@ export function matchSessionByBranch(snapshot, branch) {
     return snapshot.sessions.find((s) => s && s.branch === branch) || null;
 }
 
-function fieldLabel(key, prop) {
+export function fieldLabel(key, prop) {
     if (prop && typeof prop.title === "string" && prop.title) return prop.title;
     return key;
 }
 
-function editableFields(schema, presetArgs, missing) {
+export function editableFields(schema, presetArgs, missing) {
     if (!schema || !schema.properties || typeof schema.properties !== "object") return [];
     const preset = presetArgs && typeof presetArgs === "object" ? presetArgs : {};
     const requiredSet = new Set(Array.isArray(schema.required) ? schema.required : []);
@@ -53,7 +104,7 @@ function editableFields(schema, presetArgs, missing) {
     return ordered;
 }
 
-function coerceFieldValue(prop, raw) {
+export function coerceFieldValue(prop, raw) {
     if (prop && prop.type === "boolean") return Boolean(raw);
     if (prop && (prop.type === "integer" || prop.type === "number")) {
         if (raw === "" || raw === null || raw === undefined) return "";
@@ -64,7 +115,7 @@ function coerceFieldValue(prop, raw) {
     return raw === null || raw === undefined ? "" : String(raw);
 }
 
-function SchemaInput({ name, prop, value, required, onChange }) {
+export function SchemaInput({ name, prop, value, required, onChange }) {
     const label = fieldLabel(name, prop);
     if (prop && Array.isArray(prop.enum) && prop.enum.length > 0) {
         return html`
@@ -154,12 +205,13 @@ export function ActionConfirmBox({
 }) {
     const tool = (actionRef && actionRef.tool) || "";
     const presetArgs = (actionRef && actionRef.args && typeof actionRef.args === "object") ? actionRef.args : {};
-    const missing = missingRequiredFields(toolSchema, presetArgs);
+    const effSchema = effectiveSchemaForArgs(toolSchema, presetArgs);
+    const missing = missingRequiredFields(effSchema, presetArgs);
     const hasSchemaForm = missing.length > 0;
     const isDanger = Boolean(actionSpec && actionSpec.danger);
     const confirmTargetTitle = (actionSpec && actionSpec.title) || tool;
-    const fields = hasSchemaForm ? editableFields(toolSchema, presetArgs, missing) : [];
-    const showOptionalNote = !hasSchemaForm && optionalNoteKey && toolSchema && toolSchema.properties && toolSchema.properties[optionalNoteKey];
+    const fields = hasSchemaForm ? editableFields(effSchema, presetArgs, missing) : [];
+    const showOptionalNote = !hasSchemaForm && optionalNoteKey && effSchema && effSchema.properties && effSchema.properties[optionalNoteKey];
 
     const [values, setValues] = useState(() => {
         const init = {};

@@ -1,0 +1,95 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<div id="root"></div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { PluginPage } from "/src/screens/plugins.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { mockInstances } from "/src/data/plugins_mock.js";
+import { quiet } from "/check/fixtures/quiet.js";
+
+const insightsInst = mockInstances(4).instances.find((it) => it.id === "inst-insights-4");
+const probeEvents = [];
+const rpcReplies = [];
+
+window.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.kind === "sandbox-probe") {
+        probeEvents.push(msg);
+    } else if (msg.kind === "sandbox-rpc") {
+        rpcReplies.push(msg);
+    }
+});
+
+const until = async (fn, label, timeout = 8000) => {
+    const start = performance.now();
+    while (performance.now() - start < timeout) {
+        const res = fn();
+        if (res) return res;
+        await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`timed out waiting for ${label}`);
+};
+
+const plugin = {
+    id: insightsInst.id,
+    pluginId: insightsInst.pluginId,
+    name: insightsInst.pluginName,
+    instance: insightsInst,
+    segments: [],
+};
+
+document.cookie = "aacpanel_fixture=secret; path=/";
+render(
+    h(ToastHost, null, h(GateHost, null, h(PluginPage, {
+        contour: 4,
+        name: "Acme",
+        plugin,
+        view: "insights",
+        exec: { available: true, kinds: ["plugin.action"] },
+        onBack: () => {},
+    }))),
+    document.getElementById("root"),
+);
+
+window.done = (async () => {
+    const frame = await until(() => document.querySelector("iframe[data-plugin-sandbox]"), "sandbox iframe");
+    const sandboxAttr = frame.getAttribute("sandbox") || "";
+    const referrerAttr = frame.getAttribute("referrerpolicy") || "";
+
+    const probe = await until(() => probeEvents.find((e) => e.phase === "isolation"), "iframe isolation probe");
+    const initReply = await until(() => rpcReplies.find((r) => r.id === 1), "ui/initialize reply");
+    const foreignReply = await until(() => rpcReplies.find((r) => r.id === 2), "foreign tool reply");
+    const undeclaredReply = await until(() => rpcReplies.find((r) => r.id === 3), "undeclared tool reply");
+    const viewReply = await until(() => rpcReplies.find((r) => r.id === 4), "view_summary reply");
+
+    // Parent confirmation gate must appear for mutating rerun_job tool call.
+    const confirmBox = await until(() => document.querySelector('[data-sandbox-confirm="rerun_job"]'), "sandbox action confirm");
+    const submitBtn = confirmBox.querySelector("button.plg-btn-sm.primary, button[type='submit']");
+    submitBtn.click();
+    const actionReply = await until(() => rpcReplies.find((r) => r.id === 5), "rerun_job reply");
+    await quiet();
+
+    const fetchProbe = await until(() => probeEvents.find((e) => e.phase === "fetch"), "iframe fetch probe");
+    const cspProbe = probeEvents.find((e) => e.phase === "csp") || null;
+
+    return {
+        sandboxAttr,
+        referrerAttr,
+        parentHasCookie: document.cookie.includes("aacpanel_fixture=secret"),
+        probe,
+        fetchProbe,
+        cspProbe,
+        initReply,
+        foreignReply,
+        undeclaredReply,
+        viewReply,
+        actionReply,
+    };
+})().catch((err) => ({ error: String((err && err.stack) || err) }));
+</script>
