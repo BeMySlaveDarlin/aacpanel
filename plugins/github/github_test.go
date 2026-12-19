@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/plugin"
 	"aacpanel/plugins/sdk"
 )
@@ -427,25 +428,38 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		t.Fatalf("LoadManifest: %v", err)
 	}
 
+	stateDir := t.TempDir()
 	secretsDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(secretsDir, "token"), []byte("test-token\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctxFile := filepath.Join(t.TempDir(), "context.json")
-	ctxPayload := `{
-		"contour": "acme",
-		"instance": "github_acme",
-		"settings": { "repos": [] },
-		"projects": [
-			{
-				"name": "backend",
-				"path": "/srv/proj/backend",
-				"remotes": [{ "name": "origin", "url": "git@github.com:acme/backend.git" }],
-				"branches": ["feat/LMS-1234-pkce"]
-			}
-		]
-	}`
-	if err := os.WriteFile(ctxFile, []byte(ctxPayload), 0o600); err != nil {
+	ctxPayload := struct {
+		action.PluginContext
+		Settings map[string]any `json:"settings"`
+	}{
+		PluginContext: action.PluginContext{
+			ContourID:   1,
+			ContourName: "acme",
+			Projects: []action.PluginProjectInfo{
+				{
+					ID:      10,
+					Name:    "backend",
+					Path:    "/srv/proj/backend",
+					Remotes: map[string]string{"origin": "git@github.com:acme/backend.git"},
+				},
+			},
+			Sessions: []action.PluginSessionInfo{
+				{Name: "backend", CWD: "/srv/proj/backend", Branch: "feat/LMS-1234-pkce", Agent: "claude"},
+			},
+		},
+		Settings: map[string]any{"repos": []string{}},
+	}
+	rawCtx, err := json.Marshal(ctxPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ctxFile, rawCtx, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -455,9 +469,13 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		Command:        manifest.Server.Command,
 		RequestTimeout: 5 * time.Second,
 		ExtraEnv: []string{
+			"AACP_PLUGIN_ID=github",
+			"AACP_PLUGIN_INSTANCE=github_acme",
+			"AACP_PLUGIN_CONTOUR=acme",
+			"AACP_PLUGIN_STATE_DIR=" + stateDir,
+			"AACP_PLUGIN_SECRETS_DIR=" + secretsDir,
+			"AACP_PLUGIN_CONTEXT_FILE=" + ctxFile,
 			envAPIBase + "=" + fg.server.URL,
-			sdk.EnvSecretsDir + "=" + secretsDir,
-			sdk.EnvContextFile + "=" + ctxFile,
 		},
 	})
 	if err != nil {
@@ -719,8 +737,26 @@ func TestGitHubPluginMissingSecret(t *testing.T) {
 	buildReproducible(t, bin)
 	pluginDir := copyPluginDir(t, bin)
 
+	stateDir := t.TempDir()
+	secretsDir := t.TempDir()
 	ctxFile := filepath.Join(t.TempDir(), "context.json")
-	if err := os.WriteFile(ctxFile, []byte(`{"settings":{"repos":["acme/backend"]}}`), 0o600); err != nil {
+	ctxPayload := struct {
+		action.PluginContext
+		Settings map[string]any `json:"settings"`
+	}{
+		PluginContext: action.PluginContext{
+			ContourID:   1,
+			ContourName: "acme",
+			Projects:    []action.PluginProjectInfo{},
+			Sessions:    []action.PluginSessionInfo{},
+		},
+		Settings: map[string]any{"repos": []string{"acme/backend"}},
+	}
+	rawCtx, err := json.Marshal(ctxPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ctxFile, rawCtx, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -729,6 +765,11 @@ func TestGitHubPluginMissingSecret(t *testing.T) {
 		Command:        []string{"bin/server"},
 		RequestTimeout: 5 * time.Second,
 		ExtraEnv: []string{
+			sdk.EnvPluginID + "=github",
+			sdk.EnvInstance + "=github_acme",
+			sdk.EnvContour + "=acme",
+			sdk.EnvStateDir + "=" + stateDir,
+			sdk.EnvSecretsDir + "=" + secretsDir,
 			sdk.EnvContextFile + "=" + ctxFile,
 		},
 	})

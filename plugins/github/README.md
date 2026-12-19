@@ -12,12 +12,14 @@ The build uses `CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags="-s -w"` so ide
 
 ## Runtime contract
 
-The plugin reads contour context and secrets from files rather than command lines or raw secret environment variables:
+The host executor passes plugin identity, contour context, and secret files through these environment variables:
 
-- `AACP_PLUGIN_CONTEXT`: JSON file with `contour`, `instance`, optional `settings`, and `projects` (each with `name`, `path`, `remote`/`remotes`, and `branches`). When `settings.repos` is empty, `owner/repo` entries are discovered from `github.com` project git remotes.
-- `AACP_PLUGIN_SETTINGS`: optional JSON file overriding `settings` from the context file.
-- `AACP_PLUGIN_SECRETS_DIR`: directory containing secret file `token` (also checks `AACP_PLUGIN_SECRET_TOKEN_FILE`, then `CREDENTIALS_DIRECTORY/token`).
-- `AACP_PLUGIN_STATE_DIR`: optional writable directory for plugin state.
+- `AACP_PLUGIN_ID`: plugin identifier.
+- `AACP_PLUGIN_INSTANCE`: contour instance identifier.
+- `AACP_PLUGIN_CONTOUR`: contour name (used if `contourName` in the context file is empty).
+- `AACP_PLUGIN_STATE_DIR`: writable state directory for the instance.
+- `AACP_PLUGIN_SECRETS_DIR`: directory containing secret file `token`.
+- `AACP_PLUGIN_CONTEXT_FILE`: path to JSON holding `contourId`, `contourName`, `projects` (`[{id, name, path, remotes}]` where `remotes` maps remote name to URL), `sessions` (`[{name, cwd, branch, agent}]`), and `settings`. When `settings.repos` is empty, `owner/repo` entries are discovered from `github.com` project git remotes.
 - `AACP_GITHUB_API_URL`: test-only override for the GitHub API base URL (defaults to `https://api.github.com`).
 
 ## Check and test

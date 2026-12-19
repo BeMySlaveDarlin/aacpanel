@@ -1,96 +1,150 @@
 package sdk
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"aacpanel/internal/action"
 )
 
-func TestLoadContextAndDiscoverRepos(t *testing.T) {
+func TestLoadContextMatchesHostContract(t *testing.T) {
 	dir := t.TempDir()
 	ctxFile := filepath.Join(dir, "context.json")
-	settingsFile := filepath.Join(dir, "settings.json")
 
-	ctxJSON := `{
-		"contour": "acme",
-		"instance": "github_acme",
-		"settings": { "repos": ["old/repo"] },
-		"projects": [
+	pctx := action.PluginContext{
+		ContourID:   7,
+		ContourName: "acme",
+		Projects: []action.PluginProjectInfo{
 			{
-				"name": "backend",
-				"path": "/srv/proj/backend",
-				"remotes": [
-					{ "name": "origin", "url": "git@github.com:acme/backend.git" },
-					"https://github.com/acme/shared.git",
-					"git@gitlab.com:acme/ignored.git"
-				]
+				ID:   1,
+				Name: "backend",
+				Path: "/srv/proj/backend",
+				Remotes: map[string]string{
+					"origin":   "git@github.com:acme/backend.git",
+					"upstream": "https://github.com/acme/shared.git",
+					"mirror":   "git@gitlab.com:acme/ignored.git",
+				},
 			},
 			{
-				"name": "web",
-				"path": "/srv/proj/web",
-				"remote": "ssh://git@github.com/acme/web"
-			}
-		]
-	}`
-	if err := os.WriteFile(ctxFile, []byte(ctxJSON), 0o600); err != nil {
+				ID:   2,
+				Name: "nested-tool",
+				Path: "/srv/proj/backend/tools/cli",
+				Remotes: map[string]string{
+					"origin": "ssh://git@github.com/acme/cli",
+				},
+			},
+			{
+				ID:   3,
+				Name: "backend-docs",
+				Path: "/srv/proj/backend-docs",
+			},
+		},
+		Sessions: []action.PluginSessionInfo{
+			{Name: "be-root", CWD: "/srv/proj/backend", Branch: "feat/LMS-1234-auth", Agent: "claude"},
+			{Name: "be-sub", CWD: "/srv/proj/backend/internal/auth", Branch: "feat/LMS-1234-auth", Agent: "codex"},
+			{Name: "be-fix", CWD: "/srv/proj/backend/pkg", Branch: "fix/retry", Agent: "claude"},
+			{Name: "cli", CWD: "/srv/proj/backend/tools/cli/cmd", Branch: "feat/cli", Agent: "agy"},
+			{Name: "docs", CWD: "/srv/proj/backend-docs", Branch: "docs/main", Agent: "claude"},
+			{Name: "outside", CWD: "/srv/other", Branch: "ignored/branch", Agent: "claude"},
+		},
+	}
+	payload := struct {
+		action.PluginContext
+		Settings map[string]any `json:"settings"`
+	}{
+		PluginContext: pctx,
+		Settings:      map[string]any{"repos": []string{"acme/override"}},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(settingsFile, []byte(`{"repos":["acme/override"]}`), 0o600); err != nil {
+	if err := os.WriteFile(ctxFile, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(EnvContextFile, ctxFile)
-	t.Setenv(EnvSettingsFile, settingsFile)
+
+	t.Setenv("AACP_PLUGIN_ID", "github")
+	t.Setenv("AACP_PLUGIN_INSTANCE", "github_acme")
+	t.Setenv("AACP_PLUGIN_CONTOUR", "fallback-contour")
+	t.Setenv("AACP_PLUGIN_STATE_DIR", filepath.Join(dir, "state"))
+	t.Setenv("AACP_PLUGIN_SECRETS_DIR", filepath.Join(dir, "secrets"))
+	t.Setenv("AACP_PLUGIN_CONTEXT_FILE", ctxFile)
 
 	ctx, err := LoadContext()
 	if err != nil {
 		t.Fatalf("LoadContext: %v", err)
 	}
+	if ctx.PluginID != "github" || ctx.Instance != "github_acme" {
+		t.Errorf("identity = (%q, %q), want (github, github_acme)", ctx.PluginID, ctx.Instance)
+	}
+	if ctx.ContourID != 7 || ctx.ContourName != "acme" {
+		t.Errorf("contour = (%d, %q), want (7, acme)", ctx.ContourID, ctx.ContourName)
+	}
 	if got := StringSliceSetting(ctx.Settings, "repos"); !slices.Equal(got, []string{"acme/override"}) {
 		t.Errorf("settings repos = %v, want [acme/override]", got)
 	}
-	wantRepos := []string{"acme/backend", "acme/shared", "acme/web"}
+	wantRepos := []string{"acme/backend", "acme/cli", "acme/shared"}
 	if got := DiscoverHostRepos(ctx, "github.com"); !slices.Equal(got, wantRepos) {
 		t.Errorf("DiscoverHostRepos = %v, want %v", got, wantRepos)
 	}
+	if got := ctx.Projects[0].Branches; !slices.Equal(got, []string{"feat/LMS-1234-auth", "fix/retry"}) {
+		t.Errorf("backend branches = %v, want [feat/LMS-1234-auth fix/retry]", got)
+	}
+	if got := ctx.Projects[1].Branches; !slices.Equal(got, []string{"feat/cli"}) {
+		t.Errorf("nested-tool branches = %v, want [feat/cli]", got)
+	}
+	if got := ctx.Projects[2].Branches; !slices.Equal(got, []string{"docs/main"}) {
+		t.Errorf("backend-docs branches = %v, want [docs/main]", got)
+	}
 }
 
-func TestReadSecretPrecedenceAndMissing(t *testing.T) {
-	t.Setenv("AACP_PLUGIN_SECRET_TOKEN_FILE", "")
-	t.Setenv(EnvSecretsDir, "")
-	t.Setenv("CREDENTIALS_DIRECTORY", "")
-
-	if _, err := ReadSecret("token"); !errors.Is(err, ErrSecretMissing) {
-		t.Fatalf("expected ErrSecretMissing, got %v", err)
-	}
-
-	credDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(credDir, "token"), []byte("from-cred\n"), 0o600); err != nil {
+func TestLoadContextContourEnvFallback(t *testing.T) {
+	ctxFile := filepath.Join(t.TempDir(), "context.json")
+	if err := os.WriteFile(ctxFile, []byte(`{"contourId":3,"contourName":"","projects":[],"sessions":[],"settings":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CREDENTIALS_DIRECTORY", credDir)
-	if got, err := ReadSecret("token"); err != nil || got != "from-cred" {
-		t.Fatalf("CREDENTIALS_DIRECTORY read = %q, %v", got, err)
+	t.Setenv(EnvContour, "acme")
+	t.Setenv(EnvContextFile, ctxFile)
+
+	ctx, err := LoadContext()
+	if err != nil {
+		t.Fatalf("LoadContext: %v", err)
+	}
+	if ctx.ContourName != "acme" {
+		t.Fatalf("ContourName = %q, want acme", ctx.ContourName)
+	}
+}
+
+func TestReadSecret(t *testing.T) {
+	t.Setenv(EnvSecretsDir, "")
+	if _, err := ReadSecret("token"); !errors.Is(err, ErrSecretMissing) {
+		t.Fatalf("unset dir: expected ErrSecretMissing, got %v", err)
 	}
 
 	secretsDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(secretsDir, "token"), []byte("from-dir\r\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv(EnvSecretsDir, secretsDir)
-	if got, err := ReadSecret("token"); err != nil || got != "from-dir" {
-		t.Fatalf("EnvSecretsDir read = %q, %v", got, err)
+	if _, err := ReadSecret("token"); !errors.Is(err, ErrSecretMissing) {
+		t.Fatalf("missing file: expected ErrSecretMissing, got %v", err)
 	}
 
-	explicit := filepath.Join(t.TempDir(), "custom-token")
-	if err := os.WriteFile(explicit, []byte("from-explicit\n"), 0o600); err != nil {
+	tokenPath := filepath.Join(secretsDir, "token")
+	if err := os.WriteFile(tokenPath, []byte("\r\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AACP_PLUGIN_SECRET_TOKEN_FILE", explicit)
-	if got, err := ReadSecret("token"); err != nil || got != "from-explicit" {
-		t.Fatalf("explicit file read = %q, %v", got, err)
+	if _, err := ReadSecret("token"); !errors.Is(err, ErrSecretMissing) {
+		t.Fatalf("empty file: expected ErrSecretMissing, got %v", err)
+	}
+
+	if err := os.WriteFile(tokenPath, []byte("from-dir\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadSecret("token"); err != nil || got != "from-dir" {
+		t.Fatalf("ReadSecret = %q, %v", got, err)
 	}
 }
 

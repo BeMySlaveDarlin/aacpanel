@@ -13,18 +13,14 @@ import (
 	"time"
 )
 
-// Environment variables defining the file-based runtime contract between the
-// host executor and a plugin process.
+// Environment variables delivered by the host executor to a plugin process.
 const (
-	// EnvContextFile points to a JSON file holding the contour context.
-	EnvContextFile = "AACP_PLUGIN_CONTEXT"
-	// EnvSettingsFile optionally points to a standalone JSON file holding
-	// instance settings (overrides settings embedded in the context file).
-	EnvSettingsFile = "AACP_PLUGIN_SETTINGS"
-	// EnvSecretsDir points to a directory containing one file per secret id.
-	EnvSecretsDir = "AACP_PLUGIN_SECRETS_DIR"
-	// EnvStateDir points to the plugin instance's writable state directory.
-	EnvStateDir = "AACP_PLUGIN_STATE_DIR"
+	EnvPluginID    = "AACP_PLUGIN_ID"
+	EnvInstance    = "AACP_PLUGIN_INSTANCE"
+	EnvContour     = "AACP_PLUGIN_CONTOUR"
+	EnvStateDir    = "AACP_PLUGIN_STATE_DIR"
+	EnvSecretsDir  = "AACP_PLUGIN_SECRETS_DIR"
+	EnvContextFile = "AACP_PLUGIN_CONTEXT_FILE"
 )
 
 // ErrSecretMissing is returned when a required secret file is absent or empty.
@@ -45,50 +41,45 @@ var ignoredKeyPrefixes = map[string]bool{
 	"MD":   true,
 }
 
-// ContourContext describes the contour passed to the plugin at startup.
+// ContourContext matches the host's AACP_PLUGIN_CONTEXT_FILE payload
+// (action.PluginContext plus instance settings) alongside process env identity.
 type ContourContext struct {
-	Contour  string           `json:"contour,omitempty"`
-	Instance string           `json:"instance,omitempty"`
-	Settings map[string]any   `json:"settings,omitempty"`
-	Projects []ProjectContext `json:"projects,omitempty"`
+	PluginID    string           `json:"-"`
+	Instance    string           `json:"-"`
+	ContourID   int              `json:"contourId"`
+	ContourName string           `json:"contourName"`
+	Projects    []ProjectContext `json:"projects"`
+	Sessions    []SessionContext `json:"sessions"`
+	Settings    map[string]any   `json:"settings"`
 }
 
-// ProjectContext describes one project belonging to the contour.
+// ProjectContext describes one mapped project of the contour. Branches is
+// derived from Sessions whose cwd lies within Path.
 type ProjectContext struct {
-	Name     string       `json:"name,omitempty"`
-	Path     string       `json:"path,omitempty"`
-	Remote   string       `json:"remote,omitempty"`
-	Remotes  []RemoteSpec `json:"remotes,omitempty"`
-	Branches []string     `json:"branches,omitempty"`
+	ID       int               `json:"id"`
+	Name     string            `json:"name"`
+	Path     string            `json:"path"`
+	Remotes  map[string]string `json:"remotes,omitempty"`
+	Branches []string          `json:"-"`
 }
 
-// RemoteSpec accepts either a plain remote URL string or an object {"name","url"}.
-type RemoteSpec struct {
-	Name string `json:"name,omitempty"`
-	URL  string `json:"url"`
+// SessionContext describes one live session running in the contour.
+type SessionContext struct {
+	Name   string `json:"name"`
+	CWD    string `json:"cwd"`
+	Branch string `json:"branch,omitempty"`
+	Agent  string `json:"agent,omitempty"`
 }
 
-// UnmarshalJSON decodes either a string URL or an object with name and url.
-func (r *RemoteSpec) UnmarshalJSON(data []byte) error {
-	var raw string
-	if err := json.Unmarshal(data, &raw); err == nil {
-		r.URL = raw
-		return nil
-	}
-	type alias RemoteSpec
-	var obj alias
-	if err := json.Unmarshal(data, &obj); err != nil {
-		return fmt.Errorf("remote entry must be a URL string or {name, url} object: %w", err)
-	}
-	*r = RemoteSpec(obj)
-	return nil
-}
-
-// LoadContext reads the contour context from AACP_PLUGIN_CONTEXT and optionally
-// overlays instance settings from AACP_PLUGIN_SETTINGS. Unset variables yield
-// an empty context without error.
+// LoadContext reads AACP_PLUGIN_CONTEXT_FILE and fills identity metadata from
+// AACP_PLUGIN_ID, AACP_PLUGIN_INSTANCE, and AACP_PLUGIN_CONTOUR (falling back
+// when contourName in the file is empty). Session branches are mapped onto the
+// deepest matching project directory.
 func LoadContext() (*ContourContext, error) {
-	ctx := &ContourContext{}
+	ctx := &ContourContext{
+		PluginID: strings.TrimSpace(os.Getenv(EnvPluginID)),
+		Instance: strings.TrimSpace(os.Getenv(EnvInstance)),
+	}
 	if path := strings.TrimSpace(os.Getenv(EnvContextFile)); path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -98,18 +89,68 @@ func LoadContext() (*ContourContext, error) {
 			return nil, fmt.Errorf("parse %s (%s): %w", EnvContextFile, path, err)
 		}
 	}
-	if path := strings.TrimSpace(os.Getenv(EnvSettingsFile)); path != "" {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("read %s (%s): %w", EnvSettingsFile, path, err)
-		}
-		var settings map[string]any
-		if err := json.Unmarshal(raw, &settings); err != nil {
-			return nil, fmt.Errorf("parse %s (%s): %w", EnvSettingsFile, path, err)
-		}
-		ctx.Settings = settings
+	if ctx.ContourName == "" {
+		ctx.ContourName = strings.TrimSpace(os.Getenv(EnvContour))
 	}
+	assignSessionBranches(ctx)
 	return ctx, nil
+}
+
+func assignSessionBranches(ctx *ContourContext) {
+	if ctx == nil || len(ctx.Projects) == 0 || len(ctx.Sessions) == 0 {
+		return
+	}
+	cleaned := make([]string, len(ctx.Projects))
+	for i, p := range ctx.Projects {
+		if p.Path != "" {
+			cleaned[i] = filepath.Clean(p.Path)
+		}
+	}
+	branchSets := make([]map[string]bool, len(ctx.Projects))
+	for _, s := range ctx.Sessions {
+		branch := strings.TrimSpace(s.Branch)
+		if branch == "" || strings.TrimSpace(s.CWD) == "" {
+			continue
+		}
+		cwd := filepath.Clean(s.CWD)
+		bestIdx := -1
+		bestLen := -1
+		for i, projPath := range cleaned {
+			if projPath == "" || !pathWithin(projPath, cwd) {
+				continue
+			}
+			if len(projPath) > bestLen {
+				bestIdx = i
+				bestLen = len(projPath)
+			}
+		}
+		if bestIdx < 0 {
+			continue
+		}
+		if branchSets[bestIdx] == nil {
+			branchSets[bestIdx] = make(map[string]bool)
+		}
+		branchSets[bestIdx][branch] = true
+	}
+	for i, set := range branchSets {
+		if len(set) == 0 {
+			continue
+		}
+		list := make([]string, 0, len(set))
+		for b := range set {
+			list = append(list, b)
+		}
+		slices.Sort(list)
+		ctx.Projects[i].Branches = list
+	}
+}
+
+func pathWithin(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 // StringSliceSetting returns a trimmed slice of non-empty strings from settings[key].
@@ -141,39 +182,29 @@ func StringSliceSetting(settings map[string]any, key string) []string {
 	return out
 }
 
-// ReadSecret loads secret id from disk without exposing secret values in errors.
-// It checks AACP_PLUGIN_SECRET_<UPPER_ID>_FILE, then AACP_PLUGIN_SECRETS_DIR/<id>,
-// then systemd's CREDENTIALS_DIRECTORY/<id>.
+// ReadSecret loads <AACP_PLUGIN_SECRETS_DIR>/<id> without exposing secret
+// values in errors.
 func ReadSecret(id string) (string, error) {
 	if !secretIDPattern.MatchString(id) {
 		return "", fmt.Errorf("invalid secret id %q", id)
 	}
-	var candidates []string
-	explicitEnv := "AACP_PLUGIN_SECRET_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_FILE"
-	if p := strings.TrimSpace(os.Getenv(explicitEnv)); p != "" {
-		candidates = append(candidates, p)
+	dir := strings.TrimSpace(os.Getenv(EnvSecretsDir))
+	if dir == "" {
+		return "", fmt.Errorf("%w: missing required secret %q", ErrSecretMissing, id)
 	}
-	if dir := strings.TrimSpace(os.Getenv(EnvSecretsDir)); dir != "" {
-		candidates = append(candidates, filepath.Join(dir, id))
-	}
-	if dir := strings.TrimSpace(os.Getenv("CREDENTIALS_DIRECTORY")); dir != "" {
-		candidates = append(candidates, filepath.Join(dir, id))
-	}
-	for _, path := range candidates {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return "", fmt.Errorf("read secret %q: %w", id, err)
+	path := filepath.Join(dir, id)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("%w: missing required secret %q", ErrSecretMissing, id)
 		}
-		val := strings.TrimRight(string(raw), "\r\n")
-		if val == "" {
-			return "", fmt.Errorf("%w: secret %q file is empty", ErrSecretMissing, id)
-		}
-		return val, nil
+		return "", fmt.Errorf("read secret %q: %w", id, err)
 	}
-	return "", fmt.Errorf("%w: missing required secret %q", ErrSecretMissing, id)
+	val := strings.TrimRight(string(raw), "\r\n")
+	if val == "" {
+		return "", fmt.Errorf("%w: secret %q file is empty", ErrSecretMissing, id)
+	}
+	return val, nil
 }
 
 // ParseGitRemoteRepo parses owner/repo for the target host from HTTPS, SSH, or
@@ -228,23 +259,17 @@ func DiscoverHostRepos(ctx *ContourContext, host string) []string {
 	}
 	seen := make(map[string]bool)
 	var out []string
-	add := func(raw string) {
-		owner, repo, ok := ParseGitRemoteRepo(raw, host)
-		if !ok {
-			return
-		}
-		full := owner + "/" + repo
-		if !seen[full] {
-			seen[full] = true
-			out = append(out, full)
-		}
-	}
 	for _, p := range ctx.Projects {
-		if p.Remote != "" {
-			add(p.Remote)
-		}
-		for _, r := range p.Remotes {
-			add(r.URL)
+		for _, rawURL := range p.Remotes {
+			owner, repo, ok := ParseGitRemoteRepo(rawURL, host)
+			if !ok {
+				continue
+			}
+			full := owner + "/" + repo
+			if !seen[full] {
+				seen[full] = true
+				out = append(out, full)
+			}
 		}
 	}
 	slices.Sort(out)
