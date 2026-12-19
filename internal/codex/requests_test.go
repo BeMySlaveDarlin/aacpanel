@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"aacpanel/internal/mcp"
 )
 
 func question() map[string]any {
@@ -227,6 +229,55 @@ func TestWhatAnMcpServerAsksWithNoFieldsIsAChoice(t *testing.T) {
 	}
 	if verify := (Request{Method: methodElicitation, Params: Params{Elicitation: Elicitation{Mode: "openai/userVerification"}}}); !verify.Verification() {
 		t.Error("a verification reads as something else")
+	}
+}
+
+func TestPanelPluginConfirmElicitationIsChoiceNotForm(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"allow":{"type":"boolean","title":"Allow"}},"required":["allow"]}`)
+	panel := Request{Method: methodElicitation, Params: Params{Elicitation: Elicitation{
+		Server: mcp.ServerName, Mode: elicitForm, Message: "Allow tool?", Schema: schema,
+	}}}
+	if panel.Asks() || panel.Tool() != "MCP" || !panel.Elicits() {
+		t.Fatalf("panel confirm must be a choice, got asks=%v tool=%s elicits=%v", panel.Asks(), panel.Tool(), panel.Elicits())
+	}
+	fields, err := panel.Fields()
+	if err != nil || len(fields) != 1 || fields[0].Name != mcp.ConfirmField || fields[0].Type != "boolean" || !fields[0].Required {
+		t.Fatalf("unexpected panel confirm fields: %+v err=%v", fields, err)
+	}
+	confirm, ok := panel.ConfirmContent()
+	if !ok || !reflect.DeepEqual(confirm, map[string]any{mcp.ConfirmField: true}) {
+		t.Fatalf("ConfirmContent = (%v, %v)", confirm, ok)
+	}
+	content, err := panel.Content([][]int{{1}}, nil)
+	if err != nil || !reflect.DeepEqual(content, confirm) {
+		t.Fatalf("Content(Yes) = (%v, %v), want %v", content, err, confirm)
+	}
+
+	other := panel
+	other.Server = "other"
+	if !other.Asks() {
+		t.Fatal("non-panel server single-boolean form must remain a form")
+	}
+	if _, ok := other.ConfirmContent(); ok {
+		t.Fatal("non-panel server must not match ConfirmContent")
+	}
+
+	optional := panel
+	optional.Schema = json.RawMessage(`{"type":"object","properties":{"allow":{"type":"boolean","title":"Allow"}}}`)
+	if !optional.Asks() {
+		t.Fatal("optional panel boolean form must remain a form")
+	}
+	if _, ok := optional.ConfirmContent(); ok {
+		t.Fatal("optional field must not match ConfirmContent")
+	}
+
+	multi := panel
+	multi.Schema = json.RawMessage(`{"type":"object","properties":{"allow":{"type":"boolean"},"reason":{"type":"string"}},"required":["allow"]}`)
+	if !multi.Asks() {
+		t.Fatal("multi-field panel form must remain a form")
+	}
+	if _, ok := multi.ConfirmContent(); ok {
+		t.Fatal("multi-field form must not match ConfirmContent")
 	}
 }
 

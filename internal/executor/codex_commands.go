@@ -46,7 +46,11 @@ func codexChoices(r codex.Request) []choice {
 		if r.URL != "" {
 			return append([]choice{{text: "Yes, I open the page", result: codex.Elicit("accept", nil)}}, out...)
 		}
-		return append([]choice{{text: "Yes", result: codex.Elicit("accept", map[string]any{})}}, out...)
+		content := map[string]any{}
+		if confirm, ok := r.ConfirmContent(); ok {
+			content = confirm
+		}
+		return append([]choice{{text: "Yes", result: codex.Elicit("accept", content)}}, out...)
 	}
 	var out []choice
 	for _, d := range r.Decisions() {

@@ -14,6 +14,12 @@ import (
 	"sync/atomic"
 )
 
+// ConfirmField is the required boolean field the panel sends in its
+// elicitation/create confirmation form. Codex auto-accepts empty-schema MCP
+// forms under approval_policy = never, so requiring this field keeps plugin
+// tool confirmations fail-closed.
+const ConfirmField = "allow"
+
 // ElicitResult is the client's answer to a server-initiated elicitation/create
 // request ("accept", "decline", or "cancel").
 type ElicitResult struct {

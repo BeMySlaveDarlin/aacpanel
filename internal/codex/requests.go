@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"aacpanel/internal/mcp"
 )
 
 // Beyond an approval of a command or of a change to files, codex waits for a
@@ -82,10 +84,31 @@ func (r Request) Asks() bool {
 	case methodUserInput:
 		return true
 	case methodElicitation:
+		if _, ok := r.ConfirmContent(); ok {
+			return false
+		}
 		fields, err := r.Fields()
 		return err == nil && len(fields) > 0
 	}
 	return false
+}
+
+// ConfirmContent recognizes the panel's single required boolean confirmation
+// form so the card offers Yes / No / Cancel instead of a form, and returns the
+// schema-valid content to send on Yes.
+func (r Request) ConfirmContent() (map[string]any, bool) {
+	if r.Method != methodElicitation || r.Server != mcp.ServerName {
+		return nil, false
+	}
+	fields, err := r.Fields()
+	if err != nil || len(fields) != 1 {
+		return nil, false
+	}
+	f := fields[0]
+	if f.Name != mcp.ConfirmField || f.Type != "boolean" || !f.Required {
+		return nil, false
+	}
+	return map[string]any{f.Name: true}, true
 }
 
 // Ask is a request that waits for a person's words, in the shape the panel

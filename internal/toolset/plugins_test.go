@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/plugintools"
@@ -183,32 +184,81 @@ func TestCodexPluginToolsEnforceLivePolicyViaElicitation(t *testing.T) {
 	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}}}}`)
 	_ = recv()
 
-	// 1. Policy ask + user declines -> elicitation sent, plugin NOT executed.
+	// 1. Verify schema requires ConfirmField boolean and message carries argument values.
+	checkConfirmSchema := func(elicit map[string]any, wantMsgContains string) {
+		t.Helper()
+		if elicit["method"] != "elicitation/create" {
+			t.Fatalf("expected elicitation/create for ask policy, got %v", elicit)
+		}
+		params, _ := elicit["params"].(map[string]any)
+		if wantMsgContains != "" {
+			msg, _ := params["message"].(string)
+			if !strings.Contains(msg, wantMsgContains) {
+				t.Fatalf("elicitation message %q missing %q", msg, wantMsgContains)
+			}
+		}
+		schema, _ := params["requestedSchema"].(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		allowProp, _ := props[mcp.ConfirmField].(map[string]any)
+		if len(props) == 0 || allowProp["type"] != "boolean" {
+			t.Fatalf("requestedSchema must have non-empty boolean property %q, got %v", mcp.ConfirmField, schema)
+		}
+		reqFields, _ := schema["required"].([]any)
+		hasReq := false
+		for _, f := range reqFields {
+			if f == mcp.ConfirmField {
+				hasReq = true
+			}
+		}
+		if !hasReq {
+			t.Fatalf("requestedSchema must require %q, got %v", mcp.ConfirmField, schema)
+		}
+	}
+
+	const declinedMsg = "declined by the person or by the thread's approval policy"
+
+	// 1a. Policy ask + user declines -> elicitation sent, plugin NOT executed.
 	send(toolCall(2, "gh_acme__rerun_ci", `{"runId":7}`, `{"threadId":"`+codexThread+`"}`))
 	elicit := recv()
-	if elicit["method"] != "elicitation/create" {
-		t.Fatalf("expected elicitation/create for ask policy, got %v", elicit)
-	}
+	checkConfirmSchema(elicit, "runId: 7")
 	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": elicit["id"], "result": map[string]any{"action": "decline"}})
 	send(string(raw))
 	reply := recv()
 	res := reply["result"].(map[string]any)
-	if res["isError"] != true || called != 0 {
+	gotText := res["content"].([]any)[0].(map[string]any)["text"].(string)
+	if res["isError"] != true || called != 0 || !strings.Contains(gotText, declinedMsg) {
 		t.Fatalf("decline must refuse without calling plugin: res=%v called=%d", res, called)
 	}
 
-	// 2. Policy ask + user accepts -> plugin executes.
+	// 1b. Policy ask + accept without confirming field (empty {}, missing content, false) -> NOT executed.
+	for i, resultPayload := range []map[string]any{
+		{"action": "accept", "content": map[string]any{}},
+		{"action": "accept"},
+		{"action": "accept", "content": map[string]any{mcp.ConfirmField: false}},
+	} {
+		send(toolCall(10+i, "gh_acme__rerun_ci", `{"runId":7}`, `{"threadId":"`+codexThread+`"}`))
+		elicit = recv()
+		checkConfirmSchema(elicit, "")
+		raw, _ = json.Marshal(map[string]any{"jsonrpc": "2.0", "id": elicit["id"], "result": resultPayload})
+		send(string(raw))
+		reply = recv()
+		res = reply["result"].(map[string]any)
+		gotText = res["content"].([]any)[0].(map[string]any)["text"].(string)
+		if res["isError"] != true || called != 0 || !strings.Contains(gotText, declinedMsg) {
+			t.Fatalf("unconfirmed accept %v must refuse without calling plugin: res=%v called=%d", resultPayload, res, called)
+		}
+	}
+
+	// 2. Policy ask + accept with allow=true -> plugin executes.
 	send(toolCall(3, "gh_acme__rerun_ci", `{"runId":8}`, `{"threadId":"`+codexThread+`"}`))
 	elicit = recv()
-	if elicit["method"] != "elicitation/create" {
-		t.Fatalf("expected elicitation/create, got %v", elicit)
-	}
-	raw, _ = json.Marshal(map[string]any{"jsonrpc": "2.0", "id": elicit["id"], "result": map[string]any{"action": "accept"}})
+	checkConfirmSchema(elicit, "runId: 8")
+	raw, _ = json.Marshal(map[string]any{"jsonrpc": "2.0", "id": elicit["id"], "result": map[string]any{"action": "accept", "content": map[string]any{mcp.ConfirmField: true}}})
 	send(string(raw))
 	reply = recv()
 	res = reply["result"].(map[string]any)
 	if res["isError"] != nil || called != 1 {
-		t.Fatalf("accept must execute plugin: res=%v called=%d", res, called)
+		t.Fatalf("confirmed accept must execute plugin: res=%v called=%d", res, called)
 	}
 
 	// 3. Live flip to allow -> NO elicitation needed without reconnect!
@@ -234,5 +284,60 @@ func TestCodexPluginToolsEnforceLivePolicyViaElicitation(t *testing.T) {
 	res = reply["result"].(map[string]any)
 	if res["isError"] != true || called != 2 {
 		t.Fatalf("live off must refuse without calling plugin: res=%v called=%d", res, called)
+	}
+}
+
+func TestFormatElicitPromptValuesAndTruncation(t *testing.T) {
+	tool := plugintools.Tool{Name: "gh_acme__merge_pr", Title: "Merge PR", Danger: true}
+	longVal := strings.Repeat("a", 120) + strings.Repeat("b", 120)
+	msg := formatElicitPrompt(tool, map[string]any{
+		"repo":   "org/app",
+		"pr":     42,
+		"force":  true,
+		"labels": []string{"ready", "v2"},
+		"note":   "line1\nline2\r\nline3",
+		"blob":   longVal,
+		"tail":   "visible",
+	})
+	if !strings.Contains(msg, "Allow plugin tool Merge PR (gh_acme__merge_pr)? [danger]") {
+		t.Fatalf("missing header: %q", msg)
+	}
+	for _, want := range []string{
+		"\nforce: true",
+		"\nlabels: [\"ready\",\"v2\"]",
+		"\nnote: line1 line2 line3",
+		"\npr: 42",
+		"\nrepo: org/app",
+		"\ntail: visible",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, msg)
+		}
+	}
+	blobIdx := strings.Index(msg, "\nblob: ")
+	if blobIdx < 0 {
+		t.Fatalf("missing blob line: %s", msg)
+	}
+	blobLine := msg[blobIdx+len("\nblob: "):]
+	if end := strings.IndexByte(blobLine, '\n'); end >= 0 {
+		blobLine = blobLine[:end]
+	}
+	if utf8.RuneCountInString(blobLine) != elicitArgValueMaxRunes || !strings.HasSuffix(blobLine, "…") {
+		t.Fatalf("blob value not truncated to %d runes with ellipsis: len=%d val=%q", elicitArgValueMaxRunes, utf8.RuneCountInString(blobLine), blobLine)
+	}
+	// Multi-byte UTF-8 value truncation stays valid and respects rune ceiling.
+	utf8Msg := formatElicitPrompt(tool, map[string]any{"text": strings.Repeat("é", 250)})
+	textLine := utf8Msg[strings.Index(utf8Msg, "\ntext: ")+len("\ntext: "):]
+	if !utf8.ValidString(textLine) || utf8.RuneCountInString(textLine) != elicitArgValueMaxRunes || !strings.HasSuffix(textLine, "…") {
+		t.Fatalf("UTF-8 value truncation broken: valid=%v len=%d", utf8.ValidString(textLine), utf8.RuneCountInString(textLine))
+	}
+	// Total prompt ceiling across many arguments.
+	many := map[string]any{}
+	for i := range 20 {
+		many[string(rune('a'+i))] = strings.Repeat("x", 180)
+	}
+	capped := formatElicitPrompt(tool, many)
+	if utf8.RuneCountInString(capped) != elicitPromptMaxRunes || !strings.HasSuffix(capped, "…") {
+		t.Fatalf("total prompt length = %d runes, want %d with ellipsis", utf8.RuneCountInString(capped), elicitPromptMaxRunes)
 	}
 }

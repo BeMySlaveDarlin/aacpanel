@@ -13,6 +13,7 @@ import (
 	"aacpanel/internal/codex"
 	"aacpanel/internal/codex/codextest"
 	"aacpanel/internal/codex/contract"
+	"aacpanel/internal/mcp"
 )
 
 func command(c action.Command) action.Request {
@@ -465,6 +466,31 @@ func TestCodexChoicesOfAnMcpServer(t *testing.T) {
 		Server: "s", Mode: "form", Message: "Go on?", Schema: json.RawMessage(`{"type":"object","properties":{}}`)}}}
 	if _, actions := results(empty); strings.Join(actions, " ") != "accept decline cancel" {
 		t.Errorf("a form with nothing to fill is answered %q", actions)
+	}
+
+	confirm := codex.Request{Method: "mcpServer/elicitation/request", Params: codex.Params{Elicitation: codex.Elicitation{
+		Server: mcp.ServerName, Mode: "form", Message: "Allow tool?\npr: 42",
+		Schema: json.RawMessage(`{"type":"object","properties":{"allow":{"type":"boolean","title":"Allow"}},"required":["allow"]}`),
+	}}}
+	if confirm.Asks() {
+		t.Fatalf("panel confirm must be offered as choices, not a form")
+	}
+	texts, actions = results(confirm)
+	if strings.Join(texts, "|") != "Yes|No|Cancel the request" || strings.Join(actions, " ") != "accept decline cancel" {
+		t.Errorf("panel confirm offers %q answered %q", texts, actions)
+	}
+	yesBody := codexChoices(confirm)[0].result.(map[string]any)
+	wantContent, err := confirm.Content([][]int{{1}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(yesBody["content"], wantContent) {
+		t.Errorf("panel confirm Yes content = %v, want %v", yesBody["content"], wantContent)
+	}
+	for _, note := range elicitNotes(confirm) {
+		if strings.Contains(note, "cannot fill") {
+			t.Errorf("unexpected form error note on panel confirm: %q", note)
+		}
 	}
 }
 

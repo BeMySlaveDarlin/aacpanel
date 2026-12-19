@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/plugintools"
@@ -15,10 +16,25 @@ import (
 )
 
 const (
-	pluginListTimeout   = 4 * time.Second
-	pluginPolicyTimeout = 500 * time.Millisecond
-	pluginLiveTimeout   = 2 * time.Second
+	pluginListTimeout      = 4 * time.Second
+	pluginPolicyTimeout    = 500 * time.Millisecond
+	pluginLiveTimeout      = 2 * time.Second
+	elicitArgValueMaxRunes = 200
+	elicitPromptMaxRunes   = 1500
 )
+
+func pluginConfirmSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			mcp.ConfirmField: map[string]any{
+				"type":  "boolean",
+				"title": "Allow",
+			},
+		},
+		"required": []string{mcp.ConfirmField},
+	}
+}
 
 func combineMore(providers ...func() []mcp.Tool) func() []mcp.Tool {
 	return func() []mcp.Tool {
@@ -164,20 +180,20 @@ func checkCodexPluginPolicy(ctx context.Context, callReq plugintools.CallRequest
 		if meta.Title == "" {
 			meta.Title = fallback.Title
 		}
-		res, err := mcp.Elicit(ctx, formatElicitPrompt(meta, callReq.Args), map[string]any{
-			"type":       "object",
-			"properties": map[string]any{},
-		})
+		res, err := mcp.Elicit(ctx, formatElicitPrompt(meta, callReq.Args), pluginConfirmSchema())
 		if err != nil {
 			return false, fmt.Sprintf("confirmation for plugin tool %q failed: %v", callReq.Name, err)
 		}
 		switch res.Action {
 		case "accept":
-			return true, ""
+			if allowed, ok := res.Content[mcp.ConfirmField].(bool); ok && allowed {
+				return true, ""
+			}
+			return false, fmt.Sprintf("plugin tool %q was declined by the person or by the thread's approval policy", callReq.Name)
 		case "cancel":
 			return false, fmt.Sprintf("plugin tool %q was cancelled by the user", callReq.Name)
 		default:
-			return false, fmt.Sprintf("plugin tool %q was declined by the user", callReq.Name)
+			return false, fmt.Sprintf("plugin tool %q was declined by the person or by the thread's approval policy", callReq.Name)
 		}
 	default:
 		return false, fmt.Sprintf("plugin tool %q is disabled for agents in this contour", callReq.Name)
@@ -202,9 +218,35 @@ func formatElicitPrompt(t plugintools.Tool, args map[string]any) string {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		fmt.Fprintf(&b, "\nArguments: %s", strings.Join(keys, ", "))
+		for _, k := range keys {
+			fmt.Fprintf(&b, "\n%s: %s", k, truncateRunes(formatElicitValue(args[k]), elicitArgValueMaxRunes))
+		}
 	}
-	return b.String()
+	return truncateRunes(b.String(), elicitPromptMaxRunes)
+}
+
+func formatElicitValue(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "null"
+	case string:
+		x = strings.ReplaceAll(x, "\r\n", " ")
+		x = strings.ReplaceAll(x, "\n", " ")
+		return strings.ReplaceAll(x, "\r", " ")
+	default:
+		if raw, err := json.Marshal(x); err == nil {
+			return string(raw)
+		}
+		return fmt.Sprint(x)
+	}
+}
+
+func truncateRunes(s string, limit int) string {
+	if limit <= 0 || utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:limit-1]) + "…"
 }
 
 func lookupPluginPolicies(req plugintools.LookupRequest) (allow, ask []string) {
