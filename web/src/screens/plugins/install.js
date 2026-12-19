@@ -1,6 +1,6 @@
 // Install from host path, review manifest permissions, inspect update diffs,
 // approve or reject pending versions, and attach approved plugins to a contour.
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import {
@@ -10,6 +10,7 @@ import {
     listPlugins,
     loadPluginVersion,
     rejectPluginVersion,
+    useContourInstances,
 } from "../../data/plugins.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
 
@@ -87,8 +88,8 @@ function ReviewView({ data, contour, name, busy, error, decision, onApprove, onR
                         ${decision.message}
                     </span>
                     ${decision.kind === "approved" && !isUpdate && contour > 0 && onAttach && html`
-                        <button type="button" class="plg-btn-sm primary" disabled=${busy} onClick=${() => onAttach(version.pluginId)}>
-                            Add to ${name || "contour"}
+                        <button type="button" class="plg-btn-sm primary" disabled=${busy} onClick=${() => onAttach(version.pluginId, manifest.name || version.pluginId)}>
+                            ${busy ? "Adding…" : `Add to ${name || "contour"}`}
                         </button>
                     `}
                 </div>
@@ -222,18 +223,37 @@ export function PluginInstall({
     pluginId = "",
     fromLink = false,
     onNoPending = null,
+    onOpenSettings = null,
+    onAttached = null,
     onBack,
     onDone,
 }) {
     const close = useBackClose(true, onBack);
     const noPendingRef = useRef(onNoPending);
     noPendingRef.current = onNoPending;
+    const contourInstances = useContourInstances(contour);
+    const installedByPlugin = useMemo(() => {
+        const map = new Map();
+        for (const inst of contourInstances) {
+            if (inst && inst.pluginId && !map.has(inst.pluginId)) {
+                map.set(inst.pluginId, inst);
+            }
+        }
+        return map;
+    }, [contourInstances]);
     const [path, setPath] = useState("");
     const [plugins, setPlugins] = useState([]);
     const [reviewData, setReviewData] = useState(null);
     const [loading, setLoading] = useState(Boolean(versionId || pluginId || (fromLink && rawVersion)));
     const [busy, setBusy] = useState(false);
+    const busyRef = useRef(false);
     const [error, setError] = useState("");
+    const [pathBusy, setPathBusy] = useState(false);
+    const pathBusyRef = useRef(false);
+    const [pathError, setPathError] = useState("");
+    const [rowBusy, setRowBusy] = useState({});
+    const rowBusyRef = useRef(new Set());
+    const [rowErrors, setRowErrors] = useState({});
     const [decision, setDecision] = useState(null);
 
     useEffect(() => {
@@ -324,89 +344,182 @@ export function PluginInstall({
         return () => { alive = false; };
     }, [versionId, pluginId, fromLink, rawVersion]);
 
+    const setRowState = (id, state) => {
+        setRowBusy((prev) => {
+            if (!state) {
+                if (!Object.hasOwn(prev, id)) return prev;
+                const next = { ...prev };
+                delete next[id];
+                return next;
+            }
+            return { ...prev, [id]: state };
+        });
+    };
+
+    const setRowErr = (id, msg) => {
+        setRowErrors((prev) => {
+            if (!msg) {
+                if (!Object.hasOwn(prev, id)) return prev;
+                const next = { ...prev };
+                delete next[id];
+                return next;
+            }
+            return { ...prev, [id]: msg };
+        });
+    };
+
     const inspectPath = async (e) => {
         if (e && typeof e.preventDefault === "function") e.preventDefault();
         const trimmed = path.trim();
-        if (!trimmed || busy) return;
-        setBusy(true);
-        setError("");
+        if (!trimmed || pathBusyRef.current) return;
+        pathBusyRef.current = true;
+        setPathBusy(true);
+        setPathError("");
         setDecision(null);
-        const res = await installPlugin({ path: trimmed });
-        setBusy(false);
-        if (!res.ok) {
-            setError(res.error || "Could not inspect plugin path.");
-            return;
+        try {
+            const res = await installPlugin({ path: trimmed });
+            if (!res.ok) {
+                setPathError(res.error || "Could not inspect plugin path.");
+                return;
+            }
+            setReviewData({ version: res.version, review: res.review });
+        } finally {
+            pathBusyRef.current = false;
+            setPathBusy(false);
         }
-        setReviewData({ version: res.version, review: res.review });
     };
 
     const inspectUpdate = async (targetPluginId) => {
-        if (!targetPluginId || busy) return;
-        setBusy(true);
-        setError("");
+        if (!targetPluginId || rowBusyRef.current.has(targetPluginId)) return;
+        rowBusyRef.current.add(targetPluginId);
+        setRowState(targetPluginId, "updating");
+        setRowErr(targetPluginId, "");
         setDecision(null);
-        const res = await installPlugin({ pluginId: targetPluginId });
-        setBusy(false);
-        if (!res.ok) {
-            setError(res.error || "Could not inspect plugin update.");
-            return;
+        try {
+            const res = await installPlugin({ pluginId: targetPluginId });
+            if (!res.ok) {
+                setRowErr(targetPluginId, res.error || "Could not inspect plugin update.");
+                return;
+            }
+            setReviewData({ version: res.version, review: res.review });
+        } finally {
+            rowBusyRef.current.delete(targetPluginId);
+            setRowState(targetPluginId, "");
         }
-        setReviewData({ version: res.version, review: res.review });
     };
 
-    const openVersion = async (vid) => {
-        if (!vid || busy) return;
+    const openVersion = async (vid, targetPluginId = "") => {
+        if (!vid) return;
+        if (targetPluginId) {
+            if (rowBusyRef.current.has(targetPluginId)) return;
+            rowBusyRef.current.add(targetPluginId);
+            setRowState(targetPluginId, "reviewing");
+            setRowErr(targetPluginId, "");
+            setDecision(null);
+            try {
+                const res = await loadPluginVersion(vid);
+                if (!res.ok) {
+                    setRowErr(targetPluginId, res.error || "Could not load version review.");
+                    return;
+                }
+                setReviewData({ version: res.version, review: res.review });
+            } finally {
+                rowBusyRef.current.delete(targetPluginId);
+                setRowState(targetPluginId, "");
+            }
+            return;
+        }
+        if (busyRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         setError("");
         setDecision(null);
-        const res = await loadPluginVersion(vid);
-        setBusy(false);
-        if (!res.ok) {
-            setError(res.error || "Could not load version review.");
-            return;
+        try {
+            const res = await loadPluginVersion(vid);
+            if (!res.ok) {
+                setError(res.error || "Could not load version review.");
+                return;
+            }
+            setReviewData({ version: res.version, review: res.review });
+        } finally {
+            busyRef.current = false;
+            setBusy(false);
         }
-        setReviewData({ version: res.version, review: res.review });
     };
 
     const approve = async () => {
-        if (!reviewData || !reviewData.version || busy) return;
+        if (!reviewData || !reviewData.version || busyRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         setError("");
-        const res = await approvePluginVersion(reviewData.version.id);
-        setBusy(false);
-        if (!res.ok) {
-            setError(res.error || "Approval failed.");
-            return;
+        try {
+            const res = await approvePluginVersion(reviewData.version.id);
+            if (!res.ok) {
+                setError(res.error || "Approval failed.");
+                return;
+            }
+            setDecision({ kind: "approved", message: `Approved v${reviewData.version.version}.` });
+            if (onDone && reviewData.review && reviewData.review.isUpdate) onDone();
+        } finally {
+            busyRef.current = false;
+            setBusy(false);
         }
-        setDecision({ kind: "approved", message: `Approved v${reviewData.version.version}.` });
-        if (onDone && reviewData.review && reviewData.review.isUpdate) onDone();
     };
 
     const reject = async () => {
-        if (!reviewData || !reviewData.version || busy) return;
+        if (!reviewData || !reviewData.version || busyRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         setError("");
-        const res = await rejectPluginVersion(reviewData.version.id);
-        setBusy(false);
-        if (!res.ok) {
-            setError(res.error || "Rejection failed.");
-            return;
+        try {
+            const res = await rejectPluginVersion(reviewData.version.id);
+            if (!res.ok) {
+                setError(res.error || "Rejection failed.");
+                return;
+            }
+            setDecision({ kind: "rejected", message: `Rejected v${reviewData.version.version}.` });
+        } finally {
+            busyRef.current = false;
+            setBusy(false);
         }
-        setDecision({ kind: "rejected", message: `Rejected v${reviewData.version.version}.` });
     };
 
-    const attach = async (targetPluginId) => {
-        if (!targetPluginId || !contour || busy) return;
-        setBusy(true);
-        setError("");
-        const res = await createPluginInstance({ pluginId: targetPluginId, profileId: contour, settings: {} });
-        setBusy(false);
-        if (!res.ok) {
-            setError(res.error || "Could not attach plugin to contour.");
-            return;
+    const attach = async (targetPluginId, targetName = "", { fromRow = false } = {}) => {
+        if (!targetPluginId || !contour) return;
+        if (fromRow) {
+            if (rowBusyRef.current.has(targetPluginId)) return;
+            rowBusyRef.current.add(targetPluginId);
+            setRowState(targetPluginId, "adding");
+            setRowErr(targetPluginId, "");
+        } else {
+            if (busyRef.current) return;
+            busyRef.current = true;
+            setBusy(true);
+            setError("");
         }
-        if (onDone) onDone();
-        else onBack();
+        try {
+            const res = await createPluginInstance({ pluginId: targetPluginId, profileId: contour, settings: {} });
+            if (!res.ok) {
+                const msg = res.error || "Could not attach plugin to contour.";
+                if (fromRow) setRowErr(targetPluginId, msg);
+                else setError(msg);
+                return;
+            }
+            const resolvedName = targetName
+                || (res.instance && (res.instance.pluginName || res.instance.pluginId))
+                || targetPluginId;
+            if (onAttached && res.instance) onAttached(res.instance, resolvedName);
+            else if (onDone) onDone();
+            else if (onBack) onBack();
+        } finally {
+            if (fromRow) {
+                rowBusyRef.current.delete(targetPluginId);
+                setRowState(targetPluginId, "");
+            } else {
+                busyRef.current = false;
+                setBusy(false);
+            }
+        }
     };
 
     const isUpdate = Boolean(reviewData && reviewData.review && reviewData.review.isUpdate);
@@ -434,7 +547,7 @@ export function PluginInstall({
                     decision=${decision}
                     onApprove=${approve}
                     onReject=${reject}
-                    onAttach=${attach}
+                    onAttach=${(pid, pname) => attach(pid, pname, { fromRow: false })}
                 />
             `}
             ${!loading && !reviewData && fromLink && html`
@@ -457,12 +570,12 @@ export function PluginInstall({
                         data-install-path="true"
                         placeholder="/srv/plugins/my-plugin"
                         value=${path}
-                        onInput=${(e) => { setPath(e.currentTarget.value); if (error) setError(""); }}
+                        onInput=${(e) => { setPath(e.currentTarget.value); if (pathError) setPathError(""); }}
                     />
-                    ${error && html`<div class="plg2-err-line" role="alert">${error}</div>`}
+                    ${pathError && html`<div class="plg2-err-line" data-install-path-error="true" role="alert">${pathError}</div>`}
                     <div class="plg2-btnrow end">
-                        <button type="submit" class="plg-btn-sm primary" data-install-inspect="true" disabled=${busy}>
-                            ${busy ? "Inspecting…" : "Inspect plugin"}
+                        <button type="submit" class="plg-btn-sm primary" data-install-inspect="true" disabled=${pathBusy}>
+                            ${pathBusy ? "Inspecting…" : "Inspect plugin"}
                         </button>
                     </div>
                 </form>
@@ -471,34 +584,67 @@ export function PluginInstall({
                     <div class="plg2-rowcard">
                         <div class="plg2-sec-title">Plugins on host</div>
                         <div class="plg-stub-list">
-                            ${plugins.map((pl) => html`
-                                <div key=${pl.id} class="plg-host-row" data-host-plugin=${pl.id}>
-                                    <div class="plg-row-info">
-                                        <span class="plg-stub-name">${pl.name}</span>
-                                        <span class="plg-dim plg-field-desc">
-                                            ${pl.approvedVersion ? `v${pl.approvedVersion.version}` : "not approved"}
-                                            ${pl.sourcePath ? ` · ${pl.sourcePath}` : ""}
-                                        </span>
+                            ${plugins.map((pl) => {
+                                const installed = contour > 0 ? installedByPlugin.get(pl.id) || null : null;
+                                const rowState = rowBusy[pl.id] || "";
+                                const rowErr = rowErrors[pl.id] || "";
+                                return html`
+                                    <div key=${pl.id} class="plg-host-row" data-host-plugin=${pl.id}>
+                                        <div class="plg-row-info">
+                                            <div class="plg-host-name-row">
+                                                <span class="plg-stub-name">${pl.name}</span>
+                                                ${installed && html`
+                                                    <span class="plg-status-pill" data-tone="ok" data-host-installed="true">
+                                                        On ${name || "contour"}
+                                                    </span>
+                                                `}
+                                            </div>
+                                            <span class="plg-dim plg-field-desc">
+                                                ${pl.approvedVersion ? `v${pl.approvedVersion.version}` : "not approved"}
+                                                ${pl.sourcePath ? ` · ${pl.sourcePath}` : ""}
+                                            </span>
+                                        </div>
+                                        <div class="plg2-btnrow">
+                                            ${pl.pendingVersion && html`
+                                                <button type="button" class="plg-btn-sm warn" disabled=${Boolean(rowState)} onClick=${() => openVersion(pl.pendingVersion.id, pl.id)}>
+                                                    Review v${pl.pendingVersion.version}
+                                                </button>
+                                            `}
+                                            ${installed && html`
+                                                <button
+                                                    type="button"
+                                                    class="plg-btn-sm"
+                                                    data-host-settings=${pl.id}
+                                                    disabled=${Boolean(rowState)}
+                                                    onClick=${() => onOpenSettings && onOpenSettings({
+                                                        contour,
+                                                        name,
+                                                        instance: installed,
+                                                        instanceId: installed.id,
+                                                    })}
+                                                >Settings</button>
+                                            `}
+                                            ${!installed && pl.approvedVersion && contour > 0 && html`
+                                                <button
+                                                    type="button"
+                                                    class="plg-btn-sm primary"
+                                                    data-host-add=${pl.id}
+                                                    disabled=${Boolean(rowState)}
+                                                    onClick=${() => attach(pl.id, pl.name, { fromRow: true })}
+                                                >${rowState === "adding" ? "Adding…" : `Add to ${name || "contour"}`}</button>
+                                            `}
+                                            ${pl.approvedVersion && html`
+                                                <button type="button" class="plg-btn-sm ghost" disabled=${Boolean(rowState)} onClick=${() => inspectUpdate(pl.id)}>
+                                                    Check update
+                                                </button>
+                                            `}
+                                        </div>
+                                        ${rowErr && html`
+                                            <div class="plg2-err-line plg-host-row-err" data-host-plugin-error=${pl.id} role="alert">${rowErr}</div>
+                                        `}
                                     </div>
-                                    <div class="plg2-btnrow">
-                                        ${pl.pendingVersion && html`
-                                            <button type="button" class="plg-btn-sm warn" onClick=${() => openVersion(pl.pendingVersion.id)}>
-                                                Review v${pl.pendingVersion.version}
-                                            </button>
-                                        `}
-                                        ${pl.approvedVersion && contour > 0 && html`
-                                            <button type="button" class="plg-btn-sm primary" disabled=${busy} onClick=${() => attach(pl.id)}>
-                                                Add to ${name || "contour"}
-                                            </button>
-                                        `}
-                                        ${pl.approvedVersion && html`
-                                            <button type="button" class="plg-btn-sm ghost" disabled=${busy} onClick=${() => inspectUpdate(pl.id)}>
-                                                Check update
-                                            </button>
-                                        `}
-                                    </div>
-                                </div>
-                            `)}
+                                `;
+                            })}
                         </div>
                     </div>
                 `}

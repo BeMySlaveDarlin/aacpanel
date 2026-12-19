@@ -2409,6 +2409,17 @@
     border-top: var(--hair) solid var(--line);
 }
 
+.plg-host-name-row {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .35rem;
+}
+
+.plg-host-row-err {
+    flex-basis: 100%;
+}
+
 /* Sandboxed plugin page (ui:// iframe). */
 
 .plg-docbody {

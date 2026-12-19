@@ -509,7 +509,20 @@ type pluginPartBShot struct {
 	UpdateHasDiffHost       bool `json:"updateHasDiffHost"`
 	UpdateHasStillRunning   bool `json:"updateHasStillRunning"`
 	NeedsUpdateOpenedReview bool `json:"needsUpdateOpenedReview"`
-	OptionsPicker           struct {
+	HostAttach              struct {
+		GithubHasAdd        bool   `json:"githubHasAdd"`
+		GithubInstalledText string `json:"githubInstalledText"`
+		Staging409Err       string `json:"staging409Err"`
+		PathErrAfter409     bool   `json:"pathErrAfter409"`
+		Staging500Err       string `json:"staging500Err"`
+		PathErrAfter500     bool   `json:"pathErrAfter500"`
+		SentryBusyText      string `json:"sentryBusyText"`
+		SentryBusyDisabled  bool   `json:"sentryBusyDisabled"`
+		SentryPostCount     int    `json:"sentryPostCount"`
+		SentryToast         string `json:"sentryToast"`
+		SentryBackToList    bool   `json:"sentryBackToList"`
+	} `json:"hostAttach"`
+	OptionsPicker struct {
 		JiraHasManualStatuses      bool     `json:"jiraHasManualStatuses"`
 		ReposFieldHasManual        bool     `json:"reposFieldHasManual"`
 		DefaultRepoHasManual       bool     `json:"defaultRepoHasManual"`
@@ -666,6 +679,22 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 	}
 	if !wantReq("POST", "/api/plugins/versions/12/reject", nil) {
 		t.Errorf("POST reject request missing: %+v", got.PluginRequests)
+	}
+	ha := got.HostAttach
+	if ha.GithubHasAdd || !strings.Contains(ha.GithubInstalledText, "On Acme") {
+		t.Errorf("already-installed host plugin row = %+v", ha)
+	}
+	if !strings.Contains(ha.Staging409Err, "already installed on contour") || ha.PathErrAfter409 {
+		t.Errorf("409 attach error placement failed: %+v", ha)
+	}
+	if !strings.Contains(ha.Staging500Err, "executor failed to start plugin") || ha.PathErrAfter500 {
+		t.Errorf("500 attach error placement failed: %+v", ha)
+	}
+	if ha.SentryBusyText != "Adding…" || !ha.SentryBusyDisabled || ha.SentryPostCount != 1 {
+		t.Errorf("attach busy/double-tap guard failed: %+v", ha)
+	}
+	if ha.SentryToast != "Sentry added to Acme" || !ha.SentryBackToList {
+		t.Errorf("post-attach settings redirect/toast/back failed: %+v", ha)
 	}
 	op := got.OptionsPicker
 	if !op.JiraHasManualStatuses || !op.HasPlainLabelFilter {

@@ -9,7 +9,7 @@ import { Chips } from "../ui/chips.js";
 import { Nav, TABS } from "../ui/nav.js";
 import { HomeButton } from "../ui/home.js";
 import { LogBar } from "../ui/logbar.js";
-import { useToastHide } from "../ui/toasts.js";
+import { useToast, useToastHide } from "../ui/toasts.js";
 import { Alerts } from "../screens/alerts.js";
 import { Host } from "../screens/host.js";
 import { Machine } from "../screens/machine.js";
@@ -85,9 +85,13 @@ export function MobileShell({
     });
 
     // The note about an action belongs to the screen it was taken on.
+    const showToast = useToast();
     const hideToast = useToastHide();
     useEffect(() => { hideToast(); }, [tab, page, hideToast]);
-    useEffect(() => { hideToast(); }, [pluginRoute, hideToast]);
+    useEffect(() => {
+        if (pluginRoute && pluginRoute.toast) showToast(pluginRoute.toast);
+        else hideToast();
+    }, [pluginRoute, showToast, hideToast]);
 
     const toggleStack = useCallback((name) => {
         setOpen((prev) => {
@@ -178,10 +182,10 @@ export function MobileShell({
             if (!cur) return cur;
             let next = cur;
             if (routeMatch && cur.name && !cur.contour) {
-                next = { ...next, contour: routeMatch.id, name: routeMatch.name };
+                next = { ...next, contour: routeMatch.id, name: routeMatch.name, toast: "" };
             }
             if (retMatch && cur.returnTo && cur.returnTo.name && !cur.returnTo.contour) {
-                next = { ...next, returnTo: { ...cur.returnTo, contour: retMatch.id, name: retMatch.name } };
+                next = { ...next, returnTo: { ...cur.returnTo, contour: retMatch.id, name: retMatch.name }, toast: "" };
             }
             return next;
         });
@@ -336,6 +340,21 @@ export function MobileShell({
                                     ? pluginRoute.returnTo
                                     : { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name },
                             )}
+                            onOpenSettings=${openPluginSettings}
+                            onAttached=${(instance, pluginName) => {
+                                if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
+                                const cName = pluginRoute.name || (instance && instance.contourName) || "contour";
+                                const pName = pluginName || (instance && (instance.pluginName || instance.pluginId)) || "Plugin";
+                                setPluginRoute({
+                                    kind: "settings",
+                                    contour: pluginRoute.contour,
+                                    name: pluginRoute.name,
+                                    instance,
+                                    instanceId: instance ? instance.id : "",
+                                    returnTo: { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name },
+                                    toast: `${pName} added to ${cName}`,
+                                });
+                            }}
                             onDone=${() => {
                                 if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
                             }}
