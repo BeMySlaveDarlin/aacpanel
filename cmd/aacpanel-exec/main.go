@@ -52,6 +52,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "handoff" {
 		os.Exit(runHandoff(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "plugin" {
+		os.Exit(runPlugin(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == statusline.Command {
 		os.Exit(statusline.Run(os.Stdin, os.Stdout, os.Stderr))
 	}

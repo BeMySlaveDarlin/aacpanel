@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aacpanel.dev/schema/v1/manifest.schema.json",
+  "title": "Plugin manifest (aacpanel-plugin.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "id", "name", "version", "server"],
+  "properties": {
+    "apiVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "icon": { "$ref": "common.schema.json#/$defs/relPath" },
+    "icons": {
+      "type": "object",
+      "propertyNames": { "$ref": "common.schema.json#/$defs/iconKey" },
+      "additionalProperties": { "$ref": "common.schema.json#/$defs/relPath" }
+    },
+    "chip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool"],
+      "properties": {
+        "tool": { "$ref": "common.schema.json#/$defs/toolName" },
+        "refresh": { "$ref": "#/$defs/refresh" }
+      }
+    },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "properties": {
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "network": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*(:[0-9]{1,5})?$"
+      }
+    },
+    "secrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "hint": { "type": "string", "maxLength": 300 },
+          "required": { "type": "boolean" }
+        }
+      }
+    },
+    "settings": {
+      "type": "object"
+    },
+    "views": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "tool"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "kind": {
+            "type": "string",
+            "enum": ["list", "card", "board", "pipeline", "tiles", "toggle"]
+          },
+          "tool": { "$ref": "common.schema.json#/$defs/toolName" },
+          "tab": { "type": "boolean" },
+          "open": { "$ref": "common.schema.json#/$defs/id" },
+          "refresh": { "$ref": "#/$defs/refresh" }
+        },
+        "if": {
+          "properties": { "tab": { "const": true } },
+          "required": ["tab"]
+        },
+        "then": {
+          "required": ["title"]
+        }
+      }
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "resource"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "resource": {
+            "type": "string",
+            "pattern": "^ui://[a-z0-9][a-z0-9._-]*(/[A-Za-z0-9._-]+)+$"
+          }
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tool", "title"],
+        "properties": {
+          "tool": { "$ref": "common.schema.json#/$defs/toolName" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "changes": { "type": "boolean" },
+          "danger": { "type": "boolean" }
+        },
+        "if": {
+          "properties": { "danger": { "const": true } },
+          "required": ["danger"]
+        },
+        "then": {
+          "properties": { "changes": { "const": true } },
+          "required": ["changes"]
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/id" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "push": { "type": "boolean" }
+        }
+      }
+    },
+    "poll": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["everyMin"],
+      "properties": {
+        "everyMin": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "tool": { "$ref": "common.schema.json#/$defs/toolName" }
+      }
+    }
+  },
+  "$defs": {
+    "refresh": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "onOpen": { "type": "boolean" },
+        "everyMin": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        }
+      }
+    }
+  }
+}

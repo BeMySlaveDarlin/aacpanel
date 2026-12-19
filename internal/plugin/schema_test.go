@@ -1,0 +1,192 @@
+package plugin
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestAllEmbeddedSchemasCompile(t *testing.T) {
+	set, err := loadSchemas()
+	if err != nil {
+		t.Fatalf("loadSchemas: %v", err)
+	}
+	if set.manifest == nil || set.events == nil || len(set.views) != 7 {
+		t.Fatalf("incomplete compiled schema set: views=%d", len(set.views))
+	}
+	if len(SchemaNames()) != 10 {
+		t.Fatalf("SchemaNames() = %d, want 10", len(SchemaNames()))
+	}
+	for _, name := range SchemaNames() {
+		raw, err := SchemaBytes(name)
+		if err != nil || len(raw) == 0 {
+			t.Errorf("SchemaBytes(%q): len=%d err=%v", name, len(raw), err)
+		}
+	}
+}
+
+func TestValidateViewsAndEvents(t *testing.T) {
+	cases := []struct {
+		name      string
+		kind      string
+		raw       string
+		wantField string
+	}{
+		{
+			name: "list valid",
+			kind: KindList,
+			raw:  `{"title":"PRs","items":[{"id":"42","title":"Fix bug","subtitle":"repo","badges":[{"label":"CI","tone":"bad","icon":"ci"}],"url":"https://example.com/pr/42","actions":[{"tool":"rerun_ci","args":{"id":42}}],"relations":{"branch":"fix/bug","externalKey":"LMS-42"}}]}`,
+		},
+		{
+			name:      "list invalid badge tone",
+			kind:      KindList,
+			raw:       `{"items":[{"id":"1","title":"Row","badges":[{"label":"CI","tone":"purple"}]}]}`,
+			wantField: "items[0].badges[0].tone",
+		},
+		{
+			name: "card valid with threads",
+			kind: KindCard,
+			raw: `{
+				"title": "PR #42",
+				"fields": [{"label": "Author", "value": "dev"}],
+				"markdown": "Summary text",
+				"links": [{"title": "Open run", "view": "run", "args": {"id": 9}}],
+				"threads": [{
+					"id": "t1",
+					"author": "reviewer",
+					"at": "2026-12-19T10:00:00Z",
+					"body": "Use monotonic clock",
+					"file": "pkg/clock.go",
+					"line": 12,
+					"snippet": [{"line": 12, "kind": "add", "text": "delta := clock.Since(t)"}],
+					"resolved": false,
+					"replies": [{"author": "author", "at": "2026-12-19T10:05:00Z", "body": "Done"}],
+					"replyAction": {"tool": "reply_thread", "args": {"thread": "t1"}}
+				}]
+			}`,
+		},
+		{
+			name:      "card invalid thread missing author",
+			kind:      KindCard,
+			raw:       `{"title":"PR #42","threads":[{"id":"t1","at":"now","body":"note"}]}`,
+			wantField: "threads[0].author",
+		},
+		{
+			name: "board valid with move",
+			kind: KindBoard,
+			raw: `{
+				"title": "Sprint 4",
+				"move": {"tool": "move_issue", "cardArg": "issue", "columnArg": "status"},
+				"columns": [{
+					"id": "todo",
+					"title": "To Do",
+					"tone": "idle",
+					"cards": [{"id": "1", "key": "LMS-1", "title": "Export CSV", "assignee": "dev", "relations": {"externalKey": "LMS-1"}}]
+				}]
+			}`,
+		},
+		{
+			name:      "board invalid move missing tool",
+			kind:      KindBoard,
+			raw:       `{"move":{"cardArg":"id"},"columns":[]}`,
+			wantField: "move.tool",
+		},
+		{
+			name: "pipeline valid",
+			kind: KindPipeline,
+			raw: `{
+				"title": "CI #98",
+				"status": "bad",
+				"stages": ["build", "test"],
+				"jobs": [
+					{"id": "build", "name": "build", "stage": "build", "status": "ok", "duration": "30s", "needs": [], "steps": [{"name": "go build", "status": "ok", "duration": "20s"}]},
+					{"id": "test", "name": "test", "stage": "test", "status": "bad", "needs": ["build"], "logUrl": "https://example.com/log"}
+				]
+			}`,
+		},
+		{
+			name:      "pipeline invalid job status",
+			kind:      KindPipeline,
+			raw:       `{"title":"CI","status":"ok","jobs":[{"id":"j1","name":"build","status":"exploding"}]}`,
+			wantField: "jobs[0].status",
+		},
+		{
+			name: "tiles valid",
+			kind: KindTiles,
+			raw:  `{"tiles":[{"label":"api-1","value":"24%","tone":"ok","hint":"healthy"}]}`,
+		},
+		{
+			name:      "tiles missing value",
+			kind:      KindTiles,
+			raw:       `{"tiles":[{"label":"api-1"}]}`,
+			wantField: "tiles[0].value",
+		},
+		{
+			name: "toggle valid",
+			kind: KindToggle,
+			raw:  `{"state":"on","label":"VPN","on":{"tool":"vpn_up"},"off":{"tool":"vpn_down"}}`,
+		},
+		{
+			name:      "toggle invalid state",
+			kind:      KindToggle,
+			raw:       `{"state":"maybe","label":"VPN"}`,
+			wantField: "state",
+		},
+		{
+			name: "chip valid",
+			kind: KindChip,
+			raw:  `{"tone":"bad","segments":[{"icon":"pr","value":"5","tone":"idle","view":"prs"},{"icon":"ci","value":"2","tone":"bad","view":"runs"}]}`,
+		},
+		{
+			name:      "chip too many segments",
+			kind:      KindChip,
+			raw:       `{"segments":[{"value":"1"},{"value":"2"},{"value":"3"},{"value":"4"}]}`,
+			wantField: "segments",
+		},
+		{
+			name:      "chip missing value",
+			kind:      KindChip,
+			raw:       `{"segments":[{"icon":"pr"}]}`,
+			wantField: "segments[0].value",
+		},
+		{
+			name: "events valid",
+			kind: KindEvents,
+			raw:  `{"cursor":"c1","events":[{"event":"ci_failed","key":"run-98","title":"CI failed","body":"test-auth","url":"https://example.com/run/98","relations":{"branch":"feat/auth","externalKey":"LMS-9"}}]}`,
+		},
+		{
+			name:      "events missing key",
+			kind:      KindEvents,
+			raw:       `{"events":[{"event":"ci_failed","title":"CI failed"}]}`,
+			wantField: "events[0].key",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error
+			if tc.kind == KindEvents {
+				err = ValidateEvents([]byte(tc.raw))
+			} else {
+				err = ValidateView(tc.kind, []byte(tc.raw))
+			}
+			if tc.wantField == "" {
+				if err != nil {
+					t.Fatalf("expected valid payload, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error mentioning %q, got nil", tc.wantField)
+			}
+			if !strings.Contains(err.Error(), tc.wantField) {
+				t.Fatalf("error %q does not mention field %q", err.Error(), tc.wantField)
+			}
+		})
+	}
+}
+
+func TestValidateViewRejectsUnknownKind(t *testing.T) {
+	if err := ValidateView("unknown", []byte(`{}`)); err == nil {
+		t.Fatal("expected error for unknown kind")
+	}
+}

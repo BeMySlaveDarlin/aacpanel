@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aacpanel.dev/schema/v1/pipeline.schema.json",
+  "title": "Plugin pipeline view response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "status", "jobs"],
+  "properties": {
+    "id": { "type": "string" },
+    "title": { "type": "string", "minLength": 1 },
+    "subtitle": { "type": "string" },
+    "status": { "$ref": "common.schema.json#/$defs/runStatus" },
+    "startedAt": { "type": "string" },
+    "duration": { "type": "string" },
+    "url": { "$ref": "common.schema.json#/$defs/httpURL" },
+    "stages": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "links": {
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/link" }
+    },
+    "relations": { "$ref": "common.schema.json#/$defs/relations" },
+    "actions": {
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/actionRef" }
+    },
+    "jobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "status"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "stage": { "type": "string", "minLength": 1 },
+          "status": { "$ref": "common.schema.json#/$defs/runStatus" },
+          "duration": { "type": "string" },
+          "needs": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "logUrl": { "$ref": "common.schema.json#/$defs/httpURL" },
+          "errorLog": { "type": "string" },
+          "note": { "type": "string" },
+          "actions": {
+            "type": "array",
+            "items": { "$ref": "common.schema.json#/$defs/actionRef" }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "status"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "status": { "$ref": "common.schema.json#/$defs/runStatus" },
+                "duration": { "type": "string" },
+                "logUrl": { "$ref": "common.schema.json#/$defs/httpURL" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

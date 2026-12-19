@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aacpanel.dev/schema/v1/list.schema.json",
+  "title": "Plugin list view response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items"],
+  "properties": {
+    "title": { "type": "string" },
+    "updatedAt": { "type": "string" },
+    "emptyText": { "type": "string" },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "subtitle": { "type": "string" },
+          "group": { "type": "string" },
+          "badges": {
+            "type": "array",
+            "items": { "$ref": "common.schema.json#/$defs/badge" }
+          },
+          "url": { "$ref": "common.schema.json#/$defs/httpURL" },
+          "openArgs": { "type": "object" },
+          "actions": {
+            "type": "array",
+            "items": { "$ref": "common.schema.json#/$defs/actionRef" }
+          },
+          "relations": { "$ref": "common.schema.json#/$defs/relations" },
+          "updatedAt": { "type": "string" }
+        }
+      }
+    }
+  }
+}

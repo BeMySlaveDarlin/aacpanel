@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aacpanel.dev/schema/v1/events.schema.json",
+  "title": "Plugin event poll response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["events"],
+  "properties": {
+    "cursor": { "type": "string" },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["event", "key", "title"],
+        "properties": {
+          "event": { "$ref": "common.schema.json#/$defs/id" },
+          "key": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "body": { "type": "string", "maxLength": 2000 },
+          "url": { "$ref": "common.schema.json#/$defs/httpURL" },
+          "view": { "$ref": "common.schema.json#/$defs/id" },
+          "viewArgs": { "type": "object" },
+          "relations": { "$ref": "common.schema.json#/$defs/relations" },
+          "at": { "type": "string" }
+        }
+      }
+    }
+  }
+}

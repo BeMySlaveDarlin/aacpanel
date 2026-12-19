@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aacpanel.dev/schema/v1/toggle.schema.json",
+  "title": "Plugin toggle view response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["state", "label"],
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": ["on", "off", "unknown"]
+    },
+    "label": { "type": "string", "minLength": 1 },
+    "detail": { "type": "string" },
+    "tone": { "$ref": "common.schema.json#/$defs/tone" },
+    "on": { "$ref": "common.schema.json#/$defs/actionRef" },
+    "off": { "$ref": "common.schema.json#/$defs/actionRef" },
+    "actions": {
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/actionRef" }
+    }
+  }
+}
