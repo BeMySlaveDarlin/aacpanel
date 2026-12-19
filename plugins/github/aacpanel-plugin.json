@@ -21,7 +21,7 @@
     {
       "id": "token",
       "title": "GitHub token",
-      "hint": "Fine-grained PAT with pull requests and Actions read/write permissions",
+      "hint": "Fine-grained PAT: Pull requests, Actions, and Contents — read and write",
       "required": true
     }
   ],

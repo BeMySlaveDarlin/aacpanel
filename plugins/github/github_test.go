@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -793,5 +795,361 @@ func TestGitHubPluginMissingSecret(t *testing.T) {
 	}
 	if !res.IsError || !strings.Contains(res.Content[0].Text, "token") {
 		t.Fatalf("expected missing token tool error, got %+v", res)
+	}
+}
+
+func startWithContext(t *testing.T, pluginDir, apiBase string, projects []action.PluginProjectInfo) *plugin.Client {
+	t.Helper()
+	stateDir := t.TempDir()
+	secretsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretsDir, "token"), []byte("test-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctxFile := filepath.Join(t.TempDir(), "context.json")
+	payload := struct {
+		action.PluginContext
+		Settings map[string]any `json:"settings"`
+	}{
+		PluginContext: action.PluginContext{
+			ContourID:   1,
+			ContourName: "acme",
+			Projects:    projects,
+			Sessions:    []action.PluginSessionInfo{},
+		},
+		Settings: map[string]any{"repos": []string{}},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ctxFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := plugin.Start(context.Background(), plugin.ClientOptions{
+		Dir:            pluginDir,
+		Command:        []string{"bin/server"},
+		RequestTimeout: 10 * time.Second,
+		ExtraEnv: []string{
+			"AACP_PLUGIN_ID=github",
+			"AACP_PLUGIN_INSTANCE=github_acme",
+			"AACP_PLUGIN_CONTOUR=acme",
+			"AACP_PLUGIN_STATE_DIR=" + stateDir,
+			"AACP_PLUGIN_SECRETS_DIR=" + secretsDir,
+			"AACP_PLUGIN_CONTEXT_FILE=" + ctxFile,
+			envAPIBase + "=" + apiBase,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if _, err := c.Initialize(context.Background()); err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+	return c
+}
+
+func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
+	var inFlight, peakInFlight atomic.Int64
+	var detailHit atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := peakInFlight.Load()
+			if cur <= prev || peakInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+
+		for _, banned := range []string{"/jobs", "/contents/", "/comments", "/reviews", "/graphql"} {
+			if strings.Contains(r.URL.Path, banned) {
+				detailHit.Store(true)
+			}
+		}
+
+		timer := time.NewTimer(300 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			timer.Stop()
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": "dev"})
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/repos/other-org/no-access/") {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/repos/"), "/")
+		if len(parts) < 3 {
+			http.NotFound(w, r)
+			return
+		}
+		repo := parts[0] + "/" + parts[1]
+		switch {
+		case parts[2] == "pulls" && r.URL.Query().Get("state") == "closed":
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		case parts[2] == "pulls":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"number":     1,
+					"title":      "PR in " + repo,
+					"state":      "open",
+					"html_url":   "https://github.com/" + repo + "/pull/1",
+					"updated_at": "2026-12-19T10:00:00Z",
+					"user":       map[string]any{"login": "dev"},
+					"head":       map[string]any{"ref": "feat/one", "sha": "abcdef123456"},
+					"base":       map[string]any{"ref": "main", "sha": "0123456789ab"},
+				},
+			})
+		case parts[2] == "actions":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"workflow_runs": []map[string]any{
+					{
+						"id":            100,
+						"name":          "CI",
+						"display_title": "CI " + repo,
+						"head_branch":   "feat/one",
+						"head_sha":      "abcdef123456",
+						"status":        "completed",
+						"conclusion":    "failure",
+						"run_attempt":   1,
+						"html_url":      "https://github.com/" + repo + "/actions/runs/100",
+						"updated_at":    "2026-12-19T10:05:00Z",
+						"actor":         map[string]any{"login": "dev"},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	projects := make([]action.PluginProjectInfo, 0, 8)
+	for i := 1; i <= 7; i++ {
+		name := fmt.Sprintf("repo-%d", i)
+		projects = append(projects, action.PluginProjectInfo{
+			ID:      i,
+			Name:    name,
+			Path:    "/srv/proj/" + name,
+			Remotes: map[string]string{"origin": "git@github.com:acme/" + name + ".git"},
+		})
+	}
+	projects = append(projects, action.PluginProjectInfo{
+		ID:      8,
+		Name:    "no-access",
+		Path:    "/srv/proj/no-access",
+		Remotes: map[string]string{"origin": "git@github.com:other-org/no-access.git"},
+	})
+
+	bin := filepath.Join(t.TempDir(), "server")
+	buildReproducible(t, bin)
+	pluginDir := copyPluginDir(t, bin)
+	c := startWithContext(t, pluginDir, srv.URL, projects)
+
+	ctx := context.Background()
+	callTimed := func(tool, kind string) *plugin.ToolCallResult {
+		t.Helper()
+		start := time.Now()
+		res, err := c.CallTool(ctx, tool, nil)
+		elapsed := time.Since(start)
+		t.Logf("%s took %v (peakInFlight=%d)", tool, elapsed.Round(time.Millisecond), peakInFlight.Load())
+		if err != nil {
+			t.Fatalf("%s RPC error: %v", tool, err)
+		}
+		if res.IsError {
+			t.Fatalf("%s returned tool error: %+v", tool, res.Content)
+		}
+		if kind == plugin.KindEvents {
+			if err := plugin.ValidateEvents(res.StructuredContent); err != nil {
+				t.Fatalf("%s schema invalid: %v", tool, err)
+			}
+		} else {
+			if err := plugin.ValidateView(kind, res.StructuredContent); err != nil {
+				t.Fatalf("%s schema invalid: %v", tool, err)
+			}
+		}
+		if elapsed >= 3*time.Second {
+			t.Fatalf("%s took %v, want < 3s", tool, elapsed)
+		}
+		return res
+	}
+
+	chipRes := callTimed("view_chip", plugin.KindChip)
+	var chip struct {
+		Tone     string `json:"tone"`
+		Segments []struct {
+			Value string `json:"value"`
+			Tone  string `json:"tone"`
+		} `json:"segments"`
+	}
+	if err := json.Unmarshal(chipRes.StructuredContent, &chip); err != nil {
+		t.Fatal(err)
+	}
+	if len(chip.Segments) != 3 || chip.Segments[2].Value != "!1" || chip.Segments[2].Tone != "warn" {
+		t.Fatalf("expected warning segment !1 for inaccessible repo, got %+v", chip)
+	}
+	if chip.Segments[0].Value != "7" || chip.Segments[1].Value != "7" {
+		t.Fatalf("expected counts from 7 healthy repos, got %+v", chip)
+	}
+
+	checkListNotice := func(name string, raw json.RawMessage) {
+		t.Helper()
+		var body struct {
+			Items []struct {
+				ID       string `json:"id"`
+				Title    string `json:"title"`
+				Subtitle string `json:"subtitle"`
+				Group    string `json:"group"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Items) != 8 {
+			t.Fatalf("%s got %d items (want 7 healthy + 1 notice)", name, len(body.Items))
+		}
+		found := false
+		for _, it := range body.Items {
+			if it.ID == "error:other-org/no-access" && it.Group == "No access" && strings.Contains(it.Subtitle, "token") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing No access row for other-org/no-access: %+v", name, body.Items)
+		}
+	}
+
+	checkListNotice("view_prs", callTimed("view_prs", plugin.KindList).StructuredContent)
+	checkListNotice("view_runs", callTimed("view_runs", plugin.KindList).StructuredContent)
+
+	evRes := callTimed("poll_events", plugin.KindEvents)
+	var evBody struct {
+		Events []struct {
+			Event string `json:"event"`
+			Key   string `json:"key"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(evRes.StructuredContent, &evBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(evBody.Events) != 7 {
+		t.Fatalf("poll_events got %d events, want 7 from healthy repos", len(evBody.Events))
+	}
+
+	if detailHit.Load() {
+		t.Fatal("list/chip/poll called N+1 detail endpoints")
+	}
+	if peak := peakInFlight.Load(); peak < 2 || peak > 4 {
+		t.Fatalf("peakInFlight = %d, want between 2 and 4", peak)
+	}
+}
+
+func TestGitHubPluginWholeViewErrors(t *testing.T) {
+	var userStatus atomic.Int64
+	var repoStatus atomic.Int64
+	userStatus.Store(http.StatusUnauthorized)
+	repoStatus.Store(http.StatusNotFound)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/user" {
+			st := int(userStatus.Load())
+			if st != http.StatusOK {
+				http.Error(w, `{"message":"Bad credentials"}`, st)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": "dev"})
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/repos/acme/ok/") {
+			if strings.Contains(r.URL.Path, "/actions/") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []map[string]any{}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/repos/acme/forbidden/") {
+			http.Error(w, `{"message":"Resource not accessible"}`, http.StatusForbidden)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/repos/acme/down/") {
+			http.Error(w, `{"message":"Bad gateway"}`, http.StatusBadGateway)
+			return
+		}
+		http.Error(w, `{"message":"Not Found"}`, int(repoStatus.Load()))
+	}))
+	defer srv.Close()
+
+	bin := filepath.Join(t.TempDir(), "server")
+	buildReproducible(t, bin)
+	pluginDir := copyPluginDir(t, bin)
+
+	ctx := context.Background()
+	tools := []string{"view_chip", "view_prs", "view_runs", "poll_events"}
+
+	// /user 401 fails every view and poll.
+	cBadToken := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
+		{ID: 1, Name: "ok", Path: "/srv/proj/ok", Remotes: map[string]string{"origin": "git@github.com:acme/ok.git"}},
+	})
+	for _, tool := range tools {
+		res, err := cBadToken.CallTool(ctx, tool, nil)
+		if err != nil || !res.IsError {
+			t.Fatalf("bad token %s: expected isError=true, got res=%+v err=%v", tool, res, err)
+		}
+	}
+
+	// All repositories failing fails every view and poll.
+	userStatus.Store(http.StatusOK)
+	cAllFail := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
+		{ID: 1, Name: "a", Path: "/srv/proj/a", Remotes: map[string]string{"origin": "git@github.com:acme/a.git"}},
+		{ID: 2, Name: "b", Path: "/srv/proj/b", Remotes: map[string]string{"origin": "git@github.com:acme/b.git"}},
+	})
+	for _, tool := range tools {
+		res, err := cAllFail.CallTool(ctx, tool, nil)
+		if err != nil || !res.IsError {
+			t.Fatalf("all repos failing %s: expected isError=true, got res=%+v err=%v", tool, res, err)
+		}
+	}
+
+	// Mixed 200 / 403 / 502 keeps healthy repo and distinguishes No access vs Unavailable.
+	cMixed := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
+		{ID: 1, Name: "ok", Path: "/srv/proj/ok", Remotes: map[string]string{"origin": "git@github.com:acme/ok.git"}},
+		{ID: 2, Name: "forbidden", Path: "/srv/proj/forbidden", Remotes: map[string]string{"origin": "git@github.com:acme/forbidden.git"}},
+		{ID: 3, Name: "down", Path: "/srv/proj/down", Remotes: map[string]string{"origin": "git@github.com:acme/down.git"}},
+	})
+	for _, tool := range tools {
+		res, err := cMixed.CallTool(ctx, tool, nil)
+		if err != nil || res.IsError {
+			t.Fatalf("mixed %s: expected success, got res=%+v err=%v", tool, res, err)
+		}
+	}
+	prsRes, err := cMixed.CallTool(ctx, "view_prs", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prsBody struct {
+		Items []struct {
+			ID    string `json:"id"`
+			Group string `json:"group"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(prsRes.StructuredContent, &prsBody); err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string]string{}
+	for _, it := range prsBody.Items {
+		groups[it.ID] = it.Group
+	}
+	if groups["error:acme/forbidden"] != "No access" || groups["error:acme/down"] != "Unavailable" {
+		t.Fatalf("unexpected mixed error groups: %+v", groups)
 	}
 }
