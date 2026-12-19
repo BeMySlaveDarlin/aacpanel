@@ -4,20 +4,33 @@
   "title": "Plugin toggle view response",
   "type": "object",
   "additionalProperties": false,
-  "required": ["state", "label"],
+  "required": ["items"],
   "properties": {
-    "state": {
-      "type": "string",
-      "enum": ["on", "off", "unknown"]
-    },
-    "label": { "type": "string", "minLength": 1 },
-    "detail": { "type": "string" },
-    "tone": { "$ref": "common.schema.json#/$defs/tone" },
-    "on": { "$ref": "common.schema.json#/$defs/actionRef" },
-    "off": { "$ref": "common.schema.json#/$defs/actionRef" },
-    "actions": {
+    "title": { "type": "string" },
+    "updatedAt": { "type": "string" },
+    "items": {
       "type": "array",
-      "items": { "$ref": "common.schema.json#/$defs/actionRef" }
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "state", "on", "off"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "state": {
+            "type": "string",
+            "enum": ["on", "off", "unknown"]
+          },
+          "hint": { "type": "string" },
+          "tone": { "$ref": "common.schema.json#/$defs/tone" },
+          "on": { "$ref": "common.schema.json#/$defs/actionRef" },
+          "off": { "$ref": "common.schema.json#/$defs/actionRef" },
+          "actions": {
+            "type": "array",
+            "items": { "$ref": "common.schema.json#/$defs/actionRef" }
+          }
+        }
+      }
     }
   }
 }

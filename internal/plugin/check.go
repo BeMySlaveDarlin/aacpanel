@@ -358,9 +358,15 @@ func checkViewCrossRefs(m *Manifest, kindName string, raw json.RawMessage) error
 			}
 		}
 	case KindToggle:
-		checkAction("on", body["on"])
-		checkAction("off", body["off"])
-		checkActions("actions", body["actions"])
+		if items, ok := body["items"].([]any); ok {
+			for i, item := range items {
+				if row, ok := item.(map[string]any); ok {
+					checkAction(fmt.Sprintf("items[%d].on", i), row["on"])
+					checkAction(fmt.Sprintf("items[%d].off", i), row["off"])
+					checkActions(fmt.Sprintf("items[%d].actions", i), row["actions"])
+				}
+			}
+		}
 	}
 	if len(errs) > 0 {
 		return &ValidationError{Target: kindName + " view", Fields: errs}

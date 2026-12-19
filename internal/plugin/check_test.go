@@ -81,3 +81,31 @@ func TestCheckSkipsRequiredArgViewAndFailsInvalidView(t *testing.T) {
 		t.Fatalf("expected missing field path items[0].title in report:\n%s", buf.String())
 	}
 }
+
+func TestCheckViewCrossRefsToggleItems(t *testing.T) {
+	m := &Manifest{
+		Actions: []ActionSpec{
+			{Tool: "vpn_up", Title: "VPN up", Changes: true},
+			{Tool: "vpn_down", Title: "VPN down", Changes: true},
+			{Tool: "tp_login", Title: "Teleport login", Changes: true},
+		},
+	}
+	valid := `{"items":[
+		{"id":"vpn","label":"VPN","state":"on","on":{"tool":"vpn_up"},"off":{"tool":"vpn_down"}},
+		{"id":"tp","label":"Teleport","state":"off","on":{"tool":"tp_login"},"off":{"tool":"vpn_down"}}
+	]}`
+	if err := checkViewCrossRefs(m, KindToggle, []byte(valid)); err != nil {
+		t.Fatalf("expected valid toggle cross-refs, got %v", err)
+	}
+	invalid := `{"items":[
+		{"id":"vpn","label":"VPN","state":"on","on":{"tool":"vpn_up"},"off":{"tool":"vpn_down"}},
+		{"id":"tp","label":"Teleport","state":"off","on":{"tool":"tp_login"},"off":{"tool":"tp_logout"}}
+	]}`
+	err := checkViewCrossRefs(m, KindToggle, []byte(invalid))
+	if err == nil {
+		t.Fatal("expected undeclared toggle action error")
+	}
+	if !strings.Contains(err.Error(), "items[1].off.tool") {
+		t.Fatalf("expected error naming items[1].off.tool, got %v", err)
+	}
+}

@@ -121,15 +121,33 @@ func TestValidateViewsAndEvents(t *testing.T) {
 			wantField: "tiles[0].value",
 		},
 		{
-			name: "toggle valid",
+			name: "toggle valid two items",
 			kind: KindToggle,
-			raw:  `{"state":"on","label":"VPN","on":{"tool":"vpn_up"},"off":{"tool":"vpn_down"}}`,
+			raw: `{
+				"title": "Network",
+				"items": [
+					{"id": "vpn", "label": "VPN", "state": "on", "hint": "Connected", "on": {"tool": "vpn_up"}, "off": {"tool": "vpn_down"}},
+					{"id": "teleport", "label": "Teleport", "state": "off", "on": {"tool": "tp_login"}, "off": {"tool": "tp_logout"}}
+				]
+			}`,
 		},
 		{
-			name:      "toggle invalid state",
+			name:      "toggle invalid item state",
 			kind:      KindToggle,
-			raw:       `{"state":"maybe","label":"VPN"}`,
-			wantField: "state",
+			raw:       `{"items":[{"id":"vpn","label":"VPN","state":"on","on":{"tool":"vpn_up"},"off":{"tool":"vpn_down"}},{"id":"tp","label":"Teleport","state":"maybe","on":{"tool":"tp_up"},"off":{"tool":"tp_down"}}]}`,
+			wantField: "items[1].state",
+		},
+		{
+			name:      "toggle missing item off action",
+			kind:      KindToggle,
+			raw:       `{"items":[{"id":"vpn","label":"VPN","state":"on","on":{"tool":"vpn_up"}}]}`,
+			wantField: "items[0].off",
+		},
+		{
+			name:      "toggle rejects legacy single object",
+			kind:      KindToggle,
+			raw:       `{"state":"on","label":"VPN","on":{"tool":"vpn_up"},"off":{"tool":"vpn_down"}}`,
+			wantField: "items",
 		},
 		{
 			name: "chip valid",
