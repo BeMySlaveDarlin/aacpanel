@@ -24,7 +24,7 @@ import (
 const (
 	defaultAPIBase = "https://api.github.com"
 	envAPIBase     = "AACP_GITHUB_API_URL"
-	userAgent      = "aacpanel-plugin-github/0.1.0"
+	userAgent      = "aacpanel-plugin-github/0.2.0"
 	maxAPIBytes    = 8 << 20
 )
 
@@ -49,17 +49,12 @@ func (e *ghHTTPError) Error() string {
 	return fmt.Sprintf("GitHub API %s %s returned %d: %s", e.Method, e.Path, e.StatusCode, e.Message)
 }
 
-func isRepoAccessError(err error) (int, bool) {
+func httpStatusOf(err error) (int, bool) {
 	var he *ghHTTPError
 	if !errors.As(err, &he) {
 		return 0, false
 	}
-	switch he.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-		return he.StatusCode, true
-	default:
-		return 0, false
-	}
+	return he.StatusCode, true
 }
 
 func newGHClient() *ghClient {
@@ -206,6 +201,7 @@ type ghReview struct {
 
 type ghWorkflowRun struct {
 	ID           int64  `json:"id"`
+	WorkflowID   int64  `json:"workflow_id"`
 	Name         string `json:"name"`
 	DisplayTitle string `json:"display_title"`
 	HeadBranch   string `json:"head_branch"`
@@ -543,6 +539,15 @@ type ghRepo struct {
 	Archived bool   `json:"archived"`
 	PushedAt string `json:"pushed_at"`
 	Owner    ghUser `json:"owner"`
+}
+
+func (c *ghClient) GetRepo(ctx context.Context, owner, repo string) (*ghRepo, error) {
+	var out ghRepo
+	path := fmt.Sprintf("/repos/%s/%s", owner, repo)
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func hasNextLink(linkHeader string) bool {

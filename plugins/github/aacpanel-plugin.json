@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "id": "github",
   "name": "GitHub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pull requests, Actions runs, review actions, and event notifications",
   "icon": "icon.svg",
   "icons": {

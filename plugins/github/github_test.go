@@ -432,6 +432,9 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
+	if manifest.Version != "0.2.0" {
+		t.Fatalf("manifest.Version = %q, want 0.2.0", manifest.Version)
+	}
 
 	stateDir := t.TempDir()
 	secretsDir := t.TempDir()
@@ -1036,49 +1039,45 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 	var chip struct {
 		Tone     string `json:"tone"`
 		Segments []struct {
+			Icon  string `json:"icon"`
 			Value string `json:"value"`
 			Tone  string `json:"tone"`
+			View  string `json:"view"`
 		} `json:"segments"`
 	}
 	if err := json.Unmarshal(chipRes.StructuredContent, &chip); err != nil {
 		t.Fatal(err)
 	}
-	if len(chip.Segments) != 3 || chip.Segments[2].Value != "!1" || chip.Segments[2].Tone != "warn" {
-		t.Fatalf("expected warning segment !1 for inaccessible repo, got %+v", chip)
+	if len(chip.Segments) != 2 {
+		t.Fatalf("expected 2 chip segments without unavailable !N badge, got %+v", chip)
 	}
-	if chip.Segments[0].Value != "7" || chip.Segments[1].Value != "7" {
-		t.Fatalf("expected counts from 7 healthy repos, got %+v", chip)
+	if chip.Segments[0].Value != "7" || chip.Segments[1].Value != "7" || chip.Segments[1].Tone != "bad" {
+		t.Fatalf("expected counts from 7 healthy repos with bad CI tone, got %+v", chip)
 	}
 
-	checkListNotice := func(name string, raw json.RawMessage) {
+	checkListClean := func(name string, raw json.RawMessage) {
 		t.Helper()
 		var body struct {
 			Items []struct {
-				ID       string `json:"id"`
-				Title    string `json:"title"`
-				Subtitle string `json:"subtitle"`
-				Group    string `json:"group"`
+				ID    string `json:"id"`
+				Group string `json:"group"`
 			} `json:"items"`
 		}
 		if err := json.Unmarshal(raw, &body); err != nil {
 			t.Fatal(err)
 		}
-		if len(body.Items) != 8 {
-			t.Fatalf("%s got %d items (want 7 healthy + 1 notice)", name, len(body.Items))
+		if len(body.Items) != 7 {
+			t.Fatalf("%s got %d items (want 7 healthy, no inaccessible rows): %+v", name, len(body.Items), body.Items)
 		}
-		found := false
 		for _, it := range body.Items {
-			if it.ID == "error:other-org/no-access" && it.Group == "No access" && strings.Contains(it.Subtitle, "token") {
-				found = true
+			if strings.HasPrefix(it.ID, "error:") || it.Group == "No access" || it.Group == "Unavailable" {
+				t.Fatalf("%s unexpectedly included unavailable row %+v", name, it)
 			}
-		}
-		if !found {
-			t.Fatalf("%s missing No access row for other-org/no-access: %+v", name, body.Items)
 		}
 	}
 
-	checkListNotice("view_prs", callTimed("view_prs", plugin.KindList).StructuredContent)
-	checkListNotice("view_runs", callTimed("view_runs", plugin.KindList).StructuredContent)
+	checkListClean("view_prs", callTimed("view_prs", plugin.KindList).StructuredContent)
+	checkListClean("view_runs", callTimed("view_runs", plugin.KindList).StructuredContent)
 
 	evRes := callTimed("poll_events", plugin.KindEvents)
 	var evBody struct {
@@ -1170,7 +1169,7 @@ func TestGitHubPluginWholeViewErrors(t *testing.T) {
 		}
 	}
 
-	// Mixed 200 / 403 / 502 keeps healthy repo and distinguishes No access vs Unavailable.
+	// Mixed 200 / 403 / 502 keeps healthy repo and silently skips failing repos in chip, lists, and poll.
 	cMixed := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
 		{ID: 1, Name: "ok", Path: "/srv/proj/ok", Remotes: map[string]string{"origin": "git@github.com:acme/ok.git"}},
 		{ID: 2, Name: "forbidden", Path: "/srv/proj/forbidden", Remotes: map[string]string{"origin": "git@github.com:acme/forbidden.git"}},
@@ -1182,26 +1181,174 @@ func TestGitHubPluginWholeViewErrors(t *testing.T) {
 			t.Fatalf("mixed %s: expected success, got res=%+v err=%v", tool, res, err)
 		}
 	}
-	prsRes, err := cMixed.CallTool(ctx, "view_prs", nil)
+	chipRes, err := cMixed.CallTool(ctx, "view_chip", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var prsBody struct {
-		Items []struct {
-			ID    string `json:"id"`
-			Group string `json:"group"`
-		} `json:"items"`
+	var chipBody struct {
+		Tone     string `json:"tone"`
+		Segments []struct {
+			Icon  string `json:"icon"`
+			Value string `json:"value"`
+			Tone  string `json:"tone"`
+		} `json:"segments"`
 	}
-	if err := json.Unmarshal(prsRes.StructuredContent, &prsBody); err != nil {
+	if err := json.Unmarshal(chipRes.StructuredContent, &chipBody); err != nil {
 		t.Fatal(err)
 	}
-	groups := map[string]string{}
-	for _, it := range prsBody.Items {
-		groups[it.ID] = it.Group
+	if len(chipBody.Segments) != 2 || chipBody.Segments[0].Value != "0" || chipBody.Segments[1].Value != "0" || chipBody.Tone != "idle" {
+		t.Fatalf("expected clean 2-segment idle chip for mixed repos, got %+v", chipBody)
 	}
-	if groups["error:acme/forbidden"] != "No access" || groups["error:acme/down"] != "Unavailable" {
-		t.Fatalf("unexpected mixed error groups: %+v", groups)
+	for _, listTool := range []string{"view_prs", "view_runs"} {
+		res, err := cMixed.CallTool(ctx, listTool, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Items []struct {
+				ID    string `json:"id"`
+				Group string `json:"group"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(res.StructuredContent, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Items) != 0 {
+			t.Fatalf("mixed %s: expected 0 items (no error rows), got %+v", listTool, body.Items)
+		}
 	}
+}
+
+func TestGitHubPluginChipCISegment(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "server")
+	buildReproducible(t, bin)
+	pluginDir := copyPluginDir(t, bin)
+
+	runServer := func(t *testing.T, runs []map[string]any) *plugin.Client {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/user":
+				_ = json.NewEncoder(w).Encode(map[string]any{"login": "dev"})
+			case r.URL.Path == "/repos/acme/app/pulls":
+				_ = json.NewEncoder(w).Encode([]map[string]any{})
+			case r.URL.Path == "/repos/acme/app/actions/runs":
+				_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": runs})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
+			{ID: 1, Name: "app", Path: "/srv/proj/app", Remotes: map[string]string{"origin": "git@github.com:acme/app.git"}},
+		})
+	}
+
+	callChip := func(t *testing.T, c *plugin.Client) (value, tone, view string) {
+		t.Helper()
+		res, err := c.CallTool(context.Background(), "view_chip", nil)
+		if err != nil || res.IsError {
+			t.Fatalf("view_chip: res=%+v err=%v", res, err)
+		}
+		if err := plugin.ValidateView(plugin.KindChip, res.StructuredContent); err != nil {
+			t.Fatalf("ValidateView chip: %v", err)
+		}
+		var chip struct {
+			Segments []struct {
+				Icon  string `json:"icon"`
+				Value string `json:"value"`
+				Tone  string `json:"tone"`
+				View  string `json:"view"`
+			} `json:"segments"`
+		}
+		if err := json.Unmarshal(res.StructuredContent, &chip); err != nil {
+			t.Fatal(err)
+		}
+		if len(chip.Segments) != 2 || chip.Segments[1].Icon != "ci" {
+			t.Fatalf("unexpected chip segments: %+v", chip.Segments)
+		}
+		return chip.Segments[1].Value, chip.Segments[1].Tone, chip.Segments[1].View
+	}
+
+	makeRun := func(id, wfID int64, wfName, branch, status, conclusion, createdAt string) map[string]any {
+		return map[string]any{
+			"id":          id,
+			"workflow_id": wfID,
+			"name":        wfName,
+			"head_branch": branch,
+			"head_sha":    "abcdef123456",
+			"status":      status,
+			"conclusion":  conclusion,
+			"created_at":  createdAt,
+			"updated_at":  createdAt,
+			"actor":       map[string]any{"login": "dev"},
+		}
+	}
+
+	t.Run("failed then green yields 0 idle and keeps runs history", func(t *testing.T) {
+		c := runServer(t, []map[string]any{
+			makeRun(2, 10, "CI", "main", "completed", "success", "2026-12-19T12:00:00Z"),
+			makeRun(1, 10, "CI", "main", "completed", "failure", "2026-12-19T11:00:00Z"),
+		})
+		val, tone, view := callChip(t, c)
+		if val != "0" || tone != "idle" || view != "runs" {
+			t.Fatalf("got CI segment (%q, %q, %q), want (0, idle, runs)", val, tone, view)
+		}
+		runsRes, err := c.CallTool(context.Background(), "view_runs", nil)
+		if err != nil || runsRes.IsError {
+			t.Fatalf("view_runs: res=%+v err=%v", runsRes, err)
+		}
+		var body struct {
+			Items []map[string]any `json:"items"`
+		}
+		if err := json.Unmarshal(runsRes.StructuredContent, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Items) != 2 {
+			t.Fatalf("view_runs lost historical runs: got %d, want 2", len(body.Items))
+		}
+	})
+
+	t.Run("latest failed counts per workflow-branch with bad tone", func(t *testing.T) {
+		c := runServer(t, []map[string]any{
+			makeRun(101, 10, "CI", "main", "completed", "failure", "2026-12-19T12:00:00Z"),
+			makeRun(100, 10, "CI", "main", "completed", "failure", "2026-12-19T11:00:00Z"),
+			makeRun(102, 20, "Deploy", "main", "completed", "failure", "2026-12-19T11:30:00Z"),
+			makeRun(104, 10, "CI", "feat/a", "completed", "success", "2026-12-19T12:10:00Z"),
+			makeRun(103, 10, "CI", "feat/a", "completed", "failure", "2026-12-19T10:00:00Z"),
+		})
+		val, tone, view := callChip(t, c)
+		if val != "2" || tone != "bad" || view != "runs" {
+			t.Fatalf("got CI segment (%q, %q, %q), want (2, bad, runs)", val, tone, view)
+		}
+	})
+
+	t.Run("active runs without current failures use idle tone", func(t *testing.T) {
+		c := runServer(t, []map[string]any{
+			makeRun(202, 10, "CI", "main", "completed", "success", "2026-12-19T12:00:00Z"),
+			makeRun(201, 10, "CI", "main", "completed", "failure", "2026-12-19T11:00:00Z"),
+			makeRun(203, 10, "CI", "feat/live", "in_progress", "", "2026-12-19T12:05:00Z"),
+			makeRun(204, 20, "Deploy", "feat/queue", "queued", "", "2026-12-19T12:06:00Z"),
+		})
+		val, tone, view := callChip(t, c)
+		if val != "2" || tone != "idle" || view != "runs" {
+			t.Fatalf("got CI segment (%q, %q, %q), want (2, idle, runs)", val, tone, view)
+		}
+	})
+
+	t.Run("latest failed plus active combines count with bad tone", func(t *testing.T) {
+		c := runServer(t, []map[string]any{
+			makeRun(301, 10, "CI", "main", "completed", "failure", "2026-12-19T12:00:00Z"),
+			makeRun(302, 20, "Deploy", "feat/live", "in_progress", "", "2026-12-19T12:05:00Z"),
+			makeRun(303, 30, "Lint", "feat/retry", "in_progress", "", "2026-12-19T12:10:00Z"),
+			makeRun(300, 30, "Lint", "feat/retry", "completed", "failure", "2026-12-19T11:00:00Z"),
+		})
+		val, tone, view := callChip(t, c)
+		if val != "3" || tone != "bad" || view != "runs" {
+			t.Fatalf("got CI segment (%q, %q, %q), want (3, bad, runs)", val, tone, view)
+		}
+	})
 }
 
 func manifestOptionsTools(t *testing.T, m *plugin.Manifest) map[string]bool {
@@ -1273,45 +1420,75 @@ func TestGitHubPluginListRepos(t *testing.T) {
 	buildReproducible(t, bin)
 	pluginDir := copyPluginDir(t, bin)
 
-	t.Run("two pages deduplication suggested and unavailable remote", func(t *testing.T) {
+	t.Run("two pages redirect canonical name own and foreign 404", func(t *testing.T) {
 		var pages []string
+		var authMissing atomic.Bool
 		var mu sync.Mutex
 		var srv *httptest.Server
 		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			if r.URL.Path != "/user/repos" {
-				http.NotFound(w, r)
-				return
+			if r.Header.Get("Authorization") != "Bearer test-token" {
+				authMissing.Store(true)
 			}
-			page := r.URL.Query().Get("page")
-			mu.Lock()
-			pages = append(pages, page)
-			mu.Unlock()
-			switch page {
-			case "1":
-				w.Header().Set("Link", fmt.Sprintf(`<%s/user/repos?page=2>; rel="next"`, srv.URL))
-				_ = json.NewEncoder(w).Encode([]map[string]any{
-					{"full_name": "acme/backend", "private": true, "owner": map[string]any{"login": "acme"}},
-					{"full_name": "acme/dup", "private": false, "owner": map[string]any{"login": "acme"}},
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/user":
+				_ = json.NewEncoder(w).Encode(map[string]any{"login": "acme"})
+			case "/user/repos":
+				page := r.URL.Query().Get("page")
+				mu.Lock()
+				pages = append(pages, page)
+				mu.Unlock()
+				switch page {
+				case "1":
+					w.Header().Set("Link", fmt.Sprintf(`<%s/user/repos?page=2>; rel="next"`, srv.URL))
+					_ = json.NewEncoder(w).Encode([]map[string]any{
+						{"full_name": "acme/backend", "private": true, "owner": map[string]any{"login": "acme"}},
+						{"full_name": "acme/dup", "private": false, "owner": map[string]any{"login": "acme"}},
+					})
+				case "2":
+					_ = json.NewEncoder(w).Encode([]map[string]any{
+						{"full_name": "acme/dup", "private": false, "owner": map[string]any{"login": "acme"}},
+						{"full_name": "acme/docs", "private": false, "archived": true, "owner": map[string]any{"login": "acme"}},
+						{"full_name": "acme/new-blog", "private": true, "owner": map[string]any{"login": "acme"}},
+					})
+				default:
+					_ = json.NewEncoder(w).Encode([]map[string]any{})
+				}
+			case "/repos/acme/old-blog":
+				http.Redirect(w, r, "/repos/acme/new-blog", http.StatusMovedPermanently)
+			case "/repos/acme/new-blog":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"full_name": "acme/new-blog",
+					"private":   true,
+					"owner":     map[string]any{"login": "acme"},
 				})
-			case "2":
-				_ = json.NewEncoder(w).Encode([]map[string]any{
-					{"full_name": "acme/dup", "private": false, "owner": map[string]any{"login": "acme"}},
-					{"full_name": "acme/docs", "private": false, "archived": true, "owner": map[string]any{"login": "acme"}},
+			case "/repos/acme/moved-direct":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"full_name": "acme/moved-canon",
+					"private":   false,
+					"owner":     map[string]any{"login": "acme"},
 				})
+			case "/repos/acme/missing-own", "/repos/other-org/no-access":
+				http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
 			default:
-				_ = json.NewEncoder(w).Encode([]map[string]any{})
+				http.NotFound(w, r)
 			}
 		}))
 		defer srv.Close()
 
 		c := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
 			{ID: 1, Name: "backend", Path: "/srv/proj/backend", Remotes: map[string]string{"origin": "git@github.com:acme/backend.git"}},
-			{ID: 2, Name: "external", Path: "/srv/proj/external", Remotes: map[string]string{"origin": "git@github.com:other-org/no-access.git"}},
+			{ID: 2, Name: "blog", Path: "/srv/proj/blog", Remotes: map[string]string{"origin": "git@github.com:acme/old-blog.git"}},
+			{ID: 3, Name: "moved", Path: "/srv/proj/moved", Remotes: map[string]string{"origin": "git@github.com:acme/moved-direct.git"}},
+			{ID: 4, Name: "deleted", Path: "/srv/proj/deleted", Remotes: map[string]string{"origin": "git@github.com:acme/missing-own.git"}},
+			{ID: 5, Name: "external", Path: "/srv/proj/external", Remotes: map[string]string{"origin": "git@github.com:other-org/no-access.git"}},
 		})
 		res, err := c.CallTool(context.Background(), "list_repos", nil)
 		if err != nil || res.IsError {
 			t.Fatalf("list_repos: res=%+v err=%v", res, err)
+		}
+		if authMissing.Load() {
+			t.Fatal("fake GitHub received request (or redirect target) without valid Bearer token")
 		}
 		validateOptionsSchema(t, optSchema, res.StructuredContent)
 		var body struct {
@@ -1349,19 +1526,89 @@ func TestGitHubPluginListRepos(t *testing.T) {
 				Suggested, Unavailable bool
 			}{opt.Group, opt.Hint, opt.Suggested, opt.Unavailable}
 		}
-		if len(body.Options) != 4 {
-			t.Fatalf("got %d options (want 3 unique token repos + 1 unavailable remote): %+v", len(body.Options), body.Options)
+		if len(body.Options) != 7 {
+			t.Fatalf("got %d options (want 4 unique token repos + 1 resolved extra + 2 unavailable): %+v", len(body.Options), body.Options)
 		}
 		be := byVal["acme/backend"]
 		if !be.Suggested || be.Unavailable || be.Group != "acme" || !strings.Contains(be.Hint, "private") || !strings.Contains(be.Hint, "project backend") {
 			t.Fatalf("unexpected acme/backend option: %+v", be)
 		}
+		if _, hasOld := byVal["acme/old-blog"]; hasOld {
+			t.Fatalf("redirected remote acme/old-blog should merge into acme/new-blog, got %+v", body.Options)
+		}
+		nb := byVal["acme/new-blog"]
+		if !nb.Suggested || nb.Unavailable || !strings.Contains(nb.Hint, "project blog") || !strings.Contains(nb.Hint, "renamed from acme/old-blog") {
+			t.Fatalf("unexpected redirected acme/new-blog option: %+v", nb)
+		}
+		mv := byVal["acme/moved-canon"]
+		if !mv.Suggested || mv.Unavailable || !strings.Contains(mv.Hint, "project moved") || !strings.Contains(mv.Hint, "renamed from acme/moved-direct") {
+			t.Fatalf("unexpected direct-200 canonical option: %+v", mv)
+		}
+		ownMissing := byVal["acme/missing-own"]
+		if !ownMissing.Unavailable || !ownMissing.Suggested || ownMissing.Hint != "not found — renamed or deleted" {
+			t.Fatalf("unexpected own 404 option: %+v", ownMissing)
+		}
 		un := byVal["other-org/no-access"]
 		if !un.Unavailable || !un.Suggested || un.Group != "other-org" || !strings.Contains(un.Hint, "token has no access") {
-			t.Fatalf("unexpected unavailable option: %+v", un)
+			t.Fatalf("unexpected foreign 404 option: %+v", un)
 		}
-		if !strings.Contains(body.Note, "3 repositories visible") {
+		if !strings.Contains(body.Note, "4 repositories visible") {
 			t.Fatalf("unexpected note: %q", body.Note)
+		}
+	})
+
+	t.Run("missing remote probes run concurrently capped at 4", func(t *testing.T) {
+		var inFlight, peakInFlight atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/user" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"login": "acme"})
+				return
+			}
+			if r.URL.Path == "/user/repos" {
+				_ = json.NewEncoder(w).Encode([]map[string]any{})
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/repos/") {
+				cur := inFlight.Add(1)
+				defer inFlight.Add(-1)
+				for {
+					prev := peakInFlight.Load()
+					if cur <= prev || peakInFlight.CompareAndSwap(prev, cur) {
+						break
+					}
+				}
+				time.Sleep(150 * time.Millisecond)
+				http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+
+		projects := make([]action.PluginProjectInfo, 0, 6)
+		for i := 1; i <= 6; i++ {
+			name := fmt.Sprintf("miss-%d", i)
+			projects = append(projects, action.PluginProjectInfo{
+				ID:      i,
+				Name:    name,
+				Path:    "/srv/proj/" + name,
+				Remotes: map[string]string{"origin": "git@github.com:other-org/" + name + ".git"},
+			})
+		}
+		c := startWithContext(t, pluginDir, srv.URL, projects)
+		start := time.Now()
+		res, err := c.CallTool(context.Background(), "list_repos", nil)
+		elapsed := time.Since(start)
+		if err != nil || res.IsError {
+			t.Fatalf("list_repos probes: res=%+v err=%v", res, err)
+		}
+		validateOptionsSchema(t, optSchema, res.StructuredContent)
+		if peak := peakInFlight.Load(); peak < 2 || peak > 4 {
+			t.Fatalf("probe peakInFlight = %d, want between 2 and 4", peak)
+		}
+		if elapsed >= time.Second {
+			t.Fatalf("6 missing remote probes took %v, want < 1s", elapsed)
 		}
 	})
 
@@ -1369,6 +1616,14 @@ func TestGitHubPluginListRepos(t *testing.T) {
 		var srv *httptest.Server
 		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/user" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"login": "acme"})
+				return
+			}
+			if r.URL.Path == "/repos/other-org/no-access" {
+				http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+				return
+			}
 			if r.URL.Path != "/user/repos" {
 				http.NotFound(w, r)
 				return
@@ -1407,6 +1662,7 @@ func TestGitHubPluginListRepos(t *testing.T) {
 			Note    string `json:"note"`
 			Options []struct {
 				Value       string `json:"value"`
+				Hint        string `json:"hint"`
 				Unavailable bool   `json:"unavailable"`
 			} `json:"options"`
 		}
@@ -1423,7 +1679,7 @@ func TestGitHubPluginListRepos(t *testing.T) {
 				t.Fatalf("duplicate option value %q", opt.Value)
 			}
 			seen[opt.Value] = true
-			if opt.Value == "other-org/no-access" && opt.Unavailable {
+			if opt.Value == "other-org/no-access" && opt.Unavailable && strings.Contains(opt.Hint, "token has no access") {
 				foundUnavail = true
 			}
 		}

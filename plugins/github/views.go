@@ -161,27 +161,6 @@ func (p *githubPlugin) loadReposData(ctx context.Context, filter string, onlyRun
 	return viewer, results, nil
 }
 
-func repoErrorItem(rd repoData) map[string]any {
-	if code, ok := isRepoAccessError(rd.err); ok {
-		return map[string]any{
-			"id":        "error:" + rd.repo,
-			"title":     rd.repo,
-			"subtitle":  fmt.Sprintf("No access (%d) — token does not cover this repository", code),
-			"group":     "No access",
-			"badges":    []map[string]any{{"label": "no access", "tone": "warn"}},
-			"relations": map[string]any{"repo": rd.repo},
-		}
-	}
-	return map[string]any{
-		"id":        "error:" + rd.repo,
-		"title":     rd.repo,
-		"subtitle":  "Unavailable — " + shortRepoErr(rd.err),
-		"group":     "Unavailable",
-		"badges":    []map[string]any{{"label": "error", "tone": "bad"}},
-		"relations": map[string]any{"repo": rd.repo},
-	}
-}
-
 func shortRepoErr(err error) string {
 	msg := strings.TrimSpace(err.Error())
 	if len(msg) > 120 {
@@ -332,6 +311,63 @@ func runRelations(repo string, run ghWorkflowRun) map[string]any {
 	return rel
 }
 
+type wfBranchKey struct {
+	workflow string
+	branch   string
+}
+
+func workflowRunKey(run ghWorkflowRun) string {
+	switch {
+	case run.WorkflowID > 0:
+		return fmt.Sprintf("id:%d", run.WorkflowID)
+	case run.Path != "":
+		return "path:" + run.Path
+	case run.Name != "":
+		return "name:" + run.Name
+	default:
+		return fmt.Sprintf("run:%d", run.ID)
+	}
+}
+
+func isNewerRun(candidate, current ghWorkflowRun) bool {
+	if candidate.CreatedAt != "" && current.CreatedAt != "" && candidate.CreatedAt != current.CreatedAt {
+		return candidate.CreatedAt > current.CreatedAt
+	}
+	if candidate.UpdatedAt != "" && current.UpdatedAt != "" && candidate.UpdatedAt != current.UpdatedAt {
+		return candidate.UpdatedAt > current.UpdatedAt
+	}
+	if candidate.ID != current.ID {
+		return candidate.ID > current.ID
+	}
+	return candidate.RunAttempt > current.RunAttempt
+}
+
+func countChipCI(runs []ghWorkflowRun, viewer string, branches map[string]bool) (failedPairs, activeRuns int) {
+	latestByPair := make(map[wfBranchKey]ghWorkflowRun)
+	for _, run := range runs {
+		if isMyRun(run, viewer, branches) {
+			st := runStatusOf(run.Status, run.Conclusion)
+			if st == "running" || st == "queued" {
+				activeRuns++
+			}
+		}
+		key := wfBranchKey{workflow: workflowRunKey(run), branch: run.HeadBranch}
+		cur, exists := latestByPair[key]
+		if !exists || isNewerRun(run, cur) {
+			latestByPair[key] = run
+		}
+	}
+	for _, latest := range latestByPair {
+		if !isMyRun(latest, viewer, branches) {
+			continue
+		}
+		if runStatusOf(latest.Status, latest.Conclusion) == "bad" {
+			failedPairs++
+		}
+	}
+	return failedPairs, activeRuns
+}
+
 func (p *githubPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
 	viewer, repos, err := p.loadReposData(ctx, "", false, 30)
 	if err != nil {
@@ -339,14 +375,11 @@ func (p *githubPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 	}
 	prCount := 0
 	reviewWaiting := false
-	runCount := 0
-	ciFailed := false
-	ciActive := false
-	failedRepos := 0
+	ciFailedCount := 0
+	ciActiveCount := 0
 
 	for _, rd := range repos {
 		if rd.err != nil {
-			failedRepos++
 			continue
 		}
 		branches := myBranches(rd.pulls, viewer)
@@ -360,18 +393,9 @@ func (p *githubPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 				reviewWaiting = true
 			}
 		}
-		for _, run := range rd.runs {
-			if !isMyRun(run, viewer, branches) {
-				continue
-			}
-			runCount++
-			st := runStatusOf(run.Status, run.Conclusion)
-			if st == "bad" {
-				ciFailed = true
-			} else if st == "running" || st == "queued" {
-				ciActive = true
-			}
-		}
+		failed, active := countChipCI(rd.runs, viewer, branches)
+		ciFailedCount += failed
+		ciActiveCount += active
 	}
 
 	prTone := "idle"
@@ -381,32 +405,18 @@ func (p *githubPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 	if reviewWaiting {
 		prTone = "warn"
 	}
+	ciCount := ciFailedCount + ciActiveCount
 	ciTone := "idle"
-	if runCount > 0 {
-		ciTone = "ok"
-	}
-	if ciActive {
-		ciTone = "warn"
-	}
-	if ciFailed {
+	if ciFailedCount > 0 {
 		ciTone = "bad"
 	}
 
 	segments := []map[string]any{
 		{"icon": "pr", "value": capChipValue(prCount), "tone": prTone, "view": "prs"},
-		{"icon": "ci", "value": capChipValue(runCount), "tone": ciTone, "view": "runs"},
+		{"icon": "ci", "value": capChipValue(ciCount), "tone": ciTone, "view": "runs"},
 	}
 	overallTone := worseTone(prTone, ciTone)
-	summary := fmt.Sprintf("%d PR, %d CI runs", prCount, runCount)
-	if failedRepos > 0 {
-		segments = append(segments, map[string]any{
-			"value": "!" + capChipValue(failedRepos),
-			"tone":  "warn",
-			"view":  "prs",
-		})
-		overallTone = worseTone(overallTone, "warn")
-		summary = fmt.Sprintf("%s (%d unavailable)", summary, failedRepos)
-	}
+	summary := fmt.Sprintf("%d PR, %d CI active/failing", prCount, ciCount)
 	data := map[string]any{
 		"tone":     overallTone,
 		"segments": segments,
@@ -430,10 +440,8 @@ func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*s
 		item    map[string]any
 	}
 	var rows []prRow
-	var errItems []map[string]any
 	for _, rd := range repos {
 		if rd.err != nil {
-			errItems = append(errItems, repoErrorItem(rd))
 			continue
 		}
 		for _, pr := range rd.pulls {
@@ -487,11 +495,10 @@ func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*s
 	slices.SortFunc(rows, func(a, b prRow) int {
 		return strings.Compare(b.updated, a.updated)
 	})
-	items := make([]map[string]any, 0, len(rows)+len(errItems))
+	items := make([]map[string]any, 0, len(rows))
 	for _, r := range rows {
 		items = append(items, r.item)
 	}
-	items = append(items, errItems...)
 	data := map[string]any{
 		"title":     "Pull Requests",
 		"emptyText": "No open pull requests for this contour.",
@@ -540,10 +547,8 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 		item    map[string]any
 	}
 	var rows []runRow
-	var errItems []map[string]any
 	for _, rd := range results {
 		if rd.err != nil {
-			errItems = append(errItems, repoErrorItem(rd))
 			continue
 		}
 		var branches map[string]bool
@@ -587,11 +592,10 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 	slices.SortFunc(rows, func(a, b runRow) int {
 		return strings.Compare(b.updated, a.updated)
 	})
-	items := make([]map[string]any, 0, len(rows)+len(errItems))
+	items := make([]map[string]any, 0, len(rows))
 	for _, r := range rows {
 		items = append(items, r.item)
 	}
-	items = append(items, errItems...)
 	title := "CI/CD Runs"
 	if args.Branch != "" {
 		title = "CI/CD · " + args.Branch

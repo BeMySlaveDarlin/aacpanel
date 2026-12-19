@@ -17,7 +17,7 @@ func newServer(app *githubPlugin) *sdk.Server {
 	return &sdk.Server{
 		Name:    "github",
 		Title:   "GitHub",
-		Version: "0.1.0",
+		Version: "0.2.0",
 		Tools: []sdk.Tool{
 			{
 				Name:        "view_chip",
