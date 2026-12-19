@@ -1,0 +1,493 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"aacpanel/plugins/sdk"
+)
+
+const (
+	defaultAPIBase = "https://api.github.com"
+	envAPIBase     = "AACP_GITHUB_API_URL"
+	userAgent      = "aacpanel-plugin-github/0.1.0"
+	maxAPIBytes    = 8 << 20
+)
+
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+
+type ghClient struct {
+	baseURL string
+	http    *http.Client
+
+	mu     sync.Mutex
+	viewer string
+}
+
+func newGHClient() *ghClient {
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv(envAPIBase)), "/")
+	if base == "" {
+		base = defaultAPIBase
+	}
+	return &ghClient{
+		baseURL: base,
+		http:    &http.Client{Timeout: 20 * time.Second},
+	}
+}
+
+func splitRepo(repo string) (owner, name string, err error) {
+	repo = strings.TrimSpace(repo)
+	if !repoPattern.MatchString(repo) {
+		return "", "", fmt.Errorf("invalid repository %q (expected owner/repo)", repo)
+	}
+	owner, name, _ = strings.Cut(repo, "/")
+	if owner == "." || owner == ".." || name == "." || name == ".." {
+		return "", "", fmt.Errorf("invalid repository %q", repo)
+	}
+	return owner, name, nil
+}
+
+func (c *ghClient) do(ctx context.Context, method, path string, body any, out any) error {
+	token, err := sdk.ReadSecret("token")
+	if err != nil {
+		return err
+	}
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", userAgent)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("GitHub API %s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
+	if err != nil {
+		return fmt.Errorf("read GitHub API response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var apiErr struct {
+			Message string `json:"message"`
+		}
+		msg := strings.TrimSpace(string(respBody))
+		if json.Unmarshal(respBody, &apiErr) == nil && apiErr.Message != "" {
+			msg = apiErr.Message
+		}
+		if len(msg) > 200 {
+			msg = msg[:200] + "..."
+		}
+		return fmt.Errorf("GitHub API %s %s returned %d: %s", method, path, resp.StatusCode, msg)
+	}
+	if out == nil || len(bytes.TrimSpace(respBody)) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(respBody, out); err != nil {
+		return fmt.Errorf("decode GitHub API %s %s: %w", method, path, err)
+	}
+	return nil
+}
+
+type ghUser struct {
+	Login string `json:"login"`
+}
+
+type ghBranchRef struct {
+	Ref string `json:"ref"`
+	SHA string `json:"sha"`
+}
+
+type ghPull struct {
+	Number             int         `json:"number"`
+	Title              string      `json:"title"`
+	Body               string      `json:"body"`
+	State              string      `json:"state"`
+	Draft              bool        `json:"draft"`
+	HTMLURL            string      `json:"html_url"`
+	UpdatedAt          string      `json:"updated_at"`
+	MergedAt           *string     `json:"merged_at"`
+	Additions          int         `json:"additions"`
+	Deletions          int         `json:"deletions"`
+	ChangedFiles       int         `json:"changed_files"`
+	User               ghUser      `json:"user"`
+	Head               ghBranchRef `json:"head"`
+	Base               ghBranchRef `json:"base"`
+	RequestedReviewers []ghUser    `json:"requested_reviewers"`
+}
+
+type ghComment struct {
+	ID          int64  `json:"id"`
+	Body        string `json:"body"`
+	User        ghUser `json:"user"`
+	CreatedAt   string `json:"created_at"`
+	Path        string `json:"path"`
+	Line        *int   `json:"line"`
+	OriginalLn  *int   `json:"original_line"`
+	DiffHunk    string `json:"diff_hunk"`
+	InReplyToID *int64 `json:"in_reply_to_id"`
+}
+
+type ghReview struct {
+	ID    int64  `json:"id"`
+	User  ghUser `json:"user"`
+	State string `json:"state"`
+	Body  string `json:"body"`
+}
+
+type ghWorkflowRun struct {
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	DisplayTitle string `json:"display_title"`
+	HeadBranch   string `json:"head_branch"`
+	HeadSHA      string `json:"head_sha"`
+	Path         string `json:"path"`
+	Status       string `json:"status"`
+	Conclusion   string `json:"conclusion"`
+	RunAttempt   int    `json:"run_attempt"`
+	HTMLURL      string `json:"html_url"`
+	CreatedAt    string `json:"created_at"`
+	UpdatedAt    string `json:"updated_at"`
+	RunStartedAt string `json:"run_started_at"`
+	Actor        ghUser `json:"actor"`
+	PullRequests []struct {
+		Number int `json:"number"`
+	} `json:"pull_requests"`
+}
+
+type ghJobStep struct {
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Conclusion  string `json:"conclusion"`
+	StartedAt   string `json:"started_at"`
+	CompletedAt string `json:"completed_at"`
+}
+
+type ghJob struct {
+	ID          int64       `json:"id"`
+	Name        string      `json:"name"`
+	Status      string      `json:"status"`
+	Conclusion  string      `json:"conclusion"`
+	HTMLURL     string      `json:"html_url"`
+	StartedAt   string      `json:"started_at"`
+	CompletedAt string      `json:"completed_at"`
+	Steps       []ghJobStep `json:"steps"`
+}
+
+func (c *ghClient) ViewerLogin(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	cached := c.viewer
+	c.mu.Unlock()
+	if cached != "" {
+		return cached, nil
+	}
+	var user ghUser
+	if err := c.do(ctx, http.MethodGet, "/user", nil, &user); err != nil {
+		return "", err
+	}
+	if user.Login == "" {
+		return "", fmt.Errorf("GitHub API /user returned empty login")
+	}
+	c.mu.Lock()
+	c.viewer = user.Login
+	c.mu.Unlock()
+	return user.Login, nil
+}
+
+func (c *ghClient) ListPulls(ctx context.Context, owner, repo, state string) ([]ghPull, error) {
+	q := url.Values{}
+	q.Set("state", state)
+	q.Set("sort", "updated")
+	q.Set("direction", "desc")
+	q.Set("per_page", "50")
+	var out []ghPull
+	path := fmt.Sprintf("/repos/%s/%s/pulls?%s", owner, repo, q.Encode())
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *ghClient) GetPull(ctx context.Context, owner, repo string, number int) (*ghPull, error) {
+	var out ghPull
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, repo, number)
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *ghClient) ListIssueComments(ctx context.Context, owner, repo string, number int) ([]ghComment, error) {
+	var out []ghComment
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d/comments?per_page=100", owner, repo, number)
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *ghClient) ListPullComments(ctx context.Context, owner, repo string, number int) ([]ghComment, error) {
+	var out []ghComment
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/comments?per_page=100", owner, repo, number)
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *ghClient) ListPullReviews(ctx context.Context, owner, repo string, number int) ([]ghReview, error) {
+	var out []ghReview
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews?per_page=50", owner, repo, number)
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListReviewThreadStates queries GraphQL for isResolved state keyed by each
+// thread's root comment databaseId. Failure degrades gracefully to an empty map
+// so REST-only setups still render review threads.
+func (c *ghClient) ListReviewThreadStates(ctx context.Context, owner, repo string, number int) map[int64]bool {
+	out := make(map[int64]bool)
+	query := `query($owner:String!, $repo:String!, $number:Int!) {
+		repository(owner:$owner, name:$repo) {
+			pullRequest(number:$number) {
+				reviewThreads(first:100) {
+					nodes {
+						isResolved
+						comments(first:1) {
+							nodes { databaseId }
+						}
+					}
+				}
+			}
+		}
+	}`
+	payload := map[string]any{
+		"query": query,
+		"variables": map[string]any{
+			"owner":  owner,
+			"repo":   repo,
+			"number": number,
+		},
+	}
+	var res struct {
+		Data struct {
+			Repository struct {
+				PullRequest struct {
+					ReviewThreads struct {
+						Nodes []struct {
+							IsResolved bool `json:"isResolved"`
+							Comments   struct {
+								Nodes []struct {
+									DatabaseID int64 `json:"databaseId"`
+								} `json:"nodes"`
+							} `json:"comments"`
+						} `json:"nodes"`
+					} `json:"reviewThreads"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/graphql", payload, &res); err != nil {
+		return out
+	}
+	for _, node := range res.Data.Repository.PullRequest.ReviewThreads.Nodes {
+		if len(node.Comments.Nodes) == 0 {
+			continue
+		}
+		id := node.Comments.Nodes[0].DatabaseID
+		if id > 0 {
+			out[id] = node.IsResolved
+		}
+	}
+	return out
+}
+
+func (c *ghClient) ListWorkflowRuns(ctx context.Context, owner, repo, branch string, perPage int) ([]ghWorkflowRun, error) {
+	if perPage <= 0 {
+		perPage = 30
+	}
+	q := url.Values{}
+	q.Set("per_page", fmt.Sprintf("%d", perPage))
+	if branch != "" {
+		q.Set("branch", branch)
+	}
+	var res struct {
+		WorkflowRuns []ghWorkflowRun `json:"workflow_runs"`
+	}
+	path := fmt.Sprintf("/repos/%s/%s/actions/runs?%s", owner, repo, q.Encode())
+	if err := c.do(ctx, http.MethodGet, path, nil, &res); err != nil {
+		return nil, err
+	}
+	return res.WorkflowRuns, nil
+}
+
+func (c *ghClient) GetWorkflowRun(ctx context.Context, owner, repo string, runID int64) (*ghWorkflowRun, error) {
+	var out ghWorkflowRun
+	path := fmt.Sprintf("/repos/%s/%s/actions/runs/%d", owner, repo, runID)
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *ghClient) ListRunJobs(ctx context.Context, owner, repo string, runID int64) ([]ghJob, error) {
+	var res struct {
+		Jobs []ghJob `json:"jobs"`
+	}
+	path := fmt.Sprintf("/repos/%s/%s/actions/runs/%d/jobs?per_page=100", owner, repo, runID)
+	if err := c.do(ctx, http.MethodGet, path, nil, &res); err != nil {
+		return nil, err
+	}
+	return res.Jobs, nil
+}
+
+type workflowJobDef struct {
+	key   string
+	name  string
+	needs []string
+}
+
+type stringOrList []string
+
+func (s *stringOrList) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.ScalarNode:
+		var single string
+		if err := value.Decode(&single); err != nil {
+			return err
+		}
+		if single != "" {
+			*s = []string{single}
+		}
+		return nil
+	case yaml.SequenceNode:
+		var list []string
+		if err := value.Decode(&list); err != nil {
+			return err
+		}
+		*s = list
+		return nil
+	default:
+		return nil
+	}
+}
+
+func (c *ghClient) GetWorkflowNeeds(ctx context.Context, owner, repo, wfPath, ref string) []workflowJobDef {
+	wfPath = strings.TrimPrefix(strings.TrimSpace(wfPath), "/")
+	if wfPath == "" || strings.Contains(wfPath, "..") {
+		return nil
+	}
+	q := url.Values{}
+	if ref != "" {
+		q.Set("ref", ref)
+	}
+	path := fmt.Sprintf("/repos/%s/%s/contents/%s", owner, repo, wfPath)
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var contentResp struct {
+		Encoding string `json:"encoding"`
+		Content  string `json:"content"`
+	}
+	if err := c.do(ctx, http.MethodGet, path, nil, &contentResp); err != nil {
+		return nil
+	}
+	var rawYAML []byte
+	if strings.EqualFold(contentResp.Encoding, "base64") {
+		cleaned := strings.ReplaceAll(contentResp.Content, "\n", "")
+		decoded, err := base64.StdEncoding.DecodeString(cleaned)
+		if err != nil {
+			return nil
+		}
+		rawYAML = decoded
+	} else {
+		rawYAML = []byte(contentResp.Content)
+	}
+	var doc struct {
+		Jobs map[string]struct {
+			Name  string       `yaml:"name"`
+			Needs stringOrList `yaml:"needs"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(rawYAML, &doc); err != nil {
+		return nil
+	}
+	defs := make([]workflowJobDef, 0, len(doc.Jobs))
+	for k, v := range doc.Jobs {
+		defs = append(defs, workflowJobDef{
+			key:   k,
+			name:  v.Name,
+			needs: []string(v.Needs),
+		})
+	}
+	return defs
+}
+
+func (c *ghClient) CreateReview(ctx context.Context, owner, repo string, number int, event, body string) error {
+	payload := map[string]any{"event": event}
+	if body != "" {
+		payload["body"] = body
+	}
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews", owner, repo, number)
+	return c.do(ctx, http.MethodPost, path, payload, nil)
+}
+
+func (c *ghClient) CreateIssueComment(ctx context.Context, owner, repo string, number int, body string) error {
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d/comments", owner, repo, number)
+	return c.do(ctx, http.MethodPost, path, map[string]any{"body": body}, nil)
+}
+
+func (c *ghClient) ReplyPullComment(ctx context.Context, owner, repo string, number int, commentID int64, body string) error {
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/comments/%d/replies", owner, repo, number, commentID)
+	return c.do(ctx, http.MethodPost, path, map[string]any{"body": body}, nil)
+}
+
+func (c *ghClient) RerunWorkflow(ctx context.Context, owner, repo string, runID int64, failedOnly bool) error {
+	endpoint := "rerun"
+	if failedOnly {
+		endpoint = "rerun-failed-jobs"
+	}
+	path := fmt.Sprintf("/repos/%s/%s/actions/runs/%d/%s", owner, repo, runID, endpoint)
+	return c.do(ctx, http.MethodPost, path, map[string]any{}, nil)
+}
+
+func (c *ghClient) MergePull(ctx context.Context, owner, repo string, number int, method, commitTitle string) error {
+	payload := map[string]any{}
+	if method != "" {
+		payload["merge_method"] = method
+	}
+	if commitTitle != "" {
+		payload["commit_title"] = commitTitle
+	}
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/merge", owner, repo, number)
+	return c.do(ctx, http.MethodPut, path, payload, nil)
+}

@@ -1,0 +1,756 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"aacpanel/internal/plugin"
+	"aacpanel/plugins/sdk"
+)
+
+type recordedCall struct {
+	Method string
+	Path   string
+	Body   string
+}
+
+type fakeGitHub struct {
+	server *httptest.Server
+	mu     sync.Mutex
+	calls  []recordedCall
+	authOK bool
+}
+
+func newFakeGitHub(t *testing.T) *fakeGitHub {
+	t.Helper()
+	fg := &fakeGitHub{authOK: true}
+	workflowYAML := `name: CI
+jobs:
+  checkout:
+    name: checkout
+  unit:
+    name: unit
+    needs: checkout
+  test-auth:
+    name: test-auth
+    needs: checkout
+  deploy:
+    name: deploy
+    needs: [unit, test-auth]
+`
+	wfEncoded := base64.StdEncoding.EncodeToString([]byte(workflowYAML))
+
+	fg.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			fg.mu.Lock()
+			fg.authOK = false
+			fg.mu.Unlock()
+			http.Error(w, `{"message":"bad credentials"}`, http.StatusUnauthorized)
+			return
+		}
+		if r.Method == http.MethodPost || r.Method == http.MethodPut {
+			body, _ := io.ReadAll(r.Body)
+			if r.URL.Path != "/graphql" {
+				fg.mu.Lock()
+				fg.calls = append(fg.calls, recordedCall{
+					Method: r.Method,
+					Path:   r.URL.Path,
+					Body:   string(body),
+				})
+				fg.mu.Unlock()
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": "dev"})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/pulls":
+			state := r.URL.Query().Get("state")
+			if state == "closed" {
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{
+						"number":     410,
+						"title":      "LMS-1200: add audit index",
+						"state":      "closed",
+						"html_url":   "https://github.com/acme/backend/pull/410",
+						"updated_at": "2026-12-19T08:00:00Z",
+						"merged_at":  "2026-12-19T08:00:00Z",
+						"user":       map[string]any{"login": "dev"},
+						"head":       map[string]any{"ref": "feat/LMS-1200-audit", "sha": "1111111aaaa"},
+						"base":       map[string]any{"ref": "main", "sha": "0000000bbbb"},
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"number":              418,
+					"title":               "LMS-1234: OAuth PKCE refresh family",
+					"body":                "Validates PKCE verifier against monotonic clock.",
+					"state":               "open",
+					"html_url":            "https://github.com/acme/backend/pull/418",
+					"updated_at":          "2026-12-19T10:15:00Z",
+					"additions":           120,
+					"deletions":           34,
+					"changed_files":       5,
+					"user":                map[string]any{"login": "dev"},
+					"head":                map[string]any{"ref": "feat/LMS-1234-pkce", "sha": "8f3c21a9999"},
+					"base":                map[string]any{"ref": "main", "sha": "c02d78b1111"},
+					"requested_reviewers": []map[string]any{{"login": "reviewer"}},
+				},
+				{
+					"number":              423,
+					"title":               "SER-979: webhook retry backoff",
+					"body":                "Adds tenant-scoped backoff.",
+					"state":               "open",
+					"html_url":            "https://github.com/acme/backend/pull/423",
+					"updated_at":          "2026-12-19T10:20:00Z",
+					"user":                map[string]any{"login": "teammate"},
+					"head":                map[string]any{"ref": "feat/webhook-backoff", "sha": "3a91e042222"},
+					"base":                map[string]any{"ref": "main", "sha": "c02d78b1111"},
+					"requested_reviewers": []map[string]any{{"login": "dev"}},
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/pulls/418":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":              418,
+				"title":               "LMS-1234: OAuth PKCE refresh family",
+				"body":                "Validates PKCE verifier against monotonic clock.",
+				"state":               "open",
+				"html_url":            "https://github.com/acme/backend/pull/418",
+				"updated_at":          "2026-12-19T10:15:00Z",
+				"additions":           120,
+				"deletions":           34,
+				"changed_files":       5,
+				"user":                map[string]any{"login": "dev"},
+				"head":                map[string]any{"ref": "feat/LMS-1234-pkce", "sha": "8f3c21a9999"},
+				"base":                map[string]any{"ref": "main", "sha": "c02d78b1111"},
+				"requested_reviewers": []map[string]any{{"login": "reviewer"}},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/issues/418/comments":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id":         900,
+					"body":       "Ready for second look after CI rerun.",
+					"user":       map[string]any{"login": "dev"},
+					"created_at": "2026-12-19T10:05:00Z",
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/pulls/418/comments":
+			root1 := int64(501)
+			line118 := 118
+			line42 := 42
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id":         501,
+					"body":       "Use monotonic delta in test too.",
+					"user":       map[string]any{"login": "reviewer"},
+					"created_at": "2026-12-19T09:50:00Z",
+					"path":       "internal/auth/pkce.go",
+					"line":       line118,
+					"diff_hunk":  "@@ -116,3 +116,4 @@ func Exchange()\n delta := clock.Since(t)\n-if skew < 1 { return nil }\n+if reused && delta > grace { return err }",
+				},
+				{
+					"id":             502,
+					"in_reply_to_id": root1,
+					"body":           "Pinned test clock to monotonic delta.",
+					"user":           map[string]any{"login": "dev"},
+					"created_at":     "2026-12-19T10:00:00Z",
+					"path":           "internal/auth/pkce.go",
+					"line":           line118,
+				},
+				{
+					"id":         503,
+					"body":       "Use constant-time digest compare.",
+					"user":       map[string]any{"login": "reviewer"},
+					"created_at": "2026-12-19T09:10:00Z",
+					"path":       "internal/auth/refresh.go",
+					"line":       line42,
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/pulls/418/reviews":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": 1, "user": map[string]any{"login": "reviewer"}, "state": "CHANGES_REQUESTED"},
+			})
+
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"pullRequest": map[string]any{
+							"reviewThreads": map[string]any{
+								"nodes": []map[string]any{
+									{"isResolved": false, "comments": map[string]any{"nodes": []map[string]any{{"databaseId": 501}}}},
+									{"isResolved": true, "comments": map[string]any{"nodes": []map[string]any{{"databaseId": 503}}}},
+								},
+							},
+						},
+					},
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/actions/runs":
+			branch := r.URL.Query().Get("branch")
+			runs := []map[string]any{
+				{
+					"id":             9821,
+					"name":           "CI",
+					"display_title":  "LMS-1234: OAuth PKCE refresh family",
+					"head_branch":    "feat/LMS-1234-pkce",
+					"head_sha":       "8f3c21a9999",
+					"path":           ".github/workflows/ci.yml",
+					"status":         "completed",
+					"conclusion":     "failure",
+					"run_attempt":    1,
+					"html_url":       "https://github.com/acme/backend/actions/runs/9821",
+					"updated_at":     "2026-12-19T10:12:00Z",
+					"run_started_at": "2026-12-19T10:08:00Z",
+					"actor":          map[string]any{"login": "dev"},
+					"pull_requests":  []map[string]any{{"number": 418}},
+				},
+				{
+					"id":            9820,
+					"name":          "CI",
+					"display_title": "Main build",
+					"head_branch":   "main",
+					"head_sha":      "c02d78b1111",
+					"path":          ".github/workflows/ci.yml",
+					"status":        "completed",
+					"conclusion":    "success",
+					"run_attempt":   1,
+					"html_url":      "https://github.com/acme/backend/actions/runs/9820",
+					"updated_at":    "2026-12-19T09:00:00Z",
+					"actor":         map[string]any{"login": "other"},
+				},
+			}
+			if branch != "" {
+				var filtered []map[string]any
+				for _, run := range runs {
+					if run["head_branch"] == branch {
+						filtered = append(filtered, run)
+					}
+				}
+				runs = filtered
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": runs})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/actions/runs/9821":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":             9821,
+				"name":           "CI",
+				"display_title":  "LMS-1234: OAuth PKCE refresh family",
+				"head_branch":    "feat/LMS-1234-pkce",
+				"head_sha":       "8f3c21a9999",
+				"path":           ".github/workflows/ci.yml",
+				"status":         "completed",
+				"conclusion":     "failure",
+				"run_attempt":    1,
+				"html_url":       "https://github.com/acme/backend/actions/runs/9821",
+				"run_started_at": "2026-12-19T10:08:00Z",
+				"actor":          map[string]any{"login": "dev"},
+				"pull_requests":  []map[string]any{{"number": 418}},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/actions/runs/9821/jobs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jobs": []map[string]any{
+					{
+						"id":           101,
+						"name":         "checkout",
+						"status":       "completed",
+						"conclusion":   "success",
+						"html_url":     "https://github.com/acme/backend/actions/runs/9821/job/101",
+						"started_at":   "2026-12-19T10:08:00Z",
+						"completed_at": "2026-12-19T10:08:12Z",
+						"steps": []map[string]any{
+							{"name": "Checkout", "status": "completed", "conclusion": "success", "started_at": "2026-12-19T10:08:00Z", "completed_at": "2026-12-19T10:08:12Z"},
+						},
+					},
+					{
+						"id":           102,
+						"name":         "unit",
+						"status":       "completed",
+						"conclusion":   "success",
+						"html_url":     "https://github.com/acme/backend/actions/runs/9821/job/102",
+						"started_at":   "2026-12-19T10:08:12Z",
+						"completed_at": "2026-12-19T10:09:16Z",
+						"steps": []map[string]any{
+							{"name": "go test", "status": "completed", "conclusion": "success", "started_at": "2026-12-19T10:08:12Z", "completed_at": "2026-12-19T10:09:16Z"},
+						},
+					},
+					{
+						"id":           103,
+						"name":         "test-auth",
+						"status":       "completed",
+						"conclusion":   "failure",
+						"html_url":     "https://github.com/acme/backend/actions/runs/9821/job/103",
+						"started_at":   "2026-12-19T10:08:12Z",
+						"completed_at": "2026-12-19T10:10:26Z",
+						"steps": []map[string]any{
+							{"name": "go test auth", "status": "completed", "conclusion": "failure", "started_at": "2026-12-19T10:08:12Z", "completed_at": "2026-12-19T10:10:26Z"},
+						},
+					},
+					{
+						"id":           104,
+						"name":         "deploy",
+						"status":       "completed",
+						"conclusion":   "skipped",
+						"html_url":     "https://github.com/acme/backend/actions/runs/9821/job/104",
+						"started_at":   "2026-12-19T10:10:26Z",
+						"completed_at": "2026-12-19T10:10:26Z",
+						"steps":        []map[string]any{},
+					},
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/contents/.github/workflows/ci.yml":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"encoding": "base64",
+				"content":  wfEncoded,
+			})
+
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/reviews"),
+			r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues/418/comments"),
+			r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments/501/replies"),
+			r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/rerun"),
+			r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/rerun-failed-jobs"):
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+
+		case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/backend/pulls/418/merge":
+			_ = json.NewEncoder(w).Encode(map[string]any{"merged": true})
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(fg.server.Close)
+	return fg
+}
+
+func buildReproducible(t *testing.T, out string) string {
+	t.Helper()
+	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", out, ".")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build plugin server: %v: %s", err, string(combined))
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func copyPluginDir(t *testing.T, binPath string) string {
+	t.Helper()
+	dst := t.TempDir()
+	for _, rel := range []string{"aacpanel-plugin.json", "icon.svg", "icons/pr.svg", "icons/ci.svg"} {
+		data, err := os.ReadFile(rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(dst, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binData, err := os.ReadFile(binPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDst := filepath.Join(dst, "bin", "server")
+	if err := os.MkdirAll(filepath.Dir(binDst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binDst, binData, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
+func TestGitHubPluginReproducibleBuild(t *testing.T) {
+	tmp := t.TempDir()
+	bin1 := filepath.Join(tmp, "server1")
+	bin2 := filepath.Join(tmp, "server2")
+	sum1 := buildReproducible(t, bin1)
+	sum2 := buildReproducible(t, bin2)
+	if sum1 != sum2 {
+		t.Fatalf("reproducible build mismatch: %s != %s", sum1, sum2)
+	}
+	dir1 := copyPluginDir(t, bin1)
+	dir2 := copyPluginDir(t, bin2)
+	hash1, err := plugin.HashDir(dir1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash2, err := plugin.HashDir(dir2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hash1 != hash2 {
+		t.Fatalf("directory hash mismatch: %s != %s", hash1, hash2)
+	}
+}
+
+func TestGitHubPluginEndToEnd(t *testing.T) {
+	fg := newFakeGitHub(t)
+	bin := filepath.Join(t.TempDir(), "server")
+	buildReproducible(t, bin)
+	pluginDir := copyPluginDir(t, bin)
+
+	manifest, err := plugin.LoadManifest(pluginDir)
+	if err != nil {
+		t.Fatalf("LoadManifest: %v", err)
+	}
+
+	secretsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretsDir, "token"), []byte("test-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctxFile := filepath.Join(t.TempDir(), "context.json")
+	ctxPayload := `{
+		"contour": "acme",
+		"instance": "github_acme",
+		"settings": { "repos": [] },
+		"projects": [
+			{
+				"name": "backend",
+				"path": "/srv/proj/backend",
+				"remotes": [{ "name": "origin", "url": "git@github.com:acme/backend.git" }],
+				"branches": ["feat/LMS-1234-pkce"]
+			}
+		]
+	}`
+	if err := os.WriteFile(ctxFile, []byte(ctxPayload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	c, err := plugin.Start(ctx, plugin.ClientOptions{
+		Dir:            pluginDir,
+		Command:        manifest.Server.Command,
+		RequestTimeout: 5 * time.Second,
+		ExtraEnv: []string{
+			envAPIBase + "=" + fg.server.URL,
+			sdk.EnvSecretsDir + "=" + secretsDir,
+			sdk.EnvContextFile + "=" + ctxFile,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer c.Close()
+
+	if _, err := c.Initialize(ctx); err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+	tools, err := c.ListTools(ctx)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if err := plugin.ReconcileTools(manifest, tools); err != nil {
+		t.Fatalf("ReconcileTools: %v", err)
+	}
+
+	// view_chip
+	chipRes, err := c.CallTool(ctx, "view_chip", nil)
+	if err != nil || chipRes.IsError {
+		t.Fatalf("view_chip: res=%+v err=%v", chipRes, err)
+	}
+	if err := plugin.ValidateView(plugin.KindChip, chipRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateView chip: %v", err)
+	}
+	var chip struct {
+		Tone     string `json:"tone"`
+		Segments []struct {
+			Icon  string `json:"icon"`
+			Value string `json:"value"`
+			Tone  string `json:"tone"`
+			View  string `json:"view"`
+		} `json:"segments"`
+	}
+	if err := json.Unmarshal(chipRes.StructuredContent, &chip); err != nil {
+		t.Fatal(err)
+	}
+	if len(chip.Segments) != 2 || chip.Segments[0].Value != "2" || chip.Segments[1].Value != "1" || chip.Segments[1].Tone != "bad" {
+		t.Fatalf("unexpected chip: %+v", chip)
+	}
+
+	// view_prs
+	prsRes, err := c.CallTool(ctx, "view_prs", nil)
+	if err != nil || prsRes.IsError {
+		t.Fatalf("view_prs: res=%+v err=%v", prsRes, err)
+	}
+	if err := plugin.ValidateView(plugin.KindList, prsRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateView prs: %v", err)
+	}
+	var prs struct {
+		Items []struct {
+			ID        string `json:"id"`
+			Group     string `json:"group"`
+			Relations struct {
+				Branch      string `json:"branch"`
+				Repo        string `json:"repo"`
+				ExternalKey string `json:"externalKey"`
+			} `json:"relations"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(prsRes.StructuredContent, &prs); err != nil {
+		t.Fatal(err)
+	}
+	if len(prs.Items) != 2 {
+		t.Fatalf("got %d PRs, want 2", len(prs.Items))
+	}
+	foundPR418 := false
+	for _, it := range prs.Items {
+		if it.ID == "acme/backend#418" {
+			foundPR418 = true
+			if it.Relations.ExternalKey != "LMS-1234" || it.Relations.Branch != "feat/LMS-1234-pkce" || it.Relations.Repo != "acme/backend" {
+				t.Errorf("unexpected PR 418 relations: %+v", it.Relations)
+			}
+		}
+	}
+	if !foundPR418 {
+		t.Fatalf("PR 418 missing: %+v", prs.Items)
+	}
+
+	// view_runs (filtered by branch and unfiltered)
+	runsRes, err := c.CallTool(ctx, "view_runs", nil)
+	if err != nil || runsRes.IsError {
+		t.Fatalf("view_runs: res=%+v err=%v", runsRes, err)
+	}
+	if err := plugin.ValidateView(plugin.KindList, runsRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateView runs: %v", err)
+	}
+	branchRunsRes, err := c.CallTool(ctx, "view_runs", map[string]any{"repo": "acme/backend", "branch": "feat/LMS-1234-pkce"})
+	if err != nil || branchRunsRes.IsError {
+		t.Fatalf("view_runs branch filter: res=%+v err=%v", branchRunsRes, err)
+	}
+	if err := plugin.ValidateView(plugin.KindList, branchRunsRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateView branch runs: %v", err)
+	}
+
+	// view_pr
+	prRes, err := c.CallTool(ctx, "view_pr", map[string]any{"repo": "acme/backend", "number": 418})
+	if err != nil || prRes.IsError {
+		t.Fatalf("view_pr: res=%+v err=%v", prRes, err)
+	}
+	if err := plugin.ValidateView(plugin.KindCard, prRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateView pr card: %v", err)
+	}
+	var card struct {
+		Links []struct {
+			Title string `json:"title"`
+			View  string `json:"view"`
+		} `json:"links"`
+		Threads []struct {
+			ID       string `json:"id"`
+			File     string `json:"file"`
+			Line     int    `json:"line"`
+			Resolved *bool  `json:"resolved"`
+			Snippet  []any  `json:"snippet"`
+			Replies  []any  `json:"replies"`
+		} `json:"threads"`
+	}
+	if err := json.Unmarshal(prRes.StructuredContent, &card); err != nil {
+		t.Fatal(err)
+	}
+	if len(card.Threads) != 3 {
+		t.Fatalf("got %d threads (want 2 code + 1 general): %+v", len(card.Threads), card.Threads)
+	}
+	if card.Threads[0].File != "internal/auth/pkce.go" || card.Threads[0].Line != 118 || len(card.Threads[0].Snippet) != 3 || len(card.Threads[0].Replies) != 1 {
+		t.Errorf("unexpected code thread 0: %+v", card.Threads[0])
+	}
+	if card.Threads[0].Resolved == nil || *card.Threads[0].Resolved {
+		t.Errorf("expected thread 0 unresolved, got %+v", card.Threads[0].Resolved)
+	}
+	if card.Threads[1].Resolved == nil || !*card.Threads[1].Resolved {
+		t.Errorf("expected thread 1 resolved, got %+v", card.Threads[1].Resolved)
+	}
+
+	// view_run
+	runRes, err := c.CallTool(ctx, "view_run", map[string]any{"repo": "acme/backend", "run_id": 9821})
+	if err != nil || runRes.IsError {
+		t.Fatalf("view_run: res=%+v err=%v", runRes, err)
+	}
+	if err := plugin.ValidateView(plugin.KindPipeline, runRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateView run pipeline: %v", err)
+	}
+	var pipe struct {
+		Status   string `json:"status"`
+		Duration string `json:"duration"`
+		Jobs     []struct {
+			ID    string   `json:"id"`
+			Name  string   `json:"name"`
+			Needs []string `json:"needs"`
+			Steps []any    `json:"steps"`
+		} `json:"jobs"`
+	}
+	if err := json.Unmarshal(runRes.StructuredContent, &pipe); err != nil {
+		t.Fatal(err)
+	}
+	if pipe.Status != "bad" || len(pipe.Jobs) != 4 {
+		t.Fatalf("unexpected pipeline: %+v", pipe)
+	}
+	var deployNeeds []string
+	for _, j := range pipe.Jobs {
+		if j.Name == "deploy" {
+			deployNeeds = j.Needs
+		}
+	}
+	if !slices.Equal(deployNeeds, []string{"102", "103"}) {
+		t.Fatalf("deploy needs = %v, want [102 103]", deployNeeds)
+	}
+
+	// poll_events twice to assert stable event keys
+	ev1Res, err := c.CallTool(ctx, "poll_events", nil)
+	if err != nil || ev1Res.IsError {
+		t.Fatalf("poll_events 1: res=%+v err=%v", ev1Res, err)
+	}
+	if err := plugin.ValidateEvents(ev1Res.StructuredContent); err != nil {
+		t.Fatalf("ValidateEvents: %v", err)
+	}
+	ev2Res, err := c.CallTool(ctx, "poll_events", nil)
+	if err != nil || ev2Res.IsError {
+		t.Fatalf("poll_events 2: res=%+v err=%v", ev2Res, err)
+	}
+	decodeEvents := func(raw json.RawMessage) map[string]string {
+		var body struct {
+			Events []struct {
+				Event string `json:"event"`
+				Key   string `json:"key"`
+			} `json:"events"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		out := make(map[string]string, len(body.Events))
+		for _, e := range body.Events {
+			out[e.Event] = e.Key
+		}
+		return out
+	}
+	keys1 := decodeEvents(ev1Res.StructuredContent)
+	keys2 := decodeEvents(ev2Res.StructuredContent)
+	for _, evName := range []string{"ci_failed", "review_requested", "pr_merged"} {
+		if keys1[evName] == "" {
+			t.Fatalf("missing event %q in %v", evName, keys1)
+		}
+		if keys1[evName] != keys2[evName] {
+			t.Fatalf("event %q key changed between polls: %q != %q", evName, keys1[evName], keys2[evName])
+		}
+	}
+
+	// ui://github/insights
+	page, err := c.ReadResource(ctx, "ui://github/insights")
+	if err != nil {
+		t.Fatalf("ReadResource insights: %v", err)
+	}
+	if len(page.Contents) != 1 || !strings.Contains(page.Contents[0].Text, "postMessage") {
+		t.Fatalf("unexpected insights page: %+v", page)
+	}
+	html := page.Contents[0].Text
+	if strings.Contains(html, "<script src=") || strings.Contains(html, "innerHTML") {
+		t.Fatal("insights page must not load external scripts or use innerHTML")
+	}
+
+	// Mutating actions
+	actionCalls := []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"review_pr", map[string]any{"repo": "acme/backend", "number": 418, "event": "APPROVE"}, "POST /repos/acme/backend/pulls/418/reviews"},
+		{"comment_pr", map[string]any{"repo": "acme/backend", "number": 418, "body": "Looks good"}, "POST /repos/acme/backend/issues/418/comments"},
+		{"reply_thread", map[string]any{"repo": "acme/backend", "number": 418, "comment_id": 501, "body": "Fixed"}, "POST /repos/acme/backend/pulls/418/comments/501/replies"},
+		{"rerun_ci", map[string]any{"repo": "acme/backend", "run_id": 9821, "failed_only": true}, "POST /repos/acme/backend/actions/runs/9821/rerun-failed-jobs"},
+		{"rerun_ci", map[string]any{"repo": "acme/backend", "run_id": 9821, "failed_only": false}, "POST /repos/acme/backend/actions/runs/9821/rerun"},
+		{"merge_pr", map[string]any{"repo": "acme/backend", "number": 418, "method": "squash"}, "PUT /repos/acme/backend/pulls/418/merge"},
+	}
+	for _, ac := range actionCalls {
+		res, err := c.CallTool(ctx, ac.tool, ac.args)
+		if err != nil || res.IsError {
+			t.Fatalf("action %s failed: res=%+v err=%v", ac.tool, res, err)
+		}
+	}
+
+	fg.mu.Lock()
+	defer fg.mu.Unlock()
+	if !fg.authOK {
+		t.Fatal("fake GitHub received request without valid Bearer token")
+	}
+	gotPaths := make([]string, len(fg.calls))
+	for i, call := range fg.calls {
+		gotPaths[i] = call.Method + " " + call.Path
+	}
+	for _, ac := range actionCalls {
+		if !slices.Contains(gotPaths, ac.want) {
+			t.Errorf("missing HTTP call %q in %v", ac.want, gotPaths)
+		}
+	}
+}
+
+func TestGitHubPluginMissingSecret(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "server")
+	buildReproducible(t, bin)
+	pluginDir := copyPluginDir(t, bin)
+
+	ctxFile := filepath.Join(t.TempDir(), "context.json")
+	if err := os.WriteFile(ctxFile, []byte(`{"settings":{"repos":["acme/backend"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	c, err := plugin.Start(ctx, plugin.ClientOptions{
+		Dir:            pluginDir,
+		Command:        []string{"bin/server"},
+		RequestTimeout: 5 * time.Second,
+		ExtraEnv: []string{
+			sdk.EnvContextFile + "=" + ctxFile,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer c.Close()
+
+	if _, err := c.Initialize(ctx); err != nil {
+		t.Fatalf("Initialize must succeed without token: %v", err)
+	}
+	if _, err := c.ListTools(ctx); err != nil {
+		t.Fatalf("ListTools must succeed without token: %v", err)
+	}
+	if _, err := c.ReadResource(ctx, "ui://github/insights"); err != nil {
+		t.Fatalf("ReadResource must succeed without token: %v", err)
+	}
+	res, err := c.CallTool(ctx, "view_chip", nil)
+	if err != nil {
+		t.Fatalf("CallTool view_chip RPC err: %v", err)
+	}
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "token") {
+		t.Fatalf("expected missing token tool error, got %+v", res)
+	}
+}

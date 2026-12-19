@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Insights</title>
+<style>
+  :root {
+    color-scheme: dark light;
+    --bg: #111318;
+    --card: #1a1d24;
+    --border: #2c313d;
+    --fg: #eef1f6;
+    --muted: #98a2b3;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --bad: #f85149;
+    --idle: #7d8590;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f8fa;
+      --card: #ffffff;
+      --border: #d0d7de;
+      --fg: #1f2328;
+      --muted: #59636e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  h1 {
+    font-size: 18px;
+    margin: 0;
+  }
+  button {
+    font: inherit;
+    color: var(--fg);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.6; cursor: default; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  @media (min-width: 720px) {
+    .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  .stat {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .stat .label { color: var(--muted); font-size: 12px; }
+  .stat .val { font-size: 24px; font-weight: 600; margin-top: 4px; }
+  .tone-ok { color: var(--ok); }
+  .tone-warn { color: var(--warn); }
+  .tone-bad { color: var(--bad); }
+  .tone-idle { color: var(--idle); }
+  .section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 14px;
+  }
+  .section h2 {
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin: 0 0 8px;
+  }
+  .row {
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+  }
+  .row:first-of-type { border-top: 0; padding-top: 0; }
+  .row-title { font-weight: 500; }
+  .row-sub { color: var(--muted); font-size: 12px; }
+  .error {
+    background: rgba(248, 81, 73, 0.14);
+    border: 1px solid var(--bad);
+    color: var(--bad);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+  }
+  .empty { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>GitHub Insights</h1>
+    <button id="refresh" type="button">Refresh</button>
+  </header>
+  <div id="status" class="error" hidden></div>
+  <section class="grid" id="stats"></section>
+  <section class="section">
+    <h2>Pull requests needing attention</h2>
+    <div id="pr-list" class="empty">Loading...</div>
+  </section>
+  <section class="section">
+    <h2>Recent CI/CD failures</h2>
+    <div id="run-list" class="empty">Loading...</div>
+  </section>
+<script>
+(function () {
+  "use strict";
+
+  var nextId = 1;
+  var pending = new Map();
+  var initialized = false;
+
+  function rpc(method, params) {
+    return new Promise(function (resolve, reject) {
+      var id = nextId++;
+      pending.set(id, { resolve: resolve, reject: reject });
+      window.parent.postMessage({
+        jsonrpc: "2.0",
+        id: id,
+        method: method,
+        params: params || {}
+      }, "*");
+    });
+  }
+
+  function notify(method, params) {
+    window.parent.postMessage({
+      jsonrpc: "2.0",
+      method: method,
+      params: params || {}
+    }, "*");
+  }
+
+  window.addEventListener("message", function (ev) {
+    var msg = ev.data;
+    if (!msg || msg.jsonrpc !== "2.0" || typeof msg.id === "undefined") return;
+    var entry = pending.get(msg.id);
+    if (!entry) return;
+    pending.delete(msg.id);
+    if (msg.error) {
+      entry.reject(new Error(msg.error.message || "RPC error"));
+    } else {
+      entry.resolve(msg.result);
+    }
+  });
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (typeof text === "string") node.textContent = text;
+    return node;
+  }
+
+  function ensureInit() {
+    if (initialized) return Promise.resolve();
+    return rpc("ui/initialize", {
+      appInfo: { name: "github-insights", version: "0.1.0" },
+      protocolVersion: "2026-01-26"
+    }).then(function () {
+      initialized = true;
+      notify("ui/notifications/initialized", {});
+    });
+  }
+
+  function callView(name) {
+    return rpc("tools/call", { name: name, arguments: {} }).then(function (res) {
+      if (res && res.isError) {
+        var msg = (res.content && res.content[0] && res.content[0].text) || (name + " failed");
+        throw new Error(msg);
+      }
+      return (res && res.structuredContent) || {};
+    });
+  }
+
+  function hasTone(item, tone) {
+    var badges = item.badges || [];
+    for (var i = 0; i < badges.length; i++) {
+      if (badges[i].tone === tone) return true;
+    }
+    return false;
+  }
+
+  function renderStats(prs, runs) {
+    var mine = 0;
+    var review = 0;
+    for (var i = 0; i < prs.length; i++) {
+      if (prs[i].group === "Review requested") review++;
+      else mine++;
+    }
+    var failed = 0;
+    for (var j = 0; j < runs.length; j++) {
+      if (hasTone(runs[j], "bad")) failed++;
+    }
+    var stats = document.getElementById("stats");
+    clear(stats);
+    var cards = [
+      { label: "My PRs", val: String(mine), tone: mine > 0 ? "ok" : "idle" },
+      { label: "Review requested", val: String(review), tone: review > 0 ? "warn" : "idle" },
+      { label: "My CI runs", val: String(runs.length), tone: runs.length > 0 ? "ok" : "idle" },
+      { label: "Failed CI", val: String(failed), tone: failed > 0 ? "bad" : "ok" }
+    ];
+    for (var k = 0; k < cards.length; k++) {
+      var box = el("div", "stat");
+      box.appendChild(el("div", "label", cards[k].label));
+      box.appendChild(el("div", "val tone-" + cards[k].tone, cards[k].val));
+      stats.appendChild(box);
+    }
+  }
+
+  function renderRows(targetId, items, emptyText) {
+    var root = document.getElementById(targetId);
+    clear(root);
+    if (!items.length) {
+      root.className = "empty";
+      root.textContent = emptyText;
+      return;
+    }
+    root.className = "";
+    for (var i = 0; i < items.length; i++) {
+      var row = el("div", "row");
+      row.appendChild(el("div", "row-title", items[i].title || items[i].id || ""));
+      if (items[i].subtitle) {
+        row.appendChild(el("div", "row-sub", items[i].subtitle));
+      }
+      root.appendChild(row);
+    }
+  }
+
+  function load() {
+    var btn = document.getElementById("refresh");
+    var status = document.getElementById("status");
+    btn.disabled = true;
+    status.hidden = true;
+    ensureInit()
+      .then(function () {
+        return Promise.all([callView("view_prs"), callView("view_runs")]);
+      })
+      .then(function (pair) {
+        var prs = (pair[0] && pair[0].items) || [];
+        var runs = (pair[1] && pair[1].items) || [];
+        renderStats(prs, runs);
+        var prAttention = prs.filter(function (p) {
+          return p.group === "Review requested" || hasTone(p, "bad");
+        });
+        var runFailures = runs.filter(function (r) {
+          return hasTone(r, "bad");
+        });
+        renderRows("pr-list", prAttention, "No pull requests waiting on you or failing CI.");
+        renderRows("run-list", runFailures, "No failed workflow runs.");
+      })
+      .catch(function (err) {
+        status.hidden = false;
+        status.textContent = err.message || String(err);
+        renderRows("pr-list", [], "Unavailable.");
+        renderRows("run-list", [], "Unavailable.");
+      })
+      .then(function () {
+        btn.disabled = false;
+      });
+  }
+
+  document.getElementById("refresh").addEventListener("click", load);
+  load();
+})();
+</script>
+</body>
+</html>
