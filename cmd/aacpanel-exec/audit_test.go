@@ -270,6 +270,7 @@ func TestAuditedAnswersEveryQuestionTheExecutorAnswers(t *testing.T) {
 		reflect.TypeFor[action.ChecklistAsker](), reflect.TypeFor[action.ChildrenAsker](), reflect.TypeFor[action.ChildAsker](),
 		reflect.TypeFor[action.Capable](), reflect.TypeFor[action.Opener](), reflect.TypeFor[action.Restarter](), reflect.TypeFor[action.CodexModelsAsker](),
 		reflect.TypeFor[action.AgyModelsAsker](), reflect.TypeFor[action.TermsAsker](), reflect.TypeFor[action.SecretsAsker](),
+		reflect.TypeFor[action.PluginAsker](), reflect.TypeFor[action.PluginRunner](),
 	}
 	exec := reflect.TypeFor[*executor.Executor]()
 	wrap := reflect.TypeFor[audited]()
@@ -324,6 +325,7 @@ func TestTheWrapperPassesOnEveryQuestionOfTheExecutor(t *testing.T) {
 		"IntentAsker":         reflect.TypeFor[action.IntentAsker](),
 		"HeadroomAsker":       reflect.TypeFor[action.HeadroomAsker](),
 		"SleepingAlarmsAsker": reflect.TypeFor[action.SleepingAlarmsAsker](),
+		"PluginAsker":         reflect.TypeFor[action.PluginAsker](),
 	}
 	files, err := filepath.Glob("../../internal/action/*.go")
 	if err != nil || len(files) == 0 {
@@ -379,5 +381,32 @@ func TestTerminalCaptureStaysOutOfAudit(t *testing.T) {
 	}
 	if strings.Contains(journal.String(), "private-terminal-output") || !strings.Contains(journal.String(), "terminal captured") {
 		t.Fatalf("audit: %s", journal.String())
+	}
+}
+
+type pluginSecretExec struct{ muteExec }
+
+func (pluginSecretExec) PluginOp(context.Context, action.PluginOpRequest) (*action.PluginOpResponse, error) {
+	return &action.PluginOpResponse{Secrets: []action.PluginSecretMeta{{ID: "token", Bytes: 12}}}, nil
+}
+
+func TestPluginSecretStaysOutOfAudit(t *testing.T) {
+	var journal bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&journal)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	const secretVal = "super-secret-value-never-logged"
+	wrapped := audited{next: pluginSecretExec{}}
+	_, err := wrapped.PluginOp(t.Context(), action.PluginOpRequest{
+		Op:          action.PluginOpSecretPut,
+		InstanceID:  "sample_acme",
+		SecretID:    "token",
+		SecretValue: secretVal,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(journal.String(), secretVal) || !strings.Contains(journal.String(), "plugin.secret_put") {
+		t.Fatalf("audit log leaked or omitted plugin secret op: %s", journal.String())
 	}
 }

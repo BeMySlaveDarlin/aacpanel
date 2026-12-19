@@ -82,6 +82,7 @@ type Server struct {
 	releases *release.Check
 
 	idleChecklists idleChecklistCache
+	plugins        *pluginRuntime
 }
 
 const execTimeout = 2 * time.Minute
@@ -428,6 +429,10 @@ func run() error {
 			return err
 		}
 		defer hub.Close()
+	}
+
+	if db != nil && srv.exec != nil {
+		go srv.runPluginChipLoop(ctx)
 	}
 
 	if localAddr := env("AACP_LOCAL_ADDR", ""); localAddr != "" {

@@ -1699,6 +1699,7 @@ const NAMES = {
     "session.detach": "Detach a session from its parent",
     "secret.put": "Save a secret",
     "secret.drop": "Remove a secret",
+    "plugin.action": "Run plugin action",
     "window.open": "Open window",
     "window.close": "Close window",
     "term.start": "Start a terminal",

@@ -144,6 +144,18 @@ func TestExplicitHomeAndOwnerDescription(t *testing.T) {
 	if got := hostpaths.New(func(string) string { return "" }).OwnerHome("u"); got != "/home/u" {
 		t.Fatal(got)
 	}
+	if got := p.Plugins(); got != filepath.Join(home, ".aacpanel", "plugins") {
+		t.Fatalf("plugins = %q", got)
+	}
+	if got := p.PluginState(); got != filepath.Join(home, ".local", "state", "aacpanel", "plugins") {
+		t.Fatalf("plugin state = %q", got)
+	}
+	if got := p.PluginContext(); got != filepath.Join(home, ".local", "state", "aacpanel", "plugins-ctx") {
+		t.Fatalf("plugin context = %q", got)
+	}
+	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+		t.Fatalf("plugin path resolution created directories: %v, %v", entries, err)
+	}
 }
 
 func TestPersistentPathsAreNotHardcodedOutsideResolvers(t *testing.T) {

@@ -32,6 +32,8 @@ var askedOfTheExecutor = map[string]reflect.Type{
 	"Mover":               reflect.TypeFor[action.Mover](),
 	"Opener":              reflect.TypeFor[action.Opener](),
 	"OpeningAsker":        reflect.TypeFor[action.OpeningAsker](),
+	"PluginAsker":         reflect.TypeFor[action.PluginAsker](),
+	"PluginRunner":        reflect.TypeFor[action.PluginRunner](),
 	"ProcessesAsker":      reflect.TypeFor[action.ProcessesAsker](),
 	"QuestionAsker":       reflect.TypeFor[action.QuestionAsker](),
 	"RecoveryOpener":      reflect.TypeFor[action.RecoveryOpener](),

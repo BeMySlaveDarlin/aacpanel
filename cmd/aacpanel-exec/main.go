@@ -448,6 +448,7 @@ func run(socket, dockerHost, self string, readCores func() (string, error)) erro
 	}
 
 	exec := executor.New(executor.NewDocker(dockerHost), self).HoldTo(cores).HoldMemory(memory).HoldTasks(tasks.Session)
+	defer exec.ClosePlugins()
 	srv := action.NewServer(socket, audited{next: exec}, actionTimeout)
 	ln, err := srv.Listen()
 	if err != nil {
@@ -668,6 +669,47 @@ func (a audited) Secrets(ctx context.Context) (*action.Secrets, error) {
 		return nil, fmt.Errorf("this executor keeps no secrets")
 	}
 	return asker.Secrets(ctx)
+}
+
+// PluginOp forwards plugin operations and logs mutating host changes without
+// ever logging secret values.
+func (a audited) PluginOp(ctx context.Context, req action.PluginOpRequest) (*action.PluginOpResponse, error) {
+	asker, ok := a.next.(action.PluginAsker)
+	if !ok {
+		return nil, fmt.Errorf("this executor does not host plugins")
+	}
+	res, err := asker.PluginOp(ctx, req)
+	switch req.Op {
+	case action.PluginOpApprove, action.PluginOpUninstall, action.PluginOpSecretPut, action.PluginOpSecretDrop, action.PluginOpInstanceRemove:
+		target := req.PluginID
+		if req.InstanceID != "" {
+			target = req.InstanceID
+		}
+		if req.SecretID != "" {
+			target += ":" + req.SecretID
+		}
+		if err != nil {
+			log.Printf("audit phase=done action=plugin.%s target=%s result=failed error=%q", req.Op, target, err.Error())
+		} else {
+			log.Printf("audit phase=done action=plugin.%s target=%s result=ok", req.Op, target)
+		}
+	}
+	return res, err
+}
+
+// RunPluginAction runs a declared plugin action through the audit wrapper.
+func (a audited) RunPluginAction(ctx context.Context, req action.Request) (string, *action.PluginActionResult, error) {
+	runner, ok := a.next.(action.PluginRunner)
+	if !ok {
+		return "", nil, fmt.Errorf("this executor does not host plugins")
+	}
+	var out *action.PluginActionResult
+	detail, _, err := a.audit(req, func() (string, string, error) {
+		d, r, e := runner.RunPluginAction(ctx, req)
+		out = r
+		return d, "", e
+	})
+	return detail, out, err
 }
 
 // Models asks the wrapped executor what a session can be switched to.

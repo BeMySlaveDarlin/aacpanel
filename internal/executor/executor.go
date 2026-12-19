@@ -59,6 +59,9 @@ type Executor struct {
 	memory hostcfg.Memory
 	tasks  string
 	heavy  *heavy.Queue
+
+	pluginMgr   *pluginManager
+	pluginsOnce sync.Once
 }
 
 // busy is a set of names something is under way for.
@@ -362,6 +365,9 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		return e.secretPut(ctx, req.Target, req.Secret)
 	case action.SecretDrop:
 		return secretDrop(req.Target)
+	case action.PluginAction:
+		detail, _, err := e.RunPluginAction(ctx, req)
+		return detail, err
 	default:
 		return "", fmt.Errorf("action %s is not supported by the executor", req.Kind)
 	}

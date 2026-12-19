@@ -374,6 +374,7 @@ var askedOffScreen = map[string]string{
 	"session.ready":   "a session replying to the panel's request to save",
 	"observer.start":  "a session after its private observer start",
 	"alarm.set":       "a session after its private alarm set",
+	"plugin.action":   "a plugin view or page through the confirmation gate once the frontend wires plugin actions",
 }
 
 func TestActionsAskedOffScreenAreNamedForTheJournal(t *testing.T) {

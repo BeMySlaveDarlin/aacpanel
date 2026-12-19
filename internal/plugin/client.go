@@ -38,6 +38,10 @@ type ClientOptions struct {
 	RequestTimeout time.Duration
 	ClientName     string
 	ClientVersion  string
+	// CommandWrapper optionally wraps execution of the resolved plugin binary
+	// (for example, inside a confined systemd transient unit). When non-nil,
+	// onClose is invoked after closing stdin and waiting briefly for exit.
+	CommandWrapper func(absDir, binPath string, args, env []string) (cmd *exec.Cmd, onClose func())
 }
 
 // InitializeResult holds the subset of MCP initialize output used by the panel.
@@ -83,10 +87,11 @@ type ToolCallResult struct {
 
 // ResourceContent represents one item in a resources/read reply.
 type ResourceContent struct {
-	URI      string `json:"uri"`
-	MIMEType string `json:"mimeType,omitempty"`
-	Text     string `json:"text,omitempty"`
-	Blob     string `json:"blob,omitempty"`
+	URI      string         `json:"uri"`
+	MIMEType string         `json:"mimeType,omitempty"`
+	Text     string         `json:"text,omitempty"`
+	Blob     string         `json:"blob,omitempty"`
+	Meta     map[string]any `json:"_meta,omitempty"`
 }
 
 // ResourceResult represents the result of resources/read.
@@ -162,6 +167,7 @@ type Client struct {
 	closeDone chan struct{}
 	closeOnce sync.Once
 	closeErr  error
+	onClose   func()
 }
 
 // Start launches the plugin command in its directory with a minimal environment
@@ -192,11 +198,21 @@ func Start(ctx context.Context, opts ClientOptions) (*Client, error) {
 		ver = "1"
 	}
 
-	cmd := exec.Command(binPath, args...)
-	cmd.Dir = absDir
-	cmd.Env = minimalEnv(opts.ExtraEnv)
-	// Put the child in its own process group so Close can terminate helpers it spawned.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	env := minimalEnv(opts.ExtraEnv)
+	var cmd *exec.Cmd
+	var onClose func()
+	if opts.CommandWrapper != nil {
+		cmd, onClose = opts.CommandWrapper(absDir, binPath, args, env)
+		if cmd == nil {
+			return nil, errors.New("plugin command wrapper returned nil cmd")
+		}
+	} else {
+		cmd = exec.Command(binPath, args...)
+		cmd.Dir = absDir
+		cmd.Env = env
+		// Put the child in its own process group so Close can terminate helpers it spawned.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -228,6 +244,7 @@ func Start(ctx context.Context, opts ClientOptions) (*Client, error) {
 		waitDone:      make(chan struct{}),
 		readDone:      make(chan struct{}),
 		closeDone:     make(chan struct{}),
+		onClose:       onClose,
 	}
 
 	go func() {
@@ -364,8 +381,13 @@ func (c *Client) fail(err error) {
 	c.mu.Unlock()
 }
 
+// Done closes when the plugin server process has exited.
+func (c *Client) Done() <-chan struct{} {
+	return c.waitDone
+}
+
 // Close closes stdin, waits briefly for graceful exit, and kills the plugin
-// process group if it is still running.
+// process group (or invokes the command wrapper's cleanup) if it is still running.
 func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
 		defer close(c.closeDone)
@@ -378,10 +400,15 @@ func (c *Client) Close() error {
 		select {
 		case <-c.waitDone:
 		case <-timer.C:
-			if c.cmd.Process != nil {
+			if c.onClose != nil {
+				c.onClose()
+			} else if c.cmd.Process != nil {
 				_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
 			}
 			<-c.waitDone
+		}
+		if c.onClose != nil {
+			c.onClose()
 		}
 		_ = c.stdout.Close()
 		<-c.readDone

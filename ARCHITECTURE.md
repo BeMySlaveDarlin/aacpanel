@@ -5038,6 +5038,40 @@ Authors scaffold and verify plugins from the host executor binary:
 - `aacpanel-exec plugin new <name>` creates a starter Go plugin with a manifest, icons, a stdlib-only stdio MCP server (chip, `list` view, and one action), and compiles `bin/server`.
 - `aacpanel-exec plugin check <path>` validates the manifest, computes the directory hash, launches the server, reconciles `tools/list`, calls every view, chip, and event tool without required arguments to validate `structuredContent` against its schema, and reads declared `ui://` pages. It exits non-zero when any step fails.
 
+### Host API
+
+The service exposes the plugin host API under `/api/plugins` behind the same session gate as the other routes; Go request and response types live in `cmd/aacpanel/plugins_api.go`. Lists and maps that screens read always travel initialized (empty array or object, never omitted).
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/plugins` | List installed plugins with approved/pending version summaries, version history, and instance count (`PluginListResponse`). |
+| `POST /api/plugins/install` | Inspect a host directory without executing plugin code; body `{path}` or `{pluginId}` to re-inspect the stored source path. Creates or refreshes a `pending` version and returns `201` `PluginReviewResponse` (including manifest diff when updating an approved plugin). |
+| `GET /api/plugins/versions/{id}` | Return `PluginReviewResponse` for a version: declared views, pages, actions with `changes`/`danger` marks and default agent policies, events, network hosts, secrets, agent tools, and update diff against the approved version. |
+| `POST /api/plugins/versions/{id}/approve` | Copy the inspected directory once to `~/.aacpanel/plugins/<id>/<hash>` (read-only, verifying the hash again), mark the version approved, move existing instances to it, and stop their old processes. Returns `PluginApproveResponse`. |
+| `POST /api/plugins/versions/{id}/reject` | Mark a `pending` version rejected without touching the approved version or running instances. Returns `PluginRejectResponse`. |
+| `DELETE /api/plugins/{id}` | Remove a plugin with no contour instances (`409` otherwise) and delete its approved copies on the host. |
+| `GET /api/plugins/icons/{id}` | Serve the plugin's main SVG icon (`image/svg+xml`, `Content-Security-Policy: sandbox`). Optional `?version=<id>` selects a pending version for review. |
+| `GET /api/plugins/icons/{id}/{key}` | Serve a named SVG icon declared in `manifest.icons` with the same headers and optional `?version=<id>`. |
+| `GET /api/plugins/instances` | List contour instances (optional `?profileId=<id>` and `?refresh=1`) with live status and cached chip payloads (`PluginInstancesResponse`). |
+| `POST /api/plugins/instances` | Attach an approved plugin to a contour (`PluginCreateInstanceRequest`); validates `settings` against `manifest.settings`. Returns `201` `PluginInstanceResponse`. |
+| `GET /api/plugins/instances/{id}` | Return one `PluginInstanceResponse`. |
+| `PATCH /api/plugins/instances/{id}` | Update `settings`, `exposeToAgents`, `toolPolicy` (`allow` / `ask` / `off` per tool), or `pushPrefs` (per event id). Changing settings stops the running plugin process so it restarts with the new configuration. Returns `PluginInstanceResponse`. |
+| `DELETE /api/plugins/instances/{id}` | Stop the instance process, remove its host state, context, and secret directories, and delete the instance record. |
+| `PUT /api/plugins/instances/{id}/secrets/{secretId}` | Write `{value}` to the executor's secrets directory (`0600`). Values never enter the database, container, logs, or responses. Returns `PluginSecretResponse`. |
+| `DELETE /api/plugins/instances/{id}/secrets/{secretId}` | Delete a stored secret file from the executor's secrets directory. Returns `PluginSecretResponse`. |
+| `GET /api/plugins/instances/{id}/chip` | Return the cached chip payload and current status (`PluginChipResponse`). |
+| `POST /api/plugins/instances/{id}/chip` | Refresh the chip immediately by calling `manifest.chip.tool` and validating against the `chip` schema. Returns `PluginChipResponse`. |
+| `GET /api/plugins/instances/{id}/views/{viewId}` | Call the view's MCP tool (query args or `POST` JSON body `PluginViewRequest`), validate `structuredContent` against the view schema and manifest cross-references, and return `PluginViewResponse` with `actionSchemas`. |
+| `POST /api/plugins/instances/{id}/views/{viewId}` | Same as `GET`, taking `{args}` in the JSON request body. |
+| `GET /api/plugins/instances/{id}/tools` | Return the reconciled `tools/list` definitions and current status (`PluginToolsResponse`). |
+| `GET /api/plugins/instances/{id}/pages/{pageId}` | Read the page's `ui://` resource and serve HTML with `Content-Security-Policy: sandbox allow-scripts allow-forms` (no `allow-same-origin`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`. External origins are limited to the intersection of `_meta.ui.csp` and `manifest.network`. |
+
+Plugin actions go through the shared confirmation gate and journal as `POST /api/actions` with `kind: "plugin.action"`, `target: "<instanceId>"`, and `params: {tool, args, confirm?}`. When the manifest marks the action `danger: true`, `confirm` must match the action's `title` or `tool` name; otherwise the service rejects with `400` (`confirm_required`). Successful replies include `result: PluginActionResult` and `status: PluginInstanceStatus`; the journal records plugin id, contour name, tool, flags, and sorted argument keys without secret values.
+
+Errors return `PluginErrorResponse` (`error`, `code`, and optional `fields`, `missingSecrets`, and `status`) with HTTP statuses `400` (bad request, invalid settings, confirmation required), `404` (not found), `409` (conflict or hash mismatch), `422` (`needs_secret`, `needs_update`), `502` (invalid manifest, invalid view response with field paths, reconcile failure, start failure, crash, or tool error), `503` (executor unavailable), and `504` (timeout). Instance status states are `ok`, `idle`, `error`, `needs_secret`, and `needs_update`.
+
+Each running plugin process receives its own host directories and contour context file through `AACP_PLUGIN_ID`, `AACP_PLUGIN_INSTANCE`, `AACP_PLUGIN_CONTOUR`, `AACP_PLUGIN_STATE_DIR`, `AACP_PLUGIN_SECRETS_DIR`, and `AACP_PLUGIN_CONTEXT_FILE`. Approved code lives read-only at `<root>/plugins/<id>/<hash>`, instance state under `<state>/plugins/<instanceId>`, and instance secrets under `<state>/secrets/plugins/<instanceId>/<secretId>` (`0600`).
+
 ---
 
 ## Releases
