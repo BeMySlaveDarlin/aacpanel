@@ -3,6 +3,7 @@
 import { AGY_RESTART, AGY_STOP, CODEX_RESTART, agentName, canCloseOutside, isAgy, isCodex } from "../agent.js";
 import { stopsOf } from "../screens/chat/head.js";
 import { openedBy } from "../screens/sessions/kin.js";
+import { pluginActionMeta } from "../data/pluginmeta.js";
 
 let hostName = "";
 let profileMap = null;
@@ -1615,6 +1616,43 @@ export const ACTIONS = {
             path: (_, params) => `/api/contour-rules/${params.id}`,
         },
     },
+    // Plugin screens confirm mutating actions inline on the page, including
+    // typed name confirmation for danger actions; instant prevents a second
+    // gate sheet from appearing over the inline confirmation.
+    "plugin.action": {
+        instant: true,
+        title: (target, params) => {
+            const meta = pluginActionMeta(target, params && params.tool);
+            return meta ? `Run "${meta.title}" on ${meta.pluginName}?` : `Run "${(params && params.tool) || "plugin action"}"?`;
+        },
+        effect: (params, target) => {
+            const meta = pluginActionMeta(target, params && params.tool);
+            const name = meta ? `${meta.pluginName} (${meta.title})` : ((params && params.tool) || "plugin tool");
+            return meta && meta.danger
+                ? `Calls ${name} in this contour. This action is marked dangerous and cannot be undone automatically.`
+                : `Calls ${name} in this contour and records the tool name and argument keys in the journal.`;
+        },
+        done: (target, params) => {
+            const meta = pluginActionMeta(target, params && params.tool);
+            return meta ? `${meta.title} completed` : "Plugin action completed";
+        },
+        ok: (params, target) => {
+            const meta = pluginActionMeta(target, params && params.tool);
+            return (meta && meta.title) || "Run";
+        },
+        danger: (params) => Boolean(pluginActionMeta("", params && params.tool)?.danger),
+        second: {
+            title: (target, params) => {
+                const meta = pluginActionMeta(target, params && params.tool);
+                return `Confirm "${(meta && meta.title) || (params && params.tool) || "plugin action"}"`;
+            },
+            effect: "This plugin action is marked dangerous. Confirm once more to execute it and write it to the journal.",
+            ok: (params, target) => {
+                const meta = pluginActionMeta(target, params && params.tool);
+                return (meta && meta.title) || "Run";
+            },
+        },
+    },
 };
 
 // The entry of the map a binding is on, by its level, in the paths of the service.
@@ -1699,7 +1737,6 @@ const NAMES = {
     "session.detach": "Detach a session from its parent",
     "secret.put": "Save a secret",
     "secret.drop": "Remove a secret",
-    "plugin.action": "Run plugin action",
     "window.open": "Open window",
     "window.close": "Close window",
     "term.start": "Start a terminal",
@@ -1738,6 +1775,7 @@ const NAMES = {
     "contourrule.save": "Update contour rule",
     "contourrule.reorder": "Reorder contour rules",
     "contourrule.remove": "Delete contour rule",
+    "plugin.action": "Run plugin action",
 };
 
 export function actionName(kind) {

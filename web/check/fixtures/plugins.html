@@ -9,7 +9,8 @@ import { h, render } from "preact";
 import { App } from "/src/app.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
-import { setChipSource } from "/src/data/plugins.js";
+import { resetPluginCache, setChipSource } from "/src/data/plugins.js";
+import { mockInstanceById, mockInstances, mockViewResponse } from "/src/data/plugins_mock.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
 
 const params = new URLSearchParams(location.search);
@@ -273,6 +274,20 @@ window.fetch = counted(async (url) => {
         return json({ items, first: items[0]?.pos || 0, last: items.at(-1)?.pos || 0, total: items.length, moreBefore: false, state: null });
     }
     if (u.pathname === "/api/tasks/board") return json({ tasks: [], noTask: [], notes: [] });
+    if (u.pathname === "/api/plugins/instances") return new Response(JSON.stringify({ error: "not implemented", code: "unavailable" }), { status: 501, headers: { "Content-Type": "application/json" } });
+    if (u.pathname.startsWith("/api/plugins/instances/")) {
+        const parts = u.pathname.split("/").filter(Boolean);
+        const instId = decodeURIComponent(parts[3] || "");
+        if (parts.length === 4) {
+            const inst = mockInstanceById(instId);
+            return inst ? json(inst) : new Response(JSON.stringify({ error: "not found", code: "not_found" }), { status: 404 });
+        }
+        if (parts.length === 6 && parts[4] === "views") {
+            const viewId = decodeURIComponent(parts[5] || "");
+            const view = mockViewResponse(instId, viewId, {});
+            return view ? json(view) : new Response(JSON.stringify({ error: "not found", code: "not_found" }), { status: 404 });
+        }
+    }
     if (u.pathname.startsWith("/api/session/")) return json({ to: "" });
     return json({});
 });
@@ -297,9 +312,11 @@ localStorage.setItem("aacpanel.desktop.place", JSON.stringify({
 
 const testChips = (contour) => (contour === 4 ? [
     {
-        id: "github",
+        id: "inst-github-4",
+        pluginId: "github",
         name: "GitHub",
         icon: "github",
+        instance: mockInstances(4).instances.find((it) => it.pluginId === "github"),
         segments: [
             { icon: "pr", value: "5", tone: "idle", view: "prs", label: "GitHub PRs: 5" },
             { icon: "ci", value: "2", tone: "bad", view: "runs", label: "GitHub CI/CD: 2 failed" },
@@ -391,6 +408,7 @@ const readStrip = () => {
 const readRoute = () => {
     const sec = document.querySelector("[data-plugin-route]");
     if (!sec) return null;
+    const selTab = sec.querySelector('.plg-tabs [role="tab"][aria-selected="true"]');
     return {
         kind: sec.dataset.pluginRoute || "",
         plugin: sec.dataset.plugin || "",
@@ -399,8 +417,8 @@ const readRoute = () => {
         where: text(document.querySelector(".phead .where")),
         empty: text(sec.querySelector(".empty")),
         rows: all(".plg-stub-row", sec).map((b) => text(b)),
-        tabs: all('[role="tab"]', sec).map((b) => b.dataset.view || text(b)),
-        selected: text(sec.querySelector('[role="tab"][aria-selected="true"]')),
+        tabs: all('.plg-tabs [role="tab"]', sec).map((b) => b.dataset.view || text(b)),
+        selected: selTab ? (selTab.dataset.view || text(selTab)) : "",
     };
 };
 
@@ -449,7 +467,7 @@ async function runPhone() {
     await quiet();
     out.populated = { strip: readStrip(), actions: phoneActs(), alertDot: phoneHasAlert() };
 
-    document.querySelector('.plg-strip button[data-plugin="github"][data-view="runs"]').click();
+    document.querySelector('.plg-strip button[data-plugin="inst-github-4"][data-view="runs"]').click();
     await until(() => document.querySelector('[data-plugin-route="plugin"]'), "github runs route");
     await quiet();
     out.runsRoute = { route: readRoute(), navCount: all("nav.tabs").length };
@@ -457,7 +475,7 @@ async function runPhone() {
     await until(() => document.querySelector(".plg-strip.above-nav"), "return from runs");
     await quiet();
 
-    document.querySelector('.plg-strip button[data-plugin="github"][data-view="prs"]').click();
+    document.querySelector('.plg-strip button[data-plugin="inst-github-4"][data-view="prs"]').click();
     await until(() => document.querySelector('[data-plugin-route="plugin"]'), "github prs route");
     await quiet();
     out.prsRoute = readRoute();
@@ -537,12 +555,12 @@ async function runDesktop() {
     await quiet();
     out.populated = { strip: readStrip(), headActs: headActs(), alertDot: headHasAlert() };
 
-    document.querySelector('.plg-strip button[data-plugin="github"][data-view="runs"]').click();
+    document.querySelector('.plg-strip button[data-plugin="inst-github-4"][data-view="runs"]').click();
     await until(() => document.querySelector('[data-plugin-route="plugin"]'), "desktop github runs");
     await quiet();
     out.runsRoute = readRoute();
 
-    document.querySelector('.plg-strip button[data-plugin="github"][data-view="prs"]').click();
+    document.querySelector('.plg-strip button[data-plugin="inst-github-4"][data-view="prs"]').click();
     await until(() => document.querySelector('[data-plugin-route="plugin"]')?.dataset.view === "prs", "desktop github prs");
     await quiet();
     out.prsRoute = readRoute();

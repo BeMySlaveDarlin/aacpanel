@@ -463,6 +463,9 @@ export function DesktopShell({
                         name=${pluginRoute.name}
                         plugin=${pluginRoute.plugin}
                         view=${pluginRoute.view}
+                        snapshot=${snapshot}
+                        exec=${exec}
+                        onSession=${(target) => openChat(target)}
                         onBack=${() => setPluginRoute(null)}
                     />`}
             </div></div>`;

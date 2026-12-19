@@ -1,0 +1,7 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<script type="module">
+import { mockPluginPayloads } from "/src/data/plugins.js";
+window.done = Promise.resolve().then(() => mockPluginPayloads());
+</script>
