@@ -647,6 +647,57 @@ func TestPluginBoardTilesToggleAndLifecycleDesktop(t *testing.T) {
 	checkPluginPartBFlow(t, &got, true)
 }
 
+func TestPluginSettingsKeepsEditsAcrossSlowLoad(t *testing.T) {
+	var got struct {
+		Error          string `json:"error"`
+		StateAfterLoad struct {
+			SaveVisible     bool   `json:"saveVisible"`
+			ProjectKey      string `json:"projectKey"`
+			BoardId         string `json:"boardId"`
+			IncludeSubtasks string `json:"includeSubtasks"`
+			ExposeToAgents  string `json:"exposeToAgents"`
+			MoveCardAllow   string `json:"moveCardAllow"`
+			CommentTaskOff  string `json:"commentTaskOff"`
+			AssignedPush    string `json:"assignedPush"`
+			MentionedPush   string `json:"mentionedPush"`
+		} `json:"stateAfterLoad"`
+		PatchCount int            `json:"patchCount"`
+		PatchBody  map[string]any `json:"patchBody"`
+	}
+	runFixture(t, "plugins_settings_race.html", &got)
+	if got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	s := got.StateAfterLoad
+	if !s.SaveVisible {
+		t.Error("save bar disappeared after delayed GET resolved")
+	}
+	if s.ProjectKey != "NORTH" || s.ExposeToAgents != "false" || s.MoveCardAllow != "true" || s.MentionedPush != "true" {
+		t.Errorf("user edits before delayed GET were lost: %+v", s)
+	}
+	if s.BoardId != "77" || s.IncludeSubtasks != "true" || s.CommentTaskOff != "true" || s.AssignedPush != "false" {
+		t.Errorf("untouched fields did not adopt fresh host values: %+v", s)
+	}
+	if got.PatchCount != 1 || got.PatchBody == nil {
+		t.Fatalf("expected 1 PATCH after slow load, got count=%d body=%+v", got.PatchCount, got.PatchBody)
+	}
+	settings, _ := got.PatchBody["settings"].(map[string]any)
+	policy, _ := got.PatchBody["toolPolicy"].(map[string]any)
+	push, _ := got.PatchBody["pushPrefs"].(map[string]any)
+	if settings == nil || settings["projectKey"] != "NORTH" || settings["boardId"] != float64(77) || settings["includeSubtasks"] != true {
+		t.Errorf("PATCH settings mismatch: %+v", settings)
+	}
+	if got.PatchBody["exposeToAgents"] != false {
+		t.Errorf("PATCH exposeToAgents = %v, want false", got.PatchBody["exposeToAgents"])
+	}
+	if policy == nil || policy["move_card"] != "allow" || policy["comment_task"] != "off" {
+		t.Errorf("PATCH toolPolicy mismatch: %+v", policy)
+	}
+	if push == nil || push["mentioned"] != true || push["assigned"] != false {
+		t.Errorf("PATCH pushPrefs mismatch: %+v", push)
+	}
+}
+
 func TestPluginSandboxIsolationAndBridge(t *testing.T) {
 	const pageCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'"
 	pageHTML := `<!doctype html><meta charset="utf-8"><body><script>

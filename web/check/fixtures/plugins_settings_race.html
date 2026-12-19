@@ -1,0 +1,120 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<div id="root"></div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { PluginSettings } from "/src/screens/plugins/settings.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { mockInstances } from "/src/data/plugins_mock.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const initialInst = clone(mockInstances(4).instances.find((it) => it.id === "inst-jira-4"));
+const freshInst = clone(initialInst);
+freshInst.settings.boardId = 77;
+freshInst.settings.includeSubtasks = true;
+freshInst.toolPolicy.comment_task = "off";
+freshInst.pushPrefs.assigned = false;
+
+let releaseLoad = null;
+const loadGate = new Promise((resolve) => { releaseLoad = resolve; });
+let getStarted = false;
+let patchBody = null;
+let patchCount = 0;
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "X-Aacpanel": "1" },
+});
+
+window.fetch = counted(async (url, init = {}) => {
+    const u = new URL(String(url), location.href);
+    const method = String((init && init.method) || "GET").toUpperCase();
+    if (u.pathname === "/api/plugins/instances/inst-jira-4" && method === "GET") {
+        getStarted = true;
+        await loadGate;
+        return json({ instance: clone(freshInst) });
+    }
+    if (u.pathname === "/api/plugins/instances/inst-jira-4" && method === "PATCH") {
+        patchCount += 1;
+        patchBody = JSON.parse(init.body);
+        return json({
+            instance: {
+                ...clone(freshInst),
+                ...(patchBody.settings !== undefined ? { settings: patchBody.settings } : {}),
+                ...(patchBody.exposeToAgents !== undefined ? { exposeToAgents: patchBody.exposeToAgents } : {}),
+                ...(patchBody.toolPolicy !== undefined ? { toolPolicy: patchBody.toolPolicy } : {}),
+                ...(patchBody.pushPrefs !== undefined ? { pushPrefs: patchBody.pushPrefs } : {}),
+            },
+        });
+    }
+    return json({ error: "unmocked " + u.pathname }, 404);
+});
+
+const until = async (fn, label, timeout = 8000) => {
+    const start = performance.now();
+    while (performance.now() - start < timeout) {
+        const res = fn();
+        if (res) return res;
+        await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`timed out waiting for ${label}`);
+};
+const setInput = (el, val) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(el, val);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+render(
+    h(ToastHost, null, h(GateHost, null, h(PluginSettings, {
+        contour: 4,
+        name: "Acme",
+        instance: initialInst,
+        onBack: () => {},
+    }))),
+    document.getElementById("root"),
+);
+
+window.done = (async () => {
+    await until(() => getStarted, "delayed GET start");
+    const projectInput = await until(() => document.querySelector('input[name="projectKey"]'), "projectKey input");
+    setInput(projectInput, "NORTH");
+    (await until(() => document.querySelector('[data-expose-agents="true"]'), "expose switch")).click();
+    (await until(() => document.querySelector('[data-tool-policy-row="move_card"] [data-policy="allow"]'), "move_card allow")).click();
+    (await until(() => document.querySelector('[data-push-switch="mentioned"]'), "mentioned push switch")).click();
+
+    await until(() => document.querySelector('[data-settings-save="true"]'), "save bar before GET resolves");
+    releaseLoad();
+    await until(() => document.querySelector('input[name="boardId"]')?.value === "77", "fresh boardId");
+    await quiet();
+
+    const saveBtnAfterLoad = document.querySelector('[data-settings-save="true"]');
+    const stateAfterLoad = {
+        saveVisible: Boolean(saveBtnAfterLoad),
+        projectKey: document.querySelector('input[name="projectKey"]')?.value || "",
+        boardId: document.querySelector('input[name="boardId"]')?.value || "",
+        includeSubtasks: document.querySelector('button[role="switch"][aria-label="Include subtasks"]')?.getAttribute("aria-checked") || "",
+        exposeToAgents: document.querySelector('[data-expose-agents="true"]')?.getAttribute("aria-checked") || "",
+        moveCardAllow: document.querySelector('[data-tool-policy-row="move_card"] [data-policy="allow"]')?.getAttribute("aria-pressed") || "",
+        commentTaskOff: document.querySelector('[data-tool-policy-row="comment_task"] [data-policy="off"]')?.getAttribute("aria-pressed") || "",
+        assignedPush: document.querySelector('[data-push-switch="assigned"]')?.getAttribute("aria-checked") || "",
+        mentionedPush: document.querySelector('[data-push-switch="mentioned"]')?.getAttribute("aria-checked") || "",
+    };
+
+    if (saveBtnAfterLoad) {
+        saveBtnAfterLoad.click();
+        await until(() => patchCount === 1, "PATCH after slow load");
+    }
+
+    return {
+        stateAfterLoad,
+        patchCount,
+        patchBody,
+    };
+})().catch((err) => ({ error: String((err && err.stack) || err) }));
+</script>

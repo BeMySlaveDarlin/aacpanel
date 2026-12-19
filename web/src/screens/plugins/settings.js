@@ -1,6 +1,6 @@
 // Instance settings screen (contour-scoped): schema settings, write-only secrets,
 // push notification preferences, agent tool policies, and instance removal.
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import {
@@ -48,6 +48,80 @@ function cloneObj(val) {
     } catch {
         return {};
     }
+}
+
+function cloneValue(val) {
+    if (val === undefined || val === null || typeof val !== "object") return val;
+    try {
+        return JSON.parse(JSON.stringify(val));
+    } catch {
+        return val;
+    }
+}
+
+function sameValue(a, b) {
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameMap(a, b) {
+    const left = a && typeof a === "object" ? a : {};
+    const right = b && typeof b === "object" ? b : {};
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+    for (const k of keys) {
+        if (Object.hasOwn(left, k) !== Object.hasOwn(right, k)) return false;
+        if (!sameValue(left[k], right[k])) return false;
+    }
+    return true;
+}
+
+function samePushMap(a, b) {
+    const left = a && typeof a === "object" ? a : {};
+    const right = b && typeof b === "object" ? b : {};
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+    for (const k of keys) {
+        if (Boolean(left[k]) !== Boolean(right[k])) return false;
+    }
+    return true;
+}
+
+function mergeMapDraft(draft, prevBase, nextBase) {
+    const cur = draft && typeof draft === "object" ? draft : {};
+    const prev = prevBase && typeof prevBase === "object" ? prevBase : {};
+    const next = nextBase && typeof nextBase === "object" ? nextBase : {};
+    const keys = new Set([...Object.keys(next), ...Object.keys(cur), ...Object.keys(prev)]);
+    const out = {};
+    for (const k of keys) {
+        const hasCur = Object.hasOwn(cur, k);
+        const hadPrev = Object.hasOwn(prev, k);
+        const edited = hasCur !== hadPrev || (hasCur && !sameValue(cur[k], prev[k]));
+        if (edited) {
+            if (hasCur) out[k] = cloneValue(cur[k]);
+        } else if (Object.hasOwn(next, k)) {
+            out[k] = cloneValue(next[k]);
+        }
+    }
+    return out;
+}
+
+function mergePushDraft(draft, prevBase, nextBase) {
+    const cur = draft && typeof draft === "object" ? draft : {};
+    const prev = prevBase && typeof prevBase === "object" ? prevBase : {};
+    const next = nextBase && typeof nextBase === "object" ? nextBase : {};
+    const keys = new Set([...Object.keys(next), ...Object.keys(cur), ...Object.keys(prev)]);
+    const out = {};
+    for (const k of keys) {
+        const edited = Boolean(cur[k]) !== Boolean(prev[k]);
+        if (edited) {
+            out[k] = Boolean(cur[k]);
+        } else if (Object.hasOwn(next, k)) {
+            out[k] = Boolean(next[k]);
+        }
+    }
+    return out;
+}
+
+function mergeBoolDraft(draft, prevBase, nextBase) {
+    return Boolean(draft) === Boolean(prevBase) ? Boolean(nextBase) : Boolean(draft);
 }
 
 function StringArrayField({ name, prop, value, onChange }) {
@@ -280,21 +354,35 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
     const [error, setError] = useState("");
     const [savedMsg, setSavedMsg] = useState("");
     const [confirmRemove, setConfirmRemove] = useState(false);
+    const baseRef = useRef(initialInst);
+    const loadGenRef = useRef(0);
 
     useEffect(() => {
         if (!id) return;
         let alive = true;
+        const gen = loadGenRef.current + 1;
+        loadGenRef.current = gen;
         if (!inst || inst.id !== id) setLoading(true);
         loadPluginInstance(id).then((fresh) => {
-            if (!alive) return;
+            if (!alive || gen !== loadGenRef.current) return;
             setLoading(false);
-            if (fresh) {
-                setInst(fresh);
+            if (!fresh) return;
+            const prevBase = baseRef.current;
+            baseRef.current = fresh;
+            setInst(fresh);
+            // Keep edits the user made before the refresh landed, while adopting
+            // fresh host values for untouched fields.
+            if (!prevBase || prevBase.id !== fresh.id) {
                 setSettingsDraft(cloneObj(fresh.settings));
                 setExposeDraft(Boolean(fresh.exposeToAgents));
                 setPolicyDraft(cloneObj(fresh.toolPolicy));
                 setPushDraft(cloneObj(fresh.pushPrefs));
+                return;
             }
+            setSettingsDraft((cur) => mergeMapDraft(cur, prevBase.settings, fresh.settings));
+            setExposeDraft((cur) => mergeBoolDraft(cur, prevBase.exposeToAgents, fresh.exposeToAgents));
+            setPolicyDraft((cur) => mergeMapDraft(cur, prevBase.toolPolicy, fresh.toolPolicy));
+            setPushDraft((cur) => mergePushDraft(cur, prevBase.pushPrefs, fresh.pushPrefs));
         });
         return () => { alive = false; };
     }, [id]);
@@ -310,16 +398,16 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
     const dirtyPatch = useMemo(() => {
         if (!inst) return {};
         const patch = {};
-        if (JSON.stringify(settingsDraft) !== JSON.stringify(inst.settings || {})) {
+        if (!sameMap(settingsDraft, inst.settings)) {
             patch.settings = settingsDraft;
         }
         if (Boolean(exposeDraft) !== Boolean(inst.exposeToAgents)) {
             patch.exposeToAgents = Boolean(exposeDraft);
         }
-        if (JSON.stringify(policyDraft) !== JSON.stringify(inst.toolPolicy || {})) {
+        if (!sameMap(policyDraft, inst.toolPolicy)) {
             patch.toolPolicy = policyDraft;
         }
-        if (JSON.stringify(pushDraft) !== JSON.stringify(inst.pushPrefs || {})) {
+        if (!samePushMap(pushDraft, inst.pushPrefs)) {
             patch.pushPrefs = pushDraft;
         }
         return patch;
@@ -348,6 +436,8 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
             return;
         }
         if (res.instance) {
+            loadGenRef.current += 1;
+            baseRef.current = res.instance;
             setInst(res.instance);
             setSettingsDraft(cloneObj(res.instance.settings));
             setExposeDraft(Boolean(res.instance.exposeToAgents));
@@ -430,11 +520,13 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
                                     onUpdated=${(updatedSecret, updatedStatus) => {
                                         setInst((prev) => {
                                             if (!prev) return prev;
-                                            return {
+                                            const next = {
                                                 ...prev,
                                                 secrets: (prev.secrets || []).map((it) => (it.id === updatedSecret.id ? { ...it, ...updatedSecret } : it)),
                                                 ...(updatedStatus ? { status: updatedStatus } : {}),
                                             };
+                                            baseRef.current = next;
+                                            return next;
                                         });
                                     }}
                                 />
