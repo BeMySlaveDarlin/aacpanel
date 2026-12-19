@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aacpanel.dev/schema/v1/tiles.schema.json",
+  "title": "Plugin tiles view response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tiles"],
+  "properties": {
+    "title": { "type": "string" },
+    "updatedAt": { "type": "string" },
+    "tiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "value"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string", "minLength": 1 },
+          "value": { "type": "string", "minLength": 1 },
+          "tone": { "$ref": "common.schema.json#/$defs/tone" },
+          "hint": { "type": "string" },
+          "url": { "$ref": "common.schema.json#/$defs/httpURL" },
+          "openArgs": { "type": "object" },
+          "actions": {
+            "type": "array",
+            "items": { "$ref": "common.schema.json#/$defs/actionRef" }
+          }
+        }
+      }
+    }
+  }
+}

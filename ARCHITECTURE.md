@@ -5025,6 +5025,21 @@ stays the base.
 
 ---
 
+## Plugins
+
+A plugin is an external directory holding a manifest (`aacpanel-plugin.json`) and a stdio MCP server process. The panel reads and validates the manifest without running any plugin code, then hashes the directory contents (excluding `.git`) with SHA-256 and normalized executable bits so an approved copy is tied to what was reviewed. Symlinks escaping the plugin directory are rejected.
+
+The MCP client in `internal/plugin` starts `server.command` with the plugin directory as its working directory and a minimal environment (`PATH`, `LANG`, `TMPDIR`), never inheriting the caller's environment or secrets. It speaks newline-delimited JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`, `resources/read`) with per-request timeouts and terminates the child's process group when its context is cancelled. Read-only views, the contour chip, and event polling require `annotations.readOnlyHint: true`; mutating actions marked `changes: true` must not advertise it, and `tools/list` must match the manifest strictly with no missing or undeclared tools.
+
+JSON Schema Draft 2020-12 definitions live in `internal/plugin/schema/` and are embedded into the binary: `manifest.schema.json`, `common.schema.json`, the seven view/chip response schemas (`list`, `card`, `board`, `pipeline`, `tiles`, `toggle`, `chip`), and `events.schema.json`. Validation errors name every failing field path, and `apiVersion` compatibility accepts the panel's current contract version and the one immediately before it.
+
+Authors scaffold and verify plugins from the host executor binary:
+
+- `aacpanel-exec plugin new <name>` creates a starter Go plugin with a manifest, icons, a stdlib-only stdio MCP server (chip, `list` view, and one action), and compiles `bin/server`.
+- `aacpanel-exec plugin check <path>` validates the manifest, computes the directory hash, launches the server, reconciles `tools/list`, calls every view, chip, and event tool without required arguments to validate `structuredContent` against its schema, and reads declared `ui://` pages. It exits non-zero when any step fails.
+
+---
+
 ## Releases
 
 **A release is a tag and its GitHub release.** `make release VERSION=P.M.m`

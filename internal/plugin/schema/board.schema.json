@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aacpanel.dev/schema/v1/board.schema.json",
+  "title": "Plugin board view response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["columns"],
+  "properties": {
+    "title": { "type": "string" },
+    "updatedAt": { "type": "string" },
+    "move": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool"],
+      "properties": {
+        "tool": { "$ref": "common.schema.json#/$defs/toolName" },
+        "cardArg": { "type": "string", "minLength": 1 },
+        "columnArg": { "type": "string", "minLength": 1 },
+        "args": { "type": "object" }
+      }
+    },
+    "columns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "cards"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "tone": { "$ref": "common.schema.json#/$defs/tone" },
+          "cards": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "title"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "key": { "type": "string", "minLength": 1 },
+                "title": { "type": "string", "minLength": 1 },
+                "subtitle": { "type": "string" },
+                "assignee": { "type": "string" },
+                "badges": {
+                  "type": "array",
+                  "items": { "$ref": "common.schema.json#/$defs/badge" }
+                },
+                "url": { "$ref": "common.schema.json#/$defs/httpURL" },
+                "openArgs": { "type": "object" },
+                "actions": {
+                  "type": "array",
+                  "items": { "$ref": "common.schema.json#/$defs/actionRef" }
+                },
+                "relations": { "$ref": "common.schema.json#/$defs/relations" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

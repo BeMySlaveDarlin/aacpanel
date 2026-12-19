@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aacpanel.dev/schema/v1/common.schema.json",
+  "title": "Common plugin contract definitions",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "iconKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+    },
+    "toolName": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]{0,63}$"
+    },
+    "relPath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/\\x00]+(/[^/\\x00]+)*$"
+    },
+    "httpURL": {
+      "type": "string",
+      "pattern": "^https?://[^ \\t\\r\\n]+$"
+    },
+    "tone": {
+      "type": "string",
+      "enum": ["ok", "warn", "bad", "idle"]
+    },
+    "runStatus": {
+      "type": "string",
+      "enum": ["ok", "bad", "warn", "running", "queued", "skipped", "cancelled", "unknown"]
+    },
+    "badge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "tone": { "$ref": "#/$defs/tone" },
+        "icon": { "$ref": "#/$defs/iconKey" }
+      }
+    },
+    "relations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "branch": { "type": "string", "minLength": 1 },
+        "externalKey": { "type": "string", "minLength": 1 },
+        "repo": { "type": "string", "minLength": 1 },
+        "sessionPrompt": { "type": "string", "minLength": 1 }
+      }
+    },
+    "actionRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool"],
+      "properties": {
+        "tool": { "$ref": "#/$defs/toolName" },
+        "title": { "type": "string", "minLength": 1 },
+        "args": { "type": "object" },
+        "primary": { "type": "boolean" },
+        "tone": { "$ref": "#/$defs/tone" }
+      }
+    },
+    "link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title"],
+      "oneOf": [
+        { "required": ["url"] },
+        { "required": ["view"] }
+      ],
+      "properties": {
+        "title": { "type": "string", "minLength": 1 },
+        "url": { "$ref": "#/$defs/httpURL" },
+        "view": { "$ref": "#/$defs/id" },
+        "args": { "type": "object" },
+        "tone": { "$ref": "#/$defs/tone" }
+      }
+    }
+  }
+}

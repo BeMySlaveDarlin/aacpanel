@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aacpanel.dev/schema/v1/card.schema.json",
+  "title": "Plugin card view response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title"],
+  "properties": {
+    "id": { "type": "string" },
+    "title": { "type": "string", "minLength": 1 },
+    "subtitle": { "type": "string" },
+    "tone": { "$ref": "common.schema.json#/$defs/tone" },
+    "badges": {
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/badge" }
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "value"],
+        "properties": {
+          "label": { "type": "string", "minLength": 1 },
+          "value": { "type": "string" },
+          "tone": { "$ref": "common.schema.json#/$defs/tone" },
+          "url": { "$ref": "common.schema.json#/$defs/httpURL" }
+        }
+      }
+    },
+    "markdown": { "type": "string" },
+    "links": {
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/link" }
+    },
+    "relations": { "$ref": "common.schema.json#/$defs/relations" },
+    "actions": {
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/actionRef" }
+    },
+    "threads": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "author", "at", "body"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "author": { "type": "string", "minLength": 1 },
+          "at": { "type": "string", "minLength": 1 },
+          "body": { "type": "string" },
+          "file": { "type": "string", "minLength": 1 },
+          "line": { "type": "integer", "minimum": 1 },
+          "snippet": {
+            "oneOf": [
+              { "type": "string" },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["text"],
+                  "properties": {
+                    "line": { "type": "integer", "minimum": 1 },
+                    "kind": { "type": "string", "enum": ["ctx", "add", "del"] },
+                    "text": { "type": "string" }
+                  }
+                }
+              }
+            ]
+          },
+          "resolved": { "type": "boolean" },
+          "replies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["author", "at", "body"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "author": { "type": "string", "minLength": 1 },
+                "at": { "type": "string", "minLength": 1 },
+                "body": { "type": "string" }
+              }
+            }
+          },
+          "replyAction": { "$ref": "common.schema.json#/$defs/actionRef" },
+          "resolveAction": { "$ref": "common.schema.json#/$defs/actionRef" }
+        }
+      }
+    }
+  }
+}

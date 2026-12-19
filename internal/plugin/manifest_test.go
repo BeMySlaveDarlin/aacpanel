@@ -1,0 +1,240 @@
+package plugin
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSupportsAPIVersion(t *testing.T) {
+	cases := []struct {
+		api, current int
+		want         bool
+	}{
+		{0, 1, false},
+		{1, 1, true},
+		{2, 1, false},
+		{1, 2, true},
+		{2, 2, true},
+		{3, 2, false},
+		{0, 2, false},
+		{1, 3, false},
+		{2, 3, true},
+		{3, 3, true},
+		{4, 3, false},
+		{1, 0, false},
+	}
+	for _, tc := range cases {
+		if got := SupportsAPIVersion(tc.api, tc.current); got != tc.want {
+			t.Errorf("SupportsAPIVersion(%d, %d) = %v, want %v", tc.api, tc.current, got, tc.want)
+		}
+	}
+}
+
+func TestParseManifestValid(t *testing.T) {
+	minimal := `{
+		"apiVersion": 1,
+		"id": "demo",
+		"name": "Demo",
+		"version": "0.1.0",
+		"server": { "command": ["bin/server"] }
+	}`
+	m, err := ParseManifest([]byte(minimal))
+	if err != nil {
+		t.Fatalf("minimal manifest rejected: %v", err)
+	}
+	if m.ID != "demo" || m.APIVersion != 1 {
+		t.Fatalf("unexpected parsed manifest: %+v", m)
+	}
+
+	full := `{
+		"apiVersion": 1,
+		"id": "sample_vcs",
+		"name": "Sample VCS",
+		"version": "1.2.3-beta.1",
+		"description": "Pull requests and CI runs",
+		"icon": "icon.svg",
+		"icons": { "pr": "icons/pr.svg", "ci": "icons/ci.svg" },
+		"chip": { "tool": "view_chip", "refresh": { "everyMin": 5 } },
+		"server": { "command": ["bin/server", "--stdio"] },
+		"network": ["api.example.com", "uploads.example.com:443"],
+		"secrets": [
+			{ "id": "token", "title": "API Token", "hint": "read PR and actions", "required": true }
+		],
+		"settings": {
+			"type": "object",
+			"properties": {
+				"repos": { "type": "array", "items": { "type": "string" }, "title": "Repositories" }
+			}
+		},
+		"views": [
+			{ "id": "prs", "title": "PR", "kind": "list", "tool": "view_prs", "tab": true, "open": "pr", "refresh": { "onOpen": true, "everyMin": 5 } },
+			{ "id": "runs", "title": "CI/CD", "kind": "list", "tool": "view_runs", "tab": true, "open": "run", "refresh": { "onOpen": true } },
+			{ "id": "pr", "kind": "card", "tool": "view_pr" },
+			{ "id": "run", "kind": "pipeline", "tool": "view_run" }
+		],
+		"pages": [
+			{ "id": "insights", "title": "Insights", "resource": "ui://sample_vcs/insights" }
+		],
+		"actions": [
+			{ "tool": "review_pr", "title": "Review PR", "changes": true },
+			{ "tool": "merge_pr", "title": "Merge PR", "changes": true, "danger": true }
+		],
+		"events": [
+			{ "id": "ci_failed", "title": "CI failed", "push": true },
+			{ "id": "pr_merged", "title": "PR merged", "push": false }
+		],
+		"poll": { "everyMin": 5, "tool": "poll_updates" }
+	}`
+	m, err = ParseManifest([]byte(full))
+	if err != nil {
+		t.Fatalf("full manifest rejected: %v", err)
+	}
+	if got := m.PollTool(); got != "poll_updates" {
+		t.Errorf("PollTool() = %q, want poll_updates", got)
+	}
+	if _, ok := m.ViewByID("pr"); !ok {
+		t.Error("expected view pr")
+	}
+	if !m.HasAction("merge_pr") || !m.HasEvent("ci_failed") {
+		t.Error("expected declared action and event")
+	}
+}
+
+func TestParseManifestInvalidNamesField(t *testing.T) {
+	cases := []struct {
+		name      string
+		raw       string
+		wantField string
+		wantErr   error
+	}{
+		{
+			name:      "missing id",
+			raw:       `{"apiVersion":1,"name":"Demo","version":"0.1.0","server":{"command":["bin/server"]}}`,
+			wantField: "id",
+		},
+		{
+			name:      "missing server.command",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{}}`,
+			wantField: "server.command",
+		},
+		{
+			name:      "apiVersion zero",
+			raw:       `{"apiVersion":0,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]}}`,
+			wantField: "apiVersion",
+		},
+		{
+			name:      "unsupported apiVersion",
+			raw:       `{"apiVersion":2,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]}}`,
+			wantField: "apiVersion",
+			wantErr:   ErrUnsupportedAPIVersion,
+		},
+		{
+			name:      "invalid view kind",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]},"views":[{"id":"v","title":"V","kind":"table","tool":"view_v"}]}`,
+			wantField: "views[0].kind",
+		},
+		{
+			name:      "tab view missing title",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]},"views":[{"id":"v","kind":"list","tool":"view_v","tab":true}]}`,
+			wantField: "views[0].title",
+		},
+		{
+			name:      "dangling open target",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]},"views":[{"id":"v","title":"V","kind":"list","tool":"view_v","open":"missing"}]}`,
+			wantField: "views[0].open",
+		},
+		{
+			name:      "danger without changes",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]},"actions":[{"tool":"wipe","title":"Wipe","danger":true}]}`,
+			wantField: "actions[0].changes",
+		},
+		{
+			name:      "icon traversal",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","icon":"../escape.svg","server":{"command":["bin/server"]}}`,
+			wantField: "icon",
+		},
+		{
+			name:      "command traversal",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["../bin/server"]}}`,
+			wantField: "server.command[0]",
+		},
+		{
+			name:      "invalid settings schema",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]},"settings":{"type":"bogus"}}`,
+			wantField: "settings",
+		},
+		{
+			name:      "unexpected root field",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]},"extra":true}`,
+			wantField: "extra",
+		},
+		{
+			name:      "tool collision between view and action",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]},"views":[{"id":"v","kind":"list","tool":"shared"}],"actions":[{"tool":"shared","title":"Shared","changes":true}]}`,
+			wantField: "actions[0].tool",
+		},
+		{
+			name:      "duplicate view id",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]},"views":[{"id":"v","kind":"list","tool":"t1"},{"id":"v","kind":"list","tool":"t2"}]}`,
+			wantField: "views[1].id",
+		},
+		{
+			name:      "invalid page uri",
+			raw:       `{"apiVersion":1,"id":"demo","name":"Demo","version":"0.1.0","server":{"command":["bin/server"]},"pages":[{"id":"p","title":"P","resource":"https://example.com"}]}`,
+			wantField: "pages[0].resource",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseManifest([]byte(tc.raw))
+			if err == nil {
+				t.Fatalf("expected error mentioning %q, got nil", tc.wantField)
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("expected error wrapping %v, got %v", tc.wantErr, err)
+			}
+			if !strings.Contains(err.Error(), tc.wantField) {
+				t.Fatalf("error %q does not name field %q", err.Error(), tc.wantField)
+			}
+		})
+	}
+}
+
+func TestLoadManifestChecksIconFiles(t *testing.T) {
+	dir := t.TempDir()
+	raw := `{
+		"apiVersion": 1,
+		"id": "demo",
+		"name": "Demo",
+		"version": "0.1.0",
+		"icon": "icon.svg",
+		"icons": { "pr": "icons/pr.svg" },
+		"server": { "command": ["bin/server"] }
+	}`
+	if err := os.WriteFile(filepath.Join(dir, ManifestFile), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadManifest(dir)
+	if err == nil {
+		t.Fatal("expected missing icon error")
+	}
+	if !strings.Contains(err.Error(), "icon") || !strings.Contains(err.Error(), "icons.pr") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "icon.svg"), []byte("<svg/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "icons"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "icons", "pr.svg"), []byte("<svg/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifest(dir); err != nil {
+		t.Fatalf("expected valid manifest after writing icons: %v", err)
+	}
+}
