@@ -1,12 +1,12 @@
 package store
 
 import (
+	"aacpanel/internal/testdb"
 	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
-	"aacpanel/internal/testdb"
 )
 
 func TestPluginsLifecyclePG(t *testing.T) {

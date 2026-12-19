@@ -304,7 +304,7 @@ func validateManifestSemantics(m *Manifest) []FieldError {
 	}
 
 	if len(m.Settings) > 0 {
-		if err := compileSettingsSchema(m.Settings); err != nil {
+		if _, err := compileSettingsSchema(m.Settings); err != nil {
 			add("settings", fmt.Sprintf("invalid JSON Schema: %v", err))
 		}
 	}
@@ -318,24 +318,61 @@ func validateManifestSemantics(m *Manifest) []FieldError {
 	return errs
 }
 
-func compileSettingsSchema(settings map[string]any) error {
+func compileSettingsSchema(settings map[string]any) (*jsonschema.Schema, error) {
 	raw, err := marshalJSON(settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
 	c.UseLoader(denyLoader{})
 	const url = "https://aacpanel.dev/plugin/settings.schema.json"
 	if err := c.AddResource(url, doc); err != nil {
-		return err
+		return nil, err
 	}
-	_, err = c.Compile(url)
-	return err
+	return c.Compile(url)
+}
+
+// ValidateSettings checks instance settings against manifest.Settings.
+// When the manifest declares no settings schema, only an empty object is accepted.
+func ValidateSettings(m *Manifest, settings map[string]any) error {
+	if m == nil {
+		return errors.New("manifest is nil")
+	}
+	if len(m.Settings) == 0 {
+		if len(settings) == 0 {
+			return nil
+		}
+		errs := make([]FieldError, 0, len(settings))
+		for k := range settings {
+			errs = append(errs, FieldError{Path: k, Message: "plugin declares no settings schema"})
+		}
+		slices.SortFunc(errs, func(a, b FieldError) int { return strings.Compare(a.Path, b.Path) })
+		return &ValidationError{Target: "settings", Fields: errs}
+	}
+	sch, err := compileSettingsSchema(m.Settings)
+	if err != nil {
+		return &ValidationError{
+			Target: "settings",
+			Fields: []FieldError{{Path: "$", Message: fmt.Sprintf("invalid settings schema: %v", err)}},
+		}
+	}
+	obj := settings
+	if obj == nil {
+		obj = map[string]any{}
+	}
+	raw, err := marshalJSON(obj)
+	if err != nil {
+		return &ValidationError{
+			Target: "settings",
+			Fields: []FieldError{{Path: "$", Message: err.Error()}},
+		}
+	}
+	return validateAgainst("settings", sch, raw)
 }
 
 func validateRelPath(p string) error {

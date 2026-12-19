@@ -140,8 +140,8 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("GET /api/plugins/instances/{id}/tools", g.page(s.apiPluginTools))
 	mux.Handle("GET /api/plugins/instances/{id}/pages/{pageId}", g.page(s.apiPluginPage))
 	mux.Handle("DELETE /api/plugins/{id}", g.page(s.apiPluginDelete))
-	mux.Handle("GET /api/plugins/{id}/icon", g.page(s.apiPluginIcon))
-	mux.Handle("GET /api/plugins/{id}/icons/{key}", g.page(s.apiPluginNamedIcon))
+	mux.Handle("GET /api/plugins/icons/{id}", g.page(s.apiPluginIcon))
+	mux.Handle("GET /api/plugins/icons/{id}/{key}", g.page(s.apiPluginNamedIcon))
 
 	mux.Handle("GET /api/usage/summary", g.page(s.apiUsageSummary))
 	mux.Handle("GET /api/usage/series", g.page(s.apiUsageSeries))

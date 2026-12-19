@@ -128,7 +128,9 @@ type LiveSession struct {
 	Name      string `json:"session"`
 	Title     string `json:"title,omitempty"`
 	SessionID string `json:"sessionId"`
+	// CWD is the session's working directory.
 	CWD       string `json:"cwd"`
+	Branch    string `json:"branch,omitempty"`
 	StartedAt string `json:"startedAt"`
 	// Transport is "stream" for a session its holder keeps on the stream, and
 	// "bg" for Claude Code background sessions, and empty for a terminal.
@@ -260,6 +262,12 @@ func (h *Reader) LiveSession(name string) (LiveSession, bool) {
 
 func (h *Reader) SessionsNamed(name string) []LiveSession {
 	return h.liveSessions(func(s LiveSession) bool { return s.MatchesName(name) })
+}
+
+// AllLiveSessions returns every live session in the latest snapshot, or nil
+// when the snapshot is unavailable.
+func (h *Reader) AllLiveSessions() []LiveSession {
+	return h.liveSessions(func(LiveSession) bool { return true })
 }
 
 // MatchesName keeps the stable Codex or Gemini address usable after a panel rename.

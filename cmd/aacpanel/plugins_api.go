@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"net/http"
 
 	"aacpanel/internal/plugin"
 )
@@ -347,91 +346,4 @@ type PluginActionResult struct {
 	Content           []plugin.ToolContentBlock `json:"content"`
 	StructuredContent json.RawMessage           `json:"structuredContent,omitempty"`
 	IsError           bool                      `json:"isError,omitempty"`
-}
-
-func pluginNotImplemented(w http.ResponseWriter) {
-	writeStatusJSON(w, http.StatusNotImplemented, PluginErrorResponse{
-		Error: "plugin host endpoint is not implemented yet",
-		Code:  pluginErrUnavailable,
-	})
-}
-
-func (s *Server) apiPlugins(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginInstall(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginVersion(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginApprove(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginReject(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginDelete(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginIcon(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginNamedIcon(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginInstances(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginInstanceCreate(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginInstance(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginInstanceUpdate(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginInstanceDelete(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginSecretPut(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginSecretDelete(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginChip(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginChipRefresh(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginView(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginTools(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
-}
-
-func (s *Server) apiPluginPage(w http.ResponseWriter, _ *http.Request) {
-	pluginNotImplemented(w)
 }

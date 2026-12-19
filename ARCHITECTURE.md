@@ -5050,8 +5050,8 @@ The service exposes the plugin host API under `/api/plugins` behind the same ses
 | `POST /api/plugins/versions/{id}/approve` | Copy the inspected directory once to `~/.aacpanel/plugins/<id>/<hash>` (read-only, verifying the hash again), mark the version approved, move existing instances to it, and stop their old processes. Returns `PluginApproveResponse`. |
 | `POST /api/plugins/versions/{id}/reject` | Mark a `pending` version rejected without touching the approved version or running instances. Returns `PluginRejectResponse`. |
 | `DELETE /api/plugins/{id}` | Remove a plugin with no contour instances (`409` otherwise) and delete its approved copies on the host. |
-| `GET /api/plugins/{id}/icon` | Serve the plugin's main SVG icon (`image/svg+xml`, `Content-Security-Policy: sandbox`). Optional `?version=<id>` selects a pending version for review. |
-| `GET /api/plugins/{id}/icons/{key}` | Serve a named SVG icon declared in `manifest.icons` with the same headers and optional `?version=<id>`. |
+| `GET /api/plugins/icons/{id}` | Serve the plugin's main SVG icon (`image/svg+xml`, `Content-Security-Policy: sandbox`). Optional `?version=<id>` selects a pending version for review. |
+| `GET /api/plugins/icons/{id}/{key}` | Serve a named SVG icon declared in `manifest.icons` with the same headers and optional `?version=<id>`. |
 | `GET /api/plugins/instances` | List contour instances (optional `?profileId=<id>` and `?refresh=1`) with live status and cached chip payloads (`PluginInstancesResponse`). |
 | `POST /api/plugins/instances` | Attach an approved plugin to a contour (`PluginCreateInstanceRequest`); validates `settings` against `manifest.settings`. Returns `201` `PluginInstanceResponse`. |
 | `GET /api/plugins/instances/{id}` | Return one `PluginInstanceResponse`. |

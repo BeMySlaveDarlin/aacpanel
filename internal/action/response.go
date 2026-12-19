@@ -52,6 +52,8 @@ type Response struct {
 	// Lookup codes survive the executor socket so callers need not parse
 	// human wording to distinguish a missing name from an ambiguous one.
 	Code string `json:"code,omitempty"`
+	// MissingSecrets accompanies PluginCodeNeedsSecret refusals.
+	MissingSecrets []string `json:"missingSecrets,omitempty"`
 
 	DurationMs int64 `json:"durationMs"`
 
@@ -104,9 +106,11 @@ type Response struct {
 	CodexModels []CodexModel `json:"codexModels,omitempty"`
 	AgyModels   []CodexModel `json:"agyModels,omitempty"`
 
-	Processes []Process   `json:"processes,omitempty"`
-	Heavy     *heavy.View `json:"heavy,omitempty"`
-	Headroom  *Headroom   `json:"headroom,omitempty"`
+	Processes    []Process           `json:"processes,omitempty"`
+	Heavy        *heavy.View         `json:"heavy,omitempty"`
+	Headroom     *Headroom           `json:"headroom,omitempty"`
+	PluginOp     *PluginOpResponse   `json:"pluginOp,omitempty"`
+	PluginAction *PluginActionResult `json:"pluginAction,omitempty"`
 }
 
 // Failed builds a refusal response.
@@ -129,6 +133,11 @@ func Failed(id string, err error, took time.Duration) Response {
 		resp.Code = SessionAmbiguous
 	case errors.Is(err, accounttoken.ErrMissing):
 		resp.Code = NoToken
+	default:
+		if code := pluginErrorCode(err); code != "" {
+			resp.Code = code
+			resp.MissingSecrets = pluginErrorMissingSecrets(err)
+		}
 	}
 	return resp
 }
