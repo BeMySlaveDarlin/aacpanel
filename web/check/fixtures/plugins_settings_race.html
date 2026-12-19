@@ -19,6 +19,10 @@ freshInst.settings.boardId = 77;
 freshInst.settings.includeSubtasks = true;
 freshInst.toolPolicy.comment_task = "off";
 freshInst.pushPrefs.assigned = false;
+// The list knew no token yet; the instance the host sends later has one. The
+// editor the person is typing into must not close under their hands.
+for (const sec of initialInst.secrets) if (sec.id === "api_token") sec.set = false;
+for (const sec of freshInst.secrets) if (sec.id === "api_token") sec.set = true;
 
 let releaseLoad = null;
 const loadGate = new Promise((resolve) => { releaseLoad = resolve; });
@@ -89,6 +93,7 @@ window.done = (async () => {
     (await until(() => document.querySelector('[data-push-switch="mentioned"]'), "mentioned push switch")).click();
 
     await until(() => document.querySelector('[data-settings-save="true"]'), "save bar before GET resolves");
+    setInput(await until(() => document.querySelector('[data-secret-input="api_token"]'), "secret editor before GET resolves"), "typed-before-load");
     releaseLoad();
     await until(() => document.querySelector('input[name="boardId"]')?.value === "77", "fresh boardId");
     await quiet();
@@ -104,6 +109,7 @@ window.done = (async () => {
         commentTaskOff: document.querySelector('[data-tool-policy-row="comment_task"] [data-policy="off"]')?.getAttribute("aria-pressed") || "",
         assignedPush: document.querySelector('[data-push-switch="assigned"]')?.getAttribute("aria-checked") || "",
         mentionedPush: document.querySelector('[data-push-switch="mentioned"]')?.getAttribute("aria-checked") || "",
+        secretTyped: document.querySelector('[data-secret-input="api_token"]')?.value ?? null,
     };
 
     if (saveBtnAfterLoad) {

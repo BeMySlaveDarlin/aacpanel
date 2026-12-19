@@ -651,15 +651,16 @@ func TestPluginSettingsKeepsEditsAcrossSlowLoad(t *testing.T) {
 	var got struct {
 		Error          string `json:"error"`
 		StateAfterLoad struct {
-			SaveVisible     bool   `json:"saveVisible"`
-			ProjectKey      string `json:"projectKey"`
-			BoardId         string `json:"boardId"`
-			IncludeSubtasks string `json:"includeSubtasks"`
-			ExposeToAgents  string `json:"exposeToAgents"`
-			MoveCardAllow   string `json:"moveCardAllow"`
-			CommentTaskOff  string `json:"commentTaskOff"`
-			AssignedPush    string `json:"assignedPush"`
-			MentionedPush   string `json:"mentionedPush"`
+			SaveVisible     bool    `json:"saveVisible"`
+			ProjectKey      string  `json:"projectKey"`
+			BoardId         string  `json:"boardId"`
+			IncludeSubtasks string  `json:"includeSubtasks"`
+			ExposeToAgents  string  `json:"exposeToAgents"`
+			MoveCardAllow   string  `json:"moveCardAllow"`
+			CommentTaskOff  string  `json:"commentTaskOff"`
+			AssignedPush    string  `json:"assignedPush"`
+			MentionedPush   string  `json:"mentionedPush"`
+			SecretTyped     *string `json:"secretTyped"`
 		} `json:"stateAfterLoad"`
 		PatchCount int            `json:"patchCount"`
 		PatchBody  map[string]any `json:"patchBody"`
@@ -674,6 +675,9 @@ func TestPluginSettingsKeepsEditsAcrossSlowLoad(t *testing.T) {
 	}
 	if s.ProjectKey != "NORTH" || s.ExposeToAgents != "false" || s.MoveCardAllow != "true" || s.MentionedPush != "true" {
 		t.Errorf("user edits before delayed GET were lost: %+v", s)
+	}
+	if s.SecretTyped == nil || *s.SecretTyped != "typed-before-load" {
+		t.Errorf("the secret editor the person was typing into closed when the instance came in: %v", s.SecretTyped)
 	}
 	if s.BoardId != "77" || s.IncludeSubtasks != "true" || s.CommentTaskOff != "true" || s.AssignedPush != "false" {
 		t.Errorf("untouched fields did not adopt fresh host values: %+v", s)

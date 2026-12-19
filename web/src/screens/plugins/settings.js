@@ -249,8 +249,11 @@ function SecretRow({ instanceId, secret, onUpdated }) {
     const [error, setError] = useState("");
     const [note, setNote] = useState("");
 
+    // A secret that is gone opens its editor; one that is there never closes
+    // an editor the person opened or is typing into. Save and remove close
+    // and open it themselves.
     useEffect(() => {
-        setEditing(!secret.set);
+        if (!secret.set) setEditing(true);
     }, [secret.id, secret.set]);
 
     const save = async (e) => {
