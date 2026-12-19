@@ -153,6 +153,18 @@ func pathWithin(root, candidate string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
+// StringSetting returns a trimmed string from settings[key], or empty if absent.
+func StringSetting(settings map[string]any, key string) string {
+	if settings == nil {
+		return ""
+	}
+	s, ok := settings[key].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
+
 // StringSliceSetting returns a trimmed slice of non-empty strings from settings[key].
 func StringSliceSetting(settings map[string]any, key string) []string {
 	if settings == nil {
@@ -207,12 +219,11 @@ func ReadSecret(id string) (string, error) {
 	return val, nil
 }
 
-// ParseGitRemoteRepo parses owner/repo for the target host from HTTPS, SSH, or
-// SCP-style git remote URLs.
-func ParseGitRemoteRepo(rawURL, host string) (owner, repo string, ok bool) {
+// ParseGitRemote extracts the lowercase hostname and project path (with at least
+// two non-empty path segments) from HTTPS, HTTP, SSH, or SCP-style git remote URLs.
+func ParseGitRemote(rawURL string) (host, projectPath string, ok bool) {
 	rawURL = strings.TrimSpace(rawURL)
-	host = strings.ToLower(strings.TrimSpace(host))
-	if rawURL == "" || host == "" {
+	if rawURL == "" {
 		return "", "", false
 	}
 	var remoteHost, remotePath string
@@ -224,7 +235,7 @@ func ParseGitRemoteRepo(rawURL, host string) (owner, repo string, ok bool) {
 		remoteHost = strings.ToLower(u.Hostname())
 		remotePath = strings.TrimPrefix(u.Path, "/")
 	} else {
-		// SCP-like syntax: [user@]host:owner/repo.git
+		// SCP-like syntax: [user@]host:group/[sub/]repo.git
 		_, afterAt, hasAt := strings.Cut(rawURL, "@")
 		spec := rawURL
 		if hasAt {
@@ -237,43 +248,100 @@ func ParseGitRemoteRepo(rawURL, host string) (owner, repo string, ok bool) {
 		remoteHost = strings.ToLower(strings.TrimSpace(h))
 		remotePath = strings.TrimPrefix(p, "/")
 	}
-	if remoteHost != host {
+	if remoteHost == "" {
 		return "", "", false
 	}
 	remotePath = strings.TrimSuffix(strings.TrimSuffix(remotePath, "/"), ".git")
 	parts := strings.Split(remotePath, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	if len(parts) < 2 {
 		return "", "", false
 	}
-	if parts[0] == "." || parts[0] == ".." || parts[1] == "." || parts[1] == ".." {
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", "", false
+		}
+	}
+	return remoteHost, remotePath, true
+}
+
+// ParseGitRemoteRepo parses owner/repo for the target host from HTTPS, SSH, or
+// SCP-style git remote URLs.
+func ParseGitRemoteRepo(rawURL, host string) (owner, repo string, ok bool) {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return "", "", false
+	}
+	remoteHost, remotePath, ok := ParseGitRemote(rawURL)
+	if !ok || remoteHost != host {
+		return "", "", false
+	}
+	parts := strings.Split(remotePath, "/")
+	if len(parts) != 2 {
 		return "", "", false
 	}
 	return parts[0], parts[1], true
 }
 
-// DiscoverHostRepos returns deduplicated, sorted owner/repo entries collected
-// from project git remotes matching host.
-func DiscoverHostRepos(ctx *ContourContext, host string) []string {
-	if ctx == nil {
-		return nil
+// ContourRemote groups contour project names referencing a git remote path.
+type ContourRemote struct {
+	Path     string
+	Projects []string
+}
+
+// ContourRemotesByHost indexes git remotes matching host by lowercase path.
+// When exactSegments > 0, only paths with that many segments are included.
+func ContourRemotesByHost(ctx *ContourContext, host string, exactSegments int) map[string]*ContourRemote {
+	out := make(map[string]*ContourRemote)
+	host = strings.ToLower(strings.TrimSpace(host))
+	if ctx == nil || host == "" {
+		return out
 	}
-	seen := make(map[string]bool)
-	var out []string
-	for _, p := range ctx.Projects {
-		for _, rawURL := range p.Remotes {
-			owner, repo, ok := ParseGitRemoteRepo(rawURL, host)
-			if !ok {
+	for _, proj := range ctx.Projects {
+		for _, rawURL := range proj.Remotes {
+			remoteHost, projectPath, ok := ParseGitRemote(rawURL)
+			if !ok || remoteHost != host {
 				continue
 			}
-			full := owner + "/" + repo
-			if !seen[full] {
-				seen[full] = true
-				out = append(out, full)
+			if exactSegments > 0 && len(strings.Split(projectPath, "/")) != exactSegments {
+				continue
+			}
+			key := strings.ToLower(projectPath)
+			entry, exists := out[key]
+			if !exists {
+				entry = &ContourRemote{Path: projectPath}
+				out[key] = entry
+			}
+			if proj.Name != "" && !slices.Contains(entry.Projects, proj.Name) {
+				entry.Projects = append(entry.Projects, proj.Name)
 			}
 		}
 	}
+	for _, entry := range out {
+		slices.Sort(entry.Projects)
+	}
+	return out
+}
+
+// DiscoverHostProjects returns deduplicated, sorted project paths collected from
+// project git remotes matching host. When exactSegments > 0, only paths with
+// that many segments are included.
+func DiscoverHostProjects(ctx *ContourContext, host string, exactSegments int) []string {
+	remotes := ContourRemotesByHost(ctx, host, exactSegments)
+	if len(remotes) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(remotes))
+	for _, entry := range remotes {
+		out = append(out, entry.Path)
+	}
 	slices.Sort(out)
 	return out
+}
+
+// DiscoverHostRepos returns deduplicated, sorted owner/repo entries collected
+// from project git remotes matching host.
+func DiscoverHostRepos(ctx *ContourContext, host string) []string {
+	return DiscoverHostProjects(ctx, host, 2)
 }
 
 // ExtractExternalKey returns the first issue key such as LMS-1234 found in the

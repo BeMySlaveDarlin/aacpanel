@@ -142,9 +142,5 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 }
 
 func truncateEvent(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max-1]) + "…"
+	return sdk.TruncateRunes(s, max)
 }
