@@ -536,3 +536,69 @@ func (c *ghClient) MergePull(ctx context.Context, owner, repo string, number int
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/merge", owner, repo, number)
 	return c.do(ctx, http.MethodPut, path, payload, nil)
 }
+
+type ghRepo struct {
+	FullName string `json:"full_name"`
+	Private  bool   `json:"private"`
+	Archived bool   `json:"archived"`
+	PushedAt string `json:"pushed_at"`
+	Owner    ghUser `json:"owner"`
+}
+
+func hasNextLink(linkHeader string) bool {
+	for _, part := range strings.Split(linkHeader, ",") {
+		if strings.Contains(part, `rel="next"`) {
+			return true
+		}
+	}
+	return false
+}
+
+// ListUserRepos sequentially pages through GET /user/repos sorted by pushed_at
+// until exhausted, maxPages is reached, or limit unique repositories are collected.
+func (c *ghClient) ListUserRepos(ctx context.Context, limit int) ([]ghRepo, bool, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	const perPage = 100
+	const maxPages = 20
+
+	seen := make(map[string]bool)
+	out := make([]ghRepo, 0, min(limit, perPage))
+	truncated := false
+
+	for page := 1; page <= maxPages; page++ {
+		path := fmt.Sprintf("/user/repos?per_page=%d&sort=pushed&direction=desc&page=%d", perPage, page)
+		var batch []ghRepo
+		headers, err := c.doWithHeaders(ctx, http.MethodGet, path, nil, &batch)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, r := range batch {
+			name := strings.TrimSpace(r.FullName)
+			if name == "" {
+				continue
+			}
+			key := strings.ToLower(name)
+			if seen[key] {
+				continue
+			}
+			if len(out) >= limit {
+				truncated = true
+				return out, truncated, nil
+			}
+			seen[key] = true
+			r.FullName = name
+			out = append(out, r)
+		}
+		link := headers.Get("Link")
+		more := hasNextLink(link) || (link == "" && len(batch) == perPage)
+		if !more {
+			return out, false, nil
+		}
+		if len(out) >= limit {
+			return out, true, nil
+		}
+	}
+	return out, true, nil
+}

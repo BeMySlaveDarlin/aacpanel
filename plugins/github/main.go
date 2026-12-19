@@ -93,6 +93,14 @@ func newServer(app *githubPlugin) *sdk.Server {
 				Call:        app.pollEvents,
 			},
 			{
+				Name:        "list_repos",
+				Title:       "List repositories",
+				Description: "Lists repositories accessible to the token plus inaccessible contour remotes.",
+				InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+				ReadOnly:    true,
+				Call:        app.listRepos,
+			},
+			{
 				Name:        "review_pr",
 				Title:       "Review PR",
 				Description: "Submits an APPROVE, REQUEST_CHANGES, or COMMENT review on a pull request.",

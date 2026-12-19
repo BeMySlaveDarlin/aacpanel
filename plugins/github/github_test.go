@@ -492,8 +492,55 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
+	xOptTools := manifestOptionsTools(t, manifest)
+	if !xOptTools["list_repos"] {
+		t.Fatalf("manifest settings.properties.repos must declare x-options.tool=list_repos")
+	}
+	if manifest.HasAction("list_repos") {
+		t.Fatal("list_repos must not be declared in actions")
+	}
+	nonOptionsTools := make([]plugin.MCPTool, 0, len(tools))
+	foundListRepos := false
+	for _, tool := range tools {
+		if xOptTools[tool.Name] {
+			if tool.Name == "list_repos" {
+				foundListRepos = true
+			}
+			if tool.Annotations == nil || tool.Annotations.ReadOnlyHint == nil || !*tool.Annotations.ReadOnlyHint {
+				t.Fatalf("x-options tool %q must set readOnlyHint=true", tool.Name)
+			}
+			if req := plugin.ToolRequiredArgs(tool); len(req) != 0 {
+				t.Fatalf("x-options tool %q must take no required args, got %v", tool.Name, req)
+			}
+			continue
+		}
+		nonOptionsTools = append(nonOptionsTools, tool)
+	}
+	if !foundListRepos {
+		t.Fatal("server tools/list did not advertise list_repos")
+	}
 	if err := plugin.ReconcileTools(manifest, tools); err != nil {
-		t.Fatalf("ReconcileTools: %v", err)
+		// internal/plugin/reconcile.go does not yet recognize x-options tools;
+		// ensure the only reported mismatch is a declared x-options tool.
+		re, ok := err.(*plugin.ReconcileError)
+		if !ok {
+			t.Fatalf("ReconcileTools: %v", err)
+		}
+		for _, prob := range re.Problems {
+			allowed := false
+			for name := range xOptTools {
+				if prob == fmt.Sprintf("server tool %q is not declared in manifest", name) {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				t.Fatalf("unexpected ReconcileTools problem: %s", prob)
+			}
+		}
+		if err := plugin.ReconcileTools(manifest, nonOptionsTools); err != nil {
+			t.Fatalf("ReconcileTools (without x-options tools): %v", err)
+		}
 	}
 
 	// view_chip
@@ -1152,4 +1199,190 @@ func TestGitHubPluginWholeViewErrors(t *testing.T) {
 	if groups["error:acme/forbidden"] != "No access" || groups["error:acme/down"] != "Unavailable" {
 		t.Fatalf("unexpected mixed error groups: %+v", groups)
 	}
+}
+
+func manifestOptionsTools(t *testing.T, m *plugin.Manifest) map[string]bool {
+	t.Helper()
+	out := make(map[string]bool)
+	props, _ := m.Settings["properties"].(map[string]any)
+	for _, rawField := range props {
+		field, ok := rawField.(map[string]any)
+		if !ok {
+			continue
+		}
+		xopt, ok := field["x-options"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if tool, _ := xopt["tool"].(string); tool != "" {
+			out[tool] = true
+		}
+	}
+	return out
+}
+
+func TestGitHubPluginListRepos(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "server")
+	buildReproducible(t, bin)
+	pluginDir := copyPluginDir(t, bin)
+
+	t.Run("two pages deduplication suggested and unavailable remote", func(t *testing.T) {
+		var pages []string
+		var mu sync.Mutex
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path != "/user/repos" {
+				http.NotFound(w, r)
+				return
+			}
+			page := r.URL.Query().Get("page")
+			mu.Lock()
+			pages = append(pages, page)
+			mu.Unlock()
+			switch page {
+			case "1":
+				w.Header().Set("Link", fmt.Sprintf(`<%s/user/repos?page=2>; rel="next"`, srv.URL))
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"full_name": "acme/backend", "private": true, "owner": map[string]any{"login": "acme"}},
+					{"full_name": "acme/dup", "private": false, "owner": map[string]any{"login": "acme"}},
+				})
+			case "2":
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"full_name": "acme/dup", "private": false, "owner": map[string]any{"login": "acme"}},
+					{"full_name": "acme/docs", "private": false, "archived": true, "owner": map[string]any{"login": "acme"}},
+				})
+			default:
+				_ = json.NewEncoder(w).Encode([]map[string]any{})
+			}
+		}))
+		defer srv.Close()
+
+		c := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
+			{ID: 1, Name: "backend", Path: "/srv/proj/backend", Remotes: map[string]string{"origin": "git@github.com:acme/backend.git"}},
+			{ID: 2, Name: "external", Path: "/srv/proj/external", Remotes: map[string]string{"origin": "git@github.com:other-org/no-access.git"}},
+		})
+		res, err := c.CallTool(context.Background(), "list_repos", nil)
+		if err != nil || res.IsError {
+			t.Fatalf("list_repos: res=%+v err=%v", res, err)
+		}
+		var body struct {
+			Note    string `json:"note"`
+			Options []struct {
+				Value       string `json:"value"`
+				Label       string `json:"label"`
+				Group       string `json:"group"`
+				Hint        string `json:"hint"`
+				Suggested   bool   `json:"suggested"`
+				Unavailable bool   `json:"unavailable"`
+			} `json:"options"`
+		}
+		if err := json.Unmarshal(res.StructuredContent, &body); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		gotPages := slices.Clone(pages)
+		mu.Unlock()
+		if !slices.Equal(gotPages, []string{"1", "2"}) {
+			t.Fatalf("fetched pages = %v, want [1 2]", gotPages)
+		}
+		seen := map[string]bool{}
+		byVal := map[string]struct {
+			Group, Hint            string
+			Suggested, Unavailable bool
+		}{}
+		for _, opt := range body.Options {
+			if seen[opt.Value] {
+				t.Fatalf("duplicate option value %q", opt.Value)
+			}
+			seen[opt.Value] = true
+			byVal[opt.Value] = struct {
+				Group, Hint            string
+				Suggested, Unavailable bool
+			}{opt.Group, opt.Hint, opt.Suggested, opt.Unavailable}
+		}
+		if len(body.Options) != 4 {
+			t.Fatalf("got %d options (want 3 unique token repos + 1 unavailable remote): %+v", len(body.Options), body.Options)
+		}
+		be := byVal["acme/backend"]
+		if !be.Suggested || be.Unavailable || be.Group != "acme" || !strings.Contains(be.Hint, "private") || !strings.Contains(be.Hint, "project backend") {
+			t.Fatalf("unexpected acme/backend option: %+v", be)
+		}
+		un := byVal["other-org/no-access"]
+		if !un.Unavailable || !un.Suggested || un.Group != "other-org" || !strings.Contains(un.Hint, "token has no access") {
+			t.Fatalf("unexpected unavailable option: %+v", un)
+		}
+		if !strings.Contains(body.Note, "3 repositories visible") {
+			t.Fatalf("unexpected note: %q", body.Note)
+		}
+	})
+
+	t.Run("cap at 1000 unique options", func(t *testing.T) {
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path != "/user/repos" {
+				http.NotFound(w, r)
+				return
+			}
+			var page int
+			_, _ = fmt.Sscanf(r.URL.Query().Get("page"), "%d", &page)
+			if page < 1 || page > 11 {
+				_ = json.NewEncoder(w).Encode([]map[string]any{})
+				return
+			}
+			if page < 11 {
+				w.Header().Set("Link", fmt.Sprintf(`<%s/user/repos?page=%d>; rel="next"`, srv.URL, page+1))
+			}
+			batch := make([]map[string]any, 0, 100)
+			for i := 0; i < 100; i++ {
+				idx := (page-1)*100 + i + 1
+				batch = append(batch, map[string]any{
+					"full_name": fmt.Sprintf("acme/r-%04d", idx),
+					"private":   false,
+					"owner":     map[string]any{"login": "acme"},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(batch)
+		}))
+		defer srv.Close()
+
+		c := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
+			{ID: 1, Name: "external", Path: "/srv/proj/external", Remotes: map[string]string{"origin": "git@github.com:other-org/no-access.git"}},
+		})
+		res, err := c.CallTool(context.Background(), "list_repos", nil)
+		if err != nil || res.IsError {
+			t.Fatalf("list_repos cap: res=%+v err=%v", res, err)
+		}
+		var body struct {
+			Note    string `json:"note"`
+			Options []struct {
+				Value       string `json:"value"`
+				Unavailable bool   `json:"unavailable"`
+			} `json:"options"`
+		}
+		if err := json.Unmarshal(res.StructuredContent, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Options) != 1000 {
+			t.Fatalf("got %d options, want 1000", len(body.Options))
+		}
+		seen := map[string]bool{}
+		foundUnavail := false
+		for _, opt := range body.Options {
+			if seen[opt.Value] {
+				t.Fatalf("duplicate option value %q", opt.Value)
+			}
+			seen[opt.Value] = true
+			if opt.Value == "other-org/no-access" && opt.Unavailable {
+				foundUnavail = true
+			}
+		}
+		if !foundUnavail {
+			t.Fatal("unavailable contour remote must remain present within 1000-option cap")
+		}
+		if !strings.Contains(body.Note, "1000") {
+			t.Fatalf("unexpected cap note: %q", body.Note)
+		}
+	})
 }

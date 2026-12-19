@@ -32,7 +32,8 @@
         "type": "array",
         "items": { "type": "string" },
         "title": "Repositories",
-        "description": "owner/repo entries; leave empty to use contour git remotes"
+        "description": "Repositories to monitor; leave empty to use contour project git remotes",
+        "x-options": { "tool": "list_repos" }
       }
     }
   },
