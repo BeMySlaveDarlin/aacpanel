@@ -473,7 +473,7 @@ export function PluginBoardView({
     const onOpenCard = useCallback((card) => {
         if (!openView || !onOpen) return;
         const args = card.openArgs && typeof card.openArgs === "object" ? card.openArgs : { id: card.id };
-        onOpen(openView, args, card.key || card.title);
+        onOpen(openView, args, card.key || card.title, card);
     }, [openView, onOpen]);
 
     const onSwipeStart = (e) => {

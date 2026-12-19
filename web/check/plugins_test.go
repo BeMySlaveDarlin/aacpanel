@@ -411,7 +411,27 @@ type pluginViewsShot struct {
 		Stages        []string `json:"stages"`
 		SelectedSteps []string `json:"selectedSteps"`
 	} `json:"gitlab"`
-	NeedsSecret      string             `json:"needsSecret"`
+	NeedsSecret string `json:"needsSecret"`
+	Cache       struct {
+		RunsPrefetchedBeforeClick bool    `json:"runsPrefetchedBeforeClick"`
+		RunsSawLoading            bool    `json:"runsSawLoading"`
+		RunsSwitchMs              float64 `json:"runsSwitchMs"`
+		RunsReqCountAfterSwitch   int     `json:"runsReqCountAfterSwitch"`
+		PrReturnSawLoading        bool    `json:"prReturnSawLoading"`
+		PrReturnMs                float64 `json:"prReturnMs"`
+		PrReqsOnReturn            int     `json:"prReqsOnReturn"`
+		SawRefreshingIndicator    bool    `json:"sawRefreshingIndicator"`
+		ErrBannerText             string  `json:"errBannerText"`
+		DataKeptOnError           bool    `json:"dataKeptOnError"`
+		SawLoadingOnError         bool    `json:"sawLoadingOnError"`
+		RetryClearedError         bool    `json:"retryClearedError"`
+		DetailPreviewMs           float64 `json:"detailPreviewMs"`
+		DetailPreviewTitle        string  `json:"detailPreviewTitle"`
+		DetailPreviewText         string  `json:"detailPreviewText"`
+		DetailPreviewRefreshing   bool    `json:"detailPreviewRefreshing"`
+		DetailPreviewSawLoading   bool    `json:"detailPreviewSawLoading"`
+		DetailFullLoaded          bool    `json:"detailFullLoaded"`
+	} `json:"cache"`
 	ActionPosts      []pluginActionPost `json:"actionPosts"`
 	ViewRequests     []pluginReqShot    `json:"viewRequests"`
 	InstanceRequests []pluginReqShot    `json:"instanceRequests"`
@@ -511,6 +531,25 @@ func checkPluginViewsFlow(t *testing.T, got *pluginViewsShot, wide bool) {
 	}
 	if !slices.ContainsFunc(got.ViewRequests, func(r pluginReqShot) bool { return r.Method == "POST" && strings.HasSuffix(r.Path, "/views/pr_detail") }) {
 		t.Errorf("did not call POST .../views/pr_detail with args: %+v", got.ViewRequests)
+	}
+	c := got.Cache
+	if !c.RunsPrefetchedBeforeClick || c.RunsSawLoading || c.RunsSwitchMs >= 100 || c.RunsReqCountAfterSwitch != 1 {
+		t.Errorf("sibling tab prefetch failed: %+v", c)
+	}
+	if c.PrReturnSawLoading || c.PrReturnMs >= 100 || c.PrReqsOnReturn != 0 {
+		t.Errorf("cached PR tab return failed: %+v", c)
+	}
+	if !c.SawRefreshingIndicator || !c.DataKeptOnError || c.SawLoadingOnError ||
+		!strings.Contains(c.ErrBannerText, "Couldn't refresh") || !strings.Contains(c.ErrBannerText, "upstream timeout") ||
+		!c.RetryClearedError {
+		t.Errorf("background refresh error handling failed: %+v", c)
+	}
+	if c.DetailPreviewMs >= 100 || c.DetailPreviewSawLoading || !c.DetailPreviewRefreshing ||
+		!strings.Contains(c.DetailPreviewTitle, "OAuth PKCE token refresh") ||
+		!strings.Contains(c.DetailPreviewText, "feat/oauth-refresh") ||
+		!strings.Contains(c.DetailPreviewText, "Changes requested") ||
+		!c.DetailFullLoaded {
+		t.Errorf("instant detail preview failed: %+v", c)
 	}
 }
 
