@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -23,6 +24,8 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/plugin"
 	"aacpanel/plugins/sdk"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 type recordedCall struct {
@@ -1221,7 +1224,50 @@ func manifestOptionsTools(t *testing.T, m *plugin.Manifest) map[string]bool {
 	return out
 }
 
+func loadOptionsSchema(t *testing.T) *jsonschema.Schema {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "options.schema.json"))
+	if err != nil {
+		t.Fatalf("read options.schema.json: %v", err)
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("parse options.schema.json: %v", err)
+	}
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft2020)
+	const id = "https://aacpanel.dev/schema/v1/options.schema.json"
+	if err := compiler.AddResource(id, doc); err != nil {
+		t.Fatalf("register options.schema.json: %v", err)
+	}
+	s, err := compiler.Compile(id)
+	if err != nil {
+		t.Fatalf("compile options.schema.json: %v", err)
+	}
+	return s
+}
+
+func validateOptionsSchema(t *testing.T, s *jsonschema.Schema, raw json.RawMessage) {
+	t.Helper()
+	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("unmarshal options response for schema check: %v", err)
+	}
+	if err := s.Validate(inst); err != nil {
+		t.Fatalf("options response failed options.schema.json: %v", err)
+	}
+}
+
 func TestGitHubPluginListRepos(t *testing.T) {
+	optSchema := loadOptionsSchema(t)
+	badInst, err := jsonschema.UnmarshalJSON(bytes.NewReader([]byte(`{"options":[{"value":"acme/a","label":"acme/a","extra":1}]}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := optSchema.Validate(badInst); err == nil {
+		t.Fatal("options.schema.json must reject unknown option fields")
+	}
+
 	bin := filepath.Join(t.TempDir(), "server")
 	buildReproducible(t, bin)
 	pluginDir := copyPluginDir(t, bin)
@@ -1266,6 +1312,7 @@ func TestGitHubPluginListRepos(t *testing.T) {
 		if err != nil || res.IsError {
 			t.Fatalf("list_repos: res=%+v err=%v", res, err)
 		}
+		validateOptionsSchema(t, optSchema, res.StructuredContent)
 		var body struct {
 			Note    string `json:"note"`
 			Options []struct {
@@ -1354,6 +1401,7 @@ func TestGitHubPluginListRepos(t *testing.T) {
 		if err != nil || res.IsError {
 			t.Fatalf("list_repos cap: res=%+v err=%v", res, err)
 		}
+		validateOptionsSchema(t, optSchema, res.StructuredContent)
 		var body struct {
 			Note    string `json:"note"`
 			Options []struct {

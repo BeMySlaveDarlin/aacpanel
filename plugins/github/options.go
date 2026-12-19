@@ -64,7 +64,7 @@ func formatRepoHint(r ghRepo, projects []string) string {
 	} else if len(projects) > 1 {
 		parts = append(parts, "projects "+strings.Join(projects, ", "))
 	}
-	return strings.Join(parts, " · ")
+	return truncateEvent(strings.Join(parts, " · "), 300)
 }
 
 func (p *githubPlugin) listRepos(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
@@ -78,6 +78,9 @@ func (p *githubPlugin) listRepos(ctx context.Context, _ json.RawMessage) (*sdk.C
 	var suggestedAvail []map[string]any
 	var otherAvail []map[string]any
 	for _, r := range repos {
+		if strings.TrimSpace(r.FullName) == "" {
+			continue
+		}
 		key := strings.ToLower(r.FullName)
 		if seen[key] {
 			continue
@@ -94,8 +97,8 @@ func (p *githubPlugin) listRepos(ctx context.Context, _ json.RawMessage) (*sdk.C
 		}
 		opt := map[string]any{
 			"value":       r.FullName,
-			"label":       r.FullName,
-			"group":       owner,
+			"label":       truncateEvent(r.FullName, 200),
+			"group":       truncateEvent(owner, 120),
 			"hint":        formatRepoHint(r, projects),
 			"suggested":   isSuggested,
 			"unavailable": false,
@@ -121,9 +124,9 @@ func (p *githubPlugin) listRepos(ctx context.Context, _ json.RawMessage) (*sdk.C
 		owner, _, _ := strings.Cut(cr.repo, "/")
 		unavailableOpts = append(unavailableOpts, map[string]any{
 			"value":       cr.repo,
-			"label":       cr.repo,
-			"group":       owner,
-			"hint":        unavailableRepoHint,
+			"label":       truncateEvent(cr.repo, 200),
+			"group":       truncateEvent(owner, 120),
+			"hint":        truncateEvent(unavailableRepoHint, 300),
 			"suggested":   true,
 			"unavailable": true,
 		})
@@ -154,6 +157,7 @@ func (p *githubPlugin) listRepos(ctx context.Context, _ json.RawMessage) (*sdk.C
 	default:
 		note = fmt.Sprintf("%d repositories visible to the token", visible)
 	}
+	note = truncateEvent(note, 500)
 	return sdk.StructuredResult(note, map[string]any{
 		"options": options,
 		"note":    note,
