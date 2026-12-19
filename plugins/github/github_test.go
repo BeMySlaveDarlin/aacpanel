@@ -1226,7 +1226,8 @@ func manifestOptionsTools(t *testing.T, m *plugin.Manifest) map[string]bool {
 
 func loadOptionsSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "options.schema.json"))
+	// The host's own schema, so the plugin cannot drift from what the host checks.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "plugin", "schema", "options.schema.json"))
 	if err != nil {
 		t.Fatalf("read options.schema.json: %v", err)
 	}
