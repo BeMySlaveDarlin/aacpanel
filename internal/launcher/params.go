@@ -56,6 +56,7 @@ type Params struct {
 	// not know.
 	tools        string
 	allowedTools []string
+	askTools     []string
 
 	// chrome hands a session on the stream Claude in Chrome. The launch sets
 	// it from the account, not the map: claude in a terminal turns Chrome on
@@ -205,6 +206,7 @@ func streamArgs(name, sessionID, resume string, p Params) []string {
 
 func claudeWords(name, resume string, p Params) []schema.Word {
 	out := toolWords(p)
+	out = append(out, askSettingsWords(p)...)
 	out = append(out, schema.Word{Text: "-n"}, schema.Word{Text: name})
 	// Remote control is on only when the map says so: the screen shows an
 	// unset switch as off, and a launch that quietly turned it on would
@@ -275,9 +277,28 @@ var toolServer = os.Executable
 // toolsPreview stands in a preview for the configuration a launch writes.
 const toolsPreview = "<the panel's tools>"
 
+func askSettingsWords(p Params) []schema.Word {
+	if p.tools == "" || len(p.askTools) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(map[string]any{"permissions": map[string]any{"ask": p.askTools}})
+	if err != nil {
+		return nil
+	}
+	return []schema.Word{{Text: "--settings", Key: keyPanelTools}, {Text: string(raw), Key: keyPanelTools}}
+}
+
 // withTools puts the configuration of the panel's tools into the parameters
 // of a launch, or says why the session starts without them.
 func withTools(p Params, directory ...string) (Params, string) {
+	dir := ""
+	if len(directory) > 0 {
+		dir = directory[0]
+	}
+	return withToolsIn(p, "", dir)
+}
+
+func withToolsIn(p Params, configDir, directory string) (Params, string) {
 	if !toolsOn(p) {
 		return p, ""
 	}
@@ -291,8 +312,12 @@ func withTools(p Params, directory ...string) (Params, string) {
 	if err != nil {
 		return p, "the session starts without the panel's tools: " + err.Error()
 	}
-	if len(directory) > 0 {
-		p.allowedTools = toolset.AllowedFor(directory[0])
+	if directory != "" || configDir != "" {
+		allowed := toolset.AllowedFor(directory)
+		pAllow, pAsk := toolset.ClaudePluginToolsFor(configDir, directory)
+		allowed = append(allowed, pAllow...)
+		p.allowedTools = allowed
+		p.askTools = pAsk
 	}
 	p.tools = string(config)
 	return p, ""

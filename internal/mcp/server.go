@@ -5,11 +5,39 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
+
+// ElicitResult is the client's answer to a server-initiated elicitation/create
+// request ("accept", "decline", or "cancel").
+type ElicitResult struct {
+	Action  string         `json:"action"`
+	Content map[string]any `json:"content,omitempty"`
+}
+
+// ErrElicitUnsupported reports that the connected MCP client did not advertise
+// elicitation capability during initialize.
+var ErrElicitUnsupported = errors.New("the MCP client does not support elicitation")
+
+type elicitKey struct{}
+
+type elicitFunc func(ctx context.Context, message string, schema map[string]any) (ElicitResult, error)
+
+// Elicit sends an elicitation/create request to the MCP client connected to
+// this tool call's context.
+func Elicit(ctx context.Context, message string, schema map[string]any) (ElicitResult, error) {
+	fn, ok := ctx.Value(elicitKey{}).(elicitFunc)
+	if !ok || fn == nil {
+		return ElicitResult{}, ErrElicitUnsupported
+	}
+	return fn(ctx, message, schema)
+}
 
 // Protocols are the versions of MCP the server speaks, newest first. It uses
 // nothing a version changed — tools, their list and their call — so it
@@ -41,6 +69,14 @@ type Server struct {
 	// does not tell which thread calls, and codex names the thread in the
 	// call.
 	Caller func(meta json.RawMessage) Bind
+
+	mu         sync.Mutex
+	canElicit  bool
+	nextElicit atomic.Int64
+	pending    map[string]chan []byte
+	eofCh      chan struct{}
+	writeMu    sync.Mutex
+	enc        *json.Encoder
 }
 
 // Allowed are the tools of the server the launcher allows, by the names
@@ -89,23 +125,159 @@ type rpcError struct {
 const maxLine = 8 << 20
 
 // Serve answers messages from in until it ends. ctx is handed to every call
-// of a tool.
+// of a tool. Client responses to server-initiated requests (such as
+// elicitation/create) are dispatched directly by the reader while tool calls
+// execute in order on a dedicated worker goroutine.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	scan := bufio.NewScanner(in)
 	scan.Buffer(make([]byte, 64<<10), maxLine)
 	enc := json.NewEncoder(out)
+	eofCh := make(chan struct{})
+
+	s.mu.Lock()
+	s.enc = enc
+	s.pending = map[string]chan []byte{}
+	s.eofCh = eofCh
+	s.canElicit = false
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.enc = nil
+		s.pending = nil
+		s.eofCh = nil
+		s.mu.Unlock()
+	}()
+
+	reqCh := make(chan []byte, 64)
+	workerDone := make(chan struct{})
+	var writeErr error
+	go func() {
+		defer close(workerDone)
+		elicitCtx := context.WithValue(ctx, elicitKey{}, elicitFunc(s.elicit))
+		for line := range reqCh {
+			if r := s.answer(elicitCtx, line); r != nil {
+				s.writeMu.Lock()
+				err := enc.Encode(r)
+				if err != nil && writeErr == nil {
+					writeErr = err
+				}
+				s.writeMu.Unlock()
+			}
+		}
+	}()
+
 	for scan.Scan() {
 		line := bytes.TrimSpace(scan.Bytes())
 		if len(line) == 0 {
 			continue
 		}
-		if r := s.answer(ctx, line); r != nil {
-			if err := enc.Encode(r); err != nil {
-				return err
-			}
+		cp := bytes.Clone(line)
+		if s.deliverResponse(cp) {
+			continue
 		}
+		reqCh <- cp
 	}
-	return scan.Err()
+	close(eofCh)
+	close(reqCh)
+	<-workerDone
+
+	if err := scan.Err(); err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return writeErr
+}
+
+func (s *Server) deliverResponse(line []byte) bool {
+	var head struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	if json.Unmarshal(line, &head) != nil || head.Method != "" || len(head.ID) == 0 {
+		return false
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, head.ID) != nil {
+		return false
+	}
+	key := compact.String()
+	s.mu.Lock()
+	ch, ok := s.pending[key]
+	if ok {
+		delete(s.pending, key)
+	}
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	ch <- line
+	return true
+}
+
+func (s *Server) elicit(ctx context.Context, message string, schema map[string]any) (ElicitResult, error) {
+	s.mu.Lock()
+	if !s.canElicit || s.enc == nil || s.pending == nil {
+		s.mu.Unlock()
+		return ElicitResult{}, ErrElicitUnsupported
+	}
+	id := fmt.Sprintf("aacp-elicit-%d", s.nextElicit.Add(1))
+	idRaw, _ := json.Marshal(id)
+	key := string(idRaw)
+	ch := make(chan []byte, 1)
+	s.pending[key] = ch
+	enc := s.enc
+	eofCh := s.eofCh
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		if s.pending != nil {
+			delete(s.pending, key)
+		}
+		s.mu.Unlock()
+	}()
+
+	if schema == nil {
+		schema = map[string]any{"type": "object", "properties": map[string]any{}}
+	}
+	req := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  "elicitation/create",
+		"params": map[string]any{
+			"message":         message,
+			"requestedSchema": schema,
+		},
+	}
+	s.writeMu.Lock()
+	err := enc.Encode(req)
+	s.writeMu.Unlock()
+	if err != nil {
+		return ElicitResult{}, err
+	}
+
+	select {
+	case raw := <-ch:
+		var resp struct {
+			Result *ElicitResult `json:"result"`
+			Error  *rpcError     `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			return ElicitResult{}, fmt.Errorf("elicitation reply was not parsed: %w", err)
+		}
+		if resp.Error != nil {
+			return ElicitResult{}, fmt.Errorf("elicitation refused: %s", resp.Error.Message)
+		}
+		if resp.Result == nil {
+			return ElicitResult{}, errors.New("elicitation reply had no result")
+		}
+		return *resp.Result, nil
+	case <-eofCh:
+		return ElicitResult{}, io.EOF
+	case <-ctx.Done():
+		return ElicitResult{}, ctx.Err()
+	}
 }
 
 // answer returns the reply to one message, or nil where none is owed: a
@@ -137,8 +309,16 @@ func (s *Server) answer(ctx context.Context, line []byte) *reply {
 func (s *Server) initialize(params json.RawMessage) map[string]any {
 	var asked struct {
 		ProtocolVersion string `json:"protocolVersion"`
+		Capabilities    struct {
+			Elicitation json.RawMessage `json:"elicitation"`
+		} `json:"capabilities"`
 	}
 	_ = json.Unmarshal(params, &asked)
+	elicitRaw := bytes.TrimSpace(asked.Capabilities.Elicitation)
+	canElicit := len(elicitRaw) > 0 && !bytes.Equal(elicitRaw, []byte("null"))
+	s.mu.Lock()
+	s.canElicit = canElicit
+	s.mu.Unlock()
 	version := Protocols[0]
 	if slices.Contains(Protocols, asked.ProtocolVersion) {
 		version = asked.ProtocolVersion

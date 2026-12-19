@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"aacpanel/internal/mcp"
+	"aacpanel/internal/plugintools"
 )
 
 const notePrefix = "user_note: "
@@ -183,6 +184,30 @@ func panelToolAllowlist(entries []string) map[string]bool {
 	return out
 }
 
+// panelToolName extracts the bare tool name belonging strictly to the panel's
+// own MCP server from either agy ACP permission shape.
+func panelToolName(tc ToolCall) (string, bool) {
+	if tc.Name == "call_mcp_tool" {
+		raw := tc.Args
+		if len(raw) == 0 {
+			raw = tc.RawInput
+		}
+		var call struct {
+			ServerName string `json:"ServerName"`
+			ToolName   string `json:"ToolName"`
+		}
+		if json.Unmarshal(raw, &call) == nil && call.ServerName == mcp.ServerName && call.ToolName != "" {
+			return call.ToolName, true
+		}
+		return "", false
+	}
+	prefix := "mcp_" + mcp.ServerName + "_"
+	if tool, ok := strings.CutPrefix(tc.Name, prefix); ok && tool != "" {
+		return tool, true
+	}
+	return "", false
+}
+
 // autoAllowedTool reports whether a session/request_permission tool call is a
 // panel MCP tool on the allowlist. agy ACP uses two shapes depending on how
 // the server was registered:
@@ -194,25 +219,21 @@ func autoAllowedTool(tc ToolCall, allowed map[string]bool) (string, bool) {
 	if len(allowed) == 0 {
 		return "", false
 	}
-	if tc.Name == "call_mcp_tool" {
-		raw := tc.Args
-		if len(raw) == 0 {
-			raw = tc.RawInput
-		}
-		var call struct {
-			ServerName string `json:"ServerName"`
-			ToolName   string `json:"ToolName"`
-		}
-		if json.Unmarshal(raw, &call) == nil && call.ServerName == mcp.ServerName && allowed[call.ToolName] {
-			return call.ToolName, true
-		}
-		return "", false
-	}
-	prefix := "mcp_" + mcp.ServerName + "_"
-	if tool, ok := strings.CutPrefix(tc.Name, prefix); ok && allowed[tool] {
+	if tool, ok := panelToolName(tc); ok && allowed[tool] {
 		return tool, true
 	}
 	return "", false
+}
+
+// mustAskPluginTool reports whether a permission request targets a panel plugin
+// tool that must bypass ModeAuto's unconditional MCP auto-approval and wait in
+// the holder's permission queue.
+func mustAskPluginTool(tc ToolCall, allowed, ask map[string]bool) bool {
+	tool, ok := panelToolName(tc)
+	if !ok || allowed[tool] {
+		return false
+	}
+	return ask[tool] || plugintools.IsPluginTool(tool)
 }
 
 // mcpCall says whether a permission request is for a tool of any MCP server:

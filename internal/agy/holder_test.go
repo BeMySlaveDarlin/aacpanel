@@ -453,6 +453,58 @@ func fakeACPServer() int {
 			_ = askPermission(sid, tc)
 			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 
+		case "plugin_allow_direct":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_plug_1",
+				"name":          "mcp_aacpanel_gh_acme__view_prs",
+				"args":          map[string]any{},
+				"status":        "pending",
+				"kind":          "other",
+				"title":         "Run gh_acme__view_prs",
+			}
+			_ = askPermission(sid, tc)
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "plugin_ask_call":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_plug_2",
+				"name":          "call_mcp_tool",
+				"args":          map[string]any{"ServerName": "aacpanel", "ToolName": "gh_acme__rerun_ci", "Arguments": map[string]any{}},
+				"status":        "pending",
+				"kind":          "other",
+				"title":         "MCP Tool gh_acme__rerun_ci",
+			}
+			_ = askPermission(sid, tc)
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "plugin_ask_direct":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_plug_3",
+				"name":          "mcp_aacpanel_gh_acme__rerun_ci",
+				"args":          map[string]any{},
+				"status":        "pending",
+				"kind":          "other",
+				"title":         "Run gh_acme__rerun_ci",
+			}
+			_ = askPermission(sid, tc)
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
+		case "plugin_unlisted_direct":
+			tc := map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_plug_4",
+				"name":          "mcp_aacpanel_gh_acme__merge_pr",
+				"args":          map[string]any{},
+				"status":        "pending",
+				"kind":          "other",
+				"title":         "Run gh_acme__merge_pr",
+			}
+			_ = askPermission(sid, tc)
+			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+
 		case "ask_one":
 			args := map[string]any{
 				"questions": []map[string]any{
@@ -4394,4 +4446,65 @@ func TestHolderAutoRetriesModelErrorOnce(t *testing.T) {
 			t.Fatalf("quota model error report = %+v", got)
 		}
 	})
+}
+
+func TestHolderPluginToolPoliciesInAutoAndDefaultModes(t *testing.T) {
+	rig := startFakeHolder(t, func(s *Spec) {
+		s.Mode = ModeAuto
+		s.AllowedTools = []string{"gh_acme__view_prs"}
+		s.AskTools = []string{"gh_acme__rerun_ci"}
+	})
+	waitState(t, rig.sid, func(s State) bool { return s.Mode == ModeAuto && !s.Busy })
+
+	// Allow tool goes through in auto without waiting.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "plugin_allow_direct"}); err != nil || !rep.OK {
+		t.Fatalf("send plugin_allow_direct: %+v %v", rep, err)
+	}
+	st := waitState(t, rig.sid, func(s State) bool { return !s.Busy || len(s.Pending) > 0 })
+	if len(st.Pending) > 0 {
+		t.Fatalf("allowed plugin tool waited in auto: %+v", st.Pending)
+	}
+
+	// Ask (both call_mcp_tool and direct shapes) and unallowed __ plugin tools bypass ModeAuto shortcut.
+	for _, tc := range []struct{ script, wantUse string }{
+		{"plugin_ask_call", "call_plug_2"},
+		{"plugin_ask_direct", "call_plug_3"},
+		{"plugin_unlisted_direct", "call_plug_4"},
+	} {
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: tc.script}); err != nil || !rep.OK {
+			t.Fatalf("send %s: %+v %v", tc.script, rep, err)
+		}
+		st = waitState(t, rig.sid, func(s State) bool { return len(s.Pending) == 1 })
+		if st.Pending[0].ToolUseID != tc.wantUse {
+			t.Fatalf("%s pending = %+v, want %s", tc.script, st.Pending[0], tc.wantUse)
+		}
+		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: st.Pending[0].RequestID, OptionID: "deny"}); err != nil || !rep.OK {
+			t.Fatalf("deny %s: %+v %v", tc.script, rep, err)
+		}
+		waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+	}
+
+	// In default mode, allowed plugin tool still auto-approves while ask tool waits.
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpControl, Subtype: "set_mode", Fields: map[string]any{"mode": ModeDefault}}); err != nil || !rep.OK {
+		t.Fatalf("set mode default: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return s.Mode == ModeDefault })
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "plugin_allow_direct"}); err != nil || !rep.OK {
+		t.Fatalf("send plugin_allow_direct in default: %+v %v", rep, err)
+	}
+	st = waitState(t, rig.sid, func(s State) bool { return !s.Busy || len(s.Pending) > 0 })
+	if len(st.Pending) > 0 {
+		t.Fatalf("allowed plugin tool waited in default mode: %+v", st.Pending)
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpSend, Text: "plugin_ask_call"}); err != nil || !rep.OK {
+		t.Fatalf("send plugin_ask_call in default: %+v %v", rep, err)
+	}
+	st = waitState(t, rig.sid, func(s State) bool { return len(s.Pending) == 1 })
+	if st.Pending[0].ToolUseID != "call_plug_2" {
+		t.Fatalf("default mode pending = %+v", st.Pending[0])
+	}
+	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: st.Pending[0].RequestID, OptionID: "deny"}); err != nil || !rep.OK {
+		t.Fatalf("deny default ask: %+v %v", rep, err)
+	}
+	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
 }

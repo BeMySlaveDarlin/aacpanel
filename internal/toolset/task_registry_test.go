@@ -18,6 +18,10 @@ func TestRegistryToolsAreVisibleOnlyInPanelProjects(t *testing.T) {
 			_, _ = w.Write([]byte(`{"briefs":[]}`))
 			return
 		}
+		if r.URL.Path == "/api/plugins/agent/tools" {
+			_, _ = w.Write([]byte(`{"tools":[]}`))
+			return
+		}
 		var in taskreg.Request
 		if r.URL.Path != "/api/tasks/registry" || json.NewDecoder(r.Body).Decode(&in) != nil {
 			t.Errorf("unexpected registry request: %s", r.URL.Path)

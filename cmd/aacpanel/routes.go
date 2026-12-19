@@ -167,6 +167,8 @@ func (s *Server) routes(g gate) *http.ServeMux {
 		mux.HandleFunc("POST /api/tasks/writer", s.apiTaskWriter)
 		mux.HandleFunc("POST /api/contour-rules/session", s.apiContourRulesSession)
 		mux.HandleFunc("POST /api/contour-rules/tool", s.apiContourRulesTool)
+		mux.HandleFunc("POST /api/plugins/agent/tools", s.apiPluginAgentTools)
+		mux.HandleFunc("POST /api/plugins/agent/call", s.apiPluginAgentCall)
 	}
 	mux.Handle("GET /api/profiles/schema", g.page(s.apiProfilesSchema))
 	mux.Handle("GET /api/profiles/journal", g.page(s.apiProfilesJournal))

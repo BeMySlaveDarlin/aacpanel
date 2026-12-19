@@ -343,14 +343,15 @@ func runMCP(in io.Reader, out io.Writer, parent int) int {
 	if launcher.IsCodex(parent) {
 		dir := mcpDirectory()
 		codexHome := launcher.CodexHomeOfPID(parent)
-		srv = toolset.CodexServer(func(meta json.RawMessage) (mcp.Binding, error) {
+		srv = toolset.CodexServerFor(func(meta json.RawMessage) (mcp.Binding, error) {
 			return launcher.CodexCaller(parent, meta)
-		}, dir)
+		}, codexHome, dir)
 		srv.ExtraInstructions = toolset.CodexContourRules(hostcfg.PanelURL(), codexHome, dir)
 	} else if launcher.IsAgy(parent) {
-		srv = toolset.AgyServer(func(meta json.RawMessage) (mcp.Binding, error) {
+		agyHome := launcher.AgyHomeOfPID(parent)
+		srv = toolset.AgyServerFor(func(meta json.RawMessage) (mcp.Binding, error) {
 			return launcher.AgyCaller(parent, meta)
-		}, mcpDirectory())
+		}, agyHome, mcpDirectory())
 	}
 	if err := srv.Serve(context.Background(), in, out); err != nil {
 		fmt.Fprintf(os.Stderr, "aacpanel-exec: the MCP server: %v\n", err)

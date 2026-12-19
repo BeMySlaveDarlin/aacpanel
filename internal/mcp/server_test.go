@@ -626,3 +626,101 @@ func TestAgyHandshakeRefusesServerDiscoverAndProceedsWithInitialize(t *testing.T
 		t.Fatalf("disabled server listed tools: %v", empty)
 	}
 }
+
+func TestServerElicitationAcceptDeclineCancelUnsupportedAndEOF(t *testing.T) {
+	elicitTool := Tool{
+		Name:        "plug_acme__danger",
+		Title:       "Danger",
+		Description: "Needs confirmation.",
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		Call: func(ctx context.Context, _ Bind, _ json.RawMessage) (string, bool) {
+			res, err := Elicit(ctx, "Allow danger?", map[string]any{"type": "object", "properties": map[string]any{}})
+			if err != nil {
+				return err.Error(), true
+			}
+			return "action=" + res.Action, res.Action != "accept"
+		},
+	}
+
+	t.Run("supported actions", func(t *testing.T) {
+		c := serve(t, &Server{Tools: []Tool{elicitTool}, Bind: placed})
+		_ = c.result("initialize", map[string]any{
+			"protocolVersion": "2025-06-18",
+			"capabilities":    map[string]any{"elicitation": map[string]any{}},
+		})
+		for _, action := range []string{"accept", "decline", "cancel"} {
+			c.next++
+			callID := c.next
+			body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": callID, "method": "tools/call", "params": map[string]any{"name": "plug_acme__danger", "arguments": map[string]any{}}})
+			c.send(string(body))
+
+			req := c.read()
+			if req["method"] != "elicitation/create" {
+				t.Fatalf("expected elicitation/create request, got %v", req)
+			}
+			params, _ := req["params"].(map[string]any)
+			if params["message"] != "Allow danger?" {
+				t.Fatalf("unexpected elicitation message: %v", params)
+			}
+			reply, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": map[string]any{"action": action}})
+			c.send(string(reply))
+
+			done := c.read()
+			if int(done["id"].(float64)) != callID {
+				t.Fatalf("unexpected reply id: %v", done)
+			}
+			res, _ := done["result"].(map[string]any)
+			wantErr := action != "accept"
+			gotErr := res["isError"] == true
+			if gotErr != wantErr || text(res) != "action="+action {
+				t.Fatalf("action %s: got %v", action, res)
+			}
+		}
+	})
+
+	t.Run("unsupported client", func(t *testing.T) {
+		c := serve(t, &Server{Tools: []Tool{elicitTool}, Bind: placed})
+		_ = c.result("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}})
+		res := c.result("tools/call", map[string]any{"name": "plug_acme__danger", "arguments": map[string]any{}})
+		if res["isError"] != true || !strings.Contains(text(res), ErrElicitUnsupported.Error()) {
+			t.Fatalf("unsupported client got %v", res)
+		}
+	})
+
+	t.Run("eof unblocks pending elicit", func(t *testing.T) {
+		inR, inW, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		outR, outW, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		srv := &Server{Tools: []Tool{elicitTool}, Bind: placed}
+		go func() {
+			err := srv.Serve(context.Background(), inR, outW)
+			outW.Close()
+			inR.Close()
+			done <- err
+		}()
+		t.Cleanup(func() { outR.Close() })
+		reader := bufio.NewReader(outR)
+		_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}}}}`+"\n")
+		_, _ = reader.ReadString('\n')
+		_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"plug_acme__danger","arguments":{}}}`+"\n")
+		elicitLine, err := reader.ReadString('\n')
+		if err != nil || !strings.Contains(elicitLine, `"elicitation/create"`) {
+			t.Fatalf("expected elicitation/create before EOF, got %q (%v)", elicitLine, err)
+		}
+		_ = inW.Close()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("Serve returned error on EOF: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("Serve hung after EOF during pending elicitation")
+		}
+	})
+}

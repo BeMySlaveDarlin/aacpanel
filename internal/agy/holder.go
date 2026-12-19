@@ -53,6 +53,7 @@ type Holder struct {
 	cmd          *exec.Cmd
 	client       *Client
 	allowedTools map[string]bool
+	askTools     map[string]bool
 
 	runCtx    context.Context
 	runCancel context.CancelFunc
@@ -182,6 +183,7 @@ func Run(ctx context.Context, spec Spec) error {
 	h := &Holder{
 		spec:          spec,
 		allowedTools:  panelToolAllowlist(spec.AllowedTools),
+		askTools:      panelToolAllowlist(spec.AskTools),
 		runCtx:        runCtx,
 		runCancel:     runCancel,
 		askArgs:       map[string]json.RawMessage{},
@@ -829,7 +831,8 @@ func (h *Holder) onServerRequest(req ServerRequest) {
 	// other servers' alike, as in Claude's auto and a codex home that approves
 	// its MCP tools.
 	_, allowed := autoAllowedTool(params.ToolCall, h.allowedTools)
-	if allowed || (h.currentMode() == ModeAuto && mcpCall(params.ToolCall)) {
+	mustAsk := mustAskPluginTool(params.ToolCall, h.allowedTools, h.askTools)
+	if allowed || (!mustAsk && h.currentMode() == ModeAuto && mcpCall(params.ToolCall)) {
 		if optID, found := pickAllowOption(params.Options); found {
 			go func() {
 				if err := h.client.ReplyPermission(req.ID, optID); err != nil {

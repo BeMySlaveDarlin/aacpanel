@@ -20,6 +20,7 @@ import (
 	"aacpanel/internal/contourrules"
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/observer"
+	"aacpanel/internal/plugintools"
 	"aacpanel/internal/request"
 	"aacpanel/internal/role"
 	"aacpanel/internal/session"
@@ -105,13 +106,26 @@ func GuideFor(agy, registry bool) string {
 func Server(bind mcp.Bind) *mcp.Server {
 	srv := &mcp.Server{Lead: lead, Tools: tools(), Bind: bind, StandingOnly: true}
 	if bind != nil {
-		srv.More = registryTools(func() string {
-			b, e := bind()
-			if e != nil {
-				return ""
-			}
-			return b.Place.Dir
-		})
+		srv.More = combineMore(
+			registryTools(func() string {
+				b, e := bind()
+				if e != nil {
+					return ""
+				}
+				return b.Place.Dir
+			}),
+			pluginTools("claude", func() plugintools.LookupRequest {
+				b, e := bind()
+				if e != nil {
+					return plugintools.LookupRequest{}
+				}
+				return plugintools.LookupRequest{
+					Conversation: b.SessionID,
+					ConfigDir:    b.Place.ConfigDir,
+					CWD:          b.Place.Dir,
+				}
+			}),
+		)
 	}
 	return srv
 }
@@ -148,6 +162,15 @@ func codexTools() []mcp.Tool {
 // each call comes from, since one codex holds many threads. Nothing is known
 // of the thread before a call, and the server's word says nothing of it.
 func CodexServer(caller func(meta json.RawMessage) (mcp.Binding, error), directory ...string) *mcp.Server {
+	dir := ""
+	if len(directory) > 0 {
+		dir = directory[0]
+	}
+	return CodexServerFor(caller, "", dir)
+}
+
+// CodexServerFor is CodexServer scoped to a codex home for plugin tool lookup.
+func CodexServerFor(caller func(meta json.RawMessage) (mcp.Binding, error), codexHome, directory string) *mcp.Server {
 	srv := &mcp.Server{Lead: codexLead, Tools: codexTools(),
 		Bind: func() (mcp.Binding, error) {
 			return mcp.Binding{}, errors.New("a codex thread is known by its call alone")
@@ -156,8 +179,13 @@ func CodexServer(caller func(meta json.RawMessage) (mcp.Binding, error), directo
 			return func() (mcp.Binding, error) { return caller(meta) }
 		},
 	}
-	if len(directory) > 0 {
-		srv.More = registryTools(func() string { return directory[0] })
+	if directory != "" || codexHome != "" {
+		srv.More = combineMore(
+			registryTools(func() string { return directory }),
+			pluginTools("codex", func() plugintools.LookupRequest {
+				return plugintools.LookupRequest{CodexHome: codexHome, CWD: directory}
+			}),
+		)
 	}
 	return srv
 }
@@ -190,6 +218,15 @@ func agyTools() []mcp.Tool {
 // AgyServer is the panel's MCP server for an agy process: caller binds each
 // call to its conversation using agy's _meta fields.
 func AgyServer(caller func(meta json.RawMessage) (mcp.Binding, error), directory ...string) *mcp.Server {
+	dir := ""
+	if len(directory) > 0 {
+		dir = directory[0]
+	}
+	return AgyServerFor(caller, "", dir)
+}
+
+// AgyServerFor is AgyServer scoped to an agy data directory for plugin tool lookup.
+func AgyServerFor(caller func(meta json.RawMessage) (mcp.Binding, error), agyHome, directory string) *mcp.Server {
 	srv := &mcp.Server{Lead: agyLead, Tools: agyTools(),
 		Bind: func() (mcp.Binding, error) {
 			return mcp.Binding{}, errors.New("an agy conversation is known by its call alone")
@@ -198,8 +235,13 @@ func AgyServer(caller func(meta json.RawMessage) (mcp.Binding, error), directory
 			return func() (mcp.Binding, error) { return caller(meta) }
 		},
 	}
-	if len(directory) > 0 {
-		srv.More = registryTools(func() string { return directory[0] })
+	if directory != "" || agyHome != "" {
+		srv.More = combineMore(
+			registryTools(func() string { return directory }),
+			pluginTools("agy", func() plugintools.LookupRequest {
+				return plugintools.LookupRequest{AgyHome: agyHome, CWD: directory}
+			}),
+		)
 	}
 	return srv
 }

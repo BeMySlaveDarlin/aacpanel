@@ -41,7 +41,7 @@ const (
 
 // held are the hooks the holder of claude's stream answers as callbacks, in
 // the order it registers them with claude at its greeting.
-var held = []string{"prompt-stamp", "checklist-reminder", "background-reminder", "turn"}
+var held = []string{"prompt-stamp", "checklist-reminder", "background-reminder", "turn", "plugin-policy"}
 
 // Held are the hooks the holder answers, in the order it registers them.
 func Held() []string { return slices.Clone(held) }
@@ -64,6 +64,11 @@ type Reply struct {
 	// Deny refuses a tool call with the reason, said to the model, as the
 	// permission decision of a PreToolUse: the form codex takes as well.
 	Deny string
+	// Ask forces a permission prompt for a PreToolUse tool call even when auto
+	// mode or an allow rule would otherwise let it run.
+	Ask string
+	// Allow permits a PreToolUse tool call with the given reason.
+	Allow string
 	// Context is said to the model as additional context of the event, which
 	// holds nothing.
 	Context string
@@ -117,6 +122,7 @@ var handlers = map[string]handler{
 	"checklist-reminder":  {Spec: Spec{Event: "Stop", Timeout: 20, Codex: true, Agy: true}, Wait: checklistWait, Answer: remindChecklist},
 	"context-guard":       {Spec: Spec{Event: "Stop"}, Answer: guardContext},
 	"heavy-gate":          {Spec: Spec{Event: "PreToolUse", Matcher: gateTool, Timeout: 5, Codex: true, Agy: true}, Answer: gateHeavy},
+	"plugin-policy":       {Spec: Spec{Event: "PreToolUse", Matcher: pluginPolicyMatcher, Timeout: 5}, Wait: pluginPolicyWait, Answer: checkPluginPolicy},
 	"prompt-stamp":        {Spec: Spec{Event: "UserPromptSubmit", Timeout: 5, State: true, Codex: true, Agy: true}, Answer: stampPrompt},
 }
 
@@ -213,6 +219,12 @@ func answer(out io.Writer, event string, r Reply) error {
 	case r.Deny != "":
 		v = map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event,
 			"permissionDecision": "deny", "permissionDecisionReason": r.Deny}}
+	case r.Ask != "":
+		v = map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event,
+			"permissionDecision": "ask", "permissionDecisionReason": r.Ask}}
+	case r.Allow != "":
+		v = map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event,
+			"permissionDecision": "allow", "permissionDecisionReason": r.Allow}}
 	case r.Context != "":
 		v = map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event, "additionalContext": r.Context}}
 	default:

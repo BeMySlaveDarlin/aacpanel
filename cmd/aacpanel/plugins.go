@@ -39,6 +39,8 @@ type pluginInstanceRuntime struct {
 	pollAt        time.Time
 	status        PluginInstanceStatus
 	actionSchemas map[string]map[string]any
+	mcpTools      []plugin.MCPTool
+	mcpToolsHash  string
 }
 
 type pluginChipFlight struct {
@@ -144,6 +146,28 @@ func (p *pluginRuntime) invalidate(instanceID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.states, instanceID)
+}
+
+func (p *pluginRuntime) getMCPTools(instanceID, hash string) ([]plugin.MCPTool, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	cur, ok := p.states[instanceID]
+	if !ok || cur.mcpToolsHash != hash || cur.mcpTools == nil {
+		return nil, false
+	}
+	return slices.Clone(cur.mcpTools), true
+}
+
+func (p *pluginRuntime) setMCPTools(instanceID, hash string, tools []plugin.MCPTool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	cur, ok := p.states[instanceID]
+	if !ok {
+		cur = &pluginInstanceRuntime{}
+		p.states[instanceID] = cur
+	}
+	cur.mcpTools = slices.Clone(tools)
+	cur.mcpToolsHash = hash
 }
 
 func (s *Server) runPluginChipLoop(ctx context.Context) {

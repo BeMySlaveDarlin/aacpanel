@@ -176,6 +176,9 @@ type Spec struct {
 	// the person. Bare names, Claude-qualified names, and agy rule syntax are
 	// all accepted and normalized to panel tool names.
 	AllowedTools []string `json:"allowedTools,omitempty"`
+	// AskTools are panel plugin tools that must always wait for confirmation,
+	// bypassing ModeAuto's unconditional MCP auto-approval.
+	AskTools []string `json:"askTools,omitempty"`
 	// Launched preserves the launcher's spec for restarts without the service.
 	Launched json.RawMessage `json:"launched,omitempty"`
 	// ReadyPath is an optional file written atomically once the holder has

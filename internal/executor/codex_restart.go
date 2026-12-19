@@ -120,7 +120,7 @@ func (e *Executor) codexRestart(ctx context.Context, th codex.Thread, req action
 	}
 	if c.PanelTools == nil || *c.PanelTools {
 		if path, err := toolServer(); err == nil {
-			begin.Tools, begin.Allowed = path, toolset.CodexAllowedFor(begin.CWD)
+			begin.Tools, begin.Allowed = path, toolset.CodexToolsFor(th.Link.Home(), begin.CWD)
 		} else {
 			warns = append(warns, "the replacement starts without the panel's tools: "+err.Error())
 		}

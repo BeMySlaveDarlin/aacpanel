@@ -282,27 +282,28 @@ func agyHasPanelMCP(home string) bool {
 	return ok && strings.TrimSpace(srv.Command) != ""
 }
 
-// agyPanelTools computes the holder's auto-approval allowlist from
-// toolset.AgyAllowedFor(dir) and, when the home's config/mcp_config.json does
-// not already define the panel server, returns a fallback ACP MCPServer entry.
-func agyPanelTools(home, dir string, on bool) ([]agy.MCPServer, []string, string) {
+// agyPanelTools computes the holder's auto-approval allowlist and forced-ask
+// plugin tool list from toolset.AgyToolsFor(home, dir) and, when the home's
+// config/mcp_config.json does not already define the panel server, returns a
+// fallback ACP MCPServer entry.
+func agyPanelTools(home, dir string, on bool) ([]agy.MCPServer, []string, []string, string) {
 	if !on {
-		return nil, nil, ""
+		return nil, nil, nil, ""
 	}
-	allowed := toolset.AgyAllowedFor(dir)
+	allowed, ask := toolset.AgyToolsFor(home, dir)
 	if agyHasPanelMCP(home) {
-		return nil, allowed, ""
+		return nil, allowed, ask, ""
 	}
 	path, err := toolServer()
 	if err != nil {
-		return nil, nil, "the session starts without the panel's tools: the executor does not know its own path: " + err.Error()
+		return nil, nil, nil, "the session starts without the panel's tools: the executor does not know its own path: " + err.Error()
 	}
 	servers := []agy.MCPServer{{
 		Name:    mcp.ServerName,
 		Command: path,
 		Args:    []string{mcp.Flag},
 	}}
-	return servers, allowed, ""
+	return servers, allowed, ask, ""
 }
 
 func agyBin(override string) (string, error) {
@@ -403,7 +404,7 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 		warns = append(warns, warn)
 	}
 
-	mcpServers, allowedTools, toolsWarn := agyPanelTools(a.Home, spec.Dir, toolsOn)
+	mcpServers, allowedTools, askTools, toolsWarn := agyPanelTools(a.Home, spec.Dir, toolsOn)
 	if toolsWarn != "" {
 		warns = append(warns, toolsWarn)
 	}
@@ -457,6 +458,7 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 		PanelTools:   a.PanelTools,
 		MCPServers:   mcpServers,
 		AllowedTools: allowedTools,
+		AskTools:     askTools,
 		Launched:     launched,
 		ReadyPath:    readyPath,
 	}
@@ -679,6 +681,10 @@ func AgyCaller(parent int, meta json.RawMessage) (mcp.Binding, error) {
 		Agy:       true,
 	}, nil
 }
+
+// AgyHomeOfPID returns the --gemini_dir data directory of agy process pid, or
+// HOME/.gemini when the flag is omitted.
+func AgyHomeOfPID(pid int) string { return agyHomeOf(pid) }
 
 func agyHomeOf(pid int) string {
 	args := procArgs(pid)

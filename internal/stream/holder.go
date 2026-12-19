@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -69,16 +70,21 @@ var handshakeFields = map[string]any{
 	"hooks":                 heldHooks(),
 }
 
-// heldHooks are the hooks the holder answers as callbacks, under their
-// events: one matcher of every call an event.
+// heldHooks are the hooks the holder answers as callbacks, grouped by event
+// and matcher.
 func heldHooks() map[string][]hookMatcher {
 	out := map[string][]hookMatcher{}
 	for _, name := range hook.Held() {
-		event := hook.HeldEvent(name)
-		if len(out[event]) == 0 {
-			out[event] = []hookMatcher{{}}
+		spec, ok := hook.Of(name)
+		if !ok || spec.Event == "" {
+			continue
 		}
-		out[event][0].CallbackIDs = append(out[event][0].CallbackIDs, name)
+		idx := slices.IndexFunc(out[spec.Event], func(m hookMatcher) bool { return m.Matcher == spec.Matcher })
+		if idx < 0 {
+			out[spec.Event] = append(out[spec.Event], hookMatcher{Matcher: spec.Matcher})
+			idx = len(out[spec.Event]) - 1
+		}
+		out[spec.Event][idx].CallbackIDs = append(out[spec.Event][idx].CallbackIDs, name)
 	}
 	return out
 }

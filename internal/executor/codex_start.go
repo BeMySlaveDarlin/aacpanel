@@ -133,7 +133,7 @@ func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexPar
 	warns = append(warns, prepareCodexLaunch(ctx, link, &begin)...)
 	if c.PanelTools == nil || *c.PanelTools {
 		if path, err := toolServer(); err == nil {
-			begin.Tools, begin.Allowed = path, toolset.CodexAllowedFor(p.Path)
+			begin.Tools, begin.Allowed = path, toolset.CodexToolsFor(home.Dir, p.Path)
 		} else {
 			warns = append(warns, "the session starts without the panel's tools: the executor does not know its own path: "+
 				err.Error())

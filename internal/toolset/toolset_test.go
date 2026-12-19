@@ -161,6 +161,10 @@ func TestACodexThreadIsAllowedWhatAClaudeSessionIs(t *testing.T) {
 func TestReadinessOfBothAgentsCarriesTheBoundConversation(t *testing.T) {
 	var conversations []string
 	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/plugins/agent/tools" {
+			_, _ = w.Write([]byte(`{"tools":[]}`))
+			return
+		}
 		var body struct {
 			Kind   string `json:"kind"`
 			Params struct {
@@ -213,6 +217,10 @@ func TestCrewStatusUsesTheBoundClaudeConversationAndCodexThread(t *testing.T) {
 		}
 	}
 	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/plugins/agent/tools" {
+			_, _ = w.Write([]byte(`{"tools":[]}`))
+			return
+		}
 		if r.URL.Path != "/api/host" || r.Method != http.MethodGet {
 			t.Errorf("unexpected crew request: %s %s", r.Method, r.URL.Path)
 		}
@@ -239,6 +247,10 @@ func TestCrewStatusUsesTheBoundClaudeConversationAndCodexThread(t *testing.T) {
 func TestRequestsOfBothAgentsCarryTheirBoundConversation(t *testing.T) {
 	var conversations []string
 	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/plugins/agent/tools" {
+			_, _ = w.Write([]byte(`{"tools":[]}`))
+			return
+		}
 		var body struct {
 			Conversation string `json:"conversation"`
 		}
@@ -626,6 +638,10 @@ func fakePanel(t *testing.T) <-chan map[string]any {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/tasks/registry" {
 			_, _ = w.Write([]byte(`{"project":{"writer":"cctm"}}`))
+			return
+		}
+		if r.URL.Path == "/api/plugins/agent/tools" {
+			_, _ = w.Write([]byte(`{"tools":[]}`))
 			return
 		}
 		var asked map[string]any

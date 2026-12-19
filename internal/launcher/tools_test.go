@@ -389,6 +389,10 @@ func TestRunAddsRegistryPermissionsOnlyForPanelProjects(t *testing.T) {
 		t.Run(writer, func(t *testing.T) {
 			dir := t.TempDir()
 			panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/plugins/agent/tools" {
+					_, _ = w.Write([]byte(`{"tools":[]}`))
+					return
+				}
 				var in struct {
 					CWD       string `json:"cwd"`
 					Operation string `json:"operation"`
@@ -417,5 +421,58 @@ func TestRunAddsRegistryPermissionsOnlyForPanelProjects(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRunPassesPluginAllowAndAskPoliciesForTmuxAndStream(t *testing.T) {
+	stubToolServer(t)
+	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tasks/registry":
+			_, _ = w.Write([]byte(`{"project":{"writer":"cctm"}}`))
+		case "/api/plugins/agent/tools":
+			_, _ = w.Write([]byte(`{"tools":[{"name":"gh_acme__view_prs","policy":"allow"},{"name":"gh_acme__rerun_ci","policy":"ask"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(panel.Close)
+	t.Setenv("AACP_PANEL_URL", panel.URL)
+
+	dir := t.TempDir()
+	// tmux launch passes allow in --allowedTools and ask in --settings.
+	proc := fakeProc(t, fproc{pid: 100, comm: "konsole", args: []string{"konsole"}})
+	log := fakeTmuxLauncher(t, proc, "aacpanel", 200, 4242)
+	fakeWindow(t)
+	machineClaude(t)
+	if _, err := Run(t.Context(), Spec{Dir: dir, Session: "aacpanel"}); err != nil {
+		t.Fatal(err)
+	}
+	said := string(readFile(t, log))
+	if !strings.Contains(said, "mcp__aacpanel__gh_acme__view_prs") {
+		t.Fatalf("tmux launch missing allowed plugin tool: %s", said)
+	}
+	if !strings.Contains(said, `--settings {"permissions":{"ask":["mcp__aacpanel__gh_acme__rerun_ci"]}}`) {
+		t.Fatalf("tmux launch missing --settings ask rule: %s", said)
+	}
+
+	// stream launch passes allow in --allowedTools and omits --settings (holder hook checks live policy).
+	shortRuntime(t)
+	proc2 := fakeProc(t)
+	specPath := fakeHolder(t, "sleep 5")
+	machineClaude(t)
+	playHolder(t, proc2, specPath)
+	if _, err := Run(t.Context(), Spec{Dir: dir, Session: "demo", Launch: json.RawMessage(`{"transport":"stream"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	var spec stream.Spec
+	if err := json.Unmarshal(readFile(t, specPath), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(spec.Argv, "mcp__aacpanel__gh_acme__view_prs") {
+		t.Fatalf("stream launch missing allowed plugin tool: %v", spec.Argv)
+	}
+	if slices.Contains(spec.Argv, "--settings") {
+		t.Fatalf("stream launch must not pin --settings (live PreToolUse hook handles ask): %v", spec.Argv)
 	}
 }
