@@ -9,7 +9,8 @@ import { h, render } from "preact";
 import { App } from "/src/app.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
-import { resetPluginCache, setChipSource } from "/src/data/plugins.js";
+import * as api from "/src/api.js";
+import { fetchPluginChip, resetPluginCache, setChipSource } from "/src/data/plugins.js";
 import { mockInstanceById, mockInstances, mockViewResponse } from "/src/data/plugins_mock.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
 
@@ -253,8 +254,54 @@ const json = (body) => new Response(JSON.stringify(body), {
     headers: { "Content-Type": "application/json", "X-Aacpanel": "1" },
 });
 
-window.fetch = counted(async (url) => {
+let liveMode = false;
+const listHits = {};
+const chipPosts = {};
+let failProfile3Once = true;
+let releaseChipNull = null;
+const chipNullGate = new Promise((resolve) => { releaseChipNull = resolve; });
+const makeLiveInst = (id, profileId, contourName, chip) => ({
+    id,
+    pluginId: "github",
+    pluginName: "GitHub",
+    description: "Pull requests and runs",
+    versionId: 1,
+    version: "1.0.0",
+    hash: "live-hash-1",
+    apiVersion: 1,
+    profileId,
+    contourName,
+    hasIcon: false,
+    iconUrl: "",
+    icons: {},
+    hasChip: true,
+    chipRefreshMin: 5,
+    views: [{ id: "prs", title: "PR", kind: "list", tool: "list_prs", tab: true }],
+    pages: [],
+    actions: [],
+    events: [],
+    secrets: [],
+    settingsSchema: {},
+    settings: {},
+    exposeToAgents: false,
+    toolPolicy: {},
+    pushPrefs: {},
+    status: { state: "ok", code: "", message: "", missingSecrets: [], checkedAt: new Date().toISOString() },
+    chip,
+    pendingUpdate: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+});
+let liveProfile3 = [makeLiveInst("inst-github-3", 3, "personal", null)];
+const liveProfile4 = [makeLiveInst("inst-stale-4", 4, "Acme", {
+    tone: "idle",
+    segments: [{ icon: "pr", value: "1", tone: "idle", view: "prs" }],
+    updatedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+})];
+
+window.fetch = counted(async (url, init = {}) => {
     const u = new URL(String(url), location.href);
+    const method = String((init && init.method) || "GET").toUpperCase();
     if (u.pathname === "/api/host") return json(snapshot);
     if (u.pathname === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
     if (u.pathname === "/api/endpoints") return json({ endpoints: [] });
@@ -274,10 +321,40 @@ window.fetch = counted(async (url) => {
         return json({ items, first: items[0]?.pos || 0, last: items.at(-1)?.pos || 0, total: items.length, moreBefore: false, state: null });
     }
     if (u.pathname === "/api/tasks/board") return json({ tasks: [], noTask: [], notes: [] });
-    if (u.pathname === "/api/plugins/instances") return new Response(JSON.stringify({ error: "not implemented", code: "unavailable" }), { status: 501, headers: { "Content-Type": "application/json" } });
+    if (u.pathname === "/api/plugins/instances") {
+        if (!liveMode) {
+            return new Response(JSON.stringify({ error: "not implemented", code: "unavailable" }), { status: 501, headers: { "Content-Type": "application/json" } });
+        }
+        const pid = Number(u.searchParams.get("profileId")) || 0;
+        listHits[pid] = (listHits[pid] || 0) + 1;
+        if (pid === 3 && failProfile3Once) {
+            failProfile3Once = false;
+            return new Response(JSON.stringify({ error: "temporary outage", code: "unavailable" }), { status: 503, headers: { "Content-Type": "application/json" } });
+        }
+        return json({ instances: pid === 3 ? liveProfile3 : (pid === 4 ? liveProfile4 : []) });
+    }
     if (u.pathname.startsWith("/api/plugins/instances/")) {
         const parts = u.pathname.split("/").filter(Boolean);
         const instId = decodeURIComponent(parts[3] || "");
+        if (parts.length === 5 && parts[4] === "chip" && method === "POST") {
+            chipPosts[instId] = (chipPosts[instId] || 0) + 1;
+            if (instId === "inst-github-3") {
+                await chipNullGate;
+                const freshChip = { tone: "ok", segments: [{ icon: "pr", value: "3", tone: "ok", view: "prs" }], updatedAt: new Date().toISOString() };
+                liveProfile3 = liveProfile3.map((it) => (it.id === instId ? { ...it, chip: freshChip } : it));
+                return json({ chip: freshChip, status: { state: "ok", code: "", message: "", missingSecrets: [], checkedAt: new Date().toISOString() } });
+            }
+            if (instId === "inst-stale-4") {
+                const freshChip = { tone: "warn", segments: [{ icon: "pr", value: "7", tone: "warn", view: "prs" }], updatedAt: new Date().toISOString() };
+                liveProfile4[0] = { ...liveProfile4[0], chip: freshChip };
+                return json({ chip: freshChip, status: { state: "ok", code: "", message: "", missingSecrets: [], checkedAt: new Date().toISOString() } });
+            }
+            if (instId === "inst-hidden-3") {
+                const freshChip = { tone: "ok", segments: [{ icon: "pr", value: "4", tone: "ok", view: "prs" }], updatedAt: new Date().toISOString() };
+                liveProfile3 = liveProfile3.map((it) => (it.id === instId ? { ...it, chip: freshChip } : it));
+                return json({ chip: freshChip, status: { state: "ok", code: "", message: "", missingSecrets: [], checkedAt: new Date().toISOString() } });
+            }
+        }
         if (parts.length === 4) {
             const inst = mockInstanceById(instId);
             return inst ? json(inst) : new Response(JSON.stringify({ error: "not found", code: "not_found" }), { status: 404 });
@@ -363,10 +440,15 @@ render(h(ToastHost, null, h(GateHost, null, h(App, {
     onInstall() {},
 }))), document.getElementById("root"));
 
-const until = async (ok, label) => {
-    const end = performance.now() + 5000;
-    while (!ok() && performance.now() < end) await new Promise((r) => requestAnimationFrame(r));
-    if (!ok()) throw new Error(`timed out waiting for ${label}`);
+const until = async (ok, label, timeout = 5000) => {
+    const end = performance.now() + timeout;
+    let res = ok();
+    while (!res && performance.now() < end) {
+        await new Promise((r) => requestAnimationFrame(r));
+        res = ok();
+    }
+    if (!res) throw new Error(`timed out waiting for ${label}`);
+    return res;
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const all = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -432,6 +514,96 @@ async function runShot() {
     await quiet();
     window.__ready = true;
     return { shot, ready: true };
+}
+
+async function runLiveChipChecks(contourTab) {
+    const sum = (obj) => Object.values(obj).reduce((a, b) => a + b, 0);
+    liveMode = true;
+    resetPluginCache();
+
+    // 1. First list load for personal fails (503) -> retry after backoff -> chip: null shows "—" -> POST /chip fills segment.
+    contourTab("personal").click();
+    await until(() => (listHits[3] || 0) >= 1, "initial failed list fetch for personal");
+    const placeholderBtn = await until(
+        () => document.querySelector('.plg-strip button[data-plugin="inst-github-3"][data-placeholder="true"]'),
+        "placeholder chip after retry",
+        10000,
+    );
+    const placeholderText = text(placeholderBtn);
+    const listRetries = listHits[3] || 0;
+    await until(() => (chipPosts["inst-github-3"] || 0) === 1, "POST chip for null chip");
+    releaseChipNull();
+    const resolvedBtn = await until(
+        () => {
+            const el = document.querySelector('.plg-strip button[data-plugin="inst-github-3"][data-view="prs"]');
+            return el && !el.hasAttribute("data-placeholder") ? el : null;
+        },
+        "resolved chip after POST",
+    );
+    const resolvedVal = text(resolvedBtn);
+    const resolvedPlaceholder = Boolean(document.querySelector('.plg-strip button[data-plugin="inst-github-3"][data-placeholder="true"]'));
+
+    // 2. Stale chip.updatedAt triggers immediate POST /chip on contour switch.
+    contourTab("Acme").click();
+    await until(() => (chipPosts["inst-stale-4"] || 0) >= 1, "POST chip for stale chip");
+    const staleBtn = await until(
+        () => {
+            const el = document.querySelector('.plg-strip button[data-plugin="inst-stale-4"][data-view="prs"]');
+            return el && text(el) === "7" ? el : null;
+        },
+        "refreshed stale chip value",
+    );
+    const staleVal = text(staleBtn);
+    const staleTone = staleBtn.getAttribute("data-tone") || "";
+
+    // 3. Hidden tab emits zero list/chip requests; returning to visible catches up.
+    let docHidden = false;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => docHidden });
+    docHidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    const listsBeforeHidden = sum(listHits);
+    const postsBeforeHidden = sum(chipPosts);
+    liveProfile3 = [makeLiveInst("inst-hidden-3", 3, "personal", null)];
+    contourTab("personal").click();
+    await new Promise((r) => setTimeout(r, 200));
+    const listsDuringHidden = sum(listHits) - listsBeforeHidden;
+    const postsDuringHidden = sum(chipPosts) - postsBeforeHidden;
+
+    docHidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await until(() => (chipPosts["inst-hidden-3"] || 0) >= 1, "catch-up POST chip after visible");
+    const visibleBtn = await until(
+        () => {
+            const el = document.querySelector('.plg-strip button[data-plugin="inst-hidden-3"][data-view="prs"]');
+            return el && text(el) === "4" ? el : null;
+        },
+        "hidden contour chip resolved on return",
+    );
+    const visibleVal = text(visibleBtn);
+
+    // 4. api.hush() holds plugin chip requests until api.unhush().
+    const beforeHush = chipPosts["inst-hidden-3"] || 0;
+    api.hush();
+    const hushedReq = fetchPluginChip("inst-hidden-3", { refresh: true });
+    await new Promise((r) => setTimeout(r, 150));
+    const postsDuringHush = (chipPosts["inst-hidden-3"] || 0) - beforeHush;
+    api.unhush();
+    await hushedReq;
+    const postsAfterUnhush = (chipPosts["inst-hidden-3"] || 0) - beforeHush;
+
+    return {
+        listRetries,
+        placeholderText,
+        resolvedVal,
+        resolvedPlaceholder,
+        staleVal,
+        staleTone,
+        listsDuringHidden,
+        postsDuringHidden,
+        visibleVal,
+        postsDuringHush,
+        postsAfterUnhush,
+    };
 }
 
 async function runPhone() {
@@ -511,6 +683,7 @@ async function runPhone() {
     await until(() => !document.querySelector(".plg-strip"), "strip removed after clearing source");
     await quiet();
     out.cleared = { stripCount: all(".plg-strip").length, alertDot: phoneHasAlert() };
+    out.live = await runLiveChipChecks(contourTab);
     return out;
 }
 
@@ -597,6 +770,7 @@ async function runDesktop() {
     await until(() => !document.querySelector(".plg-strip"), "strip cleared on desktop");
     await quiet();
     out.cleared = { stripCount: all(".plg-strip").length, alertDot: headHasAlert() };
+    out.live = await runLiveChipChecks(contourTab);
     return out;
 }
 

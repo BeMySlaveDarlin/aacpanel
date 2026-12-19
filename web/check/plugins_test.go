@@ -87,6 +87,45 @@ func checkPopulatedStrip(t *testing.T, strip *pluginStripShot) {
 	}
 }
 
+type pluginLiveChipShot struct {
+	ListRetries         int    `json:"listRetries"`
+	PlaceholderText     string `json:"placeholderText"`
+	ResolvedVal         string `json:"resolvedVal"`
+	ResolvedPlaceholder bool   `json:"resolvedPlaceholder"`
+	StaleVal            string `json:"staleVal"`
+	StaleTone           string `json:"staleTone"`
+	ListsDuringHidden   int    `json:"listsDuringHidden"`
+	PostsDuringHidden   int    `json:"postsDuringHidden"`
+	VisibleVal          string `json:"visibleVal"`
+	PostsDuringHush     int    `json:"postsDuringHush"`
+	PostsAfterUnhush    int    `json:"postsAfterUnhush"`
+}
+
+func checkLiveChips(t *testing.T, l *pluginLiveChipShot) {
+	t.Helper()
+	if l.ListRetries < 2 {
+		t.Errorf("failed contour instance list was not retried: listRetries=%d", l.ListRetries)
+	}
+	if l.PlaceholderText != "—" {
+		t.Errorf("instance with chip:null placeholder = %q, want %q", l.PlaceholderText, "—")
+	}
+	if l.ResolvedVal != "3" || l.ResolvedPlaceholder {
+		t.Errorf("POST /chip did not replace placeholder with live segments: val=%q placeholder=%v", l.ResolvedVal, l.ResolvedPlaceholder)
+	}
+	if l.StaleVal != "7" || l.StaleTone != "warn" {
+		t.Errorf("stale chip.updatedAt was not refreshed: val=%q tone=%q", l.StaleVal, l.StaleTone)
+	}
+	if l.ListsDuringHidden != 0 || l.PostsDuringHidden != 0 {
+		t.Errorf("hidden tab sent plugin requests: lists=%d posts=%d", l.ListsDuringHidden, l.PostsDuringHidden)
+	}
+	if l.VisibleVal != "4" {
+		t.Errorf("returning to visible tab did not catch up chip: %q", l.VisibleVal)
+	}
+	if l.PostsDuringHush != 0 || l.PostsAfterUnhush != 1 {
+		t.Errorf("api.hush() did not hold plugin chip request: during=%d after=%d", l.PostsDuringHush, l.PostsAfterUnhush)
+	}
+}
+
 func TestPhonePluginStripAndNavigation(t *testing.T) {
 	var got struct {
 		Error string `json:"error"`
@@ -122,6 +161,7 @@ func TestPhonePluginStripAndNavigation(t *testing.T) {
 			StripCount int  `json:"stripCount"`
 			AlertDot   bool `json:"alertDot"`
 		} `json:"cleared"`
+		Live pluginLiveChipShot `json:"live"`
 	}
 	runFixture(t, "plugins.html", &got)
 	if got.Error != "" {
@@ -163,6 +203,7 @@ func TestPhonePluginStripAndNavigation(t *testing.T) {
 	if got.Cleared.StripCount != 0 || got.Cleared.AlertDot {
 		t.Errorf("clearing chip source left stripCount=%d alertDot=%v", got.Cleared.StripCount, got.Cleared.AlertDot)
 	}
+	checkLiveChips(t, &got.Live)
 }
 
 func TestDesktopPluginStripAndNavigation(t *testing.T) {
@@ -207,6 +248,7 @@ func TestDesktopPluginStripAndNavigation(t *testing.T) {
 			StripCount int  `json:"stripCount"`
 			AlertDot   bool `json:"alertDot"`
 		} `json:"cleared"`
+		Live pluginLiveChipShot `json:"live"`
 	}
 	runWideFixture(t, "plugins.html", &got)
 	if got.Error != "" {
@@ -260,6 +302,7 @@ func TestDesktopPluginStripAndNavigation(t *testing.T) {
 	if got.Cleared.StripCount != 0 || got.Cleared.AlertDot {
 		t.Errorf("clearing desktop chip source left stripCount=%d alertDot=%v", got.Cleared.StripCount, got.Cleared.AlertDot)
 	}
+	checkLiveChips(t, &got.Live)
 }
 
 func TestPluginMockDataMatchesSchemas(t *testing.T) {

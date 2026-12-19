@@ -2420,6 +2420,10 @@
     flex-basis: 100%;
 }
 
+.plg-badge[data-placeholder="true"] .plg-badge-val {
+    color: var(--ink-faint);
+}
+
 /* Sandboxed plugin page (ui:// iframe). */
 
 .plg-docbody {

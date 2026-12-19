@@ -34,7 +34,7 @@ function statusLabel(state) {
 export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, onOpenSettings, onOpenInstall }) {
     const close = useBackClose(true, onBack);
     const instances = useContourInstances(contour, name);
-    const chips = useContourChips(contour, name);
+    const chips = useContourChips(contour, name, { passive: true });
 
     const rows = useMemo(() => {
         if (instances.length > 0) {

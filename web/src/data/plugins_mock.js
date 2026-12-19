@@ -1382,7 +1382,7 @@ function buildInstance(instanceId, entry) {
         chip: entry.chip ? {
             tone: entry.chip.tone,
             segments: clone(entry.chip.segments),
-            updatedAt: MOCK_AT,
+            updatedAt: new Date().toISOString(),
         } : null,
         pendingUpdate: entry.pendingUpdate ? clone(entry.pendingUpdate) : null,
         createdAt: MOCK_AT,
@@ -1729,7 +1729,7 @@ export function mockChipResponse(instanceId) {
         chip: {
             tone: entry.chip.tone,
             segments: clone(entry.chip.segments),
-            updatedAt: MOCK_AT,
+            updatedAt: new Date().toISOString(),
         },
         status: okStatus(),
     };
