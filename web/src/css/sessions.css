@@ -111,7 +111,7 @@
     flex: none;
     display: flex;
     gap: 2px;
-    margin: 0 0 .2rem;
+    margin: 0 0 2px;
     padding: 2px;
     border-radius: var(--r-small);
     background: rgba(var(--tint), .04);
@@ -122,8 +122,8 @@
 .pftab {
     flex: 1 1 0;
     min-width: max-content;
-    min-height: 2.13rem;
-    padding: 0 .6rem;
+    min-height: 26px;
+    padding: 0 .45rem;
     border: 0;
     border-radius: calc(var(--r-small) - 2px);
     background: none;
@@ -167,7 +167,7 @@
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x mandatory;
-    padding-top: .35rem;
+    padding-top: 2px;
 }
 
 .pfpage {
@@ -208,7 +208,7 @@
     z-index: 0;
     display: flex;
     flex-direction: column;
-    padding: 0 0 .55rem;
+    padding: 0 0 4px;
 }
 .pflimits[data-fold="on"] .pfbar { position: absolute; left: 0; right: 0; top: 0; height: calc(var(--fold-open) - var(--fold) * var(--fold-span)); }
 .pfbar::before {
@@ -223,7 +223,7 @@
     pointer-events: none;
 }
 .pflimits:not(.stuck) .pfbar::before { display: none; }
-.pflimitrow { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pflimitrow { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .limit-group { flex: none; min-inline-size: 0; margin: 0; padding: 1px 5px 5px; border: var(--hair) solid var(--edge); border-radius: 10px; background: var(--glass); }
 .limit-group legend { margin-left: 3px; padding: 0 4px; font-size: var(--t-xs); line-height: 1; }
 .limit-anchor { display: inline-flex; flex: none; }
@@ -265,23 +265,23 @@
 /* The vendor stands on the top line over the fill, which runs up under it to
    that line: a full window fills the frame whole. */
 .limit-columns legend { position: relative; z-index: 1; margin: 0 auto; padding: 0 2px; }
-.limit-columns .limit-accounts { margin-top: calc(var(--i-sm) / -2); }
+.limit-columns .limit-accounts { margin-top: calc(var(--i-sm) * -.435); }
 .limit-columns .limit-vendor { display: flex; }
-.limit-columns .limit-vendor svg { width: var(--i-sm); height: var(--i-sm); }
+.limit-columns .limit-vendor svg { width: calc(var(--i-sm) * .87); height: calc(var(--i-sm) * .87); }
 /* The frame of a vendor is the gauge itself: each window takes a part of it,
    split by a hairline, and its share fills that part from the bottom with the
    forecast hatched over the share. The words stay in ink over both. */
 .limit-accounts { display: flex; align-items: stretch; }
 .limit-accounts > .limit-anchor { display: flex; flex: 1 1 0; }
 .limit-accounts > .limit-anchor + .limit-anchor { border-left: var(--hair) solid var(--edge); }
-.limit-column { --fold-in: calc(1 - var(--fold, 0)); display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: calc(3px * var(--fold-in)); min-width: calc(24px + 5px * var(--fold-in)); min-height: calc((36px + var(--i-sm) / 2) * var(--fold-in)); padding: calc(var(--i-sm) / 2 + 2px + 1px * var(--fold-in)) calc(1px + 1px * var(--fold-in)) 2px; overflow: hidden; isolation: isolate; }
+.limit-column { --fold-in: calc(1 - var(--fold, 0)); display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: calc(2px * var(--fold-in)); min-width: 24px; min-height: calc((28.5px + var(--i-sm) * .435) * var(--fold-in)); padding: calc(var(--i-sm) * .435 + 0.5px * var(--fold-in)) 1px 2px; overflow: hidden; isolation: isolate; }
 .limit-accounts > .limit-anchor:first-child .limit-column { border-top-left-radius: 9px; border-bottom-left-radius: 9px; }
 .limit-accounts > .limit-anchor:last-child .limit-column { border-top-right-radius: 9px; border-bottom-right-radius: 9px; }
 .limit-column::before, .limit-column.forecast::after { content: ""; position: absolute; left: 0; right: 0; z-index: -1; }
 .limit-column::before { bottom: 0; height: calc(var(--share) * 1%); background: color-mix(in srgb, currentColor 42%, transparent); }
 .limit-column.forecast::after { bottom: calc(var(--share) * 1%); height: calc((var(--forecast) - var(--share)) * 1%); background: repeating-linear-gradient(135deg, color-mix(in srgb, currentColor 30%, transparent) 0 1.5px, transparent 1.5px 4px); }
 .limit-column.limit-reading .limit-percent { font-size: var(--t-xs); line-height: 1; color: var(--ink); text-shadow: 0 0 3px var(--deep), 0 0 1px var(--deep); }
-.limit-column .limit-window { max-height: calc(1em * var(--fold-in)); overflow: hidden; font-size: var(--t-xs); line-height: 1; color: var(--ink-dim); text-shadow: 0 0 3px var(--deep); }
+.limit-column .limit-window { --t-k: .74; max-height: calc(1em * var(--fold-in)); overflow: hidden; font-size: var(--t-xs); line-height: 1; color: var(--ink-dim); text-shadow: 0 0 3px var(--deep); }
 /* What the folded column leaves out fades in the first half of the fold. */
 .limit-column :is(.limit-window, .limit-cap) { opacity: max(0, 1 - 2 * var(--fold, 0)); }
 .pflimits.tucked .limit-column :is(.limit-window, .limit-cap) { visibility: hidden; }
@@ -308,8 +308,8 @@
 /* The actions keep to the right edge and take the height of the vendor frames
    beside them. A frame draws its top line through the middle of its legend,
    so the tiles start half a legend down to meet that line. */
-.pfactions { display: flex; flex: none; align-self: stretch; gap: 4px; margin-left: auto; padding-top: calc(var(--t-xs) / 2 * (1 - var(--fold, 0))); }
-.pfaction { --f: var(--fold, 0); display: grid; flex: none; place-items: center; width: calc(48px - 12px * var(--f)); min-height: calc(44px - 12px * var(--f)); padding: calc(8px - 2px * var(--f)); border: var(--hair) solid var(--edge); border-radius: calc(var(--r-card) + (10px - var(--r-card)) * var(--f)); background: var(--glass); box-shadow: var(--gloss), var(--hairline); color: var(--ink-dim); }
+.pfactions { display: flex; flex: none; align-self: stretch; gap: 4px; margin-left: auto; padding-top: calc(4px * (1 - var(--fold, 0))); }
+.pfaction { --f: var(--fold, 0); display: grid; flex: none; place-items: center; width: calc(40px - 6px * var(--f)); min-height: calc(40px - 6px * var(--f)); height: calc(40px - 6px * var(--f)); padding: calc(6px - 1px * var(--f)); border: var(--hair) solid var(--edge); border-radius: calc(var(--r-card) + (10px - var(--r-card)) * var(--f)); background: var(--glass); box-shadow: var(--gloss), var(--hairline); color: var(--ink-dim); }
 .pfaction svg { width: calc(var(--i-md) - (var(--i-md) - var(--i-sm)) * var(--f)); height: calc(var(--i-md) - (var(--i-md) - var(--i-sm)) * var(--f)); }
 .pfaction:active { background: var(--accent-bg); color: var(--accent); }
 .newgroup { padding: .65rem .2rem .35rem; font-size: var(--t-sm); font-weight: 600; color: var(--ink-faint); }

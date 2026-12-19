@@ -16,6 +16,7 @@ import { HeadLoad } from "./load.js";
 import { Devices } from "../screens/devices.js";
 import { Settings } from "../screens/settings.js";
 import { Tasks } from "../screens/tasks.js";
+import { ContourPlugins, PluginPage } from "../screens/plugins.js";
 import { Accounts } from "../screens/accounts.js";
 import { ContourLimits, SessionColumn } from "./sessions.js";
 import { TermsDesk } from "./terms.js";
@@ -46,6 +47,9 @@ const PAGES = ["devices", "alerts", "accounts"];
 // The page of the accounts stands in the rail beside the sections on a root
 // laid out for accounts alone, as the phone's host menu offers it.
 const ACCOUNTS_PAGE = { id: "accounts", label: "Accounts", icon: Icon.key };
+
+// Plugins opens the contour's plugin list in the centre beside the sessions column.
+const PLUGINS_PANEL = { id: "plugins", label: "Plugins", icon: Icon.plug };
 
 // Every section the shell can stand on. A kept section that is not among them
 // opens home.
@@ -184,9 +188,29 @@ export function DesktopShell({
     // centre over the conversation, and the conversation is there again once
     // it closes. A conversation picked while it is open takes its place.
     const [tasks, setTasks] = useState(null);
+    const [pluginRoute, setPluginRoute] = useState(null);
     const showChat = useCallback((target) => {
         setTasks(null);
+        setPluginRoute(null);
         setChat(target);
+    }, []);
+    const openTasks = useCallback((entry) => {
+        setPluginRoute(null);
+        setTasks(entry);
+    }, []);
+    const openPluginsFromHead = useCallback((target) => {
+        setTasks(null);
+        setPluginRoute({ kind: "list", contour: (target && target.contour) || 0, name: (target && target.name) || "" });
+    }, []);
+    const openPluginPage = useCallback((target) => {
+        setTasks(null);
+        setPluginRoute({
+            kind: "plugin",
+            contour: (target && target.contour) || 0,
+            name: (target && target.name) || "",
+            plugin: target.plugin,
+            view: (target && target.view) || "",
+        });
     }, []);
     // A conversation opened from outside the sessions column, held until the
     // column has moved its switch to the conversation's contour.
@@ -200,6 +224,7 @@ export function DesktopShell({
     // The note about an action belongs to the section and the conversation it was taken in.
     const hideToast = useToastHide();
     useEffect(() => { hideToast(); }, [section, chat, hideToast]);
+    useEffect(() => { hideToast(); }, [pluginRoute, hideToast]);
     // The open conversation follows its session: to a new name when it is
     // renamed, to a new conversation when it is restarted.
     useEffect(() => {
@@ -294,7 +319,7 @@ export function DesktopShell({
 
             // Over the registry the arrow keys scroll it: the conversations
             // they walk are under it.
-            if (section !== "sessions" || order.length === 0 || tasks) return;
+            if (section !== "sessions" || order.length === 0 || tasks || pluginRoute) return;
 
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 const at = order.findIndex((t) => chat && t.name === chat.name);
@@ -348,7 +373,10 @@ export function DesktopShell({
             onPick=${showChat}
             onTerm=${term.route ? openTerm : null}
             onSettings=${openMapAt}
-            onTasks=${setTasks}
+            onTasks=${openTasks}
+            onPlugins=${openPluginsFromHead}
+            onOpenPlugin=${openPluginPage}
+            activePlugin=${pluginRoute && pluginRoute.kind === "plugin" && pluginRoute.plugin ? { id: pluginRoute.plugin.id, view: pluginRoute.view } : null}
             onNames=${setNames}
             onShown=${setShown}
             reveal=${reveal}
@@ -419,6 +447,26 @@ export function DesktopShell({
                 <${Tasks} key=${tasks.id} contour=${tasks.id} name=${tasks.profile} contours=${(snapshot && snapshot.profileMap) || []} snapshot=${snapshot} onClose=${() => setTasks(null)} />
             </div></div>`;
         }
+        if (pluginRoute) {
+            return html`<div class="dkpage"><div>
+                ${pluginRoute.kind === "list"
+                    ? html`<${ContourPlugins}
+                        key=${`list:${pluginRoute.contour}:${pluginRoute.name}`}
+                        contour=${pluginRoute.contour}
+                        name=${pluginRoute.name}
+                        onBack=${() => setPluginRoute(null)}
+                        onOpenPlugin=${openPluginPage}
+                    />`
+                    : html`<${PluginPage}
+                        key=${`plugin:${pluginRoute.contour}:${pluginRoute.plugin && pluginRoute.plugin.id}`}
+                        contour=${pluginRoute.contour}
+                        name=${pluginRoute.name}
+                        plugin=${pluginRoute.plugin}
+                        view=${pluginRoute.view}
+                        onBack=${() => setPluginRoute(null)}
+                    />`}
+            </div></div>`;
+        }
         if (!chat) return html`<${ChatEmpty} />`;
         const live = liveOf((snapshot && snapshot.sessions) || [], chat);
         return html`<section class="dkcenter dkchat">
@@ -458,6 +506,14 @@ export function DesktopShell({
     const footAccounts = accountsOn(snapshot)
         ? contourAccounts(((snapshot && snapshot.profileMap) || []).find((p) => p.profile === shown), snapshot && snapshot.limits)
         : [];
+    const togglePluginsFromRail = useCallback(() => {
+        const entry = ((snapshot && snapshot.profileMap) || []).find((p) => p.profile === shown) || null;
+        setTasks(null);
+        setPluginRoute((cur) => (cur && cur.kind === "list" && cur.name === shown
+            ? null
+            : { kind: "list", contour: entry ? entry.id : 0, name: shown }));
+    }, [snapshot, shown]);
+
     const panelTitle = ([...panels, JOURNAL].find((p) => p.id === panel) || {}).label || "";
     const wide = section === "home" || section === "terminals" || PAGES.includes(section);
 
@@ -529,6 +585,14 @@ export function DesktopShell({
                                     active=${it.layer ? mapOpen : panel === it.id}
                                     onClick=${() => (it.layer ? setMapOpen(true) : setPanel((cur) => (cur === it.id ? null : it.id)))} />
                             `)}
+                            ${section === "sessions" && html`
+                                <${NavButton}
+                                    item=${PLUGINS_PANEL}
+                                    tipSide="left"
+                                    active=${Boolean(pluginRoute && pluginRoute.kind === "list")}
+                                    onClick=${togglePluginsFromRail}
+                                />
+                            `}
                         </div>
                         <div class="dkrailbottom">
                             <${Zoom} scale=${zoom.scale} onSmaller=${zoom.smaller} onBigger=${zoom.bigger} />

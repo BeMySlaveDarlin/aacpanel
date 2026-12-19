@@ -12,11 +12,11 @@
     mask-image: linear-gradient(180deg, #000 calc(100% - 6px), transparent);
 }
 
-/* One line, 48 px, at every width and in every state: nothing in the bar
+/* One line, 36 px, at every width and in every state: nothing in the bar
    wraps. Words that do not fit are cut inside their own box, so no button is
    ever sawn through its border. */
 .titlerow {
-    height: 48px;
+    height: 36px;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -30,7 +30,7 @@
     flex: 0 1000 auto;
     min-width: 0;
     overflow: hidden;
-    height: 44px;
+    height: 36px;
     padding: 0;
     font-size: var(--t-base);
     font-weight: 800;
@@ -40,13 +40,13 @@
 
 .titlerow .hname { min-width: 0; padding: 0 5px 0 8px; overflow: hidden; text-overflow: ellipsis; }
 
-/* The chip draws 28 px and takes a 44 px tall target. Its words give way
+/* The chip draws 24 px and takes a 36 px tall target. Its words give way
    after the host name so the machine readings stay whole; the full state
    remains in the accessible label, the title and the sheet behind a tap. */
 .conn {
     flex: 0 1 auto;
     min-width: 44px;
-    height: 44px;
+    height: 36px;
     display: flex;
     align-items: center;
     padding: 0;
@@ -60,12 +60,12 @@
 .conn .cbox {
     min-width: 0;
     max-width: 163px;
-    height: 28px;
+    height: 24px;
     box-sizing: border-box;
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 0 9px;
+    padding: 0 7px;
     border-radius: var(--r-card);
     box-shadow: inset 0 0 0 var(--hair) var(--edge);
     font-family: var(--mono);
@@ -96,7 +96,7 @@
 
 .headload {
     flex: none;
-    height: 44px;
+    height: 36px;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -109,10 +109,10 @@
 
 .headload .dkgauge {
     flex: none;
-    height: 28px;
+    height: 24px;
     align-items: center;
     gap: 4px;
-    padding: 0 9px;
+    padding: 0 7px;
     border-radius: var(--r-card);
     font-size: var(--t-xs);
     /* The chip is glass over the bar, as the chip of the connection is: what
@@ -126,17 +126,17 @@
 
 .signin {
     flex: none;
-    height: 44px;
+    height: 36px;
     display: flex;
     align-items: center;
     text-decoration: none;
 }
 
 .signin > span {
-    height: 28px;
+    height: 24px;
     display: flex;
     align-items: center;
-    padding: 0 9px;
+    padding: 0 7px;
     border-radius: var(--r-card);
     background: var(--accent-bg);
     box-shadow: inset 0 0 0 var(--hair) color-mix(in srgb, var(--accent) 50%, transparent);
@@ -179,10 +179,10 @@
 
 /* In the bar the alert button loses the hairline so it does not read as
    another chip beside the connection. */
-.icons .iconbtn { width: 44px; height: 44px; box-shadow: none; }
+.icons .iconbtn { width: 36px; height: 36px; box-shadow: none; }
 .icons .iconbtn.on { box-shadow: none; }
 .icons .iconbtn svg { width: var(--i-md); height: var(--i-md); }
-.icons .badge { top: 6px; right: 5px; }
+.icons .badge { top: 3px; right: 3px; }
 
 /* The host menu: the host and how the app reaches it, three live tiles that
    are doors to their pages, one strip for the install or the update while it

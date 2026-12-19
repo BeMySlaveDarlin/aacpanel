@@ -20,6 +20,7 @@ import { pageNames, Pages, useProfilePage } from "./sessions/pages.js";
 import { Past } from "./sessions/past.js";
 import { pagesOf, Project } from "./sessions/map.js";
 import { Tasks } from "./tasks.js";
+import { ContourPlugins, PluginPage } from "./plugins.js";
 
 // sessionChips reports that the sessions tab has no chips.
 export function sessionChips() {
@@ -40,7 +41,7 @@ export function Sessions(props) {
     `;
 }
 
-function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer, onChat, want, onWanted, pick, onUsage, onTerm, onAccount }) {
+function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer, onChat, want, onWanted, pick, onUsage, onTerm, onAccount, onContour, onPlugins }) {
     const [project, setProject] = useState(null);
     useAnswers();
 
@@ -54,6 +55,9 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
     const [past, setPast] = useState(false);
     const [settings, setSettings] = useState(0);
     const [tasks, setTasks] = useState(null);
+    const [localPlugins, setLocalPlugins] = useState(null);
+
+    const openPlugins = (target) => (onPlugins ? onPlugins(target) : setLocalPlugins({ kind: "list", ...target }));
 
     const [shown, setShown] = useState([]);
 
@@ -69,10 +73,17 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
         if (onWanted) onWanted();
     }, [want, onWanted, pick]);
 
-    const layer = Boolean(project) || past || Boolean(chat);
+    const layer = Boolean(project) || past || Boolean(chat) || Boolean(localPlugins);
     useEffect(() => {
         if (onLayer) onLayer(layer);
     }, [layer, onLayer]);
+
+    const showingList = !chat && !settings && !tasks && !project && !past && !error && !localPlugins;
+    useEffect(() => {
+        if (!onContour) return undefined;
+        onContour(showingList ? { id: contour, name: profile } : null);
+        return () => onContour(null);
+    }, [showingList, contour, profile, onContour]);
 
     useLayoutEffect(() => {
         if (onChat) onChat(Boolean(chat));
@@ -112,6 +123,22 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
         />`;
     }
 
+    if (localPlugins) {
+        return localPlugins.kind === "list"
+            ? html`<${ContourPlugins}
+                contour=${localPlugins.contour}
+                name=${localPlugins.name}
+                onBack=${() => setLocalPlugins(null)}
+                onOpenPlugin=${(target) => setLocalPlugins({ kind: "plugin", ...target })}
+            />`
+            : html`<${PluginPage}
+                contour=${localPlugins.contour}
+                name=${localPlugins.name}
+                plugin=${localPlugins.plugin}
+                view=${localPlugins.view}
+                onBack=${() => setLocalPlugins(null)}
+            />`;
+    }
     if (settings) return html`<${ContourDoor} id=${settings} onClose=${() => setSettings(0)} />`;
     if (tasks) return html`<${Tasks} contour=${tasks.id} name=${tasks.profile} contours=${profiles} snapshot=${snapshot} onClose=${() => setTasks(null)} />`;
 
@@ -204,6 +231,7 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
                     onPast=${() => setPast(true)}
                     onSettings=${setSettings}
                     onTasks=${setTasks}
+                    onPlugins=${openPlugins}
                     onAccount=${onAccount}
                 />
             `}
@@ -254,7 +282,7 @@ function useKeptScroll(name) {
     return ref;
 }
 
-function Page({ name, profile, limits, stale, sessions, everyone, snapshot, opening, recent, showClosed = true, listCards = 30, notes, blind, exec, wait, onProject, onChat, onPast, onSettings, onTasks, onAccount }) {
+function Page({ name, profile, limits, stale, sessions, everyone, snapshot, opening, recent, showClosed = true, listCards = 30, notes, blind, exec, wait, onProject, onChat, onPast, onSettings, onTasks, onPlugins, onAccount }) {
     const keep = useKeptScroll(name);
     const blocks = blocksOf({ profile, sessions, recent, opening, wait, limits, showClosed, listCards, live: everyone });
     const toProject = (project, group) => onProject({ ...project, profile: name, contour: profile ? profile.id : 0, group });
@@ -263,7 +291,7 @@ function Page({ name, profile, limits, stale, sessions, everyone, snapshot, open
     return html`
         <${ProfileLimits} limits=${limits} profile=${name} contour=${profile ? profile.id : 0} stale=${stale}
                           entry=${profile} snapshot=${snapshot} exec=${exec} onTasks=${() => onTasks(profile)} onSettings=${onSettings}
-                          onAccount=${onAccount} />
+                          onPlugins=${onPlugins} onAccount=${onAccount} />
         ${blocks.length === 0
             ? !blind && html`<p class="empty">There are no live sessions.</p>`
             : SECTIONS.map((section) => {
