@@ -16,7 +16,8 @@ import { HeadLoad } from "./load.js";
 import { Devices } from "../screens/devices.js";
 import { Settings } from "../screens/settings.js";
 import { Tasks } from "../screens/tasks.js";
-import { ContourPlugins, PluginPage } from "../screens/plugins.js";
+import { loadContourInstances } from "../data/plugins.js";
+import { ContourPlugins, PluginInstall, PluginPage, PluginSettings } from "../screens/plugins.js";
 import { Accounts } from "../screens/accounts.js";
 import { ContourLimits, SessionColumn } from "./sessions.js";
 import { TermsDesk } from "./terms.js";
@@ -211,6 +212,28 @@ export function DesktopShell({
             plugin: target.plugin,
             view: (target && target.view) || "",
         });
+    }, []);
+    const openPluginSettings = useCallback((target) => {
+        setTasks(null);
+        setPluginRoute((cur) => ({
+            kind: "settings",
+            contour: (target && target.contour) || 0,
+            name: (target && target.name) || "",
+            instance: (target && target.instance) || null,
+            instanceId: (target && target.instanceId) || "",
+            returnTo: cur,
+        }));
+    }, []);
+    const openPluginInstall = useCallback((target) => {
+        setTasks(null);
+        setPluginRoute((cur) => ({
+            kind: "install",
+            contour: (target && target.contour) || 0,
+            name: (target && target.name) || "",
+            versionId: (target && target.versionId) || 0,
+            pluginId: (target && target.pluginId) || "",
+            returnTo: cur,
+        }));
     }, []);
     // A conversation opened from outside the sessions column, held until the
     // column has moved its switch to the conversation's contour.
@@ -456,6 +479,33 @@ export function DesktopShell({
                         name=${pluginRoute.name}
                         onBack=${() => setPluginRoute(null)}
                         onOpenPlugin=${openPluginPage}
+                        onOpenSettings=${openPluginSettings}
+                        onOpenInstall=${openPluginInstall}
+                    />`
+                    : pluginRoute.kind === "settings"
+                    ? html`<${PluginSettings}
+                        key=${`settings:${pluginRoute.instanceId || (pluginRoute.instance && pluginRoute.instance.id)}`}
+                        contour=${pluginRoute.contour}
+                        name=${pluginRoute.name}
+                        instance=${pluginRoute.instance}
+                        instanceId=${pluginRoute.instanceId}
+                        onBack=${() => setPluginRoute(pluginRoute.returnTo || { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name })}
+                        onRemoved=${() => {
+                            if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
+                            setPluginRoute({ kind: "list", contour: pluginRoute.contour, name: pluginRoute.name });
+                        }}
+                    />`
+                    : pluginRoute.kind === "install"
+                    ? html`<${PluginInstall}
+                        key=${`install:${pluginRoute.contour}:${pluginRoute.versionId || pluginRoute.pluginId || "new"}`}
+                        contour=${pluginRoute.contour}
+                        name=${pluginRoute.name}
+                        versionId=${pluginRoute.versionId}
+                        pluginId=${pluginRoute.pluginId}
+                        onBack=${() => setPluginRoute(pluginRoute.returnTo || { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name })}
+                        onDone=${() => {
+                            if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
+                        }}
                     />`
                     : html`<${PluginPage}
                         key=${`plugin:${pluginRoute.contour}:${pluginRoute.plugin && pluginRoute.plugin.id}`}
@@ -466,6 +516,8 @@ export function DesktopShell({
                         snapshot=${snapshot}
                         exec=${exec}
                         onSession=${(target) => openChat(target)}
+                        onOpenSettings=${openPluginSettings}
+                        onOpenInstall=${openPluginInstall}
                         onBack=${() => setPluginRoute(null)}
                     />`}
             </div></div>`;

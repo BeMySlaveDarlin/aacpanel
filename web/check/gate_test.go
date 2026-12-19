@@ -105,11 +105,12 @@ var ceremonies = map[string]ceremony{
 		paths:   []string{"/api/projects/", "/api/groups/", "/api/profiles/"},
 		methods: []string{"POST"},
 	},
-	// View calls with JSON args and chip refresh change no host state; every
-	// mutating plugin tool runs through the confirmation gate as plugin.action.
+	// Plugin lifecycle, review, settings, secret storage, and view reads speak
+	// /api/plugins/* directly; every mutating plugin tool call still runs
+	// exclusively through the confirmation gate as plugin.action on /api/actions.
 	"src/data/plugins.js": {
-		paths:   []string{"/api/plugins/instances"},
-		methods: []string{"POST"},
+		paths:   []string{"/api/plugins"},
+		methods: []string{"POST", "PUT", "PATCH", "DELETE"},
 	},
 }
 

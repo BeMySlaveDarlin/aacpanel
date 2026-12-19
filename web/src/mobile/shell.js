@@ -24,9 +24,9 @@ import { Profiles } from "../screens/profiles.js";
 import { Journal } from "../screens/journal.js";
 import { Briefs } from "../screens/briefs.js";
 import { Settings } from "../screens/settings.js";
-import { useContourChips } from "../data/plugins.js";
+import { loadContourInstances, useContourChips } from "../data/plugins.js";
 import { PluginStrip } from "../ui/pluginchips.js";
-import { ContourPlugins, PluginPage } from "../screens/plugins.js";
+import { ContourPlugins, PluginInstall, PluginPage, PluginSettings } from "../screens/plugins.js";
 
 const TAB_KEY = "aacpanel.tab";
 
@@ -175,6 +175,28 @@ export function MobileShell({
             view: (target && target.view) || "",
         });
     }, []);
+    const openPluginSettings = useCallback((target) => {
+        setPage(null);
+        setPluginRoute((cur) => ({
+            kind: "settings",
+            contour: (target && target.contour) || 0,
+            name: (target && target.name) || "",
+            instance: (target && target.instance) || null,
+            instanceId: (target && target.instanceId) || "",
+            returnTo: cur,
+        }));
+    }, []);
+    const openPluginInstall = useCallback((target) => {
+        setPage(null);
+        setPluginRoute((cur) => ({
+            kind: "install",
+            contour: (target && target.contour) || 0,
+            name: (target && target.name) || "",
+            versionId: (target && target.versionId) || 0,
+            pluginId: (target && target.pluginId) || "",
+            returnTo: cur,
+        }));
+    }, []);
 
     const chips = useMemo(() => {
         if (layer || pluginRoute) return null;
@@ -228,6 +250,33 @@ export function MobileShell({
                             name=${pluginRoute.name}
                             onBack=${() => setPluginRoute(null)}
                             onOpenPlugin=${openPluginTarget}
+                            onOpenSettings=${openPluginSettings}
+                            onOpenInstall=${openPluginInstall}
+                        />`
+                        : pluginRoute.kind === "settings"
+                        ? html`<${PluginSettings}
+                            key=${`settings:${pluginRoute.instanceId || (pluginRoute.instance && pluginRoute.instance.id)}`}
+                            contour=${pluginRoute.contour}
+                            name=${pluginRoute.name}
+                            instance=${pluginRoute.instance}
+                            instanceId=${pluginRoute.instanceId}
+                            onBack=${() => setPluginRoute(pluginRoute.returnTo || { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name })}
+                            onRemoved=${() => {
+                                if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
+                                setPluginRoute({ kind: "list", contour: pluginRoute.contour, name: pluginRoute.name });
+                            }}
+                        />`
+                        : pluginRoute.kind === "install"
+                        ? html`<${PluginInstall}
+                            key=${`install:${pluginRoute.contour}:${pluginRoute.versionId || pluginRoute.pluginId || "new"}`}
+                            contour=${pluginRoute.contour}
+                            name=${pluginRoute.name}
+                            versionId=${pluginRoute.versionId}
+                            pluginId=${pluginRoute.pluginId}
+                            onBack=${() => setPluginRoute(pluginRoute.returnTo || { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name })}
+                            onDone=${() => {
+                                if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
+                            }}
                         />`
                         : html`<${PluginPage}
                             key=${`plugin:${pluginRoute.contour}:${pluginRoute.plugin && pluginRoute.plugin.id}`}
@@ -238,6 +287,8 @@ export function MobileShell({
                             snapshot=${snapshot}
                             exec=${exec}
                             onSession=${(target) => { setPluginRoute(null); goHome(target.name, target.id); }}
+                            onOpenSettings=${openPluginSettings}
+                            onOpenInstall=${openPluginInstall}
                             onBack=${() => setPluginRoute(null)}
                         />`)
                     : html`<${Screen}

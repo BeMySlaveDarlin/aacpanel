@@ -9,6 +9,13 @@ import { useWide } from "../ui/wide.js";
 import { PluginListView } from "./plugins/list.js";
 import { PluginCardView } from "./plugins/card.js";
 import { PluginPipelineView } from "./plugins/pipeline.js";
+import { PluginBoardView } from "./plugins/board.js";
+import { PluginTilesView } from "./plugins/tiles.js";
+import { PluginToggleView } from "./plugins/toggle.js";
+import { PluginSandboxPage } from "./plugins/sandbox.js";
+
+export { PluginSettings } from "./plugins/settings.js";
+export { PluginInstall } from "./plugins/install.js";
 
 function statusTone(state) {
     if (state === "ok") return "ok";
@@ -24,7 +31,7 @@ function statusLabel(state) {
     return "Idle";
 }
 
-export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin }) {
+export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, onOpenSettings, onOpenInstall }) {
     const close = useBackClose(true, onBack);
     const instances = useContourInstances(contour, name);
     const chips = useContourChips(contour, name);
@@ -34,7 +41,10 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin })
             return instances.map((inst) => ({
                 id: inst.id,
                 name: inst.pluginName || inst.pluginId || inst.id,
+                version: inst.version || "",
                 status: inst.status || null,
+                pendingUpdate: inst.pendingUpdate || null,
+                instance: inst,
                 view: (inst.views && inst.views.find((v) => v.tab) && inst.views.find((v) => v.tab).id)
                     || (inst.views && inst.views[0] && inst.views[0].id)
                     || "",
@@ -52,14 +62,26 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin })
         return chips.map((chip) => ({
             id: chip.id,
             name: chip.name,
+            version: "",
             status: chip.status || null,
+            pendingUpdate: null,
+            instance: null,
             view: (chip.segments[0] && chip.segments[0].view) || "",
             plugin: chip,
         }));
     }, [instances, chips]);
 
+    const headTools = onOpenInstall ? html`
+        <button
+            type="button"
+            class="plg-btn-sm primary"
+            data-plugin-add="true"
+            onClick=${() => onOpenInstall({ contour, name })}
+        >${Icon.plus()}<span>Add plugin</span></button>
+    ` : null;
+
     return html`
-        <${BackHead} onBack=${close} label="back to sessions">
+        <${BackHead} onBack=${close} label="back to sessions" tools=${headTools}>
             <h2>Plugins${name ? ` · ${name}` : ""}</h2>
         <//>
         <section
@@ -72,7 +94,61 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin })
                 ? html`<p class="empty">No plugins installed on ${name || "this contour"} yet.</p>`
                 : html`
                     <div class="plg-stub-list">
-                        ${rows.map((row) => html`
+                        ${rows.map((row) => (row.instance ? html`
+                            <div
+                                key=${row.id}
+                                class="plg-inst-row"
+                                data-plugin-instance-row=${row.id}
+                                data-status=${(row.status && row.status.state) || "idle"}
+                            >
+                                <button
+                                    type="button"
+                                    class="plg-stub-row plg-inst-open"
+                                    data-plugin=${row.id}
+                                    onClick=${() => onOpenPlugin && onOpenPlugin({
+                                        contour,
+                                        name,
+                                        plugin: row.plugin,
+                                        view: row.view,
+                                    })}
+                                >
+                                    <span class="plg-stub-name">${row.name}</span>
+                                    <span class="plg2-item-right">
+                                        ${row.version && html`<span class="plg-prnum">v${row.version}</span>`}
+                                        ${row.status && row.status.state && html`
+                                            <span class="plg-status-pill" data-tone=${statusTone(row.status.state)}>
+                                                ${statusLabel(row.status.state)}
+                                            </span>
+                                        `}
+                                        <span class="chev">${Icon.chevron()}</span>
+                                    </span>
+                                </button>
+                                <div class="plg-inst-meta">
+                                    ${row.status && row.status.message && row.status.state !== "ok" && row.status.state !== "idle" && html`
+                                        <span class="plg-bad plg-field-desc">${row.status.message}</span>
+                                    `}
+                                    <span class="plg-inst-acts">
+                                        ${row.pendingUpdate && onOpenInstall && html`
+                                            <button
+                                                type="button"
+                                                class="plg-btn-sm warn"
+                                                data-plugin-update=${row.id}
+                                                onClick=${() => onOpenInstall({ contour, name, versionId: row.pendingUpdate.id })}
+                                            >Update v${row.pendingUpdate.version}</button>
+                                        `}
+                                        ${onOpenSettings && html`
+                                            <button
+                                                type="button"
+                                                class="plg-btn-sm ghost"
+                                                data-plugin-settings=${row.id}
+                                                aria-label=${`Settings for ${row.name}`}
+                                                onClick=${() => onOpenSettings({ contour, name, instance: row.instance })}
+                                            >${Icon.settings()}<span>Settings</span></button>
+                                        `}
+                                    </span>
+                                </div>
+                            </div>
+                        ` : html`
                             <button
                                 key=${row.id}
                                 type="button"
@@ -95,7 +171,7 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin })
                                     <span class="chev">${Icon.chevron()}</span>
                                 </span>
                             </button>
-                        `)}
+                        `))}
                     </div>
                 `}
         </section>
@@ -107,22 +183,31 @@ function viewTitle(views, id, fallback = "") {
     return (found && found.title) || fallback || id;
 }
 
-function PluginStateBox({ state, pluginName, onRetry }) {
+function PluginStateBox({ state, inst, pluginName, onRetry, onOpenSettings, onOpenInstall }) {
     const code = state.errorCode || (state.instanceStatus && state.instanceStatus.state) || "";
     const missing = (state.missingSecrets && state.missingSecrets.length > 0)
         ? state.missingSecrets
         : (state.instanceStatus && Array.isArray(state.instanceStatus.missingSecrets) ? state.instanceStatus.missingSecrets : []);
     const fields = Array.isArray(state.errorFields) ? state.errorFields : [];
-    const heading = code === "needs_secret"
+    const isUpdate = code === "needs_update";
+    const isSecret = code === "needs_secret";
+    const heading = isSecret
         ? `${pluginName} needs secrets before it can run`
-        : code === "needs_update"
-            ? `${pluginName} needs an update`
+        : isUpdate
+            ? `${pluginName} requires an update`
             : `${pluginName} could not load this view`;
 
     return html`
-        <div class="plg2-state-box" data-plugin-state=${code || "error"} role="alert">
-            <div class="plg2-inline-confirm-title">${heading}</div>
-            ${state.error && html`<div class="plg-dim">${state.error}</div>`}
+        <div
+            class=${`plg-err-card${isUpdate ? " warn" : ""}`}
+            data-plugin-state=${code || "error"}
+            role="alert"
+        >
+            <div class="plg-err-title">
+                <span>${heading}</span>
+                ${code && html`<span class="plg-status-pill" data-tone=${isUpdate ? "warn" : "bad"}>${code}</span>`}
+            </div>
+            ${state.error && html`<div class="plg-err-sub">${state.error}</div>`}
             ${missing.length > 0 && html`
                 <div class="plg2-needs-row">
                     <span>Missing secrets:</span>
@@ -135,7 +220,23 @@ function PluginStateBox({ state, pluginName, onRetry }) {
                 </div>
             `}
             <div class="plg2-btnrow">
-                <button type="button" class="plg-btn-sm primary" onClick=${onRetry}>Retry</button>
+                ${isSecret && onOpenSettings && html`
+                    <button type="button" class="plg-btn-sm primary" data-state-settings="true" onClick=${onOpenSettings}>
+                        Open settings
+                    </button>
+                `}
+                ${isUpdate && onOpenInstall && html`
+                    <button
+                        type="button"
+                        class="plg-btn-sm primary"
+                        data-state-update="true"
+                        onClick=${onOpenInstall}
+                    >${inst && inst.pendingUpdate ? `Review v${inst.pendingUpdate.version}` : "Re-install from path"}</button>
+                `}
+                <button type="button" class="plg-btn-sm" onClick=${onRetry}>Retry</button>
+                ${!isSecret && onOpenSettings && html`
+                    <button type="button" class="plg-btn-sm ghost" onClick=${onOpenSettings}>Settings</button>
+                `}
             </div>
         </div>
     `;
@@ -149,6 +250,8 @@ export function PluginPage({
     snapshot = null,
     exec = null,
     onSession = null,
+    onOpenSettings = null,
+    onOpenInstall = null,
     onBack,
 }) {
     const wide = useWide();
@@ -164,26 +267,35 @@ export function PluginPage({
         () => (inst && Array.isArray(inst.views) ? inst.views : []),
         [inst],
     );
+    const manifestPages = useMemo(
+        () => (inst && Array.isArray(inst.pages) ? inst.pages : []),
+        [inst],
+    );
     const manifestActions = useMemo(
         () => (inst && Array.isArray(inst.actions) ? inst.actions : []),
         [inst],
     );
     const tabs = useMemo(() => {
+        const out = [];
         const declared = manifestViews.filter((v) => v && v.tab === true);
         if (declared.length > 0) {
-            return declared.map((v) => ({ id: v.id, title: v.title || v.id }));
-        }
-        const fallback = [];
-        for (const seg of (plugin && plugin.segments) || []) {
-            if (seg.view && !fallback.some((t) => t.id === seg.view)) {
-                fallback.push({ id: seg.view, title: seg.view });
+            for (const v of declared) out.push({ id: v.id, title: v.title || v.id, kind: "view" });
+        } else {
+            for (const seg of (plugin && plugin.segments) || []) {
+                if (seg.view && !out.some((t) => t.id === seg.view)) {
+                    out.push({ id: seg.view, title: seg.view, kind: "view" });
+                }
+            }
+            if (view && !manifestPages.some((p) => p && p.id === view) && !out.some((t) => t.id === view)) {
+                out.push({ id: view, title: view, kind: "view" });
             }
         }
-        if (view && !fallback.some((t) => t.id === view)) {
-            fallback.push({ id: view, title: view });
+        for (const p of manifestPages) {
+            if (!p || !p.id || out.some((t) => t.id === p.id)) continue;
+            out.push({ id: p.id, title: p.title || p.id, kind: "page", page: p });
         }
-        return fallback;
-    }, [manifestViews, plugin, view]);
+        return out;
+    }, [manifestViews, manifestPages, plugin, view]);
 
     const initialTab = useMemo(() => {
         if (view && tabs.some((t) => t.id === view)) return view;
@@ -211,10 +323,12 @@ export function PluginPage({
     }, [instanceId, view, tabs.length > 0 ? tabs[0].id : ""]);
 
     const top = stack.length > 0 ? stack[stack.length - 1] : null;
-    const currentView = top ? top.view : activeTab;
+    const activeTabDef = !top ? (tabs.find((t) => t.id === activeTab) || null) : null;
+    const activePage = activeTabDef && activeTabDef.kind === "page" ? activeTabDef.page : null;
+    const currentView = activePage ? "" : (top ? top.view : activeTab);
     const currentArgs = top ? top.args : (tabArgs[activeTab] || {});
     const currentViewDef = useMemo(
-        () => manifestViews.find((v) => v.id === currentView) || null,
+        () => (currentView ? (manifestViews.find((v) => v.id === currentView) || null) : null),
         [manifestViews, currentView],
     );
 
@@ -226,7 +340,19 @@ export function PluginPage({
     useBackClose(stack.length > 0, popDetail);
 
     const viewState = usePluginView(instanceId, currentView, currentArgs);
-    const effectiveKind = viewState.kind || (currentViewDef && currentViewDef.kind) || "";
+    const effectiveKind = activePage ? "page" : (viewState.kind || (currentViewDef && currentViewDef.kind) || "");
+
+    const openSettingsHere = onOpenSettings && inst
+        ? () => onOpenSettings({ contour, name, instance: inst })
+        : null;
+    const openInstallHere = onOpenInstall && inst
+        ? () => onOpenInstall({
+            contour,
+            name,
+            versionId: inst.pendingUpdate ? inst.pendingUpdate.id : 0,
+            pluginId: !inst.pendingUpdate ? (inst.pluginId || "") : "",
+        })
+        : null;
 
     const navigate = useCallback((nextView, nextArgs = {}, nextTitle = "") => {
         if (!nextView) return;
@@ -303,13 +429,24 @@ export function PluginPage({
                 onClick=${popDetail}
             >← Back to ${top.fromTitle}</button>
         `}
-        <button
-            type="button"
-            class="plg-btn-sm"
-            data-plugin-refresh="true"
-            aria-label="Refresh view"
-            onClick=${viewState.refresh}
-        >${Icon.refresh()}${wide ? html`<span>Refresh</span>` : null}</button>
+        ${!activePage && html`
+            <button
+                type="button"
+                class="plg-btn-sm"
+                data-plugin-refresh="true"
+                aria-label="Refresh view"
+                onClick=${viewState.refresh}
+            >${Icon.refresh()}${wide ? html`<span>Refresh</span>` : null}</button>
+        `}
+        ${openSettingsHere && html`
+            <button
+                type="button"
+                class="plg-btn-sm ghost"
+                data-plugin-settings-btn="true"
+                aria-label="Plugin settings"
+                onClick=${openSettingsHere}
+            >${Icon.settings()}${wide ? html`<span>Settings</span>` : null}</button>
+        `}
         ${externalUrl && html`
             <a
                 class="plg-btn-sm ghost"
@@ -331,7 +468,7 @@ export function PluginPage({
             class="plg-page"
             data-plugin-route="plugin"
             data-plugin=${instanceId}
-            data-view=${currentView}
+            data-view=${activePage ? activePage.id : currentView}
             data-detail=${top ? "true" : "false"}
             aria-label=${pluginName}
         >
@@ -351,12 +488,31 @@ export function PluginPage({
                 </div>
             `}
 
-            ${viewState.status === "loading" && html`<p class="empty">Loading ${viewTitle(manifestViews, currentView)}…</p>`}
-            ${viewState.status === "empty" && html`<p class="empty">${pluginName}</p>`}
-            ${viewState.status === "error" && html`
-                <${PluginStateBox} state=${viewState} pluginName=${pluginName} onRetry=${viewState.refresh} />
+            ${activePage && html`
+                <${PluginSandboxPage}
+                    instance=${instanceId}
+                    inst=${inst}
+                    page=${activePage}
+                    manifestViews=${manifestViews}
+                    manifestActions=${manifestActions}
+                    actionSchemas=${viewState.actionSchemas}
+                    runAction=${runAction}
+                    onOpenSettings=${openSettingsHere}
+                />
             `}
-            ${viewState.status === "ready" && viewState.data && (
+            ${!activePage && viewState.status === "loading" && html`<p class="empty">Loading ${viewTitle(manifestViews, currentView)}…</p>`}
+            ${!activePage && viewState.status === "empty" && html`<p class="empty">${pluginName}</p>`}
+            ${!activePage && viewState.status === "error" && html`
+                <${PluginStateBox}
+                    state=${viewState}
+                    inst=${inst}
+                    pluginName=${pluginName}
+                    onRetry=${viewState.refresh}
+                    onOpenSettings=${openSettingsHere}
+                    onOpenInstall=${openInstallHere}
+                />
+            `}
+            ${!activePage && viewState.status === "ready" && viewState.data && (
                 effectiveKind === "list"
                     ? html`<${PluginListView}
                         data=${viewState.data}
@@ -392,6 +548,39 @@ export function PluginPage({
                         actionSchemas=${viewState.actionSchemas}
                         runAction=${runAction}
                         onNavigate=${navigate}
+                        onRefresh=${viewState.refresh}
+                    />`
+                    : effectiveKind === "board"
+                    ? html`<${PluginBoardView}
+                        data=${viewState.data}
+                        viewDef=${currentViewDef}
+                        instance=${instanceId}
+                        manifestActions=${manifestActions}
+                        actionSchemas=${viewState.actionSchemas}
+                        snapshot=${snapshot}
+                        runAction=${runAction}
+                        onOpen=${navigate}
+                        onSession=${onSession}
+                        onRefresh=${viewState.refresh}
+                    />`
+                    : effectiveKind === "tiles"
+                    ? html`<${PluginTilesView}
+                        data=${viewState.data}
+                        viewDef=${currentViewDef}
+                        instance=${instanceId}
+                        manifestActions=${manifestActions}
+                        actionSchemas=${viewState.actionSchemas}
+                        runAction=${runAction}
+                        onOpen=${navigate}
+                        onRefresh=${viewState.refresh}
+                    />`
+                    : effectiveKind === "toggle"
+                    ? html`<${PluginToggleView}
+                        data=${viewState.data}
+                        instance=${instanceId}
+                        manifestActions=${manifestActions}
+                        actionSchemas=${viewState.actionSchemas}
+                        runAction=${runAction}
                         onRefresh=${viewState.refresh}
                     />`
                     : html`<p class="empty">View kind "${effectiveKind || currentView}" is not supported yet.</p>`
