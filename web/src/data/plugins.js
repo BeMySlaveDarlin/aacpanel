@@ -851,6 +851,18 @@ export async function pluginAction(run, instance, tool, args = {}, opts = {}) {
     };
 }
 
+export function resolvePluginContour(profileMap, rawName) {
+    const want = String(rawName || "").trim();
+    if (!want || !Array.isArray(profileMap)) return null;
+    const exact = profileMap.find((p) => p && (p.profile === want || p.name === want));
+    if (exact) return { id: Number(exact.id) || 0, name: exact.profile || exact.name || want };
+    const lower = want.toLowerCase();
+    const folded = profileMap.find((p) => p && (
+        String(p.profile || "").toLowerCase() === lower || String(p.name || "").toLowerCase() === lower
+    ));
+    return folded ? { id: Number(folded.id) || 0, name: folded.profile || folded.name || want } : null;
+}
+
 export function usePluginAction(exec) {
     const run = useAction();
     return useCallback(

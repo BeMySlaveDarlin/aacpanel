@@ -56,11 +56,18 @@ function trim(points) {
 
 const THEME_KEY = "aacpanel.theme";
 
-// wanted reads the session an address asks to open: a tap on a push about a
-// session lands on /app?session=<name>, and one about an act of it adds
-// &act=<id>, which the conversation is opened on (see toAct in Conversation).
+// wanted reads the target an address asks to open: /app?session=<name>[&act=<id>]
+// opens a conversation, and /app?plugin=<id>[&version=<id>][&contour=<name>]
+// opens a plugin version review (or its pending version when version is omitted).
 function wanted(search) {
     const params = new URLSearchParams(search);
+    const pluginId = (params.get("plugin") || "").trim();
+    if (pluginId) {
+        const rawVersion = (params.get("version") || "").trim();
+        const versionId = /^[1-9]\d*$/.test(rawVersion) ? Number(rawVersion) : 0;
+        const contour = (params.get("contour") || "").trim();
+        return { kind: "plugin", pluginId, versionId, rawVersion, contour };
+    }
     const name = params.get("session") || "";
     const act = params.get("act") || "";
     return name ? { name, id: null, toAct: act ? { id: act } : null } : null;

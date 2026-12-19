@@ -16,7 +16,7 @@ import { HeadLoad } from "./load.js";
 import { Devices } from "../screens/devices.js";
 import { Settings } from "../screens/settings.js";
 import { Tasks } from "../screens/tasks.js";
-import { loadContourInstances } from "../data/plugins.js";
+import { loadContourInstances, resolvePluginContour } from "../data/plugins.js";
 import { ContourPlugins, PluginInstall, PluginPage, PluginSettings } from "../screens/plugins.js";
 import { Accounts } from "../screens/accounts.js";
 import { ContourLimits, SessionColumn } from "./sessions.js";
@@ -375,11 +375,57 @@ export function DesktopShell({
     useEffect(() => {
         if (section === "terminals" && term.known && !term.route) goSection("home");
     }, [section, term.known, term.route, goSection]);
+    const snapshotRef = useRef(snapshot);
+    snapshotRef.current = snapshot;
     useEffect(() => {
         if (!jump) return;
+        if (jump.kind === "plugin") {
+            const found = resolvePluginContour(snapshotRef.current && snapshotRef.current.profileMap, jump.contour);
+            const contourId = found ? found.id : 0;
+            const contourName = found ? found.name : (jump.contour || "");
+            const returnTo = contourName ? { kind: "list", contour: contourId, name: contourName } : null;
+            setTasks(null);
+            setSettings(false);
+            setMapOpen(false);
+            setPluginRoute({
+                kind: "install",
+                contour: contourId,
+                name: contourName,
+                versionId: jump.versionId || 0,
+                rawVersion: jump.rawVersion || "",
+                pluginId: jump.pluginId || "",
+                fromLink: true,
+                returnTo,
+            });
+            goSection("sessions");
+            onJumped();
+            return;
+        }
         openChat({ name: jump.name, id: jump.id, toAct: jump.toAct });
         onJumped();
-    }, [jump, openChat, onJumped]);
+    }, [jump, openChat, goSection, onJumped]);
+    useEffect(() => {
+        if (!pluginRoute || !snapshot || !Array.isArray(snapshot.profileMap)) return;
+        const routeMatch = pluginRoute.name && !pluginRoute.contour
+            ? resolvePluginContour(snapshot.profileMap, pluginRoute.name)
+            : null;
+        const ret = pluginRoute.returnTo;
+        const retMatch = ret && ret.name && !ret.contour
+            ? resolvePluginContour(snapshot.profileMap, ret.name)
+            : null;
+        if (!routeMatch && !retMatch) return;
+        setPluginRoute((cur) => {
+            if (!cur) return cur;
+            let next = cur;
+            if (routeMatch && cur.name && !cur.contour) {
+                next = { ...next, contour: routeMatch.id, name: routeMatch.name };
+            }
+            if (retMatch && cur.returnTo && cur.returnTo.name && !cur.returnTo.contour) {
+                next = { ...next, returnTo: { ...cur.returnTo, contour: retMatch.id, name: retMatch.name } };
+            }
+            return next;
+        });
+    }, [snapshot, pluginRoute]);
 
     const left = () => {
         if (section === "containers") {
@@ -474,7 +520,7 @@ export function DesktopShell({
             return html`<div class="dkpage"><div>
                 ${pluginRoute.kind === "list"
                     ? html`<${ContourPlugins}
-                        key=${`list:${pluginRoute.contour}:${pluginRoute.name}`}
+                        key=${`list:${pluginRoute.name ? pluginRoute.name.toLowerCase() : pluginRoute.contour}`}
                         contour=${pluginRoute.contour}
                         name=${pluginRoute.name}
                         onBack=${() => setPluginRoute(null)}
@@ -497,12 +543,33 @@ export function DesktopShell({
                     />`
                     : pluginRoute.kind === "install"
                     ? html`<${PluginInstall}
-                        key=${`install:${pluginRoute.contour}:${pluginRoute.versionId || pluginRoute.pluginId || "new"}`}
+                        key=${pluginRoute.fromLink
+                            ? `install:link:${pluginRoute.pluginId}:${pluginRoute.versionId || pluginRoute.rawVersion || "pending"}`
+                            : `install:${pluginRoute.contour}:${pluginRoute.versionId || pluginRoute.pluginId || "new"}`}
                         contour=${pluginRoute.contour}
                         name=${pluginRoute.name}
                         versionId=${pluginRoute.versionId}
+                        rawVersion=${pluginRoute.rawVersion || ""}
                         pluginId=${pluginRoute.pluginId}
-                        onBack=${() => setPluginRoute(pluginRoute.returnTo || { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name })}
+                        fromLink=${Boolean(pluginRoute.fromLink)}
+                        onNoPending=${() => {
+                            const target = (() => {
+                                if (pluginRoute.contour > 0 || pluginRoute.name) {
+                                    return { contour: pluginRoute.contour || 0, name: pluginRoute.name || "" };
+                                }
+                                const profiles = (snapshot && snapshot.profileMap) || [];
+                                const entry = profiles.find((p) => p && p.profile === shown) || profiles[0] || null;
+                                return entry
+                                    ? { contour: Number(entry.id) || 0, name: entry.profile || entry.name || "" }
+                                    : { contour: 0, name: "" };
+                            })();
+                            setPluginRoute({ kind: "list", contour: target.contour, name: target.name });
+                        }}
+                        onBack=${() => setPluginRoute(
+                            pluginRoute.returnTo !== undefined
+                                ? pluginRoute.returnTo
+                                : { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name },
+                        )}
                         onDone=${() => {
                             if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
                         }}

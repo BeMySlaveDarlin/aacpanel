@@ -1,6 +1,6 @@
 // Install from host path, review manifest permissions, inspect update diffs,
 // approve or reject pending versions, and attach approved plugins to a contour.
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import {
@@ -218,21 +218,85 @@ export function PluginInstall({
     contour = 0,
     name = "",
     versionId = 0,
+    rawVersion = "",
     pluginId = "",
+    fromLink = false,
+    onNoPending = null,
     onBack,
     onDone,
 }) {
     const close = useBackClose(true, onBack);
+    const noPendingRef = useRef(onNoPending);
+    noPendingRef.current = onNoPending;
     const [path, setPath] = useState("");
     const [plugins, setPlugins] = useState([]);
     const [reviewData, setReviewData] = useState(null);
-    const [loading, setLoading] = useState(Boolean(versionId || pluginId));
+    const [loading, setLoading] = useState(Boolean(versionId || pluginId || (fromLink && rawVersion)));
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [decision, setDecision] = useState(null);
 
     useEffect(() => {
         let alive = true;
+        if (fromLink) {
+            setError("");
+            setDecision(null);
+            setReviewData(null);
+            if (rawVersion && !versionId) {
+                setLoading(false);
+                setError(`Invalid plugin version "${rawVersion}".`);
+                return () => { alive = false; };
+            }
+            if (versionId > 0) {
+                setLoading(true);
+                loadPluginVersion(versionId).then((res) => {
+                    if (!alive) return;
+                    setLoading(false);
+                    if (!res.ok) {
+                        setError(res.error || `Plugin version ${versionId} was not found.`);
+                    } else if (pluginId && res.version && res.version.pluginId && res.version.pluginId !== pluginId) {
+                        setError(`Version ${versionId} does not belong to plugin "${pluginId}".`);
+                    } else {
+                        setReviewData({ version: res.version, review: res.review });
+                    }
+                });
+                return () => { alive = false; };
+            }
+            setLoading(true);
+            listPlugins().then((res) => {
+                if (!alive) return;
+                if (!res.ok) {
+                    setLoading(false);
+                    setError(res.error || "Could not load plugins list.");
+                    return;
+                }
+                const pl = res.plugins.find((p) => p && p.id === pluginId);
+                if (!pl) {
+                    setLoading(false);
+                    setError(`Plugin "${pluginId}" was not found.`);
+                    return;
+                }
+                if (!pl.pendingVersion || !pl.pendingVersion.id) {
+                    if (noPendingRef.current) {
+                        noPendingRef.current();
+                    } else {
+                        setLoading(false);
+                        setError(`Plugin "${pluginId}" has no pending version to review.`);
+                    }
+                    return;
+                }
+                loadPluginVersion(pl.pendingVersion.id).then((verRes) => {
+                    if (!alive) return;
+                    setLoading(false);
+                    if (!verRes.ok) {
+                        setError(verRes.error || `Could not load pending version of "${pluginId}".`);
+                    } else {
+                        setReviewData({ version: verRes.version, review: verRes.review });
+                    }
+                });
+            });
+            return () => { alive = false; };
+        }
         if (versionId) {
             setLoading(true);
             loadPluginVersion(versionId).then((res) => {
@@ -258,7 +322,7 @@ export function PluginInstall({
             if (res.ok) setPlugins(res.plugins);
         });
         return () => { alive = false; };
-    }, [versionId, pluginId]);
+    }, [versionId, pluginId, fromLink, rawVersion]);
 
     const inspectPath = async (e) => {
         if (e && typeof e.preventDefault === "function") e.preventDefault();
@@ -346,7 +410,7 @@ export function PluginInstall({
     };
 
     const isUpdate = Boolean(reviewData && reviewData.review && reviewData.review.isUpdate);
-    const title = reviewData ? (isUpdate ? "Update plugin" : "Approve plugin") : "Add plugin";
+    const title = reviewData ? (isUpdate ? "Update plugin" : "Approve plugin") : (fromLink ? "Plugin review" : "Add plugin");
 
     return html`
         <${BackHead} onBack=${close} label="back">
@@ -373,7 +437,18 @@ export function PluginInstall({
                     onAttach=${attach}
                 />
             `}
-            ${!loading && !reviewData && html`
+            ${!loading && !reviewData && fromLink && html`
+                <div class="plg-err-card" data-install-link-error="true" role="alert">
+                    <div class="plg-err-title">Cannot open plugin review</div>
+                    <div class="plg-err-sub">${error || "Plugin version was not found."}</div>
+                    <div class="plg2-btnrow">
+                        <button type="button" class="plg-btn-sm primary" onClick=${close}>
+                            ${name ? `Open ${name} plugins` : "Back"}
+                        </button>
+                    </div>
+                </div>
+            `}
+            ${!loading && !reviewData && !fromLink && html`
                 <form class="plg2-rowcard plg-install-form" onSubmit=${inspectPath}>
                     <div class="plg2-sec-title">Install from host path</div>
                     <input

@@ -5066,6 +5066,8 @@ The service exposes the plugin host API under `/api/plugins` behind the same ses
 | `GET /api/plugins/instances/{id}/tools` | Return the reconciled `tools/list` definitions and current status (`PluginToolsResponse`). |
 | `GET /api/plugins/instances/{id}/pages/{pageId}` | Read the page's `ui://` resource and serve HTML with `Content-Security-Policy: sandbox allow-scripts allow-forms` (no `allow-same-origin`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`. External origins are limited to the intersection of `_meta.ui.csp` and `manifest.network`. |
 
+Direct review links at `/app?plugin=<pluginId>&version=<versionId>[&contour=<contourName>]` open the plugin version review on phone and desktop (omitting `version` opens the plugin's pending version or falls back to the contour's plugin list), stripping the query string on arrival.
+
 On the local listener only (never on public, LAN, or Tailscale listeners), `POST /api/plugins/agent/tools` returns the active plugin tools and effective policies (`allow` / `ask`; `off` and unexposed instances are omitted) for the caller's contour, and `POST /api/plugins/agent/call` invokes an exposed tool on behalf of that contour (recording declared actions in the action journal without secret values or raw argument payloads).
 
 The panel MCP server (`aacpanel-exec -mcp`) exposes each enabled tool as `<instance>__<tool>` and reloads the list on MCP reconnect. Per-agent policy enforcement matches each client's protocol:

@@ -501,16 +501,31 @@ type pluginPartBShot struct {
 		ID     string `json:"id"`
 		Status string `json:"status"`
 	} `json:"listRows"`
-	HasScopeSwitcher        bool               `json:"hasScopeSwitcher"`
-	SecretLeakedInHtml      bool               `json:"secretLeakedInHtml"`
-	SecretLeakedInInput     bool               `json:"secretLeakedInInput"`
-	InstallHasHost          bool               `json:"installHasHost"`
-	InstallHasDanger        bool               `json:"installHasDanger"`
-	UpdateHasDiffHost       bool               `json:"updateHasDiffHost"`
-	UpdateHasStillRunning   bool               `json:"updateHasStillRunning"`
-	NeedsUpdateOpenedReview bool               `json:"needsUpdateOpenedReview"`
-	ActionPosts             []pluginActionPost `json:"actionPosts"`
-	PluginRequests          []struct {
+	HasScopeSwitcher        bool `json:"hasScopeSwitcher"`
+	SecretLeakedInHtml      bool `json:"secretLeakedInHtml"`
+	SecretLeakedInInput     bool `json:"secretLeakedInInput"`
+	InstallHasHost          bool `json:"installHasHost"`
+	InstallHasDanger        bool `json:"installHasDanger"`
+	UpdateHasDiffHost       bool `json:"updateHasDiffHost"`
+	UpdateHasStillRunning   bool `json:"updateHasStillRunning"`
+	NeedsUpdateOpenedReview bool `json:"needsUpdateOpenedReview"`
+	DeepLink                struct {
+		ExplicitSearch         string `json:"explicitSearch"`
+		ExplicitHasContour     bool   `json:"explicitHasContour"`
+		ExplicitBackList       bool   `json:"explicitBackList"`
+		PendingSearch          string `json:"pendingSearch"`
+		PendingHistoryBackList bool   `json:"pendingHistoryBackList"`
+		NoPendingOpenedList    bool   `json:"noPendingOpenedList"`
+		NoPendingSearch        string `json:"noPendingSearch"`
+		UnknownSearch          string `json:"unknownSearch"`
+		UnknownError           string `json:"unknownError"`
+		UnknownHasPathForm     bool   `json:"unknownHasPathForm"`
+		UnknownBackList        bool   `json:"unknownBackList"`
+		NoContourSearch        string `json:"noContourSearch"`
+		NoContourClosedToMain  bool   `json:"noContourClosedToMain"`
+	} `json:"deepLink"`
+	ActionPosts    []pluginActionPost `json:"actionPosts"`
+	PluginRequests []struct {
 		Method string         `json:"method"`
 		Path   string         `json:"path"`
 		Body   map[string]any `json:"body"`
@@ -632,6 +647,22 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 	}
 	if !wantReq("POST", "/api/plugins/versions/12/reject", nil) {
 		t.Errorf("POST reject request missing: %+v", got.PluginRequests)
+	}
+	dl := got.DeepLink
+	if dl.ExplicitSearch != "" || !dl.ExplicitHasContour || !dl.ExplicitBackList {
+		t.Errorf("deep link explicit version failed: %+v", dl)
+	}
+	if dl.PendingSearch != "" || !dl.PendingHistoryBackList {
+		t.Errorf("deep link pending version failed: %+v", dl)
+	}
+	if dl.NoPendingSearch != "" || !dl.NoPendingOpenedList {
+		t.Errorf("deep link without pending version failed: %+v", dl)
+	}
+	if dl.UnknownSearch != "" || !strings.Contains(dl.UnknownError, "missing-plugin") || dl.UnknownHasPathForm || !dl.UnknownBackList {
+		t.Errorf("deep link unknown plugin failed: %+v", dl)
+	}
+	if dl.NoContourSearch != "" || !dl.NoContourClosedToMain {
+		t.Errorf("deep link without contour failed: %+v", dl)
 	}
 }
 

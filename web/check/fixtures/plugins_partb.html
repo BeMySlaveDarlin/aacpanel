@@ -438,6 +438,72 @@ window.done = (async () => {
     await until(() => document.querySelector('[data-plugin-state="needs_update"]'), "needs_update card");
     (await until(() => document.querySelector('[data-state-update="true"]'), '[data-state-update="true"]')).click();
     await until(() => document.querySelector('[data-plugin-review="update"]'), "update review from error");
+    const needsUpdateOpenedReview = Boolean(document.querySelector('[data-plugin-review="update"]'));
+
+    // Deep-link review opening (explicit version, omitted version -> pending,
+    // omitted version with no pending -> list, unknown plugin -> error, no contour -> main).
+    const rootEl = document.getElementById("root");
+    const remountAt = async (query, clearStorage = false) => {
+        for (let i = 0; i < 4; i += 1) {
+            const closeBtn = document.querySelector(".phead .pclose");
+            if (!closeBtn) break;
+            closeBtn.click();
+            await quiet();
+        }
+        render(null, rootEl);
+        await until(() => !(history.state && history.state.overlay), "history unwind");
+        await new Promise((r) => setTimeout(r, 50));
+        if (clearStorage) localStorage.clear();
+        history.replaceState(null, "", location.pathname + query);
+        render(h(ToastHost, null, h(GateHost, null, h(App, null))), rootEl);
+    };
+
+    // 1. Explicit version + contour (with cleared storage so desktop starts on Home).
+    await remountAt("?plugin=gitlab&version=11&contour=Acme", true);
+    const link1Review = await until(
+        () => document.querySelector('[data-plugin-route="install"][data-contour="4"] [data-plugin-review="install"][data-version-id="11"]'),
+        "deep link explicit version review",
+    );
+    const link1Search = location.search;
+    const link1HasContour = text(link1Review).includes("Acme contour");
+    (await until(() => document.querySelector(".phead .pclose"), "deep link 1 back")).click();
+    const link1BackList = Boolean(await until(() => document.querySelector('[data-plugin-route="list"][data-contour="4"]'), "deep link 1 back to list"));
+
+    // 2. Omitted version resolves pendingVersion via listPlugins(), swipe-back via history.back().
+    await remountAt("?plugin=github&contour=Acme");
+    await until(
+        () => document.querySelector('[data-plugin-route="install"][data-contour="4"] [data-plugin-review="update"][data-version-id="12"]'),
+        "deep link pending version review",
+    );
+    const link2Search = location.search;
+    history.back();
+    const link2HistoryBackList = Boolean(await until(() => document.querySelector('[data-plugin-route="list"][data-contour="4"]'), "deep link 2 history back to list"));
+
+    // 3. Omitted version with no pendingVersion falls back to contour plugins list.
+    await remountAt("?plugin=servers&contour=Acme");
+    const link3List = Boolean(await until(() => document.querySelector('[data-plugin-route="list"][data-contour="4"]'), "deep link 3 no pending opens list"));
+    const link3Search = location.search;
+
+    // 4. Unknown plugin shows in-place error (not empty screen, not install path form).
+    await remountAt("?plugin=missing-plugin&contour=Acme");
+    const link4Err = await until(() => document.querySelector('[data-install-link-error="true"]'), "deep link 4 error card");
+    const link4Search = location.search;
+    const link4Text = text(link4Err);
+    const link4HasPathForm = Boolean(document.querySelector('[data-install-path="true"]'));
+    (await until(() => document.querySelector(".phead .pclose"), "deep link 4 back")).click();
+    const link4BackList = Boolean(await until(() => document.querySelector('[data-plugin-route="list"][data-contour="4"]'), "deep link 4 back to list"));
+
+    // 5. No contour: Back returns directly to main screen without opening contour list.
+    await remountAt("?plugin=gitlab&version=11");
+    await until(
+        () => document.querySelector('[data-plugin-route="install"][data-contour="0"] [data-plugin-review="install"][data-version-id="11"]'),
+        "deep link 5 review without contour",
+    );
+    const link5Search = location.search;
+    (await until(() => document.querySelector(".phead .pclose"), "deep link 5 back")).click();
+    await until(() => !document.querySelector("[data-plugin-route]"), "deep link 5 close to main");
+    await quiet();
+    const link5ClosedToMain = !document.querySelector("[data-plugin-route]");
 
     return {
         faultChips,
@@ -456,7 +522,22 @@ window.done = (async () => {
         installHasDanger: installReviewText.includes("merge_mr"),
         updateHasDiffHost: updateReviewText.includes("uploads.github.com"),
         updateHasStillRunning: updateReviewText.includes("still running"),
-        needsUpdateOpenedReview: Boolean(document.querySelector('[data-plugin-review="update"]')),
+        needsUpdateOpenedReview,
+        deepLink: {
+            explicitSearch: link1Search,
+            explicitHasContour: link1HasContour,
+            explicitBackList: link1BackList,
+            pendingSearch: link2Search,
+            pendingHistoryBackList: link2HistoryBackList,
+            noPendingOpenedList: link3List,
+            noPendingSearch: link3Search,
+            unknownSearch: link4Search,
+            unknownError: link4Text,
+            unknownHasPathForm: link4HasPathForm,
+            unknownBackList: link4BackList,
+            noContourSearch: link5Search,
+            noContourClosedToMain: link5ClosedToMain,
+        },
         actionPosts,
         pluginRequests,
     };
