@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -147,8 +146,10 @@ func (b *boundedBuffer) String() string {
 // Client speaks newline-delimited MCP JSON-RPC 2.0 over a plugin server's stdio.
 type Client struct {
 	cmd           *exec.Cmd
-	stdin         io.WriteCloser
-	stdout        io.ReadCloser
+	pid           int
+	stdin         *os.File
+	stdinClosed   bool
+	stdout        *os.File
 	stderr        *boundedBuffer
 	reqTimeout    time.Duration
 	clientName    string
@@ -214,28 +215,42 @@ func Start(ctx context.Context, opts ClientOptions) (*Client, error) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}
 
-	stdin, err := cmd.StdinPipe()
+	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		return nil, fmt.Errorf("plugin stdin pipe: %w", err)
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
-		_ = stdin.Close()
+		_ = stdinR.Close()
+		_ = stdinW.Close()
 		return nil, fmt.Errorf("plugin stdout pipe: %w", err)
 	}
 	stderr := &boundedBuffer{limit: maxStderrBytes}
+	cmd.Stdin = stdinR
+	cmd.Stdout = stdoutW
 	cmd.Stderr = stderr
 
 	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
+		_ = stdinR.Close()
+		_ = stdinW.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
 		return nil, fmt.Errorf("start plugin server %q: %w", opts.Command[0], err)
+	}
+	// Close child ends in the parent immediately so EOF propagates when the child exits
+	// and cmd.Wait never races Close against readLoop or writeFrame.
+	_ = stdinR.Close()
+	_ = stdoutW.Close()
+	pid := 0
+	if cmd.Process != nil {
+		pid = cmd.Process.Pid
 	}
 
 	c := &Client{
 		cmd:           cmd,
-		stdin:         stdin,
-		stdout:        stdout,
+		pid:           pid,
+		stdin:         stdinW,
+		stdout:        stdoutR,
 		stderr:        stderr,
 		reqTimeout:    timeout,
 		clientName:    name,
@@ -319,7 +334,10 @@ func lookInPath(file, pathEnv string) (string, error) {
 }
 
 func (c *Client) readLoop() {
-	defer close(c.readDone)
+	defer func() {
+		_ = c.stdout.Close()
+		close(c.readDone)
+	}()
 	scan := bufio.NewScanner(c.stdout)
 	scan.Buffer(make([]byte, 64<<10), maxRPCMessageBytes)
 	for scan.Scan() {
@@ -392,7 +410,10 @@ func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
 		defer close(c.closeDone)
 		c.writeMu.Lock()
-		_ = c.stdin.Close()
+		if !c.stdinClosed {
+			c.stdinClosed = true
+			_ = c.stdin.Close()
+		}
 		c.writeMu.Unlock()
 
 		timer := time.NewTimer(gracefulStopWait)
@@ -402,16 +423,36 @@ func (c *Client) Close() error {
 		case <-timer.C:
 			if c.onClose != nil {
 				c.onClose()
-			} else if c.cmd.Process != nil {
-				_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+				stopTimer := time.NewTimer(gracefulStopWait)
+				select {
+				case <-c.waitDone:
+				case <-stopTimer.C:
+					if c.pid > 0 {
+						_ = syscall.Kill(-c.pid, syscall.SIGKILL)
+					}
+					<-c.waitDone
+				}
+				stopTimer.Stop()
+			} else {
+				if c.pid > 0 {
+					_ = syscall.Kill(-c.pid, syscall.SIGKILL)
+				}
+				<-c.waitDone
 			}
-			<-c.waitDone
 		}
 		if c.onClose != nil {
 			c.onClose()
 		}
-		_ = c.stdout.Close()
-		<-c.readDone
+		// readLoop owns closing c.stdout; if a detached grandchild still holds the
+		// write end open after exit, wake readLoop via deadline instead of closing concurrently.
+		readTimer := time.NewTimer(gracefulStopWait)
+		select {
+		case <-c.readDone:
+		case <-readTimer.C:
+			_ = c.stdout.SetReadDeadline(time.Now())
+			<-c.readDone
+		}
+		readTimer.Stop()
 		c.fail(errors.New("plugin client closed"))
 	})
 	return c.closeErr
@@ -440,6 +481,9 @@ func (c *Client) writeFrame(frame any) error {
 	data = append(data, '\n')
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if c.stdinClosed {
+		return errors.New("plugin stdin closed")
+	}
 	_, err = c.stdin.Write(data)
 	return err
 }

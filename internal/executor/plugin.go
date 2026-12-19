@@ -243,7 +243,9 @@ func (m *pluginManager) ensureStarted(ctx context.Context, spec pluginStartSpec)
 	startCtx, cancel := context.WithTimeout(ctx, pluginStartTimeout)
 	defer cancel()
 
-	client, err := plugin.Start(startCtx, plugin.ClientOptions{
+	// plugin.Start binds the child process lifetime to its ctx; cancelling startCtx
+	// on return would race Close against the caller's first request.
+	client, err := plugin.Start(context.Background(), plugin.ClientOptions{
 		Dir:            copyDir,
 		Command:        manifest.Server.Command,
 		ExtraEnv:       extraEnv,

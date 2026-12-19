@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -103,6 +104,7 @@ func stopPluginUnit(unitName string) {
 
 func pluginSystemdRunCmd(args []string) *exec.Cmd {
 	cmd := exec.Command(systemdRunPath(), args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Pass the user bus only to systemd-run itself; env -i inside the unit
 	// keeps DBUS_SESSION_BUS_ADDRESS out of the plugin process.
 	if run := os.Getenv("XDG_RUNTIME_DIR"); run != "" {

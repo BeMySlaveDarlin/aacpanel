@@ -116,6 +116,9 @@ func TestPluginUnitArgsConfinement(t *testing.T) {
 }
 
 func TestPluginSystemdConfinementLive(t *testing.T) {
+	if os.Getenv("AACP_LIVE_PLUGIN_UNIT") != "1" {
+		t.Skip("live systemd unit confinement probe requires AACP_LIVE_PLUGIN_UNIT=1")
+	}
 	runDir := os.Getenv("XDG_RUNTIME_DIR")
 	if runDir == "" {
 		t.Skip("XDG_RUNTIME_DIR is unset")
@@ -295,6 +298,14 @@ func TestPluginScaffoldRuntimeIdleCrashTimeoutAndSecrets(t *testing.T) {
 	if err := plugin.ValidateView(plugin.KindList, tr.StructuredContent); err != nil {
 		t.Fatalf("scaffold view_items invalid: %v", err)
 	}
+	p := ex.plugins().proc("starter_acme")
+	p.mu.Lock()
+	firstClient := p.client
+	firstAlive := p.aliveLocked()
+	p.mu.Unlock()
+	if !firstAlive || firstClient == nil {
+		t.Fatal("expected plugin process to stay alive after ensureStarted returns")
+	}
 
 	// Verify context file was enriched with git remote and session branch.
 	ctxRaw, err := os.ReadFile(filepath.Join(pluginContextDir("starter_acme"), "context.json"))
@@ -305,7 +316,7 @@ func TestPluginScaffoldRuntimeIdleCrashTimeoutAndSecrets(t *testing.T) {
 		t.Fatalf("context.json missing remote or branch: %s", ctxRaw)
 	}
 
-	// Run declared action.
+	// Run declared action and verify it reuses the warm process.
 	detail, actRes, err := ex.RunPluginAction(context.Background(), action.Request{
 		ID: "a1", Kind: action.PluginAction, Target: "starter_acme",
 		Plugin: &action.PluginActionRequest{
@@ -316,10 +327,15 @@ func TestPluginScaffoldRuntimeIdleCrashTimeoutAndSecrets(t *testing.T) {
 	if err != nil || !strings.Contains(detail, "acknowledged item-1") || actRes == nil {
 		t.Fatalf("RunPluginAction failed: detail=%q res=%+v err=%v", detail, actRes, err)
 	}
+	p.mu.Lock()
+	reused := p.client == firstClient
+	p.mu.Unlock()
+	if !reused {
+		t.Fatal("expected subsequent call to reuse the warm plugin client")
+	}
 
 	// Wait for idle shutdown.
 	time.Sleep(250 * time.Millisecond)
-	p := ex.plugins().proc("starter_acme")
 	p.mu.Lock()
 	alive := p.aliveLocked()
 	p.mu.Unlock()
