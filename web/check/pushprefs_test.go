@@ -185,6 +185,7 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 		{Title: "A new release of the panel", Sub: "once a release, from GitHub", Role: "switch", On: "true"},
 		{Title: "Sessions after a host reboot", Sub: "one report after automatic recovery", Role: "switch", On: "true"},
 		{Title: "The home of an account drifted apart", Sub: "what came back into shared, and a copy kept aside", Role: "switch", On: "true"},
+		{Title: "Plugin events", Sub: "each event is also chosen in the plugin's settings", Role: "switch", On: "true"},
 		{Title: "The panel went blind", Sub: "otherwise a failure passes in silence", Role: "switch", On: "true", Disabled: true, Lock: "always"},
 	}
 	if !got.ClaimKind || !got.ClaimBack {

@@ -35,7 +35,7 @@ func TestPluginDevLifecycleReloadAndStaleCleanup(t *testing.T) {
 	}
 
 	// Cyrillic contour produces a valid ASCII instance id.
-	cyrID := DevInstanceID("gh", "Алго")
+	cyrID := DevInstanceID("gh", "\u0410\u043b\u0433\u043e")
 	if !action.PluginInstanceIDValid(cyrID) || !strings.HasPrefix(cyrID, "gh_dev_") {
 		t.Fatalf("unexpected dev id for Cyrillic contour: %q", cyrID)
 	}

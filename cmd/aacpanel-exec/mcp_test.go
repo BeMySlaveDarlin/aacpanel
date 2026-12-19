@@ -325,6 +325,10 @@ func TestTheServerUnderCodexWritesFromTheThreadTheCallNames(t *testing.T) {
 			_, _ = w.Write([]byte(`{"rules":[]}`))
 			return
 		}
+		if r.URL.Path == "/api/plugins/agent/tools" {
+			_, _ = w.Write([]byte(`{"tools":[]}`))
+			return
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		asked = append(asked, body)
@@ -421,6 +425,10 @@ func TestTheServerClosesOnlyTheSessionItServes(t *testing.T) {
 		}
 		if r.URL.Path == "/api/contour-rules/session" {
 			_, _ = w.Write([]byte(`{"rules":[]}`))
+			return
+		}
+		if r.URL.Path == "/api/plugins/agent/tools" {
+			_, _ = w.Write([]byte(`{"tools":[]}`))
 			return
 		}
 		var body map[string]any
