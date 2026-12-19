@@ -15,6 +15,7 @@ import {
     mockInstanceById,
     mockInstances,
     mockPluginList,
+    mockSettingOptions,
     mockUpdateReview,
     mockViewResponse,
 } from "/src/data/plugins_mock.js";
@@ -117,6 +118,7 @@ const instanceStore = new Map(baseInstances.map((it) => [it.id, JSON.parse(JSON.
 const actionPosts = [];
 const pluginRequests = [];
 let forceViewError = null;
+const optionsMode = { repos: "needs_secret", defaultRepo: "ok" };
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
     status,
@@ -203,6 +205,22 @@ window.fetch = counted(async (url, init = {}) => {
                 : { state: "needs_secret", code: "needs_secret", message: `required secret(s) not set: ${secretId}`, missingSecrets: [secretId], checkedAt: new Date().toISOString() };
             instanceStore.set(instId, { ...cur, secrets: nextSecrets, status: nextStatus });
             return json({ secret: updatedSecret, status: nextStatus });
+        }
+        if (parts.length === 7 && parts[4] === "settings" && parts[6] === "options" && method === "GET") {
+            const fieldName = decodeURIComponent(parts[5] || "");
+            const mode = optionsMode[fieldName] || "ok";
+            if (mode === "needs_secret") {
+                return json({
+                    error: "required secret(s) not set: token",
+                    code: "needs_secret",
+                    missingSecrets: ["token"],
+                }, 422);
+            }
+            if (mode === "error") {
+                return json({ error: "github API rate limit exceeded", code: "plugin_error" }, 502);
+            }
+            const opt = mockSettingOptions(instId, fieldName);
+            return opt ? json(opt) : json({ error: "options not found", code: "not_found" }, 404);
         }
         if (parts.length === 6 && parts[4] === "views") {
             const viewId = decodeURIComponent(parts[5] || "");
@@ -361,6 +379,7 @@ window.done = (async () => {
     (await until(() => document.querySelector('[data-plugin-settings="inst-jira-4"]'), '[data-plugin-settings="inst-jira-4"]')).click();
     await until(() => document.querySelector('[data-plugin-route="settings"]'), "jira settings");
     const hasScopeSwitcher = /Group.*Project/.test(text(document.querySelector('[data-plugin-route="settings"]')));
+    const jiraHasManualStatuses = Boolean(document.querySelector('.plg-inline-add input[name="statuses"]'));
     setInput(document.querySelector('input[name="projectKey"]'), "NORTH");
     (await until(() => document.querySelector('[data-expose-agents="true"]'), '[data-expose-agents="true"]')).click();
     (await until(() => document.querySelector('[data-tool-policy-row="move_card"] [data-policy="allow"]'), '[data-tool-policy-row="move_card"] [data-policy="allow"]')).click();
@@ -381,6 +400,93 @@ window.done = (async () => {
     const secretLeakedInInput = Array.from(document.querySelectorAll("input")).some((inp) => inp.value.includes(secretToken));
     (await until(() => document.querySelector('[data-secret-remove="api_token"]'), '[data-secret-remove="api_token"]')).click();
     await until(() => pluginRequests.some((r) => r.method === "DELETE" && r.path === "/api/plugins/instances/inst-jira-4/secrets/api_token"), "DELETE secret");
+
+    // Return to ContourPlugins list -> GitHub x-options settings picker.
+    (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
+    await until(() => document.querySelector('[data-plugin-route="list"]'), "back to list");
+    (await until(() => document.querySelector('[data-plugin-settings="inst-github-4"]'), '[data-plugin-settings="inst-github-4"]')).click();
+    await until(() => document.querySelector('[data-plugin-route="settings"][data-plugin="inst-github-4"]'), "github settings");
+
+    const reposFieldHasManual = Boolean(document.querySelector('input[name="repos"], [data-options-field="repos"] .plg-inline-add'));
+    const defaultRepoHasManual = Boolean(document.querySelector('input[name="defaultRepo"], [data-options-field="defaultRepo"] .plg-inline-add'));
+    const hasPlainLabelFilter = Boolean(document.querySelector('input[name="labelFilter"]'));
+
+    // 422 needs_secret state preserves pre-selected chip and jumps to secret input.
+    const needsSecretBox = await until(() => document.querySelector('[data-options-field="repos"] [data-options-state="needs_secret"]'), "repos needs_secret");
+    const needsSecretText = text(needsSecretBox);
+    const chipKeptOn422 = Boolean(document.querySelector('[data-options-field="repos"] [data-option-chip="acme/shop"]'));
+    (await until(() => document.querySelector('[data-options-field="repos"] [data-options-goto-secret="true"]'), "goto secret button")).click();
+    const secretFocused = await until(() => document.activeElement === document.querySelector('[data-secret-input="token"]'), "token input focus").then(() => true);
+
+    // 502 error allows removing pre-selected chip and retrying.
+    optionsMode.repos = "error";
+    (await until(() => document.querySelector('[data-options-refresh="repos"]'), "refresh repos")).click();
+    const errBox = await until(() => document.querySelector('[data-options-field="repos"] [data-options-state="error"]'), "repos error state");
+    const errorText = text(errBox);
+    (await until(() => document.querySelector('[data-options-field="repos"] [data-option-remove="acme/shop"]'), "remove preselected repo on error")).click();
+    const emptyHintText = text(await until(() => document.querySelector('[data-options-field="repos"] [data-options-empty-hint="true"]'), "empty repos hint"));
+    optionsMode.repos = "ok";
+    (await until(() => document.querySelector('[data-options-field="repos"] [data-options-retry="true"]'), "retry repos")).click();
+
+    if (!wide) {
+        (await until(() => document.querySelector('[data-options-open="repos"]'), "open repos sheet")).click();
+        await until(() => document.querySelector('[data-options-sheet="repos"]'), "repos sheet");
+    } else {
+        await until(() => document.querySelector('[data-options-field="repos"] [data-option-value="acme/shop"]'), "repos options inline");
+    }
+
+    const reposNote = text(await until(() => document.querySelector('[data-options-field="repos"] [data-options-note="true"]'), "repos note"));
+    const allRepoRows = Array.from(document.querySelectorAll('[data-options-field="repos"] [data-option-value]'));
+    const suggestedIdx = allRepoRows.map((el, i) => (el.getAttribute("data-option-suggested") === "true" ? i : -1)).filter((i) => i >= 0);
+    const regularIdx = allRepoRows.map((el, i) => (el.getAttribute("data-option-suggested") !== "true" ? i : -1)).filter((i) => i >= 0);
+    const suggestedBeforeRest = suggestedIdx.length === 2 && regularIdx.length > 0 && Math.max(...suggestedIdx) < Math.min(...regularIdx);
+    const suggestedHasBadge = text(document.querySelector('[data-options-field="repos"] [data-options-group="__suggested"]')).includes("from contour projects");
+    const groupTitles = Array.from(document.querySelectorAll('[data-options-field="repos"] [data-options-group]')).map((el) => el.getAttribute("data-options-group"));
+
+    const archivedBtn = document.querySelector('[data-options-field="repos"] [data-option-value="acme/archived-legacy"]');
+    const archivedDisabled = Boolean(archivedBtn && archivedBtn.disabled);
+    if (archivedBtn) archivedBtn.click();
+    await quiet();
+    const selectedAfterArchivedClick = document.querySelectorAll('[data-options-field="repos"] [data-option-chip]').length;
+
+    const searchInput = await until(() => document.querySelector('[data-options-search="repos"]'), "repos search");
+    setInput(searchInput, "invoices");
+    await until(() => document.querySelectorAll('[data-options-field="repos"] [data-option-value]').length === 1, "filtered repos");
+    const searchMatchValue = document.querySelector('[data-options-field="repos"] [data-option-value]').getAttribute("data-option-value");
+    setInput(searchInput, "");
+    await until(() => document.querySelectorAll('[data-options-field="repos"] [data-option-value]').length === 6, "unfiltered repos");
+
+    document.querySelector('[data-options-field="repos"] [data-option-value="acme/shop"]').click();
+    document.querySelector('[data-options-field="repos"] [data-option-value="acme/billing"]').click();
+    await quiet();
+    document.querySelector('[data-options-field="repos"] [data-option-value="acme/billing"]').click();
+    document.querySelector('[data-options-field="repos"] [data-option-value="acme/api"]').click();
+    await quiet();
+    if (!wide) {
+        (await until(() => document.querySelector('[data-options-done="repos"]'), "repos done")).click();
+        await until(() => !document.querySelector('[data-options-sheet="repos"]'), "repos sheet close");
+    }
+
+    // Single-select picker (defaultRepo).
+    let singleAutoClosed = true;
+    if (!wide) {
+        (await until(() => document.querySelector('[data-options-open="defaultRepo"]'), "open defaultRepo sheet")).click();
+        await until(() => document.querySelector('[data-options-sheet="defaultRepo"]'), "defaultRepo sheet");
+    }
+    (await until(() => document.querySelector('[data-options-field="defaultRepo"] [data-option-value="acme/shop"]'), "defaultRepo acme/shop")).click();
+    if (!wide) {
+        await until(() => !document.querySelector('[data-options-sheet="defaultRepo"]'), "defaultRepo auto close");
+        singleAutoClosed = !document.querySelector('[data-options-sheet="defaultRepo"]');
+        (await until(() => document.querySelector('[data-options-open="defaultRepo"]'), "reopen defaultRepo sheet")).click();
+        await until(() => document.querySelector('[data-options-sheet="defaultRepo"]'), "defaultRepo sheet reopen");
+    }
+    (await until(() => document.querySelector('[data-options-field="defaultRepo"] [data-option-value="acme/api"]'), "defaultRepo acme/api")).click();
+    await quiet();
+
+    setInput(document.querySelector('input[name="labelFilter"]'), "priority");
+    await quiet();
+    (await until(() => document.querySelector('[data-settings-save="true"]'), "github settings save")).click();
+    await until(() => pluginRequests.some((r) => r.method === "PATCH" && r.path === "/api/plugins/instances/inst-github-4"), "PATCH github settings");
 
     // Return to ContourPlugins list -> Install review (Place 5a).
     (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
@@ -523,6 +629,25 @@ window.done = (async () => {
         updateHasDiffHost: updateReviewText.includes("uploads.github.com"),
         updateHasStillRunning: updateReviewText.includes("still running"),
         needsUpdateOpenedReview,
+        optionsPicker: {
+            jiraHasManualStatuses,
+            reposFieldHasManual,
+            defaultRepoHasManual,
+            hasPlainLabelFilter,
+            needsSecretText,
+            chipKeptOn422,
+            secretFocused,
+            errorText,
+            emptyHintText,
+            reposNote,
+            suggestedBeforeRest,
+            suggestedHasBadge,
+            groupTitles,
+            archivedDisabled,
+            selectedAfterArchivedClick,
+            searchMatchValue,
+            singleAutoClosed,
+        },
         deepLink: {
             explicitSearch: link1Search,
             explicitHasContour: link1HasContour,

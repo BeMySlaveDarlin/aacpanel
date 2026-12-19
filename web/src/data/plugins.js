@@ -613,6 +613,74 @@ export async function deletePluginSecret(instanceId, secretId) {
     }
 }
 
+export async function loadPluginSettingOptions(instanceId, fieldName) {
+    if (!instanceId || !fieldName) {
+        return {
+            ok: false,
+            status: 400,
+            options: [],
+            note: "",
+            error: "Plugin instance or setting field is missing.",
+            errorCode: "bad_request",
+            missingSecrets: [],
+        };
+    }
+    try {
+        const res = await fetch(
+            `${API_INSTANCES}/${encodeURIComponent(instanceId)}/settings/${encodeURIComponent(fieldName)}/options`,
+            { credentials: "same-origin" },
+        );
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            if (err.instanceStatus) updateCachedStatus(instanceId, err.instanceStatus);
+            const fallbackCode = res.status === 422 ? "needs_secret" : (res.status === 504 ? "timeout" : "");
+            return {
+                ok: false,
+                status: res.status,
+                options: [],
+                note: "",
+                error: err.error,
+                errorCode: err.errorCode || fallbackCode,
+                missingSecrets: err.missingSecrets,
+            };
+        }
+        const body = await res.json();
+        const raw = body && Array.isArray(body.options) ? body.options : [];
+        const options = [];
+        for (let i = 0; i < raw.length && options.length < 1000; i += 1) {
+            const o = raw[i];
+            if (!o || typeof o !== "object" || typeof o.value !== "string" || o.value === "") continue;
+            options.push({
+                value: o.value,
+                label: typeof o.label === "string" && o.label ? o.label : o.value,
+                group: typeof o.group === "string" ? o.group : "",
+                hint: typeof o.hint === "string" ? o.hint : "",
+                suggested: Boolean(o.suggested),
+                unavailable: Boolean(o.unavailable),
+            });
+        }
+        return {
+            ok: true,
+            status: res.status,
+            options,
+            note: body && typeof body.note === "string" ? body.note : "",
+            error: "",
+            errorCode: "",
+            missingSecrets: [],
+        };
+    } catch {
+        return {
+            ok: false,
+            status: 0,
+            options: [],
+            note: "",
+            error: "The network is unavailable",
+            errorCode: "unavailable",
+            missingSecrets: [],
+        };
+    }
+}
+
 export async function loadPluginTools(instanceId) {
     if (!instanceId) return { ok: false, tools: [], status: null, error: "Plugin instance is missing.", errorCode: "bad_request" };
     try {
