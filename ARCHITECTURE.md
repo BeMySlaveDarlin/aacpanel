@@ -5072,6 +5072,8 @@ Errors return `PluginErrorResponse` (`error`, `code`, and optional `fields`, `mi
 
 Each running plugin process receives its own host directories and contour context file through `AACP_PLUGIN_ID`, `AACP_PLUGIN_INSTANCE`, `AACP_PLUGIN_CONTOUR`, `AACP_PLUGIN_STATE_DIR`, `AACP_PLUGIN_SECRETS_DIR`, and `AACP_PLUGIN_CONTEXT_FILE`. Approved code lives read-only at `<root>/plugins/<id>/<hash>`, instance state under `<state>/plugins/<instanceId>`, and instance secrets under `<state>/secrets/plugins/<instanceId>/<secretId>` (`0600`).
 
+For local development on the host, `aacpanel-exec plugin dev <path> --contour <contour>` registers the source directory under `<state>/plugins-dev/` behind an exclusive file lock and reloads the process whenever the directory hash changes. The service lists active dev instances with `dev: true` and `reloadedAt` (and accepts `?dev=1` on icon routes), but exposes no API route or parameter to enable dev mode.
+
 ---
 
 ## Releases

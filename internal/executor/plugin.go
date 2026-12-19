@@ -175,15 +175,31 @@ func (m *pluginManager) ensureStarted(ctx context.Context, spec pluginStartSpec)
 	defer p.mu.Unlock()
 
 	copyDir := pluginCopyDir(spec.pluginID, spec.hash)
+	hashKey := spec.hash
+	if devRec, ok := lookupActiveDevPlugin(spec.instanceID); ok && devRec.PluginID == spec.pluginID {
+		copyDir = devRec.SourcePath
+		liveHash, err := plugin.HashDir(copyDir)
+		if err != nil {
+			return nil, nil, &action.PluginError{
+				Code:    action.PluginCodeStartFailed,
+				Message: fmt.Sprintf("dev plugin %s: %v", spec.pluginID, err),
+			}
+		}
+		hashKey = "dev:" + liveHash
+	}
 	manifest, err := plugin.LoadManifest(copyDir)
 	if err != nil {
 		code := action.PluginCodeStartFailed
 		if errors.Is(err, plugin.ErrUnsupportedAPIVersion) {
 			code = action.PluginCodeNeedsUpdate
 		}
+		label := spec.hash
+		if len(label) > 12 {
+			label = label[:12]
+		}
 		return nil, nil, &action.PluginError{
 			Code:    code,
-			Message: fmt.Sprintf("approved plugin copy %s/%s: %v", spec.pluginID, spec.hash[:12], err),
+			Message: fmt.Sprintf("plugin copy %s/%s: %v", spec.pluginID, label, err),
 		}
 	}
 	if manifest.ID != spec.pluginID {
@@ -212,7 +228,7 @@ func (m *pluginManager) ensureStarted(ctx context.Context, spec pluginStartSpec)
 		return nil, secretVals, &action.PluginError{Code: action.PluginCodeStartFailed, Message: err.Error()}
 	}
 
-	cfgKey := computePluginConfigKey(spec.pluginID, spec.hash, spec.settings, spec.instanceID)
+	cfgKey := computePluginConfigKey(spec.pluginID, hashKey, spec.settings, spec.instanceID)
 	if p.aliveLocked() && p.configKey == cfgKey {
 		if p.idle != nil {
 			p.idle.Stop()
@@ -466,6 +482,12 @@ func (e *Executor) PluginOp(ctx context.Context, req action.PluginOpRequest) (*a
 		return e.pluginCallView(ctx, req)
 	case action.PluginOpResource:
 		return e.pluginReadResource(ctx, req)
+	case action.PluginOpDevList:
+		list, err := listActiveDevPlugins()
+		if err != nil {
+			return nil, err
+		}
+		return &action.PluginOpResponse{DevPlugins: list}, nil
 	default:
 		return nil, fmt.Errorf("unsupported plugin operation %q", req.Op)
 	}

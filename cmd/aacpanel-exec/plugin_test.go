@@ -42,10 +42,18 @@ func TestRunPluginCheckFailsOnInvalidManifest(t *testing.T) {
 }
 
 func TestRunPluginUsageErrors(t *testing.T) {
-	for _, args := range [][]string{nil, {"bogus"}, {"check"}, {"new"}, {"check", "-timeout", "0s", "."}} {
+	for _, args := range [][]string{nil, {"bogus"}, {"check"}, {"new"}, {"check", "-timeout", "0s", "."}, {"dev"}, {"dev", "."}, {"dev", "--contour", "acme"}, {"dev", ".", "--contour", "acme", "--interval", "0s"}} {
 		var out, errs bytes.Buffer
 		if code := runPlugin(args, &out, &errs); code != 2 {
 			t.Errorf("runPlugin(%v) exit=%d, want 2", args, code)
 		}
+	}
+}
+
+func TestReorderDevArgs(t *testing.T) {
+	got := reorderDevArgs([]string{"./my-plugin", "--contour", "Evirma", "--interval=200ms"})
+	want := []string{"--contour", "Evirma", "--interval=200ms", "./my-plugin"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("reorderDevArgs = %v, want %v", got, want)
 	}
 }

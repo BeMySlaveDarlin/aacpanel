@@ -628,6 +628,27 @@ func (s *Server) servePluginIcon(w http.ResponseWriter, r *http.Request, key str
 		return
 	}
 	ctx := r.Context()
+	if r.URL.Query().Get("dev") == "1" {
+		if devs := s.activeDevInstances(ctx); len(devs) > 0 {
+			for _, dev := range devs {
+				if dev.PluginID != pluginID {
+					continue
+				}
+				svg, ok := dev.Icons[key]
+				if !ok || svg == "" {
+					break
+				}
+				w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+				w.Header().Set("Content-Security-Policy", "sandbox")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				w.Header().Set("Cache-Control", "no-store")
+				_, _ = w.Write([]byte(svg))
+				return
+			}
+		}
+		writePluginError(w, http.StatusNotFound, pluginErrNotFound, "dev plugin icon not found", nil, nil, nil)
+		return
+	}
 	var ver store.PluginVersion
 	var err error
 	if rawVer := r.URL.Query().Get("version"); rawVer != "" {
@@ -905,15 +926,212 @@ func (s *Server) apiPluginInstances(w http.ResponseWriter, r *http.Request) {
 		wg.Wait()
 	}
 	out := make([]PluginInstance, 0, len(rows))
+	seenIDs := map[string]bool{}
 	for _, row := range rows {
 		inst, _, err := s.buildPluginInstanceView(ctx, row, pendingMap)
 		if err != nil {
 			writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
 			return
 		}
+		seenIDs[inst.ID] = true
 		out = append(out, inst)
 	}
+	if devRows := s.devInstanceRows(ctx, profileID, rows); len(devRows) > 0 {
+		for _, dr := range devRows {
+			if seenIDs[dr.row.ID] {
+				for i := range out {
+					if out[i].ID == dr.row.ID {
+						inst, _, err := s.buildPluginInstanceView(ctx, dr.row, nil)
+						if err == nil {
+							attachDevOverlay(&inst, dr.dev)
+							out[i] = inst
+						}
+						break
+					}
+				}
+				continue
+			}
+			inst, _, err := s.buildPluginInstanceView(ctx, dr.row, nil)
+			if err != nil {
+				continue
+			}
+			attachDevOverlay(&inst, dr.dev)
+			out = append(out, inst)
+		}
+	}
 	writeJSON(w, PluginInstancesResponse{Instances: out})
+}
+
+type devInstanceRow struct {
+	row store.PluginInstance
+	dev *action.PluginDevInfo
+}
+
+func (s *Server) activeDevInstances(ctx context.Context) []action.PluginDevInfo {
+	if s.exec == nil {
+		return nil
+	}
+	resp, err := s.exec.PluginOp(ctx, action.PluginOpRequest{Op: action.PluginOpDevList})
+	if err != nil || resp == nil {
+		return nil
+	}
+	return resp.DevPlugins
+}
+
+func matchDevProfile(profiles []store.Profile, contour string) (store.Profile, bool) {
+	want := strings.ToLower(strings.TrimSpace(contour))
+	if want == "" {
+		return store.Profile{}, false
+	}
+	for _, p := range profiles {
+		if strings.ToLower(strings.TrimSpace(p.Name)) == want || strconv.Itoa(p.ID) == want || pluginContourSlug(p.Name, p.ID) == want {
+			return p, true
+		}
+	}
+	return store.Profile{}, false
+}
+
+func pluginContourSlug(name string, profileID int) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			prevDash = false
+		case !prevDash && b.Len() > 0:
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		return "c" + strconv.Itoa(profileID)
+	}
+	return slug
+}
+
+func synthesizeDevRow(dev action.PluginDevInfo, profileID int, contourName string, base *store.PluginInstance) (store.PluginInstance, bool) {
+	m, err := plugin.ParseManifest(dev.Manifest)
+	if err != nil {
+		return store.PluginInstance{}, false
+	}
+	iconsRaw, _ := json.Marshal(dev.Icons)
+	if len(iconsRaw) == 0 {
+		iconsRaw = json.RawMessage(`{}`)
+	}
+	row := store.PluginInstance{
+		ID:             dev.InstanceID,
+		PluginID:       dev.PluginID,
+		PluginName:     m.Name,
+		Version:        m.Version,
+		Hash:           dev.Hash,
+		APIVersion:     m.APIVersion,
+		Manifest:       dev.Manifest,
+		Icons:          iconsRaw,
+		ProfileID:      profileID,
+		ContourName:    contourName,
+		Settings:       json.RawMessage(`{}`),
+		ExposeToAgents: true,
+		ToolPolicy:     json.RawMessage(`{}`),
+		PushPrefs:      json.RawMessage(`{}`),
+	}
+	if base != nil {
+		row.Settings = base.Settings
+		row.ExposeToAgents = base.ExposeToAgents
+		row.ToolPolicy = base.ToolPolicy
+		row.PushPrefs = base.PushPrefs
+		row.CreatedAt = base.CreatedAt
+		row.UpdatedAt = base.UpdatedAt
+	}
+	return row, true
+}
+
+func (s *Server) devInstanceRows(ctx context.Context, profileID int, dbRows []store.PluginInstance) []devInstanceRow {
+	devs := s.activeDevInstances(ctx)
+	if len(devs) == 0 {
+		return nil
+	}
+	profiles, _ := s.db.Profiles(ctx)
+	var out []devInstanceRow
+	for i := range devs {
+		dev := &devs[i]
+		prof, matched := matchDevProfile(profiles, dev.Contour)
+		if profileID > 0 && (!matched || prof.ID != profileID) {
+			continue
+		}
+		var base *store.PluginInstance
+		if matched {
+			for j := range dbRows {
+				if dbRows[j].PluginID == dev.PluginID && dbRows[j].ProfileID == prof.ID {
+					base = &dbRows[j]
+					break
+				}
+			}
+		}
+		contourName := dev.Contour
+		pid := 0
+		if matched {
+			contourName = prof.Name
+			pid = prof.ID
+		}
+		row, ok := synthesizeDevRow(*dev, pid, contourName, base)
+		if !ok {
+			continue
+		}
+		out = append(out, devInstanceRow{row: row, dev: dev})
+	}
+	return out
+}
+
+func (s *Server) resolvePluginInstance(ctx context.Context, instID string) (store.PluginInstance, *action.PluginDevInfo, error) {
+	if devs := s.activeDevInstances(ctx); len(devs) > 0 {
+		for i := range devs {
+			if devs[i].InstanceID != instID {
+				continue
+			}
+			dev := &devs[i]
+			profiles, _ := s.db.Profiles(ctx)
+			prof, matched := matchDevProfile(profiles, dev.Contour)
+			var base *store.PluginInstance
+			if matched {
+				if dbRows, err := s.db.ListPluginInstances(ctx, prof.ID); err == nil {
+					for j := range dbRows {
+						if dbRows[j].PluginID == dev.PluginID {
+							base = &dbRows[j]
+							break
+						}
+					}
+				}
+			}
+			contourName := dev.Contour
+			pid := 0
+			if matched {
+				contourName = prof.Name
+				pid = prof.ID
+			}
+			if row, ok := synthesizeDevRow(*dev, pid, contourName, base); ok {
+				return row, dev, nil
+			}
+		}
+	}
+	row, err := s.db.PluginInstanceByID(ctx, instID)
+	return row, nil, err
+}
+
+func attachDevOverlay(inst *PluginInstance, dev *action.PluginDevInfo) {
+	if dev == nil {
+		return
+	}
+	inst.Dev = true
+	inst.ReloadedAt = dev.ReloadedAt
+	inst.PendingUpdate = nil
+	if inst.HasIcon {
+		inst.IconURL = fmt.Sprintf("/api/plugins/icons/%s?dev=1", url.PathEscape(dev.PluginID))
+	}
+	for k := range inst.Icons {
+		inst.Icons[k] = fmt.Sprintf("/api/plugins/icons/%s/%s?dev=1", url.PathEscape(dev.PluginID), url.PathEscape(k))
+	}
 }
 
 func (s *Server) apiPluginInstanceCreate(w http.ResponseWriter, r *http.Request) {
@@ -985,16 +1203,21 @@ func (s *Server) apiPluginInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	row, err := s.db.PluginInstanceByID(ctx, instID)
+	row, dev, err := s.resolvePluginInstance(ctx, instID)
 	if err != nil {
 		writeMappedPluginErr(w, err, nil)
 		return
 	}
-	inst, _, err := s.buildPluginInstanceView(ctx, row, s.pendingUpdatesByPlugin(ctx))
+	var pending map[string]*PluginVersionSummary
+	if dev == nil {
+		pending = s.pendingUpdatesByPlugin(ctx)
+	}
+	inst, _, err := s.buildPluginInstanceView(ctx, row, pending)
 	if err != nil {
 		writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
 		return
 	}
+	attachDevOverlay(&inst, dev)
 	writeJSON(w, PluginInstanceResponse{Instance: inst})
 }
 
@@ -1014,6 +1237,12 @@ func (s *Server) apiPluginInstanceUpdate(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 	existing, err := s.db.PluginInstanceByID(ctx, instID)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			if _, dev, derr := s.resolvePluginInstance(ctx, instID); derr == nil && dev != nil {
+				writePluginError(w, http.StatusConflict, pluginErrConflict, "dev plugin instances are managed by aacpanel-exec plugin dev on the host", nil, nil, nil)
+				return
+			}
+		}
 		writeMappedPluginErr(w, err, nil)
 		return
 	}
@@ -1100,6 +1329,12 @@ func (s *Server) apiPluginInstanceDelete(w http.ResponseWriter, r *http.Request)
 	}
 	ctx := r.Context()
 	if _, err := s.db.PluginInstanceByID(ctx, instID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			if _, dev, derr := s.resolvePluginInstance(ctx, instID); derr == nil && dev != nil {
+				writePluginError(w, http.StatusConflict, pluginErrConflict, "dev plugin instances are managed by aacpanel-exec plugin dev on the host", nil, nil, nil)
+				return
+			}
+		}
 		writeMappedPluginErr(w, err, nil)
 		return
 	}
@@ -1137,7 +1372,7 @@ func (s *Server) handlePluginSecretChange(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx := r.Context()
-	row, err := s.db.PluginInstanceByID(ctx, instID)
+	row, _, err := s.resolvePluginInstance(ctx, instID)
 	if err != nil {
 		writeMappedPluginErr(w, err, nil)
 		return
@@ -1392,7 +1627,7 @@ func (s *Server) apiPluginChip(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, http.StatusBadRequest, pluginErrBadRequest, "invalid plugin instance id", nil, nil, nil)
 		return
 	}
-	row, err := s.db.PluginInstanceByID(r.Context(), instID)
+	row, dev, err := s.resolvePluginInstance(r.Context(), instID)
 	if err != nil {
 		writeMappedPluginErr(w, err, nil)
 		return
@@ -1402,6 +1637,7 @@ func (s *Server) apiPluginChip(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
 		return
 	}
+	attachDevOverlay(&inst, dev)
 	writeJSON(w, PluginChipResponse{Chip: inst.Chip, Status: inst.Status})
 }
 
@@ -1414,7 +1650,7 @@ func (s *Server) apiPluginChipRefresh(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, http.StatusBadRequest, pluginErrBadRequest, "invalid plugin instance id", nil, nil, nil)
 		return
 	}
-	row, err := s.db.PluginInstanceByID(r.Context(), instID)
+	row, _, err := s.resolvePluginInstance(r.Context(), instID)
 	if err != nil {
 		writeMappedPluginErr(w, err, nil)
 		return
@@ -1463,7 +1699,7 @@ func (s *Server) apiPluginView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := r.Context()
-	row, err := s.db.PluginInstanceByID(ctx, instID)
+	row, _, err := s.resolvePluginInstance(ctx, instID)
 	if err != nil {
 		writeMappedPluginErr(w, err, nil)
 		return
@@ -1554,7 +1790,7 @@ func (s *Server) apiPluginTools(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	row, err := s.db.PluginInstanceByID(ctx, instID)
+	row, _, err := s.resolvePluginInstance(ctx, instID)
 	if err != nil {
 		writeMappedPluginErr(w, err, nil)
 		return
@@ -1600,7 +1836,7 @@ func (s *Server) apiPluginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	row, err := s.db.PluginInstanceByID(ctx, instID)
+	row, _, err := s.resolvePluginInstance(ctx, instID)
 	if err != nil {
 		writeMappedPluginErr(w, err, nil)
 		return
@@ -1724,7 +1960,7 @@ func (s *Server) preparePluginAction(w http.ResponseWriter, r *http.Request, req
 		return nil, false
 	}
 	ctx := r.Context()
-	row, err := s.db.PluginInstanceByID(ctx, req.Target)
+	row, _, err := s.resolvePluginInstance(ctx, req.Target)
 	if err != nil {
 		writeMappedPluginErr(w, err, nil)
 		return nil, false

@@ -176,6 +176,11 @@ func (p Paths) PluginContext() string {
 	return filepath.Join(p.State(), "plugins-ctx")
 }
 
+// PluginDev holds lock-backed registrations for host-only plugin dev sessions.
+func (p Paths) PluginDev() string {
+	return filepath.Join(p.State(), "plugins-dev")
+}
+
 // OwnerHome is also used in the container, where HOME belongs to the service.
 // A description may name a nonstandard host home; absent that, keep the
 // conventional path used by installations without that field.
@@ -195,3 +200,4 @@ func Cache() string         { return New(os.Getenv).Cache() }
 func Plugins() string       { return New(os.Getenv).Plugins() }
 func PluginState() string   { return New(os.Getenv).PluginState() }
 func PluginContext() string { return New(os.Getenv).PluginContext() }
+func PluginDev() string     { return New(os.Getenv).PluginDev() }

@@ -28,6 +28,7 @@ const (
 	PluginOpView           = "view"
 	PluginOpResource       = "resource"
 	PluginOpTools          = "tools"
+	PluginOpDevList        = "dev_list"
 )
 
 // Structured plugin error codes carried across the executor socket.
@@ -54,7 +55,7 @@ var (
 		PluginOpInspect, PluginOpApprove, PluginOpUninstall,
 		PluginOpSecretsList, PluginOpSecretPut, PluginOpSecretDrop,
 		PluginOpInstanceStop, PluginOpInstanceRemove,
-		PluginOpView, PluginOpResource, PluginOpTools,
+		PluginOpView, PluginOpResource, PluginOpTools, PluginOpDevList,
 	}
 )
 
@@ -130,6 +131,19 @@ type PluginOpRequest struct {
 	Context     *PluginContext  `json:"context,omitempty"`
 }
 
+// PluginDevInfo describes one live host-only plugin dev session.
+type PluginDevInfo struct {
+	InstanceID string            `json:"instanceId"`
+	PluginID   string            `json:"pluginId"`
+	Contour    string            `json:"contour"`
+	SourcePath string            `json:"sourcePath"`
+	Hash       string            `json:"hash"`
+	Manifest   json.RawMessage   `json:"manifest"`
+	Icons      map[string]string `json:"icons,omitempty"`
+	StartedAt  string            `json:"startedAt"`
+	ReloadedAt string            `json:"reloadedAt"`
+}
+
 // PluginOpResponse holds the typed result of an AskPlugin request.
 type PluginOpResponse struct {
 	SourcePath string             `json:"sourcePath,omitempty"`
@@ -140,6 +154,7 @@ type PluginOpResponse struct {
 	ToolResult json.RawMessage    `json:"toolResult,omitempty"`
 	Resource   json.RawMessage    `json:"resource,omitempty"`
 	Tools      json.RawMessage    `json:"tools,omitempty"`
+	DevPlugins []PluginDevInfo    `json:"devPlugins,omitempty"`
 	Error      *PluginError       `json:"error,omitempty"`
 }
 
@@ -249,6 +264,8 @@ func validatePluginOp(r Request) error {
 		if !PluginInstanceIDValid(op.InstanceID) || !PluginIDValid(op.PluginID) || !PluginHashValid(op.Hash) {
 			return badRequest("plugin tools needs valid instance id, plugin id and hash")
 		}
+		return nil
+	case PluginOpDevList:
 		return nil
 	default:
 		return badRequest("unsupported plugin operation %q", op.Op)

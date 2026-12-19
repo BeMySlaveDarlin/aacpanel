@@ -119,6 +119,9 @@ func TestMarkerMustBeAReadableFile(t *testing.T) {
 	if got := here().Layout(); got != 0 {
 		t.Fatalf("a directory selected layout %d", got)
 	}
+	if got := hostpaths.PluginDev(); got != filepath.Join(hostpaths.State(), "plugins-dev") {
+		t.Fatalf("PluginDev() = %q, want under State()/plugins-dev", got)
+	}
 }
 
 func TestResolverDoesNotCreateItsPaths(t *testing.T) {

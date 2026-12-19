@@ -292,6 +292,8 @@ type PluginInstance struct {
 	Status         PluginInstanceStatus  `json:"status"`
 	Chip           *PluginChipData       `json:"chip"`
 	PendingUpdate  *PluginVersionSummary `json:"pendingUpdate"`
+	Dev            bool                  `json:"dev,omitempty"`
+	ReloadedAt     string                `json:"reloadedAt,omitempty"`
 	CreatedAt      string                `json:"createdAt"`
 	UpdatedAt      string                `json:"updatedAt"`
 }
