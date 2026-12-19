@@ -11,6 +11,32 @@ const GITHUB_MANIFEST = {
     description: "Pull requests, review threads, and workflow runs.",
     icon: "icons/github.svg",
     server: { command: ["./bin/github-plugin"] },
+    secrets: [
+        { id: "token", title: "GitHub token", hint: "Fine-grained PAT with pull requests and Actions read/write permissions", required: true },
+    ],
+    settings: {
+        type: "object",
+        properties: {
+            repos: {
+                type: "array",
+                items: { type: "string" },
+                title: "Repositories",
+                description: "Leave empty to use git remotes from contour projects.",
+                "x-options": { tool: "list_repos" },
+            },
+            defaultRepo: {
+                type: "string",
+                title: "Default repository",
+                description: "Repository preselected for quick actions.",
+                "x-options": { tool: "list_repos" },
+            },
+            labelFilter: {
+                type: "string",
+                title: "Label filter",
+                description: "Filter PRs by label name.",
+            },
+        },
+    },
     chip: { tool: "get_chip", refresh: { onOpen: true, everyMin: 5 } },
     views: [
         { id: "prs", title: "PR", kind: "list", tool: "list_prs", tab: true, open: "pr_detail" },
@@ -1239,6 +1265,13 @@ const REGISTRY = {
         manifest: GITHUB_MANIFEST,
         tools: GITHUB_TOOLS,
         chip: GITHUB_CHIP,
+        secrets: [
+            { id: "token", title: "GitHub token", hint: "Fine-grained PAT with pull requests and Actions read/write permissions", required: true, set: false },
+        ],
+        settings: { repos: ["acme/shop"], defaultRepo: "", labelFilter: "" },
+        exposeToAgents: true,
+        toolPolicy: { get_chip: "allow", list_prs: "allow", get_pr: "allow", list_runs: "allow", get_run: "allow", review_pr: "ask", comment_pr: "ask", merge_pr: "off" },
+        pushPrefs: {},
         getView(viewId, args) {
             if (viewId === "prs") return filterByBranch(GITHUB_PRS, args);
             if (viewId === "pr_detail") return prCardForArgs(args);
@@ -1675,6 +1708,23 @@ export function mockViewResponse(instanceId, viewId, args) {
         status: okStatus(),
         fetchedAt: MOCK_AT,
     };
+}
+
+export function mockSettingOptions(instanceId, fieldName) {
+    if (instanceId === "inst-github-4" && (fieldName === "repos" || fieldName === "defaultRepo")) {
+        return {
+            note: "Showing repositories accessible to your token",
+            options: [
+                { value: "acme/shop", label: "acme/shop", group: "acme", hint: "Main storefront", suggested: true },
+                { value: "acme/api", label: "acme/api", group: "acme", hint: "Core API gateway", suggested: true },
+                { value: "acme/billing", label: "acme/billing", group: "acme", hint: "Payments and invoices service" },
+                { value: "acme/web-portal", label: "acme/web-portal", group: "acme" },
+                { value: "acme/archived-legacy", label: "acme/archived-legacy", group: "acme", hint: "Archived repository", unavailable: true },
+                { value: "partner/sdk-go", label: "partner/sdk-go", group: "partner", hint: "Shared Go client" },
+            ],
+        };
+    }
+    return null;
 }
 
 export function mockPluginPayloads() {

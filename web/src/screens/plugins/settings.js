@@ -1,6 +1,6 @@
 // Instance settings screen (contour-scoped): schema settings, write-only secrets,
 // push notification preferences, agent tool policies, and instance removal.
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import {
@@ -12,6 +12,7 @@ import {
 } from "../../data/plugins.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
 import { coerceFieldValue, fieldLabel } from "./actionform.js";
+import { SettingsOptionsField, hasOptionsConfig } from "./options.js";
 
 const POLICIES = [
     { id: "allow", label: "Allow" },
@@ -170,7 +171,20 @@ function StringArrayField({ name, prop, value, onChange }) {
     `;
 }
 
-function SettingsField({ name, prop, value, onChange }) {
+function SettingsField({ instanceId, name, prop, value, optionsReloadTick = 0, onChange, onFocusSecret }) {
+    if (hasOptionsConfig(prop)) {
+        return html`
+            <${SettingsOptionsField}
+                instanceId=${instanceId}
+                name=${name}
+                prop=${prop}
+                value=${value}
+                reloadTick=${optionsReloadTick}
+                onChange=${onChange}
+                onFocusSecret=${onFocusSecret}
+            />
+        `;
+    }
     const label = fieldLabel(name, prop);
     if (prop && prop.type === "array") {
         return html`<${StringArrayField} name=${name} prop=${prop} value=${value} onChange=${onChange} />`;
@@ -242,12 +256,15 @@ function SettingsField({ name, prop, value, onChange }) {
     `;
 }
 
-function SecretRow({ instanceId, secret, onUpdated }) {
+function SecretRow({ instanceId, secret, focusTick = 0, onUpdated }) {
     const [editing, setEditing] = useState(!secret.set);
     const [value, setValue] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [note, setNote] = useState("");
+    const rowRef = useRef(null);
+    const inputRef = useRef(null);
+    const pendingFocusRef = useRef(false);
 
     // A secret that is gone opens its editor; one that is there never closes
     // an editor the person opened or is typing into. Save and remove close
@@ -255,6 +272,23 @@ function SecretRow({ instanceId, secret, onUpdated }) {
     useEffect(() => {
         if (!secret.set) setEditing(true);
     }, [secret.id, secret.set]);
+
+    useEffect(() => {
+        if (focusTick <= 0) return;
+        pendingFocusRef.current = true;
+        setEditing(true);
+    }, [focusTick]);
+
+    useEffect(() => {
+        if (!pendingFocusRef.current || !editing) return;
+        pendingFocusRef.current = false;
+        if (rowRef.current && typeof rowRef.current.scrollIntoView === "function") {
+            rowRef.current.scrollIntoView({ block: "center" });
+        }
+        if (inputRef.current && typeof inputRef.current.focus === "function") {
+            inputRef.current.focus();
+        }
+    }, [focusTick, editing]);
 
     const save = async (e) => {
         if (e && typeof e.preventDefault === "function") e.preventDefault();
@@ -298,7 +332,7 @@ function SecretRow({ instanceId, secret, onUpdated }) {
     };
 
     return html`
-        <div class="plg-secret-box" data-secret-row=${secret.id} data-secret-set=${secret.set ? "true" : "false"}>
+        <div ref=${rowRef} class="plg-secret-box" data-secret-row=${secret.id} data-secret-set=${secret.set ? "true" : "false"}>
             <div class="plg-toggle-top">
                 <div class="plg-row-info">
                     <div class="plg-set-label">
@@ -320,6 +354,7 @@ function SecretRow({ instanceId, secret, onUpdated }) {
             ${editing && html`
                 <form class="plg-secret-form" onSubmit=${save}>
                     <input
+                        ref=${inputRef}
                         type="password"
                         class="plg2-input"
                         data-secret-input=${secret.id}
@@ -357,6 +392,8 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
     const [error, setError] = useState("");
     const [savedMsg, setSavedMsg] = useState("");
     const [confirmRemove, setConfirmRemove] = useState(false);
+    const [secretFocus, setSecretFocus] = useState({ id: "", tick: 0 });
+    const [optionsReloadTick, setOptionsReloadTick] = useState(0);
     const baseRef = useRef(initialInst);
     const loadGenRef = useRef(0);
 
@@ -394,6 +431,15 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
         ? Object.entries(inst.settingsSchema.properties)
         : [];
     const secrets = inst && Array.isArray(inst.secrets) ? inst.secrets : [];
+    const focusSecret = useCallback((wantedId) => {
+        if (secrets.length === 0) return;
+        const match = (wantedId && secrets.find((s) => s && s.id === wantedId))
+            || secrets.find((s) => s && s.required && !s.set)
+            || secrets.find((s) => s && !s.set)
+            || secrets[0];
+        if (!match) return;
+        setSecretFocus((prev) => ({ id: match.id, tick: prev.tick + 1 }));
+    }, [secrets]);
     const events = inst && Array.isArray(inst.events) ? inst.events : [];
     const toolMeta = useMemo(() => toolMetaMap(inst), [inst]);
     const toolNames = useMemo(() => Object.keys(policyDraft || {}), [policyDraft]);
@@ -482,25 +528,28 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
             ${loading && html`<p class="empty">Loading settings…</p>`}
             ${!loading && !inst && html`<p class="empty">Plugin instance not found.</p>`}
             ${inst && html`
-                <div class="plg-prmeta">
+                <div key="meta" class="plg-prmeta">
                     <span>${contourName ? `${contourName} contour` : "Contour scope"}</span>
                     <span>· v${inst.version}</span>
                     ${dirtyCount > 0 && html`<span class="plg-warn">${dirtyCount} unsaved ${dirtyCount === 1 ? "change" : "changes"}</span>`}
                 </div>
 
-                ${savedMsg && html`<div class="plg2-filter-bar" role="status"><span class="plg-ok">${savedMsg}</span></div>`}
-                ${error && html`<div class="plg2-err-line" role="alert">${error}</div>`}
+                ${savedMsg && html`<div key="saved" class="plg2-filter-bar" role="status"><span class="plg-ok">${savedMsg}</span></div>`}
+                ${error && html`<div key="err" class="plg2-err-line" role="alert">${error}</div>`}
 
                 ${schemaProps.length > 0 && html`
-                    <div class="plg2-rowcard">
+                    <div key="settings" class="plg2-rowcard">
                         <div class="plg2-sec-title">Settings</div>
                         <div class="plg-set-stack">
                             ${schemaProps.map(([key, prop]) => html`
                                 <${SettingsField}
                                     key=${key}
+                                    instanceId=${inst.id}
                                     name=${key}
                                     prop=${prop}
                                     value=${settingsDraft[key]}
+                                    optionsReloadTick=${optionsReloadTick}
+                                    onFocusSecret=${focusSecret}
                                     onChange=${(k, v) => {
                                         setSettingsDraft((prev) => ({ ...prev, [k]: v }));
                                         setSavedMsg("");
@@ -512,7 +561,7 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
                 `}
 
                 ${secrets.length > 0 && html`
-                    <div class="plg2-rowcard">
+                    <div key="secrets" class="plg2-rowcard">
                         <div class="plg2-sec-title">Secrets (host store)</div>
                         <div class="plg-set-stack">
                             ${secrets.map((sec) => html`
@@ -520,6 +569,7 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
                                     key=${sec.id}
                                     instanceId=${inst.id}
                                     secret=${sec}
+                                    focusTick=${secretFocus.id === sec.id ? secretFocus.tick : 0}
                                     onUpdated=${(updatedSecret, updatedStatus) => {
                                         setInst((prev) => {
                                             if (!prev) return prev;
@@ -531,6 +581,7 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
                                             baseRef.current = next;
                                             return next;
                                         });
+                                        setOptionsReloadTick((n) => n + 1);
                                     }}
                                 />
                             `)}
@@ -539,7 +590,7 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
                 `}
 
                 ${events.length > 0 && html`
-                    <div class="plg2-rowcard">
+                    <div key="push" class="plg2-rowcard">
                         <div class="plg2-sec-title">Push notifications</div>
                         <div class="plg-set-stack">
                             ${events.map((ev) => {
@@ -568,7 +619,7 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
                     </div>
                 `}
 
-                <div class="plg2-rowcard">
+                <div key="tools" class="plg2-rowcard">
                     <div class="plg2-sec-title">Agent tools</div>
                     <div class="plg-set-row">
                         <div class="plg-row-info">
@@ -619,7 +670,7 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
                     })}
                 </div>
 
-                <div class="plg2-rowcard plg-remove-box">
+                <div key="remove" class="plg2-rowcard plg-remove-box">
                     <div class="plg-set-row">
                         <div class="plg-row-info">
                             <span class="plg-set-label">Remove instance</span>
@@ -637,7 +688,7 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
                 </div>
 
                 ${dirtyCount > 0 && html`
-                    <div class="plg-save-bar" data-settings-dirty="true">
+                    <div key="savebar" class="plg-save-bar" data-settings-dirty="true">
                         <span class="plg-dim">${dirtyCount} unsaved ${dirtyCount === 1 ? "change" : "changes"}</span>
                         <div class="plg2-btnrow">
                             <button type="button" class="plg-btn-sm ghost" onClick=${discard}>Discard</button>

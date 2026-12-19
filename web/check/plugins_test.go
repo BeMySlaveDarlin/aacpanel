@@ -509,7 +509,26 @@ type pluginPartBShot struct {
 	UpdateHasDiffHost       bool `json:"updateHasDiffHost"`
 	UpdateHasStillRunning   bool `json:"updateHasStillRunning"`
 	NeedsUpdateOpenedReview bool `json:"needsUpdateOpenedReview"`
-	DeepLink                struct {
+	OptionsPicker           struct {
+		JiraHasManualStatuses      bool     `json:"jiraHasManualStatuses"`
+		ReposFieldHasManual        bool     `json:"reposFieldHasManual"`
+		DefaultRepoHasManual       bool     `json:"defaultRepoHasManual"`
+		HasPlainLabelFilter        bool     `json:"hasPlainLabelFilter"`
+		NeedsSecretText            string   `json:"needsSecretText"`
+		ChipKeptOn422              bool     `json:"chipKeptOn422"`
+		SecretFocused              bool     `json:"secretFocused"`
+		ErrorText                  string   `json:"errorText"`
+		EmptyHintText              string   `json:"emptyHintText"`
+		ReposNote                  string   `json:"reposNote"`
+		SuggestedBeforeRest        bool     `json:"suggestedBeforeRest"`
+		SuggestedHasBadge          bool     `json:"suggestedHasBadge"`
+		GroupTitles                []string `json:"groupTitles"`
+		ArchivedDisabled           bool     `json:"archivedDisabled"`
+		SelectedAfterArchivedClick int      `json:"selectedAfterArchivedClick"`
+		SearchMatchValue           string   `json:"searchMatchValue"`
+		SingleAutoClosed           bool     `json:"singleAutoClosed"`
+	} `json:"optionsPicker"`
+	DeepLink struct {
 		ExplicitSearch         string `json:"explicitSearch"`
 		ExplicitHasContour     bool   `json:"explicitHasContour"`
 		ExplicitBackList       bool   `json:"explicitBackList"`
@@ -647,6 +666,39 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 	}
 	if !wantReq("POST", "/api/plugins/versions/12/reject", nil) {
 		t.Errorf("POST reject request missing: %+v", got.PluginRequests)
+	}
+	op := got.OptionsPicker
+	if !op.JiraHasManualStatuses || !op.HasPlainLabelFilter {
+		t.Errorf("plain settings fields without x-options changed unexpectedly: %+v", op)
+	}
+	if op.ReposFieldHasManual || op.DefaultRepoHasManual {
+		t.Errorf("x-options field rendered a manual text input: %+v", op)
+	}
+	if !strings.Contains(op.NeedsSecretText, "Set the token first") || !op.ChipKeptOn422 || !op.SecretFocused {
+		t.Errorf("422 needs_secret state failed: %+v", op)
+	}
+	if !strings.Contains(op.ErrorText, "github API rate limit exceeded") || !strings.Contains(op.EmptyHintText, "Leave empty to use git remotes from contour projects.") {
+		t.Errorf("options error/empty hint failed: %+v", op)
+	}
+	if !strings.Contains(op.ReposNote, "Showing repositories accessible to your token") || !op.SuggestedBeforeRest || !op.SuggestedHasBadge {
+		t.Errorf("options note/suggested ordering failed: %+v", op)
+	}
+	if !slices.Equal(op.GroupTitles, []string{"__suggested", "group:acme", "group:partner"}) {
+		t.Errorf("options groups = %v, want [__suggested group:acme group:partner]", op.GroupTitles)
+	}
+	if !op.ArchivedDisabled || op.SelectedAfterArchivedClick != 0 {
+		t.Errorf("unavailable option could be selected: disabled=%v selected=%d", op.ArchivedDisabled, op.SelectedAfterArchivedClick)
+	}
+	if op.SearchMatchValue != "acme/billing" || !op.SingleAutoClosed {
+		t.Errorf("options search/single-select failed: %+v", op)
+	}
+	if !wantReq("PATCH", "/api/plugins/instances/inst-github-4", func(b map[string]any) bool {
+		s, _ := b["settings"].(map[string]any)
+		repos, _ := s["repos"].([]any)
+		return s != nil && len(repos) == 2 && repos[0] == "acme/shop" && repos[1] == "acme/api" &&
+			s["defaultRepo"] == "acme/api" && s["labelFilter"] == "priority"
+	}) {
+		t.Errorf("expected PATCH github settings with selected repos/defaultRepo/labelFilter not found: %+v", got.PluginRequests)
 	}
 	dl := got.DeepLink
 	if dl.ExplicitSearch != "" || !dl.ExplicitHasContour || !dl.ExplicitBackList {
