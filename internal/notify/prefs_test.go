@@ -246,3 +246,18 @@ func TestClaimsHaveTheirOwnPushChoice(t *testing.T) {
 		t.Fatal("claim notifications cannot be turned off")
 	}
 }
+
+func TestPluginsHaveTheirOwnPushChoice(t *testing.T) {
+	m := msg("plugin:gh_acme:1", Source{})
+	if m.Kind != KindPlugin || !(Prefs{}).Allows(m) {
+		t.Fatal("a plugin event is not heard by default")
+	}
+	off := Prefs{Off: []string{KindPlugin}}.Clean()
+	if off.Allows(m) || len(off.Off) != 1 || off.Off[0] != KindPlugin {
+		t.Fatal("plugin notifications cannot be turned off")
+	}
+	q := quietOf(KindPlugin, Source{})
+	if q == nil || q.What != "off" || q.Key != KindPlugin {
+		t.Fatalf("quiet button for plugin = %+v, want off/%s", q, KindPlugin)
+	}
+}

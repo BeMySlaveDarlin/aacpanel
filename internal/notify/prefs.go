@@ -73,7 +73,7 @@ func kindOf(key string) string {
 // fetch the person and a blind panel is a failure that would pass in silence:
 // neither is on the list, so neither is ever held back.
 var kindsOff = []string{KindClaim, KindAsk, KindWait, KindBrief, KindDone, KindGone, KindStack, KindContainer,
-	KindBack, KindProbe, KindLimit, KindCodex, KindAgy, KindRelease, KindReboot, KindAccount}
+	KindBack, KindProbe, KindLimit, KindCodex, KindAgy, KindRelease, KindReboot, KindAccount, KindPlugin}
 
 // KindsOff returns every notification kind that can be muted in Prefs.Off.
 func KindsOff() []string { return slices.Clone(kindsOff) }
@@ -221,6 +221,8 @@ func quietOf(kind string, s Source) *Quiet {
 		return &Quiet{What: "off", Key: KindReboot, Label: "Quiet: reboot recovery"}
 	case KindAccount:
 		return &Quiet{What: "off", Key: KindAccount, Label: "Quiet: homes of accounts"}
+	case KindPlugin:
+		return &Quiet{What: "off", Key: KindPlugin, Label: "Quiet: plugins"}
 	case KindLimit:
 		if s.Contour == "" {
 			return nil

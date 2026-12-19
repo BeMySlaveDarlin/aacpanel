@@ -190,9 +190,14 @@ done
 	if err := srv.db.SavePushPrefs(t.Context(), []byte(`{"off":["plugin"]}`)); err != nil {
 		t.Fatal(err)
 	}
-	// notify.Prefs.Clean drops unknown kinds from kindsOff, so verify direct Allows check as well.
-	if (notify.Prefs{Off: []string{notify.KindPlugin}}).Allows(msg) {
-		t.Fatal("global Prefs.Off containing KindPlugin must suppress plugin push")
+	savedPrefs := srv.pushPrefs(t.Context())
+	if savedPrefs.Allows(msg) {
+		t.Fatal("saved pushPrefs containing plugin must suppress plugin push")
+	}
+	writeEvents(`{"cursor":"c3","events":[{"event":"ci_failed","key":"ci-3","title":"CI failed while muted globally"}]}`)
+	pushed, err = srv.pollPluginEventsInstance(t.Context(), row, m)
+	if err != nil || pushed != 0 {
+		t.Fatalf("globally muted event poll = (%d, %v), want (0, nil)", pushed, err)
 	}
 
 	// 5. pollDuePluginEvents enforces the 1-minute frequency ceiling.
@@ -203,12 +208,12 @@ done
 		t.Fatalf("pollDuePluginEvents polled before 1-minute floor: before=%q after=%q", callsBefore, callsAfter)
 	}
 
-	// Confirm both seen event rows live in Postgres.
-	if cnt, err := srv.db.PluginEventsSeenCount(t.Context(), instID); err != nil || cnt != 3 {
-		t.Fatalf("seen count = (%d, %v), want (3, nil)", cnt, err)
+	// Confirm seen event rows live in Postgres.
+	if cnt, err := srv.db.PluginEventsSeenCount(t.Context(), instID); err != nil || cnt != 4 {
+		t.Fatalf("seen count = (%d, %v), want (4, nil)", cnt, err)
 	}
 	cur, _, ok, err := srv.db.PluginPollCursor(t.Context(), instID)
-	if err != nil || !ok || cur != "c2" {
-		t.Fatalf("poll cursor = (%q, %v, %v), want (c2, true, nil)", cur, ok, err)
+	if err != nil || !ok || cur != "c3" {
+		t.Fatalf("poll cursor = (%q, %v, %v), want (c3, true, nil)", cur, ok, err)
 	}
 }
