@@ -235,6 +235,9 @@ export function MobileShell({
                             name=${pluginRoute.name}
                             plugin=${pluginRoute.plugin}
                             view=${pluginRoute.view}
+                            snapshot=${snapshot}
+                            exec=${exec}
+                            onSession=${(target) => { setPluginRoute(null); goHome(target.name, target.id); }}
                             onBack=${() => setPluginRoute(null)}
                         />`)
                     : html`<${Screen}
