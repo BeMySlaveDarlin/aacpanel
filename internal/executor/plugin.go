@@ -680,6 +680,9 @@ func isReadOnlyManifestTool(m *plugin.Manifest, tool string) bool {
 	if m.Chip != nil && m.Chip.Tool == tool {
 		return true
 	}
+	if m.Poll != nil && m.PollTool() == tool {
+		return true
+	}
 	for _, v := range m.Views {
 		if v.Tool == tool {
 			return true

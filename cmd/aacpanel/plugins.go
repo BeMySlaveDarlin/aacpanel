@@ -36,6 +36,7 @@ type pluginRuntime struct {
 type pluginInstanceRuntime struct {
 	chip          *PluginChipData
 	chipAt        time.Time
+	pollAt        time.Time
 	status        PluginInstanceStatus
 	actionSchemas map[string]map[string]any
 }
@@ -117,6 +118,26 @@ func (p *pluginRuntime) setActionSchemas(instanceID string, schemas map[string]m
 		p.states[instanceID] = cur
 	}
 	cur.actionSchemas = schemas
+}
+
+func (p *pluginRuntime) getPollAt(instanceID string) time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if cur, ok := p.states[instanceID]; ok {
+		return cur.pollAt
+	}
+	return time.Time{}
+}
+
+func (p *pluginRuntime) setPollAt(instanceID string, at time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	cur, ok := p.states[instanceID]
+	if !ok {
+		cur = &pluginInstanceRuntime{}
+		p.states[instanceID] = cur
+	}
+	cur.pollAt = at
 }
 
 func (p *pluginRuntime) invalidate(instanceID string) {

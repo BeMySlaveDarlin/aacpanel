@@ -433,6 +433,7 @@ func run() error {
 
 	if db != nil && srv.exec != nil {
 		go srv.runPluginChipLoop(ctx)
+		go srv.runPluginPollLoop(ctx)
 	}
 
 	if localAddr := env("AACP_LOCAL_ADDR", ""); localAddr != "" {

@@ -1,0 +1,214 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"aacpanel/internal/host"
+	"aacpanel/internal/notify"
+	"aacpanel/internal/plugin"
+)
+
+func TestPluginEventPollingDedupPrefsAndRelationsPG(t *testing.T) {
+	srv, mux, root, _ := setupPluginTestEnv(t)
+	projDir := filepath.Join(root, "ev-proj")
+	acme, proj := createContour(t, srv, "acme", filepath.Join(root, ".claude-acme"), projDir)
+
+	snapPath := filepath.Join(t.TempDir(), "state.json")
+	snap := fmt.Sprintf(`{"at":%d,"sessions":[{"session":"feat-sess","sessionId":"22222222-2222-4222-8222-222222222222","cwd":%q,"branch":"feat/ci","profile":"acme","agent":"claude"}]}`, time.Now().Unix(), projDir)
+	if err := os.WriteFile(snapPath, []byte(snap), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv.host = host.NewReader(snapPath)
+
+	pool, err := srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed a registry task matching externalKey LMS-42 in this contour.
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO project_tasks (project_id, number, title, status, priority, external, external_refs, body, markdown, source, source_json, imported_at)
+		VALUES ($1, 42, 'Fix CI', 'open', 'HIGH', '"LMS-42"'::jsonb, ARRAY['LMS-42'], 'null'::jsonb, '', 'test', '{}'::jsonb, now())`,
+		proj.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a plugin that emits events from a file so each poll step can vary its reply.
+	eventsFile := filepath.Join(t.TempDir(), "events.json")
+	callsFile := filepath.Join(t.TempDir(), "calls.log")
+	writeEvents := func(raw string) {
+		t.Helper()
+		if err := os.WriteFile(eventsFile, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeEvents(`{"cursor":"c1","events":[
+		{"event":"ci_failed","key":"ci-1","title":"CI failed on PR 1","body":"Check logs","view":"pr","viewArgs":{"number":1},"relations":{"branch":"feat/ci","externalKey":"LMS-42"}},
+		{"event":"pr_merged","key":"mg-1","title":"PR 1 merged","body":"Merged"}
+	]}`)
+
+	src := filepath.Join(root, "plugins", "evplug")
+	manifest := map[string]any{
+		"apiVersion": 1,
+		"id":         "evplug",
+		"name":       "EvPlug",
+		"version":    "0.1.0",
+		"server":     map[string]any{"command": []string{"bin/server"}},
+		"views": []map[string]any{
+			{"id": "pr", "title": "PR", "kind": "card", "tool": "view_pr"},
+		},
+		"events": []map[string]any{
+			{"id": "ci_failed", "title": "CI failed", "push": true},
+			{"id": "pr_merged", "title": "PR merged", "push": false},
+		},
+		"poll": map[string]any{"everyMin": 1},
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"evplug","version":"0.1.0"}}}\n' "$id" ;;
+    *'"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"tools":[{"name":"view_pr","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"poll_events","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}}\n' "$id" ;;
+    *'"poll_events"'*)
+      echo call >> %q
+      ev=$(cat %q | tr '\n' ' ')
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"content":[{"type":"text","text":"ok"}],"structuredContent":%%s}}\n' "$id" "$ev" ;;
+  esac
+done
+`, callsFile, eventsFile)
+	writeShellPlugin(t, src, manifest, script)
+
+	rec := doPluginJSON(t, mux, http.MethodPost, "/api/plugins/install", PluginInstallRequest{Path: src})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("install = %d: %s", rec.Code, rec.Body.String())
+	}
+	var rev PluginReviewResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &rev)
+	rec = doPluginJSON(t, mux, http.MethodPost, fmt.Sprintf("/api/plugins/versions/%d/approve", rev.Version.ID), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doPluginJSON(t, mux, http.MethodPost, "/api/plugins/instances", PluginCreateInstanceRequest{
+		PluginID: "evplug", ProfileID: acme.ID,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var instResp PluginInstanceResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &instResp)
+	instID := instResp.Instance.ID
+
+	ps := &pushStore{taken: make(chan time.Time, 8)}
+	srv.push = notify.New(ps, "")
+	pctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); srv.push.Run(pctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	row, err := srv.db.PluginInstanceByID(t.Context(), instID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := plugin.ParseManifest(row.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. First poll pushes ci_failed once and skips pr_merged (push: false).
+	pushed, err := srv.pollPluginEventsInstance(t.Context(), row, m)
+	if err != nil {
+		t.Fatalf("first poll failed: %v", err)
+	}
+	if pushed != 1 {
+		t.Fatalf("first poll pushed = %d, want 1", pushed)
+	}
+	taken(t, ps, time.Second, "plugin ci_failed push")
+
+	// Verify deep-link URL, relations and watch keys in built message.
+	msg := srv.buildPluginEventMessage(t.Context(), row, m, quietKey(acme), pluginEventItem{
+		Event:     "ci_failed",
+		Key:       "ci-1",
+		Title:     "CI failed on PR 1",
+		Body:      "Check logs",
+		View:      "pr",
+		ViewArgs:  map[string]any{"number": 1},
+		Relations: &notify.PluginRelations{Branch: "feat/ci", ExternalKey: "LMS-42"},
+	})
+	if !strings.Contains(msg.Screen, "plugin="+instID) || !strings.Contains(msg.Screen, "view=pr") {
+		t.Fatalf("unexpected push screen: %q", msg.Screen)
+	}
+	if msg.Plugin == nil || msg.Plugin.Session != "feat-sess" || msg.Plugin.TaskProject != proj.ID || msg.Plugin.TaskNumber != 42 {
+		t.Fatalf("unexpected resolved plugin push metadata: %+v", msg.Plugin)
+	}
+	if len(msg.Watch) != 2 || msg.Watch[0] != "plugin:"+instID || msg.Watch[1] != "feat-sess" {
+		t.Fatalf("unexpected watch keys: %v", msg.Watch)
+	}
+
+	// 2. Second poll with the same event keys pushes nothing (deduplicated in DB).
+	pushed, err = srv.pollPluginEventsInstance(t.Context(), row, m)
+	if err != nil || pushed != 0 {
+		t.Fatalf("duplicate poll = (%d, %v), want (0, nil)", pushed, err)
+	}
+
+	// 3. Disabling ci_failed in instance pushPrefs suppresses a new key.
+	rec = doPluginJSON(t, mux, http.MethodPatch, "/api/plugins/instances/"+instID, map[string]any{
+		"pushPrefs": map[string]bool{"ci_failed": false},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch pushPrefs = %d: %s", rec.Code, rec.Body.String())
+	}
+	row, err = srv.db.PluginInstanceByID(t.Context(), instID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeEvents(`{"cursor":"c2","events":[{"event":"ci_failed","key":"ci-2","title":"CI failed again"}]}`)
+	pushed, err = srv.pollPluginEventsInstance(t.Context(), row, m)
+	if err != nil || pushed != 0 {
+		t.Fatalf("muted event poll = (%d, %v), want (0, nil)", pushed, err)
+	}
+
+	// 4. Re-enable ci_failed but mute plugin kind globally via notify.Prefs.
+	rec = doPluginJSON(t, mux, http.MethodPatch, "/api/plugins/instances/"+instID, map[string]any{
+		"pushPrefs": map[string]bool{"ci_failed": true},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("re-enable pushPrefs = %d: %s", rec.Code, rec.Body.String())
+	}
+	row, err = srv.db.PluginInstanceByID(t.Context(), instID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.db.SavePushPrefs(t.Context(), []byte(`{"off":["plugin"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	// notify.Prefs.Clean drops unknown kinds from kindsOff, so verify direct Allows check as well.
+	if (notify.Prefs{Off: []string{notify.KindPlugin}}).Allows(msg) {
+		t.Fatal("global Prefs.Off containing KindPlugin must suppress plugin push")
+	}
+
+	// 5. pollDuePluginEvents enforces the 1-minute frequency ceiling.
+	callsBefore, _ := os.ReadFile(callsFile)
+	srv.pollDuePluginEvents(t.Context())
+	callsAfter, _ := os.ReadFile(callsFile)
+	if string(callsBefore) != string(callsAfter) {
+		t.Fatalf("pollDuePluginEvents polled before 1-minute floor: before=%q after=%q", callsBefore, callsAfter)
+	}
+
+	// Confirm both seen event rows live in Postgres.
+	if cnt, err := srv.db.PluginEventsSeenCount(t.Context(), instID); err != nil || cnt != 3 {
+		t.Fatalf("seen count = (%d, %v), want (3, nil)", cnt, err)
+	}
+	cur, _, ok, err := srv.db.PluginPollCursor(t.Context(), instID)
+	if err != nil || !ok || cur != "c2" {
+		t.Fatalf("poll cursor = (%q, %v, %v), want (c2, true, nil)", cur, ok, err)
+	}
+}

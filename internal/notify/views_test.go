@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -163,5 +164,54 @@ func TestGoneMessageKeepsTheSessionName(t *testing.T) {
 	}
 	if got := e.gone().Session; got != "aacpanel" {
 		t.Errorf("clearing the event arrived without the session name (%q): there would be nothing to clear it by", got)
+	}
+}
+
+func TestPushWatchAndPluginPayload(t *testing.T) {
+	s, got := twoDevices(t)
+	views := &memViews{by: map[string][]int64{"plugin:gh_acme": {1}}}
+	s.UseViews(views)
+
+	m := Message{
+		Title:    "GitHub · CI failed",
+		Body:     "PR #42",
+		Tag:      "plugin:gh_acme:ci-42",
+		Severity: Warning,
+		Kind:     KindPlugin,
+		Screen:   "/app?plugin=gh_acme&view=pr",
+		Watch:    []string{"plugin:gh_acme", "feature-session"},
+		Plugin: &PluginPush{
+			Instance: "gh_acme",
+			Plugin:   "github",
+			Contour:  "acme",
+			Event:    "ci_failed",
+			Key:      "ci-42",
+			View:     "pr",
+			Session:  "feature-session",
+		},
+	}
+	s.deliver(context.Background(), m)
+	if got(1) != 0 || got(2) != 1 {
+		t.Fatalf("device counts = (%d, %d), want (0, 1)", got(1), got(2))
+	}
+	raw, err := payloadOf(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotPayload struct {
+		URL    string      `json:"url"`
+		Plugin *PluginPush `json:"plugin"`
+	}
+	if err := json.Unmarshal(raw, &gotPayload); err != nil {
+		t.Fatal(err)
+	}
+	if gotPayload.URL != "/app?plugin=gh_acme&view=pr" {
+		t.Errorf("payload url = %q, want /app?plugin=gh_acme&view=pr", gotPayload.URL)
+	}
+	if gotPayload.Plugin == nil || gotPayload.Plugin.Instance != "gh_acme" || gotPayload.Plugin.Event != "ci_failed" || gotPayload.Plugin.Session != "feature-session" {
+		t.Errorf("unexpected plugin payload: %+v", gotPayload.Plugin)
+	}
+	if (Prefs{Off: []string{KindPlugin}}).Allows(m) {
+		t.Error("Prefs with plugin in Off still allowed KindPlugin push")
 	}
 }

@@ -37,6 +37,31 @@ const (
 	Critical Severity = "critical"
 )
 
+// PluginRelations carries optional links reported with a plugin event.
+type PluginRelations struct {
+	Branch        string `json:"branch,omitempty"`
+	ExternalKey   string `json:"externalKey,omitempty"`
+	Repo          string `json:"repo,omitempty"`
+	SessionPrompt string `json:"sessionPrompt,omitempty"`
+}
+
+// PluginPush carries plugin deep-link metadata inside a push payload so the
+// frontend can open the plugin row or a linked session or registry task.
+type PluginPush struct {
+	Instance    string           `json:"instance"`
+	Plugin      string           `json:"plugin"`
+	Contour     string           `json:"contour"`
+	Event       string           `json:"event"`
+	Key         string           `json:"key"`
+	View        string           `json:"view,omitempty"`
+	ViewArgs    map[string]any   `json:"viewArgs,omitempty"`
+	URL         string           `json:"url,omitempty"`
+	Relations   *PluginRelations `json:"relations,omitempty"`
+	Session     string           `json:"session,omitempty"`
+	TaskProject int              `json:"taskProject,omitempty"`
+	TaskNumber  int64            `json:"taskNumber,omitempty"`
+}
+
 // Message is a notification as the person will see it.
 type Message struct {
 	Title    string
@@ -48,6 +73,13 @@ type Message struct {
 	// conversation on: a task left for the person's hands, a step of a chain
 	// among them. Empty for the rest.
 	Act string
+	// Screen overrides the panel path opened on tap (for example, a plugin view).
+	Screen string
+	// Watch lists extra viewing keys checked alongside Session to suppress
+	// pushes on devices already looking at the target screen.
+	Watch []string
+	// Plugin carries structured metadata for plugin event pushes.
+	Plugin *PluginPush
 
 	// Kind, Source and Back are what the person's choice is read against:
 	// what the push says, where from, and whether it says a fall is over.
@@ -78,6 +110,9 @@ func (m Message) ttl() time.Duration {
 // rest — those only bring the panel up. A chain stays open for hours where it
 // was posted, so the end of the feed is not where its step is.
 func (m Message) screen() string {
+	if m.Screen != "" {
+		return m.Screen
+	}
 	if m.Session == "" {
 		return ""
 	}
@@ -321,6 +356,9 @@ func payloadOf(m Message) ([]byte, error) {
 	}
 	if q := quietOf(m.Kind, m.Source); q != nil {
 		fields["quiet"] = q
+	}
+	if m.Plugin != nil {
+		fields["plugin"] = m.Plugin
 	}
 	return json.Marshal(fields)
 }

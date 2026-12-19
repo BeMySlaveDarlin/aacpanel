@@ -28,6 +28,7 @@ const (
 	KindReboot    = "reboot"
 	KindAccount   = "account"
 	KindBlind     = "blind"
+	KindPlugin    = "plugin"
 	// KindBack is not a kind of event but the recovery of a container or a
 	// stack: the person turns it off apart from the fall.
 	KindBack = "back"
@@ -54,6 +55,7 @@ var keyKinds = []struct{ prefix, kind string }{
 	{"reboot:", KindReboot},
 	{"account:", KindAccount},
 	{"blind:", KindBlind},
+	{"plugin:", KindPlugin},
 }
 
 // kindOf is the kind of the event a key belongs to, or nothing for the
