@@ -162,11 +162,13 @@ func (m *pluginManager) stopInstance(instanceID string) {
 }
 
 type pluginStartSpec struct {
-	instanceID string
-	pluginID   string
-	hash       string
-	settings   json.RawMessage
-	pctx       *action.PluginContext
+	instanceID          string
+	pluginID            string
+	hash                string
+	tool                string
+	settings            json.RawMessage
+	pctx                *action.PluginContext
+	allowMissingSecrets bool
 }
 
 func (m *pluginManager) ensureStarted(ctx context.Context, spec pluginStartSpec) (*pluginInstanceProc, []string, error) {
@@ -214,12 +216,15 @@ func (m *pluginManager) ensureStarted(ctx context.Context, spec pluginStartSpec)
 		return nil, nil, &action.PluginError{Code: action.PluginCodeStartFailed, Message: err.Error()}
 	}
 
-	if missing := missingRequiredSecrets(manifest, secretsDir); len(missing) > 0 {
-		p.stopLocked()
-		return nil, nil, &action.PluginError{
-			Code:           action.PluginCodeNeedsSecret,
-			Message:        fmt.Sprintf("required secret(s) not set: %s", strings.Join(missing, ", ")),
-			MissingSecrets: missing,
+	allowMissing := spec.allowMissingSecrets && manifest.ToolAllowsMissingSecrets(spec.tool)
+	if !allowMissing {
+		if missing := missingRequiredSecrets(manifest, secretsDir); len(missing) > 0 {
+			p.stopLocked()
+			return nil, nil, &action.PluginError{
+				Code:           action.PluginCodeNeedsSecret,
+				Message:        fmt.Sprintf("required secret(s) not set: %s", strings.Join(missing, ", ")),
+				MissingSecrets: missing,
+			}
 		}
 	}
 
@@ -520,11 +525,13 @@ func (e *Executor) pluginListTools(ctx context.Context, req action.PluginOpReque
 func (e *Executor) pluginCallView(ctx context.Context, req action.PluginOpRequest) (*action.PluginOpResponse, error) {
 	mgr := e.plugins()
 	p, secretVals, err := mgr.ensureStarted(ctx, pluginStartSpec{
-		instanceID: req.InstanceID,
-		pluginID:   req.PluginID,
-		hash:       req.Hash,
-		settings:   req.Settings,
-		pctx:       req.Context,
+		instanceID:          req.InstanceID,
+		pluginID:            req.PluginID,
+		hash:                req.Hash,
+		tool:                req.Tool,
+		settings:            req.Settings,
+		pctx:                req.Context,
+		allowMissingSecrets: req.AllowMissingSecrets,
 	})
 	if err != nil {
 		return nil, err
@@ -585,11 +592,13 @@ func (e *Executor) pluginCallView(ctx context.Context, req action.PluginOpReques
 func (e *Executor) pluginReadResource(ctx context.Context, req action.PluginOpRequest) (*action.PluginOpResponse, error) {
 	mgr := e.plugins()
 	p, secretVals, err := mgr.ensureStarted(ctx, pluginStartSpec{
-		instanceID: req.InstanceID,
-		pluginID:   req.PluginID,
-		hash:       req.Hash,
-		settings:   req.Settings,
-		pctx:       req.Context,
+		instanceID:          req.InstanceID,
+		pluginID:            req.PluginID,
+		hash:                req.Hash,
+		tool:                req.Tool,
+		settings:            req.Settings,
+		pctx:                req.Context,
+		allowMissingSecrets: req.AllowMissingSecrets,
 	})
 	if err != nil {
 		return nil, err

@@ -175,16 +175,17 @@ type PluginManifestDiff struct {
 
 // PluginReview summarizes everything a person inspects before approving a plugin version.
 type PluginReview struct {
-	Views           []plugin.ViewSpec       `json:"views"`
-	Pages           []plugin.PageSpec       `json:"pages"`
-	Actions         []PluginReviewAction    `json:"actions"`
-	Events          []plugin.EventSpec      `json:"events"`
-	Network         []string                `json:"network"`
-	Secrets         []plugin.SecretSpec     `json:"secrets"`
-	AgentTools      []PluginReviewAgentTool `json:"agentTools"`
-	IsUpdate        bool                    `json:"isUpdate"`
-	ApprovedVersion *PluginVersionSummary   `json:"approvedVersion"`
-	Diff            *PluginManifestDiff     `json:"diff"`
+	Views               []plugin.ViewSpec            `json:"views"`
+	Pages               []plugin.PageSpec            `json:"pages"`
+	Actions             []PluginReviewAction         `json:"actions"`
+	Events              []plugin.EventSpec           `json:"events"`
+	Network             []string                     `json:"network"`
+	NetworkFromSettings []plugin.NetworkSettingField `json:"networkFromSettings"`
+	Secrets             []plugin.SecretSpec          `json:"secrets"`
+	AgentTools          []PluginReviewAgentTool      `json:"agentTools"`
+	IsUpdate            bool                         `json:"isUpdate"`
+	ApprovedVersion     *PluginVersionSummary        `json:"approvedVersion"`
+	Diff                *PluginManifestDiff          `json:"diff"`
 }
 
 // PluginReviewResponse is returned by POST /api/plugins/install and
@@ -264,38 +265,40 @@ type PluginChipData struct {
 
 // PluginInstance describes one plugin attached to one contour.
 type PluginInstance struct {
-	ID             string                `json:"id"`
-	PluginID       string                `json:"pluginId"`
-	PluginName     string                `json:"pluginName"`
-	Description    string                `json:"description"`
-	VersionID      int                   `json:"versionId"`
-	Version        string                `json:"version"`
-	Hash           string                `json:"hash"`
-	APIVersion     int                   `json:"apiVersion"`
-	ProfileID      int                   `json:"profileId"`
-	ContourName    string                `json:"contourName"`
-	HasIcon        bool                  `json:"hasIcon"`
-	IconURL        string                `json:"iconUrl"`
-	Icons          map[string]string     `json:"icons"`
-	HasChip        bool                  `json:"hasChip"`
-	ChipRefreshMin int                   `json:"chipRefreshMin"`
-	Views          []plugin.ViewSpec     `json:"views"`
-	Pages          []plugin.PageSpec     `json:"pages"`
-	Actions        []plugin.ActionSpec   `json:"actions"`
-	Events         []plugin.EventSpec    `json:"events"`
-	Secrets        []PluginSecretStatus  `json:"secrets"`
-	SettingsSchema map[string]any        `json:"settingsSchema"`
-	Settings       map[string]any        `json:"settings"`
-	ExposeToAgents bool                  `json:"exposeToAgents"`
-	ToolPolicy     map[string]string     `json:"toolPolicy"`
-	PushPrefs      map[string]bool       `json:"pushPrefs"`
-	Status         PluginInstanceStatus  `json:"status"`
-	Chip           *PluginChipData       `json:"chip"`
-	PendingUpdate  *PluginVersionSummary `json:"pendingUpdate"`
-	Dev            bool                  `json:"dev,omitempty"`
-	ReloadedAt     string                `json:"reloadedAt,omitempty"`
-	CreatedAt      string                `json:"createdAt"`
-	UpdatedAt      string                `json:"updatedAt"`
+	ID                  string                       `json:"id"`
+	PluginID            string                       `json:"pluginId"`
+	PluginName          string                       `json:"pluginName"`
+	Description         string                       `json:"description"`
+	VersionID           int                          `json:"versionId"`
+	Version             string                       `json:"version"`
+	Hash                string                       `json:"hash"`
+	APIVersion          int                          `json:"apiVersion"`
+	ProfileID           int                          `json:"profileId"`
+	ContourName         string                       `json:"contourName"`
+	HasIcon             bool                         `json:"hasIcon"`
+	IconURL             string                       `json:"iconUrl"`
+	Icons               map[string]string            `json:"icons"`
+	HasChip             bool                         `json:"hasChip"`
+	ChipRefreshMin      int                          `json:"chipRefreshMin"`
+	Views               []plugin.ViewSpec            `json:"views"`
+	Pages               []plugin.PageSpec            `json:"pages"`
+	Actions             []plugin.ActionSpec          `json:"actions"`
+	Events              []plugin.EventSpec           `json:"events"`
+	Secrets             []PluginSecretStatus         `json:"secrets"`
+	SettingsSchema      map[string]any               `json:"settingsSchema"`
+	Settings            map[string]any               `json:"settings"`
+	NetworkFromSettings []plugin.NetworkSettingField `json:"networkFromSettings"`
+	NetworkHosts        []plugin.NetworkSettingHost  `json:"networkHosts"`
+	ExposeToAgents      bool                         `json:"exposeToAgents"`
+	ToolPolicy          map[string]string            `json:"toolPolicy"`
+	PushPrefs           map[string]bool              `json:"pushPrefs"`
+	Status              PluginInstanceStatus         `json:"status"`
+	Chip                *PluginChipData              `json:"chip"`
+	PendingUpdate       *PluginVersionSummary        `json:"pendingUpdate"`
+	Dev                 bool                         `json:"dev,omitempty"`
+	ReloadedAt          string                       `json:"reloadedAt,omitempty"`
+	CreatedAt           string                       `json:"createdAt"`
+	UpdatedAt           string                       `json:"updatedAt"`
 }
 
 // PluginInstancesResponse is returned by GET /api/plugins/instances.

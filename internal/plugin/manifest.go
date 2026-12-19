@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -16,7 +19,63 @@ import (
 
 const maxManifestBytes = 1 << 20
 
-var toolNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
+var (
+	toolNamePattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
+	networkHostPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+)
+
+// SettingsOptionSpec describes one dynamic settings option tool declared by x-options.
+type SettingsOptionSpec struct {
+	Tool    string
+	Secrets bool
+}
+
+// NetworkSettingField describes one string setting marked x-network: true.
+type NetworkSettingField struct {
+	Field string `json:"field"`
+	Title string `json:"title"`
+}
+
+// NetworkSettingHost reports the resolved host from a configured x-network setting.
+type NetworkSettingHost struct {
+	Field string `json:"field"`
+	Host  string `json:"host"`
+}
+
+// ValidateNetworkURL parses raw as an http or https URL with a host and no
+// embedded credentials, returning the normalized lowercase host[:port].
+func ValidateNetworkURL(raw string) (string, error) {
+	if raw == "" {
+		return "", errors.New("must be an http(s) URL with a host")
+	}
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return "", errors.New("must not contain whitespace")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", errors.New("URL scheme must be http or https")
+	}
+	if u.User != nil {
+		return "", errors.New("URL must not include credentials")
+	}
+	hostname := u.Hostname()
+	if hostname == "" {
+		return "", errors.New("URL must include a host")
+	}
+	if portStr := u.Port(); portStr != "" {
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1 || port > 65535 {
+			return "", fmt.Errorf("invalid port %q", portStr)
+		}
+	}
+	if net.ParseIP(hostname) == nil && !networkHostPattern.MatchString(hostname) {
+		return "", fmt.Errorf("invalid host %q", hostname)
+	}
+	return strings.ToLower(u.Host), nil
+}
 
 // ErrUnsupportedAPIVersion marks a manifest whose apiVersion this panel build
 // does not accept.
@@ -150,28 +209,126 @@ func (m *Manifest) HasEvent(id string) bool {
 	return false
 }
 
-// SettingsOptionTool returns the x-options tool declared on settings.properties[field].
-func (m *Manifest) SettingsOptionTool(field string) (string, bool) {
+// SettingsOption returns the x-options spec declared on settings.properties[field].
+// Secrets defaults to true when omitted.
+func (m *Manifest) SettingsOption(field string) (SettingsOptionSpec, bool) {
 	if m == nil || len(m.Settings) == 0 || field == "" {
-		return "", false
+		return SettingsOptionSpec{}, false
 	}
 	props, ok := m.Settings["properties"].(map[string]any)
 	if !ok {
-		return "", false
+		return SettingsOptionSpec{}, false
 	}
 	prop, ok := props[field].(map[string]any)
 	if !ok {
-		return "", false
+		return SettingsOptionSpec{}, false
 	}
 	xopt, ok := prop["x-options"].(map[string]any)
 	if !ok {
-		return "", false
+		return SettingsOptionSpec{}, false
 	}
 	tool, ok := xopt["tool"].(string)
 	if !ok || tool == "" {
+		return SettingsOptionSpec{}, false
+	}
+	needSecrets := true
+	if v, ok := xopt["secrets"].(bool); ok {
+		needSecrets = v
+	}
+	return SettingsOptionSpec{Tool: tool, Secrets: needSecrets}, true
+}
+
+// SettingsOptionTool returns the x-options tool declared on settings.properties[field].
+func (m *Manifest) SettingsOptionTool(field string) (string, bool) {
+	spec, ok := m.SettingsOption(field)
+	if !ok {
 		return "", false
 	}
-	return tool, true
+	return spec.Tool, true
+}
+
+// ToolAllowsMissingSecrets reports whether any settings property declares tool
+// via x-options with secrets: false.
+func (m *Manifest) ToolAllowsMissingSecrets(tool string) bool {
+	if m == nil || len(m.Settings) == 0 || tool == "" {
+		return false
+	}
+	props, ok := m.Settings["properties"].(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, rawProp := range props {
+		prop, ok := rawProp.(map[string]any)
+		if !ok {
+			continue
+		}
+		xopt, ok := prop["x-options"].(map[string]any)
+		if !ok {
+			continue
+		}
+		t, _ := xopt["tool"].(string)
+		needSecrets, hasSecrets := xopt["secrets"].(bool)
+		if t == tool && hasSecrets && !needSecrets {
+			return true
+		}
+	}
+	return false
+}
+
+// NetworkSettingFields returns the sorted list of string settings properties
+// marked x-network: true.
+func (m *Manifest) NetworkSettingFields() []NetworkSettingField {
+	out := []NetworkSettingField{}
+	if m == nil || len(m.Settings) == 0 {
+		return out
+	}
+	props, ok := m.Settings["properties"].(map[string]any)
+	if !ok {
+		return out
+	}
+	keys := make([]string, 0, len(props))
+	for k := range props {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, field := range keys {
+		prop, ok := props[field].(map[string]any)
+		if !ok {
+			continue
+		}
+		typ, _ := prop["type"].(string)
+		if typ != "string" {
+			continue
+		}
+		if flag, ok := prop["x-network"].(bool); !ok || !flag {
+			continue
+		}
+		title, _ := prop["title"].(string)
+		title = strings.TrimSpace(title)
+		if title == "" {
+			title = field
+		}
+		out = append(out, NetworkSettingField{Field: field, Title: title})
+	}
+	return out
+}
+
+// NetworkSettingHosts returns the resolved hosts for all configured x-network
+// string settings in settings.
+func (m *Manifest) NetworkSettingHosts(settings map[string]any) []NetworkSettingHost {
+	out := []NetworkSettingHost{}
+	for _, f := range m.NetworkSettingFields() {
+		raw, ok := settings[f.Field].(string)
+		if !ok || raw == "" {
+			continue
+		}
+		host, err := ValidateNetworkURL(raw)
+		if err != nil {
+			continue
+		}
+		out = append(out, NetworkSettingHost{Field: f.Field, Host: host})
+	}
+	return out
 }
 
 // SettingsOptionTools returns the sorted, deduplicated list of all x-options
@@ -378,6 +535,9 @@ func validateManifestSemantics(m *Manifest) []FieldError {
 		if _, hasRootXOpt := m.Settings["x-options"]; hasRootXOpt {
 			add("settings.x-options", "x-options is only allowed on properties of type string or array of string")
 		}
+		if _, hasRootXNet := m.Settings["x-network"]; hasRootXNet {
+			add("settings.x-network", "x-network is only allowed on string properties")
+		}
 		if props, ok := m.Settings["properties"].(map[string]any); ok {
 			propKeys := make([]string, 0, len(props))
 			for k := range props {
@@ -388,6 +548,15 @@ func validateManifestSemantics(m *Manifest) []FieldError {
 				prop, ok := props[field].(map[string]any)
 				if !ok {
 					continue
+				}
+				if rawXNet, hasXNet := prop["x-network"]; hasXNet {
+					path := "settings.properties." + field + ".x-network"
+					typ, _ := prop["type"].(string)
+					if typ != "string" {
+						add(path, "x-network is only allowed on string properties")
+					} else if _, ok := rawXNet.(bool); !ok {
+						add(path, "x-network must be a boolean")
+					}
 				}
 				rawXOpt, hasXOpt := prop["x-options"]
 				if !hasXOpt {
@@ -405,13 +574,18 @@ func validateManifestSemantics(m *Manifest) []FieldError {
 				}
 				extraKeys := make([]string, 0, len(xopt))
 				for k := range xopt {
-					if k != "tool" {
+					if k != "tool" && k != "secrets" {
 						extraKeys = append(extraKeys, k)
 					}
 				}
 				slices.Sort(extraKeys)
 				for _, k := range extraKeys {
 					add(path+"."+k, "unexpected property")
+				}
+				if rawSecrets, hasSecrets := xopt["secrets"]; hasSecrets {
+					if _, ok := rawSecrets.(bool); !ok {
+						add(path+".secrets", "secrets must be a boolean")
+					}
 				}
 				rawTool, hasTool := xopt["tool"]
 				if !hasTool {
@@ -517,7 +691,43 @@ func ValidateSettings(m *Manifest, settings map[string]any) error {
 			Fields: []FieldError{{Path: "$", Message: err.Error()}},
 		}
 	}
-	return validateAgainst("settings", sch, raw)
+	if err := validateAgainst("settings", sch, raw); err != nil {
+		return err
+	}
+	netFields := m.NetworkSettingFields()
+	if len(netFields) == 0 {
+		return nil
+	}
+	required := map[string]bool{}
+	if rawReq, ok := m.Settings["required"].([]any); ok {
+		for _, item := range rawReq {
+			if name, ok := item.(string); ok {
+				required[name] = true
+			}
+		}
+	}
+	var netErrs []FieldError
+	for _, f := range netFields {
+		rawVal, ok := obj[f.Field]
+		if !ok || rawVal == nil {
+			continue
+		}
+		strVal, _ := rawVal.(string)
+		if strVal == "" {
+			if required[f.Field] {
+				netErrs = append(netErrs, FieldError{Path: f.Field, Message: "must be an http(s) URL with a host"})
+			}
+			continue
+		}
+		if _, err := ValidateNetworkURL(strVal); err != nil {
+			netErrs = append(netErrs, FieldError{Path: f.Field, Message: err.Error()})
+		}
+	}
+	if len(netErrs) > 0 {
+		slices.SortFunc(netErrs, func(a, b FieldError) int { return strings.Compare(a.Path, b.Path) })
+		return &ValidationError{Target: "settings", Fields: netErrs}
+	}
+	return nil
 }
 
 func validateRelPath(p string) error {

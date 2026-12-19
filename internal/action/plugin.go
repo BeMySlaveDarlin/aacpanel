@@ -117,18 +117,19 @@ type PluginSecretMeta struct {
 
 // PluginOpRequest carries parameters for one AskPlugin executor request.
 type PluginOpRequest struct {
-	Op          string          `json:"op"`
-	PluginID    string          `json:"pluginId,omitempty"`
-	InstanceID  string          `json:"instanceId,omitempty"`
-	Hash        string          `json:"hash,omitempty"`
-	SourcePath  string          `json:"sourcePath,omitempty"`
-	SecretID    string          `json:"secretId,omitempty"`
-	SecretValue string          `json:"secretValue,omitempty"`
-	Tool        string          `json:"tool,omitempty"`
-	Args        map[string]any  `json:"args,omitempty"`
-	URI         string          `json:"uri,omitempty"`
-	Settings    json.RawMessage `json:"settings,omitempty"`
-	Context     *PluginContext  `json:"context,omitempty"`
+	Op                  string          `json:"op"`
+	PluginID            string          `json:"pluginId,omitempty"`
+	InstanceID          string          `json:"instanceId,omitempty"`
+	Hash                string          `json:"hash,omitempty"`
+	SourcePath          string          `json:"sourcePath,omitempty"`
+	SecretID            string          `json:"secretId,omitempty"`
+	SecretValue         string          `json:"secretValue,omitempty"`
+	Tool                string          `json:"tool,omitempty"`
+	Args                map[string]any  `json:"args,omitempty"`
+	URI                 string          `json:"uri,omitempty"`
+	Settings            json.RawMessage `json:"settings,omitempty"`
+	Context             *PluginContext  `json:"context,omitempty"`
+	AllowMissingSecrets bool            `json:"allowMissingSecrets,omitempty"`
 }
 
 // PluginDevInfo describes one live host-only plugin dev session.

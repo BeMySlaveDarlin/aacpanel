@@ -803,36 +803,38 @@ func (s *Server) buildPluginInstanceView(ctx context.Context, row store.PluginIn
 	}
 
 	return PluginInstance{
-		ID:             row.ID,
-		PluginID:       row.PluginID,
-		PluginName:     row.PluginName,
-		Description:    m.Description,
-		VersionID:      row.VersionID,
-		Version:        row.Version,
-		Hash:           row.Hash,
-		APIVersion:     row.APIVersion,
-		ProfileID:      row.ProfileID,
-		ContourName:    row.ContourName,
-		HasIcon:        hasIcon,
-		IconURL:        iconURL,
-		Icons:          icons,
-		HasChip:        m.Chip != nil,
-		ChipRefreshMin: chipRefreshMin,
-		Views:          views,
-		Pages:          pages,
-		Actions:        actions,
-		Events:         events,
-		Secrets:        secretStatuses,
-		SettingsSchema: settingsSchema,
-		Settings:       settings,
-		ExposeToAgents: row.ExposeToAgents,
-		ToolPolicy:     effectiveToolPolicy(m, savedPolicy),
-		PushPrefs:      effectivePushPrefs(m, savedPush),
-		Status:         st,
-		Chip:           rt.chip,
-		PendingUpdate:  pendingUpdate,
-		CreatedAt:      formatTimeRFC3339(row.CreatedAt),
-		UpdatedAt:      formatTimeRFC3339(row.UpdatedAt),
+		ID:                  row.ID,
+		PluginID:            row.PluginID,
+		PluginName:          row.PluginName,
+		Description:         m.Description,
+		VersionID:           row.VersionID,
+		Version:             row.Version,
+		Hash:                row.Hash,
+		APIVersion:          row.APIVersion,
+		ProfileID:           row.ProfileID,
+		ContourName:         row.ContourName,
+		HasIcon:             hasIcon,
+		IconURL:             iconURL,
+		Icons:               icons,
+		HasChip:             m.Chip != nil,
+		ChipRefreshMin:      chipRefreshMin,
+		Views:               views,
+		Pages:               pages,
+		Actions:             actions,
+		Events:              events,
+		Secrets:             secretStatuses,
+		SettingsSchema:      settingsSchema,
+		Settings:            settings,
+		NetworkFromSettings: m.NetworkSettingFields(),
+		NetworkHosts:        m.NetworkSettingHosts(settings),
+		ExposeToAgents:      row.ExposeToAgents,
+		ToolPolicy:          effectiveToolPolicy(m, savedPolicy),
+		PushPrefs:           effectivePushPrefs(m, savedPush),
+		Status:              st,
+		Chip:                rt.chip,
+		PendingUpdate:       pendingUpdate,
+		CreatedAt:           formatTimeRFC3339(row.CreatedAt),
+		UpdatedAt:           formatTimeRFC3339(row.UpdatedAt),
 	}, m, nil
 }
 
@@ -1831,21 +1833,22 @@ func (s *Server) apiPluginSettingOptions(w http.ResponseWriter, r *http.Request)
 		writePluginError(w, http.StatusUnprocessableEntity, pluginErrNeedsUpdate, st.Message, nil, nil, &st)
 		return
 	}
-	toolName, ok := m.SettingsOptionTool(field)
+	optSpec, ok := m.SettingsOption(field)
 	if !ok {
 		writePluginError(w, http.StatusNotFound, pluginErrNotFound, fmt.Sprintf("setting %q has no x-options in plugin %q", field, m.ID), nil, nil, nil)
 		return
 	}
 	pctx := s.buildPluginContext(ctx, row.ProfileID, row.ContourName)
 	resp, err := s.exec.PluginOp(ctx, action.PluginOpRequest{
-		Op:         action.PluginOpView,
-		InstanceID: row.ID,
-		PluginID:   row.PluginID,
-		Hash:       row.Hash,
-		Tool:       toolName,
-		Args:       map[string]any{},
-		Settings:   row.Settings,
-		Context:    pctx,
+		Op:                  action.PluginOpView,
+		InstanceID:          row.ID,
+		PluginID:            row.PluginID,
+		Hash:                row.Hash,
+		Tool:                optSpec.Tool,
+		Args:                map[string]any{},
+		Settings:            row.Settings,
+		Context:             pctx,
+		AllowMissingSecrets: !optSpec.Secrets,
 	})
 	if err != nil {
 		st := s.recordPluginErrorStatus(instID, err)
@@ -1986,7 +1989,16 @@ func (s *Server) apiPluginPage(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, http.StatusBadGateway, pluginErrInvalidResponse, "plugin page returned empty HTML body", nil, nil, nil)
 		return
 	}
-	csp := buildPluginPageCSP(m.Network, content.Meta)
+	pageHosts := slices.Clone(m.Network)
+	if len(row.Settings) > 0 {
+		var settings map[string]any
+		if json.Unmarshal(row.Settings, &settings) == nil {
+			for _, nh := range m.NetworkSettingHosts(settings) {
+				pageHosts = append(pageHosts, nh.Host)
+			}
+		}
+	}
+	csp := buildPluginPageCSP(pageHosts, content.Meta)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("X-Content-Type-Options", "nosniff")

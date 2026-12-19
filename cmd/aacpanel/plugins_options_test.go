@@ -212,3 +212,177 @@ done
 		t.Fatalf("PATCH with unlisted x-options value = %d: %s", patchRec.Code, patchRec.Body.String())
 	}
 }
+
+func TestPluginNetworkSettingsAndOptionsWithoutSecretsPG(t *testing.T) {
+	srv, mux, root, _ := setupPluginTestEnv(t)
+	acmeCfg := filepath.Join(root, ".claude-acme")
+	acmeDir := filepath.Join(root, "acme-repo")
+	acme, _ := createContour(t, srv, "acme", acmeCfg, acmeDir)
+
+	src := filepath.Join(root, "plugins", "glplug")
+	manifest := map[string]any{
+		"apiVersion": 1,
+		"id":         "glplug",
+		"name":       "GitLab",
+		"version":    "0.1.0",
+		"server":     map[string]any{"command": []string{"bin/server"}},
+		"secrets": []map[string]any{
+			{"id": "token", "title": "GitLab token", "required": true},
+		},
+		"settings": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"baseUrl": map[string]any{
+					"type":      "string",
+					"format":    "uri",
+					"title":     "GitLab URL",
+					"x-network": true,
+					"x-options": map[string]any{"tool": "list_hosts", "secrets": false},
+				},
+				"repo": map[string]any{
+					"type":      "string",
+					"x-options": map[string]any{"tool": "list_repos"},
+				},
+			},
+		},
+		"views": []map[string]any{
+			{"id": "items", "title": "Items", "kind": "list", "tool": "view_items"},
+		},
+	}
+
+	script := `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"glplug","version":"0.1.0"}}}\n' "$id" ;;
+    *'"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"view_items","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"list_hosts","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"list_repos","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}}\n' "$id" ;;
+    *'"list_hosts"'*)
+      if [ ! -d "$AACP_PLUGIN_SECRETS_DIR" ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"missing secrets dir"}]}}\n' "$id"
+      elif [ -n "$(ls -A "$AACP_PLUGIN_SECRETS_DIR" 2>/dev/null)" ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"secrets dir was not empty"}]}}\n' "$id"
+      else
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ok"}],"structuredContent":{"options":[{"value":"https://gitlab.example.local","label":"gitlab.example.local"}]}}}\n' "$id"
+      fi ;;
+    *'"list_repos"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ok"}],"structuredContent":{"options":[{"value":"team/app","label":"team/app"}]}}}\n' "$id" ;;
+    *'"view_items"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ok"}],"structuredContent":{"items":[]}}}\n' "$id" ;;
+  esac
+done
+`
+	writeShellPlugin(t, src, manifest, script)
+
+	rec := doPluginJSON(t, mux, http.MethodPost, "/api/plugins/install", PluginInstallRequest{Path: src})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("install = %d: %s", rec.Code, rec.Body.String())
+	}
+	var rev PluginReviewResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &rev); err != nil {
+		t.Fatal(err)
+	}
+	if len(rev.Review.NetworkFromSettings) != 1 || rev.Review.NetworkFromSettings[0].Field != "baseUrl" || rev.Review.NetworkFromSettings[0].Title != "GitLab URL" {
+		t.Fatalf("review.networkFromSettings = %+v", rev.Review.NetworkFromSettings)
+	}
+
+	verRec := doPluginJSON(t, mux, http.MethodGet, fmt.Sprintf("/api/plugins/versions/%d", rev.Version.ID), nil)
+	if verRec.Code != http.StatusOK {
+		t.Fatalf("get version = %d: %s", verRec.Code, verRec.Body.String())
+	}
+	var verRev PluginReviewResponse
+	if err := json.Unmarshal(verRec.Body.Bytes(), &verRev); err != nil {
+		t.Fatal(err)
+	}
+	if len(verRev.Review.NetworkFromSettings) != 1 || verRev.Review.NetworkFromSettings[0].Field != "baseUrl" {
+		t.Fatalf("version review.networkFromSettings = %+v", verRev.Review.NetworkFromSettings)
+	}
+
+	rec = doPluginJSON(t, mux, http.MethodPost, fmt.Sprintf("/api/plugins/versions/%d/approve", rev.Version.ID), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doPluginJSON(t, mux, http.MethodPost, "/api/plugins/instances", PluginCreateInstanceRequest{
+		PluginID: "glplug", ProfileID: acme.ID,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var instResp PluginInstanceResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &instResp); err != nil {
+		t.Fatal(err)
+	}
+	instID := instResp.Instance.ID
+	if len(instResp.Instance.NetworkFromSettings) != 1 || instResp.Instance.NetworkFromSettings[0].Field != "baseUrl" {
+		t.Fatalf("instance.networkFromSettings = %+v", instResp.Instance.NetworkFromSettings)
+	}
+	if len(instResp.Instance.NetworkHosts) != 0 {
+		t.Fatalf("expected empty networkHosts before URL set, got %+v", instResp.Instance.NetworkHosts)
+	}
+
+	// Options with secrets: false starts the plugin with an empty secrets dir and returns 200.
+	hostsRec := doPluginJSON(t, mux, http.MethodGet, "/api/plugins/instances/"+instID+"/settings/baseUrl/options", nil)
+	if hostsRec.Code != http.StatusOK {
+		t.Fatalf("options baseUrl (secrets:false) = %d, want 200: %s", hostsRec.Code, hostsRec.Body.String())
+	}
+	var hostsResp PluginSettingOptionsResponse
+	if err := json.Unmarshal(hostsRec.Body.Bytes(), &hostsResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(hostsResp.Options) != 1 || hostsResp.Options[0].Value != "https://gitlab.example.local" {
+		t.Fatalf("unexpected hosts options: %+v", hostsResp)
+	}
+
+	// Other calls on the same instance (default secrets: true and views) must still return 422 needs_secret.
+	for _, path := range []string{
+		"/api/plugins/instances/" + instID + "/settings/repo/options",
+		"/api/plugins/instances/" + instID + "/views/items",
+	} {
+		r := doPluginJSON(t, mux, http.MethodGet, path, nil)
+		if r.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s without secret = %d, want 422: %s", path, r.Code, r.Body.String())
+		}
+		var errBody PluginErrorResponse
+		_ = json.Unmarshal(r.Body.Bytes(), &errBody)
+		if errBody.Code != pluginErrNeedsSecret {
+			t.Fatalf("%s code = %q, want %q", path, errBody.Code, pluginErrNeedsSecret)
+		}
+	}
+
+	// PATCH with invalid x-network URL -> 400 invalid_settings naming baseUrl.
+	for _, bad := range []string{"not-a-url", "ftp://gitlab.local", "https://"} {
+		r := doPluginJSON(t, mux, http.MethodPatch, "/api/plugins/instances/"+instID, map[string]any{
+			"settings": map[string]any{"baseUrl": bad},
+		})
+		if r.Code != http.StatusBadRequest || !strings.Contains(r.Body.String(), "baseUrl") {
+			t.Fatalf("PATCH bad baseUrl %q = %d: %s", bad, r.Code, r.Body.String())
+		}
+	}
+
+	// PATCH with valid http(s) URL populates networkHosts on response and GET.
+	patchRec := doPluginJSON(t, mux, http.MethodPatch, "/api/plugins/instances/"+instID, map[string]any{
+		"settings": map[string]any{"baseUrl": "https://gitlab.example.local:8443/api"},
+	})
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("PATCH valid baseUrl = %d: %s", patchRec.Code, patchRec.Body.String())
+	}
+	var patched PluginInstanceResponse
+	if err := json.Unmarshal(patchRec.Body.Bytes(), &patched); err != nil {
+		t.Fatal(err)
+	}
+	if len(patched.Instance.NetworkHosts) != 1 || patched.Instance.NetworkHosts[0].Field != "baseUrl" || patched.Instance.NetworkHosts[0].Host != "gitlab.example.local:8443" {
+		t.Fatalf("patched networkHosts = %+v", patched.Instance.NetworkHosts)
+	}
+	getRec := doPluginJSON(t, mux, http.MethodGet, "/api/plugins/instances/"+instID, nil)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET instance = %d: %s", getRec.Code, getRec.Body.String())
+	}
+	var gotInst PluginInstanceResponse
+	if err := json.Unmarshal(getRec.Body.Bytes(), &gotInst); err != nil {
+		t.Fatal(err)
+	}
+	if len(gotInst.Instance.NetworkHosts) != 1 || gotInst.Instance.NetworkHosts[0].Host != "gitlab.example.local:8443" {
+		t.Fatalf("GET networkHosts = %+v", gotInst.Instance.NetworkHosts)
+	}
+}

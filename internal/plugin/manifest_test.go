@@ -354,3 +354,132 @@ func TestParseManifestSettingsXOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestParseManifestXNetworkAndOptionSecrets(t *testing.T) {
+	validRaw := `{
+		"apiVersion": 1,
+		"id": "gitlab",
+		"name": "GitLab",
+		"version": "0.1.0",
+		"server": { "command": ["bin/server"] },
+		"views": [{ "id": "items", "kind": "list", "tool": "view_items" }],
+		"settings": {
+			"type": "object",
+			"properties": {
+				"baseUrl": {
+					"type": "string",
+					"format": "uri",
+					"title": "GitLab URL",
+					"x-network": true,
+					"x-options": { "tool": "list_hosts", "secrets": false }
+				},
+				"mirrorUrl": {
+					"type": "string",
+					"x-network": true
+				},
+				"repo": {
+					"type": "string",
+					"x-options": { "tool": "list_repos" }
+				},
+				"group": {
+					"type": "string",
+					"x-options": { "tool": "list_groups", "secrets": true }
+				}
+			}
+		}
+	}`
+	m, err := ParseManifest([]byte(validRaw))
+	if err != nil {
+		t.Fatalf("expected valid x-network manifest, got %v", err)
+	}
+	if spec, ok := m.SettingsOption("baseUrl"); !ok || spec.Tool != "list_hosts" || spec.Secrets {
+		t.Fatalf("SettingsOption(baseUrl) = (%+v, %v), want tool=list_hosts secrets=false", spec, ok)
+	}
+	if spec, ok := m.SettingsOption("repo"); !ok || spec.Tool != "list_repos" || !spec.Secrets {
+		t.Fatalf("SettingsOption(repo) = (%+v, %v), want secrets=true default", spec, ok)
+	}
+	if spec, ok := m.SettingsOption("group"); !ok || !spec.Secrets {
+		t.Fatalf("SettingsOption(group) = (%+v, %v), want secrets=true", spec, ok)
+	}
+	if !m.ToolAllowsMissingSecrets("list_hosts") || m.ToolAllowsMissingSecrets("list_repos") || m.ToolAllowsMissingSecrets("list_groups") {
+		t.Fatal("ToolAllowsMissingSecrets mismatch")
+	}
+	fields := m.NetworkSettingFields()
+	if len(fields) != 2 || fields[0] != (NetworkSettingField{Field: "baseUrl", Title: "GitLab URL"}) || fields[1] != (NetworkSettingField{Field: "mirrorUrl", Title: "mirrorUrl"}) {
+		t.Fatalf("NetworkSettingFields() = %+v", fields)
+	}
+	hosts := m.NetworkSettingHosts(map[string]any{
+		"baseUrl":   "https://GitLab.Example.Local:8443/api/v4",
+		"mirrorUrl": "",
+	})
+	if len(hosts) != 1 || hosts[0] != (NetworkSettingHost{Field: "baseUrl", Host: "gitlab.example.local:8443"}) {
+		t.Fatalf("NetworkSettingHosts() = %+v", hosts)
+	}
+
+	// Reject invalid x-network and x-options.secrets declarations.
+	badManifests := []struct {
+		name      string
+		settings  string
+		wantField string
+	}{
+		{
+			name:      "x-network on array",
+			settings:  `{"type":"object","properties":{"urls":{"type":"array","items":{"type":"string"},"x-network":true}}}`,
+			wantField: "settings.properties.urls.x-network",
+		},
+		{
+			name:      "x-network on number",
+			settings:  `{"type":"object","properties":{"port":{"type":"number","x-network":true}}}`,
+			wantField: "settings.properties.port.x-network",
+		},
+		{
+			name:      "x-network on integer",
+			settings:  `{"type":"object","properties":{"port":{"type":"integer","x-network":true}}}`,
+			wantField: "settings.properties.port.x-network",
+		},
+		{
+			name:      "x-network on boolean",
+			settings:  `{"type":"object","properties":{"flag":{"type":"boolean","x-network":true}}}`,
+			wantField: "settings.properties.flag.x-network",
+		},
+		{
+			name:      "x-network non-bool value",
+			settings:  `{"type":"object","properties":{"baseUrl":{"type":"string","x-network":"yes"}}}`,
+			wantField: "settings.properties.baseUrl.x-network",
+		},
+		{
+			name:      "root x-network",
+			settings:  `{"type":"object","x-network":true,"properties":{}}`,
+			wantField: "settings.x-network",
+		},
+		{
+			name:      "x-options.secrets non-bool",
+			settings:  `{"type":"object","properties":{"baseUrl":{"type":"string","x-options":{"tool":"list_hosts","secrets":"no"}}}}`,
+			wantField: "settings.properties.baseUrl.x-options.secrets",
+		},
+	}
+	for _, tc := range badManifests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"apiVersion":1,"id":"gitlab","name":"GitLab","version":"0.1.0","server":{"command":["bin/server"]},"settings":` + tc.settings + `}`
+			_, err := ParseManifest([]byte(raw))
+			if err == nil || !strings.Contains(err.Error(), tc.wantField) {
+				t.Fatalf("expected error naming %q, got %v", tc.wantField, err)
+			}
+		})
+	}
+
+	// ValidateNetworkURL and ValidateSettings reject junk URLs and accept valid http(s) URLs.
+	for _, bad := range []string{"not-a-url", "ftp://gitlab.local", "https://", "https://user:pass@gitlab.local", "https://bad host", "https://gitlab.local:99999"} {
+		if _, err := ValidateNetworkURL(bad); err == nil {
+			t.Errorf("ValidateNetworkURL(%q) unexpectedly passed", bad)
+		}
+		if err := ValidateSettings(m, map[string]any{"baseUrl": bad}); err == nil || !strings.Contains(err.Error(), "baseUrl") {
+			t.Errorf("ValidateSettings(%q) = %v, want error naming baseUrl", bad, err)
+		}
+	}
+	for _, good := range []string{"https://gitlab.example.local", "http://10.0.0.5:8080/sub", ""} {
+		if err := ValidateSettings(m, map[string]any{"baseUrl": good}); err != nil {
+			t.Errorf("ValidateSettings(%q) unexpectedly failed: %v", good, err)
+		}
+	}
+}

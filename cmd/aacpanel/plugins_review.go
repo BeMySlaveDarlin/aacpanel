@@ -135,13 +135,14 @@ func buildPluginReview(ver store.PluginVersion, curManifest *plugin.Manifest, ap
 	agentTools := allManifestTools(curManifest)
 
 	review := PluginReview{
-		Views:      views,
-		Pages:      pages,
-		Actions:    actions,
-		Events:     events,
-		Network:    network,
-		Secrets:    secrets,
-		AgentTools: agentTools,
+		Views:               views,
+		Pages:               pages,
+		Actions:             actions,
+		Events:              events,
+		Network:             network,
+		NetworkFromSettings: curManifest.NetworkSettingFields(),
+		Secrets:             secrets,
+		AgentTools:          agentTools,
 	}
 	if approved != nil && approvedManifest != nil && approved.ID != ver.ID {
 		summary := versionSummary(*approved)
