@@ -1,0 +1,860 @@
+package check
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"aacpanel/internal/plugin"
+)
+
+type pluginSegShot struct {
+	View    string `json:"view"`
+	Tone    string `json:"tone"`
+	Value   string `json:"value"`
+	HasIcon bool   `json:"hasIcon"`
+	Label   string `json:"label"`
+}
+
+type pluginChipItem struct {
+	ID       string          `json:"id"`
+	Tone     string          `json:"tone"`
+	Text     string          `json:"text"`
+	Segments []pluginSegShot `json:"segments"`
+}
+
+type pluginStripShot struct {
+	ClassName   string           `json:"className"`
+	ParentClass string           `json:"parentClass"`
+	Prev        string           `json:"prev"`
+	Next        string           `json:"next"`
+	Items       []pluginChipItem `json:"items"`
+}
+
+type pluginRouteShot struct {
+	Kind     string   `json:"kind"`
+	Plugin   string   `json:"plugin"`
+	View     string   `json:"view"`
+	Title    string   `json:"title"`
+	Where    string   `json:"where"`
+	Empty    string   `json:"empty"`
+	Rows     []string `json:"rows"`
+	Tabs     []string `json:"tabs"`
+	Selected string   `json:"selected"`
+}
+
+func checkPopulatedStrip(t *testing.T, strip *pluginStripShot) {
+	t.Helper()
+	if strip == nil {
+		t.Fatal("plugin strip is absent when chips are returned")
+	}
+	if len(strip.Items) != 3 {
+		t.Fatalf("plugin strip drew %d chips, want 3: %+v", len(strip.Items), strip.Items)
+	}
+	gh := strip.Items[0]
+	if gh.ID != "inst-github-4" || gh.Tone != "bad" || len(strip.Items[0].Segments) != 3 {
+		t.Fatalf("github chip = %+v, want id inst-github-4, worst tone bad, and segments capped at 3", gh)
+	}
+	for _, word := range []string{"GitHub", "Servers", "VPN"} {
+		for _, item := range strip.Items {
+			if strings.Contains(item.Text, word) {
+				t.Errorf("chip %q shows visible text %q; chips carry only icons and numbers", item.ID, item.Text)
+			}
+		}
+	}
+	wantGh := []pluginSegShot{
+		{View: "prs", Tone: "idle", Value: "5", HasIcon: true, Label: "GitHub PRs: 5"},
+		{View: "runs", Tone: "bad", Value: "2", HasIcon: true, Label: "GitHub CI/CD: 2 failed"},
+		{View: "checks", Tone: "ok", Value: "1", HasIcon: true, Label: "GitHub checks: 1 ok"},
+	}
+	for i, w := range wantGh {
+		if gh.Segments[i] != w {
+			t.Errorf("github segment %d = %+v, want %+v", i, gh.Segments[i], w)
+		}
+	}
+	srv := strip.Items[1]
+	if srv.ID != "servers" || srv.Tone != "warn" || len(srv.Segments) != 1 || srv.Segments[0].View != "tiles" || srv.Segments[0].Tone != "warn" || srv.Segments[0].Value != "3/4" || !srv.Segments[0].HasIcon {
+		t.Errorf("servers chip = %+v, want warn 3/4 tiles with icon", srv)
+	}
+	vpn := strip.Items[2]
+	if vpn.ID != "vpn" || vpn.Tone != "ok" || len(vpn.Segments) != 1 || vpn.Segments[0].View != "status" || vpn.Segments[0].Tone != "ok" || vpn.Segments[0].Value != "1" || !vpn.Segments[0].HasIcon {
+		t.Errorf("vpn chip = %+v, want ok 1 status with icon", vpn)
+	}
+}
+
+func TestPhonePluginStripAndNavigation(t *testing.T) {
+	var got struct {
+		Error string `json:"error"`
+		Empty struct {
+			StripCount int      `json:"stripCount"`
+			Actions    []string `json:"actions"`
+			AlertDot   bool     `json:"alertDot"`
+		} `json:"empty"`
+		EmptyList struct {
+			Route    *pluginRouteShot `json:"route"`
+			NavCount int              `json:"navCount"`
+		} `json:"emptyList"`
+		Populated struct {
+			Strip    *pluginStripShot `json:"strip"`
+			Actions  []string         `json:"actions"`
+			AlertDot bool             `json:"alertDot"`
+		} `json:"populated"`
+		RunsRoute struct {
+			Route    *pluginRouteShot `json:"route"`
+			NavCount int              `json:"navCount"`
+		} `json:"runsRoute"`
+		PrsRoute  *pluginRouteShot `json:"prsRoute"`
+		ListRoute *pluginRouteShot `json:"listRoute"`
+		Personal  struct {
+			StripCount int  `json:"stripCount"`
+			Actions    int  `json:"actions"`
+			AlertDot   bool `json:"alertDot"`
+		} `json:"personal"`
+		HostTab struct {
+			StripCount int `json:"stripCount"`
+		} `json:"hostTab"`
+		Cleared struct {
+			StripCount int  `json:"stripCount"`
+			AlertDot   bool `json:"alertDot"`
+		} `json:"cleared"`
+	}
+	runFixture(t, "plugins.html", &got)
+	if got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	if got.Empty.StripCount != 0 || got.Empty.AlertDot {
+		t.Errorf("empty source drew stripCount=%d alertDot=%v, want 0 and false", got.Empty.StripCount, got.Empty.AlertDot)
+	}
+	if !slices.Equal(got.Empty.Actions, []string{"Plugins", "Tasks", "Profile", "New session"}) {
+		t.Errorf("phone actions = %v, want Plugins first before Tasks, Profile, New session", got.Empty.Actions)
+	}
+	if got.EmptyList.Route == nil || got.EmptyList.Route.Kind != "list" || got.EmptyList.Route.Title != "Plugins · Acme" || !strings.Contains(got.EmptyList.Route.Empty, "No plugins installed") || got.EmptyList.NavCount != 0 {
+		t.Errorf("empty Plugins route = %+v", got.EmptyList)
+	}
+
+	checkPopulatedStrip(t, got.Populated.Strip)
+	if got.Populated.Strip.ParentClass != "shell" || got.Populated.Strip.Next != "nav.tabs" {
+		t.Errorf("phone strip placement = %+v, want inside .shell directly before nav.tabs", got.Populated.Strip)
+	}
+	if !got.Populated.AlertDot {
+		t.Error("Plugins button lost its alert dot when a chip is bad")
+	}
+
+	if r := got.RunsRoute.Route; r == nil || r.Kind != "plugin" || r.Plugin != "inst-github-4" || r.View != "runs" || r.Title != "GitHub" || r.Where != "Acme" || r.Selected != "runs" || !slices.Equal(r.Tabs, []string{"prs", "runs"}) || got.RunsRoute.NavCount != 0 {
+		t.Errorf("tapping github runs opened %+v (navCount=%d)", r, got.RunsRoute.NavCount)
+	}
+	if r := got.PrsRoute; r == nil || r.View != "prs" || r.Selected != "prs" {
+		t.Errorf("tapping github prs opened %+v", r)
+	}
+	if r := got.ListRoute; r == nil || r.Kind != "list" || !slices.Equal(r.Rows, []string{"GitHub", "Servers", "VPN"}) {
+		t.Errorf("populated Plugins list = %+v", r)
+	}
+	if got.Personal.StripCount != 0 || got.Personal.Actions != 1 || got.Personal.AlertDot {
+		t.Errorf("personal contour without plugins = %+v, want no strip, Plugins visible, no alert dot", got.Personal)
+	}
+	if got.HostTab.StripCount != 0 {
+		t.Errorf("Host tab kept %d plugin strips", got.HostTab.StripCount)
+	}
+	if got.Cleared.StripCount != 0 || got.Cleared.AlertDot {
+		t.Errorf("clearing chip source left stripCount=%d alertDot=%v", got.Cleared.StripCount, got.Cleared.AlertDot)
+	}
+}
+
+func TestDesktopPluginStripAndNavigation(t *testing.T) {
+	var got struct {
+		Error string `json:"error"`
+		Empty struct {
+			StripCount int      `json:"stripCount"`
+			HeadActs   []string `json:"headActs"`
+			RailPanels []string `json:"railPanels"`
+			AlertDot   bool     `json:"alertDot"`
+		} `json:"empty"`
+		EmptyRail struct {
+			Route   *pluginRouteShot `json:"route"`
+			Pressed string           `json:"pressed"`
+		} `json:"emptyRail"`
+		EmptyHead *pluginRouteShot `json:"emptyHead"`
+		Populated struct {
+			Strip    *pluginStripShot `json:"strip"`
+			HeadActs []string         `json:"headActs"`
+			AlertDot bool             `json:"alertDot"`
+		} `json:"populated"`
+		RunsRoute    *pluginRouteShot `json:"runsRoute"`
+		PrsRoute     *pluginRouteShot `json:"prsRoute"`
+		AfterSession struct {
+			HasChat   bool `json:"hasChat"`
+			HasPlugin bool `json:"hasPlugin"`
+		} `json:"afterSession"`
+		RailList   *pluginRouteShot `json:"railList"`
+		RailClosed struct {
+			HasChat bool `json:"hasChat"`
+		} `json:"railClosed"`
+		Personal struct {
+			StripCount int      `json:"stripCount"`
+			HeadActs   []string `json:"headActs"`
+			RailPanels []string `json:"railPanels"`
+			AlertDot   bool     `json:"alertDot"`
+		} `json:"personal"`
+		Containers struct {
+			RailPanels []string `json:"railPanels"`
+		} `json:"containers"`
+		Cleared struct {
+			StripCount int  `json:"stripCount"`
+			AlertDot   bool `json:"alertDot"`
+		} `json:"cleared"`
+	}
+	runWideFixture(t, "plugins.html", &got)
+	if got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	if got.Empty.StripCount != 0 || got.Empty.AlertDot {
+		t.Errorf("empty desktop source drew stripCount=%d alertDot=%v", got.Empty.StripCount, got.Empty.AlertDot)
+	}
+	if !slices.Equal(got.Empty.HeadActs, []string{"Plugins", "Tasks", "Profile", "a new session in contour Acme"}) {
+		t.Errorf("desktop contour actions = %v", got.Empty.HeadActs)
+	}
+	if !slices.Equal(got.Empty.RailPanels, []string{"Session archive", "Projects", "Plugins"}) {
+		t.Errorf("desktop right rail panels = %v", got.Empty.RailPanels)
+	}
+	if got.EmptyRail.Route == nil || got.EmptyRail.Route.Kind != "list" || got.EmptyRail.Route.Title != "Plugins · Acme" || got.EmptyRail.Pressed != "true" {
+		t.Errorf("desktop rail Plugins opened %+v", got.EmptyRail)
+	}
+	if got.EmptyHead == nil || got.EmptyHead.Kind != "list" || got.EmptyHead.Title != "Plugins · Acme" {
+		t.Errorf("desktop contour Plugins opened %+v", got.EmptyHead)
+	}
+
+	checkPopulatedStrip(t, got.Populated.Strip)
+	if !strings.Contains(got.Populated.Strip.ParentClass, "dklimhead") || got.Populated.Strip.Prev != "dkcontourrow" {
+		t.Errorf("desktop strip placement = %+v, want inside .dkcontour.dklimhead directly after .dkcontourrow", got.Populated.Strip)
+	}
+	if !got.Populated.AlertDot {
+		t.Error("desktop Plugins button lost its alert dot when a chip is bad")
+	}
+
+	if r := got.RunsRoute; r == nil || r.Kind != "plugin" || r.Plugin != "inst-github-4" || r.View != "runs" || r.Title != "GitHub" || r.Selected != "runs" || !slices.Equal(r.Tabs, []string{"prs", "runs"}) {
+		t.Errorf("desktop github runs route = %+v", r)
+	}
+	if r := got.PrsRoute; r == nil || r.View != "prs" || r.Selected != "prs" {
+		t.Errorf("desktop github prs route = %+v", r)
+	}
+	if !got.AfterSession.HasChat || got.AfterSession.HasPlugin {
+		t.Errorf("picking a session did not replace plugin stub: %+v", got.AfterSession)
+	}
+	if got.RailList == nil || got.RailList.Kind != "list" || !slices.Equal(got.RailList.Rows, []string{"GitHub", "Servers", "VPN"}) {
+		t.Errorf("desktop rail Plugins over chat = %+v", got.RailList)
+	}
+	if !got.RailClosed.HasChat {
+		t.Error("toggling rail Plugins again did not return to the chat")
+	}
+	if got.Personal.StripCount != 0 || got.Personal.AlertDot || !slices.Contains(got.Personal.HeadActs, "Plugins") || !slices.Contains(got.Personal.RailPanels, "Plugins") {
+		t.Errorf("personal contour without plugins on desktop = %+v", got.Personal)
+	}
+	if slices.Contains(got.Containers.RailPanels, "Plugins") {
+		t.Errorf("Containers section still showed Plugins in right rail: %v", got.Containers.RailPanels)
+	}
+	if got.Cleared.StripCount != 0 || got.Cleared.AlertDot {
+		t.Errorf("clearing desktop chip source left stripCount=%d alertDot=%v", got.Cleared.StripCount, got.Cleared.AlertDot)
+	}
+}
+
+func TestPluginMockDataMatchesSchemas(t *testing.T) {
+	var got struct {
+		Error     string `json:"error"`
+		Manifests []struct {
+			Instance string          `json:"instance"`
+			Data     json.RawMessage `json:"data"`
+		} `json:"manifests"`
+		Chips []struct {
+			Instance string          `json:"instance"`
+			Data     json.RawMessage `json:"data"`
+		} `json:"chips"`
+		Views []struct {
+			Instance string          `json:"instance"`
+			View     string          `json:"view"`
+			Kind     string          `json:"kind"`
+			Data     json.RawMessage `json:"data"`
+		} `json:"views"`
+	}
+	runFixture(t, "plugins_schemas.html", &got)
+	if got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	if len(got.Manifests) == 0 || len(got.Chips) == 0 || len(got.Views) == 0 {
+		t.Fatalf("empty mock payload slices: manifests=%d chips=%d views=%d", len(got.Manifests), len(got.Chips), len(got.Views))
+	}
+	for _, m := range got.Manifests {
+		if _, err := plugin.ParseManifest(m.Data); err != nil {
+			t.Errorf("manifest %s failed schema validation: %v", m.Instance, err)
+		}
+	}
+	for _, c := range got.Chips {
+		if err := plugin.ValidateView(plugin.KindChip, c.Data); err != nil {
+			t.Errorf("chip %s failed schema validation: %v", c.Instance, err)
+		}
+	}
+	for _, v := range got.Views {
+		if err := plugin.ValidateView(v.Kind, v.Data); err != nil {
+			t.Errorf("view %s/%s (%s) failed schema validation: %v", v.Instance, v.View, v.Kind, err)
+		}
+	}
+}
+
+type pluginActionPost struct {
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+	Params struct {
+		Tool    string         `json:"tool"`
+		Args    map[string]any `json:"args"`
+		Confirm string         `json:"confirm"`
+	} `json:"params"`
+}
+
+type pluginReqShot struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+}
+
+type pluginViewsShot struct {
+	Error                string   `json:"error"`
+	InitialView          string   `json:"initialView"`
+	PrRows               []string `json:"prRows"`
+	Tabs                 []string `json:"tabs"`
+	HasModal             bool     `json:"hasModal"`
+	AssignSchemaForm     string   `json:"assignSchemaForm"`
+	RunsView             string   `json:"runsView"`
+	RunRows              []string `json:"runRows"`
+	RerunSchemaForm      string   `json:"rerunSchemaForm"`
+	PhoneOverviewVisible bool     `json:"phoneOverviewVisible"`
+	PrDetail             struct {
+		View     string `json:"view"`
+		Title    string `json:"title"`
+		HasModal bool   `json:"hasModal"`
+		HasBack  bool   `json:"hasBack"`
+		Layout   string `json:"layout"`
+	} `json:"prDetail"`
+	Threads struct {
+		HasSnippet          bool   `json:"hasSnippet"`
+		ReplyCountT1        int    `json:"replyCountT1"`
+		T4InitiallyResolved bool   `json:"t4InitiallyResolved"`
+		T4ExpandedBody      string `json:"t4ExpandedBody"`
+		T4ExpandedReplies   int    `json:"t4ExpandedReplies"`
+	} `json:"threads"`
+	Diff struct {
+		Files          int `json:"files"`
+		HasPlusButtons int `json:"hasPlusButtons"`
+		HasLines       int `json:"hasLines"`
+	} `json:"diff"`
+	ApproveSchemaForm     string `json:"approveSchemaForm"`
+	MergeSchemaForm       string `json:"mergeSchemaForm"`
+	MergeHasDangerConfirm bool   `json:"mergeHasDangerConfirm"`
+	MergeBlockedCount     int    `json:"mergeBlockedCount"`
+	RunDetail             struct {
+		GraphMode            string   `json:"graphMode"`
+		HasCanvas            bool     `json:"hasCanvas"`
+		InitialSelectedJob   string   `json:"initialSelectedJob"`
+		InitialSteps         []string `json:"initialSteps"`
+		HasLogLink           bool     `json:"hasLogLink"`
+		AfterSelectLintSteps []string `json:"afterSelectLintSteps"`
+		ListModeHasGraph     bool     `json:"listModeHasGraph"`
+		ListModeRows         int      `json:"listModeRows"`
+	} `json:"runDetail"`
+	ReturnedToPrList bool `json:"returnedToPrList"`
+	GitLab           struct {
+		Stages        []string `json:"stages"`
+		SelectedSteps []string `json:"selectedSteps"`
+	} `json:"gitlab"`
+	NeedsSecret      string             `json:"needsSecret"`
+	ActionPosts      []pluginActionPost `json:"actionPosts"`
+	ViewRequests     []pluginReqShot    `json:"viewRequests"`
+	InstanceRequests []pluginReqShot    `json:"instanceRequests"`
+}
+
+func checkPluginViewsFlow(t *testing.T, got *pluginViewsShot, wide bool) {
+	t.Helper()
+	if got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	if got.InitialView != "prs" || !slices.Equal(got.Tabs, []string{"prs", "runs"}) || len(got.PrRows) != 5 || got.HasModal {
+		t.Fatalf("initial PR tab = view:%q tabs:%v rows:%v modal:%v", got.InitialView, got.Tabs, got.PrRows, got.HasModal)
+	}
+	if got.AssignSchemaForm != "true" {
+		t.Errorf("assign_reviewer missing required reviewer did not render inputSchema form: %q", got.AssignSchemaForm)
+	}
+	if got.RunsView != "runs" || len(got.RunRows) != 4 {
+		t.Errorf("CI/CD tab switch failed: view=%q rows=%v", got.RunsView, got.RunRows)
+	}
+	if got.RerunSchemaForm != "false" {
+		t.Errorf("rerun_ci with complete required args unexpectedly showed schema form: %q", got.RerunSchemaForm)
+	}
+	wantLayout := "phone-b"
+	if wide {
+		wantLayout = "desktop-split"
+	}
+	if got.PrDetail.View != "pr_detail" || !strings.Contains(got.PrDetail.Title, "OAuth PKCE") || got.PrDetail.HasModal || !got.PrDetail.HasBack || got.PrDetail.Layout != wantLayout {
+		t.Errorf("PR detail = %+v, want layout %q standalone with back button", got.PrDetail, wantLayout)
+	}
+	if !wide && !got.PhoneOverviewVisible {
+		t.Error("phone PR detail did not start on Overview subtab")
+	}
+	if !got.Threads.HasSnippet || got.Threads.ReplyCountT1 != 1 || !got.Threads.T4InitiallyResolved || !strings.Contains(got.Threads.T4ExpandedBody, "ConstantTimeCompare") || got.Threads.T4ExpandedReplies != 1 {
+		t.Errorf("threads state mismatch: %+v", got.Threads)
+	}
+	if got.Diff.Files != 3 || got.Diff.HasLines == 0 || got.Diff.HasPlusButtons != 0 {
+		t.Errorf("read-only diff mismatch: %+v (want 3 files, lines > 0, zero + buttons)", got.Diff)
+	}
+	if got.ApproveSchemaForm != "false" {
+		t.Errorf("review_pr Approve unexpectedly opened schema form: %q", got.ApproveSchemaForm)
+	}
+	if got.MergeSchemaForm != "true" || !got.MergeHasDangerConfirm || got.MergeBlockedCount != 4 {
+		t.Errorf("merge_pr danger+schema gate mismatch: schema=%q dangerInput=%v blockedCount=%d", got.MergeSchemaForm, got.MergeHasDangerConfirm, got.MergeBlockedCount)
+	}
+
+	if len(got.ActionPosts) != 5 {
+		t.Fatalf("expected 5 POST /api/actions calls, got %d: %+v", len(got.ActionPosts), got.ActionPosts)
+	}
+	assign := got.ActionPosts[0]
+	if assign.Kind != "plugin.action" || assign.Target != "inst-github-4" || assign.Params.Tool != "assign_reviewer" || assign.Params.Args["reviewer"] != "maria" {
+		t.Errorf("assign_reviewer payload = %+v", assign)
+	}
+	rerun := got.ActionPosts[1]
+	if rerun.Kind != "plugin.action" || rerun.Target != "inst-github-4" || rerun.Params.Tool != "rerun_ci" || rerun.Params.Args["runId"] != float64(9821) {
+		t.Errorf("rerun_ci payload = %+v", rerun)
+	}
+	approve := got.ActionPosts[2]
+	if approve.Kind != "plugin.action" || approve.Target != "inst-github-4" || approve.Params.Tool != "review_pr" || approve.Params.Args["event"] != "APPROVE" || approve.Params.Args["body"] != "Looks good after clock fix" {
+		t.Errorf("approve payload = %+v", approve)
+	}
+	rc := got.ActionPosts[3]
+	if rc.Kind != "plugin.action" || rc.Target != "inst-github-4" || rc.Params.Tool != "review_pr" || rc.Params.Args["event"] != "REQUEST_CHANGES" || rc.Params.Args["body"] != "Fix flaky clock test" {
+		t.Errorf("request changes payload = %+v", rc)
+	}
+	merge := got.ActionPosts[4]
+	if merge.Kind != "plugin.action" || merge.Target != "inst-github-4" || merge.Params.Tool != "merge_pr" || merge.Params.Args["method"] != "squash" || merge.Params.Confirm != "Merge PR" {
+		t.Errorf("merge payload = %+v", merge)
+	}
+
+	wantGraphMode := "vertical"
+	if wide {
+		wantGraphMode = "horizontal"
+	}
+	if got.RunDetail.GraphMode != wantGraphMode || !got.RunDetail.HasCanvas || got.RunDetail.InitialSelectedJob != "test-auth" || len(got.RunDetail.InitialSteps) != 3 || !got.RunDetail.HasLogLink {
+		t.Errorf("run detail graph = %+v, want mode %q with canvas, test-auth 3 steps, log link", got.RunDetail, wantGraphMode)
+	}
+	if len(got.RunDetail.AfterSelectLintSteps) != 2 || !strings.Contains(got.RunDetail.AfterSelectLintSteps[0], "go vet") {
+		t.Errorf("selecting lint node showed steps %v", got.RunDetail.AfterSelectLintSteps)
+	}
+	if got.RunDetail.ListModeHasGraph || got.RunDetail.ListModeRows != 6 {
+		t.Errorf("pipeline list mode mismatch: hasGraph=%v rows=%d", got.RunDetail.ListModeHasGraph, got.RunDetail.ListModeRows)
+	}
+	if !got.ReturnedToPrList {
+		t.Error("did not return from run -> PR -> PR list via back controls")
+	}
+	if !slices.Equal(got.GitLab.Stages, []string{"build", "test", "deploy"}) || len(got.GitLab.SelectedSteps) != 1 || !strings.Contains(got.GitLab.SelectedSteps[0], "vitest") {
+		t.Errorf("gitlab stages pipeline = %+v", got.GitLab)
+	}
+	if !strings.Contains(got.NeedsSecret, "github_token") {
+		t.Errorf("needs_secret state did not list missing secret github_token: %q", got.NeedsSecret)
+	}
+	if !slices.ContainsFunc(got.InstanceRequests, func(r pluginReqShot) bool { return r.Method == "GET" && strings.Contains(r.Path, "profileId=4") }) {
+		t.Errorf("did not call GET /api/plugins/instances?profileId=4: %+v", got.InstanceRequests)
+	}
+	if !slices.ContainsFunc(got.ViewRequests, func(r pluginReqShot) bool { return r.Method == "GET" && strings.HasSuffix(r.Path, "/views/prs") }) {
+		t.Errorf("did not call GET .../views/prs: %+v", got.ViewRequests)
+	}
+	if !slices.ContainsFunc(got.ViewRequests, func(r pluginReqShot) bool { return r.Method == "POST" && strings.HasSuffix(r.Path, "/views/pr_detail") }) {
+		t.Errorf("did not call POST .../views/pr_detail with args: %+v", got.ViewRequests)
+	}
+}
+
+func TestPluginPageViewsAndActionsPhone(t *testing.T) {
+	var got pluginViewsShot
+	runFixture(t, "plugins_views.html", &got)
+	checkPluginViewsFlow(t, &got, false)
+}
+
+func TestPluginPageViewsAndActionsDesktop(t *testing.T) {
+	var got pluginViewsShot
+	runWideFixture(t, "plugins_views.html", &got)
+	checkPluginViewsFlow(t, &got, true)
+}
+
+type pluginPartBShot struct {
+	Error      string `json:"error"`
+	FaultChips []struct {
+		ID    string `json:"id"`
+		Fault string `json:"fault"`
+		Tone  string `json:"tone"`
+	} `json:"faultChips"`
+	BoardLayout         string `json:"boardLayout"`
+	InitialCols         int    `json:"initialCols"`
+	PhoneSwitchedCol    string `json:"phoneSwitchedCol"`
+	DirectMoveSheetOpen bool   `json:"directMoveSheetOpen"`
+	MoveBlockedCount    int    `json:"moveBlockedCount"`
+	TaskTitle           string `json:"taskTitle"`
+	TileCount           int    `json:"tileCount"`
+	ListRows            []struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	} `json:"listRows"`
+	HasScopeSwitcher        bool               `json:"hasScopeSwitcher"`
+	SecretLeakedInHtml      bool               `json:"secretLeakedInHtml"`
+	SecretLeakedInInput     bool               `json:"secretLeakedInInput"`
+	InstallHasHost          bool               `json:"installHasHost"`
+	InstallHasDanger        bool               `json:"installHasDanger"`
+	UpdateHasDiffHost       bool               `json:"updateHasDiffHost"`
+	UpdateHasStillRunning   bool               `json:"updateHasStillRunning"`
+	NeedsUpdateOpenedReview bool               `json:"needsUpdateOpenedReview"`
+	ActionPosts             []pluginActionPost `json:"actionPosts"`
+	PluginRequests          []struct {
+		Method string         `json:"method"`
+		Path   string         `json:"path"`
+		Body   map[string]any `json:"body"`
+	} `json:"pluginRequests"`
+}
+
+func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
+	t.Helper()
+	if got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	if len(got.FaultChips) != 3 {
+		t.Fatalf("expected 3 fault chips when chip payload is null, got %+v", got.FaultChips)
+	}
+	for _, fc := range got.FaultChips {
+		if fc.Tone != "bad" {
+			t.Errorf("fault chip %+v must render with tone bad", fc)
+		}
+	}
+	wantLayout := "phone"
+	wantCols := 1
+	if wide {
+		wantLayout = "desktop"
+		wantCols = 4
+	}
+	if got.BoardLayout != wantLayout || got.InitialCols != wantCols {
+		t.Errorf("board layout=%q cols=%d, want %q and %d", got.BoardLayout, got.InitialCols, wantLayout, wantCols)
+	}
+	if !wide && got.PhoneSwitchedCol != "in_progress" {
+		t.Errorf("phone board column tab did not switch to in_progress: %q", got.PhoneSwitchedCol)
+	}
+	if got.DirectMoveSheetOpen {
+		t.Error("direct move without missing required fields unexpectedly opened a sheet")
+	}
+	if got.MoveBlockedCount != 0 {
+		t.Errorf("move sheet submitted while required fields were empty: blockedCount=%d", got.MoveBlockedCount)
+	}
+	if !strings.Contains(got.TaskTitle, "Gradebook bulk export") {
+		t.Errorf("clicking board card opened wrong detail title: %q", got.TaskTitle)
+	}
+	if got.TileCount != 4 {
+		t.Errorf("expected 4 server tiles, got %d", got.TileCount)
+	}
+	if len(got.ActionPosts) != 5 {
+		t.Fatalf("expected 5 POST /api/actions calls, got %d: %+v", len(got.ActionPosts), got.ActionPosts)
+	}
+	directMove := got.ActionPosts[0]
+	if directMove.Target != "inst-jira-4" || directMove.Params.Tool != "move_card" ||
+		directMove.Params.Args["cardId"] != "ACME-1248" || directMove.Params.Args["columnId"] != "review" {
+		t.Errorf("direct move payload = %+v", directMove)
+	}
+	sheetMove := got.ActionPosts[1]
+	if sheetMove.Target != "inst-jira-4" || sheetMove.Params.Tool != "move_card" ||
+		sheetMove.Params.Args["cardId"] != "ACME-1234" || sheetMove.Params.Args["columnId"] != "done" ||
+		sheetMove.Params.Args["resolution"] != "Fixed" || sheetMove.Params.Args["comment"] != "Shipped in release 42" {
+		t.Errorf("sheet move payload = %+v", sheetMove)
+	}
+	restart := got.ActionPosts[2]
+	if restart.Target != "inst-servers-4" || restart.Params.Tool != "restart_unit" ||
+		restart.Params.Args["node"] != "worker-01" || restart.Params.Args["unit"] != "acme-worker.service" {
+		t.Errorf("tiles restart_unit payload = %+v", restart)
+	}
+	vpnOff := got.ActionPosts[3]
+	if vpnOff.Target != "inst-network-4" || vpnOff.Params.Tool != "vpn_disconnect" || vpnOff.Params.Args["iface"] != "wg0" {
+		t.Errorf("toggle off payload = %+v", vpnOff)
+	}
+	tpOn := got.ActionPosts[4]
+	if tpOn.Target != "inst-network-4" || tpOn.Params.Tool != "teleport_connect" || tpOn.Params.Args["cluster"] != "prod-k8s" {
+		t.Errorf("toggle on payload = %+v", tpOn)
+	}
+	if len(got.ListRows) < 6 {
+		t.Errorf("contour plugins list missing instances: %+v", got.ListRows)
+	}
+	if got.HasScopeSwitcher {
+		t.Error("settings screen unexpectedly showed a Group/Project scope switcher")
+	}
+	if got.SecretLeakedInHtml || got.SecretLeakedInInput {
+		t.Errorf("secret leaked back to DOM: html=%v input=%v", got.SecretLeakedInHtml, got.SecretLeakedInInput)
+	}
+	if !got.InstallHasHost || !got.InstallHasDanger || !got.UpdateHasDiffHost || !got.UpdateHasStillRunning || !got.NeedsUpdateOpenedReview {
+		t.Errorf("review content missing: installHost=%v installDanger=%v updateHost=%v stillRunning=%v needsUpdateOpened=%v",
+			got.InstallHasHost, got.InstallHasDanger, got.UpdateHasDiffHost, got.UpdateHasStillRunning, got.NeedsUpdateOpenedReview)
+	}
+	wantReq := func(method, path string, check func(map[string]any) bool) bool {
+		return slices.ContainsFunc(got.PluginRequests, func(r struct {
+			Method string         `json:"method"`
+			Path   string         `json:"path"`
+			Body   map[string]any `json:"body"`
+		}) bool {
+			return r.Method == method && r.Path == path && (check == nil || check(r.Body))
+		})
+	}
+	if !wantReq("PATCH", "/api/plugins/instances/inst-jira-4", func(b map[string]any) bool {
+		s, _ := b["settings"].(map[string]any)
+		tp, _ := b["toolPolicy"].(map[string]any)
+		pp, _ := b["pushPrefs"].(map[string]any)
+		return s != nil && s["projectKey"] == "NORTH" &&
+			b["exposeToAgents"] == false &&
+			tp != nil && tp["move_card"] == "allow" &&
+			pp != nil && pp["mentioned"] == true
+	}) {
+		t.Errorf("expected PATCH settings/policy/pushPrefs request not found: %+v", got.PluginRequests)
+	}
+	if !wantReq("PUT", "/api/plugins/instances/inst-jira-4/secrets/api_token", func(b map[string]any) bool {
+		return b != nil && b["value"] == "super-secret-value-xyz-991"
+	}) {
+		t.Errorf("PUT secret request missing: %+v", got.PluginRequests)
+	}
+	if !wantReq("DELETE", "/api/plugins/instances/inst-jira-4/secrets/api_token", nil) {
+		t.Errorf("DELETE secret request missing: %+v", got.PluginRequests)
+	}
+	if !wantReq("POST", "/api/plugins/install", func(b map[string]any) bool {
+		return b != nil && b["path"] == "/srv/plugins/gitlab-plugin"
+	}) {
+		t.Errorf("POST install request missing: %+v", got.PluginRequests)
+	}
+	if !wantReq("POST", "/api/plugins/versions/11/approve", nil) {
+		t.Errorf("POST approve request missing: %+v", got.PluginRequests)
+	}
+	if !wantReq("POST", "/api/plugins/versions/12/reject", nil) {
+		t.Errorf("POST reject request missing: %+v", got.PluginRequests)
+	}
+}
+
+func TestPluginBoardTilesToggleAndLifecyclePhone(t *testing.T) {
+	var got pluginPartBShot
+	runFixture(t, "plugins_partb.html", &got)
+	checkPluginPartBFlow(t, &got, false)
+}
+
+func TestPluginBoardTilesToggleAndLifecycleDesktop(t *testing.T) {
+	var got pluginPartBShot
+	runWideFixture(t, "plugins_partb.html", &got)
+	checkPluginPartBFlow(t, &got, true)
+}
+
+func TestPluginSettingsKeepsEditsAcrossSlowLoad(t *testing.T) {
+	var got struct {
+		Error          string `json:"error"`
+		StateAfterLoad struct {
+			SaveVisible     bool    `json:"saveVisible"`
+			ProjectKey      string  `json:"projectKey"`
+			BoardId         string  `json:"boardId"`
+			IncludeSubtasks string  `json:"includeSubtasks"`
+			ExposeToAgents  string  `json:"exposeToAgents"`
+			MoveCardAllow   string  `json:"moveCardAllow"`
+			CommentTaskOff  string  `json:"commentTaskOff"`
+			AssignedPush    string  `json:"assignedPush"`
+			MentionedPush   string  `json:"mentionedPush"`
+			SecretTyped     *string `json:"secretTyped"`
+		} `json:"stateAfterLoad"`
+		PatchCount int            `json:"patchCount"`
+		PatchBody  map[string]any `json:"patchBody"`
+	}
+	runFixture(t, "plugins_settings_race.html", &got)
+	if got.Error != "" {
+		t.Fatal(got.Error)
+	}
+	s := got.StateAfterLoad
+	if !s.SaveVisible {
+		t.Error("save bar disappeared after delayed GET resolved")
+	}
+	if s.ProjectKey != "NORTH" || s.ExposeToAgents != "false" || s.MoveCardAllow != "true" || s.MentionedPush != "true" {
+		t.Errorf("user edits before delayed GET were lost: %+v", s)
+	}
+	if s.SecretTyped == nil || *s.SecretTyped != "typed-before-load" {
+		t.Errorf("the secret editor the person was typing into closed when the instance came in: %v", s.SecretTyped)
+	}
+	if s.BoardId != "77" || s.IncludeSubtasks != "true" || s.CommentTaskOff != "true" || s.AssignedPush != "false" {
+		t.Errorf("untouched fields did not adopt fresh host values: %+v", s)
+	}
+	if got.PatchCount != 1 || got.PatchBody == nil {
+		t.Fatalf("expected 1 PATCH after slow load, got count=%d body=%+v", got.PatchCount, got.PatchBody)
+	}
+	settings, _ := got.PatchBody["settings"].(map[string]any)
+	policy, _ := got.PatchBody["toolPolicy"].(map[string]any)
+	push, _ := got.PatchBody["pushPrefs"].(map[string]any)
+	if settings == nil || settings["projectKey"] != "NORTH" || settings["boardId"] != float64(77) || settings["includeSubtasks"] != true {
+		t.Errorf("PATCH settings mismatch: %+v", settings)
+	}
+	if got.PatchBody["exposeToAgents"] != false {
+		t.Errorf("PATCH exposeToAgents = %v, want false", got.PatchBody["exposeToAgents"])
+	}
+	if policy == nil || policy["move_card"] != "allow" || policy["comment_task"] != "off" {
+		t.Errorf("PATCH toolPolicy mismatch: %+v", policy)
+	}
+	if push == nil || push["mentioned"] != true || push["assigned"] != false {
+		t.Errorf("PATCH pushPrefs mismatch: %+v", push)
+	}
+}
+
+func TestPluginSandboxIsolationAndBridge(t *testing.T) {
+	const pageCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'"
+	pageHTML := `<!doctype html><meta charset="utf-8"><body><script>
+const send = (id, method, params) => parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+let cookieDenied = false, parentCookieDenied = false;
+try { document.cookie; } catch (e) { cookieDenied = e.name === "SecurityError"; }
+try { parent.document.cookie; } catch (e) { parentCookieDenied = e.name === "SecurityError"; }
+parent.postMessage({
+  kind: "sandbox-probe",
+  phase: "isolation",
+  origin: window.origin,
+  cookieDenied,
+  parentCookieDenied,
+}, "*");
+addEventListener("securitypolicyviolation", (ev) => {
+  parent.postMessage({ kind: "sandbox-probe", phase: "csp", directive: ev.effectiveDirective }, "*");
+});
+fetch("/api/host").then(() => {
+  parent.postMessage({ kind: "sandbox-probe", phase: "fetch", denied: false }, "*");
+}).catch(() => {
+  parent.postMessage({ kind: "sandbox-probe", phase: "fetch", denied: true }, "*");
+});
+addEventListener("message", (ev) => {
+  const msg = ev.data;
+  if (!msg || msg.jsonrpc !== "2.0" || msg.id === undefined) return;
+  parent.postMessage({ kind: "sandbox-rpc", id: msg.id, result: msg.result || null, error: msg.error || null }, "*");
+});
+send(1, "ui/initialize", {});
+send(2, "tools/call", { name: "jira__move_card", arguments: { cardId: "ACME-1", columnId: "done" } });
+send(3, "tools/call", { name: "secret_dump", arguments: {} });
+send(4, "tools/call", { name: "view_summary", arguments: {} });
+send(5, "tools/call", { name: "rerun_job", arguments: { jobId: "test-auth" } });
+</script></body>`
+
+	for _, sc := range []struct{ name, size, pointer string }{
+		{"phone", phoneScreen, phonePointer},
+		{"desktop", deskScreen, deskPointer},
+	} {
+		t.Run(sc.name, func(t *testing.T) {
+			var hostHits atomic.Int32
+			var mu sync.Mutex
+			var actions []pluginActionPost
+			serve := map[string]http.Handler{
+				"/api/host": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					hostHits.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"hostName":"helios"}`))
+				}),
+				"/api/plugins/instances/inst-insights-4/pages/insights": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
+					w.Header().Set("Content-Security-Policy", pageCSP)
+					w.Header().Set("X-Content-Type-Options", "nosniff")
+					w.Header().Set("Referrer-Policy", "no-referrer")
+					w.Header().Set("Cache-Control", "no-store")
+					_, _ = w.Write([]byte(pageHTML))
+				}),
+				"/api/plugins/instances/inst-insights-4/views/summary": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"viewId":"summary","kind":"tiles","data":{"title":"Build summary","tiles":[{"id":"pass","label":"Pass rate","value":"94%","tone":"ok"}]},"actionSchemas":{},"status":{"state":"ok","missingSecrets":[]},"fetchedAt":"2026-12-19T11:00:00Z"}`))
+				}),
+				"/api/actions": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					var post pluginActionPost
+					_ = json.Unmarshal(body, &post)
+					mu.Lock()
+					actions = append(actions, post)
+					mu.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"ok":true,"result":{"content":[{"type":"text","text":"rerun queued"}]},"status":{"state":"ok","missingSecrets":[]}}`))
+				}),
+			}
+			var got struct {
+				Error           string `json:"error"`
+				SandboxAttr     string `json:"sandboxAttr"`
+				ReferrerAttr    string `json:"referrerAttr"`
+				ParentHasCookie bool   `json:"parentHasCookie"`
+				Probe           struct {
+					Origin             string `json:"origin"`
+					CookieDenied       bool   `json:"cookieDenied"`
+					ParentCookieDenied bool   `json:"parentCookieDenied"`
+				} `json:"probe"`
+				FetchProbe struct {
+					Denied bool `json:"denied"`
+				} `json:"fetchProbe"`
+				CspProbe *struct {
+					Directive string `json:"directive"`
+				} `json:"cspProbe"`
+				InitReply struct {
+					Result map[string]any `json:"result"`
+				} `json:"initReply"`
+				ForeignReply struct {
+					Error struct {
+						Code int `json:"code"`
+					} `json:"error"`
+				} `json:"foreignReply"`
+				UndeclaredReply struct {
+					Error struct {
+						Code int `json:"code"`
+					} `json:"error"`
+				} `json:"undeclaredReply"`
+				ViewReply struct {
+					Result struct {
+						StructuredContent struct {
+							Title string `json:"title"`
+						} `json:"structuredContent"`
+					} `json:"result"`
+				} `json:"viewReply"`
+				ActionReply struct {
+					Result struct {
+						Content []struct {
+							Text string `json:"text"`
+						} `json:"content"`
+					} `json:"result"`
+				} `json:"actionReply"`
+			}
+			runFixtureServing(t, "plugins_sandbox.html", sc.size, sc.pointer, serve, &got)
+			if got.Error != "" {
+				t.Fatal(got.Error)
+			}
+			if got.SandboxAttr != "allow-scripts allow-forms" || strings.Contains(got.SandboxAttr, "allow-same-origin") {
+				t.Errorf("unsafe sandbox attribute: %q", got.SandboxAttr)
+			}
+			if got.ReferrerAttr != "no-referrer" {
+				t.Errorf("expected referrerpolicy=no-referrer, got %q", got.ReferrerAttr)
+			}
+			if !got.ParentHasCookie || got.Probe.Origin != "null" || !got.Probe.CookieDenied || !got.Probe.ParentCookieDenied {
+				t.Errorf("iframe isolation broken: parentCookie=%v probe=%+v", got.ParentHasCookie, got.Probe)
+			}
+			if !got.FetchProbe.Denied || hostHits.Load() != 0 {
+				t.Errorf("iframe fetch reached panel API: denied=%v hostHits=%d", got.FetchProbe.Denied, hostHits.Load())
+			}
+			if got.CspProbe == nil || got.CspProbe.Directive != "connect-src" {
+				t.Errorf("expected connect-src CSP violation, got %+v", got.CspProbe)
+			}
+			if got.InitReply.Result["protocolVersion"] != "2025-11-21" {
+				t.Errorf("ui/initialize reply mismatch: %+v", got.InitReply)
+			}
+			if got.ForeignReply.Error.Code != -32602 || got.UndeclaredReply.Error.Code != -32602 {
+				t.Errorf("bridge did not reject foreign/undeclared tools: foreign=%+v undeclared=%+v", got.ForeignReply, got.UndeclaredReply)
+			}
+			if got.ViewReply.Result.StructuredContent.Title != "Build summary" {
+				t.Errorf("declared view tool reply mismatch: %+v", got.ViewReply)
+			}
+			if len(got.ActionReply.Result.Content) == 0 || got.ActionReply.Result.Content[0].Text != "rerun queued" {
+				t.Errorf("declared action tool reply mismatch: %+v", got.ActionReply)
+			}
+			mu.Lock()
+			gotActions := slices.Clone(actions)
+			mu.Unlock()
+			if len(gotActions) != 1 || gotActions[0].Kind != "plugin.action" || gotActions[0].Target != "inst-insights-4" ||
+				gotActions[0].Params.Tool != "rerun_job" || gotActions[0].Params.Args["jobId"] != "test-auth" {
+				t.Errorf("sandbox action posts = %+v, want exactly 1 rerun_job post", gotActions)
+			}
+		})
+	}
+}

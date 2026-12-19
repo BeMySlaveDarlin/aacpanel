@@ -289,6 +289,18 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		return Response{ID: req.ID, OK: true, Secrets: secrets}
 	}
 
+	if req.Ask == AskPlugin {
+		asker, ok := s.exec.(PluginAsker)
+		if !ok {
+			return Failed(req.ID, errors.New("this executor does not host plugins"), 0)
+		}
+		out, err := asker.PluginOp(ctx, *req.PluginOp)
+		if err != nil {
+			return Failed(req.ID, err, 0)
+		}
+		return Response{ID: req.ID, OK: true, PluginOp: out}
+	}
+
 	if req.Ask == AskCodexModels {
 		asker, ok := s.exec.(CodexModelsAsker)
 		if !ok {
@@ -529,6 +541,7 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 	var detail, session string
 	var ownership *OwnerTransfer
 	var guard *AccountHome
+	var pluginRes *PluginActionResult
 	var err error
 	if req.Project != nil {
 		guard, err = s.startHome(req.Project)
@@ -538,7 +551,7 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		guard, err = s.startHome(&Project{Account: req.Account})
 	}
 	if err == nil {
-		detail, session, ownership, err = s.run(runCtx, req)
+		detail, session, ownership, pluginRes, err = s.run(runCtx, req)
 	}
 	cancel()
 	took := time.Since(started)
@@ -572,6 +585,7 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		cur.resp.Session = session
 	}
 	cur.resp.Ownership = ownership
+	cur.resp.PluginAction = pluginRes
 	if guard != nil {
 		// The guard ran before the start, whatever came of the start.
 		cur.resp.Account = guard
@@ -593,8 +607,10 @@ func (s *Server) startHome(p *Project) (*AccountHome, error) {
 }
 
 // run hands the request to the executor by what it is.
-func (s *Server) run(ctx context.Context, req Request) (detail, session string, ownership *OwnerTransfer, err error) {
-	if converter, ok := s.exec.(Converter); ok && req.Kind == SessionConvert {
+func (s *Server) run(ctx context.Context, req Request) (detail, session string, ownership *OwnerTransfer, pluginRes *PluginActionResult, err error) {
+	if runner, ok := s.exec.(PluginRunner); ok && req.Kind == PluginAction {
+		detail, pluginRes, err = runner.RunPluginAction(ctx, req)
+	} else if converter, ok := s.exec.(Converter); ok && req.Kind == SessionConvert {
 		detail, session, ownership, err = converter.Convert(ctx, req)
 	} else if mover, ok := s.exec.(Mover); ok && req.Kind == SessionMove {
 		detail, session, ownership, err = mover.Move(ctx, req)
@@ -611,7 +627,7 @@ func (s *Server) run(ctx context.Context, req Request) (detail, session string, 
 	} else {
 		detail, err = s.exec.Execute(ctx, req)
 	}
-	return detail, session, ownership, err
+	return detail, session, ownership, pluginRes, err
 }
 
 // readIdle is how long the executor waits for the next bytes of a request.

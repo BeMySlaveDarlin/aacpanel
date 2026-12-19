@@ -1,0 +1,860 @@
+// Single frontend boundary for plugins, instances, chips, views, pages, and actions.
+// Lifecycle, settings, secrets, and view reads speak /api/plugins/*; mutating
+// plugin tool calls always go through the shared confirmation gate as "plugin.action".
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+
+import { useAction } from "../actions/gate.js";
+import { knows, whyNot } from "../exec.js";
+import { clearPluginMeta, pluginActionMeta, rememberPluginInstance } from "./pluginmeta.js";
+
+const API_PLUGINS = "/api/plugins";
+const API_INSTANCES = "/api/plugins/instances";
+const TONES = new Set(["ok", "warn", "bad", "idle"]);
+const TONE_RANK = { idle: 0, ok: 1, warn: 2, bad: 3 };
+const MAX_SEGMENTS = 3;
+const FAULT_STATES = new Set(["error", "needs_secret", "needs_update"]);
+
+let chipSourceOverride = null;
+let revision = 0;
+const listeners = new Set();
+
+const contourCache = new Map();
+const contourInFlight = new Map();
+const instanceCache = new Map();
+const instanceInFlight = new Map();
+
+function bump() {
+    revision += 1;
+    for (const listener of listeners) listener(revision);
+}
+
+function usePluginRevision() {
+    const [rev, setRev] = useState(revision);
+    useEffect(() => {
+        const listener = (next) => setRev(next);
+        listeners.add(listener);
+        setRev(revision);
+        return () => listeners.delete(listener);
+    }, []);
+    return rev;
+}
+
+function normalizeTone(value) {
+    return typeof value === "string" && TONES.has(value) ? value : "idle";
+}
+
+function worstTone(segments) {
+    let best = "idle";
+    for (const seg of segments) {
+        if (TONE_RANK[seg.tone] > TONE_RANK[best]) best = seg.tone;
+    }
+    return best;
+}
+
+function normalizeSegment(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const value = raw.value === null || raw.value === undefined ? "" : String(raw.value);
+    return {
+        icon: typeof raw.icon === "string" ? raw.icon : "",
+        value,
+        tone: normalizeTone(raw.tone),
+        view: typeof raw.view === "string" ? raw.view : "",
+        label: typeof raw.label === "string" ? raw.label : "",
+    };
+}
+
+function normalizeChip(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const id = typeof raw.id === "string" ? raw.id : "";
+    if (!id) return null;
+    const segments = Array.isArray(raw.segments)
+        ? raw.segments.slice(0, MAX_SEGMENTS).map(normalizeSegment).filter(Boolean)
+        : [];
+    if (segments.length === 0) return null;
+    const tone = typeof raw.tone === "string" && TONES.has(raw.tone)
+        ? raw.tone
+        : worstTone(segments);
+    return {
+        id,
+        pluginId: typeof raw.pluginId === "string" ? raw.pluginId : id,
+        name: typeof raw.name === "string" && raw.name ? raw.name : id,
+        icon: typeof raw.icon === "string" ? raw.icon : "",
+        iconUrl: typeof raw.iconUrl === "string" ? raw.iconUrl : "",
+        tone,
+        label: typeof raw.label === "string" ? raw.label : "",
+        status: raw.status || null,
+        instance: raw.instance || null,
+        segments,
+    };
+}
+
+function firstViewId(inst) {
+    if (!inst || !Array.isArray(inst.views)) return "";
+    const tab = inst.views.find((v) => v && v.tab);
+    return (tab && tab.id) || (inst.views[0] && inst.views[0].id) || "";
+}
+
+function instanceToChip(inst) {
+    if (!inst || !inst.id) return null;
+    const name = inst.pluginName || inst.pluginId || inst.id;
+    const icon = inst.pluginId || "";
+    const state = inst.status && typeof inst.status.state === "string" ? inst.status.state : "";
+    const isFault = FAULT_STATES.has(state);
+    const hasSegments = inst.chip && Array.isArray(inst.chip.segments) && inst.chip.segments.length > 0;
+    if (!hasSegments) {
+        if (!isFault) return null;
+        const detail = (inst.status && inst.status.message) || state;
+        const segIcon = state === "needs_secret" ? "key" : "";
+        const segValue = state === "needs_update" ? "↑" : "!";
+        return normalizeChip({
+            id: inst.id,
+            pluginId: inst.pluginId || inst.id,
+            name,
+            icon,
+            iconUrl: inst.iconUrl || "",
+            tone: "bad",
+            label: `${name}: ${detail}`,
+            status: inst.status || null,
+            instance: inst,
+            segments: [{
+                icon: segIcon,
+                value: segValue,
+                tone: "bad",
+                view: firstViewId(inst),
+                label: `${name}: ${detail}`,
+            }],
+        });
+    }
+    const label = isFault && inst.status && inst.status.message
+        ? `${name}: ${inst.status.message}`
+        : name;
+    return normalizeChip({
+        id: inst.id,
+        pluginId: inst.pluginId || inst.id,
+        name,
+        icon,
+        iconUrl: inst.iconUrl || "",
+        tone: isFault ? "bad" : inst.chip.tone,
+        label,
+        status: inst.status || null,
+        instance: inst,
+        segments: inst.chip.segments.map((seg) => ({
+            ...seg,
+            label: seg.label || [name, seg.view, seg.value].filter(Boolean).join(" "),
+        })),
+    });
+}
+
+function replaceCachedInstance(next) {
+    if (!next || !next.id) return;
+    storeInstance(next);
+    let updatedContour = false;
+    for (const [pid, list] of contourCache.entries()) {
+        const idx = list.findIndex((it) => it.id === next.id);
+        if (idx >= 0) {
+            const copy = list.slice();
+            copy[idx] = next;
+            contourCache.set(pid, copy);
+            updatedContour = true;
+        }
+    }
+    if (!updatedContour && next.profileId > 0 && contourCache.has(next.profileId)) {
+        contourCache.set(next.profileId, [...contourCache.get(next.profileId), next]);
+    }
+    bump();
+}
+
+function removeCachedInstance(instanceId) {
+    if (!instanceId) return;
+    instanceCache.delete(instanceId);
+    for (const [pid, list] of contourCache.entries()) {
+        const filtered = list.filter((it) => it.id !== instanceId);
+        if (filtered.length !== list.length) contourCache.set(pid, filtered);
+    }
+    bump();
+}
+
+function patchCachedSecret(instanceId, secret, status) {
+    if (!instanceId) return;
+    const cur = instanceCache.get(instanceId);
+    if (!cur) return;
+    const secrets = Array.isArray(cur.secrets)
+        ? cur.secrets.map((it) => (secret && it.id === secret.id ? { ...it, ...secret } : it))
+        : [];
+    replaceCachedInstance({
+        ...cur,
+        secrets,
+        ...(status ? { status } : {}),
+    });
+}
+
+function storeInstance(inst) {
+    if (!inst || !inst.id) return;
+    instanceCache.set(inst.id, inst);
+    rememberPluginInstance(inst);
+}
+
+function updateCachedStatus(instanceId, status) {
+    if (!instanceId || !status) return;
+    const cur = instanceCache.get(instanceId);
+    if (!cur) return;
+    const next = { ...cur, status };
+    instanceCache.set(instanceId, next);
+    for (const [pid, list] of contourCache.entries()) {
+        const idx = list.findIndex((it) => it.id === instanceId);
+        if (idx >= 0) {
+            const copy = list.slice();
+            copy[idx] = next;
+            contourCache.set(pid, copy);
+        }
+    }
+    bump();
+}
+
+function updateCachedChip(instanceId, chip, status) {
+    if (!instanceId) return;
+    const cur = instanceCache.get(instanceId);
+    if (!cur) return;
+    const next = { ...cur, ...(chip !== undefined ? { chip } : {}), ...(status ? { status } : {}) };
+    instanceCache.set(instanceId, next);
+    for (const [pid, list] of contourCache.entries()) {
+        const idx = list.findIndex((it) => it.id === instanceId);
+        if (idx >= 0) {
+            const copy = list.slice();
+            copy[idx] = next;
+            contourCache.set(pid, copy);
+        }
+    }
+    bump();
+}
+
+export function resetPluginCache() {
+    contourCache.clear();
+    contourInFlight.clear();
+    instanceCache.clear();
+    instanceInFlight.clear();
+    clearPluginMeta();
+    bump();
+}
+
+export function setChipSource(fn) {
+    chipSourceOverride = typeof fn === "function" ? fn : null;
+    bump();
+}
+
+export async function loadContourInstances(contour, force = false) {
+    const profileId = Number(contour) || 0;
+    if (profileId <= 0) return [];
+    if (!force && contourCache.has(profileId)) return contourCache.get(profileId);
+    if (!force && contourInFlight.has(profileId)) return contourInFlight.get(profileId);
+
+    const req = (async () => {
+        try {
+            const res = await fetch(`${API_INSTANCES}?profileId=${encodeURIComponent(String(profileId))}`, {
+                credentials: "same-origin",
+            });
+            if (!res.ok) {
+                contourCache.set(profileId, []);
+                bump();
+                return [];
+            }
+            const body = await res.json();
+            const list = body && Array.isArray(body.instances) ? body.instances : [];
+            for (const inst of list) storeInstance(inst);
+            contourCache.set(profileId, list);
+            bump();
+            return list;
+        } catch {
+            contourCache.set(profileId, []);
+            bump();
+            return [];
+        } finally {
+            contourInFlight.delete(profileId);
+        }
+    })();
+
+    contourInFlight.set(profileId, req);
+    return req;
+}
+
+export function useContourInstances(contour) {
+    usePluginRevision();
+    const profileId = Number(contour) || 0;
+    useEffect(() => {
+        if (profileId <= 0 || chipSourceOverride) return;
+        if (!contourCache.has(profileId)) loadContourInstances(profileId);
+    }, [profileId]);
+    if (profileId <= 0 || chipSourceOverride) return [];
+    return contourCache.get(profileId) || [];
+}
+
+export function contourChips(contour, name = "") {
+    if (chipSourceOverride) {
+        const raw = chipSourceOverride(contour, name);
+        if (!Array.isArray(raw) || raw.length === 0) return [];
+        return raw.map(normalizeChip).filter(Boolean);
+    }
+    const profileId = Number(contour) || 0;
+    if (profileId <= 0) return [];
+    const list = contourCache.get(profileId);
+    if (!Array.isArray(list) || list.length === 0) return [];
+    return list.map(instanceToChip).filter(Boolean);
+}
+
+export function useContourChips(contour, name = "") {
+    usePluginRevision();
+    const profileId = Number(contour) || 0;
+    useEffect(() => {
+        if (profileId <= 0 || chipSourceOverride) return;
+        if (!contourCache.has(profileId)) loadContourInstances(profileId);
+    }, [profileId]);
+    return contourChips(contour, name);
+}
+
+export async function loadPluginInstance(instanceId) {
+    if (!instanceId) return null;
+    if (instanceInFlight.has(instanceId)) return instanceInFlight.get(instanceId);
+    const req = (async () => {
+        try {
+            const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}`, {
+                credentials: "same-origin",
+            });
+            if (!res.ok) return null;
+            const body = await res.json();
+            const inst = body && body.instance ? body.instance : null;
+            if (inst) {
+                storeInstance(inst);
+                bump();
+            }
+            return inst;
+        } catch {
+            return null;
+        } finally {
+            instanceInFlight.delete(instanceId);
+        }
+    })();
+    instanceInFlight.set(instanceId, req);
+    return req;
+}
+
+export function usePluginInstance(plugin) {
+    usePluginRevision();
+    const inline = plugin && plugin.instance ? plugin.instance : null;
+    const id = (inline && inline.id) || (plugin && typeof plugin.id === "string" ? plugin.id : "");
+    useEffect(() => {
+        if (inline) {
+            if (!instanceCache.has(inline.id)) storeInstance(inline);
+            return;
+        }
+        if (id && !instanceCache.has(id)) loadPluginInstance(id);
+    }, [id, inline]);
+    if (inline) return instanceCache.get(inline.id) || inline;
+    return id ? (instanceCache.get(id) || null) : null;
+}
+
+export async function fetchPluginChip(instanceId, { refresh = false } = {}) {
+    if (!instanceId) return null;
+    const url = `${API_INSTANCES}/${encodeURIComponent(instanceId)}/chip`;
+    const res = await fetch(url, refresh ? { method: "POST", credentials: "same-origin" } : { credentials: "same-origin" });
+    if (!res.ok) return null;
+    const body = await res.json();
+    if (body) updateCachedChip(instanceId, body.chip, body.status);
+    return body;
+}
+
+export { pluginActionMeta };
+
+async function parseErrorPayload(res) {
+    try {
+        const body = await res.json();
+        return {
+            error: (body && body.error) || `The host answered ${res.status}`,
+            errorCode: (body && body.code) || "",
+            errorFields: body && Array.isArray(body.fields) ? body.fields : [],
+            missingSecrets: body && Array.isArray(body.missingSecrets) ? body.missingSecrets : [],
+            instanceStatus: (body && body.status) || null,
+        };
+    } catch {
+        return {
+            error: `The host answered ${res.status}`,
+            errorCode: "",
+            errorFields: [],
+            missingSecrets: [],
+            instanceStatus: null,
+        };
+    }
+}
+
+export function pluginPageUrl(instanceId, pageId) {
+    if (!instanceId || !pageId) return "";
+    return `${API_INSTANCES}/${encodeURIComponent(instanceId)}/pages/${encodeURIComponent(pageId)}`;
+}
+
+export async function listPlugins() {
+    try {
+        const res = await fetch(API_PLUGINS, { credentials: "same-origin" });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, plugins: [], error: err.error, errorCode: err.errorCode };
+        }
+        const body = await res.json();
+        return { ok: true, plugins: body && Array.isArray(body.plugins) ? body.plugins : [], error: "" };
+    } catch {
+        return { ok: false, plugins: [], error: "The network is unavailable", errorCode: "unavailable" };
+    }
+}
+
+export async function installPlugin({ path = "", pluginId = "" } = {}) {
+    const payload = {};
+    if (path && String(path).trim()) payload.path = String(path).trim();
+    if (pluginId && String(pluginId).trim()) payload.pluginId = String(pluginId).trim();
+    try {
+        const res = await fetch(`${API_PLUGINS}/install`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, version: null, review: null, ...err };
+        }
+        const body = await res.json();
+        return { ok: true, version: body.version || null, review: body.review || null, error: "", errorCode: "", errorFields: [] };
+    } catch {
+        return { ok: false, version: null, review: null, error: "The network is unavailable", errorCode: "unavailable", errorFields: [] };
+    }
+}
+
+export async function loadPluginVersion(versionId) {
+    if (!versionId) return { ok: false, version: null, review: null, error: "Plugin version is missing.", errorCode: "bad_request" };
+    try {
+        const res = await fetch(`${API_PLUGINS}/versions/${encodeURIComponent(String(versionId))}`, {
+            credentials: "same-origin",
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, version: null, review: null, ...err };
+        }
+        const body = await res.json();
+        return { ok: true, version: body.version || null, review: body.review || null, error: "", errorCode: "" };
+    } catch {
+        return { ok: false, version: null, review: null, error: "The network is unavailable", errorCode: "unavailable" };
+    }
+}
+
+export async function approvePluginVersion(versionId) {
+    if (!versionId) return { ok: false, version: null, updatedInstances: [], error: "Plugin version is missing.", errorCode: "bad_request" };
+    try {
+        const res = await fetch(`${API_PLUGINS}/versions/${encodeURIComponent(String(versionId))}/approve`, {
+            method: "POST",
+            credentials: "same-origin",
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, version: null, updatedInstances: [], ...err };
+        }
+        const body = await res.json();
+        resetPluginCache();
+        return {
+            ok: true,
+            version: body.version || null,
+            updatedInstances: body && Array.isArray(body.updatedInstances) ? body.updatedInstances : [],
+            error: "",
+            errorCode: "",
+        };
+    } catch {
+        return { ok: false, version: null, updatedInstances: [], error: "The network is unavailable", errorCode: "unavailable" };
+    }
+}
+
+export async function rejectPluginVersion(versionId) {
+    if (!versionId) return { ok: false, version: null, error: "Plugin version is missing.", errorCode: "bad_request" };
+    try {
+        const res = await fetch(`${API_PLUGINS}/versions/${encodeURIComponent(String(versionId))}/reject`, {
+            method: "POST",
+            credentials: "same-origin",
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, version: null, ...err };
+        }
+        const body = await res.json();
+        resetPluginCache();
+        return { ok: true, version: body.version || null, error: "", errorCode: "" };
+    } catch {
+        return { ok: false, version: null, error: "The network is unavailable", errorCode: "unavailable" };
+    }
+}
+
+export async function deletePlugin(pluginId) {
+    if (!pluginId) return { ok: false, error: "Plugin ID is missing." };
+    try {
+        const res = await fetch(`${API_PLUGINS}/${encodeURIComponent(pluginId)}`, {
+            method: "DELETE",
+            credentials: "same-origin",
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, error: err.error, errorCode: err.errorCode };
+        }
+        resetPluginCache();
+        return { ok: true, error: "" };
+    } catch {
+        return { ok: false, error: "The network is unavailable", errorCode: "unavailable" };
+    }
+}
+
+export async function createPluginInstance({ pluginId, profileId, settings = {}, exposeToAgents } = {}) {
+    const payload = { pluginId, profileId: Number(profileId) || 0, settings: settings || {} };
+    if (typeof exposeToAgents === "boolean") payload.exposeToAgents = exposeToAgents;
+    try {
+        const res = await fetch(API_INSTANCES, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, instance: null, ...err };
+        }
+        const body = await res.json();
+        const inst = body && body.instance ? body.instance : null;
+        if (inst) replaceCachedInstance(inst);
+        return { ok: true, instance: inst, error: "", errorFields: [] };
+    } catch {
+        return { ok: false, instance: null, error: "The network is unavailable", errorCode: "unavailable", errorFields: [] };
+    }
+}
+
+export async function updatePluginInstance(instanceId, patch = {}) {
+    if (!instanceId) return { ok: false, instance: null, error: "Plugin instance is missing.", errorFields: [] };
+    const payload = {};
+    if (Object.hasOwn(patch, "settings") && patch.settings !== undefined) payload.settings = patch.settings;
+    if (Object.hasOwn(patch, "exposeToAgents") && patch.exposeToAgents !== undefined) payload.exposeToAgents = Boolean(patch.exposeToAgents);
+    if (Object.hasOwn(patch, "toolPolicy") && patch.toolPolicy !== undefined) payload.toolPolicy = patch.toolPolicy;
+    if (Object.hasOwn(patch, "pushPrefs") && patch.pushPrefs !== undefined) payload.pushPrefs = patch.pushPrefs;
+    try {
+        const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}`, {
+            method: "PATCH",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, instance: null, ...err };
+        }
+        const body = await res.json();
+        const inst = body && body.instance ? body.instance : null;
+        if (inst) replaceCachedInstance(inst);
+        return { ok: true, instance: inst, error: "", errorFields: [] };
+    } catch {
+        return { ok: false, instance: null, error: "The network is unavailable", errorCode: "unavailable", errorFields: [] };
+    }
+}
+
+export async function deletePluginInstance(instanceId) {
+    if (!instanceId) return { ok: false, error: "Plugin instance is missing." };
+    try {
+        const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}`, {
+            method: "DELETE",
+            credentials: "same-origin",
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, error: err.error, errorCode: err.errorCode };
+        }
+        removeCachedInstance(instanceId);
+        return { ok: true, error: "" };
+    } catch {
+        return { ok: false, error: "The network is unavailable", errorCode: "unavailable" };
+    }
+}
+
+export async function putPluginSecret(instanceId, secretId, value) {
+    if (!instanceId || !secretId) return { ok: false, secret: null, status: null, error: "Instance or secret is missing." };
+    try {
+        const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}/secrets/${encodeURIComponent(secretId)}`, {
+            method: "PUT",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ value }),
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, secret: null, status: err.instanceStatus, error: err.error, errorCode: err.errorCode };
+        }
+        const body = await res.json();
+        patchCachedSecret(instanceId, body && body.secret, body && body.status);
+        return { ok: true, secret: body.secret || null, status: body.status || null, error: "" };
+    } catch {
+        return { ok: false, secret: null, status: null, error: "The network is unavailable", errorCode: "unavailable" };
+    }
+}
+
+export async function deletePluginSecret(instanceId, secretId) {
+    if (!instanceId || !secretId) return { ok: false, secret: null, status: null, error: "Instance or secret is missing." };
+    try {
+        const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}/secrets/${encodeURIComponent(secretId)}`, {
+            method: "DELETE",
+            credentials: "same-origin",
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            return { ok: false, secret: null, status: err.instanceStatus, error: err.error, errorCode: err.errorCode };
+        }
+        const body = await res.json();
+        patchCachedSecret(instanceId, body && body.secret, body && body.status);
+        return { ok: true, secret: body.secret || null, status: body.status || null, error: "" };
+    } catch {
+        return { ok: false, secret: null, status: null, error: "The network is unavailable", errorCode: "unavailable" };
+    }
+}
+
+export async function loadPluginTools(instanceId) {
+    if (!instanceId) return { ok: false, tools: [], status: null, error: "Plugin instance is missing.", errorCode: "bad_request" };
+    try {
+        const res = await fetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}/tools`, {
+            credentials: "same-origin",
+        });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            if (err.instanceStatus) updateCachedStatus(instanceId, err.instanceStatus);
+            return { ok: false, tools: [], status: err.instanceStatus, error: err.error, errorCode: err.errorCode };
+        }
+        const body = await res.json();
+        if (body && body.status) updateCachedStatus(instanceId, body.status);
+        return {
+            ok: true,
+            tools: body && Array.isArray(body.tools) ? body.tools : [],
+            status: (body && body.status) || null,
+            error: "",
+            errorCode: "",
+        };
+    } catch {
+        return { ok: false, tools: [], status: null, error: "The network is unavailable", errorCode: "unavailable" };
+    }
+}
+
+export async function fetchPluginView(instanceId, viewId, args = {}) {
+    if (!instanceId || !viewId) {
+        return {
+            ok: false,
+            kind: "",
+            viewId: viewId || "",
+            data: null,
+            actionSchemas: {},
+            instanceStatus: null,
+            fetchedAt: "",
+            error: "Plugin instance or view is missing.",
+            errorCode: "bad_request",
+            errorFields: [],
+            missingSecrets: [],
+        };
+    }
+    const parsedArgs = args && typeof args === "object" ? args : {};
+    const hasArgs = Object.keys(parsedArgs).length > 0;
+    const url = `${API_INSTANCES}/${encodeURIComponent(instanceId)}/views/${encodeURIComponent(viewId)}`;
+    try {
+        const res = hasArgs
+            ? await fetch(url, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ args: parsedArgs }),
+            })
+            : await fetch(url, { credentials: "same-origin" });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            if (err.instanceStatus) updateCachedStatus(instanceId, err.instanceStatus);
+            return {
+                ok: false,
+                kind: "",
+                viewId,
+                data: null,
+                actionSchemas: {},
+                instanceStatus: err.instanceStatus,
+                fetchedAt: "",
+                error: err.error,
+                errorCode: err.errorCode,
+                errorFields: err.errorFields,
+                missingSecrets: err.missingSecrets,
+            };
+        }
+        const body = await res.json();
+        if (body && body.status) updateCachedStatus(instanceId, body.status);
+        return {
+            ok: true,
+            kind: (body && body.kind) || "",
+            viewId: (body && body.viewId) || viewId,
+            data: (body && body.data) || null,
+            actionSchemas: (body && body.actionSchemas && typeof body.actionSchemas === "object") ? body.actionSchemas : {},
+            instanceStatus: (body && body.status) || null,
+            fetchedAt: (body && body.fetchedAt) || "",
+            error: "",
+            errorCode: "",
+            errorFields: [],
+            missingSecrets: [],
+        };
+    } catch {
+        return {
+            ok: false,
+            kind: "",
+            viewId,
+            data: null,
+            actionSchemas: {},
+            instanceStatus: null,
+            fetchedAt: "",
+            error: "The network is unavailable",
+            errorCode: "unavailable",
+            errorFields: [],
+            missingSecrets: [],
+        };
+    }
+}
+
+export function usePluginView(instance, view, args = {}) {
+    const instanceId = typeof instance === "string" ? instance : (instance && instance.id) || "";
+    const argsKey = JSON.stringify(args || {});
+    const [reloadTick, setReloadTick] = useState(0);
+    const [state, setState] = useState({
+        status: "loading",
+        kind: "",
+        viewId: "",
+        data: null,
+        actionSchemas: {},
+        instanceStatus: null,
+        fetchedAt: "",
+        error: "",
+        errorCode: "",
+        errorFields: [],
+        missingSecrets: [],
+    });
+
+    const loadedKeyRef = useRef("");
+    const refresh = useCallback(() => {
+        setReloadTick((n) => n + 1);
+    }, []);
+
+    useEffect(() => {
+        if (!instanceId || !view) {
+            loadedKeyRef.current = "";
+            setState({
+                status: "empty",
+                kind: "",
+                viewId: "",
+                data: null,
+                actionSchemas: {},
+                instanceStatus: null,
+                fetchedAt: "",
+                error: "",
+                errorCode: "",
+                errorFields: [],
+                missingSecrets: [],
+            });
+            return undefined;
+        }
+        let alive = true;
+        let parsedArgs = {};
+        try {
+            parsedArgs = JSON.parse(argsKey);
+        } catch {
+            parsedArgs = {};
+        }
+        const curKey = `${instanceId}\0${view}\0${argsKey}`;
+        const keepVisible = loadedKeyRef.current === curKey;
+        if (!keepVisible) {
+            setState((prev) => ({
+                ...prev,
+                status: "loading",
+                error: "",
+                errorCode: "",
+                errorFields: [],
+                missingSecrets: [],
+            }));
+        }
+
+        fetchPluginView(instanceId, view, parsedArgs).then((res) => {
+            if (!alive) return;
+            if (!res.ok) {
+                loadedKeyRef.current = "";
+                setState({
+                    status: "error",
+                    kind: "",
+                    viewId: view,
+                    data: null,
+                    actionSchemas: {},
+                    instanceStatus: res.instanceStatus,
+                    fetchedAt: "",
+                    error: res.error,
+                    errorCode: res.errorCode,
+                    errorFields: res.errorFields,
+                    missingSecrets: res.missingSecrets,
+                });
+                return;
+            }
+            loadedKeyRef.current = curKey;
+            setState({
+                status: "ready",
+                kind: res.kind,
+                viewId: res.viewId,
+                data: res.data,
+                actionSchemas: res.actionSchemas,
+                instanceStatus: res.instanceStatus,
+                fetchedAt: res.fetchedAt,
+                error: "",
+                errorCode: "",
+                errorFields: [],
+                missingSecrets: [],
+            });
+        });
+
+        return () => { alive = false; };
+    }, [instanceId, view, argsKey, reloadTick]);
+
+    return { ...state, refresh };
+}
+
+function contentText(content) {
+    if (!Array.isArray(content)) return "";
+    return content
+        .filter((b) => b && b.type === "text" && typeof b.text === "string" && b.text.trim())
+        .map((b) => b.text.trim())
+        .join("\n");
+}
+
+export async function pluginAction(run, instance, tool, args = {}, opts = {}) {
+    const instanceId = typeof instance === "string" ? instance : (instance && instance.id) || "";
+    if (!instanceId || !tool) return { ok: false, error: "Plugin instance or tool is missing." };
+    const exec = opts.exec;
+    if (exec && !knows(exec, "plugin.action")) {
+        return { ok: false, error: whyNot(exec, "plugin.action") };
+    }
+    const params = {
+        tool,
+        args: args && typeof args === "object" ? args : {},
+        ...(opts.confirm ? { confirm: opts.confirm } : {}),
+    };
+    const res = await run("plugin.action", instanceId, params);
+    if (!res.ok) return res;
+    if (res.data && res.data.status) updateCachedStatus(instanceId, res.data.status);
+    const result = res.data && res.data.result;
+    if (result && result.isError) {
+        return { ok: false, error: contentText(result.content) || "Plugin tool returned an error.", data: res.data };
+    }
+    return {
+        ok: true,
+        data: res.data,
+        message: result ? contentText(result.content) : "",
+    };
+}
+
+export function usePluginAction(exec) {
+    const run = useAction();
+    return useCallback(
+        (instance, tool, args = {}, opts = {}) => pluginAction(run, instance, tool, args, { ...opts, exec }),
+        [run, exec],
+    );
+}

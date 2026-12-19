@@ -112,7 +112,7 @@ func TestDesktopRailsCarryConnectionLoadAndScale(t *testing.T) {
 			wantValues = []string{"100%", "100%", "100%"}
 		}
 		if !equalStrings(state.Names, []string{"cpu", "mem", "disk"}) || !equalStrings(state.Values, wantValues) ||
-			!equalStrings(state.Panels, []string{"Session archive", "Projects", "Action journal"}) || !state.Readable || !state.Labels || !state.SameButtons || !state.Zoom {
+			!equalStrings(state.Panels, []string{"Session archive", "Projects", "Plugins", "Action journal"}) || !state.Readable || !state.Labels || !state.SameButtons || !state.Zoom {
 			t.Errorf("%s rail lost a reading, a panel label or its shared controls: %+v", name, state)
 		}
 	}

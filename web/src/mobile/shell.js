@@ -24,6 +24,9 @@ import { Profiles } from "../screens/profiles.js";
 import { Journal } from "../screens/journal.js";
 import { Briefs } from "../screens/briefs.js";
 import { Settings } from "../screens/settings.js";
+import { loadContourInstances, useContourChips } from "../data/plugins.js";
+import { PluginStrip } from "../ui/pluginchips.js";
+import { ContourPlugins, PluginInstall, PluginPage, PluginSettings } from "../screens/plugins.js";
 
 const TAB_KEY = "aacpanel.tab";
 
@@ -59,6 +62,7 @@ export function MobileShell({
     const withAccounts = accountsOn(snapshot);
     useEffect(() => { if (!withAccounts) setPage((cur) => (cur === "accounts" ? null : cur)); }, [withAccounts]);
     const openAccount = useCallback((id) => {
+        setPluginRoute(null);
         setAccountAt(id);
         setPage("accounts");
     }, []);
@@ -69,6 +73,8 @@ export function MobileShell({
 
     const [layer, setLayer] = useState(false);
     const [chatOpen, setChatOpen] = useState(false);
+    const [activeContour, setActiveContour] = useState(null);
+    const [pluginRoute, setPluginRoute] = useState(null);
 
     useBackClose(Boolean(page), () => {
         if (page === "briefs" && openBrief) {
@@ -81,6 +87,7 @@ export function MobileShell({
     // The note about an action belongs to the screen it was taken on.
     const hideToast = useToastHide();
     useEffect(() => { hideToast(); }, [tab, page, hideToast]);
+    useEffect(() => { hideToast(); }, [pluginRoute, hideToast]);
 
     const toggleStack = useCallback((name) => {
         setOpen((prev) => {
@@ -102,6 +109,7 @@ export function MobileShell({
 
     const goTab = useCallback((id) => {
         setPage(null);
+        setPluginRoute(null);
         setTab(id);
         try {
             window.localStorage.setItem(TAB_KEY, id);
@@ -112,6 +120,7 @@ export function MobileShell({
     const [want, setWant] = useState(null);
     const goHome = useCallback((name, id, toAct = null) => {
         setPage(null);
+        setPluginRoute(null);
         goTab("sessions");
         setWant({ name, id, toAct });
     }, [goTab]);
@@ -122,6 +131,7 @@ export function MobileShell({
     const [wantTerm, setWantTerm] = useState(null);
     const goTerm = useCallback((target) => {
         setPage(null);
+        setPluginRoute(null);
         goTab("terminals");
         setWantTerm(target);
     }, [goTab]);
@@ -134,15 +144,69 @@ export function MobileShell({
         onJumped();
     }, [jump, goHome, onJumped]);
 
+    const contourForStrip = !page && !pluginRoute && !layer && tab === "sessions" ? activeContour : null;
+    const pluginChips = useContourChips(
+        contourForStrip ? contourForStrip.id : 0,
+        contourForStrip ? contourForStrip.name : "",
+    );
+    const shownPluginChips = contourForStrip ? pluginChips : [];
+    const openPluginsList = useCallback((target) => {
+        setPage(null);
+        setPluginRoute({ kind: "list", contour: (target && target.contour) || 0, name: (target && target.name) || "" });
+    }, []);
+    const openPluginPage = useCallback((chip, seg) => {
+        if (!contourForStrip) return;
+        setPage(null);
+        setPluginRoute({
+            kind: "plugin",
+            contour: contourForStrip.id || 0,
+            name: contourForStrip.name || "",
+            plugin: chip,
+            view: (seg && seg.view) || "",
+        });
+    }, [contourForStrip]);
+    const openPluginTarget = useCallback((target) => {
+        setPage(null);
+        setPluginRoute({
+            kind: "plugin",
+            contour: (target && target.contour) || 0,
+            name: (target && target.name) || "",
+            plugin: target.plugin,
+            view: (target && target.view) || "",
+        });
+    }, []);
+    const openPluginSettings = useCallback((target) => {
+        setPage(null);
+        setPluginRoute((cur) => ({
+            kind: "settings",
+            contour: (target && target.contour) || 0,
+            name: (target && target.name) || "",
+            instance: (target && target.instance) || null,
+            instanceId: (target && target.instanceId) || "",
+            returnTo: cur,
+        }));
+    }, []);
+    const openPluginInstall = useCallback((target) => {
+        setPage(null);
+        setPluginRoute((cur) => ({
+            kind: "install",
+            contour: (target && target.contour) || 0,
+            name: (target && target.name) || "",
+            versionId: (target && target.versionId) || 0,
+            pluginId: (target && target.pluginId) || "",
+            returnTo: cur,
+        }));
+    }, []);
+
     const chips = useMemo(() => {
-        if (layer) return null;
+        if (layer || pluginRoute) return null;
         if (tab === "sessions") return sessionChips(snapshot);
         return null;
-    }, [tab, snapshot, layer]);
+    }, [tab, snapshot, layer, pluginRoute]);
 
 
     return html`
-        <${MenuHost}><div class=${`shell${updateReady ? " has-update" : ""}${layer || page ? " no-nav" : ""}${chatOpen ? " in-chat" : ""}`}>
+        <${MenuHost}><div class=${`shell${updateReady ? " has-update" : ""}${layer || page || pluginRoute ? " no-nav" : ""}${chatOpen ? " in-chat" : ""}`}>
             ${!chatOpen && html`<${Header}
                 hostName=${(snapshot && snapshot.hostName) || "host"}
                 snapshot=${snapshot}
@@ -178,6 +242,55 @@ export function MobileShell({
                         onSession=${(name) => { setOpenBrief(null); goHome(name, null); }} />`
                     : page === "alerts"
                     ? html`<${Alerts} alerts=${alerts} onAction=${alerts.reload} onBack=${() => setPage(null)} />`
+                    : pluginRoute
+                    ? (pluginRoute.kind === "list"
+                        ? html`<${ContourPlugins}
+                            key=${`list:${pluginRoute.contour}:${pluginRoute.name}`}
+                            contour=${pluginRoute.contour}
+                            name=${pluginRoute.name}
+                            onBack=${() => setPluginRoute(null)}
+                            onOpenPlugin=${openPluginTarget}
+                            onOpenSettings=${openPluginSettings}
+                            onOpenInstall=${openPluginInstall}
+                        />`
+                        : pluginRoute.kind === "settings"
+                        ? html`<${PluginSettings}
+                            key=${`settings:${pluginRoute.instanceId || (pluginRoute.instance && pluginRoute.instance.id)}`}
+                            contour=${pluginRoute.contour}
+                            name=${pluginRoute.name}
+                            instance=${pluginRoute.instance}
+                            instanceId=${pluginRoute.instanceId}
+                            onBack=${() => setPluginRoute(pluginRoute.returnTo || { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name })}
+                            onRemoved=${() => {
+                                if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
+                                setPluginRoute({ kind: "list", contour: pluginRoute.contour, name: pluginRoute.name });
+                            }}
+                        />`
+                        : pluginRoute.kind === "install"
+                        ? html`<${PluginInstall}
+                            key=${`install:${pluginRoute.contour}:${pluginRoute.versionId || pluginRoute.pluginId || "new"}`}
+                            contour=${pluginRoute.contour}
+                            name=${pluginRoute.name}
+                            versionId=${pluginRoute.versionId}
+                            pluginId=${pluginRoute.pluginId}
+                            onBack=${() => setPluginRoute(pluginRoute.returnTo || { kind: "list", contour: pluginRoute.contour, name: pluginRoute.name })}
+                            onDone=${() => {
+                                if (pluginRoute.contour > 0) loadContourInstances(pluginRoute.contour, true);
+                            }}
+                        />`
+                        : html`<${PluginPage}
+                            key=${`plugin:${pluginRoute.contour}:${pluginRoute.plugin && pluginRoute.plugin.id}`}
+                            contour=${pluginRoute.contour}
+                            name=${pluginRoute.name}
+                            plugin=${pluginRoute.plugin}
+                            view=${pluginRoute.view}
+                            snapshot=${snapshot}
+                            exec=${exec}
+                            onSession=${(target) => { setPluginRoute(null); goHome(target.name, target.id); }}
+                            onOpenSettings=${openPluginSettings}
+                            onOpenInstall=${openPluginInstall}
+                            onBack=${() => setPluginRoute(null)}
+                        />`)
                     : html`<${Screen}
                     tab=${tab}
                     tree=${tree}
@@ -204,13 +317,15 @@ export function MobileShell({
                     onWantedTerm=${() => setWantTerm(null)}
                     onSession=${(target) => goHome(target.name, target.id)}
                     onTerm=${term.route ? goTerm : null}
+                    onContour=${setActiveContour}
+                    onPlugins=${openPluginsList}
                 onUsage=${() => setPage("usage")} onAccount=${openAccount} />`}
             </main>
 
             <${HostMenu}
                 open=${menu}
                 onClose=${() => setMenu(false)}
-                onPage=${(id) => { setMenu(false); setPage(id); }}
+                onPage=${(id) => { setMenu(false); setPluginRoute(null); setPage(id); }}
                 hostName=${(snapshot && snapshot.hostName) || "host"}
                 snapshot=${snapshot}
                 conn=${conn}
@@ -241,7 +356,11 @@ export function MobileShell({
                 </div>
             `}
 
-            ${!layer && (!page || page === "profiles") && html`
+            ${!layer && !pluginRoute && !page && tab === "sessions" && shownPluginChips.length > 0 && html`
+                <${PluginStrip} chips=${shownPluginChips} variant="above-nav" onOpen=${openPluginPage} />
+            `}
+
+            ${!layer && !pluginRoute && (!page || page === "profiles") && html`
                 <${Nav}
                     current=${page || tab}
                     onSelect=${goTab}
@@ -266,11 +385,13 @@ export function MobileShell({
 function Screen({
     tab, tree, snapshot, filter, onFilter, open, onToggle, onLogs, onDone, wait, exec, treeError, hostError, ageSec,
     history, faults, onLayer, onChat, want, onWanted, onUsage, terms, wantTerm, onWantedTerm, onTerm, onSession, onAccount,
+    onContour, onPlugins,
 }) {
     if (tab === "sessions") {
         return html`<${Sessions} snapshot=${snapshot} error=${hostError} ageSec=${ageSec} filter=${filter}
             exec=${exec} wait=${wait} faults=${faults} onLayer=${onLayer} onChat=${onChat}
-            want=${want} onWanted=${onWanted} onUsage=${onUsage} onTerm=${onTerm} onAccount=${onAccount} />`;
+            want=${want} onWanted=${onWanted} onUsage=${onUsage} onTerm=${onTerm} onAccount=${onAccount}
+            onContour=${onContour} onPlugins=${onPlugins} />`;
     }
     if (tab === "terminals" && terms) {
         return html`<${Terminals} snapshot=${snapshot} exec=${exec} onLayer=${onLayer}

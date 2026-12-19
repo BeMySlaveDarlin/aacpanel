@@ -18,6 +18,7 @@ import (
 	"aacpanel/internal/auth"
 	"aacpanel/internal/contourhome"
 	"aacpanel/internal/host"
+	"aacpanel/internal/plugin"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/session"
 	"aacpanel/internal/sessionintent"
@@ -609,6 +610,13 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	}
 	if req.Kind == action.SecretDrop {
 		params = map[string]any{}
+	}
+	if req.Kind == action.PluginAction {
+		var ok bool
+		params, ok = s.preparePluginAction(w, r, &req, body.Params)
+		if !ok {
+			return
+		}
 	}
 	if req.Kind == action.SessionBackground {
 		req.Use, _ = body.Params["use"].(string)
@@ -1339,6 +1347,29 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		}
 	}
 	if outcome.Result != store.ActionOK {
+		if req.Kind == action.PluginAction {
+			var st PluginInstanceStatus
+			if err != nil {
+				st = s.recordPluginErrorStatus(req.Target, err)
+			} else {
+				st = s.recordPluginErrorStatus(req.Target, &action.PluginError{
+					Code:           resp.Code,
+					Message:        resp.Error,
+					MissingSecrets: resp.MissingSecrets,
+				})
+				if st.Code == "" {
+					st.Code = pluginErrToolError
+				}
+			}
+			status := http.StatusBadGateway
+			if outcome.Result == store.ActionRejected {
+				status = http.StatusServiceUnavailable
+			} else if st.Code != "" {
+				status = statusCodeForPluginErr(st.Code)
+			}
+			writePluginError(w, status, st.Code, outcome.Error, nil, st.MissingSecrets, &st)
+			return
+		}
 		status := http.StatusBadGateway
 		if outcome.Result == store.ActionRejected {
 			status = http.StatusServiceUnavailable
@@ -1385,6 +1416,24 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	}
 	if resp.Session != "" {
 		out["session"] = resp.Session
+	}
+	if req.Kind == action.PluginAction {
+		now := formatTimeRFC3339(time.Now())
+		st := PluginInstanceStatus{State: pluginStateOK, MissingSecrets: []string{}, CheckedAt: now}
+		s.pluginRT().setStatus(req.Target, st)
+		res := PluginActionResult{Content: []plugin.ToolContentBlock{}}
+		if resp.PluginAction != nil {
+			if len(resp.PluginAction.Content) > 0 {
+				_ = json.Unmarshal(resp.PluginAction.Content, &res.Content)
+				if res.Content == nil {
+					res.Content = []plugin.ToolContentBlock{}
+				}
+			}
+			res.StructuredContent = resp.PluginAction.StructuredContent
+			res.IsError = resp.PluginAction.IsError
+		}
+		out["result"] = res
+		out["status"] = st
 	}
 	writeJSON(w, out)
 }

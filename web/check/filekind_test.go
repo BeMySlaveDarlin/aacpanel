@@ -164,10 +164,15 @@ func TestForeignMarkupOnlyInsideTheSandbox(t *testing.T) {
 						t.Errorf("%s: the HTML file frame must allow isolated scripts, downloads and clipboard writing only: %s", path, tag)
 					}
 				}
+				if strings.Contains(tag, "pluginPageUrl(") {
+					if !strings.Contains(tag, `sandbox="allow-scripts allow-forms"`) || strings.Contains(tag, "allow-popups") || !strings.Contains(tag, `referrerpolicy="no-referrer"`) {
+						t.Errorf("%s: the plugin page frame must allow isolated scripts and forms with no-referrer only: %s", path, tag)
+					}
+				}
 				if strings.Contains(tag, "srcdoc") || !strings.Contains(tag, "src=") {
 					t.Errorf("%s: scripts are allowed in a frame that is not loaded by address:\n%s", path, tag)
 				}
-				if !strings.Contains(tag, "pageURL(") && !strings.Contains(tag, "filePageURL(") {
+				if !strings.Contains(tag, "pageURL(") && !strings.Contains(tag, "filePageURL(") && !strings.Contains(tag, "pluginPageUrl(") {
 					t.Errorf("%s: scripts are allowed outside the known routes that sandbox their own answer:\n%s", path, tag)
 				}
 			}

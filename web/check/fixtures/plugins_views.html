@@ -1,0 +1,482 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<div id="root"></div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { App } from "/src/app.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { mockChipResponse, mockInstanceById, mockInstances, mockPluginPayloads, mockViewResponse } from "/src/data/plugins_mock.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const params = new URLSearchParams(location.search);
+const mode = params.get("mode") || "";
+const shot = params.get("shot") || "";
+const wide = window.innerWidth >= 1100;
+const now = Math.floor(Date.now() / 1000);
+const isoAgo = (sec) => new Date(Date.now() - sec * 1000).toISOString();
+
+const win = (pct, leftSec, forecast) => ({ pct, resetsAt: now + leftSec, ...(forecast ? { forecast } : {}) });
+
+const profileMap = [
+    {
+        id: 4,
+        profile: "Acme",
+        name: "Acme",
+        groups: [
+            {
+                id: 41,
+                name: "Core",
+                projects: [
+                    { id: 401, name: "shop", path: "/srv/shop", session: "shop" },
+                    { id: 402, name: "api", path: "/srv/api", session: "api" },
+                ],
+            },
+        ],
+    },
+];
+
+const sessions = [
+    {
+        session: "shop",
+        sessionId: "live-shop",
+        contour: 4,
+        profile: "Acme",
+        agent: "claude",
+        model: "claude-opus-5-5",
+        effort: "high",
+        permissionMode: "auto",
+        transport: "stream",
+        status: "idle",
+        ask: { header: "Retry auth test?", count: 1 },
+        pct: 38,
+        tokens: 380000,
+        limit: 1000000,
+        limitKnown: true,
+        messages: 24,
+        cwd: "/srv/shop",
+        branch: "feat/oauth-refresh",
+        startedAt: isoAgo(3900),
+        lastRequestAt: isoAgo(120),
+        res: { mem: 540 * 1024 * 1024, cpu: 4.2 },
+        project: { id: 401, name: "shop", path: "/srv/shop", group: "Core" },
+    },
+    {
+        session: "api",
+        sessionId: "live-api",
+        contour: 4,
+        profile: "Acme",
+        agent: "codex",
+        model: "gpt-6-sol",
+        effort: "high",
+        permissionMode: "acceptEdits",
+        transport: "stream",
+        status: "busy",
+        pct: 24,
+        tokens: 240000,
+        limit: 1000000,
+        limitKnown: true,
+        messages: 15,
+        cwd: "/srv/api",
+        branch: "fix/queue-race",
+        startedAt: isoAgo(2100),
+        lastRequestAt: isoAgo(10),
+        res: { mem: 390 * 1024 * 1024, cpu: 18.5 },
+        project: { id: 402, name: "api", path: "/srv/api", group: "Core" },
+    },
+];
+
+const limits = {
+    profile: "Acme",
+    contour: 4,
+    at: now - 40,
+    ageSec: 40,
+    fiveHour: win(42, 3 * 3600 + 900, { pace: 10, pct: 68, tone: "fine" }),
+    sevenDay: win(67, 2 * 86400 + 7200, { pace: 0.5, pct: 84, tone: "tight" }),
+    contours: [
+        {
+            profile: "Acme",
+            contour: 4,
+            at: now - 40,
+            ageSec: 40,
+            fiveHour: win(42, 3 * 3600 + 900, { pace: 10, pct: 68, tone: "fine" }),
+            sevenDay: win(67, 2 * 86400 + 7200, { pace: 0.5, pct: 84, tone: "tight" }),
+        },
+    ],
+};
+
+const snapshot = {
+    at: now,
+    hostName: "helios",
+    host: {
+        home: "/home/u",
+        layout: 0,
+        cpuPct: 18,
+        cpus: 16,
+        load: [1.14, 0.96, 0.82],
+        uptime: 18 * 86400,
+        mem: { pct: 42, used: 13.4 * (1 << 30), total: 32 * (1 << 30) },
+        disks: [{ mount: "/", pct: 46 }],
+        net: [{ iface: "eth0", rxRate: 42000, txRate: 18000 }],
+        agents: ["claude", "codex"],
+    },
+    profileMap,
+    sessions,
+    limits,
+    sessionNotes: [],
+};
+
+const requests = [];
+const actionPosts = [];
+let forceNeedsSecretOnce = false;
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "X-Aacpanel": "1" },
+});
+
+window.fetch = counted(async (url, init = {}) => {
+    const u = new URL(String(url), location.href);
+    const method = String((init && init.method) || "GET").toUpperCase();
+    let reqBody = null;
+    if (init && typeof init.body === "string") {
+        try { reqBody = JSON.parse(init.body); } catch { reqBody = init.body; }
+    }
+    if (u.pathname.startsWith("/api/plugins/") || u.pathname === "/api/actions") {
+        requests.push({ method, path: u.pathname + u.search, body: reqBody });
+    }
+    if (u.pathname === "/api/host") return json(snapshot);
+    if (u.pathname === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
+    if (u.pathname === "/api/endpoints") return json({ endpoints: [] });
+    if (u.pathname === "/api/faults") return json({ faults: [] });
+    if (u.pathname === "/api/session/token") return json({ token: "" });
+    if (u.pathname === "/probe") return json({ panel: "fixture", kind: "lan" });
+    if (u.pathname === "/api/exec") {
+        return json({ available: true, kinds: ["session.open", "session.close", "session.restart", "session.send", "plugin.action"] });
+    }
+    if (u.pathname === "/api/profiles") return json({ profiles: profileMap, models: null, accounts: [] });
+    if (u.pathname === "/api/alerts") return json({ alerts: [], open: 0, unread: 0 });
+    if (u.pathname === "/api/probes") return json({ probes: [] });
+    if (u.pathname === "/api/term") return json({ available: true });
+    if (u.pathname === "/api/sessions/archive") return json({ rows: [], total: 0, limit: 30, offset: 0 });
+    if (u.pathname === "/api/sessions/history") return json({ resolution: "1h", stepSec: 3600, t: [], pctMax: [], live: [] });
+    if (u.pathname === "/api/chat") return json({ items: [], first: 0, last: 0, total: 0, moreBefore: false, state: null });
+    if (u.pathname === "/api/tasks/board") return json({ tasks: [], noTask: [], notes: [] });
+    if (u.pathname === "/api/plugins/instances") {
+        const pid = u.searchParams.get("profileId") || "";
+        return json(mockInstances(pid));
+    }
+    if (u.pathname.startsWith("/api/plugins/instances/")) {
+        const parts = u.pathname.split("/").filter(Boolean);
+        const instId = decodeURIComponent(parts[3] || "");
+        if (parts.length === 4) {
+            const inst = mockInstanceById(instId);
+            return inst ? json(inst) : json({ error: "not found", code: "not_found" }, 404);
+        }
+        if (parts.length === 5 && parts[4] === "chip") {
+            const chip = mockChipResponse(instId);
+            return chip ? json(chip) : json({ error: "not found", code: "not_found" }, 404);
+        }
+        if (parts.length === 6 && parts[4] === "views") {
+            const viewId = decodeURIComponent(parts[5] || "");
+            if (forceNeedsSecretOnce) {
+                forceNeedsSecretOnce = false;
+                return json({
+                    error: "Configure missing secrets in plugin settings.",
+                    code: "needs_secret",
+                    missingSecrets: ["github_token"],
+                    status: { state: "needs_secret", code: "needs_secret", message: "Missing github_token", missingSecrets: ["github_token"], checkedAt: "2026-12-19T11:00:00Z" },
+                }, 422);
+            }
+            const args = method === "POST" && reqBody && reqBody.args ? reqBody.args : {};
+            const view = mockViewResponse(instId, viewId, args);
+            return view ? json(view) : json({ error: "view not found", code: "not_found" }, 404);
+        }
+    }
+    if (u.pathname === "/api/actions" && method === "POST") {
+        actionPosts.push(reqBody);
+        if (reqBody && reqBody.kind === "plugin.action" && reqBody.params && reqBody.params.tool === "merge_pr") {
+            const c = String(reqBody.params.confirm || "");
+            if (c !== "Merge PR" && c !== "merge_pr") {
+                return json({ error: "confirmation required", code: "confirm_required" }, 400);
+            }
+        }
+        return json({
+            logged: true,
+            result: {
+                content: [{ type: "text", text: `Executed ${reqBody && reqBody.params && reqBody.params.tool}` }],
+            },
+            status: { state: "ok", code: "", message: "", missingSecrets: [], checkedAt: "2026-12-19T11:00:00Z" },
+        });
+    }
+    if (u.pathname.startsWith("/api/session/")) return json({ to: "" });
+    return json({});
+});
+
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+localStorage.clear();
+localStorage.setItem("aacpanel.tab", "sessions");
+localStorage.setItem("aacpanel.sessions.profile", "Acme");
+localStorage.setItem("aacpanel.theme", "space");
+localStorage.setItem("aacpanel.desktop.labels", "true");
+localStorage.setItem("aacpanel.desktop.column", "20.5");
+localStorage.setItem("aacpanel.desktop.place", JSON.stringify({
+    section: "sessions",
+    from: "",
+    chat: wide ? { name: "shop", id: "live-shop" } : null,
+}));
+
+const until = async (ok, label) => {
+    const end = performance.now() + 5000;
+    while (!ok() && performance.now() < end) await new Promise((r) => requestAnimationFrame(r));
+    if (!ok()) throw new Error(`timed out waiting for ${label}`);
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, root = document) => [...root.querySelectorAll(sel)];
+const setInput = (el, value) => {
+    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+    setter.call(el, value);
+    el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+};
+
+function mountApp() {
+    render(h(ToastHost, null, h(GateHost, null, h(App, {
+        updateReady: false,
+        updating: false,
+        onApplyUpdate() {},
+        installable: false,
+        onInstall() {},
+    }))), document.getElementById("root"));
+}
+
+async function openGithubTab(view) {
+    await until(() => document.querySelector(`.plg-strip button[data-plugin="inst-github-4"][data-view="${view}"]`), `github ${view} chip`);
+    document.querySelector(`.plg-strip button[data-plugin="inst-github-4"][data-view="${view}"]`).click();
+    await until(() => document.querySelector(`[data-plugin-route="plugin"][data-view="${view}"] [data-view-kind]`), `github ${view} view`);
+    await quiet();
+}
+
+async function runShot() {
+    mountApp();
+    await openGithubTab("prs");
+    if (shot === "phone-list") {
+        await until(() => document.querySelector('[data-item-id="acme/shop#418"]'), "PR rows");
+    } else if (shot === "phone-pr" || shot === "phone-threads" || shot === "desk-pr") {
+        document.querySelector('[data-item-id="acme/shop#418"] .plg2-item-main').click();
+        await until(() => document.querySelector('[data-view-kind="card"]'), "PR card");
+        await quiet();
+        if (shot === "phone-threads") {
+            document.querySelector('[data-subtab="threads"]').click();
+            await until(() => document.querySelector('[data-thread-id="t1"]'), "threads tab");
+        }
+    } else if (shot === "phone-run-graph" || shot === "desk-run") {
+        document.querySelector('.plg-tabs [data-view="runs"]').click();
+        await until(() => document.querySelector('[data-item-id="9821"]'), "runs rows");
+        await quiet();
+        document.querySelector('[data-item-id="9821"] .plg2-item-main').click();
+        await until(() => document.querySelector('[data-view-kind="pipeline"] [data-job="test-auth"]'), "pipeline graph");
+    }
+    await document.fonts.ready;
+    await quiet();
+    window.__ready = true;
+    return { shot, ready: true };
+}
+
+async function runBehavioral() {
+    mountApp();
+    const out = {};
+
+    // 1. Open GitHub PRs via contour chip loaded from /api/plugins/instances?profileId=4
+    await openGithubTab("prs");
+    out.initialView = document.querySelector('[data-plugin-route="plugin"]').dataset.view;
+    out.prRows = all("[data-item-id]").map((el) => el.dataset.itemId);
+    out.tabs = all('.plg-tabs [role="tab"]').map((b) => b.dataset.view);
+    out.hasModal = Boolean(document.querySelector(".sheet.on, .modal"));
+
+    // 2. Missing required field on list row action -> inputSchema form shown
+    document.querySelector('[data-item-id="acme/shop#423"] [data-row-action="assign_reviewer"]').click();
+    await until(() => document.querySelector('[data-item-id="acme/shop#423"] [data-tool="assign_reviewer"]'), "assign form");
+    const assignForm = document.querySelector('[data-item-id="acme/shop#423"] [data-tool="assign_reviewer"]');
+    out.assignSchemaForm = assignForm.dataset.schemaForm;
+    setInput(assignForm.querySelector('input[name="reviewer"]'), "maria");
+    await quiet();
+    assignForm.querySelector('button[type="submit"]').click();
+    await until(() => actionPosts.length === 1 || assignForm.querySelector('[role="alert"]'), "assign post");
+    if (actionPosts.length !== 1) throw new Error(`assign failed: ${text(assignForm)}`);
+    await quiet();
+
+    // 3. Switch tab to CI/CD -> runs view loaded; rerun_ci has complete required args -> NO schema form
+    document.querySelector('.plg-tabs [data-view="runs"]').click();
+    await until(() => document.querySelector('[data-item-id="9821"]'), "runs tab");
+    await quiet();
+    out.runsView = document.querySelector('[data-plugin-route="plugin"]').dataset.view;
+    out.runRows = all("[data-item-id]").map((el) => el.dataset.itemId);
+
+    document.querySelector('[data-item-id="9821"] [data-row-action="rerun_ci"]').click();
+    await until(() => document.querySelector('[data-item-id="9821"] [data-tool="rerun_ci"]'), "rerun confirm");
+    const rerunBox = document.querySelector('[data-item-id="9821"] [data-tool="rerun_ci"]');
+    out.rerunSchemaForm = rerunBox.dataset.schemaForm;
+    rerunBox.querySelectorAll("button")[1].click();
+    await until(() => actionPosts.length === 2, "rerun post");
+    await quiet();
+
+    // 4. Open PR #418 detail (separate page, no sheet) and test back navigation
+    document.querySelector('.plg-tabs [data-view="prs"]').click();
+    await until(() => document.querySelector('[data-item-id="acme/shop#418"]'), "back to PR tab");
+    await quiet();
+    document.querySelector('[data-item-id="acme/shop#418"] .plg2-item-main').click();
+    await until(() => document.querySelector('[data-view-kind="card"]'), "PR detail");
+    await quiet();
+
+    out.prDetail = {
+        view: document.querySelector('[data-plugin-route="plugin"]').dataset.view,
+        title: text(document.querySelector(".plg2-pr-h1")),
+        hasModal: Boolean(document.querySelector(".sheet.on, .modal")),
+        hasBack: Boolean(document.querySelector('[data-plugin-back="true"]')),
+        layout: document.querySelector('[data-view-kind="card"]').dataset.layout,
+    };
+
+    // 5. Phone subtabs Overview | Threads | Diff (read-only) OR Desktop Threads | Diff
+    if (!wide) {
+        out.phoneOverviewVisible = Boolean(document.querySelector('[data-section="overview"]'));
+        document.querySelector('[data-subtab="threads"]').click();
+        await until(() => document.querySelector('[data-section="threads"]'), "phone threads");
+        await quiet();
+    }
+    const t1 = document.querySelector('[data-thread-id="t1"]');
+    const t4 = document.querySelector('[data-thread-id="t4"]');
+    out.threads = {
+        hasSnippet: Boolean(t1 && t1.querySelector(".plg2-snippet")),
+        replyCountT1: t1 ? all('[data-comment-kind="reply"]', t1).length : 0,
+        t4InitiallyResolved: Boolean(t4 && t4.classList.contains("plg2-thread-resolved")),
+    };
+    document.querySelector('[data-thread-toggle="t4"]').click();
+    await until(() => document.querySelector('[data-thread-id="t4"].plg2-thread'), "expand resolved thread");
+    out.threads.t4ExpandedBody = text(document.querySelector('[data-thread-id="t4"] [data-comment-kind="root"]'));
+    out.threads.t4ExpandedReplies = all('[data-thread-id="t4"] [data-comment-kind="reply"]').length;
+
+    document.querySelector('[data-subtab="diff"]').click();
+    await until(() => document.querySelector('[data-section="diff"]'), "diff subtab");
+    await quiet();
+    out.diff = {
+        files: all(".plg2-diff-file").length,
+        hasPlusButtons: all(".plg2-dplus, [aria-label*='Comment on line']").length,
+        hasLines: all(".plg2-dline").length,
+    };
+
+    // 6. Verdict Approve + Request changes (inline confirm, exact args via POST /api/actions)
+    document.querySelector('[data-card-action="review_pr"][data-event="APPROVE"]').click();
+    await until(() => document.querySelector('[data-verdict-bar] [data-tool="review_pr"]'), "approve confirm");
+    const approveBox = document.querySelector('[data-verdict-bar] [data-tool="review_pr"]');
+    out.approveSchemaForm = approveBox.dataset.schemaForm;
+    setInput(approveBox.querySelector('input[name="body"]'), "Looks good after clock fix");
+    await quiet();
+    approveBox.querySelectorAll("button")[1].click();
+    await until(() => actionPosts.length === 3 || approveBox.querySelector('[role="alert"]'), "approve post");
+    if (actionPosts.length !== 3) throw new Error(`approve failed: ${text(approveBox)}`);
+    await quiet();
+
+    document.querySelector('[data-card-action="review_pr"][data-event="REQUEST_CHANGES"]').click();
+    await until(() => document.querySelector('[data-verdict-bar] [data-tool="review_pr"]'), "req changes confirm");
+    const rcBox = document.querySelector('[data-verdict-bar] [data-tool="review_pr"]');
+    setInput(rcBox.querySelector('input[name="body"]'), "Fix flaky clock test");
+    await quiet();
+    rcBox.querySelectorAll("button")[1].click();
+    await until(() => actionPosts.length === 4 || rcBox.querySelector('[role="alert"]'), "req changes post");
+    if (actionPosts.length !== 4) throw new Error(`request changes failed: ${text(rcBox)}`);
+    await quiet();
+
+    // 7. Danger + missing required field (merge_pr)
+    document.querySelector('[data-card-action="merge_pr"]').click();
+    await until(() => document.querySelector('[data-verdict-bar] [data-tool="merge_pr"]'), "merge schema form");
+    const mergeForm = document.querySelector('[data-verdict-bar] [data-tool="merge_pr"]');
+    out.mergeSchemaForm = mergeForm.dataset.schemaForm;
+    out.mergeHasDangerConfirm = Boolean(mergeForm.querySelector('[data-danger-confirm="true"]'));
+    setInput(mergeForm.querySelector('select[name="method"]'), "squash");
+    await quiet();
+    // Submitting without repeat-name must stay blocked locally
+    mergeForm.querySelector('button[type="submit"]').click();
+    await quiet();
+    out.mergeBlockedCount = actionPosts.length;
+    setInput(mergeForm.querySelector('[data-danger-confirm="true"]'), "Merge PR");
+    await quiet();
+    mergeForm.querySelector('button[type="submit"]').click();
+    await until(() => actionPosts.length === 5 || mergeForm.querySelector('[role="alert"]'), "merge post");
+    if (actionPosts.length !== 5) throw new Error(`merge failed: ${text(mergeForm)}`);
+    await quiet();
+
+    // 8. Navigate PR -> CI/CD Run #9821 -> toggle List | Graph -> select lint job
+    document.querySelector('[data-link-view="run_detail"]').click();
+    await until(() => document.querySelector('[data-view-kind="pipeline"]'), "run detail from PR");
+    await quiet();
+    out.runDetail = {
+        graphMode: document.querySelector("[data-graph-mode]")?.dataset.graphMode || "",
+        hasCanvas: Boolean(document.querySelector("canvas.plg2-dag-canvas")),
+        initialSelectedJob: document.querySelector("[data-selected-job]")?.dataset.selectedJob || "",
+        initialSteps: all("[data-job-steps] .plg2-step").map((el) => text(el)),
+        hasLogLink: Boolean(document.querySelector('[data-job-log="true"]')),
+    };
+    document.querySelector('[data-job="lint"]').click();
+    await until(() => document.querySelector('[data-selected-job="lint"]'), "lint selected");
+    out.runDetail.afterSelectLintSteps = all("[data-job-steps] .plg2-step").map((el) => text(el));
+
+    document.querySelector('[aria-label="Pipeline view mode"] [data-mode="list"]').click();
+    await until(() => !document.querySelector("[data-graph-mode]"), "list mode hides graph");
+    out.runDetail.listModeHasGraph = Boolean(document.querySelector("[data-graph-mode]"));
+    out.runDetail.listModeRows = all("[data-job-row]").length;
+
+    // Back to PR detail, then back to PR list
+    document.querySelector('[data-plugin-back="true"]').click();
+    await until(() => document.querySelector('[data-view-kind="card"]'), "back to PR detail");
+    document.querySelector('[data-plugin-back="true"]').click();
+    await until(() => document.querySelector('[data-view-kind="list"][data-view="prs"], [data-view="prs"] [data-view-kind="list"]'), "back to PR list");
+    out.returnedToPrList = true;
+
+    // 9. Open GitLab pipeline detail (stages + needs)
+    document.querySelector(".pclose").click();
+    await until(() => document.querySelector('.plg-strip button[data-plugin="inst-gitlab-4"][data-view="pipelines"]'), "gitlab chip");
+    document.querySelector('.plg-strip button[data-plugin="inst-gitlab-4"][data-view="pipelines"]').click();
+    await until(() => document.querySelector('[data-item-id="48219"]'), "gitlab pipelines");
+    await quiet();
+    document.querySelector('[data-item-id="48219"] .plg2-item-main').click();
+    await until(() => document.querySelector('[data-graph-mode="stages"]'), "gitlab stages graph");
+    await quiet();
+    const stages = all("[data-stage]").map((el) => el.dataset.stage);
+    document.querySelector('[data-job="test:web"]').click();
+    await until(() => document.querySelector('[data-selected-job="test:web"]'), "gitlab test:web selected");
+    out.gitlab = {
+        stages,
+        selectedSteps: all("[data-job-steps] .plg2-step").map((el) => text(el)),
+    };
+
+    // 10. Host needs_secret error state renders missing secret names cleanly
+    forceNeedsSecretOnce = true;
+    document.querySelector('[data-plugin-refresh="true"]').click();
+    await until(() => document.querySelector('[data-plugin-state="needs_secret"]'), "needs_secret state");
+    out.needsSecret = text(document.querySelector('[data-plugin-state="needs_secret"]'));
+
+    out.actionPosts = actionPosts;
+    out.viewRequests = requests.filter((r) => r.path.includes("/views/"));
+    out.instanceRequests = requests.filter((r) => r.path.startsWith("/api/plugins/instances?"));
+    return out;
+}
+
+window.done = (async () => {
+    try {
+        if (mode === "schemas") return mockPluginPayloads();
+        if (shot) return await runShot();
+        return await runBehavioral();
+    } catch (err) {
+        return { error: String((err && err.stack) || err) };
+    }
+})();
+</script>

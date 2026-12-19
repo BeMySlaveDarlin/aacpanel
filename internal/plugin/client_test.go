@@ -230,3 +230,78 @@ func TestClientResourceEnvAndTimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestClientDrainsStdoutWithoutWaitRace(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module drain-plugin\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const src = `package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+)
+
+func main() {
+	scan := bufio.NewScanner(os.Stdin)
+	enc := json.NewEncoder(os.Stdout)
+	for scan.Scan() {
+		var req struct {
+			ID     json.RawMessage ` + "`json:\"id\"`" + `
+			Method string          ` + "`json:\"method\"`" + `
+		}
+		if err := json.Unmarshal(scan.Bytes(), &req); err != nil || len(req.ID) == 0 {
+			continue
+		}
+		if req.Method == "initialize" {
+			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+				"protocolVersion": "2025-11-25",
+				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"serverInfo":      map[string]any{"name": "drain", "version": "0.1.0"},
+			}})
+			continue
+		}
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+			"content": []map[string]any{{"type": "text", "text": "last-reply"}},
+		}})
+		os.Exit(0)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-o", "bin/server", ".")
+	build.Dir = dir
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build drain plugin: %v: %s", err, out)
+	}
+
+	for i := range 10 {
+		c, err := Start(context.Background(), ClientOptions{
+			Dir:            dir,
+			Command:        []string{"bin/server"},
+			RequestTimeout: 5 * time.Second,
+		})
+		if err != nil {
+			t.Fatalf("iter %d Start: %v", i, err)
+		}
+		if _, err := c.Initialize(context.Background()); err != nil {
+			_ = c.Close()
+			t.Fatalf("iter %d Initialize: %v", i, err)
+		}
+		res, err := c.CallTool(context.Background(), "bye", nil)
+		_ = c.Close()
+		if err != nil {
+			t.Fatalf("iter %d CallTool: %v", i, err)
+		}
+		if len(res.Content) != 1 || res.Content[0].Text != "last-reply" {
+			t.Fatalf("iter %d unexpected reply: %+v", i, res)
+		}
+	}
+}

@@ -579,7 +579,7 @@ func TestKindsDropSessionsWithoutTmux(t *testing.T) {
 			}
 		}
 		for _, k := range []action.Kind{action.ContainerStart, action.ContainerStop,
-			action.ContainerRestart, action.StackUp, action.StackDown, action.CodexUpdate, action.ClaudeUpdate, action.TaskSummary} {
+			action.ContainerRestart, action.StackUp, action.StackDown, action.CodexUpdate, action.ClaudeUpdate, action.TaskSummary, action.PluginAction} {
 			if !hasKind(got, k) {
 				t.Errorf("%s disappeared along with the sessions", k)
 			}
@@ -596,7 +596,7 @@ func TestKindsDropSessionsWithoutTmux(t *testing.T) {
 				t.Errorf("%s disappeared along with the sessions — the map could not make an account on such a machine", k)
 			}
 		}
-		if known := len(sessionKinds) + len(windowKinds) + len(workKinds) + len(termKinds) + 16; len(action.Kinds) != known {
+		if known := len(sessionKinds) + len(windowKinds) + len(workKinds) + len(termKinds) + 17; len(action.Kinds) != known {
 			t.Errorf("action.Kinds changed: it holds %d kinds while the test knows %d", len(action.Kinds), known)
 		}
 	})

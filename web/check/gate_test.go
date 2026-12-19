@@ -105,6 +105,13 @@ var ceremonies = map[string]ceremony{
 		paths:   []string{"/api/projects/", "/api/groups/", "/api/profiles/"},
 		methods: []string{"POST"},
 	},
+	// Plugin lifecycle, review, settings, secret storage, and view reads speak
+	// /api/plugins/* directly; every mutating plugin tool call still runs
+	// exclusively through the confirmation gate as plugin.action on /api/actions.
+	"src/data/plugins.js": {
+		paths:   []string{"/api/plugins"},
+		methods: []string{"POST", "PUT", "PATCH", "DELETE"},
+	},
 }
 
 type ceremony struct {
@@ -271,6 +278,9 @@ var instantActions = map[string]bool{
 	"contourrule.add":     true,
 	"contourrule.save":    true,
 	"contourrule.reorder": true,
+	// Plugin screens confirm mutating actions inline on the page, including
+	// repeating the action name for dangerous tools, so a gate sheet would ask twice.
+	"plugin.action": true,
 }
 
 var instantExecActions = map[string]bool{
@@ -303,6 +313,7 @@ var instantExecActions = map[string]bool{
 	"tmux.close":         true,
 	"term.rename":        true,
 	"term.console":       true,
+	"plugin.action":      true,
 }
 
 func TestInstantActionsStayHarmless(t *testing.T) {
@@ -473,7 +484,8 @@ func TestEveryActionButtonChecksHostKnowsIt(t *testing.T) {
 	// A project pause, a host shutdown, a step of a request chain, and a chain
 	// cancelled or a claim withdrawn by the person are coordinated and journaled by the service.
 	onHost := map[string]bool{string(action.ProjectPause): true, string(action.HostShutdown): true, string(action.SessionFinalize): true,
-		string(action.ActRun): true, string(action.ActStop): true, string(action.ActCancel): true, string(action.ActWithdraw): true}
+		string(action.ActRun): true, string(action.ActStop): true, string(action.ActCancel): true, string(action.ActWithdraw): true,
+		"plugin.action": true}
 	for _, k := range action.Kinds {
 		onHost[string(k)] = true
 	}
@@ -697,7 +709,8 @@ func TestJournalClaimOnlyForJournaledActions(t *testing.T) {
 	// A project pause, a host shutdown, a step of a request chain, and a chain
 	// cancelled or a claim withdrawn by the person are coordinated and journaled by the service.
 	onHost := map[string]bool{string(action.ProjectPause): true, string(action.HostShutdown): true, string(action.SessionFinalize): true,
-		string(action.ActRun): true, string(action.ActStop): true, string(action.ActCancel): true, string(action.ActWithdraw): true}
+		string(action.ActRun): true, string(action.ActStop): true, string(action.ActCancel): true, string(action.ActWithdraw): true,
+		"plugin.action": true}
 	for _, k := range action.Kinds {
 		onHost[string(k)] = true
 	}

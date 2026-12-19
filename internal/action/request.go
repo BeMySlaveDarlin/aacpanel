@@ -186,6 +186,11 @@ type Request struct {
 
 	// Summary carries the chosen agent, model and effort for task.summary.
 	Summary *TaskSummaryOptions `json:"summary,omitempty"`
+
+	// PluginOp carries parameters for AskPlugin host queries and management ops.
+	PluginOp *PluginOpRequest `json:"pluginOp,omitempty"`
+	// Plugin carries parameters for a confirmed plugin.action execution.
+	Plugin *PluginActionRequest `json:"plugin,omitempty"`
 }
 
 // TaskSummaryOptions chooses which agent, model and reasoning effort writes a

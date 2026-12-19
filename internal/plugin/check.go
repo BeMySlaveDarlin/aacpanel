@@ -260,6 +260,19 @@ func checkEventsCall(ctx context.Context, client *Client, report *CheckReport, m
 	report.add("events", CheckOK, fmt.Sprintf("%d events", len(payload.Events)))
 }
 
+// ValidateViewForManifest validates a view or chip structuredContent payload
+// against the view kind schema and verifies all icon, view and action
+// references exist in m.
+func ValidateViewForManifest(m *Manifest, kindName string, raw json.RawMessage) error {
+	if err := ValidateView(kindName, raw); err != nil {
+		return err
+	}
+	if m == nil {
+		return nil
+	}
+	return checkViewCrossRefs(m, kindName, raw)
+}
+
 func checkViewCrossRefs(m *Manifest, kindName string, raw json.RawMessage) error {
 	var body map[string]any
 	if err := json.Unmarshal(raw, &body); err != nil {

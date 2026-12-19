@@ -7,7 +7,7 @@ nav.tabs {
     backdrop-filter: blur(22px) saturate(160%);
     -webkit-backdrop-filter: blur(22px) saturate(160%);
     border-top: var(--hair) solid var(--line);
-    padding: .35rem .35rem calc(.45rem + env(safe-area-inset-bottom));
+    padding: 2px .35rem calc(3px + env(safe-area-inset-bottom));
 }
 
 nav.tabs button {
@@ -18,11 +18,14 @@ nav.tabs button {
     font: inherit;
     font-size: var(--t-xs);
     font-weight: 500;
+    line-height: 1.15;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: .18rem;
-    padding: .2rem 0;
+    justify-content: center;
+    min-height: 40px;
+    gap: 1px;
+    padding: 2px 0;
     cursor: pointer;
 }
 
@@ -30,7 +33,7 @@ nav.tabs button {
     nav.tabs { padding-inline: var(--phone-gutter); }
 }
 
-nav.tabs button svg { width: var(--i-lg); height: var(--i-lg); }
+nav.tabs button svg { width: var(--i-md); height: var(--i-md); }
 nav.tabs button[aria-current="true"], nav.tabs button[aria-expanded="true"] {
     color: var(--accent);
     font-weight: 600;
@@ -59,8 +62,8 @@ nav.tabs button[data-flag]::after {
 }
 
 nav.tabs .homeslot .homebtn {
-    width: 46px;
-    height: 46px;
+    width: 40px;
+    height: 40px;
     border-radius: 999px;
     border: 0;
     padding: 0;
@@ -72,7 +75,7 @@ nav.tabs .homeslot .homebtn {
     cursor: pointer;
 }
 
-nav.tabs .homeslot .homebtn svg { width: var(--i-lg); height: var(--i-lg); }
+nav.tabs .homeslot .homebtn svg { width: var(--i-md); height: var(--i-md); }
 
 /* The home session is the one filled thing on the bar; its glow says it is
    working, and the pulse in the colour of waiting says it waits for a person. */

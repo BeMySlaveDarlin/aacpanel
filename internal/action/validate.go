@@ -138,6 +138,8 @@ func (r Request) Validate() error {
 			}
 		case AskGuards:
 			return validateGuards(r)
+		case AskPlugin:
+			return validatePluginOp(r)
 		case AskPermission, AskWindow, AskModels, AskMcp, AskStatus, AskCommands, AskSide, AskSetup, AskProcesses, AskIntent, AskQuestion, AskOpening, AskChild, AskChecklist, AskChildren:
 			if r.Target == "" {
 				return badRequest("question %q without a session name", r.Ask)
@@ -374,6 +376,19 @@ func (r Request) Validate() error {
 	}
 	if r.Kind != TaskSummary && r.Summary != nil {
 		return badRequest("action %s takes no summary options", r.Kind)
+	}
+	if r.Kind == PluginAction {
+		if r.Text != "" || len(r.Files) > 0 || r.Command != nil || r.Setting != nil || r.Mcp != nil ||
+			r.Rename != "" || r.Remote != nil || r.Intents != nil || r.Pin != nil || r.Role != nil ||
+			r.Parent != "" || r.Work != nil || r.Terminal != "" || r.Project != nil || r.MessageID != "" ||
+			r.Asked != "" || r.Use != "" || r.From != "" || r.FromPeer != nil || r.FromCodex != nil ||
+			r.Switch != nil || r.Resume != "" || r.Agent != "" || r.Secret != nil || r.Account != nil {
+			return badRequest("action %s carries only plugin parameters", r.Kind)
+		}
+		return validatePluginAction(r)
+	}
+	if r.Plugin != nil {
+		return badRequest("action %s takes no plugin parameters", r.Kind)
 	}
 	if r.Kind == SessionFile {
 		if len(r.Files) == 0 {

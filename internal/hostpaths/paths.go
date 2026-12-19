@@ -161,6 +161,21 @@ func (p Paths) Executor() string {
 	return filepath.Join(p.get("HOME"), "bin", "aacpanel-exec")
 }
 
+// Plugins holds approved read-only plugin copies keyed by plugin id and content hash.
+func (p Paths) Plugins() string {
+	return filepath.Join(p.Root(), "plugins")
+}
+
+// PluginState holds writable per-instance state directories on the host.
+func (p Paths) PluginState() string {
+	return filepath.Join(p.State(), "plugins")
+}
+
+// PluginContext holds per-instance contour context files handed to plugin units read-only.
+func (p Paths) PluginContext() string {
+	return filepath.Join(p.State(), "plugins-ctx")
+}
+
 // OwnerHome is also used in the container, where HOME belongs to the service.
 // A description may name a nonstandard host home; absent that, keep the
 // conventional path used by installations without that field.
@@ -171,9 +186,12 @@ func (p Paths) OwnerHome(unixUser string) string {
 	return filepath.Join("/home", unixUser)
 }
 
-func HostState() string { return New(os.Getenv).HostState() }
-func State() string     { return New(os.Getenv).State() }
-func Stream() string    { return New(os.Getenv).Stream() }
-func Files() string     { return New(os.Getenv).Files() }
-func HostEnv() string   { return New(os.Getenv).HostEnv() }
-func Cache() string     { return New(os.Getenv).Cache() }
+func HostState() string     { return New(os.Getenv).HostState() }
+func State() string         { return New(os.Getenv).State() }
+func Stream() string        { return New(os.Getenv).Stream() }
+func Files() string         { return New(os.Getenv).Files() }
+func HostEnv() string       { return New(os.Getenv).HostEnv() }
+func Cache() string         { return New(os.Getenv).Cache() }
+func Plugins() string       { return New(os.Getenv).Plugins() }
+func PluginState() string   { return New(os.Getenv).PluginState() }
+func PluginContext() string { return New(os.Getenv).PluginContext() }

@@ -17,8 +17,8 @@ const (
 	dialTimeout = 3 * time.Second
 	// A reply carries what a session keeps as well as the outcome of an
 	// action: its commands with what each does run to tens of kilobytes, and
-	// an answer given aside to as much as claude wrote.
-	maxResponse = 1 << 20
+	// a plugin view or HTML page may run up to several megabytes.
+	maxResponse = 8 << 20
 )
 
 // ErrUnavailable means the executor does not answer.
@@ -151,6 +151,29 @@ func (c *Client) Secrets(ctx context.Context) (*Secrets, error) {
 		return nil, errors.New("the executor answered without the list of secrets")
 	}
 	return resp.Secrets, nil
+}
+
+// PluginOp runs a non-journaled plugin host request and preserves typed plugin
+// error codes returned by the executor.
+func (c *Client) PluginOp(ctx context.Context, op PluginOpRequest) (*PluginOpResponse, error) {
+	resp, err := c.Do(ctx, Request{Ask: AskPlugin, PluginOp: &op})
+	if err != nil {
+		return nil, err
+	}
+	if !resp.OK {
+		if resp.Code != "" {
+			return nil, &PluginError{
+				Code:           resp.Code,
+				Message:        resp.Error,
+				MissingSecrets: resp.MissingSecrets,
+			}
+		}
+		return nil, fmt.Errorf("%s", resp.Error)
+	}
+	if resp.PluginOp == nil {
+		return nil, errors.New("the executor answered without plugin output")
+	}
+	return resp.PluginOp, nil
 }
 
 // Permission asks which permission prompt a session is standing on.
