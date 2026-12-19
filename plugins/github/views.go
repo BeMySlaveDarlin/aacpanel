@@ -28,8 +28,35 @@ type repoData struct {
 }
 
 type githubPlugin struct {
-	ctx *sdk.ContourContext
-	gh  *ghClient
+	ctx   *sdk.ContourContext
+	gh    *ghClient
+	cache *sdk.Cache
+}
+
+func (p *githubPlugin) invalidateRepo(repo string) {
+	if p.cache != nil {
+		p.cache.InvalidateTag(repo)
+	}
+	if p.gh != nil {
+		p.gh.InvalidateRepo(repo)
+	}
+}
+
+func (p *githubPlugin) loadSnapshot(ctx context.Context, filter string) (*ghSearchSnapshot, []string, error) {
+	repoList, err := p.repos(filter)
+	if err != nil {
+		return nil, nil, err
+	}
+	key := "snapshot:" + strings.Join(repoList, ",")
+	if cached, ok := p.cache.Get(key); ok {
+		return cached.(*ghSearchSnapshot), repoList, nil
+	}
+	snap, err := p.gh.SearchPRsAndChip(ctx, repoList)
+	if err != nil {
+		return nil, nil, err
+	}
+	p.cache.Set(key, snap, "*")
+	return snap, repoList, nil
 }
 
 func (p *githubPlugin) repos(filter string) ([]string, error) {
@@ -92,44 +119,6 @@ func fetchRepos(ctx context.Context, repoList []string, fn func(ctx context.Cont
 		results[i] = rd
 	}
 	return results, nil
-}
-
-func (p *githubPlugin) loadReposData(ctx context.Context, filter string, onlyRunsIfRelevant bool, runsPerPage int) (string, []repoData, error) {
-	repoList, err := p.repos(filter)
-	if err != nil {
-		return "", nil, err
-	}
-	viewer, err := p.gh.ViewerLogin(ctx)
-	if err != nil {
-		return "", nil, err
-	}
-	results, err := fetchRepos(ctx, repoList, func(ctx context.Context, full, owner, name string) repoData {
-		pulls, err := p.gh.ListPulls(ctx, owner, name, "open", 50)
-		if err != nil {
-			return repoData{err: err}
-		}
-		if onlyRunsIfRelevant {
-			relevant := false
-			for _, pr := range pulls {
-				if isMinePR(pr, viewer) || requestsMyReview(pr, viewer) {
-					relevant = true
-					break
-				}
-			}
-			if !relevant {
-				return repoData{pulls: pulls}
-			}
-		}
-		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, "", runsPerPage)
-		if err != nil {
-			return repoData{err: err}
-		}
-		return repoData{pulls: pulls, runs: runs}
-	})
-	if err != nil {
-		return "", nil, err
-	}
-	return viewer, results, nil
 }
 
 func shortRepoErr(err error) string {
@@ -233,67 +222,53 @@ func runRelations(repo string, run ghWorkflowRun) map[string]any {
 	)
 }
 
-func workflowRunKey(run ghWorkflowRun) string {
-	switch {
-	case run.WorkflowID > 0:
-		return fmt.Sprintf("id:%d", run.WorkflowID)
-	case run.Path != "":
-		return "path:" + run.Path
-	case run.Name != "":
-		return "name:" + run.Name
-	default:
-		return fmt.Sprintf("run:%d", run.ID)
-	}
-}
-
-func countChipCI(runs []ghWorkflowRun, viewer string, branches map[string]bool) (failedPairs, activeRuns int) {
-	items := make([]sdk.CIRun, len(runs))
-	for i, run := range runs {
-		items[i] = sdk.CIRun{
-			WorkflowKey: workflowRunKey(run),
-			Branch:      run.HeadBranch,
-			Status:      runStatusOf(run.Status, run.Conclusion),
-			CreatedAt:   run.CreatedAt,
-			UpdatedAt:   run.UpdatedAt,
-			ID:          run.ID,
-			Attempt:     run.RunAttempt,
-			Mine:        isMyRun(run, viewer, branches),
-		}
-	}
-	return sdk.CountCurrentCI(items)
-}
-
 func (p *githubPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
-	viewer, repos, err := p.loadReposData(ctx, "", false, 30)
+	const cacheKey = "view_chip"
+	if cached, ok := p.cache.Get(cacheKey); ok {
+		return cached.(*sdk.CallResult), nil
+	}
+	snap, _, err := p.loadSnapshot(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	prCount := 0
 	reviewWaiting := false
-	ciFailedCount := 0
-	ciActiveCount := 0
-
-	for _, rd := range repos {
-		if rd.err != nil {
+	ciByRepo := make(map[string][]sdk.CIRun)
+	for _, pr := range snap.PRs {
+		mine := strings.EqualFold(pr.Author, snap.Viewer)
+		rev := slices.ContainsFunc(pr.Reviewers, func(login string) bool {
+			return strings.EqualFold(login, snap.Viewer)
+		})
+		if mine || rev {
+			prCount++
+		}
+		if rev && !mine {
+			reviewWaiting = true
+		}
+		if mine {
+			repoKey := strings.ToLower(pr.Repo)
+			ciByRepo[repoKey] = append(ciByRepo[repoKey], rollupToCIRuns(pr.HeadRef, pr.RollupState, pr.CheckNodes, pr.UpdatedAt, true)...)
+		}
+	}
+	for _, r := range snap.Repos {
+		if r.Branch == "" {
 			continue
 		}
-		branches := myBranches(rd.pulls, viewer)
-		for _, pr := range rd.pulls {
-			mine := isMinePR(pr, viewer)
-			rev := requestsMyReview(pr, viewer)
-			if mine || rev {
-				prCount++
-			}
-			if rev && !mine {
-				reviewWaiting = true
-			}
-		}
-		failed, active := countChipCI(rd.runs, viewer, branches)
+		mine := r.CommitAuthor == "" || strings.EqualFold(r.CommitAuthor, snap.Viewer)
+		repoKey := strings.ToLower(r.NameWithOwner)
+		ciByRepo[repoKey] = append(ciByRepo[repoKey], rollupToCIRuns(r.Branch, r.RollupState, r.CheckNodes, r.CommittedDate, mine)...)
+	}
+	ciFailedCount := 0
+	ciActiveCount := 0
+	for _, runs := range ciByRepo {
+		failed, active := sdk.CountCurrentCI(runs)
 		ciFailedCount += failed
 		ciActiveCount += active
 	}
 	summary, data := sdk.BuildChip("pr", prCount, reviewWaiting, ciFailedCount, ciActiveCount, "prs", "runs")
-	return sdk.StructuredResult(summary, data), nil
+	res := sdk.StructuredResult(summary, data)
+	p.cache.Set(cacheKey, res, "*")
+	return res, nil
 }
 
 func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
@@ -301,63 +276,75 @@ func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*s
 		Repo string `json:"repo"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
+	cacheKey := "view_prs:" + strings.TrimSpace(args.Repo)
+	if cached, ok := p.cache.Get(cacheKey); ok {
+		return cached.(*sdk.CallResult), nil
+	}
 
-	viewer, repos, err := p.loadReposData(ctx, args.Repo, true, 20)
+	snap, _, err := p.loadSnapshot(ctx, args.Repo)
 	if err != nil {
 		return nil, err
 	}
 
 	var items []sdk.ListItem
-	for _, rd := range repos {
-		if rd.err != nil {
+	for _, pr := range snap.PRs {
+		mine := strings.EqualFold(pr.Author, snap.Viewer)
+		rev := slices.ContainsFunc(pr.Reviewers, func(login string) bool {
+			return strings.EqualFold(login, snap.Viewer)
+		})
+		if !mine && !rev {
 			continue
 		}
-		for _, pr := range rd.pulls {
-			mine := isMinePR(pr, viewer)
-			rev := requestsMyReview(pr, viewer)
-			if !mine && !rev {
-				continue
-			}
-			group := "Mine"
-			if rev && !mine {
-				group = "Review requested"
-			}
-			badges := make([]map[string]any, 0, 2)
-			if pr.Draft {
-				badges = append(badges, sdk.MakeBadge("draft", "idle", ""))
-			}
-			if run := latestRunByBranch(rd.runs, pr.Head.Ref); run != nil {
-				st := runStatusOf(run.Status, run.Conclusion)
-				badges = append(badges, sdk.MakeBadge("CI "+runLabelOf(st), runToneOf(st), "ci"))
-			}
-			if rev && !mine {
-				badges = append(badges, sdk.MakeBadge("review", "warn", "pr"))
-			}
-			items = append(items, sdk.ListItem{
-				ID:        fmt.Sprintf("%s#%d", rd.repo, pr.Number),
-				Title:     fmt.Sprintf("#%d %s", pr.Number, pr.Title),
-				Subtitle:  fmt.Sprintf("%s · %s -> %s · @%s", rd.repo, pr.Head.Ref, pr.Base.Ref, pr.User.Login),
-				Group:     group,
-				Badges:    badges,
-				URL:       pr.HTMLURL,
-				OpenArgs:  map[string]any{"repo": rd.repo, "number": pr.Number},
-				Relations: prRelations(rd.repo, pr),
-				Actions: []map[string]any{
-					{
-						"tool":  "review_pr",
-						"title": "Approve",
-						"tone":  "ok",
-						"args":  map[string]any{"repo": rd.repo, "number": pr.Number, "event": "APPROVE"},
-					},
-				},
-				UpdatedAt: pr.UpdatedAt,
-			})
+		group := "Mine"
+		if rev && !mine {
+			group = "Review requested"
 		}
+		badges := make([]map[string]any, 0, 3)
+		if pr.Draft {
+			badges = append(badges, sdk.MakeBadge("draft", "idle", ""))
+		}
+		if st := rollupStatusToRunStatus(pr.RollupState); st != "" {
+			badges = append(badges, sdk.MakeBadge("CI "+runLabelOf(st), runToneOf(st), "ci"))
+		}
+		if rev && !mine {
+			badges = append(badges, sdk.MakeBadge("review", "warn", "pr"))
+		}
+		rel := sdk.MakeRelations(
+			pr.Repo,
+			pr.HeadRef,
+			fmt.Sprintf("Work on GitHub PR %s#%d: %s", pr.Repo, pr.Number, pr.Title),
+			pr.Title, pr.HeadRef,
+		)
+		items = append(items, sdk.ListItem{
+			ID:        fmt.Sprintf("%s#%d", pr.Repo, pr.Number),
+			Title:     fmt.Sprintf("#%d %s", pr.Number, pr.Title),
+			Subtitle:  fmt.Sprintf("%s · %s -> %s · @%s", pr.Repo, pr.HeadRef, pr.BaseRef, pr.Author),
+			Group:     group,
+			Badges:    badges,
+			URL:       pr.URL,
+			OpenArgs:  map[string]any{"repo": pr.Repo, "number": pr.Number},
+			Relations: rel,
+			Actions: []map[string]any{
+				{
+					"tool":  "review_pr",
+					"title": "Approve",
+					"tone":  "ok",
+					"args":  map[string]any{"repo": pr.Repo, "number": pr.Number, "event": "APPROVE"},
+				},
+			},
+			UpdatedAt: pr.UpdatedAt,
+		})
 	}
 
 	sdk.SortListItemsDesc(items)
 	data := sdk.BuildListView("Pull Requests", "No open pull requests for this contour.", items)
-	return sdk.StructuredResult(fmt.Sprintf("%d pull requests", len(items)), data), nil
+	res := sdk.StructuredResult(fmt.Sprintf("%d pull requests", len(items)), data)
+	tag := "*"
+	if strings.TrimSpace(args.Repo) != "" {
+		tag = strings.TrimSpace(args.Repo)
+	}
+	p.cache.Set(cacheKey, res, tag)
+	return res, nil
 }
 
 func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
@@ -366,30 +353,45 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 		Branch string `json:"branch"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
+	cacheKey := "view_runs:" + strings.TrimSpace(args.Repo) + ":" + strings.TrimSpace(args.Branch)
+	if cached, ok := p.cache.Get(cacheKey); ok {
+		return cached.(*sdk.CallResult), nil
+	}
 
 	repoList, err := p.repos(args.Repo)
 	if err != nil {
 		return nil, err
 	}
-	viewer, err := p.gh.ViewerLogin(ctx)
-	if err != nil {
-		return nil, err
+	viewer := ""
+	branchesByRepo := make(map[string]map[string]bool)
+	if args.Branch == "" {
+		snap, _, err := p.loadSnapshot(ctx, args.Repo)
+		if err != nil {
+			return nil, err
+		}
+		viewer = snap.Viewer
+		for _, pr := range snap.PRs {
+			if strings.EqualFold(pr.Author, viewer) && pr.HeadRef != "" {
+				rk := strings.ToLower(pr.Repo)
+				if branchesByRepo[rk] == nil {
+					branchesByRepo[rk] = make(map[string]bool)
+				}
+				branchesByRepo[rk][pr.HeadRef] = true
+			}
+		}
 	}
 
 	results, err := fetchRepos(ctx, repoList, func(ctx context.Context, full, owner, name string) repoData {
-		var pulls []ghPull
-		if args.Branch == "" {
-			var err error
-			pulls, err = p.gh.ListPulls(ctx, owner, name, "open", 50)
-			if err != nil {
-				return repoData{err: err}
-			}
+		runKey := "runs:" + strings.ToLower(full) + ":" + args.Branch
+		if cached, ok := p.cache.Get(runKey); ok {
+			return repoData{runs: cached.([]ghWorkflowRun)}
 		}
-		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, args.Branch, 30)
+		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, args.Branch, 10)
 		if err != nil {
 			return repoData{err: err}
 		}
-		return repoData{pulls: pulls, runs: runs}
+		p.cache.Set(runKey, runs, full)
+		return repoData{runs: runs}
 	})
 	if err != nil {
 		return nil, err
@@ -400,10 +402,7 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 		if rd.err != nil {
 			continue
 		}
-		var branches map[string]bool
-		if args.Branch == "" {
-			branches = myBranches(rd.pulls, viewer)
-		}
+		branches := branchesByRepo[strings.ToLower(rd.repo)]
 		for _, run := range rd.runs {
 			if args.Branch == "" && !isMyRun(run, viewer, branches) {
 				continue
@@ -439,7 +438,13 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 		title = "CI/CD · " + args.Branch
 	}
 	data := sdk.BuildListView(title, "No workflow runs found.", items)
-	return sdk.StructuredResult(fmt.Sprintf("%d workflow runs", len(items)), data), nil
+	res := sdk.StructuredResult(fmt.Sprintf("%d workflow runs", len(items)), data)
+	tag := "*"
+	if strings.TrimSpace(args.Repo) != "" {
+		tag = strings.TrimSpace(args.Repo)
+	}
+	p.cache.Set(cacheKey, res, tag)
+	return res, nil
 }
 
 func (p *githubPlugin) viewPR(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {

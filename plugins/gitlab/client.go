@@ -167,10 +167,17 @@ func httpStatusOf(err error) (int, bool) {
 }
 
 type glClient struct {
-	http *http.Client
+	http  *http.Client
+	etags *sdk.ETagStore
 
 	mu     sync.Mutex
 	viewer *glUser
+}
+
+func (c *glClient) InvalidateProject(project string) {
+	if c.etags != nil {
+		c.etags.InvalidateTag(project)
+	}
 }
 
 func newGLClient() *glClient {
@@ -179,6 +186,7 @@ func newGLClient() *glClient {
 	transport.MaxIdleConnsPerHost = 8
 	transport.MaxConnsPerHost = 8
 	return &glClient{
+		etags: sdk.NewETagStore(),
 		http: &http.Client{
 			Timeout:   20 * time.Second,
 			Transport: transport,
@@ -194,11 +202,20 @@ func (c *glClient) requestBase(resolvedBaseURL string) string {
 }
 
 func (c *glClient) do(ctx context.Context, resolvedBaseURL, method, path string, body any, out any) error {
-	_, err := c.doWithHeaders(ctx, resolvedBaseURL, method, path, body, out)
+	_, err := c.doTagged(ctx, resolvedBaseURL, method, path, body, "", out)
+	return err
+}
+
+func (c *glClient) doGetTagged(ctx context.Context, resolvedBaseURL, path, tag string, out any) error {
+	_, err := c.doTagged(ctx, resolvedBaseURL, http.MethodGet, path, nil, tag, out)
 	return err
 }
 
 func (c *glClient) doWithHeaders(ctx context.Context, resolvedBaseURL, method, path string, body any, out any) (http.Header, error) {
+	return c.doTagged(ctx, resolvedBaseURL, method, path, body, "", out)
+}
+
+func (c *glClient) doTagged(ctx context.Context, resolvedBaseURL, method, path string, body any, tag string, out any) (http.Header, error) {
 	token, err := sdk.ReadSecret("token")
 	if err != nil {
 		return nil, err
@@ -222,11 +239,29 @@ func (c *glClient) doWithHeaders(ctx context.Context, resolvedBaseURL, method, p
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	var prev sdk.ETagEntry
+	hasPrev := false
+	if method == http.MethodGet && c.etags != nil {
+		prev, hasPrev = c.etags.Get(reqURL)
+		if hasPrev && prev.ETag != "" {
+			req.Header.Set("If-None-Match", prev.ETag)
+		}
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("GitLab API %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotModified && hasPrev {
+		if out == nil || len(bytes.TrimSpace(prev.Body)) == 0 {
+			return prev.Headers, nil
+		}
+		if err := json.Unmarshal(prev.Body, out); err != nil {
+			return prev.Headers, fmt.Errorf("decode cached GitLab API %s %s: %w", method, path, err)
+		}
+		return prev.Headers, nil
+	}
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
 	if err != nil {
@@ -258,6 +293,11 @@ func (c *glClient) doWithHeaders(ctx context.Context, resolvedBaseURL, method, p
 			Path:       path,
 			StatusCode: resp.StatusCode,
 			Message:    msg,
+		}
+	}
+	if method == http.MethodGet && c.etags != nil {
+		if etag := resp.Header.Get("ETag"); etag != "" {
+			c.etags.Put(reqURL, etag, respBody, resp.Header, tag)
 		}
 	}
 	if out == nil || len(bytes.TrimSpace(respBody)) == 0 {
@@ -322,6 +362,9 @@ type glMR struct {
 	ApprovedBy   []struct {
 		User glUser `json:"user"`
 	} `json:"approved_by"`
+	References struct {
+		Full string `json:"full"`
+	} `json:"references"`
 }
 
 type glApprovals struct {
@@ -460,6 +503,27 @@ func (c *glClient) GetProject(ctx context.Context, baseURL, projectPath string) 
 	return &out, nil
 }
 
+func (c *glClient) ListGlobalMergeRequests(ctx context.Context, baseURL, scope, reviewerUsername string, perPage int) ([]glMR, error) {
+	if perPage <= 0 {
+		perPage = 50
+	}
+	q := url.Values{}
+	q.Set("scope", scope)
+	q.Set("state", "opened")
+	q.Set("order_by", "updated_at")
+	q.Set("sort", "desc")
+	q.Set("per_page", fmt.Sprintf("%d", perPage))
+	if reviewerUsername != "" {
+		q.Set("reviewer_username", reviewerUsername)
+	}
+	var out []glMR
+	path := "/api/v4/merge_requests?" + q.Encode()
+	if err := c.doGetTagged(ctx, baseURL, path, "*", &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *glClient) ListMergeRequests(ctx context.Context, baseURL, projectPath, state string, perPage int) ([]glMR, error) {
 	if perPage <= 0 {
 		perPage = 50
@@ -471,7 +535,7 @@ func (c *glClient) ListMergeRequests(ctx context.Context, baseURL, projectPath, 
 	q.Set("per_page", fmt.Sprintf("%d", perPage))
 	var out []glMR
 	path := fmt.Sprintf("/api/v4/projects/%s/merge_requests?%s", encodeProjectID(projectPath), q.Encode())
-	if err := c.do(ctx, baseURL, http.MethodGet, path, nil, &out); err != nil {
+	if err := c.doGetTagged(ctx, baseURL, path, projectPath, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -526,7 +590,7 @@ func (c *glClient) ListPipelines(ctx context.Context, baseURL, projectPath, ref 
 	}
 	var out []glPipeline
 	path := fmt.Sprintf("/api/v4/projects/%s/pipelines?%s", encodeProjectID(projectPath), q.Encode())
-	if err := c.do(ctx, baseURL, http.MethodGet, path, nil, &out); err != nil {
+	if err := c.doGetTagged(ctx, baseURL, path, projectPath, &out); err != nil {
 		return nil, err
 	}
 	return out, nil

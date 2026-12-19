@@ -21,11 +21,11 @@ func (p *gitlabPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 	}
 	// Two calls per project keep poll_events well inside host timeouts.
 	results, err := fetchProjects(projectList, func(proj string) (projectData, error) {
-		allMRs, err := p.gl.ListMergeRequests(ctx, baseURL, proj, "all", 50)
+		allMRs, err := p.gl.ListMergeRequests(ctx, baseURL, proj, "all", 20)
 		if err != nil {
 			return projectData{}, err
 		}
-		pipelines, err := p.gl.ListPipelines(ctx, baseURL, proj, "", 20)
+		pipelines, err := p.gl.ListPipelines(ctx, baseURL, proj, "", 10)
 		if err != nil {
 			return projectData{}, err
 		}

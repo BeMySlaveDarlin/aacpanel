@@ -24,7 +24,7 @@ import (
 const (
 	defaultAPIBase = "https://api.github.com"
 	envAPIBase     = "AACP_GITHUB_API_URL"
-	userAgent      = "aacpanel-plugin-github/0.2.0"
+	userAgent      = "aacpanel-plugin-github/0.3.0"
 	maxAPIBytes    = 8 << 20
 )
 
@@ -33,9 +33,16 @@ var repoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 type ghClient struct {
 	baseURL string
 	http    *http.Client
+	etags   *sdk.ETagStore
 
 	mu     sync.Mutex
 	viewer string
+}
+
+func (c *ghClient) InvalidateRepo(repo string) {
+	if c.etags != nil {
+		c.etags.InvalidateTag(repo)
+	}
 }
 
 type ghHTTPError struct {
@@ -68,6 +75,7 @@ func newGHClient() *ghClient {
 	transport.MaxConnsPerHost = 8
 	return &ghClient{
 		baseURL: base,
+		etags:   sdk.NewETagStore(),
 		http: &http.Client{
 			Timeout:   20 * time.Second,
 			Transport: transport,
@@ -88,11 +96,20 @@ func splitRepo(repo string) (owner, name string, err error) {
 }
 
 func (c *ghClient) do(ctx context.Context, method, path string, body any, out any) error {
-	_, err := c.doWithHeaders(ctx, method, path, body, out)
+	_, err := c.doTagged(ctx, method, path, body, "", out)
+	return err
+}
+
+func (c *ghClient) doGetTagged(ctx context.Context, path, tag string, out any) error {
+	_, err := c.doTagged(ctx, http.MethodGet, path, nil, tag, out)
 	return err
 }
 
 func (c *ghClient) doWithHeaders(ctx context.Context, method, path string, body any, out any) (http.Header, error) {
+	return c.doTagged(ctx, method, path, body, "", out)
+}
+
+func (c *ghClient) doTagged(ctx context.Context, method, path string, body any, tag string, out any) (http.Header, error) {
 	token, err := sdk.ReadSecret("token")
 	if err != nil {
 		return nil, err
@@ -105,7 +122,8 @@ func (c *ghClient) doWithHeaders(ctx context.Context, method, path string, body 
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
+	reqURL := c.baseURL + path
+	req, err := http.NewRequestWithContext(ctx, method, reqURL, reader)
 	if err != nil {
 		return nil, err
 	}
@@ -116,11 +134,29 @@ func (c *ghClient) doWithHeaders(ctx context.Context, method, path string, body 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	var prev sdk.ETagEntry
+	hasPrev := false
+	if method == http.MethodGet && c.etags != nil {
+		prev, hasPrev = c.etags.Get(reqURL)
+		if hasPrev && prev.ETag != "" {
+			req.Header.Set("If-None-Match", prev.ETag)
+		}
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("GitHub API %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotModified && hasPrev {
+		if out == nil || len(bytes.TrimSpace(prev.Body)) == 0 {
+			return prev.Headers, nil
+		}
+		if err := json.Unmarshal(prev.Body, out); err != nil {
+			return prev.Headers, fmt.Errorf("decode cached GitHub API %s %s: %w", method, path, err)
+		}
+		return prev.Headers, nil
+	}
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
 	if err != nil {
@@ -142,6 +178,11 @@ func (c *ghClient) doWithHeaders(ctx context.Context, method, path string, body 
 			Path:       path,
 			StatusCode: resp.StatusCode,
 			Message:    msg,
+		}
+	}
+	if method == http.MethodGet && c.etags != nil {
+		if etag := resp.Header.Get("ETag"); etag != "" {
+			c.etags.Put(reqURL, etag, respBody, resp.Header, tag)
 		}
 	}
 	if out == nil || len(bytes.TrimSpace(respBody)) == 0 {
@@ -270,7 +311,7 @@ func (c *ghClient) ListPulls(ctx context.Context, owner, repo, state string, per
 	q.Set("per_page", fmt.Sprintf("%d", perPage))
 	var out []ghPull
 	path := fmt.Sprintf("/repos/%s/%s/pulls?%s", owner, repo, q.Encode())
-	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+	if err := c.doGetTagged(ctx, path, owner+"/"+repo, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -385,7 +426,7 @@ func (c *ghClient) ListWorkflowRuns(ctx context.Context, owner, repo, branch str
 		WorkflowRuns []ghWorkflowRun `json:"workflow_runs"`
 	}
 	path := fmt.Sprintf("/repos/%s/%s/actions/runs?%s", owner, repo, q.Encode())
-	if err := c.do(ctx, http.MethodGet, path, nil, &res); err != nil {
+	if err := c.doGetTagged(ctx, path, owner+"/"+repo, &res); err != nil {
 		return nil, err
 	}
 	return res.WorkflowRuns, nil

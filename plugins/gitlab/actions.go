@@ -31,6 +31,7 @@ func (p *gitlabPlugin) actionApproveMR(ctx context.Context, rawArgs json.RawMess
 	if err := p.gl.ApproveMR(ctx, baseURL, projPath, args.IID); err != nil {
 		return nil, err
 	}
+	p.invalidateProject(projPath)
 	return sdk.TextResult(fmt.Sprintf("approved %s!%d", projPath, args.IID)), nil
 }
 
@@ -56,6 +57,7 @@ func (p *gitlabPlugin) actionUnapproveMR(ctx context.Context, rawArgs json.RawMe
 	if err := p.gl.UnapproveMR(ctx, baseURL, projPath, args.IID); err != nil {
 		return nil, err
 	}
+	p.invalidateProject(projPath)
 	return sdk.TextResult(fmt.Sprintf("removed approval from %s!%d", projPath, args.IID)), nil
 }
 
@@ -86,6 +88,7 @@ func (p *gitlabPlugin) actionCommentMR(ctx context.Context, rawArgs json.RawMess
 	if err := p.gl.CreateMRNote(ctx, baseURL, projPath, args.IID, body); err != nil {
 		return nil, err
 	}
+	p.invalidateProject(projPath)
 	return sdk.TextResult(fmt.Sprintf("posted comment on %s!%d", projPath, args.IID)), nil
 }
 
@@ -118,6 +121,7 @@ func (p *gitlabPlugin) actionReplyThread(ctx context.Context, rawArgs json.RawMe
 	if err := p.gl.ReplyMRDiscussion(ctx, baseURL, projPath, args.IID, discID, body); err != nil {
 		return nil, err
 	}
+	p.invalidateProject(projPath)
 	return sdk.TextResult(fmt.Sprintf("replied to discussion %s on %s!%d", discID, projPath, args.IID)), nil
 }
 
@@ -143,6 +147,7 @@ func (p *gitlabPlugin) actionRetryPipeline(ctx context.Context, rawArgs json.Raw
 	if err := p.gl.RetryPipeline(ctx, baseURL, projPath, args.PipelineID); err != nil {
 		return nil, err
 	}
+	p.invalidateProject(projPath)
 	return sdk.TextResult(fmt.Sprintf("retried failed jobs for %s#%d", projPath, args.PipelineID)), nil
 }
 
@@ -171,5 +176,6 @@ func (p *gitlabPlugin) actionMergeMR(ctx context.Context, rawArgs json.RawMessag
 	if err := p.gl.MergeMR(ctx, baseURL, projPath, args.IID, args.Squash, args.DeleteSourceBranch, strings.TrimSpace(args.CommitMessage)); err != nil {
 		return nil, err
 	}
+	p.invalidateProject(projPath)
 	return sdk.TextResult(fmt.Sprintf("merged %s!%d", projPath, args.IID)), nil
 }

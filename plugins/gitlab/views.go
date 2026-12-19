@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,8 +25,118 @@ type projectData struct {
 }
 
 type gitlabPlugin struct {
-	ctx *sdk.ContourContext
-	gl  *glClient
+	ctx   *sdk.ContourContext
+	gl    *glClient
+	cache *sdk.Cache
+}
+
+func (p *gitlabPlugin) invalidateProject(project string) {
+	if p.cache != nil {
+		p.cache.InvalidateTag(project)
+	}
+	if p.gl != nil {
+		p.gl.InvalidateProject(project)
+	}
+}
+
+type globalMRSnapshot struct {
+	viewer string
+	mrs    []glMR
+}
+
+func mrProjectPath(mr glMR) string {
+	if full := strings.TrimSpace(mr.References.Full); full != "" {
+		if path, _, ok := strings.Cut(full, "!"); ok && path != "" {
+			return strings.Trim(path, "/")
+		}
+	}
+	if mr.WebURL != "" {
+		if u, err := url.Parse(mr.WebURL); err == nil {
+			if path, _, ok := strings.Cut(u.Path, "/-/merge_requests/"); ok {
+				return strings.Trim(path, "/")
+			}
+		}
+	}
+	return ""
+}
+
+func (p *gitlabPlugin) loadGlobalMRs(ctx context.Context, baseURL string) (viewer string, mrs []glMR, err error) {
+	key := "global_mrs:" + baseURL
+	if cached, ok := p.cache.Get(key); ok {
+		snap := cached.(*globalMRSnapshot)
+		return snap.viewer, snap.mrs, nil
+	}
+	var (
+		u       *glUser
+		mine    []glMR
+		allOpen []glMR
+		uErr    error
+		mineErr error
+		allErr  error
+		wg      sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		u, uErr = p.gl.Viewer(ctx, baseURL)
+	}()
+	go func() {
+		defer wg.Done()
+		mine, mineErr = p.gl.ListGlobalMergeRequests(ctx, baseURL, "created_by_me", "", 50)
+	}()
+	go func() {
+		defer wg.Done()
+		allOpen, allErr = p.gl.ListGlobalMergeRequests(ctx, baseURL, "all", "", 100)
+	}()
+	wg.Wait()
+	if uErr != nil {
+		return "", nil, uErr
+	}
+	if mineErr != nil {
+		return "", nil, mineErr
+	}
+	if allErr != nil {
+		return "", nil, allErr
+	}
+	if len(allOpen) == 100 {
+		if rev, err := p.gl.ListGlobalMergeRequests(ctx, baseURL, "all", u.Username, 50); err == nil {
+			allOpen = rev
+		}
+	}
+	seen := make(map[string]bool, len(mine)+len(allOpen))
+	combined := make([]glMR, 0, len(mine)+len(allOpen))
+	for _, list := range [][]glMR{mine, allOpen} {
+		for _, mr := range list {
+			proj := mrProjectPath(mr)
+			if proj == "" {
+				continue
+			}
+			dk := fmt.Sprintf("%s!%d", strings.ToLower(proj), mr.IID)
+			if seen[dk] {
+				continue
+			}
+			seen[dk] = true
+			combined = append(combined, mr)
+		}
+	}
+	snap := &globalMRSnapshot{viewer: u.Username, mrs: combined}
+	p.cache.Set(key, snap, "*")
+	return snap.viewer, snap.mrs, nil
+}
+
+func (p *gitlabPlugin) loadPipelinesCached(ctx context.Context, baseURL string, projectList []string, branch string) ([]projectData, error) {
+	return fetchProjects(projectList, func(proj string) (projectData, error) {
+		plKey := "pipelines:" + strings.ToLower(proj) + ":" + branch
+		if cached, ok := p.cache.Get(plKey); ok {
+			return projectData{pipelines: cached.([]glPipeline)}, nil
+		}
+		pipelines, err := p.gl.ListPipelines(ctx, baseURL, proj, branch, 10)
+		if err != nil {
+			return projectData{}, err
+		}
+		p.cache.Set(plKey, pipelines, proj)
+		return projectData{pipelines: pipelines}, nil
+	})
 }
 
 func (p *gitlabPlugin) resolveTarget(filter string) (baseURL string, projects []string, err error) {
@@ -75,44 +186,6 @@ func fetchProjects(projectList []string, fn func(project string) (projectData, e
 		results[i] = pd
 	}
 	return results, nil
-}
-
-func (p *gitlabPlugin) loadProjectsData(ctx context.Context, filter string, onlyPipelinesIfRelevant bool, pipelinesPerPage int) (baseURL, viewer string, results []projectData, err error) {
-	baseURL, projectList, err := p.resolveTarget(filter)
-	if err != nil {
-		return "", "", nil, err
-	}
-	u, err := p.gl.Viewer(ctx, baseURL)
-	if err != nil {
-		return "", "", nil, err
-	}
-	results, err = fetchProjects(projectList, func(proj string) (projectData, error) {
-		mrs, err := p.gl.ListMergeRequests(ctx, baseURL, proj, "opened", 50)
-		if err != nil {
-			return projectData{}, err
-		}
-		if onlyPipelinesIfRelevant {
-			relevant := false
-			for _, mr := range mrs {
-				if isMineMR(mr, u.Username) || requestsMyReview(mr, u.Username) {
-					relevant = true
-					break
-				}
-			}
-			if !relevant {
-				return projectData{mrs: mrs}, nil
-			}
-		}
-		pipelines, err := p.gl.ListPipelines(ctx, baseURL, proj, "", pipelinesPerPage)
-		if err != nil {
-			return projectData{}, err
-		}
-		return projectData{mrs: mrs, pipelines: pipelines}, nil
-	})
-	if err != nil {
-		return "", "", nil, err
-	}
-	return baseURL, u.Username, results, nil
 }
 
 func isMineMR(mr glMR, viewer string) bool {
@@ -200,15 +273,6 @@ func pipelineTitle(pl glPipeline) string {
 	return fmt.Sprintf("Pipeline #%d", pl.ID)
 }
 
-func latestPipelineByRef(pipelines []glPipeline, ref string) *glPipeline {
-	for i := range pipelines {
-		if pipelines[i].Ref == ref {
-			return &pipelines[i]
-		}
-	}
-	return nil
-}
-
 func mrRelations(project string, mr glMR) map[string]any {
 	return sdk.MakeRelations(
 		project,
@@ -245,36 +309,60 @@ func countChipPipelines(pipelines []glPipeline, viewer string, branches map[stri
 }
 
 func (p *gitlabPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
-	_, viewer, projects, err := p.loadProjectsData(ctx, "", false, 30)
+	const cacheKey = "view_chip"
+	if cached, ok := p.cache.Get(cacheKey); ok {
+		return cached.(*sdk.CallResult), nil
+	}
+	baseURL, projectList, err := p.resolveTarget("")
 	if err != nil {
 		return nil, err
 	}
+	viewer, globalMRs, err := p.loadGlobalMRs(ctx, baseURL)
+	if err != nil {
+		return nil, err
+	}
+	allowed := make(map[string]bool, len(projectList))
+	for _, proj := range projectList {
+		allowed[strings.ToLower(proj)] = true
+	}
+	mrsByProj := make(map[string][]glMR, len(projectList))
 	mrCount := 0
 	reviewWaiting := false
+	for _, mr := range globalMRs {
+		proj := mrProjectPath(mr)
+		pk := strings.ToLower(proj)
+		if !allowed[pk] {
+			continue
+		}
+		mrsByProj[pk] = append(mrsByProj[pk], mr)
+		mine := isMineMR(mr, viewer)
+		rev := requestsMyReview(mr, viewer)
+		if mine || rev {
+			mrCount++
+		}
+		if rev && !mine {
+			reviewWaiting = true
+		}
+	}
+	projects, err := p.loadPipelinesCached(ctx, baseURL, projectList, "")
+	if err != nil {
+		return nil, err
+	}
 	ciFailed := 0
 	ciActive := 0
-
 	for _, pd := range projects {
 		if pd.err != nil {
 			continue
 		}
-		branches := myBranches(pd.mrs, viewer)
-		for _, mr := range pd.mrs {
-			mine := isMineMR(mr, viewer)
-			rev := requestsMyReview(mr, viewer)
-			if mine || rev {
-				mrCount++
-			}
-			if rev && !mine {
-				reviewWaiting = true
-			}
-		}
+		branches := myBranches(mrsByProj[strings.ToLower(pd.project)], viewer)
 		failed, active := countChipPipelines(pd.pipelines, viewer, branches)
 		ciFailed += failed
 		ciActive += active
 	}
 	summary, data := sdk.BuildChip("mr", mrCount, reviewWaiting, ciFailed, ciActive, "mrs", "pipelines")
-	return sdk.StructuredResult(summary, data), nil
+	res := sdk.StructuredResult(summary, data)
+	p.cache.Set(cacheKey, res, "*")
+	return res, nil
 }
 
 func (p *gitlabPlugin) viewMRs(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
@@ -282,76 +370,90 @@ func (p *gitlabPlugin) viewMRs(ctx context.Context, rawArgs json.RawMessage) (*s
 		Project string `json:"project"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
+	cacheKey := "view_mrs:" + strings.TrimSpace(args.Project)
+	if cached, ok := p.cache.Get(cacheKey); ok {
+		return cached.(*sdk.CallResult), nil
+	}
 
-	_, viewer, projects, err := p.loadProjectsData(ctx, args.Project, true, 20)
+	baseURL, projectList, err := p.resolveTarget(args.Project)
 	if err != nil {
 		return nil, err
 	}
+	viewer, globalMRs, err := p.loadGlobalMRs(ctx, baseURL)
+	if err != nil {
+		return nil, err
+	}
+	allowed := make(map[string]string, len(projectList))
+	for _, proj := range projectList {
+		allowed[strings.ToLower(proj)] = proj
+	}
 
 	var items []sdk.ListItem
-	for _, pd := range projects {
-		if pd.err != nil {
+	for _, mr := range globalMRs {
+		rawProj := mrProjectPath(mr)
+		proj, ok := allowed[strings.ToLower(rawProj)]
+		if !ok {
 			continue
 		}
-		for _, mr := range pd.mrs {
-			mine := isMineMR(mr, viewer)
-			rev := requestsMyReview(mr, viewer)
-			if !mine && !rev {
-				continue
-			}
-			group := "Mine"
-			if rev && !mine {
-				group = "Review requested"
-			}
-			badges := make([]map[string]any, 0, 4)
-			if isDraftMR(mr) {
-				badges = append(badges, sdk.MakeBadge("draft", "idle", ""))
-			}
-			pl := mr.HeadPipeline
-			if pl == nil {
-				pl = latestPipelineByRef(pd.pipelines, mr.SourceBranch)
-			}
-			if pl != nil {
-				st := glRunStatus(pl.Status, false)
-				badges = append(badges, sdk.MakeBadge("CI "+sdk.RunLabel(st), sdk.RunTone(st), "ci"))
-			}
-			if mr.Approved != nil {
-				if *mr.Approved {
-					badges = append(badges, sdk.MakeBadge("approved", "ok", ""))
-				} else {
-					badges = append(badges, sdk.MakeBadge("needs approval", "warn", ""))
-				}
-			} else if len(mr.ApprovedBy) > 0 {
-				badges = append(badges, sdk.MakeBadge(fmt.Sprintf("%d approved", len(mr.ApprovedBy)), "ok", ""))
-			}
-			if rev && !mine {
-				badges = append(badges, sdk.MakeBadge("review", "warn", "mr"))
-			}
-			items = append(items, sdk.ListItem{
-				ID:        fmt.Sprintf("%s!%d", pd.project, mr.IID),
-				Title:     fmt.Sprintf("!%d %s", mr.IID, mr.Title),
-				Subtitle:  fmt.Sprintf("%s · %s -> %s · @%s", pd.project, mr.SourceBranch, mr.TargetBranch, mr.Author.Username),
-				Group:     group,
-				Badges:    badges,
-				URL:       mr.WebURL,
-				OpenArgs:  map[string]any{"project": pd.project, "iid": mr.IID},
-				Relations: mrRelations(pd.project, mr),
-				Actions: []map[string]any{
-					{
-						"tool":  "approve_mr",
-						"title": "Approve",
-						"tone":  "ok",
-						"args":  map[string]any{"project": pd.project, "iid": mr.IID},
-					},
-				},
-				UpdatedAt: mr.UpdatedAt,
-			})
+		mine := isMineMR(mr, viewer)
+		rev := requestsMyReview(mr, viewer)
+		if !mine && !rev {
+			continue
 		}
+		group := "Mine"
+		if rev && !mine {
+			group = "Review requested"
+		}
+		badges := make([]map[string]any, 0, 4)
+		if isDraftMR(mr) {
+			badges = append(badges, sdk.MakeBadge("draft", "idle", ""))
+		}
+		if mr.HeadPipeline != nil {
+			st := glRunStatus(mr.HeadPipeline.Status, false)
+			badges = append(badges, sdk.MakeBadge("CI "+sdk.RunLabel(st), sdk.RunTone(st), "ci"))
+		}
+		if mr.Approved != nil {
+			if *mr.Approved {
+				badges = append(badges, sdk.MakeBadge("approved", "ok", ""))
+			} else {
+				badges = append(badges, sdk.MakeBadge("needs approval", "warn", ""))
+			}
+		} else if len(mr.ApprovedBy) > 0 {
+			badges = append(badges, sdk.MakeBadge(fmt.Sprintf("%d approved", len(mr.ApprovedBy)), "ok", ""))
+		}
+		if rev && !mine {
+			badges = append(badges, sdk.MakeBadge("review", "warn", "mr"))
+		}
+		items = append(items, sdk.ListItem{
+			ID:        fmt.Sprintf("%s!%d", proj, mr.IID),
+			Title:     fmt.Sprintf("!%d %s", mr.IID, mr.Title),
+			Subtitle:  fmt.Sprintf("%s · %s -> %s · @%s", proj, mr.SourceBranch, mr.TargetBranch, mr.Author.Username),
+			Group:     group,
+			Badges:    badges,
+			URL:       mr.WebURL,
+			OpenArgs:  map[string]any{"project": proj, "iid": mr.IID},
+			Relations: mrRelations(proj, mr),
+			Actions: []map[string]any{
+				{
+					"tool":  "approve_mr",
+					"title": "Approve",
+					"tone":  "ok",
+					"args":  map[string]any{"project": proj, "iid": mr.IID},
+				},
+			},
+			UpdatedAt: mr.UpdatedAt,
+		})
 	}
 
 	sdk.SortListItemsDesc(items)
 	data := sdk.BuildListView("Merge Requests", "No open merge requests for this contour.", items)
-	return sdk.StructuredResult(fmt.Sprintf("%d merge requests", len(items)), data), nil
+	res := sdk.StructuredResult(fmt.Sprintf("%d merge requests", len(items)), data)
+	tag := "*"
+	if strings.TrimSpace(args.Project) != "" {
+		tag = strings.TrimSpace(args.Project)
+	}
+	p.cache.Set(cacheKey, res, tag)
+	return res, nil
 }
 
 func (p *gitlabPlugin) viewPipelines(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
@@ -360,30 +462,29 @@ func (p *gitlabPlugin) viewPipelines(ctx context.Context, rawArgs json.RawMessag
 		Branch  string `json:"branch"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
+	cacheKey := "view_pipelines:" + strings.TrimSpace(args.Project) + ":" + strings.TrimSpace(args.Branch)
+	if cached, ok := p.cache.Get(cacheKey); ok {
+		return cached.(*sdk.CallResult), nil
+	}
 
 	baseURL, projectList, err := p.resolveTarget(args.Project)
 	if err != nil {
 		return nil, err
 	}
-	u, err := p.gl.Viewer(ctx, baseURL)
-	if err != nil {
-		return nil, err
-	}
-	results, err := fetchProjects(projectList, func(proj string) (projectData, error) {
-		var mrs []glMR
-		if args.Branch == "" {
-			var err error
-			mrs, err = p.gl.ListMergeRequests(ctx, baseURL, proj, "opened", 50)
-			if err != nil {
-				return projectData{}, err
-			}
-		}
-		pipelines, err := p.gl.ListPipelines(ctx, baseURL, proj, args.Branch, 30)
+	viewer := ""
+	mrsByProj := make(map[string][]glMR)
+	if args.Branch == "" {
+		var globalMRs []glMR
+		viewer, globalMRs, err = p.loadGlobalMRs(ctx, baseURL)
 		if err != nil {
-			return projectData{}, err
+			return nil, err
 		}
-		return projectData{mrs: mrs, pipelines: pipelines}, nil
-	})
+		for _, mr := range globalMRs {
+			pk := strings.ToLower(mrProjectPath(mr))
+			mrsByProj[pk] = append(mrsByProj[pk], mr)
+		}
+	}
+	results, err := p.loadPipelinesCached(ctx, baseURL, projectList, args.Branch)
 	if err != nil {
 		return nil, err
 	}
@@ -395,10 +496,10 @@ func (p *gitlabPlugin) viewPipelines(ctx context.Context, rawArgs json.RawMessag
 		}
 		var branches map[string]bool
 		if args.Branch == "" {
-			branches = myBranches(pd.mrs, u.Username)
+			branches = myBranches(mrsByProj[strings.ToLower(pd.project)], viewer)
 		}
 		for _, pl := range pd.pipelines {
-			if args.Branch == "" && !isMyPipeline(pl, u.Username, branches) {
+			if args.Branch == "" && !isMyPipeline(pl, viewer, branches) {
 				continue
 			}
 			st := glRunStatus(pl.Status, false)
@@ -428,7 +529,13 @@ func (p *gitlabPlugin) viewPipelines(ctx context.Context, rawArgs json.RawMessag
 		title = "CI/CD · " + args.Branch
 	}
 	data := sdk.BuildListView(title, "No pipelines found.", items)
-	return sdk.StructuredResult(fmt.Sprintf("%d pipelines", len(items)), data), nil
+	res := sdk.StructuredResult(fmt.Sprintf("%d pipelines", len(items)), data)
+	tag := "*"
+	if strings.TrimSpace(args.Project) != "" {
+		tag = strings.TrimSpace(args.Project)
+	}
+	p.cache.Set(cacheKey, res, tag)
+	return res, nil
 }
 
 func (p *gitlabPlugin) viewMR(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {

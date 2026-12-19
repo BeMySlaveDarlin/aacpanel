@@ -243,6 +243,47 @@ func newFakeGitLab(t *testing.T) (*httptest.Server, *[]recordedGLCall, *sync.Mut
 		case r.Method == http.MethodGet && ep == "/api/v4/user":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 7, "username": "dev", "name": "Dev"})
 
+		case r.Method == http.MethodGet && ep == "/api/v4/merge_requests":
+			mrMine := map[string]any{
+				"id":            101,
+				"iid":           42,
+				"title":         "LMS-77: rotate session token",
+				"description":   "Rotates token family on refresh.",
+				"state":         "opened",
+				"source_branch": "feat/LMS-77-auth",
+				"target_branch": "main",
+				"web_url":       testURLA + "/team/sub/backend/-/merge_requests/42",
+				"references":    map[string]any{"full": "team/sub/backend!42"},
+				"updated_at":    "2026-12-19T12:00:00Z",
+				"author":        map[string]any{"username": "dev"},
+				"reviewers":     []map[string]any{{"username": "alice"}},
+				"approved":      approvedFalse,
+				"head_pipeline": map[string]any{
+					"id": 9001, "iid": 55, "name": "CI", "ref": "feat/LMS-77-auth",
+					"sha": "abcdef123456", "status": "failed",
+					"web_url": testURLA + "/team/sub/backend/-/pipelines/9001",
+				},
+			}
+			mrRev := map[string]any{
+				"id":            102,
+				"iid":           43,
+				"title":         "OPS-12: harden health probe",
+				"state":         "opened",
+				"source_branch": "fix/probe",
+				"target_branch": "main",
+				"web_url":       testURLA + "/team/sub/backend/-/merge_requests/43",
+				"references":    map[string]any{"full": "team/sub/backend!43"},
+				"updated_at":    "2026-12-19T12:05:00Z",
+				"author":        map[string]any{"username": "alice"},
+				"reviewers":     []map[string]any{{"username": "dev"}},
+				"approved":      approvedTrue,
+			}
+			if r.URL.Query().Get("scope") == "created_by_me" {
+				_ = json.NewEncoder(w).Encode([]map[string]any{mrMine})
+			} else {
+				_ = json.NewEncoder(w).Encode([]map[string]any{mrMine, mrRev})
+			}
+
 		case r.Method == http.MethodGet && ep == "/api/v4/projects/"+encodedProj+"/merge_requests":
 			state := r.URL.Query().Get("state")
 			mrMine := map[string]any{
@@ -704,10 +745,16 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 	hs := loadHostSchemas(t)
 	var inFlight, peakInFlight atomic.Int64
 	var detailHit atomic.Bool
+	var perProjectMRHit atomic.Bool
+	var badPerPage atomic.Bool
+	var reqCount atomic.Int64
+	var plMu sync.Mutex
+	var plProjects []string
 	var userStatus atomic.Int64
 	userStatus.Store(http.StatusOK)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCount.Add(1)
 		cur := inFlight.Add(1)
 		defer inFlight.Add(-1)
 		for {
@@ -738,11 +785,42 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "username": "dev"})
 			return
 		}
+		if ep == "/api/v4/merge_requests" {
+			if st := int(userStatus.Load()); st != http.StatusOK {
+				http.Error(w, `{"message":"Unauthorized"}`, st)
+				return
+			}
+			if r.URL.Query().Get("scope") == "created_by_me" {
+				out := make([]map[string]any, 0, 8)
+				for i := 1; i <= 8; i++ {
+					proj := fmt.Sprintf("group/sub/svc-%d", i)
+					out = append(out, map[string]any{
+						"id": i, "iid": 1, "title": "MR", "state": "opened",
+						"source_branch": "feat/one", "target_branch": "main",
+						"web_url":    testURLA + "/" + proj + "/-/merge_requests/1",
+						"references": map[string]any{"full": proj + "!1"},
+						"updated_at": "2026-12-19T12:00:00Z",
+						"author":     map[string]any{"username": "dev"},
+					})
+				}
+				_ = json.NewEncoder(w).Encode(out)
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasSuffix(ep, "/retry") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+			return
+		}
 		if strings.Contains(ep, "missing-proj") {
 			http.Error(w, `{"message":"404 Project Not Found"}`, http.StatusNotFound)
 			return
 		}
 		if strings.HasSuffix(ep, "/merge_requests") {
+			if r.URL.Query().Get("state") != "all" {
+				perProjectMRHit.Store(true)
+			}
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{
 					"id": 1, "iid": 1, "title": "MR", "state": "opened",
@@ -754,6 +832,12 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 			return
 		}
 		if strings.HasSuffix(ep, "/pipelines") {
+			if r.URL.Query().Get("per_page") != "10" {
+				badPerPage.Store(true)
+			}
+			plMu.Lock()
+			plProjects = append(plProjects, ep)
+			plMu.Unlock()
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{
 					"id": 100, "iid": 10, "name": "CI", "ref": "feat/one",
@@ -787,26 +871,51 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "server")
 	buildReproducible(t, bin)
 	pluginDir := copyPluginDir(t, bin)
-	c := startGitLab(t, pluginDir, srv.URL, "test-gl-token", projects, map[string]any{"baseUrl": testURLA})
-
 	ctx := context.Background()
-	callTimed := func(tool, schema string) json.RawMessage {
+
+	callTimed := func(c *plugin.Client, tool, schema string, budget time.Duration) json.RawMessage {
 		t.Helper()
 		start := time.Now()
 		res, err := c.CallTool(ctx, tool, nil)
 		elapsed := time.Since(start)
-		t.Logf("%s took %v (peakInFlight=%d)", tool, elapsed.Round(time.Millisecond), peakInFlight.Load())
+		t.Logf("%s took %v (reqs=%d peakInFlight=%d)", tool, elapsed.Round(time.Millisecond), reqCount.Load(), peakInFlight.Load())
 		if err != nil || res.IsError {
 			t.Fatalf("%s failed: res=%+v err=%v", tool, res, err)
 		}
 		hs.validate(t, schema, res.StructuredContent)
-		if elapsed >= 3*time.Second {
-			t.Fatalf("%s took %v, want < 3s", tool, elapsed)
+		if elapsed >= budget {
+			t.Fatalf("%s took %v, want < %v", tool, elapsed, budget)
 		}
 		return res.StructuredContent
 	}
 
-	chipRaw := callTimed("view_chip", "chip.schema.json")
+	checkEight := func(tool string, raw json.RawMessage) {
+		t.Helper()
+		var body struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Items) != 8 {
+			t.Fatalf("%s got %d items, want 8 healthy without inaccessible row", tool, len(body.Items))
+		}
+	}
+
+	// Cold view_mrs uses global /api/v4/merge_requests in < 500ms; warm repeat is 0 requests / < 50ms.
+	cMRs := startGitLab(t, pluginDir, srv.URL, "test-gl-token", projects, map[string]any{"baseUrl": testURLA})
+	checkEight("view_mrs (cold)", callTimed(cMRs, "view_mrs", "list.schema.json", 500*time.Millisecond))
+	before := reqCount.Load()
+	checkEight("view_mrs (cached)", callTimed(cMRs, "view_mrs", "list.schema.json", 50*time.Millisecond))
+	if got := reqCount.Load() - before; got != 0 {
+		t.Fatalf("cached view_mrs made %d HTTP requests, want 0", got)
+	}
+
+	// view_chip on 9 projects: < 1500ms cold, 0 requests / < 50ms cached.
+	c := startGitLab(t, pluginDir, srv.URL, "test-gl-token", projects, map[string]any{"baseUrl": testURLA})
+	chipRaw := callTimed(c, "view_chip", "chip.schema.json", 1500*time.Millisecond)
 	var chip struct {
 		Segments []struct {
 			Value string `json:"value"`
@@ -819,24 +928,42 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 	if len(chip.Segments) != 2 || chip.Segments[0].Value != "8" || chip.Segments[1].Value != "8" || chip.Segments[1].Tone != "bad" {
 		t.Fatalf("expected 2 clean segments from 8 healthy projects, got %+v", chip)
 	}
-	for _, tc := range []struct{ tool, schema string }{
-		{"view_mrs", "list.schema.json"},
-		{"view_pipelines", "list.schema.json"},
-	} {
-		raw := callTimed(tc.tool, tc.schema)
-		var body struct {
-			Items []struct {
-				ID string `json:"id"`
-			} `json:"items"`
-		}
-		if err := json.Unmarshal(raw, &body); err != nil {
-			t.Fatal(err)
-		}
-		if len(body.Items) != 8 {
-			t.Fatalf("%s got %d items, want 8 healthy without inaccessible row", tc.tool, len(body.Items))
-		}
+	before = reqCount.Load()
+	callTimed(c, "view_chip", "chip.schema.json", 50*time.Millisecond)
+	if got := reqCount.Load() - before; got != 0 {
+		t.Fatalf("cached view_chip made %d HTTP requests, want 0", got)
 	}
-	evRaw := callTimed("poll_events", "events.schema.json")
+
+	// view_pipelines reuses cached global MRs and per-project pipelines (per_page=10).
+	checkEight("view_pipelines (warm)", callTimed(c, "view_pipelines", "list.schema.json", 500*time.Millisecond))
+	before = reqCount.Load()
+	checkEight("view_pipelines (cached)", callTimed(c, "view_pipelines", "list.schema.json", 50*time.Millisecond))
+	if got := reqCount.Load() - before; got != 0 {
+		t.Fatalf("cached view_pipelines made %d HTTP requests, want 0", got)
+	}
+	if badPerPage.Load() {
+		t.Fatal("view_pipelines did not use per_page=10")
+	}
+	if perProjectMRHit.Load() {
+		t.Fatal("view_mrs/view_chip/view_pipelines called per-project /merge_requests instead of global endpoint")
+	}
+
+	// Action invalidates only the affected project's pipelines cache.
+	plMu.Lock()
+	plProjects = nil
+	plMu.Unlock()
+	if res, err := c.CallTool(ctx, "retry_pipeline", map[string]any{"project": "group/sub/svc-1", "pipeline_id": 100}); err != nil || res.IsError {
+		t.Fatalf("retry_pipeline failed: res=%+v err=%v", res, err)
+	}
+	checkEight("view_pipelines (after retry)", callTimed(c, "view_pipelines", "list.schema.json", 1500*time.Millisecond))
+	plMu.Lock()
+	gotPL := slices.Clone(plProjects)
+	plMu.Unlock()
+	if !slices.Contains(gotPL, "/api/v4/projects/group%2Fsub%2Fsvc-1/pipelines") || slices.Contains(gotPL, "/api/v4/projects/group%2Fsub%2Fsvc-2/pipelines") {
+		t.Fatalf("expected retry_pipeline on svc-1 to re-fetch only svc-1 while keeping svc-2 cached, got %v", gotPL)
+	}
+
+	evRaw := callTimed(c, "poll_events", "events.schema.json", 3*time.Second)
 	var evBody struct {
 		Events []map[string]any `json:"events"`
 	}
@@ -863,7 +990,7 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 	// Whole-view error when every project returns 404.
 	userStatus.Store(http.StatusOK)
 	cAllFail := startGitLab(t, pluginDir, srv.URL, "test-gl-token", projects[8:], map[string]any{"baseUrl": testURLA})
-	if res, err := cAllFail.CallTool(ctx, "view_mrs", nil); err != nil || !res.IsError {
+	if res, err := cAllFail.CallTool(ctx, "view_pipelines", nil); err != nil || !res.IsError {
 		t.Fatalf("expected error when all projects fail, got res=%+v err=%v", res, err)
 	}
 }
@@ -1078,6 +1205,8 @@ func TestGitLabPluginChipCISegment(t *testing.T) {
 			switch r.URL.EscapedPath() {
 			case "/api/v4/user":
 				_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "username": "dev"})
+			case "/api/v4/merge_requests":
+				_ = json.NewEncoder(w).Encode([]map[string]any{})
 			case "/api/v4/projects/team%2Fapp/merge_requests":
 				_ = json.NewEncoder(w).Encode([]map[string]any{})
 			case "/api/v4/projects/team%2Fapp/pipelines":
@@ -1183,4 +1312,48 @@ func TestGitLabPluginChipCISegment(t *testing.T) {
 			t.Fatalf("got (%q, %q), want (3, bad)", v, tone)
 		}
 	})
+}
+
+func TestGitLabClientETag304(t *testing.T) {
+	secretsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretsDir, "token"), []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AACP_PLUGIN_SECRETS_DIR", secretsDir)
+
+	var hits, notModified atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("If-None-Match") == `"gl-v1"` {
+			notModified.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"gl-v1"`)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 7, "name": "CI", "ref": "main", "status": "success"}})
+	}))
+	defer srv.Close()
+	t.Setenv(envAPIBase, srv.URL)
+
+	cli := newGLClient()
+	ctx := context.Background()
+	p1, err := cli.ListPipelines(ctx, testURLA, "team/sub/app", "", 10)
+	if err != nil || len(p1) != 1 || p1[0].ID != 7 {
+		t.Fatalf("first fetch failed: %+v err=%v", p1, err)
+	}
+	p2, err := cli.ListPipelines(ctx, testURLA, "team/sub/app", "", 10)
+	if err != nil || len(p2) != 1 || p2[0].ID != 7 {
+		t.Fatalf("304 fetch failed: %+v err=%v", p2, err)
+	}
+	if notModified.Load() != 1 {
+		t.Fatalf("expected 1 conditional 304 response, got %d", notModified.Load())
+	}
+	cli.InvalidateProject("team/sub/app")
+	if _, err := cli.ListPipelines(ctx, testURLA, "team/sub/app", "", 10); err != nil {
+		t.Fatal(err)
+	}
+	if notModified.Load() != 1 || hits.Load() != 3 {
+		t.Fatalf("expected ETag cleared after InvalidateProject (hits=3, notModified=1), got hits=%d notModified=%d", hits.Load(), notModified.Load())
+	}
 }

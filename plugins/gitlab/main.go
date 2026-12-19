@@ -212,8 +212,9 @@ func main() {
 		os.Exit(1)
 	}
 	app := &gitlabPlugin{
-		ctx: contourCtx,
-		gl:  newGLClient(),
+		ctx:   contourCtx,
+		gl:    newGLClient(),
+		cache: sdk.NewCache(sdk.DefaultCacheTTL),
 	}
 	if err := newServer(app).ServeStdio(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "gitlab plugin: %v\n", err)

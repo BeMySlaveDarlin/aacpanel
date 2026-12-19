@@ -68,14 +68,15 @@ jobs:
 			http.Error(w, `{"message":"bad credentials"}`, http.StatusUnauthorized)
 			return
 		}
+		var reqBody []byte
 		if r.Method == http.MethodPost || r.Method == http.MethodPut {
-			body, _ := io.ReadAll(r.Body)
+			reqBody, _ = io.ReadAll(r.Body)
 			if r.URL.Path != "/graphql" {
 				fg.mu.Lock()
 				fg.calls = append(fg.calls, recordedCall{
 					Method: r.Method,
 					Path:   r.URL.Path,
-					Body:   string(body),
+					Body:   string(reqBody),
 				})
 				fg.mu.Unlock()
 			}
@@ -199,6 +200,90 @@ jobs:
 			})
 
 		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			if strings.Contains(string(reqBody), "search(") {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{
+						"viewer": map[string]any{"login": "dev"},
+						"search": map[string]any{
+							"nodes": []map[string]any{
+								{
+									"number":      418,
+									"title":       "LMS-1234: OAuth PKCE refresh family",
+									"isDraft":     false,
+									"url":         "https://github.com/acme/backend/pull/418",
+									"updatedAt":   "2026-12-19T10:15:00Z",
+									"headRefName": "feat/LMS-1234-pkce",
+									"baseRefName": "main",
+									"author":      map[string]any{"login": "dev"},
+									"repository":  map[string]any{"nameWithOwner": "acme/backend"},
+									"reviewRequests": map[string]any{
+										"nodes": []map[string]any{
+											{"requestedReviewer": map[string]any{"login": "reviewer"}},
+										},
+									},
+									"commits": map[string]any{
+										"nodes": []map[string]any{
+											{
+												"commit": map[string]any{
+													"committedDate": "2026-12-19T10:12:00Z",
+													"statusCheckRollup": map[string]any{
+														"state": "FAILURE",
+														"contexts": map[string]any{
+															"nodes": []map[string]any{
+																{
+																	"__typename":  "CheckRun",
+																	"name":        "unit",
+																	"status":      "COMPLETED",
+																	"conclusion":  "FAILURE",
+																	"completedAt": "2026-12-19T10:12:00Z",
+																	"checkSuite": map[string]any{
+																		"workflowRun": map[string]any{
+																			"databaseId": 9821,
+																			"workflow":   map[string]any{"databaseId": 10, "name": "CI"},
+																		},
+																	},
+																},
+															},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+								{
+									"number":      423,
+									"title":       "SER-979: webhook retry backoff",
+									"isDraft":     false,
+									"url":         "https://github.com/acme/backend/pull/423",
+									"updatedAt":   "2026-12-19T10:20:00Z",
+									"headRefName": "feat/webhook-backoff",
+									"baseRefName": "main",
+									"author":      map[string]any{"login": "teammate"},
+									"repository":  map[string]any{"nameWithOwner": "acme/backend"},
+									"reviewRequests": map[string]any{
+										"nodes": []map[string]any{
+											{"requestedReviewer": map[string]any{"login": "dev"}},
+										},
+									},
+								},
+							},
+						},
+						"r0": map[string]any{
+							"nameWithOwner": "acme/backend",
+							"defaultBranchRef": map[string]any{
+								"name": "main",
+								"target": map[string]any{
+									"committedDate":     "2026-12-19T09:00:00Z",
+									"author":            map[string]any{"user": map[string]any{"login": "other"}},
+									"statusCheckRollup": map[string]any{"state": "SUCCESS", "contexts": map[string]any{"nodes": []map[string]any{}}},
+								},
+							},
+						},
+					},
+				})
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": map[string]any{
 					"repository": map[string]any{
@@ -432,8 +517,8 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if manifest.Version != "0.2.0" {
-		t.Fatalf("manifest.Version = %q, want 0.2.0", manifest.Version)
+	if manifest.Version != "0.3.0" {
+		t.Fatalf("manifest.Version = %q, want 0.3.0", manifest.Version)
 	}
 
 	stateDir := t.TempDir()
@@ -905,8 +990,13 @@ func startWithContext(t *testing.T, pluginDir, apiBase string, projects []action
 func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 	var inFlight, peakInFlight atomic.Int64
 	var detailHit atomic.Bool
+	var reqCount atomic.Int64
+	var runsMu sync.Mutex
+	var runsRepos []string
+	var badPerPage atomic.Bool
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCount.Add(1)
 		cur := inFlight.Add(1)
 		defer inFlight.Add(-1)
 		for {
@@ -916,7 +1006,7 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 			}
 		}
 
-		for _, banned := range []string{"/jobs", "/contents/", "/comments", "/reviews", "/graphql"} {
+		for _, banned := range []string{"/jobs", "/contents/", "/comments", "/reviews"} {
 			if strings.Contains(r.URL.Path, banned) {
 				detailHit.Store(true)
 			}
@@ -931,6 +1021,76 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/graphql" {
+			prNodes := make([]map[string]any, 0, 7)
+			data := map[string]any{
+				"viewer": map[string]any{"login": "dev"},
+			}
+			var errs []map[string]any
+			for i := 1; i <= 7; i++ {
+				repo := fmt.Sprintf("acme/repo-%d", i)
+				prNodes = append(prNodes, map[string]any{
+					"number":      1,
+					"title":       "PR in " + repo,
+					"isDraft":     false,
+					"url":         "https://github.com/" + repo + "/pull/1",
+					"updatedAt":   "2026-12-19T10:00:00Z",
+					"headRefName": "feat/one",
+					"baseRefName": "main",
+					"author":      map[string]any{"login": "dev"},
+					"repository":  map[string]any{"nameWithOwner": repo},
+					"commits": map[string]any{
+						"nodes": []map[string]any{
+							{
+								"commit": map[string]any{
+									"committedDate": "2026-12-19T10:05:00Z",
+									"statusCheckRollup": map[string]any{
+										"state": "FAILURE",
+										"contexts": map[string]any{
+											"nodes": []map[string]any{
+												{
+													"__typename":  "CheckRun",
+													"name":        "CI",
+													"status":      "COMPLETED",
+													"conclusion":  "FAILURE",
+													"completedAt": "2026-12-19T10:05:00Z",
+													"checkSuite": map[string]any{
+														"workflowRun": map[string]any{
+															"databaseId": int64(100 + i),
+															"workflow":   map[string]any{"databaseId": 10, "name": "CI"},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				})
+				data[fmt.Sprintf("r%d", i-1)] = map[string]any{
+					"nameWithOwner": repo,
+					"defaultBranchRef": map[string]any{
+						"name": "main",
+						"target": map[string]any{
+							"committedDate":     "2026-12-19T09:00:00Z",
+							"author":            map[string]any{"user": map[string]any{"login": "other"}},
+							"statusCheckRollup": map[string]any{"state": "SUCCESS", "contexts": map[string]any{"nodes": []map[string]any{}}},
+						},
+					},
+				}
+			}
+			data["search"] = map[string]any{"nodes": prNodes}
+			data["r7"] = nil
+			errs = append(errs, map[string]any{"message": "Could not resolve to a Repository", "path": []any{"r7"}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "errors": errs})
+			return
+		}
+		if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/rerun") {
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+			return
+		}
 		if r.URL.Path == "/user" {
 			_ = json.NewEncoder(w).Encode(map[string]any{"login": "dev"})
 			return
@@ -948,20 +1108,13 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 		switch {
 		case parts[2] == "pulls" && r.URL.Query().Get("state") == "closed":
 			_ = json.NewEncoder(w).Encode([]map[string]any{})
-		case parts[2] == "pulls":
-			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{
-					"number":     1,
-					"title":      "PR in " + repo,
-					"state":      "open",
-					"html_url":   "https://github.com/" + repo + "/pull/1",
-					"updated_at": "2026-12-19T10:00:00Z",
-					"user":       map[string]any{"login": "dev"},
-					"head":       map[string]any{"ref": "feat/one", "sha": "abcdef123456"},
-					"base":       map[string]any{"ref": "main", "sha": "0123456789ab"},
-				},
-			})
 		case parts[2] == "actions":
+			if r.URL.Query().Get("per_page") != "10" {
+				badPerPage.Store(true)
+			}
+			runsMu.Lock()
+			runsRepos = append(runsRepos, repo)
+			runsMu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"workflow_runs": []map[string]any{
 					{
@@ -1005,15 +1158,14 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "server")
 	buildReproducible(t, bin)
 	pluginDir := copyPluginDir(t, bin)
-	c := startWithContext(t, pluginDir, srv.URL, projects)
-
 	ctx := context.Background()
-	callTimed := func(tool, kind string) *plugin.ToolCallResult {
+
+	callTimed := func(c *plugin.Client, tool, kind string, budget time.Duration) *plugin.ToolCallResult {
 		t.Helper()
 		start := time.Now()
 		res, err := c.CallTool(ctx, tool, nil)
 		elapsed := time.Since(start)
-		t.Logf("%s took %v (peakInFlight=%d)", tool, elapsed.Round(time.Millisecond), peakInFlight.Load())
+		t.Logf("%s took %v (reqs=%d peakInFlight=%d)", tool, elapsed.Round(time.Millisecond), reqCount.Load(), peakInFlight.Load())
 		if err != nil {
 			t.Fatalf("%s RPC error: %v", tool, err)
 		}
@@ -1029,30 +1181,10 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 				t.Fatalf("%s schema invalid: %v", tool, err)
 			}
 		}
-		if elapsed >= 3*time.Second {
-			t.Fatalf("%s took %v, want < 3s", tool, elapsed)
+		if elapsed >= budget {
+			t.Fatalf("%s took %v, want < %v", tool, elapsed, budget)
 		}
 		return res
-	}
-
-	chipRes := callTimed("view_chip", plugin.KindChip)
-	var chip struct {
-		Tone     string `json:"tone"`
-		Segments []struct {
-			Icon  string `json:"icon"`
-			Value string `json:"value"`
-			Tone  string `json:"tone"`
-			View  string `json:"view"`
-		} `json:"segments"`
-	}
-	if err := json.Unmarshal(chipRes.StructuredContent, &chip); err != nil {
-		t.Fatal(err)
-	}
-	if len(chip.Segments) != 2 {
-		t.Fatalf("expected 2 chip segments without unavailable !N badge, got %+v", chip)
-	}
-	if chip.Segments[0].Value != "7" || chip.Segments[1].Value != "7" || chip.Segments[1].Tone != "bad" {
-		t.Fatalf("expected counts from 7 healthy repos with bad CI tone, got %+v", chip)
 	}
 
 	checkListClean := func(name string, raw json.RawMessage) {
@@ -1076,10 +1208,84 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 		}
 	}
 
-	checkListClean("view_prs", callTimed("view_prs", plugin.KindList).StructuredContent)
-	checkListClean("view_runs", callTimed("view_runs", plugin.KindList).StructuredContent)
+	// Cold view_prs must use exactly 1 GraphQL request in < 500ms; repeat hits TTL cache.
+	cPRs := startWithContext(t, pluginDir, srv.URL, projects)
+	before := reqCount.Load()
+	checkListClean("view_prs (cold)", callTimed(cPRs, "view_prs", plugin.KindList, 500*time.Millisecond).StructuredContent)
+	if got := reqCount.Load() - before; got != 1 {
+		t.Fatalf("cold view_prs made %d HTTP requests, want 1", got)
+	}
+	before = reqCount.Load()
+	checkListClean("view_prs (cached)", callTimed(cPRs, "view_prs", plugin.KindList, 50*time.Millisecond).StructuredContent)
+	if got := reqCount.Load() - before; got != 0 {
+		t.Fatalf("cached view_prs made %d HTTP requests, want 0", got)
+	}
 
-	evRes := callTimed("poll_events", plugin.KindEvents)
+	// Cold view_chip must use exactly 1 GraphQL request in < 500ms; repeat hits TTL cache.
+	c := startWithContext(t, pluginDir, srv.URL, projects)
+	before = reqCount.Load()
+	chipRes := callTimed(c, "view_chip", plugin.KindChip, 500*time.Millisecond)
+	if got := reqCount.Load() - before; got != 1 {
+		t.Fatalf("cold view_chip made %d HTTP requests, want 1", got)
+	}
+	var chip struct {
+		Tone     string `json:"tone"`
+		Segments []struct {
+			Icon  string `json:"icon"`
+			Value string `json:"value"`
+			Tone  string `json:"tone"`
+			View  string `json:"view"`
+		} `json:"segments"`
+	}
+	if err := json.Unmarshal(chipRes.StructuredContent, &chip); err != nil {
+		t.Fatal(err)
+	}
+	if len(chip.Segments) != 2 {
+		t.Fatalf("expected 2 chip segments without unavailable !N badge, got %+v", chip)
+	}
+	if chip.Segments[0].Value != "7" || chip.Segments[1].Value != "7" || chip.Segments[1].Tone != "bad" {
+		t.Fatalf("expected counts from 7 healthy repos with bad CI tone, got %+v", chip)
+	}
+	before = reqCount.Load()
+	callTimed(c, "view_chip", plugin.KindChip, 50*time.Millisecond)
+	if got := reqCount.Load() - before; got != 0 {
+		t.Fatalf("cached view_chip made %d HTTP requests, want 0", got)
+	}
+
+	// Warm view_prs reuses snapshot from view_chip with 0 HTTP requests.
+	before = reqCount.Load()
+	checkListClean("view_prs (shared snapshot)", callTimed(c, "view_prs", plugin.KindList, 50*time.Millisecond).StructuredContent)
+	if got := reqCount.Load() - before; got != 0 {
+		t.Fatalf("view_prs after view_chip made %d HTTP requests, want 0", got)
+	}
+
+	// view_runs on 8 repos: per_page=10, < 1500ms, cached repeat 0 requests / < 50ms.
+	checkListClean("view_runs (cold)", callTimed(c, "view_runs", plugin.KindList, 1500*time.Millisecond).StructuredContent)
+	if badPerPage.Load() {
+		t.Fatal("view_runs did not use per_page=10")
+	}
+	before = reqCount.Load()
+	checkListClean("view_runs (cached)", callTimed(c, "view_runs", plugin.KindList, 50*time.Millisecond).StructuredContent)
+	if got := reqCount.Load() - before; got != 0 {
+		t.Fatalf("cached view_runs made %d HTTP requests, want 0", got)
+	}
+
+	// Mutating action invalidates only the affected repo's runs cache and aggregate views.
+	runsMu.Lock()
+	runsRepos = nil
+	runsMu.Unlock()
+	if res, err := c.CallTool(ctx, "rerun_ci", map[string]any{"repo": "acme/repo-1", "run_id": 100}); err != nil || res.IsError {
+		t.Fatalf("rerun_ci failed: res=%+v err=%v", res, err)
+	}
+	checkListClean("view_runs (after rerun_ci)", callTimed(c, "view_runs", plugin.KindList, 1500*time.Millisecond).StructuredContent)
+	runsMu.Lock()
+	gotInvalidated := slices.Clone(runsRepos)
+	runsMu.Unlock()
+	if !slices.Contains(gotInvalidated, "acme/repo-1") || slices.Contains(gotInvalidated, "acme/repo-2") {
+		t.Fatalf("expected rerun_ci on acme/repo-1 to re-fetch repo-1 while keeping repo-2 cached, got %v", gotInvalidated)
+	}
+
+	evRes := callTimed(c, "poll_events", plugin.KindEvents, 3*time.Second)
 	var evBody struct {
 		Events []struct {
 			Event string `json:"event"`
@@ -1109,6 +1315,43 @@ func TestGitHubPluginWholeViewErrors(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/graphql" {
+			if st := int(userStatus.Load()); st != http.StatusOK {
+				http.Error(w, `{"message":"Bad credentials"}`, st)
+				return
+			}
+			var body struct {
+				Variables map[string]string `json:"variables"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			data := map[string]any{
+				"viewer": map[string]any{"login": "dev"},
+				"search": map[string]any{"nodes": []map[string]any{}},
+			}
+			var errs []map[string]any
+			for i := 0; i < 4; i++ {
+				owner, ok := body.Variables[fmt.Sprintf("o%d", i)]
+				if !ok {
+					break
+				}
+				name := body.Variables[fmt.Sprintf("n%d", i)]
+				alias := fmt.Sprintf("r%d", i)
+				if name == "ok" {
+					data[alias] = map[string]any{
+						"nameWithOwner": owner + "/" + name,
+						"defaultBranchRef": map[string]any{
+							"name":   "main",
+							"target": map[string]any{"committedDate": "2026-12-19T09:00:00Z"},
+						},
+					}
+					continue
+				}
+				data[alias] = nil
+				errs = append(errs, map[string]any{"message": "unavailable", "path": []any{alias}})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "errors": errs})
+			return
+		}
 		if r.URL.Path == "/user" {
 			st := int(userStatus.Load())
 			if st != http.StatusOK {
@@ -1145,7 +1388,7 @@ func TestGitHubPluginWholeViewErrors(t *testing.T) {
 	ctx := context.Background()
 	tools := []string{"view_chip", "view_prs", "view_runs", "poll_events"}
 
-	// /user 401 fails every view and poll.
+	// /user or /graphql 401 fails every view and poll.
 	cBadToken := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
 		{ID: 1, Name: "ok", Path: "/srv/proj/ok", Remotes: map[string]string{"origin": "git@github.com:acme/ok.git"}},
 	})
@@ -1229,10 +1472,64 @@ func TestGitHubPluginChipCISegment(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			switch {
-			case r.URL.Path == "/user":
-				_ = json.NewEncoder(w).Encode(map[string]any{"login": "dev"})
-			case r.URL.Path == "/repos/acme/app/pulls":
-				_ = json.NewEncoder(w).Encode([]map[string]any{})
+			case r.URL.Path == "/graphql":
+				var prs []map[string]any
+				seenBranch := map[string][]map[string]any{}
+				for _, run := range runs {
+					branch := run["head_branch"].(string)
+					status := strings.ToUpper(run["status"].(string))
+					concl := strings.ToUpper(run["conclusion"].(string))
+					node := map[string]any{
+						"__typename":  "CheckRun",
+						"name":        run["name"],
+						"status":      status,
+						"conclusion":  concl,
+						"completedAt": run["created_at"],
+						"checkSuite": map[string]any{
+							"workflowRun": map[string]any{
+								"databaseId": run["id"],
+								"workflow":   map[string]any{"databaseId": run["workflow_id"], "name": run["name"]},
+							},
+						},
+					}
+					seenBranch[branch] = append(seenBranch[branch], node)
+				}
+				prNum := 1
+				for branch, nodes := range seenBranch {
+					prs = append(prs, map[string]any{
+						"number":      prNum,
+						"title":       "PR " + branch,
+						"url":         "https://github.com/acme/app/pull/1",
+						"updatedAt":   "2026-12-19T12:00:00Z",
+						"headRefName": branch,
+						"baseRefName": "main",
+						"author":      map[string]any{"login": "dev"},
+						"repository":  map[string]any{"nameWithOwner": "acme/app"},
+						"commits": map[string]any{
+							"nodes": []map[string]any{
+								{
+									"commit": map[string]any{
+										"committedDate": "2026-12-19T12:00:00Z",
+										"statusCheckRollup": map[string]any{
+											"contexts": map[string]any{"nodes": nodes},
+										},
+									},
+								},
+							},
+						},
+					})
+					prNum++
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{
+						"viewer": map[string]any{"login": "dev"},
+						"search": map[string]any{"nodes": prs},
+						"r0": map[string]any{
+							"nameWithOwner":    "acme/app",
+							"defaultBranchRef": map[string]any{"name": "main", "target": map[string]any{"committedDate": "2026-12-19T09:00:00Z"}},
+						},
+					},
+				})
 			case r.URL.Path == "/repos/acme/app/actions/runs":
 				_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": runs})
 			default:
@@ -1349,6 +1646,52 @@ func TestGitHubPluginChipCISegment(t *testing.T) {
 			t.Fatalf("got CI segment (%q, %q, %q), want (3, bad, runs)", val, tone, view)
 		}
 	})
+}
+
+func TestGitHubClientETag304(t *testing.T) {
+	secretsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretsDir, "token"), []byte("tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(sdk.EnvSecretsDir, secretsDir)
+
+	var hits, notModified atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			notModified.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"workflow_runs": []map[string]any{{"id": 42, "name": "CI", "head_branch": "main", "status": "completed", "conclusion": "success"}},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv(envAPIBase, srv.URL)
+
+	cli := newGHClient()
+	ctx := context.Background()
+	r1, err := cli.ListWorkflowRuns(ctx, "acme", "app", "", 10)
+	if err != nil || len(r1) != 1 || r1[0].ID != 42 {
+		t.Fatalf("first fetch failed: %+v err=%v", r1, err)
+	}
+	r2, err := cli.ListWorkflowRuns(ctx, "acme", "app", "", 10)
+	if err != nil || len(r2) != 1 || r2[0].ID != 42 {
+		t.Fatalf("304 fetch failed: %+v err=%v", r2, err)
+	}
+	if notModified.Load() != 1 {
+		t.Fatalf("expected 1 conditional 304 response, got %d", notModified.Load())
+	}
+	cli.InvalidateRepo("acme/app")
+	if _, err := cli.ListWorkflowRuns(ctx, "acme", "app", "", 10); err != nil {
+		t.Fatal(err)
+	}
+	if notModified.Load() != 1 || hits.Load() != 3 {
+		t.Fatalf("expected ETag cleared after InvalidateRepo (hits=3, notModified=1), got hits=%d notModified=%d", hits.Load(), notModified.Load())
+	}
 }
 
 func manifestOptionsTools(t *testing.T, m *plugin.Manifest) map[string]bool {
