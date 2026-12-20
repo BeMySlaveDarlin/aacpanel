@@ -583,24 +583,54 @@ export function useContourChips(contour, name = "", { passive = false } = {}) {
     return contourChips(contour, name);
 }
 
-export async function loadPluginInstance(instanceId) {
-    if (!instanceId) return null;
+export async function fetchPluginInstance(instanceId) {
+    if (!instanceId) {
+        return {
+            ok: false,
+            instance: null,
+            error: "Plugin instance is missing.",
+            errorCode: "bad_request",
+        };
+    }
     if (instanceInFlight.has(instanceId)) return instanceInFlight.get(instanceId);
     const req = (async () => {
         try {
             const res = await apiFetch(`${API_INSTANCES}/${encodeURIComponent(instanceId)}`, {
                 credentials: "same-origin",
             });
-            if (!res.ok) return null;
+            if (!res.ok) {
+                const err = await parseErrorPayload(res);
+                const fallback = res.status === 404
+                    ? `Plugin instance "${instanceId}" was not found.`
+                    : err.error;
+                return {
+                    ok: false,
+                    instance: null,
+                    error: fallback,
+                    errorCode: err.errorCode || (res.status === 404 ? "not_found" : ""),
+                };
+            }
             const body = await res.json();
             const inst = body && body.instance ? body.instance : null;
-            if (inst) {
-                storeInstance(inst);
-                bump();
+            if (!inst) {
+                return {
+                    ok: false,
+                    instance: null,
+                    error: `Plugin instance "${instanceId}" was not found.`,
+                    errorCode: "not_found",
+                };
             }
-            return inst;
+            storeInstance(inst);
+            instanceInFlight.delete(instanceId);
+            bump();
+            return { ok: true, instance: inst, error: "", errorCode: "" };
         } catch {
-            return null;
+            return {
+                ok: false,
+                instance: null,
+                error: "The network is unavailable",
+                errorCode: "unavailable",
+            };
         } finally {
             instanceInFlight.delete(instanceId);
         }
@@ -609,19 +639,43 @@ export async function loadPluginInstance(instanceId) {
     return req;
 }
 
-export function usePluginInstance(plugin) {
+export async function loadPluginInstance(instanceId) {
+    const res = await fetchPluginInstance(instanceId);
+    return res.ok ? res.instance : null;
+}
+
+export function usePluginInstanceState(plugin) {
     usePluginRevision();
     const inline = plugin && plugin.instance ? plugin.instance : null;
     const id = (inline && inline.id) || (plugin && typeof plugin.id === "string" ? plugin.id : "");
+    const [errState, setErrState] = useState({ id: "", error: "", errorCode: "" });
     useEffect(() => {
         if (inline) {
             if (!instanceCache.has(inline.id)) storeInstance(inline);
-            return;
+            return undefined;
         }
-        if (id && !instanceCache.has(id)) loadPluginInstance(id);
+        if (!id || instanceCache.has(id)) return undefined;
+        let alive = true;
+        setErrState((prev) => (prev.id === id ? { id: "", error: "", errorCode: "" } : prev));
+        fetchPluginInstance(id).then((res) => {
+            if (!alive || res.ok) return;
+            setErrState({ id, error: res.error, errorCode: res.errorCode });
+        });
+        return () => { alive = false; };
     }, [id, inline]);
-    if (inline) return instanceCache.get(inline.id) || inline;
-    return id ? (instanceCache.get(id) || null) : null;
+    const cached = inline
+        ? (instanceCache.get(inline.id) || inline)
+        : (id ? (instanceCache.get(id) || null) : null);
+    if (cached) return { inst: cached, loading: false, error: "", errorCode: "" };
+    if (!id) return { inst: null, loading: false, error: "Plugin instance is missing.", errorCode: "bad_request" };
+    if (errState.id === id && errState.error) {
+        return { inst: null, loading: false, error: errState.error, errorCode: errState.errorCode };
+    }
+    return { inst: null, loading: true, error: "", errorCode: "" };
+}
+
+export function usePluginInstance(plugin) {
+    return usePluginInstanceState(plugin).inst;
 }
 
 export async function fetchPluginChip(instanceId, { refresh = false } = {}) {

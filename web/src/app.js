@@ -56,16 +56,38 @@ function trim(points) {
 
 const THEME_KEY = "aacpanel.theme";
 
-// wanted reads the target an address asks to open: /app?session=<name>[&act=<id>]
-// opens a conversation, and /app?plugin=<id>[&version=<id>][&contour=<name>]
-// opens a plugin version review (or its pending version when version is omitted).
+function parseViewArgs(raw) {
+    const trimmed = (raw || "").trim();
+    if (!trimmed) return {};
+    try {
+        const parsed = JSON.parse(trimmed);
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+// wanted reads the target an address asks to open:
+// /app?instance=<id>[&contour=<name>][&view=<id>][&viewArgs=<json>] opens a
+// plugin instance view, legacy /app?plugin=<id>&view=<id>[&viewArgs=<json>]
+// pushes map to the same instance route, /app?plugin=<id>[&version=<id>][&contour=<name>]
+// opens a plugin version review, and /app?session=<name>[&act=<id>] opens a conversation.
 function wanted(search) {
     const params = new URLSearchParams(search);
+    const instanceId = (params.get("instance") || "").trim();
+    const contour = (params.get("contour") || "").trim();
+    const view = (params.get("view") || "").trim();
+    const rawViewArgs = (params.get("viewArgs") || "").trim();
+    if (instanceId) {
+        return { kind: "instance", instanceId, contour, view, viewArgs: parseViewArgs(rawViewArgs) };
+    }
     const pluginId = (params.get("plugin") || "").trim();
     if (pluginId) {
+        if (view || rawViewArgs) {
+            return { kind: "instance", instanceId: pluginId, contour, view, viewArgs: parseViewArgs(rawViewArgs) };
+        }
         const rawVersion = (params.get("version") || "").trim();
         const versionId = /^[1-9]\d*$/.test(rawVersion) ? Number(rawVersion) : 0;
-        const contour = (params.get("contour") || "").trim();
         return { kind: "plugin", pluginId, versionId, rawVersion, contour };
     }
     const name = params.get("session") || "";

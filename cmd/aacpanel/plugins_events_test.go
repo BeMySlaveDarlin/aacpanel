@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -143,8 +143,29 @@ done
 		ViewArgs:  map[string]any{"number": 1},
 		Relations: &notify.PluginRelations{Branch: "feat/ci", ExternalKey: "LMS-42"},
 	})
-	if !strings.Contains(msg.Screen, "plugin="+instID) || !strings.Contains(msg.Screen, "view=pr") {
-		t.Fatalf("unexpected push screen: %q", msg.Screen)
+	parsedURL, err := url.Parse(msg.Screen)
+	if err != nil {
+		t.Fatalf("parse push screen %q: %v", msg.Screen, err)
+	}
+	if parsedURL.Path != "/app" {
+		t.Fatalf("push screen path = %q, want /app", parsedURL.Path)
+	}
+	q := parsedURL.Query()
+	if q.Get("instance") != instID || q.Has("plugin") {
+		t.Fatalf("unexpected instance/plugin query params in %q", msg.Screen)
+	}
+	if row.ContourName == "" || q.Get("contour") != row.ContourName {
+		t.Fatalf("push screen contour = %q, want %q", q.Get("contour"), row.ContourName)
+	}
+	if q.Get("view") != "pr" {
+		t.Fatalf("push screen view = %q, want pr", q.Get("view"))
+	}
+	var gotViewArgs map[string]any
+	if err := json.Unmarshal([]byte(q.Get("viewArgs")), &gotViewArgs); err != nil {
+		t.Fatalf("unmarshal viewArgs %q: %v", q.Get("viewArgs"), err)
+	}
+	if len(gotViewArgs) != 1 || gotViewArgs["number"] != float64(1) {
+		t.Fatalf("push screen viewArgs = %#v, want number=1", gotViewArgs)
 	}
 	if msg.Plugin == nil || msg.Plugin.Session != "feat-sess" || msg.Plugin.TaskProject != proj.ID || msg.Plugin.TaskNumber != 42 {
 		t.Fatalf("unexpected resolved plugin push metadata: %+v", msg.Plugin)
@@ -215,5 +236,57 @@ done
 	cur, _, ok, err := srv.db.PluginPollCursor(t.Context(), instID)
 	if err != nil || !ok || cur != "c3" {
 		t.Fatalf("poll cursor = (%q, %v, %v), want (c3, true, nil)", cur, ok, err)
+	}
+}
+
+func TestPluginPushScreen(t *testing.T) {
+	full := pluginPushScreen("github_evirma", "Evirma", "pr_detail", map[string]any{
+		"repo":   "acme/shop",
+		"number": 418,
+	})
+	u, err := url.Parse(full)
+	if err != nil {
+		t.Fatalf("parse full screen %q: %v", full, err)
+	}
+	if u.Path != "/app" {
+		t.Fatalf("full path = %q, want /app", u.Path)
+	}
+	q := u.Query()
+	if q.Get("instance") != "github_evirma" {
+		t.Fatalf("instance = %q, want github_evirma (screen=%q)", q.Get("instance"), full)
+	}
+	if q.Has("plugin") {
+		t.Fatalf("full screen must not carry legacy plugin param: %q", full)
+	}
+	if q.Get("contour") != "Evirma" {
+		t.Fatalf("contour = %q, want Evirma", q.Get("contour"))
+	}
+	if q.Get("view") != "pr_detail" {
+		t.Fatalf("view = %q, want pr_detail", q.Get("view"))
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(q.Get("viewArgs")), &args); err != nil {
+		t.Fatalf("unmarshal viewArgs %q: %v", q.Get("viewArgs"), err)
+	}
+	if len(args) != 2 || args["repo"] != "acme/shop" || args["number"] != float64(418) {
+		t.Fatalf("viewArgs = %#v, want repo=acme/shop number=418", args)
+	}
+
+	minimal := pluginPushScreen("github_evirma", "", "", nil)
+	mu, err := url.Parse(minimal)
+	if err != nil {
+		t.Fatalf("parse minimal screen %q: %v", minimal, err)
+	}
+	if mu.Path != "/app" {
+		t.Fatalf("minimal path = %q, want /app", mu.Path)
+	}
+	mq := mu.Query()
+	if mq.Get("instance") != "github_evirma" {
+		t.Fatalf("minimal instance = %q, want github_evirma (screen=%q)", mq.Get("instance"), minimal)
+	}
+	for _, forbidden := range []string{"plugin", "contour", "view", "viewArgs"} {
+		if mq.Has(forbidden) {
+			t.Fatalf("minimal screen unexpectedly has %s: %q", forbidden, minimal)
+		}
 	}
 }

@@ -1,0 +1,342 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<div id="root"></div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { App } from "/src/app.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { resetPluginCache } from "/src/data/plugins.js";
+import {
+    mockInstallReview,
+    mockInstances,
+    mockPluginList,
+    mockViewResponse,
+} from "/src/data/plugins_mock.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const now = Math.floor(Date.now() / 1000);
+const isoAgo = (sec) => new Date(Date.now() - sec * 1000).toISOString();
+const win = (pct, leftSec, forecast) => ({ pct, resetsAt: now + leftSec, ...(forecast ? { forecast } : {}) });
+
+const profileMap = [
+    {
+        id: 4,
+        profile: "Acme",
+        name: "Acme",
+        groups: [
+            {
+                id: 41,
+                name: "Core",
+                projects: [
+                    { id: 401, name: "shop", path: "/srv/shop", session: "shop" },
+                ],
+            },
+        ],
+    },
+];
+
+const sessions = [
+    {
+        session: "shop",
+        sessionId: "live-shop",
+        contour: 4,
+        profile: "Acme",
+        agent: "claude",
+        model: "claude-opus-5-5",
+        effort: "high",
+        permissionMode: "auto",
+        transport: "stream",
+        status: "idle",
+        pct: 32,
+        tokens: 320000,
+        limit: 1000000,
+        limitKnown: true,
+        messages: 12,
+        cwd: "/srv/shop",
+        branch: "feat/oauth-refresh",
+        startedAt: isoAgo(1800),
+        lastRequestAt: isoAgo(60),
+        res: { mem: 420 * 1024 * 1024, cpu: 3.1 },
+        project: { id: 401, name: "shop", path: "/srv/shop", group: "Core" },
+    },
+];
+
+const snapshot = {
+    at: now,
+    hostName: "helios",
+    host: {
+        home: "/home/u",
+        layout: 0,
+        cpuPct: 16,
+        cpus: 16,
+        load: [0.9, 0.8, 0.7],
+        uptime: 12 * 86400,
+        mem: { pct: 40, used: 12 * (1 << 30), total: 32 * (1 << 30) },
+        disks: [{ mount: "/", pct: 44 }],
+        net: [{ iface: "eth0", rxRate: 12000, txRate: 9000 }],
+        agents: ["claude", "codex"],
+    },
+    profileMap,
+    sessions,
+    limits: {
+        profile: "Acme",
+        contour: 4,
+        at: now - 30,
+        ageSec: 30,
+        fiveHour: win(36, 3 * 3600, { pace: 10, pct: 60, tone: "fine" }),
+        sevenDay: win(58, 2 * 86400, { pace: 0.5, pct: 75, tone: "fine" }),
+        contours: [],
+    },
+    sessionNotes: [],
+};
+
+const instances = mockInstances(4).instances.map((it) => ({
+    ...it,
+    profileId: 4,
+    contourName: "Acme",
+}));
+const instanceById = new Map(instances.map((it) => [it.id, it]));
+
+let requests = [];
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "X-Aacpanel": "1" },
+});
+
+window.fetch = counted(async (url, init = {}) => {
+    const u = new URL(String(url), location.href);
+    const method = String((init && init.method) || "GET").toUpperCase();
+    let reqBody = null;
+    if (init && typeof init.body === "string") {
+        try { reqBody = JSON.parse(init.body); } catch { reqBody = init.body; }
+    }
+    if (u.pathname.startsWith("/api/plugins")) {
+        requests.push({ method, path: u.pathname + u.search, body: reqBody });
+    }
+
+    if (u.pathname === "/api/host") return json(snapshot);
+    if (u.pathname === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
+    if (u.pathname === "/api/endpoints") return json({ endpoints: [] });
+    if (u.pathname === "/api/faults") return json({ faults: [] });
+    if (u.pathname === "/api/session/token") return json({ token: "" });
+    if (u.pathname === "/probe") return json({ panel: "fixture", kind: "lan" });
+    if (u.pathname === "/api/exec") {
+        return json({ available: true, kinds: ["session.open", "session.close", "session.restart", "session.send", "plugin.action"] });
+    }
+    if (u.pathname === "/api/profiles") return json({ profiles: profileMap, models: null, accounts: [] });
+    if (u.pathname === "/api/alerts") return json({ alerts: [], open: 0, unread: 0 });
+    if (u.pathname === "/api/probes") return json({ probes: [] });
+    if (u.pathname === "/api/term") return json({ available: true });
+    if (u.pathname === "/api/sessions/archive") return json({ rows: [], total: 0, limit: 30, offset: 0 });
+    if (u.pathname === "/api/sessions/history") return json({ resolution: "1h", stepSec: 3600, t: [], pctMax: [], live: [] });
+    if (u.pathname === "/api/chat") return json({ items: [], first: 0, last: 0, total: 0, moreBefore: false, state: null });
+    if (u.pathname === "/api/tasks/board") return json({ tasks: [], noTask: [], notes: [] });
+
+    if (u.pathname === "/api/plugins" && method === "GET") return json(mockPluginList());
+    if (u.pathname === "/api/plugins/versions/11" && method === "GET") return json(mockInstallReview());
+    if (u.pathname === "/api/plugins/instances" && method === "GET") {
+        return json({ instances });
+    }
+    if (u.pathname.startsWith("/api/plugins/instances/")) {
+        const parts = u.pathname.split("/").filter(Boolean);
+        const instId = decodeURIComponent(parts[3] || "");
+        if (parts.length === 4 && method === "GET") {
+            const inst = instanceById.get(instId);
+            if (!inst) {
+                return json({ error: `Plugin instance "${instId}" was not found.`, code: "not_found" }, 404);
+            }
+            return json({ instance: inst });
+        }
+        if (parts.length === 6 && parts[4] === "views") {
+            const viewId = decodeURIComponent(parts[5] || "");
+            const args = reqBody && reqBody.args && typeof reqBody.args === "object" ? reqBody.args : {};
+            if (instId === "inst-github-4" && viewId === "pr_detail") {
+                if (!args.repo || !args.number) {
+                    return json({ error: "repo and number args are required", code: "bad_request" }, 400);
+                }
+                if (Number(args.number) === 421) {
+                    return json({
+                        kind: "card",
+                        viewId: "pr_detail",
+                        data: {
+                            id: "421",
+                            title: "Fix queue race on rapid retry backoff",
+                            subtitle: `${args.repo} #421 · Approved (2)`,
+                            tone: "ok",
+                            badges: [{ label: "Approved", tone: "ok" }],
+                            fields: [{ label: "Repository", value: args.repo }],
+                            markdown: "Guard retry backoff timer against concurrent wakeups.",
+                        },
+                        actionSchemas: {},
+                    });
+                }
+                return json(mockViewResponse(instId, viewId, args));
+            }
+            if (instId === "inst-github-4" && viewId === "prs") {
+                const resp = mockViewResponse(instId, viewId, args);
+                if (args.filter === "mine") {
+                    const first = (resp.data.items || [])[0] || {};
+                    return json({
+                        ...resp,
+                        data: {
+                            ...resp.data,
+                            items: [{ ...first, title: "My filtered PR item" }],
+                        },
+                    });
+                }
+                return json(resp);
+            }
+            const resp = mockViewResponse(instId, viewId, args);
+            return resp ? json(resp) : json({ error: `view "${viewId}" not found`, code: "not_found" }, 404);
+        }
+    }
+    return json({ error: "unmocked " + u.pathname }, 404);
+});
+
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const until = async (fn, label, timeout = 8000) => {
+    const start = performance.now();
+    while (performance.now() - start < timeout) {
+        const res = fn();
+        if (res) return res;
+        await new Promise((r) => setTimeout(r, 2));
+    }
+    throw new Error(`timed out waiting for ${label}`);
+};
+
+const rootEl = document.getElementById("root");
+const remountAt = async (query) => {
+    for (let i = 0; i < 4; i += 1) {
+        const closeBtn = document.querySelector('[data-plugin-back="true"], .phead .pclose');
+        if (!closeBtn) break;
+        closeBtn.click();
+        await quiet();
+    }
+    render(null, rootEl);
+    await until(() => !(history.state && history.state.overlay), "history unwind");
+    await quiet();
+    resetPluginCache();
+    requests = [];
+    localStorage.clear();
+    history.replaceState(null, "", location.pathname + query);
+    render(h(ToastHost, null, h(GateHost, null, h(App, null))), rootEl);
+};
+
+window.done = (async () => {
+    // 1. New instance deep link to detail view with viewArgs.
+    await remountAt('?instance=inst-github-4&contour=Acme&view=pr_detail&viewArgs={"repo":"acme/shop","number":418}');
+    const detail1 = await until(
+        () => document.querySelector('[data-plugin-route="plugin"][data-contour="4"][data-plugin="inst-github-4"][data-view="pr_detail"][data-detail="true"]'),
+        "instance detail route",
+    );
+    await until(() => text(detail1).includes("OAuth PKCE token refresh and rotation family"), "PR 418 card body");
+    const detail1HasInstall = Boolean(document.querySelector('[data-plugin-route="install"]'));
+    const detail1Search = location.search;
+    const detail1Requests = requests.slice();
+    const detail1Text = text(detail1);
+    (await until(() => document.querySelector('[data-plugin-back="true"]'), "detail back button")).click();
+    const detail1BackRoot = await until(
+        () => document.querySelector('[data-plugin-route="plugin"][data-plugin="inst-github-4"][data-view="prs"][data-detail="false"]'),
+        "detail back to prs tab",
+    );
+    const detail1BackOk = Boolean(detail1BackRoot);
+
+    // 2. New instance deep link to tab view with viewArgs.
+    await remountAt('?instance=inst-github-4&contour=Acme&view=prs&viewArgs={"filter":"mine"}');
+    const tabEl = await until(
+        () => document.querySelector('[data-plugin-route="plugin"][data-contour="4"][data-plugin="inst-github-4"][data-view="prs"][data-detail="false"]'),
+        "instance tab route",
+    );
+    await until(() => text(tabEl).includes("Filtered by filter: mine") && text(tabEl).includes("My filtered PR item"), "filtered prs tab body");
+    const tabSearch = location.search;
+    const tabRequests = requests.slice();
+    const tabText = text(tabEl);
+
+    // 3. Legacy push link plugin+view+viewArgs without contour.
+    await remountAt('?plugin=inst-github-4&view=pr_detail&viewArgs={"repo":"acme/api","number":421}');
+    const legacyEl = await until(
+        () => document.querySelector('[data-plugin-route="plugin"][data-contour="4"][data-plugin="inst-github-4"][data-view="pr_detail"][data-detail="true"]'),
+        "legacy plugin+view route",
+    );
+    await until(() => text(legacyEl).includes("Fix queue race on rapid retry backoff"), "PR 421 card body");
+    const legacyHasInstall = Boolean(document.querySelector('[data-plugin-route="install"]'));
+    const legacySearch = location.search;
+    const legacySub = text(document.querySelector(".phead .where"));
+    const legacyRequests = requests.slice();
+    const legacyText = text(legacyEl);
+
+    // 4. Review link remains unchanged.
+    await remountAt("?plugin=gitlab&version=11&contour=Acme");
+    const reviewEl = await until(
+        () => document.querySelector('[data-plugin-route="install"][data-contour="4"] [data-plugin-review="install"][data-version-id="11"]'),
+        "review link route",
+    );
+    const reviewHasPlugin = Boolean(document.querySelector('[data-plugin-route="plugin"]'));
+    const reviewSearch = location.search;
+    const reviewText = text(reviewEl);
+
+    // 5. Missing instance lands on contour plugins list with clear error.
+    await remountAt("?instance=missing-inst&contour=Acme&view=pr_detail");
+    const missInstErr = await until(
+        () => document.querySelector('[data-plugin-route="list"][data-contour="4"] [data-plugin-link-error="true"]'),
+        "missing instance error on contour list",
+    );
+    await until(() => document.querySelector('[data-plugin-route="list"] [data-plugin="inst-github-4"]'), "contour plugins rows after missing instance");
+    const missInstHasInstall = Boolean(document.querySelector('[data-plugin-route="install"]'));
+    const missInstErrText = text(missInstErr);
+    const missInstRequests = requests.slice();
+
+    // 6. Missing view lands on contour plugins list with clear error.
+    await remountAt("?instance=inst-github-4&contour=Acme&view=no_such_view");
+    const missViewErr = await until(
+        () => document.querySelector('[data-plugin-route="list"][data-contour="4"] [data-plugin-link-error="true"]'),
+        "missing view error on contour list",
+    );
+    await until(() => document.querySelector('[data-plugin-route="list"] [data-plugin="inst-github-4"]'), "contour plugins rows after missing view");
+    const missViewHasInstall = Boolean(document.querySelector('[data-plugin-route="install"]'));
+    const missViewErrText = text(missViewErr);
+    const missViewRequests = requests.slice();
+
+    return {
+        detail: {
+            search: detail1Search,
+            hasInstall: detail1HasInstall,
+            text: detail1Text,
+            backOk: detail1BackOk,
+            requests: detail1Requests,
+        },
+        tab: {
+            search: tabSearch,
+            text: tabText,
+            requests: tabRequests,
+        },
+        legacy: {
+            search: legacySearch,
+            hasInstall: legacyHasInstall,
+            sub: legacySub,
+            text: legacyText,
+            requests: legacyRequests,
+        },
+        review: {
+            search: reviewSearch,
+            hasPlugin: reviewHasPlugin,
+            text: reviewText,
+        },
+        missingInstance: {
+            hasInstall: missInstHasInstall,
+            error: missInstErrText,
+            requests: missInstRequests,
+        },
+        missingView: {
+            hasInstall: missViewHasInstall,
+            error: missViewErrText,
+            requests: missViewRequests,
+        },
+    };
+})().catch((err) => ({ error: String((err && err.stack) || err) }));
+</script>

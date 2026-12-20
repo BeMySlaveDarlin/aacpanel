@@ -226,7 +226,7 @@ func (s *Server) buildPluginEventMessage(ctx context.Context, row store.PluginIn
 		Severity: notify.Warning,
 		Kind:     notify.KindPlugin,
 		Source:   notify.Source{Contour: contourKey, Name: m.Name},
-		Screen:   pluginPushScreen(row.ID, ev.View, ev.ViewArgs),
+		Screen:   pluginPushScreen(row.ID, row.ContourName, ev.View, ev.ViewArgs),
 		Watch:    watch,
 		Plugin: &notify.PluginPush{
 			Instance:    row.ID,
@@ -292,9 +292,12 @@ func (s *Server) resolvePluginEventRelations(ctx context.Context, row store.Plug
 	return sessionName, taskProject, taskNumber
 }
 
-func pluginPushScreen(instanceID, view string, viewArgs map[string]any) string {
+func pluginPushScreen(instanceID, contour, view string, viewArgs map[string]any) string {
 	q := url.Values{}
-	q.Set("plugin", instanceID)
+	q.Set("instance", instanceID)
+	if contour != "" {
+		q.Set("contour", contour)
+	}
 	if view != "" {
 		q.Set("view", view)
 	}

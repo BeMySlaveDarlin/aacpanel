@@ -381,8 +381,31 @@ export function DesktopShell({
     }, [section, term.known, term.route, goSection]);
     const snapshotRef = useRef(snapshot);
     snapshotRef.current = snapshot;
+    const linkSeqRef = useRef(0);
     useEffect(() => {
         if (!jump) return;
+        if (jump.kind === "instance") {
+            const found = resolvePluginContour(snapshotRef.current && snapshotRef.current.profileMap, jump.contour);
+            const contourId = found ? found.id : 0;
+            const contourName = found ? found.name : (jump.contour || "");
+            setTasks(null);
+            setSettings(false);
+            setMapOpen(false);
+            linkSeqRef.current += 1;
+            setPluginRoute({
+                kind: "plugin",
+                contour: contourId,
+                name: contourName,
+                plugin: { id: jump.instanceId, name: jump.instanceId },
+                view: jump.view || "",
+                viewArgs: jump.viewArgs || {},
+                fromLink: true,
+                linkKey: linkSeqRef.current,
+            });
+            goSection("sessions");
+            onJumped();
+            return;
+        }
         if (jump.kind === "plugin") {
             const found = resolvePluginContour(snapshotRef.current && snapshotRef.current.profileMap, jump.contour);
             const contourId = found ? found.id : 0;
@@ -527,6 +550,7 @@ export function DesktopShell({
                         key=${`list:${pluginRoute.name ? pluginRoute.name.toLowerCase() : pluginRoute.contour}`}
                         contour=${pluginRoute.contour}
                         name=${pluginRoute.name}
+                        linkError=${pluginRoute.linkError || null}
                         onBack=${() => setPluginRoute(null)}
                         onOpenPlugin=${openPluginPage}
                         onOpenSettings=${openPluginSettings}
@@ -594,16 +618,39 @@ export function DesktopShell({
                         }}
                     />`
                     : html`<${PluginPage}
-                        key=${`plugin:${pluginRoute.contour}:${pluginRoute.plugin && pluginRoute.plugin.id}`}
+                        key=${pluginRoute.fromLink
+                            ? `plugin:link:${pluginRoute.plugin && pluginRoute.plugin.id}`
+                            : `plugin:${pluginRoute.contour}:${pluginRoute.plugin && pluginRoute.plugin.id}`}
                         contour=${pluginRoute.contour}
                         name=${pluginRoute.name}
                         plugin=${pluginRoute.plugin}
                         view=${pluginRoute.view}
+                        viewArgs=${pluginRoute.viewArgs || null}
+                        fromLink=${Boolean(pluginRoute.fromLink)}
+                        linkKey=${pluginRoute.linkKey || 0}
                         snapshot=${snapshot}
                         exec=${exec}
                         onSession=${(target) => openChat(target)}
                         onOpenSettings=${openPluginSettings}
                         onOpenInstall=${openPluginInstall}
+                        onLinkError=${(info) => {
+                            const target = (() => {
+                                const cId = (info && info.contour) || pluginRoute.contour || 0;
+                                const cName = (info && info.name) || pluginRoute.name || "";
+                                if (cId > 0 || cName) return { contour: cId, name: cName };
+                                const profiles = (snapshot && snapshot.profileMap) || [];
+                                const entry = profiles.find((p) => p && p.profile === shown) || profiles[0] || null;
+                                return entry
+                                    ? { contour: Number(entry.id) || 0, name: entry.profile || entry.name || "" }
+                                    : { contour: 0, name: "" };
+                            })();
+                            setPluginRoute({
+                                kind: "list",
+                                contour: target.contour,
+                                name: target.name,
+                                linkError: info ? { title: info.title, message: info.message } : null,
+                            });
+                        }}
                         onBack=${() => setPluginRoute(null)}
                     />`}
             </div></div>`;
