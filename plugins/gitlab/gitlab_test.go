@@ -39,6 +39,41 @@ func recentRFC3339(ago time.Duration) string {
 	return time.Now().UTC().Add(-ago).Format(time.RFC3339)
 }
 
+var (
+	sharedBinOnce sync.Once
+	sharedBinDir  string
+	sharedBinPath string
+	sharedBinErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sharedBinDir != "" {
+		_ = os.RemoveAll(sharedBinDir)
+	}
+	os.Exit(code)
+}
+
+func sharedServerBin(t *testing.T) string {
+	t.Helper()
+	sharedBinOnce.Do(func() {
+		sharedBinDir, sharedBinErr = os.MkdirTemp("", "aacp-gitlab-bin-")
+		if sharedBinErr != nil {
+			return
+		}
+		sharedBinPath = filepath.Join(sharedBinDir, "server")
+		cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", sharedBinPath, ".")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			sharedBinErr = fmt.Errorf("go build failed: %v\n%s", err, out)
+		}
+	})
+	if sharedBinErr != nil {
+		t.Fatal(sharedBinErr)
+	}
+	return sharedBinPath
+}
+
 func buildReproducible(t *testing.T, outPath string) {
 	t.Helper()
 	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", outPath, ".")
@@ -1140,8 +1175,7 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 	}
 
 	srv, calls, mu, authOK := newFakeGitLab(t)
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	c := startGitLab(t, pluginDir, srv.URL, "test-gl-token", []action.PluginProjectInfo{
 		{ID: 1, Name: "backend", Path: "/srv/proj/backend", Remotes: map[string]string{"origin": "git@" + testHostA + ":team/sub/backend.git"}},
@@ -1561,7 +1595,7 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 				detailHit.Store(true)
 			}
 		}
-		timer := time.NewTimer(300 * time.Millisecond)
+		timer := time.NewTimer(50 * time.Millisecond)
 		select {
 		case <-timer.C:
 		case <-r.Context().Done():
@@ -1698,8 +1732,7 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 		Remotes: map[string]string{"origin": fmt.Sprintf("git@%s:other/missing-proj.git", testHostA)},
 	})
 
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	ctx := context.Background()
 
@@ -1734,15 +1767,15 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 		}
 	}
 
-	// Cold view_mrs: single GraphQL call (depth 1 -> 1300ms budget); warm repeat 0 reqs.
+	// Cold view_mrs: single GraphQL call (depth 1 -> 350ms budget); warm repeat 0 reqs.
 	cMRs := startGitLab(t, pluginDir, srv.URL, "test-gl-token", projects, map[string]any{"baseUrl": testURLA})
 	before := reqCount.Load()
-	checkEight("view_mrs (cold)", callTimed(cMRs, "view_mrs", "list.schema.json", 1300*time.Millisecond))
+	checkEight("view_mrs (cold)", callTimed(cMRs, "view_mrs", "list.schema.json", 350*time.Millisecond))
 	if got := reqCount.Load() - before; got != 1 {
 		t.Fatalf("cold view_mrs made %d HTTP requests, want 1 (single GraphQL query)", got)
 	}
 	before = reqCount.Load()
-	checkEight("view_mrs (cached)", callTimed(cMRs, "view_mrs", "list.schema.json", 1000*time.Millisecond))
+	checkEight("view_mrs (cached)", callTimed(cMRs, "view_mrs", "list.schema.json", 250*time.Millisecond))
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_mrs made %d HTTP requests, want 0", got)
 	}
@@ -1751,15 +1784,15 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 		t.Fatalf("comment_mr failed: res=%+v err=%v", res, err)
 	}
 	before = reqCount.Load()
-	checkEight("view_mrs (after comment)", callTimed(cMRs, "view_mrs", "list.schema.json", 1300*time.Millisecond))
+	checkEight("view_mrs (after comment)", callTimed(cMRs, "view_mrs", "list.schema.json", 350*time.Millisecond))
 	if got := reqCount.Load() - before; got != 1 {
 		t.Fatalf("view_mrs after cache invalidation made %d HTTP requests, want 1", got)
 	}
 
-	// Cold view_chip on 9 projects: 1 GraphQL + 9 pipelines = 10 reqs (depth 4 -> 2200ms budget); warm repeat 0 reqs.
+	// Cold view_chip on 9 projects: 1 GraphQL + 9 pipelines = 10 reqs (depth 4 -> 420ms budget); warm repeat 0 reqs.
 	c := startGitLab(t, pluginDir, srv.URL, "test-gl-token", projects, map[string]any{"baseUrl": testURLA})
 	before = reqCount.Load()
-	chipRaw := callTimed(c, "view_chip", "chip.schema.json", 2200*time.Millisecond)
+	chipRaw := callTimed(c, "view_chip", "chip.schema.json", 420*time.Millisecond)
 	if got := reqCount.Load() - before; got != 10 {
 		t.Fatalf("cold view_chip made %d HTTP requests, want 10 (1 GraphQL + 9 pipelines)", got)
 	}
@@ -1776,15 +1809,15 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 		t.Fatalf("expected 2 clean segments from 8 healthy projects, got %+v", chip)
 	}
 	before = reqCount.Load()
-	callTimed(c, "view_chip", "chip.schema.json", 1000*time.Millisecond)
+	callTimed(c, "view_chip", "chip.schema.json", 250*time.Millisecond)
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_chip made %d HTTP requests, want 0", got)
 	}
 
 	// view_pipelines reuses cached global MRs and per-project pipelines (per_page=10); only the uncached 404 project is probed.
-	checkEight("view_pipelines (warm)", callTimed(c, "view_pipelines", "list.schema.json", 1300*time.Millisecond))
+	checkEight("view_pipelines (warm)", callTimed(c, "view_pipelines", "list.schema.json", 350*time.Millisecond))
 	before = reqCount.Load()
-	checkEight("view_pipelines (cached)", callTimed(c, "view_pipelines", "list.schema.json", 1000*time.Millisecond))
+	checkEight("view_pipelines (cached)", callTimed(c, "view_pipelines", "list.schema.json", 250*time.Millisecond))
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_pipelines made %d HTTP requests, want 0", got)
 	}
@@ -1805,7 +1838,7 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 	if res, err := c.CallTool(ctx, "retry_pipeline", map[string]any{"project": "group/sub/svc-1", "pipeline_id": 100}); err != nil || res.IsError {
 		t.Fatalf("retry_pipeline failed: res=%+v err=%v", res, err)
 	}
-	checkEight("view_pipelines (after retry)", callTimed(c, "view_pipelines", "list.schema.json", 1600*time.Millisecond))
+	checkEight("view_pipelines (after retry)", callTimed(c, "view_pipelines", "list.schema.json", 350*time.Millisecond))
 	plMu.Lock()
 	gotPL := slices.Clone(plProjects)
 	plMu.Unlock()
@@ -1813,7 +1846,7 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 		t.Fatalf("expected retry_pipeline on svc-1 to re-fetch only svc-1 while keeping svc-2 cached, got %v", gotPL)
 	}
 
-	evRaw := callTimed(c, "poll_events", "events.schema.json", 2800*time.Millisecond)
+	evRaw := callTimed(c, "poll_events", "events.schema.json", 600*time.Millisecond)
 	var evBody struct {
 		Events []map[string]any `json:"events"`
 	}
@@ -1853,8 +1886,7 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 
 func TestGitLabPluginAutoHostAndListHosts(t *testing.T) {
 	hs := loadHostSchemas(t)
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	ctx := context.Background()
 
@@ -1974,8 +2006,7 @@ func TestGitLabPluginListProjects(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	c := startGitLab(t, pluginDir, srv.URL, "test-gl-token", []action.PluginProjectInfo{
 		{ID: 1, Name: "api", Path: "/srv/api", Remotes: map[string]string{"origin": "git@" + testHostA + ":team/sub/api.git"}},
@@ -2050,8 +2081,7 @@ func TestGitLabPluginListProjects(t *testing.T) {
 
 func TestGitLabPluginChipCISegment(t *testing.T) {
 	hs := loadHostSchemas(t)
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 
 	runServer := func(t *testing.T, pipelines []map[string]any) *plugin.Client {
@@ -2329,8 +2359,7 @@ func TestGitLabPluginCloseMRCacheInvalidation(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	c := startGitLab(t, pluginDir, srv.URL, "test-gl-token", []action.PluginProjectInfo{
 		{ID: 1, Name: "backend", Path: "/srv/backend", Remotes: map[string]string{"origin": "git@" + testHostA + ":team/sub/backend.git"}},
@@ -2381,8 +2410,7 @@ func TestGitLabPluginCloseMRCacheInvalidation(t *testing.T) {
 
 func TestGitLabPluginApprovedByViewer(t *testing.T) {
 	hs := loadHostSchemas(t)
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	const enc = "/api/v4/projects/alg%2Flms"
 
@@ -2698,8 +2726,7 @@ func TestGitLabPluginRetryPipelineLabels(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	c := startGitLab(t, pluginDir, srv.URL, "test-gl-token", []action.PluginProjectInfo{
 		{ID: 1, Name: "app", Path: "/srv/app", Remotes: map[string]string{"origin": "git@" + testHostA + ":team/app.git"}},

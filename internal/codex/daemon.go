@@ -17,10 +17,10 @@ import (
 	"aacpanel/internal/stream"
 )
 
-// How long a daemon told to stop has to go, and how often it is looked at.
+// StopPoll is how often a wait for a stopping daemon checks it.
 var (
 	stopWait = 30 * time.Second
-	stopPoll = 200 * time.Millisecond
+	StopPoll = 200 * time.Millisecond
 )
 
 // procRoot is where the processes of the machine are read. AACP_PROC moves
@@ -207,7 +207,7 @@ func waitGone(ctx context.Context, home string) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(stopPoll):
+		case <-time.After(StopPoll):
 		}
 	}
 }

@@ -100,7 +100,7 @@ func TestCheckTimeout(t *testing.T) {
 		t.Skip("a real timeout is needed")
 	}
 	res := Check(context.Background(), New(nil).client,
-		Probe{Kind: "tcp", Target: "192.0.2.1:443", Timeout: time.Second})
+		Probe{Kind: "tcp", Target: "192.0.2.1:443", Timeout: 100 * time.Millisecond})
 	if res.Outcome != Timeout {
 		t.Errorf("outcome %q (%s), expected %q", res.Outcome, res.Err, Timeout)
 	}

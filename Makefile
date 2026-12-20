@@ -79,7 +79,7 @@ vet:
 # little more than one. The packages that take longest are named first: go
 # test starts them in the order it is given them, and the longest one started
 # last would be the tail of the run on its own.
-SLOW_PACKAGES = ./internal/executor/ ./internal/store/ ./internal/install/ ./cmd/aacpanel/
+SLOW_PACKAGES = ./internal/executor/ ./cmd/aacpanel/ ./internal/store/ ./internal/install/ ./internal/codex/ ./internal/agy/ ./internal/stream/ ./internal/launcher/
 GOTEST_FLAGS ?=
 GOTEST_PARALLEL ?= 16
 GOTEST_PACKAGES ?= 4

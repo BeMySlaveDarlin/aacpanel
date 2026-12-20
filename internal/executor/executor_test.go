@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -565,9 +566,9 @@ func TestStackDown(t *testing.T) {
 			})
 		}
 		e, fake := newTest(t, "", stack...)
-		fake.slow = 200 * time.Millisecond
+		fake.slow = 60 * time.Millisecond
 
-		short, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
+		short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		defer cancel()
 
 		detail, err := e.Execute(short, req(action.StackDown, "d"))
@@ -1662,6 +1663,8 @@ func TestSessionResume(t *testing.T) {
 	})
 }
 
+const fakeLetterSync = "__sync__\n"
+
 func listenFake(t *testing.T) (path string, got chan string) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "sock")
@@ -1685,11 +1688,36 @@ func listenFake(t *testing.T) (path string, got chan string) {
 				return
 			}
 			line, _ := bufio.NewReader(conn).ReadString('\n')
+			if line == fakeLetterSync {
+				conn.Close()
+				continue
+			}
 			got <- line
 			conn.Close()
 		}
 	}()
 	return path, got
+}
+
+// assertNoLetter flushes listenFake's serial accept loop with a sync probe so
+// any synchronous letter write made before returning is already buffered in got.
+func assertNoLetter(t *testing.T, socket string, got <-chan string, format string) {
+	t.Helper()
+	conn, err := net.DialTimeout("unix", socket, time.Second)
+	if err != nil {
+		t.Fatalf("syncing fake letter socket: %v", err)
+	}
+	if _, err := conn.Write([]byte(fakeLetterSync)); err != nil {
+		conn.Close()
+		t.Fatalf("writing sync probe to fake letter socket: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, conn)
+	conn.Close()
+	select {
+	case line := <-got:
+		t.Errorf(format, line)
+	default:
+	}
 }
 
 func TestSessionSendDelivers(t *testing.T) {
@@ -1854,13 +1882,6 @@ func TestSessionSendChecksProcessIdentity(t *testing.T) {
 	}
 }
 
-func pyBool(v bool) string {
-	if v {
-		return "True"
-	}
-	return "False"
-}
-
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	raw, err := json.Marshal(v)
@@ -1894,6 +1915,161 @@ func fakeBusctlOnBus(t *testing.T, wantBus string, tabs map[string]int) string {
 	return fakeBusctlAs(t, fakeBus{tabs: tabs, bus: wantBus, swallow: 1})
 }
 
+type fakeBusCfg struct {
+	Log         string         `json:"log"`
+	Tabs        map[string]int `json:"tabs"`
+	Paths       []string       `json:"paths"`
+	Swallow     int            `json:"swallow"`
+	RenderAfter int            `json:"renderAfter"`
+	Attach      bool           `json:"attach"`
+	Blind       bool           `json:"blind"`
+	Want        string         `json:"want"`
+	Secret      string         `json:"secret"`
+	StallTree   int            `json:"stallTree"`
+	StallSend   bool           `json:"stallSend"`
+	TabError    string         `json:"tabError"`
+	Dialog      []string       `json:"dialog"`
+}
+
+func fakeExecBusctl(cfgPath string) int {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fake busctl: read config: %v\n", err)
+		return 1
+	}
+	var cfg fakeBusCfg
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "fake busctl: parse config: %v\n", err)
+		return 1
+	}
+	if cfg.Want != "" && os.Getenv("DBUS_SESSION_BUS_ADDRESS") != cfg.Want {
+		return 1
+	}
+	counted := func(key string) int {
+		p := cfg.Log + "." + key
+		n := 0
+		if b, err := os.ReadFile(p); err == nil {
+			n, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		_ = os.WriteFile(p, []byte(strconv.Itoa(n+1)), 0o600)
+		return n
+	}
+	stall := func() int {
+		time.Sleep(30 * time.Second)
+		return 1
+	}
+	a := os.Args[1:]
+	if len(a) < 3 {
+		return 1
+	}
+	if a[2] == "tree" {
+		if counted("trees") < cfg.StallTree {
+			return stall()
+		}
+		fmt.Println("/")
+		fmt.Println("/Sessions")
+		for _, p := range cfg.Paths {
+			fmt.Println(p)
+		}
+		return 0
+	}
+	if len(a) < 7 {
+		return 1
+	}
+	path, method := a[4], a[6]
+	if method == "processId" {
+		if cfg.TabError != "" {
+			fmt.Fprintln(os.Stderr, cfg.TabError)
+			return 1
+		}
+		pid, ok := cfg.Tabs[path]
+		if !ok {
+			return 1
+		}
+		fmt.Printf("i %d\n", pid)
+		return 0
+	}
+	if method == "sendText" && cfg.StallSend {
+		return stall()
+	}
+	if method == "getAllDisplayedText" {
+		if cfg.Blind {
+			return 1
+		}
+		text, enters := fakeBusPasted(cfg.Log, cfg.Attach)
+		sent := enters > cfg.Swallow
+		visible := counted("looks") >= cfg.RenderAfter
+		held := ""
+		if !sent && visible {
+			held = text
+		}
+		body := []string{"do the same thing once more"}
+		if held != "" {
+			body = strings.Split(held, "\n")
+		}
+		secret := cfg.Secret
+		if secret == "" {
+			secret = "  session conversation"
+		}
+		lines := []string{secret, strings.Repeat("─", 46) + " aacpanel ─"}
+		if sent {
+			sentLines := make([]string, 0, len(strings.Split(text, "\n")))
+			for _, l := range strings.Split(text, "\n") {
+				sentLines = append(sentLines, "❯ "+l)
+			}
+			lines = append(sentLines, lines...)
+		}
+		lines = append(lines, "❯\u00a0"+body[0])
+		for _, l := range body[1:] {
+			lines = append(lines, "  "+l)
+		}
+		lines = append(lines, strings.Repeat("─", 56), "  "+strings.Repeat("─", 40), "   Opus 5")
+		lines = append(lines, cfg.Dialog...)
+		escaped := make([]string, len(lines))
+		for i, l := range lines {
+			l = strings.ReplaceAll(l, `\`, `\\`)
+			l = strings.ReplaceAll(l, `"`, `\"`)
+			escaped[i] = l
+		}
+		fmt.Printf("s \"%s\"\n", strings.Join(escaped, `\n`))
+		return 0
+	}
+	f, err := os.OpenFile(cfg.Log, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return 1
+	}
+	defer f.Close()
+	if _, err := f.WriteString(os.Args[len(os.Args)-1]); err != nil {
+		return 1
+	}
+	return 0
+}
+
+func fakeBusPasted(logPath string, attach bool) (string, int) {
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		return "", 0
+	}
+	s := string(raw)
+	if i := strings.LastIndexByte(s, '\x15'); i >= 0 {
+		s = s[i+1:]
+	}
+	s = strings.ReplaceAll(s, "\x1b[200~", "")
+	s = strings.ReplaceAll(s, "\x1b[201~", "")
+	text, enters := s, 0
+	if j := strings.IndexByte(s, '\r'); j >= 0 {
+		text = s[:j]
+		enters = strings.Count(s[j:], "\r")
+	}
+	if attach {
+		lines := strings.Split(text, "\n")
+		if len(lines) > 0 && strings.HasPrefix(lines[len(lines)-1], "/") {
+			text = "[Image #1]" + strings.Join(lines[:len(lines)-1], "\n")
+		}
+	}
+	return text, enters
+}
+
 func fakeBusctlAs(t *testing.T, bus fakeBus) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -1905,114 +2081,31 @@ func fakeBusctlAs(t *testing.T, bus fakeBus) string {
 	}
 	sort.Strings(paths)
 
-	script := fmt.Sprintf(`#!/usr/bin/env python3
-import json, os, sys, time
-
-LOG = %q
-TABS = json.loads(%q)
-PATHS = json.loads(%q)
-SWALLOW = %d
-RENDER_AFTER = %d
-ATTACH = %s
-BLIND = %s
-WANT = %q
-SECRET = %q
-STALL_TREE = %d
-STALL_SEND = %s
-TAB_ERROR = %q
-DIALOG = json.loads(%q) or []
-
-if WANT and os.environ.get("DBUS_SESSION_BUS_ADDRESS", "") != WANT:
-    sys.exit(1)
-
-def counted(key):
-    n = 0
-    try:
-        n = int(open(LOG + "." + key).read())
-    except Exception:
-        pass
-    open(LOG + "." + key, "w").write(str(n + 1))
-    return n
-
-def stall():
-    time.sleep(30)
-    sys.exit(1)
-
-a = sys.argv[1:]
-if a[2] == "tree":
-    if counted("trees") < STALL_TREE:
-        stall()
-    print("/")
-    print("/Sessions")
-    for p in PATHS:
-        print(p)
-    sys.exit(0)
-
-path, method = a[4], a[6]
-if method == "processId":
-    if TAB_ERROR:
-        sys.stderr.write(TAB_ERROR + "\n")
-        sys.exit(1)
-    if path not in TABS:
-        sys.exit(1)
-    print("i %%d" %% TABS[path])
-    sys.exit(0)
-if method == "sendText" and STALL_SEND:
-    stall()
-
-def pasted():
-    # What stands in the composer: everything written since the line was last
-    # cleared, whether it was handed over as a paste or typed in a run of small
-    # writes. The markers are dropped, so both ways read the same here.
-    try:
-        raw = open(LOG, "rb").read().decode("utf-8", "replace")
-    except FileNotFoundError:
-        return "", 0
-    # A dialog of the session is answered without clearing a line first, so
-    # what is in the field is everything written since the last clear, if there
-    # was one, and the whole log otherwise.
-    i = raw.rfind("\x15")
-    rest = raw[i + 1:].replace("\x1b[200~", "").replace("\x1b[201~", "")
-    j = rest.find("\r")
-    text = rest if j < 0 else rest[:j]
-    enters = 0 if j < 0 else rest[j:].count("\r")
-    if ATTACH:
-        lines = text.split("\n")
-        if lines and lines[-1].startswith("/"):
-            text = "[Image #1]" + "\n".join(lines[:-1])
-    return text, enters
-
-def looked():
-    n = 0
-    try:
-        n = int(open(LOG + ".looks").read())
-    except Exception:
-        pass
-    open(LOG + ".looks", "w").write(str(n + 1))
-    return n
-
-if method == "getAllDisplayedText":
-    if BLIND:
-        sys.exit(1)
-    text, enters = pasted()
-    sent = enters > SWALLOW
-    visible = looked() >= RENDER_AFTER
-    held = "" if (sent or not visible) else text
-    body = held.split("\n") if held else ["do the same thing once more"]
-    lines = [SECRET or "  session conversation", "─" * 46 + " aacpanel ─"]
-    if sent:
-        lines = ["❯ " + l for l in text.split("\n")] + lines
-    lines += ["❯ " + body[0]] + ["  " + l for l in body[1:]]
-    lines += ["─" * 56, "  " + "─" * 40, "   Opus 5"]
-    lines += DIALOG
-    out = "\\n".join(l.replace("\\", "\\\\").replace('"', '\\"') for l in lines)
-    sys.stdout.write('s "%%s"\n' %% out)
-    sys.exit(0)
-
-with open(LOG, "ab") as f:
-    f.write(sys.argv[-1].encode("utf-8", "surrogateescape"))
-`, log, mustJSON(t, bus.tabs), mustJSON(t, paths), bus.swallow, bus.renderAfter, pyBool(bus.attach), pyBool(bus.blind), bus.bus, bus.secret,
-		bus.stallTree, pyBool(bus.stallSend), bus.tabError, mustJSON(t, bus.dialog))
+	cfg := fakeBusCfg{
+		Log:         log,
+		Tabs:        bus.tabs,
+		Paths:       paths,
+		Swallow:     bus.swallow,
+		RenderAfter: bus.renderAfter,
+		Attach:      bus.attach,
+		Blind:       bus.blind,
+		Want:        bus.bus,
+		Secret:      bus.secret,
+		StallTree:   bus.stallTree,
+		StallSend:   bus.stallSend,
+		TabError:    bus.tabError,
+		Dialog:      bus.dialog,
+	}
+	cfgPath := filepath.Join(dir, "busctl.json")
+	if err := os.WriteFile(cfgPath, []byte(mustJSON(t, cfg)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Go test binary re-exec avoids Python startup on every busctl call.
+	script := fmt.Sprintf("#!/bin/sh\nEXEC_FAKE_BUSCTL=%q exec %q \"$@\"\n", cfgPath, exe)
 
 	bin := filepath.Join(dir, "busctl")
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
@@ -2069,11 +2162,7 @@ func TestSessionSendTypesIntoKonsole(t *testing.T) {
 	if strings.Contains(sent, "pane aacpanel") {
 		t.Errorf("a service mark stayed inside the typed reply: %q", sent)
 	}
-	select {
-	case line := <-got:
-		t.Fatalf("the reply also went as a letter — the session gets it twice: %q", line)
-	case <-time.After(200 * time.Millisecond):
-	}
+	assertNoLetter(t, socket, got, "the reply also went as a letter — the session gets it twice: %q")
 	if !strings.HasPrefix(detail, "typed into") {
 		t.Errorf("the executor did not say the reply was typed into the terminal: %q", detail)
 	}

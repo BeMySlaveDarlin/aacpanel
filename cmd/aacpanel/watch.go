@@ -27,10 +27,11 @@ const (
 	// callWait is how long a request for the calls of the sessions waits at
 	// the collector for the next one before it is asked again.
 	callWait = chat.MaxNoteWait
-	// callRetry is the pause after the collector did not answer, and the wait
-	// while a call waits for its session to reach the snapshot.
-	callRetry = 2 * time.Second
 )
+
+// callRetry is the pause after the collector did not answer, and the wait
+// while a call waits for its session to reach the snapshot; a variable for tests.
+var callRetry = 2 * time.Second
 
 type watcher struct {
 	srv *Server

@@ -178,6 +178,19 @@ type Sender struct {
 	ready chan struct{}
 	once  sync.Once
 	keys  *Keys
+	wait  func(context.Context, time.Duration) bool
+}
+
+func (s *Sender) sleep(ctx context.Context, d time.Duration) bool {
+	if s.wait != nil {
+		return s.wait(ctx, d)
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }
 
 // New builds a sender for the given owner contact.
@@ -388,10 +401,8 @@ func (s *Sender) deliverTo(ctx context.Context, sub Subscription, m Message, pay
 			}
 			log.Printf("notify: device %d, answer %d, retrying in %s", sub.Device, status, pause)
 			s.note(ctx, sub.Device, fmt.Sprintf("answer %d", status))
-			select {
-			case <-ctx.Done():
+			if !s.sleep(ctx, pause) {
 				return
-			case <-time.After(pause):
 			}
 			continue
 
@@ -409,10 +420,8 @@ func (s *Sender) deliverTo(ctx context.Context, sub Subscription, m Message, pay
 			return
 		}
 
-		select {
-		case <-ctx.Done():
+		if !s.sleep(ctx, retryPause) {
 			return
-		case <-time.After(retryPause):
 		}
 	}
 	log.Printf("notify: device %d, the delivery failed in %d attempts", sub.Device, attempts)

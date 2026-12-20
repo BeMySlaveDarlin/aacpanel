@@ -467,6 +467,41 @@ jobs:
 	return fg
 }
 
+var (
+	sharedBinOnce sync.Once
+	sharedBinDir  string
+	sharedBinPath string
+	sharedBinErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sharedBinDir != "" {
+		_ = os.RemoveAll(sharedBinDir)
+	}
+	os.Exit(code)
+}
+
+func sharedServerBin(t *testing.T) string {
+	t.Helper()
+	sharedBinOnce.Do(func() {
+		sharedBinDir, sharedBinErr = os.MkdirTemp("", "aacp-github-bin-")
+		if sharedBinErr != nil {
+			return
+		}
+		sharedBinPath = filepath.Join(sharedBinDir, "server")
+		cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", sharedBinPath, ".")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if combined, err := cmd.CombinedOutput(); err != nil {
+			sharedBinErr = fmt.Errorf("build plugin server: %v: %s", err, string(combined))
+		}
+	})
+	if sharedBinErr != nil {
+		t.Fatal(sharedBinErr)
+	}
+	return sharedBinPath
+}
+
 func buildReproducible(t *testing.T, out string) string {
 	t.Helper()
 	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", out, ".")
@@ -538,8 +573,7 @@ func TestGitHubPluginReproducibleBuild(t *testing.T) {
 
 func TestGitHubPluginEndToEnd(t *testing.T) {
 	fg := newFakeGitHub(t)
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 
 	manifest, err := plugin.LoadManifest(pluginDir)
@@ -1136,8 +1170,7 @@ func TestGitHubPluginClosePRCacheInvalidation(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	c := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
 		{ID: 1, Name: "backend", Path: "/srv/proj/backend", Remotes: map[string]string{"origin": "git@github.com:acme/backend.git"}},
@@ -1187,8 +1220,7 @@ func TestGitHubPluginClosePRCacheInvalidation(t *testing.T) {
 }
 
 func TestGitHubPluginMissingSecret(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 
 	stateDir := t.TempDir()
@@ -1326,7 +1358,7 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 			}
 		}
 
-		timer := time.NewTimer(300 * time.Millisecond)
+		timer := time.NewTimer(50 * time.Millisecond)
 		select {
 		case <-timer.C:
 		case <-r.Context().Done():
@@ -1472,8 +1504,7 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 		Remotes: map[string]string{"origin": "git@github.com:other-org/no-access.git"},
 	})
 
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	ctx := context.Background()
 
@@ -1525,23 +1556,23 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 		}
 	}
 
-	// Cold view_prs must use exactly 1 GraphQL request (depth 1 -> 1300ms budget); repeat hits TTL cache.
+	// Cold view_prs must use exactly 1 GraphQL request (depth 1 -> 350ms budget); repeat hits TTL cache.
 	cPRs := startWithContext(t, pluginDir, srv.URL, projects)
 	before := reqCount.Load()
-	checkListClean("view_prs (cold)", callTimed(cPRs, "view_prs", plugin.KindList, 1300*time.Millisecond).StructuredContent)
+	checkListClean("view_prs (cold)", callTimed(cPRs, "view_prs", plugin.KindList, 350*time.Millisecond).StructuredContent)
 	if got := reqCount.Load() - before; got != 1 {
 		t.Fatalf("cold view_prs made %d HTTP requests, want 1", got)
 	}
 	before = reqCount.Load()
-	checkListClean("view_prs (cached)", callTimed(cPRs, "view_prs", plugin.KindList, 1000*time.Millisecond).StructuredContent)
+	checkListClean("view_prs (cached)", callTimed(cPRs, "view_prs", plugin.KindList, 250*time.Millisecond).StructuredContent)
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_prs made %d HTTP requests, want 0", got)
 	}
 
-	// Cold view_chip must use exactly 1 GraphQL request (depth 1 -> 1300ms budget); repeat hits TTL cache.
+	// Cold view_chip must use exactly 1 GraphQL request (depth 1 -> 350ms budget); repeat hits TTL cache.
 	c := startWithContext(t, pluginDir, srv.URL, projects)
 	before = reqCount.Load()
-	chipRes := callTimed(c, "view_chip", plugin.KindChip, 1300*time.Millisecond)
+	chipRes := callTimed(c, "view_chip", plugin.KindChip, 350*time.Millisecond)
 	if got := reqCount.Load() - before; got != 1 {
 		t.Fatalf("cold view_chip made %d HTTP requests, want 1", got)
 	}
@@ -1564,25 +1595,25 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 		t.Fatalf("expected counts from 7 healthy repos with bad CI tone, got %+v", chip)
 	}
 	before = reqCount.Load()
-	callTimed(c, "view_chip", plugin.KindChip, 1000*time.Millisecond)
+	callTimed(c, "view_chip", plugin.KindChip, 250*time.Millisecond)
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_chip made %d HTTP requests, want 0", got)
 	}
 
 	// Warm view_prs reuses snapshot from view_chip with 0 HTTP requests.
 	before = reqCount.Load()
-	checkListClean("view_prs (shared snapshot)", callTimed(c, "view_prs", plugin.KindList, 1000*time.Millisecond).StructuredContent)
+	checkListClean("view_prs (shared snapshot)", callTimed(c, "view_prs", plugin.KindList, 250*time.Millisecond).StructuredContent)
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("view_prs after view_chip made %d HTTP requests, want 0", got)
 	}
 
-	// view_runs on 8 repos: per_page=10 (depth 2 -> 1600ms budget), cached repeat 0 requests.
-	checkListClean("view_runs (cold)", callTimed(c, "view_runs", plugin.KindList, 1600*time.Millisecond).StructuredContent)
+	// view_runs on 8 repos: per_page=10 (depth 2 -> 350ms budget), cached repeat 0 requests.
+	checkListClean("view_runs (cold)", callTimed(c, "view_runs", plugin.KindList, 350*time.Millisecond).StructuredContent)
 	if badPerPage.Load() {
 		t.Fatal("view_runs did not use per_page=10")
 	}
 	before = reqCount.Load()
-	checkListClean("view_runs (cached)", callTimed(c, "view_runs", plugin.KindList, 1000*time.Millisecond).StructuredContent)
+	checkListClean("view_runs (cached)", callTimed(c, "view_runs", plugin.KindList, 250*time.Millisecond).StructuredContent)
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_runs made %d HTTP requests, want 0", got)
 	}
@@ -1594,7 +1625,7 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 	if res, err := c.CallTool(ctx, "rerun_ci", map[string]any{"repo": "acme/repo-1", "run_id": 100}); err != nil || res.IsError {
 		t.Fatalf("rerun_ci failed: res=%+v err=%v", res, err)
 	}
-	checkListClean("view_runs (after rerun_ci)", callTimed(c, "view_runs", plugin.KindList, 1600*time.Millisecond).StructuredContent)
+	checkListClean("view_runs (after rerun_ci)", callTimed(c, "view_runs", plugin.KindList, 350*time.Millisecond).StructuredContent)
 	runsMu.Lock()
 	gotInvalidated := slices.Clone(runsRepos)
 	runsMu.Unlock()
@@ -1602,7 +1633,7 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 		t.Fatalf("expected rerun_ci on acme/repo-1 to re-fetch repo-1 while keeping repo-2 cached, got %v", gotInvalidated)
 	}
 
-	evRes := callTimed(c, "poll_events", plugin.KindEvents, 2500*time.Millisecond)
+	evRes := callTimed(c, "poll_events", plugin.KindEvents, 550*time.Millisecond)
 	var evBody struct {
 		Events []struct {
 			Event string `json:"event"`
@@ -1701,8 +1732,7 @@ func TestGitHubPluginWholeViewErrors(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 
 	ctx := context.Background()
@@ -1783,8 +1813,7 @@ func TestGitHubPluginWholeViewErrors(t *testing.T) {
 }
 
 func TestGitHubPluginChipCISegment(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 
 	runServer := func(t *testing.T, runs []map[string]any) *plugin.Client {
@@ -2104,8 +2133,7 @@ func TestGitHubPluginListRepos(t *testing.T) {
 		t.Fatal("options.schema.json must reject unknown option fields")
 	}
 
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 
 	t.Run("two pages redirect canonical name own and foreign 404", func(t *testing.T) {
@@ -2547,8 +2575,7 @@ func TestGitHubPluginDualAliasPRSearch(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		bin := filepath.Join(t.TempDir(), "server")
-		buildReproducible(t, bin)
+		bin := sharedServerBin(t)
 		pluginDir := copyPluginDir(t, bin)
 
 		c := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
@@ -2784,8 +2811,7 @@ func TestGitHubPluginCIActionsAndFormatting(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	c := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
 		{ID: 1, Name: "app", Path: "/srv/proj/app", Remotes: map[string]string{"origin": "git@github.com:acme/app.git"}},

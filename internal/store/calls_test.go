@@ -4,20 +4,11 @@ import (
 	"context"
 	"testing"
 	"time"
-
-	"aacpanel/internal/testdb"
 )
 
 func openCalls(t *testing.T, ctx context.Context, conversations ...string) *Store {
 	t.Helper()
-	s, err := New(testdb.DSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s.Close)
-	if err := s.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := sharedStore(t)
 	pool, err := s.Pool()
 	if err != nil {
 		t.Fatal(err)

@@ -36,7 +36,10 @@ type state struct {
 	AgyReleases   json.RawMessage `json:"agyReleases"`
 }
 
-// Reader reads the state written by the agent and caches it for a second.
+// CacheTTL is how long Reader caches a host snapshot before re-reading it.
+var CacheTTL = time.Second
+
+// Reader reads the state written by the agent and caches it for CacheTTL.
 type Reader struct {
 	path string
 
@@ -73,7 +76,7 @@ func (h *Reader) JSON() ([]byte, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if time.Since(h.readAt) < time.Second {
+	if time.Since(h.readAt) < CacheTTL {
 		return h.cached, h.err
 	}
 	h.readAt = time.Now()

@@ -8,13 +8,12 @@ import (
 )
 
 // shortBusTimeout bounds a call to konsole well under its real bound and far
-// over what a call of the fake takes: the fake is a python script, started
-// anew for every call, and on a loaded runner a start alone has taken longer
-// than 150ms. A stalled call of the fake sleeps for half a minute.
+// over what a call of the fake takes: the fake is a Go self-exec starting in
+// milliseconds. A stalled call of the fake sleeps for half a minute.
 func shortBusTimeout(t *testing.T) {
 	t.Helper()
 	was := konsoleTimeout
-	konsoleTimeout = time.Second
+	konsoleTimeout = 150 * time.Millisecond
 	t.Cleanup(func() { konsoleTimeout = was })
 }
 
@@ -103,11 +102,7 @@ func TestSessionSendStallOnPasteSaysUnknown(t *testing.T) {
 			t.Errorf("the error %q has no %q", msg, want)
 		}
 	}
-	select {
-	case letter := <-got:
-		t.Errorf("the reply went out as a letter: %q", letter)
-	case <-time.After(100 * time.Millisecond):
-	}
+	assertNoLetter(t, socket, got, "the reply went out as a letter: %q")
 }
 
 func TestSessionSendReportsSecondAttempt(t *testing.T) {

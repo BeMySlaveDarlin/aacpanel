@@ -13,7 +13,6 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/host"
 	"aacpanel/internal/store"
-	"aacpanel/internal/testdb"
 )
 
 func TestProfilesWithoutDB(t *testing.T) {
@@ -464,15 +463,12 @@ func profilesMux(s *Server) *http.ServeMux {
 
 func profilesServer(t *testing.T) (*Server, string) {
 	t.Helper()
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(db.Close)
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	return profilesServerBase(t, true)
+}
+
+func profilesServerBase(t *testing.T, withExec bool) (*Server, string) {
+	t.Helper()
+	db := sharedDB(t)
 
 	root := filepath.Join(t.TempDir(), "Projects")
 	if err := os.MkdirAll(filepath.Join(root, "aacpanel"), 0o755); err != nil {
@@ -486,13 +482,14 @@ func profilesServer(t *testing.T) (*Server, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"session_starts", "project_handoffs", "project_tasks", "session_pauses", "profile_journal", "profile_projects", "profile_groups", "profiles"} {
-		if _, err := pool.Exec(t.Context(), "DELETE FROM "+table); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := pool.Exec(t.Context(), "DELETE FROM session_starts; DELETE FROM project_handoffs; DELETE FROM project_tasks; DELETE FROM session_pauses; DELETE FROM profile_journal; DELETE FROM profile_projects; DELETE FROM profile_groups; DELETE FROM profiles"); err != nil {
+		t.Fatal(err)
 	}
-	exec, _ := startFakeExec(t, action.Response{OK: true})
-	return &Server{db: db, exec: exec, hostName: "STAND-01"}, root
+	srv := &Server{db: db, hostName: "STAND-01"}
+	if withExec {
+		srv.exec, _ = startFakeExec(t, action.Response{OK: true})
+	}
+	return srv, root
 }
 
 func treeOf(t *testing.T, body map[string]any) []any {

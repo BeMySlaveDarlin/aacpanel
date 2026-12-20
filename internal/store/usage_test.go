@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"aacpanel/internal/testdb"
 )
 
 const (
@@ -718,19 +716,10 @@ func TestUsageSpeedSplitsRowsAndKindDoesNotPG(t *testing.T) {
 
 func usageStore(t *testing.T) (context.Context, *Store, *pgxpool.Pool) {
 	t.Helper()
-	dsn := testdb.DSN(t)
-
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 
-	s, err := New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s.Close)
-	if err := s.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := sharedStore(t)
 	pool := mustPool(t, s)
 
 	t.Cleanup(func() {

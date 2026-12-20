@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"aacpanel/internal/action"
 )
@@ -175,6 +176,9 @@ func TestRemoteControlIsNotTypedIntoADialog(t *testing.T) {
 }
 
 func TestACommandTheSessionSwallowedIsNotReportedAsDone(t *testing.T) {
+	prev := remoteWait
+	remoteWait = 100 * time.Millisecond
+	t.Cleanup(func() { remoteWait = prev })
 	r := newRemoteScreen(false)
 	r.deaf = true
 	if _, err := switchRemote(t.Context(), r, true, r.bridge); err == nil || !strings.Contains(err.Error(), "did not come up") {

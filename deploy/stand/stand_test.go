@@ -627,6 +627,7 @@ func play(t *testing.T, app, scenario string) (result, string, string) {
 // only once the screen the scenario waits for is there — never while the
 // program is still at work.
 func TestScenarioSendsEachKeyOnTheScreenItAnswers(t *testing.T) {
+	t.Parallel()
 	app := "start\tWelcome. Press Enter\n" +
 		"Enter\tWhich contour? 1. personal 2. work\n" +
 		"2\tName of the group?\n" +
@@ -677,6 +678,7 @@ exit 0
 // TestScenarioRefusesAKeyWithoutAWait: a blind key is a mistake of the
 // scenario, found before the program starts.
 func TestScenarioRefusesAKeyWithoutAWait(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{
 		"key Enter\n",
 		"wait Press Enter\nkey Enter\nkey Down\n",
@@ -692,6 +694,7 @@ func TestScenarioRefusesAKeyWithoutAWait(t *testing.T) {
 // TestScenarioStopsWhenTheScreenIsNotTheOneAwaited: no key after a wait
 // that did not come true, and the screen that was there instead is shown.
 func TestScenarioStopsWhenTheScreenIsNotTheOneAwaited(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, app, scenario, says string
 		keys                      int
@@ -708,6 +711,7 @@ func TestScenarioStopsWhenTheScreenIsNotTheOneAwaited(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			r, log, _ := play(t, c.app, c.scenario)
 			if r.code != 1 || !strings.Contains(r.err, c.says) || !strings.Contains(r.err, "--- the screen:") {
 				t.Errorf("status %d:\n%s", r.code, r.err)

@@ -248,8 +248,13 @@ func TestServerIsIdempotent(t *testing.T) {
 }
 
 func TestServerCollapsesConcurrentRepeats(t *testing.T) {
+	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	s := newStand(t, ExecutorFunc(func(ctx context.Context, req Request) (string, error) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
 		<-release
 		return "done", nil
 	}))
@@ -270,7 +275,8 @@ func TestServerCollapsesConcurrentRepeats(t *testing.T) {
 		}()
 	}
 
-	time.Sleep(100 * time.Millisecond)
+	<-started
+	time.Sleep(20 * time.Millisecond)
 	close(release)
 	wg.Wait()
 
@@ -316,7 +322,7 @@ func TestServerStopsHangingAction(t *testing.T) {
 	srv := NewServer(socket, ExecutorFunc(func(ctx context.Context, req Request) (string, error) {
 		<-ctx.Done()
 		return "", ctx.Err()
-	}), 200*time.Millisecond)
+	}), 50*time.Millisecond)
 
 	ln, err := srv.Listen()
 	if err != nil {
@@ -445,7 +451,7 @@ func shortIdle(t *testing.T, idle time.Duration) {
 // takes all told: a batch at the ceiling taken in on a loaded host arrives
 // over more than the wait for the next bytes, and is not cut halfway.
 func TestServerReadsARequestThatKeepsComing(t *testing.T) {
-	shortIdle(t, 200*time.Millisecond)
+	shortIdle(t, 50*time.Millisecond)
 	s := newStand(t, okExecutor("the container is stopped"))
 
 	payload, err := json.Marshal(request("req-12", ContainerStop, "shop"))
@@ -465,7 +471,7 @@ func TestServerReadsARequestThatKeepsComing(t *testing.T) {
 			t.Fatalf("the executor let go of a request still coming, %d bytes of %d in %s: %v",
 				i, len(payload), time.Since(began).Round(time.Millisecond), err)
 		}
-		time.Sleep(4 * time.Millisecond)
+		time.Sleep(1500 * time.Microsecond)
 	}
 	if took := time.Since(began); took <= readIdle {
 		t.Fatalf("the request came in %s, within one wait of %s: the test proves nothing", took, readIdle)
@@ -484,7 +490,7 @@ func TestServerReadsARequestThatKeepsComing(t *testing.T) {
 // A client that went quiet halfway is let go one wait after its last bytes,
 // with an answer that says the request was not read, and nothing is run.
 func TestServerLetsGoOfAClientThatWentQuiet(t *testing.T) {
-	shortIdle(t, 200*time.Millisecond)
+	shortIdle(t, 50*time.Millisecond)
 	s := newStand(t, okExecutor(""))
 
 	payload, err := json.Marshal(request("req-13", ContainerStop, "shop"))

@@ -6,6 +6,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"aacpanel/internal/codex"
 )
 
 // synced is every file the tests synced, by its name, and whether a file
@@ -22,6 +25,7 @@ func TestMain(m *testing.M) {
 		synced.Store(f.Name(), err == nil)
 		return nil
 	}
+	codex.StopPoll = 10 * time.Millisecond
 	os.Exit(m.Run())
 }
 

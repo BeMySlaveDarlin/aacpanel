@@ -10,7 +10,6 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/auth"
 	"aacpanel/internal/store"
-	"aacpanel/internal/testdb"
 )
 
 // marker stands for the value of a credential: it reaches the executor and
@@ -19,15 +18,7 @@ const secretMarker = "ghp_m4rker_not_for_any_log"
 
 func journalDB(t *testing.T) *store.Store {
 	t.Helper()
-	db, err := store.New(testdb.DSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(db.Close)
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return db
+	return sharedDB(t)
 }
 
 // The notepad reaches the executor whole; the journal of actions keeps the

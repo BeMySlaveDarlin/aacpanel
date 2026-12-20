@@ -66,7 +66,7 @@ func TestARestartWithoutATokenCallsThePersonPG(t *testing.T) {
 			if c.push {
 				taken(t, queue, time.Second, "the push of a session standing without its token")
 			} else {
-				nothingTaken(t, queue, 200*time.Millisecond, "in the case "+c.name)
+				nothingTaken(t, queue, 60*time.Millisecond, "in the case "+c.name)
 			}
 		})
 	}

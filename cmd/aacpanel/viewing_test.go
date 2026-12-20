@@ -25,14 +25,7 @@ type pollProbe struct {
 
 func newPollProbe(t *testing.T, ctx context.Context, name string) pollProbe {
 	t.Helper()
-	db, err := store.New(testdb.DSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(db.Close)
-	if err := db.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 	pool, err := db.Pool()
 	if err != nil {
 		t.Fatal(err)

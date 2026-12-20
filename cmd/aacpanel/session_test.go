@@ -110,6 +110,8 @@ func TestProtectRedirectsAnonymous(t *testing.T) {
 
 func TestStreamDoesNotRefreshSession(t *testing.T) {
 	s := testServer(t, auth.SessionTTL{Idle: 2 * time.Second, Absolute: time.Hour})
+	now := time.Now()
+	s.auth.SetClock(func() time.Time { return now })
 
 	aged := func(path string) *http.Request {
 		w := httptest.NewRecorder()
@@ -118,7 +120,7 @@ func TestStreamDoesNotRefreshSession(t *testing.T) {
 		for _, c := range w.Result().Cookies() {
 			r.AddCookie(c)
 		}
-		time.Sleep(300 * time.Millisecond)
+		now = now.Add(300 * time.Millisecond)
 		return r
 	}
 
@@ -163,8 +165,10 @@ func TestExpiryReportsConfiguredLimits(t *testing.T) {
 
 	for name, c := range cases {
 		s := testServer(t, c.ttl)
+		now := time.Now()
+		s.auth.SetClock(func() time.Time { return now })
 		r := withSession(t, s, "GET", "/api/tree")
-		time.Sleep(1100 * time.Millisecond)
+		now = now.Add(1100 * time.Millisecond)
 
 		w := httptest.NewRecorder()
 		s.protect(func(http.ResponseWriter, *http.Request) {

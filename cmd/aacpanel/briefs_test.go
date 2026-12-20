@@ -17,7 +17,6 @@ import (
 
 	"aacpanel/internal/chat"
 	"aacpanel/internal/store"
-	"aacpanel/internal/testdb"
 )
 
 func sampleBrief() *chat.Brief {
@@ -270,15 +269,7 @@ func TestBriefRefusesANameThatIsNotAName(t *testing.T) {
 }
 
 func TestBriefAndItsDraftPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 
 	agent := startAgent(t, map[string]any{"ok": true, "brief": sampleBrief()})
 	srv := &Server{db: db, chat: chat.New(agent.path)}
@@ -367,15 +358,7 @@ func TestBriefAndItsDraftPG(t *testing.T) {
 // come from that screen: a draft saved afterwards would leave the panel showing
 // one set of answers while the session holds another.
 func TestASentBriefTakesNoMoreAnswersPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 
 	doc := sampleBrief()
 	doc.ID = "settled-after-sending"
@@ -426,15 +409,7 @@ func TestASentBriefTakesNoMoreAnswersPG(t *testing.T) {
 // and the answers to it out of the database: answers to a brief nobody can open
 // are a record with nothing behind it.
 func TestRemovingABriefTakesTheAnswersWithItPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 
 	agent := startAgent(t, map[string]any{"ok": true, "dropped": "brief-to-remove"})
 	srv := &Server{db: db, chat: chat.New(agent.path)}
@@ -589,14 +564,7 @@ type briefDesk struct {
 
 func openBriefDesk(t *testing.T, doc *chat.Brief) (*briefDesk, *shelfAgent) {
 	t.Helper()
-	db, err := store.New(testdb.DSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(db.Close)
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 	shelf := startShelf(t, doc)
 	return &briefDesk{t: t, srv: &Server{db: db, chat: chat.New(shelf.path)}, id: doc.ID}, shelf
 }

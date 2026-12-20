@@ -482,8 +482,7 @@ func TestYouGileFilterCriteria(t *testing.T) {
 }
 
 func TestYouGileFilterStorageAndLifecycle(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	m, err := plugin.LoadManifest(pluginDir)
 	if err != nil {
@@ -656,8 +655,7 @@ func TestYouGileFilterStorageAndLifecycle(t *testing.T) {
 }
 
 func TestYouGileToolsListNoNetwork(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	fake := newFakeYGServer(t)
 	ctx := context.Background()

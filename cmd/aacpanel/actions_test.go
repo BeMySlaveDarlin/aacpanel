@@ -17,7 +17,6 @@ import (
 	"aacpanel/internal/auth"
 	"aacpanel/internal/host"
 	"aacpanel/internal/store"
-	"aacpanel/internal/testdb"
 )
 
 type fakeExec struct {
@@ -198,15 +197,7 @@ func TestRunActionPassesStructureNotString(t *testing.T) {
 }
 
 func TestRunActionLogsDetailPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 
 	client, _ := startFakeExec(t, action.Response{
 		OK:         true,
@@ -277,15 +268,7 @@ func TestDeviceRef(t *testing.T) {
 }
 
 func TestSessionSendKeepsTextOutOfJournalPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 
 	client, exec := startFakeExec(t, action.Response{OK: true, Detail: "delivered to aacpanel (idle), 21 chars"})
 	srv := &Server{hostName: "STAND-01", auth: &auth.Service{}, exec: client, db: db}
@@ -326,15 +309,7 @@ func TestSessionSendKeepsTextOutOfJournalPG(t *testing.T) {
 // A shell command reaches the executor whole and the journal by its length
 // only: it is a line of the conversation, and it may carry a secret.
 func TestSessionShellKeepsTheCommandOutOfJournalPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 
 	client, exec := startFakeExec(t, action.Response{OK: true, Detail: "the command runs in aacpanel"})
 	srv := &Server{hostName: "STAND-01", auth: &auth.Service{}, exec: client, db: db}
@@ -501,6 +476,7 @@ func TestRunActionCarriesEveryFileToExecutor(t *testing.T) {
 // copy at its own ceiling beside every file does not count against the
 // weight of the batch.
 func TestRunActionSendsBiggestPackWithCopies(t *testing.T) {
+	t.Parallel()
 	client, fake := startFakeExec(t, action.Response{OK: true})
 	srv := &Server{hostName: "STAND-01", auth: &auth.Service{}, exec: client}
 
@@ -566,6 +542,7 @@ func TestRunActionRefusesABrokenCopy(t *testing.T) {
 }
 
 func TestRunActionSendsBiggestFile(t *testing.T) {
+	t.Parallel()
 	client, fake := startFakeExec(t, action.Response{OK: true})
 	srv := &Server{hostName: "STAND-01", auth: &auth.Service{}, exec: client}
 
@@ -642,15 +619,7 @@ func TestRunActionRefusesCommandOutsideList(t *testing.T) {
 }
 
 func TestSessionFileKeepsBytesOutOfJournalPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 
 	client, _ := startFakeExec(t, action.Response{OK: true, Detail: "the file lies in /home/u/x"})
 	srv := &Server{hostName: "STAND-01", auth: &auth.Service{}, exec: client, db: db}
@@ -768,15 +737,7 @@ func TestAnswerTextsFitActionBody(t *testing.T) {
 }
 
 func TestSessionAnswerKeepsOwnWordsOutOfJournalPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 
 	client, exec := startFakeExec(t, action.Response{OK: true, Detail: "answer sent to aacpanel"})
 	srv := &Server{hostName: "STAND-01", auth: &auth.Service{}, exec: client, db: db}
@@ -1482,15 +1443,7 @@ func TestSessionProcessesPassesTheListOn(t *testing.T) {
 // The journal keeps what a review looks at and what a goal does, and of the
 // person's words only their length.
 func TestTheJournalKeepsNoWordsOfACodexCommandPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 	client, _ := startFakeExec(t, action.Response{OK: true, Detail: "ok"})
 	srv := &Server{hostName: "STAND-01", auth: &auth.Service{}, exec: client, db: db}
 	for _, body := range []string{

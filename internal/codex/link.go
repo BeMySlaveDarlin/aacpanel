@@ -44,7 +44,9 @@ const Agent = "codex"
 // before it dials a daemon again after a failure or while none runs. CallWait
 // bounds a single RPC call to the daemon.
 var (
-	pollEvery   = 2 * time.Second
+	// PollEvery is how often the link polls daemon state; exported so tests in
+	// other packages can shorten it.
+	PollEvery   = 2 * time.Second
 	redialEvery = 10 * time.Second
 	CallWait    = 15 * time.Second
 )
@@ -652,7 +654,7 @@ func (l *Link) serve(ctx context.Context) error {
 		log.Printf("codex %s: connected to its daemon", l.home)
 	}
 
-	tick := time.NewTicker(pollEvery)
+	tick := time.NewTicker(PollEvery)
 	defer tick.Stop()
 	var limitsAt time.Time
 	for {

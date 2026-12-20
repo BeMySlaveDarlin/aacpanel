@@ -116,8 +116,10 @@ func TestBearerChecksExpiryAndDevice(t *testing.T) {
 
 func TestGuardDoesNotRefreshBearer(t *testing.T) {
 	a, _ := testService(t, SessionTTL{Idle: 2 * time.Second, Absolute: time.Hour})
-	token := bearerOf(t, a, sessionRequest(t, a, time.Now(), time.Now(), 1))
-	time.Sleep(300 * time.Millisecond)
+	now := time.Now()
+	a.SetClock(func() time.Time { return now })
+	token := bearerOf(t, a, sessionRequest(t, a, now, now, 1))
+	now = now.Add(300 * time.Millisecond)
 	w := httptest.NewRecorder()
 	if err := a.Guard(w, withBearer("/api/tree", token), true); err != nil {
 		t.Fatalf("Guard on a bearer: %v", err)

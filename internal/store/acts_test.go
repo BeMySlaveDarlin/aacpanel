@@ -9,20 +9,11 @@ import (
 	"aacpanel/internal/act"
 	"aacpanel/internal/question"
 	"aacpanel/internal/request"
-	"aacpanel/internal/testdb"
 )
 
 func requestStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := New(testdb.DSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s.Close)
-	if err := s.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return sharedStore(t)
 }
 
 func TestRequestOwnershipAndAnswerPersistencePG(t *testing.T) {

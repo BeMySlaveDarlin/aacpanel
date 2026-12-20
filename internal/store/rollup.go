@@ -13,10 +13,13 @@ import (
 const (
 	rollupLockKey int64 = 0x726f6c6c
 	rollupEvery         = time.Minute
-	batchPause          = 200 * time.Millisecond
 	maxBatches          = 48
 	batchTimeout        = 30 * time.Second
 )
+
+// batchPause is a variable so package tests can run multi-batch rollups without
+// sitting out the production inter-batch delay.
+var batchPause = 200 * time.Millisecond
 
 type job struct {
 	name    string

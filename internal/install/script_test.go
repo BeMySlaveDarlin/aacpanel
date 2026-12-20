@@ -323,7 +323,16 @@ func TestInstallScriptStopsWithoutGoDev(t *testing.T) {
 	dev := newGoDev(t, "1.26.0")
 	dev.srv.Close()
 	repo := clonedWith(t, "module aacpanel\n\ngo 1.26.0\n")
-	r := runScript(t, repo, filepath.Join(t.TempDir(), "cache"), dev.srv.URL, os.Getenv("PATH"), "plan")
+	path := os.Getenv("PATH")
+	if curl, err := exec.LookPath("curl"); err == nil {
+		bin := t.TempDir()
+		shim := "#!/bin/sh\nexec " + curl + " \"$@\" --retry 0\n"
+		if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(shim), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path = bin + ":" + path
+	}
+	r := runScript(t, repo, filepath.Join(t.TempDir(), "cache"), dev.srv.URL, path, "plan")
 	want := "stop: go.dev does not answer: the installer builds itself with Go it downloads from there. Check the network or a proxy (HTTPS_PROXY) and run again.\n"
 	if r.status != 1 || !strings.HasSuffix(r.stderr, want) {
 		t.Errorf("status %d, stderr:\n%s", r.status, r.stderr)

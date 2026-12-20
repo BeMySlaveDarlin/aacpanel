@@ -186,7 +186,7 @@ func TestTermsCarryTheLastLineOnTheirScreen(t *testing.T) {
 	// tests is slow to start the fake tmux, and a screen cut short by a tight
 	// bound reads as one that never came.
 	prevCapture, prevTmux := termCaptureTimeout, tmuxTimeout
-	termCaptureTimeout, tmuxTimeout = 500*time.Millisecond, time.Minute
+	termCaptureTimeout, tmuxTimeout = 150*time.Millisecond, time.Minute
 	t.Cleanup(func() { termCaptureTimeout, tmuxTimeout = prevCapture, prevTmux })
 
 	began := time.Now()

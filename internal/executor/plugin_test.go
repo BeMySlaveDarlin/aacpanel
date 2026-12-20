@@ -295,8 +295,8 @@ func TestPluginScaffoldRuntimeIdleCrashTimeoutAndSecrets(t *testing.T) {
 	installFakeSystemdRun(t)
 
 	origIdle, origCall := pluginIdleTimeout, pluginCallTimeout
-	pluginIdleTimeout = 150 * time.Millisecond
-	pluginCallTimeout = 300 * time.Millisecond
+	pluginIdleTimeout = 50 * time.Millisecond
+	pluginCallTimeout = 120 * time.Millisecond
 	t.Cleanup(func() {
 		pluginIdleTimeout = origIdle
 		pluginCallTimeout = origCall
@@ -385,13 +385,11 @@ func TestPluginScaffoldRuntimeIdleCrashTimeoutAndSecrets(t *testing.T) {
 	}
 
 	// Wait for idle shutdown.
-	time.Sleep(250 * time.Millisecond)
-	p.mu.Lock()
-	alive := p.aliveLocked()
-	p.mu.Unlock()
-	if alive {
-		t.Fatal("expected plugin process to shut down after idle timeout")
-	}
+	waitFor(t, "plugin idle shutdown", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return !p.aliveLocked()
+	})
 
 	// Write secret, verify secret value is scrubbed on error, then remove instance.
 	const secretVal = "secret-token-value-123456"
@@ -424,7 +422,7 @@ while IFS= read -r line; do
     *'"tools/call"'*)
       tok=$(cat "$AACP_PLUGIN_SECRETS_DIR/token")
       echo "oops $tok" >&2
-      sleep 5 ;;
+      exec sleep 5 ;;
   esac
 done
 `

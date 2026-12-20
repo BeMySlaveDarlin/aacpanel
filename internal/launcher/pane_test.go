@@ -61,7 +61,7 @@ func TestATmuxStartThatEndsIsRefusedWithWhatItShowed(t *testing.T) {
 	const said = "echo 'Unable to connect to Anthropic services'\necho\necho 'Failed to connect to platform.claude.com: ECONNREFUSED'\n"
 	for _, c := range []struct{ name, body string }{
 		{"at once", said + "exit 1\n"},
-		{"once it showed itself", said + "sleep 1\nexit 1\n"},
+		{"once it showed itself", said + "sleep 0.1\nexit 1\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			const wait = 10 * time.Second
@@ -109,16 +109,37 @@ func TestATmuxStartIsDoneOnceClaudeWritesItsSession(t *testing.T) {
 }
 
 // A claude that ends while its window gets its option back ended held: the
-// pane stays dead, and the start is refused all the same. tmux here takes a
-// second to give the option back, and claude ends within it.
+// pane stays dead, and the start is refused all the same. The wrapper signals
+// claude as soon as release starts and waits until tmux marks the pane dead
+// before letting set-option through.
 func TestAClaudeThatEndsWhileItsPaneIsLetGoIsRefused(t *testing.T) {
+	releaseMark := filepath.Join(t.TempDir(), "releasing")
 	tmux, _ := paneStand(t, 10*time.Second, "mkdir -p CONFIG/sessions\n"+
 		"start=$(cut -d' ' -f22 /proc/$$/stat)\n"+
 		"printf '{\"pid\":%s,\"procStart\":\"%s\",\"kind\":\"interactive\"}' $$ \"$start\" > CONFIG/sessions/$$.tmp\n"+
 		"mv CONFIG/sessions/$$.tmp CONFIG/sessions/$$.json\n"+
-		"echo 'the end'\nsleep 0.3\nexit 3\n")
+		"while [ ! -f "+releaseMark+" ]; do sleep 0.01; done\n"+
+		"echo 'the end'\nexit 3\n")
 	slow := filepath.Join(t.TempDir(), "tmux")
-	script := "#!/bin/sh\nif [ \"$1\" = set-option ] && [ \"$2\" = -wu ]; then sleep 1; fi\nexec " + tmux + " \"$@\"\n"
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = set-option ] && [ \"$2\" = -wu ]; then\n" +
+		"  : > " + releaseMark + "\n" +
+		"  target=\n" +
+		"  prev=\n" +
+		"  for a in \"$@\"; do\n" +
+		"    if [ \"$prev\" = -t ]; then target=$a; fi\n" +
+		"    prev=$a\n" +
+		"  done\n" +
+		"  i=0\n" +
+		"  while [ \"$i\" -lt 200 ]; do\n" +
+		"    case \"$(" + tmux + " list-panes -t \"$target\" -F '#{pane_dead}' 2>/dev/null)\" in\n" +
+		"      1*) break ;;\n" +
+		"    esac\n" +
+		"    sleep 0.01\n" +
+		"    i=$((i + 1))\n" +
+		"  done\n" +
+		"fi\n" +
+		"exec " + tmux + " \"$@\"\n"
 	if err := os.WriteFile(slow, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +155,7 @@ func TestAClaudeThatEndsWhileItsPaneIsLetGoIsRefused(t *testing.T) {
 // A claude still up when the wait is over has started, whether slow or at a
 // question of its setup: the launch is done, and the window has its option back.
 func TestATmuxStartStillUpAtTheEndOfTheWaitHasStarted(t *testing.T) {
-	tmux, _ := paneStand(t, time.Second, "sleep 30\n")
+	tmux, _ := paneStand(t, 150*time.Millisecond, "sleep 30\n")
 	name := paneName()
 	rep, _, err := launchPane(t, name)
 	if err != nil {

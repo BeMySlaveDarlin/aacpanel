@@ -20,7 +20,7 @@ const switchSID = "88888888-8888-4888-8888-888888888888"
 // live session of it under a name of its own.
 func switchServer(t *testing.T, projectTransport, liveTransport string) (*Server, *fakeExec, string) {
 	t.Helper()
-	srv, root := profilesServer(t)
+	srv, root := profilesServerBase(t, false)
 	dir := filepath.Join(root, "aacpanel")
 	snapshot := `{"at":1,"sessions":[{"session":"aacpanel-2","sessionId":"` + switchSID + `","cwd":"` + dir +
 		`","transport":"` + liveTransport + `"}]}`

@@ -5,24 +5,13 @@ import (
 	"strconv"
 	"testing"
 	"time"
-
-	"aacpanel/internal/testdb"
 )
 
 func TestAlertsAndProbesPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	s, err := New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err := s.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := sharedStore(t)
 	pool, err := s.Pool()
 	if err != nil {
 		t.Fatal(err)
@@ -294,19 +283,10 @@ func TestAlertsAndProbesPG(t *testing.T) {
 // The badge counts every open alert, including unseen alerts beyond the first
 // page. Fresher unseen alerts can fill the page while older ones still wait.
 func TestAlertCountsIgnorePagesPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	s, err := New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err := s.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := sharedStore(t)
 	pool, err := s.Pool()
 	if err != nil {
 		t.Fatal(err)

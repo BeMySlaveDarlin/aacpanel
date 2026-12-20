@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"aacpanel/internal/testdb"
 )
 
 func TestProfilesTreePG(t *testing.T) {
@@ -104,16 +102,7 @@ func TestLaunchParamsOfProjectOverrideProfilePG(t *testing.T) {
 
 func profileStore(t *testing.T) (*Store, string) {
 	t.Helper()
-	dsn := testdb.DSN(t)
-
-	s, err := New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s.Close)
-	if err := s.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	s := sharedStore(t)
 
 	root := filepath.Join(t.TempDir(), "Projects")
 	for _, dir := range []string{"aacpanel", "gatekeeper", "Labs"} {
@@ -129,10 +118,8 @@ func profileStore(t *testing.T) (*Store, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"project_handoffs", "project_tasks", "profile_journal", "profile_projects", "profile_groups", "profiles"} {
-		if _, err := pool.Exec(t.Context(), "DELETE FROM "+table); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := pool.Exec(t.Context(), "DELETE FROM project_handoffs; DELETE FROM project_tasks; DELETE FROM profile_journal; DELETE FROM profile_projects; DELETE FROM profile_groups; DELETE FROM profiles"); err != nil {
+		t.Fatal(err)
 	}
 	return s, root
 }

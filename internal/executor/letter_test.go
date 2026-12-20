@@ -163,11 +163,7 @@ func TestALetterPassesTheStreamBy(t *testing.T) {
 	if from != "uds:"+senderSocket || name != "aacpanel" || body != "run the tests" {
 		t.Fatalf("stream letter envelope = (%q, %q, %q)", from, name, body)
 	}
-	select {
-	case raw := <-got:
-		t.Errorf("native socket received unexpected write when holder speaks PeerLettersSince: %q", raw)
-	case <-time.After(100 * time.Millisecond):
-	}
+	assertNoLetter(t, socket, got, "native socket received unexpected write when holder speaks PeerLettersSince: %q")
 }
 
 // An older live stream holder started before PeerLettersSince receives session
@@ -358,11 +354,7 @@ func TestALetterThatCannotGoIsRefused(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Fatalf("the letter answered %v, meant a refusal saying %q", err, c.says)
 			}
-			select {
-			case line := <-got:
-				t.Errorf("a refused letter reached a socket: %q", line)
-			case <-time.After(100 * time.Millisecond):
-			}
+			assertNoLetter(t, socket, got, "a refused letter reached a socket: %q")
 			if typed, err := os.ReadFile(keys); err == nil {
 				t.Errorf("a refused letter was typed instead: %q", typed)
 			}

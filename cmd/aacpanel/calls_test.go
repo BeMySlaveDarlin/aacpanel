@@ -266,7 +266,8 @@ func TestACallReachesThePushQueueBeforeTheTick(t *testing.T) {
 	c.awaitWaiting()
 	c.call(laterID, "the stand is down")
 	taken(t, store, 3*time.Second, "the second call")
-	nothingTaken(t, store, 500*time.Millisecond, "for a call already carried: the phone buzzes each time the board is read")
+	c.awaitWaiting()
+	nothingTaken(t, store, 80*time.Millisecond, "for a call already carried: the phone buzzes each time the board is read")
 	if n := strings.Count(said.String(), "aacpanel is calling"); n != 1 {
 		t.Errorf("the first call was pushed %d times:\n%s", n, said)
 	}
@@ -279,6 +280,12 @@ func TestACallReachesThePushQueueBeforeTheTick(t *testing.T) {
 // nothing for a tap to open. Its call waits for it and goes out once it shows,
 // without waiting for another call to wake the panel.
 func TestACallWaitsForItsSessionToReachTheSnapshot(t *testing.T) {
+	prev := callRetry
+	callRetry = 50 * time.Millisecond
+	t.Cleanup(func() { callRetry = prev })
+	prevTTL := host.CacheTTL
+	host.CacheTTL = 10 * time.Millisecond
+	t.Cleanup(func() { host.CacheTTL = prevTTL })
 	path := filepath.Join(t.TempDir(), "state.json")
 	writeSnapshot(t, path, sessionRow("aacpanel", callerID, ""))
 	c := startCollector(t)
@@ -286,11 +293,11 @@ func TestACallWaitsForItsSessionToReachTheSnapshot(t *testing.T) {
 	c.awaitWaiting()
 
 	c.call(laterID, "the stand is down")
-	nothingTaken(t, store, time.Second, "for a session nobody sees: it has no name and a tap opens nothing")
+	nothingTaken(t, store, 150*time.Millisecond, "for a session nobody sees: it has no name and a tap opens nothing")
 
 	shown := time.Now()
 	writeSnapshot(t, path, sessionRow("aacpanel", callerID, ""), sessionRow("shop", laterID, ""))
-	if took := taken(t, store, 5*time.Second, "the call of a session that showed").Sub(shown); took > 4*time.Second {
+	if took := taken(t, store, 2*time.Second, "the call of a session that showed").Sub(shown); took > time.Second {
 		t.Errorf("the call went out %s after its session showed", took.Round(time.Millisecond))
 	}
 }

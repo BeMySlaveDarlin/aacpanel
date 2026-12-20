@@ -66,11 +66,7 @@ func TestSessionFileLandsOnDiskAndSendsPath(t *testing.T) {
 	if !strings.Contains(sent, "here is what is on the screen") {
 		t.Errorf("the caption of the file got lost: %q", sent)
 	}
-	select {
-	case line := <-letters:
-		t.Errorf("the file also went out as a letter: %q", line)
-	case <-time.After(200 * time.Millisecond):
-	}
+	assertNoLetter(t, socket, letters, "the file also went out as a letter: %q")
 	if !strings.Contains(detail, stored) {
 		t.Errorf("the executor did not name the path: %q", detail)
 	}
@@ -269,11 +265,7 @@ func TestSessionFilePackGoesInOneReply(t *testing.T) {
 			t.Errorf("the path %s is not on a line of its own — the composer will read two paths as one", path)
 		}
 	}
-	select {
-	case line := <-letters:
-		t.Errorf("the pack also went out as a letter: %q", line)
-	case <-time.After(200 * time.Millisecond):
-	}
+	assertNoLetter(t, socket, letters, "the pack also went out as a letter: %q")
 	for _, f := range files {
 		if !strings.Contains(detail, f.Name) {
 			t.Errorf("the reply %q does not name the file %s", detail, f.Name)
@@ -422,11 +414,7 @@ func TestSessionFileWaitsUntilComposerLetsGo(t *testing.T) {
 	if strings.Contains(detail, "nothing to confirm") {
 		t.Errorf("the send is unconfirmed though the konsole screen can be read: %q", detail)
 	}
-	select {
-	case line := <-letters:
-		t.Errorf("the file also went out as a letter: %q", line)
-	case <-time.After(200 * time.Millisecond):
-	}
+	assertNoLetter(t, socket, letters, "the file also went out as a letter: %q")
 }
 
 func TestSessionFileFailsWhenComposerKeepsIt(t *testing.T) {

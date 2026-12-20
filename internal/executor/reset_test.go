@@ -170,12 +170,21 @@ case "$1" in
         ;;
       *"Continue from"*)
         printf '● Started.\n\n────────────────────────────────────────\n❯ Continue from the saved handoff.\n────────────────────────────────────────\n' > ` + `'` + screenFile + `'` + `
+        touch ` + `'` + filepath.Join(tmuxDir, "intent") + `'` + `
         ;;
       "$(printf '\r')"|$(printf '\r'))
-        cp ` + `'` + idleFile + `'` + ` ` + `'` + screenFile + `'` + `
         if [ -f ` + `'` + filepath.Join(tmuxDir, "armed") + `'` + ` ]; then
+          cp ` + `'` + idleFile + `'` + ` ` + `'` + screenFile + `'` + `
           cp ` + `'` + newSessFile + `'` + ` ` + `'` + sessFile + `'` + `
           rm -f ` + `'` + filepath.Join(tmuxDir, "armed") + `'` + `
+        elif [ -f ` + `'` + filepath.Join(tmuxDir, "intent") + `'` + ` ]; then
+          {
+            printf '❯ Continue from the saved handoff.\n'
+            cat ` + `'` + idleFile + `'` + `
+          } > ` + `'` + screenFile + `'` + `
+          rm -f ` + `'` + filepath.Join(tmuxDir, "intent") + `'` + `
+        else
+          cp ` + `'` + idleFile + `'` + ` ` + `'` + screenFile + `'` + `
         fi
         ;;
     esac
@@ -227,6 +236,9 @@ exit 0
 	}
 	if !strings.Contains(detail, newSID) {
 		t.Errorf("detail = %q, want %s", detail, newSID)
+	}
+	if strings.Contains(detail, "WARNING:") {
+		t.Errorf("detail carried unexpected warning: %q", detail)
 	}
 	if ownership == nil || ownership.From != oldSID || ownership.Conversation != newSID || ownership.Name != "demo" {
 		t.Fatalf("ownership = %+v", ownership)

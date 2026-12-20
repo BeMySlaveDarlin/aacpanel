@@ -20,6 +20,7 @@ func patient(s *stand) *Client {
 // A batch at its ceiling with a copy for the feed beside every file still
 // fits in one request of the socket.
 func TestSocketCarriesBiggestPackWithCopies(t *testing.T) {
+	t.Parallel()
 	got := make(chan []File, 1)
 	stand := newStand(t, ExecutorFunc(func(_ context.Context, req Request) (string, error) {
 		got <- req.Files
@@ -64,6 +65,7 @@ func TestSocketCarriesBiggestPackWithCopies(t *testing.T) {
 }
 
 func TestSocketCarriesBiggestFile(t *testing.T) {
+	t.Parallel()
 	got := make(chan []File, 1)
 	stand := newStand(t, ExecutorFunc(func(_ context.Context, req Request) (string, error) {
 		got <- req.Files

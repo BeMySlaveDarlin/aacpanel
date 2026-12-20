@@ -40,7 +40,16 @@ var (
 	rolesExclusive bool
 	admin          string
 	swept          bool
+	onExit         []func()
 )
+
+// OnExit registers cleanup to run in Main after tests finish and before the
+// databases of the run are dropped.
+func OnExit(fn func()) {
+	mu.Lock()
+	defer mu.Unlock()
+	onExit = append(onExit, fn)
+}
 
 var unsafeName = regexp.MustCompile(`[^a-z0-9_]`)
 
@@ -144,6 +153,13 @@ func DSN(t *testing.T) string {
 // Main runs the tests of a package and takes the created databases away with it.
 func Main(m *testing.M) int {
 	code := m.Run()
+	mu.Lock()
+	fns := onExit
+	onExit = nil
+	mu.Unlock()
+	for i := len(fns) - 1; i >= 0; i-- {
+		fns[i]()
+	}
 	dropAll()
 	mu.Lock()
 	unlockRoles()

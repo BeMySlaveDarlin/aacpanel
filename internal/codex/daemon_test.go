@@ -43,11 +43,11 @@ func TestStopDaemonStopsAnIdleDaemon(t *testing.T) {
 	go func() {
 		for range 100 {
 			if _, err := os.Stat(said); err == nil {
-				time.Sleep(100 * time.Millisecond)
+				time.Sleep(20 * time.Millisecond)
 				s.Close()
 				return
 			}
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 	}()
 	if err := StopDaemon(context.Background(), program, s.Home); err != nil {
@@ -107,7 +107,7 @@ func TestStopDaemonLeavesADaemonWithThreads(t *testing.T) {
 func TestStopDaemonWaitsForTheProcess(t *testing.T) {
 	noProcesses(t)
 	was := stopWait
-	stopWait = 300 * time.Millisecond
+	stopWait = 60 * time.Millisecond
 	t.Cleanup(func() { stopWait = was })
 	home := t.TempDir()
 	program, said := stopProgram(t)

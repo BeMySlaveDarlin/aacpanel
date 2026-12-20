@@ -203,13 +203,24 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // signed by the observer.
 func TestAnObserverWakesItsSessionEveryTimeALineItWaitsForComes(t *testing.T) {
 	quick(t)
+	gates := t.TempDir()
+	g1 := filepath.Join(gates, "g1")
+	g2 := filepath.Join(gates, "g2")
 	units, owners := newUnits(), &fakeOwners{alive: true}
 	k := NewKeeper(filepath.Join(t.TempDir(), "observers"), units, owners)
 	keeping(t, k)
 	_, err := k.Start(context.Background(), lab, Spec{Name: "ci", Dir: t.TempDir(), Wake: Matching,
 		Pattern: `^hit`, Gather: 1, Text: "Read the run and fix what failed.",
-		Command: "echo hit one; sleep 0.4; echo noise; echo hit two; sleep 0.4; exit 3"})
+		Command: "echo hit one; while [ ! -f '" + g1 + "' ]; do sleep 0.01; done; echo noise; echo hit two; while [ ! -f '" + g2 + "' ]; do sleep 0.01; done; exit 3"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first wake", func() bool { return len(owners.got()) == 1 })
+	if err := os.WriteFile(g1, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "second wake", func() bool { return len(owners.got()) == 2 })
+	if err := os.WriteFile(g2, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "three wakes", func() bool { return len(owners.got()) == 3 })
@@ -258,16 +269,23 @@ func TestLinesThatComeTogetherAreOneWake(t *testing.T) {
 // session. A unit of an observer no record names is stopped.
 func TestAnExecutorStartedAgainReadsOnWhereTheLastStopped(t *testing.T) {
 	quick(t)
+	gates := t.TempDir()
+	g1 := filepath.Join(gates, "g1")
+	done := filepath.Join(gates, "done")
 	dir := filepath.Join(t.TempDir(), "observers")
 	units, first := newUnits(), &fakeOwners{alive: true}
 	k := NewKeeper(dir, units, first)
 	stop := keeping(t, k)
 	if _, err := k.Start(context.Background(), lab, Spec{Name: "deploy", Dir: t.TempDir(), Wake: EveryLine,
-		Gather: 1, Command: "echo first; sleep 0.8; echo second; sleep 0.2"}); err != nil {
+		Gather: 1, Command: "echo first; while [ ! -f '" + g1 + "' ]; do sleep 0.01; done; echo second; : > '" + done + "'; while [ ! -f '" + done + ".exit' ]; do sleep 0.01; done"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the first wake", func() bool { return len(first.got()) == 1 })
 	stop()
+	if err := os.WriteFile(g1, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "second line written while stopped", func() bool { _, err := os.Stat(done); return err == nil })
 	stray := Unit("00000000000000ff")
 	units.mu.Lock()
 	units.strays = append(units.strays, stray)
@@ -275,6 +293,10 @@ func TestAnExecutorStartedAgainReadsOnWhereTheLastStopped(t *testing.T) {
 
 	again := &fakeOwners{alive: true}
 	keeping(t, NewKeeper(dir, units, again))
+	waitFor(t, "the second line wake after restart", func() bool { return len(again.got()) == 1 })
+	if err := os.WriteFile(done+".exit", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, "the wakes after the start", func() bool { return len(again.got()) == 2 })
 	if w := first.got(); len(w) != 1 || quoted(w[0]) != "first" {
 		t.Errorf("the first executor woke the session with %q", w)

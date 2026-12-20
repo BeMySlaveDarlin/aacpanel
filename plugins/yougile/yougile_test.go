@@ -38,6 +38,41 @@ const (
 	testAPIKey    = "test-yg-api-key-12345"
 )
 
+var (
+	sharedBinOnce sync.Once
+	sharedBinDir  string
+	sharedBinPath string
+	sharedBinErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sharedBinDir != "" {
+		_ = os.RemoveAll(sharedBinDir)
+	}
+	os.Exit(code)
+}
+
+func sharedServerBin(t *testing.T) string {
+	t.Helper()
+	sharedBinOnce.Do(func() {
+		sharedBinDir, sharedBinErr = os.MkdirTemp("", "aacp-yougile-bin-")
+		if sharedBinErr != nil {
+			return
+		}
+		sharedBinPath = filepath.Join(sharedBinDir, "server")
+		cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", sharedBinPath, ".")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			sharedBinErr = fmt.Errorf("go build failed: %v\n%s", err, out)
+		}
+	})
+	if sharedBinErr != nil {
+		t.Fatal(sharedBinErr)
+	}
+	return sharedBinPath
+}
+
 func buildReproducible(t *testing.T, outPath string) {
 	t.Helper()
 	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", outPath, ".")
@@ -642,8 +677,7 @@ func TestYouGilePluginReproducibleBuild(t *testing.T) {
 }
 
 func TestYouGileManifestAndToolsReconcile(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 
 	m, err := plugin.LoadManifest(pluginDir)
@@ -794,8 +828,7 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 }
 
 func TestYouGileRequestBudgetAndCaching(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	m, err := plugin.LoadManifest(pluginDir)
 	if err != nil {
@@ -920,8 +953,7 @@ func TestYouGileRequestBudgetAndCaching(t *testing.T) {
 }
 
 func TestYouGile429StaleAndRetryAfter(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	m, err := plugin.LoadManifest(pluginDir)
 	if err != nil {
@@ -1030,8 +1062,7 @@ func TestYouGile429StaleAndRetryAfter(t *testing.T) {
 }
 
 func TestYouGileActionsInvalidateCache(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	fake := newFakeYGServer(t)
 	c, _ := startYouGile(t, pluginDir, fake.apiURL(), testAPIKey, map[string]any{"board": testBoardID}, "", nil)
@@ -1110,8 +1141,7 @@ func TestYouGileActionsInvalidateCache(t *testing.T) {
 }
 
 func TestYouGileChipColumnsAndOverdueTone(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	m, err := plugin.LoadManifest(pluginDir)
 	if err != nil {
@@ -1189,8 +1219,7 @@ func TestYouGileChipColumnsAndOverdueTone(t *testing.T) {
 }
 
 func TestYouGileTaskCardAndChat(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	m, err := plugin.LoadManifest(pluginDir)
 	if err != nil {
@@ -1280,8 +1309,7 @@ func TestYouGileTaskCardAndChat(t *testing.T) {
 }
 
 func TestYouGilePollEventsAssignedAndMoved(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	fake := newFakeYGServer(t)
 	c, _ := startYouGile(t, pluginDir, fake.apiURL(), testAPIKey, map[string]any{
@@ -1371,8 +1399,7 @@ func TestYouGilePollEventsAssignedAndMoved(t *testing.T) {
 }
 
 func TestYouGileOptionsTools(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	fake := newFakeYGServer(t)
 	ctx := context.Background()
@@ -1466,8 +1493,7 @@ func TestYouGileClientETag304(t *testing.T) {
 }
 
 func TestYouGileMissingSecret(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "server")
-	buildReproducible(t, bin)
+	bin := sharedServerBin(t)
 	pluginDir := copyPluginDir(t, bin)
 	fake := newFakeYGServer(t)
 	c, _ := startYouGile(t, pluginDir, fake.apiURL(), "", map[string]any{"board": testBoardID}, "", nil)

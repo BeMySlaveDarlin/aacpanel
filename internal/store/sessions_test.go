@@ -8,23 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"aacpanel/internal/testdb"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestSessionsHistoryPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	s, err := New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err := s.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := sharedStore(t)
 	pool, err := s.Pool()
 	if err != nil {
 		t.Fatal(err)
@@ -49,15 +40,13 @@ func TestSessionsHistoryPG(t *testing.T) {
 	gapTo := gapFrom.Add(time.Hour)
 	notesLast := base.Add(42 * time.Hour)
 
-	insert := func(table string, at time.Time, name string, avg, peak float64, tokens int64, messages, samples int) {
-		t.Helper()
-		if _, err := pool.Exec(ctx, `
+	batch := &pgx.Batch{}
+	queueInsert := func(table string, at time.Time, name string, avg, peak float64, tokens int64, messages, samples int) {
+		batch.Queue(`
 			INSERT INTO `+table+` (bucket, host_id, name, tokens_max, pct_avg, pct_max, messages_max, samples)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			ON CONFLICT DO NOTHING`,
-			at, hostID, name, tokens, avg, peak, messages, samples); err != nil {
-			t.Fatal(err)
-		}
+			at, hostID, name, tokens, avg, peak, messages, samples)
 	}
 
 	for i := range 48 * 60 {
@@ -69,9 +58,9 @@ func TestSessionsHistoryPG(t *testing.T) {
 		if at.Equal(peakAt) {
 			pct, tokens, messages = 95.0, 190_000, 320
 		}
-		insert("sessions_1m", at, "aacpanel", pct, pct, tokens, messages, 6)
+		queueInsert("sessions_1m", at, "aacpanel", pct, pct, tokens, messages, 6)
 		if !at.After(notesLast) {
-			insert("sessions_1m", at, "notes", 40.0, 40.0, 80_000, 120, 6)
+			queueInsert("sessions_1m", at, "notes", 40.0, 40.0, 80_000, 120, 6)
 		}
 	}
 
@@ -84,10 +73,21 @@ func TestSessionsHistoryPG(t *testing.T) {
 		if !at.After(peakAt) && peakAt.Before(at.Add(time.Hour)) {
 			avg, peak, tokens, messages = 13.4, 95.0, 190_000, 320
 		}
-		insert("sessions_1h", at, "aacpanel", avg, peak, tokens, messages, 360)
+		queueInsert("sessions_1h", at, "aacpanel", avg, peak, tokens, messages, 360)
 		if !at.After(notesLast) {
-			insert("sessions_1h", at, "notes", 40.0, 40.0, 80_000, 120, 360)
+			queueInsert("sessions_1h", at, "notes", 40.0, 40.0, 80_000, 120, 360)
 		}
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	week := func(req SessionsReq) *SessionsHistory {
@@ -238,19 +238,10 @@ func TestSessionsHistoryPG(t *testing.T) {
 }
 
 func TestSessionsHistoryPagingPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	s, err := New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err := s.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := sharedStore(t)
 	pool, err := s.Pool()
 	if err != nil {
 		t.Fatal(err)
@@ -335,19 +326,10 @@ func TestSessionsHistoryPagingPG(t *testing.T) {
 }
 
 func TestSessionResumeLookupPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	s, err := New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err := s.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := sharedStore(t)
 	pool, err := s.Pool()
 	if err != nil {
 		t.Fatal(err)
