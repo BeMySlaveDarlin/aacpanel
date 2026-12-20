@@ -167,7 +167,7 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 
 	want := []prefsRow{
 		{Title: "A session calls you", Sub: "it was asked to — always comes", Role: "switch", On: "true", Disabled: true, Lock: "always"},
-		{Title: "Check turn endings with haiku", Sub: "questions use AskUserQuestion; manual work uses request", Role: "switch", On: "true"},
+		{Title: "Check turn endings with Sonnet", Sub: "questions use AskUserQuestion; manual work uses request", Role: "switch", On: "true"},
 		{Title: "A question", Role: "switch", On: "true"},
 		{Title: "Waits for a permission", Role: "switch", On: "true"},
 		{Title: "A brief is ready", Role: "switch", On: "true"},

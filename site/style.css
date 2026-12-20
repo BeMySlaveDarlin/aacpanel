@@ -11,6 +11,7 @@
     --amber: #e3c97a;
     --word-claude: #c99a86;
     --word-codex: #7a9dff;
+    --word-gemini: #d67bff;
     --glass: linear-gradient(160deg, rgba(var(--tint), .11), rgba(var(--tint), .05) 62%);
     --edge: rgba(var(--tint), .14);
     --gloss: inset 0 1px 0 rgba(var(--tint), .16);
@@ -49,10 +50,11 @@ main { overflow-x: clip; }
 figure { margin: 0; }
 code { font-family: var(--mono); font-size: .88em; }
 
-/* The two words that say who runs a session, in the colours the panel gives them. */
-.w-claude, .w-codex { font-weight: 600; }
+/* The three words that say who runs a session, in the colours the panel gives them. */
+.w-claude, .w-codex, .w-gemini { font-weight: 600; }
 .w-claude { color: var(--word-claude); }
 .w-codex { color: var(--word-codex); }
+.w-gemini { color: var(--word-gemini); }
 
 .measure { max-width: 1160px; margin: 0 auto; padding-inline: var(--gut); text-align: center; }
 

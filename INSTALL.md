@@ -462,6 +462,7 @@ taken over only with `--adopt` next to `--yes`.
 | `--home-session NAME` | Name of the home session? |
 | `--projects-root DIR` | Where do your projects live? Again for more |
 | `--state-dir DIR` | Where does the panel keep its state? |
+| `--move-config yes\|later` | Over an install made before `~/.aacpanel`: move its configuration there after the run, or not now |
 | `--terminal TEMPLATE`, `--no-windows` | How should the panel open a window to a session? |
 | `--window-on-start yes\|no` | Open a window when a session starts? |
 | `--display DISPLAY` | Which display do the windows open on? |
@@ -473,11 +474,18 @@ taken over only with `--adopt` next to `--yes`.
 | `--account DIR` | Which claude accounts does the panel serve? Again for more |
 | `--transport stream\|tmux` | How are sessions kept? |
 | `--claude-login [DIR=]now\|later` | Sign in to an account now? |
-| `--kit PARTS`, `--kit +PART,-PART` | the kit: a list is the whole of it, `+`/`-` change the suggested one. The parts: `relay`, `limits`, `tools`, `copies`, `nudge`, `restart`, `stamp`, `background`, `gc`, `tailscale`, `lan`, `domain`, `testdb` |
+| `--kit PARTS`, `--kit +PART,-PART` | the kit: a list is the whole of it, `+`/`-` change the suggested one. The parts: `relay`, `limits`, `tools`, `copies`, `nudge`, `restart`, `stamp`, `background`, `heavy`, `gc`, `tailscale`, `lan`, `domain`, `testdb` |
 | `--ts-authkey-file FILE` | the one-time Tailscale key, read from a file: a key never goes on a command line |
 | `--ts-hostname NAME` | Node name in the tailnet? |
 | `--lan-addr ADDRESS` | Which address should the panel listen on in the home network? |
-| `--lan-cert FILE`, `--lan-plain` | the certificate of that address, its `.key` beside it; or plain http |
+| `--lan-cert FILE\|lego`, `--lan-plain` | lego issues and renews the certificate, or use a certificate file with its `.key` beside it; or plain http |
+| `--tls-domain DOMAIN` | DNS name of the home-network certificate |
+| `--tls-email EMAIL` | ACME account email, also used by renewal |
+| `--tls-state DIR` | lego account and certificates directory |
+| `--tls-provider exec\|hetzner` | DNS-01 provider hook |
+| `--tls-hook FILE` | Executable hook for the lego exec provider |
+| `--tls-zone DOMAIN` | Hetzner Cloud DNS zone name |
+| `--tls-token-file FILE` | `0600` file holding the Hetzner API token |
 | `--domain DOMAIN` | Domain of the panel? |
 | `--bind ADDRESS` | Where does your reverse proxy reach the panel? |
 | `--passkey-home DOMAIN` | agreement to move the passkeys there, which voids every enrolled one |
@@ -572,9 +580,9 @@ tools codex approves (S12b, S12c). `/mcp` in agy shows the server as agy reads
 it, and `/permissions` the rules. The hooks of the kit agy runs as well — the
 task context, the prompt stamp, the background reminder and the heavy gate —
 go into the group `aacpanel` of `config/hooks.json`, and `/hooks` in agy lists
-them. The panel does not start agy sessions;
-`agy --gemini_dir=~/.aacpanel/contours/<contour>/agy/accounts/<name>` starts
-one on the home of an account.
+them. The panel starts and resumes `agy` sessions on ACP (`aacpanel-exec -hold-agy`)
+or in tmux; to start one by hand on the home of an account, run
+`agy --gemini_dir=~/.aacpanel/contours/<contour>/agy/accounts/<name>`.
 
 **`./install.sh check [--session]`** walks the chain the panel works through, a
 line a link: `/healthz` on the panel's address and on the local listener, the
