@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestMain gives the run a runtime directory and a home of its own. The
@@ -44,6 +45,14 @@ func TestMain(m *testing.M) {
 		os.Setenv(name, filepath.Join(home, sub))
 	}
 	os.Unsetenv("CLAUDE_CONFIG_DIR")
+	// The fake tmux, codex and agy processes in this package answer immediately
+	// or never, so polling every 10ms and watching codex for 80ms keeps the
+	// same state transitions and checks without sitting out production waits.
+	// startWait and agyStartWait stay whole because several tests assert that
+	// a fast path finishes well before half of them.
+	startPoll = 10 * time.Millisecond
+	codexGrace = 80 * time.Millisecond
+	agyTmuxPoll = 10 * time.Millisecond
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

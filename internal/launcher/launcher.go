@@ -85,8 +85,10 @@ const (
 	terminalAutoEnv = "AACP_TERMINAL_AUTO"
 	claudeEnv       = "AACP_CLAUDE"
 	startWait       = 15 * time.Second
-	startPoll       = 200 * time.Millisecond
 )
+
+// startPoll is a variable so package tests can poll fakes quickly.
+var startPoll = 200 * time.Millisecond
 
 // Run starts the session and reports what happened.
 func Run(ctx context.Context, spec Spec) (Report, error) {

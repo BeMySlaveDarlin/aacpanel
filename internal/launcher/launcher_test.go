@@ -499,7 +499,7 @@ func fakeTmux(t *testing.T, proc, name string, agent, parent int, setOption stri
 	// The claude of a fake pane writes no file of its session: it passes for
 	// one slow to start, and the wait for it is cut short.
 	was := paneWait
-	paneWait = 300 * time.Millisecond
+	paneWait = 20 * time.Millisecond
 	t.Cleanup(func() { paneWait = was })
 	dir := t.TempDir()
 	log := filepath.Join(dir, "arguments")
@@ -1163,7 +1163,7 @@ func TestTerminalAutoOffLeavesSessionWithoutWindow(t *testing.T) {
 	if _, err := os.ReadFile(tmuxLog); err != nil {
 		t.Fatalf("the session did not come up: %v", err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	waitWindows(t)
 	if _, err := os.ReadFile(windowLog); err == nil {
 		t.Error("the window was opened even though autostart is off")
 	}
