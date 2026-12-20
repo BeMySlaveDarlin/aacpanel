@@ -11,20 +11,9 @@ import (
 
 func openStore(t *testing.T) (*Store, context.Context) {
 	t.Helper()
-	dsn := testdb.DSN(t)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
-
-	s, err := New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s.Close)
-	if err := s.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return s, ctx
+	return sharedStore(t), ctx
 }
 
 func note(id, text string) ReviewNote {

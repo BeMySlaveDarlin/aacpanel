@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"aacpanel/internal/testdb"
 )
 
@@ -42,13 +44,12 @@ func TestRollupRestPG(t *testing.T) {
 
 	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
 
+	batch := &pgx.Batch{}
 	for i := range 300 {
 		at := base.Add(time.Duration(i) * 10 * time.Second)
 		used := int64(100<<30) + int64(i)*(1<<20)
-		if _, err := pool.Exec(ctx, `INSERT INTO metrics_disk_raw (ts, host_id, mount, used, total)
-			VALUES ($1, $2, '/', $3, $4) ON CONFLICT DO NOTHING`, at, hostID, used, int64(500<<30)); err != nil {
-			t.Fatal(err)
-		}
+		batch.Queue(`INSERT INTO metrics_disk_raw (ts, host_id, mount, used, total)
+			VALUES ($1, $2, '/', $3, $4) ON CONFLICT DO NOTHING`, at, hostID, used, int64(500<<30))
 
 		pct := 20.0
 		if i == 150 {
@@ -58,11 +59,20 @@ func TestRollupRestPG(t *testing.T) {
 		if i >= 150 {
 			sessionID = "bbbbbbbb-0000-0000-0000-000000000002"
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO sessions_raw (ts, host_id, name, pct, tokens, messages, model, session_id, cwd)
+		batch.Queue(`INSERT INTO sessions_raw (ts, host_id, name, pct, tokens, messages, model, session_id, cwd)
 			VALUES ($1, $2, 'keeper', $3, 1000, 10, 'opus', $4, '/srv/proj/keeper') ON CONFLICT DO NOTHING`,
-			at, hostID, pct, sessionID); err != nil {
-			t.Fatal(err)
-		}
+			at, hostID, pct, sessionID)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	for range 3 {
