@@ -145,7 +145,7 @@ func TestTheProjectSettingsPageKeepsADraft(t *testing.T) {
 		QuickSummary           string         `json:"quickSummary"`
 		QuickSet, QuickUnset   map[string]any
 	}
-	runFixtureServing(t, "projectsettings.html", phoneScreen, phonePointer, schemaAnswer(map[string]any{}), &got)
+	runFixture(t, "projectsettings.html", &got)
 	checkRestartSettings(t, got.Restart)
 
 	wantRows := "Model|Effort|Permissions|Where it lives|Panel tools|Remote Control|Process & env|" +

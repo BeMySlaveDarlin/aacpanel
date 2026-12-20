@@ -5,6 +5,7 @@ import "testing"
 // One conversation exercises the form lifecycle on both shells without a
 // browser per case. The checks read controls and messages, never dimensions.
 func TestMoveFormsOnPhoneAndDesktop(t *testing.T) {
+	parallel(t)
 	for _, screen := range []struct {
 		name string
 		run  func(*testing.T, string, any)

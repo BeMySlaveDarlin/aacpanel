@@ -33,6 +33,7 @@ func TestEveryKindOfWorkHasABadgeOnTheTimeline(t *testing.T) {
 }
 
 func TestTimelineWaitsForTheCurrentRun(t *testing.T) {
+	parallel(t)
 	for _, screen := range []string{"phone", "desktop"} {
 		t.Run(screen, func(t *testing.T) {
 			type run struct {

@@ -861,6 +861,7 @@ func TestTerminalsOutsideTheMapStandOnThePersonalContour(t *testing.T) {
 // Both shells reuse their existing fixture page for the panel, foreign and
 // Claude rows, including the action gate and the destination of a press.
 func TestTerminalsIncludeForeignServersAndOpenClaudeAsASession(t *testing.T) {
+	parallel(t)
 	for _, wide := range []bool{false, true} {
 		t.Run(fmt.Sprintf("wide=%v", wide), func(t *testing.T) {
 			var got struct {

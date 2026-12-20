@@ -77,6 +77,7 @@ type placesShot struct {
 }
 
 func TestACallOrFileCanBeAskedAboutFromItsPlace(t *testing.T) {
+	parallel(t)
 	for _, wide := range []bool{false, true} {
 		name := "phone"
 		if wide {

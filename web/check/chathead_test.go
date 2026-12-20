@@ -7,6 +7,7 @@ import (
 )
 
 func TestLimitStoppedSessionsShowTheirResetAndWaitAfterIt(t *testing.T) {
+	parallel(t)
 	for _, screen := range []struct {
 		name string
 		run  func(*testing.T, string, any)
@@ -121,6 +122,7 @@ type headRenameSeen struct {
 }
 
 func TestTheConversationHeaderRenamesInPlace(t *testing.T) {
+	parallel(t)
 	for _, screen := range []string{"phone", "desk"} {
 		t.Run(screen, func(t *testing.T) {
 			var seen headRenameSeen
@@ -228,6 +230,7 @@ type worktreeHeadShot struct {
 }
 
 func TestConversationHeaderShowsWorktreeAndBranchAndFeedMarks(t *testing.T) {
+	parallel(t)
 	for _, screen := range []struct {
 		name string
 		run  func(*testing.T, string, any)

@@ -71,7 +71,7 @@ func TestTheProjectsButtonOpensTheColumns(t *testing.T) {
 			Project, Collector, Unknown struct{ Talk, Tab, Kept string }
 		} `json:"reveal"`
 	}
-	runFixtureServing(t, "deskprojects.html", deskScreen, deskPointer, schemaAnswer(map[string]any{}), &got)
+	runWideFixture(t, "deskprojects.html", &got)
 
 	if strings.Join(got.Opened, "|") != "Acme|" || got.Panel || !got.Active {
 		t.Errorf("the Projects button opened %v, a panel at the right %v, the button lit %v — expected the columns on Acme, the contour the sessions column shows, and no panel",

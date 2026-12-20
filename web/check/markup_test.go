@@ -9,17 +9,26 @@ import (
 
 func TestNoBacktickInsideMarkup(t *testing.T) {
 	for path, body := range srcFiles(t) {
+		inComment := false
 		for n, line := range strings.Split(body, "\n") {
 			cut := strings.Index(line, "<!--")
-			if cut < 0 {
-				cut = 0
-			}
-			if !strings.Contains(line, "<!--") && !inMarkupComment(body, n) {
+			if cut >= 0 {
+				if strings.Contains(line[cut:], "`") {
+					t.Errorf("%s:%d: a backtick inside an html comment closes the template — %s",
+						path, n+1, strings.TrimSpace(line))
+				}
+				inComment = !strings.Contains(line, "-->")
 				continue
 			}
-			if strings.Contains(line[cut:], "`") {
+			if !inComment {
+				continue
+			}
+			if strings.Contains(line, "`") {
 				t.Errorf("%s:%d: a backtick inside an html comment closes the template — %s",
 					path, n+1, strings.TrimSpace(line))
+			}
+			if strings.Contains(line, "-->") {
+				inComment = false
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package check
 import "testing"
 
 func TestQueuedAttachmentsStayVisibleUntilDelivery(t *testing.T) {
+	parallel(t)
 	for _, screen := range []struct{ name, size, pointer string }{
 		{"phone", phoneScreen, phonePointer}, {"desk", deskScreen, deskPointer},
 	} {
@@ -40,6 +41,7 @@ func TestQueuedAttachmentsStayVisibleUntilDelivery(t *testing.T) {
 // A row remains cancellable across the local/feed handoff and a reload, and
 // the owner's queue settles its state without another transcript record.
 func TestAQueuedMessageKeepsItsControlsUntilTheOwnerTakesIt(t *testing.T) {
+	parallel(t)
 	for _, screen := range []struct{ name, size, pointer string }{
 		{"phone", phoneScreen, phonePointer}, {"desk", deskScreen, deskPointer},
 	} {

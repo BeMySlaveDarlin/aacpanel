@@ -57,6 +57,7 @@ func TestSentFilesAreACardInTheFeed(t *testing.T) {
 // briefs it wrote, and a file is neither — it was handed over at a point in the
 // conversation, and that point is where it stays.
 func TestSentFilesAreReadInTheRun(t *testing.T) {
+	parallel(t)
 	const rowsFile = "src/screens/chat/rows.js"
 	rows := screenSrc(t, rowsFile)
 	if !strings.Contains(rows, `item.role === "sent"`) {

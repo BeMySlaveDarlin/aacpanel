@@ -22,6 +22,7 @@ type sheetShot struct {
 }
 
 func TestBriefDecisionsLiveInTheMoveSlotAndTheDocumentSheet(t *testing.T) {
+	parallel(t)
 	for _, screen := range []struct {
 		name string
 		run  func(*testing.T, string, any)

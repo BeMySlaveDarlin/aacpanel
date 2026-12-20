@@ -31,7 +31,7 @@ func TestTheDesktopSettingsAreThreeColumns(t *testing.T) {
 			InTree bool `json:"inTree"`
 		} `json:"close"`
 	}
-	runFixtureServing(t, "deskcolumns.html", deskScreen, deskPointer, schemaAnswer(map[string]any{}), &got)
+	runWideFixture(t, "deskcolumns.html", &got)
 
 	if strings.Join(got.Tree, "|") != "personal2|home2|side0" {
 		t.Errorf("the tree reads %v", got.Tree)

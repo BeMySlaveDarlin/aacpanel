@@ -7,6 +7,7 @@ import (
 )
 
 func TestSessionMessageSheetOnPhoneAndDesktop(t *testing.T) {
+	parallel(t)
 	for _, wide := range []bool{false, true} {
 		name := "phone"
 		if wide {
@@ -58,6 +59,7 @@ func TestSessionMessageSheetOnPhoneAndDesktop(t *testing.T) {
 }
 
 func TestCodexRoleAndMessageSheetsOnPhoneAndDesktop(t *testing.T) {
+	parallel(t)
 	for _, wide := range []bool{false, true} {
 		name := "phone"
 		if wide {

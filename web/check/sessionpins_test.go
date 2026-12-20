@@ -121,6 +121,7 @@ type pinWaits struct {
 }
 
 func TestPinPressMovesBothListsBeforeTheSnapshot(t *testing.T) {
+	parallel(t)
 	for _, screen := range []string{"phone", "desk"} {
 		t.Run(screen, func(t *testing.T) {
 			var p pinWaits

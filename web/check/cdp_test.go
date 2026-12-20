@@ -1020,6 +1020,7 @@ func TestMain(m *testing.M) {
 // answer: the error is what a person would have met on the screen. One that
 // throws and never answers fails at once, not a minute later.
 func TestAPageThatThrowsIsAFailure(t *testing.T) {
+	parallel(t)
 	chrome := chromeBinary()
 	if chrome == "" {
 		t.Skip("no Chrome on this machine")
@@ -1055,6 +1056,7 @@ setTimeout(() => { throw new Error("the card lost its rows"); }, 150);`,
 // JavaScript exception. Its timeout keeps the browser's explanation, as does
 // a timeout already waiting on a promise that never settles.
 func TestATimedOutPageKeepsItsDiagnostics(t *testing.T) {
+	parallel(t)
 	chrome := chromeBinary()
 	if chrome == "" {
 		t.Skip("no Chrome on this machine")

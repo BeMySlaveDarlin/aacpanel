@@ -6,34 +6,50 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+)
+
+var (
+	srcFilesOnce sync.Once
+	srcFilesData map[string]string
+	srcFilesErr  error
+	cssSrcOnce   sync.Once
+	cssSrcData   string
+	cssSrcErr    error
 )
 
 func srcFiles(t *testing.T) map[string]string {
 	t.Helper()
-
-	files := map[string]string{}
-	err := filepath.WalkDir(webPath("src"), func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || filepath.Ext(path) != ".js" {
+	srcFilesOnce.Do(func() {
+		files := map[string]string{}
+		err := filepath.WalkDir(webPath("src"), func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || filepath.Ext(path) != ".js" {
+				return nil
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			files[webRel(path)] = string(raw)
 			return nil
-		}
-		raw, err := os.ReadFile(path)
+		})
 		if err != nil {
-			return err
+			srcFilesErr = err
+			return
 		}
-		files[webRel(path)] = string(raw)
-		return nil
+		srcFilesData = files
 	})
-	if err != nil {
-		t.Fatalf("reading frontend sources: %v", err)
+	if srcFilesErr != nil {
+		t.Fatalf("reading frontend sources: %v", srcFilesErr)
 	}
-	if len(files) == 0 {
+	if len(srcFilesData) == 0 {
 		t.Fatal("no frontend sources found — the test is useless, check the path")
 	}
-	return files
+	return srcFilesData
 }
 
 func sortedKeys(files map[string]string) []string {
@@ -67,31 +83,38 @@ func screenSrc(t *testing.T, hint string) string {
 
 func cssSrc(t *testing.T) string {
 	t.Helper()
-	var all strings.Builder
-	err := filepath.WalkDir(webPath("src"), func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || filepath.Ext(path) != ".css" {
+	cssSrcOnce.Do(func() {
+		var all strings.Builder
+		err := filepath.WalkDir(webPath("src"), func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || filepath.Ext(path) != ".css" {
+				return nil
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			all.WriteString("\n/* ")
+			all.WriteString(webRel(path))
+			all.WriteString(" */\n")
+			all.Write(raw)
 			return nil
-		}
-		raw, err := os.ReadFile(path)
+		})
 		if err != nil {
-			return err
+			cssSrcErr = err
+			return
 		}
-		all.WriteString("\n/* ")
-		all.WriteString(webRel(path))
-		all.WriteString(" */\n")
-		all.Write(raw)
-		return nil
+		cssSrcData = all.String()
 	})
-	if err != nil {
-		t.Fatalf("reading frontend styles: %v", err)
+	if cssSrcErr != nil {
+		t.Fatalf("reading frontend styles: %v", cssSrcErr)
 	}
-	if all.Len() == 0 {
+	if len(cssSrcData) == 0 {
 		t.Fatal("no frontend styles found — the test is useless, check the path")
 	}
-	return all.String()
+	return cssSrcData
 }
 
 func hasPrefix(value string, prefixes []string) bool {
