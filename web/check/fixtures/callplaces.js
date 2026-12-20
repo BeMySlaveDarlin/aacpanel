@@ -78,9 +78,10 @@ export async function callPlaces(root) {
         await until(() => !menu(), "the menu to close");
     };
     const openMenu = async (el, timer = false) => {
-        // The feed follows a resized composer; moving the source row closes
-        // its menu, so only a menu opened from the feed waits for that motion.
-        if (el.closest(".chatfeed")) await quiet();
+        // Moving the source row closes its menu: the feed follows a resized
+        // composer and a sheet slides in under the finger, so every menu
+        // waits for the page to stand before the row is pressed.
+        await quiet();
         if (innerWidth >= 1100) {
             el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
         } else {

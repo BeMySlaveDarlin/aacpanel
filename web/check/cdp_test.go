@@ -1543,7 +1543,10 @@ window.done = {
 	if err := json.Unmarshal(raw, &second); err != nil {
 		t.Fatalf("parse read result: %v (%s)", err, raw)
 	}
-	if second.Seen != nil || second.Cookie != "" {
+	// A cookie belongs to the host and not to the port, so the probes that
+	// run beside this one on 127.0.0.1 show theirs here: only this probe's
+	// own cookie tells whether the origin was cleared.
+	if second.Seen != nil || strings.Contains(second.Cookie, "aacp_probe=") {
 		var seen string
 		if second.Seen != nil {
 			seen = *second.Seen
@@ -1698,7 +1701,9 @@ window.done = {
 	if first.Origin != second.Origin {
 		t.Fatalf("warm tab was not reused across sequential runs: first=%q second=%q", first.Origin, second.Origin)
 	}
-	if second.Local != nil || second.Session != nil || second.Cookie != "" || second.HistoryLen != 1 {
+	// The cookie of another probe on 127.0.0.1 may show here: a cookie
+	// belongs to the host, not the port. Only this probe's own one counts.
+	if second.Local != nil || second.Session != nil || strings.Contains(second.Cookie, "aacp_warm=") || second.HistoryLen != 1 {
 		var local, session string
 		if second.Local != nil {
 			local = *second.Local
