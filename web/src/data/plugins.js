@@ -365,6 +365,24 @@ function invalidateInstanceViews(instanceId) {
     }
 }
 
+// Mark cached views stale instead of deleting them so navigating back shows
+// previous rows immediately while revalidating in the background.
+function markInstanceViewsStale(instanceId) {
+    if (!instanceId) return;
+    const prefix = `${instanceId}\0`;
+    for (const [key, entry] of viewCache.entries()) {
+        if (key.startsWith(prefix) && entry) {
+            entry.storedAt = 0;
+        }
+    }
+    for (const key of viewInFlight.keys()) {
+        if (key.startsWith(prefix)) {
+            viewGen.set(key, (viewGen.get(key) || 0) + 1);
+            viewInFlight.delete(key);
+        }
+    }
+}
+
 export function clearPluginViewCache() {
     viewCache.clear();
     viewInFlight.clear();
@@ -1330,6 +1348,7 @@ export async function pluginAction(run, instance, tool, args = {}, opts = {}) {
     if (result && result.isError) {
         return { ok: false, error: contentText(result.content) || "Plugin tool returned an error.", data: res.data };
     }
+    markInstanceViewsStale(instanceId);
     return {
         ok: true,
         data: res.data,

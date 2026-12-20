@@ -137,6 +137,7 @@ let forceViewErrorOnce = null;
 let viewDelayMs = 0;
 let cacheReqs = null;
 let runsPrefetchFinished = false;
+let pr418UpdatedAfterAction = false;
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
     status,
@@ -207,6 +208,17 @@ window.fetch = counted(async (url, init = {}) => {
             }
             const args = method === "POST" && reqBody && reqBody.args ? reqBody.args : {};
             const view = mockViewResponse(instId, viewId, args);
+            if (pr418UpdatedAfterAction && instId === "inst-github-4" && viewId === "prs" && view && view.data && Array.isArray(view.data.items)) {
+                for (const item of view.data.items) {
+                    if (item && item.id === "acme/shop#418") {
+                        item.subtitle = "acme/shop #418 · Approved after review";
+                        item.badges = [
+                            { label: "Failed · 3/5", tone: "bad", icon: "ci" },
+                            { label: "Approved", tone: "ok" },
+                        ];
+                    }
+                }
+            }
             if (cacheReqs && instId === "inst-github-4" && viewId === "runs") {
                 runsPrefetchFinished = true;
             }
@@ -560,7 +572,63 @@ async function runBehavioral() {
     const detailPreviewSawLoading = text(document.querySelector('[data-plugin-route="plugin"]')).includes("Loading");
     await until(() => document.querySelector('[data-subtab="diff"]'), "full PR detail loaded");
     const detailFullLoaded = Boolean(document.querySelector('[data-subtab="diff"]'));
+
+    // Successful action marks cached instance views stale (not deleted): going back
+    // renders cached rows immediately with a refresh bar and runs one background fetch.
+    viewDelayMs = 250;
+    const prReqsBeforeAction = cacheReqs.filter((r) => r.path.endsWith("/views/prs")).length;
+    document.querySelector('[data-card-action="review_pr"][data-event="APPROVE"]').click();
+    await until(() => document.querySelector('[data-verdict-bar] [data-tool="review_pr"]'), "step 11 approve confirm");
+    pr418UpdatedAfterAction = true;
+    document.querySelector('[data-verdict-bar] [data-tool="review_pr"]').querySelectorAll("button")[1].click();
+    await until(() => actionPosts.length === 6 && document.querySelector('[data-verdict-bar] [data-tool="review_pr"][role="status"]'), "step 11 approve done");
+
+    const backRoot = document.querySelector('[data-plugin-route="plugin"]');
+    let actionBackSawLoading = false;
+    let actionBackSawRefreshing = false;
+    const checkActionBack = () => {
+        if (text(backRoot).includes("Loading")) actionBackSawLoading = true;
+        if (backRoot.querySelector('[data-plugin-refreshing="true"]')) actionBackSawRefreshing = true;
+    };
+    const backMo = new MutationObserver(checkActionBack);
+    backMo.observe(backRoot, { childList: true, subtree: true, characterData: true });
+    let actionBackMs = 0;
+    let actionBackImmediateRow = "";
+    let actionBackUpdatedRow = "";
+    try {
+        const tBack = performance.now();
+        document.querySelector('[data-plugin-back="true"]').click();
+        checkActionBack();
+        const endRow = performance.now() + 5000;
+        while (!document.querySelector('[data-item-id="acme/shop#418"]') && performance.now() < endRow) {
+            checkActionBack();
+            await new Promise((r) => requestAnimationFrame(r));
+        }
+        if (!document.querySelector('[data-item-id="acme/shop#418"]')) {
+            throw new Error("timed out waiting for cached PR row after action");
+        }
+        checkActionBack();
+        actionBackMs = performance.now() - tBack;
+        actionBackImmediateRow = text(document.querySelector('[data-item-id="acme/shop#418"]'));
+
+        const endUpd = performance.now() + 5000;
+        while (!text(document.querySelector('[data-item-id="acme/shop#418"]')).includes("Approved after review") && performance.now() < endUpd) {
+            checkActionBack();
+            await new Promise((r) => requestAnimationFrame(r));
+        }
+        if (!text(document.querySelector('[data-item-id="acme/shop#418"]')).includes("Approved after review")) {
+            throw new Error("timed out waiting for updated PR row after action");
+        }
+        checkActionBack();
+        actionBackUpdatedRow = text(document.querySelector('[data-item-id="acme/shop#418"]'));
+        await until(() => !document.querySelector('[data-plugin-refreshing="true"]'), "refresh bar cleared after action");
+        await quiet();
+    } finally {
+        backMo.disconnect();
+    }
+    const actionBackPrReqs = cacheReqs.filter((r) => r.path.endsWith("/views/prs")).length - prReqsBeforeAction;
     viewDelayMs = 0;
+    pr418UpdatedAfterAction = false;
 
     out.cache = {
         runsPrefetchedBeforeClick,
@@ -581,6 +649,12 @@ async function runBehavioral() {
         detailPreviewRefreshing,
         detailPreviewSawLoading,
         detailFullLoaded,
+        actionBackMs,
+        actionBackSawLoading,
+        actionBackSawRefreshing,
+        actionBackImmediateRow,
+        actionBackUpdatedRow,
+        actionBackPrReqs,
     };
 
     out.actionPosts = actionPosts;

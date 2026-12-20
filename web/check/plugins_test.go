@@ -431,6 +431,12 @@ type pluginViewsShot struct {
 		DetailPreviewRefreshing   bool    `json:"detailPreviewRefreshing"`
 		DetailPreviewSawLoading   bool    `json:"detailPreviewSawLoading"`
 		DetailFullLoaded          bool    `json:"detailFullLoaded"`
+		ActionBackMs              float64 `json:"actionBackMs"`
+		ActionBackSawLoading      bool    `json:"actionBackSawLoading"`
+		ActionBackSawRefreshing   bool    `json:"actionBackSawRefreshing"`
+		ActionBackImmediateRow    string  `json:"actionBackImmediateRow"`
+		ActionBackUpdatedRow      string  `json:"actionBackUpdatedRow"`
+		ActionBackPrReqs          int     `json:"actionBackPrReqs"`
 	} `json:"cache"`
 	ActionPosts      []pluginActionPost `json:"actionPosts"`
 	ViewRequests     []pluginReqShot    `json:"viewRequests"`
@@ -477,8 +483,8 @@ func checkPluginViewsFlow(t *testing.T, got *pluginViewsShot, wide bool) {
 		t.Errorf("merge_pr danger+schema gate mismatch: schema=%q dangerInput=%v blockedCount=%d", got.MergeSchemaForm, got.MergeHasDangerConfirm, got.MergeBlockedCount)
 	}
 
-	if len(got.ActionPosts) != 5 {
-		t.Fatalf("expected 5 POST /api/actions calls, got %d: %+v", len(got.ActionPosts), got.ActionPosts)
+	if len(got.ActionPosts) != 6 {
+		t.Fatalf("expected 6 POST /api/actions calls, got %d: %+v", len(got.ActionPosts), got.ActionPosts)
 	}
 	assign := got.ActionPosts[0]
 	if assign.Kind != "plugin.action" || assign.Target != "inst-github-4" || assign.Params.Tool != "assign_reviewer" || assign.Params.Args["reviewer"] != "maria" {
@@ -499,6 +505,10 @@ func checkPluginViewsFlow(t *testing.T, got *pluginViewsShot, wide bool) {
 	merge := got.ActionPosts[4]
 	if merge.Kind != "plugin.action" || merge.Target != "inst-github-4" || merge.Params.Tool != "merge_pr" || merge.Params.Args["method"] != "squash" || merge.Params.Confirm != "Merge PR" {
 		t.Errorf("merge payload = %+v", merge)
+	}
+	postApprove := got.ActionPosts[5]
+	if postApprove.Kind != "plugin.action" || postApprove.Target != "inst-github-4" || postApprove.Params.Tool != "review_pr" || postApprove.Params.Args["event"] != "APPROVE" {
+		t.Errorf("post-action approve payload = %+v", postApprove)
 	}
 
 	wantGraphMode := "vertical"
@@ -550,6 +560,12 @@ func checkPluginViewsFlow(t *testing.T, got *pluginViewsShot, wide bool) {
 		!strings.Contains(c.DetailPreviewText, "Changes requested") ||
 		!c.DetailFullLoaded {
 		t.Errorf("instant detail preview failed: %+v", c)
+	}
+	if c.ActionBackMs >= 100 || c.ActionBackSawLoading || !c.ActionBackSawRefreshing ||
+		!strings.Contains(c.ActionBackImmediateRow, "Changes requested") ||
+		!strings.Contains(c.ActionBackUpdatedRow, "Approved after review") ||
+		c.ActionBackPrReqs != 1 {
+		t.Errorf("post-action stale view refresh failed: %+v", c)
 	}
 }
 
