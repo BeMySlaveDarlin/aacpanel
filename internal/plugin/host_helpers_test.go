@@ -71,7 +71,7 @@ func TestCommandWrapperAndDone(t *testing.T) {
 	var closedCalled atomic.Bool
 	c, err := Start(context.Background(), ClientOptions{
 		Dir:     dir,
-		Command: []string{"sh", "-c", "sleep 5"},
+		Command: []string{"sh", "-c", "exec sleep 5"},
 		CommandWrapper: func(absDir, binPath string, args, env []string) (*exec.Cmd, func()) {
 			wrappedCalled.Store(true)
 			cmd := exec.Command(binPath, args...)
