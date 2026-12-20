@@ -4,17 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>aacpanel — run a team of agents, not a couple of chats</title>
-<meta name="description" content="A self-hosted control panel for dozens of Claude Code and Codex sessions: who leads whom, how agents reach you and each other, and the team's routine — from your phone and from your desk.">
+<meta name="description" content="A self-hosted control panel for dozens of Claude Code, Codex and Gemini sessions: who leads whom, how agents reach you and each other, and the team's routine — from your phone and from your desk.">
 <meta name="theme-color" content="#06070f">
 <meta property="og:title" content="aacpanel — run a team of agents, not a couple of chats">
-<meta property="og:description" content="A self-hosted control panel for dozens of Claude Code and Codex sessions, from your phone and from your desk.">
+<meta property="og:description" content="A self-hosted control panel for dozens of Claude Code, Codex and Gemini sessions, from your phone and from your desk.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://aacpanel.bemyslavedarlin.ru/">
 <meta property="og:image" content="https://aacpanel.bemyslavedarlin.ru/shots/og.webp?v=a2f0e1ec77">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-3 -3 30 30'%3E%3Crect x='-3' y='-3' width='30' height='30' rx='7' fill='%2306070f'/%3E%3Cg fill='none' stroke='%2363a8ff' stroke-width='1.7' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='5.2'/%3E%3Cellipse cx='12' cy='12' rx='10' ry='4.2' transform='rotate(-24 12 12)'/%3E%3C/g%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=eb420e2c56">
 <link rel="preload" href="fonts/inter-latin.woff2?v=3100e775e8" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=c8e0328636">
+<link rel="stylesheet" href="style.css?v=22fff5faf4">
 <style>
 /* One variable file carries every weight the page uses. */
 @font-face { font-family: Inter; font-style: normal; font-weight: 400 800; font-display: swap;
@@ -44,7 +44,7 @@
         <div class="hero-grid">
             <h1>Run a team of agents, not a&nbsp;couple of&nbsp;chats.</h1>
             <div class="hero-text">
-                <p class="sub">A self-hosted control panel for dozens of <b class="w-claude">Claude Code</b> and <b class="w-codex">Codex</b> sessions: who leads whom, how agents reach you and each other, and the team's routine — from your phone and from your desk.</p>
+                <p class="sub">A self-hosted control panel for dozens of <b class="w-claude">Claude Code</b>, <b class="w-codex">Codex</b> and <b class="w-gemini">Gemini</b> sessions: who leads whom, how agents reach you and each other, and the team's routine — from your phone and from your desk.</p>
                 <div class="cta">
                     <a class="btn primary" href="#install">Install</a>
                     <a class="btn" href="https://github.com/BeMySlaveDarlin/aacpanel">Source on GitHub</a>
@@ -54,9 +54,9 @@
                 <div class="tty">
                     <div class="tty-bar">tmux · 12 windows</div>
                     <div class="tty-tabs">
-                        <span>1 claude</span><span>2 claude</span><span>3 codex</span><span>4 claude</span>
-                        <span>5 codex</span><span>6 claude</span><span class="on">7 claude</span><span>8 codex</span>
-                        <span>9 claude</span><span>10 claude</span><span>11 codex</span><span>12 claude</span>
+                        <span>1 claude</span><span>2 claude</span><span>3 codex</span><span>4 gemini</span>
+                        <span>5 codex</span><span>6 claude</span><span class="on">7 claude</span><span>8 gemini</span>
+                        <span>9 claude</span><span>10 gemini</span><span>11 codex</span><span>12 claude</span>
                     </div>
                     <div class="tty-body">
                         <p>● Reading 0043_orders_idx.sql</p>
@@ -117,7 +117,7 @@
                 </div></div>
             </figure>
         </div>
-        <p class="line">A <b class="w-claude">Claude</b> lead opens <b class="w-codex">Codex</b> helpers. Their reports come back to it, and it answers them, gives the next step and closes them when they are done.</p>
+        <p class="line">A <b class="w-claude">Claude</b>, <b class="w-codex">Codex</b> or <b class="w-gemini">Gemini</b> lead opens helpers across all three agents. Their reports come back to it, and it answers them, gives the next step and closes them when they are done.</p>
     </div>
 </section>
 
@@ -186,7 +186,7 @@
                 </div></div>
             </figure>
         </div>
-        <p class="line">A letter can wait for an answer or for the work to be done, by a deadline. <b class="w-claude">Claude</b> writes to <b class="w-codex">Codex</b> and back, from a work account to a personal one, and both feeds keep the thread.</p>
+        <p class="line">A letter can wait for an answer or for the work to be done, by a deadline. <b class="w-claude">Claude</b>, <b class="w-codex">Codex</b> and <b class="w-gemini">Gemini</b> write to each other across accounts — and external host peers join over their own sockets — with both feeds keeping the thread.</p>
     </div>
 </section>
 
@@ -217,7 +217,7 @@
                 </div></div>
             </figure>
         </div>
-        <p class="line">Near its limit a session saves its tasks and a handoff to the panel, restarts clean and goes on from the same step. It can sleep until an alarm, and a closed conversation resumes from the archive.</p>
+        <p class="line">Near its limit a session saves its tasks and a handoff to the panel, restarts clean and goes on from the same step — or resets its context in place and converts to another agent. It can sleep until an alarm, save cleanly for a planned host shutdown, revive after a reboot, and resume from the archive.</p>
     </div>
 </section>
 
@@ -235,6 +235,7 @@
                         <p>    claude --model opus \</p>
                         <p>    --permission-mode plan</p>
                         <p>$ CODEX_HOME=~/.codex-client codex</p>
+                        <p>$ agy --gemini_dir=~/.gemini-work</p>
                         <p>$ claude --append-system-prompt \</p>
                         <p>    "You review. You don't write."</p>
                         <p class="dim"># which account was this one on?<i class="caret"></i></p>
@@ -249,11 +250,25 @@
                 </div></div>
             </figure>
         </div>
-        <p class="line">Model, permission mode, context cap and the message after a restart are set once — on a project or on a whole account. Every account's limits stay in view.</p>
+        <p class="line">Working contours hold several accounts per agent, and project groups inherit defaults down the map. Model, permission mode, context cap, restart message and standing contour rules are set once — with every account's limits and burn forecast in view.</p>
     </div>
 </section>
 
-<!-- 8. Review -->
+<!-- 8. Plugins -->
+<section class="scene" id="plugins">
+    <div class="measure">
+        <p class="kicker">Plugins</p>
+        <h2>PRs, CI and boards — beside the sessions that work on&nbsp;them.</h2>
+        <ul class="facts">
+            <li><b>GitHub, GitLab and YouGile</b> ship in the tree: status chips in Sessions, PR/MR cards, pipeline runs and a task board with saved filters.</li>
+            <li><b>Sandboxed per contour.</b> Each plugin is approved by SHA-256 hash, runs in an isolated systemd unit with host-only secrets, and gates merge or close actions behind confirmation.</li>
+            <li><b>Exposed to every agent.</b> Enabled plugin tools reach <b class="w-claude">Claude</b>, <b class="w-codex">Codex</b> and <b class="w-gemini">Gemini</b> over MCP with per-tool <code>allow</code>, <code>ask</code> or <code>off</code> policy.</li>
+        </ul>
+        <p class="line">Add your own with the Go SDK and <code>aacpanel-exec plugin new</code>, <code>check</code> and <code>dev</code>.</p>
+    </div>
+</section>
+
+<!-- 9. Review -->
 <section class="scene" id="review">
     <div class="measure">
         <p class="kicker">Review</p>
@@ -284,7 +299,7 @@
     </div>
 </section>
 
-<!-- 9. Who gets in -->
+<!-- 10. Who gets in -->
 <section class="scene trust" id="trust">
     <div class="measure">
         <p class="kicker">Who gets in</p>
@@ -297,7 +312,7 @@
     </div>
 </section>
 
-<!-- 10. Install, and honesty -->
+<!-- 11. Install, and honesty -->
 <section class="scene install" id="install">
     <div class="measure">
         <p class="kicker">Install</p>
@@ -306,7 +321,7 @@
             <code><span class="p">$</span> git clone https://github.com/BeMySlaveDarlin/aacpanel ~/aacpanel &amp;&amp; ~/aacpanel/install.sh</code>
         </div>
         <p class="line">It shows its plan before it changes anything, and <code>install.sh uninstall</code> takes back exactly what it did.</p>
-        <p class="needs">Linux with systemd · Docker with Compose v2 · tmux and python3 · <b class="w-claude">Claude Code</b>, signed in · <b class="w-codex">Codex</b>, if you want it</p>
+        <p class="needs">Linux with systemd · Docker with Compose v2 · tmux and python3 · at least one of <b class="w-claude">Claude Code</b>, <b class="w-codex">Codex</b> or <b class="w-gemini">Gemini</b> (the installer offers to install them)</p>
         <p class="issues">Hit a rough edge? <a href="https://github.com/BeMySlaveDarlin/aacpanel/issues">Open an issue</a>.</p>
     </div>
 </section>
