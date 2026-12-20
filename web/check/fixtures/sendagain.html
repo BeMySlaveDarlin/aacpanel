@@ -72,7 +72,7 @@ const button = () => document.querySelector(".magain .btn");
 const bubble = () => document.querySelector(".msg");
 
 window.done = (async () => {
-    for (let i = 0; i < 60 && (!button() || button().disabled); i += 1) await sleep(50);
+    for (let i = 0; i < 750 && (!button() || button().disabled); i += 1) await sleep(4);
     const label = button() ? button().textContent.trim() : "";
     if (!button()) return { label, sent, patches, failed: "no button under the refusal" };
 

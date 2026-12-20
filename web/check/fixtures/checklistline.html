@@ -58,7 +58,7 @@ put("busynone", { busy: true, checklist: null });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
-const until = async (ok) => { for (let i = 0; i < 100 && !ok(); i++) await sleep(20); };
+const until = async (ok) => { for (let i = 0; i < 500 && !ok(); i++) await sleep(4); };
 
 // What one bar says of the checklist and where it stands in the bar.
 const read = (id) => {

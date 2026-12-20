@@ -115,7 +115,7 @@ const until = async (fn, ms = 4000) => {
     while (Date.now() < end) {
         const got = fn();
         if (got) return got;
-        await new Promise((resolve) => requestAnimationFrame(resolve));
+        await new Promise((r) => setTimeout(r, 4));
     }
     return fn();
 };

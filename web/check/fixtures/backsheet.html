@@ -89,7 +89,7 @@ function App() {
 render(html`<${App} />`, document.getElementById("root"));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (ok) => { for (let i = 0; i < 150 && !ok(); i++) await sleep(20); return ok(); };
+const until = async (ok) => { for (let i = 0; i < 750 && !ok(); i++) await sleep(4); return ok(); };
 const depth = () => (history.state && history.state.overlay ? Number(history.state.depth) : 0);
 const seen = (id) => Boolean(document.getElementById(id));
 

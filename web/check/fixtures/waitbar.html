@@ -20,7 +20,7 @@ import { stateOf } from "/src/screens/chat/head.js";
 import { stateOf as sessionState } from "/src/screens/sessions/state.js";
 const until = async (ready) => {
     const end = performance.now() + 5000;
-    while (!ready() && performance.now() < end) await new Promise(resolve => requestAnimationFrame(resolve));
+    while (!ready() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ready()) throw new Error("The bar did not reach its expected state");
 };
 

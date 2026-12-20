@@ -24,7 +24,7 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok, ms = 5000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await sleep(25);
+    while (!ok() && performance.now() < end) await sleep(4);
     return ok();
 };
 

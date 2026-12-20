@@ -49,7 +49,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 
 window.done = (async () => {
-    for (let i = 0; i < 100 && document.querySelectorAll(".pjblock").length < 5; i++) await sleep(20);
+    for (let i = 0; i < 500 && document.querySelectorAll(".pjblock").length < 5; i++) await sleep(4);
     const out = {};
     for (const card of document.querySelectorAll(".sc")) {
         const step = card.querySelector(".scstep");

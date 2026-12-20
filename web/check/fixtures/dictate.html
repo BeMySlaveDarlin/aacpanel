@@ -12,7 +12,11 @@ import { html } from "/src/html.js";
 import { Composer } from "/src/screens/chat/composer.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
+import { HOLD_MS } from "/src/screens/chat/dictate.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const prevTimeout = window.setTimeout.bind(window);
+window.setTimeout = (fn, ms, ...args) => prevTimeout(fn, Number(ms) === HOLD_MS ? 50 : ms, ...args);
 
 localStorage.setItem("aacpanel.dictation", "on");
 
@@ -66,11 +70,11 @@ window.done = (async () => {
     const started = { live: Boolean(live), starts, cls: btn().className, sent: sent.length };
 
     live.speak("one");
-    await sleep(80);
+    await quiet();
     live.hear("one tw");                 // still being made out — nothing may land yet
-    await sleep(60);
+    await quiet();
     const midway = area().value;
-    for (const all of ["one", "one two", "one two three four five"]) { live.speak(all); await sleep(60); }
+    for (const all of ["one", "one two", "one two three four five"]) { live.speak(all); await quiet(); }
     const heard = area().value;
     const whileLive = look();
 
@@ -80,18 +84,18 @@ window.done = (async () => {
     const withText = look();
 
     // with words in the field a short press sends, as it always did
-    press(btn(), "pointerdown"); await sleep(80); press(btn(), "pointerup");
+    press(btn(), "pointerdown"); await sleep(15); press(btn(), "pointerup");
     btn().click(); await quiet();
     const tapped = { sent: sent.length, last: sent[sent.length - 1] || "", text: area().value, starts };
 
     // and a held press talks, putting the new words after the old
     area().value = "written by hand";
     area().dispatchEvent(new Event("input", { bubbles: true }));
-    await sleep(80);
-    press(btn(), "pointerdown"); await sleep(520);
+    await quiet();
+    press(btn(), "pointerdown"); await sleep(90);
     const held = { live: Boolean(live), starts };
     live.speak("and then said");
-    await sleep(80);
+    await quiet();
     press(btn(), "pointerup");
     btn().click();                       // the click the browser sends after a release
     await quiet();
@@ -101,8 +105,8 @@ window.done = (async () => {
     // it listening rather than start and stop under the finger
     area().value = "";
     area().dispatchEvent(new Event("input", { bubbles: true }));
-    await sleep(80);
-    press(btn(), "pointerdown"); await sleep(560); press(btn(), "pointerup");
+    await quiet();
+    press(btn(), "pointerdown"); await sleep(100); press(btn(), "pointerup");
     btn().click(); await quiet();
     const slow = { live: Boolean(live), starts };
     if (live) live.stop();

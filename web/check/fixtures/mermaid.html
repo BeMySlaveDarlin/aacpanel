@@ -25,7 +25,7 @@ const until = async (condition) => {
     const end = performance.now() + 10000;
     while (!condition()) {
         if (performance.now() > end) throw new Error("the diagram did not settle");
-        await new Promise(requestAnimationFrame);
+        await new Promise((r) => setTimeout(r, 4));
     }
     return condition();
 };

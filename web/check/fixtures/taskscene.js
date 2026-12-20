@@ -12,7 +12,7 @@ const json = (body) => new Response(JSON.stringify(body), { status: 200, headers
 const text = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : "";
 const until = async (predicate) => {
     const end = performance.now() + 4000;
-    while (!predicate() && performance.now() < end) await new Promise(requestAnimationFrame);
+    while (!predicate() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!predicate()) throw new Error("the contour fixture did not reach the expected state");
     await quiet();
 };
@@ -664,7 +664,7 @@ function readToolbar() {
 async function moveToolbar(y) {
     pageOfRow().scrollTop = y;
     // Read once the scroll has had its turn and an end of the fold its render.
-    for (let i = 0; i < 6; i += 1) await new Promise(requestAnimationFrame);
+    for (let i = 0; i < 2; i += 1) await new Promise(requestAnimationFrame);
     await quiet();
     return readToolbar();
 }

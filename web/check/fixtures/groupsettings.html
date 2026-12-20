@@ -126,7 +126,7 @@ const until = async (fn, ms = 3000) => {
     while (Date.now() < end) {
         const got = fn();
         if (got) return got;
-        await sleep(30);
+        await sleep(3);
     }
     return fn();
 };
@@ -142,13 +142,13 @@ const confirm = async (label) => {
     const said = text(s);
     button(label, s).click();
     await until(() => !sheet());
-    await sleep(60);
+    await quiet();
     return said;
 };
 const typeInto = async (el, value) => {
     el.value = value;
     el.dispatchEvent(new Event("input", { bubbles: true }));
-    await sleep(60);
+    await quiet();
 };
 
 window.done = mode === "free" ? (async () => {
@@ -281,7 +281,7 @@ window.done = mode === "free" ? (async () => {
     all(".pzgroupmain")[0].click();
     await until(() => document.querySelector(".pzstack[hidden]") && all(".pzrow").some(visible));
     out.projectOver = text(all(".phead h2").find(visible));
-    await sleep(150);
+    await quiet();
     history.back();
     await until(() => !document.querySelector(".pzstack[hidden]"));
     out.backToShelf = all(".pzgroupname").some(visible);

@@ -57,7 +57,7 @@ render(h(ToastHost, null, h(GateHost, null,
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok, ms = 5000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await sleep(10);
+    while (!ok() && performance.now() < end) await sleep(2);
     if (!ok()) throw new Error(`The screen did not reach: ${ok}`);
 };
 const typeInto = async (field, value) => {
@@ -380,7 +380,7 @@ async function worktreeHeader() {
 }
 
 window.done = (async () => {
-    for (let i = 0; i < 50 && !document.querySelector(".composer textarea"); i++) await sleep(100);
+    await until(() => document.querySelector(".composer textarea"));
     await quiet();
     const out = {};
     const head = document.querySelector(".phead") || document.querySelector(".chathead");
@@ -401,7 +401,7 @@ window.done = (async () => {
     const more = document.querySelector(".phead .pmore");
     if (more) {
         more.click();
-        for (let i = 0; i < 30 && !document.querySelector(".tools .toolwhere"); i++) await sleep(100);
+        await until(() => document.querySelector(".tools .toolwhere"), 3000);
         const where = document.querySelector(".tools .toolwhere");
         if (where) out.pathText = where.textContent;
     }

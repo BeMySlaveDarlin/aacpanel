@@ -144,13 +144,32 @@ window.EventSource = class {
     addEventListener() {}
     close() { this.readyState = 2; }
 };
+// Drive the 2s scan poll explicitly (same idiom as chain.html) so the fixture
+// verifies polling without waiting in wall time for every scan state change.
+const scanIntervals = new Map();
+const rawSetInterval = window.setInterval.bind(window);
+const rawClearInterval = window.clearInterval.bind(window);
+let scanPollID = -1;
+window.setInterval = (fn, ms, ...args) => {
+    if (Number(ms) === 1000) {
+        const id = scanPollID--;
+        scanIntervals.set(id, () => fn(...args));
+        return id;
+    }
+    return rawSetInterval(fn, ms, ...args);
+};
+window.clearInterval = (id) => {
+    if (scanIntervals.delete(id)) return;
+    rawClearInterval(id);
+};
+const fireScanPoll = () => { for (const fn of [...scanIntervals.values()]) fn(); };
 
 const until = async (fn, ms = 4000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
         const got = fn();
         if (got) return got;
-        await new Promise((resolve) => requestAnimationFrame(resolve));
+        await new Promise((r) => setTimeout(r, 4));
     }
     return fn();
 };
@@ -193,6 +212,7 @@ window.done = (async () => {
     // The round the card started ends with something new, and the card reads
     // the shares again.
     finish = true;
+    fireScanPoll();
     await until(() => eaten() && text(eaten().querySelector(".aceatenproj .usrval")) === "52%", 5000);
     await quiet();
     out.fresh = read(eaten());
@@ -237,6 +257,7 @@ window.done = (async () => {
 
     running = false;
     all(".chip", eaten()).find((c) => text(c) === "5h window").click();
+    fireScanPoll();
     await until(() => all(".aceatenproj", eaten()).length === 4
         && text(eaten().querySelector(".acollect")) === "Collect", 4000);
     await quiet();

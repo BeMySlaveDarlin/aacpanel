@@ -14,6 +14,9 @@ import { fetchPluginChip, resetPluginCache, setChipSource } from "/src/data/plug
 import { mockInstanceById, mockInstances, mockViewResponse } from "/src/data/plugins_mock.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
 
+const prevTimeout = window.setTimeout.bind(window);
+window.setTimeout = (fn, ms, ...args) => prevTimeout(fn, Number(ms) === 5000 ? 40 : ms, ...args);
+
 const params = new URLSearchParams(location.search);
 const shot = params.get("shot") || "";
 const wide = window.innerWidth >= 1100;
@@ -444,7 +447,7 @@ const until = async (ok, label, timeout = 5000) => {
     const end = performance.now() + timeout;
     let res = ok();
     while (!res && performance.now() < end) {
-        await new Promise((r) => requestAnimationFrame(r));
+        await new Promise((r) => setTimeout(r, 4));
         res = ok();
     }
     if (!res) throw new Error(`timed out waiting for ${label}`);
@@ -565,7 +568,7 @@ async function runLiveChipChecks(contourTab) {
     const postsBeforeHidden = sum(chipPosts);
     liveProfile3 = [makeLiveInst("inst-hidden-3", 3, "personal", null)];
     contourTab("personal").click();
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 40));
     const listsDuringHidden = sum(listHits) - listsBeforeHidden;
     const postsDuringHidden = sum(chipPosts) - postsBeforeHidden;
 
@@ -585,7 +588,7 @@ async function runLiveChipChecks(contourTab) {
     const beforeHush = chipPosts["inst-hidden-3"] || 0;
     api.hush();
     const hushedReq = fetchPluginChip("inst-hidden-3", { refresh: true });
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 40));
     const postsDuringHush = (chipPosts["inst-hidden-3"] || 0) - beforeHush;
     api.unhush();
     await hushedReq;

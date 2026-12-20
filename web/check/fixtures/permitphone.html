@@ -68,7 +68,7 @@ const page = (id) => h(ToastHost, null, h(GateHost, null,
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (test) => {
-    for (let i = 0; i < 80 && !test(); i += 1) await sleep(50);
+    for (let i = 0; i < 1000 && !test(); i += 1) await sleep(4);
     return test();
 };
 

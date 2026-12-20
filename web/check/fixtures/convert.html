@@ -116,7 +116,7 @@ const pieBox = document.getElementById("pie");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok, ms = 3000) => {
     const end = Date.now() + ms;
-    while (Date.now() < end && !ok()) await sleep(15);
+    while (Date.now() < end && !ok()) await sleep(4);
     return ok();
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");

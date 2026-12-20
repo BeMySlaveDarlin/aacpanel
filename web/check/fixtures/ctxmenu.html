@@ -95,8 +95,9 @@ const picked = [];
 const terms = [];
 const settings = [];
 const logs = [];
-// The answer of where scratch can move is held until the page lets it go:
-// the menu shows the move dimmed while it waits.
+// The answer of where scratch can move is held only when the fixture asks to
+// measure the pending state, so earlier checks on scratch do not stall quiet().
+let scratchHeld = false;
 let letScratch = null;
 const scratchAnswer = new Promise((resolve) => { letScratch = resolve; });
 const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -110,7 +111,7 @@ window.fetch = counted(async (url, init) => {
     if (u.startsWith("/api/session/switch")) {
         const name = new URL(u, location.origin).searchParams.get("name");
         if (name === "aacpanel") return json({ to: "console" });
-        if (name === "scratch") return json(await scratchAnswer);
+        if (name === "scratch" && scratchHeld) return json(await scratchAnswer);
         return json({ to: "", reason: "the project does not live on the stream" });
     }
     if (u.startsWith("/api/session/window")) return json({ state: "closed" });
@@ -658,6 +659,7 @@ window.done = (async () => {
     logs.length = 0;
 
     // The menus of every object, and what their items send.
+    scratchHeld = true;
     const scratch = rowOf("scratch");
     await openOn(scratch, false);
     await until(() => about("Move to the stream"));

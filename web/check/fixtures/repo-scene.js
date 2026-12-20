@@ -12,7 +12,7 @@ export async function until(ok, label = "the repository state") {
     while (performance.now() < end) {
         const found = typeof ok === "string" ? sel(ok) : ok();
         if (found) return found;
-        await new Promise(requestAnimationFrame);
+        await new Promise((r) => setTimeout(r, 4));
     }
     throw new Error(`Did not reach ${label}`);
 }

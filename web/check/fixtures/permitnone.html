@@ -39,7 +39,7 @@ const settled = (id) => {
 };
 
 window.done = (async () => {
-    for (let i = 0; i < 100 && !(asked.length === 2 && settled("stream") && settled("tmux")); i++) await sleep(20);
+    for (let i = 0; i < 500 && !(asked.length === 2 && settled("stream") && settled("tmux")); i++) await sleep(4);
     const text = (id) => (document.querySelector(`#${id} .permit`) || {}).textContent || "";
     return {
         asked: asked.slice().sort(),

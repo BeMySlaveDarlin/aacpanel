@@ -90,7 +90,7 @@ window.done = (async () => {
     await document.fonts.ready;
     let idle = null;
     if (preview !== "short" && preview !== "long") {
-        for (let i = 0; i < 80 && !document.querySelector(".askstale"); i += 1) await sleep(50);
+        for (let i = 0; i < 1000 && !document.querySelector(".askstale"); i += 1) await sleep(4);
         await quiet();
         const field = document.querySelector(".composer > textarea");
         idle = {
@@ -107,18 +107,18 @@ window.done = (async () => {
             type(field, "Continue with option 1.");
             await quiet();
             document.querySelector(".composer .sendbtn")?.click();
-            for (let i = 0; i < 30 && !sent.length; i += 1) await sleep(50);
+            for (let i = 0; i < 375 && !sent.length; i += 1) await sleep(4);
             await quiet();
             idle.sent = sent.splice(0, sent.length);
         }
         draw(laggingLive);
-        for (let i = 0; i < 80 && !document.querySelector(".askpick"); i += 1) await sleep(50);
+        for (let i = 0; i < 1000 && !document.querySelector(".askpick"); i += 1) await sleep(4);
         await quiet();
         idle.lagForm = Boolean(document.querySelector(".askpick"));
         idle.lagStale = Boolean(document.querySelector(".askstale"));
         draw(waitingLive);
     }
-    for (let i = 0; i < 80 && !document.querySelector(".askpick"); i += 1) await sleep(50);
+    for (let i = 0; i < 1000 && !document.querySelector(".askpick"); i += 1) await sleep(4);
     await quiet();
     const own = document.querySelector(".askown .askpick");
     // Dismissing is open two ways: the field under the form with words, and
@@ -148,7 +148,7 @@ window.done = (async () => {
     }
     const go = document.querySelector(".askfoot .btn.primary");
     if (go) go.click();
-    for (let i = 0; i < 30 && !sent.length; i += 1) await sleep(50);
+    for (let i = 0; i < 375 && !sent.length; i += 1) await sleep(4);
     result.sent = sent;
     return result;
 })();

@@ -83,7 +83,7 @@ window.done = (async () => {
     render(h(ToastHost, null, h(GateHost, null, html`<section class="dkcenter dkchat" style="height:100%">
         <${Chat} name="proj" id="proj-1" live=${stream} exec=${exec} onBack=${() => {}} onUsage=${() => {}} />
     </section>`)), root);
-    for (let i = 0; i < 60 && !area(); i += 1) await sleep(50);
+    for (let i = 0; i < 750 && !area(); i += 1) await sleep(4);
     await quiet();
     const out = {};
 

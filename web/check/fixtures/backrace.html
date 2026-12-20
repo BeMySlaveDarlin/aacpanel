@@ -26,7 +26,7 @@ const push = history.pushState.bind(history);
 history.pushState = (...args) => { pushed += 1; return push(...args); };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (ok) => { for (let i = 0; i < 200 && !ok(); i++) await sleep(15); return ok(); };
+const until = async (ok) => { for (let i = 0; i < 750 && !ok(); i++) await sleep(4); return ok(); };
 const popped = () => new Promise((r) => window.addEventListener("popstate", r, { once: true }));
 const at = () => JSON.stringify(history.state);
 

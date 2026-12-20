@@ -34,7 +34,7 @@ export async function sessionLevels() {
     const text = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : "";
     const until = async (ok) => {
         const end = performance.now() + 3000;
-        while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+        while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
         if (!ok()) throw new Error("the session tree did not reach its expected state");
     };
     const wrap = (node) => h(ToastHost, null, h(GateHost, null, node));

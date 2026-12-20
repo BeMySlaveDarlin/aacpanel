@@ -204,7 +204,7 @@ const until = async (fn, ms = 3000) => {
     while (Date.now() < end) {
         const got = fn();
         if (got) return got;
-        await sleep(30);
+        await sleep(3);
     }
     return fn();
 };
@@ -221,7 +221,7 @@ const names = () => all(".pzrow").map((r) => text(r.querySelector(".pzname")));
 const typeInto = async (el, value) => {
     el.value = value;
     el.dispatchEvent(new Event("input", { bubbles: true }));
-    await sleep(60);
+    await quiet();
 };
 
 async function saveRestart() {

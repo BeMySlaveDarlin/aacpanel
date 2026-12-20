@@ -141,7 +141,7 @@ async function mount(name, live) {
     render(null, root);
     render(h(ToastHost, null, h(GateHost, null, html`<${Chat} name=${name} id=${`${name}-1`} live=${live} exec=${exec}
                                                           onBack=${() => {}} onUsage=${() => {}} />`)), root);
-    for (let i = 0; i < 60 && !area(); i += 1) await sleep(50);
+    for (let i = 0; i < 750 && !area(); i += 1) await sleep(4);
     await quiet();
 }
 

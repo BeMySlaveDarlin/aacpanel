@@ -18,7 +18,7 @@ import { ToastHost } from "/src/ui/toasts.js";
 
 // Effects come late, as on a slow phone: a row pressed before they run still
 // opens its call.
-options.requestAnimationFrame = (cb) => setTimeout(cb, 1500);
+options.requestAnimationFrame = (cb) => setTimeout(cb, 150);
 
 const ago = (sec) => new Date(Date.now() - sec * 1000).toISOString();
 const bash = { name: "Bash", arg: "sleep 30 && echo woke", pos: 7, index: 0, at: ago(12), open: true, use: "toolu_01Fg" };
@@ -72,7 +72,7 @@ render(html`
 
 const until = async (ok, ms = 3000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 25));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 2));
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const pills = (root) => Array.from(document.querySelectorAll(`${root} .tobg`)).map((b) => ({

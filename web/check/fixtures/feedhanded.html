@@ -87,7 +87,7 @@ render(html`<${ToastHost}><${Feed} /><//>`, document.getElementById("root"));
 
 const until = async (ok, ms = 3000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 25));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
 };
 const loaded = (img) => Boolean(img && img.complete && img.naturalWidth === 1);
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");

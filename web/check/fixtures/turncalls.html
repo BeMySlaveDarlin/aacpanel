@@ -39,7 +39,7 @@ render(html`<${Calls} session="lab" id="1" calls=${turnCalls(items, 12)} turn=${
 
 const until = async (ok, ms = 3000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 25));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
 };
 
 (async () => {

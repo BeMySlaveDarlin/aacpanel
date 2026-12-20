@@ -22,7 +22,30 @@ const items = [
 ];
 
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+const rawDateNow = Date.now.bind(Date);
+let clockOffset = 0;
+Date.now = () => rawDateNow() + clockOffset;
+const tickIntervals = new Map();
+const rawSetInterval = window.setInterval.bind(window);
+const rawClearInterval = window.clearInterval.bind(window);
+let tickPollID = -1;
+window.setInterval = (fn, ms, ...args) => {
+    if (Number(ms) === 1000) {
+        const id = tickPollID--;
+        tickIntervals.set(id, () => fn(...args));
+        return id;
+    }
+    return rawSetInterval(fn, ms, ...args);
+};
+window.clearInterval = (id) => {
+    if (tickIntervals.delete(id)) return;
+    rawClearInterval(id);
+};
+const fireTick = () => { for (const fn of [...tickIntervals.values()]) fn(); };
+
 let sends = [];
+let holdFirst = false;
+let releaseFirst = null;
 window.fetch = counted(async (url, init) => {
     const u = String(url);
     if (u.startsWith("/api/chat?")) {
@@ -32,7 +55,10 @@ window.fetch = counted(async (url, init) => {
     if (u === "/api/actions") {
         const body = JSON.parse((init && init.body) || "{}");
         sends.push({ kind: body.kind, text: (body.params || {}).text || "", messageId: (body.params || {}).messageId || "" });
-        await new Promise((r) => setTimeout(r, 300));
+        if (holdFirst) {
+            holdFirst = false;
+            await new Promise((r) => { releaseFirst = r; });
+        }
         if ((body.params || {}).text === "make deploy") {
             return new Response("session demo is closing and takes no more input", { status: 502 });
         }
@@ -60,13 +86,17 @@ function Page({ name, first }) {
 
 const root = document.getElementById("root");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok, ms = 3000) => {
+    const end = performance.now() + ms;
+    while (!ok() && performance.now() < end) await sleep(5);
+};
 
 async function mount(name, first) {
     render(null, root);
     sends = [];
     feed = null;
     render(h(ToastHost, null, h(GateHost, null, h(Page, { name, first }))), root);
-    for (let i = 0; i < 60 && !(document.querySelector(".composer textarea") && feed); i += 1) await sleep(50);
+    await until(() => document.querySelector(".composer textarea") && feed);
     await quiet();
 }
 
@@ -107,14 +137,20 @@ async function onTheStream() {
     const bubbles = () => document.querySelectorAll(".chatfeed .msg.me").length;
     const before = bubbles();
     write("! git status");
-    await sleep(60);
+    await quiet();
     const title = document.querySelector(".composer .iconbtn.accent").getAttribute("title");
+    holdFirst = true;
     tap();
-    await sleep(80);
+    await until(() => cards()[0]?.stands === "starting");
     const going = cards();
-    await sleep(400);
+    releaseFirst?.();
+    await until(() => cards()[0]?.stands === "running 0:00");
+    // Wait for the elapsed-time effect to register its 1s interval before stepping the clock.
+    await until(() => tickIntervals.size > 0);
     const started = cards();
-    await sleep(1100);
+    clockOffset += 1100;
+    fireTick();
+    await until(() => cards()[0]?.stands === "running 0:01");
     const running = cards();
 
     // The command ends: the host's transcript brings the command and its
@@ -143,14 +179,14 @@ async function onTheStream() {
     // The same command again: the run before it is in the feed already, and
     // it is not this one's end.
     write("!git status");
-    await sleep(60);
+    await quiet();
     tap();
     await quiet();
     const again = cards();
 
     // A command the host does not take says why, on its card.
     write("! make deploy");
-    await sleep(60);
+    await quiet();
     tap();
     await quiet();
     const refused = cards();
@@ -162,7 +198,7 @@ async function onTheStream() {
 async function inAConsole() {
     await mount("term", { ...idle, transport: "console" });
     write("! git status");
-    await sleep(60);
+    await quiet();
     tap();
     await quiet();
     return { sends: sends.slice(), cards: cards().length,
