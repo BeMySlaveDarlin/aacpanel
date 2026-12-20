@@ -179,6 +179,28 @@ func runStatusOf(status, conclusion string) string {
 	}
 }
 
+func isRetryableRunStatus(runStatus string) bool {
+	return runStatus == "bad" || runStatus == "cancelled"
+}
+
+func prTitleText(number int, title string) string {
+	if strings.TrimSpace(title) != "" {
+		return title
+	}
+	return fmt.Sprintf("PR #%d", number)
+}
+
+func runSubtitle(branch, sha string) string {
+	switch {
+	case branch != "" && sha != "":
+		return branch + " · " + sha
+	case branch != "":
+		return branch
+	default:
+		return sha
+	}
+}
+
 func runToneOf(runStatus string) string {
 	return sdk.RunTone(runStatus)
 }
@@ -330,8 +352,8 @@ func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*s
 		}
 		items = append(items, sdk.ListItem{
 			ID:        fmt.Sprintf("%s#%d", pr.Repo, pr.Number),
-			Title:     fmt.Sprintf("#%d %s", pr.Number, pr.Title),
-			Subtitle:  fmt.Sprintf("%s · %s -> %s · @%s", pr.Repo, pr.HeadRef, pr.BaseRef, pr.Author),
+			Title:     prTitleText(pr.Number, pr.Title),
+			Subtitle:  fmt.Sprintf("%s → %s · @%s", pr.HeadRef, pr.BaseRef, pr.Author),
 			Group:     group,
 			Badges:    badges,
 			URL:       pr.URL,
@@ -418,22 +440,26 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 			if title == "" {
 				title = run.Name
 			}
-			items = append(items, sdk.ListItem{
-				ID:        fmt.Sprintf("%s#%d", rd.repo, run.ID),
-				Title:     title,
-				Subtitle:  fmt.Sprintf("%s · %s · %s", rd.repo, run.HeadBranch, shortSHA(run.HeadSHA)),
-				Badges:    []map[string]any{sdk.MakeBadge(runLabelOf(st), runToneOf(st), "ci")},
-				URL:       run.HTMLURL,
-				OpenArgs:  map[string]any{"repo": rd.repo, "run_id": run.ID},
-				Relations: runRelations(rd.repo, run),
-				Actions: []map[string]any{
+			var rowActions []map[string]any
+			if isRetryableRunStatus(st) {
+				rowActions = []map[string]any{
 					{
 						"tool":  "rerun_ci",
 						"title": "Rerun CI",
 						"group": "ci",
 						"args":  map[string]any{"repo": rd.repo, "run_id": run.ID, "failed_only": st == "bad"},
 					},
-				},
+				}
+			}
+			items = append(items, sdk.ListItem{
+				ID:        fmt.Sprintf("%s#%d", rd.repo, run.ID),
+				Title:     title,
+				Subtitle:  runSubtitle(run.HeadBranch, shortSHA(run.HeadSHA)),
+				Badges:    []map[string]any{sdk.MakeBadge(runLabelOf(st), runToneOf(st), "ci")},
+				URL:       run.HTMLURL,
+				OpenArgs:  map[string]any{"repo": rd.repo, "run_id": run.ID},
+				Relations: runRelations(rd.repo, run),
+				Actions:   rowActions,
 				UpdatedAt: run.UpdatedAt,
 			})
 		}
@@ -601,12 +627,14 @@ func (p *githubPlugin) viewPR(ctx context.Context, rawArgs json.RawMessage) (*sd
 	})
 	if latestRun != nil {
 		st := runStatusOf(latestRun.Status, latestRun.Conclusion)
-		actions = append(actions, map[string]any{
-			"tool":  "rerun_ci",
-			"title": "Rerun CI",
-			"group": "ci",
-			"args":  map[string]any{"repo": args.Repo, "run_id": latestRun.ID, "failed_only": st == "bad"},
-		})
+		if isRetryableRunStatus(st) {
+			actions = append(actions, map[string]any{
+				"tool":  "rerun_ci",
+				"title": "Rerun CI",
+				"group": "ci",
+				"args":  map[string]any{"repo": args.Repo, "run_id": latestRun.ID, "failed_only": st == "bad"},
+			})
+		}
 	}
 	if pr.State == "open" {
 		actions = append(actions,
@@ -630,7 +658,7 @@ func (p *githubPlugin) viewPR(ctx context.Context, rawArgs json.RawMessage) (*sd
 	threads := buildThreads(args.Repo, args.Number, pullComments, issueComments, resolvedMap)
 	card := map[string]any{
 		"id":        fmt.Sprintf("%s#%d", args.Repo, pr.Number),
-		"title":     fmt.Sprintf("#%d %s", pr.Number, pr.Title),
+		"title":     prTitleText(pr.Number, pr.Title),
 		"subtitle":  args.Repo,
 		"tone":      tone,
 		"badges":    badges,
@@ -849,26 +877,30 @@ func (p *githubPlugin) viewRun(ctx context.Context, rawArgs json.RawMessage) (*s
 	pipeline := map[string]any{
 		"id":        fmt.Sprintf("%s#%d", args.Repo, run.ID),
 		"title":     title,
-		"subtitle":  fmt.Sprintf("%s · %s · %s", args.Repo, run.HeadBranch, shortSHA(run.HeadSHA)),
+		"subtitle":  runSubtitle(run.HeadBranch, shortSHA(run.HeadSHA)),
 		"status":    status,
 		"links":     links,
 		"relations": runRelations(args.Repo, *run),
-		"actions": []map[string]any{
-			{
+		"jobs":      jobItems,
+	}
+	if isRetryableRunStatus(status) {
+		var actions []map[string]any
+		if status == "bad" {
+			actions = append(actions, map[string]any{
 				"tool":  "rerun_ci",
 				"title": "Rerun failed jobs",
 				"tone":  "warn",
 				"group": "ci",
 				"args":  map[string]any{"repo": args.Repo, "run_id": run.ID, "failed_only": true},
-			},
-			{
-				"tool":  "rerun_ci",
-				"title": "Rerun all jobs",
-				"group": "ci",
-				"args":  map[string]any{"repo": args.Repo, "run_id": run.ID, "failed_only": false},
-			},
-		},
-		"jobs": jobItems,
+			})
+		}
+		actions = append(actions, map[string]any{
+			"tool":  "rerun_ci",
+			"title": "Rerun all jobs",
+			"group": "ci",
+			"args":  map[string]any{"repo": args.Repo, "run_id": run.ID, "failed_only": false},
+		})
+		pipeline["actions"] = actions
 	}
 	if run.HTMLURL != "" {
 		pipeline["url"] = run.HTMLURL

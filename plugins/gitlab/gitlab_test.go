@@ -1219,6 +1219,8 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 	var mrs struct {
 		Items []struct {
 			ID        string `json:"id"`
+			Title     string `json:"title"`
+			Subtitle  string `json:"subtitle"`
 			Group     string `json:"group"`
 			Relations struct {
 				Branch      string `json:"branch"`
@@ -1252,6 +1254,12 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 		}
 		if it.ID == "team/sub/backend!42" {
 			found42 = true
+			if it.Title != "LMS-77: rotate session token" {
+				t.Errorf("MR !42 title = %q, want title without !42 prefix", it.Title)
+			}
+			if it.Subtitle != "feat/LMS-77-auth → main · @dev" {
+				t.Errorf("MR !42 subtitle = %q, want branch → base · @author without repo", it.Subtitle)
+			}
 			if it.Group != "Mine" || it.Relations.ExternalKey != "LMS-77" || it.Relations.Branch != "feat/LMS-77-auth" {
 				t.Fatalf("unexpected MR !42: %+v", it)
 			}
@@ -1263,6 +1271,12 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 		}
 		if it.ID == "team/sub/backend!43" {
 			found43 = true
+			if it.Title != "OPS-12: harden health probe" {
+				t.Errorf("MR !43 title = %q, want title without !43 prefix", it.Title)
+			}
+			if it.Subtitle != "fix/probe → main · @alice" {
+				t.Errorf("MR !43 subtitle = %q, want branch → base · @author without repo", it.Subtitle)
+			}
 			if it.Group != "Review requested" {
 				t.Errorf("MR !43 group = %q, want Review requested", it.Group)
 			}
@@ -1286,8 +1300,9 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 	hs.validate(t, "list.schema.json", plsRes.StructuredContent)
 	var plsBody struct {
 		Items []struct {
-			ID      string `json:"id"`
-			Actions []struct {
+			ID       string `json:"id"`
+			Subtitle string `json:"subtitle"`
+			Actions  []struct {
 				Tool  string `json:"tool"`
 				Title string `json:"title"`
 				Group string `json:"group"`
@@ -1298,14 +1313,21 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, it := range plsBody.Items {
-		if len(it.Actions) != 1 || it.Actions[0].Group != "ci" {
-			t.Fatalf("pipeline %s actions = %+v, want group ci", it.ID, it.Actions)
+		if it.ID == "team/sub/backend#9001" {
+			if it.Subtitle != "feat/LMS-77-auth · abcdef1" {
+				t.Errorf("pipeline #9001 subtitle = %q, want branch · sha without repo", it.Subtitle)
+			}
+			if len(it.Actions) != 1 || it.Actions[0].Group != "ci" || it.Actions[0].Title != "Retry failed" {
+				t.Fatalf("failed pipeline actions = %+v, want Retry failed in group ci", it.Actions)
+			}
 		}
-		if it.ID == "team/sub/backend#9001" && it.Actions[0].Title != "Retry failed" {
-			t.Fatalf("failed pipeline title = %q, want Retry failed", it.Actions[0].Title)
-		}
-		if it.ID == "team/sub/backend#9000" && it.Actions[0].Title != "Retry" {
-			t.Fatalf("non-failed pipeline title = %q, want Retry", it.Actions[0].Title)
+		if it.ID == "team/sub/backend#9000" {
+			if it.Subtitle != "main · 0011223" {
+				t.Errorf("pipeline #9000 subtitle = %q, want branch · sha without repo", it.Subtitle)
+			}
+			if len(it.Actions) != 0 {
+				t.Fatalf("green pipeline #9000 must not offer actions, got %+v", it.Actions)
+			}
 		}
 	}
 
@@ -1326,6 +1348,7 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 		Tone    string `json:"tone"`
 	}
 	var card struct {
+		Title    string       `json:"title"`
 		Markdown string       `json:"markdown"`
 		Actions  []cardAction `json:"actions"`
 		Threads  []struct {
@@ -1339,6 +1362,9 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 	}
 	if err := json.Unmarshal(mrRes.StructuredContent, &card); err != nil {
 		t.Fatal(err)
+	}
+	if card.Title != "LMS-77: rotate session token" {
+		t.Errorf("own MR !42 card title = %q, want title without !42 prefix", card.Title)
 	}
 	ownByTool := map[string]cardAction{}
 	for _, act := range card.Actions {
@@ -1379,10 +1405,14 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 		t.Fatalf("ValidateViewForManifest MR !43: %v", err)
 	}
 	var foreignCard struct {
+		Title   string       `json:"title"`
 		Actions []cardAction `json:"actions"`
 	}
 	if err := json.Unmarshal(mrForeignRes.StructuredContent, &foreignCard); err != nil {
 		t.Fatal(err)
+	}
+	if foreignCard.Title != "OPS-12: harden health probe" {
+		t.Errorf("foreign MR !43 card title = %q, want title without !43 prefix", foreignCard.Title)
 	}
 	foreignByTool := map[string]cardAction{}
 	for _, act := range foreignCard.Actions {
@@ -1405,9 +1435,10 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 	}
 	hs.validate(t, "pipeline.schema.json", plRes.StructuredContent)
 	var plBody struct {
-		Stages  []string     `json:"stages"`
-		Actions []cardAction `json:"actions"`
-		Jobs    []struct {
+		Subtitle string       `json:"subtitle"`
+		Stages   []string     `json:"stages"`
+		Actions  []cardAction `json:"actions"`
+		Jobs     []struct {
 			ID     string   `json:"id"`
 			Name   string   `json:"name"`
 			Stage  string   `json:"stage"`
@@ -1417,6 +1448,9 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 	}
 	if err := json.Unmarshal(plRes.StructuredContent, &plBody); err != nil {
 		t.Fatal(err)
+	}
+	if plBody.Subtitle != "feat/LMS-77-auth · abcdef1" {
+		t.Errorf("view_pipeline #9001 subtitle = %q, want branch · sha without repo", plBody.Subtitle)
 	}
 	if len(plBody.Actions) != 1 || plBody.Actions[0].Group != "ci" || plBody.Actions[0].Title != "Retry failed" {
 		t.Fatalf("view_pipeline actions = %+v, want retry_pipeline group=ci title=Retry failed", plBody.Actions)
@@ -2618,14 +2652,20 @@ func TestGitLabPluginRetryPipelineLabels(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "username": "dev"})
 		case r.Method == http.MethodGet && ep == enc+"/pipelines":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"id": 1, "iid": 1, "name": "Failed CI", "ref": "main", "sha": "1111111", "status": "failed", "updated_at": "2026-12-20T10:00:00Z"},
-				{"id": 2, "iid": 2, "name": "Canceled CI", "ref": "main", "sha": "2222222", "status": "canceled", "updated_at": "2026-12-20T10:01:00Z"},
+				{"id": 1, "iid": 1, "name": "Failed CI", "ref": "main", "sha": "1111111aaaa", "status": "failed", "updated_at": "2026-12-20T10:00:00Z"},
+				{"id": 2, "iid": 2, "name": "Canceled CI", "ref": "feat/cancel", "sha": "2222222aaaa", "status": "canceled", "updated_at": "2026-12-20T10:01:00Z"},
+				{"id": 3, "iid": 3, "name": "Green CI", "ref": "feat/green", "sha": "3333333aaaa", "status": "success", "updated_at": "2026-12-20T10:02:00Z"},
+				{"id": 4, "iid": 4, "name": "Running CI", "ref": "feat/run", "sha": "4444444aaaa", "status": "running", "updated_at": "2026-12-20T10:03:00Z"},
 			})
 		case r.Method == http.MethodGet && ep == enc+"/pipelines/1":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "iid": 1, "name": "Failed CI", "ref": "main", "sha": "1111111", "status": "failed"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "iid": 1, "name": "Failed CI", "ref": "main", "sha": "1111111aaaa", "status": "failed"})
 		case r.Method == http.MethodGet && ep == enc+"/pipelines/2":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": 2, "iid": 2, "name": "Canceled CI", "ref": "main", "sha": "2222222", "status": "canceled"})
-		case r.Method == http.MethodGet && (ep == enc+"/pipelines/1/jobs" || ep == enc+"/pipelines/2/jobs"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 2, "iid": 2, "name": "Canceled CI", "ref": "feat/cancel", "sha": "2222222aaaa", "status": "canceled"})
+		case r.Method == http.MethodGet && ep == enc+"/pipelines/3":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 3, "iid": 3, "name": "Green CI", "ref": "feat/green", "sha": "3333333aaaa", "status": "success"})
+		case r.Method == http.MethodGet && ep == enc+"/pipelines/4":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 4, "iid": 4, "name": "Running CI", "ref": "feat/run", "sha": "4444444aaaa", "status": "running"})
+		case r.Method == http.MethodGet && strings.HasPrefix(ep, enc+"/pipelines/") && strings.HasSuffix(ep, "/jobs"):
 			_ = json.NewEncoder(w).Encode([]map[string]any{})
 		case r.Method == http.MethodGet && ep == enc+"/merge_requests/10":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -2634,9 +2674,23 @@ func TestGitLabPluginRetryPipelineLabels(t *testing.T) {
 				"author":        map[string]any{"username": "dev"},
 				"head_pipeline": map[string]any{"id": 2, "iid": 2, "status": "canceled"},
 			})
-		case r.Method == http.MethodGet && ep == enc+"/merge_requests/10/approvals":
+		case r.Method == http.MethodGet && ep == enc+"/merge_requests/11":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 11, "iid": 11, "title": "Green MR", "state": "opened",
+				"source_branch": "feat/green", "target_branch": "main",
+				"author":        map[string]any{"username": "dev"},
+				"head_pipeline": map[string]any{"id": 3, "iid": 3, "status": "success"},
+			})
+		case r.Method == http.MethodGet && ep == enc+"/merge_requests/12":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 12, "iid": 12, "title": "Running MR", "state": "opened",
+				"source_branch": "feat/run", "target_branch": "main",
+				"author":        map[string]any{"username": "dev"},
+				"head_pipeline": map[string]any{"id": 4, "iid": 4, "status": "running"},
+			})
+		case r.Method == http.MethodGet && strings.HasSuffix(ep, "/approvals"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"approved": false, "approved_by": []map[string]any{}})
-		case r.Method == http.MethodGet && strings.HasPrefix(ep, enc+"/merge_requests/10/"):
+		case r.Method == http.MethodGet && strings.HasPrefix(ep, enc+"/merge_requests/"):
 			_ = json.NewEncoder(w).Encode([]map[string]any{})
 		default:
 			http.NotFound(w, r)
@@ -2659,8 +2713,9 @@ func TestGitLabPluginRetryPipelineLabels(t *testing.T) {
 	hs.validate(t, "list.schema.json", listRes.StructuredContent)
 	var listBody struct {
 		Items []struct {
-			ID      string `json:"id"`
-			Actions []struct {
+			ID       string `json:"id"`
+			Subtitle string `json:"subtitle"`
+			Actions  []struct {
 				Title string `json:"title"`
 				Group string `json:"group"`
 			} `json:"actions"`
@@ -2669,22 +2724,41 @@ func TestGitLabPluginRetryPipelineLabels(t *testing.T) {
 	if err := json.Unmarshal(listRes.StructuredContent, &listBody); err != nil {
 		t.Fatal(err)
 	}
+	wantSubByID := map[string]string{
+		"team/app#1": "main · 1111111",
+		"team/app#2": "feat/cancel · 2222222",
+		"team/app#3": "feat/green · 3333333",
+		"team/app#4": "feat/run · 4444444",
+	}
 	for _, it := range listBody.Items {
-		wantTitle := "Retry"
-		if it.ID == "team/app#1" {
-			wantTitle = "Retry failed"
+		if it.Subtitle != wantSubByID[it.ID] {
+			t.Errorf("list item %s subtitle = %q, want %q", it.ID, it.Subtitle, wantSubByID[it.ID])
 		}
-		if len(it.Actions) != 1 || it.Actions[0].Title != wantTitle || it.Actions[0].Group != "ci" {
-			t.Errorf("list item %s actions = %+v, want title=%q group=ci", it.ID, it.Actions, wantTitle)
+		switch it.ID {
+		case "team/app#1":
+			if len(it.Actions) != 1 || it.Actions[0].Title != "Retry failed" || it.Actions[0].Group != "ci" {
+				t.Errorf("list item %s actions = %+v, want title=Retry failed group=ci", it.ID, it.Actions)
+			}
+		case "team/app#2":
+			if len(it.Actions) != 1 || it.Actions[0].Title != "Retry" || it.Actions[0].Group != "ci" {
+				t.Errorf("list item %s actions = %+v, want title=Retry group=ci", it.ID, it.Actions)
+			}
+		default:
+			if len(it.Actions) != 0 {
+				t.Errorf("list item %s must not offer CI actions, got %+v", it.ID, it.Actions)
+			}
 		}
 	}
 
 	for _, tc := range []struct {
-		id    int
-		title string
+		id       int
+		subtitle string
+		title    string
 	}{
-		{1, "Retry failed"},
-		{2, "Retry"},
+		{1, "main · 1111111", "Retry failed"},
+		{2, "feat/cancel · 2222222", "Retry"},
+		{3, "feat/green · 3333333", ""},
+		{4, "feat/run · 4444444", ""},
 	} {
 		plRes, err := c.CallTool(ctx, "view_pipeline", map[string]any{"project": "team/app", "pipeline_id": tc.id})
 		if err != nil || plRes.IsError {
@@ -2692,7 +2766,8 @@ func TestGitLabPluginRetryPipelineLabels(t *testing.T) {
 		}
 		hs.validate(t, "pipeline.schema.json", plRes.StructuredContent)
 		var plBody struct {
-			Actions []struct {
+			Subtitle string `json:"subtitle"`
+			Actions  []struct {
 				Title string `json:"title"`
 				Group string `json:"group"`
 			} `json:"actions"`
@@ -2700,36 +2775,62 @@ func TestGitLabPluginRetryPipelineLabels(t *testing.T) {
 		if err := json.Unmarshal(plRes.StructuredContent, &plBody); err != nil {
 			t.Fatal(err)
 		}
+		if plBody.Subtitle != tc.subtitle {
+			t.Errorf("view_pipeline %d subtitle = %q, want %q", tc.id, plBody.Subtitle, tc.subtitle)
+		}
+		if tc.title == "" {
+			if len(plBody.Actions) != 0 {
+				t.Errorf("view_pipeline %d must not offer CI actions, got %+v", tc.id, plBody.Actions)
+			}
+			continue
+		}
 		if len(plBody.Actions) != 1 || plBody.Actions[0].Title != tc.title || plBody.Actions[0].Group != "ci" {
 			t.Errorf("view_pipeline %d actions = %+v, want title=%q group=ci", tc.id, plBody.Actions, tc.title)
 		}
 	}
 
-	mrRes, err := c.CallTool(ctx, "view_mr", map[string]any{"project": "team/app", "iid": 10})
-	if err != nil || mrRes.IsError {
-		t.Fatalf("view_mr 10: res=%+v err=%v", mrRes, err)
-	}
-	hs.validate(t, "card.schema.json", mrRes.StructuredContent)
-	var mrBody struct {
-		Actions []struct {
-			Tool  string `json:"tool"`
-			Title string `json:"title"`
-			Group string `json:"group"`
-		} `json:"actions"`
-	}
-	if err := json.Unmarshal(mrRes.StructuredContent, &mrBody); err != nil {
-		t.Fatal(err)
-	}
-	foundRetry := false
-	for _, act := range mrBody.Actions {
-		if act.Tool == "retry_pipeline" {
-			foundRetry = true
-			if act.Title != "Retry" || act.Group != "ci" {
-				t.Errorf("canceled MR retry_pipeline = %+v, want title=Retry group=ci", act)
+	for _, tc := range []struct {
+		iid        int
+		wantTitle  string
+		retryTitle string
+	}{
+		{10, "Canceled MR", "Retry"},
+		{11, "Green MR", ""},
+		{12, "Running MR", ""},
+	} {
+		mrRes, err := c.CallTool(ctx, "view_mr", map[string]any{"project": "team/app", "iid": tc.iid})
+		if err != nil || mrRes.IsError {
+			t.Fatalf("view_mr %d: res=%+v err=%v", tc.iid, mrRes, err)
+		}
+		hs.validate(t, "card.schema.json", mrRes.StructuredContent)
+		var mrBody struct {
+			Title   string `json:"title"`
+			Actions []struct {
+				Tool  string `json:"tool"`
+				Title string `json:"title"`
+				Group string `json:"group"`
+			} `json:"actions"`
+		}
+		if err := json.Unmarshal(mrRes.StructuredContent, &mrBody); err != nil {
+			t.Fatal(err)
+		}
+		if mrBody.Title != tc.wantTitle {
+			t.Errorf("MR !%d title = %q, want %q", tc.iid, mrBody.Title, tc.wantTitle)
+		}
+		var ciActs []string
+		for _, act := range mrBody.Actions {
+			if act.Tool == "retry_pipeline" || act.Group == "ci" {
+				ciActs = append(ciActs, act.Title)
 			}
 		}
-	}
-	if !foundRetry {
-		t.Fatalf("MR !10 missing retry_pipeline action: %+v", mrBody.Actions)
+		if tc.retryTitle == "" {
+			if len(ciActs) != 0 {
+				t.Errorf("MR !%d must not offer CI action, got %+v", tc.iid, mrBody.Actions)
+			}
+			continue
+		}
+		if len(ciActs) != 1 || ciActs[0] != tc.retryTitle {
+			t.Errorf("MR !%d retry_pipeline titles = %v, want [%q]", tc.iid, ciActs, tc.retryTitle)
+		}
 	}
 }

@@ -161,6 +161,29 @@ func approvedByViewer(mr glMR, viewer string) bool {
 	return false
 }
 
+func isRetryablePipelineStatus(status string) bool {
+	st := glRunStatus(status, false)
+	return st == "bad" || st == "cancelled"
+}
+
+func mrTitleText(iid int, title string) string {
+	if strings.TrimSpace(title) != "" {
+		return title
+	}
+	return fmt.Sprintf("MR !%d", iid)
+}
+
+func pipelineSubtitle(ref, sha string) string {
+	switch {
+	case ref != "" && sha != "":
+		return ref + " · " + sha
+	case ref != "":
+		return ref
+	default:
+		return sha
+	}
+}
+
 func retryPipelineTitle(status string) string {
 	if strings.EqualFold(status, "failed") {
 		return "Retry failed"
@@ -415,8 +438,8 @@ func (p *gitlabPlugin) viewMRs(ctx context.Context, rawArgs json.RawMessage) (*s
 		}
 		items = append(items, sdk.ListItem{
 			ID:        fmt.Sprintf("%s!%d", proj, mr.IID),
-			Title:     fmt.Sprintf("!%d %s", mr.IID, mr.Title),
-			Subtitle:  fmt.Sprintf("%s · %s -> %s · @%s", proj, mr.SourceBranch, mr.TargetBranch, mr.Author.Username),
+			Title:     mrTitleText(mr.IID, mr.Title),
+			Subtitle:  fmt.Sprintf("%s → %s · @%s", mr.SourceBranch, mr.TargetBranch, mr.Author.Username),
 			Group:     group,
 			Badges:    badges,
 			URL:       mr.WebURL,
@@ -485,22 +508,26 @@ func (p *gitlabPlugin) viewPipelines(ctx context.Context, rawArgs json.RawMessag
 				continue
 			}
 			st := glRunStatus(pl.Status, false)
-			items = append(items, sdk.ListItem{
-				ID:        fmt.Sprintf("%s#%d", pd.project, pl.ID),
-				Title:     pipelineTitle(pl),
-				Subtitle:  fmt.Sprintf("%s · %s · %s", pd.project, pl.Ref, sdk.ShortSHA(pl.SHA)),
-				Badges:    []map[string]any{sdk.MakeBadge(sdk.RunLabel(st), sdk.RunTone(st), "ci")},
-				URL:       pl.WebURL,
-				OpenArgs:  map[string]any{"project": pd.project, "pipeline_id": pl.ID},
-				Relations: pipelineRelations(pd.project, pl),
-				Actions: []map[string]any{
+			var rowActions []map[string]any
+			if isRetryablePipelineStatus(pl.Status) {
+				rowActions = []map[string]any{
 					{
 						"tool":  "retry_pipeline",
 						"title": retryPipelineTitle(pl.Status),
 						"group": "ci",
 						"args":  map[string]any{"project": pd.project, "pipeline_id": pl.ID},
 					},
-				},
+				}
+			}
+			items = append(items, sdk.ListItem{
+				ID:        fmt.Sprintf("%s#%d", pd.project, pl.ID),
+				Title:     pipelineTitle(pl),
+				Subtitle:  pipelineSubtitle(pl.Ref, sdk.ShortSHA(pl.SHA)),
+				Badges:    []map[string]any{sdk.MakeBadge(sdk.RunLabel(st), sdk.RunTone(st), "ci")},
+				URL:       pl.WebURL,
+				OpenArgs:  map[string]any{"project": pd.project, "pipeline_id": pl.ID},
+				Relations: pipelineRelations(pd.project, pl),
+				Actions:   rowActions,
 				UpdatedAt: firstNonEmpty(pl.UpdatedAt, pl.CreatedAt),
 			})
 		}
@@ -713,7 +740,7 @@ func (p *gitlabPlugin) viewMR(ctx context.Context, rawArgs json.RawMessage) (*sd
 		"group": "conversation",
 		"args":  map[string]any{"project": projPath, "iid": args.IID},
 	})
-	if pl != nil {
+	if pl != nil && isRetryablePipelineStatus(pl.Status) {
 		actions = append(actions, map[string]any{
 			"tool":  "retry_pipeline",
 			"title": retryPipelineTitle(pl.Status),
@@ -744,7 +771,7 @@ func (p *gitlabPlugin) viewMR(ctx context.Context, rawArgs json.RawMessage) (*sd
 	markdown := buildMRMarkdown(mr.Description, diffs)
 	card := map[string]any{
 		"id":        fmt.Sprintf("%s!%d", projPath, mr.IID),
-		"title":     fmt.Sprintf("!%d %s", mr.IID, mr.Title),
+		"title":     mrTitleText(mr.IID, mr.Title),
 		"subtitle":  projPath,
 		"tone":      tone,
 		"badges":    badges,
@@ -1023,12 +1050,15 @@ func (p *gitlabPlugin) viewPipeline(ctx context.Context, rawArgs json.RawMessage
 	pipeline := map[string]any{
 		"id":        fmt.Sprintf("%s#%d", projPath, pl.ID),
 		"title":     pipelineTitle(*pl),
-		"subtitle":  fmt.Sprintf("%s · %s · %s", projPath, pl.Ref, sdk.ShortSHA(pl.SHA)),
+		"subtitle":  pipelineSubtitle(pl.Ref, sdk.ShortSHA(pl.SHA)),
 		"status":    status,
 		"stages":    stages,
 		"links":     links,
 		"relations": pipelineRelations(projPath, *pl),
-		"actions": []map[string]any{
+		"jobs":      jobItems,
+	}
+	if isRetryablePipelineStatus(pl.Status) {
+		pipeline["actions"] = []map[string]any{
 			{
 				"tool":  "retry_pipeline",
 				"title": retryPipelineTitle(pl.Status),
@@ -1036,8 +1066,7 @@ func (p *gitlabPlugin) viewPipeline(ctx context.Context, rawArgs json.RawMessage
 				"group": "ci",
 				"args":  map[string]any{"project": projPath, "pipeline_id": pl.ID},
 			},
-		},
-		"jobs": jobItems,
+		}
 	}
 	if pl.WebURL != "" {
 		pipeline["url"] = pl.WebURL

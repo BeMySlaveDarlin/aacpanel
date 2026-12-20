@@ -723,6 +723,8 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	var prs struct {
 		Items []struct {
 			ID        string `json:"id"`
+			Title     string `json:"title"`
+			Subtitle  string `json:"subtitle"`
 			Group     string `json:"group"`
 			Relations struct {
 				Branch      string `json:"branch"`
@@ -752,6 +754,12 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		}
 		if it.ID == "acme/backend#418" {
 			foundPR418 = true
+			if it.Title != "LMS-1234: OAuth PKCE refresh family" {
+				t.Errorf("PR 418 title = %q, want title without #418 prefix", it.Title)
+			}
+			if it.Subtitle != "feat/LMS-1234-pkce → main · @dev" {
+				t.Errorf("PR 418 subtitle = %q, want branch → base · @author without repo", it.Subtitle)
+			}
 			if it.Group != "Mine" {
 				t.Errorf("PR 418 group = %q, want Mine", it.Group)
 			}
@@ -766,6 +774,12 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		}
 		if it.ID == "acme/backend#423" {
 			foundPR423 = true
+			if it.Title != "SER-979: webhook retry backoff" {
+				t.Errorf("PR 423 title = %q, want title without #423 prefix", it.Title)
+			}
+			if it.Subtitle != "feat/webhook-backoff → main · @teammate" {
+				t.Errorf("PR 423 subtitle = %q, want branch → base · @author without repo", it.Subtitle)
+			}
 			if it.Group != "Review requested" {
 				t.Errorf("PR 423 group = %q, want Review requested", it.Group)
 			}
@@ -791,7 +805,9 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	}
 	var runsList struct {
 		Items []struct {
-			Actions []struct {
+			ID       string `json:"id"`
+			Subtitle string `json:"subtitle"`
+			Actions  []struct {
 				Tool  string `json:"tool"`
 				Group string `json:"group"`
 			} `json:"actions"`
@@ -801,6 +817,14 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, it := range runsList.Items {
+		if it.ID == "acme/backend#9821" {
+			if it.Subtitle != "feat/LMS-1234-pkce · 8f3c21a" {
+				t.Errorf("run 9821 subtitle = %q, want branch · sha without repo", it.Subtitle)
+			}
+			if len(it.Actions) != 1 || it.Actions[0].Tool != "rerun_ci" || it.Actions[0].Group != "ci" {
+				t.Errorf("failed run 9821 actions = %+v, want rerun_ci in group ci", it.Actions)
+			}
+		}
 		for _, act := range it.Actions {
 			if act.Group != "ci" {
 				t.Errorf("view_runs action %s group = %q, want ci", act.Tool, act.Group)
@@ -831,6 +855,7 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		Tone    string `json:"tone"`
 	}
 	var card struct {
+		Title   string       `json:"title"`
 		Actions []cardAction `json:"actions"`
 		Links   []struct {
 			Title string `json:"title"`
@@ -847,6 +872,9 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	}
 	if err := json.Unmarshal(prRes.StructuredContent, &card); err != nil {
 		t.Fatal(err)
+	}
+	if card.Title != "LMS-1234: OAuth PKCE refresh family" {
+		t.Errorf("own PR 418 card title = %q, want title without #418 prefix", card.Title)
 	}
 	ownByTool := map[string]cardAction{}
 	for _, act := range card.Actions {
@@ -892,10 +920,14 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		t.Fatalf("ValidateViewForManifest pr card 423: %v", err)
 	}
 	var foreignCard struct {
+		Title   string       `json:"title"`
 		Actions []cardAction `json:"actions"`
 	}
 	if err := json.Unmarshal(prForeignRes.StructuredContent, &foreignCard); err != nil {
 		t.Fatal(err)
+	}
+	if foreignCard.Title != "SER-979: webhook retry backoff" {
+		t.Errorf("foreign PR 423 card title = %q, want title without #423 prefix", foreignCard.Title)
 	}
 	foreignReview := 0
 	foreignByTool := map[string]cardAction{}
@@ -924,6 +956,7 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		t.Fatalf("ValidateViewForManifest run pipeline: %v", err)
 	}
 	var pipe struct {
+		Subtitle string       `json:"subtitle"`
 		Status   string       `json:"status"`
 		Duration string       `json:"duration"`
 		Actions  []cardAction `json:"actions"`
@@ -936,6 +969,9 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	}
 	if err := json.Unmarshal(runRes.StructuredContent, &pipe); err != nil {
 		t.Fatal(err)
+	}
+	if pipe.Subtitle != "feat/LMS-1234-pkce · 8f3c21a" {
+		t.Errorf("view_run 9821 subtitle = %q, want branch · sha without repo", pipe.Subtitle)
 	}
 	for _, act := range pipe.Actions {
 		if act.Group != "ci" {
@@ -2616,4 +2652,293 @@ func TestGitHubPluginDualAliasPRSearch(t *testing.T) {
 			t.Fatalf("review query = %q, want fallback %q", review, wantReview)
 		}
 	})
+}
+
+func TestGitHubPluginCIActionsAndFormatting(t *testing.T) {
+	type runFixture struct {
+		id         int64
+		prNumber   int
+		prTitle    string
+		branch     string
+		sha        string
+		status     string
+		conclusion string
+	}
+	fixtures := []runFixture{
+		{id: 1, prNumber: 11, prTitle: "Green PR", branch: "feat/green", sha: "1111111abcdef", status: "completed", conclusion: "success"},
+		{id: 2, prNumber: 12, prTitle: "Running PR", branch: "feat/running", sha: "2222222abcdef", status: "in_progress", conclusion: ""},
+		{id: 3, prNumber: 13, prTitle: "Cancelled PR", branch: "feat/cancelled", sha: "3333333abcdef", status: "completed", conclusion: "cancelled"},
+		{id: 4, prNumber: 14, prTitle: "Timed out PR", branch: "feat/timeout", sha: "4444444abcdef", status: "completed", conclusion: "timed_out"},
+	}
+	byID := map[int64]runFixture{}
+	byBranch := map[string]runFixture{}
+	byPR := map[int]runFixture{}
+	for _, f := range fixtures {
+		byID[f.id] = f
+		byBranch[f.branch] = f
+		byPR[f.prNumber] = f
+	}
+
+	makeRunJSON := func(f runFixture) map[string]any {
+		return map[string]any{
+			"id":            f.id,
+			"name":          "CI",
+			"display_title": f.prTitle + " run",
+			"head_branch":   f.branch,
+			"head_sha":      f.sha,
+			"path":          ".github/workflows/ci.yml",
+			"status":        f.status,
+			"conclusion":    f.conclusion,
+			"run_attempt":   1,
+			"html_url":      fmt.Sprintf("https://github.com/acme/app/actions/runs/%d", f.id),
+			"updated_at":    fmt.Sprintf("2026-12-20T10:%02d:00Z", f.id),
+			"actor":         map[string]any{"login": "dev"},
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": "dev"})
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			reqBody, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(reqBody), "reviewThreads") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{}})
+				return
+			}
+			prs := make([]map[string]any, 0, len(fixtures))
+			for _, f := range fixtures {
+				prs = append(prs, map[string]any{
+					"number":      f.prNumber,
+					"title":       f.prTitle,
+					"isDraft":     false,
+					"url":         fmt.Sprintf("https://github.com/acme/app/pull/%d", f.prNumber),
+					"updatedAt":   fmt.Sprintf("2026-12-20T10:%02d:00Z", f.prNumber),
+					"headRefName": f.branch,
+					"baseRefName": "main",
+					"author":      map[string]any{"login": "dev"},
+					"repository":  map[string]any{"nameWithOwner": "acme/app"},
+				})
+			}
+			data := map[string]any{
+				"viewer": map[string]any{"login": "dev"},
+				"r0": map[string]any{
+					"nameWithOwner":    "acme/app",
+					"defaultBranchRef": map[string]any{"name": "main", "target": map[string]any{"committedDate": "2026-12-20T09:00:00Z"}},
+				},
+			}
+			for k, v := range evalGraphQLSearchFields(reqBody, "dev", prs) {
+				data[k] = v
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app/actions/runs":
+			branch := r.URL.Query().Get("branch")
+			if branch != "" {
+				if f, ok := byBranch[branch]; ok {
+					_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []map[string]any{makeRunJSON(f)}})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []map[string]any{}})
+				return
+			}
+			out := make([]map[string]any, 0, len(fixtures))
+			for _, f := range fixtures {
+				out = append(out, makeRunJSON(f))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": out})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/app/actions/runs/") && strings.HasSuffix(r.URL.Path, "/jobs"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"jobs": []map[string]any{}})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/app/actions/runs/"):
+			var id int64
+			_, _ = fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/acme/app/actions/runs/"), "%d", &id)
+			if f, ok := byID[id]; ok {
+				_ = json.NewEncoder(w).Encode(makeRunJSON(f))
+				return
+			}
+			http.NotFound(w, r)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/app/pulls/"):
+			rest := strings.TrimPrefix(r.URL.Path, "/repos/acme/app/pulls/")
+			if strings.Contains(rest, "/") {
+				_ = json.NewEncoder(w).Encode([]map[string]any{})
+				return
+			}
+			var num int
+			_, _ = fmt.Sscanf(rest, "%d", &num)
+			if f, ok := byPR[num]; ok {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"number": f.prNumber, "title": f.prTitle, "state": "open",
+					"html_url": fmt.Sprintf("https://github.com/acme/app/pull/%d", f.prNumber),
+					"user":     map[string]any{"login": "dev"},
+					"head":     map[string]any{"ref": f.branch, "sha": f.sha},
+					"base":     map[string]any{"ref": "main", "sha": "0000000"},
+				})
+				return
+			}
+			http.NotFound(w, r)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/app/issues/"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	bin := filepath.Join(t.TempDir(), "server")
+	buildReproducible(t, bin)
+	pluginDir := copyPluginDir(t, bin)
+	c := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
+		{ID: 1, Name: "app", Path: "/srv/proj/app", Remotes: map[string]string{"origin": "git@github.com:acme/app.git"}},
+	})
+	ctx := context.Background()
+
+	type actJSON struct {
+		Tool  string         `json:"tool"`
+		Title string         `json:"title"`
+		Group string         `json:"group"`
+		Args  map[string]any `json:"args"`
+	}
+
+	// view_prs titles and subtitles
+	prsRes, err := c.CallTool(ctx, "view_prs", nil)
+	if err != nil || prsRes.IsError {
+		t.Fatalf("view_prs: res=%+v err=%v", prsRes, err)
+	}
+	if err := plugin.ValidateView(plugin.KindList, prsRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateView prs: %v", err)
+	}
+	var prsBody struct {
+		Items []struct {
+			ID       string `json:"id"`
+			Title    string `json:"title"`
+			Subtitle string `json:"subtitle"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(prsRes.StructuredContent, &prsBody); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range prsBody.Items {
+		if strings.HasPrefix(it.Title, "#") {
+			t.Errorf("PR %s title kept number prefix: %q", it.ID, it.Title)
+		}
+		if strings.Contains(it.Subtitle, "acme/app") {
+			t.Errorf("PR %s subtitle repeated repo: %q", it.ID, it.Subtitle)
+		}
+	}
+
+	// view_runs CI actions and subtitles
+	runsRes, err := c.CallTool(ctx, "view_runs", nil)
+	if err != nil || runsRes.IsError {
+		t.Fatalf("view_runs: res=%+v err=%v", runsRes, err)
+	}
+	if err := plugin.ValidateView(plugin.KindList, runsRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateView runs: %v", err)
+	}
+	var runsBody struct {
+		Items []struct {
+			ID       string    `json:"id"`
+			Subtitle string    `json:"subtitle"`
+			Actions  []actJSON `json:"actions"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(runsRes.StructuredContent, &runsBody); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range runsBody.Items {
+		var id int64
+		_, _ = fmt.Sscanf(strings.TrimPrefix(it.ID, "acme/app#"), "%d", &id)
+		f := byID[id]
+		wantSub := fmt.Sprintf("%s · %s", f.branch, f.sha[:7])
+		if it.Subtitle != wantSub {
+			t.Errorf("run %d subtitle = %q, want %q", id, it.Subtitle, wantSub)
+		}
+		switch f.conclusion {
+		case "success", "":
+			if len(it.Actions) != 0 {
+				t.Errorf("run %d (%s/%s) must not offer CI action in list, got %+v", id, f.status, f.conclusion, it.Actions)
+			}
+		case "cancelled":
+			if len(it.Actions) != 1 || it.Actions[0].Group != "ci" || it.Actions[0].Args["failed_only"] != false {
+				t.Errorf("cancelled run %d list actions = %+v, want rerun_ci failed_only=false", id, it.Actions)
+			}
+		case "timed_out":
+			if len(it.Actions) != 1 || it.Actions[0].Group != "ci" || it.Actions[0].Args["failed_only"] != true {
+				t.Errorf("timed_out run %d list actions = %+v, want rerun_ci failed_only=true", id, it.Actions)
+			}
+		}
+	}
+
+	// view_pr and view_run per fixture
+	for _, f := range fixtures {
+		prRes, err := c.CallTool(ctx, "view_pr", map[string]any{"repo": "acme/app", "number": f.prNumber})
+		if err != nil || prRes.IsError {
+			t.Fatalf("view_pr %d: res=%+v err=%v", f.prNumber, prRes, err)
+		}
+		if err := plugin.ValidateView(plugin.KindCard, prRes.StructuredContent); err != nil {
+			t.Fatalf("ValidateView card %d: %v", f.prNumber, err)
+		}
+		var prCard struct {
+			Title   string    `json:"title"`
+			Actions []actJSON `json:"actions"`
+		}
+		if err := json.Unmarshal(prRes.StructuredContent, &prCard); err != nil {
+			t.Fatal(err)
+		}
+		if prCard.Title != f.prTitle {
+			t.Errorf("PR %d card title = %q, want %q", f.prNumber, prCard.Title, f.prTitle)
+		}
+		var ciActs []actJSON
+		for _, a := range prCard.Actions {
+			if a.Group == "ci" || a.Tool == "rerun_ci" {
+				ciActs = append(ciActs, a)
+			}
+		}
+		switch f.conclusion {
+		case "success", "":
+			if len(ciActs) != 0 {
+				t.Errorf("PR %d (%s/%s) card must not offer CI actions, got %+v", f.prNumber, f.status, f.conclusion, ciActs)
+			}
+		case "cancelled":
+			if len(ciActs) != 1 || ciActs[0].Args["failed_only"] != false {
+				t.Errorf("cancelled PR %d card CI actions = %+v, want failed_only=false", f.prNumber, ciActs)
+			}
+		case "timed_out":
+			if len(ciActs) != 1 || ciActs[0].Args["failed_only"] != true {
+				t.Errorf("timed_out PR %d card CI actions = %+v, want failed_only=true", f.prNumber, ciActs)
+			}
+		}
+
+		runRes, err := c.CallTool(ctx, "view_run", map[string]any{"repo": "acme/app", "run_id": f.id})
+		if err != nil || runRes.IsError {
+			t.Fatalf("view_run %d: res=%+v err=%v", f.id, runRes, err)
+		}
+		if err := plugin.ValidateView(plugin.KindPipeline, runRes.StructuredContent); err != nil {
+			t.Fatalf("ValidateView pipeline %d: %v", f.id, err)
+		}
+		var pipe struct {
+			Subtitle string    `json:"subtitle"`
+			Actions  []actJSON `json:"actions"`
+		}
+		if err := json.Unmarshal(runRes.StructuredContent, &pipe); err != nil {
+			t.Fatal(err)
+		}
+		wantSub := fmt.Sprintf("%s · %s", f.branch, f.sha[:7])
+		if pipe.Subtitle != wantSub {
+			t.Errorf("view_run %d subtitle = %q, want %q", f.id, pipe.Subtitle, wantSub)
+		}
+		switch f.conclusion {
+		case "success", "":
+			if len(pipe.Actions) != 0 {
+				t.Errorf("view_run %d (%s/%s) must not offer CI actions, got %+v", f.id, f.status, f.conclusion, pipe.Actions)
+			}
+		case "cancelled":
+			if len(pipe.Actions) != 1 || pipe.Actions[0].Title != "Rerun all jobs" || pipe.Actions[0].Group != "ci" || pipe.Actions[0].Args["failed_only"] != false {
+				t.Errorf("cancelled view_run %d actions = %+v, want only Rerun all jobs", f.id, pipe.Actions)
+			}
+		case "timed_out":
+			if len(pipe.Actions) != 2 || pipe.Actions[0].Title != "Rerun failed jobs" || pipe.Actions[1].Title != "Rerun all jobs" {
+				t.Errorf("timed_out view_run %d actions = %+v, want Rerun failed jobs and Rerun all jobs", f.id, pipe.Actions)
+			}
+		}
+	}
 }
