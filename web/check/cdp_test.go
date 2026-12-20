@@ -390,6 +390,7 @@ func startBrowser(chrome, pointer string) (*browser, error) {
 		"--use-angle=vulkan", "--enable-features=Vulkan", "--disable-background-networking",
 		"--disable-background-timer-throttling", "--disable-renderer-backgrounding",
 		"--disable-backgrounding-occluded-windows", "--hide-scrollbars",
+		"--disable-frame-rate-limit", "--disable-gpu-vsync",
 		"--blink-settings="+pointer, "about:blank")
 	b.cmd.ExtraFiles = []*os.File{chromeIn, chromeOut}
 	b.cmd.Stderr = b.stderr

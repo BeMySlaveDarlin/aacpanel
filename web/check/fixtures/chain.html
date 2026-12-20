@@ -527,6 +527,7 @@ window.done = (async () => {
     await type(sheetCard().querySelector(".requestnote textarea"), "Done elsewhere.");
     sheetButton("Cancel chain").click();
     await until(() => sent.length === beforeSheetCancel + 1 && !sheetButton("Cancel chain"));
+    await quiet();
     out.sheetCancel = sent.at(-1).kind === "act.cancel"
         && sent.at(-1).params.act === carried.id
         && sent.at(-1).params.note === "Done elsewhere."

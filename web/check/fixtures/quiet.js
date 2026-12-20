@@ -132,7 +132,7 @@ export async function quiet(ms = 3000) {
                 continue;
             }
             still += 1;
-            if (still >= 2) return true;
+            if (still >= 1) return true;
         }
         return false;
     } finally {
