@@ -338,6 +338,17 @@ func checkViewCrossRefs(m *Manifest, kindName string, raw json.RawMessage) error
 		}
 	case KindBoard:
 		checkAction("move", body["move"])
+		if filters, ok := body["filters"].(map[string]any); ok {
+			checkAction("filters.save", filters["save"])
+			if items, ok := filters["items"].([]any); ok {
+				for i, item := range items {
+					if f, ok := item.(map[string]any); ok {
+						checkAction(fmt.Sprintf("filters.items[%d].edit", i), f["edit"])
+						checkAction(fmt.Sprintf("filters.items[%d].delete", i), f["delete"])
+					}
+				}
+			}
+		}
 		if cols, ok := body["columns"].([]any); ok {
 			for i, c := range cols {
 				col, ok := c.(map[string]any)

@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	pluginVersion     = "0.1.0"
+	pluginVersion     = "0.2.0"
 	userAgent         = "aacpanel-plugin-yougile/" + pluginVersion
 	defaultAPIBase    = "https://ru.yougile.com/api-v2"
 	envAPIBase        = "AACP_YOUGILE_API_URL"
@@ -547,6 +547,11 @@ func (c *ygClient) ListAssignedTasks(ctx context.Context, userID string) ([]ygTa
 	return listAll[ygTask](ctx, c, "/task-list", url.Values{"assignedTo": {userID}}, "tasks")
 }
 
+// ListColumnTasks loads tasks for one visible board column via /task-list?columnId=.
+func (c *ygClient) ListColumnTasks(ctx context.Context, columnID string) ([]ygTask, error) {
+	return listAll[ygTask](ctx, c, "/task-list", url.Values{"columnId": {columnID}}, "tasks")
+}
+
 func (c *ygClient) GetTask(ctx context.Context, taskID string) (*ygTask, error) {
 	var task ygTask
 	if err := c.doGetTagged(ctx, "/tasks/"+url.PathEscape(taskID), "tasks", &task); err != nil {
@@ -659,6 +664,8 @@ type persistedState struct {
 	KeyHash    string                  `json:"keyHash,omitempty"`
 	Viewer     *ygUser                 `json:"viewer,omitempty"`
 	ViewerAt   time.Time               `json:"viewerAt,omitempty"`
+	Users      map[string]ygUser       `json:"users,omitempty"`
+	UsersAt    time.Time               `json:"usersAt,omitempty"`
 	BoardID    string                  `json:"boardId,omitempty"`
 	BoardTitle string                  `json:"boardTitle,omitempty"`
 	Columns    []ygColumn              `json:"columns,omitempty"`
@@ -694,36 +701,50 @@ func loadPersistedState() persistedState {
 	return st
 }
 
+func writeFileAtomic(path, tmpPattern string, raw []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, tmpPattern)
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 func savePersistedState(st persistedState) {
 	path := stateFilePath()
 	if path == "" {
-		return
-	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
 	raw, err := json.Marshal(st)
 	if err != nil {
 		return
 	}
-	tmp, err := os.CreateTemp(dir, ".state-*.tmp")
-	if err != nil {
-		return
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-	}
+	_ = writeFileAtomic(path, ".state-*.tmp", raw)
 }
 
 func ygTimestamp(raw int64) time.Time {

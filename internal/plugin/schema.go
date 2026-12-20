@@ -196,7 +196,52 @@ func ValidateView(kindName string, raw []byte) error {
 	if !ok {
 		return fmt.Errorf("unknown plugin view kind %q", kindName)
 	}
-	return validateAgainst(kindName+" view", sch, raw)
+	if err := validateAgainst(kindName+" view", sch, raw); err != nil {
+		return err
+	}
+	if kindName == KindBoard {
+		return validateBoardSemantics(raw)
+	}
+	return nil
+}
+
+func validateBoardSemantics(raw []byte) error {
+	var payload struct {
+		Filters *struct {
+			Items []struct {
+				ID     string `json:"id"`
+				Active bool   `json:"active"`
+			} `json:"items"`
+		} `json:"filters"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil || payload.Filters == nil {
+		return nil
+	}
+	var errs []FieldError
+	seen := make(map[string]bool, len(payload.Filters.Items))
+	activeSeen := false
+	for i, item := range payload.Filters.Items {
+		if seen[item.ID] {
+			errs = append(errs, FieldError{
+				Path:    fmt.Sprintf("filters.items[%d].id", i),
+				Message: fmt.Sprintf("duplicate filter id %q", item.ID),
+			})
+		}
+		seen[item.ID] = true
+		if item.Active {
+			if activeSeen {
+				errs = append(errs, FieldError{
+					Path:    fmt.Sprintf("filters.items[%d].active", i),
+					Message: "at most one filter may be active",
+				})
+			}
+			activeSeen = true
+		}
+	}
+	if len(errs) > 0 {
+		return &ValidationError{Target: "board view", Fields: errs}
+	}
+	return nil
 }
 
 // ValidateEvents checks a JSON event-poll response against events.schema.json.

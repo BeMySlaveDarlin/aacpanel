@@ -109,3 +109,42 @@ func TestCheckViewCrossRefsToggleItems(t *testing.T) {
 		t.Fatalf("expected error naming items[1].off.tool, got %v", err)
 	}
 }
+
+func TestCheckViewCrossRefsBoardFilters(t *testing.T) {
+	m := &Manifest{
+		Actions: []ActionSpec{
+			{Tool: "save_filter", Title: "Save filter", Changes: true},
+			{Tool: "delete_filter", Title: "Delete filter", Changes: true, Danger: true},
+		},
+	}
+	valid := `{
+		"columns": [],
+		"filters": {
+			"items": [
+				{"id": "all", "title": "All", "active": false},
+				{
+					"id": "f_1",
+					"title": "Active",
+					"active": true,
+					"edit": {"tool": "save_filter", "group": "lifecycle"},
+					"delete": {"tool": "delete_filter", "group": "lifecycle"}
+				}
+			],
+			"save": {"tool": "save_filter", "group": "lifecycle"}
+		}
+	}`
+	if err := checkViewCrossRefs(m, KindBoard, []byte(valid)); err != nil {
+		t.Fatalf("expected valid board filter cross-refs, got %v", err)
+	}
+
+	empty := &Manifest{}
+	err := checkViewCrossRefs(empty, KindBoard, []byte(valid))
+	if err == nil {
+		t.Fatal("expected undeclared board filter action errors")
+	}
+	for _, want := range []string{"filters.save.tool", "filters.items[1].edit.tool", "filters.items[1].delete.tool"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected error naming %s, got %v", want, err)
+		}
+	}
+}
