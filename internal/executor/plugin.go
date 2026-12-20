@@ -376,6 +376,7 @@ func writePluginContextFile(contextDir string, pctx *action.PluginContext, setti
 				if len(cp.Remotes) == 0 {
 					cp.Remotes = readGitRemotes(cp.Path)
 				}
+				cp.Remotes = stripRemotesCredentials(cp.Remotes)
 				enriched.Projects[i] = cp
 			}
 		}

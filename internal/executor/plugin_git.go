@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,12 +48,12 @@ func readGitRemotes(projectPath string) map[string]string {
 			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(key), "url") {
-			url := strings.TrimSpace(val)
-			if url != "" {
+			remote := strings.TrimSpace(val)
+			if remote != "" {
 				if remotes == nil {
 					remotes = map[string]string{}
 				}
-				remotes[currentRemote] = url
+				remotes[currentRemote] = remote
 			}
 		}
 	}
@@ -69,4 +70,38 @@ func parseRemoteSection(section string) string {
 		return strings.TrimSpace(rest[1 : len(rest)-1])
 	}
 	return ""
+}
+
+// stripRemoteCredentials removes credentials a remote URL may carry, so a
+// plugin sees where a project lives but not how its owner signs in to it: an
+// http(s) remote loses its whole userinfo (a token often stands in the user
+// name), an ssh one keeps the user name and loses the password. scp-like
+// remotes (git@host:path) carry no secret and pass as they are.
+func stripRemoteCredentials(remote string) string {
+	if !strings.Contains(remote, "://") {
+		return remote
+	}
+	u, err := url.Parse(remote)
+	if err != nil || u.User == nil {
+		return remote
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		u.User = nil
+	default:
+		u.User = url.User(u.User.Username())
+	}
+	return u.String()
+}
+
+// stripRemotesCredentials applies stripRemoteCredentials to every remote.
+func stripRemotesCredentials(remotes map[string]string) map[string]string {
+	if len(remotes) == 0 {
+		return remotes
+	}
+	out := make(map[string]string, len(remotes))
+	for name, remote := range remotes {
+		out[name] = stripRemoteCredentials(remote)
+	}
+	return out
 }

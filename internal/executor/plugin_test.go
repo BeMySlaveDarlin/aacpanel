@@ -187,6 +187,56 @@ func TestPluginGitRemotes(t *testing.T) {
 	}
 }
 
+func TestPluginContextRemotesCarryNoCredentials(t *testing.T) {
+	cases := map[string]string{
+		"https://user:glpat-SECRET@gitlab.example.com/org/repo.git": "https://gitlab.example.com/org/repo.git",
+		"https://ghp_SECRET@github.com/org/repo.git":                "https://github.com/org/repo.git",
+		"http://oauth2:SECRET@git.example.com:8080/repo":            "http://git.example.com:8080/repo",
+		"ssh://git:SECRET@example.com:2222/org/repo.git":            "ssh://git@example.com:2222/org/repo.git",
+		"ssh://git@example.com/org/repo.git":                        "ssh://git@example.com/org/repo.git",
+		"git@example.com:org/repo.git":                              "git@example.com:org/repo.git",
+		"https://example.com/org/repo.git":                          "https://example.com/org/repo.git",
+	}
+	for in, want := range cases {
+		if got := stripRemoteCredentials(in); got != want {
+			t.Errorf("stripRemoteCredentials(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	dir := t.TempDir()
+	gitDir := filepath.Join(dir, ".git")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "[remote \"origin\"]\n\turl = https://me:glpat-SECRET@gitlab.example.com/org/repo.git\n"
+	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pctx := &action.PluginContext{Projects: []action.PluginProjectInfo{
+		{ID: 1, Name: "read", Path: dir},
+		{ID: 2, Name: "given", Path: t.TempDir(), Remotes: map[string]string{"origin": "https://x-access-token:ghs_SECRET@github.com/org/given.git"}},
+	}}
+	ctxDir := t.TempDir()
+	if err := writePluginContextFile(ctxDir, pctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(ctxDir, "context.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "SECRET") {
+		t.Fatalf("plugin context keeps remote credentials: %s", raw)
+	}
+	for _, want := range []string{"https://gitlab.example.com/org/repo.git", "https://github.com/org/given.git"} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("plugin context lacks remote %s: %s", want, raw)
+		}
+	}
+}
+
 func TestPluginApproveImmutableAndHashMismatch(t *testing.T) {
 	isolatePluginEnv(t)
 	src := filepath.Join(t.TempDir(), "sample")
