@@ -501,6 +501,7 @@ func TestRunActionCarriesEveryFileToExecutor(t *testing.T) {
 // copy at its own ceiling beside every file does not count against the
 // weight of the batch.
 func TestRunActionSendsBiggestPackWithCopies(t *testing.T) {
+	t.Parallel()
 	client, fake := startFakeExec(t, action.Response{OK: true})
 	srv := &Server{hostName: "STAND-01", auth: &auth.Service{}, exec: client}
 
@@ -566,6 +567,7 @@ func TestRunActionRefusesABrokenCopy(t *testing.T) {
 }
 
 func TestRunActionSendsBiggestFile(t *testing.T) {
+	t.Parallel()
 	client, fake := startFakeExec(t, action.Response{OK: true})
 	srv := &Server{hostName: "STAND-01", auth: &auth.Service{}, exec: client}
 

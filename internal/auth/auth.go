@@ -73,6 +73,25 @@ type Service struct {
 	dmu      sync.Mutex
 	dcache   map[int64]deviceCheck
 	tokenDev int64
+	now      func() time.Time
+}
+
+// SetClock replaces the clock used for session expiry, refresh, device cache
+// and login throttle checks. Passing nil restores time.Now.
+func (a *Service) SetClock(fn func() time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.now = fn
+}
+
+func (a *Service) currentTime() time.Time {
+	a.mu.Lock()
+	fn := a.now
+	a.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return time.Now()
 }
 
 type attempt struct {
@@ -180,7 +199,7 @@ func (a *Service) parse(token string) (sessionInfo, bool) {
 
 // IssueDevice issues a session cookie bound to a device.
 func (a *Service) IssueDevice(w http.ResponseWriter, secure bool, device int64) {
-	now := time.Now()
+	now := a.currentTime()
 	a.setCookie(w, secure, sessionInfo{issued: now, seen: now, device: device})
 }
 
@@ -210,7 +229,7 @@ func (a *Service) IssueBearer(r *http.Request) (string, error) {
 	if err := a.validate(r.Context(), info); err != nil {
 		return "", err
 	}
-	info.seen = time.Now()
+	info.seen = a.currentTime()
 	return a.token(info), nil
 }
 
@@ -242,8 +261,8 @@ func (a *Service) Guard(w http.ResponseWriter, r *http.Request, secure bool) err
 	if err := a.validate(r.Context(), info); err != nil {
 		return err
 	}
-	if src == srcCookie && time.Since(info.seen) > a.ttl.Idle/refreshFraction {
-		info.seen = time.Now()
+	if src == srcCookie && a.currentTime().Sub(info.seen) > a.ttl.Idle/refreshFraction {
+		info.seen = a.currentTime()
 		a.setCookie(w, secure, info)
 	}
 	return nil
@@ -277,7 +296,7 @@ func (a *Service) checkFrom(r *http.Request, stream bool) (sessionInfo, error) {
 }
 
 func (a *Service) validate(ctx context.Context, info sessionInfo) error {
-	now := time.Now()
+	now := a.currentTime()
 	if now.Sub(info.issued) > a.ttl.Absolute {
 		return ErrExpired
 	}
@@ -379,7 +398,7 @@ func (a *Service) deviceActive(ctx context.Context, id int64) bool {
 	if devices == nil {
 		return false
 	}
-	if known && time.Since(prev.at) < deviceCheckTTL {
+	if known && a.currentTime().Sub(prev.at) < deviceCheckTTL {
 		return prev.ok
 	}
 
@@ -388,7 +407,7 @@ func (a *Service) deviceActive(ctx context.Context, id int64) bool {
 
 	ok, err := devices.Exists(ctx, id)
 	if err != nil {
-		if known && prev.ok && time.Since(prev.at) < deviceGrace {
+		if known && prev.ok && a.currentTime().Sub(prev.at) < deviceGrace {
 			return true
 		}
 		log.Printf("auth: checking device %d: %v", id, err)
@@ -399,7 +418,7 @@ func (a *Service) deviceActive(ctx context.Context, id int64) bool {
 	if len(a.dcache) >= deviceCacheLimit {
 		clear(a.dcache)
 	}
-	a.dcache[id] = deviceCheck{ok: ok, at: time.Now()}
+	a.dcache[id] = deviceCheck{ok: ok, at: a.currentTime()}
 	a.dmu.Unlock()
 	return ok
 }
@@ -419,8 +438,13 @@ func (a *Service) Throttle(remote string) time.Duration {
 	if !ok {
 		return 0
 	}
-	if time.Now().Before(at.until) {
-		return time.Until(at.until)
+	fn := a.now
+	if fn == nil {
+		fn = time.Now
+	}
+	t := fn()
+	if t.Before(at.until) {
+		return at.until.Sub(t)
 	}
 	return 0
 }
@@ -430,17 +454,22 @@ func (a *Service) Fail(remote string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	at, ok := a.attempts[remote]
-	if !ok || time.Now().After(at.until) && at.count >= 5 {
+	fn := a.now
+	if fn == nil {
+		fn = time.Now
+	}
+	now := fn()
+	if !ok || now.After(at.until) && at.count >= 5 {
 		at = &attempt{}
 		a.attempts[remote] = at
 	}
 	at.count++
 	if at.count >= 5 {
-		at.until = time.Now().Add(time.Minute)
+		at.until = now.Add(time.Minute)
 	}
 	if len(a.attempts) > 1000 {
 		for k, v := range a.attempts {
-			if time.Now().After(v.until) {
+			if now.After(v.until) {
 				delete(a.attempts, k)
 			}
 		}
