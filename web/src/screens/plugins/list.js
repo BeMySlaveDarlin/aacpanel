@@ -3,7 +3,7 @@ import { useMemo, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
-import { ActionConfirmBox, findActionSpec, matchSessionByBranch } from "./actionform.js";
+import { ActionConfirmBox, actionGroup, findActionSpec, matchSessionByBranch, pickListRowAction } from "./actionform.js";
 import { PluginTime } from "./time.js";
 
 function itemTone(item) {
@@ -13,6 +13,20 @@ function itemTone(item) {
         if (item.badges.some((b) => b && b.tone === "ok")) return "ok";
     }
     return "idle";
+}
+
+function splitListId(rawId) {
+    const text = String(rawId || "");
+    const m = /^(.+?)([#!]\d+)$/.exec(text);
+    if (m) return { prefix: m[1], ref: m[2] };
+    return { prefix: "", ref: text };
+}
+
+function metaToneClass(tone) {
+    if (tone === "ok") return "plg-ok";
+    if (tone === "warn") return "plg-warn";
+    if (tone === "bad") return "plg-bad";
+    return "plg-dim";
 }
 
 function ListRow({
@@ -31,7 +45,12 @@ function ListRow({
     const tone = itemTone(item);
     const branch = item.relations && item.relations.branch ? item.relations.branch : "";
     const live = matchSessionByBranch(snapshot, branch);
-    const rowActions = Array.isArray(item.actions) ? item.actions : [];
+    const rowAction = pickListRowAction(item.actions);
+    const badges = Array.isArray(item.badges) ? item.badges.filter((b) => b && b.label) : [];
+    const primaryBadge = badges[0] || null;
+    const extraBadges = badges.slice(1);
+    const idParts = splitListId(item.id);
+    const showMeta = Boolean(item.subtitle || live || extraBadges.length > 0 || rowAction);
 
     const openRow = () => {
         if (!openView || !onOpen) return;
@@ -52,16 +71,22 @@ function ListRow({
                     onKeyDown=${openView ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRow(); } } : undefined}
                 >
                     <div class="plg-prtop">
-                        <span class="plg-prnum">${item.id}</span>
-                        ${Array.isArray(item.badges) && item.badges.map((b, idx) => html`
-                            <span key=${idx} class="plg-status-pill" data-tone=${b.tone || "idle"}>${b.label}</span>
-                        `)}
+                        <span class="plg-prnum" title=${item.id}>
+                            ${idParts.prefix && html`<span class="plg-prrepo">${idParts.prefix}</span>`}
+                            <span class="plg-prref">${idParts.ref}</span>
+                        </span>
+                        ${primaryBadge && html`
+                            <span class="plg-status-pill" data-tone=${primaryBadge.tone || "idle"}>${primaryBadge.label}</span>
+                        `}
                         ${item.updatedAt && html`<${PluginTime} value=${item.updatedAt} className="plg-prage" />`}
                     </div>
                     <div class="plg-prtitle">${item.title}</div>
-                    ${(item.subtitle || live || branch) && html`
+                    ${showMeta && html`
                         <div class="plg-prmeta">
-                            ${item.subtitle && html`<span>${item.subtitle}</span>`}
+                            ${extraBadges.map((b, idx) => html`
+                                <span key=${idx} class=${`plg-meta-tag ${metaToneClass(b.tone)}`}>${b.label}</span>
+                            `)}
+                            ${item.subtitle && html`<span class="plg-prmeta-text" title=${item.subtitle}>${item.subtitle}</span>`}
                             ${live && html`
                                 <button
                                     type="button"
@@ -75,22 +100,22 @@ function ListRow({
                                     <span class="plg-sess-name">${live.session}</span>
                                 </button>
                             `}
+                            ${rowAction && html`
+                                <button
+                                    type="button"
+                                    class=${`plg-btn-sm plg-row-act${rowAction.primary ? " primary" : " ghost"}`}
+                                    data-row-action=${rowAction.tool}
+                                    data-action-group=${actionGroup(rowAction)}
+                                    onClick=${(e) => {
+                                        e.stopPropagation();
+                                        setActiveAction((cur) => (cur && cur.tool === rowAction.tool ? null : rowAction));
+                                    }}
+                                >${rowAction.title || rowAction.tool}</button>
+                            `}
                         </div>
                     `}
                 </div>
                 <div class="plg2-item-right">
-                    ${rowActions.map((act, idx) => html`
-                        <button
-                            key=${`${act.tool}:${idx}`}
-                            type="button"
-                            class=${`plg-btn-sm${act.primary ? " primary" : " ghost"}`}
-                            data-row-action=${act.tool}
-                            onClick=${(e) => {
-                                e.stopPropagation();
-                                setActiveAction((cur) => (cur && cur.tool === act.tool ? null : act));
-                            }}
-                        >${act.title || act.tool}</button>
-                    `)}
                     ${item.url && !openView && html`
                         <a
                             class="plg-btn-sm ghost"

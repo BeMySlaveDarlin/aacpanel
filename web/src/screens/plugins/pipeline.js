@@ -5,7 +5,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 
 import { html } from "../../html.js";
 import { useWide } from "../../ui/wide.js";
-import { ActionConfirmBox, findActionSpec } from "./actionform.js";
+import { ActionConfirmBox, actionGroup, findActionSpec, groupActions } from "./actionform.js";
+import { PluginTime } from "./time.js";
 
 function runTone(status) {
     if (status === "ok") return "ok";
@@ -366,6 +367,8 @@ function JobDetailCard({ job, instance, manifestActions, actionSchemas, runActio
 
 export function PluginPipelineView({
     data,
+    headTitle = "",
+    externalUrl = "",
     instance,
     manifestActions,
     actionSchemas,
@@ -377,7 +380,9 @@ export function PluginPipelineView({
     const jobs = Array.isArray(data && data.jobs) ? data.jobs : [];
     const stages = Array.isArray(data && data.stages) ? data.stages : [];
     const links = Array.isArray(data && data.links) ? data.links : [];
-    const topActions = Array.isArray(data && data.actions) ? data.actions : [];
+    const visibleLinks = links.filter((l) => l && (l.view || (!externalUrl && l.url)));
+    const grouped = useMemo(() => groupActions(data && data.actions), [data && data.actions]);
+    const topActions = grouped.ci.length > 0 ? grouped.ci : grouped.lifecycle;
 
     const initialJobId = useMemo(() => {
         const failed = jobs.find((j) => j.status === "bad");
@@ -398,18 +403,30 @@ export function PluginPipelineView({
     const selectedJob = jobs.find((j) => j.id === selectedId) || jobs[0] || null;
     const tone = runTone(data && data.status);
     const hasStages = stages.length > 0;
+    const rawTitle = data && typeof data.title === "string" ? data.title.trim() : "";
+    const showBodyTitle = Boolean(rawTitle && rawTitle.toLowerCase() !== String(headTitle || "").trim().toLowerCase());
+    const showStartedAt = Boolean(
+        data
+        && data.startedAt
+        && !String(data.subtitle || "").includes(String(data.startedAt)),
+    );
 
     return html`
         <div class="plg2-page" data-view-kind="pipeline">
             <div class="plg2-pr-head">
-                ${data.subtitle && html`<div class="plg2-mono-sub"><span>${data.subtitle}</span></div>`}
-                ${data.title && html`<h1 class="plg2-pr-h1">${data.title}</h1>`}
+                ${(data.subtitle || showStartedAt) && html`
+                    <div class="plg2-mono-sub">
+                        ${data.subtitle && html`<span>${data.subtitle}</span>`}
+                        ${showStartedAt && html`<span>·</span><${PluginTime} value=${data.startedAt} />`}
+                    </div>
+                `}
+                ${showBodyTitle && html`<h1 class="plg2-pr-h1">${rawTitle}</h1>`}
                 <div class="plg2-pill-row plg2-between">
                     <div class="plg2-pill-row">
                         <span class="plg-status-pill" data-tone=${tone}>
                             ${statusLabel(data.status)}${data.duration ? ` · ${data.duration}` : ""}
                         </span>
-                        ${links.map((link, idx) => link.view ? html`
+                        ${visibleLinks.map((link, idx) => link.view ? html`
                             <button
                                 key=${idx}
                                 type="button"
@@ -424,7 +441,9 @@ export function PluginPipelineView({
                             <button
                                 key=${`${act.tool}:${idx}`}
                                 type="button"
-                                class=${`plg-btn-sm${act.primary ? " primary" : " ghost"}`}
+                                class=${`plg-btn-sm${act.primary || idx === 0 ? " primary" : " ghost"}`}
+                                data-pipeline-action=${act.tool}
+                                data-action-group=${actionGroup(act)}
                                 onClick=${() => setTopAction((cur) => (cur && cur.tool === act.tool ? null : act))}
                             >${act.title || act.tool}</button>
                         `)}

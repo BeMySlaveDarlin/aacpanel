@@ -66,6 +66,33 @@ export function missingRequiredFields(schema, args) {
     return required.filter((key) => isMissingValue(given[key]));
 }
 
+const ACTION_GROUPS = new Set(["review", "ci", "lifecycle", "conversation"]);
+
+export function actionGroup(act) {
+    const raw = act && typeof act.group === "string" ? act.group.trim() : "";
+    return ACTION_GROUPS.has(raw) ? raw : "lifecycle";
+}
+
+export function groupActions(actions) {
+    const out = { review: [], ci: [], lifecycle: [], conversation: [] };
+    if (!Array.isArray(actions)) return out;
+    for (const act of actions) {
+        if (!act || !act.tool) continue;
+        out[actionGroup(act)].push(act);
+    }
+    return out;
+}
+
+export function pickListRowAction(actions) {
+    if (!Array.isArray(actions)) return null;
+    for (const act of actions) {
+        if (!act || !act.tool) continue;
+        const grp = actionGroup(act);
+        if (grp === "ci" || grp === "lifecycle") return act;
+    }
+    return null;
+}
+
 export function findActionSpec(actions, tool) {
     if (!Array.isArray(actions) || !tool) return null;
     return actions.find((a) => a && a.tool === tool) || null;

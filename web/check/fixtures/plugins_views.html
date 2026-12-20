@@ -424,10 +424,15 @@ async function runBehavioral() {
     if (actionPosts.length !== 4) throw new Error(`request changes failed: ${text(rcBox)}`);
     await quiet();
 
-    // 7. Danger + missing required field (merge_pr)
-    document.querySelector('[data-card-action="merge_pr"]').click();
-    await until(() => document.querySelector('[data-verdict-bar] [data-tool="merge_pr"]'), "merge schema form");
-    const mergeForm = document.querySelector('[data-verdict-bar] [data-tool="merge_pr"]');
+    // 7. Danger + missing required field (merge_pr in lifecycle block on Overview)
+    if (!wide) {
+        document.querySelector('[data-subtab="overview"]').click();
+        await until(() => document.querySelector('[data-lifecycle-block="true"]'), "overview lifecycle block");
+        await quiet();
+    }
+    document.querySelector('[data-lifecycle-block="true"] [data-card-action="merge_pr"]').click();
+    await until(() => document.querySelector('[data-lifecycle-block="true"] [data-tool="merge_pr"]'), "merge schema form");
+    const mergeForm = document.querySelector('[data-lifecycle-block="true"] [data-tool="merge_pr"]');
     out.mergeSchemaForm = mergeForm.dataset.schemaForm;
     out.mergeHasDangerConfirm = Boolean(mergeForm.querySelector('[data-danger-confirm="true"]'));
     setInput(mergeForm.querySelector('select[name="method"]'), "squash");
@@ -489,11 +494,15 @@ async function runBehavioral() {
 
     // 10. Host needs_secret error state renders missing secret names cleanly
     forceNeedsSecretOnce = true;
+    document.querySelector('[data-plugin-more="true"]').click();
+    await until(() => document.querySelector('[data-plugin-refresh="true"]'), "detail overflow refresh");
     document.querySelector('[data-plugin-refresh="true"]').click();
     await until(() => document.querySelector('[data-plugin-state="needs_secret"]'), "needs_secret state");
     out.needsSecret = text(document.querySelector('[data-plugin-state="needs_secret"]'));
 
     // 11. View cache, parallel tab prefetch, stale-while-revalidate refresh error, and detail preview.
+    document.querySelector('[data-plugin-back="true"]').click();
+    await until(() => document.querySelector(".pclose"), "return from gitlab detail");
     document.querySelector(".pclose").click();
     await until(() => !document.querySelector('[data-plugin-route="plugin"]'), "close gitlab page");
     clearPluginViewCache();

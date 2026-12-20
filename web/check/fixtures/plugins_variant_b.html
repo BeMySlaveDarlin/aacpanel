@@ -1,0 +1,679 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<div id="root"></div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { App } from "/src/app.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { resetPluginCache } from "/src/data/plugins.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const wide = window.innerWidth >= 1100;
+const nowMs = Date.now();
+const now = Math.floor(nowMs / 1000);
+const isoAgo = (sec) => new Date(nowMs - sec * 1000).toISOString();
+const isoFresh = isoAgo(15);
+
+const win = (pct, leftSec, forecast) => ({ pct, resetsAt: now + leftSec, ...(forecast ? { forecast } : {}) });
+
+const profileMap = [
+    {
+        id: 4,
+        profile: "Acme",
+        name: "Acme",
+        groups: [
+            {
+                id: 41,
+                name: "Core",
+                projects: [
+                    { id: 401, name: "evirma", path: "/srv/evirma", session: "evirma" },
+                    { id: 402, name: "lms", path: "/srv/lms", session: "lms" },
+                ],
+            },
+        ],
+    },
+];
+
+const sessions = [
+    {
+        session: "evirma",
+        sessionId: "live-evirma",
+        contour: 4,
+        profile: "Acme",
+        agent: "claude",
+        model: "claude-opus-5-5",
+        effort: "high",
+        permissionMode: "auto",
+        transport: "stream",
+        status: "idle",
+        pct: 20,
+        tokens: 200000,
+        limit: 1000000,
+        limitKnown: true,
+        messages: 8,
+        cwd: "/srv/evirma",
+        branch: "research/ci-runner-load",
+        startedAt: isoAgo(1800),
+        lastRequestAt: isoAgo(60),
+        res: { mem: 420 * 1024 * 1024, cpu: 2.1 },
+        project: { id: 401, name: "evirma", path: "/srv/evirma", group: "Core" },
+    },
+];
+
+const limits = {
+    profile: "Acme",
+    contour: 4,
+    at: now - 30,
+    ageSec: 30,
+    fiveHour: win(25, 3 * 3600, { pace: 5, pct: 40, tone: "fine" }),
+    sevenDay: win(40, 4 * 86400, { pace: 0.4, pct: 55, tone: "fine" }),
+    contours: [
+        {
+            profile: "Acme",
+            contour: 4,
+            at: now - 30,
+            ageSec: 30,
+            fiveHour: win(25, 3 * 3600, { pace: 5, pct: 40, tone: "fine" }),
+            sevenDay: win(40, 4 * 86400, { pace: 0.4, pct: 55, tone: "fine" }),
+        },
+    ],
+};
+
+const snapshot = {
+    at: now,
+    hostName: "panel",
+    host: {
+        home: "/home/u",
+        layout: 0,
+        cpuPct: 14,
+        cpus: 8,
+        load: [0.6, 0.5, 0.4],
+        uptime: 10 * 86400,
+        mem: { pct: 38, used: 11 * (1 << 30), total: 32 * (1 << 30) },
+        disks: [{ mount: "/", pct: 42 }],
+        net: [{ iface: "eth0", rxRate: 12000, txRate: 8000 }],
+        agents: ["claude"],
+    },
+    profileMap,
+    sessions,
+    limits,
+    sessionNotes: [],
+};
+
+const okStatus = () => ({ state: "ok", code: "", message: "", missingSecrets: [], checkedAt: isoFresh });
+
+const instances = [
+    {
+        id: "inst-github-4",
+        pluginId: "github",
+        pluginName: "GitHub",
+        description: "Pull requests and Actions",
+        versionId: 5,
+        version: "0.3.2",
+        hash: "gh-hash-5",
+        apiVersion: 1,
+        profileId: 4,
+        contourName: "Acme",
+        hasIcon: false,
+        iconUrl: "",
+        icons: {},
+        hasChip: true,
+        chipRefreshMin: 5,
+        views: [
+            { id: "prs", title: "PR", kind: "list", tool: "list_prs", tab: true, open: "pr" },
+            { id: "pr", title: "PR detail", kind: "card", tool: "get_pr", tab: false },
+            { id: "runs", title: "CI/CD", kind: "list", tool: "list_runs", tab: true, open: "run" },
+            { id: "run", title: "Run detail", kind: "pipeline", tool: "get_run", tab: false },
+        ],
+        pages: [],
+        actions: [
+            { tool: "review_pr", title: "Review PR", changes: true, danger: false, defaultAgentPolicy: "ask" },
+            { tool: "comment_pr", title: "Comment", changes: true, danger: false, defaultAgentPolicy: "ask" },
+            { tool: "rerun_ci", title: "Rerun CI", changes: true, danger: false, defaultAgentPolicy: "ask" },
+            { tool: "merge_pr", title: "Merge PR", changes: true, danger: true, defaultAgentPolicy: "off" },
+            { tool: "close_pr", title: "Close PR", changes: true, danger: true, defaultAgentPolicy: "off" },
+            { tool: "ready_pr", title: "Mark ready", changes: true, danger: false, defaultAgentPolicy: "ask" },
+        ],
+        events: [],
+        secrets: [],
+        settingsSchema: {},
+        settings: {},
+        exposeToAgents: false,
+        toolPolicy: {},
+        pushPrefs: {},
+        status: okStatus(),
+        chip: {
+            tone: "bad",
+            segments: [
+                { icon: "pr", value: "1", tone: "idle", view: "prs", label: "GitHub PR: 1" },
+                { icon: "ci", value: "1", tone: "bad", view: "runs", label: "GitHub CI: 1" },
+            ],
+            updatedAt: isoFresh,
+        },
+        pendingUpdate: null,
+        createdAt: isoFresh,
+        updatedAt: isoFresh,
+    },
+    {
+        id: "inst-gitlab-4",
+        pluginId: "gitlab",
+        pluginName: "GitLab",
+        description: "Merge requests and pipelines",
+        versionId: 8,
+        version: "0.1.1",
+        hash: "gl-hash-8",
+        apiVersion: 1,
+        profileId: 4,
+        contourName: "Acme",
+        hasIcon: false,
+        iconUrl: "",
+        icons: {
+            mr: "/api/plugins/icons/gitlab/mr?version=8",
+            ci: "/api/plugins/icons/gitlab/ci?version=8",
+        },
+        hasChip: true,
+        chipRefreshMin: 5,
+        views: [
+            { id: "mrs", title: "MR", kind: "list", tool: "list_mrs", tab: true, open: "mr" },
+            { id: "mr", title: "MR detail", kind: "card", tool: "get_mr", tab: false },
+            { id: "pipelines", title: "CI/CD", kind: "list", tool: "list_pipelines", tab: true, open: "pipeline" },
+            { id: "pipeline", title: "Pipeline detail", kind: "pipeline", tool: "get_pipeline", tab: false },
+        ],
+        pages: [],
+        actions: [
+            { tool: "approve_mr", title: "Approve MR", changes: true, danger: false, defaultAgentPolicy: "ask" },
+            { tool: "unapprove_mr", title: "Unapprove", changes: true, danger: false, defaultAgentPolicy: "ask" },
+            { tool: "comment_mr", title: "Comment", changes: true, danger: false, defaultAgentPolicy: "ask" },
+            { tool: "retry_pipeline", title: "Retry pipeline", changes: true, danger: false, defaultAgentPolicy: "ask" },
+            { tool: "merge_mr", title: "Merge MR", changes: true, danger: true, defaultAgentPolicy: "off" },
+            { tool: "close_mr", title: "Close MR", changes: true, danger: true, defaultAgentPolicy: "off" },
+        ],
+        events: [],
+        secrets: [],
+        settingsSchema: {},
+        settings: {},
+        exposeToAgents: false,
+        toolPolicy: {},
+        pushPrefs: {},
+        status: okStatus(),
+        chip: {
+            tone: "bad",
+            segments: [
+                { icon: "mr", value: "2", tone: "warn", view: "mrs", label: "GitLab MR: 2" },
+                { icon: "ci", value: "1", tone: "bad", view: "pipelines", label: "GitLab CI: 1" },
+            ],
+            updatedAt: isoFresh,
+        },
+        pendingUpdate: null,
+        createdAt: isoFresh,
+        updatedAt: isoFresh,
+    },
+];
+
+const viewPayloads = {
+    "inst-github-4:prs": {
+        kind: "list",
+        data: {
+            title: "Pull Requests",
+            items: [
+                {
+                    id: "evirma/evirma#2209",
+                    title: "#2209 SER-1088: Backend CI runner load investigation with detailed measurements across shards",
+                    subtitle: "evirma/evirma · research/ci-runner-load -> main · @owner",
+                    group: "Mine",
+                    badges: [
+                        { label: "draft", tone: "idle" },
+                        { label: "CI failed", tone: "bad", icon: "ci" },
+                    ],
+                    url: "https://github.com/evirma/evirma/pull/2209",
+                    openArgs: { repo: "evirma/evirma", number: 2209 },
+                    relations: { repo: "evirma/evirma", branch: "research/ci-runner-load", externalKey: "SER-1088" },
+                    updatedAt: isoAgo(3600 * 5),
+                },
+            ],
+        },
+    },
+    "inst-github-4:pr": {
+        kind: "card",
+        data: {
+            id: "evirma/evirma#2209",
+            title: "#2209 SER-1088: Backend CI runner load investigation",
+            subtitle: "evirma/evirma",
+            tone: "bad",
+            badges: [
+                { label: "draft", tone: "idle" },
+                { label: "CI failed", tone: "bad", icon: "ci" },
+            ],
+            fields: [
+                { label: "Author", value: "@owner" },
+                { label: "Branch", value: "research/ci-runner-load -> main" },
+                { label: "Changes", value: "+5935 -0 (36 files)" },
+                { label: "Reviewers", value: "none" },
+                { label: "CI", value: "failed", tone: "bad" },
+            ],
+            markdown: "Investigation notes without code diffs or review threads.",
+            links: [
+                { title: "Open on GitHub", url: "https://github.com/evirma/evirma/pull/2209" },
+                { title: "CI/CD runs for branch", view: "runs", args: { repo: "evirma/evirma", branch: "research/ci-runner-load" } },
+                { title: "Latest CI run", view: "run", args: { repo: "evirma/evirma", run_id: 9821 }, tone: "bad" },
+            ],
+            relations: { repo: "evirma/evirma", branch: "research/ci-runner-load", externalKey: "SER-1088" },
+            // Own PR: NO review actions; includes ungrouped fallback action ("ready_pr").
+            actions: [
+                { tool: "comment_pr", title: "Comment", group: "conversation", args: { repo: "evirma/evirma", number: 2209 } },
+                { tool: "rerun_ci", title: "Rerun CI", group: "ci", args: { repo: "evirma/evirma", run_id: 9821, failed_only: true } },
+                { tool: "merge_pr", title: "Merge PR", primary: true, group: "lifecycle", args: { repo: "evirma/evirma", number: 2209 } },
+                { tool: "close_pr", title: "Close PR", tone: "bad", group: "lifecycle", args: { repo: "evirma/evirma", number: 2209 } },
+                { tool: "ready_pr", title: "Mark ready", args: { repo: "evirma/evirma", number: 2209 } },
+            ],
+            threads: [],
+        },
+    },
+    "inst-gitlab-4:mrs": {
+        kind: "list",
+        data: {
+            title: "Merge Requests",
+            items: [
+                {
+                    id: "algoritmika_org/development/lms!12232",
+                    title: "!12232 LMS-13788: CSRF verification for backoffice API endpoints behind feature toggle",
+                    subtitle: "algoritmika_org/development/lms · b/LMS-13788_csrf_rest_uploader -> develop · @egor.kozlov",
+                    group: "Approved by you",
+                    badges: [
+                        { label: "CI passed", tone: "ok", icon: "ci" },
+                        { label: "approved", tone: "ok" },
+                    ],
+                    url: "https://gitlab.example.com/algoritmika_org/development/lms/-/merge_requests/12232",
+                    openArgs: { project: "algoritmika_org/development/lms", iid: 12232 },
+                    relations: { repo: "algoritmika_org/development/lms", branch: "b/LMS-13788_csrf_rest_uploader", externalKey: "LMS-13788" },
+                    updatedAt: isoAgo(86400 * 2),
+                },
+                {
+                    id: "algoritmika_org/development/lms!12050",
+                    title: "!12050 LMS-13590: Permission grouping in user management console",
+                    subtitle: "algoritmika_org/development/lms · f/LMS-13590 -> develop · @andrey.fedoseev",
+                    group: "Review requested",
+                    badges: [
+                        { label: "review", tone: "warn", icon: "mr" },
+                    ],
+                    url: "https://gitlab.example.com/algoritmika_org/development/lms/-/merge_requests/12050",
+                    openArgs: { project: "algoritmika_org/development/lms", iid: 12050 },
+                    relations: { repo: "algoritmika_org/development/lms", branch: "f/LMS-13590", externalKey: "LMS-13590" },
+                    actions: [
+                        { tool: "approve_mr", title: "Approve", tone: "ok", group: "review", args: { project: "algoritmika_org/development/lms", iid: 12050 } },
+                    ],
+                    updatedAt: isoAgo(86400 * 5),
+                },
+            ],
+        },
+    },
+    "inst-gitlab-4:mr": {
+        kind: "card",
+        data: {
+            id: "algoritmika_org/development/lms!12232",
+            title: "!12232 LMS-13788: CSRF verification for backoffice API endpoints behind feature toggle",
+            subtitle: "algoritmika_org/development/lms",
+            tone: "ok",
+            badges: [
+                { label: "CI passed", tone: "ok", icon: "ci" },
+                { label: "approved", tone: "ok" },
+            ],
+            fields: [
+                { label: "Author", value: "@egor.kozlov" },
+                { label: "Branch", value: "b/LMS-13788_csrf_rest_uploader -> develop" },
+                { label: "Changes", value: "+239 -7 (25 files)" },
+                { label: "Approvals", value: "approved by @owner" },
+                { label: "Pipeline", value: "passed", tone: "ok" },
+            ],
+            markdown: "Enables X-CSRF-Token verification behind the feature toggle.",
+            links: [
+                { title: "Open on GitLab", url: "https://gitlab.example.com/algoritmika_org/development/lms/-/merge_requests/12232" },
+                { title: "CI/CD pipelines for branch", view: "pipelines", args: { project: "algoritmika_org/development/lms", branch: "b/LMS-13788_csrf_rest_uploader" } },
+                { title: "Latest pipeline", view: "pipeline", args: { project: "algoritmika_org/development/lms", pipeline_id: 48219 }, tone: "ok" },
+            ],
+            relations: { repo: "algoritmika_org/development/lms", branch: "b/LMS-13788_csrf_rest_uploader", externalKey: "LMS-13788" },
+            actions: [
+                { tool: "unapprove_mr", title: "Unapprove", tone: "warn", group: "review", args: { project: "algoritmika_org/development/lms", iid: 12232 } },
+                { tool: "comment_mr", title: "Comment", group: "conversation", args: { project: "algoritmika_org/development/lms", iid: 12232 } },
+                { tool: "retry_pipeline", title: "Retry failed jobs", group: "ci", args: { project: "algoritmika_org/development/lms", pipeline_id: 48219 } },
+                { tool: "merge_mr", title: "Merge MR", primary: true, group: "lifecycle", args: { project: "algoritmika_org/development/lms", iid: 12232 } },
+                { tool: "close_mr", title: "Close MR", tone: "bad", group: "lifecycle", args: { project: "algoritmika_org/development/lms", iid: 12232 } },
+            ],
+            threads: [
+                {
+                    id: "d1",
+                    author: "egor.kozlov",
+                    at: isoAgo(7200),
+                    body: "Toggle defaults to off until rollout.",
+                    resolved: false,
+                    replies: [],
+                },
+            ],
+        },
+    },
+    "inst-gitlab-4:pipelines": {
+        kind: "list",
+        data: {
+            title: "CI/CD Pipelines",
+            items: [
+                {
+                    id: "north/lms-core#48219",
+                    title: "Pipeline #48219 (push)",
+                    subtitle: "north/lms-core · feat/lms-oauth · d91c4e",
+                    badges: [{ label: "failed", tone: "bad", icon: "ci" }],
+                    url: "https://gitlab.example.com/north/lms-core/-/pipelines/48219",
+                    openArgs: { project: "north/lms-core", pipeline_id: 48219 },
+                    relations: { repo: "north/lms-core", branch: "feat/lms-oauth", externalKey: "LMS-1234" },
+                    actions: [
+                        { tool: "retry_pipeline", title: "Retry failed", group: "ci", args: { project: "north/lms-core", pipeline_id: 48219 } },
+                        { tool: "close_mr", title: "Second action", group: "lifecycle", args: { project: "north/lms-core", iid: 1 } },
+                    ],
+                    updatedAt: isoAgo(86400 * 3),
+                },
+                {
+                    id: "root/book1#1",
+                    title: "Pipeline #1 (push)",
+                    subtitle: "root/book1 · master · 77a9060",
+                    badges: [{ label: "cancelled", tone: "idle", icon: "ci" }],
+                    url: "https://gitlab.example.com/root/book1/-/pipelines/1",
+                    openArgs: { project: "root/book1", pipeline_id: 1 },
+                    relations: { repo: "root/book1", branch: "master" },
+                    actions: [
+                        { tool: "retry_pipeline", title: "Retry", group: "ci", args: { project: "root/book1", pipeline_id: 1 } },
+                    ],
+                    updatedAt: isoAgo(86400 * 9),
+                },
+            ],
+        },
+    },
+    "inst-gitlab-4:pipeline": {
+        kind: "pipeline",
+        data: {
+            id: "north/lms-core#48219",
+            title: "Pipeline #48219",
+            subtitle: "north/lms-core · feat/lms-oauth@d91c4e",
+            status: "bad",
+            startedAt: isoAgo(420),
+            duration: "3m 42s",
+            url: "https://gitlab.example.com/north/lms-core/-/pipelines/48219",
+            stages: ["build", "test"],
+            links: [
+                { title: "Open on GitLab", url: "https://gitlab.example.com/north/lms-core/-/pipelines/48219" },
+                { title: "MR !142", view: "mr", args: { project: "north/lms-core", iid: 142 } },
+            ],
+            relations: { repo: "north/lms-core", branch: "feat/lms-oauth", externalKey: "LMS-1234" },
+            actions: [
+                { tool: "retry_pipeline", title: "Retry failed", tone: "warn", group: "ci", args: { project: "north/lms-core", pipeline_id: 48219 } },
+            ],
+            jobs: [
+                { id: "j1", name: "build:api", stage: "build", status: "ok", duration: "34s", needs: [], steps: [] },
+                { id: "j2", name: "test:auth", stage: "test", status: "bad", duration: "1m 54s", needs: ["j1"], steps: [{ name: "go test", status: "bad", duration: "1m 54s" }] },
+            ],
+        },
+    },
+};
+
+const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>`;
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "X-Aacpanel": "1" },
+});
+
+window.fetch = counted(async (url) => {
+    const u = new URL(String(url), location.href);
+    if (u.pathname.startsWith("/api/plugins/icons/")) {
+        return new Response(iconSvg, { status: 200, headers: { "Content-Type": "image/svg+xml" } });
+    }
+    if (u.pathname === "/api/host") return json(snapshot);
+    if (u.pathname === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
+    if (u.pathname === "/api/endpoints") return json({ endpoints: [] });
+    if (u.pathname === "/api/faults") return json({ faults: [] });
+    if (u.pathname === "/api/session/token") return json({ token: "" });
+    if (u.pathname === "/probe") return json({ panel: "fixture", kind: "lan" });
+    if (u.pathname === "/api/exec") return json({ available: true, kinds: ["session.open", "plugin.action"] });
+    if (u.pathname === "/api/profiles") return json({ profiles: profileMap, models: null, accounts: [] });
+    if (u.pathname === "/api/alerts") return json({ alerts: [], open: 0, unread: 0 });
+    if (u.pathname === "/api/probes") return json({ probes: [] });
+    if (u.pathname === "/api/term") return json({ available: true });
+    if (u.pathname === "/api/sessions/archive") return json({ rows: [], total: 0, limit: 30, offset: 0 });
+    if (u.pathname === "/api/sessions/history") return json({ resolution: "1h", stepSec: 3600, t: [], pctMax: [], live: [] });
+    if (u.pathname === "/api/chat") return json({ items: [], first: 0, last: 0, total: 0, moreBefore: false, state: null });
+    if (u.pathname === "/api/tasks/board") return json({ tasks: [], noTask: [], notes: [] });
+    if (u.pathname === "/api/plugins/instances") return json({ instances });
+    if (u.pathname.startsWith("/api/plugins/instances/")) {
+        const parts = u.pathname.split("/").filter(Boolean);
+        const instId = decodeURIComponent(parts[3] || "");
+        if (parts.length === 4) {
+            const inst = instances.find((it) => it.id === instId);
+            return inst ? json({ instance: inst }) : json({ error: "not found" }, 404);
+        }
+        if (parts.length === 6 && parts[4] === "views") {
+            const viewId = decodeURIComponent(parts[5] || "");
+            const payload = viewPayloads[`${instId}:${viewId}`];
+            if (!payload) return json({ error: "view not found" }, 404);
+            return json({ viewId, kind: payload.kind, data: payload.data, actionSchemas: {}, status: okStatus(), fetchedAt: isoFresh });
+        }
+    }
+    if (u.pathname.startsWith("/api/session/")) return json({ to: "" });
+    return json({});
+});
+
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+localStorage.clear();
+localStorage.setItem("aacpanel.tab", "sessions");
+localStorage.setItem("aacpanel.sessions.profile", "Acme");
+localStorage.setItem("aacpanel.theme", "space");
+localStorage.setItem("aacpanel.desktop.labels", "true");
+localStorage.setItem("aacpanel.desktop.column", "20.5");
+localStorage.setItem("aacpanel.desktop.place", JSON.stringify({
+    section: "sessions",
+    from: "",
+    chat: wide ? { name: "evirma", id: "live-evirma" } : null,
+}));
+
+resetPluginCache();
+render(h(ToastHost, null, h(GateHost, null, h(App, {
+    updateReady: false,
+    updating: false,
+    onApplyUpdate() {},
+    installable: false,
+    onInstall() {},
+}))), document.getElementById("root"));
+
+const until = async (ok, label) => {
+    const end = performance.now() + 5000;
+    let res = ok();
+    while (!res && performance.now() < end) {
+        await new Promise((r) => requestAnimationFrame(r));
+        res = ok();
+    }
+    if (!res) throw new Error(`timed out waiting for ${label}`);
+    return res;
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+function inspectRow(el) {
+    const main = el.querySelector(".plg2-item-main");
+    const right = el.querySelector(".plg2-item-right");
+    const num = el.querySelector(".plg-prnum");
+    const ref = el.querySelector(".plg-prref");
+    const pill = el.querySelector(".plg-prtop .plg-status-pill");
+    const age = el.querySelector(".plg-prage");
+    const title = el.querySelector(".plg-prtitle");
+    const meta = el.querySelector(".plg-prmeta");
+    const mainRect = main.getBoundingClientRect();
+    const numRect = num.getBoundingClientRect();
+    const refRect = ref.getBoundingClientRect();
+    const pillRect = pill ? pill.getBoundingClientRect() : null;
+    const ageRect = age.getBoundingClientRect();
+    const titleStyle = getComputedStyle(title);
+    return {
+        topDiffPill: pillRect ? Math.abs((numRect.top + numRect.height / 2) - (pillRect.top + pillRect.height / 2)) : 0,
+        topDiffAge: Math.abs((numRect.top + numRect.height / 2) - (ageRect.top + ageRect.height / 2)),
+        refWidth: refRect.width,
+        refText: text(ref),
+        ageRightGap: Math.abs(mainRect.right - ageRect.right),
+        rightRowActions: all("[data-row-action]", right).length,
+        rowActions: all("[data-row-action]", el).map((b) => b.dataset.rowAction),
+        titleClamp: titleStyle.webkitLineClamp || titleStyle.lineClamp || "",
+        metaNoWrap: meta ? getComputedStyle(meta).flexWrap : "",
+    };
+}
+
+function inspectDetailHeader() {
+    const head = document.querySelector(".phead");
+    return {
+        title: text(head.querySelector("h2")),
+        subtitle: text(head.querySelector(".where")),
+        hasBack: Boolean(head.querySelector('[data-plugin-back="true"]')),
+        closeCount: all(".pclose", head).length,
+        hasBackToText: text(head).includes("Back to"),
+        settingsCount: all("[data-plugin-settings-btn]", head).length,
+        externalLinks: all('[data-plugin-external="true"]', head).map((a) => text(a)),
+        directRefreshCount: all('[data-plugin-refresh="true"]', head).length,
+    };
+}
+
+window.done = (async () => {
+    try {
+        const stripSel = wide ? ".plg-strip.dk-contour-strip" : ".plg-strip.above-nav";
+
+        // 1. GitLab MR list ("Approved by you" + long ID + review action excluded from rows)
+        const mrChip = await until(
+            () => document.querySelector(`${stripSel} button[data-plugin="inst-gitlab-4"][data-view="mrs"]`),
+            "gitlab mr chip",
+        );
+        mrChip.click();
+        await until(() => document.querySelector('[data-item-id="algoritmika_org/development/lms!12232"]'), "mr list");
+        await quiet();
+        const mrGroups = all(".plg2-sec-title").map((el) => text(el));
+        const mrRowApproved = inspectRow(document.querySelector('[data-item-id="algoritmika_org/development/lms!12232"]'));
+        const mrRowReview = inspectRow(document.querySelector('[data-item-id="algoritmika_org/development/lms!12050"]'));
+
+        // 2. MR !12232 detail (all 4 action groups)
+        document.querySelector('[data-item-id="algoritmika_org/development/lms!12232"] .plg2-item-main').click();
+        await until(() => document.querySelector('[data-view-kind="card"][data-layout]'), "mr detail");
+        await quiet();
+        const mrHead = inspectDetailHeader();
+        document.querySelector('[data-plugin-more="true"]').click();
+        await until(() => document.querySelector('.plg-more-pop [data-plugin-refresh="true"]'), "more menu refresh");
+        const mrMoreHasRefresh = Boolean(document.querySelector('.plg-more-pop [data-plugin-refresh="true"]'));
+        document.querySelector('[data-plugin-more="true"]').click();
+        await quiet();
+
+        const mrCard = document.querySelector('[data-view-kind="card"]');
+        const mrLayout = mrCard.dataset.layout;
+        const mrBannerTexts = all(".plg2-link-banner", mrCard).map((b) => text(b));
+        const mrCiBlock = document.querySelector('[data-ci-block="true"]');
+        const mrCiActions = mrCiBlock ? all("[data-card-action]", mrCiBlock).map((b) => b.dataset.cardAction) : [];
+        const mrCiLinks = mrCiBlock ? all("[data-link-view]", mrCiBlock).map((b) => b.dataset.linkView) : [];
+
+        const mrLifecycle = document.querySelector('[data-lifecycle-block="true"]');
+        const mrLifecycleActions = mrLifecycle ? all("[data-card-action]", mrLifecycle).map((b) => ({
+            tool: b.dataset.cardAction,
+            cls: b.className,
+        })) : [];
+        mrLifecycle.querySelector('[data-card-action="close_mr"]').click();
+        await until(() => mrLifecycle.querySelector('[data-tool="close_mr"]'), "close_mr inline confirm");
+        const mrCloseConfirmInside = Boolean(mrLifecycle.querySelector('[data-tool="close_mr"]'));
+
+        const mrVerdict = document.querySelector('[data-verdict-bar="true"]');
+        const mrVerdictActions = mrVerdict ? all("[data-card-action]", mrVerdict).map((b) => b.dataset.cardAction) : [];
+        const mrVerdictPos = mrVerdict ? getComputedStyle(mrVerdict).position : "";
+
+        if (!wide) {
+            document.querySelector('[data-subtab="threads"]').click();
+            await until(() => document.querySelector('[data-section="threads"]'), "mr threads");
+            await quiet();
+        }
+        const mrHasCommentForm = Boolean(document.querySelector('[data-comment-form="true"]'));
+        const mrCommentButtons = all('[data-card-action="comment_mr"]', mrCard).length;
+        const mrAllVerdictComment = all('[data-card-action="comment_mr"], [data-card-action="retry_pipeline"], [data-card-action="merge_mr"], [data-card-action="close_mr"]', mrVerdict || document.createElement("div")).length;
+
+        // 3. GitLab pipelines list + Pipeline #48219 detail
+        document.querySelector('[data-plugin-back="true"]').click();
+        await until(() => document.querySelector('.plg-tabs [data-view="pipelines"]'), "back to gitlab tabs");
+        document.querySelector('.plg-tabs [data-view="pipelines"]').click();
+        await until(() => document.querySelector('[data-item-id="north/lms-core#48219"]'), "pipelines list");
+        await quiet();
+        const plRow = inspectRow(document.querySelector('[data-item-id="north/lms-core#48219"]'));
+
+        document.querySelector('[data-item-id="north/lms-core#48219"] .plg2-item-main').click();
+        await until(() => document.querySelector('[data-view-kind="pipeline"]'), "pipeline detail");
+        await quiet();
+        const plHead = inspectDetailHeader();
+        const plRoot = document.querySelector('[data-view-kind="pipeline"]');
+        const plExternalInBody = all('a', plRoot).filter((a) => text(a).includes("Open on GitLab")).length;
+        const plStatusActions = all('[data-pipeline-action]', plRoot).map((b) => b.dataset.pipelineAction);
+        const plLinkViews = all('[data-link-view]', plRoot).map((b) => b.dataset.linkView);
+        const plHasModeTabs = all('[aria-label="Pipeline view mode"] [role="tab"]').length;
+        const plHasSelectedJob = Boolean(document.querySelector('[data-selected-job="j2"]'));
+
+        // Exit GitLab to GitHub PR #2209 (own PR, no review actions, 0 threads, 0 diffs, ungrouped fallback action)
+        document.querySelector('[data-plugin-back="true"]').click();
+        await until(() => document.querySelector(".pclose"), "gitlab back to list");
+        document.querySelector(".pclose").click();
+        await until(() => document.querySelector(`${stripSel} button[data-plugin="inst-github-4"][data-view="prs"]`), "github pr chip");
+        document.querySelector(`${stripSel} button[data-plugin="inst-github-4"][data-view="prs"]`).click();
+        await until(() => document.querySelector('[data-item-id="evirma/evirma#2209"]'), "github pr list");
+        await quiet();
+        const prListRow = inspectRow(document.querySelector('[data-item-id="evirma/evirma#2209"]'));
+
+        document.querySelector('[data-item-id="evirma/evirma#2209"] .plg2-item-main').click();
+        await until(() => document.querySelector('[data-view-kind="card"]'), "pr 2209 detail");
+        await quiet();
+        const prHead = inspectDetailHeader();
+        const prCard = document.querySelector('[data-view-kind="card"]');
+        const prSubtabs = all('[data-subtab]', prCard).map((b) => b.dataset.subtab);
+        const prVerdictCount = all('[data-verdict-bar="true"]', prCard).length;
+        const prLifecycle = document.querySelector('[data-lifecycle-block="true"]');
+        const prLifecycleActions = prLifecycle ? all('[data-card-action]', prLifecycle).map((b) => b.dataset.cardAction) : [];
+        const prCiActions = all('[data-ci-block="true"] [data-card-action]', prCard).map((b) => b.dataset.cardAction);
+
+        return {
+            mrGroups,
+            mrRowApproved,
+            mrRowReview,
+            mrHead,
+            mrMoreHasRefresh,
+            mrLayout,
+            mrBannerTexts,
+            mrCiActions,
+            mrCiLinks,
+            mrLifecycleActions,
+            mrCloseConfirmInside,
+            mrVerdictActions,
+            mrVerdictPos,
+            mrHasCommentForm,
+            mrCommentButtons,
+            mrAllVerdictComment,
+            plRow,
+            plHead,
+            plExternalInBody,
+            plStatusActions,
+            plLinkViews,
+            plHasModeTabs,
+            plHasSelectedJob,
+            prListRow,
+            prHead,
+            prLayout: prCard.dataset.layout || "",
+            prSubtabs,
+            prVerdictCount,
+            prLifecycleActions,
+            prCiActions,
+        };
+    } catch (err) {
+        return { error: String((err && err.stack) || err) };
+    }
+})();
+</script>

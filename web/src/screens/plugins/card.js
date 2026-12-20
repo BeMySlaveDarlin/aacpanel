@@ -6,7 +6,7 @@ import { html } from "../../html.js";
 import { render as renderMarkdown } from "../../md.js";
 import { Icon } from "../../ui/icons.js";
 import { useWide } from "../../ui/wide.js";
-import { ActionConfirmBox, findActionSpec, matchSessionByBranch } from "./actionform.js";
+import { ActionConfirmBox, actionGroup, findActionSpec, groupActions, matchSessionByBranch } from "./actionform.js";
 import { PluginTime } from "./time.js";
 
 function parseDiffBlock(blockText, fallbackIndex) {
@@ -282,7 +282,7 @@ function ThreadSection({
                 </div>
             `}
             ${visible.length === 0
-                ? html`<p class="empty">No threads in this filter.</p>`
+                ? html`<p class="empty">${threads.length === 0 ? "No review threads yet." : "No threads in this filter."}</p>`
                 : visible.map((t) => html`
                     <${ThreadCard}
                         key=${t.id}
@@ -295,7 +295,7 @@ function ThreadSection({
                     />
                 `)}
             ${commentAction && html`
-                <form class="plg2-thread" data-comment-form="true" onSubmit=${submitComment}>
+                <form class="plg2-thread" data-comment-form="true" data-action-group="conversation" onSubmit=${submitComment}>
                     <div class="plg2-thread-head">
                         <span>New comment (${commentAction.tool})</span>
                     </div>
@@ -361,97 +361,225 @@ function DiffSection({ diffFiles }) {
     `;
 }
 
-function LinksBlock({ links, liveSession, compactExternal = false, onNavigate, onSession }) {
-    const rawItems = Array.isArray(links) ? links : [];
-    const items = compactExternal ? rawItems.filter((l) => l && l.view) : rawItems;
-    if (items.length === 0 && !liveSession) return null;
+function buildCardMeta(data) {
+    const rawSub = data && typeof data.subtitle === "string" ? data.subtitle.trim() : "";
+    if (rawSub.includes("·")) return rawSub;
+    const parts = [];
+    const rawId = data && data.id !== undefined && data.id !== null ? String(data.id) : "";
+    const idMatch = /^(.+?)([#!]\d+)$/.exec(rawId);
+    if (idMatch) {
+        parts.push(`${idMatch[1]} ${idMatch[2]}`);
+    } else if (rawSub) {
+        parts.push(rawSub);
+    }
+    const fields = Array.isArray(data && data.fields) ? data.fields : [];
+    const branchField = fields.find((f) => f && /^branch$/i.test(String(f.label || "")));
+    if (branchField && branchField.value) {
+        parts.push(String(branchField.value).replace(/\s*->\s*/g, " → "));
+    }
+    const changesField = fields.find((f) => f && /^changes$/i.test(String(f.label || "")));
+    if (changesField && changesField.value) {
+        parts.push(String(changesField.value).replace(/(^|\s)-(\d)/g, "$1−$2"));
+    }
+    return parts.join(" · ");
+}
 
-    const internal = items.filter((l) => l && l.view);
-    const primaryIdx = compactExternal && internal.length > 0
-        ? Math.max(0, internal.findIndex((l) => l.tone === "bad"))
-        : -1;
-    const primaryLink = primaryIdx >= 0 ? internal[primaryIdx] : null;
-    const extraLinks = compactExternal && primaryLink
-        ? internal.filter((_, i) => i !== primaryIdx)
-        : [];
+function splitCardLinks(links, manifestViews, externalUrl) {
+    const raw = Array.isArray(links) ? links.filter(Boolean) : [];
+    const viewKind = (id) => {
+        if (!Array.isArray(manifestViews) || !id) return "";
+        const found = manifestViews.find((v) => v && v.id === id);
+        return (found && found.kind) || "";
+    };
+    let runLink = null;
+    let branchRunsLink = null;
+    const otherLinks = [];
+    for (const l of raw) {
+        if (!l.view) {
+            // Skip plain external URLs already rendered in the detail header.
+            if (externalUrl || l.url) continue;
+        }
+        const kind = viewKind(l.view);
+        if (!runLink && (kind === "pipeline" || /^(run|pipeline)(_detail)?$/i.test(l.view))) {
+            runLink = l;
+            continue;
+        }
+        if (!branchRunsLink && (kind === "list" || /^(runs|pipelines)$/i.test(l.view))) {
+            branchRunsLink = l;
+            continue;
+        }
+        otherLinks.push(l);
+    }
+    return { runLink, branchRunsLink, otherLinks };
+}
+
+function CIBlock({
+    runLink,
+    branchRunsLink,
+    ciActions,
+    badges,
+    fields,
+    instance,
+    manifestActions,
+    actionSchemas,
+    runAction,
+    onNavigate,
+    onRefresh,
+}) {
+    const [activeIdx, setActiveIdx] = useState(-1);
+    if (!runLink && !branchRunsLink && (!Array.isArray(ciActions) || ciActions.length === 0)) return null;
+
+    const safeBadges = Array.isArray(badges) ? badges : [];
+    const safeFields = Array.isArray(fields) ? fields : [];
+    const ciBadge = safeBadges.find((b) => b && (b.icon === "ci" || /^ci\b/i.test(String(b.label || "")))) || null;
+    const ciField = safeFields.find((f) => f && /^(ci|pipeline|checks)$/i.test(String(f.label || ""))) || null;
+    const ciTone = (runLink && runLink.tone)
+        || (ciBadge && ciBadge.tone)
+        || (ciField && ciField.tone)
+        || "idle";
+    const ciTitle = runLink
+        ? runLink.title
+        : (ciBadge ? ciBadge.label : (ciField ? `CI ${ciField.value}` : "CI/CD"));
+    const showStatusPill = Boolean(
+        ciBadge
+        && runLink
+        && !String(ciTitle || "").toLowerCase().includes(String(ciBadge.label || "").toLowerCase()),
+    );
+    const branchLabel = branchRunsLink
+        ? (/pipeline/i.test(`${branchRunsLink.title || ""} ${branchRunsLink.view || ""}`)
+            ? "All branch pipelines"
+            : "All branch runs")
+        : "";
+    const actions = Array.isArray(ciActions) ? ciActions : [];
+    const active = activeIdx >= 0 ? actions[activeIdx] : null;
+
+    return html`
+        <div class="plg2-ci-card" data-ci-block="true" data-tone=${ciTone}>
+            <div class="plg2-ci-head">
+                <div class="plg2-ci-main">
+                    <b class="plg2-ci-title">${ciTitle}</b>
+                    ${showStatusPill && html`
+                        <span class="plg-status-pill" data-tone=${ciBadge.tone || "idle"}>${ciBadge.label}</span>
+                    `}
+                </div>
+                ${runLink && html`
+                    <button
+                        type="button"
+                        class="plg2-ci-open"
+                        data-link-view=${runLink.view}
+                        onClick=${() => onNavigate && onNavigate(runLink.view, runLink.args || {}, runLink.title)}
+                    >Open ${Icon.chevron()}</button>
+                `}
+            </div>
+            ${(actions.length > 0 || branchRunsLink) && html`
+                <div class="plg2-ci-foot">
+                    <div class="plg2-btnrow">
+                        ${actions.map((act, idx) => {
+                            const cls = act.primary
+                                ? "plg-btn-sm primary"
+                                : act.tone === "bad"
+                                    ? "plg-btn-sm danger"
+                                    : act.tone === "warn"
+                                        ? "plg-btn-sm warn"
+                                        : "plg-btn-sm";
+                            return html`
+                                <button
+                                    key=${`${act.tool}:${idx}`}
+                                    type="button"
+                                    class=${cls}
+                                    data-card-action=${act.tool}
+                                    data-action-group="ci"
+                                    onClick=${() => setActiveIdx((cur) => (cur === idx ? -1 : idx))}
+                                >${act.title || act.tool}</button>
+                            `;
+                        })}
+                    </div>
+                    ${branchRunsLink && html`
+                        <button
+                            type="button"
+                            class="plg2-ci-all"
+                            data-link-view=${branchRunsLink.view}
+                            title=${branchRunsLink.title}
+                            onClick=${() => onNavigate && onNavigate(branchRunsLink.view, branchRunsLink.args || {}, branchRunsLink.title)}
+                        >${branchLabel} ›</button>
+                    `}
+                </div>
+            `}
+            ${active && html`
+                <${ActionConfirmBox}
+                    key=${`ci:${active.tool}:${activeIdx}`}
+                    instance=${instance}
+                    actionRef=${active}
+                    actionSpec=${findActionSpec(manifestActions, active.tool)}
+                    toolSchema=${actionSchemas && actionSchemas[active.tool]}
+                    runAction=${runAction}
+                    onClose=${() => setActiveIdx(-1)}
+                    onDone=${() => { if (onRefresh) onRefresh(); }}
+                />
+            `}
+        </div>
+    `;
+}
+
+function SessionBanner({ liveSession, onSession }) {
+    if (!liveSession) return null;
+    return html`
+        <button
+            type="button"
+            class="plg2-link-banner sess"
+            onClick=${() => onSession && onSession({ name: liveSession.session, id: liveSession.sessionId || null })}
+        >
+            <div class="plg2-link-main">
+                <b>Session ${liveSession.session}</b>
+                ${liveSession.ask && html`<span class="plg-warn">Waiting: ${liveSession.ask.header}</span>`}
+            </div>
+            <span class="plg2-link-go">Open chat ${Icon.chevron()}</span>
+        </button>
+    `;
+}
+
+function LinksBlock({ links, liveSession, onNavigate, onSession }) {
+    const items = Array.isArray(links) ? links.filter(Boolean) : [];
+    if (items.length === 0 && !liveSession) return null;
 
     return html`
         <div class="plg2-links-col">
-            ${compactExternal && primaryLink
-                ? html`
-                    <button
-                        type="button"
-                        class=${primaryLink.tone === "bad" ? "plg2-link-banner" : primaryLink.tone === "warn" ? "plg2-link-banner sess" : "plg2-link-banner ok"}
-                        data-link-view=${primaryLink.view}
-                        onClick=${() => onNavigate && onNavigate(primaryLink.view, primaryLink.args || {}, primaryLink.title)}
-                    >
-                        <div class="plg2-link-main">
-                            <b>${primaryLink.title}</b>
-                        </div>
-                        <span class="plg2-link-go">Open ${Icon.chevron()}</span>
-                    </button>
-                    ${extraLinks.length > 0 && html`
-                        <div class="plg2-pill-row">
-                            ${extraLinks.map((link, idx) => html`
-                                <button
-                                    key=${idx}
-                                    type="button"
-                                    class="plg-btn-sm ghost"
-                                    data-link-view=${link.view}
-                                    onClick=${() => onNavigate && onNavigate(link.view, link.args || {}, link.title)}
-                                >${link.title} ›</button>
-                            `)}
-                        </div>
-                    `}
-                `
-                : items.map((link, idx) => {
-                    if (link.view) {
-                        const cls = link.tone === "bad"
-                            ? "plg2-link-banner"
-                            : link.tone === "warn"
-                                ? "plg2-link-banner sess"
-                                : "plg2-link-banner ok";
-                        return html`
-                            <button
-                                key=${idx}
-                                type="button"
-                                class=${cls}
-                                data-link-view=${link.view}
-                                onClick=${() => onNavigate && onNavigate(link.view, link.args || {}, link.title)}
-                            >
-                                <div class="plg2-link-main">
-                                    <b>${link.title}</b>
-                                </div>
-                                <span class="plg2-link-go">Open ${Icon.chevron()}</span>
-                            </button>
-                        `;
-                    }
+            ${items.map((link, idx) => {
+                if (link.view) {
+                    const cls = link.tone === "bad"
+                        ? "plg2-link-banner"
+                        : link.tone === "warn"
+                            ? "plg2-link-banner sess"
+                            : "plg2-link-banner ok";
                     return html`
-                        <a
+                        <button
                             key=${idx}
-                            class="plg2-link-banner ok"
-                            href=${link.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            type="button"
+                            class=${cls}
+                            data-link-view=${link.view}
+                            onClick=${() => onNavigate && onNavigate(link.view, link.args || {}, link.title)}
                         >
-                            <div class="plg2-link-main"><b>${link.title}</b></div>
-                            <span class="plg2-link-go">↗</span>
-                        </a>
+                            <div class="plg2-link-main">
+                                <b>${link.title}</b>
+                            </div>
+                            <span class="plg2-link-go">Open ${Icon.chevron()}</span>
+                        </button>
                     `;
-                })}
-            ${liveSession && html`
-                <button
-                    type="button"
-                    class="plg2-link-banner sess"
-                    onClick=${() => onSession && onSession({ name: liveSession.session, id: liveSession.sessionId || null })}
-                >
-                    <div class="plg2-link-main">
-                        <b>Session ${liveSession.session}</b>
-                        ${liveSession.ask && html`<span class="plg-warn">Waiting: ${liveSession.ask.header}</span>`}
-                    </div>
-                    <span class="plg2-link-go">Open chat ${Icon.chevron()}</span>
-                </button>
-            `}
+                }
+                return html`
+                    <a
+                        key=${idx}
+                        class="plg2-link-banner ok"
+                        href=${link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        <div class="plg2-link-main"><b>${link.title}</b></div>
+                        <span class="plg2-link-go">↗</span>
+                    </a>
+                `;
+            })}
+            <${SessionBanner} liveSession=${liveSession} onSession=${onSession} />
         </div>
     `;
 }
@@ -477,6 +605,60 @@ function FieldsCard({ fields }) {
     `;
 }
 
+function LifecycleBlock({
+    actions,
+    instance,
+    manifestActions,
+    actionSchemas,
+    runAction,
+    onRefresh,
+}) {
+    const [activeIdx, setActiveIdx] = useState(-1);
+    if (!Array.isArray(actions) || actions.length === 0) return null;
+    const active = activeIdx >= 0 ? actions[activeIdx] : null;
+
+    return html`
+        <div class="plg2-lifecycle" data-lifecycle-block="true" data-action-group="lifecycle">
+            <div class="plg2-btnrow">
+                ${actions.map((act, idx) => {
+                    const spec = findActionSpec(manifestActions, act.tool);
+                    const cls = act.primary
+                        ? "plg2-btn primary"
+                        : (act.tone === "bad" || (spec && spec.danger))
+                            ? "plg2-btn danger"
+                            : act.tone === "warn"
+                                ? "plg2-btn warn"
+                                : act.tone === "ok"
+                                    ? "plg2-btn ok"
+                                    : "plg2-btn ghost";
+                    return html`
+                        <button
+                            key=${`${act.tool}:${idx}`}
+                            type="button"
+                            class=${cls}
+                            data-card-action=${act.tool}
+                            data-action-group="lifecycle"
+                            onClick=${() => setActiveIdx((cur) => (cur === idx ? -1 : idx))}
+                        >${act.title || act.tool}</button>
+                    `;
+                })}
+            </div>
+            ${active && html`
+                <${ActionConfirmBox}
+                    key=${`lc:${active.tool}:${activeIdx}`}
+                    instance=${instance}
+                    actionRef=${active}
+                    actionSpec=${findActionSpec(manifestActions, active.tool)}
+                    toolSchema=${actionSchemas && actionSchemas[active.tool]}
+                    runAction=${runAction}
+                    onClose=${() => setActiveIdx(-1)}
+                    onDone=${() => { if (onRefresh) onRefresh(); }}
+                />
+            `}
+        </div>
+    `;
+}
+
 function VerdictBar({
     actions,
     sticky,
@@ -492,7 +674,7 @@ function VerdictBar({
     const noteKey = active && active.tool === "review_pr" ? "body" : "";
 
     return html`
-        <div class=${`plg2-verdict${sticky ? " sticky" : ""}`} data-verdict-bar="true">
+        <div class=${`plg2-verdict${sticky ? " sticky" : ""}`} data-verdict-bar="true" data-action-group="review">
             ${active && html`
                 <${ActionConfirmBox}
                     key=${`${active.tool}:${activeIdx}`}
@@ -523,6 +705,7 @@ function VerdictBar({
                             type="button"
                             class=${cls}
                             data-card-action=${act.tool}
+                            data-action-group=${actionGroup(act)}
                             data-event=${(act.args && act.args.event) || ""}
                             onClick=${() => setActiveIdx((cur) => (cur === idx ? -1 : idx))}
                         >${act.tone === "ok" ? Icon.check() : null}${act.title || act.tool}</button>
@@ -535,6 +718,10 @@ function VerdictBar({
 
 export function PluginCardView({
     data,
+    viewId = "",
+    manifestViews = [],
+    isPreview = false,
+    externalUrl = "",
     instance,
     manifestActions,
     actionSchemas,
@@ -550,28 +737,45 @@ export function PluginCardView({
         () => parseCardDiffs(data && data.markdown, threads),
         [data && data.markdown, threads],
     );
-    const hasReviewUI = threads.length > 0 || diffFiles.length > 0;
     const [phoneSubtab, setPhoneSubtab] = useState("overview");
     const [deskSubtab, setDeskSubtab] = useState("threads");
 
-    const allActions = Array.isArray(data && data.actions) ? data.actions : [];
-    const commentAction = hasReviewUI
-        ? allActions.find((a) => a && a.tool === "comment_pr")
-            || allActions.find((a) => a && /comment/i.test(a.tool) && !(a.args && a.args.body))
-        : null;
-    const barActions = commentAction
-        ? allActions.filter((a) => a !== commentAction)
-        : allActions;
+    const grouped = useMemo(() => groupActions(data && data.actions), [data && data.actions]);
+    const reviewActions = grouped.review;
+    const ciActions = grouped.ci;
+    const lifecycleActions = grouped.lifecycle;
+    const commentAction = grouped.conversation[0] || null;
+
+    const isCodeReview = !isPreview && (
+        /^(pr|mr)(_detail)?$/i.test(String(viewId || ""))
+        || threads.length > 0
+        || diffFiles.length > 0
+        || reviewActions.length > 0
+        || ciActions.length > 0
+        || Boolean(commentAction)
+    );
+
+    const { runLink, branchRunsLink, otherLinks } = useMemo(
+        () => splitCardLinks(data && data.links, manifestViews, externalUrl),
+        [data && data.links, manifestViews, externalUrl],
+    );
+    const plainLinks = useMemo(
+        () => (Array.isArray(data && data.links)
+            ? data.links.filter((l) => l && (l.view || !externalUrl || l.url !== externalUrl))
+            : []),
+        [data && data.links, externalUrl],
+    );
 
     const openThreadCount = threads.filter((t) => !t.resolved).length;
     const branch = data && data.relations && data.relations.branch ? data.relations.branch : "";
     const liveSession = matchSessionByBranch(snapshot, branch);
 
-    const showInlineSessionPill = hasReviewUI && !wide && liveSession;
+    const showInlineSessionPill = isCodeReview && !wide && liveSession;
+    const metaLine = isCodeReview ? buildCardMeta(data) : (data && data.subtitle) || "";
 
     const headBlock = html`
         <div class="plg2-pr-head">
-            ${data.subtitle && html`<div class="plg2-mono-sub"><span>${data.subtitle}</span></div>`}
+            ${metaLine && html`<div class="plg2-mono-sub"><span>${metaLine}</span></div>`}
             <h1 class="plg2-pr-h1">${data.title}</h1>
             ${((Array.isArray(data.badges) && data.badges.length > 0) || showInlineSessionPill) && html`
                 <div class="plg2-pill-row">
@@ -602,15 +806,23 @@ export function PluginCardView({
         </div>
     `;
 
-    if (!hasReviewUI) {
+    if (!isCodeReview) {
         return html`
             <div class="plg2-page" data-view-kind="card">
                 ${headBlock}
-                <${LinksBlock} links=${data.links} liveSession=${liveSession} onNavigate=${onNavigate} onSession=${onSession} />
+                <${LinksBlock} links=${plainLinks} liveSession=${liveSession} onNavigate=${onNavigate} onSession=${onSession} />
                 <${FieldsCard} fields=${data.fields} />
                 ${summaryBlock}
+                <${LifecycleBlock}
+                    actions=${lifecycleActions}
+                    instance=${instance}
+                    manifestActions=${manifestActions}
+                    actionSchemas=${actionSchemas}
+                    runAction=${runAction}
+                    onRefresh=${onRefresh}
+                />
                 <${VerdictBar}
-                    actions=${barActions}
+                    actions=${reviewActions}
                     sticky=${false}
                     instance=${instance}
                     manifestActions=${manifestActions}
@@ -628,12 +840,33 @@ export function PluginCardView({
                 <div class="plg2-pr-desk-grid">
                     <div class="plg2-desk-left">
                         ${headBlock}
-                        <${LinksBlock} links=${data.links} liveSession=${liveSession} compactExternal=${true} onNavigate=${onNavigate} onSession=${onSession} />
+                        <${CIBlock}
+                            runLink=${runLink}
+                            branchRunsLink=${branchRunsLink}
+                            ciActions=${ciActions}
+                            badges=${data.badges}
+                            fields=${data.fields}
+                            instance=${instance}
+                            manifestActions=${manifestActions}
+                            actionSchemas=${actionSchemas}
+                            runAction=${runAction}
+                            onNavigate=${onNavigate}
+                            onRefresh=${onRefresh}
+                        />
+                        <${LinksBlock} links=${otherLinks} liveSession=${liveSession} onNavigate=${onNavigate} onSession=${onSession} />
                         <${FieldsCard} fields=${data.fields} />
                         ${summaryBlock}
                         <${VerdictBar}
-                            actions=${barActions}
+                            actions=${reviewActions}
                             sticky=${false}
+                            instance=${instance}
+                            manifestActions=${manifestActions}
+                            actionSchemas=${actionSchemas}
+                            runAction=${runAction}
+                            onRefresh=${onRefresh}
+                        />
+                        <${LifecycleBlock}
+                            actions=${lifecycleActions}
                             instance=${instance}
                             manifestActions=${manifestActions}
                             actionSchemas=${actionSchemas}
@@ -680,7 +913,20 @@ export function PluginCardView({
     return html`
         <div class="plg2-page" data-view-kind="card" data-layout="phone-b">
             ${headBlock}
-            <${LinksBlock} links=${data.links} liveSession=${null} compactExternal=${true} onNavigate=${onNavigate} onSession=${onSession} />
+            <${CIBlock}
+                runLink=${runLink}
+                branchRunsLink=${branchRunsLink}
+                ciActions=${ciActions}
+                badges=${data.badges}
+                fields=${data.fields}
+                instance=${instance}
+                manifestActions=${manifestActions}
+                actionSchemas=${actionSchemas}
+                runAction=${runAction}
+                onNavigate=${onNavigate}
+                onRefresh=${onRefresh}
+            />
+            <${LinksBlock} links=${otherLinks} liveSession=${null} onNavigate=${onNavigate} onSession=${onSession} />
             <div class="pztabs tqtabs" role="tablist" aria-label="PR sections">
                 <button
                     class="pztab"
@@ -711,6 +957,14 @@ export function PluginCardView({
                 <div class="plg2-subpanel" data-section="overview">
                     <${FieldsCard} fields=${data.fields} />
                     ${summaryBlock}
+                    <${LifecycleBlock}
+                        actions=${lifecycleActions}
+                        instance=${instance}
+                        manifestActions=${manifestActions}
+                        actionSchemas=${actionSchemas}
+                        runAction=${runAction}
+                        onRefresh=${onRefresh}
+                    />
                 </div>
             `}
             ${phoneSubtab === "threads" && html`<${ThreadSection}
@@ -724,7 +978,7 @@ export function PluginCardView({
             />`}
             ${phoneSubtab === "diff" && html`<${DiffSection} diffFiles=${diffFiles} />`}
             <${VerdictBar}
-                actions=${barActions}
+                actions=${reviewActions}
                 sticky=${true}
                 instance=${instance}
                 manifestActions=${manifestActions}
