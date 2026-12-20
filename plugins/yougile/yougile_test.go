@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -161,6 +163,8 @@ type fakeYGServer struct {
 	retryAfter    string
 	etagTasks     string
 	etagHits      int
+	maxPageSize   int
+	forbidReqs    *testing.T
 	projects      []ygProject
 	boards        []ygBoard
 	columns       []ygColumn
@@ -364,10 +368,55 @@ func (f *fakeYGServer) set429(enabled bool, retryAfter string) {
 	f.mu.Unlock()
 }
 
+func (f *fakeYGServer) setForbidRequests(t *testing.T) {
+	f.mu.Lock()
+	f.forbidReqs = t
+	f.mu.Unlock()
+}
+
+func (f *fakeYGServer) setMaxPageSize(n int) {
+	f.mu.Lock()
+	f.maxPageSize = n
+	f.mu.Unlock()
+}
+
 func writeList[T any](w http.ResponseWriter, items []T) {
 	_ = json.NewEncoder(w).Encode(ygListResponse[T]{
 		Paging:  ygPaging{Count: len(items), Limit: pageLimit, Offset: 0, Next: false},
 		Content: items,
+	})
+}
+
+func writePagedList[T any](w http.ResponseWriter, r *http.Request, items []T, maxPage int) {
+	limit := pageLimit
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
+			limit = v
+		}
+	}
+	if maxPage > 0 && limit > maxPage {
+		limit = maxPage
+	}
+	offset := 0
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 0 {
+			offset = v
+		}
+	}
+	if offset > len(items) {
+		offset = len(items)
+	}
+	end := offset + limit
+	hasNext := false
+	if end < len(items) {
+		hasNext = true
+	} else {
+		end = len(items)
+	}
+	page := items[offset:end]
+	_ = json.NewEncoder(w).Encode(ygListResponse[T]{
+		Paging:  ygPaging{Count: len(page), Limit: limit, Offset: offset, Next: hasNext},
+		Content: page,
 	})
 }
 
@@ -382,7 +431,13 @@ func (f *fakeYGServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	return429 := f.return429
 	retryAfter := f.retryAfter
 	etagTasks := f.etagTasks
+	forbidReqs := f.forbidReqs
+	maxPageSize := f.maxPageSize
 	f.mu.Unlock()
+
+	if forbidReqs != nil {
+		forbidReqs.Errorf("unexpected HTTP request during forbidden window: %s %s", r.Method, r.URL.RequestURI())
+	}
 
 	if return429 {
 		if retryAfter != "" {
@@ -443,7 +498,15 @@ func (f *fakeYGServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		if etagTasks != "" {
 			w.Header().Set("ETag", etagTasks)
 		}
-		assigned := r.URL.Query().Get("assignedTo")
+		assignedRaw := r.URL.Query().Get("assignedTo")
+		var wantAssigned []string
+		if assignedRaw != "" {
+			for _, part := range strings.Split(assignedRaw, ",") {
+				if id := strings.TrimSpace(part); id != "" {
+					wantAssigned = append(wantAssigned, id)
+				}
+			}
+		}
 		colFilter := r.URL.Query().Get("columnId")
 		f.mu.Lock()
 		var items []ygTask
@@ -451,22 +514,22 @@ func (f *fakeYGServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			if colFilter != "" && task.ColumnID != colFilter {
 				continue
 			}
-			if assigned != "" {
-				found := false
-				for _, u := range task.Assigned {
-					if u == assigned {
-						found = true
+			if len(wantAssigned) > 0 {
+				matchedAll := true
+				for _, want := range wantAssigned {
+					if !slices.Contains(task.Assigned, want) {
+						matchedAll = false
 						break
 					}
 				}
-				if !found {
+				if !matchedAll {
 					continue
 				}
 			}
 			items = append(items, task)
 		}
 		f.mu.Unlock()
-		writeList(w, items)
+		writePagedList(w, r, items, maxPageSize)
 
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api-v2/tasks/"):
 		id, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/api-v2/tasks/"))
@@ -587,7 +650,7 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if m.ID != "yougile" || m.APIVersion != 1 {
+	if m.ID != "yougile" || m.APIVersion != 1 || m.Version != "0.2.0" {
 		t.Fatalf("unexpected manifest identity: %+v", m)
 	}
 
@@ -595,6 +658,7 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 	ctx := context.Background()
 
 	// Without key or board, tools/list must match manifest with 0 HTTP calls and no enum.
+	fake.setForbidRequests(t)
 	cEmpty, _ := startYouGile(t, pluginDir, fake.apiURL(), "", map[string]any{}, "", nil)
 	toolsEmpty, err := cEmpty.ListTools(ctx)
 	if err != nil {
@@ -616,18 +680,47 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 		}
 	}
 
-	// With board + api_key, move_task dynamically exposes board columns as enum.
+	// Even with board + api_key configured, cold tools/list must make 0 HTTP calls.
 	cCfg, _ := startYouGile(t, pluginDir, fake.apiURL(), testAPIKey, map[string]any{"board": testBoardID}, "", nil)
+	initRes, err := cCfg.Initialize(ctx)
+	if err != nil {
+		t.Fatalf("Initialize (configured): %v", err)
+	}
+	if initRes.ServerInfo.Version != "0.2.0" {
+		t.Fatalf("server version = %q, want 0.2.0", initRes.ServerInfo.Version)
+	}
+	toolsCold, err := cCfg.ListTools(ctx)
+	if err != nil {
+		t.Fatalf("ListTools (cold configured): %v", err)
+	}
+	if err := plugin.ReconcileTools(m, toolsCold); err != nil {
+		t.Fatalf("ReconcileTools (cold configured): %v", err)
+	}
+	if got := fake.totalRequests(); got != 0 {
+		t.Fatalf("expected 0 HTTP calls on cold configured ListTools, got %d", got)
+	}
+
+	// Warm caches via view_board, then forbid requests and verify dynamic schemas from cache.
+	fake.setForbidRequests(nil)
+	if res, err := cCfg.CallTool(ctx, "view_board", nil); err != nil || res.IsError {
+		t.Fatalf("view_board warm failed: %+v err=%v", res, err)
+	}
+	fake.resetCounts()
+	fake.setForbidRequests(t)
 	toolsCfg, err := cCfg.ListTools(ctx)
 	if err != nil {
-		t.Fatalf("ListTools (configured): %v", err)
+		t.Fatalf("ListTools (warm configured): %v", err)
 	}
+	fake.setForbidRequests(nil)
 	if err := plugin.ReconcileTools(m, toolsCfg); err != nil {
-		t.Fatalf("ReconcileTools (configured): %v", err)
+		t.Fatalf("ReconcileTools (warm configured): %v", err)
 	}
 	foundEnum := false
+	foundSave := false
+	foundDelete := false
 	for _, tool := range toolsCfg {
-		if tool.Name == "move_task" {
+		switch tool.Name {
+		case "move_task":
 			props := tool.InputSchema["properties"].(map[string]any)
 			col := props["columnId"].(map[string]any)
 			rawEnum, ok := col["enum"].([]any)
@@ -641,10 +734,62 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 				}
 			}
 			foundEnum = true
+		case "save_filter":
+			props := tool.InputSchema["properties"].(map[string]any)
+			idProp := props["id"].(map[string]any)
+			if idProp["readOnly"] != true {
+				t.Fatalf("save_filter.id must have readOnly: true, got %+v", idProp)
+			}
+			reqList, _ := tool.InputSchema["required"].([]any)
+			if len(reqList) != 1 || reqList[0] != "name" {
+				t.Fatalf("save_filter required = %v, want [name]", reqList)
+			}
+			colsProp := props["columns"].(map[string]any)
+			colItems := colsProp["items"].(map[string]any)
+			if colOneOf, ok := colItems["oneOf"].([]any); !ok || len(colOneOf) != 4 {
+				t.Fatalf("expected 4 column oneOf options on save_filter, got %+v", colItems)
+			}
+			assigneesProp := props["assignees"].(map[string]any)
+			assigneeOneOf := assigneesProp["items"].(map[string]any)["oneOf"].([]any)
+			if len(assigneeOneOf) != 2 {
+				t.Fatalf("expected Me + Bob Reviewer assignee options, got %+v", assigneeOneOf)
+			}
+			firstAssignee := assigneeOneOf[0].(map[string]any)
+			if firstAssignee["const"] != "me" || firstAssignee["title"] != "Me" {
+				t.Fatalf("expected first assignee option to be me/Me, got %+v", firstAssignee)
+			}
+			foundOther := false
+			for _, raw := range assigneeOneOf {
+				opt := raw.(map[string]any)
+				if opt["const"] == testViewerID || opt["title"] == "Alice Example" {
+					t.Fatalf("current viewer must not appear in save_filter assignees options: %+v", assigneeOneOf)
+				}
+				if opt["const"] == testOtherID && opt["title"] == "Bob Reviewer" {
+					foundOther = true
+				}
+			}
+			if !foundOther {
+				t.Fatalf("expected Bob Reviewer in assignee options, got %+v", assigneeOneOf)
+			}
+			stickersProp := props["stickers"].(map[string]any)
+			stickerOneOf := stickersProp["items"].(map[string]any)["oneOf"].([]any)
+			if len(stickerOneOf) != 3 {
+				t.Fatalf("expected 3 sticker state options, got %+v", stickerOneOf)
+			}
+			deadlineProp := props["deadline"].(map[string]any)
+			if dlOneOf, ok := deadlineProp["oneOf"].([]any); !ok || len(dlOneOf) != 4 {
+				t.Fatalf("expected 4 deadline oneOf options, got %+v", deadlineProp)
+			}
+			foundSave = true
+		case "delete_filter":
+			if tool.Annotations == nil || tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
+				t.Fatalf("delete_filter must declare destructiveHint: true, got %+v", tool.Annotations)
+			}
+			foundDelete = true
 		}
 	}
-	if !foundEnum {
-		t.Fatal("move_task tool not found in tools/list")
+	if !foundEnum || !foundSave || !foundDelete {
+		t.Fatalf("missing expected tools: move_task=%v save_filter=%v delete_filter=%v", foundEnum, foundSave, foundDelete)
 	}
 }
 
@@ -665,7 +810,7 @@ func TestYouGileRequestBudgetAndCaching(t *testing.T) {
 	})
 	ctx := context.Background()
 
-	// Cold view_board: <= 3 requests (users/me, columns, single task-list?assignedTo=).
+	// Cold view_board: <= 6 requests (users/me, columns, single task-list?assignedTo=, string-stickers, sprint-stickers, users).
 	res, err := c.CallTool(ctx, "view_board", nil)
 	if err != nil || res.IsError {
 		t.Fatalf("cold view_board failed: res=%+v err=%v", res, err)
@@ -685,10 +830,10 @@ func TestYouGileRequestBudgetAndCaching(t *testing.T) {
 	if colQueries != 0 {
 		t.Fatalf("expected 0 columnId queries on task-list, got %d (%v)", colQueries, coldReqs)
 	}
-	if coldTotal > 3 {
-		t.Fatalf("cold view_board exceeded budget (max 3): got %d (%v)", coldTotal, coldReqs)
+	if coldTotal > 6 {
+		t.Fatalf("cold view_board exceeded budget (max 6): got %d (%v)", coldTotal, coldReqs)
 	}
-	if fake.count("/api-v2/users/me") != 1 || fake.count("/api-v2/columns") != 1 || fake.count("/api-v2/task-list") != 1 {
+	if fake.count("/api-v2/users/me") != 1 || fake.count("/api-v2/columns") != 1 || fake.count("/api-v2/task-list") != 1 || fake.count("/api-v2/users") != 1 {
 		t.Fatalf("unexpected cold request mix: %v", coldReqs)
 	}
 
@@ -1355,11 +1500,11 @@ func TestYouGileStatePersistenceAcrossRestart(t *testing.T) {
 	if _, err := app1.viewBoard(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := fake.totalRequests(); got != 3 {
-		t.Fatalf("first process expected 3 requests, got %d", got)
+	if got := fake.totalRequests(); got != 6 {
+		t.Fatalf("first process expected 6 requests, got %d", got)
 	}
 
-	// Second process sharing stateDir reuses persisted viewer and columns (only 1 task-list call).
+	// Second process sharing stateDir reuses persisted viewer, columns, stickers, and users (only 1 task-list call).
 	fake.resetCounts()
 	app2 := newYouGilePlugin(&sdk.ContourContext{Settings: map[string]any{"board": testBoardID}}, newYGClient(), 60*time.Second)
 	if _, err := app2.viewBoard(ctx, nil); err != nil {

@@ -23,6 +23,7 @@ func configuredTaskTTL() time.Duration {
 }
 
 func newServer(app *yougilePlugin) *sdk.Server {
+	destructive := true
 	return &sdk.Server{
 		Name:    "yougile",
 		Title:   "YouGile",
@@ -39,10 +40,15 @@ func newServer(app *yougilePlugin) *sdk.Server {
 			{
 				Name:        "view_board",
 				Title:       "Task board",
-				Description: "Displays board columns in YouGile order containing tasks assigned to you.",
-				InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-				ReadOnly:    true,
-				Call:        app.viewBoard,
+				Description: "Displays board columns in YouGile order with optional saved filter selection.",
+				InputSchema: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"filter": map[string]any{"type": "string", "description": "Filter ID to activate and apply (defaults to the last active filter or \"all\")"},
+					},
+				},
+				ReadOnly: true,
+				Call:     app.viewBoard,
 			},
 			{
 				Name:        "view_task",
@@ -120,6 +126,30 @@ func newServer(app *yougilePlugin) *sdk.Server {
 				},
 				ReadOnly: false,
 				Call:     app.actionCommentTask,
+			},
+			{
+				Name:            "save_filter",
+				Title:           "Save board filter",
+				Description:     "Creates or updates a saved board filter and makes it active.",
+				InputSchema:     saveFilterBaseSchema(),
+				InputSchemaFunc: app.saveFilterSchema,
+				ReadOnly:        false,
+				Call:            app.actionSaveFilter,
+			},
+			{
+				Name:        "delete_filter",
+				Title:       "Delete board filter",
+				Description: "Deletes a saved board filter (the built-in \"all\" filter cannot be deleted).",
+				InputSchema: map[string]any{
+					"type":     "object",
+					"required": []string{"id"},
+					"properties": map[string]any{
+						"id": map[string]any{"type": "string", "title": "Filter ID", "description": "Saved filter ID to delete"},
+					},
+				},
+				ReadOnly:    false,
+				Destructive: &destructive,
+				Call:        app.actionDeleteFilter,
 			},
 		},
 	}

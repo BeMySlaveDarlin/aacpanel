@@ -19,6 +19,30 @@
         "args": { "type": "object" }
       }
     },
+    "filters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "title": { "type": "string", "minLength": 1 },
+              "active": { "type": "boolean" },
+              "args": { "type": "object" },
+              "edit": { "$ref": "common.schema.json#/$defs/actionRef" },
+              "delete": { "$ref": "common.schema.json#/$defs/actionRef" }
+            }
+          }
+        },
+        "save": { "$ref": "common.schema.json#/$defs/actionRef" }
+      }
+    },
     "columns": {
       "type": "array",
       "items": {

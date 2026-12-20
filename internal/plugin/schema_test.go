@@ -85,10 +85,68 @@ func TestValidateViewsAndEvents(t *testing.T) {
 			}`,
 		},
 		{
+			name: "board valid with filters",
+			kind: KindBoard,
+			raw: `{
+				"title": "Sprint 4",
+				"filters": {
+					"items": [
+						{"id": "all", "title": "All", "active": false, "args": {"filter": "all"}},
+						{
+							"id": "f_3k9a",
+							"title": "In progress",
+							"active": true,
+							"args": {"filter": "f_3k9a"},
+							"edit": {"tool": "save_filter", "group": "lifecycle", "args": {"id": "f_3k9a", "name": "In progress", "columns": ["todo"], "assignees": ["me"], "stickers": [], "hideCompleted": true, "deadline": "any", "text": ""}},
+							"delete": {"tool": "delete_filter", "group": "lifecycle", "args": {"id": "f_3k9a"}}
+						}
+					],
+					"save": {"tool": "save_filter", "group": "lifecycle", "args": {"columns": ["todo"], "assignees": ["me"], "stickers": [], "hideCompleted": true, "deadline": "any", "text": ""}}
+				},
+				"columns": []
+			}`,
+		},
+		{
 			name:      "board invalid move missing tool",
 			kind:      KindBoard,
 			raw:       `{"move":{"cardArg":"id"},"columns":[]}`,
 			wantField: "move.tool",
+		},
+		{
+			name:      "board invalid filters extra property",
+			kind:      KindBoard,
+			raw:       `{"filters":{"items":[],"extra":true},"columns":[]}`,
+			wantField: "filters.extra",
+		},
+		{
+			name:      "board invalid filters item extra property",
+			kind:      KindBoard,
+			raw:       `{"filters":{"items":[{"id":"all","title":"All","extra":1}]},"columns":[]}`,
+			wantField: "filters.items[0].extra",
+		},
+		{
+			name:      "board invalid filters item empty id",
+			kind:      KindBoard,
+			raw:       `{"filters":{"items":[{"id":"","title":"All"}]},"columns":[]}`,
+			wantField: "filters.items[0].id",
+		},
+		{
+			name:      "board invalid filters item empty title",
+			kind:      KindBoard,
+			raw:       `{"filters":{"items":[{"id":"all","title":""}]},"columns":[]}`,
+			wantField: "filters.items[0].title",
+		},
+		{
+			name:      "board invalid filters two active",
+			kind:      KindBoard,
+			raw:       `{"filters":{"items":[{"id":"all","title":"All","active":true},{"id":"f_1","title":"Mine","active":true}]},"columns":[]}`,
+			wantField: "filters.items[1].active",
+		},
+		{
+			name:      "board invalid filters duplicate id",
+			kind:      KindBoard,
+			raw:       `{"filters":{"items":[{"id":"f_1","title":"One"},{"id":"f_1","title":"Two"}]},"columns":[]}`,
+			wantField: "filters.items[1].id",
 		},
 		{
 			name: "pipeline valid",

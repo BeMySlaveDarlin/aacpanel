@@ -31,11 +31,11 @@ type yougilePlugin struct {
 	taskCache   *sdk.Cache
 
 	mu               sync.Mutex
+	filterMu         sync.Mutex
+	memFilters       *filterStore
 	stateLoaded      bool
 	state            persistedState
-	lastTasks        []ygTask
-	lastTasksAt      time.Time
-	hasLastTasks     bool
+	lastSourceTasks  map[string]*taskSnapshot
 	lastColumns      []ygColumn
 	lastColumnsBoard string
 	lastColumnsAt    time.Time
@@ -48,12 +48,13 @@ func newYouGilePlugin(contourCtx *sdk.ContourContext, client *ygClient, taskTTL 
 		taskTTL = taskListCacheTTL
 	}
 	return &yougilePlugin{
-		ctx:           contourCtx,
-		yg:            client,
-		viewerCache:   sdk.NewCache(viewerCacheTTL),
-		metaCache:     sdk.NewCache(metaCacheTTL),
-		taskCache:     sdk.NewCache(taskTTL),
-		lastTaskCards: make(map[string]*cachedTaskCard),
+		ctx:             contourCtx,
+		yg:              client,
+		viewerCache:     sdk.NewCache(viewerCacheTTL),
+		metaCache:       sdk.NewCache(metaCacheTTL),
+		taskCache:       sdk.NewCache(taskTTL),
+		lastSourceTasks: make(map[string]*taskSnapshot),
+		lastTaskCards:   make(map[string]*cachedTaskCard),
 	}
 }
 
@@ -160,6 +161,12 @@ func (p *yougilePlugin) loadViewer(ctx context.Context) (*ygUser, error) {
 		p.state.PollInit = false
 		p.state.PollTasks = nil
 		p.state.SelfMoves = nil
+		p.state.Users = nil
+		p.state.UsersAt = time.Time{}
+	}
+	if p.state.KeyHash != "" && p.state.KeyHash != keyHash {
+		p.state.Users = nil
+		p.state.UsersAt = time.Time{}
 	}
 	p.state.KeyHash = keyHash
 	p.state.Viewer = user
@@ -168,6 +175,26 @@ func (p *yougilePlugin) loadViewer(ctx context.Context) (*ygUser, error) {
 	p.mu.Unlock()
 	savePersistedState(st)
 	return user, nil
+}
+
+func (p *yougilePlugin) cachedViewerOnly() *ygUser {
+	keyHash := p.currentKeyHash()
+	if keyHash != "" {
+		if cached, ok := p.viewerCache.Get("viewer:" + keyHash); ok {
+			return cached.(*ygUser)
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ensureStateLocked()
+	if p.state.Viewer == nil || p.state.Viewer.ID == "" {
+		return nil
+	}
+	if keyHash != "" && p.state.KeyHash != "" && p.state.KeyHash != keyHash {
+		return nil
+	}
+	cp := *p.state.Viewer
+	return &cp
 }
 
 func (p *yougilePlugin) loadColumns(ctx context.Context, boardID string, forceFresh bool) ([]ygColumn, bool, error) {
@@ -246,8 +273,7 @@ type taskSnapshot struct {
 	fetchedAt time.Time
 }
 
-func (p *yougilePlugin) loadMyTasks(ctx context.Context, userID string, forceFresh bool) ([]ygTask, time.Time, bool, error) {
-	cacheKey := "tasks:" + userID
+func (p *yougilePlugin) loadTaskSource(ctx context.Context, cacheKey, fallbackKey string, forceFresh bool, fetch func() ([]ygTask, error)) ([]ygTask, time.Time, bool, error) {
 	if !forceFresh {
 		if cached, ok := p.taskCache.Get(cacheKey); ok {
 			snap := cached.(*taskSnapshot)
@@ -255,17 +281,21 @@ func (p *yougilePlugin) loadMyTasks(ctx context.Context, userID string, forceFre
 		}
 	}
 
-	tasks, err := p.yg.ListAssignedTasks(ctx, userID)
+	tasks, err := fetch()
 	if err != nil {
 		if _, rl := isRateLimited(err); rl {
 			p.mu.Lock()
-			hasPrev := p.hasLastTasks
-			prev := slices.Clone(p.lastTasks)
-			prevAt := p.lastTasksAt
+			prev, hasPrev := p.lastSourceTasks[fallbackKey]
+			var prevTasks []ygTask
+			var prevAt time.Time
+			if hasPrev && prev != nil {
+				prevTasks = slices.Clone(prev.tasks)
+				prevAt = prev.fetchedAt
+			}
 			p.mu.Unlock()
-			if hasPrev {
+			if hasPrev && prev != nil {
 				// Do not repopulate taskCache on 429 so the next call after Retry-After refreshes from YouGile.
-				return prev, prevAt, true, nil
+				return prevTasks, prevAt, true, nil
 			}
 		}
 		return nil, time.Time{}, false, err
@@ -274,11 +304,78 @@ func (p *yougilePlugin) loadMyTasks(ctx context.Context, userID string, forceFre
 	snap := &taskSnapshot{tasks: slices.Clone(tasks), fetchedAt: fetchedAt}
 	p.taskCache.Set(cacheKey, snap, "tasks")
 	p.mu.Lock()
-	p.lastTasks = slices.Clone(tasks)
-	p.lastTasksAt = fetchedAt
-	p.hasLastTasks = true
+	p.lastSourceTasks[fallbackKey] = snap
 	p.mu.Unlock()
 	return snap.tasks, fetchedAt, false, nil
+}
+
+func (p *yougilePlugin) loadAssignedTasks(ctx context.Context, userID string, forceFresh bool) ([]ygTask, time.Time, bool, error) {
+	return p.loadTaskSource(ctx, "tasks:assigned:"+userID, "assigned:"+userID, forceFresh, func() ([]ygTask, error) {
+		return p.yg.ListAssignedTasks(ctx, userID)
+	})
+}
+
+func (p *yougilePlugin) loadColumnTasks(ctx context.Context, columnID string, forceFresh bool) ([]ygTask, time.Time, bool, error) {
+	return p.loadTaskSource(ctx, "tasks:column:"+columnID, "column:"+columnID, forceFresh, func() ([]ygTask, error) {
+		return p.yg.ListColumnTasks(ctx, columnID)
+	})
+}
+
+func (p *yougilePlugin) loadMyTasks(ctx context.Context, userID string, forceFresh bool) ([]ygTask, time.Time, bool, error) {
+	return p.loadAssignedTasks(ctx, userID, forceFresh)
+}
+
+func (p *yougilePlugin) loadTasksForFilter(ctx context.Context, resolvedAssignees []string, visibleCols []ygColumn) ([]ygTask, time.Time, bool, error) {
+	mergeUnique := func(dst []ygTask, seen map[string]bool, batch []ygTask) []ygTask {
+		for _, t := range batch {
+			if t.ID != "" {
+				if seen[t.ID] {
+					continue
+				}
+				seen[t.ID] = true
+			}
+			dst = append(dst, t)
+		}
+		return dst
+	}
+	earliest := func(cur, next time.Time) time.Time {
+		if next.IsZero() {
+			return cur
+		}
+		if cur.IsZero() || next.Before(cur) {
+			return next
+		}
+		return cur
+	}
+
+	var merged []ygTask
+	seen := make(map[string]bool)
+	var fetchedAt time.Time
+	stale := false
+
+	if len(resolvedAssignees) > 0 {
+		for _, uid := range resolvedAssignees {
+			batch, at, st, err := p.loadAssignedTasks(ctx, uid, false)
+			if err != nil {
+				return nil, time.Time{}, false, err
+			}
+			stale = stale || st
+			fetchedAt = earliest(fetchedAt, at)
+			merged = mergeUnique(merged, seen, batch)
+		}
+		return merged, fetchedAt, stale, nil
+	}
+
+	for _, col := range visibleCols {
+		batch, at, st, err := p.loadColumnTasks(ctx, col.ID, false)
+		if err != nil {
+			return nil, time.Time{}, false, err
+		}
+		stale = stale || st
+		fetchedAt = earliest(fetchedAt, at)
+		merged = mergeUnique(merged, seen, batch)
+	}
+	return merged, fetchedAt, stale, nil
 }
 
 func (p *yougilePlugin) cachedStickersOnly(boardID string) map[string]stickerMeta {
@@ -290,6 +387,81 @@ func (p *yougilePlugin) cachedStickersOnly(boardID string) map[string]stickerMet
 	p.ensureStateLocked()
 	if p.state.BoardID == boardID && len(p.state.Stickers) > 0 {
 		return p.state.Stickers
+	}
+	return nil
+}
+
+func (p *yougilePlugin) ensureBoardStickers(ctx context.Context, boardID string) map[string]stickerMeta {
+	if boardID == "" {
+		return nil
+	}
+	cacheKey := "stickers:" + boardID
+	if cached, ok := p.metaCache.Get(cacheKey); ok {
+		return cached.(map[string]stickerMeta)
+	}
+	p.mu.Lock()
+	p.ensureStateLocked()
+	if p.state.BoardID == boardID && !p.state.StickersAt.IsZero() && p.now().Sub(p.state.StickersAt) < metaCacheTTL {
+		catalog := p.state.Stickers
+		if catalog == nil {
+			catalog = map[string]stickerMeta{}
+		}
+		p.mu.Unlock()
+		p.metaCache.Set(cacheKey, catalog, "meta")
+		return catalog
+	}
+	fallback := p.state.Stickers
+	sameBoard := p.state.BoardID == boardID
+	p.mu.Unlock()
+
+	catalog := make(map[string]stickerMeta)
+	rateLimited := false
+	fetchedAny := false
+	if strStickers, err := p.yg.ListStringStickers(ctx, boardID); err == nil {
+		fetchedAny = true
+		for _, st := range strStickers {
+			states := make(map[string]stickerStateMeta, len(st.States))
+			for _, sv := range st.States {
+				if sv.Deleted || sv.ID == "" {
+					continue
+				}
+				states[sv.ID] = stickerStateMeta{Name: sv.Name, Color: sv.Color}
+			}
+			catalog[st.ID] = stickerMeta{Name: st.Name, States: states}
+		}
+	} else if _, rl := isRateLimited(err); rl {
+		rateLimited = true
+	}
+
+	if !rateLimited {
+		if sprintStickers, err := p.yg.ListSprintStickers(ctx, boardID); err == nil {
+			fetchedAny = true
+			for _, st := range sprintStickers {
+				states := make(map[string]stickerStateMeta, len(st.States))
+				for _, sv := range st.States {
+					if sv.Deleted || sv.ID == "" {
+						continue
+					}
+					states[sv.ID] = stickerStateMeta{Name: sv.Name}
+				}
+				catalog[st.ID] = stickerMeta{Name: st.Name, States: states}
+			}
+		} else if code, ok := httpStatusOf(err); ok && code == http.StatusNotFound {
+			fetchedAny = true
+		} else if _, rl := isRateLimited(err); rl {
+			rateLimited = true
+		}
+	}
+
+	if !rateLimited && fetchedAny {
+		p.saveStickers(boardID, catalog)
+		return catalog
+	}
+	if len(catalog) > 0 {
+		return catalog
+	}
+	if sameBoard && len(fallback) > 0 {
+		return fallback
 	}
 	return nil
 }
@@ -390,6 +562,84 @@ func hasUnresolvedSticker(stickers map[string]string, catalog map[string]sticker
 	return false
 }
 
+func (p *yougilePlugin) cachedUsersOnly() map[string]ygUser {
+	if cached, ok := p.metaCache.Get("users"); ok {
+		out := make(map[string]ygUser)
+		for k, v := range cached.(map[string]ygUser) {
+			out[k] = v
+		}
+		return out
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ensureStateLocked()
+	if len(p.state.Users) == 0 {
+		return nil
+	}
+	out := make(map[string]ygUser, len(p.state.Users))
+	for k, v := range p.state.Users {
+		out[k] = v
+	}
+	return out
+}
+
+func (p *yougilePlugin) saveUsers(fetched map[string]ygUser) {
+	p.metaCache.Set("users", fetched, "meta")
+	p.mu.Lock()
+	p.ensureStateLocked()
+	p.state.Users = fetched
+	p.state.UsersAt = p.now()
+	st := p.state
+	p.mu.Unlock()
+	savePersistedState(st)
+}
+
+func (p *yougilePlugin) ensureCompanyUsers(ctx context.Context, viewer *ygUser) map[string]ygUser {
+	users := make(map[string]ygUser)
+	if viewer != nil && viewer.ID != "" {
+		users[viewer.ID] = *viewer
+	}
+	if cached, ok := p.metaCache.Get("users"); ok {
+		for k, v := range cached.(map[string]ygUser) {
+			users[k] = v
+		}
+		return users
+	}
+	p.mu.Lock()
+	p.ensureStateLocked()
+	persisted := p.state.Users
+	persistedAt := p.state.UsersAt
+	fresh := !persistedAt.IsZero() && p.now().Sub(persistedAt) < metaCacheTTL
+	p.mu.Unlock()
+	if len(persisted) > 0 {
+		for k, v := range persisted {
+			users[k] = v
+		}
+	}
+	if fresh {
+		copied := make(map[string]ygUser, len(persisted))
+		for k, v := range persisted {
+			copied[k] = v
+		}
+		p.metaCache.Set("users", copied, "meta")
+		return users
+	}
+
+	list, err := p.yg.ListUsers(ctx)
+	if err != nil {
+		return users
+	}
+	fetched := make(map[string]ygUser, len(list))
+	for _, u := range list {
+		if u.ID != "" {
+			fetched[u.ID] = u
+			users[u.ID] = u
+		}
+	}
+	p.saveUsers(fetched)
+	return users
+}
+
 func (p *yougilePlugin) loadUsers(ctx context.Context, viewer *ygUser, wantedIDs []string) map[string]ygUser {
 	users := make(map[string]ygUser)
 	if viewer != nil && viewer.ID != "" {
@@ -398,6 +648,25 @@ func (p *yougilePlugin) loadUsers(ctx context.Context, viewer *ygUser, wantedIDs
 	if cached, ok := p.metaCache.Get("users"); ok {
 		for k, v := range cached.(map[string]ygUser) {
 			users[k] = v
+		}
+	} else {
+		p.mu.Lock()
+		p.ensureStateLocked()
+		persisted := p.state.Users
+		persistedAt := p.state.UsersAt
+		fresh := !persistedAt.IsZero() && p.now().Sub(persistedAt) < metaCacheTTL
+		p.mu.Unlock()
+		if len(persisted) > 0 {
+			for k, v := range persisted {
+				users[k] = v
+			}
+			if fresh {
+				copied := make(map[string]ygUser, len(persisted))
+				for k, v := range persisted {
+					copied[k] = v
+				}
+				p.metaCache.Set("users", copied, "meta")
+			}
 		}
 	}
 	needFetch := false
@@ -424,7 +693,7 @@ func (p *yougilePlugin) loadUsers(ctx context.Context, viewer *ygUser, wantedIDs
 			users[u.ID] = u
 		}
 	}
-	p.metaCache.Set("users", fetched, "meta")
+	p.saveUsers(fetched)
 	return users
 }
 
@@ -660,24 +929,38 @@ func containsKeyToken(haystack, needle string) bool {
 	return false
 }
 
-func taskAssigneeSummary(t ygTask, viewer *ygUser) string {
-	if viewer == nil {
+func taskAssigneeSummary(t ygTask, viewer *ygUser, users map[string]ygUser) string {
+	assigned := normalizeStringList(t.Assigned)
+	if len(assigned) == 0 {
 		return ""
 	}
-	name := userDisplayName(*viewer)
-	extra := 0
-	for _, id := range t.Assigned {
-		if id != "" && id != viewer.ID {
-			extra++
-		}
+	primaryID := assigned[0]
+	if viewer != nil && viewer.ID != "" && slices.Contains(assigned, viewer.ID) {
+		primaryID = viewer.ID
 	}
-	if extra > 0 {
-		return fmt.Sprintf("%s +%d", name, extra)
+	name := ""
+	if viewer != nil && viewer.ID == primaryID {
+		name = userDisplayName(*viewer)
+	} else if u, ok := users[primaryID]; ok {
+		name = userDisplayName(u)
+	} else {
+		name = shortID(primaryID)
+	}
+	if len(assigned) > 1 {
+		return fmt.Sprintf("%s +%d", name, len(assigned)-1)
 	}
 	return name
 }
 
-func (p *yougilePlugin) viewBoard(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
+func (p *yougilePlugin) viewBoard(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
+	var args struct {
+		Filter string `json:"filter"`
+	}
+	if len(rawArgs) > 0 {
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return nil, fmt.Errorf("invalid arguments: %w", err)
+		}
+	}
 	boardID, err := p.requireBoardID()
 	if err != nil {
 		return nil, err
@@ -690,26 +973,47 @@ func (p *yougilePlugin) viewBoard(ctx context.Context, _ json.RawMessage) (*sdk.
 	if err != nil {
 		return nil, err
 	}
-	tasks, fetchedAt, taskStale, err := p.loadMyTasks(ctx, viewer.ID, false)
+	active, store := p.resolveActiveFilter(args.Filter)
+	visibleCols := resolveVisibleColumns(cols, active.Columns)
+	resolvedAssignees := resolveAssignees(active.Assignees, viewer.ID)
+
+	tasks, fetchedAt, taskStale, err := p.loadTasksForFilter(ctx, resolvedAssignees, visibleCols)
 	if err != nil {
 		return nil, err
 	}
 	stale := colStale || taskStale
+
+	var stickers map[string]stickerMeta
+	var users map[string]ygUser
+	if stale {
+		stickers = p.cachedStickersOnly(boardID)
+		users = p.cachedUsersOnly()
+		if users == nil {
+			users = make(map[string]ygUser)
+		}
+		if viewer != nil && viewer.ID != "" {
+			users[viewer.ID] = *viewer
+		}
+	} else {
+		stickers = p.ensureBoardStickers(ctx, boardID)
+		users = p.ensureCompanyUsers(ctx, viewer)
+	}
+
 	now := p.now()
 	team := sdk.StringSetting(p.ctx.Settings, "team")
-	stickers := p.cachedStickersOnly(boardID)
+	stickerGroups := compileStickerGroups(active.Stickers, stickers, tasks)
 
-	colIdx := make(map[string]int, len(cols))
-	boardCols := make([]map[string]any, len(cols))
-	cardsByCol := make([][]map[string]any, len(cols))
-	for i, col := range cols {
+	colIdx := make(map[string]int, len(visibleCols))
+	boardCols := make([]map[string]any, len(visibleCols))
+	cardsByCol := make([][]map[string]any, len(visibleCols))
+	for i, col := range visibleCols {
 		colIdx[col.ID] = i
 		cardsByCol[i] = []map[string]any{}
 	}
 
 	taskCount := 0
 	for _, t := range tasks {
-		if t.Deleted || t.Archived {
+		if !matchesBoardFilter(t, active, resolvedAssignees, stickerGroups, now) {
 			continue
 		}
 		idx, ok := colIdx[t.ColumnID]
@@ -729,9 +1033,11 @@ func (p *yougilePlugin) viewBoard(ctx context.Context, _ json.RawMessage) (*sdk.
 		card := map[string]any{
 			"id":        t.ID,
 			"title":     taskTitle(t),
-			"assignee":  taskAssigneeSummary(t, viewer),
 			"openArgs":  map[string]any{"taskId": t.ID},
 			"relations": taskRelations(p.ctx, t),
+		}
+		if assignee := taskAssigneeSummary(t, viewer, users); assignee != "" {
+			card["assignee"] = assignee
 		}
 		if key != "" {
 			card["key"] = key
@@ -746,7 +1052,7 @@ func (p *yougilePlugin) viewBoard(ctx context.Context, _ json.RawMessage) (*sdk.
 		taskCount++
 	}
 
-	for i, col := range cols {
+	for i, col := range visibleCols {
 		boardCols[i] = map[string]any{
 			"id":    col.ID,
 			"title": columnTitle(col),
@@ -766,6 +1072,7 @@ func (p *yougilePlugin) viewBoard(ctx context.Context, _ json.RawMessage) (*sdk.
 			"cardArg":   "taskId",
 			"columnArg": "columnId",
 		},
+		"filters": buildBoardFiltersPayload(active, store),
 		"columns": boardCols,
 	}
 	if !fetchedAt.IsZero() {
@@ -868,11 +1175,14 @@ func (p *yougilePlugin) fallbackTaskCard(taskID string) (*cachedTaskCard, bool) 
 	if cc, ok := p.lastTaskCards[taskID]; ok && cc.task != nil {
 		return cc, true
 	}
-	if p.hasLastTasks {
-		for i := range p.lastTasks {
-			if p.lastTasks[i].ID == taskID {
-				copyTask := p.lastTasks[i]
-				return &cachedTaskCard{task: &copyTask, at: p.lastTasksAt}, true
+	for _, snap := range p.lastSourceTasks {
+		if snap == nil {
+			continue
+		}
+		for i := range snap.tasks {
+			if snap.tasks[i].ID == taskID {
+				copyTask := snap.tasks[i]
+				return &cachedTaskCard{task: &copyTask, at: snap.fetchedAt}, true
 			}
 		}
 	}

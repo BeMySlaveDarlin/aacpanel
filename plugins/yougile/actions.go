@@ -49,17 +49,13 @@ func columnEnumLabels(cols []ygColumn) []string {
 	return out
 }
 
-func (p *yougilePlugin) moveTaskSchema(ctx context.Context) map[string]any {
+func (p *yougilePlugin) moveTaskSchema(_ context.Context) map[string]any {
 	boardID := sdk.StringSetting(p.ctx.Settings, "board")
 	if boardID == "" {
 		return moveTaskBaseSchema(nil)
 	}
-	// Check the secret locally so manifest checks with no credentials make zero network calls.
-	if _, err := readAPIKey(); err != nil {
-		return moveTaskBaseSchema(nil)
-	}
-	cols, _, err := p.loadColumns(ctx, boardID, false)
-	if err != nil || len(cols) == 0 {
+	cols := p.cachedColumnsOnly(boardID)
+	if len(cols) == 0 {
 		return moveTaskBaseSchema(nil)
 	}
 	return moveTaskBaseSchema(columnEnumLabels(cols))
