@@ -228,14 +228,18 @@ func TestDeliverRetriesOnTooManyRequests(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	})
 
-	start := time.Now()
+	var waits []time.Duration
+	s.wait = func(_ context.Context, d time.Duration) bool {
+		waits = append(waits, d)
+		return true
+	}
 	s.deliver(context.Background(), testMessage())
 
 	if calls != 2 {
 		t.Fatalf("%d attempts, two expected", calls)
 	}
-	if waited := time.Since(start); waited < time.Second {
-		t.Fatalf("the retry came after %s, while the push service asked for a second", waited)
+	if len(waits) != 1 || waits[0] != time.Second {
+		t.Fatalf("retry waits = %v, expected a single %s pause from Retry-After", waits, time.Second)
 	}
 	if dropped, sent, _ := store.counts(); sent != 1 || dropped != 0 {
 		t.Fatalf("after the retry: %d deliveries, %d removals", sent, dropped)

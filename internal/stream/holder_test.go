@@ -1065,7 +1065,7 @@ func TestUnexpectedSessionIDOutsideResetDoesNotSwitchOrWipeState(t *testing.T) {
 
 	r.ask(Request{Op: OpSend, Text: "rogue-sid"})
 	r.eventually("rogue-sid")
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
 
 	if _, err := os.Stat(SocketPath(rogueSID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("holder unexpectedly opened socket for rogue session id %s: %v", rogueSID, err)
@@ -1087,10 +1087,10 @@ func TestResetDeadlinesNestAndLateSwitchStillHealsAndDeliversIntent(t *testing.T
 
 	const nextSID = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
 	t.Setenv("FAKE_CLEAR_SID", nextSID)
-	t.Setenv("FAKE_CLEAR_DELAY", "200ms")
+	t.Setenv("FAKE_CLEAR_DELAY", "80ms")
 
 	oldWait := resetWait
-	resetWait = 60 * time.Millisecond
+	resetWait = 30 * time.Millisecond
 	t.Cleanup(func() { resetWait = oldWait })
 
 	r := start(t, nil)
@@ -1128,7 +1128,7 @@ func TestResetDeadlinesNestAndLateSwitchStillHealsAndDeliversIntent(t *testing.T
 		if time.Now().After(deadline) {
 			t.Fatalf("holder did not switch to %s after late /clear", nextSID)
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 	r.eventually("Late handoff intent")
 	if got := OwnerOf("late-child"); got.Conversation != nextSID {
@@ -1150,8 +1150,8 @@ func TestLateResetWindowExpiresClearsPendingAndRefusesStackedReset(t *testing.T)
 	t.Setenv("FAKE_ROGUE_SID", rogueSID)
 
 	oldWait, oldLate := resetWait, resetLateWait
-	resetWait = 40 * time.Millisecond
-	resetLateWait = 120 * time.Millisecond
+	resetWait = 20 * time.Millisecond
+	resetLateWait = 50 * time.Millisecond
 	t.Cleanup(func() {
 		resetWait = oldWait
 		resetLateWait = oldLate
@@ -1192,7 +1192,7 @@ func TestLateResetWindowExpiresClearsPendingAndRefusesStackedReset(t *testing.T)
 	r.ask(Request{Op: OpSend, Text: "rogue-sid"})
 	r.eventually("rogue-sid")
 	r.ask(Request{Op: OpSend, Text: "rogue-sid"})
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
 
 	if _, err := os.Stat(SocketPath(rogueSID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expired reset still switched to rogue session %s: %v", rogueSID, err)
@@ -1571,7 +1571,7 @@ func TestAClaudeThatDiesAtStartLeavesItsWordsInTheLog(t *testing.T) {
 	}
 	// The handshake was still waiting when claude died; its end must not
 	// write a state file for a session that is already gone.
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(80 * time.Millisecond)
 	if _, err := os.Stat(StatePath(r.spec.SessionID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a state file outlived its session: the collector would put a dead session on the map")
 	}

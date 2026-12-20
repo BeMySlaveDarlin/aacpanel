@@ -36,6 +36,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("AGY_FAKE_ACP") == "1" {
 		os.Exit(fakeACPServer())
 	}
+	steerAckWait = 60 * time.Millisecond
 	os.Exit(m.Run())
 }
 
@@ -592,7 +593,7 @@ func fakeACPServer() int {
 			}
 
 		case "/compact":
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(25 * time.Millisecond)
 			update(sid, map[string]any{"sessionUpdate": "usage_update", "used": 2048, "size": 1048576})
 			send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
 
@@ -711,7 +712,15 @@ func fakeACPServer() int {
 							if marker := os.Getenv("FAKE_AGY_NEW_ENTERED"); marker != "" {
 								_ = os.WriteFile(marker, []byte("in-flight"), 0o600)
 							}
-							if d, err := time.ParseDuration(os.Getenv("FAKE_AGY_NEW_DELAY")); err == nil && d > 0 {
+							if release := os.Getenv("FAKE_AGY_NEW_RELEASE"); release != "" {
+								deadline := time.Now().Add(5 * time.Second)
+								for time.Now().Before(deadline) {
+									if _, err := os.Stat(release); err == nil {
+										break
+									}
+									time.Sleep(5 * time.Millisecond)
+								}
+							} else if d, err := time.ParseDuration(os.Getenv("FAKE_AGY_NEW_DELAY")); err == nil && d > 0 {
 								time.Sleep(d)
 							}
 							if os.Getenv("FAKE_AGY_FAIL_NEW") == "1" {
@@ -1928,8 +1937,11 @@ func TestHolderSteerRefusalAndPermissionFallbackToQueue(t *testing.T) {
 	})
 
 	t.Run("turn boundary refusal retries on next turn and spools prior report", func(t *testing.T) {
+		wasAckWait := steerAckWait
+		steerAckWait = 120 * time.Millisecond
+		t.Cleanup(func() { steerAckWait = wasAckWait })
 		releaseFile := filepath.Join(t.TempDir(), "release")
-		rig := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1", "FAKE_REFUSE_STEER_DELAY=120ms", "FAKE_RELEASE_FILE="+releaseFile)
+		rig := startFakeHolder(t, nil, "FAKE_REFUSE_STEER=1", "FAKE_REFUSE_STEER_DELAY=60ms", "FAKE_RELEASE_FILE="+releaseFile)
 
 		const parentSID = "66666666-6666-4666-8666-666666666666"
 		if err := stream.KeepOpened(rig.sid, stream.OpenedSession{
@@ -2974,8 +2986,9 @@ func TestHolderResetHoldsInputAndLettersDuringNewSessionAndDeliversIntentFirst(t
 		t.Fatalf("agyRequestWait(OpReset) = %s, must exceed forced cancel + controlWait + close (%s)", got, min)
 	}
 	marker := filepath.Join(t.TempDir(), "new-entered")
+	release := filepath.Join(t.TempDir(), "new-release")
 	t.Setenv("FAKE_AGY_NEW_ENTERED", marker)
-	t.Setenv("FAKE_AGY_NEW_DELAY", "250ms")
+	t.Setenv("FAKE_AGY_NEW_RELEASE", release)
 
 	rig := startFakeHolder(t, nil)
 	oldSID := rig.sid
@@ -3010,6 +3023,9 @@ func TestHolderResetHoldsInputAndLettersDuringNewSessionAndDeliversIntentFirst(t
 	letterRep, err := Do(context.Background(), oldSID, Request{Op: OpLetter, Text: "MID_RESET_LETTER"})
 	if err != nil || !letterRep.OK {
 		t.Fatalf("mid-reset OpLetter = %+v %v, want OK", letterRep, err)
+	}
+	if err := os.WriteFile(release, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
 	rep := <-resetDone
@@ -3072,8 +3088,9 @@ func TestHolderResetRefusesConcurrentResetAndRespectsQuotaHitOnPump(t *testing.T
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "new-entered")
+			release := filepath.Join(t.TempDir(), "new-release")
 			t.Setenv("FAKE_AGY_NEW_ENTERED", marker)
-			t.Setenv("FAKE_AGY_NEW_DELAY", "200ms")
+			t.Setenv("FAKE_AGY_NEW_RELEASE", release)
 			if tc.failNew {
 				t.Setenv("FAKE_AGY_FAIL_NEW", "1")
 			}
@@ -3114,6 +3131,9 @@ func TestHolderResetRefusesConcurrentResetAndRespectsQuotaHitOnPump(t *testing.T
 			if err != nil || !sendRep.OK || !sendRep.Queued {
 				t.Fatalf("mid-reset OpSend = (%+v, %v), want OK+Queued", sendRep, err)
 			}
+			if err := os.WriteFile(release, []byte("go"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 
 			rep := <-resetDone
 			activeSID := fakeResetSID
@@ -3127,7 +3147,7 @@ func TestHolderResetRefusesConcurrentResetAndRespectsQuotaHitOnPump(t *testing.T
 			}
 
 			// Because the previous turn hit quota, pumpLocked must NOT auto-send HELD_UNDER_QUOTA.
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(40 * time.Millisecond)
 			st, err := Do(context.Background(), activeSID, Request{Op: OpState})
 			if err != nil || !st.OK || st.State == nil {
 				t.Fatalf("OpState(%s) = (%+v, %v)", activeSID, st, err)

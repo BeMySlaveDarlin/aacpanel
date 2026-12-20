@@ -119,7 +119,7 @@ func TestUnassertedPeerLetterOmitsFromModeInBypassMode(t *testing.T) {
 		return strings.Contains(body, heldID)
 	})
 	// Give reader a moment to process peer_message_hold(state=held) and assert it stays pending.
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
 	raw, err := os.ReadFile(PendingPath(r.spec.SessionID))
 	if err != nil || !strings.Contains(string(raw), heldID) {
 		t.Fatalf("peer_message_hold(held) must keep item pending, got %q (%v)", raw, err)
