@@ -1511,9 +1511,7 @@ func TestHolderQueueUnqueueCancelAndLetter(t *testing.T) {
 	// The words of the queue are kept beside it, for every screen to draw,
 	// and the letter of the panel is not among them.
 	outbox := outboxPath(stream.StatePath(rig.sid))
-	if got := outboxWords(t, outbox); !slices.Equal(got, []string{q1.UUID + " drop me please", q2.UUID + " deliver_after_cancel"}) {
-		t.Fatalf("outbox = %q, want both queued messages by id", got)
-	}
+	wantOutbox(t, outbox, "outbox", q1.UUID+" drop me please", q2.UUID+" deliver_after_cancel")
 	if info, err := os.Stat(outbox); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("outbox mode = %v (err=%v), want the owner's alone", info, err)
 	}
@@ -1522,9 +1520,7 @@ func TestHolderQueueUnqueueCancelAndLetter(t *testing.T) {
 	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpUnqueue, UUID: q1.UUID}); err != nil || !rep.OK {
 		t.Fatalf("unqueue: %+v %v", rep, err)
 	}
-	if got := outboxWords(t, outbox); !slices.Equal(got, []string{q2.UUID + " deliver_after_cancel"}) {
-		t.Fatalf("outbox after unqueue = %q, want the second message alone", got)
-	}
+	wantOutbox(t, outbox, "outbox after unqueue", q2.UUID+" deliver_after_cancel")
 
 	// Cancel slow turn -> queued q2 and panel letter should drain cleanly.
 	if rep, err := Do(context.Background(), rig.sid, Request{Op: OpControl, Subtype: "cancel"}); err != nil || !rep.OK {
@@ -1855,7 +1851,7 @@ func TestHolderSteerRefusalAndPermissionFallbackToQueue(t *testing.T) {
 			t.Fatalf("queue order = %+v", st.Queue)
 		}
 		outbox := outboxPath(stream.StatePath(rig.sid))
-		if got := outboxWords(t, outbox); len(got) != 2 || got[0] != q1.UUID+" refused steer with image" {
+		if got := outboxWords(t, outbox, func(got []string) bool { return len(got) == 2 }); len(got) != 2 || got[0] != q1.UUID+" refused steer with image" {
 			t.Fatalf("outbox = %+v", got)
 		}
 		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpUnqueue, UUID: q2.UUID}); err != nil || !rep.OK {
@@ -1912,9 +1908,7 @@ func TestHolderSteerRefusalAndPermissionFallbackToQueue(t *testing.T) {
 			t.Fatalf("state after delayed refusal = %+v", st)
 		}
 		outbox := outboxPath(stream.StatePath(rig.sid))
-		if got := outboxWords(t, outbox); !slices.Equal(got, []string{rep.UUID + " delayed refusal fallback"}) {
-			t.Fatalf("outbox after delayed refusal = %q", got)
-		}
+		wantOutbox(t, outbox, "outbox after delayed refusal", rep.UUID+" delayed refusal fallback")
 
 		if err := os.WriteFile(releaseFile, []byte("go"), 0o600); err != nil {
 			t.Fatal(err)
@@ -2065,9 +2059,7 @@ func TestHolderQueueDrainsViaSteerAfterPermissionClears(t *testing.T) {
 			t.Fatalf("queue order while pending = %+v", st.Queue)
 		}
 		outbox := outboxPath(stream.StatePath(rig.sid))
-		if got := outboxWords(t, outbox); !slices.Equal(got, []string{m1.UUID + " first_steered_after_perm", m2.UUID + " second_steered_after_perm"}) {
-			t.Fatalf("outbox while pending = %q", got)
-		}
+		wantOutbox(t, outbox, "outbox while pending", m1.UUID+" first_steered_after_perm", m2.UUID+" second_steered_after_perm")
 
 		if rep, err := Do(context.Background(), rig.sid, Request{Op: OpRespond, RequestID: reqID, OptionID: "allow"}); err != nil || !rep.OK {
 			t.Fatalf("respond allow: %+v %v", rep, err)
@@ -2254,13 +2246,7 @@ func TestHolderQueueDrainsViaSteerAfterPermissionClears(t *testing.T) {
 			t.Fatalf("queue order after refused drain = %+v, want [%s %s %s]", st.Queue, m1.UUID, m2.UUID, m3.UUID)
 		}
 		outbox := outboxPath(stream.StatePath(rig.sid))
-		if got := outboxWords(t, outbox); !slices.Equal(got, []string{
-			m1.UUID + " head_order_first",
-			m2.UUID + " head_order_second",
-			m3.UUID + " head_order_third",
-		}) {
-			t.Fatalf("outbox after refused drain = %q", got)
-		}
+		wantOutbox(t, outbox, "outbox after refused drain", m1.UUID+" head_order_first", m2.UUID+" head_order_second", m3.UUID+" head_order_third")
 		if strings.Contains(readFakeLog(t, rig.logPath), "head_order_second") {
 			t.Fatalf("second queued message was attempted after first drain steer was refused")
 		}
@@ -2427,23 +2413,52 @@ func TestHolderSteerWaitsForNewTurnInitialPromptBeforeWriting(t *testing.T) {
 }
 
 // outboxWords reads the queue file as "id words" lines, in its order.
-func outboxWords(t *testing.T, path string) []string {
+// outboxWords reads the queue file once settled accepts it. The holder
+// rewrites the file when it saves its summary, after the state a request reads
+// has already changed, so a single read can see the file a step behind or not
+// yet written.
+func outboxWords(t *testing.T, path string, settled func([]string) bool) []string {
 	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got, err := readOutbox(path)
+		if err == nil && settled(got) {
+			return got
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				t.Fatalf("outbox: %v", err)
+			}
+			return got
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+// wantOutbox fails the test unless the queue file comes to hold want.
+func wantOutbox(t *testing.T, path, what string, want ...string) {
+	t.Helper()
+	if got := outboxWords(t, path, func(got []string) bool { return slices.Equal(got, want) }); !slices.Equal(got, want) {
+		t.Fatalf("%s = %q, want %q", what, got, want)
+	}
+}
+
+func readOutbox(path string) ([]string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("outbox: %v", err)
+		return nil, err
 	}
 	var box struct {
 		Queue []outboxRow `json:"queue"`
 	}
 	if err := json.Unmarshal(raw, &box); err != nil {
-		t.Fatalf("outbox %s: %v", raw, err)
+		return nil, fmt.Errorf("outbox %s: %w", raw, err)
 	}
 	out := []string{}
 	for _, row := range box.Queue {
 		out = append(out, row.ID+" "+row.Text)
 	}
-	return out
+	return out, nil
 }
 
 func TestHolderLiveConfigModelEffortModeAndOrchestrator(t *testing.T) {
@@ -3325,9 +3340,7 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 			}
 		}
 		outbox := outboxPath(stream.StatePath(sid))
-		if got := outboxWords(t, outbox); !slices.Equal(got, []string{q1.UUID + " drop before restart", q2.UUID + " queued_after_restart"}) {
-			t.Fatalf("outbox = %q", got)
-		}
+		wantOutbox(t, outbox, "outbox", q1.UUID+" drop before restart", q2.UUID+" queued_after_restart")
 		pendingFile := PendingPath(sid)
 		dirInfo, err := os.Stat(filepath.Dir(pendingFile))
 		if err != nil || dirInfo.Mode().Perm() != 0o700 {
@@ -3342,9 +3355,7 @@ func TestHolderPendingSurvivesRestartRebootAndDoesNotDuplicate(t *testing.T) {
 		if rep, err := Do(context.Background(), sid, Request{Op: OpUnqueue, UUID: q1.UUID}); err != nil || !rep.OK {
 			t.Fatalf("unqueue q1: %+v %v", rep, err)
 		}
-		if got := outboxWords(t, outbox); !slices.Equal(got, []string{q2.UUID + " queued_after_restart"}) {
-			t.Fatalf("outbox after unqueue = %q", got)
-		}
+		wantOutbox(t, outbox, "outbox after unqueue", q2.UUID+" queued_after_restart")
 		rawPending, err := os.ReadFile(pendingFile)
 		if err != nil || strings.Contains(string(rawPending), "drop before restart") {
 			t.Fatalf("pending file after unqueue = %q (err=%v)", rawPending, err)
