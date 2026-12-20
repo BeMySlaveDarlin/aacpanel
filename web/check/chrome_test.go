@@ -470,7 +470,7 @@ func prepareFixture(fixture string, page []byte, staticBase string) ([]byte, err
 		if matches := bundleModRe.FindAllStringSubmatchIndex(src, -1); len(matches) == 1 {
 			m := matches[0]
 			body := src[m[2]:m[3]]
-			if !strings.Contains(body, "import(") && !strings.Contains(body, `<\/script>`) {
+			if !strings.Contains(body, "html-storage-shim.js") && !strings.Contains(body, `<\/script>`) {
 				// Validate bundling eagerly so esbuild errors fail the test clearly.
 				if _, err := fixtureBuild(fixture); err != nil {
 					pf.err = err
@@ -495,8 +495,8 @@ func servePage(chrome, fixture string, page []byte, screen, pointer string, serv
 	if err != nil {
 		return nil, err
 	}
-	// A server of its own is an origin of its own: nothing a fixture keeps in
-	// its storage is there for the next one.
+	// A server of its own gives each fixture its own origin, and runShared
+	// clears that origin's storage before navigating even if the OS reuses a port.
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		serveCachedAsset(w, r, false)

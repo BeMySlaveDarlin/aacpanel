@@ -7,6 +7,32 @@
 // the document stands still.
 
 let asked = 0;
+const idleWaiters = [];
+
+function noteDone() {
+    asked -= 1;
+    if (asked === 0 && idleWaiters.length > 0) {
+        const wake = idleWaiters.splice(0, idleWaiters.length);
+        for (const fn of wake) fn();
+    }
+}
+
+function waitIdle(end) {
+    if (asked === 0) return Promise.resolve();
+    const left = end - wall();
+    if (left <= 0) return Promise.resolve();
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimer(timer);
+            resolve();
+        };
+        const timer = setTimer(finish, left);
+        idleWaiters.push(finish);
+    });
+}
 
 // counted wraps the fake host of a fixture: a request asked and not yet
 // answered is something the screen still waits on.
@@ -15,7 +41,7 @@ export function counted(fake) {
         asked += 1;
         return Promise.resolve()
             .then(() => fake(...args))
-            .finally(() => { asked -= 1; });
+            .finally(noteDone);
     };
 }
 
@@ -26,7 +52,7 @@ for (const read of ["json", "text", "arrayBuffer", "blob", "formData"]) {
     const plain = Response.prototype[read];
     Response.prototype[read] = function (...args) {
         asked += 1;
-        return plain.apply(this, args).finally(() => { asked -= 1; });
+        return plain.apply(this, args).finally(noteDone);
     };
 }
 
@@ -81,13 +107,14 @@ function arrive() {
 }
 
 // quiet resolves with true once the fake host has answered everything, no
-// timer of the page is due soon, nothing moves, and two frames in a row change
-// nothing in the document: a render an answer sets off lands within a frame,
-// an effect after it within the next. Pending short timers are fired in due
-// order once the DOM and requests are idle, up to maxFlush times per quiet(),
-// so debounces do not stall tests in wall time while self-rescheduling loops
-// fall back to real time. It gives up after ms with false, and the fixture
-// reads what is there — a screen that never settles is a finding, not a hang.
+// timer of the page is due soon, nothing moves, and one clean frame() + tick()
+// iteration changes nothing in the document: frame() lets pending renders and
+// Preact's rAF step run, and tick() runs the setTimeout(j, 0) effect it queued.
+// Pending short timers are fired in due order once the DOM and requests are
+// idle, up to maxFlush times per quiet(), so debounces do not stall tests in
+// wall time while self-rescheduling loops fall back to real time. It gives up
+// after ms with false, and the fixture reads what is there — a screen that
+// never settles is a finding, not a hang.
 export async function quiet(ms = 3000) {
     let changed = true;
     const seen = new MutationObserver(() => { changed = true; });
@@ -100,6 +127,12 @@ export async function quiet(ms = 3000) {
         await Promise.resolve();
         await Promise.resolve();
         while (wall() < end) {
+            if (asked > 0) {
+                await waitIdle(end);
+                await tick();
+            }
+            await Promise.resolve();
+            await Promise.resolve();
             changed = arrive();
             await frame();
             await tick();

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,8 +47,10 @@ type browser struct {
 	started chan struct{}
 
 	// sharedCtx is a single browser context shared by isolated-origin fixtures
-	// that need no clean storage/cookie/service-worker sandbox of their own, so
-	// Chrome keeps its HTTP and V8 code caches warm across fixtures.
+	// that need no service-worker or sandbox context of their own, so Chrome
+	// keeps its HTTP and V8 code caches warm across fixtures. Each run clears
+	// its own origin storage before navigating so ephemeral port reuse cannot
+	// leak localStorage, cookies, or IndexedDB between fixtures.
 	sharedCtxMu sync.Mutex
 	sharedCtx   string
 }
@@ -390,7 +393,6 @@ func startBrowser(chrome, pointer string) (*browser, error) {
 		"--use-angle=vulkan", "--enable-features=Vulkan", "--disable-background-networking",
 		"--disable-background-timer-throttling", "--disable-renderer-backgrounding",
 		"--disable-backgrounding-occluded-windows", "--hide-scrollbars",
-		"--disable-frame-rate-limit", "--disable-gpu-vsync",
 		"--blink-settings="+pointer, "about:blank")
 	b.cmd.ExtraFiles = []*os.File{chromeIn, chromeOut}
 	b.cmd.Stderr = b.stderr
@@ -822,7 +824,9 @@ func (b *browser) run(ctx context.Context, url, screen string) (json.RawMessage,
 }
 
 // runShared opens a page as a tab inside the browser's shared context so
-// Chrome keeps its HTTP and V8 code caches warm across fixtures.
+// Chrome keeps its HTTP and V8 code caches warm across fixtures. Origin storage
+// for the target URL is cleared before navigating so ephemeral port reuse
+// cannot leak state across fixtures.
 func (b *browser) runShared(ctx context.Context, url, screen string) (json.RawMessage, error) {
 	ctxID, err := b.sharedContext(ctx)
 	if err != nil {
@@ -991,6 +995,16 @@ func (b *browser) openInContext(ctx context.Context, browserContextID, url, scre
 		// its timers slowed and its animation frames stopped.
 		{"Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}},
 		{"Emulation.setDeviceMetricsOverride", json.RawMessage(screen)},
+	}
+	if !disposeContext {
+		if u, err := neturl.Parse(url); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			// Clear origin storage on the attached tab session so it targets
+			// sharedCtx's storage partition rather than the default context.
+			steps = append(steps, cdpCall{
+				"Storage.clearDataForOrigin",
+				map[string]any{"origin": u.Scheme + "://" + u.Host, "storageTypes": "all"},
+			})
+		}
 	}
 	// Wait for the session hooks and metrics before navigating so Page.navigate
 	// cannot commit the document before doneWatch and Page events are armed.
@@ -1245,5 +1259,143 @@ setTimeout(() => { location.href = "/elsewhere"; }, 100);</script>`)
 	_, err = b.run(ctx, server.URL+"/page", phoneScreen)
 	if err == nil || !strings.Contains(err.Error(), "navigated to "+server.URL+"/elsewhere") {
 		t.Fatalf("a page that navigated away failed as %v, not with where it went", err)
+	}
+}
+
+// Reusing a browser context across fixtures must not leak origin storage when
+// the OS reassigns an ephemeral port to a later httptest server.
+func TestSharedContextClearsOriginStorage(t *testing.T) {
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Skip("no Chrome on this machine")
+	}
+	parallel(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/write", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<script>
+localStorage.setItem("aacp-isolation-probe", "from-first");
+document.cookie = "aacp_probe=from-first; path=/";
+window.done = {
+    written: localStorage.getItem("aacp-isolation-probe"),
+    cookie: document.cookie,
+};
+</script>`)
+	})
+	mux.HandleFunc("/read", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<script>
+window.done = {
+    seen: localStorage.getItem("aacp-isolation-probe"),
+    cookie: document.cookie,
+};
+</script>`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	b, err := sharedBrowser(chrome, phonePointer)
+	if err != nil {
+		t.Fatalf("Chrome did not start: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	raw, err := b.runShared(ctx, server.URL+"/write", phoneScreen)
+	if err != nil {
+		t.Fatalf("write page failed: %v", err)
+	}
+	var first struct {
+		Written string `json:"written"`
+		Cookie  string `json:"cookie"`
+	}
+	if err := json.Unmarshal(raw, &first); err != nil {
+		t.Fatalf("parse write result: %v (%s)", err, raw)
+	}
+	if first.Written != "from-first" || !strings.Contains(first.Cookie, "aacp_probe=from-first") {
+		t.Fatalf("first page did not persist origin storage: %+v", first)
+	}
+	raw, err = b.runShared(ctx, server.URL+"/read", phoneScreen)
+	if err != nil {
+		t.Fatalf("read page failed: %v", err)
+	}
+	var second struct {
+		Seen   *string `json:"seen"`
+		Cookie string  `json:"cookie"`
+	}
+	if err := json.Unmarshal(raw, &second); err != nil {
+		t.Fatalf("parse read result: %v (%s)", err, raw)
+	}
+	if second.Seen != nil || second.Cookie != "" {
+		var seen string
+		if second.Seen != nil {
+			seen = *second.Seen
+		}
+		t.Fatalf("shared context leaked origin storage across fixtures: localStorage=%q cookie=%q", seen, second.Cookie)
+	}
+}
+
+// Preact schedules useEffect through requestAnimationFrame -> setTimeout(fn, 0).
+// A single clean frame()+tick() iteration in quiet() must still observe both
+// the initial effect and a follow-up effect queued by its state update.
+func TestQuietWaitsForPreactEffect(t *testing.T) {
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Skip("no Chrome on this machine")
+	}
+	parallel(t)
+	staticBase, err := staticAssets()
+	if err != nil {
+		t.Fatalf("static asset server: %v", err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html>
+<meta charset="utf-8">
+<div id="root"></div>
+<script type="importmap">{"imports":{"preact":"%s/vendor/preact.mjs","preact/hooks":"%s/vendor/preact-hooks.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import { quiet } from "%s/check/fixtures/quiet.js";
+
+let effectRan = false;
+function Probe() {
+    const [phase, setPhase] = useState("initial");
+    const [ready, setReady] = useState("waiting");
+    useEffect(() => {
+        effectRan = true;
+        setPhase("from-effect");
+    }, []);
+    useEffect(() => {
+        if (phase === "from-effect") setReady("chained");
+    }, [phase]);
+    return h("span", null, ready);
+}
+
+const root = document.getElementById("root");
+render(h(Probe), root);
+await quiet();
+window.done = { effectRan, text: root.textContent };
+</script>`, staticBase, staticBase, staticBase)
+	}))
+	defer server.Close()
+	b, err := sharedBrowser(chrome, phonePointer)
+	if err != nil {
+		t.Fatalf("Chrome did not start: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	raw, err := b.runShared(ctx, server.URL+"/probe", phoneScreen)
+	if err != nil {
+		t.Fatalf("probe page failed: %v", err)
+	}
+	var got struct {
+		EffectRan bool   `json:"effectRan"`
+		Text      string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("parse probe result: %v (%s)", err, raw)
+	}
+	if !got.EffectRan || got.Text != "chained" {
+		t.Fatalf("quiet() returned before Preact post-render effects settled: %+v", got)
 	}
 }
