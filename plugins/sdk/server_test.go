@@ -110,3 +110,64 @@ func TestServerProtocolRoundTrip(t *testing.T) {
 		t.Errorf("unexpected resource body: %v", resRead)
 	}
 }
+
+func TestServerInputSchemaFunc(t *testing.T) {
+	staticSchema := map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"mode": map[string]any{"type": "string"}},
+	}
+	override := true
+	srv := &Server{
+		Name:    "dyn",
+		Version: "0.1.0",
+		Tools: []Tool{
+			{
+				Name:        "pick",
+				InputSchema: staticSchema,
+				InputSchemaFunc: func(ctx context.Context) map[string]any {
+					if !override {
+						return nil
+					}
+					return map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"mode": map[string]any{"type": "string", "enum": []string{"alpha", "beta"}},
+						},
+					}
+				},
+				Call: func(ctx context.Context, args json.RawMessage) (*CallResult, error) {
+					return TextResult("ok"), nil
+				},
+			},
+		},
+	}
+
+	callList := func() map[string]any {
+		t.Helper()
+		var out bytes.Buffer
+		in := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n"
+		if err := srv.Serve(context.Background(), strings.NewReader(in), &out); err != nil {
+			t.Fatalf("Serve: %v", err)
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		tools := resp["result"].(map[string]any)["tools"].([]any)
+		return tools[0].(map[string]any)["inputSchema"].(map[string]any)
+	}
+
+	got := callList()
+	mode := got["properties"].(map[string]any)["mode"].(map[string]any)
+	enumVals, ok := mode["enum"].([]any)
+	if !ok || len(enumVals) != 2 || enumVals[0] != "alpha" || enumVals[1] != "beta" {
+		t.Fatalf("expected dynamic enum [alpha beta], got %v", mode)
+	}
+
+	override = false
+	gotFallback := callList()
+	modeFallback := gotFallback["properties"].(map[string]any)["mode"].(map[string]any)
+	if _, hasEnum := modeFallback["enum"]; hasEnum {
+		t.Fatalf("expected fallback to static schema without enum, got %v", modeFallback)
+	}
+}

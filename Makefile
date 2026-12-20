@@ -193,7 +193,7 @@ front:
 
 # Plugins are built reproducibly so identical sources yield the same directory
 # hash and avoid triggering re-approval on rebuild.
-PLUGINS = github gitlab
+PLUGINS = github gitlab yougile
 plugins:
 	@for p in $(PLUGINS); do \
 		CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o plugins/$$p/bin/server ./plugins/$$p || exit 1; \

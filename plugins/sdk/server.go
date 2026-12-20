@@ -52,13 +52,14 @@ func ErrorResult(msg string) *CallResult {
 
 // Tool describes one MCP tool exposed by a plugin server.
 type Tool struct {
-	Name        string
-	Title       string
-	Description string
-	InputSchema map[string]any
-	ReadOnly    bool
-	Destructive *bool
-	Call        func(ctx context.Context, args json.RawMessage) (*CallResult, error)
+	Name            string
+	Title           string
+	Description     string
+	InputSchema     map[string]any
+	InputSchemaFunc func(ctx context.Context) map[string]any
+	ReadOnly        bool
+	Destructive     *bool
+	Call            func(ctx context.Context, args json.RawMessage) (*CallResult, error)
 }
 
 // Resource describes one MCP resource (such as a ui:// HTML page).
@@ -153,7 +154,7 @@ func (s *Server) handleLine(ctx context.Context, line []byte) *rpcResponse {
 	case "ping":
 		return okResponse(req.ID, map[string]any{})
 	case "tools/list":
-		return okResponse(req.ID, map[string]any{"tools": s.listTools()})
+		return okResponse(req.ID, map[string]any{"tools": s.listTools(ctx)})
 	case "tools/call":
 		return s.callTool(ctx, req.ID, req.Params)
 	case "resources/list":
@@ -194,10 +195,15 @@ func (s *Server) initialize(params json.RawMessage) map[string]any {
 	}
 }
 
-func (s *Server) listTools() []map[string]any {
+func (s *Server) listTools(ctx context.Context) []map[string]any {
 	out := make([]map[string]any, 0, len(s.Tools))
 	for _, t := range s.Tools {
 		schema := t.InputSchema
+		if t.InputSchemaFunc != nil {
+			if dyn := t.InputSchemaFunc(ctx); dyn != nil {
+				schema = dyn
+			}
+		}
 		if schema == nil {
 			schema = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
