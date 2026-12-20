@@ -44,6 +44,12 @@ type browser struct {
 	// started is closed once the Chrome has served its first page, or failed
 	// to within startBound.
 	started chan struct{}
+
+	// sharedCtx is a single browser context shared by isolated-origin fixtures
+	// that need no clean storage/cookie/service-worker sandbox of their own, so
+	// Chrome keeps its HTTP and V8 code caches warm across fixtures.
+	sharedCtxMu sync.Mutex
+	sharedCtx   string
 }
 
 // page keeps a tab's failures and last observed state, and what took its
@@ -124,6 +130,7 @@ func (p *page) note(msg cdpMessage) {
 		}
 		_ = json.Unmarshal(msg.Params, &ev)
 		p.thrown = append(p.thrown, strings.TrimSpace(ev.ExceptionDetails.Text+" "+ev.ExceptionDetails.Exception.Description))
+		p.tell()
 	case "Page.frameNavigated":
 		var ev struct {
 			Frame struct {
@@ -151,6 +158,7 @@ func (p *page) note(msg cdpMessage) {
 		_ = json.Unmarshal(msg.Params, &ev)
 		if ev.Name == doneBinding {
 			p.doneType = ev.Payload
+			p.tell()
 		}
 	case "Page.domContentEventFired":
 		p.readyState = "interactive"
@@ -629,7 +637,125 @@ func (b *browser) forget(session string) {
 	delete(b.pages, session)
 }
 
+type cdpCall struct {
+	method string
+	params any
+}
+
+// callBatch sends several commands in sequence without waiting for each reply
+// before writing the next one, then collects all replies in order.
+func (b *browser) callBatch(ctx context.Context, session string, steps []cdpCall) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	type pending struct {
+		id     int
+		method string
+		ch     chan cdpMessage
+	}
+	reqs := make([]pending, len(steps))
+	lines := make([][]byte, len(steps))
+	for i, step := range steps {
+		body, err := json.Marshal(step.params)
+		if err != nil {
+			return err
+		}
+		reqs[i].method = step.method
+		reqs[i].ch = make(chan cdpMessage, 1)
+		lines[i] = body
+	}
+	b.mu.Lock()
+	if b.dead != nil {
+		dead := b.dead
+		b.mu.Unlock()
+		return dead
+	}
+	for i := range reqs {
+		b.seq++
+		reqs[i].id = b.seq
+		b.waiting[reqs[i].id] = reqs[i].ch
+	}
+	b.mu.Unlock()
+
+	cleanup := func(from int) {
+		b.mu.Lock()
+		for i := from; i < len(reqs); i++ {
+			delete(b.waiting, reqs[i].id)
+		}
+		b.mu.Unlock()
+	}
+
+	b.toMu.Lock()
+	var writeErr error
+	for i := range reqs {
+		line, _ := json.Marshal(cdpMessage{ID: reqs[i].id, Method: reqs[i].method, Params: lines[i], SessionID: session})
+		if _, err := b.to.Write(append(line, 0)); err != nil {
+			writeErr = err
+			break
+		}
+	}
+	b.toMu.Unlock()
+	if writeErr != nil {
+		cleanup(0)
+		return writeErr
+	}
+
+	for i, req := range reqs {
+		select {
+		case msg, ok := <-req.ch:
+			if !ok {
+				cleanup(i + 1)
+				return b.alive()
+			}
+			if msg.Error != nil {
+				cleanup(i + 1)
+				return fmt.Errorf("%s: %s", req.method, msg.Error.Message)
+			}
+		case <-ctx.Done():
+			b.mu.Lock()
+			for j := i; j < len(reqs); j++ {
+				delete(b.waiting, reqs[j].id)
+			}
+			requests, received := b.seq, b.received
+			b.mu.Unlock()
+			pid := 0
+			if b.cmd != nil && b.cmd.Process != nil {
+				pid = b.cmd.Process.Pid
+			}
+			return fmt.Errorf("%s: %w (Chrome pid=%d, request=%d, requests=%d, received=%d)\n%s",
+				req.method, ctx.Err(), pid, req.id, requests, received, b.stderr)
+		}
+	}
+	return nil
+}
+
+func (b *browser) sharedContext(ctx context.Context) (string, error) {
+	b.sharedCtxMu.Lock()
+	defer b.sharedCtxMu.Unlock()
+	if b.sharedCtx != "" {
+		return b.sharedCtx, nil
+	}
+	var created struct {
+		BrowserContextID string `json:"browserContextId"`
+	}
+	raw, err := b.call(ctx, "", "Target.createBrowserContext", map[string]any{})
+	if err != nil || json.Unmarshal(raw, &created) != nil {
+		return "", fmt.Errorf("no shared browser context: %v", err)
+	}
+	b.sharedCtx = created.BrowserContextID
+	return b.sharedCtx, nil
+}
+
 func (b *browser) close() {
+	b.sharedCtxMu.Lock()
+	ctxID := b.sharedCtx
+	b.sharedCtx = ""
+	b.sharedCtxMu.Unlock()
+	if ctxID != "" && b.alive() == nil {
+		done, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = b.call(done, "", "Target.disposeBrowserContext", map[string]any{"browserContextId": ctxID})
+		cancel()
+	}
 	_ = b.to.Close()
 	if b.cmd.Process != nil {
 		_ = b.cmd.Process.Kill()
@@ -694,6 +820,54 @@ func (b *browser) run(ctx context.Context, url, screen string) (json.RawMessage,
 	return b.wait(ctx, session, url)
 }
 
+// runShared opens a page as a tab inside the browser's shared context so
+// Chrome keeps its HTTP and V8 code caches warm across fixtures.
+func (b *browser) runShared(ctx context.Context, url, screen string) (json.RawMessage, error) {
+	ctxID, err := b.sharedContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	session, close, err := b.openInContext(ctx, ctxID, url, screen, false)
+	if err != nil {
+		return nil, err
+	}
+	defer close()
+	return b.wait(ctx, session, url)
+}
+
+// waitReady blocks until window.done is assigned, an exception is thrown, or
+// the page navigates away or closes, avoiding fixed polling intervals.
+func (b *browser) waitReady(ctx context.Context, session, url string) error {
+	for {
+		b.mu.Lock()
+		p := b.pages[session]
+		if p == nil {
+			b.mu.Unlock()
+			return nil
+		}
+		if end := p.end(url); end != nil {
+			b.mu.Unlock()
+			return end
+		}
+		if len(p.thrown) > 0 {
+			thrown := append([]string(nil), p.thrown...)
+			b.mu.Unlock()
+			return fmt.Errorf("the page threw: %s", strings.Join(thrown, "; "))
+		}
+		if p.doneType != "unknown" && p.doneType != "undefined" {
+			b.mu.Unlock()
+			return nil
+		}
+		news := p.news
+		b.mu.Unlock()
+		select {
+		case <-news:
+		case <-ctx.Done():
+			return fmt.Errorf("the fixture did not finish in time: %w", ctx.Err())
+		}
+	}
+}
+
 func (b *browser) wait(ctx context.Context, session, url string) (out json.RawMessage, err error) {
 	defer func() {
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -701,6 +875,9 @@ func (b *browser) wait(ctx context.Context, session, url string) (out json.RawMe
 		}
 	}()
 	for {
+		if err := b.waitReady(ctx, session, url); err != nil {
+			return nil, err
+		}
 		raw, err := b.pageCall(ctx, session, url, "Runtime.evaluate", map[string]any{
 			"expression": "window.done", "awaitPromise": true, "returnByValue": true})
 		if err != nil {
@@ -736,7 +913,7 @@ func (b *browser) wait(ctx context.Context, session, url string) (out json.RawMe
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("the fixture did not finish in time: %w", ctx.Err())
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }
@@ -751,25 +928,37 @@ func (b *browser) open(ctx context.Context, url, screen string) (session string,
 	if err != nil || json.Unmarshal(raw, &created) != nil {
 		return "", nil, fmt.Errorf("no browser context: %v", err)
 	}
-	// The context goes on a bound of its own: a Chrome that stopped answering
-	// would hold the dispose, and the whole package with it, long after the
-	// run itself gave up.
-	dispose := func() {
+	return b.openInContext(ctx, created.BrowserContextID, url, screen, true)
+}
+
+func (b *browser) openInContext(ctx context.Context, browserContextID, url, screen string, disposeContext bool) (session string, close func(), err error) {
+	// The context or tab goes on a bound of its own: a Chrome that stopped
+	// answering would hold cleanup, and the whole package with it, long after
+	// the run itself gave up.
+	dispose := func(targetID string) {
 		bound := b.disposeWait
 		if bound == 0 {
 			bound = disposeBound
 		}
 		done, cancel := context.WithTimeout(context.Background(), bound)
 		defer cancel()
-		_, _ = b.call(done, "", "Target.disposeBrowserContext", map[string]any{"browserContextId": created.BrowserContextID})
+		if disposeContext {
+			_, _ = b.call(done, "", "Target.disposeBrowserContext", map[string]any{"browserContextId": browserContextID})
+			return
+		}
+		if targetID != "" {
+			_, _ = b.call(done, "", "Target.closeTarget", map[string]any{"targetId": targetID})
+		}
 	}
 
 	var target struct {
 		TargetID string `json:"targetId"`
 	}
-	raw, err = b.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "browserContextId": created.BrowserContextID})
+	raw, err := b.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "browserContextId": browserContextID})
 	if err != nil || json.Unmarshal(raw, &target) != nil {
-		dispose()
+		if disposeContext {
+			dispose("")
+		}
 		return "", nil, fmt.Errorf("no tab: %v", err)
 	}
 	var attached struct {
@@ -777,20 +966,17 @@ func (b *browser) open(ctx context.Context, url, screen string) (session string,
 	}
 	raw, err = b.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": target.TargetID, "flatten": true})
 	if err != nil || json.Unmarshal(raw, &attached) != nil {
-		dispose()
+		dispose(target.TargetID)
 		return "", nil, fmt.Errorf("the tab did not attach: %v", err)
 	}
 	session = attached.SessionID
 	b.track(session)
 	close = func() {
 		b.forget(session)
-		dispose()
+		dispose(target.TargetID)
 	}
 
-	for _, step := range []struct {
-		method string
-		params any
-	}{
+	steps := []cdpCall{
 		{"Runtime.enable", map[string]any{}},
 		{"Log.enable", map[string]any{}},
 		{"Network.enable", map[string]any{}},
@@ -804,12 +990,16 @@ func (b *browser) open(ctx context.Context, url, screen string) (session string,
 		// its timers slowed and its animation frames stopped.
 		{"Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}},
 		{"Emulation.setDeviceMetricsOverride", json.RawMessage(screen)},
-		{"Page.navigate", map[string]any{"url": url}},
-	} {
-		if _, err := b.call(ctx, session, step.method, step.params); err != nil {
-			close()
-			return "", nil, err
-		}
+	}
+	// Wait for the session hooks and metrics before navigating so Page.navigate
+	// cannot commit the document before doneWatch and Page events are armed.
+	if err := b.callBatch(ctx, session, steps); err != nil {
+		close()
+		return "", nil, err
+	}
+	if _, err := b.call(ctx, session, "Page.navigate", map[string]any{"url": url}); err != nil {
+		close()
+		return "", nil, err
 	}
 	return session, close, nil
 }
@@ -821,6 +1011,7 @@ func TestMain(m *testing.M) {
 	sweepProfiles(profileRoot())
 	code := m.Run()
 	closeBrowsers()
+	closeStaticAssets()
 	os.Exit(code)
 }
 
