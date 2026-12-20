@@ -13,6 +13,8 @@ import {
 } from "../data/plugins.js";
 import { BackHead, useBackClose } from "../ui/back.js";
 import { Icon } from "../ui/icons.js";
+import { pluginIcon } from "../ui/pluginchips.js";
+import { Popover } from "../ui/popover.js";
 import { useWide } from "../ui/wide.js";
 import { PluginListView } from "./plugins/list.js";
 import { PluginCardView } from "./plugins/card.js";
@@ -62,6 +64,7 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, o
                     name: inst.pluginName || inst.pluginId || inst.id,
                     icon: inst.pluginId || "",
                     iconUrl: inst.iconUrl || "",
+                    icons: inst.icons || {},
                     instance: inst,
                     segments: (inst.chip && Array.isArray(inst.chip.segments)) ? inst.chip.segments : [],
                 },
@@ -120,7 +123,10 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, o
                                         view: row.view,
                                     })}
                                 >
-                                    <span class="plg-stub-name">${row.name}</span>
+                                    <span class="plg-stub-name">
+                                        <span class="plg-brand-icon" aria-hidden="true">${pluginIcon(row.plugin.icon, row.plugin.iconUrl)}</span>
+                                        <span>${row.name}</span>
+                                    </span>
                                     <span class="plg2-item-right">
                                         ${row.version && html`<span class="plg-prnum">v${row.version}</span>`}
                                         ${row.status && row.status.state && html`
@@ -169,7 +175,10 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, o
                                     view: row.view,
                                 })}
                             >
-                                <span class="plg-stub-name">${row.name}</span>
+                                <span class="plg-stub-name">
+                                    <span class="plg-brand-icon" aria-hidden="true">${pluginIcon(row.plugin.icon, row.plugin.iconUrl)}</span>
+                                    <span>${row.name}</span>
+                                </span>
                                 <span class="plg2-item-right">
                                     ${row.status && row.status.state && row.status.state !== "ok" && row.status.state !== "idle" && html`
                                         <span class="plg-status-pill" data-tone=${statusTone(row.status.state)}>
@@ -246,6 +255,34 @@ function buildDetailPreview(targetViewDef, sourceItem, fallbackTitle) {
 function viewTitle(views, id, fallback = "") {
     const found = views.find((v) => v.id === id);
     return (found && found.title) || fallback || id;
+}
+
+function formatDetailRef(data, currentView, effectiveKind, pluginId, args) {
+    const rawId = data && data.id !== undefined && data.id !== null ? String(data.id) : "";
+    const refMatch = /[!#](\d+)$/.exec(rawId) || /^(\d+)$/.exec(rawId);
+    const argNum = args && (args.iid || args.number || args.pipeline_id || args.pipelineId || args.run_id || args.runId);
+    const num = refMatch ? refMatch[1] : (argNum !== undefined && argNum !== null && String(argNum) !== "" ? String(argNum) : "");
+    if (effectiveKind === "pipeline") {
+        if (/pipeline/i.test(currentView) || pluginId === "gitlab") {
+            return num ? `Pipeline #${num}` : ((data && data.title) || "Pipeline");
+        }
+        return num ? `Run #${num}` : ((data && data.title) || "Run");
+    }
+    if (/^mr(_detail)?$/i.test(currentView) || /!\d+$/.test(rawId) || (args && args.iid)) {
+        return num ? `MR !${num}` : "";
+    }
+    if (/^pr(_detail)?$/i.test(currentView) || (args && args.number)) {
+        return num ? `PR #${num}` : "";
+    }
+    return rawId && !rawId.includes("/") ? rawId : "";
+}
+
+function detailRepo(data, args) {
+    if (data && data.relations && data.relations.repo) return String(data.relations.repo);
+    if (args && (args.repo || args.project)) return String(args.repo || args.project);
+    const m = /^(.+?)[#!]\d+$/.exec(String((data && data.id) || ""));
+    if (m && m[1].includes("/")) return m[1];
+    return "";
 }
 
 function PluginStateBox({ state, inst, pluginName, onRetry, onOpenSettings, onOpenInstall }) {
@@ -370,6 +407,8 @@ export function PluginPage({
     const [activeTab, setActiveTab] = useState(initialTab);
     const [tabArgs, setTabArgs] = useState({});
     const [stack, setStack] = useState([]);
+    const [moreOpen, setMoreOpen] = useState(false);
+    const closeMore = useCallback(() => setMoreOpen(false), []);
 
     useEffect(() => {
         const isTab = tabs.some((t) => t.id === view);
@@ -409,6 +448,10 @@ export function PluginPage({
         preview: top ? top.preview : null,
     });
     const effectiveKind = activePage ? "page" : (viewState.kind || (currentViewDef && currentViewDef.kind) || "");
+
+    useEffect(() => {
+        setMoreOpen(false);
+    }, [instanceId, currentView, stack.length]);
 
     const instStatusState = inst && inst.status ? inst.status.state : "";
     const tabPrefetchKey = useMemo(
@@ -486,38 +529,53 @@ export function PluginPage({
         });
     }, [activeTab]);
 
+    const brandKey = (inst && inst.pluginId) || (plugin && (plugin.icon || plugin.pluginId)) || "";
+    const brandUrl = (inst && inst.iconUrl) || (plugin && plugin.iconUrl) || "";
     const externalUrl = (viewState.data && typeof viewState.data.url === "string" && viewState.data.url)
         || (viewState.data && Array.isArray(viewState.data.links) && (viewState.data.links.find((l) => l && l.url) || {}).url)
         || "";
-    const detailRef = (() => {
-        if (!top || !viewState.data || !viewState.data.id) return "";
-        const rawId = String(viewState.data.id);
-        const relKey = viewState.data.relations && viewState.data.relations.externalKey
-            ? String(viewState.data.relations.externalKey)
-            : `#${rawId}`;
-        if (effectiveKind === "pipeline") return `Run ${relKey.startsWith("#") ? relKey : `#${rawId}`}`;
-        if (currentView === "pr_detail") return `PR ${relKey}`;
-        if (currentView === "mr_detail") return `MR ${relKey}`;
-        return relKey;
-    })();
+    const detailRef = top ? formatDetailRef(viewState.data, currentView, effectiveKind, brandKey, currentArgs) : "";
+    const repoName = top ? detailRepo(viewState.data, currentArgs) : "";
     const headTitle = top
-        ? (wide
-            ? `${pluginName} · ${detailRef || viewTitle(manifestViews, currentView)}`
-            : (detailRef || viewTitle(manifestViews, currentView)))
+        ? (detailRef || viewTitle(manifestViews, currentView))
         : pluginName;
     const headSub = top
-        ? (name ? `${name} contour · ${viewTitle(manifestViews, currentView)}` : viewTitle(manifestViews, currentView))
+        ? (repoName ? `${pluginName} · ${repoName}` : (name ? `${pluginName} · ${name}` : pluginName))
         : name;
 
-    const headTools = html`
-        ${top && html`
-            <button
-                type="button"
-                class="plg-btn-sm plg-back-btn"
-                data-plugin-back="true"
-                onClick=${popDetail}
-            >← Back to ${top.fromTitle}</button>
+    const detailHeadTools = html`
+        ${externalUrl && html`
+            <a
+                class="plg-btn-sm ghost"
+                data-plugin-external="true"
+                href=${externalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+            >${pluginName} ↗</a>
         `}
+        ${!activePage && html`
+            <div class="plg-more-wrap">
+                <button
+                    type="button"
+                    class="plg-btn-sm ghost plg-more-btn"
+                    data-plugin-more="true"
+                    aria-label="More actions"
+                    aria-expanded=${moreOpen ? "true" : "false"}
+                    onClick=${() => setMoreOpen((v) => !v)}
+                >${Icon.more()}</button>
+                <${Popover} open=${moreOpen} onClose=${closeMore} label="Detail actions" className="plg-more-pop">
+                    <button
+                        type="button"
+                        class="plg-more-item"
+                        data-plugin-refresh="true"
+                        onClick=${() => { setMoreOpen(false); viewState.refresh(); }}
+                    >${Icon.refresh()}<span>Refresh</span></button>
+                <//>
+            </div>
+        `}
+    `;
+
+    const rootHeadTools = html`
         ${!activePage && html`
             <button
                 type="button"
@@ -549,10 +607,28 @@ export function PluginPage({
     const showTabs = tabs.length > 0 && (wide || !top);
 
     return html`
-        <${BackHead} onBack=${closePage} label="back to sessions" tools=${headTools}>
-            <h2>${headTitle}</h2>
-            ${headSub && html`<span class="where">${headSub}</span>`}
-        <//>
+        ${top ? html`
+            <${BackHead}
+                back
+                onBack=${popDetail}
+                label=${`back to ${top.fromTitle}`}
+                backAttrs=${{ "data-plugin-back": "true" }}
+                tools=${detailHeadTools}
+            >
+                <h2 class="plg-head-title">
+                    <span>${headTitle}</span>
+                </h2>
+                ${headSub && html`<span class="where">${headSub}</span>`}
+            <//>
+        ` : html`
+            <${BackHead} onBack=${closePage} label="back to sessions" tools=${rootHeadTools}>
+                <h2 class="plg-head-title">
+                    <span class="plg-brand-icon" aria-hidden="true">${pluginIcon(brandKey, brandUrl)}</span>
+                    <span>${headTitle}</span>
+                </h2>
+                ${headSub && html`<span class="where">${headSub}</span>`}
+            <//>
+        `}
         <section
             class="plg-page"
             data-plugin-route="plugin"
@@ -638,6 +714,10 @@ export function PluginPage({
                     ? html`<${PluginCardView}
                         key=${`${instanceId}:${currentView}`}
                         data=${viewState.data}
+                        viewId=${currentView}
+                        manifestViews=${manifestViews}
+                        isPreview=${Boolean(viewState.isPreview)}
+                        externalUrl=${externalUrl}
                         instance=${instanceId}
                         manifestActions=${manifestActions}
                         actionSchemas=${viewState.actionSchemas}
@@ -651,6 +731,8 @@ export function PluginPage({
                     ? html`<${PluginPipelineView}
                         key=${`${instanceId}:${currentView}`}
                         data=${viewState.data}
+                        headTitle=${headTitle}
+                        externalUrl=${externalUrl}
                         instance=${instanceId}
                         manifestActions=${manifestActions}
                         actionSchemas=${viewState.actionSchemas}

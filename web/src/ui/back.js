@@ -182,11 +182,11 @@ export function useScrimClose(onClose) {
 // Layer windows close with a cross on the right; profile screens and in-window
 // steps keep the back chevron on the left by passing back. A kind names a
 // header laid out its own way.
-export function BackHead({ onBack, label, foot, tools, children, kind = "", back = false }) {
+export function BackHead({ onBack, label, foot, tools, children, kind = "", back = false, backAttrs = null }) {
     return html`
         <div class=${`phead${back ? "" : " closable"}${kind ? ` ${kind}` : ""}`}>
             ${back && html`
-                <button class="pback" type="button" onClick=${onBack} aria-label=${label || "back"}>
+                <button class="pback" type="button" ...${backAttrs || {}} onClick=${onBack} aria-label=${label || "back"}>
                     <span class="chev back">${Icon.chevron()}</span>
                 </button>
             `}

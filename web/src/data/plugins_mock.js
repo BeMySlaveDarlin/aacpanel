@@ -152,7 +152,7 @@ const GITHUB_PRS = {
             openArgs: { repo: "acme/shop", number: 418 },
             relations: { repo: "acme/shop", branch: "feat/oauth-refresh", externalKey: "#418" },
             actions: [
-                { tool: "rerun_ci", title: "Rerun CI", args: { repo: "acme/shop", runId: 9821 }, primary: true, tone: "warn" },
+                { tool: "rerun_ci", title: "Rerun CI", group: "ci", args: { repo: "acme/shop", runId: 9821 }, primary: true, tone: "warn" },
             ],
             updatedAt: "12m",
         },
@@ -197,7 +197,7 @@ const GITHUB_PRS = {
             openArgs: { repo: "acme/shop", number: 423 },
             relations: { repo: "acme/shop", branch: "feat/webhook-limit", externalKey: "#423" },
             actions: [
-                { tool: "assign_reviewer", title: "Assign", args: { repo: "acme/shop", number: 423 }, tone: "idle" },
+                { tool: "assign_reviewer", title: "Assign", group: "lifecycle", args: { repo: "acme/shop", number: 423 }, tone: "idle" },
             ],
             updatedAt: "38m",
         },
@@ -298,10 +298,10 @@ const GITHUB_PR_418 = {
         externalKey: "#418",
     },
     actions: [
-        { tool: "review_pr", title: "Approve", args: { repo: "acme/shop", number: 418, event: "APPROVE" }, primary: true, tone: "ok" },
-        { tool: "review_pr", title: "Request changes", args: { repo: "acme/shop", number: 418, event: "REQUEST_CHANGES" }, tone: "warn" },
-        { tool: "merge_pr", title: "Merge", args: { repo: "acme/shop", number: 418 }, tone: "idle" },
-        { tool: "comment_pr", title: "Comment PR", args: { repo: "acme/shop", number: 418 } },
+        { tool: "review_pr", title: "Approve", group: "review", args: { repo: "acme/shop", number: 418, event: "APPROVE" }, primary: true, tone: "ok" },
+        { tool: "review_pr", title: "Request changes", group: "review", args: { repo: "acme/shop", number: 418, event: "REQUEST_CHANGES" }, tone: "warn" },
+        { tool: "merge_pr", title: "Merge", group: "lifecycle", args: { repo: "acme/shop", number: 418 }, primary: true },
+        { tool: "comment_pr", title: "Comment PR", group: "conversation", args: { repo: "acme/shop", number: 418 } },
     ],
     threads: [
         {
@@ -405,7 +405,7 @@ const GITHUB_RUNS = {
             openArgs: { repo: "acme/shop", runId: 9821 },
             relations: { repo: "acme/shop", branch: "feat/oauth-refresh", externalKey: "#9821" },
             actions: [
-                { tool: "rerun_ci", title: "Rerun", args: { repo: "acme/shop", runId: 9821 }, primary: true, tone: "warn" },
+                { tool: "rerun_ci", title: "Rerun", group: "ci", args: { repo: "acme/shop", runId: 9821 }, primary: true, tone: "warn" },
             ],
             updatedAt: "12m",
         },
@@ -466,7 +466,7 @@ const GITHUB_RUN_9821 = {
     ],
     relations: { repo: "acme/shop", branch: "feat/oauth-refresh", externalKey: "#9821" },
     actions: [
-        { tool: "rerun_ci", title: "Rerun failed", args: { repo: "acme/shop", runId: 9821, failedOnly: true }, primary: true, tone: "warn" },
+        { tool: "rerun_ci", title: "Rerun failed", group: "ci", args: { repo: "acme/shop", runId: 9821, failedOnly: true }, primary: true, tone: "warn" },
     ],
     jobs: [
         {
@@ -513,7 +513,7 @@ const GITHUB_RUN_9821 = {
             logUrl: "https://github.com/acme/shop/actions/runs/9821/job/test-auth",
             errorLog: "--- FAIL: TestRefreshFamilyClockSkew (0.41s)\n    pkce_test.go:118: expected 401 on reused refresh_token, got 200",
             actions: [
-                { tool: "rerun_ci", title: "Rerun test-auth", args: { repo: "acme/shop", runId: 9821, jobId: "test-auth" }, primary: true, tone: "warn" },
+                { tool: "rerun_ci", title: "Rerun test-auth", group: "ci", args: { repo: "acme/shop", runId: 9821, jobId: "test-auth" }, primary: true, tone: "warn" },
             ],
             steps: [
                 { name: "Setup Go 1.24 + build tags", status: "ok", duration: "9s" },
@@ -663,8 +663,8 @@ const GITLAB_MR_142 = {
     ],
     relations: { repo: "north/lms-core", branch: "feat/lms-oauth", externalKey: "!142" },
     actions: [
-        { tool: "approve_mr", title: "Approve", args: { project: "north/lms-core", iid: 142 }, primary: true, tone: "ok" },
-        { tool: "comment_mr", title: "Comment MR", args: { project: "north/lms-core", iid: 142 } },
+        { tool: "approve_mr", title: "Approve", group: "review", args: { project: "north/lms-core", iid: 142 }, primary: true, tone: "ok" },
+        { tool: "comment_mr", title: "Comment MR", group: "conversation", args: { project: "north/lms-core", iid: 142 } },
     ],
     threads: [],
 };
@@ -686,7 +686,7 @@ const GITLAB_PIPELINES = {
             openArgs: { project: "north/lms-core", pipelineId: 48219 },
             relations: { repo: "north/lms-core", branch: "feat/lms-oauth", externalKey: "#48219" },
             actions: [
-                { tool: "retry_job", title: "Retry failed", args: { project: "north/lms-core", pipelineId: 48219 }, primary: true, tone: "warn" },
+                { tool: "retry_job", title: "Retry failed", group: "ci", args: { project: "north/lms-core", pipelineId: 48219 }, primary: true, tone: "warn" },
             ],
             updatedAt: "7m",
         },
@@ -707,7 +707,7 @@ const GITLAB_PIPELINE_48219 = {
     ],
     relations: { repo: "north/lms-core", branch: "feat/lms-oauth", externalKey: "#48219" },
     actions: [
-        { tool: "retry_job", title: "Retry failed", args: { project: "north/lms-core", pipelineId: 48219 }, primary: true, tone: "warn" },
+        { tool: "retry_job", title: "Retry failed", group: "ci", args: { project: "north/lms-core", pipelineId: 48219 }, primary: true, tone: "warn" },
     ],
     jobs: [
         {
@@ -740,7 +740,7 @@ const GITLAB_PIPELINE_48219 = {
             logUrl: "https://gitlab.example.com/north/lms-core/-/jobs/201",
             errorLog: "--- FAIL: TestTokenRotation (0.38s)\n    oauth_test.go:94: expected 401 on revoked family, got 200",
             actions: [
-                { tool: "retry_job", title: "Retry test:auth", args: { project: "north/lms-core", pipelineId: 48219, jobId: "test:auth" }, primary: true, tone: "warn" },
+                { tool: "retry_job", title: "Retry test:auth", group: "ci", args: { project: "north/lms-core", pipelineId: 48219, jobId: "test:auth" }, primary: true, tone: "warn" },
             ],
             steps: [
                 { name: "Pull Go module cache", status: "ok", duration: "11s" },
@@ -810,10 +810,10 @@ function prCardForArgs(args) {
         ],
         relations: clone(row.relations),
         actions: [
-            { tool: "review_pr", title: "Approve", args: { repo, number: num, event: "APPROVE" }, primary: true, tone: "ok" },
-            { tool: "review_pr", title: "Request changes", args: { repo, number: num, event: "REQUEST_CHANGES" }, tone: "warn" },
-            { tool: "merge_pr", title: "Merge", args: { repo, number: num }, tone: "idle" },
-            { tool: "comment_pr", title: "Comment PR", args: { repo, number: num } },
+            { tool: "review_pr", title: "Approve", group: "review", args: { repo, number: num, event: "APPROVE" }, primary: true, tone: "ok" },
+            { tool: "review_pr", title: "Request changes", group: "review", args: { repo, number: num, event: "REQUEST_CHANGES" }, tone: "warn" },
+            { tool: "merge_pr", title: "Merge", group: "lifecycle", args: { repo, number: num }, primary: true },
+            { tool: "comment_pr", title: "Comment PR", group: "conversation", args: { repo, number: num } },
         ],
         threads: [],
     };

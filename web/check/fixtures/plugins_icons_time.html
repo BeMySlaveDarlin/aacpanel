@@ -1,0 +1,547 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<div id="root"></div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { App } from "/src/app.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { resetPluginCache } from "/src/data/plugins.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const wide = window.innerWidth >= 1100;
+const nowMs = Date.now();
+const now = Math.floor(nowMs / 1000);
+const isoAgo = (sec) => new Date(nowMs - sec * 1000).toISOString();
+
+const iso3d = isoAgo(3 * 86400 + 3600);
+const iso4d = isoAgo(4 * 86400 + 3600);
+const iso5d = isoAgo(5 * 86400 + 3600);
+const iso6d = isoAgo(6 * 86400 + 3600);
+const iso7d = isoAgo(7 * 86400 + 3600);
+const iso2h = isoAgo(2 * 3600 + 600);
+const isoFresh = isoAgo(10);
+
+const win = (pct, leftSec, forecast) => ({ pct, resetsAt: now + leftSec, ...(forecast ? { forecast } : {}) });
+
+const profileMap = [
+    {
+        id: 4,
+        profile: "Acme",
+        name: "Acme",
+        groups: [
+            {
+                id: 41,
+                name: "Core",
+                projects: [
+                    { id: 401, name: "shop", path: "/srv/shop", session: "shop" },
+                ],
+            },
+        ],
+    },
+];
+
+const sessions = [
+    {
+        session: "shop",
+        sessionId: "live-shop",
+        contour: 4,
+        profile: "Acme",
+        agent: "claude",
+        model: "claude-opus-5-5",
+        effort: "high",
+        permissionMode: "auto",
+        transport: "stream",
+        status: "idle",
+        pct: 22,
+        tokens: 220000,
+        limit: 1000000,
+        limitKnown: true,
+        messages: 10,
+        cwd: "/srv/shop",
+        branch: "main",
+        startedAt: isoAgo(1800),
+        lastRequestAt: isoAgo(60),
+        res: { mem: 420 * 1024 * 1024, cpu: 2.1 },
+        project: { id: 401, name: "shop", path: "/srv/shop", group: "Core" },
+    },
+];
+
+const limits = {
+    profile: "Acme",
+    contour: 4,
+    at: now - 30,
+    ageSec: 30,
+    fiveHour: win(25, 3 * 3600, { pace: 5, pct: 40, tone: "fine" }),
+    sevenDay: win(40, 4 * 86400, { pace: 0.4, pct: 55, tone: "fine" }),
+    contours: [
+        {
+            profile: "Acme",
+            contour: 4,
+            at: now - 30,
+            ageSec: 30,
+            fiveHour: win(25, 3 * 3600, { pace: 5, pct: 40, tone: "fine" }),
+            sevenDay: win(40, 4 * 86400, { pace: 0.4, pct: 55, tone: "fine" }),
+        },
+    ],
+};
+
+const snapshot = {
+    at: now,
+    hostName: "panel",
+    host: {
+        home: "/home/u",
+        layout: 0,
+        cpuPct: 12,
+        cpus: 8,
+        load: [0.5, 0.4, 0.3],
+        uptime: 10 * 86400,
+        mem: { pct: 35, used: 10 * (1 << 30), total: 32 * (1 << 30) },
+        disks: [{ mount: "/", pct: 40 }],
+        net: [{ iface: "eth0", rxRate: 12000, txRate: 8000 }],
+        agents: ["claude"],
+    },
+    profileMap,
+    sessions,
+    limits,
+    sessionNotes: [],
+};
+
+const okStatus = () => ({ state: "ok", code: "", message: "", missingSecrets: [], checkedAt: isoFresh });
+
+const instances = [
+    {
+        id: "inst-gitlab-4",
+        pluginId: "gitlab",
+        pluginName: "GitLab",
+        description: "Merge requests and CI pipelines",
+        versionId: 7,
+        version: "0.1.0",
+        hash: "gitlab-hash-7",
+        apiVersion: 1,
+        profileId: 4,
+        contourName: "Acme",
+        hasIcon: true,
+        iconUrl: "/api/plugins/icons/gitlab?version=7",
+        icons: {
+            mr: "/api/plugins/icons/gitlab/mr?version=7",
+            ci: "/api/plugins/icons/gitlab/ci?version=7",
+        },
+        hasChip: true,
+        chipRefreshMin: 5,
+        views: [
+            { id: "mrs", title: "MR", kind: "list", tool: "view_mrs", tab: true, open: "mr" },
+            { id: "mr", title: "MR detail", kind: "card", tool: "view_mr", tab: false },
+            { id: "board", title: "Board", kind: "board", tool: "view_board", tab: true },
+            { id: "tiles", title: "Tiles", kind: "tiles", tool: "view_tiles", tab: true },
+            { id: "toggles", title: "Toggles", kind: "toggle", tool: "view_toggles", tab: true },
+        ],
+        pages: [],
+        actions: [],
+        events: [],
+        secrets: [],
+        settingsSchema: {},
+        settings: {},
+        exposeToAgents: false,
+        toolPolicy: {},
+        pushPrefs: {},
+        status: okStatus(),
+        chip: {
+            tone: "bad",
+            segments: [
+                { icon: "mr", value: "4", tone: "warn", view: "mrs", label: "GitLab MR: 4" },
+                { icon: "ci", value: "1", tone: "bad", view: "pipelines", label: "GitLab CI: 1" },
+            ],
+            updatedAt: isoFresh,
+        },
+        pendingUpdate: null,
+        createdAt: isoFresh,
+        updatedAt: isoFresh,
+    },
+    {
+        id: "inst-acme-4",
+        pluginId: "acme_custom",
+        pluginName: "Acme Custom",
+        description: "Custom tracker plugin",
+        versionId: 3,
+        version: "1.0.0",
+        hash: "acme-hash-3",
+        apiVersion: 1,
+        profileId: 4,
+        contourName: "Acme",
+        hasIcon: true,
+        iconUrl: "/api/plugins/icons/acme_custom?version=3",
+        icons: {
+            ticket: "/api/plugins/icons/acme_custom/ticket?version=3",
+        },
+        hasChip: true,
+        chipRefreshMin: 5,
+        views: [
+            { id: "tickets", title: "Tickets", kind: "list", tool: "view_tickets", tab: true },
+        ],
+        pages: [],
+        actions: [],
+        events: [],
+        secrets: [],
+        settingsSchema: {},
+        settings: {},
+        exposeToAgents: false,
+        toolPolicy: {},
+        pushPrefs: {},
+        status: okStatus(),
+        chip: {
+            tone: "ok",
+            segments: [
+                { icon: "ticket", value: "2", tone: "ok", view: "tickets", label: "Acme tickets: 2" },
+            ],
+            updatedAt: isoFresh,
+        },
+        pendingUpdate: null,
+        createdAt: isoFresh,
+        updatedAt: isoFresh,
+    },
+    {
+        id: "inst-plain-4",
+        pluginId: "plain_fallback",
+        pluginName: "Plain",
+        description: "Plugin with no icons",
+        versionId: 1,
+        version: "0.1.0",
+        hash: "plain-hash-1",
+        apiVersion: 1,
+        profileId: 4,
+        contourName: "Acme",
+        hasIcon: false,
+        iconUrl: "",
+        icons: {},
+        hasChip: true,
+        chipRefreshMin: 5,
+        views: [
+            { id: "items", title: "Items", kind: "list", tool: "view_items", tab: true },
+        ],
+        pages: [],
+        actions: [],
+        events: [],
+        secrets: [],
+        settingsSchema: {},
+        settings: {},
+        exposeToAgents: false,
+        toolPolicy: {},
+        pushPrefs: {},
+        status: okStatus(),
+        chip: {
+            tone: "idle",
+            segments: [
+                { icon: "mystery", value: "9", tone: "idle", view: "items", label: "Plain items: 9" },
+            ],
+            updatedAt: isoFresh,
+        },
+        pendingUpdate: null,
+        createdAt: isoFresh,
+        updatedAt: isoFresh,
+    },
+];
+
+const viewPayloads = {
+    "inst-gitlab-4:mrs": {
+        kind: "list",
+        data: {
+            title: "Merge requests",
+            items: [
+                {
+                    id: "north/core!10",
+                    title: "Fix MR icon",
+                    subtitle: "north/core !10",
+                    openArgs: { iid: 10 },
+                    updatedAt: iso3d,
+                },
+                {
+                    id: "north/core!11",
+                    title: "Preformatted age",
+                    subtitle: "north/core !11",
+                    updatedAt: "12m",
+                },
+            ],
+        },
+    },
+    "inst-gitlab-4:mr": {
+        kind: "card",
+        data: {
+            id: "10",
+            title: "!10 Fix MR icon",
+            subtitle: "north/core !10",
+            tone: "ok",
+            threads: [
+                {
+                    id: "t1",
+                    author: "alex",
+                    at: iso5d,
+                    body: "Root comment",
+                    resolved: false,
+                    replies: [
+                        { id: "r1", author: "sam", at: iso2h, body: "Reply comment" },
+                    ],
+                },
+            ],
+        },
+    },
+    "inst-gitlab-4:board": {
+        kind: "board",
+        data: {
+            title: "Sprint",
+            updatedAt: iso4d,
+            columns: [
+                {
+                    id: "todo",
+                    title: "To Do",
+                    cards: [{ id: "c1", title: "Card one" }],
+                },
+            ],
+        },
+    },
+    "inst-gitlab-4:tiles": {
+        kind: "tiles",
+        data: {
+            title: "Nodes",
+            updatedAt: iso6d,
+            tiles: [{ id: "n1", label: "node-1", value: "OK", tone: "ok" }],
+        },
+    },
+    "inst-gitlab-4:toggles": {
+        kind: "toggle",
+        data: {
+            title: "Switches",
+            updatedAt: iso7d,
+            items: [{ id: "s1", label: "VPN", state: "on", tone: "ok" }],
+        },
+    },
+    "inst-acme-4:tickets": {
+        kind: "list",
+        data: {
+            title: "Tickets",
+            items: [{ id: "T-1", title: "Ticket one", updatedAt: iso3d }],
+        },
+    },
+    "inst-plain-4:items": {
+        kind: "list",
+        data: {
+            title: "Items",
+            items: [{ id: "I-1", title: "Item one", updatedAt: iso3d }],
+        },
+    },
+};
+
+const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>`;
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "X-Aacpanel": "1" },
+});
+
+window.fetch = counted(async (url) => {
+    const u = new URL(String(url), location.href);
+    if (u.pathname.startsWith("/api/plugins/icons/")) {
+        return new Response(iconSvg, { status: 200, headers: { "Content-Type": "image/svg+xml" } });
+    }
+    if (u.pathname === "/api/host") return json(snapshot);
+    if (u.pathname === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
+    if (u.pathname === "/api/endpoints") return json({ endpoints: [] });
+    if (u.pathname === "/api/faults") return json({ faults: [] });
+    if (u.pathname === "/api/session/token") return json({ token: "" });
+    if (u.pathname === "/probe") return json({ panel: "fixture", kind: "lan" });
+    if (u.pathname === "/api/exec") return json({ available: true, kinds: ["session.open", "plugin.action"] });
+    if (u.pathname === "/api/profiles") return json({ profiles: profileMap, models: null, accounts: [] });
+    if (u.pathname === "/api/alerts") return json({ alerts: [], open: 0, unread: 0 });
+    if (u.pathname === "/api/probes") return json({ probes: [] });
+    if (u.pathname === "/api/term") return json({ available: true });
+    if (u.pathname === "/api/sessions/archive") return json({ rows: [], total: 0, limit: 30, offset: 0 });
+    if (u.pathname === "/api/sessions/history") return json({ resolution: "1h", stepSec: 3600, t: [], pctMax: [], live: [] });
+    if (u.pathname === "/api/chat") return json({ items: [], first: 0, last: 0, total: 0, moreBefore: false, state: null });
+    if (u.pathname === "/api/tasks/board") return json({ tasks: [], noTask: [], notes: [] });
+    if (u.pathname === "/api/plugins/instances") return json({ instances });
+    if (u.pathname.startsWith("/api/plugins/instances/")) {
+        const parts = u.pathname.split("/").filter(Boolean);
+        const instId = decodeURIComponent(parts[3] || "");
+        if (parts.length === 4) {
+            const inst = instances.find((it) => it.id === instId);
+            return inst ? json({ instance: inst }) : json({ error: "not found" }, 404);
+        }
+        if (parts.length === 6 && parts[4] === "views") {
+            const viewId = decodeURIComponent(parts[5] || "");
+            const payload = viewPayloads[`${instId}:${viewId}`];
+            if (!payload) return json({ error: "view not found" }, 404);
+            return json({ viewId, kind: payload.kind, data: payload.data, actionSchemas: {}, status: okStatus(), fetchedAt: isoFresh });
+        }
+    }
+    if (u.pathname.startsWith("/api/session/")) return json({ to: "" });
+    return json({});
+});
+
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+localStorage.clear();
+localStorage.setItem("aacpanel.tab", "sessions");
+localStorage.setItem("aacpanel.sessions.profile", "Acme");
+localStorage.setItem("aacpanel.theme", "space");
+localStorage.setItem("aacpanel.desktop.labels", "true");
+localStorage.setItem("aacpanel.desktop.column", "20.5");
+localStorage.setItem("aacpanel.desktop.place", JSON.stringify({
+    section: "sessions",
+    from: "",
+    chat: wide ? { name: "shop", id: "live-shop" } : null,
+}));
+
+resetPluginCache();
+render(h(ToastHost, null, h(GateHost, null, h(App, {
+    updateReady: false,
+    updating: false,
+    onApplyUpdate() {},
+    installable: false,
+    onInstall() {},
+}))), document.getElementById("root"));
+
+const until = async (ok, label) => {
+    const end = performance.now() + 5000;
+    let res = ok();
+    while (!res && performance.now() < end) {
+        await new Promise((r) => requestAnimationFrame(r));
+        res = ok();
+    }
+    if (!res) throw new Error(`timed out waiting for ${label}`);
+    return res;
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+
+function inspectIcon(root) {
+    if (!root) return null;
+    const svg = root.querySelector("svg");
+    const mask = root.querySelector(".plg-icon-mask");
+    const maskStyle = mask ? getComputedStyle(mask) : null;
+    const maskRect = mask ? mask.getBoundingClientRect() : null;
+    const svgRect = svg ? svg.getBoundingClientRect() : null;
+    const rootStyle = getComputedStyle(root);
+    return {
+        hasSvg: Boolean(svg),
+        hasMask: Boolean(mask),
+        hasImg: Boolean(root.querySelector("img")),
+        dataIconUrl: mask ? (mask.getAttribute("data-icon-url") || "") : "",
+        maskImage: maskStyle ? (maskStyle.maskImage || maskStyle.webkitMaskImage || "") : "",
+        maskBg: maskStyle ? maskStyle.backgroundColor : "",
+        parentColor: rootStyle.color,
+        maskW: maskRect ? maskRect.width : 0,
+        maskH: maskRect ? maskRect.height : 0,
+        svgW: svgRect ? svgRect.width : 0,
+        svgH: svgRect ? svgRect.height : 0,
+    };
+}
+
+function inspectTime(el) {
+    if (!el) return null;
+    return { text: text(el), title: el.getAttribute("title") || "" };
+}
+
+window.done = (async () => {
+    try {
+        const stripSel = wide ? ".plg-strip.dk-contour-strip" : ".plg-strip.above-nav";
+        const strip = await until(() => {
+            const s = document.querySelector(stripSel);
+            return s && s.querySelector('[data-plugin="inst-plain-4"]') ? s : null;
+        }, "plugin strip");
+        await quiet();
+
+        const gitlabGroup = strip.querySelector('.plg-multi[data-plugin="inst-gitlab-4"]');
+        const acmeGroup = strip.querySelector('.plg-multi[data-plugin="inst-acme-4"]');
+        const plainGroup = strip.querySelector('.plg-multi[data-plugin="inst-plain-4"]');
+        const out = {
+            expected: { iso3d, iso4d, iso5d, iso6d, iso7d, iso2h },
+            strip: {
+                gitlabBrand: inspectIcon(gitlabGroup?.querySelector(".plg-badge-brand")),
+                gitlabMr: inspectIcon(gitlabGroup?.querySelector('button[data-view="mrs"]')),
+                gitlabCi: inspectIcon(gitlabGroup?.querySelector('button[data-view="pipelines"]')),
+                acmeBrand: inspectIcon(acmeGroup?.querySelector(".plg-badge-brand")),
+                acmeTicket: inspectIcon(acmeGroup?.querySelector('button[data-view="tickets"]')),
+                plainBrand: inspectIcon(plainGroup?.querySelector(".plg-badge-brand")),
+                plainMystery: inspectIcon(plainGroup?.querySelector('button[data-view="items"]')),
+            },
+        };
+
+        const pluginsBtnSel = wide
+            ? '.dkleft .dkcontouracts button[aria-label="Plugins"]'
+            : '.pfaction[aria-label="Plugins"]';
+        const pluginsBtn = await until(() => document.querySelector(pluginsBtnSel), "plugins button");
+        pluginsBtn.click();
+        const listSec = await until(() => document.querySelector('[data-plugin-route="list"]'), "contour plugins list");
+        await quiet();
+        out.contourList = {
+            gitlabBrand: inspectIcon(listSec.querySelector('[data-plugin-instance-row="inst-gitlab-4"] .plg-brand-icon')),
+            acmeBrand: inspectIcon(listSec.querySelector('[data-plugin-instance-row="inst-acme-4"] .plg-brand-icon')),
+            plainBrand: inspectIcon(listSec.querySelector('[data-plugin-instance-row="inst-plain-4"] .plg-brand-icon')),
+        };
+
+        listSec.querySelector('[data-plugin-instance-row="inst-acme-4"] .plg-inst-open').click();
+        await until(() => document.querySelector('[data-plugin-route="plugin"][data-plugin="inst-acme-4"]'), "acme plugin page");
+        await quiet();
+        out.acmeHead = inspectIcon(document.querySelector(".phead h2 .plg-brand-icon"));
+
+        document.querySelector(".phead .pclose").click();
+        await until(() => !document.querySelector("[data-plugin-route]"), "close acme page");
+        await quiet();
+
+        const gitlabMrBtn = await until(
+            () => document.querySelector(`${stripSel} .plg-multi[data-plugin="inst-gitlab-4"] button[data-view="mrs"]`),
+            "gitlab mr strip button",
+        );
+        gitlabMrBtn.click();
+        await until(() => document.querySelector('[data-plugin-route="plugin"][data-plugin="inst-gitlab-4"] [data-item-id="north/core!10"]'), "gitlab mrs list");
+        await quiet();
+        out.gitlabHead = inspectIcon(document.querySelector(".phead h2 .plg-brand-icon"));
+        out.listTimes = {
+            iso: inspectTime(document.querySelector('[data-item-id="north/core!10"] .plg-prage')),
+            preformatted: inspectTime(document.querySelector('[data-item-id="north/core!11"] .plg-prage')),
+        };
+
+        document.querySelector('[data-item-id="north/core!10"] .plg2-item-main').click();
+        await until(() => document.querySelector('[data-view-kind="card"]'), "mr card");
+        await quiet();
+        if (!wide) {
+            document.querySelector('[data-subtab="threads"]').click();
+            await until(() => document.querySelector('[data-thread-id="t1"]'), "threads subtab");
+            await quiet();
+        }
+        out.cardTimes = {
+            root: inspectTime(document.querySelector('[data-thread-id="t1"] [data-comment-kind="root"] .plg2-msg-meta span')),
+            reply: inspectTime(document.querySelector('[data-thread-id="t1"] [data-comment-kind="reply"] .plg2-msg-meta span')),
+        };
+
+        if (!wide) {
+            document.querySelector('[data-plugin-back="true"]').click();
+            await until(() => document.querySelector('.plg-tabs [data-view="board"]'), "back to tabs");
+            await quiet();
+        }
+        document.querySelector('.plg-tabs [data-view="board"]').click();
+        await until(() => document.querySelector('[data-plugin-view-kind="board"]'), "board view");
+        await quiet();
+        out.boardTime = inspectTime(document.querySelector('[data-plugin-view-kind="board"] .plg-prmeta .plg-dim'));
+
+        document.querySelector('.plg-tabs [data-view="tiles"]').click();
+        await until(() => document.querySelector('[data-plugin-view-kind="tiles"]'), "tiles view");
+        await quiet();
+        out.tilesTime = inspectTime(document.querySelector('[data-plugin-view-kind="tiles"] .plg-prmeta .plg-dim'));
+
+        document.querySelector('.plg-tabs [data-view="toggles"]').click();
+        await until(() => document.querySelector('[data-plugin-view-kind="toggle"]'), "toggle view");
+        await quiet();
+        out.toggleTime = inspectTime(document.querySelector('[data-plugin-view-kind="toggle"] .plg-prmeta .plg-dim'));
+
+        return out;
+    } catch (err) {
+        return { error: String(err.stack || err) };
+    }
+})();
+</script>

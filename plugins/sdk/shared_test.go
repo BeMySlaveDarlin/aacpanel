@@ -60,7 +60,8 @@ func TestCountCurrentCIAndBuildChip(t *testing.T) {
 		{WorkflowKey: "lint", Branch: "feat/a", Status: "bad", CreatedAt: "2026-12-19T10:00:00Z", ID: 0, Mine: true},
 		{WorkflowKey: "other", Branch: "main", Status: "bad", CreatedAt: "2026-12-19T12:07:00Z", ID: 5, Mine: false},
 	}
-	failed, active := CountCurrentCI(runs)
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	failed, active := CountCurrentCI(runs, now)
 	if failed != 1 || active != 1 {
 		t.Fatalf("CountCurrentCI = (%d, %d), want (1, 1)", failed, active)
 	}
@@ -75,6 +76,110 @@ func TestCountCurrentCIAndBuildChip(t *testing.T) {
 	segs = chipBad["segments"].([]map[string]any)
 	if segs[0]["tone"] != "warn" || segs[1]["value"] != "2" || segs[1]["tone"] != "bad" || chipBad["tone"] != "bad" {
 		t.Fatalf("unexpected chip with review and failing CI: %+v", chipBad)
+	}
+}
+
+func TestCountCurrentCIFailureMaxAge(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	ts := func(ago time.Duration) string {
+		return now.Add(-ago).Format(time.RFC3339)
+	}
+
+	cases := []struct {
+		name       string
+		runs       []CIRun
+		wantFailed int
+		wantActive int
+	}{
+		{
+			name: "fresh failed 1d ago",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "bad", UpdatedAt: ts(24 * time.Hour), ID: 1, Mine: true},
+			},
+			wantFailed: 1,
+		},
+		{
+			name: "stale failed 8d ago",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "bad", UpdatedAt: ts(8 * 24 * time.Hour), ID: 1, Mine: true},
+			},
+			wantFailed: 0,
+		},
+		{
+			name: "stale failed with fractional seconds 8d ago",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "bad", UpdatedAt: "2026-12-12T12:00:00.604Z", ID: 1, Mine: true},
+			},
+			wantFailed: 0,
+		},
+		{
+			name: "exact 7d boundary excluded",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "bad", UpdatedAt: ts(CIFailureMaxAge), ID: 1, Mine: true},
+			},
+			wantFailed: 0,
+		},
+		{
+			name: "just under 7d boundary included",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "bad", UpdatedAt: ts(CIFailureMaxAge - time.Second), ID: 1, Mine: true},
+			},
+			wantFailed: 1,
+		},
+		{
+			name: "stale failed plus fresh active",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "bad", UpdatedAt: ts(8 * 24 * time.Hour), ID: 1, Mine: true},
+				{WorkflowKey: "deploy", Branch: "feat/a", Status: "running", UpdatedAt: ts(time.Minute), ID: 2, Mine: true},
+			},
+			wantFailed: 0,
+			wantActive: 1,
+		},
+		{
+			name: "old queued run still counts as active",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "queued", UpdatedAt: ts(10 * 24 * time.Hour), ID: 1, Mine: true},
+			},
+			wantFailed: 0,
+			wantActive: 1,
+		},
+		{
+			name: "empty UpdatedAt falls back to fresh CreatedAt",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "bad", CreatedAt: ts(2 * 24 * time.Hour), ID: 1, Mine: true},
+			},
+			wantFailed: 1,
+		},
+		{
+			name: "empty UpdatedAt falls back to stale CreatedAt",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "bad", CreatedAt: ts(8 * 24 * time.Hour), ID: 1, Mine: true},
+			},
+			wantFailed: 0,
+		},
+		{
+			name: "UpdatedAt takes precedence over older CreatedAt",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "bad", CreatedAt: ts(10 * 24 * time.Hour), UpdatedAt: ts(24 * time.Hour), ID: 1, Mine: true},
+			},
+			wantFailed: 1,
+		},
+		{
+			name: "UpdatedAt takes precedence over fresher CreatedAt",
+			runs: []CIRun{
+				{WorkflowKey: "ci", Branch: "main", Status: "bad", CreatedAt: ts(24 * time.Hour), UpdatedAt: ts(8 * 24 * time.Hour), ID: 1, Mine: true},
+			},
+			wantFailed: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			failed, active := CountCurrentCI(tc.runs, now)
+			if failed != tc.wantFailed || active != tc.wantActive {
+				t.Fatalf("CountCurrentCI() = (%d, %d), want (%d, %d)", failed, active, tc.wantFailed, tc.wantActive)
+			}
+		})
 	}
 }
 

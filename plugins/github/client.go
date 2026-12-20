@@ -24,7 +24,7 @@ import (
 const (
 	defaultAPIBase = "https://api.github.com"
 	envAPIBase     = "AACP_GITHUB_API_URL"
-	userAgent      = "aacpanel-plugin-github/0.3.1"
+	userAgent      = "aacpanel-plugin-github/0.3.2"
 	maxAPIBytes    = 8 << 20
 )
 
