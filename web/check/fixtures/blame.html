@@ -34,7 +34,7 @@ render(html`<${BlameLines} cwd="/srv/proj" first=${1}
 
 const until = async (ok, ms = 3000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 25));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
 };
 // textContent, not innerText: the lines sit under content-visibility: auto,
 // and innerText of a subtree not yet drawn is empty.

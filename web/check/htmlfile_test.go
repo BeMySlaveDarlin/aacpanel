@@ -36,6 +36,7 @@ func htmlFileAnswer(w http.ResponseWriter, body, shim string) {
 }
 
 func TestHTMLFileRunsOnlyInsideItsOpaqueOfflineFrame(t *testing.T) {
+	parallel(t)
 	shim := htmlFileStorage(t)
 	for _, screen := range []struct{ name, size, pointer string }{{"phone", phoneScreen, phonePointer}, {"desktop", deskScreen, deskPointer}} {
 		t.Run(screen.name, func(t *testing.T) {

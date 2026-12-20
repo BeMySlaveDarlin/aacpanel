@@ -55,7 +55,7 @@ function Scene({ host = snapshot, ageSec = 1, hostError = null, leg = "lan", via
 const show = (props = {}) => render(h(Scene, props), root);
 const until = async (ok) => {
     const end = performance.now() + 5000;
-    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error("The desktop rail did not settle");
 };
 const tap = (selector) => {

@@ -66,7 +66,7 @@ export async function sessionPins(phoneOnly = false) {
         const end = performance.now() + 3000;
         while (!check()) {
             if (performance.now() >= end) throw new Error("the pin did not reach the screen");
-            await new Promise(requestAnimationFrame);
+            await new Promise((r) => setTimeout(r, 4));
         }
     };
     const text = (el) => el.textContent.trim();

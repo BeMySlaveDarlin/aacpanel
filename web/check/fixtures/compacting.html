@@ -20,6 +20,23 @@ import { WorkStatus, compactPct } from "/src/screens/chat/work.js";
 const realNow = Date.now.bind(Date);
 let skew = 0;
 Date.now = () => realNow() + skew;
+const tickIntervals = new Map();
+const rawSetInterval = window.setInterval.bind(window);
+const rawClearInterval = window.clearInterval.bind(window);
+let pollID = -1;
+window.setInterval = (fn, ms, ...args) => {
+    if (Number(ms) === 1000) {
+        const id = pollID--;
+        tickIntervals.set(id, () => fn(...args));
+        return id;
+    }
+    return rawSetInterval(fn, ms, ...args);
+};
+window.clearInterval = (id) => {
+    if (tickIntervals.delete(id)) return;
+    rawClearInterval(id);
+};
+const fireTick = () => { for (const fn of [...tickIntervals.values()]) fn(); };
 
 const ago = (ms) => new Date(realNow() - ms).toISOString();
 const put = (id, props) => render(html`<${WorkStatus} work=${null} ...${props} />`, document.getElementById(id));
@@ -46,20 +63,22 @@ const read = (id) => {
 };
 
 window.done = (async () => {
-    for (let i = 0; i < 60 && !document.querySelector("#compacting .worktrack"); i++) await tick(30);
+    for (let i = 0; i < 400 && (!document.querySelector("#compacting .worktrack") || tickIntervals.size === 0); i++) await tick(4);
     const first = read("compacting");
     // The clock of the phone goes back half a minute: the time said follows
     // it, the share does not drop.
     const before = read("skewed");
     skew = -30000;
     put("skewed", { busy: false, compacting: skewedSince });
-    await tick(1200);
+    for (let i = 0; i < 100 && tickIntervals.size === 0; i++) await tick(4);
+    fireTick();
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     const after = read("skewed");
     skew = 0;
     put("skewed", { busy: false, compacting: skewedSince });
     // A compaction that starts anew starts from nothing.
     put("again", { busy: true, compacting: ago(5200) });
-    await tick(100);
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     return {
         compacting: first,
         busy: read("busy"),

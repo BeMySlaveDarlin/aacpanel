@@ -31,7 +31,7 @@ const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { "C
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok, ms = 4000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await sleep(20);
+    while (!ok() && performance.now() < end) await sleep(4);
     return ok();
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");

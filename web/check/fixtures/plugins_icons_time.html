@@ -410,7 +410,7 @@ const until = async (ok, label) => {
     const end = performance.now() + 5000;
     let res = ok();
     while (!res && performance.now() < end) {
-        await new Promise((r) => requestAnimationFrame(r));
+        await new Promise((r) => setTimeout(r, 4));
         res = ok();
     }
     if (!res) throw new Error(`timed out waiting for ${label}`);

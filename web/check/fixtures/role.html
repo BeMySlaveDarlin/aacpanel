@@ -59,7 +59,7 @@ const talk = (s) => render(h(ToastHost, null, h(GateHost, null, h(Chat, {
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const until = async (ok, what, ms = 4000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await new Promise((r) => requestAnimationFrame(r));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error(`the screen did not come to ${what}: ${text(document.querySelector(".dkpanel")) || text(chat).slice(0, 300)}`);
 };
 // rows reads the cards of a list: the step of the checklist in hand and n/N

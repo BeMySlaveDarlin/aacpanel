@@ -107,6 +107,7 @@ func checkFullTextFixture(t *testing.T, got fullTextResult) {
 }
 
 func TestCutMessageAndThinkingExpandInPlace(t *testing.T) {
+	parallel(t)
 	t.Run("phone", func(t *testing.T) {
 		var got fullTextResult
 		runFixture(t, "fulltext.html", &got)

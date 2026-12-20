@@ -89,7 +89,7 @@ const until = async (ok, ms = 3000) => {
     const end = performance.now() + ms;
     let got = ok();
     while (!got && performance.now() < end) {
-        await new Promise((r) => requestAnimationFrame(r));
+        await new Promise((r) => setTimeout(r, 4));
         got = ok();
     }
     return got;

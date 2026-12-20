@@ -76,7 +76,7 @@ render(html`
 
 const until = async (ok, ms = 5000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 25));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
 };
 const text = (el, sel) => ((sel ? el.querySelector(sel) : el) || {}).textContent?.replace(/\s+/g, " ").trim() || "";
 const heldRows = (where) => Array.from(document.querySelectorAll(`${where} .wrow.held`));

@@ -55,7 +55,7 @@ const until = async (condition) => {
     const deadline = performance.now() + 4000;
     while (!condition()) {
         if (performance.now() > deadline) throw new Error("machine rows did not settle");
-        await new Promise(requestAnimationFrame);
+        await new Promise((r) => setTimeout(r, 4));
     }
 };
 

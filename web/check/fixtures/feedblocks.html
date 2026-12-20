@@ -40,7 +40,7 @@ render(html`<div class="chatfeed"><${Row} item=${{ role: "ai", text, pos: 1, at 
 
 const until = async (ok, ms = 3000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 25));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
 };
 
 (async () => {

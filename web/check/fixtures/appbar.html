@@ -35,7 +35,7 @@ window.fetch = async (url) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok, ms = 5000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await sleep(25);
+    while (!ok() && performance.now() < end) await sleep(4);
     return ok();
 };
 const at = new Date(2026, 8, 26, 22, 41);

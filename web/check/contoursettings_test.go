@@ -83,7 +83,7 @@ func TestTheContourSettingsPage(t *testing.T) {
 			} `json:"opened"`
 		} `json:"folds"`
 	}
-	runFixtureServing(t, "contoursettings.html", phoneScreen, phonePointer, schemaAnswer(map[string]any{}), &got)
+	runFixture(t, "contoursettings.html", &got)
 	checkRestartSettings(t, got.Restart)
 	checkCodexTmuxSettings(t, got.TmuxRows)
 

@@ -17,7 +17,7 @@ import { counted, quiet } from "/check/fixtures/quiet.js";
 
 const until = async (ready) => {
     const end = performance.now() + 5000;
-    while (!ready() && performance.now() < end) await new Promise(resolve => requestAnimationFrame(resolve));
+    while (!ready() && performance.now() < end) await new Promise(resolve => setTimeout(resolve, 4));
     if (!ready()) throw new Error("The chain did not reach its expected state");
 };
 const wall = Date.now.bind(Date);
@@ -527,6 +527,7 @@ window.done = (async () => {
     await type(sheetCard().querySelector(".requestnote textarea"), "Done elsewhere.");
     sheetButton("Cancel chain").click();
     await until(() => sent.length === beforeSheetCancel + 1 && !sheetButton("Cancel chain"));
+    await quiet();
     out.sheetCancel = sent.at(-1).kind === "act.cancel"
         && sent.at(-1).params.act === carried.id
         && sent.at(-1).params.note === "Done elsewhere."

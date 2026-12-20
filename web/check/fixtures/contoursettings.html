@@ -187,7 +187,7 @@ const until = async (fn, ms = 3000) => {
     while (Date.now() < end) {
         const got = fn();
         if (got) return got;
-        await sleep(30);
+        await sleep(4);
     }
     return fn();
 };
@@ -203,7 +203,7 @@ const field = (title) => all(".pffield").find((f) => visible(f) && text(f.queryS
 const typeInto = async (el, value) => {
     el.value = value;
     el.dispatchEvent(new Event("input", { bubbles: true }));
-    await sleep(60);
+    await quiet();
 };
 
 window.done = mode === "rules" ? (async () => {
@@ -384,7 +384,7 @@ window.done = mode === "rules" ? (async () => {
     out.unpin = sent.find((x) => x.url.endsWith("/unpin")).body;
 
     await until(() => !sheet());
-    await sleep(100);
+    await quiet();
     document.querySelector(".pzjournal").click();
     await until(() => all(".pzentry").length > 0);
     out.pageHidden = Boolean(document.querySelector(".pzstack[hidden]"));

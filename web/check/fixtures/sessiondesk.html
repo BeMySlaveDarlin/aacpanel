@@ -104,7 +104,7 @@ const narrowHost = document.getElementById("narrow-host");
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const until = async (ok, label = "condition", ms = 3000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error(`Timed out waiting for ${label}`);
 };
 const btnName = (b) => b.getAttribute("aria-label") || text(b.querySelector(".toollabel")) || text(b);

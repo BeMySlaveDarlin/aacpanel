@@ -117,7 +117,7 @@ render(h(ToastHost, null, h(GateHost, null, h(Chat, {
 
 const until = async (ok, label = "the screen") => {
     const end = performance.now() + 4000;
-    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error(`Waiting for ${label}`);
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");

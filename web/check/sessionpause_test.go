@@ -7,6 +7,7 @@ import (
 )
 
 func TestSessionPauseAndRestartChoices(t *testing.T) {
+	parallel(t)
 	for _, screen := range []struct {
 		name, file string
 		run        func(*testing.T, string, any)

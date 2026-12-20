@@ -115,12 +115,16 @@ func TestACommandWithoutAnAnswerSaysWhereItStands(t *testing.T) {
 // printed them; an answer of one long paragraph folds by the lines the screen
 // sets it in.
 func TestALongAnswerFoldsToThreeLines(t *testing.T) {
+	var phone commandRunShot
 	for _, run := range []struct {
 		screen  string
 		fixture func(*testing.T, string, any)
 	}{{"phone", runFixture}, {"desk", runWideFixture}} {
 		var got commandRunShot
 		run.fixture(t, "commandrun.html", &got)
+		if run.screen == "phone" {
+			phone = got
+		}
 		if got.Error != "" {
 			t.Fatalf("%s: %s", run.screen, got.Error)
 		}
@@ -142,8 +146,6 @@ func TestALongAnswerFoldsToThreeLines(t *testing.T) {
 			t.Errorf("%s: folded again, the list shows %.0fpx under %q", run.screen, got.McpFolded.Shown, got.McpFolded.More)
 		}
 	}
-	var phone commandRunShot
-	runFixture(t, "commandrun.html", &phone)
 	recap := phone.card(t, "/recap")
 	if !strings.HasSuffix(recap.More, "more lines") && !strings.HasSuffix(recap.More, "more line") {
 		t.Errorf("on a phone an answer of one long paragraph does not fold: %q", recap.More)

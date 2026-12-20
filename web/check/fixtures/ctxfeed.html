@@ -189,14 +189,14 @@ const shut = async () => {
 const confirmSel = ".sheet.on .btnrow .btn.primary, .sheet.on .btnrow .btn.danger";
 // press chooses an item and, where the gate asks, says yes; it answers what
 // went to the host.
-const press = async (label) => {
+const press = async (label, count = 1) => {
     const before = sent.length;
     const item = itemOf(label);
     if (!item) return `no item ${label}`;
     item.click();
     const yes = await until(() => sent.length > before || document.querySelector(confirmSel), 1500);
     if (yes instanceof Element) yes.click();
-    await until(() => sent.length > before, 1500);
+    await until(() => sent.length >= before + count, 1500);
     await until(() => !document.querySelector(".sheet.on"), 1500);
     return sent.slice(before);
 };
@@ -298,7 +298,7 @@ window.done = (async () => {
     out.failed = await open(document.querySelector(".msg.failed"));
     await until(() => itemOf("Esc and send again") && itemOf("Esc and send again").getAttribute("aria-disabled") !== "true");
     out.failedList = read();
-    out.sentAgain = await press("Esc and send again");
+    out.sentAgain = await press("Esc and send again", 2);
     // The feed follows the message sent again, and a menu opened while it
     // moves would go down with it: the next one waits for the feed to stand.
     await quiet();

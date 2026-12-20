@@ -59,7 +59,7 @@ render(h(ToastHost, null, h(GateHost, null, html`<${Chat} name=${live.session} i
     exec=${exec} onBack=${() => {}} onUsage=${() => {}} />`)), root);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (ok) => { for (let i = 0; i < 100 && !ok(); i++) await sleep(30); return ok(); };
+const until = async (ok) => { for (let i = 0; i < 750 && !ok(); i++) await sleep(4); return ok(); };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 
 window.done = (async () => {

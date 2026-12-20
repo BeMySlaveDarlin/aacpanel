@@ -64,7 +64,7 @@ const current = () => Number([...box().querySelectorAll(".feedrow[data-pos]")]
     .find((el) => el.getBoundingClientRect().top >= edge() - 1)?.dataset.pos);
 const until = async (ok) => {
     const end = performance.now() + 5000;
-    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error(`The previous-message walk did not settle (${mode}, row ${current()})`);
 };
 const mount = async (next) => {

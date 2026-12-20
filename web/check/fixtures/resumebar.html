@@ -45,7 +45,7 @@ const live = (r, extra = {}) => ({ session: r.name, sessionId: r.sessionId, cwd:
     status: "idle", transport: r.agent === "codex" ? "codex" : "stream", ...extra });
 const until = async (ok) => {
     const end = performance.now() + 5000;
-    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error("The resume screen did not settle");
 };
 const show = (sessions = [], target = null, executor = exec) => {

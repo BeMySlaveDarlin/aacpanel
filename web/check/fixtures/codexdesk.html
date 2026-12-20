@@ -95,7 +95,8 @@ const show = async (live) => {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok) => {
-    for (let i = 0; i < 100 && !ok(); i += 1) await sleep(30);
+    const end = performance.now() + 3000;
+    while (!ok() && performance.now() < end) await sleep(3);
     return ok();
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
@@ -111,7 +112,7 @@ const said = (el) => {
 const chip = (what) => box.querySelector(`.composer .cstrip .pkchip[data-pick="${what}"]`);
 const menu = () => box.querySelector(".cstrip .pkmenu");
 const sets = (n) => sent.slice(n).filter((s) => s.kind === "session.set").map((s) => s.params);
-const settled = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))));
+const settled = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 const key = (k) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
 
 window.done = (async () => {

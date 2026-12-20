@@ -65,7 +65,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
 const until = async (ok, ms = 3000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await sleep(25);
+    while (!ok() && performance.now() < end) await sleep(4);
     return ok();
 };
 const settle = async (name) => {

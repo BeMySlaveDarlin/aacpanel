@@ -134,7 +134,16 @@ const requests = [];
 const actionPosts = [];
 let forceNeedsSecretOnce = false;
 let forceViewErrorOnce = null;
-let viewDelayMs = 0;
+let viewGate = null;
+const holdView = () => {
+    let release;
+    const promise = new Promise((r) => { release = r; });
+    viewGate = promise;
+    return () => {
+        if (viewGate === promise) viewGate = null;
+        release();
+    };
+};
 let cacheReqs = null;
 let runsPrefetchFinished = false;
 let pr418UpdatedAfterAction = false;
@@ -189,8 +198,8 @@ window.fetch = counted(async (url, init = {}) => {
         if (parts.length === 6 && parts[4] === "views") {
             const viewId = decodeURIComponent(parts[5] || "");
             if (cacheReqs) cacheReqs.push({ method, path: u.pathname + u.search });
-            if (viewDelayMs > 0) {
-                await new Promise((r) => setTimeout(r, viewDelayMs));
+            if (viewGate) {
+                await viewGate;
             }
             if (forceViewErrorOnce) {
                 const err = forceViewErrorOnce;
@@ -265,7 +274,7 @@ localStorage.setItem("aacpanel.desktop.place", JSON.stringify({
 
 const until = async (ok, label) => {
     const end = performance.now() + 5000;
-    while (!ok() && performance.now() < end) await new Promise((r) => requestAnimationFrame(r));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error(`timed out waiting for ${label}`);
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
@@ -508,7 +517,7 @@ async function runBehavioral() {
     clearPluginViewCache();
     cacheReqs = [];
     runsPrefetchFinished = false;
-    viewDelayMs = 1050;
+    viewGate = null;
     await until(
         () => document.querySelector('.plg-strip button[data-plugin="inst-github-4"][data-view="prs"]'),
         "fresh github PR chip",
@@ -534,7 +543,7 @@ async function runBehavioral() {
             const end = performance.now() + 5000;
             while (!document.querySelector(readySel) && performance.now() < end) {
                 checkLoading();
-                await new Promise((r) => requestAnimationFrame(r));
+                await new Promise((r) => setTimeout(r, 4));
             }
             if (!document.querySelector(readySel)) throw new Error(`timed out waiting for ${label}`);
             checkLoading();
@@ -556,11 +565,12 @@ async function runBehavioral() {
     const prReqsOnReturn = cacheReqs.filter((r) => r.path.endsWith("/views/prs")).length - prReqsBeforeReturn;
 
     // Background refresh error keeps cached rows visible and shows Retry banner.
-    viewDelayMs = 200;
+    let releaseView = holdView();
     forceViewErrorOnce = { status: 502, body: { error: "upstream timeout", code: "plugin_error" } };
     document.querySelector('[data-plugin-refresh="true"]').click();
     await until(() => document.querySelector('[data-plugin-refreshing="true"]'), "refresh bar visible");
     const sawRefreshingIndicator = Boolean(document.querySelector('[data-plugin-refreshing="true"]'));
+    releaseView();
     await until(() => document.querySelector('[data-plugin-refresh-error="true"]'), "refresh error banner");
     const errBannerText = text(document.querySelector('[data-plugin-refresh-error="true"]'));
     const dataKeptOnError = Boolean(document.querySelector('[data-item-id="acme/shop#418"]'));
@@ -569,8 +579,8 @@ async function runBehavioral() {
     await until(() => !document.querySelector('[data-plugin-refresh-error="true"]'), "retry cleared refresh error");
     const retryClearedError = !document.querySelector('[data-plugin-refresh-error="true"]');
 
-    // Detail opened from list row renders title/status/branch immediately before 1s fetch finishes.
-    viewDelayMs = 1050;
+    // Detail opened from list row renders title/status/branch immediately before fetch finishes.
+    releaseView = holdView();
     const tDetail = performance.now();
     document.querySelector('[data-item-id="acme/shop#418"] .plg2-item-main').click();
     await until(() => document.querySelector('[data-view-kind="card"] .plg2-pr-h1'), "detail preview heading");
@@ -579,18 +589,19 @@ async function runBehavioral() {
     const detailPreviewText = text(document.querySelector('[data-view-kind="card"]'));
     const detailPreviewRefreshing = Boolean(document.querySelector('[data-plugin-refreshing="true"]'));
     const detailPreviewSawLoading = text(document.querySelector('[data-plugin-route="plugin"]')).includes("Loading");
+    releaseView();
     await until(() => document.querySelector('[data-subtab="diff"]'), "full PR detail loaded");
     const detailFullLoaded = Boolean(document.querySelector('[data-subtab="diff"]'));
 
     // Successful action marks cached instance views stale (not deleted): going back
     // renders cached rows immediately with a refresh bar and runs one background fetch.
-    viewDelayMs = 250;
     const prReqsBeforeAction = cacheReqs.filter((r) => r.path.endsWith("/views/prs")).length;
     document.querySelector('[data-card-action="review_pr"][data-event="APPROVE"]').click();
     await until(() => document.querySelector('[data-verdict-bar] [data-tool="review_pr"]'), "step 11 approve confirm");
     pr418UpdatedAfterAction = true;
     document.querySelector('[data-verdict-bar] [data-tool="review_pr"]').querySelectorAll("button")[1].click();
     await until(() => actionPosts.length === 6 && document.querySelector('[data-verdict-bar] [data-tool="review_pr"][role="status"]'), "step 11 approve done");
+    releaseView = holdView();
 
     const backRoot = document.querySelector('[data-plugin-route="plugin"]');
     let actionBackSawLoading = false;
@@ -611,7 +622,7 @@ async function runBehavioral() {
         const endRow = performance.now() + 5000;
         while (!document.querySelector('[data-item-id="acme/shop#418"]') && performance.now() < endRow) {
             checkActionBack();
-            await new Promise((r) => requestAnimationFrame(r));
+            await new Promise((r) => setTimeout(r, 4));
         }
         if (!document.querySelector('[data-item-id="acme/shop#418"]')) {
             throw new Error("timed out waiting for cached PR row after action");
@@ -619,11 +630,12 @@ async function runBehavioral() {
         checkActionBack();
         actionBackMs = performance.now() - tBack;
         actionBackImmediateRow = text(document.querySelector('[data-item-id="acme/shop#418"]'));
+        releaseView();
 
         const endUpd = performance.now() + 5000;
         while (!text(document.querySelector('[data-item-id="acme/shop#418"]')).includes("Approved after review") && performance.now() < endUpd) {
             checkActionBack();
-            await new Promise((r) => requestAnimationFrame(r));
+            await new Promise((r) => setTimeout(r, 4));
         }
         if (!text(document.querySelector('[data-item-id="acme/shop#418"]')).includes("Approved after review")) {
             throw new Error("timed out waiting for updated PR row after action");
@@ -633,10 +645,11 @@ async function runBehavioral() {
         await until(() => !document.querySelector('[data-plugin-refreshing="true"]'), "refresh bar cleared after action");
         await quiet();
     } finally {
+        releaseView();
         backMo.disconnect();
     }
     const actionBackPrReqs = cacheReqs.filter((r) => r.path.endsWith("/views/prs")).length - prReqsBeforeAction;
-    viewDelayMs = 0;
+    viewGate = null;
     pr418UpdatedAfterAction = false;
 
     out.cache = {

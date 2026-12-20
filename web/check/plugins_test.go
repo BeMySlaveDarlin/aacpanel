@@ -1079,6 +1079,7 @@ func TestPluginSettingsKeepsEditsAcrossSlowLoad(t *testing.T) {
 }
 
 func TestPluginSandboxIsolationAndBridge(t *testing.T) {
+	parallel(t)
 	const pageCSP = "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'"
 	pageHTML := `<!doctype html><meta charset="utf-8"><body><script>
 const send = (id, method, params) => parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");

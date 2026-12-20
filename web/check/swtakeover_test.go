@@ -57,7 +57,7 @@ self.addEventListener("fetch", (event) => {
 // sit out the panel's seconds twice over.
 const (
 	panelGrace = "const takeoverGrace = 15000;"
-	heldGrace  = 3000
+	heldGrace  = 1000
 )
 
 type takeoverBuild struct {
@@ -258,7 +258,7 @@ func runTakeover(t *testing.T, old string) takeoverRun {
 		drawing.Add(1)
 		defer drawing.Add(-1)
 		select {
-		case <-time.After(2 * time.Second):
+		case <-time.After(600 * time.Millisecond):
 		case <-r.Context().Done():
 			return
 		case <-quit:
@@ -361,7 +361,7 @@ func followTakeover(chrome, url string) (json.RawMessage, error) {
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("the page left no answer in time: %v", ctx.Err())
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }

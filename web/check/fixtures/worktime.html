@@ -39,7 +39,7 @@ render(h(ToastHost, null, h(GateHost, null, html`
 const tick = (ms) => new Promise((r) => setTimeout(r, ms));
 
 window.done = (async () => {
-    for (let i = 0; i < 60 && !document.querySelector(".wage"); i++) await tick(30);
+    for (let i = 0; i < 450 && !document.querySelector(".wage"); i++) await tick(4);
     const rows = [...document.querySelectorAll(".wtext")];
     const ageOf = (text) => {
         const row = rows.find((r) => r.textContent.includes(text));

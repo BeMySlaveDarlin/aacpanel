@@ -64,7 +64,7 @@ const mount = (host = exec, wait = { of: () => null, opening: () => [] }) => ren
 mount();
 const until = async (ok, ms = 3000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await new Promise((r) => requestAnimationFrame(r));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error("the session cards did not reach the expected state");
 };
 const text = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : "";

@@ -489,7 +489,7 @@ const until = async (fn, label, timeout = 8000) => {
     while (performance.now() - start < timeout) {
         const res = fn();
         if (res) return res;
-        await new Promise((r) => setTimeout(r, 25));
+        await new Promise((r) => setTimeout(r, 2));
     }
     throw new Error(`timed out waiting for ${label}`);
 };
@@ -735,6 +735,8 @@ window.done = (async () => {
     // New filter form ("+"): readOnly id hidden, initial values from save.args, multi-select const array.
     (await until(() => document.querySelector('[data-board-filter-add="true"]'), "new filter button")).click();
     const newForm = await until(() => document.querySelector('[data-board-filter-form="new"]'), "new filter form");
+    // Wait for the mount effect in board.js to seed initial values before typing.
+    await quiet();
     const newFormHasReadOnlyId = Boolean(newForm.querySelector('[name="id"]'));
     const newInitCols = Array.from(newForm.querySelectorAll('[data-schema-multi="columns"] [aria-pressed="true"]'))
         .map((el) => el.getAttribute("data-multi-opt"));
@@ -751,6 +753,8 @@ window.done = (async () => {
     // Edit filter form -> delete with inline danger confirmation.
     (await until(() => document.querySelector('[data-board-filter-edit="f_new"]'), "edit f_new button")).click();
     const editForm = await until(() => document.querySelector('[data-board-filter-form="edit"]'), "edit filter form");
+    // Wait for the mount effect in board.js to seed initial values before reading or deleting.
+    await quiet();
     const editFormHasReadOnlyId = Boolean(editForm.querySelector('[name="id"]'));
     const editLoadedName = editForm.querySelector('input[name="name"]').value;
     editForm.querySelector('[data-filter-delete="true"]').click();

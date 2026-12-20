@@ -135,7 +135,7 @@ const lineOf = (el) => (el?.closest(".scl1, .scl2")?.classList[0] || "");
 window.done = (async () => {
     await quiet();
     const end = performance.now() + 3000;
-    while (!document.querySelector(`.sc[data-name="notes-bot"]`) && performance.now() < end) await new Promise(requestAnimationFrame);
+    while (!document.querySelector(`.sc[data-name="notes-bot"]`) && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     const card = (name) => document.querySelector(`.sc[data-name="${name}"]`);
     const six = {};
     for (const [state, name] of Object.entries(SIX)) {
@@ -190,7 +190,7 @@ window.done = (async () => {
     const gate = () => document.querySelector('.sheet.on[aria-label="action confirmation"]');
     const wait = async (ok) => {
         const end = performance.now() + 3000;
-        while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+        while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
         return ok();
     };
     const restartAll = document.querySelector('[aria-label="restart the sessions of kkam-smart-home"]');

@@ -14,6 +14,7 @@ import { Row } from "/src/screens/chat/rows.js";
 import { CommandSheet } from "/src/screens/chat/command.js";
 import { Sheet } from "/src/ui/sheet.js";
 import { ToastHost } from "/src/ui/toasts.js";
+import { quiet } from "/check/fixtures/quiet.js";
 
 const later = (sec) => new Date(Date.now() + sec * 1000).toISOString();
 const answer = { role: "command", name: "usage", at: "2026-09-24T19:34:51.741Z", pos: 7, data: {
@@ -50,10 +51,9 @@ function Feed() {
 render(html`<${ToastHost}><${Feed} /><//>`, document.getElementById("root"));
 
 const text = (sel) => Array.from(document.querySelectorAll(sel)).map((n) => n.textContent.trim());
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
-    await wait(200);
+    await quiet();
     const card = document.querySelector(".chatfeed .cmdcard");
     const before = {
         tag: card.tagName,
@@ -62,7 +62,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         bar: Array.from(card.querySelectorAll(".cmdbar i")).map((i) => i.className),
     };
     card.click();
-    await wait(200);
+    await quiet();
     const inside = {
         head: text(".sheet.on .cmdhead")[0] || "",
         limits: text(".sheet.on .cmdlimname"),
@@ -76,7 +76,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         day: text(".sheet.on .cmdhabits li"),
     };
     document.querySelectorAll(".sheet.on .cmdtab")[1].click();
-    await wait(120);
+    await quiet();
     inside.week = text(".sheet.on .cmdhabits li");
     inside.weekSum = text(".sheet.on .cmdsum")[0] || "";
     window.done = { before, inside };

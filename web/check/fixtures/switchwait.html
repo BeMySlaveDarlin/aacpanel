@@ -17,6 +17,7 @@ import { Chat } from "/src/screens/chat.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { saveView } from "/src/screens/chat/viewpick.js";
+import { quiet } from "/check/fixtures/quiet.js";
 
 // This device watches the session in tmux with its terminal: the phone
 // would open the feed of it otherwise.
@@ -93,7 +94,7 @@ const until = async (fn, ms = 3000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
         if (fn()) return true;
-        await sleep(30);
+        await sleep(4);
     }
     return Boolean(fn());
 };
@@ -106,21 +107,21 @@ window.done = (async () => {
 
     move = { kind: "switch", target: "aacpanel", params: { to: "console" }, since: Date.now() - 3000 };
     set({ live: stream });
-    await sleep(80);
+    await quiet();
     out.pressed = frame();
 
     set({ live: null });
-    await sleep(80);
+    await quiet();
     out.gone = frame();
 
     move = null;
     set({ live: consoleSide });
-    await sleep(200);
+    await quiet();
     out.back = frame();
 
     letWay();
     await until(() => document.querySelector(".termwrap"));
-    await sleep(200);
+    await quiet();
     out.opening = frame();
 
     // The terminal listens for ready once its effects have run: the event goes
@@ -138,11 +139,11 @@ window.done = (async () => {
     await until(() => document.querySelector(".chatfeed"));
     move = { kind: "switch", target: "aacpanel", params: { to: "console" }, since: Date.now() };
     set({ live: stream });
-    await sleep(80);
+    await quiet();
     const refusedDuring = frame();
     move = null;
     set({ live: stream });
-    await sleep(80);
+    await quiet();
     out.refusedDuring = refusedDuring;
     out.refused = frame();
     return out;

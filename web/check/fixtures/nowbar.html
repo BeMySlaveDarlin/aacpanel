@@ -61,7 +61,7 @@ render(html`<${WorkStatus} work=${null} busy=${true} compacting="" feed=${batch}
     onCalls=${(run) => { batchOpened = String(run); }} />`, document.getElementById("batch"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
-const until = async (ok) => { for (let i = 0; i < 100 && !ok(); i++) await sleep(20); };
+const until = async (ok) => { for (let i = 0; i < 500 && !ok(); i++) await sleep(4); };
 // What one bar says, and the parts of its line in order.
 const shape = (id) => {
     const root = document.getElementById(id);

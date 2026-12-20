@@ -17,7 +17,7 @@ export const plate = () => {
 
 export async function until(ok, what = "the pie", ms = 4000) {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await new Promise((r) => requestAnimationFrame(r));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error(`${what} did not come`);
 }
 

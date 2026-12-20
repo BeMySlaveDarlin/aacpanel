@@ -58,7 +58,7 @@ render(h(ToastHost, null, h(GateHost, null, h(ClaudeChat, {
 
 const ready = async (ok, why = "The attachment viewer did not reach the expected state") => {
     const end = performance.now() + 5000;
-    while (!ok() && performance.now() < end) await new Promise((resolve) => requestAnimationFrame(resolve));
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error(why);
 };
 const text = (el) => el?.textContent.replace(/\s+/g, " ").trim() || "";

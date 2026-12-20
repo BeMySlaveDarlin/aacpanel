@@ -149,7 +149,7 @@ async function pictures() {
                 ${rows.map((at) => html`<${Shots} key=${at} shots=${[{ index: 0 }]} session="a" pos=${at} />`)}
             </div>
         `, document.getElementById("root"));
-    }, 300);
+    }, 100);
     // The feed shows a picture already and has more on their way.
     const loading = await until(async () => {
         const shown = [...document.querySelectorAll(".mshot img")].some((img) => img.complete && img.naturalWidth > 0);

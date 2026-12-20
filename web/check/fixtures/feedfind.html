@@ -30,7 +30,7 @@ const root = document.getElementById("root");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok, ms = 4000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await sleep(20);
+    while (!ok() && performance.now() < end) await sleep(4);
     return ok();
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
@@ -51,7 +51,7 @@ const gesture = async () => {
     await until(landed);
     history.back();
     await until(landed);
-    await sleep(60);
+    await quiet();
 };
 
 // The conversation: 200 old items far up, and the tail the feed opens on. One
@@ -102,6 +102,8 @@ const KESTREL = [hit(120, 0, "me"), hit(200, 0, "assistant"), hit(1030, 0, "me")
 
 const searches = [];
 const pieces = [];
+let releaseSlow = null;
+const slowGate = new Promise((r) => { releaseSlow = r; });
 window.fetch = counted(async (url) => {
     const u = new URL(String(url), location.href);
     if (u.pathname === "/api/chat") {
@@ -128,7 +130,7 @@ window.fetch = counted(async (url) => {
         const q = u.searchParams.get("q");
         searches.push({ q, session: u.searchParams.get("session"), id: u.searchParams.get("id"), at: performance.now() });
         if (q === "slowword") {
-            await sleep(700);
+            await slowGate;
             return json({ matches: [hit(200, 0, "assistant"), hit(1030, 0, "me"), hit(1036, 0, "assistant")], total: 3, cut: false });
         }
         await sleep(20);
@@ -222,7 +224,7 @@ const openBar = async () => {
         if (!item) return { item: false };
         item.click();
         await until(() => bar() && !document.querySelector(".sheet.on"));
-        await sleep(60);
+        await quiet();
         return { item: true, bar: Boolean(bar()), sheetGone: !document.querySelector(".sheet.on"),
                  focused: document.activeElement === field() };
     }
@@ -330,6 +332,7 @@ window.done = (async () => {
         await until(() => searches.length > before, 2000);
         await type("nomatch", 10);
         await until(() => count() === "No matches", 2000);
+        releaseSlow();
         await quiet();
         out.stale = { count: count(), asks: searches.slice(before).map((s) => s.q), marks: marked() };
 

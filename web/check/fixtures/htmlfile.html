@@ -12,7 +12,7 @@ const until = async (condition) => {
     const end = performance.now() + 8000;
     while (!condition()) {
         if (performance.now() > end) throw new Error("the sandboxed HTML file did not answer");
-        await new Promise(requestAnimationFrame);
+        await new Promise((r) => setTimeout(r, 4));
     }
 };
 document.cookie = "html_file_parent=parent-only; path=/; SameSite=Lax";

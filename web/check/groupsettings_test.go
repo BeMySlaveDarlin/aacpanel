@@ -49,7 +49,7 @@ func TestTheGroupPageIsALaunchLevel(t *testing.T) {
 			Tabs int `json:"tabs"`
 		} `json:"agentsFolded"`
 	}
-	runFixtureServing(t, "groupsettings.html", phoneScreen, phonePointer, schemaAnswer(map[string]any{}), &got)
+	runFixture(t, "groupsettings.html", &got)
 
 	if strings.Join(got.Tabs, "|") != "Claude|Codex|Gemini" || strings.Join(got.RosterAgents, "|") != "claude|codex|agy" {
 		t.Errorf("group tabs = %v roster = %v, want Claude|Codex|Gemini", got.Tabs, got.RosterAgents)

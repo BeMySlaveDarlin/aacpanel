@@ -34,7 +34,12 @@ const gateRoot = document.getElementById("gate");
 render(h(ToastHost, null, h(GateHost, null, h(Screen, { into: fx }))), root);
 render(h(ToastHost, null, h(GateHost, null, h(Screen, { into: gx }))), gateRoot);
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const scale = 10;
+const rawSetTimeout = window.setTimeout.bind(window);
+const rawSetInterval = window.setInterval.bind(window);
+window.setTimeout = (fn, ms, ...args) => rawSetTimeout(fn, Number(ms) / scale, ...args);
+window.setInterval = (fn, ms, ...args) => rawSetInterval(fn, Number(ms) / scale, ...args);
+const sleep = (ms) => new Promise((r) => window.setTimeout(r, ms));
 const on = (where = root) => where.querySelector(".toast").classList.contains("on");
 const confirm = () => {
     const button = Array.from(gateRoot.querySelectorAll(".sheet .btnrow .btn")).find((b) => b.textContent.trim() === "Open");
@@ -46,18 +51,19 @@ const confirm = () => {
 // gets its full time.
 async function series() {
     const t0 = performance.now();
+    const elapsed = () => (performance.now() - t0) * scale;
     const out = [];
-    const sample = () => out.push([Math.round(performance.now() - t0), on()]);
+    const sample = () => out.push([Math.round(elapsed()), on()]);
     fx.show("first", "a");
     await sleep(50);
     const second = LIFETIME - 1000;
     let shown = false;
-    while (performance.now() - t0 < second + LIFETIME + 1200) {
-        if (!shown && performance.now() - t0 >= second) {
+    while (elapsed() < second + LIFETIME + 1200) {
+        if (!shown && elapsed() >= second) {
             shown = true;
             fx.show("second", "b");
             await sleep(50);
-            out.push([Math.round(performance.now() - t0), on(), "second"]);
+            out.push([Math.round(elapsed()), on(), "second"]);
         }
         sample();
         await sleep(200);

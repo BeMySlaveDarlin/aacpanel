@@ -57,7 +57,7 @@ render(h(ToastHost, null, h(GateHost, null, h(MenuHost, null, component()))), do
 const text = (el) => el?.textContent.replace(/\s+/g, " ").trim() || "";
 const until = async (condition, label) => {
     const end = performance.now() + 4000;
-    while (!condition() && performance.now() < end) await new Promise(requestAnimationFrame);
+    while (!condition() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!condition()) throw new Error(`Waiting for ${label}: ${text(document.body)}`);
 };
 const sheet = () => document.querySelector(".sheet.on .intentsheet");

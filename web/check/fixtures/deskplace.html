@@ -77,7 +77,7 @@ const until = async (fn, ms = 3000) => {
     const end = performance.now() + ms;
     while (!fn()) {
         if (performance.now() > end) throw new Error("desktop state did not settle");
-        await new Promise(requestAnimationFrame);
+        await new Promise((r) => setTimeout(r, 4));
     }
     return fn();
 };

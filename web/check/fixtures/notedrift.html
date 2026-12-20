@@ -52,7 +52,7 @@ render(html`
 const tick = (ms) => new Promise((r) => setTimeout(r, ms));
 
 window.done = (async () => {
-    for (let i = 0; i < 60 && !document.querySelector(".cdln"); i++) await tick(30);
+    for (let i = 0; i < 450 && !document.querySelector(".cdln"); i++) await tick(4);
     const rows = [...document.querySelectorAll(".cdln")];
     const marked = rows
         .map((row, i) => (row.classList.contains("noted") ? i + 1 : 0))

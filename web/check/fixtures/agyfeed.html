@@ -144,7 +144,7 @@ window.EventSource = class {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok, ms = 5000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await sleep(20);
+    while (!ok() && performance.now() < end) await sleep(4);
     if (!ok()) throw new Error("Timed out waiting for expected UI state");
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");

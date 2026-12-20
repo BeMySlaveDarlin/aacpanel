@@ -9,12 +9,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -44,6 +46,28 @@ type browser struct {
 	// started is closed once the Chrome has served its first page, or failed
 	// to within startBound.
 	started chan struct{}
+
+	// sharedCtx is a single browser context shared by isolated-origin fixtures
+	// that need no service-worker or sandbox context of their own, so Chrome
+	// keeps its HTTP and V8 code caches warm across fixtures. Each run clears
+	// its own origin storage before navigating so ephemeral port reuse cannot
+	// leak localStorage, cookies, or IndexedDB between fixtures.
+	sharedCtxMu sync.Mutex
+	sharedCtx   string
+
+	// warmTabs pools reusable tabs (each paired with a persistent httptest
+	// origin) keyed by screen JSON, avoiding renderer fork/teardown and CSS/font
+	// re-parsing on every fixture.
+	warmMu   sync.Mutex
+	warmTabs map[string][]*warmTab
+}
+
+type warmTab struct {
+	targetID string
+	session  string
+	server   *httptest.Server
+	origin   string
+	handler  atomic.Pointer[http.Handler]
 }
 
 // page keeps a tab's failures and last observed state, and what took its
@@ -124,6 +148,7 @@ func (p *page) note(msg cdpMessage) {
 		}
 		_ = json.Unmarshal(msg.Params, &ev)
 		p.thrown = append(p.thrown, strings.TrimSpace(ev.ExceptionDetails.Text+" "+ev.ExceptionDetails.Exception.Description))
+		p.tell()
 	case "Page.frameNavigated":
 		var ev struct {
 			Frame struct {
@@ -151,11 +176,13 @@ func (p *page) note(msg cdpMessage) {
 		_ = json.Unmarshal(msg.Params, &ev)
 		if ev.Name == doneBinding {
 			p.doneType = ev.Payload
+			p.tell()
 		}
 	case "Page.domContentEventFired":
 		p.readyState = "interactive"
 	case "Page.loadEventFired":
 		p.readyState = "complete"
+		p.tell()
 	case "Log.entryAdded":
 		var ev struct {
 			Entry struct{ Level, Text, URL string } `json:"entry"`
@@ -376,6 +403,7 @@ func startBrowser(chrome, pointer string) (*browser, error) {
 	b := &browser{
 		to: to, profile: profile, stderr: &tailBuffer{limit: 8 << 10},
 		waiting: map[int]chan cdpMessage{}, pages: map[string]*page{}, started: make(chan struct{}),
+		warmTabs: map[string][]*warmTab{},
 	}
 	b.cmd = exec.Command(chrome, "--headless=new", "--remote-debugging-pipe", "--user-data-dir="+profile,
 		"--password-store=basic", "--no-first-run", "--no-default-browser-check",
@@ -629,7 +657,135 @@ func (b *browser) forget(session string) {
 	delete(b.pages, session)
 }
 
+type cdpCall struct {
+	method string
+	params any
+}
+
+// callBatch sends several commands in sequence without waiting for each reply
+// before writing the next one, then collects all replies in order.
+func (b *browser) callBatch(ctx context.Context, session string, steps []cdpCall) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	type pending struct {
+		id     int
+		method string
+		ch     chan cdpMessage
+	}
+	reqs := make([]pending, len(steps))
+	lines := make([][]byte, len(steps))
+	for i, step := range steps {
+		body, err := json.Marshal(step.params)
+		if err != nil {
+			return err
+		}
+		reqs[i].method = step.method
+		reqs[i].ch = make(chan cdpMessage, 1)
+		lines[i] = body
+	}
+	b.mu.Lock()
+	if b.dead != nil {
+		dead := b.dead
+		b.mu.Unlock()
+		return dead
+	}
+	for i := range reqs {
+		b.seq++
+		reqs[i].id = b.seq
+		b.waiting[reqs[i].id] = reqs[i].ch
+	}
+	b.mu.Unlock()
+
+	cleanup := func(from int) {
+		b.mu.Lock()
+		for i := from; i < len(reqs); i++ {
+			delete(b.waiting, reqs[i].id)
+		}
+		b.mu.Unlock()
+	}
+
+	b.toMu.Lock()
+	var writeErr error
+	for i := range reqs {
+		line, _ := json.Marshal(cdpMessage{ID: reqs[i].id, Method: reqs[i].method, Params: lines[i], SessionID: session})
+		if _, err := b.to.Write(append(line, 0)); err != nil {
+			writeErr = err
+			break
+		}
+	}
+	b.toMu.Unlock()
+	if writeErr != nil {
+		cleanup(0)
+		return writeErr
+	}
+
+	for i, req := range reqs {
+		select {
+		case msg, ok := <-req.ch:
+			if !ok {
+				cleanup(i + 1)
+				return b.alive()
+			}
+			if msg.Error != nil {
+				cleanup(i + 1)
+				return fmt.Errorf("%s: %s", req.method, msg.Error.Message)
+			}
+		case <-ctx.Done():
+			b.mu.Lock()
+			for j := i; j < len(reqs); j++ {
+				delete(b.waiting, reqs[j].id)
+			}
+			requests, received := b.seq, b.received
+			b.mu.Unlock()
+			pid := 0
+			if b.cmd != nil && b.cmd.Process != nil {
+				pid = b.cmd.Process.Pid
+			}
+			return fmt.Errorf("%s: %w (Chrome pid=%d, request=%d, requests=%d, received=%d)\n%s",
+				req.method, ctx.Err(), pid, req.id, requests, received, b.stderr)
+		}
+	}
+	return nil
+}
+
+func (b *browser) sharedContext(ctx context.Context) (string, error) {
+	b.sharedCtxMu.Lock()
+	defer b.sharedCtxMu.Unlock()
+	if b.sharedCtx != "" {
+		return b.sharedCtx, nil
+	}
+	var created struct {
+		BrowserContextID string `json:"browserContextId"`
+	}
+	raw, err := b.call(ctx, "", "Target.createBrowserContext", map[string]any{})
+	if err != nil || json.Unmarshal(raw, &created) != nil {
+		return "", fmt.Errorf("no shared browser context: %v", err)
+	}
+	b.sharedCtx = created.BrowserContextID
+	return b.sharedCtx, nil
+}
+
 func (b *browser) close() {
+	b.warmMu.Lock()
+	pooled := b.warmTabs
+	b.warmTabs = nil
+	b.warmMu.Unlock()
+	for _, tabs := range pooled {
+		for _, tab := range tabs {
+			tab.handler.Store(nil)
+			tab.server.Close()
+		}
+	}
+	b.sharedCtxMu.Lock()
+	ctxID := b.sharedCtx
+	b.sharedCtx = ""
+	b.sharedCtxMu.Unlock()
+	if ctxID != "" && b.alive() == nil {
+		done, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = b.call(done, "", "Target.disposeBrowserContext", map[string]any{"browserContextId": ctxID})
+		cancel()
+	}
 	_ = b.to.Close()
 	if b.cmd.Process != nil {
 		_ = b.cmd.Process.Kill()
@@ -694,6 +850,242 @@ func (b *browser) run(ctx context.Context, url, screen string) (json.RawMessage,
 	return b.wait(ctx, session, url)
 }
 
+// runShared opens a page as a tab inside the browser's shared context so
+// Chrome keeps its HTTP and V8 code caches warm across fixtures. Origin storage
+// for the target URL is cleared before navigating so ephemeral port reuse
+// cannot leak state across fixtures.
+func (b *browser) runShared(ctx context.Context, url, screen string) (json.RawMessage, error) {
+	ctxID, err := b.sharedContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	session, close, err := b.openInContext(ctx, ctxID, url, screen, false)
+	if err != nil {
+		return nil, err
+	}
+	defer close()
+	return b.wait(ctx, session, url)
+}
+
+func (b *browser) newWarmTab(ctx context.Context, screen string) (*warmTab, error) {
+	ctxID, err := b.sharedContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tab := &warmTab{}
+	tab.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/blank" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, "<!doctype html><meta charset=\"utf-8\">")
+			return
+		}
+		h := tab.handler.Load()
+		if h == nil {
+			http.NotFound(w, r)
+			return
+		}
+		(*h).ServeHTTP(w, r)
+	}))
+	tab.origin = tab.server.URL
+
+	closeTarget := func() {
+		if b.alive() == nil && tab.targetID != "" {
+			done, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_, _ = b.call(done, "", "Target.closeTarget", map[string]any{"targetId": tab.targetID})
+			cancel()
+		}
+	}
+
+	var target struct {
+		TargetID string `json:"targetId"`
+	}
+	// Each pooled warm tab gets its own window so headless Chrome does not
+	// throttle rAF and timers to ~1 Hz when multiple tabs share a context.
+	raw, err := b.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "browserContextId": ctxID, "newWindow": true})
+	if err != nil || json.Unmarshal(raw, &target) != nil {
+		tab.server.Close()
+		return nil, fmt.Errorf("no warm tab: %v", err)
+	}
+	tab.targetID = target.TargetID
+
+	var attached struct {
+		SessionID string `json:"sessionId"`
+	}
+	raw, err = b.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": tab.targetID, "flatten": true})
+	if err != nil || json.Unmarshal(raw, &attached) != nil {
+		closeTarget()
+		tab.server.Close()
+		return nil, fmt.Errorf("the warm tab did not attach: %v", err)
+	}
+	tab.session = attached.SessionID
+
+	steps := []cdpCall{
+		{"Runtime.enable", map[string]any{}},
+		{"Log.enable", map[string]any{}},
+		{"Network.enable", map[string]any{}},
+		{"Page.enable", map[string]any{}},
+		{"Runtime.addBinding", map[string]any{"name": doneBinding}},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": doneWatch}},
+		{"Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}},
+		{"Emulation.setDeviceMetricsOverride", json.RawMessage(screen)},
+	}
+	if err := b.callBatch(ctx, tab.session, steps); err != nil {
+		closeTarget()
+		tab.server.Close()
+		return nil, err
+	}
+	if err := b.parkWarmTab(ctx, tab); err != nil {
+		b.discardWarmTab(tab)
+		return nil, err
+	}
+	return tab, nil
+}
+
+// parkWarmTab navigates the tab to /blank on its own origin so the previous
+// fixture's document, timers, listeners, and animations are torn down while
+// keeping the renderer process and Blink caches alive.
+func (b *browser) parkWarmTab(ctx context.Context, tab *warmTab) error {
+	blankURL := tab.origin + "/blank"
+	b.track(tab.session)
+	if _, err := b.call(ctx, tab.session, "Page.navigate", map[string]any{"url": blankURL}); err != nil {
+		return err
+	}
+	for {
+		b.mu.Lock()
+		p := b.pages[tab.session]
+		if p == nil {
+			b.mu.Unlock()
+			return errors.New("warm tab session vanished")
+		}
+		if p.closed {
+			b.mu.Unlock()
+			return errors.New("warm tab closed while parking")
+		}
+		if p.url == blankURL && p.readyState == "complete" {
+			b.mu.Unlock()
+			return nil
+		}
+		news := p.news
+		b.mu.Unlock()
+		select {
+		case <-news:
+		case <-ctx.Done():
+			return fmt.Errorf("warm tab did not park on /blank: %w", ctx.Err())
+		}
+	}
+}
+
+func (b *browser) discardWarmTab(tab *warmTab) {
+	tab.handler.Store(nil)
+	b.forget(tab.session)
+	if b.alive() == nil && tab.targetID != "" {
+		done, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = b.call(done, "", "Target.closeTarget", map[string]any{"targetId": tab.targetID})
+		cancel()
+	}
+	tab.server.Close()
+}
+
+// runSharedHandler runs a fixture inside a pooled warm tab on a persistent
+// httptest origin, resetting storage and history between runs while preserving
+// the renderer process, Blink MemoryCache, and parsed CSS/fonts.
+func (b *browser) runSharedHandler(ctx context.Context, screen string, h http.Handler) (json.RawMessage, error) {
+	b.warmMu.Lock()
+	var tab *warmTab
+	if tabs := b.warmTabs[screen]; len(tabs) > 0 {
+		last := len(tabs) - 1
+		tab = tabs[last]
+		b.warmTabs[screen] = tabs[:last]
+	}
+	b.warmMu.Unlock()
+
+	if tab == nil {
+		var err error
+		tab, err = b.newWarmTab(ctx, screen)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	resetSteps := []cdpCall{
+		{"Storage.clearDataForOrigin", map[string]any{"origin": tab.origin, "storageTypes": "all"}},
+		{"Runtime.evaluate", map[string]any{"expression": "sessionStorage.clear()"}},
+		{"Page.resetNavigationHistory", map[string]any{}},
+	}
+	if err := b.callBatch(ctx, tab.session, resetSteps); err != nil {
+		b.discardWarmTab(tab)
+		return nil, err
+	}
+
+	tab.handler.Store(&h)
+	b.track(tab.session)
+	fixtureURL := tab.origin + "/fixture.html"
+	// Replace the parked /blank history entry so the fixture starts with
+	// history.length === 1 and cannot navigate back into /blank.
+	quotedURL, _ := json.Marshal(fixtureURL)
+	if _, err := b.call(ctx, tab.session, "Runtime.evaluate", map[string]any{"expression": "location.replace(" + string(quotedURL) + ")"}); err != nil {
+		b.discardWarmTab(tab)
+		return nil, err
+	}
+	out, err := b.wait(ctx, tab.session, fixtureURL)
+	tab.handler.Store(nil)
+	if err != nil {
+		b.discardWarmTab(tab)
+		return nil, err
+	}
+
+	parkCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	parkErr := b.parkWarmTab(parkCtx, tab)
+	cancel()
+	if parkErr != nil {
+		b.discardWarmTab(tab)
+		return out, nil
+	}
+	b.forget(tab.session)
+	b.warmMu.Lock()
+	if b.warmTabs == nil {
+		b.warmMu.Unlock()
+		b.discardWarmTab(tab)
+		return out, nil
+	}
+	b.warmTabs[screen] = append(b.warmTabs[screen], tab)
+	b.warmMu.Unlock()
+	return out, nil
+}
+
+// waitReady blocks until window.done is assigned, an exception is thrown, or
+// the page navigates away or closes, avoiding fixed polling intervals.
+func (b *browser) waitReady(ctx context.Context, session, url string) error {
+	for {
+		b.mu.Lock()
+		p := b.pages[session]
+		if p == nil {
+			b.mu.Unlock()
+			return nil
+		}
+		if end := p.end(url); end != nil {
+			b.mu.Unlock()
+			return end
+		}
+		if len(p.thrown) > 0 {
+			thrown := append([]string(nil), p.thrown...)
+			b.mu.Unlock()
+			return fmt.Errorf("the page threw: %s", strings.Join(thrown, "; "))
+		}
+		if p.doneType != "unknown" && p.doneType != "undefined" {
+			b.mu.Unlock()
+			return nil
+		}
+		news := p.news
+		b.mu.Unlock()
+		select {
+		case <-news:
+		case <-ctx.Done():
+			return fmt.Errorf("the fixture did not finish in time: %w", ctx.Err())
+		}
+	}
+}
+
 func (b *browser) wait(ctx context.Context, session, url string) (out json.RawMessage, err error) {
 	defer func() {
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -701,6 +1093,9 @@ func (b *browser) wait(ctx context.Context, session, url string) (out json.RawMe
 		}
 	}()
 	for {
+		if err := b.waitReady(ctx, session, url); err != nil {
+			return nil, err
+		}
 		raw, err := b.pageCall(ctx, session, url, "Runtime.evaluate", map[string]any{
 			"expression": "window.done", "awaitPromise": true, "returnByValue": true})
 		if err != nil {
@@ -736,7 +1131,7 @@ func (b *browser) wait(ctx context.Context, session, url string) (out json.RawMe
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("the fixture did not finish in time: %w", ctx.Err())
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }
@@ -751,25 +1146,43 @@ func (b *browser) open(ctx context.Context, url, screen string) (session string,
 	if err != nil || json.Unmarshal(raw, &created) != nil {
 		return "", nil, fmt.Errorf("no browser context: %v", err)
 	}
-	// The context goes on a bound of its own: a Chrome that stopped answering
-	// would hold the dispose, and the whole package with it, long after the
-	// run itself gave up.
-	dispose := func() {
+	return b.openInContext(ctx, created.BrowserContextID, url, screen, true)
+}
+
+func (b *browser) openInContext(ctx context.Context, browserContextID, url, screen string, disposeContext bool) (session string, close func(), err error) {
+	// The context or tab goes on a bound of its own: a Chrome that stopped
+	// answering would hold cleanup, and the whole package with it, long after
+	// the run itself gave up.
+	dispose := func(targetID string) {
 		bound := b.disposeWait
 		if bound == 0 {
 			bound = disposeBound
 		}
 		done, cancel := context.WithTimeout(context.Background(), bound)
 		defer cancel()
-		_, _ = b.call(done, "", "Target.disposeBrowserContext", map[string]any{"browserContextId": created.BrowserContextID})
+		if disposeContext {
+			_, _ = b.call(done, "", "Target.disposeBrowserContext", map[string]any{"browserContextId": browserContextID})
+			return
+		}
+		if targetID != "" {
+			_, _ = b.call(done, "", "Target.closeTarget", map[string]any{"targetId": targetID})
+		}
 	}
 
 	var target struct {
 		TargetID string `json:"targetId"`
 	}
-	raw, err = b.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "browserContextId": created.BrowserContextID})
+	createParams := map[string]any{"url": "about:blank", "browserContextId": browserContextID}
+	if !disposeContext {
+		// Keep shared-context tabs in separate windows so Chrome does not
+		// throttle concurrent rAF/timers as background tabs.
+		createParams["newWindow"] = true
+	}
+	raw, err := b.call(ctx, "", "Target.createTarget", createParams)
 	if err != nil || json.Unmarshal(raw, &target) != nil {
-		dispose()
+		if disposeContext {
+			dispose("")
+		}
 		return "", nil, fmt.Errorf("no tab: %v", err)
 	}
 	var attached struct {
@@ -777,20 +1190,17 @@ func (b *browser) open(ctx context.Context, url, screen string) (session string,
 	}
 	raw, err = b.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": target.TargetID, "flatten": true})
 	if err != nil || json.Unmarshal(raw, &attached) != nil {
-		dispose()
+		dispose(target.TargetID)
 		return "", nil, fmt.Errorf("the tab did not attach: %v", err)
 	}
 	session = attached.SessionID
 	b.track(session)
 	close = func() {
 		b.forget(session)
-		dispose()
+		dispose(target.TargetID)
 	}
 
-	for _, step := range []struct {
-		method string
-		params any
-	}{
+	steps := []cdpCall{
 		{"Runtime.enable", map[string]any{}},
 		{"Log.enable", map[string]any{}},
 		{"Network.enable", map[string]any{}},
@@ -804,12 +1214,26 @@ func (b *browser) open(ctx context.Context, url, screen string) (session string,
 		// its timers slowed and its animation frames stopped.
 		{"Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}},
 		{"Emulation.setDeviceMetricsOverride", json.RawMessage(screen)},
-		{"Page.navigate", map[string]any{"url": url}},
-	} {
-		if _, err := b.call(ctx, session, step.method, step.params); err != nil {
-			close()
-			return "", nil, err
+	}
+	if !disposeContext {
+		if u, err := neturl.Parse(url); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			// Clear origin storage on the attached tab session so it targets
+			// sharedCtx's storage partition rather than the default context.
+			steps = append(steps, cdpCall{
+				"Storage.clearDataForOrigin",
+				map[string]any{"origin": u.Scheme + "://" + u.Host, "storageTypes": "all"},
+			})
 		}
+	}
+	// Wait for the session hooks and metrics before navigating so Page.navigate
+	// cannot commit the document before doneWatch and Page events are armed.
+	if err := b.callBatch(ctx, session, steps); err != nil {
+		close()
+		return "", nil, err
+	}
+	if _, err := b.call(ctx, session, "Page.navigate", map[string]any{"url": url}); err != nil {
+		close()
+		return "", nil, err
 	}
 	return session, close, nil
 }
@@ -821,6 +1245,7 @@ func TestMain(m *testing.M) {
 	sweepProfiles(profileRoot())
 	code := m.Run()
 	closeBrowsers()
+	closeStaticAssets()
 	os.Exit(code)
 }
 
@@ -828,6 +1253,7 @@ func TestMain(m *testing.M) {
 // answer: the error is what a person would have met on the screen. One that
 // throws and never answers fails at once, not a minute later.
 func TestAPageThatThrowsIsAFailure(t *testing.T) {
+	parallel(t)
 	chrome := chromeBinary()
 	if chrome == "" {
 		t.Skip("no Chrome on this machine")
@@ -863,6 +1289,7 @@ setTimeout(() => { throw new Error("the card lost its rows"); }, 150);`,
 // JavaScript exception. Its timeout keeps the browser's explanation, as does
 // a timeout already waiting on a promise that never settles.
 func TestATimedOutPageKeepsItsDiagnostics(t *testing.T) {
+	parallel(t)
 	chrome := chromeBinary()
 	if chrome == "" {
 		t.Skip("no Chrome on this machine")
@@ -1051,5 +1478,235 @@ setTimeout(() => { location.href = "/elsewhere"; }, 100);</script>`)
 	_, err = b.run(ctx, server.URL+"/page", phoneScreen)
 	if err == nil || !strings.Contains(err.Error(), "navigated to "+server.URL+"/elsewhere") {
 		t.Fatalf("a page that navigated away failed as %v, not with where it went", err)
+	}
+}
+
+// Reusing a browser context across fixtures must not leak origin storage when
+// the OS reassigns an ephemeral port to a later httptest server.
+func TestSharedContextClearsOriginStorage(t *testing.T) {
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Skip("no Chrome on this machine")
+	}
+	parallel(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/write", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<script>
+localStorage.setItem("aacp-isolation-probe", "from-first");
+document.cookie = "aacp_probe=from-first; path=/";
+window.done = {
+    written: localStorage.getItem("aacp-isolation-probe"),
+    cookie: document.cookie,
+};
+</script>`)
+	})
+	mux.HandleFunc("/read", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<script>
+window.done = {
+    seen: localStorage.getItem("aacp-isolation-probe"),
+    cookie: document.cookie,
+};
+</script>`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	b, err := sharedBrowser(chrome, phonePointer)
+	if err != nil {
+		t.Fatalf("Chrome did not start: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	raw, err := b.runShared(ctx, server.URL+"/write", phoneScreen)
+	if err != nil {
+		t.Fatalf("write page failed: %v", err)
+	}
+	var first struct {
+		Written string `json:"written"`
+		Cookie  string `json:"cookie"`
+	}
+	if err := json.Unmarshal(raw, &first); err != nil {
+		t.Fatalf("parse write result: %v (%s)", err, raw)
+	}
+	if first.Written != "from-first" || !strings.Contains(first.Cookie, "aacp_probe=from-first") {
+		t.Fatalf("first page did not persist origin storage: %+v", first)
+	}
+	raw, err = b.runShared(ctx, server.URL+"/read", phoneScreen)
+	if err != nil {
+		t.Fatalf("read page failed: %v", err)
+	}
+	var second struct {
+		Seen   *string `json:"seen"`
+		Cookie string  `json:"cookie"`
+	}
+	if err := json.Unmarshal(raw, &second); err != nil {
+		t.Fatalf("parse read result: %v (%s)", err, raw)
+	}
+	if second.Seen != nil || second.Cookie != "" {
+		var seen string
+		if second.Seen != nil {
+			seen = *second.Seen
+		}
+		t.Fatalf("shared context leaked origin storage across fixtures: localStorage=%q cookie=%q", seen, second.Cookie)
+	}
+}
+
+// Preact schedules useEffect through requestAnimationFrame -> setTimeout(fn, 0).
+// A single clean frame()+tick() iteration in quiet() must still observe both
+// the initial effect and a follow-up effect queued by its state update.
+func TestQuietWaitsForPreactEffect(t *testing.T) {
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Skip("no Chrome on this machine")
+	}
+	parallel(t)
+	staticBase, err := staticAssets()
+	if err != nil {
+		t.Fatalf("static asset server: %v", err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html>
+<meta charset="utf-8">
+<div id="root"></div>
+<script type="importmap">{"imports":{"preact":"%s/vendor/preact.mjs","preact/hooks":"%s/vendor/preact-hooks.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import { quiet } from "%s/check/fixtures/quiet.js";
+
+let effectRan = false;
+function Probe() {
+    const [phase, setPhase] = useState("initial");
+    const [ready, setReady] = useState("waiting");
+    useEffect(() => {
+        effectRan = true;
+        setPhase("from-effect");
+    }, []);
+    useEffect(() => {
+        if (phase === "from-effect") setReady("chained");
+    }, [phase]);
+    return h("span", null, ready);
+}
+
+const root = document.getElementById("root");
+render(h(Probe), root);
+await quiet();
+window.done = { effectRan, text: root.textContent };
+</script>`, staticBase, staticBase, staticBase)
+	}))
+	defer server.Close()
+	b, err := sharedBrowser(chrome, phonePointer)
+	if err != nil {
+		t.Fatalf("Chrome did not start: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	raw, err := b.runShared(ctx, server.URL+"/probe", phoneScreen)
+	if err != nil {
+		t.Fatalf("probe page failed: %v", err)
+	}
+	var got struct {
+		EffectRan bool   `json:"effectRan"`
+		Text      string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("parse probe result: %v (%s)", err, raw)
+	}
+	if !got.EffectRan || got.Text != "chained" {
+		t.Fatalf("quiet() returned before Preact post-render effects settled: %+v", got)
+	}
+}
+
+// Reusing a warm tab and origin across fixtures must clear localStorage,
+// sessionStorage, cookies, and navigation history before each fixture runs.
+func TestWarmTabClearsStorageAndHistory(t *testing.T) {
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Skip("no Chrome on this machine")
+	}
+	parallel(t)
+	b, err := sharedBrowser(chrome, phonePointer)
+	if err != nil {
+		t.Fatalf("Chrome did not start: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	firstHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<script>
+localStorage.setItem("aacp-warm-probe", "stale");
+sessionStorage.setItem("aacp-warm-session", "stale");
+document.cookie = "aacp_warm=stale; path=/";
+history.pushState({ n: 1 }, "", "/fixture.html?step=1");
+history.pushState({ n: 2 }, "", "/fixture.html?step=2");
+window.done = {
+    origin: location.origin,
+    written: localStorage.getItem("aacp-warm-probe"),
+    session: sessionStorage.getItem("aacp-warm-session"),
+    cookie: document.cookie,
+    historyLen: history.length,
+};
+</script>`)
+	})
+	raw, err := b.runSharedHandler(ctx, phoneScreen, firstHandler)
+	if err != nil {
+		t.Fatalf("first warm tab run failed: %v", err)
+	}
+	var first struct {
+		Origin     string `json:"origin"`
+		Written    string `json:"written"`
+		Session    string `json:"session"`
+		Cookie     string `json:"cookie"`
+		HistoryLen int    `json:"historyLen"`
+	}
+	if err := json.Unmarshal(raw, &first); err != nil {
+		t.Fatalf("parse first warm tab result: %v (%s)", err, raw)
+	}
+	if first.Written != "stale" || first.Session != "stale" || !strings.Contains(first.Cookie, "aacp_warm=stale") || first.HistoryLen < 3 {
+		t.Fatalf("first warm tab run did not persist probe state: %+v", first)
+	}
+
+	secondHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<script>
+window.done = {
+    origin: location.origin,
+    local: localStorage.getItem("aacp-warm-probe"),
+    session: sessionStorage.getItem("aacp-warm-session"),
+    cookie: document.cookie,
+    historyLen: history.length,
+};
+</script>`)
+	})
+	raw, err = b.runSharedHandler(ctx, phoneScreen, secondHandler)
+	if err != nil {
+		t.Fatalf("second warm tab run failed: %v", err)
+	}
+	var second struct {
+		Origin     string  `json:"origin"`
+		Local      *string `json:"local"`
+		Session    *string `json:"session"`
+		Cookie     string  `json:"cookie"`
+		HistoryLen int     `json:"historyLen"`
+	}
+	if err := json.Unmarshal(raw, &second); err != nil {
+		t.Fatalf("parse second warm tab result: %v (%s)", err, raw)
+	}
+	if first.Origin != second.Origin {
+		t.Fatalf("warm tab was not reused across sequential runs: first=%q second=%q", first.Origin, second.Origin)
+	}
+	if second.Local != nil || second.Session != nil || second.Cookie != "" || second.HistoryLen != 1 {
+		var local, session string
+		if second.Local != nil {
+			local = *second.Local
+		}
+		if second.Session != nil {
+			session = *second.Session
+		}
+		t.Fatalf("warm tab leaked state across fixtures: localStorage=%q sessionStorage=%q cookie=%q historyLen=%d",
+			local, session, second.Cookie, second.HistoryLen)
 	}
 }

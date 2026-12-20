@@ -91,7 +91,7 @@ const waits = { opening: () => [], of: () => null };
 const alerts = { kind: "ready", list: [], reload: () => {} };
 const until = async (ok) => {
     const end = performance.now() + 3000;
-    while (!ok() && performance.now() < end) await new Promise(requestAnimationFrame);
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
     if (!ok()) throw new Error("The conversation did not open");
 };
 

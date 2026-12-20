@@ -12,6 +12,10 @@ import { html } from "/src/html.js";
 import { Row } from "/src/screens/chat/rows.js";
 import { fromInline, INLINE_TIP_MS } from "/src/screens/chat/copy.js";
 
+const scale = 10;
+const rawSetTimeout = window.setTimeout.bind(window);
+window.setTimeout = (fn, ms, ...args) => rawSetTimeout(fn, Number(ms) / scale, ...args);
+
 const copied = [];
 let refuse = false;
 Object.defineProperty(navigator, "clipboard", { configurable: true, value: {

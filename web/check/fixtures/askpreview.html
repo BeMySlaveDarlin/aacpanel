@@ -101,7 +101,7 @@ async function show(n) {
 }
 
 window.done = (async () => {
-    for (let i = 0; i < 80 && !document.querySelector(".askinfo"); i += 1) await sleep(50);
+    for (let i = 0; i < 1000 && !document.querySelector(".askinfo"); i += 1) await sleep(4);
     await quiet();
 
     const wide = await show(0);

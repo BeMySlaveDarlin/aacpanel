@@ -17,7 +17,11 @@ function Grab() {
 }
 render(h(ToastHost, null, h(Grab)), document.getElementById("root"));
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let scaled = false;
+const scale = 10;
+const rawSetTimeout = window.setTimeout.bind(window);
+window.setTimeout = (fn, ms, ...args) => rawSetTimeout(fn, scaled ? Number(ms) / scale : ms, ...args);
+const sleep = (ms) => new Promise((r) => window.setTimeout(r, ms));
 window.done = (async () => {
     await sleep(50);
     const out = {};
@@ -39,6 +43,7 @@ window.done = (async () => {
     out.onAfter = Boolean(document.querySelector(".toast.on"));
 
     // Left alone, the note with a way back outlasts a plain one and still goes.
+    scaled = true;
     show("Project \"aacpanel\" deleted", undefined, false, { label: "Undo", run: () => {} });
     await sleep(LIFETIME + 500);
     out.onPastPlain = Boolean(document.querySelector(".toast.on"));

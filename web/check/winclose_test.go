@@ -62,6 +62,7 @@ type winCloseShot struct {
 // chevron, profile pages keep the back chevron on the left, and an in-sheet
 // step never stacks a second cross beside the sheet's own.
 func TestLayerHeadersCloseOnTheRightExceptProfiles(t *testing.T) {
+	parallel(t)
 	for _, screen := range []struct {
 		name string
 		run  func(*testing.T, string, any)

@@ -37,7 +37,7 @@ window.fetch = counted(async (url, init) => {
         if (body.kind === "session.send" || body.kind === "session.file") {
             sends.push({ kind: body.kind, target: body.target, text: (body.params || {}).text });
         }
-        await new Promise((r) => setTimeout(r, 200));
+        await new Promise((r) => setTimeout(r, 40));
         return json({ logged: true });
     }
     return new Response("", { status: 404 });
@@ -63,12 +63,16 @@ function Page({ name, first }) {
 
 const root = document.getElementById("root");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok, ms = 3000) => {
+    const end = performance.now() + ms;
+    while (!ok() && performance.now() < end) await sleep(5);
+};
 
 async function mount(name, first) {
     render(null, root);
     sends = [];
     render(h(ToastHost, null, h(GateHost, null, h(Page, { name, first }))), root);
-    for (let i = 0; i < 60 && !document.querySelector(".composer textarea"); i += 1) await sleep(50);
+    await until(() => document.querySelector(".composer textarea"));
     await quiet();
 }
 
@@ -121,10 +125,12 @@ async function once(name, times) {
     await mount(name, BUSY);
     const text = `run the checks again for ${name}`;
     write(text);
-    await sleep(60);
+    await quiet();
     const stop = watch(text);
     if (!tap(times)) return { sends: 0, bubbles: 0, most: 0, state: "no send button" };
-    await sleep(700);
+    await until(() => sends.length >= 1 && say(text) === "queued");
+    await quiet();
+    await sleep(50);
     return { sends: sends.length, bubbles: mine(text), most: stop(), state: say(text), texts: sends.map((s) => s.text) };
 }
 
@@ -137,14 +143,17 @@ async function waits(name, lines, times) {
     const stop = watch(texts[0]);
     for (const text of texts) {
         write(text);
-        await sleep(60);
+        await quiet();
         if (!tap(times)) return { sends: 0, held: 0, bubbles: 0, most: 0, state: "no send button" };
-        await sleep(120);
+        await until(() => mine(text) > 0 && say(text) !== "");
+        await quiet();
     }
     const held = texts.reduce((n, text) => n + mine(text), 0);
     const holdState = say(texts[0]);
     putLive({ ...BUSY });
-    await sleep(900);
+    await until(() => sends.length >= texts.length && say(texts[0]) === "queued");
+    await quiet();
+    await sleep(50);
     return {
         sends: sends.length,
         held,
@@ -164,7 +173,7 @@ function churn(live, ms) {
     const tick = () => {
         if (!on) return;
         putLive({ ...live });
-        setTimeout(tick, 40);
+        setTimeout(tick, 10);
     };
     tick();
     return sleep(ms).then(() => { on = false; });
@@ -175,10 +184,10 @@ async function busyChurn(name) {
     await mount(name, BUSY);
     const text = `run the checks again for ${name}`;
     write(text);
-    await sleep(60);
+    await quiet();
     const stop = watch(text);
     tap(1);
-    await churn(BUSY, 800);
+    await churn(BUSY, 180);
     return { sends: sends.length, bubbles: mine(text), most: stop(), state: say(text), texts: sends.map((s) => s.text) };
 }
 
@@ -189,13 +198,14 @@ async function heldChurn(name) {
     await mount(name, WAIT);
     const text = `first line for ${name}`;
     write(text);
-    await sleep(60);
+    await quiet();
     const stop = watch(text);
     tap(1);
-    await sleep(150);
+    await until(() => mine(text) > 0 && say(text) !== "");
+    await quiet();
     const held = mine(text);
     const holdState = say(text);
-    await churn(BUSY, 1000);
+    await churn(BUSY, 200);
     return { sends: sends.length, held, holdState, bubbles: mine(text), most: stop(), state: say(text), texts: sends.map((s) => s.text) };
 }
 

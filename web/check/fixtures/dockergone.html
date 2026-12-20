@@ -53,7 +53,7 @@ window.EventSource = class { constructor() { this.readyState = 1; } addEventList
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok, ms = 3000) => {
     const end = performance.now() + ms;
-    while (!ok() && performance.now() < end) await sleep(25);
+    while (!ok() && performance.now() < end) await sleep(4);
     return ok();
 };
 const count = (path) => world.asked.filter((u) => u === path).length;

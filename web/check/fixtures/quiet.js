@@ -7,6 +7,32 @@
 // the document stands still.
 
 let asked = 0;
+const idleWaiters = [];
+
+function noteDone() {
+    asked -= 1;
+    if (asked === 0 && idleWaiters.length > 0) {
+        const wake = idleWaiters.splice(0, idleWaiters.length);
+        for (const fn of wake) fn();
+    }
+}
+
+function waitIdle(end) {
+    if (asked === 0) return Promise.resolve();
+    const left = end - wall();
+    if (left <= 0) return Promise.resolve();
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimer(timer);
+            resolve();
+        };
+        const timer = setTimer(finish, left);
+        idleWaiters.push(finish);
+    });
+}
 
 // counted wraps the fake host of a fixture: a request asked and not yet
 // answered is something the screen still waits on.
@@ -15,7 +41,7 @@ export function counted(fake) {
         asked += 1;
         return Promise.resolve()
             .then(() => fake(...args))
-            .finally(() => { asked -= 1; });
+            .finally(noteDone);
     };
 }
 
@@ -26,7 +52,7 @@ for (const read of ["json", "text", "arrayBuffer", "blob", "formData"]) {
     const plain = Response.prototype[read];
     Response.prototype[read] = function (...args) {
         asked += 1;
-        return plain.apply(this, args).finally(() => { asked -= 1; });
+        return plain.apply(this, args).finally(noteDone);
     };
 }
 
@@ -38,16 +64,17 @@ for (const read of ["json", "text", "arrayBuffer", "blob", "formData"]) {
 // deadline, a poll — is the screen's own time, and a fixture that means to
 // read past it says so with a pause of its own.
 const soonMs = 1000;
-const soon = new Set();
+const soon = new Map();
 const setTimer = window.setTimeout.bind(window);
 const clearTimer = window.clearTimeout.bind(window);
 window.setTimeout = (fn, ms, ...args) => {
-    if (typeof fn !== "function" || Number(ms) > soonMs) return setTimer(fn, ms, ...args);
+    const delay = Number(ms);
+    if (typeof fn !== "function" || delay > soonMs) return setTimer(fn, ms, ...args);
     const id = setTimer((...given) => {
         soon.delete(id);
         fn(...given);
     }, ms, ...args);
-    soon.add(id);
+    soon.set(id, { fn, args, due: wall() + (Number.isFinite(delay) ? Math.max(0, delay) : 0) });
     return id;
 };
 window.clearTimeout = (id) => {
@@ -56,6 +83,7 @@ window.clearTimeout = (id) => {
 };
 
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+const tick = () => new Promise((resolve) => setTimer(resolve, 0));
 
 // The deadline is the wall clock's, taken before a fixture may drive the
 // page's own clock: a fixture that hands out frames faster than the screen
@@ -79,22 +107,65 @@ function arrive() {
 }
 
 // quiet resolves with true once the fake host has answered everything, no
-// timer of the page is due soon, nothing moves, and two frames in a row change
-// nothing in the document: a render an answer sets off lands within a frame,
-// an effect after it within the next. It gives up after ms with false, and
-// the fixture reads what is there — a screen that never settles is a finding,
-// not a hang.
+// timer of the page is due soon, nothing moves, and one clean frame() + tick()
+// iteration changes nothing in the document: frame() lets pending renders and
+// Preact's rAF step run, and tick() runs the setTimeout(j, 0) effect it queued.
+// Pending short timers are fired in due order once the DOM and requests are
+// idle, up to maxFlush times per quiet(), so debounces do not stall tests in
+// wall time while self-rescheduling loops fall back to real time. It gives up
+// after ms with false, and the fixture reads what is there — a screen that
+// never settles is a finding, not a hang.
 export async function quiet(ms = 3000) {
     let changed = true;
     const seen = new MutationObserver(() => { changed = true; });
     seen.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
     const end = wall() + ms;
+    const maxFlush = 24;
+    let still = 0;
+    let flushed = 0;
     try {
+        await Promise.resolve();
+        await Promise.resolve();
         while (wall() < end) {
+            if (asked > 0) {
+                await waitIdle(end);
+                await tick();
+            }
+            await Promise.resolve();
+            await Promise.resolve();
             changed = arrive();
             await frame();
-            await frame();
-            if (!changed && asked === 0 && soon.size === 0) return true;
+            await tick();
+            await Promise.resolve();
+            await Promise.resolve();
+            if (changed || asked > 0 || arrive()) {
+                still = 0;
+                continue;
+            }
+            if (soon.size > 0) {
+                if (flushed < maxFlush) {
+                    let nextId = null;
+                    let nextEntry = null;
+                    for (const [id, entry] of soon) {
+                        if (!nextEntry || entry.due < nextEntry.due) {
+                            nextId = id;
+                            nextEntry = entry;
+                        }
+                    }
+                    clearTimer(nextId);
+                    soon.delete(nextId);
+                    flushed += 1;
+                    still = 0;
+                    nextEntry.fn(...nextEntry.args);
+                    await Promise.resolve();
+                    await Promise.resolve();
+                    continue;
+                }
+                still = 0;
+                continue;
+            }
+            still += 1;
+            if (still >= 1) return true;
         }
         return false;
     } finally {

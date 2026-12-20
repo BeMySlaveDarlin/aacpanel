@@ -42,8 +42,9 @@ func TestBriefAtADeskCanSendItsAnswers(t *testing.T) {
 // line about a session that is in fact running.
 func TestEveryConversationGetsTheSnapshot(t *testing.T) {
 	calls := regexp.MustCompile(`(?s)<\$\{Chat\}(.*?)/>`)
-	for _, path := range sortedKeys(srcFiles(t)) {
-		src := srcFiles(t)[path]
+	files := srcFiles(t)
+	for _, path := range sortedKeys(files) {
+		src := files[path]
 		for _, call := range calls.FindAllStringSubmatch(src, -1) {
 			if !strings.Contains(call[1], "snapshot=") {
 				t.Errorf("%s opens a conversation without the snapshot — a brief opened in it cannot find the session to answer", path)
@@ -60,8 +61,9 @@ func TestEveryConversationGetsTheSnapshot(t *testing.T) {
 // a channel nothing on the other end reads.
 func TestNoConversationIsHandedABriefChannel(t *testing.T) {
 	calls := regexp.MustCompile(`(?s)<\$\{Chat\}(.*?)/>`)
-	for _, path := range sortedKeys(srcFiles(t)) {
-		src := srcFiles(t)[path]
+	files := srcFiles(t)
+	for _, path := range sortedKeys(files) {
+		src := files[path]
 		for _, call := range calls.FindAllStringSubmatch(src, -1) {
 			if strings.Contains(call[1], "onBrief=") {
 				t.Errorf("%s hands the conversation an onBrief prop — a brief opens as a layer over the run and Chat reads no such prop", path)
