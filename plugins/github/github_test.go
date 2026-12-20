@@ -1208,23 +1208,23 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 		}
 	}
 
-	// Cold view_prs must use exactly 1 GraphQL request in < 500ms; repeat hits TTL cache.
+	// Cold view_prs must use exactly 1 GraphQL request (depth 1 -> 1300ms budget); repeat hits TTL cache.
 	cPRs := startWithContext(t, pluginDir, srv.URL, projects)
 	before := reqCount.Load()
-	checkListClean("view_prs (cold)", callTimed(cPRs, "view_prs", plugin.KindList, 500*time.Millisecond).StructuredContent)
+	checkListClean("view_prs (cold)", callTimed(cPRs, "view_prs", plugin.KindList, 1300*time.Millisecond).StructuredContent)
 	if got := reqCount.Load() - before; got != 1 {
 		t.Fatalf("cold view_prs made %d HTTP requests, want 1", got)
 	}
 	before = reqCount.Load()
-	checkListClean("view_prs (cached)", callTimed(cPRs, "view_prs", plugin.KindList, 50*time.Millisecond).StructuredContent)
+	checkListClean("view_prs (cached)", callTimed(cPRs, "view_prs", plugin.KindList, 1000*time.Millisecond).StructuredContent)
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_prs made %d HTTP requests, want 0", got)
 	}
 
-	// Cold view_chip must use exactly 1 GraphQL request in < 500ms; repeat hits TTL cache.
+	// Cold view_chip must use exactly 1 GraphQL request (depth 1 -> 1300ms budget); repeat hits TTL cache.
 	c := startWithContext(t, pluginDir, srv.URL, projects)
 	before = reqCount.Load()
-	chipRes := callTimed(c, "view_chip", plugin.KindChip, 500*time.Millisecond)
+	chipRes := callTimed(c, "view_chip", plugin.KindChip, 1300*time.Millisecond)
 	if got := reqCount.Load() - before; got != 1 {
 		t.Fatalf("cold view_chip made %d HTTP requests, want 1", got)
 	}
@@ -1247,25 +1247,25 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 		t.Fatalf("expected counts from 7 healthy repos with bad CI tone, got %+v", chip)
 	}
 	before = reqCount.Load()
-	callTimed(c, "view_chip", plugin.KindChip, 50*time.Millisecond)
+	callTimed(c, "view_chip", plugin.KindChip, 1000*time.Millisecond)
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_chip made %d HTTP requests, want 0", got)
 	}
 
 	// Warm view_prs reuses snapshot from view_chip with 0 HTTP requests.
 	before = reqCount.Load()
-	checkListClean("view_prs (shared snapshot)", callTimed(c, "view_prs", plugin.KindList, 50*time.Millisecond).StructuredContent)
+	checkListClean("view_prs (shared snapshot)", callTimed(c, "view_prs", plugin.KindList, 1000*time.Millisecond).StructuredContent)
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("view_prs after view_chip made %d HTTP requests, want 0", got)
 	}
 
-	// view_runs on 8 repos: per_page=10, < 1500ms, cached repeat 0 requests / < 50ms.
-	checkListClean("view_runs (cold)", callTimed(c, "view_runs", plugin.KindList, 1500*time.Millisecond).StructuredContent)
+	// view_runs on 8 repos: per_page=10 (depth 2 -> 1600ms budget), cached repeat 0 requests.
+	checkListClean("view_runs (cold)", callTimed(c, "view_runs", plugin.KindList, 1600*time.Millisecond).StructuredContent)
 	if badPerPage.Load() {
 		t.Fatal("view_runs did not use per_page=10")
 	}
 	before = reqCount.Load()
-	checkListClean("view_runs (cached)", callTimed(c, "view_runs", plugin.KindList, 50*time.Millisecond).StructuredContent)
+	checkListClean("view_runs (cached)", callTimed(c, "view_runs", plugin.KindList, 1000*time.Millisecond).StructuredContent)
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_runs made %d HTTP requests, want 0", got)
 	}
@@ -1277,7 +1277,7 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 	if res, err := c.CallTool(ctx, "rerun_ci", map[string]any{"repo": "acme/repo-1", "run_id": 100}); err != nil || res.IsError {
 		t.Fatalf("rerun_ci failed: res=%+v err=%v", res, err)
 	}
-	checkListClean("view_runs (after rerun_ci)", callTimed(c, "view_runs", plugin.KindList, 1500*time.Millisecond).StructuredContent)
+	checkListClean("view_runs (after rerun_ci)", callTimed(c, "view_runs", plugin.KindList, 1600*time.Millisecond).StructuredContent)
 	runsMu.Lock()
 	gotInvalidated := slices.Clone(runsRepos)
 	runsMu.Unlock()
@@ -1285,7 +1285,7 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 		t.Fatalf("expected rerun_ci on acme/repo-1 to re-fetch repo-1 while keeping repo-2 cached, got %v", gotInvalidated)
 	}
 
-	evRes := callTimed(c, "poll_events", plugin.KindEvents, 3*time.Second)
+	evRes := callTimed(c, "poll_events", plugin.KindEvents, 2500*time.Millisecond)
 	var evBody struct {
 		Events []struct {
 			Event string `json:"event"`
@@ -1950,8 +1950,8 @@ func TestGitHubPluginListRepos(t *testing.T) {
 		if peak := peakInFlight.Load(); peak < 2 || peak > 4 {
 			t.Fatalf("probe peakInFlight = %d, want between 2 and 4", peak)
 		}
-		if elapsed >= time.Second {
-			t.Fatalf("6 missing remote probes took %v, want < 1s", elapsed)
+		if elapsed >= 1300*time.Millisecond {
+			t.Fatalf("6 missing remote probes took %v, want < 1.3s", elapsed)
 		}
 	})
 

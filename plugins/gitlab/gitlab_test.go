@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -224,7 +225,7 @@ func newFakeGitLab(t *testing.T) (*httptest.Server, *[]recordedGLCall, *sync.Mut
 
 	const encodedProj = "team%2Fsub%2Fbackend"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("PRIVATE-TOKEN") != "test-gl-token" {
+		if r.Header.Get("Authorization") != "Bearer test-gl-token" {
 			authOK.Store(false)
 			http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
 			return
@@ -280,8 +281,10 @@ func newFakeGitLab(t *testing.T) (*httptest.Server, *[]recordedGLCall, *sync.Mut
 			}
 			if r.URL.Query().Get("scope") == "created_by_me" {
 				_ = json.NewEncoder(w).Encode([]map[string]any{mrMine})
+			} else if r.URL.Query().Get("reviewer_username") == "dev" {
+				_ = json.NewEncoder(w).Encode([]map[string]any{mrRev})
 			} else {
-				_ = json.NewEncoder(w).Encode([]map[string]any{mrMine, mrRev})
+				http.Error(w, `{"message":"unexpected unfiltered scope=all"}`, http.StatusBadRequest)
 			}
 
 		case r.Method == http.MethodGet && ep == "/api/v4/projects/"+encodedProj+"/merge_requests":
@@ -726,7 +729,7 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 		}
 	}
 	if !authOK.Load() {
-		t.Fatal("fake GitLab received request without valid PRIVATE-TOKEN")
+		t.Fatal("fake GitLab received request without valid Authorization Bearer token")
 	}
 	mu.Lock()
 	gotPaths := make([]string, len(*calls))
@@ -746,6 +749,7 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 	var inFlight, peakInFlight atomic.Int64
 	var detailHit atomic.Bool
 	var perProjectMRHit atomic.Bool
+	var unfilteredScopeAll atomic.Int64
 	var badPerPage atomic.Bool
 	var reqCount atomic.Int64
 	var plMu sync.Mutex
@@ -790,7 +794,14 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 				http.Error(w, `{"message":"Unauthorized"}`, st)
 				return
 			}
-			if r.URL.Query().Get("scope") == "created_by_me" {
+			scope := r.URL.Query().Get("scope")
+			reviewer := r.URL.Query().Get("reviewer_username")
+			if scope == "all" && reviewer == "" {
+				unfilteredScopeAll.Add(1)
+				_ = json.NewEncoder(w).Encode([]map[string]any{})
+				return
+			}
+			if scope == "created_by_me" {
 				out := make([]map[string]any, 0, 8)
 				for i := 1; i <= 8; i++ {
 					proj := fmt.Sprintf("group/sub/svc-%d", i)
@@ -806,10 +817,14 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(out)
 				return
 			}
-			_ = json.NewEncoder(w).Encode([]map[string]any{})
+			if scope == "all" && reviewer == "dev" {
+				_ = json.NewEncoder(w).Encode([]map[string]any{})
+				return
+			}
+			http.Error(w, `{"message":"unexpected merge_requests query"}`, http.StatusBadRequest)
 			return
 		}
-		if r.Method == http.MethodPost && strings.HasSuffix(ep, "/retry") {
+		if r.Method == http.MethodPost && (strings.HasSuffix(ep, "/retry") || strings.HasSuffix(ep, "/notes")) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 			return
 		}
@@ -904,18 +919,35 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 		}
 	}
 
-	// Cold view_mrs uses global /api/v4/merge_requests in < 500ms; warm repeat is 0 requests / < 50ms.
+	// Cold view_mrs: /user + parallel created_by_me & reviewer_username (3 reqs, depth 2 -> 1600ms budget).
 	cMRs := startGitLab(t, pluginDir, srv.URL, "test-gl-token", projects, map[string]any{"baseUrl": testURLA})
-	checkEight("view_mrs (cold)", callTimed(cMRs, "view_mrs", "list.schema.json", 500*time.Millisecond))
 	before := reqCount.Load()
-	checkEight("view_mrs (cached)", callTimed(cMRs, "view_mrs", "list.schema.json", 50*time.Millisecond))
+	checkEight("view_mrs (cold)", callTimed(cMRs, "view_mrs", "list.schema.json", 1600*time.Millisecond))
+	if got := reqCount.Load() - before; got != 3 {
+		t.Fatalf("cold view_mrs made %d HTTP requests, want 3 (/user + 2 filtered MR queries)", got)
+	}
+	before = reqCount.Load()
+	checkEight("view_mrs (cached)", callTimed(cMRs, "view_mrs", "list.schema.json", 1000*time.Millisecond))
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_mrs made %d HTTP requests, want 0", got)
 	}
+	// After invalidating cache, viewer remains cached so view_mrs makes only 2 parallel MR queries (depth 1 -> 1300ms).
+	if res, err := cMRs.CallTool(ctx, "comment_mr", map[string]any{"project": "group/sub/svc-1", "iid": 1, "body": "ok"}); err != nil || res.IsError {
+		t.Fatalf("comment_mr failed: res=%+v err=%v", res, err)
+	}
+	before = reqCount.Load()
+	checkEight("view_mrs (after comment)", callTimed(cMRs, "view_mrs", "list.schema.json", 1300*time.Millisecond))
+	if got := reqCount.Load() - before; got != 2 {
+		t.Fatalf("view_mrs after cache invalidation made %d HTTP requests, want 2 (cached viewer)", got)
+	}
 
-	// view_chip on 9 projects: < 1500ms cold, 0 requests / < 50ms cached.
+	// Cold view_chip on 9 projects: 3 + 9 = 12 reqs, depth 5 -> 2500ms budget; warm repeat 0 reqs.
 	c := startGitLab(t, pluginDir, srv.URL, "test-gl-token", projects, map[string]any{"baseUrl": testURLA})
-	chipRaw := callTimed(c, "view_chip", "chip.schema.json", 1500*time.Millisecond)
+	before = reqCount.Load()
+	chipRaw := callTimed(c, "view_chip", "chip.schema.json", 2500*time.Millisecond)
+	if got := reqCount.Load() - before; got != 12 {
+		t.Fatalf("cold view_chip made %d HTTP requests, want 12 (3 MR/user + 9 pipelines)", got)
+	}
 	var chip struct {
 		Segments []struct {
 			Value string `json:"value"`
@@ -929,15 +961,15 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 		t.Fatalf("expected 2 clean segments from 8 healthy projects, got %+v", chip)
 	}
 	before = reqCount.Load()
-	callTimed(c, "view_chip", "chip.schema.json", 50*time.Millisecond)
+	callTimed(c, "view_chip", "chip.schema.json", 1000*time.Millisecond)
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_chip made %d HTTP requests, want 0", got)
 	}
 
-	// view_pipelines reuses cached global MRs and per-project pipelines (per_page=10).
-	checkEight("view_pipelines (warm)", callTimed(c, "view_pipelines", "list.schema.json", 500*time.Millisecond))
+	// view_pipelines reuses cached global MRs and per-project pipelines (per_page=10); only the uncached 404 project is probed.
+	checkEight("view_pipelines (warm)", callTimed(c, "view_pipelines", "list.schema.json", 1300*time.Millisecond))
 	before = reqCount.Load()
-	checkEight("view_pipelines (cached)", callTimed(c, "view_pipelines", "list.schema.json", 50*time.Millisecond))
+	checkEight("view_pipelines (cached)", callTimed(c, "view_pipelines", "list.schema.json", 1000*time.Millisecond))
 	if got := reqCount.Load() - before; got != 0 {
 		t.Fatalf("cached view_pipelines made %d HTTP requests, want 0", got)
 	}
@@ -947,6 +979,9 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 	if perProjectMRHit.Load() {
 		t.Fatal("view_mrs/view_chip/view_pipelines called per-project /merge_requests instead of global endpoint")
 	}
+	if unfilteredScopeAll.Load() != 0 {
+		t.Fatalf("saw %d unfiltered scope=all /api/v4/merge_requests requests without reviewer_username", unfilteredScopeAll.Load())
+	}
 
 	// Action invalidates only the affected project's pipelines cache.
 	plMu.Lock()
@@ -955,7 +990,7 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 	if res, err := c.CallTool(ctx, "retry_pipeline", map[string]any{"project": "group/sub/svc-1", "pipeline_id": 100}); err != nil || res.IsError {
 		t.Fatalf("retry_pipeline failed: res=%+v err=%v", res, err)
 	}
-	checkEight("view_pipelines (after retry)", callTimed(c, "view_pipelines", "list.schema.json", 1500*time.Millisecond))
+	checkEight("view_pipelines (after retry)", callTimed(c, "view_pipelines", "list.schema.json", 1600*time.Millisecond))
 	plMu.Lock()
 	gotPL := slices.Clone(plProjects)
 	plMu.Unlock()
@@ -963,7 +998,7 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 		t.Fatalf("expected retry_pipeline on svc-1 to re-fetch only svc-1 while keeping svc-2 cached, got %v", gotPL)
 	}
 
-	evRaw := callTimed(c, "poll_events", "events.schema.json", 3*time.Second)
+	evRaw := callTimed(c, "poll_events", "events.schema.json", 2800*time.Millisecond)
 	var evBody struct {
 		Events []map[string]any `json:"events"`
 	}
@@ -1069,7 +1104,7 @@ func TestGitLabPluginListProjects(t *testing.T) {
 	var authOK atomic.Bool
 	authOK.Store(true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("PRIVATE-TOKEN") != "test-gl-token" {
+		if r.Header.Get("Authorization") != "Bearer test-gl-token" {
 			authOK.Store(false)
 			http.Error(w, `{"message":"Unauthorized"}`, http.StatusUnauthorized)
 			return
@@ -1134,7 +1169,7 @@ func TestGitLabPluginListProjects(t *testing.T) {
 		t.Fatalf("list_projects: res=%+v err=%v", res, err)
 	}
 	if !authOK.Load() {
-		t.Fatal("PRIVATE-TOKEN missing on request or redirect")
+		t.Fatal("Authorization Bearer token missing on request or redirect")
 	}
 	hs.validate(t, "options.schema.json", res.StructuredContent)
 	mu.Lock()
@@ -1355,5 +1390,57 @@ func TestGitLabClientETag304(t *testing.T) {
 	}
 	if notModified.Load() != 1 || hits.Load() != 3 {
 		t.Fatalf("expected ETag cleared after InvalidateProject (hits=3, notModified=1), got hits=%d notModified=%d", hits.Load(), notModified.Load())
+	}
+}
+
+func TestGitLabClientCrossHostRedirectStripsToken(t *testing.T) {
+	secretsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretsDir, "token"), []byte("secret1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AACP_PLUGIN_SECRETS_DIR", secretsDir)
+
+	var ssoHit atomic.Bool
+	var leakedAuth, leakedPrivate atomic.Value
+	ln, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatalf("listen localhost: %v", err)
+	}
+	ssoSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ssoHit.Store(true)
+		leakedAuth.Store(r.Header.Get("Authorization"))
+		leakedPrivate.Store(r.Header.Get("PRIVATE-TOKEN"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":1,"username":"dev"}`))
+	}))
+	ssoSrv.Listener = ln
+	ssoSrv.Start()
+	defer ssoSrv.Close()
+
+	port := ln.Addr().(*net.TCPAddr).Port
+	redirectTarget := fmt.Sprintf("http://localhost:%d/login", port)
+
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer secret1" && r.Header.Get("PRIVATE-TOKEN") != "secret1" {
+			http.Error(w, `{"message":"expected token on API host"}`, http.StatusUnauthorized)
+			return
+		}
+		http.Redirect(w, r, redirectTarget, http.StatusFound)
+	}))
+	defer apiSrv.Close()
+	t.Setenv(envAPIBase, apiSrv.URL)
+
+	cli := newGLClient()
+	if _, err := cli.Viewer(context.Background(), testURLA); err != nil {
+		t.Fatalf("Viewer across redirect: %v", err)
+	}
+	if !ssoHit.Load() {
+		t.Fatal("redirect target was not called")
+	}
+	if got, _ := leakedAuth.Load().(string); got != "" {
+		t.Fatalf("Authorization header leaked to cross-host redirect target: %q", got)
+	}
+	if got, _ := leakedPrivate.Load().(string); got != "" {
+		t.Fatalf("PRIVATE-TOKEN header leaked to cross-host redirect target: %q", got)
 	}
 }

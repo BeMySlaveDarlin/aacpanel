@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"bytes"
 	"net/http"
 	"testing"
 	"time"
@@ -34,6 +35,10 @@ func TestCacheTTLAndTagInvalidation(t *testing.T) {
 	if _, ok := c.Get("repo2"); ok {
 		t.Fatal("expected repo2 expired after TTL")
 	}
+	c.Set("fresh", "v3", "acme/repo3")
+	if len(c.entries) != 1 {
+		t.Fatalf("expected expired entries pruned on Set, got %d entries", len(c.entries))
+	}
 }
 
 func TestETagStoreRoundTripAndInvalidate(t *testing.T) {
@@ -63,5 +68,54 @@ func TestETagStoreRoundTripAndInvalidate(t *testing.T) {
 	}
 	if _, ok := s.Get("https://api.example.test/r2"); !ok {
 		t.Fatal("expected r2 ETag preserved")
+	}
+	if got := s.TotalBytes(); got != len(`{"ok":2}`) {
+		t.Fatalf("TotalBytes = %d, want %d", got, len(`{"ok":2}`))
+	}
+}
+
+func TestETagStoreEvictsOldestByTotalBytes(t *testing.T) {
+	s := NewETagStoreWithLimit(100)
+	b := bytes.Repeat([]byte("a"), 40)
+
+	s.Put("u1", `"1"`, b, nil, "r1")
+	s.Put("u2", `"2"`, b, nil, "r2")
+	s.Put("u3", `"3"`, b, nil, "r3")
+	if _, ok := s.Get("u1"); ok {
+		t.Fatal("expected oldest entry u1 evicted")
+	}
+	if _, ok := s.Get("u2"); !ok {
+		t.Fatal("expected u2 retained")
+	}
+	if _, ok := s.Get("u3"); !ok {
+		t.Fatal("expected u3 retained")
+	}
+	if got := s.TotalBytes(); got != 80 {
+		t.Fatalf("TotalBytes = %d, want 80", got)
+	}
+
+	// Refresh u2 so u3 becomes the oldest entry before inserting u4.
+	s.Put("u2", `"2b"`, b, nil, "r2")
+	s.Put("u4", `"4"`, b, nil, "r4")
+	if _, ok := s.Get("u3"); ok {
+		t.Fatal("expected oldest entry u3 evicted after u2 refresh")
+	}
+	if _, ok := s.Get("u2"); !ok {
+		t.Fatal("expected refreshed u2 retained")
+	}
+	if _, ok := s.Get("u4"); !ok {
+		t.Fatal("expected u4 retained")
+	}
+	if got := s.TotalBytes(); got != 80 {
+		t.Fatalf("TotalBytes = %d, want 80", got)
+	}
+
+	// Oversized body must not be stored or evict existing entries.
+	s.Put("uBig", `"big"`, bytes.Repeat([]byte("z"), 120), nil, "big")
+	if _, ok := s.Get("uBig"); ok {
+		t.Fatal("expected oversized entry skipped")
+	}
+	if got := s.TotalBytes(); got != 80 {
+		t.Fatalf("TotalBytes = %d, want 80 after oversized Put", got)
 	}
 }

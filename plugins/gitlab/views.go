@@ -66,46 +66,36 @@ func (p *gitlabPlugin) loadGlobalMRs(ctx context.Context, baseURL string) (viewe
 		snap := cached.(*globalMRSnapshot)
 		return snap.viewer, snap.mrs, nil
 	}
+	u, err := p.gl.Viewer(ctx, baseURL)
+	if err != nil {
+		return "", nil, err
+	}
 	var (
-		u       *glUser
 		mine    []glMR
-		allOpen []glMR
-		uErr    error
+		review  []glMR
 		mineErr error
-		allErr  error
+		revErr  error
 		wg      sync.WaitGroup
 	)
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		u, uErr = p.gl.Viewer(ctx, baseURL)
-	}()
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		mine, mineErr = p.gl.ListGlobalMergeRequests(ctx, baseURL, "created_by_me", "", 50)
 	}()
 	go func() {
 		defer wg.Done()
-		allOpen, allErr = p.gl.ListGlobalMergeRequests(ctx, baseURL, "all", "", 100)
+		review, revErr = p.gl.ListGlobalMergeRequests(ctx, baseURL, "all", u.Username, 50)
 	}()
 	wg.Wait()
-	if uErr != nil {
-		return "", nil, uErr
-	}
 	if mineErr != nil {
 		return "", nil, mineErr
 	}
-	if allErr != nil {
-		return "", nil, allErr
+	if revErr != nil {
+		return "", nil, revErr
 	}
-	if len(allOpen) == 100 {
-		if rev, err := p.gl.ListGlobalMergeRequests(ctx, baseURL, "all", u.Username, 50); err == nil {
-			allOpen = rev
-		}
-	}
-	seen := make(map[string]bool, len(mine)+len(allOpen))
-	combined := make([]glMR, 0, len(mine)+len(allOpen))
-	for _, list := range [][]glMR{mine, allOpen} {
+	seen := make(map[string]bool, len(mine)+len(review))
+	combined := make([]glMR, 0, len(mine)+len(review))
+	for _, list := range [][]glMR{mine, review} {
 		for _, mr := range list {
 			proj := mrProjectPath(mr)
 			if proj == "" {
