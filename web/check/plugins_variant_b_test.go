@@ -7,15 +7,15 @@ import (
 )
 
 type variantBRowShot struct {
-	TopDiffPill      float64  `json:"topDiffPill"`
-	TopDiffAge       float64  `json:"topDiffAge"`
-	RefWidth         float64  `json:"refWidth"`
-	RefText          string   `json:"refText"`
-	AgeRightGap      float64  `json:"ageRightGap"`
-	RightRowActions  int      `json:"rightRowActions"`
-	RowActions       []string `json:"rowActions"`
-	TitleClamp       string   `json:"titleClamp"`
-	MetaNoWrap       string   `json:"metaNoWrap"`
+	TopDiffPill     float64  `json:"topDiffPill"`
+	TopDiffAge      float64  `json:"topDiffAge"`
+	RefWidth        float64  `json:"refWidth"`
+	RefText         string   `json:"refText"`
+	AgeRightGap     float64  `json:"ageRightGap"`
+	RightRowActions int      `json:"rightRowActions"`
+	RowActions      []string `json:"rowActions"`
+	TitleClamp      string   `json:"titleClamp"`
+	MetaNoWrap      string   `json:"metaNoWrap"`
 }
 
 type variantBHeadShot struct {
@@ -30,40 +30,40 @@ type variantBHeadShot struct {
 }
 
 type variantBShot struct {
-	Error               string           `json:"error"`
-	MrGroups            []string         `json:"mrGroups"`
-	MrRowApproved       variantBRowShot  `json:"mrRowApproved"`
-	MrRowReview         variantBRowShot  `json:"mrRowReview"`
-	MrHead              variantBHeadShot `json:"mrHead"`
-	MrMoreHasRefresh    bool             `json:"mrMoreHasRefresh"`
-	MrLayout            string           `json:"mrLayout"`
-	MrBannerTexts       []string         `json:"mrBannerTexts"`
-	MrCiActions         []string         `json:"mrCiActions"`
-	MrCiLinks           []string         `json:"mrCiLinks"`
-	MrLifecycleActions  []struct {
+	Error              string           `json:"error"`
+	MrGroups           []string         `json:"mrGroups"`
+	MrRowApproved      variantBRowShot  `json:"mrRowApproved"`
+	MrRowReview        variantBRowShot  `json:"mrRowReview"`
+	MrHead             variantBHeadShot `json:"mrHead"`
+	MrMoreHasRefresh   bool             `json:"mrMoreHasRefresh"`
+	MrLayout           string           `json:"mrLayout"`
+	MrBannerTexts      []string         `json:"mrBannerTexts"`
+	MrCiActions        []string         `json:"mrCiActions"`
+	MrCiLinks          []string         `json:"mrCiLinks"`
+	MrLifecycleActions []struct {
 		Tool string `json:"tool"`
 		Cls  string `json:"cls"`
 	} `json:"mrLifecycleActions"`
-	MrCloseConfirmInside bool            `json:"mrCloseConfirmInside"`
-	MrVerdictActions     []string        `json:"mrVerdictActions"`
-	MrVerdictPos         string          `json:"mrVerdictPos"`
-	MrHasCommentForm     bool            `json:"mrHasCommentForm"`
-	MrCommentButtons     int             `json:"mrCommentButtons"`
-	MrAllVerdictComment  int             `json:"mrAllVerdictComment"`
-	PlRow                variantBRowShot `json:"plRow"`
+	MrCloseConfirmInside bool             `json:"mrCloseConfirmInside"`
+	MrVerdictActions     []string         `json:"mrVerdictActions"`
+	MrVerdictPos         string           `json:"mrVerdictPos"`
+	MrHasCommentForm     bool             `json:"mrHasCommentForm"`
+	MrCommentButtons     int              `json:"mrCommentButtons"`
+	MrAllVerdictComment  int              `json:"mrAllVerdictComment"`
+	PlRow                variantBRowShot  `json:"plRow"`
 	PlHead               variantBHeadShot `json:"plHead"`
-	PlExternalInBody     int             `json:"plExternalInBody"`
-	PlStatusActions      []string        `json:"plStatusActions"`
-	PlLinkViews          []string        `json:"plLinkViews"`
-	PlHasModeTabs        int             `json:"plHasModeTabs"`
-	PlHasSelectedJob     bool            `json:"plHasSelectedJob"`
-	PrListRow            variantBRowShot `json:"prListRow"`
+	PlExternalInBody     int              `json:"plExternalInBody"`
+	PlStatusActions      []string         `json:"plStatusActions"`
+	PlLinkViews          []string         `json:"plLinkViews"`
+	PlHasModeTabs        int              `json:"plHasModeTabs"`
+	PlHasSelectedJob     bool             `json:"plHasSelectedJob"`
+	PrListRow            variantBRowShot  `json:"prListRow"`
 	PrHead               variantBHeadShot `json:"prHead"`
-	PrLayout             string          `json:"prLayout"`
-	PrSubtabs            []string        `json:"prSubtabs"`
-	PrVerdictCount       int             `json:"prVerdictCount"`
-	PrLifecycleActions   []string        `json:"prLifecycleActions"`
-	PrCiActions          []string        `json:"prCiActions"`
+	PrLayout             string           `json:"prLayout"`
+	PrSubtabs            []string         `json:"prSubtabs"`
+	PrVerdictCount       int              `json:"prVerdictCount"`
+	PrLifecycleActions   []string         `json:"prLifecycleActions"`
+	PrCiActions          []string         `json:"prCiActions"`
 }
 
 func checkVariantBRow(t *testing.T, label string, r variantBRowShot, wantRef string, wantActions []string) {

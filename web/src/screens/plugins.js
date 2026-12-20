@@ -16,6 +16,7 @@ import { Icon } from "../ui/icons.js";
 import { pluginIcon } from "../ui/pluginchips.js";
 import { Popover } from "../ui/popover.js";
 import { useWide } from "../ui/wide.js";
+import { PluginDetailHead } from "./plugins/detailhead.js";
 import { PluginListView } from "./plugins/list.js";
 import { PluginCardView } from "./plugins/card.js";
 import { PluginPipelineView } from "./plugins/pipeline.js";
@@ -441,7 +442,6 @@ export function PluginPage({
     }, []);
 
     const closePage = useBackClose(true, onBack);
-    useBackClose(stack.length > 0, popDetail);
 
     const viewState = usePluginView(instanceId, currentView, currentArgs, {
         viewDef: currentViewDef,
@@ -608,18 +608,13 @@ export function PluginPage({
 
     return html`
         ${top ? html`
-            <${BackHead}
-                back
+            <${PluginDetailHead}
+                title=${headTitle}
+                sub=${headSub}
+                fromTitle=${top.fromTitle}
                 onBack=${popDetail}
-                label=${`back to ${top.fromTitle}`}
-                backAttrs=${{ "data-plugin-back": "true" }}
                 tools=${detailHeadTools}
-            >
-                <h2 class="plg-head-title">
-                    <span>${headTitle}</span>
-                </h2>
-                ${headSub && html`<span class="where">${headSub}</span>`}
-            <//>
+            />
         ` : html`
             <${BackHead} onBack=${closePage} label="back to sessions" tools=${rootHeadTools}>
                 <h2 class="plg-head-title">

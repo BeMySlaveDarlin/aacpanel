@@ -131,14 +131,17 @@ func TestDimmedPopupsCloseOnScrimWithoutLosingEdits(t *testing.T) {
 	}
 }
 
-// Only profile screens and in-sheet steps pass back to BackHead; every other
-// layer screen defaults to the right-side close cross.
+// Only profile screens, in-sheet steps and the detail step of a plugin page
+// pass back to BackHead; every other layer screen defaults to the right-side
+// close cross.
 func TestBackHeadBoundaryMatchesProfilesAndSheetSteps(t *testing.T) {
 	files := srcFiles(t)
 	inSheetSteps := map[string]bool{
 		"src/screens/chat/calls.js": true,
 		"src/screens/chat/flow.js":  true,
 		"src/screens/chat/look.js":  true,
+		// A detail opened inside a plugin page goes back to its list.
+		"src/screens/plugins/detailhead.js": true,
 	}
 	tag := regexp.MustCompile(`<\$\{BackHead\}([^>]*)>`)
 	quoted := regexp.MustCompile(`"[^"]*"`)
