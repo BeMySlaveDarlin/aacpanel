@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -53,6 +54,20 @@ type browser struct {
 	// leak localStorage, cookies, or IndexedDB between fixtures.
 	sharedCtxMu sync.Mutex
 	sharedCtx   string
+
+	// warmTabs pools reusable tabs (each paired with a persistent httptest
+	// origin) keyed by screen JSON, avoiding renderer fork/teardown and CSS/font
+	// re-parsing on every fixture.
+	warmMu   sync.Mutex
+	warmTabs map[string][]*warmTab
+}
+
+type warmTab struct {
+	targetID string
+	session  string
+	server   *httptest.Server
+	origin   string
+	handler  atomic.Pointer[http.Handler]
 }
 
 // page keeps a tab's failures and last observed state, and what took its
@@ -167,6 +182,7 @@ func (p *page) note(msg cdpMessage) {
 		p.readyState = "interactive"
 	case "Page.loadEventFired":
 		p.readyState = "complete"
+		p.tell()
 	case "Log.entryAdded":
 		var ev struct {
 			Entry struct{ Level, Text, URL string } `json:"entry"`
@@ -387,6 +403,7 @@ func startBrowser(chrome, pointer string) (*browser, error) {
 	b := &browser{
 		to: to, profile: profile, stderr: &tailBuffer{limit: 8 << 10},
 		waiting: map[int]chan cdpMessage{}, pages: map[string]*page{}, started: make(chan struct{}),
+		warmTabs: map[string][]*warmTab{},
 	}
 	b.cmd = exec.Command(chrome, "--headless=new", "--remote-debugging-pipe", "--user-data-dir="+profile,
 		"--password-store=basic", "--no-first-run", "--no-default-browser-check",
@@ -750,6 +767,16 @@ func (b *browser) sharedContext(ctx context.Context) (string, error) {
 }
 
 func (b *browser) close() {
+	b.warmMu.Lock()
+	pooled := b.warmTabs
+	b.warmTabs = nil
+	b.warmMu.Unlock()
+	for _, tabs := range pooled {
+		for _, tab := range tabs {
+			tab.handler.Store(nil)
+			tab.server.Close()
+		}
+	}
 	b.sharedCtxMu.Lock()
 	ctxID := b.sharedCtx
 	b.sharedCtx = ""
@@ -838,6 +865,192 @@ func (b *browser) runShared(ctx context.Context, url, screen string) (json.RawMe
 	}
 	defer close()
 	return b.wait(ctx, session, url)
+}
+
+func (b *browser) newWarmTab(ctx context.Context, screen string) (*warmTab, error) {
+	ctxID, err := b.sharedContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tab := &warmTab{}
+	tab.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/blank" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, "<!doctype html><meta charset=\"utf-8\">")
+			return
+		}
+		h := tab.handler.Load()
+		if h == nil {
+			http.NotFound(w, r)
+			return
+		}
+		(*h).ServeHTTP(w, r)
+	}))
+	tab.origin = tab.server.URL
+
+	closeTarget := func() {
+		if b.alive() == nil && tab.targetID != "" {
+			done, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_, _ = b.call(done, "", "Target.closeTarget", map[string]any{"targetId": tab.targetID})
+			cancel()
+		}
+	}
+
+	var target struct {
+		TargetID string `json:"targetId"`
+	}
+	// Each pooled warm tab gets its own window so headless Chrome does not
+	// throttle rAF and timers to ~1 Hz when multiple tabs share a context.
+	raw, err := b.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "browserContextId": ctxID, "newWindow": true})
+	if err != nil || json.Unmarshal(raw, &target) != nil {
+		tab.server.Close()
+		return nil, fmt.Errorf("no warm tab: %v", err)
+	}
+	tab.targetID = target.TargetID
+
+	var attached struct {
+		SessionID string `json:"sessionId"`
+	}
+	raw, err = b.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": tab.targetID, "flatten": true})
+	if err != nil || json.Unmarshal(raw, &attached) != nil {
+		closeTarget()
+		tab.server.Close()
+		return nil, fmt.Errorf("the warm tab did not attach: %v", err)
+	}
+	tab.session = attached.SessionID
+
+	steps := []cdpCall{
+		{"Runtime.enable", map[string]any{}},
+		{"Log.enable", map[string]any{}},
+		{"Network.enable", map[string]any{}},
+		{"Page.enable", map[string]any{}},
+		{"Runtime.addBinding", map[string]any{"name": doneBinding}},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": doneWatch}},
+		{"Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}},
+		{"Emulation.setDeviceMetricsOverride", json.RawMessage(screen)},
+	}
+	if err := b.callBatch(ctx, tab.session, steps); err != nil {
+		closeTarget()
+		tab.server.Close()
+		return nil, err
+	}
+	if err := b.parkWarmTab(ctx, tab); err != nil {
+		b.discardWarmTab(tab)
+		return nil, err
+	}
+	return tab, nil
+}
+
+// parkWarmTab navigates the tab to /blank on its own origin so the previous
+// fixture's document, timers, listeners, and animations are torn down while
+// keeping the renderer process and Blink caches alive.
+func (b *browser) parkWarmTab(ctx context.Context, tab *warmTab) error {
+	blankURL := tab.origin + "/blank"
+	b.track(tab.session)
+	if _, err := b.call(ctx, tab.session, "Page.navigate", map[string]any{"url": blankURL}); err != nil {
+		return err
+	}
+	for {
+		b.mu.Lock()
+		p := b.pages[tab.session]
+		if p == nil {
+			b.mu.Unlock()
+			return errors.New("warm tab session vanished")
+		}
+		if p.closed {
+			b.mu.Unlock()
+			return errors.New("warm tab closed while parking")
+		}
+		if p.url == blankURL && p.readyState == "complete" {
+			b.mu.Unlock()
+			return nil
+		}
+		news := p.news
+		b.mu.Unlock()
+		select {
+		case <-news:
+		case <-ctx.Done():
+			return fmt.Errorf("warm tab did not park on /blank: %w", ctx.Err())
+		}
+	}
+}
+
+func (b *browser) discardWarmTab(tab *warmTab) {
+	tab.handler.Store(nil)
+	b.forget(tab.session)
+	if b.alive() == nil && tab.targetID != "" {
+		done, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = b.call(done, "", "Target.closeTarget", map[string]any{"targetId": tab.targetID})
+		cancel()
+	}
+	tab.server.Close()
+}
+
+// runSharedHandler runs a fixture inside a pooled warm tab on a persistent
+// httptest origin, resetting storage and history between runs while preserving
+// the renderer process, Blink MemoryCache, and parsed CSS/fonts.
+func (b *browser) runSharedHandler(ctx context.Context, screen string, h http.Handler) (json.RawMessage, error) {
+	b.warmMu.Lock()
+	var tab *warmTab
+	if tabs := b.warmTabs[screen]; len(tabs) > 0 {
+		last := len(tabs) - 1
+		tab = tabs[last]
+		b.warmTabs[screen] = tabs[:last]
+	}
+	b.warmMu.Unlock()
+
+	if tab == nil {
+		var err error
+		tab, err = b.newWarmTab(ctx, screen)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	resetSteps := []cdpCall{
+		{"Storage.clearDataForOrigin", map[string]any{"origin": tab.origin, "storageTypes": "all"}},
+		{"Runtime.evaluate", map[string]any{"expression": "sessionStorage.clear()"}},
+		{"Page.resetNavigationHistory", map[string]any{}},
+	}
+	if err := b.callBatch(ctx, tab.session, resetSteps); err != nil {
+		b.discardWarmTab(tab)
+		return nil, err
+	}
+
+	tab.handler.Store(&h)
+	b.track(tab.session)
+	fixtureURL := tab.origin + "/fixture.html"
+	// Replace the parked /blank history entry so the fixture starts with
+	// history.length === 1 and cannot navigate back into /blank.
+	quotedURL, _ := json.Marshal(fixtureURL)
+	if _, err := b.call(ctx, tab.session, "Runtime.evaluate", map[string]any{"expression": "location.replace(" + string(quotedURL) + ")"}); err != nil {
+		b.discardWarmTab(tab)
+		return nil, err
+	}
+	out, err := b.wait(ctx, tab.session, fixtureURL)
+	tab.handler.Store(nil)
+	if err != nil {
+		b.discardWarmTab(tab)
+		return nil, err
+	}
+
+	parkCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	parkErr := b.parkWarmTab(parkCtx, tab)
+	cancel()
+	if parkErr != nil {
+		b.discardWarmTab(tab)
+		return out, nil
+	}
+	b.forget(tab.session)
+	b.warmMu.Lock()
+	if b.warmTabs == nil {
+		b.warmMu.Unlock()
+		b.discardWarmTab(tab)
+		return out, nil
+	}
+	b.warmTabs[screen] = append(b.warmTabs[screen], tab)
+	b.warmMu.Unlock()
+	return out, nil
 }
 
 // waitReady blocks until window.done is assigned, an exception is thrown, or
@@ -959,7 +1172,13 @@ func (b *browser) openInContext(ctx context.Context, browserContextID, url, scre
 	var target struct {
 		TargetID string `json:"targetId"`
 	}
-	raw, err := b.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "browserContextId": browserContextID})
+	createParams := map[string]any{"url": "about:blank", "browserContextId": browserContextID}
+	if !disposeContext {
+		// Keep shared-context tabs in separate windows so Chrome does not
+		// throttle concurrent rAF/timers as background tabs.
+		createParams["newWindow"] = true
+	}
+	raw, err := b.call(ctx, "", "Target.createTarget", createParams)
 	if err != nil || json.Unmarshal(raw, &target) != nil {
 		if disposeContext {
 			dispose("")
@@ -1397,5 +1616,97 @@ window.done = { effectRan, text: root.textContent };
 	}
 	if !got.EffectRan || got.Text != "chained" {
 		t.Fatalf("quiet() returned before Preact post-render effects settled: %+v", got)
+	}
+}
+
+// Reusing a warm tab and origin across fixtures must clear localStorage,
+// sessionStorage, cookies, and navigation history before each fixture runs.
+func TestWarmTabClearsStorageAndHistory(t *testing.T) {
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Skip("no Chrome on this machine")
+	}
+	parallel(t)
+	b, err := sharedBrowser(chrome, phonePointer)
+	if err != nil {
+		t.Fatalf("Chrome did not start: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	firstHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<script>
+localStorage.setItem("aacp-warm-probe", "stale");
+sessionStorage.setItem("aacp-warm-session", "stale");
+document.cookie = "aacp_warm=stale; path=/";
+history.pushState({ n: 1 }, "", "/fixture.html?step=1");
+history.pushState({ n: 2 }, "", "/fixture.html?step=2");
+window.done = {
+    origin: location.origin,
+    written: localStorage.getItem("aacp-warm-probe"),
+    session: sessionStorage.getItem("aacp-warm-session"),
+    cookie: document.cookie,
+    historyLen: history.length,
+};
+</script>`)
+	})
+	raw, err := b.runSharedHandler(ctx, phoneScreen, firstHandler)
+	if err != nil {
+		t.Fatalf("first warm tab run failed: %v", err)
+	}
+	var first struct {
+		Origin     string `json:"origin"`
+		Written    string `json:"written"`
+		Session    string `json:"session"`
+		Cookie     string `json:"cookie"`
+		HistoryLen int    `json:"historyLen"`
+	}
+	if err := json.Unmarshal(raw, &first); err != nil {
+		t.Fatalf("parse first warm tab result: %v (%s)", err, raw)
+	}
+	if first.Written != "stale" || first.Session != "stale" || !strings.Contains(first.Cookie, "aacp_warm=stale") || first.HistoryLen < 3 {
+		t.Fatalf("first warm tab run did not persist probe state: %+v", first)
+	}
+
+	secondHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<script>
+window.done = {
+    origin: location.origin,
+    local: localStorage.getItem("aacp-warm-probe"),
+    session: sessionStorage.getItem("aacp-warm-session"),
+    cookie: document.cookie,
+    historyLen: history.length,
+};
+</script>`)
+	})
+	raw, err = b.runSharedHandler(ctx, phoneScreen, secondHandler)
+	if err != nil {
+		t.Fatalf("second warm tab run failed: %v", err)
+	}
+	var second struct {
+		Origin     string  `json:"origin"`
+		Local      *string `json:"local"`
+		Session    *string `json:"session"`
+		Cookie     string  `json:"cookie"`
+		HistoryLen int     `json:"historyLen"`
+	}
+	if err := json.Unmarshal(raw, &second); err != nil {
+		t.Fatalf("parse second warm tab result: %v (%s)", err, raw)
+	}
+	if first.Origin != second.Origin {
+		t.Fatalf("warm tab was not reused across sequential runs: first=%q second=%q", first.Origin, second.Origin)
+	}
+	if second.Local != nil || second.Session != nil || second.Cookie != "" || second.HistoryLen != 1 {
+		var local, session string
+		if second.Local != nil {
+			local = *second.Local
+		}
+		if second.Session != nil {
+			session = *second.Session
+		}
+		t.Fatalf("warm tab leaked state across fixtures: localStorage=%q sessionStorage=%q cookie=%q historyLen=%d",
+			local, session, second.Cookie, second.HistoryLen)
 	}
 }

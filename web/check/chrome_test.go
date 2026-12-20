@@ -495,8 +495,9 @@ func servePage(chrome, fixture string, page []byte, screen, pointer string, serv
 	if err != nil {
 		return nil, err
 	}
-	// A server of its own gives each fixture its own origin, and runShared
-	// clears that origin's storage before navigating even if the OS reuses a port.
+	// Shared fixtures run inside a pooled warm tab whose origin storage and
+	// history are cleared before navigating; isolated fixtures get a server
+	// and browser context of their own.
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		serveCachedAsset(w, r, false)
@@ -512,11 +513,8 @@ func servePage(chrome, fixture string, page []byte, screen, pointer string, serv
 	}
 	mux.HandleFunc("/fixture.html", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 		_, _ = w.Write(prepared)
 	})
-	server := httptest.NewServer(mux)
-	defer server.Close()
 
 	started := time.Now()
 	b, err := sharedBrowser(chrome, pointer)
@@ -527,8 +525,10 @@ func servePage(chrome, fixture string, page []byte, screen, pointer string, serv
 	defer cancel()
 	var out json.RawMessage
 	if serve == nil && !isolatedFixture(fixture) {
-		out, err = b.runShared(ctx, server.URL+"/fixture.html", screen)
+		out, err = b.runSharedHandler(ctx, screen, mux)
 	} else {
+		server := httptest.NewServer(mux)
+		defer server.Close()
 		out, err = b.run(ctx, server.URL+"/fixture.html", screen)
 	}
 	if err != nil {
