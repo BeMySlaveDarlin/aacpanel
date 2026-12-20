@@ -332,7 +332,7 @@ func TestADaemonWithoutBackgroundTerminalsIsNotAskedAgain(t *testing.T) {
 	// A thread that runs has its extras read at every poll.
 	srv.Running(threadA, "turn-x")
 	until(t, "the state file", written(t, threadA))
-	time.Sleep(10 * pollEvery)
+	time.Sleep(10 * PollEvery)
 	if n := len(srv.Calls("thread/backgroundTerminals/list")); n > 1 {
 		t.Errorf("a daemon that refused the list was asked it %d times", n)
 	}
@@ -351,7 +351,7 @@ func TestADaemonWithoutBackgroundTerminalsIsNotAskedAgain(t *testing.T) {
 func TestAQuietThreadIsReadForItsExtrasOnlyNowAndThen(t *testing.T) {
 	srv, _ := linked(t, idle(threadA))
 	until(t, "the state file", written(t, threadA))
-	time.Sleep(10 * pollEvery)
+	time.Sleep(10 * PollEvery)
 	if n := len(srv.Calls("thread/goal/get")); n != 1 {
 		t.Errorf("a quiet thread had its goal read %d times", n)
 	}
@@ -621,7 +621,7 @@ func TestATerminalOfThePanelIsOnTheState(t *testing.T) {
 	mu.Lock()
 	fail = errors.New("tmux did not answer")
 	mu.Unlock()
-	time.Sleep(5 * pollEvery)
+	time.Sleep(5 * PollEvery)
 	if st, _, _ := stateOf(t, threadA); st.Terminal != "shop" {
 		t.Errorf("a failure to tell the terminals moved the thread out of its terminal: %q", st.Terminal)
 	}
@@ -641,7 +641,7 @@ func TestANewConnectionAsksAgainWhatTheOldDaemonDidNotKnow(t *testing.T) {
 	th.Processes = []map[string]any{{"processId": "71", "command": "sleep 300", "cwd": "/srv/proj"}}
 	srv, _ := linkedRefusing(t, []string{"thread/backgroundTerminals/list"}, th)
 	until(t, "the state file", written(t, threadA))
-	time.Sleep(5 * pollEvery)
+	time.Sleep(5 * PollEvery)
 	if st, _, _ := stateOf(t, threadA); st.Processes != nil {
 		t.Fatal("a daemon that refused the terminals has them counted")
 	}
@@ -669,7 +669,7 @@ func TestNoThreadNoLookAtTmux(t *testing.T) {
 	go func() { l.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 	until(t, "the link to connect", func() bool { _, err := l.client(); return err == nil })
-	time.Sleep(5 * pollEvery)
+	time.Sleep(5 * PollEvery)
 	if n := asked.Load(); n != 0 {
 		t.Errorf("tmux was looked at %d times with no thread loaded", n)
 	}

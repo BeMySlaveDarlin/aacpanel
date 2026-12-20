@@ -333,9 +333,9 @@ func TestTheCollectorKeepsTheWordsOfADismissal(t *testing.T) {
 // slowPolls keeps the link from reading the daemon again during a test: what
 // the state says then comes from what the link was told, not from a read.
 func slowPolls(t *testing.T) {
-	prev := pollEvery
-	pollEvery = time.Hour
-	t.Cleanup(func() { pollEvery = prev })
+	prev := PollEvery
+	PollEvery = time.Hour
+	t.Cleanup(func() { PollEvery = prev })
 }
 
 // A question answered leaves the row busy at once: the thread runs on, and

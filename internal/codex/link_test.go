@@ -18,8 +18,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	pollEvery = 20 * time.Millisecond
+	PollEvery = 20 * time.Millisecond
 	redialEvery = 50 * time.Millisecond
+	stopPoll = 10 * time.Millisecond
+	readyPoll = 10 * time.Millisecond
 	CallWait = 3 * time.Second
 	os.Exit(m.Run())
 }
@@ -239,7 +241,7 @@ func TestPollWritesTheStateOfAThreadAndNothingOfTheConversation(t *testing.T) {
 	if st.Title != "" || st.Ask != nil || st.Goal != nil {
 		t.Errorf("a thread with no name, no goal and nothing asked says %s", raw)
 	}
-	time.Sleep(5 * pollEvery)
+	time.Sleep(5 * PollEvery)
 	if _, _, ok := stateOf(t, threadB); ok {
 		t.Error("the thread of a subagent is on the map as a session of its own")
 	}
@@ -462,7 +464,7 @@ func TestATurnThatTakesNoMessageLeavesItForTheNextTurn(t *testing.T) {
 		}
 	}
 	stateSays(t, threadA, "the queue of two", func(st State) bool { return st.Queue == 2 })
-	time.Sleep(5 * pollEvery)
+	time.Sleep(5 * PollEvery)
 	if n := len(srv.Calls("turn/start")); n != 0 || len(steersOf(t, srv, "newer")) != 0 {
 		t.Fatalf("while the compaction ran the queue started %d turns, and tried the newer message past the "+
 			"older %d times", n, len(steersOf(t, srv, "newer")))
@@ -526,7 +528,7 @@ func TestAMessageGoesIntoATurnOfAnotherClient(t *testing.T) {
 		t.Fatalf("turn/steer went as %s", steers)
 	}
 	srv.Set(threadA, "idle")
-	time.Sleep(5 * pollEvery)
+	time.Sleep(5 * PollEvery)
 	if n, m := len(srv.Calls("turn/start")), len(srv.Calls("turn/steer")); n != 0 || m != 1 {
 		t.Errorf("once the turn ended the message went again: %d turn/start, %d turn/steer", n, m)
 	}

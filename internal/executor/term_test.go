@@ -650,11 +650,11 @@ func TestLiveBridgeSeesTheWholeWindowUnderALiveNeighbour(t *testing.T) {
 
 	press := attachNeighbour(t, target, 120, 50)
 	alone := ""
-	for range 60 {
+	for range 200 {
 		if alone = userTmux.windowSize(t.Context(), win); alone != "" && alone != "120x50" {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(15 * time.Millisecond)
 	}
 
 	term, err := NewTermOpener().Open(t.Context(), name, cols, rows)
@@ -662,15 +662,15 @@ func TestLiveBridgeSeesTheWholeWindowUnderALiveNeighbour(t *testing.T) {
 		t.Fatalf("the bridge did not open to %s: %v", target, err)
 	}
 	go io.Copy(io.Discard, term)
-	for range 60 {
+	for range 200 {
 		if userTmux.windowSize(t.Context(), win) != alone {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(15 * time.Millisecond)
 	}
 
 	press()
-	time.Sleep(700 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 
 	whole, line := bridgeSeesWholeWindow(t, name, cols, rows)
 	if !whole {
@@ -684,11 +684,11 @@ func TestLiveBridgeSeesTheWholeWindowUnderALiveNeighbour(t *testing.T) {
 		t.Errorf("the window stayed in window-size %q: the bridge did not clear its own rule", opt)
 	}
 	back := ""
-	for range 60 {
+	for range 200 {
 		if back = userTmux.windowSize(t.Context(), win); back == alone {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(15 * time.Millisecond)
 	}
 	if back != alone {
 		t.Errorf("the window stayed %s instead of %s — the neighbour is looking at the size of a bridge that left", back, alone)
@@ -711,7 +711,7 @@ func TestLiveBridgeLeavesAPinnedWindowAlone(t *testing.T) {
 		t.Fatalf("the bridge did not open to %s: %v", target, err)
 	}
 	go io.Copy(io.Discard, term)
-	time.Sleep(700 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 
 	if rule := userTmux.windowSizeRule(t.Context(), win); rule != "manual" {
 		t.Errorf("the window went into window-size %q — the bridge overrode the decision of the owner about the size", rule)

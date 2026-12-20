@@ -34,7 +34,7 @@ func params(t *testing.T, raw json.RawMessage) map[string]any {
 }
 
 // polls lets the link read the daemon a few rounds.
-func polls() { time.Sleep(8 * pollEvery) }
+func polls() { time.Sleep(8 * PollEvery) }
 
 func TestAPollKeepsAThreadOpenedAfterItsLoadedList(t *testing.T) {
 	for _, resume := range []bool{false, true} {
@@ -561,8 +561,8 @@ func TestAThreadStaysOnTheMapWhileAReconnectMovesIt(t *testing.T) {
 		return n
 	}
 	before := reads()
-	srv.StallOnce("thread/read", threadB, 5*pollEvery)
-	srv.StallOnce("thread/unarchive", threadA, 10*pollEvery)
+	srv.StallOnce("thread/read", threadB, 5*PollEvery)
+	srv.StallOnce("thread/unarchive", threadA, 10*PollEvery)
 	until(t, "a poll to read the agent's thread", func() bool { return reads() > before })
 
 	done := make(chan error, 1)

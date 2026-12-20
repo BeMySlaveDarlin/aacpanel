@@ -101,7 +101,7 @@ func TestATurnJustStartedCountsAsBusy(t *testing.T) {
 	if steers := srv.Calls("turn/steer"); len(steers) != 1 || params(t, steers[0])["expectedTurnId"] != "turn-1" {
 		t.Errorf("the message went as %s", steers)
 	}
-	time.Sleep(5 * pollEvery)
+	time.Sleep(5 * PollEvery)
 	if n := len(srv.Calls("turn/start")); n != 1 {
 		t.Errorf("a turn that had only just started got %d more turns", n-1)
 	}
@@ -122,7 +122,7 @@ func TestAMessageWaitingKeepsTheLinkOnTheThread(t *testing.T) {
 		t.Fatalf("a message to a compaction: %+v, %v", sent, err)
 	}
 	until(t, "the link to join", func() bool { return srv.Subscribed(threadA) })
-	time.Sleep(8 * pollEvery)
+	time.Sleep(8 * PollEvery)
 	if n := len(srv.Calls("thread/unsubscribe")); n != 0 || len(srv.Calls("turn/start")) != 0 {
 		t.Errorf("while a message waited the link left the thread %d times, turn/start %s", n, srv.Calls("turn/start"))
 	}
@@ -134,9 +134,9 @@ func TestAMessageWaitingKeepsTheLinkOnTheThread(t *testing.T) {
 // before the queue went on takes the oldest first, and the newer one goes into
 // the turn it started.
 func TestAMessageGoesBehindTheOnesThatWait(t *testing.T) {
-	was := pollEvery
-	pollEvery = time.Hour
-	t.Cleanup(func() { pollEvery = was })
+	was := PollEvery
+	PollEvery = time.Hour
+	t.Cleanup(func() { PollEvery = was })
 	srv, l := linked(t, idle(threadA))
 	until(t, "the state file", written(t, threadA))
 	ctx := context.Background()
@@ -167,9 +167,9 @@ func TestAMessageGoesBehindTheOnesThatWait(t *testing.T) {
 // A thread that turns free takes the next message of the queue as the daemon
 // says so, not at the next round of the poll.
 func TestAFreedThreadTakesItsQueueAtOnce(t *testing.T) {
-	was := pollEvery
-	pollEvery = time.Hour
-	t.Cleanup(func() { pollEvery = was })
+	was := PollEvery
+	PollEvery = time.Hour
+	t.Cleanup(func() { PollEvery = was })
 	srv, l := linked(t, idle(threadA))
 	until(t, "the state file", written(t, threadA))
 	ctx := context.Background()

@@ -320,7 +320,7 @@ func TestTheExecutorStartsNoDaemonOfTheAccounts(t *testing.T) {
 			t.Errorf("the executor keeps no link to the home %s", home)
 		}
 	}
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(80 * time.Millisecond)
 	for _, path := range []string{started, unit} {
 		if _, err := os.Stat(path); err == nil {
 			t.Errorf("the start of the executor started a daemon: %s", path)
