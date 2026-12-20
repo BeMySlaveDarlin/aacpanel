@@ -37,6 +37,7 @@ func TestTheAccountsOnTheMap(t *testing.T) {
 		GroupBinds, GroupAfter, ProjectBinds, ProjectAfter []accountRowState
 		Flat                                               map[string]struct {
 			Same   bool
+			Differ string
 			Binds  int
 			Add    bool
 			Length int

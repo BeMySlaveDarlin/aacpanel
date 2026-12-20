@@ -266,8 +266,11 @@ window.done = (async () => {
     for (const form of ["contour", "group", "project"]) {
         const withAccounts = await read(form, false);
         const without = await read(form, true);
+        let at = 0;
+        while (at < withAccounts.length && withAccounts[at] === without[at]) at += 1;
         out.flat[form] = {
             same: withAccounts === without,
+            differ: withAccounts === without ? "" : `at ${at}: «${withAccounts.slice(Math.max(0, at - 40), at + 80)}» vs «${without.slice(Math.max(0, at - 40), at + 80)}»`,
             binds: all('.pzrow[data-key^="account:"]').length,
             add: Boolean(root.querySelector(".acadd")),
             length: withAccounts.length,
