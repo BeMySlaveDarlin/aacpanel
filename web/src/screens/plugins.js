@@ -2,7 +2,15 @@
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 
 import { html } from "../html.js";
-import { useContourChips, useContourInstances, usePluginAction, usePluginInstance, usePluginView } from "../data/plugins.js";
+import {
+    prefetchPluginView,
+    useContourChips,
+    useContourInstances,
+    usePluginAction,
+    usePluginInstance,
+    usePluginView,
+    viewFreshMs,
+} from "../data/plugins.js";
 import { BackHead, useBackClose } from "../ui/back.js";
 import { Icon } from "../ui/icons.js";
 import { useWide } from "../ui/wide.js";
@@ -178,6 +186,63 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, o
     `;
 }
 
+function previewTone(item) {
+    if (!item || typeof item !== "object") return "idle";
+    if (typeof item.tone === "string" && item.tone) return item.tone;
+    if (Array.isArray(item.badges)) {
+        if (item.badges.some((b) => b && b.tone === "bad")) return "bad";
+        if (item.badges.some((b) => b && b.tone === "warn")) return "warn";
+        if (item.badges.some((b) => b && b.tone === "ok")) return "ok";
+    }
+    return "idle";
+}
+
+function buildDetailPreview(targetViewDef, sourceItem, fallbackTitle) {
+    if (!sourceItem || typeof sourceItem !== "object") return null;
+    const kind = (targetViewDef && targetViewDef.kind) || "";
+    if (kind !== "card" && kind !== "pipeline") return null;
+    const title = sourceItem.title || sourceItem.label || fallbackTitle || "";
+    if (!title) return null;
+    const tone = previewTone(sourceItem);
+    const relations = sourceItem.relations && typeof sourceItem.relations === "object"
+        ? sourceItem.relations
+        : null;
+    const badges = Array.isArray(sourceItem.badges)
+        ? sourceItem.badges.filter((b) => b && b.label)
+        : [];
+    const subtitle = sourceItem.subtitle || sourceItem.hint || "";
+    const fields = [];
+    if (relations && relations.repo) fields.push({ label: "Repository", value: relations.repo });
+    if (relations && relations.branch) fields.push({ label: "Branch", value: relations.branch });
+    if (kind === "pipeline") {
+        const status = tone === "bad" ? "bad" : tone === "ok" ? "ok" : tone === "warn" ? "running" : "unknown";
+        return {
+            kind: "pipeline",
+            data: {
+                id: sourceItem.id !== undefined && sourceItem.id !== null ? String(sourceItem.id) : "",
+                title,
+                subtitle,
+                status,
+                url: sourceItem.url || "",
+                jobs: [],
+            },
+        };
+    }
+    return {
+        kind: "card",
+        data: {
+            id: sourceItem.id !== undefined && sourceItem.id !== null ? String(sourceItem.id) : "",
+            title,
+            subtitle,
+            tone,
+            badges,
+            fields,
+            ...(relations ? { relations } : {}),
+            ...(sourceItem.url ? { links: [{ title: "Open", url: sourceItem.url }] } : {}),
+        },
+    };
+}
+
 function viewTitle(views, id, fallback = "") {
     const found = views.find((v) => v.id === id);
     return (found && found.title) || fallback || id;
@@ -339,8 +404,29 @@ export function PluginPage({
     const closePage = useBackClose(true, onBack);
     useBackClose(stack.length > 0, popDetail);
 
-    const viewState = usePluginView(instanceId, currentView, currentArgs);
+    const viewState = usePluginView(instanceId, currentView, currentArgs, {
+        viewDef: currentViewDef,
+        preview: top ? top.preview : null,
+    });
     const effectiveKind = activePage ? "page" : (viewState.kind || (currentViewDef && currentViewDef.kind) || "");
+
+    const instStatusState = inst && inst.status ? inst.status.state : "";
+    const tabPrefetchKey = useMemo(
+        () => manifestViews
+            .filter((v) => v && v.tab === true && v.id)
+            .map((v) => v.id)
+            .join("\0"),
+        [manifestViews],
+    );
+    // Warm sibling tab views in parallel on page open so switching tabs renders immediately.
+    useEffect(() => {
+        if (!instanceId || !tabPrefetchKey) return;
+        if (instStatusState === "needs_secret" || instStatusState === "needs_update") return;
+        for (const v of manifestViews) {
+            if (!v || v.tab !== true || !v.id || v.id === currentView) continue;
+            prefetchPluginView(instanceId, v.id, {}, { freshMs: viewFreshMs(v) });
+        }
+    }, [instanceId, tabPrefetchKey, instStatusState]);
 
     const openSettingsHere = onOpenSettings && inst
         ? () => onOpenSettings({ contour, name, instance: inst })
@@ -354,7 +440,7 @@ export function PluginPage({
         })
         : null;
 
-    const navigate = useCallback((nextView, nextArgs = {}, nextTitle = "") => {
+    const navigate = useCallback((nextView, nextArgs = {}, nextTitle = "", sourceItem = null) => {
         if (!nextView) return;
         const targetTab = tabs.find((t) => t.id === nextView);
         if (targetTab) {
@@ -366,6 +452,8 @@ export function PluginPage({
         const fromTitle = top
             ? top.title
             : (tabs.find((t) => t.id === activeTab)?.title || pluginName);
+        const targetViewDef = manifestViews.find((v) => v && v.id === nextView) || null;
+        const preview = buildDetailPreview(targetViewDef, sourceItem, nextTitle);
         setStack((prev) => [
             ...prev,
             {
@@ -373,6 +461,7 @@ export function PluginPage({
                 args: nextArgs || {},
                 title: nextTitle || viewTitle(manifestViews, nextView),
                 fromTitle,
+                preview,
             },
         ]);
     }, [tabs, top, activeTab, pluginName, manifestViews]);
@@ -500,6 +589,22 @@ export function PluginPage({
                     onOpenSettings=${openSettingsHere}
                 />
             `}
+            ${!activePage && viewState.status === "ready" && viewState.refreshing && html`
+                <div class="plg2-refresh-bar" data-plugin-refreshing="true" role="status" aria-label="Refreshing view">
+                    <span class="plg2-refresh-track"></span>
+                </div>
+            `}
+            ${!activePage && viewState.status === "ready" && viewState.refreshError && html`
+                <div class="plg2-refresh-err" data-plugin-refresh-error="true" role="status">
+                    <span>Couldn't refresh · ${viewState.refreshError}</span>
+                    <button
+                        type="button"
+                        class="plg-btn-sm ghost"
+                        data-plugin-refresh-retry="true"
+                        onClick=${viewState.refresh}
+                    >Retry</button>
+                </div>
+            `}
             ${!activePage && viewState.status === "loading" && html`<p class="empty">Loading ${viewTitle(manifestViews, currentView)}…</p>`}
             ${!activePage && viewState.status === "empty" && html`<p class="empty">${pluginName}</p>`}
             ${!activePage && viewState.status === "error" && html`
@@ -515,6 +620,7 @@ export function PluginPage({
             ${!activePage && viewState.status === "ready" && viewState.data && (
                 effectiveKind === "list"
                     ? html`<${PluginListView}
+                        key=${`${instanceId}:${currentView}`}
                         data=${viewState.data}
                         viewDef=${currentViewDef}
                         instance=${instanceId}
@@ -530,6 +636,7 @@ export function PluginPage({
                     />`
                     : effectiveKind === "card"
                     ? html`<${PluginCardView}
+                        key=${`${instanceId}:${currentView}`}
                         data=${viewState.data}
                         instance=${instanceId}
                         manifestActions=${manifestActions}
@@ -542,6 +649,7 @@ export function PluginPage({
                     />`
                     : effectiveKind === "pipeline"
                     ? html`<${PluginPipelineView}
+                        key=${`${instanceId}:${currentView}`}
                         data=${viewState.data}
                         instance=${instanceId}
                         manifestActions=${manifestActions}
@@ -552,6 +660,7 @@ export function PluginPage({
                     />`
                     : effectiveKind === "board"
                     ? html`<${PluginBoardView}
+                        key=${`${instanceId}:${currentView}`}
                         data=${viewState.data}
                         viewDef=${currentViewDef}
                         instance=${instanceId}
@@ -565,6 +674,7 @@ export function PluginPage({
                     />`
                     : effectiveKind === "tiles"
                     ? html`<${PluginTilesView}
+                        key=${`${instanceId}:${currentView}`}
                         data=${viewState.data}
                         viewDef=${currentViewDef}
                         instance=${instanceId}
@@ -576,6 +686,7 @@ export function PluginPage({
                     />`
                     : effectiveKind === "toggle"
                     ? html`<${PluginToggleView}
+                        key=${`${instanceId}:${currentView}`}
                         data=${viewState.data}
                         instance=${instanceId}
                         manifestActions=${manifestActions}

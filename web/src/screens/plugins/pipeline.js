@@ -392,8 +392,8 @@ export function PluginPipelineView({
     const [topAction, setTopAction] = useState(null);
 
     useEffect(() => {
-        setSelectedId(initialJobId);
-    }, [initialJobId]);
+        setSelectedId((cur) => (cur && jobs.some((j) => j.id === cur) ? cur : initialJobId));
+    }, [initialJobId, jobs]);
 
     const selectedJob = jobs.find((j) => j.id === selectedId) || jobs[0] || null;
     const tone = runTone(data && data.status);
@@ -403,6 +403,7 @@ export function PluginPipelineView({
         <div class="plg2-page" data-view-kind="pipeline">
             <div class="plg2-pr-head">
                 ${data.subtitle && html`<div class="plg2-mono-sub"><span>${data.subtitle}</span></div>`}
+                ${data.title && html`<h1 class="plg2-pr-h1">${data.title}</h1>`}
                 <div class="plg2-pill-row plg2-between">
                     <div class="plg2-pill-row">
                         <span class="plg-status-pill" data-tone=${tone}>

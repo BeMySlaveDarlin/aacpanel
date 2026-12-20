@@ -37,7 +37,7 @@ function ListRow({
         const args = item.openArgs && typeof item.openArgs === "object"
             ? item.openArgs
             : { id: item.id };
-        onOpen(openView, args, item.title);
+        onOpen(openView, args, item.title, item);
     };
 
     return html`

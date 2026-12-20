@@ -17,6 +17,8 @@ const FAULT_STATES = new Set(["error", "needs_secret", "needs_update"]);
 export const CONTOUR_RETRY_MS = [5000, 15000, 60000];
 export const MIN_CHIP_REFRESH_MS = 60 * 1000;
 export const DEFAULT_CHIP_REFRESH_MS = 5 * 60 * 1000;
+export const VIEW_CACHE_MAX = 50;
+export const DEFAULT_VIEW_FRESH_MS = 60 * 1000;
 
 let chipSourceOverride = null;
 let revision = 0;
@@ -32,6 +34,10 @@ const instanceCache = new Map();
 const instanceInFlight = new Map();
 const chipInFlight = new Map();
 const chipAttemptAt = new Map();
+const viewCache = new Map();
+const viewInFlight = new Map();
+const viewGen = new Map();
+const viewListeners = new Set();
 
 function bump() {
     revision += 1;
@@ -305,6 +311,84 @@ function preserveFresherChip(inst) {
     return inst;
 }
 
+function stableStringify(val) {
+    if (val === null || val === undefined || typeof val !== "object") {
+        return JSON.stringify(val);
+    }
+    if (Array.isArray(val)) {
+        return `[${val.map((item) => stableStringify(item)).join(",")}]`;
+    }
+    const keys = Object.keys(val).filter((k) => val[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(val[k])}`).join(",")}}`;
+}
+
+function viewCacheKey(instanceId, viewId, args) {
+    return `${instanceId}\0${viewId}\0${stableStringify(args || {})}`;
+}
+
+export function viewFreshMs(viewDef) {
+    const mins = viewDef && viewDef.refresh ? Number(viewDef.refresh.everyMin) : NaN;
+    if (Number.isFinite(mins) && mins > 0) return mins * 60 * 1000;
+    return DEFAULT_VIEW_FRESH_MS;
+}
+
+function readCachedView(key, touch = false) {
+    if (!key || !viewCache.has(key)) return null;
+    const entry = viewCache.get(key);
+    if (touch) {
+        viewCache.delete(key);
+        viewCache.set(key, entry);
+    }
+    return entry;
+}
+
+function setCachedView(key, entry) {
+    if (!key || !entry) return;
+    if (viewCache.has(key)) viewCache.delete(key);
+    viewCache.set(key, entry);
+    while (viewCache.size > VIEW_CACHE_MAX) {
+        const oldest = viewCache.keys().next().value;
+        if (oldest === undefined) break;
+        viewCache.delete(oldest);
+    }
+    for (const listener of viewListeners) listener(key);
+}
+
+function invalidateInstanceViews(instanceId) {
+    if (!instanceId) return;
+    const prefix = `${instanceId}\0`;
+    for (const key of viewCache.keys()) {
+        if (key.startsWith(prefix)) viewCache.delete(key);
+    }
+    for (const key of viewInFlight.keys()) {
+        if (key.startsWith(prefix)) viewGen.set(key, (viewGen.get(key) || 0) + 1);
+    }
+}
+
+// Mark cached views stale instead of deleting them so navigating back shows
+// previous rows immediately while revalidating in the background.
+function markInstanceViewsStale(instanceId) {
+    if (!instanceId) return;
+    const prefix = `${instanceId}\0`;
+    for (const [key, entry] of viewCache.entries()) {
+        if (key.startsWith(prefix) && entry) {
+            entry.storedAt = 0;
+        }
+    }
+    for (const key of viewInFlight.keys()) {
+        if (key.startsWith(prefix)) {
+            viewGen.set(key, (viewGen.get(key) || 0) + 1);
+            viewInFlight.delete(key);
+        }
+    }
+}
+
+export function clearPluginViewCache() {
+    viewCache.clear();
+    viewInFlight.clear();
+    viewGen.clear();
+}
+
 export function resetPluginCache() {
     for (const timer of contourRetryTimer.values()) clearTimeout(timer);
     contourRetryTimer.clear();
@@ -317,6 +401,7 @@ export function resetPluginCache() {
     instanceInFlight.clear();
     chipInFlight.clear();
     chipAttemptAt.clear();
+    clearPluginViewCache();
     clearPluginMeta();
     bump();
 }
@@ -742,6 +827,7 @@ export async function updatePluginInstance(instanceId, patch = {}) {
         const body = await res.json();
         const inst = body && body.instance ? body.instance : null;
         if (inst) replaceCachedInstance(inst);
+        invalidateInstanceViews(instanceId);
         return { ok: true, instance: inst, error: "", errorFields: [] };
     } catch {
         return { ok: false, instance: null, error: "The network is unavailable", errorCode: "unavailable", errorFields: [] };
@@ -759,6 +845,7 @@ export async function deletePluginInstance(instanceId) {
             const err = await parseErrorPayload(res);
             return { ok: false, error: err.error, errorCode: err.errorCode };
         }
+        invalidateInstanceViews(instanceId);
         removeCachedInstance(instanceId);
         return { ok: true, error: "" };
     } catch {
@@ -780,6 +867,7 @@ export async function putPluginSecret(instanceId, secretId, value) {
             return { ok: false, secret: null, status: err.instanceStatus, error: err.error, errorCode: err.errorCode };
         }
         const body = await res.json();
+        invalidateInstanceViews(instanceId);
         patchCachedSecret(instanceId, body && body.secret, body && body.status);
         return { ok: true, secret: body.secret || null, status: body.status || null, error: "" };
     } catch {
@@ -799,6 +887,7 @@ export async function deletePluginSecret(instanceId, secretId) {
             return { ok: false, secret: null, status: err.instanceStatus, error: err.error, errorCode: err.errorCode };
         }
         const body = await res.json();
+        invalidateInstanceViews(instanceId);
         patchCachedSecret(instanceId, body && body.secret, body && body.status);
         return { ok: true, secret: body.secret || null, status: body.status || null, error: "" };
     } catch {
@@ -976,45 +1065,174 @@ export async function fetchPluginView(instanceId, viewId, args = {}) {
     }
 }
 
-export function usePluginView(instance, view, args = {}) {
-    const instanceId = typeof instance === "string" ? instance : (instance && instance.id) || "";
-    const argsKey = JSON.stringify(args || {});
-    const [reloadTick, setReloadTick] = useState(0);
-    const [state, setState] = useState({
-        status: "loading",
+function emptyViewState(key = "", status = "empty") {
+    return {
+        key,
+        status,
+        isPreview: false,
         kind: "",
         viewId: "",
         data: null,
         actionSchemas: {},
         instanceStatus: null,
         fetchedAt: "",
+        refreshing: false,
+        refreshError: "",
+        refreshErrorCode: "",
         error: "",
         errorCode: "",
         errorFields: [],
         missingSecrets: [],
-    });
+    };
+}
 
-    const loadedKeyRef = useRef("");
+function cachedToViewState(key, cached, refreshing = false) {
+    return {
+        key,
+        status: "ready",
+        isPreview: false,
+        kind: cached.kind,
+        viewId: cached.viewId,
+        data: cached.data,
+        actionSchemas: cached.actionSchemas || {},
+        instanceStatus: cached.instanceStatus || null,
+        fetchedAt: cached.fetchedAt || "",
+        refreshing,
+        refreshError: "",
+        refreshErrorCode: "",
+        error: "",
+        errorCode: "",
+        errorFields: [],
+        missingSecrets: [],
+    };
+}
+
+function previewToViewState(key, preview, fallbackKind = "") {
+    return {
+        key,
+        status: "ready",
+        isPreview: true,
+        kind: preview.kind || fallbackKind || "",
+        viewId: "",
+        data: preview.data,
+        actionSchemas: {},
+        instanceStatus: null,
+        fetchedAt: "",
+        refreshing: true,
+        refreshError: "",
+        refreshErrorCode: "",
+        error: "",
+        errorCode: "",
+        errorFields: [],
+        missingSecrets: [],
+    };
+}
+
+export async function loadPluginView(instanceId, viewId, args = {}, { force = false, freshMs = DEFAULT_VIEW_FRESH_MS } = {}) {
+    if (!instanceId || !viewId) return fetchPluginView(instanceId, viewId, args);
+    const parsedArgs = args && typeof args === "object" ? args : {};
+    const key = viewCacheKey(instanceId, viewId, parsedArgs);
+    if (!force) {
+        const cached = readCachedView(key, true);
+        if (cached && (Date.now() - cached.storedAt) < freshMs) {
+            return {
+                ok: true,
+                kind: cached.kind,
+                viewId: cached.viewId,
+                data: cached.data,
+                actionSchemas: cached.actionSchemas,
+                instanceStatus: cached.instanceStatus,
+                fetchedAt: cached.fetchedAt,
+                error: "",
+                errorCode: "",
+                errorFields: [],
+                missingSecrets: [],
+                fromCache: true,
+            };
+        }
+        const active = viewInFlight.get(key);
+        if (active) return active.promise;
+    }
+
+    const gen = (viewGen.get(key) || 0) + 1;
+    viewGen.set(key, gen);
+    const promise = fetchPluginView(instanceId, viewId, parsedArgs).then((res) => {
+        const cur = viewInFlight.get(key);
+        if (cur && cur.gen === gen) viewInFlight.delete(key);
+        if (res.ok && viewGen.get(key) === gen) {
+            setCachedView(key, {
+                kind: res.kind,
+                viewId: res.viewId,
+                data: res.data,
+                actionSchemas: res.actionSchemas,
+                instanceStatus: res.instanceStatus,
+                fetchedAt: res.fetchedAt,
+                storedAt: Date.now(),
+            });
+        } else if (!res.ok && (res.errorCode === "needs_secret" || res.errorCode === "needs_update")) {
+            viewCache.delete(key);
+        }
+        return res;
+    });
+    viewInFlight.set(key, { promise, gen });
+    return promise;
+}
+
+export function prefetchPluginView(instanceId, viewId, args = {}, opts = {}) {
+    if (!instanceId || !viewId) return Promise.resolve(null);
+    return loadPluginView(instanceId, viewId, args, { force: false, ...opts }).catch(() => null);
+}
+
+export function usePluginView(instance, view, args = {}, opts = {}) {
+    const instanceId = typeof instance === "string" ? instance : (instance && instance.id) || "";
+    const viewDef = opts && opts.viewDef ? opts.viewDef : null;
+    const effectiveFreshMs = opts && opts.freshMs > 0 ? opts.freshMs : viewFreshMs(viewDef);
+    const preview = opts && opts.preview && opts.preview.data ? opts.preview : null;
+    const previewRef = useRef(preview);
+    previewRef.current = preview;
+    const fallbackKind = (viewDef && viewDef.kind) || "";
+    const argsKey = stableStringify(args || {});
+    const key = instanceId && view ? `${instanceId}\0${view}\0${argsKey}` : "";
+
+    const [reloadTick, setReloadTick] = useState(0);
+    const lastForceTickRef = useRef(0);
+
+    const initialForKey = (targetKey) => {
+        if (!targetKey) return emptyViewState("", "empty");
+        const cached = readCachedView(targetKey, false);
+        if (cached) {
+            return cachedToViewState(targetKey, cached, (Date.now() - cached.storedAt) >= effectiveFreshMs);
+        }
+        if (previewRef.current) {
+            return previewToViewState(targetKey, previewRef.current, fallbackKind);
+        }
+        return emptyViewState(targetKey, "loading");
+    };
+
+    const [state, setState] = useState(() => initialForKey(key));
+
     const refresh = useCallback(() => {
         setReloadTick((n) => n + 1);
     }, []);
 
     useEffect(() => {
-        if (!instanceId || !view) {
-            loadedKeyRef.current = "";
-            setState({
-                status: "empty",
-                kind: "",
-                viewId: "",
-                data: null,
-                actionSchemas: {},
-                instanceStatus: null,
-                fetchedAt: "",
-                error: "",
-                errorCode: "",
-                errorFields: [],
-                missingSecrets: [],
-            });
+        if (!key) return undefined;
+        const onCacheWrite = (updatedKey) => {
+            if (updatedKey !== key) return;
+            const cached = readCachedView(key, false);
+            if (!cached) return;
+            setState(cachedToViewState(key, cached, false));
+        };
+        viewListeners.add(onCacheWrite);
+        return () => viewListeners.delete(onCacheWrite);
+    }, [key]);
+
+    useEffect(() => {
+        const forced = reloadTick !== lastForceTickRef.current;
+        lastForceTickRef.current = reloadTick;
+
+        if (!key) {
+            setState(emptyViewState("", "empty"));
             return undefined;
         }
         let alive = true;
@@ -1024,31 +1242,51 @@ export function usePluginView(instance, view, args = {}) {
         } catch {
             parsedArgs = {};
         }
-        const curKey = `${instanceId}\0${view}\0${argsKey}`;
-        const keepVisible = loadedKeyRef.current === curKey;
-        if (!keepVisible) {
-            setState((prev) => ({
-                ...prev,
-                status: "loading",
-                error: "",
-                errorCode: "",
-                errorFields: [],
-                missingSecrets: [],
-            }));
+        const cached = readCachedView(key, true);
+        const fresh = Boolean(cached && (Date.now() - cached.storedAt) < effectiveFreshMs);
+        if (!forced && cached && fresh) {
+            setState(cachedToViewState(key, cached, false));
+            return undefined;
+        }
+        if (cached) {
+            setState(cachedToViewState(key, cached, true));
+        } else if (previewRef.current) {
+            setState(previewToViewState(key, previewRef.current, fallbackKind));
+        } else {
+            setState(emptyViewState(key, "loading"));
         }
 
-        fetchPluginView(instanceId, view, parsedArgs).then((res) => {
+        loadPluginView(instanceId, view, parsedArgs, {
+            force: forced || Boolean(cached),
+            freshMs: effectiveFreshMs,
+        }).then((res) => {
             if (!alive) return;
             if (!res.ok) {
-                loadedKeyRef.current = "";
+                if (res.errorCode === "needs_secret" || res.errorCode === "needs_update") {
+                    setState({
+                        ...emptyViewState(key, "error"),
+                        viewId: view,
+                        instanceStatus: res.instanceStatus,
+                        error: res.error,
+                        errorCode: res.errorCode,
+                        errorFields: res.errorFields,
+                        missingSecrets: res.missingSecrets,
+                    });
+                    return;
+                }
+                const latest = readCachedView(key, false) || cached;
+                if (latest) {
+                    setState({
+                        ...cachedToViewState(key, latest, false),
+                        refreshError: res.error || "Could not refresh",
+                        refreshErrorCode: res.errorCode || "",
+                    });
+                    return;
+                }
                 setState({
-                    status: "error",
-                    kind: "",
+                    ...emptyViewState(key, "error"),
                     viewId: view,
-                    data: null,
-                    actionSchemas: {},
                     instanceStatus: res.instanceStatus,
-                    fetchedAt: "",
                     error: res.error,
                     errorCode: res.errorCode,
                     errorFields: res.errorFields,
@@ -1056,15 +1294,19 @@ export function usePluginView(instance, view, args = {}) {
                 });
                 return;
             }
-            loadedKeyRef.current = curKey;
             setState({
+                key,
                 status: "ready",
+                isPreview: false,
                 kind: res.kind,
                 viewId: res.viewId,
                 data: res.data,
                 actionSchemas: res.actionSchemas,
                 instanceStatus: res.instanceStatus,
                 fetchedAt: res.fetchedAt,
+                refreshing: false,
+                refreshError: "",
+                refreshErrorCode: "",
                 error: "",
                 errorCode: "",
                 errorFields: [],
@@ -1073,9 +1315,10 @@ export function usePluginView(instance, view, args = {}) {
         });
 
         return () => { alive = false; };
-    }, [instanceId, view, argsKey, reloadTick]);
+    }, [instanceId, view, argsKey, reloadTick, effectiveFreshMs, key, fallbackKind]);
 
-    return { ...state, refresh };
+    const visible = state.key === key ? state : initialForKey(key);
+    return { ...visible, refresh };
 }
 
 function contentText(content) {
@@ -1105,6 +1348,7 @@ export async function pluginAction(run, instance, tool, args = {}, opts = {}) {
     if (result && result.isError) {
         return { ok: false, error: contentText(result.content) || "Plugin tool returned an error.", data: res.data };
     }
+    markInstanceViewsStale(instanceId);
     return {
         ok: true,
         data: res.data,

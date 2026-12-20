@@ -48,7 +48,7 @@ export function PluginTilesView({
                                     ? html`<button
                                         type="button"
                                         class="plg-tile-open"
-                                        onClick=${() => onOpen(openView, tile.openArgs, tile.label)}
+                                        onClick=${() => onOpen(openView, tile.openArgs, tile.label, tile)}
                                     >${tile.label}</button>`
                                     : html`<span class="plg-tile-name">${tile.label}</span>`}
                                 ${tile.url && html`
