@@ -1,5 +1,5 @@
 // Contour plugin list and standalone tabbed plugin page with view renderers.
-import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../html.js";
 import {
@@ -8,7 +8,7 @@ import {
     useContourChips,
     useContourInstances,
     usePluginAction,
-    usePluginInstance,
+    usePluginInstanceState,
     usePluginView,
     viewFreshMs,
 } from "../data/plugins.js";
@@ -43,7 +43,7 @@ function statusLabel(state) {
     return "Idle";
 }
 
-export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, onOpenSettings, onOpenInstall }) {
+export function ContourPlugins({ contour = 0, name = "", linkError = null, onBack, onOpenPlugin, onOpenSettings, onOpenInstall }) {
     const close = useBackClose(true, onBack);
     const instances = useContourInstances(contour, name);
     const chips = useContourChips(contour, name, { passive: true });
@@ -103,6 +103,12 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, o
             data-contour=${contour || 0}
             aria-label=${name ? `Plugins in ${name}` : "Plugins"}
         >
+            ${linkError && html`
+                <div class="plg-err-card" data-plugin-link-error="true" role="alert">
+                    <div class="plg-err-title">${linkError.title || "Cannot open plugin"}</div>
+                    <div class="plg-err-sub">${linkError.message}</div>
+                </div>
+            `}
             ${rows.length === 0
                 ? html`<p class="empty">No plugins installed on ${name || "this contour"} yet.</p>`
                 : html`
@@ -346,23 +352,68 @@ function PluginStateBox({ state, inst, pluginName, onRetry, onOpenSettings, onOp
     `;
 }
 
+function normalizeViewArgs(raw) {
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+}
+
+function buildInitialViewState({ inst, tabs, manifestViews, view, viewArgs, pluginName, fromLink }) {
+    if (fromLink && !inst) return { activeTab: "", tabArgs: {}, stack: [] };
+    const args = normalizeViewArgs(viewArgs);
+    const hasArgs = Object.keys(args).length > 0;
+    if (view && tabs.some((t) => t.id === view)) {
+        return {
+            activeTab: view,
+            tabArgs: hasArgs ? { [view]: args } : {},
+            stack: [],
+        };
+    }
+    if (view && manifestViews.some((v) => v && v.id === view)) {
+        const rootTab = tabs[0] || null;
+        return {
+            activeTab: rootTab ? rootTab.id : view,
+            tabArgs: {},
+            stack: [{
+                view,
+                args,
+                title: viewTitle(manifestViews, view),
+                fromTitle: rootTab ? rootTab.title : pluginName,
+            }],
+        };
+    }
+    const fallbackTab = tabs[0]
+        ? tabs[0].id
+        : (manifestViews[0] ? manifestViews[0].id : (fromLink ? "" : (view || "")));
+    return {
+        activeTab: fallbackTab,
+        tabArgs: fallbackTab && hasArgs && !view ? { [fallbackTab]: args } : {},
+        stack: [],
+    };
+}
+
 export function PluginPage({
     contour = 0,
     name = "",
     plugin,
     view = "",
+    viewArgs = null,
+    fromLink = false,
+    linkKey = 0,
     snapshot = null,
     exec = null,
     onSession = null,
     onOpenSettings = null,
     onOpenInstall = null,
+    onLinkError = null,
     onBack,
 }) {
     const wide = useWide();
-    const inst = usePluginInstance(plugin);
+    const instState = usePluginInstanceState(plugin);
+    const inst = instState.inst;
     const runAction = usePluginAction(exec);
 
     const instanceId = (inst && inst.id) || (plugin && plugin.id) || "";
+    const effectiveContour = contour || (inst && Number(inst.profileId)) || 0;
+    const effectiveName = name || (inst && inst.contourName) || "";
     const pluginName = (inst && (inst.pluginName || inst.pluginId))
         || (plugin && plugin.name)
         || instanceId
@@ -379,12 +430,38 @@ export function PluginPage({
         () => (inst && Array.isArray(inst.actions) ? inst.actions : []),
         [inst],
     );
+    const waitingForInstance = Boolean(fromLink && !inst);
+    const hasDeclaredView = Boolean(
+        !view
+        || manifestViews.some((v) => v && v.id === view)
+        || manifestPages.some((p) => p && p.id === view),
+    );
+    const missingView = Boolean(fromLink && inst && view && !hasDeclaredView);
+    const linkError = fromLink && !inst && !instState.loading && instState.error
+        ? { title: "Cannot open plugin", message: instState.error }
+        : missingView
+        ? { title: "Cannot open plugin view", message: `View "${view}" was not found in ${pluginName}.` }
+        : null;
+    const linkErrorKey = linkError ? `${linkError.title}\0${linkError.message}` : "";
+    const readyForView = !waitingForInstance && !linkError;
+    const linkErrorRef = useRef(onLinkError);
+    linkErrorRef.current = onLinkError;
+    useEffect(() => {
+        if (!linkError || !linkErrorRef.current) return;
+        linkErrorRef.current({
+            title: linkError.title,
+            message: linkError.message,
+            contour: effectiveContour,
+            name: effectiveName,
+        });
+    }, [linkErrorKey, effectiveContour, effectiveName]);
+
     const tabs = useMemo(() => {
         const out = [];
         const declared = manifestViews.filter((v) => v && v.tab === true);
         if (declared.length > 0) {
             for (const v of declared) out.push({ id: v.id, title: v.title || v.id, kind: "view" });
-        } else {
+        } else if (!waitingForInstance && !missingView) {
             for (const seg of (plugin && plugin.segments) || []) {
                 if (seg.view && !out.some((t) => t.id === seg.view)) {
                     out.push({ id: seg.view, title: seg.view, kind: "view" });
@@ -399,34 +476,33 @@ export function PluginPage({
             out.push({ id: p.id, title: p.title || p.id, kind: "page", page: p });
         }
         return out;
-    }, [manifestViews, manifestPages, plugin, view]);
+    }, [manifestViews, manifestPages, plugin, view, waitingForInstance, missingView]);
 
-    const initialTab = useMemo(() => {
-        if (view && tabs.some((t) => t.id === view)) return view;
-        return tabs[0] ? tabs[0].id : (view || "");
-    }, [tabs, view]);
-
-    const [activeTab, setActiveTab] = useState(initialTab);
-    const [tabArgs, setTabArgs] = useState({});
-    const [stack, setStack] = useState([]);
+    const normalizedViewArgs = useMemo(() => normalizeViewArgs(viewArgs), [viewArgs]);
+    const viewArgsKey = useMemo(() => JSON.stringify(normalizedViewArgs), [normalizedViewArgs]);
+    const targetSig = `${instanceId}\0${inst ? inst.id : ""}\0${view}\0${viewArgsKey}\0${tabs[0] ? tabs[0].id : ""}\0${linkKey}`;
+    const derivedRoute = useMemo(
+        () => buildInitialViewState({
+            inst,
+            tabs,
+            manifestViews,
+            view,
+            viewArgs: normalizedViewArgs,
+            pluginName,
+            fromLink,
+        }),
+        [inst, tabs, manifestViews, view, normalizedViewArgs, pluginName, fromLink],
+    );
+    const [routeState, setRouteState] = useState(() => ({ sig: targetSig, ...derivedRoute }));
     const [moreOpen, setMoreOpen] = useState(false);
     const closeMore = useCallback(() => setMoreOpen(false), []);
 
     useEffect(() => {
-        const isTab = tabs.some((t) => t.id === view);
-        if (isTab) {
-            setActiveTab(view);
-            setStack([]);
-            setTabArgs({});
-        } else if (view && manifestViews.some((v) => v.id === view)) {
-            setActiveTab(tabs[0] ? tabs[0].id : view);
-            setStack([{ view, args: {}, title: viewTitle(manifestViews, view), fromTitle: tabs[0] ? tabs[0].title : pluginName }]);
-        } else {
-            setActiveTab(initialTab);
-            setStack([]);
-            setTabArgs({});
-        }
-    }, [instanceId, view, tabs.length > 0 ? tabs[0].id : ""]);
+        setRouteState((prev) => (prev.sig === targetSig ? prev : { sig: targetSig, ...derivedRoute }));
+    }, [targetSig, derivedRoute]);
+
+    const effectiveRoute = routeState.sig === targetSig ? routeState : derivedRoute;
+    const { activeTab, tabArgs, stack } = effectiveRoute;
 
     const top = stack.length > 0 ? stack[stack.length - 1] : null;
     const topIsFilterForm = Boolean(top && top.kind === "filter-form");
@@ -440,12 +516,16 @@ export function PluginPage({
     );
 
     const popDetail = useCallback(() => {
-        setStack((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
-    }, []);
+        setRouteState((prev) => {
+            const base = prev.sig === targetSig ? prev : { sig: targetSig, ...derivedRoute };
+            if (base.stack.length === 0) return base;
+            return { ...base, stack: base.stack.slice(0, -1) };
+        });
+    }, [targetSig, derivedRoute]);
 
     const closePage = useBackClose(true, onBack);
 
-    const viewState = usePluginView(instanceId, currentView, currentArgs, {
+    const viewState = usePluginView(instanceId, readyForView ? currentView : "", currentArgs, {
         viewDef: currentViewDef,
         preview: top ? top.preview : null,
     });
@@ -465,21 +545,21 @@ export function PluginPage({
     );
     // Warm sibling tab views in parallel on page open so switching tabs renders immediately.
     useEffect(() => {
-        if (!instanceId || !tabPrefetchKey) return;
+        if (!instanceId || !tabPrefetchKey || !readyForView) return;
         if (instStatusState === "needs_secret" || instStatusState === "needs_update") return;
         for (const v of manifestViews) {
             if (!v || v.tab !== true || !v.id || v.id === currentView) continue;
             prefetchPluginView(instanceId, v.id, {}, { freshMs: viewFreshMs(v) });
         }
-    }, [instanceId, tabPrefetchKey, instStatusState]);
+    }, [instanceId, tabPrefetchKey, instStatusState, readyForView]);
 
     const openSettingsHere = onOpenSettings && inst
-        ? () => onOpenSettings({ contour, name, instance: inst })
+        ? () => onOpenSettings({ contour: effectiveContour, name: effectiveName, instance: inst })
         : null;
     const openInstallHere = onOpenInstall && inst
         ? () => onOpenInstall({
-            contour,
-            name,
+            contour: effectiveContour,
+            name: effectiveName,
             versionId: inst.pendingUpdate ? inst.pendingUpdate.id : 0,
             pluginId: !inst.pendingUpdate ? (inst.pluginId || "") : "",
         })
@@ -487,49 +567,67 @@ export function PluginPage({
 
     const navigate = useCallback((nextView, nextArgs = {}, nextTitle = "", sourceItem = null) => {
         if (!nextView) return;
-        const targetTab = tabs.find((t) => t.id === nextView);
-        if (targetTab) {
-            setStack([]);
-            setActiveTab(nextView);
-            setTabArgs((prev) => ({ ...prev, [nextView]: nextArgs || {} }));
-            return;
-        }
-        const fromTitle = top
-            ? top.title
-            : (tabs.find((t) => t.id === activeTab)?.title || pluginName);
-        const targetViewDef = manifestViews.find((v) => v && v.id === nextView) || null;
-        const preview = buildDetailPreview(targetViewDef, sourceItem, nextTitle);
-        setStack((prev) => [
-            ...prev,
-            {
-                view: nextView,
-                args: nextArgs || {},
-                title: nextTitle || viewTitle(manifestViews, nextView),
-                fromTitle,
-                preview,
-            },
-        ]);
-    }, [tabs, top, activeTab, pluginName, manifestViews]);
+        setRouteState((prev) => {
+            const base = prev.sig === targetSig ? prev : { sig: targetSig, ...derivedRoute };
+            const targetTab = tabs.find((t) => t.id === nextView);
+            if (targetTab) {
+                return {
+                    ...base,
+                    stack: [],
+                    activeTab: nextView,
+                    tabArgs: { ...base.tabArgs, [nextView]: nextArgs || {} },
+                };
+            }
+            const curTop = base.stack.length > 0 ? base.stack[base.stack.length - 1] : null;
+            const fromTitle = curTop
+                ? curTop.title
+                : (tabs.find((t) => t.id === base.activeTab)?.title || pluginName);
+            const targetViewDef = manifestViews.find((v) => v && v.id === nextView) || null;
+            const preview = buildDetailPreview(targetViewDef, sourceItem, nextTitle);
+            return {
+                ...base,
+                stack: [
+                    ...base.stack,
+                    {
+                        view: nextView,
+                        args: nextArgs || {},
+                        title: nextTitle || viewTitle(manifestViews, nextView),
+                        fromTitle,
+                        preview,
+                    },
+                ],
+            };
+        });
+    }, [targetSig, derivedRoute, tabs, pluginName, manifestViews]);
 
     const switchTab = useCallback((tabId) => {
-        setStack([]);
-        setActiveTab(tabId);
-        setTabArgs((prev) => {
-            if (!Object.hasOwn(prev, tabId)) return prev;
-            const copy = { ...prev };
-            delete copy[tabId];
-            return copy;
+        setRouteState((prev) => {
+            const base = prev.sig === targetSig ? prev : { sig: targetSig, ...derivedRoute };
+            const nextTabArgs = Object.hasOwn(base.tabArgs, tabId)
+                ? (() => {
+                    const copy = { ...base.tabArgs };
+                    delete copy[tabId];
+                    return copy;
+                })()
+                : base.tabArgs;
+            return {
+                ...base,
+                stack: [],
+                activeTab: tabId,
+                tabArgs: nextTabArgs,
+            };
         });
-    }, []);
+    }, [targetSig, derivedRoute]);
 
     const clearCurrentArgs = useCallback(() => {
-        setTabArgs((prev) => {
-            if (!Object.hasOwn(prev, activeTab)) return prev;
-            const copy = { ...prev };
-            delete copy[activeTab];
-            return copy;
+        setRouteState((prev) => {
+            const base = prev.sig === targetSig ? prev : { sig: targetSig, ...derivedRoute };
+            if (!Object.hasOwn(base.tabArgs, base.activeTab)) return base;
+            const copy = { ...base.tabArgs };
+            delete copy[base.activeTab];
+            return { ...base, tabArgs: copy };
         });
-    }, [activeTab]);
+    }, [targetSig, derivedRoute]);
 
     const applyFilterArgs = useCallback(
         (nextArgs) => applyPluginViewArgs(instanceId, currentView, currentArgs, nextArgs),
@@ -538,23 +636,30 @@ export function PluginPage({
 
     const openFilterForm = useCallback(({ mode, item, saveRef, deleteRef }) => {
         if (!saveRef || !saveRef.tool) return;
-        const fromTitle = top
-            ? top.title
-            : (tabs.find((t) => t.id === activeTab)?.title || pluginName);
-        setStack((prev) => [
-            ...prev,
-            {
-                kind: "filter-form",
-                mode: mode === "edit" ? "edit" : "new",
-                title: mode === "edit" ? "Edit filter" : "New filter",
-                fromTitle,
-                item: item || null,
-                saveRef,
-                deleteRef: deleteRef || null,
-                actionSchemas: viewState.actionSchemas || {},
-            },
-        ]);
-    }, [top, tabs, activeTab, pluginName, viewState.actionSchemas]);
+        setRouteState((prev) => {
+            const base = prev.sig === targetSig ? prev : { sig: targetSig, ...derivedRoute };
+            const curTop = base.stack.length > 0 ? base.stack[base.stack.length - 1] : null;
+            const fromTitle = curTop
+                ? curTop.title
+                : (tabs.find((t) => t.id === base.activeTab)?.title || pluginName);
+            return {
+                ...base,
+                stack: [
+                    ...base.stack,
+                    {
+                        kind: "filter-form",
+                        mode: mode === "edit" ? "edit" : "new",
+                        title: mode === "edit" ? "Edit filter" : "New filter",
+                        fromTitle,
+                        item: item || null,
+                        saveRef,
+                        deleteRef: deleteRef || null,
+                        actionSchemas: viewState.actionSchemas || {},
+                    },
+                ],
+            };
+        });
+    }, [targetSig, derivedRoute, tabs, pluginName, viewState.actionSchemas]);
 
     const onFilterSaved = useCallback(() => {
         popDetail();
@@ -574,8 +679,8 @@ export function PluginPage({
             ? (detailRef || viewTitle(manifestViews, currentView))
             : pluginName);
     const headSub = top
-        ? (repoName ? `${pluginName} · ${repoName}` : (name ? `${pluginName} · ${name}` : pluginName))
-        : name;
+        ? (repoName ? `${pluginName} · ${repoName}` : (effectiveName ? `${pluginName} · ${effectiveName}` : pluginName))
+        : effectiveName;
 
     const detailHeadTools = topIsFilterForm ? null : html`
         ${externalUrl && html`
@@ -661,12 +766,13 @@ export function PluginPage({
         <section
             class="plg-page"
             data-plugin-route="plugin"
+            data-contour=${effectiveContour || 0}
             data-plugin=${instanceId}
             data-view=${activePage ? activePage.id : currentView}
             data-detail=${top ? "true" : "false"}
             aria-label=${pluginName}
         >
-            ${showTabs && html`
+            ${readyForView && showTabs && html`
                 <div class="pztabs tqtabs plg-tabs" role="tablist" aria-label=${`${pluginName} views`}>
                     ${tabs.map((tab) => html`
                         <button
@@ -682,7 +788,19 @@ export function PluginPage({
                 </div>
             `}
 
-            ${topIsFilterForm && html`
+            ${waitingForInstance && instState.loading && html`<p class="empty">Loading plugin…</p>`}
+            ${linkError && html`
+                <div class="plg-err-card" data-plugin-link-error="true" role="alert">
+                    <div class="plg-err-title">${linkError.title}</div>
+                    <div class="plg-err-sub">${linkError.message}</div>
+                    <div class="plg2-btnrow">
+                        <button type="button" class="plg-btn-sm primary" onClick=${closePage}>
+                            ${effectiveName ? `Open ${effectiveName} plugins` : "Back"}
+                        </button>
+                    </div>
+                </div>
+            `}
+            ${readyForView && topIsFilterForm && html`
                 <${BoardFilterForm}
                     key=${`${top.mode}:${(top.item && top.item.id) || "new"}`}
                     mode=${top.mode}
@@ -696,7 +814,7 @@ export function PluginPage({
                     onSaved=${onFilterSaved}
                 />
             `}
-            ${!topIsFilterForm && activePage && html`
+            ${readyForView && !topIsFilterForm && activePage && html`
                 <${PluginSandboxPage}
                     instance=${instanceId}
                     inst=${inst}
@@ -708,12 +826,12 @@ export function PluginPage({
                     onOpenSettings=${openSettingsHere}
                 />
             `}
-            ${!topIsFilterForm && !activePage && viewState.status === "ready" && viewState.refreshing && html`
+            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "ready" && viewState.refreshing && html`
                 <div class="plg2-refresh-bar" data-plugin-refreshing="true" role="status" aria-label="Refreshing view">
                     <span class="plg2-refresh-track"></span>
                 </div>
             `}
-            ${!topIsFilterForm && !activePage && viewState.status === "ready" && viewState.refreshError && html`
+            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "ready" && viewState.refreshError && html`
                 <div class="plg2-refresh-err" data-plugin-refresh-error="true" role="status">
                     <span>Couldn't refresh · ${viewState.refreshError}</span>
                     <button
@@ -724,9 +842,9 @@ export function PluginPage({
                     >Retry</button>
                 </div>
             `}
-            ${!topIsFilterForm && !activePage && viewState.status === "loading" && html`<p class="empty">Loading ${viewTitle(manifestViews, currentView)}…</p>`}
-            ${!topIsFilterForm && !activePage && viewState.status === "empty" && html`<p class="empty">${pluginName}</p>`}
-            ${!topIsFilterForm && !activePage && viewState.status === "error" && html`
+            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "loading" && html`<p class="empty">Loading ${viewTitle(manifestViews, currentView)}…</p>`}
+            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "empty" && html`<p class="empty">${pluginName}</p>`}
+            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "error" && html`
                 <${PluginStateBox}
                     state=${viewState}
                     inst=${inst}
@@ -736,7 +854,7 @@ export function PluginPage({
                     onOpenInstall=${openInstallHere}
                 />
             `}
-            ${!topIsFilterForm && !activePage && viewState.status === "ready" && viewState.data && (
+            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "ready" && viewState.data && (
                 effectiveKind === "list"
                     ? html`<${PluginListView}
                         key=${`${instanceId}:${currentView}`}
