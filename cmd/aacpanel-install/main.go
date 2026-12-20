@@ -29,7 +29,7 @@ const usage = `usage: aacpanel-install [install] [--plain] [--yes] [--adopt] [--
        aacpanel-install enroll [--plain]
        aacpanel-install migrate plan|apply|verify|rollback|finish [--plain] [--yes]
        aacpanel-install contour plan|apply|verify|rollback <home> [--account NAME] [--token-key PATH] [--yes] [--plain]
-       aacpanel-install uninstall [--yes] [--purge-db] [--purge-state] [--purge-env] [--purge-files] [--purge-exec] [--purge-data] [--dry-run] [--plain]
+       aacpanel-install uninstall [--yes] [--purge-db] [--purge-state] [--purge-env] [--purge-files] [--purge-exec] [--purge-data] [--purge-contours] [--dry-run] [--plain]
        aacpanel-install demo [--speed N] [--fail STEP]
 
   install is also what runs without a command. It looks the machine

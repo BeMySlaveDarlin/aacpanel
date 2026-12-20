@@ -212,7 +212,8 @@ catches up on its own, and a deploy does not leave the host unguarded while the
 database migrates.
 
 **The service coordinates restarts at the context cap.** Every five seconds it
-reads the collector's snapshot. A Claude session or Codex thread in a project with
+reads the collector's snapshot. A Claude session, Codex daemon thread or Gemini ACP
+session in a project with
 `autoRestart`, with its turn over and no question or permission pending, is
 asked to save once its context reaches the cap minus `guards.RestartMargin`,
 or after at least ten minutes idle by `statusUpdatedAt` with context at 95% of
@@ -1227,9 +1228,11 @@ either side, and the composer says so before the press.
 **A slash command is a message on the stream**, as `claude -p` takes one; the
 holder remembers a model and an effort picked that way — the model as it was
 picked, since the id claude resolves it to loses the context window. A clear
-is the exception: it starts a conversation under a new id, the holder keeps
-its session by the old one, and the session would drop off the panel. The
-holder refuses it whichever way it comes, and the composer does not offer it.
+starts a fresh context in place via `session.reset`: on the stream the holder
+runs `OpReset`, in tmux it sends `/clear`, on Codex it opens a new thread on the
+same daemon and unloads the old one, and on Gemini ACP it switches to a new ACP
+session inside the same holder. A Gemini session in tmux refuses `session.reset`
+until moved to the stream or restarted.
 
 **A command typed after "!" is claude's to run, not the model's**
 (`session.shell`). At a terminal the composer runs it in a shell of the
@@ -2390,10 +2393,11 @@ to the child's newest root conversation while skipping any subagent records.
 - **No `Allow always` from the ACP permission dock:** ACP permissions are
   answered per call (`allow_once` or `reject_once`); broader autonomy is chosen
   through the session's permission mode (`accept-edits` or `auto`).
-- **No `session.kill` escalation, `!shell` bar, `/btw` side chat or
-  `agy.update` action:** closing stops the holder or tmux session cleanly
-  without a kill escalation, and updating the `agy` binary stays outside the
-  panel's Machine screen.
+- **Managed `session.kill` vs outside `agy`, and missing extras:** managed
+  `agy` sessions on ACP and in tmux support `session.kill` (sending `SIGKILL` to
+  the holder/child or pane process). Closing an `outside` `agy` session sends
+  `SIGTERM` only. The `!shell` bar, `/btw` side chat and `agy.update` action
+  remain absent; updating the `agy` binary stays outside the Machine screen.
 
 ---
 
@@ -2406,8 +2410,8 @@ project starts with is not a set of form fields but a schema
 to, how lower levels lie over higher ones (nearest level wins across
 contour → group → project, with key-by-key merge for `env`), and when a running
 session takes a change — live (`model`, `effort`, `permissionMode` in panel,
-`remoteControl`, host settings, and Codex `codexModel`, `codexEffort`,
-`codexPermissionMode`), on a move between terminal and panel, or at the next
+`remoteControl`, host settings, Codex `codexModel`, `codexEffort`,
+`codexPermissionMode`, and Gemini `agyModel`, `agyEffort`, `agyPermissionMode`), on a move between terminal and panel, or at the next
 start. The screens are drawn from it (`GET /api/profiles/schema`, answered
 without the database), the claude launcher reads exactly its common keys and
 claude's, and a test holds the two lists equal. Retired keys are named with the
@@ -2422,36 +2426,38 @@ wait with the rest. They govern automatic recovery of sessions after the host
 reboots, independently of the context restart switch, change no agent flag and
 start nothing when saved.
 
-**Every key is of an agent.** `agent` — Claude Code or Codex, Claude Code where
-nothing is said — is what New and a restart of a project start; it, the first
-message, `panelTools` and the session-life switches are common; the
-agent-specific keys name claude or codex (`Param.Agent`), and a settings page
-shows a top summary roster (`Who works here`) above declarative agent tabs with
-identical per-agent control rows. The codex keys — where codex lives
-(`In panel` or `In terminal`), its model picked from what the codex daemon
-lists (the question `codex.models`), the effort and the unified
+**Every key is of an agent.** `agent` — Claude Code, Codex or Gemini (`agy`),
+Claude Code where nothing is said — is what New and a restart of a project
+start; it, the first message, `panelTools` and the session-life switches are
+common; the agent-specific keys name `claude`, `codex` or `agy` (`Param.Agent`),
+and a settings page shows a top summary roster (`Who works here`) above
+declarative agent tabs with identical per-agent control rows. The codex keys —
+where codex lives (`In panel` or `In terminal`), its model picked from what the
+codex daemon lists (the question `codex.models`), the effort and the unified
 `codexPermissionMode` scale (`Plan`, `Ask`, `Accept edits`, `Auto`) — are saved
 and checked like the rest; off-scale values are held as `bypassPermissions` is
 with a warning to return to the scale, `approvalPolicy: untrusted` is never
 sent to `thread/start`, and an unset key leaves it to the `config.toml` of the
-codex home. New of a project whose agent is codex starts a codex session, as
-"Codex sessions" says. The sheet that confirms New offers both agents, the
-project's taken and marked, so Open alone starts what the map says; the other
-one picked there goes as `params.agent` and is laid over the launch for that
-start alone — the map stays as it was, and the next New offers the project's
-agent again. Codex is offered switched off, with the reason, where the
-contour has no codex home (`codexHome` of the contour in the map, from the
-collector), where that home is the one of its first account of codex and no
-account of codex is bound to the project, its group or the contour
-(`codexOff` of the project, from the service), or where the project is not on
-the map, and the service refuses codex for
-a session the map does not hold. A resume goes on with what the archive row
-names rather than with what the project starts: a conversation of claude, or a
-thread of codex with `agent: codex` and the contour of its home, which takes no
-project, as "Codex sessions" says; any other agent named for a resume is
-refused. A restart of a claude session of a project whose agent is codex is
-refused: a codex thread does not take the place of a claude conversation. A
-claude conversation resumed or moved between tmux and the stream stays
+codex home. The Gemini keys — `agyTransport` (`In panel` or `In terminal`),
+`agyModel`, `agyEffort`, `agyPermissionMode` and launch-time `agyRemoteControl`
+(for tmux) — follow the same schema. New of a project whose agent is codex or
+agy starts that agent's session. The sheet that confirms New offers the
+configured agents, the project's taken and marked, so Open alone starts what the
+map says; another agent picked there goes as `params.agent` and is laid over
+the launch for that start alone — the map stays as it was, and the next New
+offers the project's agent again. Codex is offered switched off, with the reason,
+where the contour has no codex home (`codexHome` of the contour in the map, from
+the collector), where that home is the one of its first account of codex and no
+account of codex is bound to the project, its group or the contour (`codexOff`
+of the project, from the service), or where the project is not on the map, and
+the service refuses codex for a session the map does not hold. A resume goes on
+with what the archive row names rather than with what the project starts: a
+conversation of claude, a thread of codex with `agent: codex` and the contour of
+its home (which takes no project, as "Codex sessions" says), or a conversation
+of agy with `agent: agy`; any other agent named for a resume is refused. A
+restart of a session of one agent in a project configured for another keeps the
+session's agent instead of replacing it with a different agent's conversation.
+A claude conversation resumed or moved between tmux and the stream stays
 claude's and goes on.
 
 **Effective values carry their layer.** A project's value comes from the
@@ -2736,16 +2742,18 @@ The list of actions is closed.
 | containers | `container.start`, `container.stop`, `container.restart` |
 | stacks | `stack.up`, `stack.down` |
 | agents of the host | `codex.update`, `claude.update` |
-| sessions | `session.open`, `session.resume`, `session.close`, `session.freeze`, `session.thaw`, `session.restart`, `session.kill`, `session.send`, `session.letter`, `session.answer`, `session.dismiss`, `session.stop`, `session.background`, `session.escape`, `session.file`, `session.command`, `session.shell`, `session.set`, `session.mcp`, `session.permit`, `session.switch`, `session.unqueue`, `session.rename`, `session.role`, `session.remote`, `session.parent`, `session.detach`, `session.intent`, `session.pin` |
+| sessions | `session.open`, `session.resume`, `session.close`, `session.freeze`, `session.thaw`, `session.restart`, `session.reset`, `session.convert`, `session.move`, `session.kill`, `session.send`, `session.letter`, `session.answer`, `session.dismiss`, `session.stop`, `session.background`, `session.escape`, `session.file`, `session.command`, `session.shell`, `session.set`, `session.mcp`, `session.permit`, `session.switch`, `session.unqueue`, `session.rename`, `session.role`, `session.remote`, `session.parent`, `session.detach`, `session.intent`, `session.pin` |
 | Claude background sessions | `session.bgattach`, `session.bgstop`, `session.bgadopt` |
 | windows | `window.open`, `window.close` |
-| background work | `task.stop`, `agent.stop`, `observer.stop`, `alarm.cancel` |
+| background work | `task.stop`, `task.summary`, `agent.stop`, `observer.stop`, `alarm.cancel` |
 | disk | `project.create`, `project.move` |
+| accounts | `account.make`, `account.drop`, `account.guard`, `account.login`, `account.token`, `account.untoken` |
+| plugins | `plugin.action` |
 | terminals | `term.start`, `term.peek`, `term.close`, `term.rename`, `term.console`, `tmux.close` |
 | secrets | `secret.put`, `secret.drop` |
 
-`act.run`, `act.stop`, `act.cancel`, `act.withdraw` and `session.ready` belong to the service alone: it records readiness in the
-database, appears in the journal and grants the executor no new action.
+`act.run`, `act.stop`, `act.cancel`, `act.withdraw`, `session.ready`, `session.finalize`, `project.pause` and `host.shutdown` belong to the service alone: they coordinate work or record state in the
+database, appear in the journal and grant the executor no new action.
 
 What is deliberately not on the list: removing containers, images and volumes,
 `docker exec`, editing compose, package operations, restarting itself. The two
