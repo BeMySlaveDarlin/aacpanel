@@ -1,0 +1,96 @@
+{
+  "apiVersion": 1,
+  "id": "yougile",
+  "name": "YouGile",
+  "version": "0.1.0",
+  "description": "Personal YouGile task board, task details with chat comments, task actions, and assignment/move notifications",
+  "icon": "icon.svg",
+  "icons": {
+    "task": "icons/task.svg"
+  },
+  "chip": {
+    "tool": "view_chip",
+    "refresh": { "everyMin": 5 }
+  },
+  "server": {
+    "command": ["bin/server"]
+  },
+  "network": ["ru.yougile.com"],
+  "secrets": [
+    {
+      "id": "api_key",
+      "title": "YouGile API key",
+      "hint": "REST API v2 key (Bearer token for ru.yougile.com/api-v2)",
+      "required": true
+    }
+  ],
+  "settings": {
+    "type": "object",
+    "properties": {
+      "board": {
+        "type": "string",
+        "title": "Board",
+        "description": "YouGile board to display and monitor",
+        "x-options": { "tool": "list_boards" }
+      },
+      "chipColumns": {
+        "type": "array",
+        "items": { "type": "string" },
+        "title": "Chip columns",
+        "description": "Board columns counted on the contour chip; leave empty to count all columns except tasks marked completed",
+        "x-options": { "tool": "list_columns" }
+      },
+      "team": {
+        "type": "string",
+        "title": "Team slug (optional)",
+        "description": "Workspace slug from https://yougile.com/team/<team>/ for Open in YouGile links; leave empty to omit external links"
+      }
+    }
+  },
+  "views": [
+    {
+      "id": "board",
+      "title": "Board",
+      "kind": "board",
+      "tool": "view_board",
+      "tab": true,
+      "open": "task",
+      "refresh": { "onOpen": true, "everyMin": 5 }
+    },
+    {
+      "id": "task",
+      "kind": "card",
+      "tool": "view_task"
+    }
+  ],
+  "actions": [
+    {
+      "tool": "move_task",
+      "title": "Move task to column",
+      "changes": true
+    },
+    {
+      "tool": "complete_task",
+      "title": "Complete or reopen task",
+      "changes": true
+    },
+    {
+      "tool": "comment_task",
+      "title": "Comment on task",
+      "changes": true
+    }
+  ],
+  "events": [
+    {
+      "id": "task_assigned",
+      "title": "New task assigned to me",
+      "push": true
+    },
+    {
+      "id": "task_moved",
+      "title": "My task moved to another column",
+      "push": true
+    }
+  ],
+  "poll": { "everyMin": 5 }
+}
