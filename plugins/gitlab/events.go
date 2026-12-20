@@ -81,7 +81,7 @@ func (p *gitlabPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 		}
 
 		for _, mr := range pd.allMRs {
-			if mr.State == "opened" && requestsMyReview(mr, u.Username) && !isMineMR(mr, u.Username) {
+			if mr.State == "opened" && requestsMyReview(mr, u.Username) && !isMineMR(mr, u.Username) && !approvedByViewer(mr, u.Username) {
 				key := fmt.Sprintf("review_requested:%s:%d", pd.project, mr.IID)
 				ev := map[string]any{
 					"event":     "review_requested",

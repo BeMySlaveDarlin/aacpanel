@@ -100,6 +100,12 @@
       "title": "Merge PR",
       "changes": true,
       "danger": true
+    },
+    {
+      "tool": "close_pr",
+      "title": "Close PR",
+      "changes": true,
+      "danger": true
     }
   ],
   "events": [

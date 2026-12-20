@@ -316,6 +316,18 @@ func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*s
 			fmt.Sprintf("Work on GitHub PR %s#%d: %s", pr.Repo, pr.Number, pr.Title),
 			pr.Title, pr.HeadRef,
 		)
+		var rowActions []map[string]any
+		if !mine {
+			rowActions = []map[string]any{
+				{
+					"tool":  "review_pr",
+					"title": "Approve",
+					"tone":  "ok",
+					"group": "review",
+					"args":  map[string]any{"repo": pr.Repo, "number": pr.Number, "event": "APPROVE"},
+				},
+			}
+		}
 		items = append(items, sdk.ListItem{
 			ID:        fmt.Sprintf("%s#%d", pr.Repo, pr.Number),
 			Title:     fmt.Sprintf("#%d %s", pr.Number, pr.Title),
@@ -325,14 +337,7 @@ func (p *githubPlugin) viewPRs(ctx context.Context, rawArgs json.RawMessage) (*s
 			URL:       pr.URL,
 			OpenArgs:  map[string]any{"repo": pr.Repo, "number": pr.Number},
 			Relations: rel,
-			Actions: []map[string]any{
-				{
-					"tool":  "review_pr",
-					"title": "Approve",
-					"tone":  "ok",
-					"args":  map[string]any{"repo": pr.Repo, "number": pr.Number, "event": "APPROVE"},
-				},
-			},
+			Actions:   rowActions,
 			UpdatedAt: pr.UpdatedAt,
 		})
 	}
@@ -425,6 +430,7 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 					{
 						"tool":  "rerun_ci",
 						"title": "Rerun CI",
+						"group": "ci",
 						"args":  map[string]any{"repo": rd.repo, "run_id": run.ID, "failed_only": st == "bad"},
 					},
 				},
@@ -473,13 +479,15 @@ func (p *githubPlugin) viewPR(ctx context.Context, rawArgs json.RawMessage) (*sd
 		reviews       []ghReview
 		runs          []ghWorkflowRun
 		resolvedMap   map[int64]bool
+		viewer        string
 		issueErr      error
 		pullErr       error
 		reviewErr     error
 		runsErr       error
+		viewerErr     error
 		wg            sync.WaitGroup
 	)
-	wg.Add(5)
+	wg.Add(6)
 	go func() {
 		defer wg.Done()
 		issueComments, issueErr = p.gh.ListIssueComments(ctx, owner, name, args.Number)
@@ -500,8 +508,12 @@ func (p *githubPlugin) viewPR(ctx context.Context, rawArgs json.RawMessage) (*sd
 		defer wg.Done()
 		resolvedMap = p.gh.ListReviewThreadStates(ctx, owner, name, args.Number)
 	}()
+	go func() {
+		defer wg.Done()
+		viewer, viewerErr = p.gh.ViewerLogin(ctx)
+	}()
 	wg.Wait()
-	for _, err := range []error{issueErr, pullErr, reviewErr, runsErr} {
+	for _, err := range []error{issueErr, pullErr, reviewErr, runsErr, viewerErr} {
 		if err != nil {
 			return nil, err
 		}
@@ -561,41 +573,58 @@ func (p *githubPlugin) viewPR(ctx context.Context, rawArgs json.RawMessage) (*sd
 		})
 	}
 
-	actions := []map[string]any{
-		{
-			"tool":    "review_pr",
-			"title":   "Approve",
-			"primary": true,
-			"tone":    "ok",
-			"args":    map[string]any{"repo": args.Repo, "number": args.Number, "event": "APPROVE"},
-		},
-		{
-			"tool":  "review_pr",
-			"title": "Request changes",
-			"tone":  "warn",
-			"args":  map[string]any{"repo": args.Repo, "number": args.Number, "event": "REQUEST_CHANGES"},
-		},
-		{
-			"tool":  "comment_pr",
-			"title": "Comment",
-			"args":  map[string]any{"repo": args.Repo, "number": args.Number},
-		},
+	actions := make([]map[string]any, 0, 6)
+	if !isMinePR(*pr, viewer) {
+		actions = append(actions,
+			map[string]any{
+				"tool":    "review_pr",
+				"title":   "Approve",
+				"primary": true,
+				"tone":    "ok",
+				"group":   "review",
+				"args":    map[string]any{"repo": args.Repo, "number": args.Number, "event": "APPROVE"},
+			},
+			map[string]any{
+				"tool":  "review_pr",
+				"title": "Request changes",
+				"tone":  "warn",
+				"group": "review",
+				"args":  map[string]any{"repo": args.Repo, "number": args.Number, "event": "REQUEST_CHANGES"},
+			},
+		)
 	}
+	actions = append(actions, map[string]any{
+		"tool":  "comment_pr",
+		"title": "Comment",
+		"group": "conversation",
+		"args":  map[string]any{"repo": args.Repo, "number": args.Number},
+	})
 	if latestRun != nil {
 		st := runStatusOf(latestRun.Status, latestRun.Conclusion)
 		actions = append(actions, map[string]any{
 			"tool":  "rerun_ci",
 			"title": "Rerun CI",
+			"group": "ci",
 			"args":  map[string]any{"repo": args.Repo, "run_id": latestRun.ID, "failed_only": st == "bad"},
 		})
 	}
 	if pr.State == "open" {
-		actions = append(actions, map[string]any{
-			"tool":  "merge_pr",
-			"title": "Merge PR",
-			"tone":  "bad",
-			"args":  map[string]any{"repo": args.Repo, "number": args.Number},
-		})
+		actions = append(actions,
+			map[string]any{
+				"tool":    "merge_pr",
+				"title":   "Merge PR",
+				"primary": true,
+				"group":   "lifecycle",
+				"args":    map[string]any{"repo": args.Repo, "number": args.Number},
+			},
+			map[string]any{
+				"tool":  "close_pr",
+				"title": "Close PR",
+				"tone":  "bad",
+				"group": "lifecycle",
+				"args":  map[string]any{"repo": args.Repo, "number": args.Number},
+			},
+		)
 	}
 
 	threads := buildThreads(args.Repo, args.Number, pullComments, issueComments, resolvedMap)
@@ -829,11 +858,13 @@ func (p *githubPlugin) viewRun(ctx context.Context, rawArgs json.RawMessage) (*s
 				"tool":  "rerun_ci",
 				"title": "Rerun failed jobs",
 				"tone":  "warn",
+				"group": "ci",
 				"args":  map[string]any{"repo": args.Repo, "run_id": run.ID, "failed_only": true},
 			},
 			{
 				"tool":  "rerun_ci",
 				"title": "Rerun all jobs",
+				"group": "ci",
 				"args":  map[string]any{"repo": args.Repo, "run_id": run.ID, "failed_only": false},
 			},
 		},

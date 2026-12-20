@@ -66,50 +66,11 @@ func (p *gitlabPlugin) loadGlobalMRs(ctx context.Context, baseURL string) (viewe
 		snap := cached.(*globalMRSnapshot)
 		return snap.viewer, snap.mrs, nil
 	}
-	u, err := p.gl.Viewer(ctx, baseURL)
+	viewer, combined, err := p.gl.FetchGlobalMRs(ctx, baseURL)
 	if err != nil {
 		return "", nil, err
 	}
-	var (
-		mine    []glMR
-		review  []glMR
-		mineErr error
-		revErr  error
-		wg      sync.WaitGroup
-	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		mine, mineErr = p.gl.ListGlobalMergeRequests(ctx, baseURL, "created_by_me", "", 50)
-	}()
-	go func() {
-		defer wg.Done()
-		review, revErr = p.gl.ListGlobalMergeRequests(ctx, baseURL, "all", u.Username, 50)
-	}()
-	wg.Wait()
-	if mineErr != nil {
-		return "", nil, mineErr
-	}
-	if revErr != nil {
-		return "", nil, revErr
-	}
-	seen := make(map[string]bool, len(mine)+len(review))
-	combined := make([]glMR, 0, len(mine)+len(review))
-	for _, list := range [][]glMR{mine, review} {
-		for _, mr := range list {
-			proj := mrProjectPath(mr)
-			if proj == "" {
-				continue
-			}
-			dk := fmt.Sprintf("%s!%d", strings.ToLower(proj), mr.IID)
-			if seen[dk] {
-				continue
-			}
-			seen[dk] = true
-			combined = append(combined, mr)
-		}
-	}
-	snap := &globalMRSnapshot{viewer: u.Username, mrs: combined}
+	snap := &globalMRSnapshot{viewer: viewer, mrs: combined}
 	p.cache.Set(key, snap, "*")
 	return snap.viewer, snap.mrs, nil
 }
@@ -189,6 +150,22 @@ func requestsMyReview(mr glMR, viewer string) bool {
 		}
 	}
 	return false
+}
+
+func approvedByViewer(mr glMR, viewer string) bool {
+	for _, a := range mr.ApprovedBy {
+		if strings.EqualFold(a.User.Username, viewer) {
+			return true
+		}
+	}
+	return false
+}
+
+func retryPipelineTitle(status string) string {
+	if strings.EqualFold(status, "failed") {
+		return "Retry failed"
+	}
+	return "Retry"
 }
 
 func isDraftMR(mr glMR) bool {
@@ -330,7 +307,7 @@ func (p *gitlabPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 		if mine || rev {
 			mrCount++
 		}
-		if rev && !mine {
+		if rev && !mine && !approvedByViewer(mr, viewer) {
 			reviewWaiting = true
 		}
 	}
@@ -391,9 +368,14 @@ func (p *gitlabPlugin) viewMRs(ctx context.Context, rawArgs json.RawMessage) (*s
 		if !mine && !rev {
 			continue
 		}
+		approvedByMe := approvedByViewer(mr, viewer)
 		group := "Mine"
-		if rev && !mine {
-			group = "Review requested"
+		if !mine && rev {
+			if approvedByMe {
+				group = "Approved by you"
+			} else {
+				group = "Review requested"
+			}
 		}
 		badges := make([]map[string]any, 0, 4)
 		if isDraftMR(mr) {
@@ -403,17 +385,33 @@ func (p *gitlabPlugin) viewMRs(ctx context.Context, rawArgs json.RawMessage) (*s
 			st := glRunStatus(mr.HeadPipeline.Status, false)
 			badges = append(badges, sdk.MakeBadge("CI "+sdk.RunLabel(st), sdk.RunTone(st), "ci"))
 		}
-		if mr.Approved != nil {
-			if *mr.Approved {
-				badges = append(badges, sdk.MakeBadge("approved", "ok", ""))
-			} else {
-				badges = append(badges, sdk.MakeBadge("needs approval", "warn", ""))
+		if rev && !mine && approvedByMe {
+			badges = append(badges, sdk.MakeBadge("approved", "ok", ""))
+		} else {
+			if mr.Approved != nil {
+				if *mr.Approved {
+					badges = append(badges, sdk.MakeBadge("approved", "ok", ""))
+				} else {
+					badges = append(badges, sdk.MakeBadge("needs approval", "warn", ""))
+				}
+			} else if len(mr.ApprovedBy) > 0 {
+				badges = append(badges, sdk.MakeBadge(fmt.Sprintf("%d approved", len(mr.ApprovedBy)), "ok", ""))
 			}
-		} else if len(mr.ApprovedBy) > 0 {
-			badges = append(badges, sdk.MakeBadge(fmt.Sprintf("%d approved", len(mr.ApprovedBy)), "ok", ""))
+			if rev && !mine {
+				badges = append(badges, sdk.MakeBadge("review", "warn", "mr"))
+			}
 		}
-		if rev && !mine {
-			badges = append(badges, sdk.MakeBadge("review", "warn", "mr"))
+		var rowActions []map[string]any
+		if !mine && !approvedByMe {
+			rowActions = []map[string]any{
+				{
+					"tool":  "approve_mr",
+					"title": "Approve",
+					"tone":  "ok",
+					"group": "review",
+					"args":  map[string]any{"project": proj, "iid": mr.IID},
+				},
+			}
 		}
 		items = append(items, sdk.ListItem{
 			ID:        fmt.Sprintf("%s!%d", proj, mr.IID),
@@ -424,14 +422,7 @@ func (p *gitlabPlugin) viewMRs(ctx context.Context, rawArgs json.RawMessage) (*s
 			URL:       mr.WebURL,
 			OpenArgs:  map[string]any{"project": proj, "iid": mr.IID},
 			Relations: mrRelations(proj, mr),
-			Actions: []map[string]any{
-				{
-					"tool":  "approve_mr",
-					"title": "Approve",
-					"tone":  "ok",
-					"args":  map[string]any{"project": proj, "iid": mr.IID},
-				},
-			},
+			Actions:   rowActions,
 			UpdatedAt: mr.UpdatedAt,
 		})
 	}
@@ -505,7 +496,8 @@ func (p *gitlabPlugin) viewPipelines(ctx context.Context, rawArgs json.RawMessag
 				Actions: []map[string]any{
 					{
 						"tool":  "retry_pipeline",
-						"title": "Retry failed",
+						"title": retryPipelineTitle(pl.Status),
+						"group": "ci",
 						"args":  map[string]any{"project": pd.project, "pipeline_id": pl.ID},
 					},
 				},
@@ -694,42 +686,58 @@ func (p *gitlabPlugin) viewMR(ctx context.Context, rawArgs json.RawMessage) (*sd
 		})
 	}
 
-	actions := make([]map[string]any, 0, 4)
-	if approvedByMe {
-		actions = append(actions, map[string]any{
-			"tool":  "unapprove_mr",
-			"title": "Unapprove",
-			"tone":  "warn",
-			"args":  map[string]any{"project": projPath, "iid": args.IID},
-		})
-	} else {
-		actions = append(actions, map[string]any{
-			"tool":    "approve_mr",
-			"title":   "Approve",
-			"primary": true,
-			"tone":    "ok",
-			"args":    map[string]any{"project": projPath, "iid": args.IID},
-		})
+	actions := make([]map[string]any, 0, 5)
+	if !isMineMR(*mr, viewer.Username) {
+		if approvedByMe {
+			actions = append(actions, map[string]any{
+				"tool":  "unapprove_mr",
+				"title": "Unapprove",
+				"tone":  "warn",
+				"group": "review",
+				"args":  map[string]any{"project": projPath, "iid": args.IID},
+			})
+		} else {
+			actions = append(actions, map[string]any{
+				"tool":    "approve_mr",
+				"title":   "Approve",
+				"primary": true,
+				"tone":    "ok",
+				"group":   "review",
+				"args":    map[string]any{"project": projPath, "iid": args.IID},
+			})
+		}
 	}
 	actions = append(actions, map[string]any{
 		"tool":  "comment_mr",
 		"title": "Comment",
+		"group": "conversation",
 		"args":  map[string]any{"project": projPath, "iid": args.IID},
 	})
 	if pl != nil {
 		actions = append(actions, map[string]any{
 			"tool":  "retry_pipeline",
-			"title": "Retry failed jobs",
+			"title": retryPipelineTitle(pl.Status),
+			"group": "ci",
 			"args":  map[string]any{"project": projPath, "pipeline_id": pl.ID},
 		})
 	}
 	if mr.State == "opened" {
-		actions = append(actions, map[string]any{
-			"tool":  "merge_mr",
-			"title": "Merge MR",
-			"tone":  "bad",
-			"args":  map[string]any{"project": projPath, "iid": args.IID},
-		})
+		actions = append(actions,
+			map[string]any{
+				"tool":    "merge_mr",
+				"title":   "Merge MR",
+				"primary": true,
+				"group":   "lifecycle",
+				"args":    map[string]any{"project": projPath, "iid": args.IID},
+			},
+			map[string]any{
+				"tool":  "close_mr",
+				"title": "Close MR",
+				"tone":  "bad",
+				"group": "lifecycle",
+				"args":  map[string]any{"project": projPath, "iid": args.IID},
+			},
+		)
 	}
 
 	threads := buildGLThreads(projPath, args.IID, discussions, diffs)
@@ -1023,8 +1031,9 @@ func (p *gitlabPlugin) viewPipeline(ctx context.Context, rawArgs json.RawMessage
 		"actions": []map[string]any{
 			{
 				"tool":  "retry_pipeline",
-				"title": "Retry failed jobs",
+				"title": retryPipelineTitle(pl.Status),
 				"tone":  "warn",
+				"group": "ci",
 				"args":  map[string]any{"project": projPath, "pipeline_id": pl.ID},
 			},
 		},

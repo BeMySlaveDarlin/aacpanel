@@ -73,7 +73,7 @@ jobs:
 			return
 		}
 		var reqBody []byte
-		if r.Method == http.MethodPost || r.Method == http.MethodPut {
+		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
 			reqBody, _ = io.ReadAll(r.Body)
 			if r.URL.Path != "/graphql" {
 				fg.mu.Lock()
@@ -154,6 +154,28 @@ jobs:
 				"base":                map[string]any{"ref": "main", "sha": "c02d78b1111"},
 				"requested_reviewers": []map[string]any{{"login": "reviewer"}},
 			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/pulls/423":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":              423,
+				"title":               "SER-979: webhook retry backoff",
+				"body":                "Adds tenant-scoped backoff.",
+				"state":               "open",
+				"html_url":            "https://github.com/acme/backend/pull/423",
+				"updated_at":          "2026-12-19T10:20:00Z",
+				"additions":           45,
+				"deletions":           10,
+				"changed_files":       2,
+				"user":                map[string]any{"login": "teammate"},
+				"head":                map[string]any{"ref": "feat/webhook-backoff", "sha": "3a91e042222"},
+				"base":                map[string]any{"ref": "main", "sha": "c02d78b1111"},
+				"requested_reviewers": []map[string]any{{"login": "dev"}},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/issues/423/comments",
+			r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/pulls/423/comments",
+			r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/pulls/423/reviews":
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/backend/issues/418/comments":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
@@ -434,6 +456,9 @@ jobs:
 		case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/backend/pulls/418/merge":
 			_ = json.NewEncoder(w).Encode(map[string]any{"merged": true})
 
+		case r.Method == http.MethodPatch && (r.URL.Path == "/repos/acme/backend/pulls/418" || r.URL.Path == "/repos/acme/backend/pulls/423"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": "closed"})
+
 		default:
 			http.NotFound(w, r)
 		}
@@ -614,6 +639,31 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if !foundListRepos {
 		t.Fatal("server tools/list did not advertise list_repos")
 	}
+	var closeAction *plugin.ActionSpec
+	for i := range manifest.Actions {
+		if manifest.Actions[i].Tool == "close_pr" {
+			closeAction = &manifest.Actions[i]
+			break
+		}
+	}
+	if closeAction == nil || !closeAction.Changes || !closeAction.Danger {
+		t.Fatalf("manifest must declare close_pr with changes=true and danger=true, got %+v", closeAction)
+	}
+	foundCloseTool := false
+	for _, tool := range tools {
+		if tool.Name == "close_pr" {
+			foundCloseTool = true
+			if tool.Annotations == nil || tool.Annotations.ReadOnlyHint == nil || *tool.Annotations.ReadOnlyHint {
+				t.Fatalf("close_pr must set readOnlyHint=false, got %+v", tool.Annotations)
+			}
+			if tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
+				t.Fatalf("close_pr must set destructiveHint=true, got %+v", tool.Annotations)
+			}
+		}
+	}
+	if !foundCloseTool {
+		t.Fatal("server tools/list did not advertise close_pr")
+	}
 	if err := plugin.ReconcileTools(manifest, tools); err != nil {
 		// internal/plugin/reconcile.go does not yet recognize x-options tools;
 		// ensure the only reported mismatch is a declared x-options tool.
@@ -679,6 +729,11 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 				Repo        string `json:"repo"`
 				ExternalKey string `json:"externalKey"`
 			} `json:"relations"`
+			Actions []struct {
+				Tool  string `json:"tool"`
+				Title string `json:"title"`
+				Group string `json:"group"`
+			} `json:"actions"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(prsRes.StructuredContent, &prs); err != nil {
@@ -690,6 +745,11 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	foundPR418 := false
 	foundPR423 := false
 	for _, it := range prs.Items {
+		for _, act := range it.Actions {
+			if act.Group == "" {
+				t.Errorf("PR %s row action %s missing group", it.ID, act.Tool)
+			}
+		}
 		if it.ID == "acme/backend#418" {
 			foundPR418 = true
 			if it.Group != "Mine" {
@@ -698,11 +758,19 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 			if it.Relations.ExternalKey != "LMS-1234" || it.Relations.Branch != "feat/LMS-1234-pkce" || it.Relations.Repo != "acme/backend" {
 				t.Errorf("unexpected PR 418 relations: %+v", it.Relations)
 			}
+			for _, act := range it.Actions {
+				if act.Group == "review" || act.Tool == "review_pr" {
+					t.Errorf("own PR 418 list row must not offer review action, got %+v", it.Actions)
+				}
+			}
 		}
 		if it.ID == "acme/backend#423" {
 			foundPR423 = true
 			if it.Group != "Review requested" {
 				t.Errorf("PR 423 group = %q, want Review requested", it.Group)
+			}
+			if len(it.Actions) != 1 || it.Actions[0].Tool != "review_pr" || it.Actions[0].Group != "review" {
+				t.Errorf("foreign PR 423 list row actions = %+v, want review_pr in group review", it.Actions)
 			}
 		}
 	}
@@ -721,6 +789,24 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if err := plugin.ValidateView(plugin.KindList, runsRes.StructuredContent); err != nil {
 		t.Fatalf("ValidateView runs: %v", err)
 	}
+	var runsList struct {
+		Items []struct {
+			Actions []struct {
+				Tool  string `json:"tool"`
+				Group string `json:"group"`
+			} `json:"actions"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(runsRes.StructuredContent, &runsList); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range runsList.Items {
+		for _, act := range it.Actions {
+			if act.Group != "ci" {
+				t.Errorf("view_runs action %s group = %q, want ci", act.Tool, act.Group)
+			}
+		}
+	}
 	branchRunsRes, err := c.CallTool(ctx, "view_runs", map[string]any{"repo": "acme/backend", "branch": "feat/LMS-1234-pkce"})
 	if err != nil || branchRunsRes.IsError {
 		t.Fatalf("view_runs branch filter: res=%+v err=%v", branchRunsRes, err)
@@ -729,16 +815,24 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		t.Fatalf("ValidateView branch runs: %v", err)
 	}
 
-	// view_pr
+	// view_pr (own PR #418)
 	prRes, err := c.CallTool(ctx, "view_pr", map[string]any{"repo": "acme/backend", "number": 418})
 	if err != nil || prRes.IsError {
 		t.Fatalf("view_pr: res=%+v err=%v", prRes, err)
 	}
-	if err := plugin.ValidateView(plugin.KindCard, prRes.StructuredContent); err != nil {
-		t.Fatalf("ValidateView pr card: %v", err)
+	if err := plugin.ValidateViewForManifest(manifest, plugin.KindCard, prRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateViewForManifest pr card 418: %v", err)
+	}
+	type cardAction struct {
+		Tool    string `json:"tool"`
+		Title   string `json:"title"`
+		Group   string `json:"group"`
+		Primary bool   `json:"primary"`
+		Tone    string `json:"tone"`
 	}
 	var card struct {
-		Links []struct {
+		Actions []cardAction `json:"actions"`
+		Links   []struct {
 			Title string `json:"title"`
 			View  string `json:"view"`
 		} `json:"links"`
@@ -754,6 +848,28 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(prRes.StructuredContent, &card); err != nil {
 		t.Fatal(err)
 	}
+	ownByTool := map[string]cardAction{}
+	for _, act := range card.Actions {
+		if act.Group == "" {
+			t.Errorf("own PR 418 action %s missing group", act.Tool)
+		}
+		if act.Group == "review" || act.Tool == "review_pr" {
+			t.Errorf("own PR 418 card must not offer review action, got %+v", card.Actions)
+		}
+		ownByTool[act.Tool] = act
+	}
+	if ownByTool["comment_pr"].Group != "conversation" {
+		t.Errorf("own PR comment_pr = %+v, want group conversation", ownByTool["comment_pr"])
+	}
+	if ownByTool["rerun_ci"].Group != "ci" {
+		t.Errorf("own PR rerun_ci = %+v, want group ci", ownByTool["rerun_ci"])
+	}
+	if ownByTool["merge_pr"].Group != "lifecycle" || !ownByTool["merge_pr"].Primary {
+		t.Errorf("own PR merge_pr = %+v, want group lifecycle primary=true", ownByTool["merge_pr"])
+	}
+	if ownByTool["close_pr"].Group != "lifecycle" || ownByTool["close_pr"].Tone != "bad" {
+		t.Errorf("own PR close_pr = %+v, want group lifecycle tone=bad", ownByTool["close_pr"])
+	}
 	if len(card.Threads) != 3 {
 		t.Fatalf("got %d threads (want 2 code + 1 general): %+v", len(card.Threads), card.Threads)
 	}
@@ -767,17 +883,50 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		t.Errorf("expected thread 1 resolved, got %+v", card.Threads[1].Resolved)
 	}
 
+	// view_pr (foreign PR #423)
+	prForeignRes, err := c.CallTool(ctx, "view_pr", map[string]any{"repo": "acme/backend", "number": 423})
+	if err != nil || prForeignRes.IsError {
+		t.Fatalf("view_pr 423: res=%+v err=%v", prForeignRes, err)
+	}
+	if err := plugin.ValidateViewForManifest(manifest, plugin.KindCard, prForeignRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateViewForManifest pr card 423: %v", err)
+	}
+	var foreignCard struct {
+		Actions []cardAction `json:"actions"`
+	}
+	if err := json.Unmarshal(prForeignRes.StructuredContent, &foreignCard); err != nil {
+		t.Fatal(err)
+	}
+	foreignReview := 0
+	foreignByTool := map[string]cardAction{}
+	for _, act := range foreignCard.Actions {
+		if act.Group == "" {
+			t.Errorf("foreign PR 423 action %s missing group", act.Tool)
+		}
+		if act.Group == "review" && act.Tool == "review_pr" {
+			foreignReview++
+		}
+		foreignByTool[act.Tool] = act
+	}
+	if foreignReview != 2 {
+		t.Errorf("foreign PR 423 review actions = %d, want 2 (Approve, Request changes): %+v", foreignReview, foreignCard.Actions)
+	}
+	if foreignByTool["comment_pr"].Group != "conversation" || foreignByTool["merge_pr"].Group != "lifecycle" || foreignByTool["close_pr"].Group != "lifecycle" {
+		t.Errorf("foreign PR 423 unexpected action groups: %+v", foreignCard.Actions)
+	}
+
 	// view_run
 	runRes, err := c.CallTool(ctx, "view_run", map[string]any{"repo": "acme/backend", "run_id": 9821})
 	if err != nil || runRes.IsError {
 		t.Fatalf("view_run: res=%+v err=%v", runRes, err)
 	}
-	if err := plugin.ValidateView(plugin.KindPipeline, runRes.StructuredContent); err != nil {
-		t.Fatalf("ValidateView run pipeline: %v", err)
+	if err := plugin.ValidateViewForManifest(manifest, plugin.KindPipeline, runRes.StructuredContent); err != nil {
+		t.Fatalf("ValidateViewForManifest run pipeline: %v", err)
 	}
 	var pipe struct {
-		Status   string `json:"status"`
-		Duration string `json:"duration"`
+		Status   string       `json:"status"`
+		Duration string       `json:"duration"`
+		Actions  []cardAction `json:"actions"`
 		Jobs     []struct {
 			ID    string   `json:"id"`
 			Name  string   `json:"name"`
@@ -787,6 +936,11 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	}
 	if err := json.Unmarshal(runRes.StructuredContent, &pipe); err != nil {
 		t.Fatal(err)
+	}
+	for _, act := range pipe.Actions {
+		if act.Group != "ci" {
+			t.Errorf("view_run action %s group = %q, want ci", act.Tool, act.Group)
+		}
 	}
 	if pipe.Status != "bad" || len(pipe.Jobs) != 4 {
 		t.Fatalf("unexpected pipeline: %+v", pipe)
@@ -865,6 +1019,7 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		{"rerun_ci", map[string]any{"repo": "acme/backend", "run_id": 9821, "failed_only": true}, "POST /repos/acme/backend/actions/runs/9821/rerun-failed-jobs"},
 		{"rerun_ci", map[string]any{"repo": "acme/backend", "run_id": 9821, "failed_only": false}, "POST /repos/acme/backend/actions/runs/9821/rerun"},
 		{"merge_pr", map[string]any{"repo": "acme/backend", "number": 418, "method": "squash"}, "PUT /repos/acme/backend/pulls/418/merge"},
+		{"close_pr", map[string]any{"repo": "acme/backend", "number": 418}, "PATCH /repos/acme/backend/pulls/418"},
 	}
 	for _, ac := range actionCalls {
 		res, err := c.CallTool(ctx, ac.tool, ac.args)
@@ -879,13 +1034,119 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		t.Fatal("fake GitHub received request without valid Bearer token")
 	}
 	gotPaths := make([]string, len(fg.calls))
+	var closeBody string
 	for i, call := range fg.calls {
 		gotPaths[i] = call.Method + " " + call.Path
+		if call.Method == http.MethodPatch && call.Path == "/repos/acme/backend/pulls/418" {
+			closeBody = call.Body
+		}
 	}
 	for _, ac := range actionCalls {
 		if !slices.Contains(gotPaths, ac.want) {
 			t.Errorf("missing HTTP call %q in %v", ac.want, gotPaths)
 		}
+	}
+	var closePayload struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal([]byte(closeBody), &closePayload); err != nil || closePayload.State != "closed" {
+		t.Fatalf("close_pr body = %q, want {\"state\":\"closed\"}", closeBody)
+	}
+}
+
+func TestGitHubPluginClosePRCacheInvalidation(t *testing.T) {
+	var gqlHits atomic.Int64
+	var patchBody atomic.Value
+	var patchPath atomic.Value
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			gqlHits.Add(1)
+			reqBody, _ := io.ReadAll(r.Body)
+			prs := []map[string]any{
+				{
+					"number":      418,
+					"title":       "Close target",
+					"isDraft":     false,
+					"url":         "https://github.com/acme/backend/pull/418",
+					"updatedAt":   "2026-12-19T10:15:00Z",
+					"headRefName": "feat/close",
+					"baseRefName": "main",
+					"author":      map[string]any{"login": "dev"},
+					"repository":  map[string]any{"nameWithOwner": "acme/backend"},
+				},
+			}
+			data := map[string]any{
+				"viewer": map[string]any{"login": "dev"},
+				"r0": map[string]any{
+					"nameWithOwner":    "acme/backend",
+					"defaultBranchRef": map[string]any{"name": "main", "target": map[string]any{"committedDate": "2026-12-19T09:00:00Z"}},
+				},
+			}
+			for k, v := range evalGraphQLSearchFields(reqBody, "dev", prs) {
+				data[k] = v
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/backend/pulls/418":
+			raw, _ := io.ReadAll(r.Body)
+			patchPath.Store(r.URL.Path)
+			patchBody.Store(string(raw))
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": "closed"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	bin := filepath.Join(t.TempDir(), "server")
+	buildReproducible(t, bin)
+	pluginDir := copyPluginDir(t, bin)
+	c := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
+		{ID: 1, Name: "backend", Path: "/srv/proj/backend", Remotes: map[string]string{"origin": "git@github.com:acme/backend.git"}},
+	})
+	ctx := context.Background()
+
+	if res, err := c.CallTool(ctx, "view_prs", nil); err != nil || res.IsError {
+		t.Fatalf("cold view_prs failed: res=%+v err=%v", res, err)
+	}
+	if res, err := c.CallTool(ctx, "view_chip", nil); err != nil || res.IsError {
+		t.Fatalf("warm view_chip failed: res=%+v err=%v", res, err)
+	}
+	if got := gqlHits.Load(); got != 1 {
+		t.Fatalf("expected 1 GraphQL call after cold view_prs + warm view_chip, got %d", got)
+	}
+	if res, err := c.CallTool(ctx, "view_prs", nil); err != nil || res.IsError {
+		t.Fatalf("cached view_prs failed: res=%+v err=%v", res, err)
+	}
+	if got := gqlHits.Load(); got != 1 {
+		t.Fatalf("cached view_prs hit network: got %d calls, want 1", got)
+	}
+
+	if res, err := c.CallTool(ctx, "close_pr", map[string]any{"repo": "acme/backend", "number": 418}); err != nil || res.IsError {
+		t.Fatalf("close_pr failed: res=%+v err=%v", res, err)
+	}
+	gotPath, _ := patchPath.Load().(string)
+	gotBody, _ := patchBody.Load().(string)
+	var body struct {
+		State string `json:"state"`
+	}
+	if gotPath != "/repos/acme/backend/pulls/418" || json.Unmarshal([]byte(gotBody), &body) != nil || body.State != "closed" {
+		t.Fatalf("unexpected close_pr request: path=%q body=%q", gotPath, gotBody)
+	}
+
+	if res, err := c.CallTool(ctx, "view_prs", nil); err != nil || res.IsError {
+		t.Fatalf("post-close view_prs failed: res=%+v err=%v", res, err)
+	}
+	if got := gqlHits.Load(); got != 2 {
+		t.Fatalf("expected view_prs after close_pr to re-fetch network (2 total), got %d", got)
+	}
+	if res, err := c.CallTool(ctx, "view_chip", nil); err != nil || res.IsError {
+		t.Fatalf("post-close view_chip failed: res=%+v err=%v", res, err)
+	}
+	if got := gqlHits.Load(); got != 2 {
+		t.Fatalf("expected view_chip to share fresh snapshot after close_pr (2 total), got %d", got)
 	}
 }
 
