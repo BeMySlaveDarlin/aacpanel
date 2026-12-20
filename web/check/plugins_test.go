@@ -608,6 +608,19 @@ type pluginPartBShot struct {
 		DesktopCardWheelScrollLeft float64 `json:"desktopCardWheelScrollLeft"`
 		DesktopDragEdgeScrollLeft  float64 `json:"desktopDragEdgeScrollLeft"`
 	} `json:"boardStories"`
+	BoardFilters struct {
+		BoardNoFiltersPresent bool     `json:"boardNoFiltersPresent"`
+		NormalFormHidesPreset bool     `json:"normalFormHidesPreset"`
+		FilterTapPostedArgs   bool     `json:"filterTapPostedArgs"`
+		WorkEditVisible       bool     `json:"workEditVisible"`
+		AllEditAbsent         bool     `json:"allEditAbsent"`
+		NewFormHasReadOnlyId  bool     `json:"newFormHasReadOnlyId"`
+		NewInitCols           []string `json:"newInitCols"`
+		NewInitDeadline       string   `json:"newInitDeadline"`
+		EditFormHasReadOnlyId bool     `json:"editFormHasReadOnlyId"`
+		EditLoadedName        string   `json:"editLoadedName"`
+		DelBlockedCount       int      `json:"delBlockedCount"`
+	} `json:"boardFilters"`
 	DirectMoveSheetOpen bool   `json:"directMoveSheetOpen"`
 	MoveBlockedCount    int    `json:"moveBlockedCount"`
 	TaskTitle           string `json:"taskTitle"`
@@ -755,8 +768,27 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 	if got.TileCount != 4 {
 		t.Errorf("expected 4 server tiles, got %d", got.TileCount)
 	}
-	if len(got.ActionPosts) != 5 {
-		t.Fatalf("expected 5 POST /api/actions calls, got %d: %+v", len(got.ActionPosts), got.ActionPosts)
+	bf := got.BoardFilters
+	if !bf.BoardNoFiltersPresent {
+		t.Error("board rendered filter pills even though response had no filters")
+	}
+	if !bf.NormalFormHidesPreset {
+		t.Error("normal action form unexpectedly exposed preset cardId/columnId inputs")
+	}
+	if !bf.FilterTapPostedArgs || !bf.WorkEditVisible || !bf.AllEditAbsent {
+		t.Errorf("board filter pill tap/edit state unexpected: %+v", bf)
+	}
+	if bf.NewFormHasReadOnlyId || bf.EditFormHasReadOnlyId {
+		t.Errorf("filter form exposed readOnly id field: %+v", bf)
+	}
+	if !slices.Equal(bf.NewInitCols, []string{"in_progress", "review"}) || bf.NewInitDeadline != "any" {
+		t.Errorf("new filter form initial values mismatch: %+v", bf)
+	}
+	if bf.EditLoadedName != "Urgent" || bf.DelBlockedCount != 0 {
+		t.Errorf("edit/delete filter flow unexpected: %+v", bf)
+	}
+	if len(got.ActionPosts) != 7 {
+		t.Fatalf("expected 7 POST /api/actions calls, got %d: %+v", len(got.ActionPosts), got.ActionPosts)
 	}
 	directMove := got.ActionPosts[0]
 	if directMove.Target != "inst-jira-4" || directMove.Params.Tool != "move_card" ||
@@ -769,16 +801,30 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		sheetMove.Params.Args["resolution"] != "Fixed" || sheetMove.Params.Args["comment"] != "Shipped in release 42" {
 		t.Errorf("sheet move payload = %+v", sheetMove)
 	}
-	restart := got.ActionPosts[2]
+	saveFilter := got.ActionPosts[2]
+	savedCols, _ := saveFilter.Params.Args["columns"].([]any)
+	_, savedHasID := saveFilter.Params.Args["id"]
+	if saveFilter.Target != "inst-jira-4" || saveFilter.Params.Tool != "save_filter" ||
+		savedHasID || saveFilter.Params.Args["name"] != "Urgent" ||
+		saveFilter.Params.Args["deadline"] != "overdue" || saveFilter.Params.Args["hideCompleted"] != true ||
+		len(savedCols) != 2 || savedCols[0] != "in_progress" || savedCols[1] != "todo" {
+		t.Errorf("save_filter payload = %+v", saveFilter)
+	}
+	delFilter := got.ActionPosts[3]
+	if delFilter.Target != "inst-jira-4" || delFilter.Params.Tool != "delete_filter" ||
+		delFilter.Params.Args["id"] != "f_new" {
+		t.Errorf("delete_filter payload = %+v", delFilter)
+	}
+	restart := got.ActionPosts[4]
 	if restart.Target != "inst-servers-4" || restart.Params.Tool != "restart_unit" ||
 		restart.Params.Args["node"] != "worker-01" || restart.Params.Args["unit"] != "acme-worker.service" {
 		t.Errorf("tiles restart_unit payload = %+v", restart)
 	}
-	vpnOff := got.ActionPosts[3]
+	vpnOff := got.ActionPosts[5]
 	if vpnOff.Target != "inst-network-4" || vpnOff.Params.Tool != "vpn_disconnect" || vpnOff.Params.Args["iface"] != "wg0" {
 		t.Errorf("toggle off payload = %+v", vpnOff)
 	}
-	tpOn := got.ActionPosts[4]
+	tpOn := got.ActionPosts[6]
 	if tpOn.Target != "inst-network-4" || tpOn.Params.Tool != "teleport_connect" || tpOn.Params.Args["cluster"] != "prod-k8s" {
 		t.Errorf("toggle on payload = %+v", tpOn)
 	}

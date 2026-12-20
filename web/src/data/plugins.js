@@ -1198,6 +1198,28 @@ export function prefetchPluginView(instanceId, viewId, args = {}, opts = {}) {
     return loadPluginView(instanceId, viewId, args, { force: false, ...opts }).catch(() => null);
 }
 
+// Fetch a view with nextArgs (for example, switching a board filter) and store
+// the result under the caller's base cache key so refresh returns the new view.
+export async function applyPluginViewArgs(instanceId, viewId, baseArgs = {}, nextArgs = {}) {
+    if (!instanceId || !viewId) return fetchPluginView(instanceId, viewId, nextArgs);
+    const baseKey = viewCacheKey(instanceId, viewId, baseArgs || {});
+    const gen = (viewGen.get(baseKey) || 0) + 1;
+    viewGen.set(baseKey, gen);
+    const res = await fetchPluginView(instanceId, viewId, nextArgs || {});
+    if (res.ok && viewGen.get(baseKey) === gen) {
+        setCachedView(baseKey, {
+            kind: res.kind,
+            viewId: res.viewId,
+            data: res.data,
+            actionSchemas: res.actionSchemas,
+            instanceStatus: res.instanceStatus,
+            fetchedAt: res.fetchedAt,
+            storedAt: Date.now(),
+        });
+    }
+    return res;
+}
+
 export function usePluginView(instance, view, args = {}, opts = {}) {
     const instanceId = typeof instance === "string" ? instance : (instance && instance.id) || "";
     const viewDef = opts && opts.viewDef ? opts.viewDef : null;

@@ -1933,6 +1933,150 @@
     min-width: 0;
 }
 
+.plg2-board-filters {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: .36rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 1px 0;
+}
+
+.plg2-board-filters::-webkit-scrollbar {
+    display: none;
+}
+
+@media (max-width: 1099.98px) {
+    .plg2-board-filters {
+        margin-inline: calc(-1 * var(--body-inline, var(--phone-gutter)));
+        padding-inline: var(--body-inline, var(--phone-gutter));
+    }
+}
+
+.plg2-filter-pill {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 30px;
+    padding: .22rem .66rem;
+    border-radius: 999px;
+    border: var(--hair) solid var(--edge);
+    background: var(--glass);
+    color: var(--ink-dim);
+    font: 500 var(--t-xs)/1.1 var(--sans);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.plg2-filter-pill.on {
+    border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+    background: var(--accent-bg);
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.plg2-filter-pill.busy {
+    opacity: .68;
+    cursor: wait;
+}
+
+.plg2-filter-pill:disabled {
+    cursor: default;
+}
+
+.plg2-filter-group {
+    flex: none;
+    display: inline-flex;
+    align-items: stretch;
+    border-radius: 999px;
+    border: var(--hair) solid color-mix(in srgb, var(--accent) 68%, transparent);
+    background: var(--accent-bg);
+    overflow: hidden;
+}
+
+.plg2-filter-group .plg2-filter-pill {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    padding-right: .45rem;
+}
+
+.plg2-filter-edit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0 .48rem 0 .38rem;
+    border: 0;
+    border-left: var(--hair) solid color-mix(in srgb, var(--accent) 36%, transparent);
+    background: none;
+    color: var(--accent);
+    cursor: pointer;
+}
+
+.plg2-filter-edit svg {
+    width: 13px;
+    height: 13px;
+}
+
+.plg2-filter-add {
+    min-width: 30px;
+    padding: 0 .5rem;
+    color: var(--ink-dim);
+}
+
+.plg2-filter-add svg {
+    width: 14px;
+    height: 14px;
+}
+
+.plg2-multi-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .34rem;
+}
+
+.plg2-multi-pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: .2rem .58rem;
+    border-radius: 999px;
+    border: var(--hair) solid var(--edge);
+    background: rgba(var(--tint), .04);
+    color: var(--ink-dim);
+    font: 500 var(--t-xs)/1.2 var(--sans);
+    cursor: pointer;
+}
+
+.plg2-multi-pill.on {
+    border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+    background: var(--accent-bg);
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.plg2-filter-form {
+    gap: .75rem;
+    padding-bottom: 1.5rem;
+}
+
+.plg2-filter-danger {
+    margin-top: .4rem;
+    padding-top: .75rem;
+    border-top: var(--hair) solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    align-items: flex-start;
+}
+
 .plg2-board-stories {
     position: relative;
     display: flex;

@@ -108,6 +108,58 @@ export function fieldLabel(key, prop) {
     return key;
 }
 
+function oneOfOptions(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (const item of list) {
+        if (!item || typeof item !== "object" || !Object.hasOwn(item, "const")) continue;
+        const str = String(item.const);
+        out.push({
+            value: item.const,
+            str,
+            label: typeof item.title === "string" && item.title ? item.title : str,
+        });
+    }
+    return out;
+}
+
+function arrayItemOptions(items) {
+    if (!items || typeof items !== "object") return [];
+    if (Array.isArray(items.oneOf) && items.oneOf.length > 0) return oneOfOptions(items.oneOf);
+    if (Array.isArray(items.enum) && items.enum.length > 0) {
+        return items.enum.map((v) => ({ value: v, str: String(v), label: String(v) }));
+    }
+    return [];
+}
+
+export function allEditableFields(schema) {
+    if (!schema || !schema.properties || typeof schema.properties !== "object") return [];
+    const requiredSet = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const out = [];
+    for (const [key, prop] of Object.entries(schema.properties)) {
+        if (prop && prop.readOnly === true) continue;
+        out.push({ key, prop, required: requiredSet.has(key) });
+    }
+    return out;
+}
+
+export function initialFieldValues(fields, initialArgs) {
+    const args = initialArgs && typeof initialArgs === "object" ? initialArgs : {};
+    const init = {};
+    for (const f of fields) {
+        const hasVal = Object.hasOwn(args, f.key) && args[f.key] !== undefined;
+        const val = hasVal ? args[f.key] : (f.prop && Object.hasOwn(f.prop, "default") ? f.prop.default : undefined);
+        if (f.prop && f.prop.type === "array") {
+            init[f.key] = Array.isArray(val) ? val.slice() : [];
+        } else if (f.prop && f.prop.type === "boolean") {
+            init[f.key] = Boolean(val);
+        } else {
+            init[f.key] = val ?? "";
+        }
+    }
+    return init;
+}
+
 export function editableFields(schema, presetArgs, missing) {
     if (!schema || !schema.properties || typeof schema.properties !== "object") return [];
     const preset = presetArgs && typeof presetArgs === "object" ? presetArgs : {};
@@ -132,6 +184,14 @@ export function editableFields(schema, presetArgs, missing) {
 }
 
 export function coerceFieldValue(prop, raw) {
+    if (prop && prop.type === "array") {
+        return Array.isArray(raw) ? raw.slice() : [];
+    }
+    if (prop && Array.isArray(prop.oneOf)) {
+        const opts = oneOfOptions(prop.oneOf);
+        const match = opts.find((o) => o.str === String(raw));
+        if (match) return match.value;
+    }
     if (prop && prop.type === "boolean") return Boolean(raw);
     if (prop && (prop.type === "integer" || prop.type === "number")) {
         if (raw === "" || raw === null || raw === undefined) return "";
@@ -144,6 +204,67 @@ export function coerceFieldValue(prop, raw) {
 
 export function SchemaInput({ name, prop, value, required, onChange }) {
     const label = fieldLabel(name, prop);
+    if (prop && prop.type === "array") {
+        const opts = arrayItemOptions(prop.items);
+        if (opts.length > 0) {
+            const selected = Array.isArray(value) ? value : [];
+            const selectedKeys = new Set(selected.map((v) => String(v)));
+            const toggle = (opt) => {
+                if (selectedKeys.has(opt.str)) {
+                    onChange(name, (cur) => (Array.isArray(cur) ? cur : []).filter((v) => String(v) !== opt.str));
+                } else {
+                    onChange(name, (cur) => [...(Array.isArray(cur) ? cur : []), opt.value]);
+                }
+            };
+            return html`
+                <div class="plg2-field" data-schema-multi=${name} role="group" aria-label=${label}>
+                    <span class="plg2-field-label">${label}${required ? " *" : ""}</span>
+                    ${prop.description && html`<span class="plg-dim plg-field-desc">${prop.description}</span>`}
+                    <div class="plg2-multi-pills">
+                        ${opts.map((opt) => {
+                            const on = selectedKeys.has(opt.str);
+                            return html`
+                                <button
+                                    key=${opt.str}
+                                    type="button"
+                                    class=${`plg2-multi-pill${on ? " on" : ""}`}
+                                    data-multi-opt=${opt.str}
+                                    aria-pressed=${on ? "true" : "false"}
+                                    onClick=${() => toggle(opt)}
+                                >${opt.label}</button>
+                            `;
+                        })}
+                    </div>
+                </div>
+            `;
+        }
+    }
+    if (prop && Array.isArray(prop.oneOf)) {
+        const opts = oneOfOptions(prop.oneOf);
+        if (opts.length > 0) {
+            const strVal = value === undefined || value === null ? "" : String(value);
+            const hasEmptyOpt = opts.some((o) => o.str === "");
+            return html`
+                <label class="plg2-field">
+                    <span class="plg2-field-label">${label}${required ? " *" : ""}</span>
+                    <select
+                        class="plg2-input"
+                        name=${name}
+                        value=${strVal}
+                        required=${required}
+                        onChange=${(e) => {
+                            const nextStr = e.currentTarget.value;
+                            const match = opts.find((o) => o.str === nextStr);
+                            onChange(name, match ? match.value : nextStr);
+                        }}
+                    >
+                        ${!hasEmptyOpt && html`<option value="">Select…</option>`}
+                        ${opts.map((opt) => html`<option key=${opt.str} value=${opt.str}>${opt.label}</option>`)}
+                    </select>
+                </label>
+            `;
+        }
+    }
     if (prop && Array.isArray(prop.enum) && prop.enum.length > 0) {
         return html`
             <label class="plg2-field">
@@ -256,7 +377,10 @@ export function ActionConfirmBox({
     const [doneMsg, setDoneMsg] = useState("");
 
     const setField = (key, val) => {
-        setValues((prev) => ({ ...prev, [key]: val }));
+        setValues((prev) => ({
+            ...prev,
+            [key]: typeof val === "function" ? val(prev[key]) : val,
+        }));
         if (error) setError("");
     };
 

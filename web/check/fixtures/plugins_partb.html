@@ -124,6 +124,125 @@ let stagingAttachMode = "conflict";
 let releaseSentryAttach = null;
 const sentryAttachGate = new Promise((resolve) => { releaseSentryAttach = resolve; });
 
+let jiraFiltersEnabled = false;
+let jiraActiveFilter = "all";
+let jiraCustomFilters = [
+    {
+        id: "f_work",
+        name: "In Work",
+        columns: ["in_progress", "review"],
+        assignees: ["me"],
+        stickers: [],
+        hideCompleted: true,
+        deadline: "any",
+        text: "",
+    },
+];
+
+const JIRA_FILTER_SCHEMAS = {
+    save_filter: {
+        type: "object",
+        required: ["name"],
+        properties: {
+            id: { type: "string", readOnly: true },
+            name: { type: "string", title: "Filter name" },
+            columns: {
+                type: "array",
+                title: "Columns",
+                items: {
+                    oneOf: [
+                        { const: "todo", title: "To Do" },
+                        { const: "in_progress", title: "In Progress" },
+                        { const: "review", title: "Review" },
+                        { const: "done", title: "Done" },
+                    ],
+                },
+            },
+            assignees: {
+                type: "array",
+                title: "Assignees",
+                items: {
+                    oneOf: [
+                        { const: "me", title: "Me" },
+                        { const: "alex", title: "@alex" },
+                        { const: "sam", title: "@sam" },
+                    ],
+                },
+            },
+            hideCompleted: { type: "boolean", title: "Hide completed" },
+            deadline: {
+                type: "string",
+                title: "Deadline",
+                oneOf: [
+                    { const: "any", title: "Any deadline" },
+                    { const: "overdue", title: "Overdue" },
+                    { const: "week", title: "Next 7 days" },
+                    { const: "none", title: "No deadline" },
+                ],
+            },
+            text: { type: "string", title: "Contains text" },
+        },
+    },
+    delete_filter: {
+        type: "object",
+        required: ["id"],
+        properties: {
+            id: { type: "string", readOnly: true },
+        },
+    },
+};
+
+function buildJiraFiltersPayload() {
+    const activeObj = jiraCustomFilters.find((f) => f.id === jiraActiveFilter) || null;
+    const currentCriteria = activeObj
+        ? {
+            columns: activeObj.columns.slice(),
+            assignees: activeObj.assignees.slice(),
+            hideCompleted: Boolean(activeObj.hideCompleted),
+            deadline: activeObj.deadline,
+            text: activeObj.text,
+        }
+        : {
+            columns: ["in_progress", "review"],
+            assignees: ["me"],
+            hideCompleted: true,
+            deadline: "any",
+            text: "",
+        };
+    const items = [
+        { id: "all", title: "All", active: jiraActiveFilter === "all", args: { filter: "all" } },
+        ...jiraCustomFilters.map((f) => ({
+            id: f.id,
+            title: f.name,
+            active: jiraActiveFilter === f.id,
+            args: { filter: f.id },
+            edit: {
+                tool: "save_filter",
+                args: {
+                    id: f.id,
+                    name: f.name,
+                    columns: f.columns.slice(),
+                    assignees: f.assignees.slice(),
+                    hideCompleted: Boolean(f.hideCompleted),
+                    deadline: f.deadline,
+                    text: f.text,
+                },
+            },
+            delete: {
+                tool: "delete_filter",
+                args: { id: f.id },
+            },
+        })),
+    ];
+    return {
+        items,
+        save: {
+            tool: "save_filter",
+            args: currentCriteria,
+        },
+    };
+}
+
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json", "X-Aacpanel": "1" },
@@ -303,11 +422,50 @@ window.fetch = counted(async (url, init = {}) => {
             }
             const viewArgs = reqBody && reqBody.args ? reqBody.args : {};
             const resp = mockViewResponse(instId, viewId, viewArgs);
+            if (resp && instId === "inst-jira-4" && viewId === "board" && jiraFiltersEnabled) {
+                if (typeof viewArgs.filter === "string" && viewArgs.filter) {
+                    jiraActiveFilter = viewArgs.filter;
+                }
+                const nextResp = {
+                    ...resp,
+                    data: {
+                        ...resp.data,
+                        filters: buildJiraFiltersPayload(),
+                    },
+                    actionSchemas: {
+                        ...(resp.actionSchemas || {}),
+                        ...JIRA_FILTER_SCHEMAS,
+                    },
+                };
+                return json(nextResp);
+            }
             return resp ? json(resp) : json({ error: "view not found", code: "not_found" }, 404);
         }
     }
     if (u.pathname === "/api/actions" && method === "POST") {
         actionPosts.push(reqBody);
+        const tool = reqBody && reqBody.params && reqBody.params.tool;
+        const args = (reqBody && reqBody.params && reqBody.params.args) || {};
+        if (tool === "save_filter") {
+            const id = args.id || "f_new";
+            const saved = {
+                id,
+                name: args.name || "Untitled",
+                columns: Array.isArray(args.columns) ? args.columns.slice() : [],
+                assignees: Array.isArray(args.assignees) ? args.assignees.slice() : [],
+                stickers: Array.isArray(args.stickers) ? args.stickers.slice() : [],
+                hideCompleted: Boolean(args.hideCompleted),
+                deadline: args.deadline || "any",
+                text: args.text || "",
+            };
+            const existingIdx = jiraCustomFilters.findIndex((f) => f.id === id);
+            if (existingIdx >= 0) jiraCustomFilters[existingIdx] = saved;
+            else jiraCustomFilters.push(saved);
+            jiraActiveFilter = id;
+        } else if (tool === "delete_filter") {
+            jiraCustomFilters = jiraCustomFilters.filter((f) => f.id !== args.id);
+            if (jiraActiveFilter === args.id) jiraActiveFilter = "all";
+        }
         return json({
             ok: true,
             result: { content: [{ type: "text", text: `${reqBody.params.tool} completed` }] },
@@ -377,6 +535,7 @@ window.done = (async () => {
     (await until(() => document.querySelector('.plg-strip button[data-plugin="inst-jira-4"]'), '.plg-strip button[data-plugin="inst-jira-4"]')).click();
     const boardEl = await until(() => document.querySelector('[data-plugin-view-kind="board"]'), "jira board");
     const boardLayout = boardEl.getAttribute("data-board-layout");
+    const boardNoFiltersPresent = !document.querySelector('[data-board-filters="true"]');
     const initialCols = document.querySelectorAll("[data-board-drop-col]").length;
 
     let phoneSwitchedCol = "";
@@ -485,6 +644,7 @@ window.done = (async () => {
         await syntheticLongPressDrag(card1234Drag, doneTarget);
     }
     const moveSheet = await until(() => document.querySelector('[data-board-move-sheet="true"]'), "move sheet");
+    const normalFormHidesPreset = !moveSheet.querySelector('[name="cardId"], [name="columnId"]');
     const beforeBlocked = actionPosts.length;
     moveSheet.querySelector('button[type="submit"]').click();
     await quiet();
@@ -503,6 +663,54 @@ window.done = (async () => {
     const taskTitle = text(document.querySelector(".plg2-pr-h1"));
     (await until(() => document.querySelector('[data-plugin-back="true"]'), '[data-plugin-back="true"]')).click();
     await until(() => document.querySelector('[data-plugin-view-kind="board"]'), "return to board");
+
+    // Saved board filters: pill switch, new filter form (multi-select consts), edit + danger delete.
+    jiraFiltersEnabled = true;
+    (await until(() => document.querySelector('[data-plugin-refresh="true"]'), "board refresh for filters")).click();
+    const workPill = await until(() => document.querySelector('[data-board-filter="f_work"]'), "f_work filter pill");
+    workPill.click();
+    await until(() => document.querySelector('[data-board-filter="f_work"][aria-pressed="true"]'), "f_work active pill");
+    const filterTapPostedArgs = pluginRequests.some(
+        (r) => r.method === "POST"
+            && r.path === "/api/plugins/instances/inst-jira-4/views/board"
+            && r.body && r.body.args && r.body.args.filter === "f_work",
+    );
+    const workEditVisible = Boolean(document.querySelector('[data-board-filter-edit="f_work"]'));
+    const allEditAbsent = !document.querySelector('[data-board-filter-edit="all"]');
+
+    // New filter form ("+"): readOnly id hidden, initial values from save.args, multi-select const array.
+    (await until(() => document.querySelector('[data-board-filter-add="true"]'), "new filter button")).click();
+    const newForm = await until(() => document.querySelector('[data-board-filter-form="new"]'), "new filter form");
+    const newFormHasReadOnlyId = Boolean(newForm.querySelector('[name="id"]'));
+    const newInitCols = Array.from(newForm.querySelectorAll('[data-schema-multi="columns"] [aria-pressed="true"]'))
+        .map((el) => el.getAttribute("data-multi-opt"));
+    const newInitDeadline = newForm.querySelector('select[name="deadline"]').value;
+    setInput(newForm.querySelector('input[name="name"]'), "Urgent");
+    newForm.querySelector('[data-schema-multi="columns"] [data-multi-opt="todo"]').click();
+    newForm.querySelector('[data-schema-multi="columns"] [data-multi-opt="review"]').click();
+    setInput(newForm.querySelector('select[name="deadline"]'), "overdue");
+    await quiet();
+    newForm.querySelector('[data-filter-save="true"]').click();
+    await until(() => actionPosts.some((p) => p.params && p.params.tool === "save_filter"), "save_filter post");
+    await until(() => document.querySelector('[data-board-filter="f_new"][aria-pressed="true"]'), "f_new active after save");
+
+    // Edit filter form -> delete with inline danger confirmation.
+    (await until(() => document.querySelector('[data-board-filter-edit="f_new"]'), "edit f_new button")).click();
+    const editForm = await until(() => document.querySelector('[data-board-filter-form="edit"]'), "edit filter form");
+    const editFormHasReadOnlyId = Boolean(editForm.querySelector('[name="id"]'));
+    const editLoadedName = editForm.querySelector('input[name="name"]').value;
+    editForm.querySelector('[data-filter-delete="true"]').click();
+    const delBox = await until(() => editForm.querySelector('[data-tool="delete_filter"]'), "delete confirm box");
+    const delConfirmInput = delBox.querySelector('[data-danger-confirm="true"]');
+    const beforeDelBlocked = actionPosts.length;
+    delBox.querySelector('button[type="submit"], button.danger').click();
+    await quiet();
+    const delBlockedCount = actionPosts.length - beforeDelBlocked;
+    setInput(delConfirmInput, "delete_filter");
+    await quiet();
+    delBox.querySelector('button[type="submit"], button.danger').click();
+    await until(() => actionPosts.some((p) => p.params && p.params.tool === "delete_filter"), "delete_filter post");
+    await until(() => document.querySelector('[data-board-filter="all"][aria-pressed="true"]'), "all active after delete");
 
     // Close Jira page back to sessions.
     (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
@@ -919,6 +1127,19 @@ window.done = (async () => {
             desktopWheelScrollLeft,
             desktopCardWheelScrollLeft,
             desktopDragEdgeScrollLeft,
+        },
+        boardFilters: {
+            boardNoFiltersPresent,
+            normalFormHidesPreset,
+            filterTapPostedArgs,
+            workEditVisible,
+            allEditAbsent,
+            newFormHasReadOnlyId,
+            newInitCols,
+            newInitDeadline,
+            editFormHasReadOnlyId,
+            editLoadedName,
+            delBlockedCount,
         },
         directMoveSheetOpen,
         moveBlockedCount: afterBlocked - beforeBlocked,
