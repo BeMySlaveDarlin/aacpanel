@@ -39,6 +39,7 @@ func (p *githubPlugin) actionReviewPR(ctx context.Context, rawArgs json.RawMessa
 	if err := p.gh.CreateReview(ctx, owner, name, args.Number, event, body); err != nil {
 		return nil, err
 	}
+	p.invalidateRepo(args.Repo)
 	return sdk.TextResult(fmt.Sprintf("submitted %s review on %s#%d", event, args.Repo, args.Number)), nil
 }
 
@@ -65,6 +66,7 @@ func (p *githubPlugin) actionCommentPR(ctx context.Context, rawArgs json.RawMess
 	if err := p.gh.CreateIssueComment(ctx, owner, name, args.Number, body); err != nil {
 		return nil, err
 	}
+	p.invalidateRepo(args.Repo)
 	return sdk.TextResult(fmt.Sprintf("posted comment on %s#%d", args.Repo, args.Number)), nil
 }
 
@@ -92,6 +94,7 @@ func (p *githubPlugin) actionReplyThread(ctx context.Context, rawArgs json.RawMe
 	if err := p.gh.ReplyPullComment(ctx, owner, name, args.Number, args.CommentID, body); err != nil {
 		return nil, err
 	}
+	p.invalidateRepo(args.Repo)
 	return sdk.TextResult(fmt.Sprintf("replied to review comment %d on %s#%d", args.CommentID, args.Repo, args.Number)), nil
 }
 
@@ -114,6 +117,7 @@ func (p *githubPlugin) actionRerunCI(ctx context.Context, rawArgs json.RawMessag
 	if err := p.gh.RerunWorkflow(ctx, owner, name, args.RunID, args.FailedOnly); err != nil {
 		return nil, err
 	}
+	p.invalidateRepo(args.Repo)
 	scope := "all jobs"
 	if args.FailedOnly {
 		scope = "failed jobs"
@@ -147,5 +151,6 @@ func (p *githubPlugin) actionMergePR(ctx context.Context, rawArgs json.RawMessag
 	if err := p.gh.MergePull(ctx, owner, name, args.Number, method, strings.TrimSpace(args.CommitTitle)); err != nil {
 		return nil, err
 	}
+	p.invalidateRepo(args.Repo)
 	return sdk.TextResult(fmt.Sprintf("merged %s#%d", args.Repo, args.Number)), nil
 }

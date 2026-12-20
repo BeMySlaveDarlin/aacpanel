@@ -17,7 +17,7 @@ func newServer(app *githubPlugin) *sdk.Server {
 	return &sdk.Server{
 		Name:    "github",
 		Title:   "GitHub",
-		Version: "0.2.0",
+		Version: "0.3.0",
 		Tools: []sdk.Tool{
 			{
 				Name:        "view_chip",
@@ -204,8 +204,9 @@ func main() {
 		os.Exit(1)
 	}
 	app := &githubPlugin{
-		ctx: contourCtx,
-		gh:  newGHClient(),
+		ctx:   contourCtx,
+		gh:    newGHClient(),
+		cache: sdk.NewCache(sdk.DefaultCacheTTL),
 	}
 	if err := newServer(app).ServeStdio(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "github plugin: %v\n", err)

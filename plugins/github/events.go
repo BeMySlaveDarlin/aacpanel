@@ -15,16 +15,30 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 	if err != nil {
 		return nil, err
 	}
-	viewer, err := p.gh.ViewerLogin(ctx)
+	snap, err := p.gh.SearchPRsAndChip(ctx, repoList)
 	if err != nil {
 		return nil, err
 	}
-	repos, err := fetchRepos(ctx, repoList, func(ctx context.Context, full, owner, name string) repoData {
-		pulls, err := p.gh.ListPulls(ctx, owner, name, "open", 50)
-		if err != nil {
-			return repoData{err: err}
+	viewer := snap.Viewer
+	openByRepo := make(map[string][]ghPull)
+	for _, pr := range snap.PRs {
+		converted := ghPull{
+			Number:    pr.Number,
+			Title:     pr.Title,
+			HTMLURL:   pr.URL,
+			UpdatedAt: pr.UpdatedAt,
+			User:      ghUser{Login: pr.Author},
+			Head:      ghBranchRef{Ref: pr.HeadRef},
+			Base:      ghBranchRef{Ref: pr.BaseRef},
 		}
-		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, "", 20)
+		for _, login := range pr.Reviewers {
+			converted.RequestedReviewers = append(converted.RequestedReviewers, ghUser{Login: login})
+		}
+		rk := strings.ToLower(pr.Repo)
+		openByRepo[rk] = append(openByRepo[rk], converted)
+	}
+	repos, err := fetchRepos(ctx, repoList, func(ctx context.Context, full, owner, name string) repoData {
+		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, "", 10)
 		if err != nil {
 			return repoData{err: err}
 		}
@@ -32,7 +46,7 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 		if err != nil {
 			return repoData{err: err}
 		}
-		return repoData{pulls: pulls, runs: runs, closed: closed}
+		return repoData{pulls: openByRepo[strings.ToLower(full)], runs: runs, closed: closed}
 	})
 	if err != nil {
 		return nil, err
@@ -142,9 +156,5 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 }
 
 func truncateEvent(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max-1]) + "…"
+	return sdk.TruncateRunes(s, max)
 }
