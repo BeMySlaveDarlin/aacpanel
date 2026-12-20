@@ -15,6 +15,9 @@ import { ToastHost } from "/src/ui/toasts.js";
 import { HOLD_MS } from "/src/screens/chat/dictate.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
 
+// The hold runs on a short clock here: 50 ms stands for HOLD_MS, so a press of
+// 15 ms is a tap and one of 90 ms a hold. The real threshold is reported to the
+// test, which keeps it between a tap and a deliberate hold.
 const prevTimeout = window.setTimeout.bind(window);
 window.setTimeout = (fn, ms, ...args) => prevTimeout(fn, Number(ms) === HOLD_MS ? 50 : ms, ...args);
 
@@ -111,6 +114,6 @@ window.done = (async () => {
     const slow = { live: Boolean(live), starts };
     if (live) live.stop();
 
-    return { empty, started, midway, heard, whileLive, stopped, withText, tapped, held, after, slow };
+    return { holdMs: HOLD_MS, empty, started, midway, heard, whileLive, stopped, withText, tapped, held, after, slow };
 })();
 </script>

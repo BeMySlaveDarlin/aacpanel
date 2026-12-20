@@ -24,6 +24,7 @@ func TestTheSendButtonTalksWhenThereIsNothingToSend(t *testing.T) {
 		Title string `json:"title"`
 	}
 	var got struct {
+		HoldMs  int  `json:"holdMs"`
 		Empty   shot `json:"empty"`
 		Started struct {
 			Live   bool   `json:"live"`
@@ -62,6 +63,13 @@ func TestTheSendButtonTalksWhenThereIsNothingToSend(t *testing.T) {
 		} `json:"slow"`
 	}
 	runFixture(t, "dictate.html", &got)
+
+	// The fixture presses on a short clock; the threshold itself still has to
+	// tell a tap from a hold as a finger makes them.
+	if got.HoldMs <= 80 || got.HoldMs >= 520 {
+		t.Errorf("the hold threshold is %d ms — a tap lasts about 80 ms and a deliberate hold about half a "+
+			"second, and the threshold has to fall between them", got.HoldMs)
+	}
 
 	if got.Empty.Off {
 		t.Error("with dictation on and the field empty the button is disabled — a disabled button takes no press, " +

@@ -94,8 +94,9 @@ const until = async (ok) => {
     for (let i = 0; i < 1125 && !ok(); i += 1) await sleep(4);
     return ok();
 };
-// Preact binds the handlers after the screen is drawn: two frames pass
-// before anything is pressed.
+// Preact binds the handlers of its effects a frame and a tick after it draws;
+// settled, asked once the screen is drawn, resolves a frame and a tick after
+// that, behind them, before anything is pressed.
 const settled = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const sheet = () => root.querySelector(".askround, .askserverform:not([hidden])");
