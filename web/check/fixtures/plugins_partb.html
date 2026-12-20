@@ -346,6 +346,20 @@ function syntheticDrag(source, target) {
     window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: endX, clientY: endY, pointerId: 1 }));
 }
 
+async function syntheticLongPressDrag(source, target, onActiveDrag) {
+    const tr = target.getBoundingClientRect();
+    const sr = source.getBoundingClientRect();
+    const startX = sr.left + sr.width / 2;
+    const startY = sr.top + sr.height / 2;
+    const endX = tr.left + tr.width / 2;
+    const endY = tr.top + tr.height / 2;
+    source.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: startX, clientY: startY, pointerId: 1 }));
+    await until(() => document.querySelector(".plg2-drag-ghost"), "long-press drag ghost");
+    if (onActiveDrag) await onActiveDrag();
+    window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: endX, clientY: endY, pointerId: 1 }));
+    window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: endX, clientY: endY, pointerId: 1 }));
+}
+
 localStorage.clear();
 localStorage.setItem("aacpanel.tab", "sessions");
 localStorage.setItem("aacpanel.desktop.place", JSON.stringify({ section: "sessions", from: "", chat: null }));
@@ -361,39 +375,87 @@ window.done = (async () => {
 
     // Board: open Jira board, switch columns on phone, test direct move + sheet-gated move + detail navigation.
     (await until(() => document.querySelector('.plg-strip button[data-plugin="inst-jira-4"]'), '.plg-strip button[data-plugin="inst-jira-4"]')).click();
-    await until(() => document.querySelector('[data-plugin-view-kind="board"]'), "jira board");
-    const boardLayout = document.querySelector('[data-plugin-view-kind="board"]').getAttribute("data-board-layout");
+    const boardEl = await until(() => document.querySelector('[data-plugin-view-kind="board"]'), "jira board");
+    const boardLayout = boardEl.getAttribute("data-board-layout");
     const initialCols = document.querySelectorAll("[data-board-drop-col]").length;
 
     let phoneSwitchedCol = "";
+    let phoneHasNav = false;
+    let phoneHasDots = false;
+    let phoneHasHandle = false;
+    let phoneHasColHead = false;
+    let phoneHasMoveHint = false;
+    let phoneScrollCol = "";
+    let phoneScrollTabSelected = "";
+    let phoneScrollOtherSelected = "";
+    let idleTouchPrevented = false;
+    let dragTouchPrevented = false;
+    let dragLocked = false;
+    let desktopHasHandle = false;
     if (!wide) {
+        const pager = await until(() => document.querySelector("[data-board-pager]"), "board pager");
+        await until(() => pager.clientWidth > 0, "board pager width");
+        phoneHasNav = Boolean(document.querySelector(".plg2-board-nav"));
+        phoneHasDots = Boolean(document.querySelector(".plg2-board-dots"));
+        phoneHasHandle = Boolean(document.querySelector("[data-board-drag-handle]"));
+        phoneHasColHead = Boolean(document.querySelector(".plg2-board-col-head"));
+        phoneHasMoveHint = boardEl.textContent.includes("Hold \u22ee\u22ee");
+
         (await until(() => document.querySelector('[data-board-col-tab="in_progress"]'), '[data-board-col-tab="in_progress"]')).click();
-        await quiet();
-        phoneSwitchedCol = document.querySelector('[data-plugin-view-kind="board"]').getAttribute("data-active-col");
+        await until(() => boardEl.getAttribute("data-active-col") === "in_progress" && Math.abs(pager.scrollLeft - pager.clientWidth) < 2, "tap switched to in_progress");
+        phoneSwitchedCol = boardEl.getAttribute("data-active-col");
         (await until(() => document.querySelector('[data-board-col-tab="todo"]'), '[data-board-col-tab="todo"]')).click();
-        await quiet();
+        await until(() => boardEl.getAttribute("data-active-col") === "todo" && Math.abs(pager.scrollLeft) < 2, "return to todo");
+
+        // Programmatic scroll to column index 2 ("review") updates data-active-col and aria-selected.
+        pager.scrollLeft = 2 * pager.clientWidth;
+        await until(() => boardEl.getAttribute("data-active-col") === "review", "scroll active col review");
+        phoneScrollCol = boardEl.getAttribute("data-active-col");
+        phoneScrollTabSelected = document.querySelector('[data-board-col-tab="review"]').getAttribute("aria-selected");
+        phoneScrollOtherSelected = document.querySelector('[data-board-col-tab="todo"]').getAttribute("aria-selected");
+        pager.scrollLeft = 0;
+        await until(() => boardEl.getAttribute("data-active-col") === "todo", "scroll back to todo");
+    } else {
+        desktopHasHandle = document.querySelectorAll("[data-board-drag-handle]").length > 0;
     }
 
     // Direct move (todo -> review): no missing required fields, so no Sheet should open.
-    const handle1248 = await until(() => document.querySelector('[data-board-drag-handle="ACME-1248"]'), "ACME-1248 handle");
     const reviewTarget = wide
         ? document.querySelector('[data-board-drop-col="review"]')
         : document.querySelector('[data-board-col-tab="review"]');
-    syntheticDrag(handle1248, reviewTarget);
+    if (wide) {
+        const handle1248 = await until(() => document.querySelector('[data-board-drag-handle="ACME-1248"]'), "ACME-1248 handle");
+        syntheticDrag(handle1248, reviewTarget);
+    } else {
+        const card1248 = await until(() => document.querySelector('[data-board-card="ACME-1248"]'), "ACME-1248 card");
+        const idleTouch = new Event("touchmove", { bubbles: true, cancelable: true });
+        card1248.dispatchEvent(idleTouch);
+        idleTouchPrevented = idleTouch.defaultPrevented;
+        await syntheticLongPressDrag(card1248, reviewTarget, () => {
+            const dragTouch = new Event("touchmove", { bubbles: true, cancelable: true });
+            card1248.dispatchEvent(dragTouch);
+            dragTouchPrevented = dragTouch.defaultPrevented;
+            dragLocked = boardEl.getAttribute("data-board-dragging") === "true";
+        });
+    }
     await quiet();
     const directMoveSheetOpen = Boolean(document.querySelector('[data-board-move-sheet="true"]'));
     await until(() => actionPosts.some((p) => p.params && p.params.tool === "move_card"), "direct move_card post");
 
     // Sheet-gated move (in_progress -> done): resolution + comment required by schema allOf/if/then.
-    if (!wide) {
-        (await until(() => document.querySelector('[data-board-col-tab="in_progress"]'), '[data-board-col-tab="in_progress"]')).click();
-        await quiet();
-    }
-    const handle1234 = await until(() => document.querySelector('[data-board-drag-handle="ACME-1234"]'), "ACME-1234 handle");
     const doneTarget = wide
         ? document.querySelector('[data-board-drop-col="done"]')
         : document.querySelector('[data-board-col-tab="done"]');
-    syntheticDrag(handle1234, doneTarget);
+    if (wide) {
+        const handle1234 = await until(() => document.querySelector('[data-board-drag-handle="ACME-1234"]'), "ACME-1234 handle");
+        syntheticDrag(handle1234, doneTarget);
+    } else {
+        const pager = document.querySelector("[data-board-pager]");
+        (await until(() => document.querySelector('[data-board-col-tab="in_progress"]'), '[data-board-col-tab="in_progress"]')).click();
+        await until(() => boardEl.getAttribute("data-active-col") === "in_progress" && Math.abs(pager.scrollLeft - pager.clientWidth) < 2, "in_progress pane settled");
+        const card1234Drag = await until(() => document.querySelector('[data-board-card="ACME-1234"]'), "ACME-1234 card for drag");
+        await syntheticLongPressDrag(card1234Drag, doneTarget);
+    }
     const moveSheet = await until(() => document.querySelector('[data-board-move-sheet="true"]'), "move sheet");
     const beforeBlocked = actionPosts.length;
     moveSheet.querySelector('button[type="submit"]').click();
@@ -813,6 +875,20 @@ window.done = (async () => {
         boardLayout,
         initialCols,
         phoneSwitchedCol,
+        boardStories: {
+            phoneHasNav,
+            phoneHasDots,
+            phoneHasHandle,
+            phoneHasColHead,
+            phoneHasMoveHint,
+            phoneScrollCol,
+            phoneScrollTabSelected,
+            phoneScrollOtherSelected,
+            idleTouchPrevented,
+            dragTouchPrevented,
+            dragLocked,
+            desktopHasHandle,
+        },
         directMoveSheetOpen,
         moveBlockedCount: afterBlocked - beforeBlocked,
         taskTitle,

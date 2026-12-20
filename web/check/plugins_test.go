@@ -588,9 +588,23 @@ type pluginPartBShot struct {
 		Fault string `json:"fault"`
 		Tone  string `json:"tone"`
 	} `json:"faultChips"`
-	BoardLayout         string `json:"boardLayout"`
-	InitialCols         int    `json:"initialCols"`
-	PhoneSwitchedCol    string `json:"phoneSwitchedCol"`
+	BoardLayout      string `json:"boardLayout"`
+	InitialCols      int    `json:"initialCols"`
+	PhoneSwitchedCol string `json:"phoneSwitchedCol"`
+	BoardStories     struct {
+		PhoneHasNav              bool   `json:"phoneHasNav"`
+		PhoneHasDots             bool   `json:"phoneHasDots"`
+		PhoneHasHandle           bool   `json:"phoneHasHandle"`
+		PhoneHasColHead          bool   `json:"phoneHasColHead"`
+		PhoneHasMoveHint         bool   `json:"phoneHasMoveHint"`
+		PhoneScrollCol           string `json:"phoneScrollCol"`
+		PhoneScrollTabSelected   string `json:"phoneScrollTabSelected"`
+		PhoneScrollOtherSelected string `json:"phoneScrollOtherSelected"`
+		IdleTouchPrevented       bool   `json:"idleTouchPrevented"`
+		DragTouchPrevented       bool   `json:"dragTouchPrevented"`
+		DragLocked               bool   `json:"dragLocked"`
+		DesktopHasHandle         bool   `json:"desktopHasHandle"`
+	} `json:"boardStories"`
 	DirectMoveSheetOpen bool   `json:"directMoveSheetOpen"`
 	MoveBlockedCount    int    `json:"moveBlockedCount"`
 	TaskTitle           string `json:"taskTitle"`
@@ -694,16 +708,29 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		}
 	}
 	wantLayout := "phone"
-	wantCols := 1
+	wantCols := 4
 	if wide {
 		wantLayout = "desktop"
-		wantCols = 4
 	}
 	if got.BoardLayout != wantLayout || got.InitialCols != wantCols {
 		t.Errorf("board layout=%q cols=%d, want %q and %d", got.BoardLayout, got.InitialCols, wantLayout, wantCols)
 	}
-	if !wide && got.PhoneSwitchedCol != "in_progress" {
-		t.Errorf("phone board column tab did not switch to in_progress: %q", got.PhoneSwitchedCol)
+	bs := got.BoardStories
+	if !wide {
+		if bs.PhoneHasNav || bs.PhoneHasDots || bs.PhoneHasHandle || bs.PhoneHasColHead || bs.PhoneHasMoveHint {
+			t.Errorf("phone board still renders removed controls: %+v", bs)
+		}
+		if got.PhoneSwitchedCol != "in_progress" {
+			t.Errorf("phone board column tab did not switch to in_progress: %q", got.PhoneSwitchedCol)
+		}
+		if bs.PhoneScrollCol != "review" || bs.PhoneScrollTabSelected != "true" || bs.PhoneScrollOtherSelected != "false" {
+			t.Errorf("phone board scroll did not sync active column/tab: %+v", bs)
+		}
+		if bs.IdleTouchPrevented || !bs.DragTouchPrevented || !bs.DragLocked {
+			t.Errorf("phone drag touch guard unexpected: %+v", bs)
+		}
+	} else if !bs.DesktopHasHandle {
+		t.Error("desktop board unexpectedly lost drag handles")
 	}
 	if got.DirectMoveSheetOpen {
 		t.Error("direct move without missing required fields unexpectedly opened a sheet")
