@@ -1,18 +1,22 @@
 // Generic renderer for plugin "board" views (desktop columns, phone swipe tabs,
 // long-press drag-and-drop, and move-transition Sheet only when required fields are missing).
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
+import { loadPluginTools } from "../../data/plugins.js";
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { Sheet } from "../../ui/sheet.js";
 import { useWide } from "../../ui/wide.js";
 import {
+    ActionConfirmBox,
     SchemaInput,
+    allEditableFields,
     coerceFieldValue,
     editableFields,
     effectiveSchemaForArgs,
     fieldLabel,
     findActionSpec,
+    initialFieldValues,
     isMissingValue,
     matchSessionByBranch,
     missingRequiredFields,
@@ -22,7 +26,34 @@ import { PluginTime } from "./time.js";
 const LONG_PRESS_MS = 280;
 const EDGE_HOLD_MS = 450;
 const EDGE_PX = 42;
-const SWIPE_MIN_PX = 48;
+const SCROLL_SETTLE_MS = 120;
+const DESK_EDGE_PX = 64;
+const DESK_SCROLL_MIN = 6;
+const DESK_SCROLL_MAX = 18;
+
+function formatStoryCount(n) {
+    return n > 999 ? "999+" : String(n);
+}
+
+function prefersReducedMotion() {
+    return (
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+}
+
+function findScrollParent(el) {
+    let node = el ? el.parentElement : null;
+    while (node && node !== document.body && node !== document.documentElement) {
+        const oy = window.getComputedStyle(node).overflowY;
+        if ((oy === "auto" || oy === "scroll") && node.scrollHeight >= node.clientHeight) {
+            return node;
+        }
+        node = node.parentElement;
+    }
+    return document.scrollingElement || document.documentElement;
+}
 
 function BoardMoveSheet({ state, onClose, onSubmit, busy, error }) {
     const [values, setValues] = useState({});
@@ -96,7 +127,10 @@ function BoardMoveSheet({ state, onClose, onSubmit, busy, error }) {
                         value=${values[f.key]}
                         required=${f.required}
                         onChange=${(k, v) => {
-                            setValues((prev) => ({ ...prev, [k]: v }));
+                            setValues((prev) => ({
+                                ...prev,
+                                [k]: typeof v === "function" ? v(prev[k]) : v,
+                            }));
                             if (localError) setLocalError("");
                         }}
                     />
@@ -129,6 +163,7 @@ function BoardMoveSheet({ state, onClose, onSubmit, busy, error }) {
 function BoardCard({
     card,
     colId,
+    wide,
     canMove,
     openView,
     snapshot,
@@ -150,9 +185,9 @@ function BoardCard({
             data-board-card=${card.id}
             data-board-col=${colId}
             data-tone=${hasBad ? "bad" : "idle"}
-            draggable=${canMove ? "true" : "false"}
-            onDragStart=${canMove ? (e) => onHtmlDragStart(e, card, colId) : undefined}
-            onDragEnd=${canMove ? onHtmlDragEnd : undefined}
+            draggable=${wide && canMove ? "true" : "false"}
+            onDragStart=${wide && canMove ? (e) => onHtmlDragStart(e, card, colId) : undefined}
+            onDragEnd=${wide && canMove ? onHtmlDragEnd : undefined}
             onPointerDown=${(e) => {
                 suppressClickRef.current = false;
                 if (canMove) onPointerDownCard(e, card, colId, () => { suppressClickRef.current = true; });
@@ -167,7 +202,7 @@ function BoardCard({
             }}
         >
             <div class="plg2-board-card-top">
-                ${canMove && html`
+                ${wide && canMove && html`
                     <button
                         type="button"
                         class="plg2-drag-handle"
@@ -213,6 +248,167 @@ function BoardCard({
     `;
 }
 
+export function BoardFilterForm({
+    mode = "new",
+    instance,
+    saveRef,
+    deleteRef = null,
+    manifestActions = [],
+    actionSchemas = {},
+    runAction,
+    onClose,
+    onSaved,
+}) {
+    const tool = (saveRef && saveRef.tool) || "";
+    const initialArgs = (saveRef && saveRef.args && typeof saveRef.args === "object") ? saveRef.args : {};
+    const providedSchema = (tool && actionSchemas && actionSchemas[tool]) || null;
+    const [loadedSchemas, setLoadedSchemas] = useState({});
+    const [schemaLoading, setSchemaLoading] = useState(false);
+    const [schemaError, setSchemaError] = useState("");
+    const [values, setValues] = useState({});
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const [confirmDelete, setConfirmDelete] = useState(false);
+
+    useEffect(() => {
+        if (!instance || !tool || providedSchema) return undefined;
+        let alive = true;
+        setSchemaLoading(true);
+        setSchemaError("");
+        loadPluginTools(instance).then((res) => {
+            if (!alive) return;
+            setSchemaLoading(false);
+            if (!res || !res.ok || !Array.isArray(res.tools)) {
+                setSchemaError((res && res.error) || "Could not load filter form schema.");
+                return;
+            }
+            const map = {};
+            for (const item of res.tools) {
+                if (item && item.name && item.inputSchema && typeof item.inputSchema === "object") {
+                    map[item.name] = item.inputSchema;
+                }
+            }
+            setLoadedSchemas(map);
+        });
+        return () => { alive = false; };
+    }, [instance, tool, providedSchema]);
+
+    const schema = providedSchema || loadedSchemas[tool] || null;
+    const fields = allEditableFields(schema);
+    const initKey = `${mode}:${tool}:${JSON.stringify(initialArgs)}:${fields.map((f) => f.key).join(",")}`;
+
+    useEffect(() => {
+        setValues(initialFieldValues(fields, initialArgs));
+        setError("");
+        setConfirmDelete(false);
+    }, [initKey]);
+
+    const handleSubmit = async (e) => {
+        if (e && typeof e.preventDefault === "function") e.preventDefault();
+        if (busy || !tool) return;
+        const merged = { ...initialArgs };
+        for (const f of fields) {
+            const val = values[f.key];
+            if (f.required && isMissingValue(val)) {
+                setError(`Fill required field "${fieldLabel(f.key, f.prop)}".`);
+                return;
+            }
+            if (f.prop && f.prop.type === "array") {
+                merged[f.key] = coerceFieldValue(f.prop, val);
+            } else if (f.prop && f.prop.type === "boolean") {
+                merged[f.key] = Boolean(val);
+            } else if (f.prop && (f.prop.type === "integer" || f.prop.type === "number")) {
+                if (isMissingValue(val)) delete merged[f.key];
+                else merged[f.key] = coerceFieldValue(f.prop, val);
+            } else {
+                merged[f.key] = coerceFieldValue(f.prop, val);
+            }
+        }
+        setBusy(true);
+        setError("");
+        try {
+            const res = await runAction(instance, tool, merged, {});
+            if (!res || !res.ok) {
+                setError((res && res.error) || "Could not save filter.");
+                setBusy(false);
+                return;
+            }
+            setBusy(false);
+            if (onSaved) onSaved(res);
+        } catch (err) {
+            setError(String((err && err.message) || err));
+            setBusy(false);
+        }
+    };
+
+    const deleteSpec = deleteRef && deleteRef.tool
+        ? (findActionSpec(manifestActions, deleteRef.tool) || { tool: deleteRef.tool, title: "Delete filter", danger: true })
+        : null;
+
+    if (schemaLoading && !schema) {
+        return html`<p class="empty">Loading filter form…</p>`;
+    }
+
+    return html`
+        <form
+            class="plg2-page plg2-filter-form"
+            data-board-filter-form=${mode}
+            data-tool=${tool}
+            onSubmit=${handleSubmit}
+        >
+            ${schemaError && !schema && html`<div class="plg2-err-line" role="alert">${schemaError}</div>`}
+            ${fields.map((f) => html`
+                <${SchemaInput}
+                    key=${f.key}
+                    name=${f.key}
+                    prop=${f.prop}
+                    value=${values[f.key]}
+                    required=${f.required}
+                    onChange=${(k, v) => {
+                        setValues((prev) => ({
+                            ...prev,
+                            [k]: typeof v === "function" ? v(prev[k]) : v,
+                        }));
+                        if (error) setError("");
+                    }}
+                />
+            `)}
+            ${error && html`<div class="plg2-err-line" role="alert">${error}</div>`}
+            <div class="plg2-btnrow end">
+                <button type="button" class="plg-btn-sm ghost" onClick=${onClose}>Cancel</button>
+                <button type="submit" class="plg-btn-sm primary" data-filter-save="true" disabled=${busy || !schema}>
+                    ${busy ? "Saving…" : (mode === "edit" ? "Save filter" : "Create filter")}
+                </button>
+            </div>
+            ${mode === "edit" && deleteRef && deleteRef.tool && html`
+                <div class="plg2-filter-danger">
+                    ${confirmDelete ? html`
+                        <${ActionConfirmBox}
+                            instance=${instance}
+                            actionRef=${{ ...deleteRef, title: deleteRef.title || "Delete filter" }}
+                            actionSpec=${deleteSpec}
+                            toolSchema=${actionSchemas[deleteRef.tool] || loadedSchemas[deleteRef.tool] || null}
+                            runAction=${runAction}
+                            onClose=${() => setConfirmDelete(false)}
+                            onDone=${(res) => {
+                                setConfirmDelete(false);
+                                if (onSaved) onSaved(res);
+                            }}
+                        />
+                    ` : html`
+                        <button
+                            type="button"
+                            class="plg-btn-sm danger"
+                            data-filter-delete="true"
+                            onClick=${() => setConfirmDelete(true)}
+                        >${Icon.trash()}<span>Delete filter</span></button>
+                    `}
+                </div>
+            `}
+        </form>
+    `;
+}
+
 export function PluginBoardView({
     data,
     viewDef,
@@ -224,6 +420,8 @@ export function PluginBoardView({
     onOpen,
     onSession,
     onRefresh,
+    onApplyFilterArgs = null,
+    onOpenFilterForm = null,
 }) {
     const wide = useWide();
     const columns = Array.isArray(data && data.columns) ? data.columns : [];
@@ -236,9 +434,13 @@ export function PluginBoardView({
     const [moveSheet, setMoveSheet] = useState(null);
     const [moveBusy, setMoveBusy] = useState(false);
     const [moveStatus, setMoveStatus] = useState({ error: "", done: "" });
+    const [panning, setPanning] = useState(false);
+    const [busyFilterId, setBusyFilterId] = useState("");
+    const [filterError, setFilterError] = useState("");
 
     const columnsRef = useRef(columns);
     columnsRef.current = columns;
+    const filterReqSeqRef = useRef(0);
     const wideRef = useRef(wide);
     wideRef.current = wide;
     const activeIdxRef = useRef(activeColIdx);
@@ -248,13 +450,149 @@ export function PluginBoardView({
     const edgeTimerRef = useRef(null);
     const edgeDirRef = useRef(0);
     const htmlDragRef = useRef(null);
-    const swipeRef = useRef(null);
+    const storiesRef = useRef(null);
+    const pagerRef = useRef(null);
+    const colsRef = useRef(null);
+    const deskAutoScrollRef = useRef({ raf: 0, dir: 0, speed: 0 });
+    const targetIdxRef = useRef(null);
+    const scrollTimerRef = useRef(null);
+    const prevActiveIdxRef = useRef(0);
+    const lastPagerWidthRef = useRef(0);
+    const didMountRef = useRef(false);
 
     useEffect(() => {
         if (activeColIdx >= columns.length && columns.length > 0) {
             setActiveColIdx(0);
         }
     }, [columns.length, activeColIdx]);
+
+    const stopDeskAutoScroll = useCallback(() => {
+        const st = deskAutoScrollRef.current;
+        if (st.raf) {
+            cancelAnimationFrame(st.raf);
+            st.raf = 0;
+        }
+        st.dir = 0;
+        st.speed = 0;
+    }, []);
+
+    useEffect(() => stopDeskAutoScroll, [stopDeskAutoScroll]);
+
+    const updateDeskAutoScroll = useCallback((clientX) => {
+        if (!wideRef.current) return;
+        const cols = colsRef.current;
+        if (!cols) return;
+        if (cols.scrollWidth <= cols.clientWidth + 1) {
+            stopDeskAutoScroll();
+            return;
+        }
+        const rect = cols.getBoundingClientRect();
+        let dir = 0;
+        let ratio = 0;
+        if (clientX >= rect.left && clientX < rect.left + DESK_EDGE_PX) {
+            dir = -1;
+            ratio = Math.min(1, Math.max(0.25, (rect.left + DESK_EDGE_PX - clientX) / DESK_EDGE_PX));
+        } else if (clientX <= rect.right && clientX > rect.right - DESK_EDGE_PX) {
+            dir = 1;
+            ratio = Math.min(1, Math.max(0.25, (clientX - (rect.right - DESK_EDGE_PX)) / DESK_EDGE_PX));
+        } else {
+            stopDeskAutoScroll();
+            return;
+        }
+        const speed = Math.round(DESK_SCROLL_MIN + (DESK_SCROLL_MAX - DESK_SCROLL_MIN) * ratio);
+        const st = deskAutoScrollRef.current;
+        st.dir = dir;
+        st.speed = speed;
+        // Step immediately so a single dragover event near the edge visibly scrolls.
+        cols.scrollLeft += dir * speed;
+        if (!st.raf) {
+            const tick = () => {
+                const cur = deskAutoScrollRef.current;
+                const el = colsRef.current;
+                if (!el || cur.dir === 0 || !wideRef.current) {
+                    cur.raf = 0;
+                    return;
+                }
+                el.scrollLeft += cur.dir * cur.speed;
+                cur.raf = requestAnimationFrame(tick);
+            };
+            st.raf = requestAnimationFrame(tick);
+        }
+    }, [stopDeskAutoScroll]);
+
+    // Turn vertical mouse wheel into horizontal board scroll over column headers
+    // and empty background while keeping vertical scrolling over scrollable card lists.
+    useEffect(() => {
+        if (!wide) return undefined;
+        const cols = colsRef.current;
+        if (!cols) return undefined;
+        const onWheel = (e) => {
+            if (e.shiftKey || e.ctrlKey || e.metaKey || e.deltaY === 0) return;
+            if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+            if (cols.scrollWidth <= cols.clientWidth + 1) return;
+            const onHead = Boolean(e.target.closest?.(".plg2-board-col-head"));
+            const list = e.target.closest?.(".plg2-board-col-list");
+            const onCard = Boolean(e.target.closest?.(".plg2-board-card"));
+            const eligible = onHead || !list || (!onCard && list.scrollHeight <= list.clientHeight + 1);
+            if (!eligible) return;
+            const delta = e.deltaMode === 1
+                ? e.deltaY * 40
+                : (e.deltaMode === 2 ? e.deltaY * cols.clientWidth * 0.85 : e.deltaY);
+            e.preventDefault();
+            cols.scrollLeft += delta;
+        };
+        cols.addEventListener("wheel", onWheel, { passive: false });
+        return () => cols.removeEventListener("wheel", onWheel);
+    }, [wide, columns.length]);
+
+    const onColsPointerDown = useCallback((e) => {
+        if (!wideRef.current || (e.button !== undefined && e.button !== 0)) return;
+        const cols = colsRef.current;
+        if (!cols) return;
+        if (e.target.closest?.(".plg2-board-card, a, button, input, textarea, select")) return;
+        if (cols.scrollWidth <= cols.clientWidth + 1) return;
+        const cr = cols.getBoundingClientRect();
+        if (e.clientY >= cr.top + cols.clientHeight || e.clientX >= cr.left + cols.clientWidth) return;
+        const list = e.target.closest?.(".plg2-board-col-list");
+        if (list) {
+            const lr = list.getBoundingClientRect();
+            if (e.clientX >= lr.left + list.clientWidth || e.clientY >= lr.top + list.clientHeight) return;
+        }
+        const startX = e.clientX;
+        const startLeft = cols.scrollLeft;
+        const pointerId = e.pointerId;
+        setPanning(true);
+        const matches = (ev) => (
+            pointerId === undefined ||
+            ev.pointerId === undefined ||
+            ev.pointerId === pointerId
+        );
+        const onMove = (ev) => {
+            if (!matches(ev)) return;
+            cols.scrollLeft = startLeft - (ev.clientX - startX);
+        };
+        const onEnd = (ev) => {
+            if (!matches(ev)) return;
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onEnd);
+            window.removeEventListener("pointercancel", onEnd);
+            setPanning(false);
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onEnd);
+        window.addEventListener("pointercancel", onEnd);
+    }, []);
+
+    const onColsDragOver = useCallback((e) => {
+        e.preventDefault();
+        updateDeskAutoScroll(e.clientX);
+    }, [updateDeskAutoScroll]);
+
+    const onColsDragLeave = useCallback((e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+            stopDeskAutoScroll();
+        }
+    }, [stopDeskAutoScroll]);
 
     const clearTimers = useCallback(() => {
         if (pressTimerRef.current) {
@@ -269,6 +607,171 @@ export function PluginBoardView({
     }, []);
 
     useEffect(() => clearTimers, [clearTimers]);
+
+    const scrollPagerTo = useCallback((idx, smooth = true) => {
+        const pager = pagerRef.current;
+        if (!pager) return;
+        const w = pager.clientWidth;
+        if (w <= 0) return;
+        const targetLeft = idx * w;
+        if (Math.abs(pager.scrollLeft - targetLeft) <= 1) {
+            if (targetIdxRef.current !== null) {
+                targetIdxRef.current = null;
+                pager.scrollTo({ left: targetLeft, behavior: "auto" });
+            }
+            return;
+        }
+        const useSmooth = Boolean(smooth) && !prefersReducedMotion();
+        targetIdxRef.current = useSmooth ? idx : null;
+        if (scrollTimerRef.current) {
+            clearTimeout(scrollTimerRef.current);
+            scrollTimerRef.current = null;
+        }
+        pager.scrollTo({ left: targetLeft, behavior: useSmooth ? "smooth" : "auto" });
+    }, []);
+
+    const selectColumn = useCallback((idx, smooth = true) => {
+        const len = columnsRef.current.length;
+        if (len === 0) return;
+        const clamped = Math.min(len - 1, Math.max(0, idx));
+        setActiveColIdx(clamped);
+        scrollPagerTo(clamped, smooth);
+    }, [scrollPagerTo]);
+
+    const syncActiveFromScroll = useCallback(() => {
+        if (scrollTimerRef.current) {
+            clearTimeout(scrollTimerRef.current);
+            scrollTimerRef.current = null;
+        }
+        const pager = pagerRef.current;
+        if (!pager || !pager.isConnected) return;
+        const w = pager.clientWidth;
+        const len = columnsRef.current.length;
+        if (w <= 0 || len === 0) return;
+        const idx = Math.min(len - 1, Math.max(0, Math.round(pager.scrollLeft / w)));
+        targetIdxRef.current = null;
+        if (idx !== activeIdxRef.current) {
+            setActiveColIdx(idx);
+        }
+    }, []);
+
+    const onPagerScroll = useCallback(() => {
+        const pager = pagerRef.current;
+        if (!pager || !pager.isConnected) return;
+        const settling = targetIdxRef.current !== null;
+        if (settling) {
+            const w = pager.clientWidth;
+            if (w > 0 && Math.abs(pager.scrollLeft - targetIdxRef.current * w) <= 1) {
+                targetIdxRef.current = null;
+            }
+        }
+        if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = setTimeout(syncActiveFromScroll, settling ? 250 : SCROLL_SETTLE_MS);
+    }, [syncActiveFromScroll]);
+
+    const clearScrollTarget = useCallback(() => {
+        targetIdxRef.current = null;
+    }, []);
+
+    useEffect(() => {
+        if (wide) return undefined;
+        const pager = pagerRef.current;
+        if (!pager) return undefined;
+        const onScrollEnd = () => syncActiveFromScroll();
+        pager.addEventListener("scrollend", onScrollEnd);
+        return () => {
+            pager.removeEventListener("scrollend", onScrollEnd);
+            if (scrollTimerRef.current) {
+                clearTimeout(scrollTimerRef.current);
+                scrollTimerRef.current = null;
+            }
+        };
+    }, [wide, columns.length, syncActiveFromScroll]);
+
+    // Pre-register a non-passive touchmove listener on the pager so Blink checks JS
+    // before handing a touch sequence to compositor scrolling; pass through until long-press activates drag.
+    useEffect(() => {
+        if (wide || !moveDef) return undefined;
+        const pager = pagerRef.current;
+        if (!pager) return undefined;
+        const onTouchMove = (ev) => {
+            if (dragRef.current && ev.cancelable) ev.preventDefault();
+        };
+        const onContextMenu = (ev) => {
+            if (dragRef.current || pressTimerRef.current) ev.preventDefault();
+        };
+        pager.addEventListener("touchmove", onTouchMove, { passive: false });
+        pager.addEventListener("contextmenu", onContextMenu);
+        return () => {
+            pager.removeEventListener("touchmove", onTouchMove);
+            pager.removeEventListener("contextmenu", onContextMenu);
+        };
+    }, [wide, moveDef, columns.length]);
+
+    useLayoutEffect(() => {
+        if (wide) return undefined;
+        const pager = pagerRef.current;
+        if (!pager) return undefined;
+        const pane = pager.children[activeColIdx];
+        const applyHeight = () => {
+            if (!pane) return;
+            const h = Math.ceil(pane.getBoundingClientRect().height);
+            pager.style.setProperty("--board-active-h", `${h}px`);
+        };
+        applyHeight();
+        if (typeof ResizeObserver !== "function") return undefined;
+        const ro = new ResizeObserver(() => {
+            applyHeight();
+            const w = pager.clientWidth;
+            if (w > 0 && w !== lastPagerWidthRef.current) {
+                lastPagerWidthRef.current = w;
+                if (!dragRef.current && targetIdxRef.current === null) {
+                    pager.scrollTo({ left: activeIdxRef.current * w, behavior: "auto" });
+                }
+            }
+        });
+        ro.observe(pager);
+        if (pane) ro.observe(pane);
+        return () => ro.disconnect();
+    }, [wide, activeColIdx, columns]);
+
+    useEffect(() => {
+        if (wide) {
+            prevActiveIdxRef.current = activeColIdx;
+            return;
+        }
+        const row = storiesRef.current;
+        const tab = row && row.children[activeColIdx];
+        if (row && tab) {
+            const rowRect = row.getBoundingClientRect();
+            const tabRect = tab.getBoundingClientRect();
+            const tabLeftInScroll = row.scrollLeft + (tabRect.left - rowRect.left);
+            const desired = tabLeftInScroll - (row.clientWidth - tabRect.width) / 2;
+            const maxScroll = Math.max(0, row.scrollWidth - row.clientWidth);
+            const nextLeft = Math.min(maxScroll, Math.max(0, desired));
+            if (Math.abs(nextLeft - row.scrollLeft) > 1) {
+                row.scrollTo({
+                    left: nextLeft,
+                    behavior: !didMountRef.current || prefersReducedMotion() ? "auto" : "smooth",
+                });
+            }
+        }
+        if (didMountRef.current && prevActiveIdxRef.current !== activeColIdx && !dragRef.current && row) {
+            const scroller = findScrollParent(row);
+            const isDoc = scroller === document.documentElement || scroller === document.body;
+            const scrollerTop = isDoc ? 0 : scroller.getBoundingClientRect().top;
+            const storiesTop = row.getBoundingClientRect().top;
+            if (storiesTop < scrollerTop - 1) {
+                const targetTop = Math.max(0, scroller.scrollTop + (storiesTop - scrollerTop));
+                scroller.scrollTo({
+                    top: targetTop,
+                    behavior: prefersReducedMotion() ? "auto" : "smooth",
+                });
+            }
+        }
+        prevActiveIdxRef.current = activeColIdx;
+        didMountRef.current = true;
+    }, [wide, activeColIdx]);
 
     const executeMove = useCallback(async (tool, args, confirm = "") => {
         setMoveBusy(true);
@@ -339,26 +842,43 @@ export function PluginBoardView({
         return "";
     };
 
-    const startPointerDrag = useCallback((clientX, clientY, card, fromColId, markDragged) => {
+    const startPointerDrag = useCallback((clientX, clientY, card, fromColId, markDragged, pointerId) => {
         markDragged();
-        const active = { card, fromColId, x: clientX, y: clientY, dropColId: "" };
+        const active = { card, fromColId, pointerId, x: clientX, y: clientY, dropColId: "" };
         dragRef.current = active;
         setDragState({ card, fromColId, x: clientX, y: clientY });
         setDropColId("");
 
+        const matchesPointer = (ev) => (
+            active.pointerId === undefined ||
+            ev.pointerId === undefined ||
+            ev.pointerId === active.pointerId
+        );
+
+        const onTouchMoveLock = (ev) => {
+            if (dragRef.current && ev.cancelable) ev.preventDefault();
+        };
+        const onSuppress = (ev) => {
+            if (dragRef.current) ev.preventDefault();
+        };
+
         const onMove = (ev) => {
+            if (!matchesPointer(ev)) return;
             const cur = dragRef.current;
             if (!cur) return;
             cur.x = ev.clientX;
             cur.y = ev.clientY;
-            const target = findTargetColumn(ev.clientX, ev.clientY);
+            const rawTarget = findTargetColumn(ev.clientX, ev.clientY);
+            const target = rawTarget && rawTarget !== cur.fromColId ? rawTarget : "";
             if (target !== cur.dropColId) {
                 cur.dropColId = target;
                 setDropColId(target);
             }
             setDragState({ card: cur.card, fromColId: cur.fromColId, x: ev.clientX, y: ev.clientY });
 
-            if (!wideRef.current && columnsRef.current.length > 1) {
+            if (wideRef.current) {
+                updateDeskAutoScroll(ev.clientX);
+            } else if (columnsRef.current.length > 1) {
                 let dir = 0;
                 if (ev.clientX < EDGE_PX) dir = -1;
                 else if (ev.clientX > window.innerWidth - EDGE_PX) dir = 1;
@@ -373,11 +893,12 @@ export function PluginBoardView({
                             const max = columnsRef.current.length - 1;
                             const nextIdx = Math.min(max, Math.max(0, activeIdxRef.current + dir));
                             if (nextIdx !== activeIdxRef.current) {
-                                setActiveColIdx(nextIdx);
+                                selectColumn(nextIdx, true);
                                 const switchedId = columnsRef.current[nextIdx].id;
                                 if (dragRef.current) {
-                                    dragRef.current.dropColId = switchedId;
-                                    setDropColId(switchedId);
+                                    const nextDrop = switchedId !== dragRef.current.fromColId ? switchedId : "";
+                                    dragRef.current.dropColId = nextDrop;
+                                    setDropColId(nextDrop);
                                 }
                             }
                             edgeDirRef.current = 0;
@@ -389,16 +910,22 @@ export function PluginBoardView({
         };
 
         const finish = (ev, cancelled) => {
+            if (!matchesPointer(ev)) return;
             window.removeEventListener("pointermove", onMove);
             window.removeEventListener("pointerup", onUp);
             window.removeEventListener("pointercancel", onCancel);
+            window.removeEventListener("touchmove", onTouchMoveLock, true);
+            window.removeEventListener("selectstart", onSuppress, true);
+            window.removeEventListener("contextmenu", onSuppress, true);
             clearTimers();
+            stopDeskAutoScroll();
             const cur = dragRef.current;
             dragRef.current = null;
             setDragState(null);
             setDropColId("");
             if (cancelled || !cur) return;
-            const hit = findTargetColumn(ev.clientX, ev.clientY) || cur.dropColId;
+            const rawHit = findTargetColumn(ev.clientX, ev.clientY);
+            const hit = (rawHit && rawHit !== cur.fromColId) ? rawHit : cur.dropColId;
             if (hit && hit !== cur.fromColId) {
                 requestMove(cur.card, cur.fromColId, hit);
             }
@@ -409,21 +936,32 @@ export function PluginBoardView({
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
         window.addEventListener("pointercancel", onCancel);
-    }, [clearTimers, requestMove]);
+        window.addEventListener("touchmove", onTouchMoveLock, { passive: false, capture: true });
+        window.addEventListener("selectstart", onSuppress, true);
+        window.addEventListener("contextmenu", onSuppress, true);
+    }, [clearTimers, requestMove, selectColumn, stopDeskAutoScroll, updateDeskAutoScroll]);
 
     const onPointerDownCard = useCallback((e, card, fromColId, markDragged) => {
         if (!moveDef || (e.button !== undefined && e.button !== 0)) return;
         const onHandle = Boolean(e.target.closest?.("[data-board-drag-handle]"));
+        if (!onHandle && e.target.closest?.("a, button")) return;
         const startX = e.clientX;
         const startY = e.clientY;
+        const pointerId = e.pointerId;
         if (onHandle) {
             e.preventDefault();
             e.stopPropagation();
-            startPointerDrag(startX, startY, card, fromColId, markDragged);
+            startPointerDrag(startX, startY, card, fromColId, markDragged, pointerId);
             return;
         }
         clearTimers();
+        const matchesPre = (ev) => (
+            pointerId === undefined ||
+            ev.pointerId === undefined ||
+            ev.pointerId === pointerId
+        );
         const cancelPre = (ev) => {
+            if (!matchesPre(ev)) return;
             if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) {
                 clearTimers();
                 cleanupPre();
@@ -434,7 +972,8 @@ export function PluginBoardView({
             window.removeEventListener("pointerup", onPreUp);
             window.removeEventListener("pointercancel", onPreUp);
         };
-        const onPreUp = () => {
+        const onPreUp = (ev) => {
+            if (!matchesPre(ev)) return;
             clearTimers();
             cleanupPre();
         };
@@ -444,7 +983,7 @@ export function PluginBoardView({
         pressTimerRef.current = setTimeout(() => {
             pressTimerRef.current = null;
             cleanupPre();
-            startPointerDrag(startX, startY, card, fromColId, markDragged);
+            startPointerDrag(startX, startY, card, fromColId, markDragged, pointerId);
         }, LONG_PRESS_MS);
     }, [moveDef, clearTimers, startPointerDrag]);
 
@@ -458,18 +997,20 @@ export function PluginBoardView({
 
     const onHtmlDragEnd = useCallback(() => {
         htmlDragRef.current = null;
+        stopDeskAutoScroll();
         setDropColId("");
-    }, []);
+    }, [stopDeskAutoScroll]);
 
     const onDropCol = useCallback((e, toColId) => {
         e.preventDefault();
+        stopDeskAutoScroll();
         setDropColId("");
         const dragged = htmlDragRef.current;
         htmlDragRef.current = null;
         if (dragged && dragged.fromColId !== toColId) {
             requestMove(dragged.card, dragged.fromColId, toColId);
         }
-    }, [requestMove]);
+    }, [requestMove, stopDeskAutoScroll]);
 
     const onOpenCard = useCallback((card) => {
         if (!openView || !onOpen) return;
@@ -477,31 +1018,37 @@ export function PluginBoardView({
         onOpen(openView, args, card.key || card.title, card);
     }, [openView, onOpen]);
 
-    const onSwipeStart = (e) => {
-        if (wide || dragRef.current) return;
-        if (e.target.closest?.("[data-board-drag-handle]")) return;
-        swipeRef.current = { x: e.clientX, y: e.clientY };
-    };
-
-    const onSwipeEnd = (e) => {
-        if (wide || dragRef.current || !swipeRef.current) {
-            swipeRef.current = null;
-            return;
+    const onSelectFilter = useCallback(async (item) => {
+        if (!onApplyFilterArgs || !item) return;
+        const seq = filterReqSeqRef.current + 1;
+        filterReqSeqRef.current = seq;
+        setBusyFilterId(item.id);
+        setFilterError("");
+        try {
+            const res = await onApplyFilterArgs(item.args || {});
+            if (seq !== filterReqSeqRef.current) return;
+            setBusyFilterId("");
+            if (!res || !res.ok) {
+                setFilterError((res && res.error) || "Could not switch filter.");
+            }
+        } catch (err) {
+            if (seq !== filterReqSeqRef.current) return;
+            setBusyFilterId("");
+            setFilterError(String((err && err.message) || err));
         }
-        const dx = e.clientX - swipeRef.current.x;
-        const dy = e.clientY - swipeRef.current.y;
-        swipeRef.current = null;
-        if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) <= Math.abs(dy)) return;
-        const max = columns.length - 1;
-        if (dx < 0 && activeColIdx < max) setActiveColIdx(activeColIdx + 1);
-        else if (dx > 0 && activeColIdx > 0) setActiveColIdx(activeColIdx - 1);
-    };
+    }, [onApplyFilterArgs]);
 
     if (columns.length === 0) {
         return html`<p class="empty">No board columns.</p>`;
     }
 
     const activeCol = columns[activeColIdx] || columns[0];
+    const filters = data && data.filters && typeof data.filters === "object" ? data.filters : null;
+    const filterItems = filters && Array.isArray(filters.items)
+        ? filters.items.filter((it) => it && it.id && it.title)
+        : [];
+    const saveFilterRef = filters && filters.save && filters.save.tool ? filters.save : null;
+    const showFilters = filterItems.length > 0 || Boolean(saveFilterRef);
 
     return html`
         <div
@@ -509,100 +1056,196 @@ export function PluginBoardView({
             data-plugin-view-kind="board"
             data-board-layout=${wide ? "desktop" : "phone"}
             data-active-col=${wide ? "" : activeCol.id}
+            data-board-dragging=${!wide && dragState ? "true" : undefined}
         >
             ${(data.title || data.updatedAt) && html`
                 <div class="plg-prmeta">
                     ${data.title && html`<strong>${data.title}</strong>`}
                     ${data.updatedAt && html`<${PluginTime} value=${data.updatedAt} className="plg-dim" />`}
-                    ${moveDef && html`<span class="plg-dim">Hold ⋮⋮ or card to move</span>`}
+                    ${wide && moveDef && html`<span class="plg-dim">Hold ⋮⋮ or card to move</span>`}
                 </div>
             `}
             ${moveStatus.done && html`<div class="plg2-filter-bar" role="status"><span class="plg-ok">${moveStatus.done}</span></div>`}
             ${moveStatus.error && !moveSheet && html`<div class="plg2-err-line" role="alert">${moveStatus.error}</div>`}
 
+            ${showFilters && html`
+                <div class="plg2-board-filters" data-board-filters="true" role="group" aria-label="Saved filters">
+                    ${filterItems.map((item) => {
+                        const isBusy = busyFilterId === item.id;
+                        const hasEdit = Boolean(item.active && item.edit && item.edit.tool);
+                        const pill = html`
+                            <button
+                                key=${hasEdit ? undefined : item.id}
+                                type="button"
+                                class=${`plg2-filter-pill${item.active ? " on" : ""}${isBusy ? " busy" : ""}`}
+                                data-board-filter=${item.id}
+                                data-filter-busy=${isBusy ? "true" : "false"}
+                                aria-pressed=${item.active ? "true" : "false"}
+                                aria-busy=${isBusy ? "true" : "false"}
+                                disabled=${Boolean(busyFilterId)}
+                                onClick=${() => onSelectFilter(item)}
+                            >${item.title}</button>
+                        `;
+                        if (!hasEdit) return pill;
+                        return html`
+                            <span key=${item.id} class="plg2-filter-group on">
+                                ${pill}
+                                <button
+                                    type="button"
+                                    class="plg2-filter-edit"
+                                    data-board-filter-edit=${item.id}
+                                    aria-label=${`Edit filter ${item.title}`}
+                                    disabled=${Boolean(busyFilterId)}
+                                    onClick=${() => onOpenFilterForm && onOpenFilterForm({
+                                        mode: "edit",
+                                        item,
+                                        saveRef: item.edit,
+                                        deleteRef: item.delete || null,
+                                    })}
+                                >${Icon.pencil()}</button>
+                            </span>
+                        `;
+                    })}
+                    ${saveFilterRef && onOpenFilterForm && html`
+                        <button
+                            key="__add"
+                            type="button"
+                            class="plg2-filter-pill plg2-filter-add"
+                            data-board-filter-add="true"
+                            aria-label="New filter"
+                            disabled=${Boolean(busyFilterId)}
+                            onClick=${() => onOpenFilterForm({
+                                mode: "new",
+                                item: null,
+                                saveRef: saveFilterRef,
+                                deleteRef: null,
+                            })}
+                        >${Icon.plus()}</button>
+                    `}
+                </div>
+            `}
+            ${filterError && html`<div class="plg2-err-line" data-board-filter-error="true" role="alert">${filterError}</div>`}
+
             ${!wide && html`
-                <div class="plg2-board-tabs" role="tablist" aria-label="Board columns">
+                <div class="plg2-board-stories" role="tablist" aria-label="Board columns" ref=${storiesRef}>
                     ${columns.map((col, idx) => html`
                         <button
                             key=${col.id}
                             type="button"
                             role="tab"
-                            class=${`plg2-board-tab${idx === activeColIdx ? " on" : ""}${dropColId === col.id ? " drop-target" : ""}`}
+                            class=${`plg2-board-story${idx === activeColIdx ? " on" : ""}${dropColId === col.id ? " drop-target" : ""}`}
                             data-board-col-tab=${col.id}
+                            data-tone=${col.tone || "idle"}
                             data-drop-target=${dropColId === col.id ? "true" : "false"}
                             aria-selected=${idx === activeColIdx ? "true" : "false"}
-                            onClick=${() => setActiveColIdx(idx)}
+                            aria-label=${`${col.title}, ${col.cards.length}`}
+                            onClick=${() => selectColumn(idx, true)}
                             onDragOver=${moveDef ? (e) => { e.preventDefault(); if (dropColId !== col.id) setDropColId(col.id); } : undefined}
                             onDrop=${moveDef ? (e) => onDropCol(e, col.id) : undefined}
                         >
-                            <span>${col.title}</span>
-                            <span class="plg-prnum">${col.cards.length}</span>
+                            <span class="plg2-board-ring">
+                                <span class="plg2-board-count">${formatStoryCount(col.cards.length)}</span>
+                            </span>
+                            <span class="plg2-board-story-label">${col.title}</span>
                         </button>
                     `)}
                 </div>
-                <div class="plg2-board-nav">
-                    <button
-                        type="button"
-                        class="plg-btn-sm ghost"
-                        disabled=${activeColIdx === 0}
-                        onClick=${() => setActiveColIdx(Math.max(0, activeColIdx - 1))}
-                    >${activeColIdx > 0 ? `‹ ${columns[activeColIdx - 1].title}` : "‹"}</button>
-                    <div class="plg2-board-dots" aria-hidden="true">
-                        ${columns.map((col, idx) => html`<span key=${col.id} class=${idx === activeColIdx ? "on" : ""}></span>`)}
-                    </div>
-                    <button
-                        type="button"
-                        class="plg-btn-sm ghost"
-                        disabled=${activeColIdx >= columns.length - 1}
-                        onClick=${() => setActiveColIdx(Math.min(columns.length - 1, activeColIdx + 1))}
-                    >${activeColIdx < columns.length - 1 ? `${columns[activeColIdx + 1].title} ›` : "›"}</button>
-                </div>
             `}
 
-            <div
-                class=${wide ? "plg2-board-cols" : "plg2-board-single"}
-                onPointerDown=${onSwipeStart}
-                onPointerUp=${onSwipeEnd}
-            >
-                ${(wide ? columns : [activeCol]).map((col) => html`
-                    <section
-                        key=${col.id}
-                        class=${`plg2-board-col${dropColId === col.id ? " drop-target" : ""}`}
-                        data-board-drop-col=${col.id}
-                        data-drop-target=${dropColId === col.id ? "true" : "false"}
-                        data-tone=${col.tone || "idle"}
-                        aria-label=${col.title}
-                        onDragOver=${moveDef ? (e) => { e.preventDefault(); if (dropColId !== col.id) setDropColId(col.id); } : undefined}
-                        onDragLeave=${moveDef ? () => { if (dropColId === col.id) setDropColId(""); } : undefined}
-                        onDrop=${moveDef ? (e) => onDropCol(e, col.id) : undefined}
-                    >
-                        <div class="plg2-board-col-head">
-                            <span class="plg2-sec-title">${col.title}</span>
-                            <span class="plg-prnum">${col.cards.length}</span>
-                        </div>
-                        <div class="plg2-board-col-list">
-                            ${col.cards.length === 0
-                                ? html`<div class="plg2-board-empty plg-dim">No cards</div>`
-                                : col.cards.map((card) => html`
-                                    <${BoardCard}
-                                        key=${card.id}
-                                        card=${card}
-                                        colId=${col.id}
-                                        canMove=${Boolean(moveDef)}
-                                        openView=${openView}
-                                        snapshot=${snapshot}
-                                        dragging=${Boolean(dragState && dragState.card.id === card.id)}
-                                        onOpenCard=${onOpenCard}
-                                        onSession=${onSession}
-                                        onPointerDownCard=${onPointerDownCard}
-                                        onHtmlDragStart=${onHtmlDragStart}
-                                        onHtmlDragEnd=${onHtmlDragEnd}
-                                    />
-                                `)}
-                        </div>
-                    </section>
-                `)}
-            </div>
+            ${wide ? html`
+                <div
+                    class=${`plg2-board-cols${panning ? " panning" : ""}`}
+                    ref=${colsRef}
+                    onPointerDown=${onColsPointerDown}
+                    onDragOver=${moveDef ? onColsDragOver : undefined}
+                    onDragLeave=${moveDef ? onColsDragLeave : undefined}
+                    onDrop=${moveDef ? stopDeskAutoScroll : undefined}
+                >
+                    ${columns.map((col) => html`
+                        <section
+                            key=${col.id}
+                            class=${`plg2-board-col${dropColId === col.id ? " drop-target" : ""}`}
+                            data-board-drop-col=${col.id}
+                            data-drop-target=${dropColId === col.id ? "true" : "false"}
+                            data-tone=${col.tone || "idle"}
+                            aria-label=${col.title}
+                            onDragOver=${moveDef ? (e) => { e.preventDefault(); if (dropColId !== col.id) setDropColId(col.id); } : undefined}
+                            onDragLeave=${moveDef ? () => { if (dropColId === col.id) setDropColId(""); } : undefined}
+                            onDrop=${moveDef ? (e) => onDropCol(e, col.id) : undefined}
+                        >
+                            <div class="plg2-board-col-head">
+                                <span class="plg2-sec-title">${col.title}</span>
+                                <span class="plg-prnum">${col.cards.length}</span>
+                            </div>
+                            <div class="plg2-board-col-list">
+                                ${col.cards.length === 0
+                                    ? html`<div class="plg2-board-empty plg-dim">No cards</div>`
+                                    : col.cards.map((card) => html`
+                                        <${BoardCard}
+                                            key=${card.id}
+                                            card=${card}
+                                            colId=${col.id}
+                                            wide=${true}
+                                            canMove=${Boolean(moveDef)}
+                                            openView=${openView}
+                                            snapshot=${snapshot}
+                                            dragging=${Boolean(dragState && dragState.card.id === card.id)}
+                                            onOpenCard=${onOpenCard}
+                                            onSession=${onSession}
+                                            onPointerDownCard=${onPointerDownCard}
+                                            onHtmlDragStart=${onHtmlDragStart}
+                                            onHtmlDragEnd=${onHtmlDragEnd}
+                                        />
+                                    `)}
+                            </div>
+                        </section>
+                    `)}
+                </div>
+            ` : html`
+                <div
+                    class="plg2-board-pager"
+                    data-board-pager="true"
+                    ref=${pagerRef}
+                    onScroll=${onPagerScroll}
+                    onPointerDown=${clearScrollTarget}
+                    onTouchStart=${clearScrollTarget}
+                    onWheel=${clearScrollTarget}
+                >
+                    ${columns.map((col, idx) => html`
+                        <section
+                            key=${col.id}
+                            class=${`plg2-board-col${dropColId === col.id ? " drop-target" : ""}`}
+                            data-board-drop-col=${col.id}
+                            data-active-pane=${idx === activeColIdx ? "true" : "false"}
+                            data-drop-target=${dropColId === col.id ? "true" : "false"}
+                            data-tone=${col.tone || "idle"}
+                            aria-label=${col.title}
+                        >
+                            <div class="plg2-board-col-list">
+                                ${col.cards.length === 0
+                                    ? html`<div class="plg2-board-empty plg-dim">No cards</div>`
+                                    : col.cards.map((card) => html`
+                                        <${BoardCard}
+                                            key=${card.id}
+                                            card=${card}
+                                            colId=${col.id}
+                                            wide=${false}
+                                            canMove=${Boolean(moveDef)}
+                                            openView=${openView}
+                                            snapshot=${snapshot}
+                                            dragging=${Boolean(dragState && dragState.card.id === card.id)}
+                                            onOpenCard=${onOpenCard}
+                                            onSession=${onSession}
+                                            onPointerDownCard=${onPointerDownCard}
+                                            onHtmlDragStart=${onHtmlDragStart}
+                                            onHtmlDragEnd=${onHtmlDragEnd}
+                                        />
+                                    `)}
+                            </div>
+                        </section>
+                    `)}
+                </div>
+            `}
 
             ${dragState && html`
                 <div
