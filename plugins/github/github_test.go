@@ -201,48 +201,41 @@ jobs:
 
 		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 			if strings.Contains(string(reqBody), "search(") {
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"data": map[string]any{
-						"viewer": map[string]any{"login": "dev"},
-						"search": map[string]any{
+				allPRs := []map[string]any{
+					{
+						"number":      418,
+						"title":       "LMS-1234: OAuth PKCE refresh family",
+						"isDraft":     false,
+						"url":         "https://github.com/acme/backend/pull/418",
+						"updatedAt":   "2026-12-19T10:15:00Z",
+						"headRefName": "feat/LMS-1234-pkce",
+						"baseRefName": "main",
+						"author":      map[string]any{"login": "dev"},
+						"repository":  map[string]any{"nameWithOwner": "acme/backend"},
+						"reviewRequests": map[string]any{
+							"nodes": []map[string]any{
+								{"requestedReviewer": map[string]any{"login": "reviewer"}},
+							},
+						},
+						"commits": map[string]any{
 							"nodes": []map[string]any{
 								{
-									"number":      418,
-									"title":       "LMS-1234: OAuth PKCE refresh family",
-									"isDraft":     false,
-									"url":         "https://github.com/acme/backend/pull/418",
-									"updatedAt":   "2026-12-19T10:15:00Z",
-									"headRefName": "feat/LMS-1234-pkce",
-									"baseRefName": "main",
-									"author":      map[string]any{"login": "dev"},
-									"repository":  map[string]any{"nameWithOwner": "acme/backend"},
-									"reviewRequests": map[string]any{
-										"nodes": []map[string]any{
-											{"requestedReviewer": map[string]any{"login": "reviewer"}},
-										},
-									},
-									"commits": map[string]any{
-										"nodes": []map[string]any{
-											{
-												"commit": map[string]any{
-													"committedDate": "2026-12-19T10:12:00Z",
-													"statusCheckRollup": map[string]any{
-														"state": "FAILURE",
-														"contexts": map[string]any{
-															"nodes": []map[string]any{
-																{
-																	"__typename":  "CheckRun",
-																	"name":        "unit",
-																	"status":      "COMPLETED",
-																	"conclusion":  "FAILURE",
-																	"completedAt": "2026-12-19T10:12:00Z",
-																	"checkSuite": map[string]any{
-																		"workflowRun": map[string]any{
-																			"databaseId": 9821,
-																			"workflow":   map[string]any{"databaseId": 10, "name": "CI"},
-																		},
-																	},
-																},
+									"commit": map[string]any{
+										"committedDate": "2026-12-19T10:12:00Z",
+										"statusCheckRollup": map[string]any{
+											"state": "FAILURE",
+											"contexts": map[string]any{
+												"nodes": []map[string]any{
+													{
+														"__typename":  "CheckRun",
+														"name":        "unit",
+														"status":      "COMPLETED",
+														"conclusion":  "FAILURE",
+														"completedAt": "2026-12-19T10:12:00Z",
+														"checkSuite": map[string]any{
+															"workflowRun": map[string]any{
+																"databaseId": 9821,
+																"workflow":   map[string]any{"databaseId": 10, "name": "CI"},
 															},
 														},
 													},
@@ -251,37 +244,44 @@ jobs:
 										},
 									},
 								},
-								{
-									"number":      423,
-									"title":       "SER-979: webhook retry backoff",
-									"isDraft":     false,
-									"url":         "https://github.com/acme/backend/pull/423",
-									"updatedAt":   "2026-12-19T10:20:00Z",
-									"headRefName": "feat/webhook-backoff",
-									"baseRefName": "main",
-									"author":      map[string]any{"login": "teammate"},
-									"repository":  map[string]any{"nameWithOwner": "acme/backend"},
-									"reviewRequests": map[string]any{
-										"nodes": []map[string]any{
-											{"requestedReviewer": map[string]any{"login": "dev"}},
-										},
-									},
-								},
-							},
-						},
-						"r0": map[string]any{
-							"nameWithOwner": "acme/backend",
-							"defaultBranchRef": map[string]any{
-								"name": "main",
-								"target": map[string]any{
-									"committedDate":     "2026-12-19T09:00:00Z",
-									"author":            map[string]any{"user": map[string]any{"login": "other"}},
-									"statusCheckRollup": map[string]any{"state": "SUCCESS", "contexts": map[string]any{"nodes": []map[string]any{}}},
-								},
 							},
 						},
 					},
-				})
+					{
+						"number":      423,
+						"title":       "SER-979: webhook retry backoff",
+						"isDraft":     false,
+						"url":         "https://github.com/acme/backend/pull/423",
+						"updatedAt":   "2026-12-19T10:20:00Z",
+						"headRefName": "feat/webhook-backoff",
+						"baseRefName": "main",
+						"author":      map[string]any{"login": "teammate"},
+						"repository":  map[string]any{"nameWithOwner": "acme/backend"},
+						"reviewRequests": map[string]any{
+							"nodes": []map[string]any{
+								{"requestedReviewer": map[string]any{"login": "dev"}},
+							},
+						},
+					},
+				}
+				data := map[string]any{
+					"viewer": map[string]any{"login": "dev"},
+					"r0": map[string]any{
+						"nameWithOwner": "acme/backend",
+						"defaultBranchRef": map[string]any{
+							"name": "main",
+							"target": map[string]any{
+								"committedDate":     "2026-12-19T09:00:00Z",
+								"author":            map[string]any{"user": map[string]any{"login": "other"}},
+								"statusCheckRollup": map[string]any{"state": "SUCCESS", "contexts": map[string]any{"nodes": []map[string]any{}}},
+							},
+						},
+					},
+				}
+				for k, v := range evalGraphQLSearchFields(reqBody, "dev", allPRs) {
+					data[k] = v
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -517,8 +517,8 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if manifest.Version != "0.3.0" {
-		t.Fatalf("manifest.Version = %q, want 0.3.0", manifest.Version)
+	if manifest.Version != "0.3.1" {
+		t.Fatalf("manifest.Version = %q, want 0.3.1", manifest.Version)
 	}
 
 	stateDir := t.TempDir()
@@ -684,16 +684,29 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 		t.Fatalf("got %d PRs, want 2", len(prs.Items))
 	}
 	foundPR418 := false
+	foundPR423 := false
 	for _, it := range prs.Items {
 		if it.ID == "acme/backend#418" {
 			foundPR418 = true
+			if it.Group != "Mine" {
+				t.Errorf("PR 418 group = %q, want Mine", it.Group)
+			}
 			if it.Relations.ExternalKey != "LMS-1234" || it.Relations.Branch != "feat/LMS-1234-pkce" || it.Relations.Repo != "acme/backend" {
 				t.Errorf("unexpected PR 418 relations: %+v", it.Relations)
+			}
+		}
+		if it.ID == "acme/backend#423" {
+			foundPR423 = true
+			if it.Group != "Review requested" {
+				t.Errorf("PR 423 group = %q, want Review requested", it.Group)
 			}
 		}
 	}
 	if !foundPR418 {
 		t.Fatalf("PR 418 missing: %+v", prs.Items)
+	}
+	if !foundPR423 {
+		t.Fatalf("PR 423 missing: %+v", prs.Items)
 	}
 
 	// view_runs (filtered by branch and unfiltered)
@@ -1022,6 +1035,7 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/graphql" {
+			reqBody, _ := io.ReadAll(r.Body)
 			prNodes := make([]map[string]any, 0, 7)
 			data := map[string]any{
 				"viewer": map[string]any{"login": "dev"},
@@ -1081,7 +1095,9 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 					},
 				}
 			}
-			data["search"] = map[string]any{"nodes": prNodes}
+			for k, v := range evalGraphQLSearchFields(reqBody, "dev", prNodes) {
+				data[k] = v
+			}
 			data["r7"] = nil
 			errs = append(errs, map[string]any{"message": "Could not resolve to a Repository", "path": []any{"r7"}})
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "errors": errs})
@@ -1320,13 +1336,16 @@ func TestGitHubPluginWholeViewErrors(t *testing.T) {
 				http.Error(w, `{"message":"Bad credentials"}`, st)
 				return
 			}
+			reqBody, _ := io.ReadAll(r.Body)
 			var body struct {
 				Variables map[string]string `json:"variables"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.Unmarshal(reqBody, &body)
 			data := map[string]any{
 				"viewer": map[string]any{"login": "dev"},
-				"search": map[string]any{"nodes": []map[string]any{}},
+			}
+			for k, v := range evalGraphQLSearchFields(reqBody, "dev", nil) {
+				data[k] = v
 			}
 			var errs []map[string]any
 			for i := 0; i < 4; i++ {
@@ -1473,6 +1492,7 @@ func TestGitHubPluginChipCISegment(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			switch {
 			case r.URL.Path == "/graphql":
+				reqBody, _ := io.ReadAll(r.Body)
 				var prs []map[string]any
 				seenBranch := map[string][]map[string]any{}
 				for _, run := range runs {
@@ -1520,16 +1540,17 @@ func TestGitHubPluginChipCISegment(t *testing.T) {
 					})
 					prNum++
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"data": map[string]any{
-						"viewer": map[string]any{"login": "dev"},
-						"search": map[string]any{"nodes": prs},
-						"r0": map[string]any{
-							"nameWithOwner":    "acme/app",
-							"defaultBranchRef": map[string]any{"name": "main", "target": map[string]any{"committedDate": "2026-12-19T09:00:00Z"}},
-						},
+				data := map[string]any{
+					"viewer": map[string]any{"login": "dev"},
+					"r0": map[string]any{
+						"nameWithOwner":    "acme/app",
+						"defaultBranchRef": map[string]any{"name": "main", "target": map[string]any{"committedDate": "2026-12-19T09:00:00Z"}},
 					},
-				})
+				}
+				for k, v := range evalGraphQLSearchFields(reqBody, "dev", prs) {
+					data[k] = v
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 			case r.URL.Path == "/repos/acme/app/actions/runs":
 				_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": runs})
 			default:
@@ -2031,6 +2052,280 @@ func TestGitHubPluginListRepos(t *testing.T) {
 		}
 		if !strings.Contains(body.Note, "1000") {
 			t.Fatalf("unexpected cap note: %q", body.Note)
+		}
+	})
+}
+
+// evalLegacyPRSearch mirrors GitHub legacy search(type: ISSUE): OR and
+// parentheses return 0 nodes, multiple repo: qualifiers form a union, and
+// author:/review-requested: match the viewer when given @me.
+func evalLegacyPRSearch(query, viewer string, prs []map[string]any) []map[string]any {
+	empty := []map[string]any{}
+	if strings.TrimSpace(query) == "" || strings.ContainsAny(query, "()") {
+		return empty
+	}
+	wantAuthor := ""
+	wantReviewer := ""
+	repos := make(map[string]bool)
+	for _, tok := range strings.Fields(query) {
+		if strings.EqualFold(tok, "OR") {
+			return empty
+		}
+		switch {
+		case tok == "is:pr", tok == "is:open":
+		case tok == "author:@me":
+			wantAuthor = viewer
+		case strings.HasPrefix(tok, "author:"):
+			wantAuthor = strings.TrimPrefix(tok, "author:")
+		case tok == "review-requested:@me":
+			wantReviewer = viewer
+		case strings.HasPrefix(tok, "review-requested:"):
+			wantReviewer = strings.TrimPrefix(tok, "review-requested:")
+		case strings.HasPrefix(tok, "repo:"):
+			repo := strings.ToLower(strings.TrimPrefix(tok, "repo:"))
+			if repo == "" {
+				return empty
+			}
+			repos[repo] = true
+		default:
+			return empty
+		}
+	}
+	out := make([]map[string]any, 0, len(prs))
+	for _, pr := range prs {
+		if len(repos) > 0 {
+			repoMap, _ := pr["repository"].(map[string]any)
+			repoName, _ := repoMap["nameWithOwner"].(string)
+			if !repos[strings.ToLower(repoName)] {
+				continue
+			}
+		}
+		if wantAuthor != "" {
+			authorMap, _ := pr["author"].(map[string]any)
+			login, _ := authorMap["login"].(string)
+			if !strings.EqualFold(login, wantAuthor) {
+				continue
+			}
+		}
+		if wantReviewer != "" {
+			rrMap, _ := pr["reviewRequests"].(map[string]any)
+			nodes, _ := rrMap["nodes"].([]map[string]any)
+			matched := false
+			for _, n := range nodes {
+				revMap, _ := n["requestedReviewer"].(map[string]any)
+				login, _ := revMap["login"].(string)
+				if strings.EqualFold(login, wantReviewer) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		out = append(out, pr)
+	}
+	return out
+}
+
+func evalGraphQLSearchFields(reqBody []byte, viewer string, prs []map[string]any) map[string]any {
+	var req struct {
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables"`
+	}
+	_ = json.Unmarshal(reqBody, &req)
+	fields := make(map[string]any)
+	if strings.Contains(req.Query, "mine:") {
+		if q, ok := req.Variables["qMine"].(string); ok {
+			fields["mine"] = map[string]any{"nodes": evalLegacyPRSearch(q, viewer, prs)}
+		}
+	}
+	if strings.Contains(req.Query, "review:") {
+		if q, ok := req.Variables["qReview"].(string); ok {
+			fields["review"] = map[string]any{"nodes": evalLegacyPRSearch(q, viewer, prs)}
+		}
+	}
+	if q, ok := req.Variables["q"].(string); ok {
+		fields["search"] = map[string]any{"nodes": evalLegacyPRSearch(q, viewer, prs)}
+	}
+	return fields
+}
+
+func TestGitHubPluginDualAliasPRSearch(t *testing.T) {
+	makePR := func(repo string, num int, title, author string, reviewers ...string) map[string]any {
+		rrNodes := make([]map[string]any, 0, len(reviewers))
+		for _, rev := range reviewers {
+			rrNodes = append(rrNodes, map[string]any{
+				"requestedReviewer": map[string]any{"login": rev},
+			})
+		}
+		return map[string]any{
+			"number":         num,
+			"title":          title,
+			"isDraft":        false,
+			"url":            fmt.Sprintf("https://github.com/%s/pull/%d", repo, num),
+			"updatedAt":      "2026-12-19T12:00:00Z",
+			"headRefName":    fmt.Sprintf("feat/pr-%d", num),
+			"baseRefName":    "main",
+			"author":         map[string]any{"login": author},
+			"repository":     map[string]any{"nameWithOwner": repo},
+			"reviewRequests": map[string]any{"nodes": rrNodes},
+		}
+	}
+
+	fixtures := []map[string]any{
+		makePR("acme/alpha", 10, "Authored only", "dev"),
+		makePR("acme/beta", 20, "Review requested only", "teammate", "dev"),
+		makePR("acme/alpha", 30, "Authored and review requested", "dev", "dev"),
+		makePR("acme/alpha", 40, "Unrelated PR", "other", "other"),
+		makePR("other/untracked", 50, "Outside contour repos", "dev"),
+	}
+
+	t.Run("view_prs merges mine and review aliases in one request", func(t *testing.T) {
+		var mu sync.Mutex
+		var reqCount int
+		var gotQuery string
+		var gotVars map[string]any
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method != http.MethodPost || r.URL.Path != "/graphql" {
+				http.NotFound(w, r)
+				return
+			}
+			reqBody, _ := io.ReadAll(r.Body)
+			var req struct {
+				Query     string         `json:"query"`
+				Variables map[string]any `json:"variables"`
+			}
+			_ = json.Unmarshal(reqBody, &req)
+			mu.Lock()
+			reqCount++
+			gotQuery = req.Query
+			gotVars = req.Variables
+			mu.Unlock()
+
+			data := map[string]any{
+				"viewer": map[string]any{"login": "dev"},
+				"r0": map[string]any{
+					"nameWithOwner":    "acme/alpha",
+					"defaultBranchRef": map[string]any{"name": "main", "target": map[string]any{"committedDate": "2026-12-19T09:00:00Z"}},
+				},
+				"r1": map[string]any{
+					"nameWithOwner":    "acme/beta",
+					"defaultBranchRef": map[string]any{"name": "main", "target": map[string]any{"committedDate": "2026-12-19T09:00:00Z"}},
+				},
+			}
+			for k, v := range evalGraphQLSearchFields(reqBody, "dev", fixtures) {
+				data[k] = v
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		}))
+		defer srv.Close()
+
+		bin := filepath.Join(t.TempDir(), "server")
+		buildReproducible(t, bin)
+		pluginDir := copyPluginDir(t, bin)
+
+		c := startWithContext(t, pluginDir, srv.URL, []action.PluginProjectInfo{
+			{ID: 1, Name: "alpha", Path: "/srv/proj/alpha", Remotes: map[string]string{"origin": "git@github.com:acme/alpha.git"}},
+			{ID: 2, Name: "beta", Path: "/srv/proj/beta", Remotes: map[string]string{"origin": "git@github.com:acme/beta.git"}},
+		})
+		res, err := c.CallTool(context.Background(), "view_prs", nil)
+		if err != nil || res.IsError {
+			t.Fatalf("view_prs: res=%+v err=%v", res, err)
+		}
+		if err := plugin.ValidateView(plugin.KindList, res.StructuredContent); err != nil {
+			t.Fatalf("ValidateView prs: %v", err)
+		}
+
+		var body struct {
+			Items []struct {
+				ID    string `json:"id"`
+				Group string `json:"group"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(res.StructuredContent, &body); err != nil {
+			t.Fatal(err)
+		}
+		gotGroups := make(map[string]string, len(body.Items))
+		for _, it := range body.Items {
+			if _, dup := gotGroups[it.ID]; dup {
+				t.Fatalf("duplicate PR item %q in %+v", it.ID, body.Items)
+			}
+			gotGroups[it.ID] = it.Group
+		}
+		wantGroups := map[string]string{
+			"acme/alpha#10": "Mine",
+			"acme/beta#20":  "Review requested",
+			"acme/alpha#30": "Mine",
+		}
+		if len(body.Items) != len(wantGroups) {
+			t.Fatalf("got %d items %+v, want %d (%+v)", len(body.Items), body.Items, len(wantGroups), wantGroups)
+		}
+		for id, wantGroup := range wantGroups {
+			if gotGroups[id] != wantGroup {
+				t.Errorf("PR %s group = %q, want %q", id, gotGroups[id], wantGroup)
+			}
+		}
+
+		mu.Lock()
+		count := reqCount
+		qText := gotQuery
+		vars := gotVars
+		mu.Unlock()
+		if count != 1 {
+			t.Fatalf("view_prs sent %d HTTP requests, want 1", count)
+		}
+		if !strings.Contains(qText, "mine:") || !strings.Contains(qText, "review:") || !strings.Contains(qText, "fragment ") {
+			t.Fatalf("expected dual search aliases with shared fragment, got query:\n%s", qText)
+		}
+		for _, varName := range []string{"qMine", "qReview"} {
+			val, ok := vars[varName].(string)
+			if !ok || val == "" {
+				t.Fatalf("missing GraphQL variable %s in %+v", varName, vars)
+			}
+			if strings.ContainsAny(val, "()") {
+				t.Fatalf("variable %s must not contain parentheses: %q", varName, val)
+			}
+			for _, tok := range strings.Fields(val) {
+				if strings.EqualFold(tok, "OR") {
+					t.Fatalf("variable %s must not contain OR: %q", varName, val)
+				}
+			}
+		}
+	})
+
+	t.Run("legacy search parser rejects OR and parens", func(t *testing.T) {
+		for _, bad := range []string{
+			"is:pr is:open (author:@me OR review-requested:@me) repo:acme/alpha",
+			"is:pr is:open author:@me OR review-requested:@me",
+		} {
+			if got := evalLegacyPRSearch(bad, "dev", fixtures); len(got) != 0 {
+				t.Fatalf("evalLegacyPRSearch(%q) returned %d nodes, want 0", bad, len(got))
+			}
+		}
+		matched := evalLegacyPRSearch("is:pr is:open author:@me repo:acme/alpha repo:acme/beta", "dev", fixtures)
+		if len(matched) != 2 {
+			t.Fatalf("repo union matched %d PRs, want 2 (alpha#10, alpha#30)", len(matched))
+		}
+	})
+
+	t.Run("256-char fallback applies independently to mine and review", func(t *testing.T) {
+		longRepo := "org/" + strings.Repeat("a", 218)
+		repos := []string{longRepo}
+		mine := buildPRSearchQuery("author:@me", repos)
+		review := buildPRSearchQuery("review-requested:@me", repos)
+		wantMine := "is:pr is:open author:@me repo:" + longRepo
+		wantReview := "is:pr is:open review-requested:@me"
+		if len(wantMine) > 256 || len(wantReview+" repo:"+longRepo) <= 256 {
+			t.Fatalf("test fixture lengths out of bracket: mine=%d reviewWithRepo=%d", len(wantMine), len(wantReview+" repo:"+longRepo))
+		}
+		if mine != wantMine {
+			t.Fatalf("mine query = %q (len %d), want %q", mine, len(mine), wantMine)
+		}
+		if review != wantReview {
+			t.Fatalf("review query = %q, want fallback %q", review, wantReview)
 		}
 	})
 }

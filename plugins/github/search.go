@@ -69,8 +69,8 @@ type ghSearchRepo struct {
 	CheckNodes    []ghSearchCheckNode
 }
 
-func buildPRSearchQuery(repoList []string) string {
-	base := "is:pr is:open (author:@me OR review-requested:@me)"
+func buildPRSearchQuery(qualifier string, repoList []string) string {
+	base := "is:pr is:open " + qualifier
 	if len(repoList) == 0 {
 		return base
 	}
@@ -79,8 +79,8 @@ func buildPRSearchQuery(repoList []string) string {
 	for _, r := range repoList {
 		part := " repo:" + r
 		if b.Len()+len(part) > 256 {
-			// GitHub search rejects long queries; fall back to unfiltered search and
-			// filter returned nodes by repoSet client-side.
+			// GitHub legacy search rejects long queries; fall back to unfiltered
+			// search for this qualifier and filter returned nodes by repoSet client-side.
 			return base
 		}
 		b.WriteString(part)
@@ -226,9 +226,10 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 	var varDefs []string
 	var repoSelections []string
 	vars := map[string]any{
-		"q": buildPRSearchQuery(repoList),
+		"qMine":   buildPRSearchQuery("author:@me", repoList),
+		"qReview": buildPRSearchQuery("review-requested:@me", repoList),
 	}
-	varDefs = append(varDefs, "$q: String!")
+	varDefs = append(varDefs, "$qMine: String!", "$qReview: String!")
 	aliasToRepo := make(map[string]string, len(repoList))
 	repoSet := make(map[string]bool, len(repoList))
 	for i, full := range repoList {
@@ -273,39 +274,41 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 
 	query := fmt.Sprintf(`query(%s) {
 		viewer { login }
-		search(type: ISSUE, first: 50, query: $q) {
+		mine: search(type: ISSUE, first: 50, query: $qMine) {
+			nodes { ...prFields }
+		}
+		review: search(type: ISSUE, first: 50, query: $qReview) {
+			nodes { ...prFields }
+		}
+		%s
+	}
+	fragment prFields on PullRequest {
+		number title isDraft url updatedAt headRefName baseRefName
+		author { login }
+		repository { nameWithOwner }
+		reviewRequests(first: 20) {
+			nodes { requestedReviewer { ... on User { login } } }
+		}
+		commits(last: 1) {
 			nodes {
-				... on PullRequest {
-					number title isDraft url updatedAt headRefName baseRefName
-					author { login }
-					repository { nameWithOwner }
-					reviewRequests(first: 20) {
-						nodes { requestedReviewer { ... on User { login } } }
-					}
-					commits(last: 1) {
-						nodes {
-							commit {
-								committedDate
-								statusCheckRollup {
-									state
-									contexts(last: 50) {
-										nodes {
-											__typename
-											... on CheckRun {
-												name status conclusion startedAt completedAt
-												checkSuite { workflowRun { databaseId workflow { databaseId name } } }
-											}
-											... on StatusContext { context state createdAt }
-										}
-									}
+				commit {
+					committedDate
+					statusCheckRollup {
+						state
+						contexts(last: 50) {
+							nodes {
+								__typename
+								... on CheckRun {
+									name status conclusion startedAt completedAt
+									checkSuite { workflowRun { databaseId workflow { databaseId name } } }
 								}
+								... on StatusContext { context state createdAt }
 							}
 						}
 					}
 				}
 			}
 		}
-		%s
 	}`, strings.Join(varDefs, ", "), strings.Join(repoSelections, "\n"))
 
 	var raw struct {
@@ -360,7 +363,12 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 		return nil, fmt.Errorf("GitHub GraphQL response missing viewer login")
 	}
 
-	if rawSearch, ok := raw.Data["search"]; ok && len(rawSearch) > 0 {
+	seenPR := make(map[string]bool)
+	for _, alias := range []string{"mine", "review"} {
+		rawSearch, ok := raw.Data[alias]
+		if !ok || len(rawSearch) == 0 || string(rawSearch) == "null" {
+			continue
+		}
 		var sr struct {
 			Nodes []struct {
 				Number      int    `json:"number"`
@@ -394,7 +402,7 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 			} `json:"nodes"`
 		}
 		if err := json.Unmarshal(rawSearch, &sr); err != nil {
-			return nil, fmt.Errorf("decode GitHub GraphQL search: %w", err)
+			return nil, fmt.Errorf("decode GitHub GraphQL %s search: %w", alias, err)
 		}
 		for _, n := range sr.Nodes {
 			if n.Number == 0 || n.Repository == nil || n.Repository.NameWithOwner == "" {
@@ -404,6 +412,11 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 			if len(repoSet) > 0 && !repoSet[strings.ToLower(repoName)] {
 				continue
 			}
+			key := fmt.Sprintf("%s#%d", strings.ToLower(repoName), n.Number)
+			if seenPR[key] {
+				continue
+			}
+			seenPR[key] = true
 			pr := ghSearchPR{
 				Repo:      repoName,
 				Number:    n.Number,

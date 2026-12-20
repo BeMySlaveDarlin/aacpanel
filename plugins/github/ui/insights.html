@@ -179,7 +179,7 @@
   function ensureInit() {
     if (initialized) return Promise.resolve();
     return rpc("ui/initialize", {
-      appInfo: { name: "github-insights", version: "0.3.0" },
+      appInfo: { name: "github-insights", version: "0.3.1" },
       protocolVersion: "2026-01-26"
     }).then(function () {
       initialized = true;
