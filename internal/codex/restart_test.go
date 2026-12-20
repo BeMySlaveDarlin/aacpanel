@@ -34,3 +34,23 @@ func TestDaemonRestartWaitsForEveryLoadedTurn(t *testing.T) {
 		t.Fatal("a disconnected daemon was treated as idle")
 	}
 }
+
+// A restart asked while a round of the poll reads the statuses again goes by
+// the statuses of the round before: they are no older than between rounds,
+// and a thread that only waits for its next read is not an unknown one.
+func TestARestartAskedMidRoundGoesByTheRoundBefore(t *testing.T) {
+	srv, l := linked(t, idle(threadA))
+	ready(t, l)
+	noop := func() error { return nil }
+	until(t, "the first round to read the thread", func() bool {
+		n, err := l.RestartIdle(noop)
+		return err == nil && n == 0
+	})
+	reads := func() int { return len(srv.Calls("thread/read")) }
+	before := reads()
+	srv.StallOnce("thread/read", threadA, 50*PollEvery)
+	until(t, "a round to ask for the thread again", func() bool { return reads() > before })
+	if n, err := l.RestartIdle(noop); err != nil || n != 0 {
+		t.Fatalf("a restart asked while a round reads an idle thread again: running %d, %v", n, err)
+	}
+}

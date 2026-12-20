@@ -717,16 +717,22 @@ func (l *Link) poll(ctx context.Context, c *conn) error {
 	// of the unloaded ones is let go only while no thread is being started.
 	l.sub.Lock()
 	l.mu.Lock()
+	was := l.activity
 	l.activity = nil
 	l.mu.Unlock()
 	listed := time.Now()
 	ids, err := loaded(ctx, c)
 	if err == nil {
 		ids = l.unloaded(ctx, c, ids)
+		// A thread still listed keeps the status of the round before until
+		// this round reads it: that one is no older than what the panel goes
+		// by between rounds, and blanking it would make a restart asked
+		// meanwhile wait for a status nobody lost. Only a thread new to the
+		// list is unknown.
 		l.mu.Lock()
 		l.activity = make(map[string]string, len(ids))
 		for _, id := range ids {
-			l.activity[id] = ""
+			l.activity[id] = was[id]
 		}
 		l.mu.Unlock()
 	}
@@ -753,6 +759,11 @@ func (l *Link) poll(ctx context.Context, c *conn) error {
 			if c.down() {
 				return c.lost()
 			}
+			// A status this round could not read is not known: the one of
+			// the round before stands only while the read is on its way.
+			l.mu.Lock()
+			l.activity[id] = ""
+			l.mu.Unlock()
 			continue
 		}
 		l.mu.Lock()
