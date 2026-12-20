@@ -201,6 +201,22 @@ func newServer(app *gitlabPlugin) *sdk.Server {
 				Destructive: &destructive,
 				Call:        app.actionMergeMR,
 			},
+			{
+				Name:        "close_mr",
+				Title:       "Close MR",
+				Description: "Closes an open merge request without merging.",
+				InputSchema: map[string]any{
+					"type":     "object",
+					"required": []string{"project", "iid"},
+					"properties": map[string]any{
+						"project": map[string]any{"type": "string", "description": "Project path (supports subgroups)"},
+						"iid":     map[string]any{"type": "integer", "description": "Merge request IID"},
+					},
+				},
+				ReadOnly:    false,
+				Destructive: &destructive,
+				Call:        app.actionCloseMR,
+			},
 		},
 	}
 }

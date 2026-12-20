@@ -320,7 +320,7 @@ func (c *ghClient) ListPulls(ctx context.Context, owner, repo, state string, per
 func (c *ghClient) GetPull(ctx context.Context, owner, repo string, number int) (*ghPull, error) {
 	var out ghPull
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, repo, number)
-	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+	if err := c.doGetTagged(ctx, path, owner+"/"+repo, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -572,6 +572,11 @@ func (c *ghClient) MergePull(ctx context.Context, owner, repo string, number int
 	}
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/merge", owner, repo, number)
 	return c.do(ctx, http.MethodPut, path, payload, nil)
+}
+
+func (c *ghClient) ClosePull(ctx context.Context, owner, repo string, number int) error {
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, repo, number)
+	return c.do(ctx, http.MethodPatch, path, map[string]any{"state": "closed"}, nil)
 }
 
 type ghRepo struct {

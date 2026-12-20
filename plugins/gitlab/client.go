@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -503,25 +504,180 @@ func (c *glClient) GetProject(ctx context.Context, baseURL, projectPath string) 
 	return &out, nil
 }
 
-func (c *glClient) ListGlobalMergeRequests(ctx context.Context, baseURL, scope, reviewerUsername string, perPage int) ([]glMR, error) {
-	if perPage <= 0 {
-		perPage = 50
+type glGQLMRNode struct {
+	IID          string `json:"iid"`
+	Title        string `json:"title"`
+	State        string `json:"state"`
+	Draft        bool   `json:"draft"`
+	SourceBranch string `json:"sourceBranch"`
+	TargetBranch string `json:"targetBranch"`
+	WebURL       string `json:"webUrl"`
+	UpdatedAt    string `json:"updatedAt"`
+	Approved     *bool  `json:"approved"`
+	Project      *struct {
+		FullPath string `json:"fullPath"`
+	} `json:"project"`
+	Author *struct {
+		Username string `json:"username"`
+	} `json:"author"`
+	Reviewers struct {
+		Nodes []struct {
+			Username string `json:"username"`
+		} `json:"nodes"`
+	} `json:"reviewers"`
+	ApprovedBy struct {
+		Nodes []struct {
+			Username string `json:"username"`
+		} `json:"nodes"`
+	} `json:"approvedBy"`
+	HeadPipeline *struct {
+		Status string `json:"status"`
+	} `json:"headPipeline"`
+}
+
+// FetchGlobalMRs loads the authenticated user and their authored and
+// review-requested open merge requests (including approvedBy) in one GraphQL call.
+func (c *glClient) FetchGlobalMRs(ctx context.Context, baseURL string) (string, []glMR, error) {
+	query := `query {
+		currentUser {
+			username
+			name
+			authoredMergeRequests(state: opened, sort: UPDATED_DESC, first: 50) {
+				nodes { ...mrFields }
+			}
+			reviewRequestedMergeRequests(state: opened, sort: UPDATED_DESC, first: 50) {
+				nodes { ...mrFields }
+			}
+		}
 	}
-	q := url.Values{}
-	q.Set("scope", scope)
-	q.Set("state", "opened")
-	q.Set("order_by", "updated_at")
-	q.Set("sort", "desc")
-	q.Set("per_page", fmt.Sprintf("%d", perPage))
-	if reviewerUsername != "" {
-		q.Set("reviewer_username", reviewerUsername)
+	fragment mrFields on MergeRequest {
+		iid
+		title
+		state
+		draft
+		sourceBranch
+		targetBranch
+		webUrl
+		updatedAt
+		approved
+		project { fullPath }
+		author { username }
+		reviewers { nodes { username } }
+		approvedBy { nodes { username } }
+		headPipeline { status }
+	}`
+	var res struct {
+		Data struct {
+			CurrentUser *struct {
+				Username              string `json:"username"`
+				Name                  string `json:"name"`
+				AuthoredMergeRequests struct {
+					Nodes []glGQLMRNode `json:"nodes"`
+				} `json:"authoredMergeRequests"`
+				ReviewRequestedMergeRequests struct {
+					Nodes []glGQLMRNode `json:"nodes"`
+				} `json:"reviewRequestedMergeRequests"`
+			} `json:"currentUser"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
 	}
-	var out []glMR
-	path := "/api/v4/merge_requests?" + q.Encode()
-	if err := c.doGetTagged(ctx, baseURL, path, "*", &out); err != nil {
-		return nil, err
+	if err := c.do(ctx, baseURL, http.MethodPost, "/api/graphql", map[string]any{"query": query}, &res); err != nil {
+		return "", nil, err
 	}
-	return out, nil
+	if len(res.Errors) > 0 {
+		return "", nil, fmt.Errorf("GitLab GraphQL error: %s", res.Errors[0].Message)
+	}
+	cu := res.Data.CurrentUser
+	if cu == nil || cu.Username == "" {
+		return "", nil, fmt.Errorf("GitLab GraphQL /api/graphql returned empty currentUser")
+	}
+	c.mu.Lock()
+	c.viewer = &glUser{Username: cu.Username, Name: cu.Name}
+	c.mu.Unlock()
+
+	convert := func(n glGQLMRNode, fromReview bool) (glMR, string, bool) {
+		iid, err := strconv.Atoi(strings.TrimSpace(n.IID))
+		if err != nil || iid <= 0 {
+			return glMR{}, "", false
+		}
+		proj := ""
+		if n.Project != nil {
+			proj = strings.Trim(strings.TrimSpace(n.Project.FullPath), "/")
+		}
+		mr := glMR{
+			IID:          iid,
+			Title:        n.Title,
+			State:        strings.ToLower(n.State),
+			Draft:        n.Draft,
+			SourceBranch: n.SourceBranch,
+			TargetBranch: n.TargetBranch,
+			WebURL:       n.WebURL,
+			UpdatedAt:    n.UpdatedAt,
+			Approved:     n.Approved,
+		}
+		if proj != "" {
+			mr.References.Full = fmt.Sprintf("%s!%d", proj, iid)
+		} else {
+			proj = mrProjectPath(mr)
+		}
+		if proj == "" {
+			return glMR{}, "", false
+		}
+		if n.Author != nil {
+			mr.Author = glUser{Username: n.Author.Username}
+		}
+		hasViewerReviewer := false
+		for _, r := range n.Reviewers.Nodes {
+			if r.Username == "" {
+				continue
+			}
+			if strings.EqualFold(r.Username, cu.Username) {
+				hasViewerReviewer = true
+			}
+			mr.Reviewers = append(mr.Reviewers, glUser{Username: r.Username})
+		}
+		if fromReview && !hasViewerReviewer {
+			mr.Reviewers = append(mr.Reviewers, glUser{Username: cu.Username})
+		}
+		for _, a := range n.ApprovedBy.Nodes {
+			if a.Username == "" {
+				continue
+			}
+			mr.ApprovedBy = append(mr.ApprovedBy, struct {
+				User glUser `json:"user"`
+			}{User: glUser{Username: a.Username}})
+		}
+		if n.HeadPipeline != nil && n.HeadPipeline.Status != "" {
+			mr.HeadPipeline = &glPipeline{Status: strings.ToLower(n.HeadPipeline.Status)}
+		}
+		return mr, proj, true
+	}
+
+	seen := make(map[string]bool, len(cu.AuthoredMergeRequests.Nodes)+len(cu.ReviewRequestedMergeRequests.Nodes))
+	combined := make([]glMR, 0, len(cu.AuthoredMergeRequests.Nodes)+len(cu.ReviewRequestedMergeRequests.Nodes))
+	for _, src := range []struct {
+		nodes      []glGQLMRNode
+		fromReview bool
+	}{
+		{cu.AuthoredMergeRequests.Nodes, false},
+		{cu.ReviewRequestedMergeRequests.Nodes, true},
+	} {
+		for _, node := range src.nodes {
+			mr, proj, ok := convert(node, src.fromReview)
+			if !ok {
+				continue
+			}
+			dk := fmt.Sprintf("%s!%d", strings.ToLower(proj), mr.IID)
+			if seen[dk] {
+				continue
+			}
+			seen[dk] = true
+			combined = append(combined, mr)
+		}
+	}
+	return cu.Username, combined, nil
 }
 
 func (c *glClient) ListMergeRequests(ctx context.Context, baseURL, projectPath, state string, perPage int) ([]glMR, error) {
@@ -544,7 +700,7 @@ func (c *glClient) ListMergeRequests(ctx context.Context, baseURL, projectPath, 
 func (c *glClient) GetMergeRequest(ctx context.Context, baseURL, projectPath string, iid int) (*glMR, error) {
 	var out glMR
 	path := fmt.Sprintf("/api/v4/projects/%s/merge_requests/%d", encodeProjectID(projectPath), iid)
-	if err := c.do(ctx, baseURL, http.MethodGet, path, nil, &out); err != nil {
+	if err := c.doGetTagged(ctx, baseURL, path, projectPath, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -728,4 +884,9 @@ func (c *glClient) MergeMR(ctx context.Context, baseURL, projectPath string, iid
 	}
 	path := fmt.Sprintf("/api/v4/projects/%s/merge_requests/%d/merge", encodeProjectID(projectPath), iid)
 	return c.do(ctx, baseURL, http.MethodPut, path, payload, nil)
+}
+
+func (c *glClient) CloseMR(ctx context.Context, baseURL, projectPath string, iid int) error {
+	path := fmt.Sprintf("/api/v4/projects/%s/merge_requests/%d", encodeProjectID(projectPath), iid)
+	return c.do(ctx, baseURL, http.MethodPut, path, map[string]any{"state_event": "close"}, nil)
 }

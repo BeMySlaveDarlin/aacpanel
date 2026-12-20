@@ -184,6 +184,22 @@ func newServer(app *githubPlugin) *sdk.Server {
 				Destructive: &destructive,
 				Call:        app.actionMergePR,
 			},
+			{
+				Name:        "close_pr",
+				Title:       "Close PR",
+				Description: "Closes an open pull request without merging.",
+				InputSchema: map[string]any{
+					"type":     "object",
+					"required": []string{"repo", "number"},
+					"properties": map[string]any{
+						"repo":   map[string]any{"type": "string", "description": "Repository in owner/repo form"},
+						"number": map[string]any{"type": "integer", "description": "Pull request number"},
+					},
+				},
+				ReadOnly:    false,
+				Destructive: &destructive,
+				Call:        app.actionClosePR,
+			},
 		},
 		Resources: []sdk.Resource{
 			{
