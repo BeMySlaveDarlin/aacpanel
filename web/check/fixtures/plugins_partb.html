@@ -422,22 +422,30 @@ window.fetch = counted(async (url, init = {}) => {
             }
             const viewArgs = reqBody && reqBody.args ? reqBody.args : {};
             const resp = mockViewResponse(instId, viewId, viewArgs);
-            if (resp && instId === "inst-jira-4" && viewId === "board" && jiraFiltersEnabled) {
-                if (typeof viewArgs.filter === "string" && viewArgs.filter) {
-                    jiraActiveFilter = viewArgs.filter;
-                }
-                const nextResp = {
-                    ...resp,
-                    data: {
-                        ...resp.data,
-                        filters: buildJiraFiltersPayload(),
-                    },
-                    actionSchemas: {
-                        ...(resp.actionSchemas || {}),
-                        ...JIRA_FILTER_SCHEMAS,
-                    },
+            if (resp && instId === "inst-jira-4" && viewId === "board") {
+                const baseCols = Array.isArray(resp.data && resp.data.columns) ? resp.data.columns : [];
+                const nextData = {
+                    ...resp.data,
+                    columns: [
+                        ...baseCols,
+                        { id: "blocked", title: "Blocked", tone: "idle", cards: [] },
+                    ],
                 };
-                return json(nextResp);
+                if (jiraFiltersEnabled) {
+                    if (typeof viewArgs.filter === "string" && viewArgs.filter) {
+                        jiraActiveFilter = viewArgs.filter;
+                    }
+                    nextData.filters = buildJiraFiltersPayload();
+                    return json({
+                        ...resp,
+                        data: nextData,
+                        actionSchemas: {
+                            ...(resp.actionSchemas || {}),
+                            ...JIRA_FILTER_SCHEMAS,
+                        },
+                    });
+                }
+                return json({ ...resp, data: nextData });
             }
             return resp ? json(resp) : json({ error: "view not found", code: "not_found" }, 404);
         }
@@ -550,6 +558,13 @@ window.done = (async () => {
     let idleTouchPrevented = false;
     let dragTouchPrevented = false;
     let dragLocked = false;
+    let phoneEmptyBottomInPager = false;
+    let phoneEmptyScrollCol = "";
+    let phoneEdgeHintVisible = false;
+    let phoneEdgeHintCleared = false;
+    let phoneEdgeFirstCol = "";
+    let phoneEdgeSecondCol = "";
+    let phoneEdgeAfterCol = "";
     let desktopHasHandle = false;
     let desktopWheelScrollLeft = 0;
     let desktopCardWheelScrollLeft = 0;
@@ -575,6 +590,18 @@ window.done = (async () => {
         phoneScrollCol = boardEl.getAttribute("data-active-col");
         phoneScrollTabSelected = document.querySelector('[data-board-col-tab="review"]').getAttribute("aria-selected");
         phoneScrollOtherSelected = document.querySelector('[data-board-col-tab="todo"]').getAttribute("aria-selected");
+
+        // Empty column fills viewport height so bottom hit-testing and horizontal scrolling stay inside the pager.
+        (await until(() => document.querySelector('[data-board-col-tab="blocked"]'), '[data-board-col-tab="blocked"]')).click();
+        const blockedTarget = () => Math.min(Math.max(0, pager.scrollWidth - pager.clientWidth), 4 * pager.clientWidth);
+        await until(() => boardEl.getAttribute("data-active-col") === "blocked" && Math.abs(pager.scrollLeft - blockedTarget()) <= 2, "tap switched to empty blocked");
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const bottomHit = document.elementFromPoint(Math.round(window.innerWidth / 2), window.innerHeight - 16);
+        phoneEmptyBottomInPager = Boolean(bottomHit && bottomHit.closest("[data-board-pager]"));
+        pager.scrollLeft = 3 * pager.clientWidth;
+        await until(() => boardEl.getAttribute("data-active-col") === "done", "scroll from empty col blocked to done");
+        phoneEmptyScrollCol = boardEl.getAttribute("data-active-col");
+
         pager.scrollLeft = 0;
         await until(() => boardEl.getAttribute("data-active-col") === "todo", "scroll back to todo");
     } else {
@@ -624,6 +651,33 @@ window.done = (async () => {
     await quiet();
     const directMoveSheetOpen = Boolean(document.querySelector('[data-board-move-sheet="true"]'));
     await until(() => actionPosts.some((p) => p.params && p.params.tool === "move_card"), "direct move_card post");
+
+    // Phone continuous edge drag (todo -> in_progress -> review) via holding pointer in right edge zone.
+    if (!wide) {
+        const pager = document.querySelector("[data-board-pager]");
+        const beforeEdgeMove = actionPosts.length;
+        const card1251 = await until(() => document.querySelector('[data-board-card="ACME-1251"]'), "ACME-1251 card");
+        const sr = card1251.getBoundingClientRect();
+        const sx = sr.left + sr.width / 2;
+        const sy = sr.top + sr.height / 2;
+        card1251.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: sx, clientY: sy, pointerId: 2 }));
+        await until(() => document.querySelector(".plg2-drag-ghost"), "edge drag ghost");
+        const pr = pager.getBoundingClientRect();
+        const edgeX = Math.round(pr.right - 12);
+        const edgeY = Math.round(pr.top + 120);
+        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: edgeX, clientY: edgeY, pointerId: 2 }));
+        await until(() => document.querySelector('[data-board-edge-hint="right"]'), "right edge hint");
+        phoneEdgeHintVisible = true;
+        await until(() => boardEl.getAttribute("data-active-col") === "in_progress", "edge drag first step in_progress", 2000);
+        phoneEdgeFirstCol = boardEl.getAttribute("data-active-col");
+        await until(() => boardEl.getAttribute("data-active-col") === "review", "edge drag second step review", 2500);
+        phoneEdgeSecondCol = boardEl.getAttribute("data-active-col");
+        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: edgeX, clientY: edgeY, pointerId: 2 }));
+        await until(() => actionPosts.length === beforeEdgeMove + 1, "edge drag move_card post");
+        await quiet();
+        phoneEdgeAfterCol = boardEl.getAttribute("data-active-col");
+        phoneEdgeHintCleared = !document.querySelector("[data-board-edge-hint]");
+    }
 
     // Sheet-gated move (in_progress -> done): resolution + comment required by schema allOf/if/then.
     const doneTarget = wide
@@ -1123,6 +1177,13 @@ window.done = (async () => {
             idleTouchPrevented,
             dragTouchPrevented,
             dragLocked,
+            phoneEmptyBottomInPager,
+            phoneEmptyScrollCol,
+            phoneEdgeHintVisible,
+            phoneEdgeHintCleared,
+            phoneEdgeFirstCol,
+            phoneEdgeSecondCol,
+            phoneEdgeAfterCol,
             desktopHasHandle,
             desktopWheelScrollLeft,
             desktopCardWheelScrollLeft,

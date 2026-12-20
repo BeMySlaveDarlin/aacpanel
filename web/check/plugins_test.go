@@ -603,6 +603,13 @@ type pluginPartBShot struct {
 		IdleTouchPrevented         bool    `json:"idleTouchPrevented"`
 		DragTouchPrevented         bool    `json:"dragTouchPrevented"`
 		DragLocked                 bool    `json:"dragLocked"`
+		PhoneEmptyBottomInPager    bool    `json:"phoneEmptyBottomInPager"`
+		PhoneEmptyScrollCol        string  `json:"phoneEmptyScrollCol"`
+		PhoneEdgeHintVisible       bool    `json:"phoneEdgeHintVisible"`
+		PhoneEdgeHintCleared       bool    `json:"phoneEdgeHintCleared"`
+		PhoneEdgeFirstCol          string  `json:"phoneEdgeFirstCol"`
+		PhoneEdgeSecondCol         string  `json:"phoneEdgeSecondCol"`
+		PhoneEdgeAfterCol          string  `json:"phoneEdgeAfterCol"`
 		DesktopHasHandle           bool    `json:"desktopHasHandle"`
 		DesktopWheelScrollLeft     float64 `json:"desktopWheelScrollLeft"`
 		DesktopCardWheelScrollLeft float64 `json:"desktopCardWheelScrollLeft"`
@@ -724,7 +731,7 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		}
 	}
 	wantLayout := "phone"
-	wantCols := 4
+	wantCols := 5
 	if wide {
 		wantLayout = "desktop"
 	}
@@ -744,6 +751,12 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		}
 		if bs.IdleTouchPrevented || !bs.DragTouchPrevented || !bs.DragLocked {
 			t.Errorf("phone drag touch guard unexpected: %+v", bs)
+		}
+		if !bs.PhoneEmptyBottomInPager || bs.PhoneEmptyScrollCol != "done" {
+			t.Errorf("phone empty column pager height/scroll unexpected: bottomInPager=%v scrollCol=%q", bs.PhoneEmptyBottomInPager, bs.PhoneEmptyScrollCol)
+		}
+		if !bs.PhoneEdgeHintVisible || !bs.PhoneEdgeHintCleared || bs.PhoneEdgeFirstCol != "in_progress" || bs.PhoneEdgeSecondCol != "review" || bs.PhoneEdgeAfterCol != "review" {
+			t.Errorf("phone continuous edge drag unexpected: %+v", bs)
 		}
 	} else {
 		if !bs.DesktopHasHandle {
@@ -787,21 +800,34 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 	if bf.EditLoadedName != "Urgent" || bf.DelBlockedCount != 0 {
 		t.Errorf("edit/delete filter flow unexpected: %+v", bf)
 	}
-	if len(got.ActionPosts) != 7 {
-		t.Fatalf("expected 7 POST /api/actions calls, got %d: %+v", len(got.ActionPosts), got.ActionPosts)
+	wantActionPosts := 8
+	if wide {
+		wantActionPosts = 7
+	}
+	if len(got.ActionPosts) != wantActionPosts {
+		t.Fatalf("expected %d POST /api/actions calls, got %d: %+v", wantActionPosts, len(got.ActionPosts), got.ActionPosts)
 	}
 	directMove := got.ActionPosts[0]
 	if directMove.Target != "inst-jira-4" || directMove.Params.Tool != "move_card" ||
 		directMove.Params.Args["cardId"] != "ACME-1248" || directMove.Params.Args["columnId"] != "review" {
 		t.Errorf("direct move payload = %+v", directMove)
 	}
-	sheetMove := got.ActionPosts[1]
+	rest := got.ActionPosts[1:]
+	if !wide {
+		edgeMove := got.ActionPosts[1]
+		if edgeMove.Target != "inst-jira-4" || edgeMove.Params.Tool != "move_card" ||
+			edgeMove.Params.Args["cardId"] != "ACME-1251" || edgeMove.Params.Args["columnId"] != "review" {
+			t.Errorf("edge move payload = %+v", edgeMove)
+		}
+		rest = got.ActionPosts[2:]
+	}
+	sheetMove := rest[0]
 	if sheetMove.Target != "inst-jira-4" || sheetMove.Params.Tool != "move_card" ||
 		sheetMove.Params.Args["cardId"] != "ACME-1234" || sheetMove.Params.Args["columnId"] != "done" ||
 		sheetMove.Params.Args["resolution"] != "Fixed" || sheetMove.Params.Args["comment"] != "Shipped in release 42" {
 		t.Errorf("sheet move payload = %+v", sheetMove)
 	}
-	saveFilter := got.ActionPosts[2]
+	saveFilter := rest[1]
 	savedCols, _ := saveFilter.Params.Args["columns"].([]any)
 	_, savedHasID := saveFilter.Params.Args["id"]
 	if saveFilter.Target != "inst-jira-4" || saveFilter.Params.Tool != "save_filter" ||
@@ -810,21 +836,21 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		len(savedCols) != 2 || savedCols[0] != "in_progress" || savedCols[1] != "todo" {
 		t.Errorf("save_filter payload = %+v", saveFilter)
 	}
-	delFilter := got.ActionPosts[3]
+	delFilter := rest[2]
 	if delFilter.Target != "inst-jira-4" || delFilter.Params.Tool != "delete_filter" ||
 		delFilter.Params.Args["id"] != "f_new" {
 		t.Errorf("delete_filter payload = %+v", delFilter)
 	}
-	restart := got.ActionPosts[4]
+	restart := rest[3]
 	if restart.Target != "inst-servers-4" || restart.Params.Tool != "restart_unit" ||
 		restart.Params.Args["node"] != "worker-01" || restart.Params.Args["unit"] != "acme-worker.service" {
 		t.Errorf("tiles restart_unit payload = %+v", restart)
 	}
-	vpnOff := got.ActionPosts[5]
+	vpnOff := rest[4]
 	if vpnOff.Target != "inst-network-4" || vpnOff.Params.Tool != "vpn_disconnect" || vpnOff.Params.Args["iface"] != "wg0" {
 		t.Errorf("toggle off payload = %+v", vpnOff)
 	}
-	tpOn := got.ActionPosts[6]
+	tpOn := rest[5]
 	if tpOn.Target != "inst-network-4" || tpOn.Params.Tool != "teleport_connect" || tpOn.Params.Args["cluster"] != "prod-k8s" {
 		t.Errorf("toggle on payload = %+v", tpOn)
 	}
