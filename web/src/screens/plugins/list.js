@@ -4,6 +4,7 @@ import { useMemo, useState } from "preact/hooks";
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { ActionConfirmBox, findActionSpec, matchSessionByBranch } from "./actionform.js";
+import { PluginTime } from "./time.js";
 
 function itemTone(item) {
     if (Array.isArray(item.badges)) {
@@ -55,7 +56,7 @@ function ListRow({
                         ${Array.isArray(item.badges) && item.badges.map((b, idx) => html`
                             <span key=${idx} class="plg-status-pill" data-tone=${b.tone || "idle"}>${b.label}</span>
                         `)}
-                        ${item.updatedAt && html`<span class="plg-prage">${item.updatedAt}</span>`}
+                        ${item.updatedAt && html`<${PluginTime} value=${item.updatedAt} className="plg-prage" />`}
                     </div>
                     <div class="plg-prtitle">${item.title}</div>
                     ${(item.subtitle || live || branch) && html`

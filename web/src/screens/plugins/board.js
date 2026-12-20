@@ -17,6 +17,7 @@ import {
     matchSessionByBranch,
     missingRequiredFields,
 } from "./actionform.js";
+import { PluginTime } from "./time.js";
 
 const LONG_PRESS_MS = 280;
 const EDGE_HOLD_MS = 450;
@@ -512,7 +513,7 @@ export function PluginBoardView({
             ${(data.title || data.updatedAt) && html`
                 <div class="plg-prmeta">
                     ${data.title && html`<strong>${data.title}</strong>`}
-                    ${data.updatedAt && html`<span class="plg-dim">${data.updatedAt}</span>`}
+                    ${data.updatedAt && html`<${PluginTime} value=${data.updatedAt} className="plg-dim" />`}
                     ${moveDef && html`<span class="plg-dim">Hold ⋮⋮ or card to move</span>`}
                 </div>
             `}

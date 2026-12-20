@@ -13,6 +13,7 @@ import {
 } from "../data/plugins.js";
 import { BackHead, useBackClose } from "../ui/back.js";
 import { Icon } from "../ui/icons.js";
+import { pluginIcon } from "../ui/pluginchips.js";
 import { useWide } from "../ui/wide.js";
 import { PluginListView } from "./plugins/list.js";
 import { PluginCardView } from "./plugins/card.js";
@@ -62,6 +63,7 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, o
                     name: inst.pluginName || inst.pluginId || inst.id,
                     icon: inst.pluginId || "",
                     iconUrl: inst.iconUrl || "",
+                    icons: inst.icons || {},
                     instance: inst,
                     segments: (inst.chip && Array.isArray(inst.chip.segments)) ? inst.chip.segments : [],
                 },
@@ -120,7 +122,10 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, o
                                         view: row.view,
                                     })}
                                 >
-                                    <span class="plg-stub-name">${row.name}</span>
+                                    <span class="plg-stub-name">
+                                        <span class="plg-brand-icon" aria-hidden="true">${pluginIcon(row.plugin.icon, row.plugin.iconUrl)}</span>
+                                        <span>${row.name}</span>
+                                    </span>
                                     <span class="plg2-item-right">
                                         ${row.version && html`<span class="plg-prnum">v${row.version}</span>`}
                                         ${row.status && row.status.state && html`
@@ -169,7 +174,10 @@ export function ContourPlugins({ contour = 0, name = "", onBack, onOpenPlugin, o
                                     view: row.view,
                                 })}
                             >
-                                <span class="plg-stub-name">${row.name}</span>
+                                <span class="plg-stub-name">
+                                    <span class="plg-brand-icon" aria-hidden="true">${pluginIcon(row.plugin.icon, row.plugin.iconUrl)}</span>
+                                    <span>${row.name}</span>
+                                </span>
                                 <span class="plg2-item-right">
                                     ${row.status && row.status.state && row.status.state !== "ok" && row.status.state !== "idle" && html`
                                         <span class="plg-status-pill" data-tone=${statusTone(row.status.state)}>
@@ -547,10 +555,15 @@ export function PluginPage({
     `;
 
     const showTabs = tabs.length > 0 && (wide || !top);
+    const brandKey = (inst && inst.pluginId) || (plugin && (plugin.icon || plugin.pluginId)) || "";
+    const brandUrl = (inst && inst.iconUrl) || (plugin && plugin.iconUrl) || "";
 
     return html`
         <${BackHead} onBack=${closePage} label="back to sessions" tools=${headTools}>
-            <h2>${headTitle}</h2>
+            <h2 class="plg-head-title">
+                <span class="plg-brand-icon" aria-hidden="true">${pluginIcon(brandKey, brandUrl)}</span>
+                <span>${headTitle}</span>
+            </h2>
             ${headSub && html`<span class="where">${headSub}</span>`}
         <//>
         <section

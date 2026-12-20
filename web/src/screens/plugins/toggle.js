@@ -3,6 +3,7 @@ import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { ActionConfirmBox, findActionSpec, missingRequiredFields } from "./actionform.js";
+import { PluginTime } from "./time.js";
 
 function ToggleRow({ item, instance, manifestActions, actionSchemas, runAction, onRefresh }) {
     const [activeAction, setActiveAction] = useState(null);
@@ -121,7 +122,7 @@ export function PluginToggleView({
             ${(data.title || data.updatedAt) && html`
                 <div class="plg-prmeta">
                     ${data.title && html`<strong>${data.title}</strong>`}
-                    ${data.updatedAt && html`<span class="plg-dim">${data.updatedAt}</span>`}
+                    ${data.updatedAt && html`<${PluginTime} value=${data.updatedAt} className="plg-dim" />`}
                 </div>
             `}
             <div class="plg-toggle-list">

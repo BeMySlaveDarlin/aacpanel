@@ -67,11 +67,16 @@ function worstTone(segments) {
     return best;
 }
 
-function normalizeSegment(raw) {
+function normalizeSegment(raw, icons = null) {
     if (!raw || typeof raw !== "object") return null;
+    const icon = typeof raw.icon === "string" ? raw.icon : "";
+    const iconUrl = typeof raw.iconUrl === "string" && raw.iconUrl
+        ? raw.iconUrl
+        : (icon && icons && typeof icons[icon] === "string" ? icons[icon] : "");
     const value = raw.value === null || raw.value === undefined ? "" : String(raw.value);
     return {
-        icon: typeof raw.icon === "string" ? raw.icon : "",
+        icon,
+        iconUrl,
         value,
         tone: normalizeTone(raw.tone),
         view: typeof raw.view === "string" ? raw.view : "",
@@ -83,8 +88,14 @@ function normalizeChip(raw) {
     if (!raw || typeof raw !== "object") return null;
     const id = typeof raw.id === "string" ? raw.id : "";
     if (!id) return null;
+    const icons = raw.icons && typeof raw.icons === "object"
+        ? raw.icons
+        : (raw.instance && raw.instance.icons && typeof raw.instance.icons === "object" ? raw.instance.icons : null);
+    const iconUrl = typeof raw.iconUrl === "string" && raw.iconUrl
+        ? raw.iconUrl
+        : (raw.instance && typeof raw.instance.iconUrl === "string" ? raw.instance.iconUrl : "");
     const segments = Array.isArray(raw.segments)
-        ? raw.segments.slice(0, MAX_SEGMENTS).map(normalizeSegment).filter(Boolean)
+        ? raw.segments.slice(0, MAX_SEGMENTS).map((seg) => normalizeSegment(seg, icons)).filter(Boolean)
         : [];
     if (segments.length === 0) return null;
     const tone = typeof raw.tone === "string" && TONES.has(raw.tone)
@@ -95,7 +106,8 @@ function normalizeChip(raw) {
         pluginId: typeof raw.pluginId === "string" ? raw.pluginId : id,
         name: typeof raw.name === "string" && raw.name ? raw.name : id,
         icon: typeof raw.icon === "string" ? raw.icon : "",
-        iconUrl: typeof raw.iconUrl === "string" ? raw.iconUrl : "",
+        iconUrl,
+        icons: icons || {},
         tone,
         label: typeof raw.label === "string" ? raw.label : "",
         placeholder: Boolean(raw.placeholder),
@@ -126,6 +138,7 @@ function instanceToChip(inst) {
                 name,
                 icon,
                 iconUrl: inst.iconUrl || "",
+                icons: inst.icons || null,
                 tone: "idle",
                 label: name,
                 placeholder: true,
@@ -149,6 +162,7 @@ function instanceToChip(inst) {
             name,
             icon,
             iconUrl: inst.iconUrl || "",
+            icons: inst.icons || null,
             tone: "bad",
             label: `${name}: ${detail}`,
             status: inst.status || null,
@@ -171,6 +185,7 @@ function instanceToChip(inst) {
         name,
         icon,
         iconUrl: inst.iconUrl || "",
+        icons: inst.icons || null,
         tone: isFault ? "bad" : inst.chip.tone,
         label,
         status: inst.status || null,

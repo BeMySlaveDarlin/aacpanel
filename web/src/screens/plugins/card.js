@@ -7,6 +7,7 @@ import { render as renderMarkdown } from "../../md.js";
 import { Icon } from "../../ui/icons.js";
 import { useWide } from "../../ui/wide.js";
 import { ActionConfirmBox, findActionSpec, matchSessionByBranch } from "./actionform.js";
+import { PluginTime } from "./time.js";
 
 function parseDiffBlock(blockText, fallbackIndex) {
     const rawLines = String(blockText || "").split("\n");
@@ -174,7 +175,7 @@ function ThreadCard({ thread, instance, manifestActions, actionSchemas, runActio
             <div class="plg2-msg" data-comment-kind="root">
                 <div class="plg2-msg-meta">
                     <b>@${thread.author}</b>
-                    <span>${thread.at}</span>
+                    <${PluginTime} value=${thread.at} />
                 </div>
                 <div class="plg2-msg-body">${thread.body}</div>
             </div>
@@ -182,7 +183,7 @@ function ThreadCard({ thread, instance, manifestActions, actionSchemas, runActio
                 <div key=${r.id || idx} class="plg2-msg plg2-reply" data-comment-kind="reply">
                     <div class="plg2-msg-meta">
                         <b>@${r.author}</b>
-                        <span>${r.at}</span>
+                        <${PluginTime} value=${r.at} />
                     </div>
                     <div class="plg2-msg-body">${r.body}</div>
                 </div>

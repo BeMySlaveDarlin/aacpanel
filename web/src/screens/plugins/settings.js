@@ -11,6 +11,7 @@ import {
     updatePluginInstance,
 } from "../../data/plugins.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
+import { pluginIcon } from "../../ui/pluginchips.js";
 import { coerceFieldValue, fieldLabel } from "./actionform.js";
 import {
     SettingsOptionsField,
@@ -549,7 +550,10 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
 
     return html`
         <${BackHead} onBack=${close} label="back">
-            <h2>${pluginName} · Settings</h2>
+            <h2 class="plg-head-title">
+                ${inst && html`<span class="plg-brand-icon" aria-hidden="true">${pluginIcon(inst.pluginId || "", inst.iconUrl || "")}</span>`}
+                <span>${pluginName} · Settings</span>
+            </h2>
             ${contourName && html`<span class="where">${contourName} contour</span>`}
         <//>
         <section

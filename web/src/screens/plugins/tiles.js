@@ -3,6 +3,7 @@ import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { ActionConfirmBox, findActionSpec } from "./actionform.js";
+import { PluginTime } from "./time.js";
 
 export function PluginTilesView({
     data,
@@ -27,7 +28,7 @@ export function PluginTilesView({
             ${(data.title || data.updatedAt) && html`
                 <div class="plg-prmeta">
                     ${data.title && html`<strong>${data.title}</strong>`}
-                    ${data.updatedAt && html`<span class="plg-dim">${data.updatedAt}</span>`}
+                    ${data.updatedAt && html`<${PluginTime} value=${data.updatedAt} className="plg-dim" />`}
                 </div>
             `}
             <div class="plg-tiles">
