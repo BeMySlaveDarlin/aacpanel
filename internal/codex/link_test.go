@@ -18,10 +18,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	PollEvery = 20 * time.Millisecond
-	redialEvery = 50 * time.Millisecond
-	stopPoll = 10 * time.Millisecond
-	readyPoll = 10 * time.Millisecond
+	PollEvery = 10 * time.Millisecond
+	redialEvery = 25 * time.Millisecond
+	StopPoll = 10 * time.Millisecond
+	ReadyPoll = 10 * time.Millisecond
 	CallWait = 3 * time.Second
 	os.Exit(m.Run())
 }

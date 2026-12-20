@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -565,9 +566,9 @@ func TestStackDown(t *testing.T) {
 			})
 		}
 		e, fake := newTest(t, "", stack...)
-		fake.slow = 200 * time.Millisecond
+		fake.slow = 60 * time.Millisecond
 
-		short, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
+		short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		defer cancel()
 
 		detail, err := e.Execute(short, req(action.StackDown, "d"))
@@ -1662,6 +1663,8 @@ func TestSessionResume(t *testing.T) {
 	})
 }
 
+const fakeLetterSync = "__sync__\n"
+
 func listenFake(t *testing.T) (path string, got chan string) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "sock")
@@ -1685,11 +1688,36 @@ func listenFake(t *testing.T) (path string, got chan string) {
 				return
 			}
 			line, _ := bufio.NewReader(conn).ReadString('\n')
+			if line == fakeLetterSync {
+				conn.Close()
+				continue
+			}
 			got <- line
 			conn.Close()
 		}
 	}()
 	return path, got
+}
+
+// assertNoLetter flushes listenFake's serial accept loop with a sync probe so
+// any synchronous letter write made before returning is already buffered in got.
+func assertNoLetter(t *testing.T, socket string, got <-chan string, format string) {
+	t.Helper()
+	conn, err := net.DialTimeout("unix", socket, time.Second)
+	if err != nil {
+		t.Fatalf("syncing fake letter socket: %v", err)
+	}
+	if _, err := conn.Write([]byte(fakeLetterSync)); err != nil {
+		conn.Close()
+		t.Fatalf("writing sync probe to fake letter socket: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, conn)
+	conn.Close()
+	select {
+	case line := <-got:
+		t.Errorf(format, line)
+	default:
+	}
 }
 
 func TestSessionSendDelivers(t *testing.T) {
@@ -2134,11 +2162,7 @@ func TestSessionSendTypesIntoKonsole(t *testing.T) {
 	if strings.Contains(sent, "pane aacpanel") {
 		t.Errorf("a service mark stayed inside the typed reply: %q", sent)
 	}
-	select {
-	case line := <-got:
-		t.Fatalf("the reply also went as a letter — the session gets it twice: %q", line)
-	case <-time.After(200 * time.Millisecond):
-	}
+	assertNoLetter(t, socket, got, "the reply also went as a letter — the session gets it twice: %q")
 	if !strings.HasPrefix(detail, "typed into") {
 		t.Errorf("the executor did not say the reply was typed into the terminal: %q", detail)
 	}

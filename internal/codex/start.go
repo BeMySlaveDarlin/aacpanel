@@ -14,8 +14,8 @@ import (
 	"aacpanel/internal/stream"
 )
 
-// readyPoll is how often a wait for the link asks whether it is connected.
-var readyPoll = 50 * time.Millisecond
+// ReadyPoll is how often a wait for the link asks whether it is connected.
+var ReadyPoll = 50 * time.Millisecond
 
 // Begin is what a new thread starts with. A choice left empty is not sent,
 // and the config.toml of the home decides it.
@@ -142,7 +142,7 @@ func (l *Link) Ready(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("the codex daemon of %s did not take the panel's connection — the executor's log says why", l.home)
-		case <-time.After(readyPoll):
+		case <-time.After(ReadyPoll):
 		}
 	}
 }
@@ -677,7 +677,7 @@ func (l *Link) ReadyVersion(ctx context.Context, version string) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("codex daemon of %s reports %s, expected %s", l.home, got, version)
-		case <-time.After(readyPoll):
+		case <-time.After(ReadyPoll):
 		}
 	}
 }

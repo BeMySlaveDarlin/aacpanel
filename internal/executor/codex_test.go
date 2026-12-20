@@ -594,7 +594,7 @@ func TestCodexUnqueueTakesBackWhatWaits(t *testing.T) {
 		t.Errorf("taking back twice: %v", err)
 	}
 	srv.Set(codexThread, "idle")
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(6 * codex.PollEvery)
 	if n := len(srv.Calls("turn/start")); n != 0 {
 		t.Errorf("a message taken back went as %d turns", n)
 	}

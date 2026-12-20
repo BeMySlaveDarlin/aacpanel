@@ -102,11 +102,7 @@ func TestSessionSendStallOnPasteSaysUnknown(t *testing.T) {
 			t.Errorf("the error %q has no %q", msg, want)
 		}
 	}
-	select {
-	case letter := <-got:
-		t.Errorf("the reply went out as a letter: %q", letter)
-	case <-time.After(100 * time.Millisecond):
-	}
+	assertNoLetter(t, socket, got, "the reply went out as a letter: %q")
 }
 
 func TestSessionSendReportsSecondAttempt(t *testing.T) {

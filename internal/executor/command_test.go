@@ -4,7 +4,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"aacpanel/internal/action"
 )
@@ -38,11 +37,7 @@ func TestSessionCommandTypesSlashLine(t *testing.T) {
 	if n := strings.Count(sent, enterKey); n != 2 {
 		t.Errorf("Enter went out %d times, expected two: the command menu catches the first one — %q", n, sent)
 	}
-	select {
-	case line := <-letters:
-		t.Errorf("the command also went out as a letter, where it will not work anyway: %q", line)
-	case <-time.After(200 * time.Millisecond):
-	}
+	assertNoLetter(t, socket, letters, "the command also went out as a letter, where it will not work anyway: %q")
 	if !strings.Contains(detail, "/model opus") {
 		t.Errorf("the executor did not name what exactly it typed: %q", detail)
 	}
@@ -105,9 +100,5 @@ func TestSessionCommandRefusesWithoutKonsole(t *testing.T) {
 	if _, err := e.sessionCommand(t.Context(), "aacpanel", &action.Command{Name: "clear"}); err == nil {
 		t.Fatal("a command for a session outside konsole was passed off as sent")
 	}
-	select {
-	case line := <-letters:
-		t.Errorf("the command went out as a letter after all, where it will not work: %q", line)
-	case <-time.After(200 * time.Millisecond):
-	}
+	assertNoLetter(t, socket, letters, "the command went out as a letter after all, where it will not work: %q")
 }
