@@ -84,14 +84,18 @@ func (a *Service) SetClock(fn func() time.Time) {
 	a.now = fn
 }
 
+func (a *Service) clockLocked() func() time.Time {
+	if a.now != nil {
+		return a.now
+	}
+	return time.Now
+}
+
 func (a *Service) currentTime() time.Time {
 	a.mu.Lock()
-	fn := a.now
+	fn := a.clockLocked()
 	a.mu.Unlock()
-	if fn != nil {
-		return fn()
-	}
-	return time.Now()
+	return fn()
 }
 
 type attempt struct {
@@ -438,11 +442,7 @@ func (a *Service) Throttle(remote string) time.Duration {
 	if !ok {
 		return 0
 	}
-	fn := a.now
-	if fn == nil {
-		fn = time.Now
-	}
-	t := fn()
+	t := a.clockLocked()()
 	if t.Before(at.until) {
 		return at.until.Sub(t)
 	}
@@ -454,11 +454,7 @@ func (a *Service) Fail(remote string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	at, ok := a.attempts[remote]
-	fn := a.now
-	if fn == nil {
-		fn = time.Now
-	}
-	now := fn()
+	now := a.clockLocked()()
 	if !ok || now.After(at.until) && at.count >= 5 {
 		at = &attempt{}
 		a.attempts[remote] = at
