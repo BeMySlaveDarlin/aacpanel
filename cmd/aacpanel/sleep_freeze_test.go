@@ -205,7 +205,7 @@ func timedOutFreeze(t *testing.T) (*reviveScene, store.SessionPause) {
 	s, p := pausedScene(t, false)
 	p = finishPausedTurn(t, s, p)
 	s.exec.silent = action.SessionFreeze
-	s.srv.exec = action.NewClient(s.exec.socket, 100*time.Millisecond)
+	s.srv.exec = action.NewClient(s.exec.socket, 25*time.Millisecond)
 	if err := s.srv.pauseOnce(t.Context(), time.Now()); err == nil || !strings.Contains(err.Error(), "timeout") {
 		t.Fatalf("the missing freeze reply did not time out: %v", err)
 	}

@@ -82,16 +82,7 @@ func TestHistoryUnreachableDB(t *testing.T) {
 }
 
 func TestHistoryHandlerPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 
 	srv := &Server{db: db, hostName: "HANDLER-TEST"}
 

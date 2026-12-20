@@ -283,6 +283,9 @@ func TestACallWaitsForItsSessionToReachTheSnapshot(t *testing.T) {
 	prev := callRetry
 	callRetry = 50 * time.Millisecond
 	t.Cleanup(func() { callRetry = prev })
+	prevTTL := host.CacheTTL
+	host.CacheTTL = 10 * time.Millisecond
+	t.Cleanup(func() { host.CacheTTL = prevTTL })
 	path := filepath.Join(t.TempDir(), "state.json")
 	writeSnapshot(t, path, sessionRow("aacpanel", callerID, ""))
 	c := startCollector(t)

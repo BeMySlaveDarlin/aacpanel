@@ -6,23 +6,13 @@ import (
 	"time"
 
 	"aacpanel/internal/notify"
-	"aacpanel/internal/testdb"
 )
 
 func TestPushStateSurvivesPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	s, err := New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err := s.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
+	s := sharedStore(t)
 	pool, err := s.Pool()
 	if err != nil {
 		t.Fatal(err)

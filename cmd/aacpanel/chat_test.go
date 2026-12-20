@@ -382,15 +382,7 @@ func TestChatPassesAgentRefusal(t *testing.T) {
 }
 
 func TestLiveSessionNeverTakesNamesakeFromDB(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 
 	const hostName = "CHAT-NAMESAKE"
 	hostID, err := db.HostID(t.Context(), hostName)

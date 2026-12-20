@@ -184,6 +184,7 @@ func TestTaskSummaryKeepsImportedStatusTransitions(t *testing.T) {
 }
 
 func TestTaskSummaryBudgetShrinksExcerptsBeforeRefusing(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		count, limit int
 	}{
@@ -267,6 +268,7 @@ func TestTaskSummaryFingerprintUsesUnchangedRawRecords(t *testing.T) {
 }
 
 func TestTaskSummaryBudgetFitsMeasuredWeek(t *testing.T) {
+	t.Parallel()
 	tasks := make([]taskreg.Task, 111)
 	events := []SummaryEvent{}
 	initial := strings.Repeat("Initial inventory details. ", 40)

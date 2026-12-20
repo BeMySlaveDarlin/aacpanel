@@ -6,20 +6,18 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"aacpanel/internal/testdb"
 )
 
 func TestPluginEventsDedupAndCursorPG(t *testing.T) {
-	s, err := New(testdb.DSN(t))
+	ctx := context.Background()
+	s := sharedStore(t)
+	pool, err := s.Pool()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(s.Close)
-	ctx := context.Background()
-	if err := s.Open(ctx); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM plugins WHERE id = 'evplug'; DELETE FROM profiles WHERE name IN ('evacme', 'evbeta')`)
+	})
 
 	strp := func(v string) *string { return &v }
 	acme, err := s.CreateProfile(ctx, ProfileEdit{Name: strp("evacme"), ConfigDir: strp("/home/u/.claude-evacme")})

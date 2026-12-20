@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"aacpanel/internal/testdb"
 )
 
 type actionsStand struct {
@@ -18,20 +16,7 @@ type actionsStand struct {
 
 func newActionsStand(t *testing.T) *actionsStand {
 	t.Helper()
-	dsn := testdb.DSN(t)
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-
-	st, err := New(dsn)
-	if err != nil {
-		t.Fatalf("store: %v", err)
-	}
-	st.Run(ctx)
-	if !st.Ready() {
-		t.Fatal("the database did not come up")
-	}
-	t.Cleanup(st.Close)
+	st := sharedStore(t)
 
 	pool, err := st.Pool()
 	if err != nil {

@@ -17,7 +17,6 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/auth"
 	"aacpanel/internal/store"
-	"aacpanel/internal/testdb"
 )
 
 const voiceTestToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -209,14 +208,7 @@ func TestVoiceSocketReportsSessionLookupFailures(t *testing.T) {
 }
 
 func TestVoiceInputJournalPG(t *testing.T) {
-	db, err := store.New(testdb.DSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 	v := newVoiceStand(t)
 	v.server.db = db
 	const words = "check the stack logs"

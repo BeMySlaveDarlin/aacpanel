@@ -137,10 +137,10 @@ func TestHostShutdownFlowStopWarnCensusAndRevivePG(t *testing.T) {
 	srv, fake, dir := switchServer(t, "stream", "stream")
 	srv.hostName = t.Name()
 	srv.shutdownConfig = shutdownConfig{
-		unit:       250 * time.Millisecond,
-		warnBefore: 220 * time.Millisecond,
-		pollEvery:  15 * time.Millisecond,
-		stopGrace:  15 * time.Millisecond,
+		unit:       80 * time.Millisecond,
+		warnBefore: 65 * time.Millisecond,
+		pollEvery:  5 * time.Millisecond,
+		stopGrace:  5 * time.Millisecond,
 	}
 	hostID, err := srv.db.HostID(t.Context(), srv.hostName)
 	if err != nil {
@@ -288,10 +288,10 @@ func TestHostShutdownAllReadyFinishesEarlyWithoutStopPG(t *testing.T) {
 	srv, fake, dir := switchServer(t, "stream", "stream")
 	srv.hostName = t.Name()
 	srv.shutdownConfig = shutdownConfig{
-		unit:       300 * time.Millisecond,
-		warnBefore: 300 * time.Millisecond,
-		pollEvery:  15 * time.Millisecond,
-		stopGrace:  10 * time.Millisecond,
+		unit:       80 * time.Millisecond,
+		warnBefore: 80 * time.Millisecond,
+		pollEvery:  5 * time.Millisecond,
+		stopGrace:  5 * time.Millisecond,
 	}
 	hostID, err := srv.db.HostID(t.Context(), srv.hostName)
 	if err != nil {
@@ -372,10 +372,10 @@ func TestHostShutdownWarningRecoversSessionBeforeDeadlinePG(t *testing.T) {
 	srv, fake, dir := switchServer(t, "stream", "stream")
 	srv.hostName = t.Name()
 	srv.shutdownConfig = shutdownConfig{
-		unit:       300 * time.Millisecond,
-		warnBefore: 300 * time.Millisecond,
-		pollEvery:  15 * time.Millisecond,
-		stopGrace:  10 * time.Millisecond,
+		unit:       80 * time.Millisecond,
+		warnBefore: 80 * time.Millisecond,
+		pollEvery:  5 * time.Millisecond,
+		stopGrace:  5 * time.Millisecond,
 	}
 	hostID, err := srv.db.HostID(t.Context(), srv.hostName)
 	if err != nil {

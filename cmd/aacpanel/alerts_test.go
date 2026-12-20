@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"aacpanel/internal/store"
-	"aacpanel/internal/testdb"
 )
 
 func TestAlertsProbesWithoutDB(t *testing.T) {
@@ -25,15 +24,7 @@ func TestAlertsProbesWithoutDB(t *testing.T) {
 }
 
 func TestAlertsProbesPG(t *testing.T) {
-	dsn := testdb.DSN(t)
-	db, err := store.New(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Open(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	db := sharedDB(t)
 	srv := &Server{db: db, hostName: "STAND-01"}
 
 	t.Run("alerts", func(t *testing.T) {
