@@ -260,8 +260,9 @@ func (p *githubPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 	}
 	ciFailedCount := 0
 	ciActiveCount := 0
+	now := time.Now()
 	for _, runs := range ciByRepo {
-		failed, active := sdk.CountCurrentCI(runs)
+		failed, active := sdk.CountCurrentCI(runs, now)
 		ciFailedCount += failed
 		ciActiveCount += active
 	}

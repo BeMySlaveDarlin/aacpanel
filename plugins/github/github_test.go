@@ -34,6 +34,10 @@ type recordedCall struct {
 	Body   string
 }
 
+func recentRFC3339(ago time.Duration) string {
+	return time.Now().UTC().Add(-ago).Format(time.RFC3339)
+}
+
 type fakeGitHub struct {
 	server *httptest.Server
 	mu     sync.Mutex
@@ -221,7 +225,7 @@ jobs:
 							"nodes": []map[string]any{
 								{
 									"commit": map[string]any{
-										"committedDate": "2026-12-19T10:12:00Z",
+										"committedDate": recentRFC3339(15 * time.Minute),
 										"statusCheckRollup": map[string]any{
 											"state": "FAILURE",
 											"contexts": map[string]any{
@@ -231,7 +235,7 @@ jobs:
 														"name":        "unit",
 														"status":      "COMPLETED",
 														"conclusion":  "FAILURE",
-														"completedAt": "2026-12-19T10:12:00Z",
+														"completedAt": recentRFC3339(15 * time.Minute),
 														"checkSuite": map[string]any{
 															"workflowRun": map[string]any{
 																"databaseId": 9821,
@@ -517,8 +521,8 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if manifest.Version != "0.3.1" {
-		t.Fatalf("manifest.Version = %q, want 0.3.1", manifest.Version)
+	if manifest.Version != "0.3.2" {
+		t.Fatalf("manifest.Version = %q, want 0.3.2", manifest.Version)
 	}
 
 	stateDir := t.TempDir()
@@ -1057,7 +1061,7 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 						"nodes": []map[string]any{
 							{
 								"commit": map[string]any{
-									"committedDate": "2026-12-19T10:05:00Z",
+									"committedDate": recentRFC3339(20 * time.Minute),
 									"statusCheckRollup": map[string]any{
 										"state": "FAILURE",
 										"contexts": map[string]any{
@@ -1067,7 +1071,7 @@ func TestGitHubPluginMultiRepoFaultIsolationAndLatency(t *testing.T) {
 													"name":        "CI",
 													"status":      "COMPLETED",
 													"conclusion":  "FAILURE",
-													"completedAt": "2026-12-19T10:05:00Z",
+													"completedAt": recentRFC3339(20 * time.Minute),
 													"checkSuite": map[string]any{
 														"workflowRun": map[string]any{
 															"databaseId": int64(100 + i),
@@ -1606,8 +1610,8 @@ func TestGitHubPluginChipCISegment(t *testing.T) {
 
 	t.Run("failed then green yields 0 idle and keeps runs history", func(t *testing.T) {
 		c := runServer(t, []map[string]any{
-			makeRun(2, 10, "CI", "main", "completed", "success", "2026-12-19T12:00:00Z"),
-			makeRun(1, 10, "CI", "main", "completed", "failure", "2026-12-19T11:00:00Z"),
+			makeRun(2, 10, "CI", "main", "completed", "success", recentRFC3339(1*time.Hour)),
+			makeRun(1, 10, "CI", "main", "completed", "failure", recentRFC3339(2*time.Hour)),
 		})
 		val, tone, view := callChip(t, c)
 		if val != "0" || tone != "idle" || view != "runs" {
@@ -1630,11 +1634,11 @@ func TestGitHubPluginChipCISegment(t *testing.T) {
 
 	t.Run("latest failed counts per workflow-branch with bad tone", func(t *testing.T) {
 		c := runServer(t, []map[string]any{
-			makeRun(101, 10, "CI", "main", "completed", "failure", "2026-12-19T12:00:00Z"),
-			makeRun(100, 10, "CI", "main", "completed", "failure", "2026-12-19T11:00:00Z"),
-			makeRun(102, 20, "Deploy", "main", "completed", "failure", "2026-12-19T11:30:00Z"),
-			makeRun(104, 10, "CI", "feat/a", "completed", "success", "2026-12-19T12:10:00Z"),
-			makeRun(103, 10, "CI", "feat/a", "completed", "failure", "2026-12-19T10:00:00Z"),
+			makeRun(101, 10, "CI", "main", "completed", "failure", recentRFC3339(1*time.Hour)),
+			makeRun(100, 10, "CI", "main", "completed", "failure", recentRFC3339(2*time.Hour)),
+			makeRun(102, 20, "Deploy", "main", "completed", "failure", recentRFC3339(90*time.Minute)),
+			makeRun(104, 10, "CI", "feat/a", "completed", "success", recentRFC3339(50*time.Minute)),
+			makeRun(103, 10, "CI", "feat/a", "completed", "failure", recentRFC3339(3*time.Hour)),
 		})
 		val, tone, view := callChip(t, c)
 		if val != "2" || tone != "bad" || view != "runs" {
@@ -1644,10 +1648,10 @@ func TestGitHubPluginChipCISegment(t *testing.T) {
 
 	t.Run("active runs without current failures use idle tone", func(t *testing.T) {
 		c := runServer(t, []map[string]any{
-			makeRun(202, 10, "CI", "main", "completed", "success", "2026-12-19T12:00:00Z"),
-			makeRun(201, 10, "CI", "main", "completed", "failure", "2026-12-19T11:00:00Z"),
-			makeRun(203, 10, "CI", "feat/live", "in_progress", "", "2026-12-19T12:05:00Z"),
-			makeRun(204, 20, "Deploy", "feat/queue", "queued", "", "2026-12-19T12:06:00Z"),
+			makeRun(202, 10, "CI", "main", "completed", "success", recentRFC3339(1*time.Hour)),
+			makeRun(201, 10, "CI", "main", "completed", "failure", recentRFC3339(2*time.Hour)),
+			makeRun(203, 10, "CI", "feat/live", "in_progress", "", recentRFC3339(55*time.Minute)),
+			makeRun(204, 20, "Deploy", "feat/queue", "queued", "", recentRFC3339(54*time.Minute)),
 		})
 		val, tone, view := callChip(t, c)
 		if val != "2" || tone != "idle" || view != "runs" {
@@ -1657,14 +1661,37 @@ func TestGitHubPluginChipCISegment(t *testing.T) {
 
 	t.Run("latest failed plus active combines count with bad tone", func(t *testing.T) {
 		c := runServer(t, []map[string]any{
-			makeRun(301, 10, "CI", "main", "completed", "failure", "2026-12-19T12:00:00Z"),
-			makeRun(302, 20, "Deploy", "feat/live", "in_progress", "", "2026-12-19T12:05:00Z"),
-			makeRun(303, 30, "Lint", "feat/retry", "in_progress", "", "2026-12-19T12:10:00Z"),
-			makeRun(300, 30, "Lint", "feat/retry", "completed", "failure", "2026-12-19T11:00:00Z"),
+			makeRun(301, 10, "CI", "main", "completed", "failure", recentRFC3339(1*time.Hour)),
+			makeRun(302, 20, "Deploy", "feat/live", "in_progress", "", recentRFC3339(55*time.Minute)),
+			makeRun(303, 30, "Lint", "feat/retry", "in_progress", "", recentRFC3339(50*time.Minute)),
+			makeRun(300, 30, "Lint", "feat/retry", "completed", "failure", recentRFC3339(2*time.Hour)),
 		})
 		val, tone, view := callChip(t, c)
 		if val != "3" || tone != "bad" || view != "runs" {
 			t.Fatalf("got CI segment (%q, %q, %q), want (3, bad, runs)", val, tone, view)
+		}
+	})
+
+	t.Run("stale failure older than 7 days yields 0 idle and keeps runs history", func(t *testing.T) {
+		c := runServer(t, []map[string]any{
+			makeRun(401, 10, "CI", "main", "completed", "failure", recentRFC3339(8*24*time.Hour)),
+		})
+		val, tone, view := callChip(t, c)
+		if val != "0" || tone != "idle" || view != "runs" {
+			t.Fatalf("got CI segment (%q, %q, %q), want (0, idle, runs)", val, tone, view)
+		}
+		runsRes, err := c.CallTool(context.Background(), "view_runs", nil)
+		if err != nil || runsRes.IsError {
+			t.Fatalf("view_runs: res=%+v err=%v", runsRes, err)
+		}
+		var body struct {
+			Items []map[string]any `json:"items"`
+		}
+		if err := json.Unmarshal(runsRes.StructuredContent, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Items) != 1 {
+			t.Fatalf("view_runs lost stale historical run: got %d, want 1", len(body.Items))
 		}
 	})
 }

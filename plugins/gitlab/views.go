@@ -282,7 +282,7 @@ func pipelineRelations(project string, pl glPipeline) map[string]any {
 	)
 }
 
-func countChipPipelines(pipelines []glPipeline, viewer string, branches map[string]bool) (failedPairs, activeRuns int) {
+func countChipPipelines(pipelines []glPipeline, viewer string, branches map[string]bool, now time.Time) (failedPairs, activeRuns int) {
 	items := make([]sdk.CIRun, len(pipelines))
 	for i, pl := range pipelines {
 		items[i] = sdk.CIRun{
@@ -295,7 +295,7 @@ func countChipPipelines(pipelines []glPipeline, viewer string, branches map[stri
 			Mine:        isMyPipeline(pl, viewer, branches),
 		}
 	}
-	return sdk.CountCurrentCI(items)
+	return sdk.CountCurrentCI(items, now)
 }
 
 func (p *gitlabPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
@@ -340,12 +340,13 @@ func (p *gitlabPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 	}
 	ciFailed := 0
 	ciActive := 0
+	now := time.Now()
 	for _, pd := range projects {
 		if pd.err != nil {
 			continue
 		}
 		branches := myBranches(mrsByProj[strings.ToLower(pd.project)], viewer)
-		failed, active := countChipPipelines(pd.pipelines, viewer, branches)
+		failed, active := countChipPipelines(pd.pipelines, viewer, branches, now)
 		ciFailed += failed
 		ciActive += active
 	}

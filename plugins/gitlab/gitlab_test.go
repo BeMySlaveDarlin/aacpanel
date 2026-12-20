@@ -33,6 +33,10 @@ const (
 	testURLA  = "https://" + testHostA
 )
 
+func recentRFC3339(ago time.Duration) string {
+	return time.Now().UTC().Add(-ago).Format(time.RFC3339)
+}
+
 func buildReproducible(t *testing.T, outPath string) {
 	t.Helper()
 	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", outPath, ".")
@@ -409,13 +413,13 @@ func newFakeGitLab(t *testing.T) (*httptest.Server, *[]recordedGLCall, *sync.Mut
 					"id": 9001, "iid": 55, "name": "CI", "source": "merge_request_event",
 					"ref": "feat/LMS-77-auth", "sha": "abcdef123456", "status": "failed",
 					"web_url":    testURLA + "/team/sub/backend/-/pipelines/9001",
-					"created_at": "2026-12-19T11:58:00Z", "updated_at": "2026-12-19T11:59:00Z",
+					"created_at": recentRFC3339(12 * time.Minute), "updated_at": recentRFC3339(11 * time.Minute),
 				},
 				{
 					"id": 9000, "iid": 54, "name": "CI", "source": "push",
 					"ref": "main", "sha": "001122334455", "status": "success",
 					"web_url":    testURLA + "/team/sub/backend/-/pipelines/9000",
-					"created_at": "2026-12-19T10:00:00Z", "updated_at": "2026-12-19T10:05:00Z",
+					"created_at": recentRFC3339(2 * time.Hour), "updated_at": recentRFC3339(115 * time.Minute),
 				},
 			})
 
@@ -509,8 +513,8 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rawManifest, &mDoc); err != nil {
 		t.Fatal(err)
 	}
-	if mDoc["version"] != "0.1.0" {
-		t.Fatalf("version = %v, want 0.1.0", mDoc["version"])
+	if mDoc["version"] != "0.1.1" {
+		t.Fatalf("version = %v, want 0.1.1", mDoc["version"])
 	}
 	if netList, ok := mDoc["network"].([]any); !ok || len(netList) != 0 {
 		t.Fatalf("GitLab manifest.network must be empty, got %v", mDoc["network"])
@@ -857,7 +861,7 @@ func TestGitLabPluginMultiProjectIsolationAndLatency(t *testing.T) {
 				{
 					"id": 100, "iid": 10, "name": "CI", "ref": "feat/one",
 					"sha": "abcdef123456", "status": "failed",
-					"created_at": "2026-12-19T12:00:00Z", "updated_at": "2026-12-19T12:05:00Z",
+					"created_at": recentRFC3339(15 * time.Minute), "updated_at": recentRFC3339(10 * time.Minute),
 				},
 			})
 			return
@@ -1286,8 +1290,8 @@ func TestGitLabPluginChipCISegment(t *testing.T) {
 
 	t.Run("failed then green yields 0 idle and preserves history", func(t *testing.T) {
 		c := runServer(t, []map[string]any{
-			makePL(2, "CI", "main", "success", "2026-12-19T12:00:00Z"),
-			makePL(1, "CI", "main", "failed", "2026-12-19T11:00:00Z"),
+			makePL(2, "CI", "main", "success", recentRFC3339(1*time.Hour)),
+			makePL(1, "CI", "main", "failed", recentRFC3339(2*time.Hour)),
 		})
 		v, tone, view := callChip(t, c)
 		if v != "0" || tone != "idle" || view != "pipelines" {
@@ -1310,11 +1314,11 @@ func TestGitLabPluginChipCISegment(t *testing.T) {
 
 	t.Run("latest failed per pair gives bad tone", func(t *testing.T) {
 		c := runServer(t, []map[string]any{
-			makePL(11, "CI", "main", "failed", "2026-12-19T12:00:00Z"),
-			makePL(10, "CI", "main", "failed", "2026-12-19T11:00:00Z"),
-			makePL(12, "Deploy", "main", "failed", "2026-12-19T11:30:00Z"),
-			makePL(14, "CI", "feat/ok", "success", "2026-12-19T12:10:00Z"),
-			makePL(13, "CI", "feat/ok", "failed", "2026-12-19T10:00:00Z"),
+			makePL(11, "CI", "main", "failed", recentRFC3339(1*time.Hour)),
+			makePL(10, "CI", "main", "failed", recentRFC3339(2*time.Hour)),
+			makePL(12, "Deploy", "main", "failed", recentRFC3339(90*time.Minute)),
+			makePL(14, "CI", "feat/ok", "success", recentRFC3339(50*time.Minute)),
+			makePL(13, "CI", "feat/ok", "failed", recentRFC3339(3*time.Hour)),
 		})
 		v, tone, _ := callChip(t, c)
 		if v != "2" || tone != "bad" {
@@ -1324,10 +1328,10 @@ func TestGitLabPluginChipCISegment(t *testing.T) {
 
 	t.Run("active without current failure stays idle", func(t *testing.T) {
 		c := runServer(t, []map[string]any{
-			makePL(21, "CI", "main", "success", "2026-12-19T12:00:00Z"),
-			makePL(20, "CI", "main", "failed", "2026-12-19T11:00:00Z"),
-			makePL(22, "CI", "feat/run", "running", "2026-12-19T12:05:00Z"),
-			makePL(23, "Deploy", "feat/q", "pending", "2026-12-19T12:06:00Z"),
+			makePL(21, "CI", "main", "success", recentRFC3339(1*time.Hour)),
+			makePL(20, "CI", "main", "failed", recentRFC3339(2*time.Hour)),
+			makePL(22, "CI", "feat/run", "running", recentRFC3339(55*time.Minute)),
+			makePL(23, "Deploy", "feat/q", "pending", recentRFC3339(54*time.Minute)),
 		})
 		v, tone, _ := callChip(t, c)
 		if v != "2" || tone != "idle" {
@@ -1337,14 +1341,37 @@ func TestGitLabPluginChipCISegment(t *testing.T) {
 
 	t.Run("current failure plus active gives sum and bad tone", func(t *testing.T) {
 		c := runServer(t, []map[string]any{
-			makePL(31, "CI", "main", "failed", "2026-12-19T12:00:00Z"),
-			makePL(32, "Deploy", "feat/live", "running", "2026-12-19T12:05:00Z"),
-			makePL(33, "Lint", "feat/retry", "running", "2026-12-19T12:10:00Z"),
-			makePL(30, "Lint", "feat/retry", "failed", "2026-12-19T11:00:00Z"),
+			makePL(31, "CI", "main", "failed", recentRFC3339(1*time.Hour)),
+			makePL(32, "Deploy", "feat/live", "running", recentRFC3339(55*time.Minute)),
+			makePL(33, "Lint", "feat/retry", "running", recentRFC3339(50*time.Minute)),
+			makePL(30, "Lint", "feat/retry", "failed", recentRFC3339(2*time.Hour)),
 		})
 		v, tone, _ := callChip(t, c)
 		if v != "3" || tone != "bad" {
 			t.Fatalf("got (%q, %q), want (3, bad)", v, tone)
+		}
+	})
+
+	t.Run("stale failure older than 7 days yields 0 idle and preserves history", func(t *testing.T) {
+		c := runServer(t, []map[string]any{
+			makePL(40, "CI", "main", "failed", recentRFC3339(8*24*time.Hour)),
+		})
+		v, tone, view := callChip(t, c)
+		if v != "0" || tone != "idle" || view != "pipelines" {
+			t.Fatalf("got (%q, %q, %q), want (0, idle, pipelines)", v, tone, view)
+		}
+		plRes, err := c.CallTool(context.Background(), "view_pipelines", nil)
+		if err != nil || plRes.IsError {
+			t.Fatalf("view_pipelines: res=%+v err=%v", plRes, err)
+		}
+		var body struct {
+			Items []map[string]any `json:"items"`
+		}
+		if err := json.Unmarshal(plRes.StructuredContent, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Items) != 1 {
+			t.Fatalf("expected 1 stale historical pipeline, got %d", len(body.Items))
 		}
 	})
 }

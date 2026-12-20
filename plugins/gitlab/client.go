@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	pluginVersion = "0.1.0"
+	pluginVersion = "0.1.1"
 	userAgent     = "aacpanel-plugin-gitlab/" + pluginVersion
 	envAPIBase    = "AACP_GITLAB_API_URL"
 	maxAPIBytes   = 8 << 20

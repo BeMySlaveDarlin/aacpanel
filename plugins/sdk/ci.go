@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// CIFailureMaxAge limits how old a workflow×branch pair's latest failure may be
+// before it drops off the contour chip. Older runs remain in list views.
+const CIFailureMaxAge = 7 * 24 * time.Hour
+
 // CIRun summarizes one workflow or pipeline run for current-status chip counting.
 type CIRun struct {
 	WorkflowKey string
@@ -39,9 +43,22 @@ func IsNewerCIRun(candidate, current CIRun) bool {
 	return candidate.Attempt > current.Attempt
 }
 
-// CountCurrentCI counts (workflow × branch) pairs whose latest run failed and
-// belongs to the viewer, plus viewer runs currently queued or running.
-func CountCurrentCI(runs []CIRun) (failedPairs, activeRuns int) {
+func isRecentCIFailure(run CIRun, now time.Time) bool {
+	raw := strings.TrimSpace(run.UpdatedAt)
+	if raw == "" {
+		raw = strings.TrimSpace(run.CreatedAt)
+	}
+	at, ok := ParseRFC3339(raw)
+	if !ok {
+		return true
+	}
+	return now.Sub(at) < CIFailureMaxAge
+}
+
+// CountCurrentCI counts (workflow × branch) pairs whose latest run failed,
+// belongs to the viewer, and is younger than CIFailureMaxAge at now, plus
+// viewer runs currently queued or running (without an age cutoff).
+func CountCurrentCI(runs []CIRun, now time.Time) (failedPairs, activeRuns int) {
 	latestByPair := make(map[wfBranchKey]CIRun)
 	for _, run := range runs {
 		if run.Mine && (run.Status == "running" || run.Status == "queued") {
@@ -54,7 +71,7 @@ func CountCurrentCI(runs []CIRun) (failedPairs, activeRuns int) {
 		}
 	}
 	for _, latest := range latestByPair {
-		if latest.Mine && latest.Status == "bad" {
+		if latest.Mine && latest.Status == "bad" && isRecentCIFailure(latest, now) {
 			failedPairs++
 		}
 	}
@@ -177,12 +194,12 @@ func ShortErr(err error) string {
 	return msg
 }
 
-// ParseRFC3339 parses an RFC3339 timestamp string.
+// ParseRFC3339 parses an RFC3339 timestamp string, with or without fractional seconds.
 func ParseRFC3339(raw string) (time.Time, bool) {
 	if raw == "" {
 		return time.Time{}, false
 	}
-	t, err := time.Parse(time.RFC3339, raw)
+	t, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
 		return time.Time{}, false
 	}
