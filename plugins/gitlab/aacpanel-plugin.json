@@ -106,6 +106,12 @@
       "title": "Merge MR",
       "changes": true,
       "danger": true
+    },
+    {
+      "tool": "close_mr",
+      "title": "Close MR",
+      "changes": true,
+      "danger": true
     }
   ],
   "events": [

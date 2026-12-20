@@ -209,6 +209,73 @@ func TestValidateViewRejectsUnknownKind(t *testing.T) {
 	}
 }
 
+func TestValidateActionGroup(t *testing.T) {
+	validGroups := []string{"review", "ci", "lifecycle", "conversation"}
+	for _, g := range validGroups {
+		cardRaw := `{"title":"PR #1","actions":[{"tool":"do_it","group":"` + g + `"}]}`
+		if err := ValidateView(KindCard, []byte(cardRaw)); err != nil {
+			t.Errorf("card action group %q rejected: %v", g, err)
+		}
+		listRaw := `{"items":[{"id":"1","title":"Row","actions":[{"tool":"do_it","group":"` + g + `"}]}]}`
+		if err := ValidateView(KindList, []byte(listRaw)); err != nil {
+			t.Errorf("list item action group %q rejected: %v", g, err)
+		}
+	}
+
+	if err := ValidateView(KindCard, []byte(`{"title":"PR #1","actions":[{"tool":"do_it"}]}`)); err != nil {
+		t.Errorf("card action without group rejected: %v", err)
+	}
+	if err := ValidateView(KindList, []byte(`{"items":[{"id":"1","title":"Row","actions":[{"tool":"do_it"}]}]}`)); err != nil {
+		t.Errorf("list item action without group rejected: %v", err)
+	}
+	if err := ValidateView(KindPipeline, []byte(`{"title":"CI","status":"bad","jobs":[],"actions":[{"tool":"retry","group":"ci"}]}`)); err != nil {
+		t.Errorf("pipeline action group ci rejected: %v", err)
+	}
+
+	invalidCases := []struct {
+		name      string
+		kind      string
+		raw       string
+		wantField string
+	}{
+		{
+			name:      "card unknown group",
+			kind:      KindCard,
+			raw:       `{"title":"PR #1","actions":[{"tool":"do_it","group":"bogus"}]}`,
+			wantField: "actions[0].group",
+		},
+		{
+			name:      "card empty group",
+			kind:      KindCard,
+			raw:       `{"title":"PR #1","actions":[{"tool":"do_it","group":""}]}`,
+			wantField: "actions[0].group",
+		},
+		{
+			name:      "list item unknown group",
+			kind:      KindList,
+			raw:       `{"items":[{"id":"1","title":"Row","actions":[{"tool":"do_it","group":"bogus"}]}]}`,
+			wantField: "items[0].actions[0].group",
+		},
+		{
+			name:      "pipeline unknown group",
+			kind:      KindPipeline,
+			raw:       `{"title":"CI","status":"bad","jobs":[],"actions":[{"tool":"retry","group":"bogus"}]}`,
+			wantField: "actions[0].group",
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateView(tc.kind, []byte(tc.raw))
+			if err == nil {
+				t.Fatalf("expected error mentioning %q, got nil", tc.wantField)
+			}
+			if !strings.Contains(err.Error(), tc.wantField) {
+				t.Fatalf("error %q does not mention %q", err.Error(), tc.wantField)
+			}
+		})
+	}
+}
+
 func TestValidateOptions(t *testing.T) {
 	var overLimit strings.Builder
 	overLimit.WriteString(`{"options":[`)

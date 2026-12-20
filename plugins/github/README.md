@@ -1,6 +1,6 @@
 # GitHub Plugin
 
-Stdio MCP plugin for aacpanel built on `plugins/sdk`: contour chip (`pr` and `ci` segments), pull requests and CI/CD runs lists, PR card with review threads and diff snippets, workflow run pipeline with `needs` dependencies, five mutating actions (`review_pr`, `comment_pr`, `reply_thread`, `rerun_ci`, `merge_pr`), keyed event polling (`poll_events`), and the sandboxed `ui://github/insights` summary page.
+Stdio MCP plugin for aacpanel built on `plugins/sdk`: contour chip (`pr` and `ci` segments), pull requests and CI/CD runs lists, PR card with review threads and diff snippets, workflow run pipeline with `needs` dependencies, six mutating actions (`review_pr`, `comment_pr`, `reply_thread`, `rerun_ci`, `merge_pr`, `close_pr`), keyed event polling (`poll_events`), and the sandboxed `ui://github/insights` summary page.
 
 ## Build
 

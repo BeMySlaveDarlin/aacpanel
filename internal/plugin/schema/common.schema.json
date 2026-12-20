@@ -52,6 +52,10 @@
         "sessionPrompt": { "type": "string", "minLength": 1 }
       }
     },
+    "actionGroup": {
+      "type": "string",
+      "enum": ["review", "ci", "lifecycle", "conversation"]
+    },
     "actionRef": {
       "type": "object",
       "additionalProperties": false,
@@ -61,7 +65,8 @@
         "title": { "type": "string", "minLength": 1 },
         "args": { "type": "object" },
         "primary": { "type": "boolean" },
-        "tone": { "$ref": "#/$defs/tone" }
+        "tone": { "$ref": "#/$defs/tone" },
+        "group": { "$ref": "#/$defs/actionGroup" }
       }
     },
     "link": {

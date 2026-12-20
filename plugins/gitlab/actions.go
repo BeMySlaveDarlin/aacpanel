@@ -179,3 +179,29 @@ func (p *gitlabPlugin) actionMergeMR(ctx context.Context, rawArgs json.RawMessag
 	p.invalidateProject(projPath)
 	return sdk.TextResult(fmt.Sprintf("merged %s!%d", projPath, args.IID)), nil
 }
+
+func (p *gitlabPlugin) actionCloseMR(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
+	var args struct {
+		Project string `json:"project"`
+		IID     int    `json:"iid"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if args.IID <= 0 {
+		return nil, fmt.Errorf("iid must be positive")
+	}
+	projPath, err := validateProjectPath(args.Project)
+	if err != nil {
+		return nil, err
+	}
+	baseURL, _, err := resolveBaseURL(p.ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.gl.CloseMR(ctx, baseURL, projPath, args.IID); err != nil {
+		return nil, err
+	}
+	p.invalidateProject(projPath)
+	return sdk.TextResult(fmt.Sprintf("closed %s!%d", projPath, args.IID)), nil
+}

@@ -1,6 +1,6 @@
 # GitLab Plugin
 
-Stdio MCP plugin for aacpanel built on `plugins/sdk` for self-hosted GitLab instances: contour chip (`mr` and `ci` segments), merge request and CI/CD pipeline lists, MR card with Overview, Threads (discussions with code snippets), and Diff tabs, pipeline view with stages and `needs` dependencies, six mutating actions (`approve_mr`, `unapprove_mr`, `comment_mr`, `reply_thread`, `retry_pipeline`, `merge_mr`), and keyed event polling (`poll_events`).
+Stdio MCP plugin for aacpanel built on `plugins/sdk` for self-hosted GitLab instances: contour chip (`mr` and `ci` segments), merge request and CI/CD pipeline lists, MR card with Overview, Threads (discussions with code snippets), and Diff tabs, pipeline view with stages and `needs` dependencies, seven mutating actions (`approve_mr`, `unapprove_mr`, `comment_mr`, `reply_thread`, `retry_pipeline`, `merge_mr`, `close_mr`), and keyed event polling (`poll_events`).
 
 ## Build
 

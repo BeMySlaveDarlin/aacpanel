@@ -154,3 +154,25 @@ func (p *githubPlugin) actionMergePR(ctx context.Context, rawArgs json.RawMessag
 	p.invalidateRepo(args.Repo)
 	return sdk.TextResult(fmt.Sprintf("merged %s#%d", args.Repo, args.Number)), nil
 }
+
+func (p *githubPlugin) actionClosePR(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
+	var args struct {
+		Repo   string `json:"repo"`
+		Number int    `json:"number"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
+	}
+	if args.Number <= 0 {
+		return nil, fmt.Errorf("number must be positive")
+	}
+	owner, name, err := splitRepo(args.Repo)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.gh.ClosePull(ctx, owner, name, args.Number); err != nil {
+		return nil, err
+	}
+	p.invalidateRepo(args.Repo)
+	return sdk.TextResult(fmt.Sprintf("closed %s#%d", args.Repo, args.Number)), nil
+}
