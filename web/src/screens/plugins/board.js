@@ -23,6 +23,9 @@ const LONG_PRESS_MS = 280;
 const EDGE_HOLD_MS = 450;
 const EDGE_PX = 42;
 const SCROLL_SETTLE_MS = 120;
+const DESK_EDGE_PX = 64;
+const DESK_SCROLL_MIN = 6;
+const DESK_SCROLL_MAX = 18;
 
 function formatStoryCount(n) {
     return n > 999 ? "999+" : String(n);
@@ -261,6 +264,7 @@ export function PluginBoardView({
     const [moveSheet, setMoveSheet] = useState(null);
     const [moveBusy, setMoveBusy] = useState(false);
     const [moveStatus, setMoveStatus] = useState({ error: "", done: "" });
+    const [panning, setPanning] = useState(false);
 
     const columnsRef = useRef(columns);
     columnsRef.current = columns;
@@ -275,6 +279,8 @@ export function PluginBoardView({
     const htmlDragRef = useRef(null);
     const storiesRef = useRef(null);
     const pagerRef = useRef(null);
+    const colsRef = useRef(null);
+    const deskAutoScrollRef = useRef({ raf: 0, dir: 0, speed: 0 });
     const targetIdxRef = useRef(null);
     const scrollTimerRef = useRef(null);
     const prevActiveIdxRef = useRef(0);
@@ -286,6 +292,134 @@ export function PluginBoardView({
             setActiveColIdx(0);
         }
     }, [columns.length, activeColIdx]);
+
+    const stopDeskAutoScroll = useCallback(() => {
+        const st = deskAutoScrollRef.current;
+        if (st.raf) {
+            cancelAnimationFrame(st.raf);
+            st.raf = 0;
+        }
+        st.dir = 0;
+        st.speed = 0;
+    }, []);
+
+    useEffect(() => stopDeskAutoScroll, [stopDeskAutoScroll]);
+
+    const updateDeskAutoScroll = useCallback((clientX) => {
+        if (!wideRef.current) return;
+        const cols = colsRef.current;
+        if (!cols) return;
+        if (cols.scrollWidth <= cols.clientWidth + 1) {
+            stopDeskAutoScroll();
+            return;
+        }
+        const rect = cols.getBoundingClientRect();
+        let dir = 0;
+        let ratio = 0;
+        if (clientX >= rect.left && clientX < rect.left + DESK_EDGE_PX) {
+            dir = -1;
+            ratio = Math.min(1, Math.max(0.25, (rect.left + DESK_EDGE_PX - clientX) / DESK_EDGE_PX));
+        } else if (clientX <= rect.right && clientX > rect.right - DESK_EDGE_PX) {
+            dir = 1;
+            ratio = Math.min(1, Math.max(0.25, (clientX - (rect.right - DESK_EDGE_PX)) / DESK_EDGE_PX));
+        } else {
+            stopDeskAutoScroll();
+            return;
+        }
+        const speed = Math.round(DESK_SCROLL_MIN + (DESK_SCROLL_MAX - DESK_SCROLL_MIN) * ratio);
+        const st = deskAutoScrollRef.current;
+        st.dir = dir;
+        st.speed = speed;
+        // Step immediately so a single dragover event near the edge visibly scrolls.
+        cols.scrollLeft += dir * speed;
+        if (!st.raf) {
+            const tick = () => {
+                const cur = deskAutoScrollRef.current;
+                const el = colsRef.current;
+                if (!el || cur.dir === 0 || !wideRef.current) {
+                    cur.raf = 0;
+                    return;
+                }
+                el.scrollLeft += cur.dir * cur.speed;
+                cur.raf = requestAnimationFrame(tick);
+            };
+            st.raf = requestAnimationFrame(tick);
+        }
+    }, [stopDeskAutoScroll]);
+
+    // Turn vertical mouse wheel into horizontal board scroll over column headers
+    // and empty background while keeping vertical scrolling over scrollable card lists.
+    useEffect(() => {
+        if (!wide) return undefined;
+        const cols = colsRef.current;
+        if (!cols) return undefined;
+        const onWheel = (e) => {
+            if (e.shiftKey || e.ctrlKey || e.metaKey || e.deltaY === 0) return;
+            if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+            if (cols.scrollWidth <= cols.clientWidth + 1) return;
+            const onHead = Boolean(e.target.closest?.(".plg2-board-col-head"));
+            const list = e.target.closest?.(".plg2-board-col-list");
+            const onCard = Boolean(e.target.closest?.(".plg2-board-card"));
+            const eligible = onHead || !list || (!onCard && list.scrollHeight <= list.clientHeight + 1);
+            if (!eligible) return;
+            const delta = e.deltaMode === 1
+                ? e.deltaY * 40
+                : (e.deltaMode === 2 ? e.deltaY * cols.clientWidth * 0.85 : e.deltaY);
+            e.preventDefault();
+            cols.scrollLeft += delta;
+        };
+        cols.addEventListener("wheel", onWheel, { passive: false });
+        return () => cols.removeEventListener("wheel", onWheel);
+    }, [wide, columns.length]);
+
+    const onColsPointerDown = useCallback((e) => {
+        if (!wideRef.current || (e.button !== undefined && e.button !== 0)) return;
+        const cols = colsRef.current;
+        if (!cols) return;
+        if (e.target.closest?.(".plg2-board-card, a, button, input, textarea, select")) return;
+        if (cols.scrollWidth <= cols.clientWidth + 1) return;
+        const cr = cols.getBoundingClientRect();
+        if (e.clientY >= cr.top + cols.clientHeight || e.clientX >= cr.left + cols.clientWidth) return;
+        const list = e.target.closest?.(".plg2-board-col-list");
+        if (list) {
+            const lr = list.getBoundingClientRect();
+            if (e.clientX >= lr.left + list.clientWidth || e.clientY >= lr.top + list.clientHeight) return;
+        }
+        const startX = e.clientX;
+        const startLeft = cols.scrollLeft;
+        const pointerId = e.pointerId;
+        setPanning(true);
+        const matches = (ev) => (
+            pointerId === undefined ||
+            ev.pointerId === undefined ||
+            ev.pointerId === pointerId
+        );
+        const onMove = (ev) => {
+            if (!matches(ev)) return;
+            cols.scrollLeft = startLeft - (ev.clientX - startX);
+        };
+        const onEnd = (ev) => {
+            if (!matches(ev)) return;
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onEnd);
+            window.removeEventListener("pointercancel", onEnd);
+            setPanning(false);
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onEnd);
+        window.addEventListener("pointercancel", onEnd);
+    }, []);
+
+    const onColsDragOver = useCallback((e) => {
+        e.preventDefault();
+        updateDeskAutoScroll(e.clientX);
+    }, [updateDeskAutoScroll]);
+
+    const onColsDragLeave = useCallback((e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+            stopDeskAutoScroll();
+        }
+    }, [stopDeskAutoScroll]);
 
     const clearTimers = useCallback(() => {
         if (pressTimerRef.current) {
@@ -569,7 +703,9 @@ export function PluginBoardView({
             }
             setDragState({ card: cur.card, fromColId: cur.fromColId, x: ev.clientX, y: ev.clientY });
 
-            if (!wideRef.current && columnsRef.current.length > 1) {
+            if (wideRef.current) {
+                updateDeskAutoScroll(ev.clientX);
+            } else if (columnsRef.current.length > 1) {
                 let dir = 0;
                 if (ev.clientX < EDGE_PX) dir = -1;
                 else if (ev.clientX > window.innerWidth - EDGE_PX) dir = 1;
@@ -609,6 +745,7 @@ export function PluginBoardView({
             window.removeEventListener("selectstart", onSuppress, true);
             window.removeEventListener("contextmenu", onSuppress, true);
             clearTimers();
+            stopDeskAutoScroll();
             const cur = dragRef.current;
             dragRef.current = null;
             setDragState(null);
@@ -629,7 +766,7 @@ export function PluginBoardView({
         window.addEventListener("touchmove", onTouchMoveLock, { passive: false, capture: true });
         window.addEventListener("selectstart", onSuppress, true);
         window.addEventListener("contextmenu", onSuppress, true);
-    }, [clearTimers, requestMove, selectColumn]);
+    }, [clearTimers, requestMove, selectColumn, stopDeskAutoScroll, updateDeskAutoScroll]);
 
     const onPointerDownCard = useCallback((e, card, fromColId, markDragged) => {
         if (!moveDef || (e.button !== undefined && e.button !== 0)) return;
@@ -687,18 +824,20 @@ export function PluginBoardView({
 
     const onHtmlDragEnd = useCallback(() => {
         htmlDragRef.current = null;
+        stopDeskAutoScroll();
         setDropColId("");
-    }, []);
+    }, [stopDeskAutoScroll]);
 
     const onDropCol = useCallback((e, toColId) => {
         e.preventDefault();
+        stopDeskAutoScroll();
         setDropColId("");
         const dragged = htmlDragRef.current;
         htmlDragRef.current = null;
         if (dragged && dragged.fromColId !== toColId) {
             requestMove(dragged.card, dragged.fromColId, toColId);
         }
-    }, [requestMove]);
+    }, [requestMove, stopDeskAutoScroll]);
 
     const onOpenCard = useCallback((card) => {
         if (!openView || !onOpen) return;
@@ -757,7 +896,14 @@ export function PluginBoardView({
             `}
 
             ${wide ? html`
-                <div class="plg2-board-cols">
+                <div
+                    class=${`plg2-board-cols${panning ? " panning" : ""}`}
+                    ref=${colsRef}
+                    onPointerDown=${onColsPointerDown}
+                    onDragOver=${moveDef ? onColsDragOver : undefined}
+                    onDragLeave=${moveDef ? onColsDragLeave : undefined}
+                    onDrop=${moveDef ? stopDeskAutoScroll : undefined}
+                >
                     ${columns.map((col) => html`
                         <section
                             key=${col.id}

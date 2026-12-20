@@ -592,18 +592,21 @@ type pluginPartBShot struct {
 	InitialCols      int    `json:"initialCols"`
 	PhoneSwitchedCol string `json:"phoneSwitchedCol"`
 	BoardStories     struct {
-		PhoneHasNav              bool   `json:"phoneHasNav"`
-		PhoneHasDots             bool   `json:"phoneHasDots"`
-		PhoneHasHandle           bool   `json:"phoneHasHandle"`
-		PhoneHasColHead          bool   `json:"phoneHasColHead"`
-		PhoneHasMoveHint         bool   `json:"phoneHasMoveHint"`
-		PhoneScrollCol           string `json:"phoneScrollCol"`
-		PhoneScrollTabSelected   string `json:"phoneScrollTabSelected"`
-		PhoneScrollOtherSelected string `json:"phoneScrollOtherSelected"`
-		IdleTouchPrevented       bool   `json:"idleTouchPrevented"`
-		DragTouchPrevented       bool   `json:"dragTouchPrevented"`
-		DragLocked               bool   `json:"dragLocked"`
-		DesktopHasHandle         bool   `json:"desktopHasHandle"`
+		PhoneHasNav                bool    `json:"phoneHasNav"`
+		PhoneHasDots               bool    `json:"phoneHasDots"`
+		PhoneHasHandle             bool    `json:"phoneHasHandle"`
+		PhoneHasColHead            bool    `json:"phoneHasColHead"`
+		PhoneHasMoveHint           bool    `json:"phoneHasMoveHint"`
+		PhoneScrollCol             string  `json:"phoneScrollCol"`
+		PhoneScrollTabSelected     string  `json:"phoneScrollTabSelected"`
+		PhoneScrollOtherSelected   string  `json:"phoneScrollOtherSelected"`
+		IdleTouchPrevented         bool    `json:"idleTouchPrevented"`
+		DragTouchPrevented         bool    `json:"dragTouchPrevented"`
+		DragLocked                 bool    `json:"dragLocked"`
+		DesktopHasHandle           bool    `json:"desktopHasHandle"`
+		DesktopWheelScrollLeft     float64 `json:"desktopWheelScrollLeft"`
+		DesktopCardWheelScrollLeft float64 `json:"desktopCardWheelScrollLeft"`
+		DesktopDragEdgeScrollLeft  float64 `json:"desktopDragEdgeScrollLeft"`
 	} `json:"boardStories"`
 	DirectMoveSheetOpen bool   `json:"directMoveSheetOpen"`
 	MoveBlockedCount    int    `json:"moveBlockedCount"`
@@ -729,8 +732,16 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		if bs.IdleTouchPrevented || !bs.DragTouchPrevented || !bs.DragLocked {
 			t.Errorf("phone drag touch guard unexpected: %+v", bs)
 		}
-	} else if !bs.DesktopHasHandle {
-		t.Error("desktop board unexpectedly lost drag handles")
+	} else {
+		if !bs.DesktopHasHandle {
+			t.Error("desktop board unexpectedly lost drag handles")
+		}
+		if bs.DesktopWheelScrollLeft <= 0 || bs.DesktopCardWheelScrollLeft != 0 {
+			t.Errorf("desktop wheel scroll unexpected: headScrollLeft=%v cardScrollLeft=%v", bs.DesktopWheelScrollLeft, bs.DesktopCardWheelScrollLeft)
+		}
+		if bs.DesktopDragEdgeScrollLeft <= 0 {
+			t.Errorf("desktop dragover edge auto-scroll did not scroll board: %v", bs.DesktopDragEdgeScrollLeft)
+		}
 	}
 	if got.DirectMoveSheetOpen {
 		t.Error("direct move without missing required fields unexpectedly opened a sheet")
