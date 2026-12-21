@@ -638,6 +638,7 @@ function LifecycleBlock({
                             class=${cls}
                             data-card-action=${act.tool}
                             data-action-group="lifecycle"
+                            data-action-title=${act.title || act.tool}
                             onClick=${() => setActiveIdx((cur) => (cur === idx ? -1 : idx))}
                         >${act.title || act.tool}</button>
                     `;

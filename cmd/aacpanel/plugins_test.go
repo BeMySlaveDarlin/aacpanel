@@ -360,6 +360,8 @@ func TestPluginSettingsSecretContextDangerPageAndFaultsPG(t *testing.T) {
 		},
 		"actions": []map[string]any{
 			{"tool": "drop_all", "title": "Drop all", "changes": true, "danger": true},
+			{"tool": "needs_ok", "title": "Needs ok", "changes": true},
+			{"tool": "needs_bad", "title": "Needs bad", "changes": true},
 		},
 	}
 	script := `#!/bin/sh
@@ -369,7 +371,7 @@ while IFS= read -r line; do
     *'"initialize"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"full","version":"0.1.0"}}}\n' "$id" ;;
     *'"tools/list"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"view_info","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"view_bad","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"view_crash","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"drop_all","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":false}}]}}\n' "$id" ;;
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"view_info","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"view_bad","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"view_crash","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},{"name":"drop_all","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":false}},{"name":"needs_ok","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":false}},{"name":"needs_bad","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":false}}]}}\n' "$id" ;;
     *'"resources/read"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"ui://full/dash","mimeType":"text/html","text":"<!doctype html><p>hi</p>","_meta":{"ui":{"csp":{"connectDomains":["https://api.example.com","https://evil.example.net"]}}}}]}}\n' "$id" ;;
     *'"view_info"'*)
@@ -384,6 +386,10 @@ while IFS= read -r line; do
       exit 1 ;;
     *'"drop_all"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"dropped"}]}}\n' "$id" ;;
+    *'"needs_ok"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"need resolution"}],"structuredContent":{"needs":{"title":"Resolve","inputSchema":{"type":"object","required":["resolution"],"properties":{"resolution":{"type":"string","title":"Resolution","oneOf":[{"const":"10000","title":"Done"}]}}}}}}}\n' "$id" ;;
+    *'"needs_bad"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"bad needs"}],"structuredContent":{"needs":{"inputSchema":{"type":"object","required":["missing"],"properties":{"comment":{"type":"string"}}}}}}}\n' "$id" ;;
   esac
 done
 `
@@ -469,6 +475,20 @@ done
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("confirmed danger action failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Valid needs response passes through intact; malformed needs returns 502 invalid_response.
+	rec = doPluginJSON(t, mux, http.MethodPost, "/api/actions", map[string]any{
+		"kind": "plugin.action", "target": instID, "params": map[string]any{"tool": "needs_ok"},
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"needs"`) || !strings.Contains(rec.Body.String(), `"resolution"`) {
+		t.Fatalf("expected valid needs passthrough, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doPluginJSON(t, mux, http.MethodPost, "/api/actions", map[string]any{
+		"kind": "plugin.action", "target": instID, "params": map[string]any{"tool": "needs_bad"},
+	})
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), pluginErrInvalidResponse) || !strings.Contains(rec.Body.String(), "needs.title") {
+		t.Fatalf("expected 502 invalid_response for malformed needs, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Crash sets error status without taking down the panel.

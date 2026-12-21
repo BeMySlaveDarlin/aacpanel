@@ -14,12 +14,14 @@ import {
     coerceFieldValue,
     editableFields,
     effectiveSchemaForArgs,
+    extractActionNeeds,
     fieldLabel,
     findActionSpec,
     initialFieldValues,
     isMissingValue,
     matchSessionByBranch,
     missingRequiredFields,
+    needsEditableFields,
 } from "./actionform.js";
 import { PluginTime } from "./time.js";
 
@@ -64,13 +66,10 @@ function BoardMoveSheet({ state, onClose, onSubmit, busy, error }) {
 
     useEffect(() => {
         if (!state) return;
-        const init = {};
-        for (const f of state.fields) {
-            init[f.key] = f.prop && f.prop.type === "boolean"
-                ? Boolean(state.baseArgs[f.key])
-                : (state.baseArgs[f.key] ?? "");
-        }
-        setValues(init);
+        const initSource = state.needsMode
+            ? (state.baseArgs && state.baseArgs.fields && typeof state.baseArgs.fields === "object" ? state.baseArgs.fields : {})
+            : state.baseArgs;
+        setValues(initialFieldValues(state.fields, initSource));
         setConfirmText("");
         setLocalError("");
     }, [state]);
@@ -79,13 +78,15 @@ function BoardMoveSheet({ state, onClose, onSubmit, busy, error }) {
         return html`<${Sheet} open=${false} onClose=${onClose} label="Move issue"><div /><//>`;
     }
 
-    const title = `Move ${state.card.key || state.card.title} → ${state.toCol.title}`;
+    const title = state.needsMode && state.needsTitle
+        ? state.needsTitle
+        : `Move ${state.card.key || state.card.title} → ${state.toCol.title}`;
     const confirmTarget = (state.actionSpec && state.actionSpec.title) || state.tool;
 
     const handleSubmit = (e) => {
         if (e && typeof e.preventDefault === "function") e.preventDefault();
         if (busy) return;
-        const merged = { ...state.baseArgs };
+        const collected = {};
         for (const f of state.fields) {
             const val = values[f.key];
             if (f.required && isMissingValue(val)) {
@@ -93,27 +94,45 @@ function BoardMoveSheet({ state, onClose, onSubmit, busy, error }) {
                 return;
             }
             if (!isMissingValue(val) || (f.prop && f.prop.type === "boolean")) {
-                merged[f.key] = coerceFieldValue(f.prop, val);
+                collected[f.key] = coerceFieldValue(f.prop, val);
             }
         }
+        const merged = state.needsMode
+            ? {
+                ...state.baseArgs,
+                fields: {
+                    ...(state.baseArgs && state.baseArgs.fields && typeof state.baseArgs.fields === "object" ? state.baseArgs.fields : {}),
+                    ...collected,
+                },
+            }
+            : { ...state.baseArgs, ...collected };
+        const needsDangerConfirm = state.isDanger && !(state.needsMode && state.confirm);
         const trimmedConfirm = confirmText.trim();
-        if (state.isDanger && trimmedConfirm !== confirmTarget && trimmedConfirm !== state.tool) {
+        if (needsDangerConfirm && trimmedConfirm !== confirmTarget && trimmedConfirm !== state.tool) {
             setLocalError(`Type "${confirmTarget}" or "${state.tool}" to confirm.`);
             return;
         }
         setLocalError("");
-        onSubmit(merged, state.isDanger ? trimmedConfirm : "");
+        onSubmit(merged, needsDangerConfirm ? trimmedConfirm : (state.confirm || ""));
     };
 
     const shownErr = localError || error;
+    const showDangerInput = state.isDanger && !(state.needsMode && state.confirm);
 
     return html`
         <${Sheet} open=${true} onClose=${onClose} label=${title}>
-            <form class="plg2-sheet-form" data-board-move-sheet="true" onSubmit=${handleSubmit}>
+            <form
+                class="plg2-sheet-form"
+                data-board-move-sheet="true"
+                data-action-needs-sheet=${state.needsMode ? "true" : undefined}
+                onSubmit=${handleSubmit}
+            >
                 <div class="plg2-sheet-head">
                     <h3 class="plg2-sheet-title">${title}</h3>
                     <div class="plg-dim">
-                        Required fields for action <code>${state.tool}</code>
+                        ${state.needsMode && state.needsDescription
+                            ? state.needsDescription
+                            : html`Required fields for action <code>${state.tool}</code>`}
                     </div>
                     <div class="plg2-sheet-trans">
                         <span class="plg-status-pill" data-tone=${state.fromCol.tone || "idle"}>${state.fromCol.title}</span>
@@ -137,7 +156,7 @@ function BoardMoveSheet({ state, onClose, onSubmit, busy, error }) {
                         }}
                     />
                 `)}
-                ${state.isDanger && html`
+                ${showDangerInput && html`
                     <label class="plg2-field">
                         <span class="plg2-field-label">Type "${confirmTarget}" or "${state.tool}" to confirm</span>
                         <input
@@ -816,7 +835,7 @@ export function PluginBoardView({
         didMountRef.current = true;
     }, [wide, activeColIdx]);
 
-    const executeMove = useCallback(async (tool, args, confirm = "") => {
+    const executeMove = useCallback(async (tool, args, confirm = "", moveCtx = null) => {
         setMoveBusy(true);
         setMoveStatus({ error: "", done: "" });
         try {
@@ -824,6 +843,25 @@ export function PluginBoardView({
             if (!res || !res.ok) {
                 setMoveStatus({ error: (res && res.error) || "Move failed.", done: "" });
                 setMoveBusy(false);
+                return false;
+            }
+            const needs = extractActionNeeds(res);
+            if (needs && moveCtx) {
+                setMoveBusy(false);
+                setMoveSheet({
+                    card: moveCtx.card,
+                    fromCol: moveCtx.fromCol,
+                    toCol: moveCtx.toCol,
+                    tool,
+                    baseArgs: args,
+                    confirm,
+                    actionSpec: moveCtx.actionSpec,
+                    isDanger: Boolean(moveCtx.isDanger),
+                    needsMode: true,
+                    needsTitle: needs.title,
+                    needsDescription: needs.description,
+                    fields: needsEditableFields(needs.inputSchema),
+                });
                 return false;
             }
             setMoveSheet(null);
@@ -856,19 +894,16 @@ export function PluginBoardView({
         const missing = missingRequiredFields(effSchema, baseArgs);
         const actionSpec = findActionSpec(manifestActions, moveDef.tool);
         const isDanger = Boolean(actionSpec && actionSpec.danger);
+        const moveCtx = { card, fromCol, toCol, actionSpec, isDanger };
         if (missing.length === 0 && !isDanger) {
-            executeMove(moveDef.tool, baseArgs);
+            executeMove(moveDef.tool, baseArgs, "", moveCtx);
             return;
         }
         setMoveStatus({ error: "", done: "" });
         setMoveSheet({
-            card,
-            fromCol,
-            toCol,
+            ...moveCtx,
             tool: moveDef.tool,
             baseArgs,
-            actionSpec,
-            isDanger,
             fields: editableFields(effSchema, baseArgs, missing),
         });
     }, [moveDef, actionSchemas, manifestActions, executeMove]);
@@ -1390,7 +1425,7 @@ export function PluginBoardView({
                 onClose=${() => { setMoveSheet(null); setMoveStatus((s) => ({ ...s, error: "" })); }}
                 onSubmit=${(merged, confirm) => {
                     if (!moveSheet) return;
-                    executeMove(moveSheet.tool, merged, confirm);
+                    executeMove(moveSheet.tool, merged, confirm, moveSheet);
                 }}
             />
         </div>

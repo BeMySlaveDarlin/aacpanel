@@ -638,7 +638,11 @@ func isStringOrStringArraySchema(prop map[string]any) bool {
 }
 
 func compileSettingsSchema(settings map[string]any) (*jsonschema.Schema, error) {
-	raw, err := marshalJSON(settings)
+	return compileObjectSchema(settings, "https://aacpanel.dev/plugin/settings.schema.json")
+}
+
+func compileObjectSchema(schema map[string]any, schemaURL string) (*jsonschema.Schema, error) {
+	raw, err := marshalJSON(schema)
 	if err != nil {
 		return nil, err
 	}
@@ -649,11 +653,10 @@ func compileSettingsSchema(settings map[string]any) (*jsonschema.Schema, error) 
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
 	c.UseLoader(denyLoader{})
-	const url = "https://aacpanel.dev/plugin/settings.schema.json"
-	if err := c.AddResource(url, doc); err != nil {
+	if err := c.AddResource(schemaURL, doc); err != nil {
 		return nil, err
 	}
-	return c.Compile(url)
+	return c.Compile(schemaURL)
 }
 
 // ValidateSettings checks instance settings against manifest.Settings.

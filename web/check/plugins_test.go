@@ -628,11 +628,19 @@ type pluginPartBShot struct {
 		EditLoadedName        string   `json:"editLoadedName"`
 		DelBlockedCount       int      `json:"delBlockedCount"`
 	} `json:"boardFilters"`
-	DirectMoveSheetOpen bool   `json:"directMoveSheetOpen"`
-	MoveBlockedCount    int    `json:"moveBlockedCount"`
-	TaskTitle           string `json:"taskTitle"`
-	TileCount           int    `json:"tileCount"`
-	ListRows            []struct {
+	DirectMoveSheetOpen bool `json:"directMoveSheetOpen"`
+	MoveBlockedCount    int  `json:"moveBlockedCount"`
+	NeedsFlow           struct {
+		BoardCancelExtraPosts     int `json:"boardCancelExtraPosts"`
+		BoardCancelExtraRefreshes int `json:"boardCancelExtraRefreshes"`
+		BoardNeedsEmptyBlocked    int `json:"boardNeedsEmptyBlocked"`
+		CardCancelExtraPosts      int `json:"cardCancelExtraPosts"`
+		CardCancelExtraRefreshes  int `json:"cardCancelExtraRefreshes"`
+		CardNeedsEmptyBlocked     int `json:"cardNeedsEmptyBlocked"`
+	} `json:"needsFlow"`
+	TaskTitle string `json:"taskTitle"`
+	TileCount int    `json:"tileCount"`
+	ListRows  []struct {
 		ID     string `json:"id"`
 		Status string `json:"status"`
 	} `json:"listRows"`
@@ -800,9 +808,9 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 	if bf.EditLoadedName != "Urgent" || bf.DelBlockedCount != 0 {
 		t.Errorf("edit/delete filter flow unexpected: %+v", bf)
 	}
-	wantActionPosts := 8
+	wantActionPosts := 14
 	if wide {
-		wantActionPosts = 7
+		wantActionPosts = 13
 	}
 	if len(got.ActionPosts) != wantActionPosts {
 		t.Fatalf("expected %d POST /api/actions calls, got %d: %+v", wantActionPosts, len(got.ActionPosts), got.ActionPosts)
@@ -827,6 +835,28 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		sheetMove.Params.Args["resolution"] != "Fixed" || sheetMove.Params.Args["comment"] != "Shipped in release 42" {
 		t.Errorf("sheet move payload = %+v", sheetMove)
 	}
+	nf := got.NeedsFlow
+	if nf.BoardCancelExtraPosts != 0 || nf.BoardCancelExtraRefreshes != 0 || nf.BoardNeedsEmptyBlocked != 0 ||
+		nf.CardCancelExtraPosts != 0 || nf.CardCancelExtraRefreshes != 0 || nf.CardNeedsEmptyBlocked != 0 {
+		t.Errorf("needs sheet cancel/empty-submit guards failed: %+v", nf)
+	}
+	boardNeedsRetry := rest[3]
+	boardNeedsFields, _ := boardNeedsRetry.Params.Args["fields"].(map[string]any)
+	if boardNeedsRetry.Target != "inst-jira-4" || boardNeedsRetry.Params.Tool != "move_card" ||
+		boardNeedsRetry.Params.Args["cardId"] != "ACME-1248" || boardNeedsRetry.Params.Args["columnId"] != "blocked" ||
+		boardNeedsFields["resolution"] != "blocked_dep" || boardNeedsFields["delayDays"] != float64(2) ||
+		boardNeedsFields["comment"] != "Need vendor API" {
+		t.Errorf("board needs retry payload = %+v", boardNeedsRetry)
+	}
+	cardNeedsRetry := rest[6]
+	cardNeedsFields, _ := cardNeedsRetry.Params.Args["fields"].(map[string]any)
+	if cardNeedsRetry.Target != "inst-jira-4" || cardNeedsRetry.Params.Tool != "move_card" ||
+		cardNeedsRetry.Params.Args["cardId"] != "ACME-1234" || cardNeedsRetry.Params.Args["columnId"] != "blocked" ||
+		cardNeedsFields["resolution"] != "waiting_vendor" || cardNeedsFields["delayDays"] != float64(5) ||
+		cardNeedsFields["comment"] != "Waiting" {
+		t.Errorf("card needs retry payload = %+v", cardNeedsRetry)
+	}
+	rest = rest[6:]
 	saveFilter := rest[1]
 	savedCols, _ := saveFilter.Params.Args["columns"].([]any)
 	_, savedHasID := saveFilter.Params.Args["id"]

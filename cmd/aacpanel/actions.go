@@ -1308,6 +1308,15 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		resp.Detail = outcome.Detail
 	}
 
+	var needsErr error
+	if req.Kind == action.PluginAction && outcome.Result == store.ActionOK && resp.PluginAction != nil && !resp.PluginAction.IsError {
+		if verr := plugin.ValidateActionResult(resp.PluginAction.StructuredContent); verr != nil {
+			needsErr = verr
+			outcome.Result = store.ActionFailed
+			outcome.Error = verr.Error()
+		}
+	}
+
 	if logged {
 		if err := s.db.LogResult(ctx, journalID, outcome); err != nil {
 			log.Printf("action log, outcome: %v", err)
@@ -1348,6 +1357,11 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	}
 	if outcome.Result != store.ActionOK {
 		if req.Kind == action.PluginAction {
+			if needsErr != nil {
+				st := s.recordPluginErrorStatus(req.Target, needsErr)
+				writeMappedPluginErr(w, needsErr, &st)
+				return
+			}
 			var st PluginInstanceStatus
 			if err != nil {
 				st = s.recordPluginErrorStatus(req.Target, err)

@@ -353,6 +353,16 @@ func (s *Server) apiPluginAgentCall(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, plugintools.CallResponse{Text: resp.Error, IsError: true})
 			return
 		}
+		if resp.PluginAction != nil && !resp.PluginAction.IsError {
+			if verr := plugin.ValidateActionResult(resp.PluginAction.StructuredContent); verr != nil {
+				s.recordPluginErrorStatus(row.ID, verr)
+				if journalID > 0 {
+					_ = s.db.LogResult(ctx, journalID, store.ActionOutcome{Result: store.ActionFailed, Error: verr.Error()})
+				}
+				writeJSON(w, plugintools.CallResponse{Text: verr.Error(), IsError: true})
+				return
+			}
+		}
 		if journalID > 0 {
 			_ = s.db.LogResult(ctx, journalID, store.ActionOutcome{Result: store.ActionOK, Detail: resp.Detail})
 		}

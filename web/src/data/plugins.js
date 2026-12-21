@@ -1439,9 +1439,14 @@ export async function pluginAction(run, instance, tool, args = {}, opts = {}) {
     if (result && result.isError) {
         return { ok: false, error: contentText(result.content) || "Plugin tool returned an error.", data: res.data };
     }
-    markInstanceViewsStale(instanceId);
+    const sc = result && result.structuredContent;
+    const needs = sc && typeof sc === "object" && sc.needs && typeof sc.needs === "object" ? sc.needs : null;
+    if (!needs) {
+        markInstanceViewsStale(instanceId);
+    }
     return {
         ok: true,
+        needs,
         data: res.data,
         message: result ? contentText(result.content) : "",
     };

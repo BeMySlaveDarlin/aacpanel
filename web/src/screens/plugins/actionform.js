@@ -1,8 +1,10 @@
 // Inline confirmation and JSON Schema form builder for plugin actions.
-// Renders on the page without modals, drawers, or popups.
-import { useState } from "preact/hooks";
+// Renders inline by default; dynamic "needs" responses open a Sheet form.
+import { Fragment } from "preact";
+import { useEffect, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
+import { Sheet } from "../../ui/sheet.js";
 
 export function isMissingValue(value) {
     return value === undefined || value === null || (typeof value === "string" && value.trim() === "");
@@ -160,6 +162,41 @@ export function initialFieldValues(fields, initialArgs) {
     return init;
 }
 
+export function extractActionNeeds(res) {
+    const raw = (res && res.data && res.data.result && res.data.result.structuredContent && res.data.result.structuredContent.needs)
+        || (res && res.needs);
+    if (!raw || typeof raw !== "object") return null;
+    const schema = raw.inputSchema;
+    if (!schema || typeof schema !== "object" || !schema.properties || typeof schema.properties !== "object") {
+        return null;
+    }
+    if (Object.keys(schema.properties).length === 0) return null;
+    return {
+        title: typeof raw.title === "string" ? raw.title : "",
+        description: typeof raw.description === "string" ? raw.description : "",
+        inputSchema: schema,
+    };
+}
+
+export function needsEditableFields(schema) {
+    if (!schema || !schema.properties || typeof schema.properties !== "object") return [];
+    const reqList = Array.isArray(schema.required) ? schema.required : [];
+    const reqSet = new Set(reqList);
+    const out = [];
+    const seen = new Set();
+    for (const key of reqList) {
+        const prop = schema.properties[key];
+        if (!prop || prop.readOnly === true || seen.has(key)) continue;
+        seen.add(key);
+        out.push({ key, prop, required: true });
+    }
+    for (const [key, prop] of Object.entries(schema.properties)) {
+        if (seen.has(key) || (prop && prop.readOnly === true)) continue;
+        out.push({ key, prop, required: reqSet.has(key) });
+    }
+    return out;
+}
+
 export function editableFields(schema, presetArgs, missing) {
     if (!schema || !schema.properties || typeof schema.properties !== "object") return [];
     const preset = presetArgs && typeof presetArgs === "object" ? presetArgs : {};
@@ -247,6 +284,7 @@ export function SchemaInput({ name, prop, value, required, onChange }) {
             return html`
                 <label class="plg2-field">
                     <span class="plg2-field-label">${label}${required ? " *" : ""}</span>
+                    ${prop.description && html`<span class="plg-dim plg-field-desc">${prop.description}</span>`}
                     <select
                         class="plg2-input"
                         name=${name}
@@ -269,6 +307,7 @@ export function SchemaInput({ name, prop, value, required, onChange }) {
         return html`
             <label class="plg2-field">
                 <span class="plg2-field-label">${label}${required ? " *" : ""}</span>
+                ${prop.description && html`<span class="plg-dim plg-field-desc">${prop.description}</span>`}
                 <select
                     class="plg2-input"
                     name=${name}
@@ -299,6 +338,7 @@ export function SchemaInput({ name, prop, value, required, onChange }) {
         return html`
             <label class="plg2-field">
                 <span class="plg2-field-label">${label}${required ? " *" : ""}</span>
+                ${prop.description && html`<span class="plg-dim plg-field-desc">${prop.description}</span>`}
                 <input
                     class="plg2-input"
                     type="number"
@@ -315,6 +355,7 @@ export function SchemaInput({ name, prop, value, required, onChange }) {
         return html`
             <label class="plg2-field">
                 <span class="plg2-field-label">${label}${required ? " *" : ""}</span>
+                ${prop.description && html`<span class="plg-dim plg-field-desc">${prop.description}</span>`}
                 <textarea
                     class="plg2-input"
                     name=${name}
@@ -329,6 +370,7 @@ export function SchemaInput({ name, prop, value, required, onChange }) {
     return html`
         <label class="plg2-field">
             <span class="plg2-field-label">${label}${required ? " *" : ""}</span>
+            ${prop && prop.description && html`<span class="plg-dim plg-field-desc">${prop.description}</span>`}
             <input
                 class="plg2-input"
                 type="text"
@@ -338,6 +380,93 @@ export function SchemaInput({ name, prop, value, required, onChange }) {
                 onInput=${(e) => onChange(name, e.currentTarget.value)}
             />
         </label>
+    `;
+}
+
+export function ActionNeedsSheet({ state, onClose, onSubmit, busy = false, error = "" }) {
+    const [values, setValues] = useState({});
+    const [localError, setLocalError] = useState("");
+
+    useEffect(() => {
+        if (!state) return;
+        const prior = state.baseArgs && state.baseArgs.fields && typeof state.baseArgs.fields === "object"
+            ? state.baseArgs.fields
+            : {};
+        setValues(initialFieldValues(state.fields, prior));
+        setLocalError("");
+    }, [state]);
+
+    if (!state) return null;
+
+    const title = (state.needs && state.needs.title) || state.actionTitle || state.tool;
+    const desc = state.needs && state.needs.description ? state.needs.description : "";
+
+    const handleSubmit = (e) => {
+        if (e && typeof e.preventDefault === "function") e.preventDefault();
+        if (busy) return;
+        const collected = {};
+        for (const f of state.fields) {
+            const val = values[f.key];
+            if (f.required && isMissingValue(val)) {
+                setLocalError(`Fill required field "${fieldLabel(f.key, f.prop)}".`);
+                return;
+            }
+            if (!isMissingValue(val) || (f.prop && f.prop.type === "boolean")) {
+                collected[f.key] = coerceFieldValue(f.prop, val);
+            }
+        }
+        const prevFields = state.baseArgs && state.baseArgs.fields && typeof state.baseArgs.fields === "object"
+            ? state.baseArgs.fields
+            : {};
+        const merged = {
+            ...state.baseArgs,
+            fields: { ...prevFields, ...collected },
+        };
+        setLocalError("");
+        onSubmit(merged);
+    };
+
+    const shownErr = localError || error;
+
+    return html`
+        <${Sheet} open=${true} onClose=${onClose} label=${title}>
+            <form
+                class="plg2-sheet-form"
+                data-action-needs-sheet="true"
+                data-tool=${state.tool}
+                onSubmit=${handleSubmit}
+            >
+                <div class="plg2-sheet-head">
+                    <h3 class="plg2-sheet-title">${title}</h3>
+                    <div class="plg-dim">
+                        ${desc || html`Required fields for action <code>${state.tool}</code>`}
+                    </div>
+                </div>
+                ${state.fields.map((f) => html`
+                    <${SchemaInput}
+                        key=${f.key}
+                        name=${f.key}
+                        prop=${f.prop}
+                        value=${values[f.key]}
+                        required=${f.required}
+                        onChange=${(k, v) => {
+                            setValues((prev) => ({
+                                ...prev,
+                                [k]: typeof v === "function" ? v(prev[k]) : v,
+                            }));
+                            if (localError) setLocalError("");
+                        }}
+                    />
+                `)}
+                ${shownErr && html`<div class="plg2-err-line" role="alert">${shownErr}</div>`}
+                <div class="plg2-btnrow end">
+                    <button type="button" class="plg-btn-sm ghost" onClick=${onClose}>Cancel</button>
+                    <button type="submit" class="plg-btn-sm primary" disabled=${busy}>
+                        ${busy ? "Sending…" : `Submit ${title}`}
+                    </button>
+                </div>
+            </form>
+        <//>
     `;
 }
 
@@ -375,6 +504,9 @@ export function ActionConfirmBox({
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [doneMsg, setDoneMsg] = useState("");
+    const [needsState, setNeedsState] = useState(null);
+    const [needsBusy, setNeedsBusy] = useState(false);
+    const [needsError, setNeedsError] = useState("");
 
     const setField = (key, val) => {
         setValues((prev) => ({
@@ -382,6 +514,40 @@ export function ActionConfirmBox({
             [key]: typeof val === "function" ? val(prev[key]) : val,
         }));
         if (error) setError("");
+    };
+
+    const submitNeeds = async (merged) => {
+        if (!needsState || needsBusy) return;
+        setNeedsBusy(true);
+        setNeedsError("");
+        try {
+            const retryRes = await runAction(instance, tool, merged, needsState.confirm ? { confirm: needsState.confirm } : {});
+            if (!retryRes || !retryRes.ok) {
+                setNeedsError((retryRes && retryRes.error) || "Action failed.");
+                setNeedsBusy(false);
+                return;
+            }
+            const nextNeeds = extractActionNeeds(retryRes);
+            if (nextNeeds) {
+                setNeedsState({
+                    tool,
+                    actionTitle: actionRef.title || confirmTargetTitle,
+                    needs: nextNeeds,
+                    fields: needsEditableFields(nextNeeds.inputSchema),
+                    baseArgs: merged,
+                    confirm: needsState.confirm,
+                });
+                setNeedsBusy(false);
+                return;
+            }
+            setNeedsState(null);
+            setNeedsBusy(false);
+            setDoneMsg((retryRes && retryRes.message) || `${actionRef.title || tool} sent.`);
+            if (onDone) onDone(retryRes);
+        } catch (err) {
+            setNeedsError(String((err && err.message) || err));
+            setNeedsBusy(false);
+        }
     };
 
     const submit = async (e) => {
@@ -413,6 +579,20 @@ export function ActionConfirmBox({
             if (!res || !res.ok) {
                 setError((res && res.error) || "Action failed.");
                 setBusy(false);
+                return;
+            }
+            const needs = extractActionNeeds(res);
+            if (needs) {
+                setBusy(false);
+                setNeedsError("");
+                setNeedsState({
+                    tool,
+                    actionTitle: actionRef.title || confirmTargetTitle,
+                    needs,
+                    fields: needsEditableFields(needs.inputSchema),
+                    baseArgs: merged,
+                    confirm: isDanger ? trimmedConfirm : "",
+                });
                 return;
             }
             setDoneMsg((res && res.message) || `${actionRef.title || tool} sent.`);
@@ -492,24 +672,44 @@ export function ActionConfirmBox({
         </div>
     `;
 
+    const needsSheet = needsState ? html`
+        <${ActionNeedsSheet}
+            state=${needsState}
+            busy=${needsBusy}
+            error=${needsError}
+            onClose=${() => {
+                setNeedsState(null);
+                setNeedsError("");
+                if (onClose) onClose();
+            }}
+            onSubmit=${submitNeeds}
+        />
+    ` : null;
+
     if (hasSchemaForm) {
         return html`
-            <form
-                class=${`plg2-inline-confirm${toneClass}`}
-                data-schema-form="true"
-                data-tool=${tool}
-                onSubmit=${submit}
-                onClick=${(e) => e.stopPropagation()}
-            >${body}</form>
+            <${Fragment}>
+                <form
+                    class=${`plg2-inline-confirm${toneClass}`}
+                    data-schema-form="true"
+                    data-tool=${tool}
+                    onSubmit=${submit}
+                    onClick=${(e) => e.stopPropagation()}
+                >${body}</form>
+                ${needsSheet}
+            <//>
         `;
     }
 
     return html`
-        <div
-            class=${`plg2-inline-confirm${toneClass}`}
-            data-schema-form="false"
-            data-tool=${tool}
-            onClick=${(e) => e.stopPropagation()}
-        >${body}</div>
+        <${Fragment}>
+            <div
+                class=${`plg2-inline-confirm${toneClass}`}
+                data-schema-form="false"
+                data-tool=${tool}
+                onClick=${(e) => e.stopPropagation()}
+            >${body}</div>
+            ${needsSheet}
+        <//>
     `;
 }

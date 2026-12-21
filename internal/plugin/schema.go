@@ -46,6 +46,7 @@ const (
 	KindChip     = "chip"
 	KindEvents   = "events"
 	KindOptions  = "options"
+	KindNeeds    = "needs"
 )
 
 //go:embed schema/*.json
@@ -63,6 +64,7 @@ var schemaFiles = []string{
 	"chip.schema.json",
 	"events.schema.json",
 	"options.schema.json",
+	"needs.schema.json",
 }
 
 // SchemaNames returns the embedded JSON Schema filenames in load order.
@@ -90,6 +92,7 @@ type compiledSchemas struct {
 	views    map[string]*jsonschema.Schema
 	events   *jsonschema.Schema
 	options  *jsonschema.Schema
+	needs    *jsonschema.Schema
 }
 
 var (
@@ -151,11 +154,17 @@ func loadSchemas() (*compiledSchemas, error) {
 			schemasErr = err
 			return
 		}
+		needs, err := compile("needs.schema.json")
+		if err != nil {
+			schemasErr = err
+			return
+		}
 		schemasSet = &compiledSchemas{
 			manifest: manifest,
 			views:    views,
 			events:   events,
 			options:  options,
+			needs:    needs,
 		}
 	})
 	return schemasSet, schemasErr
@@ -296,6 +305,79 @@ func ValidateOptions(raw []byte) error {
 		return &ValidationError{Target: "options response", Fields: dups}
 	}
 	return nil
+}
+
+// ValidateNeeds checks an action structuredContent payload requesting extra
+// fields against needs.schema.json, ensures every required entry names a
+// declared property, and compiles inputSchema as Draft 2020-12 JSON Schema.
+func ValidateNeeds(raw []byte) error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return &ValidationError{
+			Target: "needs response",
+			Fields: []FieldError{{Path: "$", Message: "action returned no structuredContent"}},
+		}
+	}
+	set, err := loadSchemas()
+	if err != nil {
+		return err
+	}
+	if err := validateAgainst("needs response", set.needs, raw); err != nil {
+		return err
+	}
+	var payload struct {
+		Needs struct {
+			InputSchema map[string]any `json:"inputSchema"`
+		} `json:"needs"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return &ValidationError{
+			Target: "needs response",
+			Fields: []FieldError{{Path: "$", Message: "invalid JSON: " + err.Error()}},
+		}
+	}
+	props, _ := payload.Needs.InputSchema["properties"].(map[string]any)
+	var errs []FieldError
+	if reqRaw, ok := payload.Needs.InputSchema["required"].([]any); ok {
+		for i, item := range reqRaw {
+			key, ok := item.(string)
+			if !ok {
+				continue
+			}
+			if _, exists := props[key]; !exists {
+				errs = append(errs, FieldError{
+					Path:    fmt.Sprintf("needs.inputSchema.required[%d]", i),
+					Message: fmt.Sprintf("required field %q is not defined in properties", key),
+				})
+			}
+		}
+	}
+	if _, err := compileObjectSchema(payload.Needs.InputSchema, "https://aacpanel.dev/plugin/needs-input.schema.json"); err != nil {
+		errs = append(errs, FieldError{
+			Path:    "needs.inputSchema",
+			Message: fmt.Sprintf("invalid JSON Schema: %v", err),
+		})
+	}
+	if len(errs) > 0 {
+		return &ValidationError{Target: "needs response", Fields: errs}
+	}
+	return nil
+}
+
+// ValidateActionResult validates action structuredContent when it contains a
+// "needs" key, leaving other action structured payloads untouched.
+func ValidateActionResult(raw []byte) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return nil
+	}
+	if _, hasNeeds := obj["needs"]; !hasNeeds {
+		return nil
+	}
+	return ValidateNeeds(trimmed)
 }
 
 func validateAgainst(target string, sch *jsonschema.Schema, raw []byte) error {

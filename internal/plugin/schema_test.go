@@ -10,11 +10,11 @@ func TestAllEmbeddedSchemasCompile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadSchemas: %v", err)
 	}
-	if set.manifest == nil || set.events == nil || set.options == nil || len(set.views) != 7 {
+	if set.manifest == nil || set.events == nil || set.options == nil || set.needs == nil || len(set.views) != 7 {
 		t.Fatalf("incomplete compiled schema set: views=%d", len(set.views))
 	}
-	if len(SchemaNames()) != 11 {
-		t.Fatalf("SchemaNames() = %d, want 11", len(SchemaNames()))
+	if len(SchemaNames()) != 12 {
+		t.Fatalf("SchemaNames() = %d, want 12", len(SchemaNames()))
 	}
 	for _, name := range SchemaNames() {
 		raw, err := SchemaBytes(name)
@@ -408,6 +408,91 @@ func TestValidateOptions(t *testing.T) {
 				t.Fatalf("error %q does not mention %q", err.Error(), tc.wantField)
 			}
 		})
+	}
+}
+
+func TestValidateNeedsAndActionResult(t *testing.T) {
+	validNeeds := `{
+		"needs": {
+			"title": "Resolve issue",
+			"description": "Fill fields required by Jira transition",
+			"inputSchema": {
+				"type": "object",
+				"required": ["resolution", "comment"],
+				"properties": {
+					"resolution": {
+						"type": "string",
+						"title": "Resolution",
+						"oneOf": [
+							{"const": "10000", "title": "Done"},
+							{"const": "10001", "title": "Won't Do"}
+						]
+					},
+					"comment": {"type": "string", "title": "Comment", "format": "multiline"},
+					"estimate": {"type": "number", "title": "Estimate"},
+					"note": {"type": "string", "title": "Note"}
+				}
+			}
+		}
+	}`
+	cases := []struct {
+		name      string
+		raw       string
+		wantField string
+	}{
+		{name: "valid needs", raw: validNeeds},
+		{name: "empty raw", raw: ``, wantField: "no structuredContent"},
+		{
+			name:      "missing title",
+			raw:       `{"needs":{"inputSchema":{"type":"object","properties":{"comment":{"type":"string"}}}}}`,
+			wantField: "needs.title",
+		},
+		{
+			name:      "empty properties",
+			raw:       `{"needs":{"title":"Resolve","inputSchema":{"type":"object","properties":{}}}}`,
+			wantField: "needs.inputSchema.properties",
+		},
+		{
+			name:      "required missing from properties",
+			raw:       `{"needs":{"title":"Resolve","inputSchema":{"type":"object","required":["resolution"],"properties":{"comment":{"type":"string"}}}}}`,
+			wantField: "needs.inputSchema.required[0]",
+		},
+		{
+			name:      "unknown root property",
+			raw:       `{"extra":1,"needs":{"title":"Resolve","inputSchema":{"type":"object","properties":{"comment":{"type":"string"}}}}}`,
+			wantField: "extra",
+		},
+		{
+			name:      "null needs",
+			raw:       `{"needs":null}`,
+			wantField: "needs",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateNeeds([]byte(tc.raw))
+			if tc.wantField == "" {
+				if err != nil {
+					t.Fatalf("expected valid needs payload, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error mentioning %q, got nil", tc.wantField)
+			}
+			if !strings.Contains(err.Error(), tc.wantField) {
+				t.Fatalf("error %q does not mention %q", err.Error(), tc.wantField)
+			}
+		})
+	}
+
+	for _, okRaw := range []string{"", "null", `{"filter":"f1"}`, validNeeds} {
+		if err := ValidateActionResult([]byte(okRaw)); err != nil {
+			t.Errorf("ValidateActionResult(%s) unexpectedly failed: %v", okRaw, err)
+		}
+	}
+	if err := ValidateActionResult([]byte(`{"needs":{}}`)); err == nil || !strings.Contains(err.Error(), "needs.") {
+		t.Fatalf("ValidateActionResult malformed needs = %v, want field error", err)
 	}
 }
 

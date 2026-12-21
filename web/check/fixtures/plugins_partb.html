@@ -447,6 +447,16 @@ window.fetch = counted(async (url, init = {}) => {
                 }
                 return json({ ...resp, data: nextData });
             }
+            if (resp && instId === "inst-jira-4" && viewId === "task_detail") {
+                const nextActions = Array.isArray(resp.data && resp.data.actions) ? resp.data.actions.slice() : [];
+                nextActions.push({
+                    tool: "move_card",
+                    title: "Block Issue",
+                    group: "lifecycle",
+                    args: { cardId: "ACME-1234", columnId: "blocked" },
+                });
+                return json({ ...resp, data: { ...resp.data, actions: nextActions } });
+            }
             return resp ? json(resp) : json({ error: "view not found", code: "not_found" }, 404);
         }
     }
@@ -473,6 +483,39 @@ window.fetch = counted(async (url, init = {}) => {
         } else if (tool === "delete_filter") {
             jiraCustomFilters = jiraCustomFilters.filter((f) => f.id !== args.id);
             if (jiraActiveFilter === args.id) jiraActiveFilter = "all";
+        } else if (tool === "move_card" && args.columnId === "blocked") {
+            const fields = args.fields && typeof args.fields === "object" ? args.fields : null;
+            if (!fields || !fields.resolution || typeof fields.delayDays !== "number") {
+                return json({
+                    ok: true,
+                    result: {
+                        content: [{ type: "text", text: "Block Issue requires additional fields" }],
+                        structuredContent: {
+                            needs: {
+                                title: "Block Issue",
+                                description: "Complete required transition fields",
+                                inputSchema: {
+                                    type: "object",
+                                    required: ["resolution", "delayDays"],
+                                    properties: {
+                                        resolution: {
+                                            type: "string",
+                                            title: "Resolution",
+                                            oneOf: [
+                                                { const: "waiting_vendor", title: "Waiting on vendor" },
+                                                { const: "blocked_dep", title: "Blocked dependency" },
+                                            ],
+                                        },
+                                        delayDays: { type: "number", title: "Delay days" },
+                                        comment: { type: "string", title: "Comment", format: "multiline" },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    status: { state: "ok", code: "", message: "", missingSecrets: [], checkedAt: new Date().toISOString() },
+                });
+            }
         }
         return json({
             ok: true,
@@ -710,11 +753,105 @@ window.done = (async () => {
     await until(() => actionPosts.length === beforeBlocked + 1, "gated move_card post");
     await until(() => !document.querySelector('[data-board-move-sheet="true"]'), "move sheet close");
 
-    // Tap card to open task detail page, then return back to board.
+    // Board dynamic needs move (todo -> blocked): initial POST returns needs -> Sheet -> cancel leaves state untouched -> retry sends args.fields.
+    const boardViewReqCount = () => pluginRequests.filter((r) => r.path === "/api/plugins/instances/inst-jira-4/views/board").length;
+    const blockedTarget = wide
+        ? document.querySelector('[data-board-drop-col="blocked"]')
+        : document.querySelector('[data-board-col-tab="blocked"]');
+    const triggerBoardBlockedMove = async () => {
+        if (wide) {
+            const cols = document.querySelector(".plg2-board-cols");
+            cols.scrollLeft = 0;
+            await quiet();
+            const handle1248 = await until(() => document.querySelector('[data-board-drag-handle="ACME-1248"]'), "ACME-1248 handle for blocked");
+            const sr = handle1248.getBoundingClientRect();
+            const startX = sr.left + sr.width / 2;
+            const startY = sr.top + sr.height / 2;
+            handle1248.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: startX, clientY: startY, pointerId: 1 }));
+            cols.scrollLeft = cols.scrollWidth;
+            await quiet();
+            const tr = blockedTarget.getBoundingClientRect();
+            const endX = tr.left + tr.width / 2;
+            const endY = tr.top + tr.height / 2;
+            window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: endX, clientY: endY, pointerId: 1 }));
+            window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: endX, clientY: endY, pointerId: 1 }));
+        } else {
+            const pager = document.querySelector("[data-board-pager]");
+            (await until(() => document.querySelector('[data-board-col-tab="todo"]'), "todo tab for blocked")).click();
+            await until(() => boardEl.getAttribute("data-active-col") === "todo" && Math.abs(pager.scrollLeft) < 2, "todo pane settled");
+            const card1248Drag = await until(() => document.querySelector('[data-board-card="ACME-1248"]'), "ACME-1248 card for blocked");
+            await syntheticLongPressDrag(card1248Drag, blockedTarget);
+        }
+    };
+    const beforeBoardNeedsCount = actionPosts.length;
+    await triggerBoardBlockedMove();
+    await until(() => actionPosts.length === beforeBoardNeedsCount + 1, "board needs initial move_card post");
+    const boardNeedsSheetCancel = await until(() => document.querySelector('[data-board-move-sheet="true"][data-action-needs-sheet="true"]'), "board needs sheet");
+    const boardRefreshesBeforeCancel = boardViewReqCount();
+    const boardPostsBeforeCancel = actionPosts.length;
+    boardNeedsSheetCancel.querySelector('button.ghost').click();
+    await until(() => !document.querySelector('[data-board-move-sheet="true"]'), "board needs sheet cancel close");
+    await quiet();
+    const boardCancelExtraPosts = actionPosts.length - boardPostsBeforeCancel;
+    const boardCancelExtraRefreshes = boardViewReqCount() - boardRefreshesBeforeCancel;
+
+    await triggerBoardBlockedMove();
+    const boardNeedsSheet = await until(() => document.querySelector('[data-board-move-sheet="true"][data-action-needs-sheet="true"]'), "board needs sheet reopen");
+    const beforeBoardNeedsBlocked = actionPosts.length;
+    boardNeedsSheet.querySelector('button[type="submit"]').click();
+    await quiet();
+    const boardNeedsEmptyBlocked = actionPosts.length - beforeBoardNeedsBlocked;
+    setInput(boardNeedsSheet.querySelector('select[name="resolution"]'), "blocked_dep");
+    setInput(boardNeedsSheet.querySelector('input[name="delayDays"]'), "2");
+    setInput(boardNeedsSheet.querySelector('textarea[name="comment"]'), "Need vendor API");
+    await quiet();
+    boardNeedsSheet.querySelector('button[type="submit"]').click();
+    await until(() => actionPosts.length === beforeBoardNeedsBlocked + 1, "board needs retry move_card post");
+    await until(() => !document.querySelector('[data-board-move-sheet="true"]'), "board needs sheet close");
+
+    // Tap card to open task detail page, exercise card action needs flow, then return back to board.
+    if (!wide) {
+        const pager = document.querySelector("[data-board-pager]");
+        (await until(() => document.querySelector('[data-board-col-tab="in_progress"]'), "in_progress tab for detail")).click();
+        await until(() => boardEl.getAttribute("data-active-col") === "in_progress" && Math.abs(pager.scrollLeft - pager.clientWidth) < 2, "in_progress pane for detail");
+    }
     const card1234 = await until(() => document.querySelector('[data-board-card="ACME-1234"]'), "ACME-1234 card");
     card1234.click();
     await until(() => document.querySelector('[data-detail="true"]') && document.querySelector(".plg2-pr-h1"), "task detail");
     const taskTitle = text(document.querySelector(".plg2-pr-h1"));
+
+    const cardViewReqCount = () => pluginRequests.filter((r) => r.path === "/api/plugins/instances/inst-jira-4/views/task_detail").length;
+    const triggerCardBlock = async () => {
+        const btn = await until(() => document.querySelector('[data-card-action="move_card"][data-action-title="Block Issue"]'), "Block Issue button");
+        btn.click();
+        const box = await until(() => document.querySelector('.plg2-inline-confirm[data-tool="move_card"]'), "Block Issue confirm box");
+        const beforePost = actionPosts.length;
+        box.querySelector('button.primary').click();
+        await until(() => actionPosts.length === beforePost + 1, "card needs initial move_card post");
+        return until(() => document.querySelector('[data-action-needs-sheet="true"][data-tool="move_card"]'), "card needs sheet");
+    };
+    const cardNeedsSheetCancel = await triggerCardBlock();
+    const cardRefreshesBeforeCancel = cardViewReqCount();
+    const cardPostsBeforeCancel = actionPosts.length;
+    cardNeedsSheetCancel.querySelector('button.ghost').click();
+    await until(() => !document.querySelector('[data-action-needs-sheet="true"]'), "card needs sheet cancel close");
+    await quiet();
+    const cardCancelExtraPosts = actionPosts.length - cardPostsBeforeCancel;
+    const cardCancelExtraRefreshes = cardViewReqCount() - cardRefreshesBeforeCancel;
+
+    const cardNeedsSheet = await triggerCardBlock();
+    const beforeCardNeedsBlocked = actionPosts.length;
+    cardNeedsSheet.querySelector('button[type="submit"]').click();
+    await quiet();
+    const cardNeedsEmptyBlocked = actionPosts.length - beforeCardNeedsBlocked;
+    setInput(cardNeedsSheet.querySelector('select[name="resolution"]'), "waiting_vendor");
+    setInput(cardNeedsSheet.querySelector('input[name="delayDays"]'), "5");
+    setInput(cardNeedsSheet.querySelector('textarea[name="comment"]'), "Waiting");
+    await quiet();
+    cardNeedsSheet.querySelector('button[type="submit"]').click();
+    await until(() => actionPosts.length === beforeCardNeedsBlocked + 1, "card needs retry move_card post");
+    await until(() => !document.querySelector('[data-action-needs-sheet="true"]'), "card needs sheet close");
+
     (await until(() => document.querySelector('[data-plugin-back="true"]'), '[data-plugin-back="true"]')).click();
     await until(() => document.querySelector('[data-plugin-view-kind="board"]'), "return to board");
 
@@ -1208,6 +1345,14 @@ window.done = (async () => {
         },
         directMoveSheetOpen,
         moveBlockedCount: afterBlocked - beforeBlocked,
+        needsFlow: {
+            boardCancelExtraPosts,
+            boardCancelExtraRefreshes,
+            boardNeedsEmptyBlocked,
+            cardCancelExtraPosts,
+            cardCancelExtraRefreshes,
+            cardNeedsEmptyBlocked,
+        },
         taskTitle,
         tileCount,
         listRows,
