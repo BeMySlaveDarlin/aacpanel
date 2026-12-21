@@ -3194,8 +3194,8 @@ subsequent periodic ticks on the same boot, and returns a summary (`allReady`,
 `ready`, `unfinished`, `detail`).
 
 One push reports the revived count and the conversations left behind after
-recovery finishes. Its `reboot` kind follows `push_prefs` and can be disabled
-on the Notifications screen. A manual archive resume also consults the saved
+recovery finishes. Its `reboot` kind follows each device's push preferences
+(`push_prefs_device`) and can be disabled on the Notifications screen. A manual archive resume also consults the saved
 census: a child keeps its parent when that conversation is live, using the
 same parent parameter and host records as an ordinary child launch. A missing
 parent is named in the action's result and the child starts on its own.
@@ -4726,25 +4726,41 @@ own topic rather than the phone. A call of a session travels apart, the moment
 the collector takes it (the call socket above). The rule that a whole stack is
 down pushes nothing: the stack pushes the same fall itself, sooner.
 
-**What is heard is the person's choice, kept once for every device**
-(`push_prefs`). A kind of news can be turned off; so can the long turns and the
-closings of the sessions of a contour or under a directory, the falls of a
-stack, the recoveries of containers apart from their falls, a rule, and the
-limits of a contour, its accounts' with them. Each list names what is off, so a kind the panel learns
-later is heard. A contour is named by its configuration directory, as it
-stands, and a contour with none by `contour:<id>`, its id on the map: no rename
-changes it, and no path of the host can be it, since the key of a contour is
-also a prefix of the places the choice quiets. The choice offers every contour
-with its key (`key`), and the screen of the choice names a contour by it alone. A call and a blind panel are never held back: one was asked for
-by name, the other is a failure that would pass in silence. The choice is read
-before every push, and a choice that cannot be read holds nothing back.
+**What is heard is chosen per device** (`push_prefs_device`, keyed by
+`device_id` with `ON DELETE CASCADE` on `devices`). A kind of news can be turned
+off; so can the long turns and the closings of the sessions of a contour or
+under a directory, the falls of a stack, the recoveries of containers apart from
+their falls, a rule, the limits of a contour (its accounts' with them), and
+individual plugin events (`plugins.<instance>.<event>`). The panel-wide row in
+`push_prefs` stays as the starting choice for a device that has no row of its
+own yet; a device's first write creates its row without touching other devices
+or the default. `push_prefs` also keeps the panel-wide `checkQuestions` flag so
+the turn classifier hook, which runs without a device session, shares the live
+setting across every device. For plugin events, `plugin_instances.push_prefs`
+and the manifest defaults stay as the starting choice for a device without an
+override, and an event is recorded as pushed when at least one subscribed device
+wants it.
+
+Each list names what is off, so a kind the panel learns later is heard. A
+contour is named by its configuration directory, as it stands, and a contour
+with none by `contour:<id>`, its id on the map: no rename changes it, and no
+path of the host can be it, since the key of a contour is also a prefix of the
+places the choice quiets. The choice offers every contour with its key (`key`),
+and the screen of the choice names a contour by it alone. A call and a blind
+panel are never held back: one was asked for by name, the other is a failure
+that would pass in silence. Callers hand every message to `notify.Sender`
+without pre-filtering by a shared choice; delivery loads the choices for all
+subscribed devices in one query (one round trip per push regardless of device
+count), evaluates `Prefs.Allows` per subscription, and holds nothing back when
+those choices cannot be read.
 
 **A push that names its source carries a button that quiets it.** The
 notification shade holds no page, so the press is its own confirmation: the
 worker asks the panel it belongs to, with that panel's session, to turn the
-source off — the one request that changes anything without passing the gate of
-actions, and it changes only the choice — and says in a quiet push of its own
-whether the panel took it.
+source off for the requesting device alone — the one request that changes
+anything without passing the gate of actions, and it changes only that device's
+choice — and says in a quiet push of its own whether the panel took it. A token
+session carries no device and is refused.
 
 **A push about a session does not go to the device where that session is on the
 screen.** The open conversation marks that it is being watched, and the mark goes

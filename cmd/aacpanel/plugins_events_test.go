@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -107,12 +106,8 @@ done
 	_ = json.Unmarshal(rec.Body.Bytes(), &instResp)
 	instID := instResp.Instance.ID
 
-	ps := &pushStore{taken: make(chan time.Time, 8)}
-	srv.push = notify.New(ps, "")
-	pctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() { defer close(done); srv.push.Run(pctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	st := newDevicePushStand(t, srv)
+	phone := st.addDevice(t, "plugin-events-phone", true)
 
 	row, err := srv.db.PluginInstanceByID(t.Context(), instID)
 	if err != nil {
@@ -131,7 +126,7 @@ done
 	if pushed != 1 {
 		t.Fatalf("first poll pushed = %d, want 1", pushed)
 	}
-	taken(t, ps, time.Second, "plugin ci_failed push")
+	st.expectPush(t, phone, time.Second, "plugin ci_failed push")
 
 	// Verify deep-link URL, relations and watch keys in built message.
 	msg := srv.buildPluginEventMessage(t.Context(), row, m, quietKey(acme), pluginEventItem{
@@ -220,6 +215,7 @@ done
 	if err != nil || pushed != 0 {
 		t.Fatalf("globally muted event poll = (%d, %v), want (0, nil)", pushed, err)
 	}
+	st.expectNoPush(t, phone, 80*time.Millisecond, "plugin kind muted in default prefs")
 
 	// 5. pollDuePluginEvents enforces the 1-minute frequency ceiling.
 	callsBefore, _ := os.ReadFile(callsFile)

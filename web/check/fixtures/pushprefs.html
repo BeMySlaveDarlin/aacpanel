@@ -68,6 +68,7 @@ let prefs = {
     sessions: [acme, "/srv/proj/acme/infra"],
     stacks: ["acme-dev", "acme-top", "shop"],
     limits: [],
+    plugins: { gh_acme: { ci_failed: false } },
 };
 
 // What the service does with a choice: sorted lists without repeats.
@@ -107,7 +108,7 @@ window.fetch = counted(async (input, init) => {
     if (u === "/api/push/subscription" && method === "GET") return json({ endpoint });
     if (u === "/api/devices") return json({ devices: [{ id: 4, name: "phone" }, { id: 5, name: "laptop" }], current: 4 });
     if (u === "/api/degradations") return json({ degradations: [] });
-    if (u === "/api/push/prefs" && method === "GET") return json({ prefs, sources });
+    if (u === "/api/push/prefs" && method === "GET") return json({ prefs, sources, device: { id: 4, name: "phone" } });
     if (u === "/api/push/prefs" && method === "PUT") {
         const body = JSON.parse(init.body);
         puts.push(body);
@@ -176,6 +177,7 @@ window.done = (async () => {
     await until(() => row("A question"));
     await until(() => row("A claim is overdue") && text(root.querySelector(".nfdevice .nfsub")).startsWith("phone ·"));
     out.head = text(root.querySelector(".phead h2"));
+    out.where = text(root.querySelector(".phead .where"));
     out.heads = all(".grouphead").map(text);
     const device = root.querySelector(".nfdevice");
     out.device = {

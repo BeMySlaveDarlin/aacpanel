@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -38,15 +37,11 @@ func TestARestartWithoutATokenCallsThePersonPG(t *testing.T) {
 			client, fake := startFakeExec(t, action.Response{OK: false, Code: c.code,
 				Error: "the session did not start: account night of contour work runs on a token and the host keeps none for it"})
 			srv.exec = client
-			if _, err := srv.savePushPrefs(t.Context(), notify.Prefs{Off: c.off}); err != nil {
+			st := newDevicePushStand(t, srv)
+			phone := st.addDevice(t, "restart-token-phone", true)
+			if _, err := srv.saveDevicePushPrefs(t.Context(), phone, notify.Prefs{Off: c.off}); err != nil {
 				t.Fatal(err)
 			}
-			queue := &pushStore{taken: make(chan time.Time, 16)}
-			srv.push = notify.New(queue, "")
-			ctx, cancel := context.WithCancel(t.Context())
-			done := make(chan struct{})
-			go func() { defer close(done); srv.push.Run(ctx) }()
-			t.Cleanup(func() { cancel(); <-done })
 
 			now := time.Now().Truncate(time.Second)
 			reminded := now.Add(-5 * time.Minute)
@@ -64,9 +59,9 @@ func TestARestartWithoutATokenCallsThePersonPG(t *testing.T) {
 				t.Fatalf("the cycle asked %+v", req)
 			}
 			if c.push {
-				taken(t, queue, time.Second, "the push of a session standing without its token")
+				st.expectPush(t, phone, time.Second, "the push of a session standing without its token")
 			} else {
-				nothingTaken(t, queue, 60*time.Millisecond, "in the case "+c.name)
+				st.expectNoPush(t, phone, 60*time.Millisecond, "in the case "+c.name)
 			}
 		})
 	}

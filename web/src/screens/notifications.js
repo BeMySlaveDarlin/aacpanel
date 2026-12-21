@@ -1,7 +1,7 @@
 // The notifications screen: whether this device gets pushes, and which news
-// reaches the phone at all. The choice is kept once for every device and is
-// laid out by kind of news — what happened — with the places a kind comes
-// from as chips under it. Each press is saved at once.
+// reaches it. The choice belongs to this device alone and is laid out by kind
+// of news — what happened — with the places a kind comes from as chips under
+// it. Each press is saved at once.
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../html.js";
@@ -20,14 +20,16 @@ const STACK_RULE = "stack.down";
 export function Notifications({ onBack }) {
     useBackClose(true, onBack);
     const { state, change } = usePrefs();
+    const device = state.kind === "ready" ? state.device : null;
+    const deviceName = (device && device.name) || "";
 
     return html`
         <${BackHead} onBack=${onBack} label="to the alerts">
             <h2>Notifications</h2>
-            <span class="where">what reaches the phone</span>
+            <span class="where">${deviceName ? `what reaches ${deviceName}` : "what reaches this device"}</span>
         <//>
 
-        <${Device} />
+        <${Device} device=${device} prefsReady=${state.kind === "ready"} />
 
         ${state.kind === "loading" && html`<p class="hint">Loading…</p>`}
         ${state.kind === "failed" && html`
@@ -55,10 +57,10 @@ function usePrefs() {
     useEffect(() => {
         let alive = true;
         load()
-            .then(({ prefs, sources }) => {
+            .then(({ prefs, sources, device }) => {
                 if (!alive) return;
                 now.current = kept.current = whole(prefs);
-                setState({ kind: "ready", prefs: now.current, sources });
+                setState({ kind: "ready", prefs: now.current, sources, device: device || null });
             })
             .catch((err) => alive && setState({ kind: "failed", error: String(err.message || err) }));
         return () => {
@@ -93,7 +95,7 @@ function usePrefs() {
 
 function whole(prefs) {
     const p = prefs || {};
-    return {
+    const out = {
         off: p.off || [],
         checkQuestions: p.checkQuestions !== false,
         rules: p.rules || [],
@@ -101,6 +103,8 @@ function whole(prefs) {
         stacks: p.stacks || [],
         limits: p.limits || [],
     };
+    if (p.plugins && typeof p.plugins === "object") out.plugins = p.plugins;
+    return out;
 }
 
 function flip(list, key) {
@@ -112,13 +116,16 @@ function tail(path) {
     return String(path).replace(/\/+$/, "").split("/").pop() || path;
 }
 
-// Device is this browser's own subscription: the one thing here that is not
-// the same on every device.
-function Device() {
+// Device is this browser's own subscription and says that the choice below
+// applies to this device alone.
+function Device({ device, prefsReady }) {
     const push = usePush();
     const run = useAction();
-    const name = useDeviceName();
-    const shared = "the choice below is the same on every device";
+    const fetchedName = useDeviceName();
+    const name = (device && device.name) || fetchedName;
+    const scope = prefsReady && !device && !name
+        ? "the default choice for new devices"
+        : "the choice below is for this device only";
 
     const disable = async () => {
         const result = await run("push.disable", "this device", {});
@@ -131,7 +138,7 @@ function Device() {
                 <div class="nfrow">
                     <span class="nfbody">
                         <span class="nftitle"><span class="dot off"></span>This browser cannot get pushes</span>
-                        <span class="nfsub">the panel has to be watched by hand here · ${shared}</span>
+                        <span class="nfsub">the panel has to be watched by hand here · ${scope}</span>
                     </span>
                 </div>
             </section>
@@ -142,7 +149,7 @@ function Device() {
     const denied = push.state === "denied";
     const sub = denied
         ? "the permission was denied in the browser: it comes back only in the site settings, the app cannot ask again"
-        : name ? `${name} · ${shared}` : shared;
+        : name ? `${name} · ${scope}` : scope;
 
     return html`
         <section class="card nfcard nfdevice">

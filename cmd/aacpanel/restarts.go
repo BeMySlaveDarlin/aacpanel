@@ -745,9 +745,7 @@ func (s *Server) restartDelivery(ctx context.Context, req action.Request, params
 	// the session stands, and the person is called to put the token rather
 	// than have it start on the sign-in of the account's home.
 	if resp.Code == action.NoToken && s.push != nil {
-		if m := notify.TokenMessage(req.Target, resp.Error); s.pushPrefs(ctx).Allows(m) {
-			s.push.Send(m)
-		}
+		s.push.Send(notify.TokenMessage(req.Target, resp.Error))
 	}
 	return resp, err
 }

@@ -97,17 +97,13 @@ func (w *watcher) once(ctx context.Context) {
 	w.mu.Unlock()
 }
 
-// say sends what a report is worth saying, as the person chose.
+// say hands every message from the report to the sender, which checks each
+// device's own choice before delivery.
 func (w *watcher) say(ctx context.Context, r notify.Report) {
 	w.saying.Lock()
 	defer w.saying.Unlock()
 
-	prefs := w.srv.pushPrefs(ctx)
 	for _, m := range w.tracker.Step(ctx, r) {
-		if !prefs.Allows(m) {
-			log.Printf("notify: quiet by choice: %s — %s", m.Title, m.Body)
-			continue
-		}
 		log.Printf("notify: %s — %s", m.Title, m.Body)
 		w.srv.push.Send(m)
 	}

@@ -150,9 +150,7 @@ func (s *Server) homeGuarded(ctx context.Context, a action.AccountRef, home acti
 		return
 	}
 	m := notify.GuardMessage(a.Contour, a.Name, home.Kept, home.Returned, home.Detached)
-	if s.pushPrefs(ctx).Allows(m) {
-		s.push.Send(m)
-	}
+	s.push.Send(m)
 }
 
 func orNone(names []string) string {

@@ -182,30 +182,59 @@ func (s *Server) pollPluginEventsInstance(ctx context.Context, row store.PluginI
 		_ = json.Unmarshal(row.PushPrefs, &savedPush)
 	}
 	pushMap := effectivePushPrefs(m, savedPush)
-	prefs := s.pushPrefs(ctx)
 	contourKey := s.contourQuietKey(ctx, row.ProfileID)
+
+	subPrefsRaw, subErr := s.db.SubscribedPushPrefs(ctx)
+	var subPrefs []notify.Prefs
+	if subErr != nil {
+		log.Printf("plugin poll %s: reading subscribed device push prefs: %v", row.ID, subErr)
+	} else {
+		subPrefs = make([]notify.Prefs, 0, len(subPrefsRaw))
+		for id, raw := range subPrefsRaw {
+			subPrefs = append(subPrefs, parsePushPrefs(raw, fmt.Sprintf(" for device %d", id)))
+		}
+	}
 
 	pushed := 0
 	for _, ev := range payload.Events {
-		wantPush := pushMap[ev.Event]
+		defaultOff := !pushMap[ev.Event]
+		wantPush := false
+		if subErr != nil {
+			wantPush = !defaultOff
+		} else {
+			probe := notify.Message{
+				Kind:             notify.KindPlugin,
+				Plugin:           &notify.PluginPush{Instance: row.ID, Event: ev.Event},
+				PluginDefaultOff: defaultOff,
+			}
+			for _, p := range subPrefs {
+				if p.Allows(probe) {
+					wantPush = true
+					break
+				}
+			}
+		}
 		inserted, err := s.db.RecordPluginEvent(ctx, row.ID, ev.Event, ev.Key, ev.Title, wantPush)
 		if err != nil {
 			log.Printf("plugin event record %s/%s: %v", row.ID, ev.Key, err)
 			continue
 		}
-		if !inserted || !wantPush {
+		if !inserted || !wantPush || s.push == nil {
 			continue
 		}
 		msg := s.buildPluginEventMessage(ctx, row, m, contourKey, ev)
-		if s.push != nil && prefs.Allows(msg) {
-			s.push.Send(msg)
-			pushed++
-		}
+		s.push.Send(msg)
+		pushed++
 	}
 	return pushed, nil
 }
 
 func (s *Server) buildPluginEventMessage(ctx context.Context, row store.PluginInstance, m *plugin.Manifest, contourKey string, ev pluginEventItem) notify.Message {
+	savedPush := map[string]bool{}
+	if len(row.PushPrefs) > 0 {
+		_ = json.Unmarshal(row.PushPrefs, &savedPush)
+	}
+	pushMap := effectivePushPrefs(m, savedPush)
 	relSession, taskProject, taskNumber := s.resolvePluginEventRelations(ctx, row, ev.Relations)
 	title := ev.Title
 	if m.Name != "" && !strings.HasPrefix(title, m.Name) {
@@ -220,14 +249,15 @@ func (s *Server) buildPluginEventMessage(ctx context.Context, row store.PluginIn
 		watch = append(watch, relSession)
 	}
 	return notify.Message{
-		Title:    title,
-		Body:     body,
-		Tag:      fmt.Sprintf("plugin:%s:%s", row.ID, ev.Key),
-		Severity: notify.Warning,
-		Kind:     notify.KindPlugin,
-		Source:   notify.Source{Contour: contourKey, Name: m.Name},
-		Screen:   pluginPushScreen(row.ID, row.ContourName, ev.View, ev.ViewArgs),
-		Watch:    watch,
+		Title:            title,
+		Body:             body,
+		Tag:              fmt.Sprintf("plugin:%s:%s", row.ID, ev.Key),
+		Severity:         notify.Warning,
+		Kind:             notify.KindPlugin,
+		Source:           notify.Source{Contour: contourKey, Name: m.Name},
+		Screen:           pluginPushScreen(row.ID, row.ContourName, ev.View, ev.ViewArgs),
+		Watch:            watch,
+		PluginDefaultOff: !pushMap[ev.Event],
 		Plugin: &notify.PluginPush{
 			Instance:    row.ID,
 			Plugin:      row.PluginID,

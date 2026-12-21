@@ -81,11 +81,14 @@ type Message struct {
 	// Plugin carries structured metadata for plugin event pushes.
 	Plugin *PluginPush
 
-	// Kind, Source and Back are what the person's choice is read against:
+	// Kind, Source and Back are what each device's choice is read against:
 	// what the push says, where from, and whether it says a fall is over.
 	Kind   string
 	Source Source
 	Back   bool
+	// PluginDefaultOff marks a plugin event whose manifest and instance baseline
+	// is off, so a device receives it only when its own choice enables it.
+	PluginDefaultOff bool
 }
 
 func (m Message) valid() error {
@@ -166,6 +169,11 @@ type Store interface {
 	SavePushKeys(ctx context.Context, private, public []byte) error
 }
 
+// DevicePrefs loads the push choices for a batch of devices in one lookup.
+type DevicePrefs interface {
+	PrefsForDevices(ctx context.Context, devices []int64) (map[int64]Prefs, error)
+}
+
 // Sender sends notifications.
 type Sender struct {
 	store   Store
@@ -173,12 +181,23 @@ type Sender struct {
 	client  *http.Client
 	queue   chan Message
 	views   Views
+	prefs   DevicePrefs
 	journal Journal
 
 	ready chan struct{}
 	once  sync.Once
 	keys  *Keys
 	wait  func(context.Context, time.Duration) bool
+}
+
+// UsePrefs plugs in per-device push choices checked before each delivery.
+func (s *Sender) UsePrefs(p DevicePrefs) { s.prefs = p }
+
+// UseHTTPClient sets the HTTP client used to post pushes.
+func (s *Sender) UseHTTPClient(c *http.Client) {
+	if c != nil {
+		s.client = c
+	}
 }
 
 func (s *Sender) sleep(ctx context.Context, d time.Duration) bool {
@@ -317,6 +336,27 @@ func (s *Sender) Send(m Message) {
 	}
 }
 
+func (s *Sender) devicePrefs(ctx context.Context, subs []Subscription) map[int64]Prefs {
+	if s.prefs == nil {
+		return nil
+	}
+	ids := make([]int64, len(subs))
+	for i, sub := range subs {
+		ids[i] = sub.Device
+	}
+	askCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	got, err := s.prefs.PrefsForDevices(askCtx, ids)
+	if err != nil {
+		log.Printf("notify: the choice of pushes is not readable, every push goes: %v", err)
+		return nil
+	}
+	if got == nil {
+		return map[int64]Prefs{}
+	}
+	return got
+}
+
 func (s *Sender) deliver(ctx context.Context, m Message) {
 	listCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	subs, err := s.store.Subscriptions(listCtx)
@@ -329,15 +369,21 @@ func (s *Sender) deliver(ctx context.Context, m Message) {
 		return
 	}
 
+	prefsByDevice := s.devicePrefs(ctx, subs)
 	seen := s.watching(ctx, m)
-	waiting := false
+	targets := make([]Subscription, 0, len(subs))
 	for _, sub := range subs {
-		if !seen[sub.Device] {
-			waiting = true
-			break
+		if prefsByDevice != nil && !prefsByDevice[sub.Device].Allows(m) {
+			log.Printf("notify: device %d quiet by choice — not sending %q", sub.Device, m.Title)
+			continue
 		}
+		if seen[sub.Device] {
+			log.Printf("notify: device %d is looking at session %s — not sending %q", sub.Device, m.Session, m.Title)
+			continue
+		}
+		targets = append(targets, sub)
 	}
-	if !waiting {
+	if len(targets) == 0 {
 		return
 	}
 	payload, err := payloadOf(m)
@@ -346,11 +392,7 @@ func (s *Sender) deliver(ctx context.Context, m Message) {
 		return
 	}
 
-	for _, sub := range subs {
-		if seen[sub.Device] {
-			log.Printf("notify: device %d is looking at session %s — not sending %q", sub.Device, m.Session, m.Title)
-			continue
-		}
+	for _, sub := range targets {
 		s.deliverTo(ctx, sub, m, payload)
 	}
 }

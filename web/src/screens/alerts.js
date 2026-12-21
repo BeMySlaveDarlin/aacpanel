@@ -1,5 +1,5 @@
 // The alerts screen: what broke, what degraded, and the way to what of it
-// reaches the phone.
+// reaches this device.
 import { useState } from "preact/hooks";
 
 import { html } from "../html.js";
@@ -21,7 +21,7 @@ export function Alerts({ alerts, onAction, onBack }) {
     return html`
         <${BackHead} onBack=${onBack} label="to the settings">
             <h2>Alerts</h2>
-            <span class="where">what broke and what of it reaches the phone</span>
+            <span class="where">what broke and what of it reaches this device</span>
         <//>
 
         <${Door} onOpen=${() => setTuning(true)} />
@@ -174,7 +174,7 @@ function Door({ onOpen }) {
         <button class="card nfdoor" type="button" onClick=${onOpen}>
             <span class="nfbody">
                 <span class="nftitle"><span class=${`dot ${tone}`}></span>${said}</span>
-                <span class="nfsub">choose what reaches the phone — the same on every device</span>
+                <span class="nfsub">choose what reaches this device</span>
             </span>
             <span class="chev">${Icon.chevron()}</span>
         </button>

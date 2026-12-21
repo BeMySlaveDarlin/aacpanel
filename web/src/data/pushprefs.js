@@ -1,5 +1,5 @@
-// Client for /api/push/prefs: which pushes the person wants, kept once for
-// every device, and what the choice can name.
+// Client for /api/push/prefs: which pushes this device wants, and what the
+// choice can name.
 //
 // The requests live here and not in the screen because a changing request is
 // allowed past the action gate only from a named place.
@@ -11,11 +11,11 @@ async function body(r, what) {
     return r.json();
 }
 
-// load returns the choice and its sources: the contours with their projects,
-// the stacks, the rules and the probes.
+// load returns the choice for this device, its sources (the contours with
+// their projects, the stacks, the rules and the probes), and the device info.
 export async function load() {
     const got = await body(await fetch(PREFS_URL), "the choice of pushes did not open");
-    return { prefs: got.prefs || {}, sources: got.sources || {} };
+    return { prefs: got.prefs || {}, sources: got.sources || {}, device: got.device || null };
 }
 
 // save stores the choice whole and returns it as the service keeps it: sorted,

@@ -170,7 +170,7 @@ func (s *Server) runRevivalWith(ctx context.Context, r *reviver) {
 		}
 		message := notify.RevivalMessage(snap.BootID, total, raised, failed)
 		log.Printf("reboot recovery: %s", message.Body)
-		if s.pushPrefs(ctx).Allows(message) {
+		if s.push != nil {
 			s.push.Send(message)
 		}
 		return

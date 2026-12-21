@@ -261,3 +261,37 @@ func TestPluginsHaveTheirOwnPushChoice(t *testing.T) {
 		t.Fatalf("quiet button for plugin = %+v, want off/%s", q, KindPlugin)
 	}
 }
+
+func TestPluginsPerInstanceAndEventChoice(t *testing.T) {
+	onMsg := Message{
+		Title: "CI", Body: "failed", Tag: "plugin:gh_acme:1", Kind: KindPlugin,
+		Plugin: &PluginPush{Instance: "gh_acme", Event: "ci_failed"},
+	}
+	offMsg := Message{
+		Title: "PR", Body: "merged", Tag: "plugin:gh_acme:2", Kind: KindPlugin,
+		Plugin:           &PluginPush{Instance: "gh_acme", Event: "pr_merged"},
+		PluginDefaultOff: true,
+	}
+	if !(Prefs{}).Allows(onMsg) || (Prefs{}).Allows(offMsg) {
+		t.Fatal("plugin baseline default was not respected")
+	}
+	raw := Prefs{Plugins: map[string]map[string]bool{
+		" gh_acme ": {" ci_failed ": false, " pr_merged ": true, " ": true},
+		" ":         {"ev": true},
+		"empty":     {},
+	}}
+	cleaned := raw.Clean()
+	raw.Plugins[" gh_acme "][" ci_failed "] = true
+	if cleaned.Allows(onMsg) || !cleaned.Allows(offMsg) {
+		t.Fatalf("cleaned per-device plugin prefs = %+v", cleaned.Plugins)
+	}
+	if len(cleaned.Plugins) != 1 || len(cleaned.Plugins["gh_acme"]) != 2 {
+		t.Fatalf("Clean did not trim/drop empty plugin entries: %+v", cleaned.Plugins)
+	}
+	if (Prefs{Off: []string{KindPlugin}, Plugins: map[string]map[string]bool{"gh_acme": {"pr_merged": true}}}).Allows(offMsg) {
+		t.Fatal("muting KindPlugin must override a per-event enable")
+	}
+	if (Prefs{Plugins: map[string]map[string]bool{" ": {"x": true}}}).Clean().Plugins != nil {
+		t.Fatal("Clean must leave empty Plugins nil so omitempty hides it")
+	}
+}

@@ -334,12 +334,8 @@ func guardsJournaled(t *testing.T, srv *Server) []store.Action {
 func TestTheServiceGuardsTheHomesOfTheAccountsPG(t *testing.T) {
 	sc := newBoundScene(t)
 	srv, fake := sc.srv, sc.fake
-	queue := &pushStore{taken: make(chan time.Time, 16)}
-	srv.push = notify.New(queue, "")
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() { defer close(done); srv.push.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	st := newDevicePushStand(t, srv)
+	phone := st.addDevice(t, "homes-phone", true)
 
 	guard := func(home action.AccountHome) {
 		t.Helper()
@@ -357,7 +353,7 @@ func TestTheServiceGuardsTheHomesOfTheAccountsPG(t *testing.T) {
 	if got := guardsJournaled(t, srv); len(got) != 0 {
 		t.Errorf("a home in line was journaled: %+v", got)
 	}
-	nothingTaken(t, queue, 100*time.Millisecond, "for a home in line")
+	st.expectNoPush(t, phone, 100*time.Millisecond, "for a home in line")
 
 	kept := "/home/u/.aacpanel/contours/work/claude/detached/one"
 	guard(action.AccountHome{Returned: []string{"settings.json"}, Detached: []string{"settings.json"}, Kept: kept})
@@ -366,13 +362,13 @@ func TestTheServiceGuardsTheHomesOfTheAccountsPG(t *testing.T) {
 		!slices.Equal(stringsOf(got[0].Params["returned"]), []string{"settings.json"}) {
 		t.Fatalf("a drifted home was journaled as %+v", got)
 	}
-	taken(t, queue, time.Second, "the push of a drifted home")
+	st.expectPush(t, phone, time.Second, "the push of a drifted home")
 
 	guard(action.AccountHome{Missing: true})
 	if got := guardsJournaled(t, srv); len(got) != 2 || got[0].Params["missing"] != true {
 		t.Errorf("a missing home was journaled as %+v", got)
 	}
-	nothingTaken(t, queue, 100*time.Millisecond, "for a missing home")
+	st.expectNoPush(t, phone, 100*time.Millisecond, "for a missing home")
 	guard(action.AccountHome{Missing: true})
 	if got := guardsJournaled(t, srv); len(got) != 2 {
 		t.Errorf("a home still missing was journaled again: %+v", got)
@@ -389,14 +385,14 @@ func TestTheServiceGuardsTheHomesOfTheAccountsPG(t *testing.T) {
 		t.Errorf("a home gone again after it was back was not journaled: %+v", got)
 	}
 
-	if _, err := srv.savePushPrefs(t.Context(), notify.Prefs{Off: []string{notify.KindAccount}}); err != nil {
+	if _, err := srv.saveDevicePushPrefs(t.Context(), phone, notify.Prefs{Off: []string{notify.KindAccount}}); err != nil {
 		t.Fatal(err)
 	}
 	guard(action.AccountHome{Returned: []string{"history.jsonl"}})
 	if got := guardsJournaled(t, srv); len(got) != 5 {
 		t.Errorf("a drifted home with its pushes off was not journaled: %+v", got)
 	}
-	nothingTaken(t, queue, 100*time.Millisecond, "of a kind turned off")
+	st.expectNoPush(t, phone, 100*time.Millisecond, "of a kind turned off")
 
 	// A start on the account guards the home as well, and says it alike.
 	fake.resp = action.Response{OK: true, Detail: "started",

@@ -633,6 +633,7 @@ export function PluginSettings({ contour = 0, name = "", instance: initialInst =
                 ${events.length > 0 && html`
                     <div key="push" class="plg2-rowcard">
                         <div class="plg2-sec-title">Push notifications</div>
+                        <div class="plg-dim plg-field-desc">Applies to this device only.</div>
                         <div class="plg-set-stack">
                             ${events.map((ev) => {
                                 const on = Boolean(pushDraft[ev.id]);

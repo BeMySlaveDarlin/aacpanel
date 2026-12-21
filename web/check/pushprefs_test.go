@@ -34,6 +34,7 @@ type prefsShot struct {
 		Buttons  []string `json:"buttons"`
 	} `json:"alerts"`
 	Head   string   `json:"head"`
+	Where  string   `json:"where"`
 	Heads  []string `json:"heads"`
 	Device struct {
 		Row     *prefsRow `json:"row"`
@@ -91,6 +92,9 @@ type prefsShot struct {
 	LockedShown []string `json:"lockedShown"`
 	Test        string   `json:"test"`
 	Back        bool     `json:"back"`
+	Final       struct {
+		Plugins map[string]map[string]bool `json:"plugins"`
+	} `json:"final"`
 }
 
 // sameSet says whether two lists hold the same words, in any order: the
@@ -143,19 +147,20 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 	if got.Alerts.OldBlock || slices.Contains(got.Alerts.Buttons, "Test") || slices.Contains(got.Alerts.Buttons, "Turn off") {
 		t.Errorf("the alerts screen still carries the old block of notifications: buttons %v", got.Alerts.Buttons)
 	}
-	if !strings.Contains(got.Alerts.Door, "on for this device") || !strings.Contains(got.Alerts.Door, "choose what reaches the phone") {
-		t.Errorf("the door on the alerts screen reads %q, meant the state of this device and the way in", got.Alerts.Door)
+	if !strings.Contains(got.Alerts.Door, "on for this device") || !strings.Contains(got.Alerts.Door, "choose what reaches this device") ||
+		strings.Contains(got.Alerts.Door, "same on every device") {
+		t.Errorf("the door on the alerts screen reads %q, meant the state of this device and per-device scope", got.Alerts.Door)
 	}
 	if !got.Back {
 		t.Error("the way back from the notifications does not lead to the alerts")
 	}
 
-	if got.Head != "Notifications" || strings.Join(got.Heads, "|") != "needs you|sessions|containers|the host" {
-		t.Errorf("the screen is %q with groups %v", got.Head, got.Heads)
+	if got.Head != "Notifications" || got.Where != "what reaches phone" || strings.Join(got.Heads, "|") != "needs you|sessions|containers|the host" {
+		t.Errorf("the screen is %q (%q) with groups %v", got.Head, got.Where, got.Heads)
 	}
 	d := got.Device.Row
 	if d == nil || d.Title != "This device gets them" || d.Role != "switch" || d.On != "true" || d.Disabled ||
-		d.Sub != "phone · the choice below is the same on every device" {
+		d.Sub != "phone · the choice below is for this device only" {
 		t.Errorf("the card of this device reads %+v", d)
 	}
 	if strings.Join(got.Device.Buttons, "|") != "Send a test" || got.Test != "Send a test notification?" {
@@ -303,6 +308,9 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 		!strings.Contains(got.Refused.Toast, "The choice was not saved") || !got.Refused.Bad {
 		t.Errorf("a refused save: sent %v, the switch shows %q, the note %q (bad %v) — meant taken back with a note",
 			got.Refused.Sent, got.Refused.Shown, got.Refused.Toast, got.Refused.Bad)
+	}
+	if off, ok := got.Final.Plugins["gh_acme"]["ci_failed"]; !ok || off {
+		t.Errorf("saving Notifications dropped or altered plugin prefs: %+v", got.Final.Plugins)
 	}
 }
 

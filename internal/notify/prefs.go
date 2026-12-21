@@ -91,8 +91,8 @@ type Source struct {
 	Name string `json:"name,omitempty"`
 }
 
-// Prefs is what the person chose to hear, the same on every device. Each list
-// names what is off, so a kind or a source the panel learns later is heard.
+// Prefs is what a device chose to hear. Each list names what is off, so a kind
+// or a source the panel learns later is heard.
 type Prefs struct {
 	// Nil keeps classification on for a choice saved before it was offered.
 	CheckQuestions *bool    `json:"checkQuestions,omitempty"`
@@ -108,6 +108,9 @@ type Prefs struct {
 	Stacks []string `json:"stacks"`
 	// Limits are the contours whose limits do not push.
 	Limits []string `json:"limits"`
+	// Plugins overrides per-event push choices for plugin instances on this
+	// device: instance id -> event id -> enabled.
+	Plugins map[string]map[string]bool `json:"plugins,omitempty"`
 }
 
 // Clean returns the choice with what cannot be chosen left out and every list
@@ -132,6 +135,31 @@ func (p Prefs) Clean() Prefs {
 		}
 	}
 	slices.Sort(rules)
+	var plugins map[string]map[string]bool
+	for inst, events := range p.Plugins {
+		inst = strings.TrimSpace(inst)
+		if inst == "" || len(events) == 0 {
+			continue
+		}
+		var cleaned map[string]bool
+		for ev, on := range events {
+			ev = strings.TrimSpace(ev)
+			if ev == "" {
+				continue
+			}
+			if cleaned == nil {
+				cleaned = make(map[string]bool, len(events))
+			}
+			cleaned[ev] = on
+		}
+		if len(cleaned) == 0 {
+			continue
+		}
+		if plugins == nil {
+			plugins = make(map[string]map[string]bool, len(p.Plugins))
+		}
+		plugins[inst] = cleaned
+	}
 	return Prefs{
 		CheckQuestions: p.CheckQuestions,
 		Off:            words(p.Off, func(k string) bool { return slices.Contains(kindsOff, k) }),
@@ -139,6 +167,7 @@ func (p Prefs) Clean() Prefs {
 		Sessions:       words(p.Sessions, all),
 		Stacks:         words(p.Stacks, all),
 		Limits:         words(p.Limits, all),
+		Plugins:        plugins,
 	}
 }
 
@@ -163,6 +192,13 @@ func (p Prefs) Allows(m Message) bool {
 		return m.Source.Rule == 0 || !slices.Contains(p.Rules, m.Source.Rule)
 	case KindLimit:
 		return m.Source.Contour == "" || !slices.Contains(p.Limits, m.Source.Contour)
+	case KindPlugin:
+		if m.Plugin != nil && m.Plugin.Instance != "" && m.Plugin.Event != "" {
+			if on, ok := p.Plugins[m.Plugin.Instance][m.Plugin.Event]; ok {
+				return on
+			}
+		}
+		return !m.PluginDefaultOff
 	}
 	return true
 }

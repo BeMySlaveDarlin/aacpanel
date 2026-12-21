@@ -377,3 +377,111 @@ func TestPushAboutASessionCarriesItsScreen(t *testing.T) {
 		t.Fatalf("the push points at %q, expected the screen of the session — a tap lands on the home screen otherwise", payload.URL)
 	}
 }
+
+type memPrefs struct {
+	mu    sync.Mutex
+	by    map[int64]Prefs
+	err   error
+	calls int
+	ids   []int64
+}
+
+func (m *memPrefs) PrefsForDevices(_ context.Context, devices []int64) (map[int64]Prefs, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	m.ids = append([]int64(nil), devices...)
+	if m.err != nil {
+		return nil, m.err
+	}
+	out := make(map[int64]Prefs, len(devices))
+	for _, id := range devices {
+		out[id] = m.by[id]
+	}
+	return out, nil
+}
+
+func TestDeliverChecksEachDevicePrefsInOneLookup(t *testing.T) {
+	var mu sync.Mutex
+	hits := map[string]int{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.Path]++
+		mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(srv.Close)
+
+	sub1, _ := testSubscription(t)
+	sub1.Device, sub1.Endpoint = 1, srv.URL+"/push/1"
+	sub2, _ := testSubscription(t)
+	sub2.Device, sub2.Endpoint = 2, srv.URL+"/push/2"
+
+	s := New(&memStore{subs: []Subscription{sub1, sub2}}, "mailto:owner@example.net")
+	s.UseHTTPClient(srv.Client())
+	s.client.Timeout = 5 * time.Second
+	if err := s.loadKeys(context.Background()); err != nil {
+		t.Fatalf("the keys: %v", err)
+	}
+	reset := func() {
+		mu.Lock()
+		hits = map[string]int{}
+		mu.Unlock()
+	}
+	got := func(path string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return hits[path]
+	}
+
+	mp := &memPrefs{by: map[int64]Prefs{
+		1: {Plugins: map[string]map[string]bool{"gh": {"ci": false, "pr": true}}},
+		2: {Off: []string{KindDone}},
+	}}
+	s.UsePrefs(mp)
+
+	// Device 1 gets KindDone; device 2 has it off. One batch lookup.
+	s.deliver(context.Background(), Message{Title: "Turn", Body: "done", Tag: "done:a:1", Kind: KindDone})
+	if got("/push/1") != 1 || got("/push/2") != 0 {
+		t.Fatalf("done hits = dev1:%d dev2:%d, want 1/0", got("/push/1"), got("/push/2"))
+	}
+	if mp.calls != 1 || len(mp.ids) != 2 || mp.ids[0] != 1 || mp.ids[1] != 2 {
+		t.Fatalf("PrefsForDevices called %d times with %v, want 1 call with [1 2]", mp.calls, mp.ids)
+	}
+
+	// Plugin event default off: only device 1 opted in.
+	reset()
+	s.deliver(context.Background(), Message{
+		Title: "PR", Body: "merged", Tag: "plugin:gh:pr", Kind: KindPlugin,
+		Plugin: &PluginPush{Instance: "gh", Event: "pr"}, PluginDefaultOff: true,
+	})
+	if got("/push/1") != 1 || got("/push/2") != 0 {
+		t.Fatalf("plugin default-off hits = dev1:%d dev2:%d, want 1/0", got("/push/1"), got("/push/2"))
+	}
+
+	// Plugin event default on: device 1 opted out, device 2 inherits default on.
+	reset()
+	s.deliver(context.Background(), Message{
+		Title: "CI", Body: "failed", Tag: "plugin:gh:ci", Kind: KindPlugin,
+		Plugin: &PluginPush{Instance: "gh", Event: "ci"}, PluginDefaultOff: false,
+	})
+	if got("/push/1") != 0 || got("/push/2") != 1 {
+		t.Fatalf("plugin default-on hits = dev1:%d dev2:%d, want 0/1", got("/push/1"), got("/push/2"))
+	}
+
+	// When both devices mute a kind, nothing is posted.
+	reset()
+	mp.by[1] = Prefs{Off: []string{KindDone}}
+	s.deliver(context.Background(), Message{Title: "Turn", Body: "done", Tag: "done:a:2", Kind: KindDone})
+	if got("/push/1") != 0 || got("/push/2") != 0 {
+		t.Fatalf("both muted hits = dev1:%d dev2:%d, want 0/0", got("/push/1"), got("/push/2"))
+	}
+
+	// If prefs cannot be read, delivery fails open to every subscribed device.
+	reset()
+	mp.err = http.ErrServerClosed
+	s.deliver(context.Background(), Message{Title: "Turn", Body: "done", Tag: "done:a:3", Kind: KindDone})
+	if got("/push/1") != 1 || got("/push/2") != 1 {
+		t.Fatalf("fail-open hits = dev1:%d dev2:%d, want 1/1", got("/push/1"), got("/push/2"))
+	}
+}

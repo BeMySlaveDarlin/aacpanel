@@ -17,6 +17,7 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/auth"
+	"aacpanel/internal/notify"
 	"aacpanel/internal/plugin"
 	"aacpanel/internal/store"
 )
@@ -727,7 +728,7 @@ func (s *Server) apiPluginNamedIcon(w http.ResponseWriter, r *http.Request) {
 	s.servePluginIcon(w, r, r.PathValue("key"))
 }
 
-func (s *Server) buildPluginInstanceView(ctx context.Context, row store.PluginInstance, pendingMap map[string]*PluginVersionSummary) (PluginInstance, *plugin.Manifest, error) {
+func (s *Server) buildPluginInstanceView(ctx context.Context, row store.PluginInstance, pendingMap map[string]*PluginVersionSummary, devicePrefs *notify.Prefs) (PluginInstance, *plugin.Manifest, error) {
 	m, err := parseStoredManifest(row.Manifest)
 	if err != nil {
 		return PluginInstance{}, nil, err
@@ -802,6 +803,15 @@ func (s *Server) buildPluginInstanceView(ctx context.Context, row store.PluginIn
 		pendingUpdate = pendingMap[row.PluginID]
 	}
 
+	pushMap := effectivePushPrefs(m, savedPush)
+	if devicePrefs != nil {
+		for evID, on := range devicePrefs.Plugins[row.ID] {
+			if _, ok := pushMap[evID]; ok {
+				pushMap[evID] = on
+			}
+		}
+	}
+
 	return PluginInstance{
 		ID:                  row.ID,
 		PluginID:            row.PluginID,
@@ -829,7 +839,7 @@ func (s *Server) buildPluginInstanceView(ctx context.Context, row store.PluginIn
 		NetworkHosts:        m.NetworkSettingHosts(settings),
 		ExposeToAgents:      row.ExposeToAgents,
 		ToolPolicy:          effectiveToolPolicy(m, savedPolicy),
-		PushPrefs:           effectivePushPrefs(m, savedPush),
+		PushPrefs:           pushMap,
 		Status:              st,
 		Chip:                rt.chip,
 		PendingUpdate:       pendingUpdate,
@@ -951,10 +961,15 @@ func (s *Server) apiPluginInstances(w http.ResponseWriter, r *http.Request) {
 		}
 		wg.Wait()
 	}
+	var devPrefs *notify.Prefs
+	if device := s.requestDevice(r); device > 0 {
+		p := s.devicePushPrefs(ctx, device)
+		devPrefs = &p
+	}
 	out := make([]PluginInstance, 0, len(rows))
 	seenIDs := map[string]bool{}
 	for _, row := range rows {
-		inst, _, err := s.buildPluginInstanceView(ctx, row, pendingMap)
+		inst, _, err := s.buildPluginInstanceView(ctx, row, pendingMap, devPrefs)
 		if err != nil {
 			writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
 			return
@@ -967,7 +982,7 @@ func (s *Server) apiPluginInstances(w http.ResponseWriter, r *http.Request) {
 			if seenIDs[dr.row.ID] {
 				for i := range out {
 					if out[i].ID == dr.row.ID {
-						inst, _, err := s.buildPluginInstanceView(ctx, dr.row, nil)
+						inst, _, err := s.buildPluginInstanceView(ctx, dr.row, nil, devPrefs)
 						if err == nil {
 							attachDevOverlay(&inst, dr.dev)
 							out[i] = inst
@@ -977,7 +992,7 @@ func (s *Server) apiPluginInstances(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
-			inst, _, err := s.buildPluginInstanceView(ctx, dr.row, nil)
+			inst, _, err := s.buildPluginInstanceView(ctx, dr.row, nil, devPrefs)
 			if err != nil {
 				continue
 			}
@@ -1211,7 +1226,12 @@ func (s *Server) apiPluginInstanceCreate(w http.ResponseWriter, r *http.Request)
 		writeMappedPluginErr(w, err, nil)
 		return
 	}
-	inst, _, err := s.buildPluginInstanceView(ctx, row, s.pendingUpdatesByPlugin(ctx))
+	var devPrefs *notify.Prefs
+	if device := s.requestDevice(r); device > 0 {
+		p := s.devicePushPrefs(ctx, device)
+		devPrefs = &p
+	}
+	inst, _, err := s.buildPluginInstanceView(ctx, row, s.pendingUpdatesByPlugin(ctx), devPrefs)
 	if err != nil {
 		writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
 		return
@@ -1238,7 +1258,12 @@ func (s *Server) apiPluginInstance(w http.ResponseWriter, r *http.Request) {
 	if dev == nil {
 		pending = s.pendingUpdatesByPlugin(ctx)
 	}
-	inst, _, err := s.buildPluginInstanceView(ctx, row, pending)
+	var devPrefs *notify.Prefs
+	if device := s.requestDevice(r); device > 0 {
+		p := s.devicePushPrefs(ctx, device)
+		devPrefs = &p
+	}
+	inst, _, err := s.buildPluginInstanceView(ctx, row, pending, devPrefs)
 	if err != nil {
 		writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
 		return
@@ -1314,6 +1339,9 @@ func (s *Server) apiPluginInstanceUpdate(w http.ResponseWriter, r *http.Request)
 		raw, _ := json.Marshal(*req.ToolPolicy)
 		patch.ToolPolicy = raw
 	}
+	device := s.requestDevice(r)
+	var devPrefs *notify.Prefs
+	hasInstancePatch := len(patch.Settings) > 0 || patch.ExposeToAgents != nil || len(patch.ToolPolicy) > 0
 	if req.PushPrefs != nil {
 		for evID := range *req.PushPrefs {
 			if !m.HasEvent(evID) {
@@ -1321,13 +1349,39 @@ func (s *Server) apiPluginInstanceUpdate(w http.ResponseWriter, r *http.Request)
 				return
 			}
 		}
-		raw, _ := json.Marshal(*req.PushPrefs)
-		patch.PushPrefs = raw
+		if device > 0 {
+			cur := s.devicePushPrefs(ctx, device)
+			next := map[string]bool{}
+			for evID, on := range cur.Plugins[instID] {
+				next[evID] = on
+			}
+			for evID, on := range *req.PushPrefs {
+				next[evID] = on
+			}
+			if cur.Plugins == nil {
+				cur.Plugins = map[string]map[string]bool{}
+			}
+			cur.Plugins[instID] = next
+			saved, err := s.saveDevicePushPrefs(ctx, device, cur)
+			if err != nil {
+				writeMappedPluginErr(w, err, nil)
+				return
+			}
+			devPrefs = &saved
+		} else {
+			raw, _ := json.Marshal(*req.PushPrefs)
+			patch.PushPrefs = raw
+			hasInstancePatch = true
+		}
 	}
-	updated, err := s.db.UpdatePluginInstance(ctx, instID, patch)
-	if err != nil {
-		writeMappedPluginErr(w, err, nil)
-		return
+	updated := existing
+	if hasInstancePatch {
+		var err error
+		updated, err = s.db.UpdatePluginInstance(ctx, instID, patch)
+		if err != nil {
+			writeMappedPluginErr(w, err, nil)
+			return
+		}
 	}
 	if settingsChanged && s.exec != nil {
 		_, _ = s.exec.PluginOp(ctx, action.PluginOpRequest{
@@ -1336,7 +1390,11 @@ func (s *Server) apiPluginInstanceUpdate(w http.ResponseWriter, r *http.Request)
 		})
 		s.pluginRT().invalidate(instID)
 	}
-	inst, _, err := s.buildPluginInstanceView(ctx, updated, s.pendingUpdatesByPlugin(ctx))
+	if devPrefs == nil && device > 0 {
+		p := s.devicePushPrefs(ctx, device)
+		devPrefs = &p
+	}
+	inst, _, err := s.buildPluginInstanceView(ctx, updated, s.pendingUpdatesByPlugin(ctx), devPrefs)
 	if err != nil {
 		writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
 		return
@@ -1658,7 +1716,7 @@ func (s *Server) apiPluginChip(w http.ResponseWriter, r *http.Request) {
 		writeMappedPluginErr(w, err, nil)
 		return
 	}
-	inst, _, err := s.buildPluginInstanceView(r.Context(), row, nil)
+	inst, _, err := s.buildPluginInstanceView(r.Context(), row, nil, nil)
 	if err != nil {
 		writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
 		return
