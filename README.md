@@ -208,7 +208,7 @@ snapshot that the container mounts read-only.
 | `internal/store/` | Postgres: pool, migrations, partitions, writing metrics |
 | `internal/chat/`, `internal/usage/` | the conversation feed and token usage |
 | `internal/rules/`, `internal/notify/` | alert rules and pushes |
-| `plugins/` | built-in contour plugins (`github`, `gitlab`, `yougile`) and the stdlib-only Go `sdk` |
+| `plugins/` | built-in contour plugins (`github`, `gitlab`, `yougile`, `jira`) and the stdlib-only Go `sdk` |
 | `site/` | static landing page source (`index.src.html`, `style.css`), `build.py` and generated `index.html` |
 | `web/` | the front end and `embed.go`, which embeds what was built |
 | `web/check/` | front-end checks: sources and styles are read as text |

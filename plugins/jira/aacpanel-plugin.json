@@ -1,0 +1,100 @@
+{
+  "apiVersion": 1,
+  "id": "jira",
+  "name": "Jira",
+  "version": "0.1.0",
+  "description": "Jira Cloud task board by workflow statuses, issue detail card with ADF rendering and comments, dynamic transition field forms, and event notifications",
+  "icon": "icon.svg",
+  "icons": {
+    "task": "icons/task.svg"
+  },
+  "chip": {
+    "tool": "view_chip",
+    "refresh": { "everyMin": 5 }
+  },
+  "server": {
+    "command": ["bin/server"]
+  },
+  "network": [],
+  "secrets": [
+    {
+      "id": "token",
+      "title": "Atlassian API token",
+      "hint": "API token for Jira Cloud Basic auth paired with your account email",
+      "required": true
+    }
+  ],
+  "settings": {
+    "type": "object",
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "format": "uri",
+        "title": "Jira URL",
+        "description": "Base URL of your Jira Cloud site (for example https://example.atlassian.net)",
+        "x-network": true
+      },
+      "email": {
+        "type": "string",
+        "format": "email",
+        "title": "Account email",
+        "description": "Atlassian account email used for Basic authentication with the API token"
+      },
+      "projects": {
+        "type": "array",
+        "items": { "type": "string" },
+        "title": "Projects",
+        "description": "Jira projects to display and monitor; leave empty to include all visible projects",
+        "x-options": { "tool": "list_projects" }
+      },
+      "chipStatuses": {
+        "type": "array",
+        "items": { "type": "string" },
+        "title": "Chip statuses",
+        "description": "Statuses counted on the contour chip; leave empty to count all statuses outside the Done category",
+        "x-options": { "tool": "list_statuses" }
+      }
+    }
+  },
+  "views": [
+    {
+      "id": "board",
+      "title": "Board",
+      "kind": "board",
+      "tool": "view_board",
+      "tab": true,
+      "open": "issue",
+      "refresh": { "onOpen": true, "everyMin": 5 }
+    },
+    {
+      "id": "issue",
+      "kind": "card",
+      "tool": "view_issue"
+    }
+  ],
+  "actions": [
+    {
+      "tool": "move_issue",
+      "title": "Transition issue",
+      "changes": true
+    },
+    {
+      "tool": "comment_issue",
+      "title": "Comment on issue",
+      "changes": true
+    }
+  ],
+  "events": [
+    {
+      "id": "issue_assigned",
+      "title": "New issue assigned to me",
+      "push": true
+    },
+    {
+      "id": "issue_moved",
+      "title": "My issue changed status",
+      "push": true
+    }
+  ],
+  "poll": { "everyMin": 5 }
+}
