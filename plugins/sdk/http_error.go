@@ -1,11 +1,11 @@
 package sdk
 
 import (
-	"bytes"
 	"encoding/json"
 	"html"
 	"mime"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -112,149 +112,30 @@ func collectJSONErrorItems(items []any) []string {
 	return parts
 }
 
+var (
+	htmlTitleRE = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title\s*>`)
+	htmlDropRE  = regexp.MustCompile(`(?is)<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<svg\b[^>]*>.*?</svg\s*>|<template\b[^>]*>.*?</template\s*>`)
+	htmlTagRE   = regexp.MustCompile(`(?s)<[^>]*>`)
+)
+
 func isHTMLResponse(contentType string, body []byte) bool {
-	if mediaType := parseMediaType(contentType); mediaType == "text/html" || mediaType == "application/xhtml+xml" {
+	if mt, _, err := mime.ParseMediaType(contentType); err == nil && (mt == "text/html" || mt == "application/xhtml+xml") {
 		return true
 	}
 	if json.Valid(body) {
 		return false
 	}
-	trimmed := trimLeadingSpaceAndBOM(body)
-	if len(trimmed) == 0 || trimmed[0] != '<' {
-		return false
-	}
-	// Skip leading HTML comments so proxied pages with header comments are still recognized.
-	for bytes.HasPrefix(trimmed, []byte("<!--")) {
-		end := bytes.Index(trimmed[4:], []byte("-->"))
-		if end < 0 {
-			return false
-		}
-		trimmed = trimLeadingSpaceAndBOM(trimmed[4+end+3:])
-	}
-	if len(trimmed) == 0 || trimmed[0] != '<' {
-		return false
-	}
-	head := trimmed
-	if len(head) > 512 {
-		head = head[:512]
-	}
-	lower := strings.ToLower(string(head))
-	for _, prefix := range []string{
-		"<!doctype html", "<html", "<head", "<body", "<title", "<meta", "<h1", "<center",
-	} {
-		if strings.HasPrefix(lower, prefix) {
-			return true
-		}
-	}
-	return false
+	return strings.HasPrefix(http.DetectContentType(body), "text/html")
 }
-
-func parseMediaType(contentType string) string {
-	ct := strings.TrimSpace(contentType)
-	if ct == "" {
-		return ""
-	}
-	if mt, _, err := mime.ParseMediaType(ct); err == nil {
-		return strings.ToLower(mt)
-	}
-	head, _, _ := strings.Cut(ct, ";")
-	return strings.ToLower(strings.TrimSpace(head))
-}
-
-func trimLeadingSpaceAndBOM(b []byte) []byte {
-	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
-	return bytes.TrimLeftFunc(b, unicode.IsSpace)
-}
-
-var (
-	skipTagNames = map[string]bool{
-		"script":   true,
-		"style":    true,
-		"svg":      true,
-		"template": true,
-	}
-	blockTagNames = map[string]bool{
-		"p": true, "div": true, "br": true, "hr": true,
-		"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
-		"li": true, "ul": true, "ol": true, "tr": true, "td": true, "th": true,
-		"section": true, "article": true, "header": true, "footer": true,
-		"main": true, "aside": true, "nav": true, "center": true, "pre": true,
-		"blockquote": true, "dd": true, "dt": true, "figcaption": true, "figure": true, "form": true,
-	}
-)
 
 func extractHTMLSummary(body []byte) string {
-	s := strings.TrimPrefix(string(body), "\uFEFF")
-	var titleBuf, bodyBuf strings.Builder
-	inTitle := false
-
-	writeText := func(seg string) {
-		if inTitle {
-			titleBuf.WriteString(seg)
-		} else {
-			bodyBuf.WriteString(seg)
-		}
+	cleaned := htmlDropRE.ReplaceAllString(string(body), " ")
+	var title string
+	if m := htmlTitleRE.FindStringSubmatch(cleaned); len(m) == 2 {
+		title = collapseSpace(html.UnescapeString(htmlTagRE.ReplaceAllString(m[1], " ")))
+		cleaned = htmlTitleRE.ReplaceAllString(cleaned, " ")
 	}
-
-	i := 0
-	for i < len(s) {
-		lt := strings.IndexByte(s[i:], '<')
-		if lt < 0 {
-			writeText(s[i:])
-			break
-		}
-		if lt > 0 {
-			writeText(s[i : i+lt])
-		}
-		pos := i + lt
-		if strings.HasPrefix(s[pos:], "<!--") {
-			end := strings.Index(s[pos+4:], "-->")
-			if end < 0 {
-				break
-			}
-			i = pos + 4 + end + 3
-			continue
-		}
-		gt := findTagEnd(s, pos+1)
-		if gt < 0 {
-			break
-		}
-		tagContent := strings.TrimSpace(s[pos+1 : gt])
-		i = gt + 1
-		if tagContent == "" || tagContent[0] == '!' || tagContent[0] == '?' {
-			continue
-		}
-		closing := false
-		if tagContent[0] == '/' {
-			closing = true
-			tagContent = strings.TrimSpace(tagContent[1:])
-		}
-		nameEnd := 0
-		for nameEnd < len(tagContent) {
-			ch := tagContent[nameEnd]
-			if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '/' {
-				break
-			}
-			nameEnd++
-		}
-		name := strings.ToLower(tagContent[:nameEnd])
-		selfClosing := strings.HasSuffix(tagContent, "/")
-
-		if name == "title" {
-			inTitle = !closing && !selfClosing
-			continue
-		}
-		if !closing && !selfClosing && skipTagNames[name] {
-			i = skipRawElement(s, i, name)
-			continue
-		}
-		if blockTagNames[name] && !inTitle {
-			bodyBuf.WriteByte(' ')
-		}
-	}
-
-	title := collapseSpace(html.UnescapeString(titleBuf.String()))
-	visible := collapseSpace(html.UnescapeString(bodyBuf.String()))
+	visible := collapseSpace(html.UnescapeString(htmlTagRE.ReplaceAllString(cleaned, " ")))
 
 	switch {
 	case visible == "":
@@ -272,78 +153,6 @@ func extractHTMLSummary(body []byte) string {
 		return title + ": " + rest
 	}
 	return title + ": " + visible
-}
-
-func findTagEnd(s string, start int) int {
-	var quote byte
-	for i := start; i < len(s); i++ {
-		ch := s[i]
-		if quote != 0 {
-			if ch == quote {
-				quote = 0
-			}
-			continue
-		}
-		if ch == '"' || ch == '\'' {
-			quote = ch
-			continue
-		}
-		if ch == '>' {
-			return i
-		}
-	}
-	return -1
-}
-
-// skipRawElement advances past the closing </name> tag of script/style/svg/template
-// so comparison operators inside inline scripts do not confuse tag scanning.
-func skipRawElement(s string, start int, name string) int {
-	needle := "</" + name
-	i := start
-	for i < len(s) {
-		idx := indexASCIICaseInsensitive(s[i:], needle)
-		if idx < 0 {
-			return len(s)
-		}
-		after := i + idx + len(needle)
-		if after < len(s) {
-			ch := s[after]
-			if ch != '>' && ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '/' {
-				i = after
-				continue
-			}
-		}
-		gt := strings.IndexByte(s[after:], '>')
-		if gt < 0 {
-			return len(s)
-		}
-		return after + gt + 1
-	}
-	return len(s)
-}
-
-func indexASCIICaseInsensitive(s, lowerNeedle string) int {
-	n := len(lowerNeedle)
-	if n == 0 {
-		return 0
-	}
-	for i := 0; i+n <= len(s); i++ {
-		match := true
-		for j := 0; j < n; j++ {
-			ch := s[i+j]
-			if ch >= 'A' && ch <= 'Z' {
-				ch += 'a' - 'A'
-			}
-			if ch != lowerNeedle[j] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return i
-		}
-	}
-	return -1
 }
 
 func collapseSpace(s string) string {
