@@ -999,22 +999,35 @@ func (b *browser) runSharedHandler(ctx context.Context, screen string, h http.Ha
 	}
 	b.warmMu.Unlock()
 
-	if tab == nil {
-		var err error
-		tab, err = b.newWarmTab(ctx, screen)
+	reset := func(ctx context.Context, tab *warmTab) error {
+		return b.callBatch(ctx, tab.session, []cdpCall{
+			{"Storage.clearDataForOrigin", map[string]any{"origin": tab.origin, "storageTypes": "all"}},
+			{"Runtime.evaluate", map[string]any{"expression": "sessionStorage.clear()"}},
+			{"Page.resetNavigationHistory", map[string]any{}},
+		})
+	}
+	// A parked tab can lose its page while it waits: the reset then fails
+	// ("Not attached to an active page") or gets no answer at all. Either way
+	// the tab leaves the pool within the bound its parking has, and the
+	// fixture takes a fresh tab with the rest of its time.
+	if tab != nil {
+		resetCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err := reset(resetCtx, tab)
+		cancel()
 		if err != nil {
-			return nil, err
+			b.discardWarmTab(tab)
+			tab = nil
 		}
 	}
-
-	resetSteps := []cdpCall{
-		{"Storage.clearDataForOrigin", map[string]any{"origin": tab.origin, "storageTypes": "all"}},
-		{"Runtime.evaluate", map[string]any{"expression": "sessionStorage.clear()"}},
-		{"Page.resetNavigationHistory", map[string]any{}},
-	}
-	if err := b.callBatch(ctx, tab.session, resetSteps); err != nil {
-		b.discardWarmTab(tab)
-		return nil, err
+	if tab == nil {
+		var err error
+		if tab, err = b.newWarmTab(ctx, screen); err != nil {
+			return nil, err
+		}
+		if err := reset(ctx, tab); err != nil {
+			b.discardWarmTab(tab)
+			return nil, err
+		}
 	}
 
 	tab.handler.Store(&h)
@@ -1624,6 +1637,48 @@ window.done = { effectRan, text: root.textContent };
 
 // Reusing a warm tab and origin across fixtures must clear localStorage,
 // sessionStorage, cookies, and navigation history before each fixture runs.
+// A parked tab that lost its page while it waited leaves the pool: the next
+// fixture runs on a fresh tab instead of failing on the reset.
+func TestWarmTabThatLostItsPageIsReplaced(t *testing.T) {
+	chrome := chromeBinary()
+	if chrome == "" {
+		t.Skip("no Chrome on this machine")
+	}
+	parallel(t)
+	b, err := sharedBrowser(chrome, phonePointer)
+	if err != nil {
+		t.Fatalf("Chrome did not start: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// A screen of its own keeps the parked tab out of other fixtures' reach.
+	const screen = `{"width":391,"height":851,"deviceScaleFactor":2,"mobile":true}`
+	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<script>window.done = { ok: true };</script>`)
+	})
+	if _, err := b.runSharedHandler(ctx, screen, page); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	b.warmMu.Lock()
+	parked := slices.Clone(b.warmTabs[screen])
+	b.warmMu.Unlock()
+	if len(parked) != 1 {
+		t.Fatalf("parked tabs = %d, want 1", len(parked))
+	}
+	if _, err := b.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": parked[0].targetID}); err != nil {
+		t.Fatalf("closing the page of the parked tab: %v", err)
+	}
+	raw, err := b.runSharedHandler(ctx, screen, page)
+	if err != nil {
+		t.Fatalf("a fixture after the parked tab lost its page: %v", err)
+	}
+	if !strings.Contains(string(raw), `"ok":true`) {
+		t.Fatalf("the fixture on a fresh tab answered %s", raw)
+	}
+}
+
 func TestWarmTabClearsStorageAndHistory(t *testing.T) {
 	chrome := chromeBinary()
 	if chrome == "" {
