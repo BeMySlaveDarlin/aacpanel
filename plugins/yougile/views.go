@@ -892,41 +892,7 @@ func taskRelations(ctx *sdk.ContourContext, t ygTask) map[string]any {
 }
 
 func matchSessionBranchForKey(ctx *sdk.ContourContext, key string) string {
-	if ctx == nil || key == "" {
-		return ""
-	}
-	upperKey := strings.ToUpper(key)
-	for _, s := range ctx.Sessions {
-		branch := strings.TrimSpace(s.Branch)
-		if branch == "" {
-			continue
-		}
-		if containsKeyToken(strings.ToUpper(branch), upperKey) {
-			return branch
-		}
-	}
-	return ""
-}
-
-func containsKeyToken(haystack, needle string) bool {
-	isWord := func(b byte) bool {
-		return (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-	}
-	for start := 0; start < len(haystack); {
-		idx := strings.Index(haystack[start:], needle)
-		if idx < 0 {
-			return false
-		}
-		pos := start + idx
-		end := pos + len(needle)
-		leftOK := pos == 0 || !isWord(haystack[pos-1])
-		rightOK := end == len(haystack) || !isWord(haystack[end])
-		if leftOK && rightOK {
-			return true
-		}
-		start = pos + 1
-	}
-	return false
+	return sdk.MatchSessionBranchForKey(ctx, key)
 }
 
 func taskAssigneeSummary(t ygTask, viewer *ygUser, users map[string]ygUser) string {
@@ -1141,31 +1107,7 @@ func (p *yougilePlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.C
 		}
 	}
 
-	tone := "idle"
-	if total > 0 {
-		tone = "ok"
-	}
-	if overdue > 0 {
-		tone = "bad"
-	}
-	data := map[string]any{
-		"tone": tone,
-		"segments": []map[string]any{
-			{
-				"icon":  "task",
-				"value": sdk.CapChipValue(total),
-				"tone":  tone,
-				"view":  "board",
-			},
-		},
-	}
-	summary := fmt.Sprintf("%d tasks", total)
-	if overdue > 0 {
-		summary += fmt.Sprintf(" (%d overdue)", overdue)
-	}
-	if stale {
-		summary += " (stale; rate limited)"
-	}
+	summary, data := sdk.BuildTaskChip("task", total, overdue, "board", stale)
 	return sdk.StructuredResult(summary, data), nil
 }
 

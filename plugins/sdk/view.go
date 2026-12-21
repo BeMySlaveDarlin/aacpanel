@@ -1,10 +1,42 @@
 package sdk
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 )
+
+// BuildTaskChip builds the single-segment contour chip payload shared by task-board
+// plugins. It turns ok when total > 0 and bad when any counted task is overdue.
+func BuildTaskChip(icon string, total, overdue int, view string, stale bool) (string, map[string]any) {
+	tone := "idle"
+	if total > 0 {
+		tone = "ok"
+	}
+	if overdue > 0 {
+		tone = "bad"
+	}
+	data := map[string]any{
+		"tone": tone,
+		"segments": []map[string]any{
+			{
+				"icon":  icon,
+				"value": CapChipValue(total),
+				"tone":  tone,
+				"view":  view,
+			},
+		},
+	}
+	summary := fmt.Sprintf("%d tasks", total)
+	if overdue > 0 {
+		summary += fmt.Sprintf(" (%d overdue)", overdue)
+	}
+	if stale {
+		summary += " (stale; rate limited)"
+	}
+	return summary, data
+}
 
 // MakeBadge constructs a panel badge object, omitting empty tone or icon fields.
 func MakeBadge(label, tone, icon string) map[string]any {

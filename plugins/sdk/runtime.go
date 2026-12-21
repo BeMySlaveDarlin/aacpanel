@@ -1,6 +1,8 @@
 package sdk
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -358,6 +360,142 @@ func ExtractExternalKey(texts ...string) string {
 		}
 	}
 	return ""
+}
+
+// NormalizeHTTPBaseURL trims trailing slashes and validates an http or https
+// URL with a hostname and no embedded credentials or whitespace.
+func NormalizeHTTPBaseURL(raw string) (baseURL, host string, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", "", errors.New("baseUrl is empty")
+	}
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return "", "", fmt.Errorf("invalid baseUrl %q: must not contain whitespace", raw)
+	}
+	trimmed := strings.TrimRight(raw, "/")
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return "", "", fmt.Errorf("invalid baseUrl %q: expected http:// or https:// URL without credentials", raw)
+	}
+	return trimmed, strings.ToLower(u.Hostname()), nil
+}
+
+// StateFilePath resolves filename inside AACP_PLUGIN_STATE_DIR, returning empty
+// when the state directory env var is unset.
+func StateFilePath(filename string) string {
+	dir := strings.TrimSpace(os.Getenv(EnvStateDir))
+	if dir == "" || filename == "" {
+		return ""
+	}
+	return filepath.Join(dir, filename)
+}
+
+// WriteFileAtomic writes raw to path via a synced temp file and rename.
+func WriteFileAtomic(path, tmpPattern string, raw []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, tmpPattern)
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+// LoadStateJSON decodes filename from AACP_PLUGIN_STATE_DIR into dst.
+func LoadStateJSON(filename string, dst any) bool {
+	path := StateFilePath(filename)
+	if path == "" || dst == nil {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	return json.Unmarshal(raw, dst) == nil
+}
+
+// SaveStateJSON atomically writes v as JSON to filename in AACP_PLUGIN_STATE_DIR.
+func SaveStateJSON(filename string, v any) error {
+	path := StateFilePath(filename)
+	if path == "" {
+		return nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(path, "."+filename+"-*.tmp", raw)
+}
+
+// HashSecret returns a short non-reversible hex digest over NUL-joined secret parts
+// so persisted cache metadata can be invalidated when credentials change.
+func HashSecret(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:8])
+}
+
+// MatchSessionBranchForKey returns the first live session branch containing key
+// as a whole case-insensitive token.
+func MatchSessionBranchForKey(ctx *ContourContext, key string) string {
+	if ctx == nil || key == "" {
+		return ""
+	}
+	upperKey := strings.ToUpper(key)
+	for _, s := range ctx.Sessions {
+		branch := strings.TrimSpace(s.Branch)
+		if branch == "" {
+			continue
+		}
+		if containsKeyToken(strings.ToUpper(branch), upperKey) {
+			return branch
+		}
+	}
+	return ""
+}
+
+func containsKeyToken(haystack, needle string) bool {
+	isWord := func(b byte) bool {
+		return (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+	}
+	for start := 0; start < len(haystack); {
+		idx := strings.Index(haystack[start:], needle)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		end := pos + len(needle)
+		leftOK := pos == 0 || !isWord(haystack[pos-1])
+		rightOK := end == len(haystack) || !isWord(haystack[end])
+		if leftOK && rightOK {
+			return true
+		}
+		start = pos + 1
+	}
+	return false
 }
 
 // FormatDuration renders a duration compactly for UI badges and pipeline steps.

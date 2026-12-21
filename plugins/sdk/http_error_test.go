@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -72,6 +73,8 @@ func TestAPIErrorMessageJSONUnchanged(t *testing.T) {
 		{"400 message array", http.StatusBadRequest, "application/json", `{"message":["a","b"]}`, "a; b"},
 		{"401 error field", http.StatusUnauthorized, "application/json", `{"error":"invalid_token"}`, "invalid_token"},
 		{"422 errors array", http.StatusUnprocessableEntity, "application/json", `{"errors":[{"message":"bad ref"}]}`, "bad ref"},
+		{"400 jira errorMessages", http.StatusBadRequest, "application/json", `{"errorMessages":["Issue does not exist"],"errors":{}}`, "Issue does not exist"},
+		{"400 jira errors map", http.StatusBadRequest, "application/json", `{"errorMessages":[],"errors":{"resolution":"is required","comment":"too short"}}`, "comment: too short; resolution: is required"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -120,5 +123,38 @@ func TestAPIErrorMessageLongCyrillicTruncatedByRunes(t *testing.T) {
 	}
 	if !strings.HasSuffix(short, "…") {
 		t.Fatalf("ShortErr expected ellipsis suffix, got %q", short)
+	}
+}
+
+func TestRateLimitCooldownAndParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	if d := ParseRetryAfter("", now); d != DefaultRetryAfter {
+		t.Fatalf("empty Retry-After = %v, want %v", d, DefaultRetryAfter)
+	}
+	if d := ParseRetryAfter("45", now); d != 45*time.Second {
+		t.Fatalf("45 Retry-After = %v, want 45s", d)
+	}
+	if d := ParseRetryAfter("9999", now); d != MaxRetryAfter {
+		t.Fatalf("clamped Retry-After = %v, want %v", d, MaxRetryAfter)
+	}
+	httpDate := now.Add(20 * time.Second).Format(http.TimeFormat)
+	if d := ParseRetryAfter(httpDate, now); d != 20*time.Second {
+		t.Fatalf("HTTP-date Retry-After = %v, want 20s", d)
+	}
+
+	var cd RateLimitCooldown
+	if err := cd.Check(now, "Jira API", "/rest/api/3/search/jql"); err != nil {
+		t.Fatalf("unexpected cooldown before 429: %v", err)
+	}
+	rl := cd.Record(now, "60", "Jira API", "/rest/api/3/search/jql")
+	if _, ok := IsRateLimited(rl); !ok || rl.Suppressed {
+		t.Fatalf("unexpected recorded error: %+v", rl)
+	}
+	err := cd.Check(now.Add(10*time.Second), "Jira API", "/rest/api/3/myself")
+	if got, ok := IsRateLimited(err); !ok || !got.Suppressed || !strings.Contains(got.Error(), "Jira API") {
+		t.Fatalf("expected suppressed rate limit error, got %v", err)
+	}
+	if err := cd.Check(now.Add(60*time.Second), "Jira API", "/rest/api/3/myself"); err != nil {
+		t.Fatalf("cooldown should expire at 60s: %v", err)
 	}
 }

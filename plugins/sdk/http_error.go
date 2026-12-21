@@ -2,18 +2,162 @@ package sdk
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"html"
 	"mime"
 	"net/http"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 )
 
 const (
 	maxAPIErrorRunes  = 200
 	htmlForbiddenHint = "the service blocked access from this host's address; check the host VPN or proxy"
+
+	// DefaultRetryAfter is used when an HTTP 429 omits or sends an unparseable Retry-After header.
+	DefaultRetryAfter = 30 * time.Second
+	// MaxRetryAfter caps how long a plugin suppresses requests after HTTP 429.
+	MaxRetryAfter = 5 * time.Minute
 )
+
+// RateLimitError marks an upstream HTTP 429 or an active Retry-After cooldown.
+type RateLimitError struct {
+	Service    string
+	Path       string
+	Until      time.Time
+	RetryAfter time.Duration
+	Suppressed bool
+}
+
+func (e *RateLimitError) Error() string {
+	wait := int(e.RetryAfter.Round(time.Second).Seconds())
+	if wait < 1 {
+		wait = 1
+	}
+	label := e.Service
+	if label == "" {
+		label = "API"
+	}
+	if e.Suppressed {
+		return fmt.Sprintf("%s rate limit cooldown active for %s (%ds remaining)", label, e.Path, wait)
+	}
+	return fmt.Sprintf("%s %s returned 429 Too Many Requests (retry after %ds)", label, e.Path, wait)
+}
+
+// IsRateLimited reports whether err wraps a RateLimitError.
+func IsRateLimited(err error) (*RateLimitError, bool) {
+	var rl *RateLimitError
+	if !errors.As(err, &rl) {
+		return nil, false
+	}
+	return rl, true
+}
+
+// ParseRetryAfter parses an HTTP Retry-After delta-seconds or HTTP-date value,
+// falling back to DefaultRetryAfter and clamping to MaxRetryAfter.
+func ParseRetryAfter(raw string, now time.Time) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return DefaultRetryAfter
+	}
+	if secs, err := strconv.Atoi(raw); err == nil {
+		if secs <= 0 {
+			return DefaultRetryAfter
+		}
+		d := time.Duration(secs) * time.Second
+		if d > MaxRetryAfter {
+			return MaxRetryAfter
+		}
+		return d
+	}
+	if when, err := http.ParseTime(raw); err == nil {
+		d := when.Sub(now)
+		if d < time.Second {
+			return time.Second
+		}
+		if d > MaxRetryAfter {
+			return MaxRetryAfter
+		}
+		return d
+	}
+	return DefaultRetryAfter
+}
+
+// RateLimitCooldown suppresses upstream requests until an HTTP 429 Retry-After window expires.
+type RateLimitCooldown struct {
+	mu    sync.Mutex
+	until time.Time
+}
+
+// Check returns a suppressed RateLimitError if now precedes the active cooldown.
+func (c *RateLimitCooldown) Check(now time.Time, service, path string) error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	until := c.until
+	c.mu.Unlock()
+	if !now.Before(until) {
+		return nil
+	}
+	return &RateLimitError{
+		Service:    service,
+		Path:       path,
+		Until:      until,
+		RetryAfter: until.Sub(now),
+		Suppressed: true,
+	}
+}
+
+// Record extends the active cooldown from an HTTP 429 Retry-After header and returns its error.
+func (c *RateLimitCooldown) Record(now time.Time, retryAfterHeader, service, path string) *RateLimitError {
+	wait := ParseRetryAfter(retryAfterHeader, now)
+	nextUntil := now.Add(wait)
+	if c != nil {
+		c.mu.Lock()
+		if nextUntil.After(c.until) {
+			c.until = nextUntil
+		} else {
+			nextUntil = c.until
+		}
+		c.mu.Unlock()
+	}
+	return &RateLimitError{
+		Service:    service,
+		Path:       path,
+		Until:      nextUntil,
+		RetryAfter: nextUntil.Sub(now),
+	}
+}
+
+// NewHTTPClient creates an HTTP client with bounded per-host pooling that drops
+// Authorization headers on cross-host redirects.
+func NewHTTPClient(timeout time.Duration, maxConnsPerHost int) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if maxConnsPerHost > 0 {
+		transport.MaxIdleConnsPerHost = maxConnsPerHost
+		transport.MaxConnsPerHost = maxConnsPerHost
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+				req.Header.Del("Authorization")
+			}
+			return nil
+		},
+	}
+}
 
 // APIErrorMessage turns an HTTP error response body into a short, valid UTF-8
 // message suitable for plugin status cards and logs. JSON error bodies keep
@@ -48,10 +192,11 @@ func APIErrorMessage(statusCode int, contentType string, body []byte) string {
 
 func extractJSONErrorMessage(body []byte) string {
 	var apiErr struct {
-		Message          any    `json:"message"`
-		Error            string `json:"error"`
-		ErrorDescription string `json:"error_description"`
-		Errors           any    `json:"errors"`
+		Message          any      `json:"message"`
+		Error            string   `json:"error"`
+		ErrorDescription string   `json:"error_description"`
+		ErrorMessages    []string `json:"errorMessages"`
+		Errors           any      `json:"errors"`
 	}
 	if json.Unmarshal(body, &apiErr) != nil {
 		return ""
@@ -73,8 +218,37 @@ func extractJSONErrorMessage(body []byte) string {
 		}
 		return errMsg
 	}
-	if list, ok := apiErr.Errors.([]any); ok {
-		if parts := collectJSONErrorItems(list); len(parts) > 0 {
+	if len(apiErr.ErrorMessages) > 0 {
+		parts := make([]string, 0, len(apiErr.ErrorMessages))
+		for _, m := range apiErr.ErrorMessages {
+			if s := strings.TrimSpace(m); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, "; ")
+		}
+	}
+	switch errs := apiErr.Errors.(type) {
+	case []any:
+		if parts := collectJSONErrorItems(errs); len(parts) > 0 {
+			return strings.Join(parts, "; ")
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(errs))
+		for k := range errs {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		var parts []string
+		for _, k := range keys {
+			if s, ok := errs[k].(string); ok {
+				if s = strings.TrimSpace(s); s != "" {
+					parts = append(parts, k+": "+s)
+				}
+			}
+		}
+		if len(parts) > 0 {
 			return strings.Join(parts, "; ")
 		}
 	}

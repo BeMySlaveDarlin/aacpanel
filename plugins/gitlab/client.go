@@ -105,12 +105,7 @@ func discoverGitLabHosts(ctx *sdk.ContourContext) []discoveredHost {
 
 func resolveBaseURL(ctx *sdk.ContourContext) (baseURL, remoteHost string, err error) {
 	if raw := sdk.StringSetting(ctx.Settings, "baseUrl"); raw != "" {
-		trimmed := strings.TrimRight(raw, "/")
-		u, err := url.Parse(trimmed)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-			return "", "", fmt.Errorf("invalid baseUrl %q: expected http:// or https:// URL", raw)
-		}
-		return trimmed, strings.ToLower(u.Hostname()), nil
+		return sdk.NormalizeHTTPBaseURL(raw)
 	}
 	hosts := discoverGitLabHosts(ctx)
 	switch len(hosts) {

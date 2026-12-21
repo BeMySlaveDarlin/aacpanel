@@ -254,4 +254,22 @@ func TestListRelationsDiffAndOptionsHelpers(t *testing.T) {
 	if len([]rune(opts[2]["hint"].(string))) != 300 {
 		t.Fatalf("expected hint clamped to 300 runes, got %d", len([]rune(opts[2]["hint"].(string))))
 	}
+
+	sum, chip := BuildTaskChip("task", 3, 1, "board", true)
+	if !strings.Contains(sum, "1 overdue") || !strings.Contains(sum, "stale") {
+		t.Fatalf("BuildTaskChip summary = %q", sum)
+	}
+	segs := chip["segments"].([]map[string]any)
+	if chip["tone"] != "bad" || segs[0]["icon"] != "task" || segs[0]["value"] != "3" || segs[0]["view"] != "board" {
+		t.Fatalf("unexpected BuildTaskChip payload: %+v", chip)
+	}
+
+	needsRes := NeedsResult("need resolution", "Close Issue", "Select resolution", map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"resolution": map[string]any{"type": "string"}},
+	})
+	needsObj := needsRes.Structured.(map[string]any)["needs"].(map[string]any)
+	if needsObj["title"] != "Close Issue" || needsObj["description"] != "Select resolution" {
+		t.Fatalf("unexpected NeedsResult payload: %+v", needsRes.Structured)
+	}
 }

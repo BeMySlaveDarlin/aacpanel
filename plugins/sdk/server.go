@@ -45,6 +45,19 @@ func StructuredResult(summary string, data any) *CallResult {
 	return &CallResult{Summary: summary, Structured: data}
 }
 
+// NeedsResult returns a success result asking the host UI to collect required
+// fields described by inputSchema and retry the action with args.fields.
+func NeedsResult(summary, title, description string, inputSchema map[string]any) *CallResult {
+	needs := map[string]any{
+		"title":       title,
+		"inputSchema": inputSchema,
+	}
+	if description != "" {
+		needs["description"] = description
+	}
+	return StructuredResult(summary, map[string]any{"needs": needs})
+}
+
 // ErrorResult returns a tool-level error result without failing the RPC frame.
 func ErrorResult(msg string) *CallResult {
 	return &CallResult{Summary: msg, IsError: true}

@@ -201,3 +201,44 @@ func TestFormatDuration(t *testing.T) {
 		t.Errorf("got %q, want 2h 5m", got)
 	}
 }
+
+func TestRuntimeSharedHelpers(t *testing.T) {
+	base, host, err := NormalizeHTTPBaseURL("https://Jira.Example.net///")
+	if err != nil || base != "https://Jira.Example.net" || host != "jira.example.net" {
+		t.Fatalf("NormalizeHTTPBaseURL valid = (%q, %q, %v)", base, host, err)
+	}
+	for _, bad := range []string{"", "ftp://jira.local", "https://user:pass@jira.local", "https://bad host"} {
+		if _, _, err := NormalizeHTTPBaseURL(bad); err == nil {
+			t.Errorf("NormalizeHTTPBaseURL(%q) unexpectedly succeeded", bad)
+		}
+	}
+
+	dir := t.TempDir()
+	t.Setenv(EnvStateDir, dir)
+	type sample struct {
+		Name string `json:"name"`
+	}
+	if err := SaveStateJSON("state.json", sample{Name: "ok"}); err != nil {
+		t.Fatalf("SaveStateJSON: %v", err)
+	}
+	var loaded sample
+	if !LoadStateJSON("state.json", &loaded) || loaded.Name != "ok" {
+		t.Fatalf("LoadStateJSON got %+v", loaded)
+	}
+	if HashSecret("a", "b") == HashSecret("ab") {
+		t.Fatal("HashSecret must separate parts with NUL")
+	}
+
+	ctx := &ContourContext{
+		Sessions: []SessionContext{
+			{Name: "s1", Branch: "feat/LMS-1234-export"},
+			{Name: "s2", Branch: "feat/LMS-12340-other"},
+		},
+	}
+	if got := MatchSessionBranchForKey(ctx, "lms-1234"); got != "feat/LMS-1234-export" {
+		t.Fatalf("MatchSessionBranchForKey = %q", got)
+	}
+	if got := MatchSessionBranchForKey(ctx, "LMS-123"); got != "" {
+		t.Fatalf("expected no partial token match, got %q", got)
+	}
+}

@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,10 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -37,8 +33,8 @@ const (
 	columnsCacheTTL   = 10 * time.Minute
 	viewerCacheTTL    = 24 * time.Hour
 	metaCacheTTL      = 10 * time.Minute
-	defaultRetryAfter = 30 * time.Second
-	maxRetryAfter     = 5 * time.Minute
+	defaultRetryAfter = sdk.DefaultRetryAfter
+	maxRetryAfter     = sdk.MaxRetryAfter
 	selfMoveMaxAge    = 24 * time.Hour
 	stateFileName     = "state.json"
 )
@@ -54,30 +50,8 @@ func (e *ygHTTPError) Error() string {
 	return fmt.Sprintf("YouGile API %s %s returned %d: %s", e.Method, e.Path, e.StatusCode, e.Message)
 }
 
-type ygRateLimitError struct {
-	Path       string
-	Until      time.Time
-	RetryAfter time.Duration
-	Suppressed bool
-}
-
-func (e *ygRateLimitError) Error() string {
-	wait := int(e.RetryAfter.Round(time.Second).Seconds())
-	if wait < 1 {
-		wait = 1
-	}
-	if e.Suppressed {
-		return fmt.Sprintf("YouGile API rate limit cooldown active for %s (%ds remaining)", e.Path, wait)
-	}
-	return fmt.Sprintf("YouGile API %s returned 429 Too Many Requests (retry after %ds)", e.Path, wait)
-}
-
-func isRateLimited(err error) (*ygRateLimitError, bool) {
-	var rl *ygRateLimitError
-	if !errors.As(err, &rl) {
-		return nil, false
-	}
-	return rl, true
+func isRateLimited(err error) (*sdk.RateLimitError, bool) {
+	return sdk.IsRateLimited(err)
 }
 
 func httpStatusOf(err error) (int, bool) {
@@ -86,34 +60,6 @@ func httpStatusOf(err error) (int, bool) {
 		return 0, false
 	}
 	return he.StatusCode, true
-}
-
-func parseRetryAfter(raw string, now time.Time) time.Duration {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return defaultRetryAfter
-	}
-	if secs, err := strconv.Atoi(raw); err == nil {
-		if secs <= 0 {
-			return defaultRetryAfter
-		}
-		d := time.Duration(secs) * time.Second
-		if d > maxRetryAfter {
-			return maxRetryAfter
-		}
-		return d
-	}
-	if when, err := http.ParseTime(raw); err == nil {
-		d := when.Sub(now)
-		if d < time.Second {
-			return time.Second
-		}
-		if d > maxRetryAfter {
-			return maxRetryAfter
-		}
-		return d
-	}
-	return defaultRetryAfter
 }
 
 func readAPIKey() (string, error) {
@@ -128,39 +74,21 @@ func readAPIKey() (string, error) {
 }
 
 func hashAPIKey(key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:8])
+	return sdk.HashSecret(key)
 }
 
 type ygClient struct {
-	http  *http.Client
-	etags *sdk.ETagStore
-	now   func() time.Time
-
-	mu         sync.Mutex
-	retryUntil time.Time
+	http     *http.Client
+	etags    *sdk.ETagStore
+	now      func() time.Time
+	cooldown sdk.RateLimitCooldown
 }
 
 func newYGClient() *ygClient {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.MaxIdleConnsPerHost = 4
-	transport.MaxConnsPerHost = 4
 	return &ygClient{
 		etags: sdk.NewETagStore(),
 		now:   time.Now,
-		http: &http.Client{
-			Timeout:   20 * time.Second,
-			Transport: transport,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 10 {
-					return errors.New("stopped after 10 redirects")
-				}
-				if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
-					req.Header.Del("Authorization")
-				}
-				return nil
-			},
-		},
+		http:  sdk.NewHTTPClient(20*time.Second, 4),
 	}
 }
 
@@ -191,18 +119,9 @@ func (c *ygClient) doTagged(ctx context.Context, method, path string, body any, 
 	if err != nil {
 		return err
 	}
-	now := c.clockNow()
-	c.mu.Lock()
-	until := c.retryUntil
-	c.mu.Unlock()
 	// Refuse network calls during Retry-After cooldown to protect the shared 50 req/min company quota.
-	if now.Before(until) {
-		return &ygRateLimitError{
-			Path:       path,
-			Until:      until,
-			RetryAfter: until.Sub(now),
-			Suppressed: true,
-		}
+	if err := c.cooldown.Check(c.clockNow(), "YouGile API", path); err != nil {
+		return err
 	}
 
 	var reader io.Reader
@@ -256,21 +175,7 @@ func (c *ygClient) doTagged(ctx context.Context, method, path string, body any, 
 	}
 
 	if resp.StatusCode == http.StatusTooManyRequests {
-		hitNow := c.clockNow()
-		wait := parseRetryAfter(resp.Header.Get("Retry-After"), hitNow)
-		nextUntil := hitNow.Add(wait)
-		c.mu.Lock()
-		if nextUntil.After(c.retryUntil) {
-			c.retryUntil = nextUntil
-		} else {
-			nextUntil = c.retryUntil
-		}
-		c.mu.Unlock()
-		return &ygRateLimitError{
-			Path:       path,
-			Until:      nextUntil,
-			RetryAfter: nextUntil.Sub(hitNow),
-		}
+		return c.cooldown.Record(c.clockNow(), resp.Header.Get("Retry-After"), "YouGile API", path)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -643,74 +548,18 @@ type persistedState struct {
 	SelfMoves  map[string]selfMoveSnap `json:"selfMoves,omitempty"`
 }
 
-func stateFilePath() string {
-	dir := strings.TrimSpace(os.Getenv(sdk.EnvStateDir))
-	if dir == "" {
-		return ""
-	}
-	return filepath.Join(dir, stateFileName)
-}
-
 func loadPersistedState() persistedState {
-	path := stateFilePath()
-	if path == "" {
-		return persistedState{}
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return persistedState{}
-	}
 	var st persistedState
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return persistedState{}
-	}
+	sdk.LoadStateJSON(stateFileName, &st)
 	return st
 }
 
 func writeFileAtomic(path, tmpPattern string, raw []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, tmpPattern)
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return sdk.WriteFileAtomic(path, tmpPattern, raw)
 }
 
 func savePersistedState(st persistedState) {
-	path := stateFilePath()
-	if path == "" {
-		return
-	}
-	raw, err := json.Marshal(st)
-	if err != nil {
-		return
-	}
-	_ = writeFileAtomic(path, ".state-*.tmp", raw)
+	_ = sdk.SaveStateJSON(stateFileName, st)
 }
 
 func ygTimestamp(raw int64) time.Time {
