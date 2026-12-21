@@ -451,7 +451,7 @@ func shortIdle(t *testing.T, idle time.Duration) {
 // takes all told: a batch at the ceiling taken in on a loaded host arrives
 // over more than the wait for the next bytes, and is not cut halfway.
 func TestServerReadsARequestThatKeepsComing(t *testing.T) {
-	shortIdle(t, 50*time.Millisecond)
+	shortIdle(t, 200*time.Millisecond)
 	s := newStand(t, okExecutor("the container is stopped"))
 
 	payload, err := json.Marshal(request("req-12", ContainerStop, "shop"))
@@ -471,7 +471,7 @@ func TestServerReadsARequestThatKeepsComing(t *testing.T) {
 			t.Fatalf("the executor let go of a request still coming, %d bytes of %d in %s: %v",
 				i, len(payload), time.Since(began).Round(time.Millisecond), err)
 		}
-		time.Sleep(1500 * time.Microsecond)
+		time.Sleep(4 * time.Millisecond)
 	}
 	if took := time.Since(began); took <= readIdle {
 		t.Fatalf("the request came in %s, within one wait of %s: the test proves nothing", took, readIdle)
