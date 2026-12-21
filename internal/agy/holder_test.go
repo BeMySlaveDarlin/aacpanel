@@ -3,9 +3,11 @@ package agy
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -4546,4 +4548,44 @@ func TestHolderPluginToolPoliciesInAutoAndDefaultModes(t *testing.T) {
 		t.Fatalf("deny default ask: %+v %v", rep, err)
 	}
 	waitState(t, rig.sid, func(s State) bool { return !s.Busy })
+}
+
+// The holder takes the heaviest message the panel lets through — a full batch
+// of pictures inline, under the longest caption — rather than hanging up on it
+// halfway, which the executor only sees as a broken pipe.
+func TestHolderReadsAFullBatchOfPictures(t *testing.T) {
+	req := Request{Op: "weigh", Text: strings.Repeat("\U0001F4F7", action.TextMax)}
+	picture := base64.StdEncoding.EncodeToString(make([]byte, action.FilesBytesMax/action.FilesMax))
+	for range action.FilesMax {
+		req.Images = append(req.Images, Image{MIMEType: "image/jpeg", Data: picture})
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server, client := net.Pipe()
+	answered := make(chan struct{})
+	go func() {
+		(&Holder{}).answer(server)
+		close(answered)
+	}()
+	written := make(chan error, 1)
+	go func() {
+		_, err := client.Write(raw)
+		written <- err
+	}()
+	var rep Reply
+	err = json.NewDecoder(client).Decode(&rep)
+	client.Close()
+	<-answered
+	if err != nil {
+		t.Fatalf("no reply to a request of %d bytes: %v", len(raw), err)
+	}
+	if !strings.Contains(rep.Error, stream.NoSuchOp) {
+		t.Fatalf("a request of %d bytes was answered %q, want it read whole and refused only for its op", len(raw), rep.Error)
+	}
+	if err := <-written; err != nil {
+		t.Fatalf("the holder hung up while %d bytes were written: %v", len(raw), err)
+	}
 }

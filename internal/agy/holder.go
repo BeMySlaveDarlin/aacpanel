@@ -3,6 +3,7 @@ package agy
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,8 +31,9 @@ var (
 	controlWait = 30 * time.Second
 	// How long a closing session gets to finish session/close before SIGTERM.
 	closeWait = 20 * time.Second
-	// Largest request read on the Unix socket (covers inline base64 images).
-	maxRequest = int64(16 << 20)
+	// Largest request read on the Unix socket: a full batch of pictures from
+	// the phone travels inline in base64, with room for its caption.
+	maxRequest = int64(base64.StdEncoding.EncodedLen(action.FilesBytesMax)) + 1<<20
 	stderrKeep = 4 << 10
 	startGrace = time.Minute
 	// How long send waits after writing a mid-turn steer session/prompt for
