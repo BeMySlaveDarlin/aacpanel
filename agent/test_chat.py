@@ -6,12 +6,14 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import test_barrier  # noqa: E402,F401
 import asked  # noqa: E402
 import chat  # noqa: E402
+from chat import locate  # noqa: E402
 import contours  # noqa: E402
 import sesstate  # noqa: E402
 
@@ -1733,6 +1735,18 @@ class Path(unittest.TestCase):
 
     def test_the_conversation_is_found_by_its_identifier(self):
         self.assertEqual(chat.transcript_path(UUID), self.path)
+
+    def test_a_found_conversation_is_not_searched_for_again(self):
+        self.assertEqual(chat.transcript_path(UUID), self.path)
+        with mock.patch.object(locate.os, "listdir", side_effect=AssertionError("searched again")):
+            self.assertEqual(chat.transcript_path(UUID), self.path)
+
+    def test_a_conversation_gone_from_where_it_was_is_searched_for_again(self):
+        self.assertEqual(chat.transcript_path(UUID), self.path)
+        moved = os.path.join(self.projects, "-srv-proj-y", f"{UUID}.jsonl")
+        os.makedirs(os.path.dirname(moved))
+        os.rename(self.path, moved)
+        self.assertEqual(chat.transcript_path(UUID), moved)
 
     def test_a_foreign_path_is_not_accepted(self):
         for bad in ("../../etc/passwd", "..", "", "*", UUID + ".jsonl",

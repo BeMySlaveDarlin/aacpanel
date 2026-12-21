@@ -37,16 +37,35 @@ def dirs_for(profile):
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 
 
+# A conversation file does not move, while finding it walks the project
+# directories of every contour: the panel asks for every session on each poll.
+_found = {}
+_found_lock = threading.Lock()
+FOUND_MAX = 4096
+
+
 def transcript_path(session_id, profile=None):
     """Returns the conversation file found by its uuid: a claude transcript, a codex rollout or an agy transcript.
 
     A live thread or conversation of a home no contour lists is found by the
-    process that writes it.
+    process that writes it. A file once found is answered at once while it is
+    still there; a conversation not found yet is searched for every time.
     """
     if not UUID_RE.match(session_id or ""):
         return ""
-    return (claude_path(session_id, profile) or codex.rollout_path(session_id, profile)
+    key = (session_id, profile or "", chat.PROJECTS_DIR or "")
+    with _found_lock:
+        path = _found.get(key)
+    if path and os.path.isfile(path):
+        return path
+    path = (claude_path(session_id, profile) or codex.rollout_path(session_id, profile)
             or _live_rollout(session_id, profile) or agy_path(session_id, profile))
+    if path:
+        with _found_lock:
+            if len(_found) >= FOUND_MAX:
+                _found.clear()
+            _found[key] = path
+    return path
 
 
 def agy_path(session_id, profile=None):
