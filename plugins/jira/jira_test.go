@@ -1010,3 +1010,103 @@ func TestJiraSubprocessBoardCardNeedsAndEvents(t *testing.T) {
 		t.Fatalf("subprocess poll_events schema: %v", err)
 	}
 }
+
+func TestJiraMoveIssueSelfSuppressionAndExternalMove(t *testing.T) {
+	settings := map[string]any{
+		"baseUrl": testBaseURL,
+		"email":   testEmail,
+	}
+
+	t.Run("self_move_suppressed", func(t *testing.T) {
+		fake := newFakeJiraServer(t)
+		app, _ := newInProcessApp(t, fake, settings, "")
+
+		p0, err := app.pollEvents(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("initial pollEvents: %v", err)
+		}
+		if got := p0.Structured.(map[string]any)["events"].([]map[string]any); len(got) != 0 {
+			t.Fatalf("initial poll must emit 0 events, got %+v", got)
+		}
+		if got := app.state.PollIssues["LMS-101"].StatusID; got != "10002" {
+			t.Fatalf("initial PollIssues[LMS-101].StatusID = %q, want 10002", got)
+		}
+
+		moveRes, err := app.actionMoveIssue(context.Background(), json.RawMessage(`{"issueKey":"LMS-101","statusId":"10003"}`))
+		if err != nil || moveRes.IsError {
+			t.Fatalf("actionMoveIssue failed: res=%+v err=%v", moveRes, err)
+		}
+
+		p1, err := app.pollEvents(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("post-move pollEvents: %v", err)
+		}
+		p1Raw, _ := json.Marshal(p1.Structured)
+		if err := plugin.ValidateEvents(p1Raw); err != nil {
+			t.Fatalf("post-move events schema: %v", err)
+		}
+		if got := p1.Structured.(map[string]any)["events"].([]map[string]any); len(got) != 0 {
+			t.Fatalf("self-move must not emit issue_moved, got %+v", got)
+		}
+		if got := app.state.PollIssues["LMS-101"].StatusID; got != "10003" {
+			t.Fatalf("post-move PollIssues[LMS-101].StatusID = %q, want 10003", got)
+		}
+
+		// Subsequent external move confirms the consumed SelfMoves entry does not suppress future events.
+		fake.mu.Lock()
+		stTodo := statusTodo()
+		fake.issues[0].Fields.Status = &stTodo
+		fake.mu.Unlock()
+
+		p2, err := app.pollEvents(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("follow-up external pollEvents: %v", err)
+		}
+		p2Raw, _ := json.Marshal(p2.Structured)
+		if err := plugin.ValidateEvents(p2Raw); err != nil {
+			t.Fatalf("follow-up events schema: %v", err)
+		}
+		evs := p2.Structured.(map[string]any)["events"].([]map[string]any)
+		if len(evs) != 1 || evs[0]["event"] != "issue_moved" || evs[0]["key"] != "issue_moved:LMS-101:10003->10001" {
+			t.Fatalf("expected 1 follow-up external issue_moved (10003->10001), got %+v", evs)
+		}
+	})
+
+	t.Run("external_move_emitted", func(t *testing.T) {
+		fake := newFakeJiraServer(t)
+		app, _ := newInProcessApp(t, fake, settings, "")
+
+		p0, err := app.pollEvents(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("initial pollEvents: %v", err)
+		}
+		if got := p0.Structured.(map[string]any)["events"].([]map[string]any); len(got) != 0 {
+			t.Fatalf("initial poll must emit 0 events, got %+v", got)
+		}
+		if got := app.state.PollIssues["LMS-101"].StatusID; got != "10002" {
+			t.Fatalf("initial PollIssues[LMS-101].StatusID = %q, want 10002", got)
+		}
+
+		fake.mu.Lock()
+		stRev := statusReview()
+		fake.issues[0].Fields.Status = &stRev
+		fake.mu.Unlock()
+
+		p1, err := app.pollEvents(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("external pollEvents: %v", err)
+		}
+		p1Raw, _ := json.Marshal(p1.Structured)
+		if err := plugin.ValidateEvents(p1Raw); err != nil {
+			t.Fatalf("external events schema: %v", err)
+		}
+		evs := p1.Structured.(map[string]any)["events"].([]map[string]any)
+		if len(evs) != 1 {
+			t.Fatalf("expected 1 external issue_moved event, got %+v", evs)
+		}
+		ev := evs[0]
+		if ev["event"] != "issue_moved" || ev["key"] != "issue_moved:LMS-101:10002->10003" || ev["body"] != "In Progress -> In Review" {
+			t.Fatalf("unexpected external issue_moved event: %+v", ev)
+		}
+	})
+}

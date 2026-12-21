@@ -17,15 +17,12 @@ func (p *jiraPlugin) recordSelfMove(issueKey, statusID string) {
 	if p.state.SelfMoves == nil {
 		p.state.SelfMoves = make(map[string]selfMoveSnap)
 	}
+	// Keep PollIssues at the last status actually returned by poll_events;
+	// advancing it here masks SelfMoves suppression and risks a spurious
+	// reverse issue_moved event while Jira's search index catches up.
 	p.state.SelfMoves[issueKey] = selfMoveSnap{
 		StatusID: statusID,
 		At:       p.now(),
-	}
-	if p.state.PollIssues != nil {
-		if snap, ok := p.state.PollIssues[issueKey]; ok {
-			snap.StatusID = statusID
-			p.state.PollIssues[issueKey] = snap
-		}
 	}
 	st := p.state
 	p.mu.Unlock()
