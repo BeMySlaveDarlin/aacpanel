@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "id": "gitlab",
   "name": "GitLab",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Merge requests, CI/CD pipelines, review actions, and event notifications for self-hosted GitLab",
   "icon": "icon.svg",
   "icons": {

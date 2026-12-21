@@ -188,10 +188,7 @@ func ShortErr(err error) string {
 		return ""
 	}
 	msg := strings.TrimSpace(err.Error())
-	if len(msg) > 120 {
-		return msg[:117] + "..."
-	}
-	return msg
+	return TruncateRunes(msg, 120)
 }
 
 // ParseRFC3339 parses an RFC3339 timestamp string, with or without fractional seconds.

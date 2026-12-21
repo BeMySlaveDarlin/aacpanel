@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	pluginVersion = "0.1.1"
+	pluginVersion = "0.1.2"
 	userAgent     = "aacpanel-plugin-gitlab/" + pluginVersion
 	envAPIBase    = "AACP_GITLAB_API_URL"
 	maxAPIBytes   = 8 << 20
@@ -269,31 +269,11 @@ func (c *glClient) doTagged(ctx context.Context, resolvedBaseURL, method, path s
 		return nil, fmt.Errorf("read GitLab API response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var apiErr struct {
-			Message any    `json:"message"`
-			Error   string `json:"error"`
-		}
-		msg := strings.TrimSpace(string(respBody))
-		if json.Unmarshal(respBody, &apiErr) == nil {
-			switch v := apiErr.Message.(type) {
-			case string:
-				if v != "" {
-					msg = v
-				}
-			default:
-				if apiErr.Error != "" {
-					msg = apiErr.Error
-				}
-			}
-		}
-		if len(msg) > 200 {
-			msg = msg[:200] + "..."
-		}
 		return resp.Header, &glHTTPError{
 			Method:     method,
 			Path:       path,
 			StatusCode: resp.StatusCode,
-			Message:    msg,
+			Message:    sdk.APIErrorMessage(resp.StatusCode, resp.Header.Get("Content-Type"), respBody),
 		}
 	}
 	if method == http.MethodGet && c.etags != nil {

@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	pluginVersion     = "0.2.0"
+	pluginVersion     = "0.2.1"
 	userAgent         = "aacpanel-plugin-yougile/" + pluginVersion
 	defaultAPIBase    = "https://ru.yougile.com/api-v2"
 	envAPIBase        = "AACP_YOUGILE_API_URL"
@@ -274,7 +274,7 @@ func (c *ygClient) doTagged(ctx context.Context, method, path string, body any, 
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := extractAPIErrorMessage(respBody)
+		msg := sdk.APIErrorMessage(resp.StatusCode, resp.Header.Get("Content-Type"), respBody)
 		return &ygHTTPError{
 			Method:     method,
 			Path:       path,
@@ -295,40 +295,6 @@ func (c *ygClient) doTagged(ctx context.Context, method, path string, body any, 
 		return fmt.Errorf("decode YouGile API %s %s: %w", method, path, err)
 	}
 	return nil
-}
-
-func extractAPIErrorMessage(respBody []byte) string {
-	var apiErr struct {
-		Message any    `json:"message"`
-		Error   string `json:"error"`
-	}
-	msg := strings.TrimSpace(string(respBody))
-	if json.Unmarshal(respBody, &apiErr) == nil {
-		switch v := apiErr.Message.(type) {
-		case string:
-			if strings.TrimSpace(v) != "" {
-				msg = strings.TrimSpace(v)
-			}
-		case []any:
-			parts := make([]string, 0, len(v))
-			for _, item := range v {
-				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-					parts = append(parts, strings.TrimSpace(s))
-				}
-			}
-			if len(parts) > 0 {
-				msg = strings.Join(parts, "; ")
-			}
-		default:
-			if strings.TrimSpace(apiErr.Error) != "" {
-				msg = strings.TrimSpace(apiErr.Error)
-			}
-		}
-	}
-	if len(msg) > 200 {
-		msg = msg[:200] + "..."
-	}
-	return msg
 }
 
 type ygPaging struct {

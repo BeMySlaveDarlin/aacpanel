@@ -25,6 +25,7 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/plugin"
+	"aacpanel/plugins/sdk"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -1143,8 +1144,8 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rawManifest, &mDoc); err != nil {
 		t.Fatal(err)
 	}
-	if mDoc["version"] != "0.1.1" {
-		t.Fatalf("version = %v, want 0.1.1", mDoc["version"])
+	if mDoc["version"] != "0.1.2" {
+		t.Fatalf("version = %v, want 0.1.2", mDoc["version"])
 	}
 	if netList, ok := mDoc["network"].([]any); !ok || len(netList) != 0 {
 		t.Fatalf("GitLab manifest.network must be empty, got %v", mDoc["network"])
@@ -2859,5 +2860,51 @@ func TestGitLabPluginRetryPipelineLabels(t *testing.T) {
 		if len(ciActs) != 1 || ciActs[0] != tc.retryTitle {
 			t.Errorf("MR !%d retry_pipeline titles = %v, want [%q]", tc.iid, ciActs, tc.retryTitle)
 		}
+	}
+}
+
+func TestGitLabClientFormatsHTMLErrorsAndJSONErrors(t *testing.T) {
+	var mode atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 0:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<!doctype html><html><head><title>Forbidden</title></head><body><h1>Forbidden</h1><p>Blocked by proxy</p></body></html>`))
+		case 1:
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`<html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1><p>nginx</p></body></html>`))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"403 Forbidden"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	secretsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretsDir, "token"), []byte("test-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(sdk.EnvSecretsDir, secretsDir)
+	t.Setenv(envAPIBase, srv.URL)
+	c := newGLClient()
+
+	_, err := c.Viewer(context.Background(), srv.URL)
+	if err == nil || strings.Contains(err.Error(), "<") || !strings.Contains(err.Error(), "Forbidden: Blocked by proxy") || !strings.Contains(err.Error(), "VPN") {
+		t.Fatalf("unexpected 403 HTML error: %v", err)
+	}
+
+	mode.Store(1)
+	_, err = c.Viewer(context.Background(), srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "502 Bad Gateway: nginx") || strings.Contains(err.Error(), "<") {
+		t.Fatalf("unexpected 502 HTML error: %v", err)
+	}
+
+	mode.Store(2)
+	_, err = c.Viewer(context.Background(), srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "returned 403: 403 Forbidden") || strings.Contains(err.Error(), "VPN") {
+		t.Fatalf("unexpected 403 JSON error: %v", err)
 	}
 }

@@ -251,6 +251,10 @@ var (
 		// of a machine in another locale writes it — data the code has to accept.
 		"internal/settings/settings_test.go": {`'а' && r <= 'я'`, `'А' && r <= 'Я'`, `'ё'`, `'Ё'`},
 		"internal/action/validate_test.go":   {`Снимок_экрана_2026-08-31_в_01.05.png`},
+
+		// Expected Russian text from the captured YouGile 403 block-page fixture.
+		"plugins/sdk/http_error_test.go":  {`"Доступ ограничен"`, `"Доступ к ресурсу временно ограничен с вашего IP-адреса"`},
+		"plugins/yougile/yougile_test.go": {`"Доступ ограничен"`, `"Доступ к ресурсу временно ограничен с вашего IP-адреса"`},
 	}
 
 	cyrillicLines = map[string][]string{
@@ -258,7 +262,7 @@ var (
 		"internal/question/candidate.go": {"words     = regexp.MustCompile"},
 		// The rows of the table above: the check names what it allows, so the
 		// allowed spelling is written out here in full.
-		"internal/hostcfg/fixtures_test.go": {`"agent/`, `"internal/`, `"web/`},
+		"internal/hostcfg/fixtures_test.go": {`"agent/`, `"internal/`, `"plugins/`, `"web/`},
 	}
 )
 
@@ -310,9 +314,10 @@ func TestRepositorySpeaksOneLanguage(t *testing.T) {
 }
 
 // skipFromLanguageCheck names what is allowed to speak otherwise: vendored code
-// is somebody else's.
+// is somebody else's, and yougile_403.html is a captured third-party Russian
+// HTTP 403 block-page fixture.
 func skipFromLanguageCheck(rel string) bool {
-	return strings.HasPrefix(rel, "web/vendor/")
+	return strings.HasPrefix(rel, "web/vendor/") || rel == "plugins/sdk/testdata/yougile_403.html"
 }
 
 func short(s string) string {

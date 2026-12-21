@@ -580,8 +580,8 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if manifest.Version != "0.3.2" {
-		t.Fatalf("manifest.Version = %q, want 0.3.2", manifest.Version)
+	if manifest.Version != "0.3.3" {
+		t.Fatalf("manifest.Version = %q, want 0.3.3", manifest.Version)
 	}
 
 	stateDir := t.TempDir()
@@ -2966,5 +2966,51 @@ func TestGitHubPluginCIActionsAndFormatting(t *testing.T) {
 				t.Errorf("timed_out view_run %d actions = %+v, want Rerun failed jobs and Rerun all jobs", f.id, pipe.Actions)
 			}
 		}
+	}
+}
+
+func TestGitHubClientFormatsHTMLErrorsAndJSONErrors(t *testing.T) {
+	var mode atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 0:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<!doctype html><html><head><title>Access denied</title></head><body><h1>Access denied</h1><p>Blocked by edge</p></body></html>`))
+		case 1:
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`<html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1><p>proxy</p></body></html>`))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"Resource not accessible"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	secretsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretsDir, "token"), []byte("test-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(sdk.EnvSecretsDir, secretsDir)
+	t.Setenv(envAPIBase, srv.URL)
+	c := newGHClient()
+
+	_, err := c.ViewerLogin(context.Background())
+	if err == nil || strings.Contains(err.Error(), "<") || !strings.Contains(err.Error(), "Access denied: Blocked by edge") || !strings.Contains(err.Error(), "VPN") {
+		t.Fatalf("unexpected 403 HTML error: %v", err)
+	}
+
+	mode.Store(1)
+	_, err = c.ViewerLogin(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "502 Bad Gateway: proxy") || strings.Contains(err.Error(), "<") {
+		t.Fatalf("unexpected 502 HTML error: %v", err)
+	}
+
+	mode.Store(2)
+	_, err = c.ViewerLogin(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "returned 403: Resource not accessible") || strings.Contains(err.Error(), "VPN") {
+		t.Fatalf("unexpected 403 JSON error: %v", err)
 	}
 }

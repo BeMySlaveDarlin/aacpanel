@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "id": "yougile",
   "name": "YouGile",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "YouGile task board with saved filters, task details with chat comments, task actions, and assignment/move notifications",
   "icon": "icon.svg",
   "icons": {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/plugin"
@@ -457,5 +458,20 @@ done
 		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expected %s removed, got %v", dir, err)
 		}
+	}
+}
+
+func TestClassifyPluginCallErrTruncatesByRunes(t *testing.T) {
+	stderr := "a" + strings.Repeat(string(rune(0x0414)), 350)
+	pe := classifyPluginCallErr(errors.New("failed"), stderr, nil, action.PluginCodeToolError)
+	if !utf8.ValidString(pe.Message) || strings.ContainsRune(pe.Message, utf8.RuneError) {
+		t.Fatalf("classifyPluginCallErr produced invalid UTF-8: %q", pe.Message)
+	}
+	if !strings.Contains(pe.Message, "...") {
+		t.Fatalf("expected truncated stderr marker in %q", pe.Message)
+	}
+	got := truncateRunes("a"+strings.Repeat(string(rune(0x0414)), 200), 160)
+	if !utf8.ValidString(got) || strings.ContainsRune(got, utf8.RuneError) || utf8.RuneCountInString(strings.TrimSuffix(got, "...")) != 160 {
+		t.Fatalf("unexpected truncateRunes result: %q", got)
 	}
 }

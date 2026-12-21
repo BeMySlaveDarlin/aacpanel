@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/plugin"
@@ -684,7 +685,7 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if m.ID != "yougile" || m.APIVersion != 1 || m.Version != "0.2.0" {
+	if m.ID != "yougile" || m.APIVersion != 1 || m.Version != "0.2.1" {
 		t.Fatalf("unexpected manifest identity: %+v", m)
 	}
 
@@ -720,8 +721,8 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Initialize (configured): %v", err)
 	}
-	if initRes.ServerInfo.Version != "0.2.0" {
-		t.Fatalf("server version = %q, want 0.2.0", initRes.ServerInfo.Version)
+	if initRes.ServerInfo.Version != "0.2.1" {
+		t.Fatalf("server version = %q, want 0.2.1", initRes.ServerInfo.Version)
 	}
 	toolsCold, err := cCfg.ListTools(ctx)
 	if err != nil {
@@ -1538,5 +1539,62 @@ func TestYouGileStatePersistenceAcrossRestart(t *testing.T) {
 	}
 	if got := fake.totalRequests(); got != 1 || fake.count("/api-v2/task-list") != 1 {
 		t.Fatalf("second process expected 1 task-list request only, got %d", got)
+	}
+}
+
+func TestYouGileClientFormatsHTMLErrorsAndJSONErrors(t *testing.T) {
+	blockPage, err := os.ReadFile("../sdk/testdata/yougile_403.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mode atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 0:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write(blockPage)
+		case 1:
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`<html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1><p>nginx/1.24.0</p></body></html>`))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"task not found"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	secretsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretsDir, secretAPIKey), []byte("test-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(sdk.EnvSecretsDir, secretsDir)
+	t.Setenv(envAPIBase, srv.URL)
+	c := newYGClient()
+
+	_, err = c.ListColumns(context.Background(), testBoardID)
+	if err == nil {
+		t.Fatal("expected 403 error")
+	}
+	msg := err.Error()
+	if !utf8.ValidString(msg) || strings.ContainsRune(msg, utf8.RuneError) {
+		t.Fatalf("403 error has invalid UTF-8: %q", msg)
+	}
+	if strings.Contains(msg, "<html") || !strings.Contains(msg, "Доступ ограничен") || !strings.Contains(msg, "Доступ к ресурсу временно ограничен с вашего IP-адреса") || !strings.Contains(msg, "VPN") {
+		t.Fatalf("unexpected 403 error message: %q", msg)
+	}
+
+	mode.Store(1)
+	_, err = c.ListColumns(context.Background(), testBoardID)
+	if err == nil || !strings.Contains(err.Error(), "502 Bad Gateway: nginx/1.24.0") || strings.Contains(err.Error(), "<") {
+		t.Fatalf("unexpected 502 error message: %v", err)
+	}
+
+	mode.Store(2)
+	_, err = c.ListColumns(context.Background(), testBoardID)
+	if err == nil || !strings.Contains(err.Error(), "returned 404: task not found") {
+		t.Fatalf("unexpected 404 JSON error message: %v", err)
 	}
 }

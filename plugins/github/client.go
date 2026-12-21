@@ -22,9 +22,10 @@ import (
 )
 
 const (
+	pluginVersion  = "0.3.3"
 	defaultAPIBase = "https://api.github.com"
 	envAPIBase     = "AACP_GITHUB_API_URL"
-	userAgent      = "aacpanel-plugin-github/0.3.2"
+	userAgent      = "aacpanel-plugin-github/" + pluginVersion
 	maxAPIBytes    = 8 << 20
 )
 
@@ -163,21 +164,11 @@ func (c *ghClient) doTagged(ctx context.Context, method, path string, body any, 
 		return nil, fmt.Errorf("read GitHub API response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var apiErr struct {
-			Message string `json:"message"`
-		}
-		msg := strings.TrimSpace(string(respBody))
-		if json.Unmarshal(respBody, &apiErr) == nil && apiErr.Message != "" {
-			msg = apiErr.Message
-		}
-		if len(msg) > 200 {
-			msg = msg[:200] + "..."
-		}
 		return resp.Header, &ghHTTPError{
 			Method:     method,
 			Path:       path,
 			StatusCode: resp.StatusCode,
-			Message:    msg,
+			Message:    sdk.APIErrorMessage(resp.StatusCode, resp.Header.Get("Content-Type"), respBody),
 		}
 	}
 	if method == http.MethodGet && c.etags != nil {

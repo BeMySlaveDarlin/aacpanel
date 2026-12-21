@@ -418,6 +418,14 @@ func computePluginConfigKey(pluginID, hash string, settings json.RawMessage, ins
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "..."
+}
+
 func classifyPluginCallErr(err error, stderr string, secrets []string, fallbackCode string) *action.PluginError {
 	code := fallbackCode
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -429,9 +437,7 @@ func classifyPluginCallErr(err error, stderr string, secrets []string, fallbackC
 	if stderr != "" {
 		se := scrubSecrets(strings.TrimSpace(stderr), secrets)
 		if se != "" && !strings.Contains(msg, se) {
-			if len(se) > 300 {
-				se = se[:300] + "..."
-			}
+			se = truncateRunes(se, 300)
 			msg += " (stderr: " + se + ")"
 		}
 	}
@@ -705,10 +711,7 @@ func (e *Executor) RunPluginAction(ctx context.Context, req action.Request) (str
 	}
 	detail := fmt.Sprintf("%s %s completed", req.Target, req.Plugin.Tool)
 	if text := scrubSecrets(strings.TrimSpace(firstToolText(res)), secretVals); text != "" {
-		if len(text) > 160 {
-			text = text[:160] + "..."
-		}
-		detail = text
+		detail = truncateRunes(text, 160)
 	}
 	return detail, out, nil
 }

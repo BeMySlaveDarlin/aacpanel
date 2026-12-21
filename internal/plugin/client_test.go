@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func buildProbePlugin(t *testing.T) string {
@@ -303,5 +304,19 @@ func main() {
 		if len(res.Content) != 1 || res.Content[0].Text != "last-reply" {
 			t.Fatalf("iter %d unexpected reply: %+v", i, res)
 		}
+	}
+}
+
+func TestTruncateTextPreservesUTF8Runes(t *testing.T) {
+	in := "a" + strings.Repeat(string(rune(0x0414)), 250)
+	got := truncateText(in, 200)
+	if !utf8.ValidString(got) || strings.ContainsRune(got, utf8.RuneError) {
+		t.Fatalf("truncateText produced invalid UTF-8: %q", got)
+	}
+	if !strings.HasSuffix(got, "...") {
+		t.Fatalf("truncateText missing ellipsis: %q", got)
+	}
+	if n := utf8.RuneCountInString(strings.TrimSuffix(got, "...")); n != 200 {
+		t.Fatalf("truncateText kept %d runes, want 200", n)
 	}
 }
