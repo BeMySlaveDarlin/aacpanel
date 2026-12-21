@@ -49,6 +49,11 @@ const closed = (contour, n) => Array.from({ length: n }, (_, i) => ({
 }));
 window.fetch = counted(async (url) => {
     const u = new URL(String(url), location.href);
+    // The list shows closed conversations only when the person asked for
+    // them: this page reads them, so it asks.
+    if (u.pathname === "/api/settings/sessions") {
+        return new Response(JSON.stringify({ showClosed: true, listCards: 30 }), { headers: { "Content-Type": "application/json" } });
+    }
     if (u.pathname === "/api/sessions/archive") {
         asked.push(u.search);
         const rows = u.searchParams.getAll("contour").map(Number).flatMap((c) => closed(c, 3))

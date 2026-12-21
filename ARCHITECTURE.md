@@ -3960,7 +3960,7 @@ the person stands in needs you; the rest keep the map's order, with sessions
 outside the map after its projects. Rows within a project and outside the map
 stand by name, with children under their parents. Activity changes what a row
 says without moving it. On both phone and desktop, live sessions are uncapped;
-when `Show closed sessions` is enabled (the default in panel settings via
+when `Show closed sessions` is enabled (off by default; panel settings via
 `/api/settings/sessions`), closed conversations fill the contour list up to
 `Cards in the list` (`30` by default) newest-first by closing time, plus any
 conversation closed within the last five minutes. A closed session is a name,

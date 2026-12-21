@@ -398,14 +398,16 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
     // open. The arrow keys go down the same rows, block after block; a run and
     // a session still being raised are not among them.
     const entry = map.find((p) => p.profile === shown) || null;
-    const { prefs } = useSessionPrefs();
+    const { prefs, kind: prefsKind } = useSessionPrefs();
     // Closed conversations are fetched for the contour shown, in snapshot order
-    // for skip, so live sessions are never duplicated as closed cards.
+    // for skip, so live sessions are never duplicated as closed cards. The ask
+    // waits for the settings: its size depends on them.
     const skip = all.map((s) => s.sessionId).filter(Boolean);
     const archiveAsk = prefs.showClosed ? Math.min(100, Math.max((prefs.listCards || 30) + 20, 50)) : ARCHIVE_MIN_ASK;
+    const held = prefsKind === "idle";
     const past = useSessionsArchive(entry && entry.id
-        ? { limit: archiveAsk, contour: entry.id, skip }
-        : { limit: archiveAsk, profile: shown, skip });
+        ? { limit: archiveAsk, contour: entry.id, skip, held }
+        : { limit: archiveAsk, profile: shown, skip, held });
     const archive = past.kind === "ready" ? (past.archive && past.archive.rows) || [] : [];
     const recent = archive.filter(spoke);
 

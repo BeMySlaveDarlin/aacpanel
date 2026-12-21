@@ -20,9 +20,11 @@ type sessionListPrefs struct {
 	ListCards  int  `json:"listCards"`
 }
 
+// defaultSessionListPrefs keeps closed conversations out of the list until the
+// person asks for them: a list full of what already ended reads as clutter.
 func defaultSessionListPrefs() sessionListPrefs {
 	return sessionListPrefs{
-		ShowClosed: true,
+		ShowClosed: false,
 		ListCards:  defaultListCards,
 	}
 }

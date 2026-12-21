@@ -90,11 +90,12 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
         return () => { if (onChat) onChat(false); };
     }, [Boolean(chat), onChat]);
 
-    const { prefs } = useSessionPrefs();
+    const { prefs, kind: prefsKind } = useSessionPrefs();
+    // The ask waits for the settings: its size depends on them.
     const archiveAsk = prefs.showClosed ? Math.min(100, Math.max((prefs.listCards || 30) + 20, 50)) : RECENT_ASK;
     const allSessions = (snapshot && snapshot.sessions) || [];
     const skip = allSessions.map((s) => s.sessionId).filter(Boolean).sort();
-    const recentState = useSessionsArchive({ limit: archiveAsk, profile, contour, skip });
+    const recentState = useSessionsArchive({ limit: archiveAsk, profile, contour, skip, held: prefsKind === "idle" });
     const recent = recentState.kind === "ready" ? spoken(recentState.archive.rows) : [];
 
     // The open conversation follows its session: to a new name when it is

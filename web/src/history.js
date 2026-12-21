@@ -29,12 +29,15 @@ export function bucketText(resolution, stepSec) {
     return `${name}, step ${Math.round(stepSec / 3600)} h`;
 }
 
+// useEndpoint stays loading without asking while url is empty: a caller that
+// still waits for what the address depends on passes none.
 export function useEndpoint(url, what) {
     const [state, setState] = useState({ kind: "loading" });
 
     useEffect(() => {
         let alive = true;
         setState({ kind: "loading" });
+        if (!url) return undefined;
 
         fetch(url, { credentials: "same-origin" })
             .then(async (response) => {
@@ -100,7 +103,9 @@ export function useArchiveSearch(reset) {
     return { query, q, onInput };
 }
 
-export function useSessionsArchive({ limit, offset, skip, profile, contour, project, q } = {}) {
+// useSessionsArchive asks nothing while held, so a list whose size waits for
+// the session settings asks once, by the settings, not first by the default.
+export function useSessionsArchive({ limit, offset, skip, profile, contour, project, q, held = false } = {}) {
     const query = new URLSearchParams();
     if (limit) query.set("limit", limit);
     if (project) query.set("project", project);
@@ -109,7 +114,7 @@ export function useSessionsArchive({ limit, offset, skip, profile, contour, proj
     if (skip && skip.length) query.set("skip", skip.join(","));
     if (contour) query.set("contour", contour);
     else if (profile) query.set("profile", profile);
-    const state = useEndpoint(`/api/sessions/archive?${query}`, "the session archive");
+    const state = useEndpoint(held ? "" : `/api/sessions/archive?${query}`, "the session archive");
     return state.kind === "ready" ? { kind: "ready", archive: state.data } : state;
 }
 

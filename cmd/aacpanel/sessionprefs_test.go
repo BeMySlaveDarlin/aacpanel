@@ -32,8 +32,8 @@ func TestSessionPrefsRoundTripAndSettingsEndpointPG(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.ShowClosed || got.ListCards != 30 {
-		t.Fatalf("defaults = %+v, want showClosed=true listCards=30", got)
+	if got.ShowClosed || got.ListCards != 30 {
+		t.Fatalf("defaults = %+v, want showClosed=false listCards=30", got)
 	}
 
 	// Preserve unrelated top-level keys inside panel_prefs.
@@ -107,8 +107,8 @@ func TestSessionPrefsValidationAndUnavailable(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &settingsBody); err != nil {
 		t.Fatal(err)
 	}
-	if !settingsBody.Sessions.ShowClosed || settingsBody.Sessions.ListCards != 30 {
-		t.Fatalf("default /api/settings sessions = %+v", settingsBody.Sessions)
+	if settingsBody.Sessions.ShowClosed || settingsBody.Sessions.ListCards != 30 {
+		t.Fatalf("default /api/settings sessions = %+v, want closed hidden and 30 cards", settingsBody.Sessions)
 	}
 
 	for _, bad := range []string{

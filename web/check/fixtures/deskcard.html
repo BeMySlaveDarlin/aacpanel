@@ -121,6 +121,9 @@ const sent = [];
 const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
 window.fetch = counted(async (url, init) => {
     const u = String(url);
+    // The list shows closed conversations only when the person asked for
+    // them: this page reads them, so it asks.
+    if (u.startsWith("/api/settings/sessions")) return json({ showClosed: true, listCards: 30 });
     if (u === "/api/actions") {
         sent.push(JSON.parse(init.body));
         return json({ ok: true, detail: "done" });

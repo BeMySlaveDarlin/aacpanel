@@ -6,8 +6,9 @@ import { useEffect, useState } from "preact/hooks";
 export const LIST_CARDS_MIN = 1;
 export const LIST_CARDS_MAX = 100;
 
+// Closed conversations stay out of the list until the person asks for them.
 export const DEFAULT_SESSION_PREFS = Object.freeze({
-    showClosed: true,
+    showClosed: false,
     listCards: 30,
 });
 
