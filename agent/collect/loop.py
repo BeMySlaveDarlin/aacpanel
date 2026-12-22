@@ -24,8 +24,8 @@ from .limits import limits
 from .metrics import cpu_jiffies, disks, mem_info, net_counters, net_link, read
 from .procs import proc_sample, proc_top
 from .thermal import temperatures
-from .workers import (models_snapshot, models_worker, probe_worker,
-                      probes_snapshot, sessions_worker)
+from .workers import (models_snapshot, probe_worker, probes_snapshot,
+                      sessions_worker)
 
 
 def write_state(state):
@@ -57,10 +57,6 @@ def main():
     probes = {"at": 0, "items": []}
     probes_lock = threading.Lock()
     threading.Thread(target=probe_worker, args=(probes, probes_lock), daemon=True).start()
-
-    catalog = {"catalog": None}
-    catalog_lock = threading.Lock()
-    threading.Thread(target=models_worker, args=(catalog, catalog_lock), daemon=True).start()
 
     threading.Thread(target=chat.worker, daemon=True).start()
 
@@ -152,7 +148,7 @@ def main():
             "profiles": contours.described(),
             "signIns": contours.sign_ins(),
             "tokenSignIns": contours.token_sign_ins(),
-            "models": models_snapshot(catalog, catalog_lock),
+            "models": models_snapshot(),
             "probes": probes_snapshot(probes, probes_lock),
             "codexReleases": held.codex_releases(),
             "agyReleases": held.agy_releases(),

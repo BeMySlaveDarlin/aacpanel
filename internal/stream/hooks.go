@@ -77,17 +77,21 @@ func (h *Holder) onHook(requestID, name string, input json.RawMessage) {
 	response = answer
 }
 
-// hookEnv is the environment claude runs with, the one a hook from settings
-// inherits as its child. The wrapper of the contours picks the account by
-// the directory and execs claude with CLAUDE_CONFIG_DIR of its own, so the
-// environment the holder started it with names no account, and a hook given
-// that one reads the limits and the checklist of the first contour. The
-// start environment stands in only when the process cannot be read.
-func (h *Holder) hookEnv() []string {
-	pid := strconv.Itoa(h.cmd.Process.Pid)
-	env := h.cmd.Environ()
+// claudeEnv is the environment claude runs with. The wrapper of the contours
+// picks the account by the directory and execs claude with CLAUDE_CONFIG_DIR
+// of its own, so the environment the holder started it with names no
+// account: a hook given that one reads the limits and the checklist of the
+// first contour, and the menu of the models would be kept for an account the
+// session is not on. The start environment stands in only when the process
+// cannot be read.
+func (h *Holder) claudeEnv() []string {
 	if vars := hostproc.Environ(procDir, h.cmd.Process.Pid); vars != nil {
-		env = vars
+		return vars
 	}
-	return append(env, hook.PIDEnv+"="+pid)
+	return h.cmd.Environ()
+}
+
+// hookEnv is the environment a hook from settings inherits as claude's child.
+func (h *Holder) hookEnv() []string {
+	return append(h.claudeEnv(), hook.PIDEnv+"="+strconv.Itoa(h.cmd.Process.Pid))
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,6 +33,21 @@ func fakeClaude() int {
 	if os.Getenv("FAKE_DIE") == "1" {
 		fmt.Fprintln(os.Stderr, "boom: not signed in")
 		return 3
+	}
+	// As the wrapper of the contours does: claude is started with no account
+	// and execs itself with the one picked for the directory.
+	if dir := os.Getenv("FAKE_WRAPPER_ACCOUNT"); dir != "" && os.Getenv("CLAUDE_CONFIG_DIR") == "" {
+		self, err := os.Executable()
+		if err == nil {
+			err = syscall.Exec(self, os.Args, append(os.Environ(), "CLAUDE_CONFIG_DIR="+dir))
+		}
+		fmt.Fprintln(os.Stderr, "the wrapper did not exec claude:", err)
+		return 4
+	}
+	// The menu of the models claude gives at the handshake.
+	var menu any = []any{map[string]any{"value": "haiku"}}
+	if raw := os.Getenv("FAKE_MODELS"); raw != "" {
+		menu = json.RawMessage(raw)
 	}
 	logf, _ := os.OpenFile(os.Getenv("FAKE_LOG"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	out := func(obj any) {
@@ -138,7 +154,7 @@ func fakeClaude() int {
 					permMode = "default"
 				}
 				body = map[string]any{"commands": []any{map[string]any{"name": "context"}},
-					"models": []any{map[string]any{"value": "haiku"}}, "current_permission_mode": permMode, "held": os.Getenv("AACP_HOOKS_HELD"), "hook_pid": os.Getenv("AACP_HOOK_PID"), "config": os.Getenv("CLAUDE_CONFIG_DIR")}
+					"models": menu, "current_permission_mode": permMode, "held": os.Getenv("AACP_HOOKS_HELD"), "hook_pid": os.Getenv("AACP_HOOK_PID"), "config": os.Getenv("CLAUDE_CONFIG_DIR")}
 			case "interrupt":
 				body = map[string]any{"still_queued": []any{}}
 			case "set_model":

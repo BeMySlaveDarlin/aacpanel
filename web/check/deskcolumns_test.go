@@ -22,6 +22,8 @@ func TestTheDesktopSettingsAreThreeColumns(t *testing.T) {
 		EscapeOpen         []string       `json:"escapeOpen"`
 		AfterDiscard       []string       `json:"afterDiscard"`
 		Popover            bool           `json:"popover"`
+		PopLines           []string       `json:"popLines"`
+		PopSaid            string         `json:"popSaid"`
 		PopBar             string         `json:"popBar"`
 		PopClosedPageStays bool           `json:"popClosedPageStays"`
 		MoveSheet          string         `json:"moveSheet"`
@@ -48,6 +50,12 @@ func TestTheDesktopSettingsAreThreeColumns(t *testing.T) {
 	}
 	if !got.Popover || got.PopBar != "1 change" || !got.PopClosedPageStays {
 		t.Errorf("the model popover: shown %v, its bar %q, the page stays after Escape %v", got.Popover, got.PopBar, got.PopClosedPageStays)
+	}
+	// No session of the account has run on the stream, so there is no menu of
+	// claude's: the aliases alone, and the list says when the models come.
+	if len(got.PopLines) != 6 || strings.Join(got.PopLines[:5], "|") != "fable|opus|opus[1m]|sonnet|haiku" ||
+		got.PopSaid != "account personal: its models are listed after its first session on the stream — until then, aliases" {
+		t.Errorf("the model popover with no menu lists %v and says %q", got.PopLines, got.PopSaid)
 	}
 	if c := got.Close; c == nil || c.InTree {
 		t.Errorf("the close of the settings is missing or belongs to the tree: %+v", got.Close)

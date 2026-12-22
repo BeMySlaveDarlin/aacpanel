@@ -11,11 +11,6 @@ export const MODELS = (COMMANDS.model.args || []).filter((value) => value !== "d
 const ULTRACODE = "ultracode";
 export const EFFORTS = (COMMANDS.effort.args || []).filter((id) => id !== ULTRACODE);
 
-function family(id) {
-    const found = /^claude-([a-z]+)/.exec(String(id || ""));
-    return found ? found[1] : "";
-}
-
 function windowShort(tokens) {
     if (!tokens) return "";
     if (tokens >= 1000000) return `${Math.round(tokens / 100000) / 10}M`.replace(".0", "");
@@ -23,11 +18,11 @@ function windowShort(tokens) {
     return String(tokens);
 }
 
-// modelLabel returns the list row: the alias, the model behind it and its window.
+// modelLabel returns the list row: the alias, the model the menu of claude
+// says it stands for and its window.
 export function modelLabel(alias, catalog) {
     const rows = (catalog && catalog.state === "ok" && catalog.models) || [];
-    const want = family(`claude-${String(alias).split("[")[0]}`);
-    const found = rows.find((row) => family(row.id) === want);
+    const found = rows.find((row) => row.value === alias);
     if (!found) return alias;
     const parts = [alias, found.name || found.id];
     const short = windowShort(found.window);
@@ -37,7 +32,7 @@ export function modelLabel(alias, catalog) {
 
 function catalogNote(catalog) {
     if (!catalog || catalog.state === "ok") return "";
-    return "the model catalogue was not read — aliases are shown";
+    return "the models of the account are listed after its first session on the stream — until then, aliases";
 }
 
 export const MODES = ["default", "acceptEdits", "auto", "plan"];

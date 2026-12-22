@@ -14,13 +14,8 @@ import archive  # noqa: E402
 import chat  # noqa: E402
 import ctx  # noqa: E402
 import held  # noqa: E402
-import models  # noqa: E402
 import sesstate  # noqa: E402
 from test_sesstate import spawn  # noqa: E402
-
-def setUpModule():
-    models.CACHE_PATH = None
-
 
 UUID_A = "11111111-1111-4111-8111-111111111111"
 UUID_B = "22222222-2222-4222-8222-222222222222"

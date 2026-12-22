@@ -30,23 +30,42 @@ export function catalogRows(catalog) {
     return (catalog && catalog.state === "ok" && catalog.models) || [];
 }
 
-// modelRows returns what the Claude model picker offers: aliases first, then
-// pinned catalog versions. Without a catalog only aliases are shown.
+// An alias of the menu is a line whose value is not the model it stands for.
+function isAlias(row) {
+    return Boolean(row.value) && row.value !== row.id;
+}
+
+// modelRows returns what the Claude model picker offers. The catalogue is the
+// menu claude gave at a handshake on the stream: its aliases come first, each
+// with the model it stands for now, then the aliases the menu does not name,
+// which claude resolves on its own, then the versions the menu names that no
+// alias already stands for. Its default is the "leave it to claude" line of
+// the list, not a line of its own. Without a catalogue only aliases are shown.
 export function modelRows(catalog) {
     const rows = catalogRows(catalog);
-    const out = ALIASES.map((alias) => {
-        const behind = rows.find((row) => familyOf(row.id) === familyOf(alias));
-        const wide = alias.includes("[1m]") ? "1M" : behind ? windowShort(behind.window) : "";
+    const aliases = rows.filter((row) => isAlias(row) && row.value !== "default");
+    const out = aliases.map((row) => {
+        const wide = windowShort(row.window);
         return {
-            value: alias,
-            name: alias,
+            value: row.value,
+            name: row.value,
             meta: wide,
-            meaning: behind
-                ? `the newest ${titled(familyOf(alias))}: ${behind.name || behind.id}${wide ? ` · ${wide}` : ""}`
-                : "an alias: claude picks the model behind it",
+            meaning: `now ${row.name || row.id}${wide ? ` · ${wide}` : ""}`,
         };
     });
+    for (const alias of ALIASES) {
+        if (aliases.some((row) => row.value === alias)) continue;
+        out.push({
+            value: alias,
+            name: alias,
+            meta: alias.includes("[1m]") ? "1M" : "",
+            meaning: "an alias: claude picks the model behind it",
+        });
+    }
+    const named = new Set(aliases.map((row) => row.id));
     for (const row of rows) {
+        if (isAlias(row) || named.has(row.id)) continue;
+        named.add(row.id);
         const wide = windowShort(row.window);
         out.push({
             value: row.id,
@@ -63,11 +82,12 @@ function titled(word) {
 }
 
 // traitOf returns what a Claude model takes — its efforts and whether it has
-// Auto — when a stream session has reported it; null otherwise.
+// Auto — when a stream session has reported it; null otherwise. An alias is
+// read through the model the menu says it stands for.
 export function traitOf(traits, catalog, model) {
     if (!traits || !model) return null;
     if (traits[model]) return traits[model];
-    const row = catalogRows(catalog).find((r) => familyOf(r.id) === familyOf(model));
+    const row = catalogRows(catalog).find((r) => r.value === model);
     return (row && traits[row.id]) || null;
 }
 
@@ -237,8 +257,8 @@ function ModelList({ param, eff, mine, catalog, contour, rows: given, note, onPi
         <div class="pzsheet">
             <h3>${param.label}</h3>
             <p class="pzhelp">${note !== undefined ? note : fromCatalogue
-                ? "aliases follow the newest of a family; the catalogue of the host pins a version"
-                : `account ${contour}: the catalogue was not read — aliases, not checked against this account`}</p>
+                ? "the menu claude gave the last session on the stream: an alias follows the model behind it, a version stays"
+                : `account ${contour}: its models are listed after its first session on the stream — until then, aliases`}</p>
             <div class="pzlist" role="listbox" aria-label=${param.label}>
                 ${rows.map((r) => html`
                     <button key=${r.value} class="pzline" type="button" role="option"

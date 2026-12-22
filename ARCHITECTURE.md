@@ -1178,7 +1178,24 @@ typed.** The list is the session's own where it has one — a session on the
 stream gives the models its claude named at the handshake, with the efforts
 each takes — and the catalogue of the account where it has not: the aliases a
 terminal takes are named after it, and the older models no alias reaches are
-taken by id, which the check holds to the shape of one. A row tapped in the
+taken by id, which the check holds to the shape of one.
+
+**The catalogue of an account is the menu claude gave it.** The panel never
+asks Anthropic which models an account has: claude alone talks to Anthropic,
+and an account may reach it through an address of its own. At the handshake
+the holder writes the menu claude named — each alias or version, the model it
+stands for now, its name — into a file of the account under the directory of
+the stream, named by a hash of the config directory claude runs on with its
+links resolved (the one the wrapper of the contours picked, read from the
+process). The next
+handshake of the account replaces the file whole, so a model the account no
+longer offers leaves the list; two sessions starting at once each rename a
+file of their own over it, and the last stands. The collector reads the file
+of each contour's account; a contour none of whose sessions has run on the
+stream has no catalogue, and the screens of the map offer the aliases alone
+and say the list comes with the first session there. A session in tmux gives
+no handshake and writes nothing. The menu names no context window: the
+windows are the collector's own table by id. A row tapped in the
 list is the choice, so the change goes out without a sheet asking again; the
 two modes that stop a session asking at all are not in the list, because a tap
 on a phone is not how that is decided. A mode on the stream is claude's own
@@ -4865,10 +4882,11 @@ the browser's own recognition, and in Chrome that means the recording goes to
 Google. It is off until the person turns it on for that device, the switch says
 where the sound goes before they do, and nothing else a page sends crosses the
 machine. The panel's own traffic out is the push service carrying notifications,
-the model catalogue of each account, read from the Anthropic API with that
-account's token, the probes of the external services it watches — liveness
-checks that ask without a login (`internal/watchcfg/config.yaml`) — and the
-daily question about the latest release of the panel (Releases below). The
+the probes of the external services it watches — liveness checks that ask
+without a login (`internal/watchcfg/config.yaml`) — and the daily question
+about the latest release of the panel (Releases below). **To Anthropic on an
+account's behalf goes claude alone, never the panel:** what the panel knows of
+an account's models is what claude said at a handshake. The
 recognition is not done here because doing it here is a model on the host, and
 that is a different feature with a different price.
 

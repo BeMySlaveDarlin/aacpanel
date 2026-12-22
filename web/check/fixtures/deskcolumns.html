@@ -103,6 +103,9 @@ window.done = (async () => {
     modelRow.click();
     const pop = await until(() => cols()[1].querySelector(".pzanchor .dkpop"));
     out.popover = Boolean(pop) && !document.querySelector(".sheet.on");
+    // No session of the account has run on the stream: the aliases alone.
+    out.popLines = Array.from(pop.querySelectorAll(".pzlinename")).map(text);
+    out.popSaid = text(pop.querySelector(".pzsheet > .pzhelp"));
     button("sonnet", pop) ? button("sonnet", pop).click() : Array.from(pop.querySelectorAll(".pzline")).find((b) => text(b).startsWith("sonnet")).click();
     await until(() => pop.querySelector(".pzbar"));
     out.popBar = text(pop.querySelector(".pzbarsay"));

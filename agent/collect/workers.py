@@ -53,27 +53,13 @@ def probe_worker(shared, lock):
         time.sleep(agent.PROBES_EVERY)
 
 
-def models_worker(shared, lock):
-    """Refreshes the model catalog in a thread of its own."""
-    while True:
-        try:
-            data = models.catalog()
-        except Exception as e:  # noqa: BLE001
-            data = None
-            print(f"aacpanel-agent: the catalogue of models: {e}", file=sys.stderr, flush=True)
-        if data is not None:
-            with lock:
-                shared["catalog"] = data
-        time.sleep(agent.MODELS_EVERY)
+def models_snapshot():
+    """Returns the menu of each contour's account with what the models take.
 
-
-def models_snapshot(shared, lock):
-    """Returns the last model catalog with what the models take, or None while it has not been collected yet."""
-    with lock:
-        catalog = shared["catalog"]
-    if catalog is None:
-        return None
-    return {**catalog, "traits": held.traits()}
+    Both are files the holders keep on the disk, read at every snapshot: a
+    menu a handshake has just written reaches the screens with the next one.
+    """
+    return {**models.catalog(), "traits": held.traits()}
 
 
 def probes_snapshot(shared, lock):

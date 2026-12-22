@@ -51,7 +51,10 @@ func schemaAnswer(traits map[string]any) map[string]http.Handler {
 
 // A model that takes no effort and no Auto strikes them out: the project's
 // own effort holds Save with the way out, the account's Auto is noted and
-// holds nothing.
+// holds nothing. The alias is read through the model claude's menu says it
+// stands for, and the list of models is that menu: its aliases with the model
+// behind each, an alias it does not name, then the versions no alias stands
+// for — its default and a version under an alias are not lines of their own.
 func TestTheProjectSettingsPageStrikesWhatTheModelDoesNotTake(t *testing.T) {
 	var got struct {
 		Struck     []string `json:"struck"`
@@ -59,6 +62,12 @@ func TestTheProjectSettingsPageStrikesWhatTheModelDoesNotTake(t *testing.T) {
 		Exit       string   `json:"exit"`
 		AutoStruck string   `json:"autoStruck"`
 		AutoSays   string   `json:"autoSays"`
+		Models     []struct {
+			Name    string `json:"name"`
+			Meaning string `json:"meaning"`
+			Picked  bool   `json:"picked"`
+		} `json:"models"`
+		ModelsSaid string `json:"modelsSaid"`
 	}
 	serve := schemaAnswer(map[string]any{
 		"claude-haiku-4-5-20251001": map[string]any{"effort": false, "autoMode": false},
@@ -74,6 +83,34 @@ func TestTheProjectSettingsPageStrikesWhatTheModelDoesNotTake(t *testing.T) {
 	}
 	if got.AutoStruck != "1" || got.AutoSays != "Haiku has no Auto: Auto from the account would start as Ask" {
 		t.Errorf("the account's Auto on such a model: struck %q, said %q", got.AutoStruck, got.AutoSays)
+	}
+
+	var lines []string
+	picked := ""
+	for _, m := range got.Models {
+		lines = append(lines, m.Name+" — "+m.Meaning)
+		if m.Picked {
+			picked = m.Name
+		}
+	}
+	want := []string{
+		"opus — now Opus 5.5 · 1M",
+		"sonnet — now Sonnet 5 · 1M",
+		"haiku — now Haiku 4.5 · 200K",
+		"opus[1m] — now Opus (1M context) · 1M",
+		"fable — an alias: claude picks the model behind it",
+		"Fable 5.1 — this version and no other · 1M",
+		"Opus 4.8 — this version and no other · 1M",
+	}
+	if len(lines) != len(want)+1 || strings.Join(lines[:len(lines)-1], "\n") != strings.Join(want, "\n") {
+		t.Errorf("the list of models reads\n%s\nwant the menu of claude, an alias once and a version once:\n%s",
+			strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+	if picked != "haiku" {
+		t.Errorf("the list picks %q, the project runs haiku", picked)
+	}
+	if got.ModelsSaid != "the menu claude gave the last session on the stream: an alias follows the model behind it, a version stays" {
+		t.Errorf("the list of models says %q", got.ModelsSaid)
 	}
 }
 

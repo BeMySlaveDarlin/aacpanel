@@ -165,10 +165,18 @@ window.fetch = async (url, init) => {
     return json({});
 };
 
+// The menu claude gave the account at a handshake on the stream, as the
+// collector passes it on: its default, aliases with the model behind each,
+// versions of their own, and a version an alias already stands for.
 const catalog = { state: "ok", models: [
-    { id: "claude-opus-5-5", name: "Claude Opus 5.5", window: 1000000 },
-    { id: "claude-sonnet-5", name: "Claude Sonnet 5", window: 1000000 },
-    { id: "claude-haiku-4-5-20251001", name: "Claude Haiku 4.5", window: 200000 },
+    { value: "default", id: "claude-opus-5-5", name: "Default (recommended)", window: 1000000 },
+    { value: "opus", id: "claude-opus-5-5", name: "Opus 5.5", window: 1000000 },
+    { value: "claude-fable-5-1", id: "claude-fable-5-1", name: "Fable 5.1", window: 1000000 },
+    { value: "sonnet", id: "claude-sonnet-5", name: "Sonnet 5", window: 1000000 },
+    { value: "haiku", id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", window: 200000 },
+    { value: "claude-sonnet-5", id: "claude-sonnet-5", name: "Sonnet 5", window: 1000000 },
+    { value: "claude-opus-4-8", id: "claude-opus-4-8", name: "Opus 4.8", window: 1000000 },
+    { value: "opus[1m]", id: "claude-opus-5-5[1m]", name: "Opus (1M context)", window: 1000000 },
 ] };
 
 const done = [];
@@ -396,13 +404,23 @@ window.done = codexMode ? (async () => {
 })() : mode === "haiku" ? (async () => {
     await until(() => all(".pzrow").length > 0 && row("Effort"));
     await quiet();
-    return {
+    const out = {
         struck: all(".pzstep[data-struck='1']", row("Effort")).map(text),
         blocked: text(bar() && bar().querySelector(".pzbarsay")),
         exit: text(bar() && all(".btn", bar()).find((b) => !b.classList.contains("primary") && text(b) !== "Discard")),
         autoStruck: (all(".pzpstop", row("Permissions")).find((b) => text(b) === "Auto") || {}).dataset.struck,
         autoSays: text(row("Permissions").querySelector(".pzhelp.warn")),
     };
+    // The list of models is the menu of claude, with the project's alias picked.
+    row("Model").querySelector(".pzpick").click();
+    const sheet = await until(() => document.querySelector(".sheet.on .pzlist"));
+    out.models = all(".pzline", sheet).map((b) => ({
+        name: text(b.querySelector(".pzlinename")),
+        meaning: text(b.querySelector(".pzlinebody .pzhelp")),
+        picked: b.getAttribute("aria-selected") === "true",
+    }));
+    out.modelsSaid = text(document.querySelector(".sheet.on .pzsheet > .pzhelp"));
+    return out;
 })() : (async () => {
     const out = {};
     await until(() => all(".pzrow").length > 0 && row("Context cap"));

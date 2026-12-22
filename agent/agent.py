@@ -21,8 +21,6 @@ PROBE_PORTS = os.environ.get("AACP_PROBE_PORTS", "")
 PROBES_EVERY = float(os.environ.get("AACP_PROBES_INTERVAL", "60"))
 PROBE_TIMEOUT = float(os.environ.get("AACP_PROBE_TIMEOUT", "3"))
 
-MODELS_EVERY = float(os.environ.get("AACP_MODELS_INTERVAL", "3600"))
-
 sys.modules.setdefault("agent", sys.modules[__name__])
 
 from collect.limits import limits, limits_paths, limits_sources  # noqa: E402,F401
@@ -37,8 +35,8 @@ from collect.metrics import (SKIP_FSTYPES, SKIP_MOUNT_PREFIXES,  # noqa: E402,F4
 from collect.probes import port_probes  # noqa: E402,F401
 from collect.procs import (parse_proc_stat, proc_describe,  # noqa: E402,F401
                            proc_rank, proc_sample, proc_top)
-from collect.workers import (models_snapshot, models_worker,  # noqa: E402,F401
-                             probe_worker, probes_snapshot, sessions_worker)
+from collect.workers import (models_snapshot, probe_worker,  # noqa: E402,F401
+                             probes_snapshot, sessions_worker)
 
 if __name__ == "__main__":
     main()

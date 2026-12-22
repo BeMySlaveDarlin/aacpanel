@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"regexp"
 	"sync"
 	"time"
 )
@@ -413,30 +412,31 @@ func (h *Reader) Contours() []ContourState {
 	return out
 }
 
-// CatalogOK, CatalogUnknown and CatalogError are the states of the model catalog of a contour.
+// CatalogOK and CatalogUnknown are the states of the model catalog of a
+// contour: the menu claude gave its account at the handshake of a session on
+// the stream, or none yet.
 const (
 	CatalogOK      = "ok"
 	CatalogUnknown = "unknown"
-	CatalogError   = "error"
 )
 
-// Model is a model of a contour: identifier, human name and context window.
+// Model is a line of the menu of an account: what claude takes — an alias or
+// a version — the model it stands for now, how claude names and describes
+// it, and its context window where the collector knows it.
 type Model struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Window int    `json:"window,omitempty"`
-	Output int    `json:"output,omitempty"`
+	Value       string `json:"value,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Window      int    `json:"window,omitempty"`
 }
 
 // Catalog is the model catalog of one contour.
 type Catalog struct {
 	State  string  `json:"state"`
 	At     int64   `json:"at,omitempty"`
-	Error  string  `json:"error,omitempty"`
 	Models []Model `json:"models,omitempty"`
 }
-
-var errorCode = regexp.MustCompile(`^[a-z0-9-]{1,16}$`)
 
 // ModelTrait is what a model takes, as a session on the stream learned it.
 type ModelTrait struct {
@@ -471,9 +471,6 @@ func (h *Reader) ModelCatalog() Catalog {
 			return row
 		}
 	}
-	if len(rows) > 0 {
-		return Catalog{State: CatalogUnknown, Error: rows[0].Error}
-	}
 	return Catalog{State: CatalogUnknown}
 }
 
@@ -488,7 +485,6 @@ func (h *Reader) contourCatalogs() []Catalog {
 				Profile string  `json:"profile"`
 				State   string  `json:"state"`
 				At      int64   `json:"at"`
-				Error   string  `json:"error"`
 				Models  []Model `json:"models"`
 			} `json:"contours"`
 		} `json:"models"`
@@ -502,14 +498,11 @@ func (h *Reader) contourCatalogs() []Catalog {
 			continue
 		}
 		switch c.State {
-		case CatalogOK, CatalogUnknown, CatalogError:
+		case CatalogOK, CatalogUnknown:
 		default:
 			continue
 		}
 		row := Catalog{State: c.State, At: c.At}
-		if errorCode.MatchString(c.Error) {
-			row.Error = c.Error
-		}
 		for _, m := range c.Models {
 			if m.ID != "" {
 				row.Models = append(row.Models, m)

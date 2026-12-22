@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
+import http.client
 import json
 import os
 import shutil
+import socket
 import sys
 import unittest
-import urllib.error
+import urllib.request
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -12,40 +15,14 @@ import test_barrier  # noqa: E402,F401
 import archive  # noqa: E402
 import contours  # noqa: E402
 import models  # noqa: E402
+import paths  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# The menu as the holder writes it (internal/stream/catalog_test.go reads the
+# same sample): where it lies for a config directory and what it holds.
+SAMPLE = os.path.join(HERE, "..", "internal", "stream", "testdata", "catalog.json")
 
 TOKEN = "sk-ant-oat01-secret-subscription-token"
-
-ANSWER = {
-    "data": [
-        {"id": "claude-opus-5", "display_name": "Claude Opus 5",
-         "max_input_tokens": 1_000_000, "max_tokens": 128_000, "type": "model"},
-        {"id": "claude-haiku-4-5-20251001", "display_name": "Claude Haiku 4.5",
-         "max_input_tokens": 200_000, "max_tokens": 64_000, "type": "model"},
-    ],
-    "has_more": False,
-}
-
-
-class Fake:
-    def __init__(self, payload=None, error=None):
-        self.payload = payload
-        self.error = error
-        self.requests = []
-
-    def __call__(self, request, timeout=None):
-        self.requests.append(request)
-        if self.error is not None:
-            raise self.error
-        return self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def read(self, limit=None):
-        return json.dumps(self.payload).encode("utf-8")
 
 
 class Base(unittest.TestCase):
@@ -57,20 +34,13 @@ class Base(unittest.TestCase):
         os.makedirs(self.home)
         self.reg = os.path.join(self.root, "registry.conf")
 
-        for mod, name in ((contours, "HOME"), (contours, "REGISTRY"),
-                          (models, "CACHE_PATH")):
-            self.addCleanup(setattr, mod, name, getattr(mod, name))
+        for name in ("HOME", "REGISTRY"):
+            self.addCleanup(setattr, contours, name, getattr(contours, name))
         contours.HOME = self.home
         contours.REGISTRY = self.reg
-        models.CACHE_PATH = os.path.join(self.root, "models.json")
-        self.addCleanup(setattr, models, "_windows_key", None)
-        self.addCleanup(setattr, models, "_windows", {})
-        models._windows_key, models._windows = None, {}
-
-    def credentials(self, config_dir, token=TOKEN):
-        os.makedirs(config_dir, exist_ok=True)
-        with open(os.path.join(config_dir, ".credentials.json"), "w", encoding="utf-8") as f:
-            json.dump({"claudeAiOauth": {"accessToken": token}}, f)
+        env = mock.patch.dict(os.environ, {"XDG_STATE_HOME": os.path.join(self.root, "state")})
+        env.start()
+        self.addCleanup(env.stop)
 
     def contour(self, name="work"):
         d = os.path.join(self.root, name)
@@ -79,137 +49,124 @@ class Base(unittest.TestCase):
             f.write(f"{name} | /opt/{name} | {d} | {d}/token\n")
         return d
 
-    def patch(self, fake):
-        old = models.urllib.request.urlopen
-        self.addCleanup(setattr, models.urllib.request, "urlopen", old)
-        models.urllib.request.urlopen = fake
-        return fake
+    def keep(self, config_dir, body):
+        path = models.path_of(config_dir)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body if isinstance(body, str) else json.dumps(body))
+
+    def rows(self):
+        return {c["profile"]: c for c in models.catalog()["contours"]}
+
+
+MENU = {"at": 1797953291, "models": [
+    {"value": "opus", "id": "claude-opus-5-5", "name": "Opus 5.5", "description": "Most capable for ambitious work"},
+    {"value": "claude-fable-5-1", "id": "claude-fable-5-1", "name": "Fable 5.1"},
+    {"value": "haiku", "id": "claude-haiku-4-5-20251001", "name": "Haiku 4.5"},
+]}
 
 
 class Catalog(Base):
-    def test_it_collects_the_models_of_a_contour(self):
-        self.credentials(self.home)
-        self.patch(Fake(ANSWER))
+    def test_the_menu_is_read_where_the_holder_keeps_it(self):
+        with open(SAMPLE, encoding="utf-8") as f:
+            sample = json.load(f)
+        self.assertEqual(os.path.relpath(models.path_of(sample["configDir"]), paths.stream_dir()), sample["path"],
+                         "the collector looks for the menu where the holder does not keep it")
+        self.keep(sample["configDir"], sample["file"])
+        self.assertEqual(models.menu(sample["configDir"]), {"at": sample["at"], "models": sample["collected"]})
 
-        got = models.catalog()
-        rows = got["contours"]
-        self.assertEqual([c["profile"] for c in rows], ["personal"])
-        self.assertEqual(rows[0]["state"], "ok")
-        self.assertEqual(rows[0]["models"][0],
-                         {"id": "claude-opus-5", "name": "Claude Opus 5",
-                          "window": 1_000_000, "output": 128_000})
+    def test_a_contour_has_the_menu_of_its_account(self):
+        self.keep(self.home, MENU)
+        row = self.rows()["personal"]
+        self.assertEqual(row["state"], "ok")
+        self.assertEqual(row["at"], 1797953291)
+        self.assertEqual([(m["value"], m["id"]) for m in row["models"]],
+                         [("opus", "claude-opus-5-5"), ("claude-fable-5-1", "claude-fable-5-1"),
+                          ("haiku", "claude-haiku-4-5-20251001")], "the order of claude's menu was not kept")
+        self.assertEqual(row["models"][0]["window"], 1_000_000)
+        self.assertEqual(row["models"][2]["window"], 200_000)
 
-    def test_the_order_from_the_endpoint_is_kept(self):
-        self.credentials(self.home)
-        self.patch(Fake(ANSWER))
-        got = models.catalog()
-        self.assertEqual([m["id"] for m in got["contours"][0]["models"]],
-                         ["claude-opus-5", "claude-haiku-4-5-20251001"])
+    def test_each_contour_reads_its_own_account(self):
+        work = self.contour()
+        self.keep(work, {"at": 5, "models": [{"value": "sonnet", "id": "claude-sonnet-5", "name": "Sonnet 5"}]})
+        rows = self.rows()
+        self.assertEqual(rows["personal"], {"profile": "personal", "state": "unknown"},
+                         "a contour none of whose sessions has run on the stream has a menu")
+        self.assertEqual([m["id"] for m in rows["work"]["models"]], ["claude-sonnet-5"])
 
-    def test_the_data_stays_per_contour(self):
-        self.credentials(self.home)
-        self.contour()
-        self.patch(Fake(ANSWER))
+    def test_a_home_reached_through_a_link_is_one_account(self):
+        real = os.path.join(self.root, "account")
+        os.makedirs(real)
+        link = os.path.join(self.root, "linked")
+        os.symlink(real, link)
+        self.keep(real, MENU)
+        self.assertIsNotNone(models.menu(link), "the menu of a home is not found by a path through a link")
 
-        rows = {c["profile"]: c for c in models.catalog()["contours"]}
-        self.assertEqual(rows["personal"]["state"], "ok")
-        self.assertEqual(rows["work"]["state"], "unknown")
-        self.assertNotIn("models", rows["work"])
-
-    def test_a_network_failure_keeps_the_previous_list(self):
-        self.credentials(self.home)
-        self.patch(Fake(ANSWER))
-        models.catalog(now=1000)
-
-        self.patch(Fake(error=urllib.error.URLError("connection refused")))
-        row = models.catalog(now=1000 + models.REFRESH + 1)["contours"][0]
-        self.assertEqual(row["state"], "ok", "the previous catalog was thrown away because of the network")
-        self.assertEqual(row["error"], "network")
-        self.assertEqual(len(row["models"]), 2)
-
-    def test_it_does_not_go_to_the_network_more_often_than_once_a_day(self):
-        self.credentials(self.home)
-        fake = self.patch(Fake(ANSWER))
-        models.catalog(now=1000)
-        models.catalog(now=1000 + models.REFRESH - 1)
-        self.assertEqual(len(fake.requests), 1, "the request was repeated before its time")
-        models.catalog(now=1000 + models.REFRESH + 1)
-        self.assertEqual(len(fake.requests), 2, "the request was not repeated when its time came")
-
-    def test_an_empty_cache_path_cancels_the_request_too(self):
-        self.credentials(self.home)
-        for empty in ("", None):
-            with self.subTest(path=empty):
-                models.CACHE_PATH = empty
-                fake = self.patch(Fake(ANSWER))
-                self.assertIsNone(models.catalog(), "the catalog was built with nowhere to cache it")
-                self.assertEqual(fake.requests, [], "a request went out with the catalog switched off")
+    def test_a_broken_file_is_no_menu(self):
+        for body in ("not json", "[]", '{"models": {}}', '{"models": [{"value": "opus"}, 7]}', '{"models": []}'):
+            with self.subTest(body=body):
+                self.keep(self.home, body)
+                self.assertEqual(self.rows()["personal"], {"profile": "personal", "state": "unknown"})
 
 
-class Secret(Base):
-    def leaked(self, where, text):
-        self.assertNotIn(TOKEN, text, f"the subscription token leaked into {where}")
+class Offline(Base):
+    """The collector asks nobody which models an account has: claude alone
+    talks to Anthropic. A sign-in and the list of the old way are on the disk,
+    and any connection fails the test."""
 
-    def test_a_successful_request(self):
-        self.credentials(self.home)
-        fake = self.patch(Fake(ANSWER))
+    def test_the_catalog_asks_nobody_and_reads_no_old_list(self):
+        work = self.contour()
+        for config_dir in (self.home, work):
+            with open(os.path.join(config_dir, ".credentials.json"), "w", encoding="utf-8") as f:
+                json.dump({"claudeAiOauth": {"accessToken": TOKEN}}, f)
+        old = {"contours": {"personal": {"at": 1, "models": [{"id": "claude-opus-5", "window": 1_000_000}]}}}
+        cache = paths.state("models.json")
+        with open(cache, "w", encoding="utf-8") as f:
+            json.dump(old, f)
+        self.addCleanup(os.remove, cache)
+        self.keep(work, MENU)
 
-        got = models.catalog()
+        asked = []
 
-        headers = {k.lower(): v for k, v in fake.requests[0].header_items()}
-        self.assertEqual(headers["authorization"], f"Bearer {TOKEN}")
+        def refuse(*args, **kwargs):
+            asked.append(args[:2])
+            raise AssertionError("the collector went to the network for the models")
 
-        self.leaked("the snapshot", json.dumps(got, ensure_ascii=False))
-        with open(models.CACHE_PATH, encoding="utf-8") as f:
-            self.leaked("the cache on disk", f.read())
+        with mock.patch.object(socket.socket, "connect", refuse), \
+                mock.patch.object(socket, "create_connection", refuse), \
+                mock.patch.object(socket, "getaddrinfo", refuse), \
+                mock.patch.object(http.client.HTTPConnection, "connect", refuse), \
+                mock.patch.object(urllib.request, "urlopen", refuse):
+            rows = {c["profile"]: c for c in models.catalog()["contours"]}
+            limit, known = models.limit_for("claude-opus-5-5")
 
-    def test_a_failure_with_the_token_in_the_error_text(self):
-        self.credentials(self.home)
-        error = urllib.error.HTTPError(
-            models.ENDPOINT, 401, f"Unauthorized: Bearer {TOKEN}", {}, None)
-        self.patch(Fake(error=error))
-
-        got = models.catalog()
-        row = got["contours"][0]
-        self.assertEqual(row["state"], "error")
-        self.assertEqual(row["error"], "http-401", "the error text went out instead of the code")
-
-        self.leaked("the snapshot", json.dumps(got, ensure_ascii=False))
-        with open(models.CACHE_PATH, encoding="utf-8") as f:
-            self.leaked("the cache on disk", f.read())
+        self.assertEqual(asked, [])
+        self.assertEqual(rows["personal"], {"profile": "personal", "state": "unknown"},
+                         "the list of the old way stood in for the menu of an account")
+        self.assertEqual(rows["work"]["state"], "ok")
+        self.assertEqual((limit, known), (1_000_000, True))
+        self.assertNotIn(TOKEN, json.dumps(rows))
 
 
-class Windows(Base):
-    def test_the_window_comes_from_the_catalog(self):
-        self.credentials(self.home)
-        self.patch(Fake(ANSWER))
-        models.catalog()
+class Windows(unittest.TestCase):
+    def test_the_models_claude_offers_have_their_windows(self):
+        for model, window in (
+            ("claude-opus-5-6", 1_000_000), ("claude-opus-5-5", 1_000_000), ("claude-opus-5", 1_000_000),
+            ("claude-fable-5-2", 1_000_000), ("claude-fable-5-1", 1_000_000), ("claude-fable-5", 1_000_000),
+            ("claude-sonnet-5-6", 1_000_000), ("claude-sonnet-5-5", 1_000_000), ("claude-sonnet-5", 1_000_000),
+            ("claude-haiku-5-5", 1_000_000),
+            ("claude-opus-4-8", 1_000_000), ("claude-opus-4-7", 1_000_000), ("claude-opus-4-6", 1_000_000),
+            ("claude-sonnet-4-6", 1_000_000),
+            ("claude-opus-4-5-20251101", 200_000), ("claude-sonnet-4-5-20250929", 200_000),
+            ("claude-haiku-4-5-20251001", 200_000),
+            ("claude-opus-5-5[1m]", 1_000_000), ("claude-sonnet-5[1m]", 1_000_000),
+        ):
+            with self.subTest(model=model):
+                self.assertEqual(models.limit_for(model), (window, True))
 
-        self.assertEqual(models.window_for("claude-haiku-4-5-20251001"), 200_000)
-        self.assertEqual(models.window_for("claude-opus-5"), 1_000_000)
-        self.assertIsNone(models.window_for("claude-no-such-2099"))
-
-    def test_the_window_suffix_is_stripped(self):
-        self.credentials(self.home)
-        self.patch(Fake(ANSWER))
-        models.catalog()
-        self.assertEqual(models.window_for("claude-opus-5[1m]"), 1_000_000)
-
-    def test_haiku_no_longer_counts_as_a_million_window(self):
-        self.credentials(self.home)
-        self.patch(Fake(ANSWER))
-        models.catalog()
-
-        limit, known = archive.limit_for("claude-haiku-4-5-20251001")
-        self.assertEqual(limit, 200_000)
-        self.assertTrue(known)
-
-    def test_without_a_catalog_the_fallback_map_remains(self):
-        models.CACHE_PATH = None
-        models._windows_key, models._windows = None, {}
-        self.assertEqual(archive.limit_for("claude-opus-5"), (1_000_000, True))
-        self.assertEqual(archive.limit_for("something-of-our-own"),
-                         (archive.DEFAULT_LIMIT_TOKENS, False))
+    def test_a_model_the_table_does_not_name_is_not_known(self):
+        self.assertEqual(archive.limit_for("something-of-our-own"), (archive.DEFAULT_LIMIT_TOKENS, False))
+        self.assertEqual(archive.limit_for(""), (archive.DEFAULT_LIMIT_TOKENS, False))
 
 
 if __name__ == "__main__":

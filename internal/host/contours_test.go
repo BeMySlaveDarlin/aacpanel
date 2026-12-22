@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -126,52 +127,47 @@ func readerWith(t *testing.T, body string) *Reader {
 }
 
 func TestModelCatalogIsCommonForHost(t *testing.T) {
-	r := readerWith(t, `{"at":1,"models":{"at":10,"contours":[
+	r := readerWith(t, `{"at":1,"models":{"contours":[
 		{"profile":"personal","state":"ok","at":9,"models":[
-			{"id":"claude-opus-5","name":"Claude Opus 5","window":1000000,"output":128000},
-			{"id":"claude-haiku-4-5-20251001","name":"Claude Haiku 4.5","window":200000}
+			{"value":"opus","id":"claude-opus-5-5","name":"Opus 5.5","description":"Most capable for ambitious work","window":1000000},
+			{"value":"haiku","id":"claude-haiku-4-5-20251001","name":"Haiku 4.5","window":200000}
 		]},
-		{"profile":"work","state":"unknown","error":"no-credentials"}
+		{"profile":"work","state":"unknown"}
 	]}}`)
 
 	got := r.ModelCatalog()
 	if got.State != CatalogOK || got.At != 9 {
 		t.Fatalf("the state or the age of the catalog is read wrong: %#v", got)
 	}
-	if len(got.Models) != 2 {
-		t.Fatalf("the models are read wrong: %#v", got.Models)
+	want := []Model{
+		{Value: "opus", ID: "claude-opus-5-5", Name: "Opus 5.5", Description: "Most capable for ambitious work", Window: 1_000_000},
+		{Value: "haiku", ID: "claude-haiku-4-5-20251001", Name: "Haiku 4.5", Window: 200_000},
 	}
-	if got.Models[0].ID != "claude-opus-5" || got.Models[1].ID != "claude-haiku-4-5-20251001" {
-		t.Errorf("the model order is shuffled: %#v", got.Models)
-	}
-	if got.Models[1].Window != 200_000 {
-		t.Errorf("the Haiku window is read wrong: %d", got.Models[1].Window)
+	if !reflect.DeepEqual(got.Models, want) {
+		t.Errorf("the menu is read as %#v", got.Models)
 	}
 }
 
 func TestModelCatalogTakesFirstContourThatHasIt(t *testing.T) {
 	r := readerWith(t, `{"at":1,"models":{"contours":[
-		{"profile":"acme","state":"error","error":"http-401"},
+		{"profile":"acme","state":"unknown"},
 		{"profile":"personal","state":"ok","at":9,"models":[
-			{"id":"claude-opus-5","name":"Claude Opus 5","window":1000000}
+			{"value":"opus","id":"claude-opus-5-5","name":"Opus 5.5"}
 		]},
 		{"profile":"work","state":"unknown"}
 	]}}`)
 
 	got := r.ModelCatalog()
 	if got.State != CatalogOK || len(got.Models) != 1 {
-		t.Fatalf("the catalog is not taken from the contour that has read it: %#v", got)
-	}
-	if got.Error != "" {
-		t.Errorf("a foreign failure reason stuck to the catalog that was read: %q", got.Error)
+		t.Fatalf("the catalog is not taken from the contour that has a menu: %#v", got)
 	}
 }
 
 func TestModelCatalogUnknownWhenNobodyHasIt(t *testing.T) {
 	for name, body := range map[string]string{
-		"nobody has credentials": `{"at":1,"models":{"contours":[
-			{"profile":"personal","state":"unknown","error":"no-credentials"},
-			{"profile":"work","state":"unknown","error":"no-credentials"}
+		"no session on the stream yet": `{"at":1,"models":{"contours":[
+			{"profile":"personal","state":"unknown"},
+			{"profile":"work","state":"unknown"}
 		]}}`,
 		"no state":                 `{"at":1,"models":{"contours":[{"profile":"work"}]}}`,
 		"the state is unknown":     `{"at":1,"models":{"contours":[{"profile":"work","state":"fetching"}]}}`,
@@ -186,53 +182,6 @@ func TestModelCatalogUnknownWhenNobodyHasIt(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestModelCatalogKeepsReasonWhenNothingRead(t *testing.T) {
-	r := readerWith(t, `{"at":1,"models":{"contours":[
-		{"profile":"personal","state":"error","error":"http-401"}
-	]}}`)
-	if got := r.ModelCatalog(); got.Error != "http-401" {
-		t.Errorf("the failure reason is lost: %#v", got)
-	}
-}
-
-func TestCatalogErrorNeverCarriesToken(t *testing.T) {
-	const token = "sk-ant-oat01-SECRET-subscription-token"
-
-	for name, reason := range map[string]string{
-		"the whole token":              token,
-		"the token inside a message":   "http-401 Unauthorized: Bearer " + token,
-		"latin only, still not a code": "sk-ant-oat01-aaaaaaaaaaaaaaaaaaaaaaaa",
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := readerWith(t, `{"at":1,"models":{"contours":[
-				{"profile":"personal","state":"error","error":`+quote(reason)+`}
-			]}}`)
-			got := r.ModelCatalog()
-			if got.Error != "" {
-				t.Errorf("a reason that does not look like a code went out: %q", got.Error)
-			}
-			if strings.Contains(got.Error, "sk-ant") {
-				t.Errorf("the subscription token went out in the endpoint answer: %q", got.Error)
-			}
-		})
-	}
-
-	r := readerWith(t, `{"at":1,"models":{"contours":[
-		{"profile":"personal","state":"error","error":"http-401"}
-	]}}`)
-	if got := r.ModelCatalog(); got.Error != "http-401" {
-		t.Errorf("the failure code is lost: %#v", got)
-	}
-}
-
-func quote(s string) string {
-	raw, err := json.Marshal(s)
-	if err != nil {
-		panic(err)
-	}
-	return string(raw)
 }
 
 func TestSnapshotKeepsWaitingReason(t *testing.T) {

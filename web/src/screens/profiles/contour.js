@@ -143,7 +143,7 @@ function Files({ contour, draft, catalog, setField }) {
     const auth = authState(contour);
     const account = contour.account || {};
     const defaults = ACCOUNT_KEYS.map((k) => account[k]).filter(Boolean);
-    const models = catalogRows(catalog).length;
+    const models = new Set(catalogRows(catalog).map((row) => row.id)).size;
     const warn = hooksWarning(contour);
     const routed = Boolean(contour.route);
     const locked = contour.name === PERSONAL;
@@ -170,7 +170,7 @@ function Files({ contour, draft, catalog, setField }) {
                 <div class="kv"><span class="k">account defaults</span><span class="v">${defaults.length > 0
                     ? defaults.join(" · ") : html`<span class="pfnone">the settings of the account were not read</span>`}</span></div>
                 <div class="kv"><span class="k">model catalogue</span><span class="v">${models > 0
-                    ? `${models} ${plural(models, "model", "models")}` : html`<span class="pfnone">not read — aliases only</span>`}</span></div>
+                    ? `${models} ${plural(models, "model", "models")}` : html`<span class="pfnone">none until a session runs on the stream — aliases only</span>`}</span></div>
                 ${routed && html`
                     <div class="kv"><span class="k">config directory</span><span class="v pfpath">${contour.configDir || html`<span class="pfnone">none — its accounts alone</span>`}</span></div>
                     <div class="kv"><span class="k">routed by</span><span class="v pfpath">${contour.route.prefix === "*" ? "every directory no other contour takes" : contour.route.prefix}</span></div>

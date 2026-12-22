@@ -12,12 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_barrier  # noqa: E402,F401
 import archive  # noqa: E402
 import contours  # noqa: E402
-import models  # noqa: E402
 import chat.server as chat_server  # noqa: E402
-
-def setUpModule():
-    models.CACHE_PATH = None
-
 
 UUID_A = "11111111-1111-4111-8111-111111111111"
 UUID_B = "22222222-2222-4222-8222-222222222222"

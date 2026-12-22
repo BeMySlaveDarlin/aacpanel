@@ -126,10 +126,15 @@ export function modelChoices(data, live) {
                      desc: "", efforts: EFFORTS };
         });
     }
+    // The catalogue is a menu of claude's: an alias and the version it stands
+    // for name one model, which is offered once.
     const taken = new Set(main.map((m) => base(m.id)).filter(Boolean));
-    const other = catalog
-        .filter((c) => !taken.has(base(c.id)))
-        .map((c) => ({ value: c.id, id: c.id, title: title(c.id, c.name), desc: "", efforts: EFFORTS }));
+    const other = [];
+    for (const c of catalog) {
+        if (taken.has(base(c.id))) continue;
+        taken.add(base(c.id));
+        other.push({ value: c.id, id: c.id, title: title(c.id, c.name), desc: "", efforts: EFFORTS });
+    }
     const all = main.concat(other);
     const picked = data && data.session && data.session.picked;
     const current = (picked && all.find((m) => m.value === picked))

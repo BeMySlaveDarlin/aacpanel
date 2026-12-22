@@ -202,11 +202,11 @@ func TestProfilesAPIPG(t *testing.T) {
 
 func TestProfileModelsComeFromSnapshotPG(t *testing.T) {
 	srv, root := profilesServer(t)
-	srv.host = host.NewReader(snapshotWith(t, `{"at":1,"models":{"at":10,"contours":[
+	srv.host = host.NewReader(snapshotWith(t, `{"at":1,"models":{"contours":[
 		{"profile":"personal","state":"ok","at":9,"models":[
-			{"id":"claude-opus-5","name":"Claude Opus 5","window":1000000,"output":128000}
+			{"value":"opus","id":"claude-opus-5-5","name":"Opus 5.5","description":"Most capable for ambitious work","window":1000000}
 		]},
-		{"profile":"work","state":"unknown","error":"no-credentials"}
+		{"profile":"work","state":"unknown"}
 	]}}`))
 	mux := profilesMux(srv)
 	profilePost(t, mux, "/api/profiles", `{"name":"work","configDir":"`+root+`"}`)
@@ -224,15 +224,15 @@ func TestProfileModelsComeFromSnapshotPG(t *testing.T) {
 		t.Fatalf("the models did not arrive: %v", catalog)
 	}
 	row := rows[0].(map[string]any)
-	if row["name"] != "Claude Opus 5" || row["window"] != float64(1000000) {
-		t.Errorf("the model name or the window was lost on the way: %v", row)
+	if row["value"] != "opus" || row["id"] != "claude-opus-5-5" || row["name"] != "Opus 5.5" || row["window"] != float64(1000000) {
+		t.Errorf("the alias, the model behind it, its name or its window was lost on the way: %v", row)
 	}
 }
 
 func TestProfileModelsUnknownWhenNobodyHasItPG(t *testing.T) {
 	srv, root := profilesServer(t)
 	srv.host = host.NewReader(snapshotWith(t, `{"at":1,"models":{"contours":[
-		{"profile":"personal","state":"unknown","error":"no-credentials"}
+		{"profile":"personal","state":"unknown"}
 	]}}`))
 	mux := profilesMux(srv)
 	profilePost(t, mux, "/api/profiles", `{"name":"personal","configDir":"`+root+`"}`)

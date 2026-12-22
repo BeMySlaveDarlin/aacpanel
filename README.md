@@ -66,8 +66,7 @@ also exchange letters with sessions over per-peer unix sockets via
 `deploy/peers.yml` (`AACP_PEERS_DIR`).
 
 Beyond browser speech, the panel reaches out on its own for: Web Push
-notifications; each Claude account's model catalogue from the Anthropic API;
-liveness probes of configured external services; the daily GitHub release check
+notifications; liveness probes of configured external services; the daily GitHub release check
 (`AACP_UPDATE_CHECK=0` turns it off); periodic quota probes for Claude, Codex
 and Gemini, plus Codex update checks and `claude.update` / `codex.update`;
 optional Sonnet turn-end checks and `task.summary` calls; approved plugins that

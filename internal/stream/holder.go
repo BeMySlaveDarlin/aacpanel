@@ -381,6 +381,9 @@ func (h *Holder) handshake() {
 	if err := keepTraits(body.Response, time.Now()); err != nil {
 		h.logf("what claude said of its models was not kept: %v", err)
 	}
+	if err := keepCatalog(configDirOf(h.claudeEnv()), body.Response, time.Now()); err != nil {
+		h.logf("the menu of the models of the account was not kept: %v", err)
+	}
 	if h.spec.RemoteControl {
 		if _, err := h.control(context.Background(), "remote_control", map[string]any{"enabled": true}, remoteWait); err != nil {
 			h.logf("remote control was not switched on: %v", err)
