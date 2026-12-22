@@ -2371,8 +2371,11 @@
     .dkcols.dkcolsnote { grid-template-columns: minmax(0, 1fr); place-items: center; }
     .dkcolhint { margin-top: 3rem; text-align: center; }
     .dkcol .pzbar { margin-left: 0; margin-right: 0; }
-    .pzanchor { position: relative; }
-    .pzanchor .dkpop { left: 0; right: auto; width: min(26rem, 100%); }
+    /* The popover takes its width from the value side of the row, not from the
+       chip that opens it: the chip is a short label at the row's right end,
+       and a popover held to it wraps every word onto a line of its own. */
+    .pzanchor { position: relative; display: flex; justify-content: flex-end; flex: 1 1 auto; min-width: 0; }
+    .pzanchor .dkpop { left: auto; right: 0; width: min(26rem, 100%); }
     .dkdot.dkpaused { background: var(--ink-dim); }
     .dkdot.dkheld { background: color-mix(in srgb, var(--wait) 60%, var(--ink-faint)); }
     .dkword[data-tone="held"] { color: color-mix(in srgb, var(--wait) 60%, var(--ink-faint)); }
