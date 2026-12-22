@@ -191,8 +191,9 @@ function saved(id) {
     return (one && one.text) || "";
 }
 
-// deliver sends a message into a session, with files or without them.
-export function deliver(run, name, { text, files, messageId, act, step, answer, note, dismiss, exec }) {
+// deliver sends a message into a session, with files or without them;
+// options go with the message to the gate (see useAction).
+export function deliver(run, name, { text, files, messageId, act, step, answer, note, dismiss, exec }, options = {}) {
     if (dismiss) {
         if (!knows(exec, "session.dismiss")) return { ok: false, error: whyNot(exec, "session.dismiss") };
         return run("session.dismiss", name, { ask: dismiss });
@@ -207,8 +208,8 @@ export function deliver(run, name, { text, files, messageId, act, step, answer, 
             files: pack.map((f) => (f.preview
                 ? { name: f.name, data: f.data, preview: f.preview }
                 : { name: f.name, data: f.data })),
-        })
-        : run("session.send", name, messageId ? { text, messageId } : { text });
+        }, options)
+        : run("session.send", name, messageId ? { text, messageId } : { text }, options);
 }
 
 // messageID names a message to a session whose queue the panel can take it

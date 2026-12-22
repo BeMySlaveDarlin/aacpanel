@@ -339,7 +339,7 @@ func TestAnsweredHidesStaleWaiting(t *testing.T) {
 			"the dialog eats the reply, not the composer", chatFile)
 	}
 	const holdFile = "src/screens/chat/hold.js"
-	if !strings.Contains(withoutComments(files[holdFile]), "deliver(run, name, row.hold)") {
+	if !strings.Contains(withoutComments(files[holdFile]), "deliver(run, name, row.hold, KEEP)") {
 		t.Errorf("%s: a held reply does not leave through deliver() — that is, either it does not "+
 			"leave at all or it leaves as a second copy of the action pick", holdFile)
 	}

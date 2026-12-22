@@ -13,18 +13,25 @@ const ENDPOINT = "/api/actions";
 
 const GateContext = createContext(null);
 
+// A request asked to outlive the page (keepalive) is let through by the
+// browser only while the bodies of such requests in flight stay within
+// KEEPALIVE_MAX bytes; one past that goes as an ordinary request rather than
+// be refused.
+const KEEPALIVE_MAX = 64 * 1024;
+let keptBytes = 0;
+
 // send carries an action to the host with its wait around it: the wait starts
 // as the action leaves, so the screen shows the consequence under way rather
 // than the old state, and a refusal takes it back.
-async function send(id, target, params) {
+async function send(id, target, params, keepalive = false) {
     const watch = ACTIONS[id].watch;
     noteAction(watch, target, params);
-    const result = await post(id, target, params);
+    const result = await post(id, target, params, keepalive);
     answerAction(watch, target, result.ok, result.ok && result.data ? result.data.session : "");
     return result;
 }
 
-async function post(id, target, params) {
+async function post(id, target, params, keepalive) {
     const spec = ACTIONS[id].send;
     const url = spec ? spec.path(target, params) : ENDPOINT;
 
@@ -42,12 +49,20 @@ async function post(id, target, params) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ kind: id, target, params }),
         };
+    const size = keepalive && request.body ? new Blob([request.body]).size : 0;
+    const kept = Boolean(keepalive) && keptBytes + size <= KEEPALIVE_MAX;
+    if (kept) {
+        request.keepalive = true;
+        keptBytes += size;
+    }
 
     let response;
     try {
         response = await fetch(url, request);
     } catch (err) {
         return { ok: false, error: "the network is unavailable" };
+    } finally {
+        if (kept) keptBytes -= size;
     }
 
     if (response.status === 401) return { ok: false, error: "the session has ended", status: 401 };
@@ -120,7 +135,7 @@ export function GateHost({ children }) {
 
         if (ACTIONS[id].instant && !options.confirm) {
             if (options.onSend) options.onSend();
-            const result = await send(id, target, params);
+            const result = await send(id, target, params, options.keepalive);
             const onField = ACTIONS[id].fieldConflict && result.status === 409;
             if (!result.ok && !onField) toast("Not done", result.error, true);
             return result;
@@ -240,6 +255,8 @@ export function GateHost({ children }) {
 // useAction returns the only way to run an action: run(id, target, params).
 // Options may ask for confirmation of an instant action; onSend waits for
 // that decision so a cancelled command never appears in the local feed.
+// keepalive lets an instant action outlive the page that sent it, within the
+// browser's bound on such requests.
 export function useAction() {
     const api = useContext(GateContext);
     if (!api) throw new Error("useAction outside GateHost: there is nobody to confirm the action");

@@ -47,6 +47,17 @@ window.fetch = counted(async (url, init) => {
     }
     return new Response("", { status: 404 });
 });
+// handed is what the page gave fetch for an action, as it gave it: a request
+// started inside a handler is here before the handler returns.
+const handed = [];
+const host = window.fetch;
+window.fetch = (url, init) => {
+    if (String(url) === "/api/actions") {
+        const body = JSON.parse(init.body);
+        handed.push({ kind: body.kind, text: body.params.text, keepalive: init.keepalive === true });
+    }
+    return host(url, init);
+};
 window.EventSource = class extends EventTarget {
     constructor() { super(); this.readyState = 1; source = this; }
     close() { this.readyState = 2; }
@@ -197,6 +208,21 @@ const holding = async () => {
     const gone = () => posts(from).find((b) => b.params.text === "goes when hidden");
     await reach(gone, WAIT_MS * 3);
     out.hiddenAfter = gone() ? Math.round(gone().at - hidden) : -1;
+
+    // A page being closed starts every waiting message before its handler
+    // returns, in the order written, each asked to outlive the page; one too
+    // large for that goes as an ordinary request.
+    const large = new DataTransfer();
+    large.items.add(new File(["x".repeat(60 * 1024)], "large.txt", { type: "text/plain" }));
+    field().dispatchEvent(new ClipboardEvent("paste", { clipboardData: large, bubbles: true, cancelable: true }));
+    await until(() => root.querySelectorAll(".clipped").length === 1);
+    await say("closing with a large file");
+    await say("closing one");
+    await say("closing two");
+    const closing = handed.length;
+    window.dispatchEvent(new Event("pagehide"));
+    out.closing = handed.slice(closing).map((r) => `${r.kind} ${r.text} ${r.keepalive ? "keepalive" : "plain"}`);
+    await reach(() => !leaving(), WAIT_MS * 3);
 
     await fresh("idle");
     const free = sent.length;

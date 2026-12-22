@@ -94,6 +94,7 @@ type holdRun struct {
 	Wait                                     int
 	Waits                                    string
 	Tools, EditedFiles, Sent, Unqueued       []string
+	Closing                                  []string
 	Open, Taken, Edited, Stays, RecalledGone bool
 	UpRecalled, UpTyped, UpNothing, UpQueued bool
 	UpRead                                   bool
@@ -148,6 +149,23 @@ func TestAMessageToABusySessionWaitsOnThePageFirst(t *testing.T) {
 	}
 	if h.FreeAfter < 0 || h.FreeAfter >= h.Wait/2 {
 		t.Errorf("a message to a free session reached the host %d ms after the press instead of at once", h.FreeAfter)
+	}
+}
+
+// A desktop tab closed while messages wait on the page: pagehide is the last
+// the page runs, so every waiting message is started inside it, in the order
+// written, and asked to outlive the page (keepalive). A body past the
+// browser's bound for that goes as an ordinary request instead of failing.
+func TestAPageClosedDuringTheHoldStartsEveryWaitingMessage(t *testing.T) {
+	h := holdRunOf(t)
+	want := []string{
+		"session.file closing with a large file plain",
+		"session.send closing one keepalive",
+		"session.send closing two keepalive",
+	}
+	if strings.Join(h.Closing, "|") != strings.Join(want, "|") {
+		t.Errorf("pagehide started %q before it returned, want %q: a message left waiting in a chain "+
+			"or without keepalive is lost when the tab closes", h.Closing, want)
 	}
 }
 
