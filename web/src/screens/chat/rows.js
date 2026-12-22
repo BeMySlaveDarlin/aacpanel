@@ -260,7 +260,7 @@ export const FeedRow = pure(Row);
 function messageMenu(menu, writes, item, md, again) {
     const mine = item.role === "me";
     const failed = item.state === "failed";
-    const queue = mine && item.state === "queued" && writes.queueOf ? writes.queueOf(item) : null;
+    const queue = mine && (item.state === "queued" || item.state === "waiting") && writes.queueOf ? writes.queueOf(item) : null;
     const takes = queue && takesBack(item, queue.exec) ? { ...queue, row: item } : null;
     const second = again && item.done ? { again, onDone: item.done, exec: writes.exec } : null;
     if (!md && !takes && !second) return undefined;
@@ -298,6 +298,7 @@ function onTheWay(state) {
     if (state === "sending") return html`<span class="mclock">${Icon.clock()}</span> going out`;
     if (state === "queued") return "queued";
     if (state === "answered") return "went as the answer";
+    if (state === "waiting") return "queued · goes out in a moment";
     if (state === "held") return "will go out when the session is free";
     if (state === "withdrawn") return "taken back — the session did not read it";
     return null;

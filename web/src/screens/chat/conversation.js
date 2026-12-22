@@ -73,6 +73,11 @@ import { useAsOf } from "../../ui/asof.js";
 import { agentKey, agentName, isAgy, isCodex, shownName, spoke } from "../../agent.js";
 import { PathRoot } from "../../md.js";
 import { PlaceContext } from "./place.js";
+import { useHeld } from "./hold.js";
+
+// The states of a message of the person on its way to the session, before
+// the session reads it.
+const ON_THE_WAY = new Set(["waiting", "held", "sending", "queued"]);
 
 // Conversation draws the screen; parts carry what its agent brings:
 //
@@ -334,15 +339,34 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     // Words of the feed put back into the composer to be written again: a
     // message taken back from the queue, or one written before.
     const putBack = (text) => setInsert({ key: Date.now(), text, message: true });
-    // What takes a message back from the queue of the session, under it and
-    // in its menu alike.
-    const queueOf = (row) => (row.state === "queued" && live && parts.takesBack ? {
-        name, exec, onEdit: putBack,
-        onGone: () => {
-            setTaken((was) => new Set([...was, row.messageId]));
-            setLocal((was) => was.filter((item) => item.messageId !== row.messageId));
-        },
-    } : null);
+    const holding = lagging(answer, live);
+    const { drop } = useHeld({ name, id, local, setLocal, holding });
+    // unhold takes back a message the page still holds: it leaves the feed,
+    // and an edit puts its words and its files back into the composer.
+    const unhold = (key, edit) => {
+        const row = drop(key);
+        if (!row) return false;
+        if (!edit) return true;
+        putBack(row.sent);
+        if (row.hold.files && row.hold.files.length) setFiles((was) => [...was, ...row.hold.files]);
+        return true;
+    };
+    // The Edit under each message in the queue of the session, by its id:
+    // what ArrowUp in an empty composer presses for the newest one.
+    const edits = useRef(new Map());
+    // What takes a message back, under it and in its menu alike: from the
+    // page while it still waits there, on any agent, and from the queue of
+    // the session where the agent's queue gives messages back.
+    const queueOf = (row) => {
+        if (row.state === "waiting") return { name, exec, drop: (edit) => unhold(row.key, edit) };
+        return row.state === "queued" && live && parts.takesBack ? {
+            name, exec, onEdit: putBack, edits: edits.current,
+            onGone: () => {
+                setTaken((was) => new Set([...was, row.messageId]));
+                setLocal((was) => was.filter((item) => item.messageId !== row.messageId));
+            },
+        } : null;
+    };
     const queueTools = (row) => {
         const queue = queueOf(row);
         return queue && html`<${TakeBack} row=${row} ...${queue} />`;
@@ -373,23 +397,6 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         const timer = setTimeout(() => mark(null), Math.max(left, 0));
         return () => clearTimeout(timer);
     }, [answer]);
-
-    const holding = lagging(answer, live);
-
-    useEffect(() => {
-        if (holding) return;
-        const held = local.filter((l) => l.state === "held");
-        if (!held.length) return;
-        setLocal((was) => was.map((l) => (l.state === "held" ? { ...l, state: "sending" } : l)));
-        (async () => {
-            for (const row of held) {
-                const result = await deliver(run, name, row.hold);
-                setLocal((was) => was.map((l) => (l.key === row.key
-                    ? { ...l, hold: undefined, ...outcome(result) }
-                    : l)));
-            }
-        })();
-    }, [holding, local]);
 
     const openAgent = (agent) => {
         if (agent.kind === "session") {
@@ -459,6 +466,24 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const checklist = (state.work && state.work.checklist) || null;
 
     const own = look ? parts.look(look, ctx) : null;
+    // A message written while the session is busy would wait in its queue, and
+    // waits on the page first (see hold.js); so does one written while another
+    // still waits or goes out, to keep its place behind it.
+    const queues = Boolean(live) && (composer.busy ?? live.status === "busy");
+    const behind = local.some((row) => row.role === "me" && (row.state === "waiting" || row.state === "sending"));
+    // bringBack takes the newest message on its way back into the composer:
+    // one the page still holds at once, one in the queue of the session by
+    // the Edit under it. One going out, held for the question just answered
+    // or that the queue cannot give back is left where it is.
+    const bringBack = () => {
+        const row = [...feed, ...waiting].findLast((one) => one.role === "me" && ON_THE_WAY.has(one.state));
+        if (!row) return false;
+        if (row.state === "waiting") return unhold(row.key, true);
+        const edit = row.state === "queued" && row.messageId && !row.cut && edits.current.get(row.messageId);
+        if (!edit) return false;
+        edit();
+        return true;
+    };
     const onLocal = (row) => setLocal((was) => [...was, { ...row, after: lastPos(state.items) }]);
     const onLocalDone = (key, patch) => setLocal((was) => was.map((l) => (l.key === key ? { ...l, ...patch } : l)));
     // An async native question settles when the session takes the message.
@@ -473,8 +498,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         const messageId = messageID(composer.ids, []);
         const row = { role: "me", key, at: new Date().toISOString(), text, sent: text,
             from: { name, text, files: 0 }, messageId, done: (patch) => onLocalDone(key, patch) };
-        if (holding) {
-            onLocal({ ...row, state: "held", hold: { text, messageId } });
+        if (holding || queues || behind) {
+            onLocal({ ...row, state: holding ? "held" : "waiting", hold: { text, messageId } });
             return;
         }
         onLocal({ ...row, state: "sending" });
@@ -872,6 +897,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                         <${Composer} name=${name} id=${id} exec=${exec} busy=${live.status === "busy"} stream=${live.transport === "stream"}
                                      ...${composer}
                                      hold=${holding}
+                                     behind=${behind}
+                                     onRecall=${bringBack}
                                      files=${files}
                                      onAsk=${() => setAsking(true)}
                                      onFiles=${(picked) => setFiles((was) => [...was, ...picked])}

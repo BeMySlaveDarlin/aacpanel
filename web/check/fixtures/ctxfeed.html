@@ -34,6 +34,7 @@ import { attachTips } from "/src/desktop/tip.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
+import { hide } from "/check/fixtures/hide.js";
 
 const started = Date.now() - 600000;
 const at = (n) => new Date(started + n * 1000).toISOString();
@@ -293,6 +294,7 @@ window.done = (async () => {
     field.dispatchEvent(new Event("input", { bubbles: true }));
     await until(() => document.querySelector("button.iconbtn.accent") && !document.querySelector("button.iconbtn.accent").disabled);
     document.querySelector("button.iconbtn.accent").click();
+    await hide();
     await until(() => document.querySelector(".msg.failed .magain"));
     await quiet();
     out.failed = await open(document.querySelector(".msg.failed"));

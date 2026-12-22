@@ -6,6 +6,7 @@ import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
 import { press, tap, until } from "/check/fixtures/pie.js";
+import { hide } from "/check/fixtures/hide.js";
 
 export async function callPlaces(root) {
     const started = performance.now();
@@ -107,6 +108,7 @@ export async function callPlaces(root) {
     const send = async () => {
         const before = sent.length;
         one(".composer .sendbtn").click();
+        await hide();
         await until(() => sent.length > before && !chip() && one(".chatfeed .msg.me.queued") && !area().disabled,
             "the message to go out");
         return sent.at(-1);

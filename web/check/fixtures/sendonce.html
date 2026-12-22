@@ -16,6 +16,7 @@ import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { answered, remember } from "/src/screens/chat/answered.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
+import { hide } from "/check/fixtures/hide.js";
 
 const items = [];
 for (let i = 1; i <= 6; i += 1) {
@@ -121,6 +122,8 @@ function watch(text) {
 }
 
 // once sends one line into a session that is already handling a request.
+// The line waits on the page before it leaves; the page put away lets it go,
+// here and in busyChurn: how long it waits is the hold's, in takeback.html.
 async function once(name, times) {
     await mount(name, BUSY);
     const text = `run the checks again for ${name}`;
@@ -128,6 +131,8 @@ async function once(name, times) {
     await quiet();
     const stop = watch(text);
     if (!tap(times)) return { sends: 0, bubbles: 0, most: 0, state: "no send button" };
+    await until(() => mine(text) > 0);
+    await hide();
     await until(() => sends.length >= 1 && say(text) === "queued");
     await quiet();
     await sleep(50);
@@ -187,6 +192,7 @@ async function busyChurn(name) {
     await quiet();
     const stop = watch(text);
     tap(1);
+    await hide();
     await churn(BUSY, 180);
     return { sends: sends.length, bubbles: mine(text), most: stop(), state: say(text), texts: sends.map((s) => s.text) };
 }

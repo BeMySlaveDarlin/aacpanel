@@ -338,9 +338,13 @@ func TestAnsweredHidesStaleWaiting(t *testing.T) {
 		t.Errorf("%s: the composer does not know that by the snapshot the session is still in a dialog — "+
 			"the dialog eats the reply, not the composer", chatFile)
 	}
-	if !strings.Contains(body, "deliver(run, name, row.hold)") {
+	const holdFile = "src/screens/chat/hold.js"
+	if !strings.Contains(withoutComments(files[holdFile]), "deliver(run, name, row.hold)") {
 		t.Errorf("%s: a held reply does not leave through deliver() — that is, either it does not "+
-			"leave at all or it leaves as a second copy of the action pick", chatFile)
+			"leave at all or it leaves as a second copy of the action pick", holdFile)
+	}
+	if !strings.Contains(body, "useHeld({ name, id, local, setLocal, holding })") {
+		t.Errorf("%s: the rows held on the page are not handed to useHeld — a held reply never leaves", chatFile)
 	}
 	if strings.Contains(body, `run("session.`) {
 		t.Errorf("%s: the chat screen sends the session action itself, past deliver() from the composer", chatFile)
@@ -353,13 +357,13 @@ func TestAnsweredHidesStaleWaiting(t *testing.T) {
 
 	const composerFile = "src/screens/chat/composer.js"
 	send := withoutComments(jsUntil(t, composerFile, files[composerFile], "const send = async (", "\n    };"))
-	holdAt := strings.Index(send, "if (hold) {")
+	holdAt := strings.Index(send, "if (hold || busy || behind) {")
 	deliverAt := strings.Index(send, "await deliver(")
 	if holdAt < 0 || deliverAt < 0 || holdAt > deliverAt {
 		t.Fatalf("%s: sending has no hold branch before deliver — the reply goes into the dialog", composerFile)
 	}
 	held := send[holdAt:deliverAt]
-	for _, want := range []string{`state: "held"`, "hold: { text: body, files: pack, messageId }", "return;"} {
+	for _, want := range []string{`state: hold ? "held"`, "hold: { text: body, files: pack, messageId }", "return;"} {
 		if !strings.Contains(held, want) {
 			t.Errorf("%s: the hold branch does not contain %s — the reply either never appears in the feed "+
 				"or leaves twice", composerFile, want)

@@ -51,11 +51,11 @@ export function sameShell(command, local) {
 // arrived reports whether the feed already carries a row shown locally: the
 // transcript echoes a message as it was sent, a command claude runs as the
 // card of the command, and a shell command as the command alone. A row that
-// failed or is held has not gone anywhere yet. Only what the transcript wrote
-// after the row was sent is its echo: the same command run a second time is
-// not over because the first run is.
+// failed, is held or waits on the page has not gone anywhere yet. Only what
+// the transcript wrote after the row was sent is its echo: the same command
+// run a second time is not over because the first run is.
 export function arrived(items, local) {
-    if (local.state === "failed" || local.state === "held") return false;
+    if (local.state === "failed" || local.state === "held" || local.state === "waiting") return false;
     const after = (item) => local.after === undefined || item.pos > local.after;
     return items.some((item) => after(item)
         && (((item.role === "me" || item.role === "command") && sameReply(item.text, local))

@@ -32,6 +32,7 @@ import { GateHost } from "/src/actions/gate.js";
 import { setLiveSessions } from "/src/actions/registry.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
+import { hide } from "/check/fixtures/hide.js";
 import { closePie, item, openPie, ring, said, sector, settled, underPies } from "/check/fixtures/pie.js";
 
 // The screen keeps clocks of its own — the seconds a restart has waited, the
@@ -288,6 +289,7 @@ window.done = (async () => {
     type(area, "here it is");
     await until(() => composer.querySelector(".sendbtn:not([disabled])"));
     composer.querySelector(".sendbtn").click();
+    await hide();
     await until(() => sent.some((s) => s.kind === "session.file") && !chat.querySelector(".clippack"));
     out.fileSent = sent.filter((s) => s.kind === "session.file")
         .map((s) => ({ target: s.target, text: s.params.text, files: s.params.files.map((f) => f.name) }));
@@ -297,6 +299,7 @@ window.done = (async () => {
     type(area, "and now say it in one word");
     await until(() => composer.querySelector(".sendbtn:not([disabled])"));
     composer.querySelector(".sendbtn").click();
+    await hide();
     const local = () => Array.from(chat.querySelectorAll(".chatfeed .msg.me.queued"))
         .find((m) => text(m).includes("say it in one word"));
     await until(() => sent.some((s) => s.kind === "session.send") && local() && chat.querySelector(".mqueue"));

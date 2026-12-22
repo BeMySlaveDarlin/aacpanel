@@ -14,7 +14,10 @@ import { Chat } from "/src/screens/chat.js";
 import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { queuedRows } from "/src/screens/chat/feed.js";
+import { WAIT_MS } from "/src/screens/chat/hold.js";
+import { WIDE } from "/src/ui/wide.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
+import { hide } from "/check/fixtures/hide.js";
 
 const root = document.getElementById("root");
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -36,7 +39,7 @@ window.fetch = counted(async (url, init) => {
     if (u.startsWith("/api/session/")) return json({ to: "" });
     if (u === "/api/actions") {
         const body = JSON.parse(init.body);
-        sent.push(body);
+        sent.push({ ...body, at: performance.now() });
         if (body.kind === "session.unqueue" && refuse) {
             return json({ error: "the message is already delivered: acme has read it", logged: true }, 502);
         }
@@ -51,15 +54,20 @@ window.EventSource = class extends EventTarget {
 const exec = { available: true, kinds: ["session.send", "session.file", "session.unqueue", "session.stop"] };
 const count = () => root.querySelectorAll(".mqueue").length;
 const queued = () => root.querySelectorAll(".msg.queued").length;
-const until = async (ok) => {
-    const end = performance.now() + 3000;
+// reach waits for the screen to come to a state and says whether it came;
+// until stops the fixture where it did not.
+const reach = async (ok, ms = 3000) => {
+    const end = performance.now() + ms;
     while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
-    if (!ok()) throw new Error("the screen did not reach the expected state");
+    return ok();
 };
-const open = async (agent) => {
+const until = async (ok, ms) => {
+    if (!await reach(ok, ms)) throw new Error("the screen did not reach the expected state");
+};
+const open = async (agent, status = "busy") => {
     render(null, root);
     source = null;
-    const live = { status: "busy", transport: "stream", agent, pct: 12.4, cwd: "/srv/proj", sessionId: "s1" };
+    const live = { status, transport: "stream", agent, pct: 12.4, cwd: "/srv/proj", sessionId: "s1" };
     render(h(ToastHost, null, h(GateHost, null,
         html`<${Chat} name="acme" id="s1" live=${live} exec=${exec} onBack=${() => {}} onUsage=${() => {}} />`)), root);
     await until(() => source && root.querySelector("textarea"));
@@ -72,8 +80,14 @@ const write = async (text) => {
         const send = root.querySelector("button.iconbtn.accent");
         return send && !send.disabled;
     });
+    const before = sent.length;
     root.querySelector("button.iconbtn.accent").click();
+    // The message waits on the page with its controls; the page put away
+    // lets it go into the queue at once.
     await until(() => count() === 1);
+    await hide();
+    await until(() => sent.length > before && count() === 1
+        && root.querySelector(".chatfeed .mstamp")?.textContent === "queued");
 };
 const waiting = (agent, id, text, n = 1) => {
     messages = [{ messageId: id, since: at(n), ...(agent === "codex" ? { text } : { fingerprint: "hash-" + n }) }];
@@ -83,6 +97,142 @@ const update = async () => {
     emit("state", state());
     emit("chat", { items, total: items.length });
     await quiet();
+};
+
+// The hold: a message to a busy session waits on the page WAIT_MS before it
+// leaves, with its controls, and the field stays open; taken back or edited
+// there it never reaches the host; a page put away lets it go at once; a free
+// session gets it at once. ArrowUp in an empty field brings back the newest
+// message on its way: from the page, or from the queue by its Edit.
+const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+const field = () => root.querySelector("textarea");
+const bubble = (text) => Array.from(root.querySelectorAll(".chatfeed .msg.me")).find((m) => m.textContent.trim() === text);
+const rowOf = (text) => bubble(text)?.closest(".feedrow");
+const tools = (text) => Array.from(rowOf(text)?.querySelectorAll(".mqueue .btn") || []).map((b) => b.textContent.trim());
+const press = (text, button) => rowOf(text)?.querySelectorAll(".mqueue .btn")[button === "edit" ? 0 : 1]?.click();
+// leaving is what is still on its way out of the page.
+const leaving = () => Array.from(root.querySelectorAll(".chatfeed .mstamp"))
+    .some((s) => /goes out in a moment|going out/.test(s.textContent));
+const type = async (text) => {
+    field().value = text;
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+    await frame();
+};
+// say sends what is typed and returns when it was pressed.
+const say = async (text) => {
+    await type(text);
+    await until(() => root.querySelector(".sendbtn") && !root.querySelector(".sendbtn").disabled);
+    const pressed = performance.now();
+    root.querySelector(".sendbtn").click();
+    await until(() => bubble(text));
+    return pressed;
+};
+// up presses ArrowUp in the field and reports whether the screen took it.
+const up = async () => {
+    await frame();
+    const taken = !field().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    await frame();
+    return taken;
+};
+const posts = (from, kind = "session.send") => sent.slice(from).filter((b) => b.kind === kind);
+const fresh = async (status) => {
+    items = []; messages = []; withdrawn = []; refuse = false;
+    localStorage.removeItem("aacpanel.drafts");
+    await open("claude", status);
+};
+
+const holding = async () => {
+    await fresh();
+    const from = sent.length;
+    const out = { wait: WAIT_MS };
+    const first = await say("first in line");
+    out.waits = rowOf("first in line").querySelector(".mstamp")?.textContent.trim() || "";
+    out.tools = tools("first in line");
+    out.open = !field().disabled;
+    await say("second in line");
+
+    await say("taken back here");
+    press("taken back here", "take back");
+    out.taken = await reach(() => !bubble("taken back here"));
+
+    await say("edited here");
+    press("edited here", "edit");
+    out.edited = await reach(() => field().value === "edited here") && !bubble("edited here");
+    await type("");
+
+    const pictures = new DataTransfer();
+    pictures.items.add(new File([png], "shot.png", { type: "image/png" }));
+    field().dispatchEvent(new ClipboardEvent("paste", { clipboardData: pictures, bubbles: true, cancelable: true }));
+    await until(() => root.querySelectorAll(".clipped").length === 1);
+    await say("with a picture");
+    await until(() => root.querySelectorAll(".clipped").length === 0);
+    press("with a picture", "edit");
+    await reach(() => field().value === "with a picture");
+    out.editedFiles = Array.from(root.querySelectorAll(".clipped .clipname")).map((n) => n.textContent.trim());
+    root.querySelector(".clipped .clipoff")?.click();
+    await type("");
+
+    await say("recalled here");
+    out.upRecalled = await up();
+    out.recalled = field().value;
+    out.recalledGone = !bubble("recalled here");
+    await type("");
+
+    await say("stays in line");
+    await type("half a thought");
+    out.upTyped = await up();
+    out.typed = field().value;
+    out.stays = Boolean(bubble("stays in line"));
+    await type("");
+
+    // Nothing waiting or going out any more: every message had its time.
+    await reach(() => !leaving(), WAIT_MS * 3);
+    await frame();
+    out.sent = posts(from).map((b) => b.params.text);
+    out.files = posts(from, "session.file").length;
+    out.firstAfter = posts(from).length ? Math.round(posts(from)[0].at - first) : -1;
+
+    const hidden = await say("goes when hidden");
+    await hide();
+    const gone = () => posts(from).find((b) => b.params.text === "goes when hidden");
+    await reach(gone, WAIT_MS * 3);
+    out.hiddenAfter = gone() ? Math.round(gone().at - hidden) : -1;
+
+    await fresh("idle");
+    const free = sent.length;
+    const pressed = await say("free to go");
+    await reach(() => posts(free).length === 1, WAIT_MS * 3);
+    out.freeAfter = posts(free).length ? Math.round(posts(free)[0].at - pressed) : -1;
+
+    await fresh();
+    const none = sent.length;
+    out.upNothing = await up();
+    out.nothing = sent.length - none;
+
+    items = []; messages = []; withdrawn = [];
+    waiting("claude", "server-input", "from the queue of the session", 5);
+    localStorage.removeItem("aacpanel.drafts");
+    await open("claude");
+    await until(() => count() === 1);
+    const asked = sent.length;
+    out.upQueued = await up();
+    await reach(() => field().value === "from the queue of the session");
+    out.fromQueue = field().value;
+    out.unqueued = sent.slice(asked).map((b) => `${b.kind} ${b.params.messageId}`);
+    await type("");
+
+    items = []; messages = []; withdrawn = [];
+    waiting("claude", "read-input", "already read", 6);
+    localStorage.removeItem("aacpanel.drafts");
+    await open("claude");
+    await until(() => count() === 1);
+    refuse = true;
+    out.upRead = await up();
+    await reach(() => root.querySelector(".mqueuefail"));
+    out.readFail = root.querySelector(".mqueuefail")?.textContent || "";
+    out.readField = field().value;
+    refuse = false;
+    return out;
 };
 
 window.preview = async (agent) => {
@@ -155,6 +305,7 @@ window.done = (async () => {
             area.dispatchEvent(new Event("input", { bubbles: true }));
             await quiet();
             root.querySelector(".sendbtn").click();
+            await hide();
             const loaded = () => root.querySelector(".chatfeed .mshot img")?.naturalWidth > 0;
             await until(() => loaded() && root.querySelector(".chatfeed .mstamp")?.textContent === "queued");
             const visible = () => ({ rows: root.querySelectorAll(".chatfeed .feedrow.r-me").length,
@@ -186,8 +337,11 @@ window.done = (async () => {
             attachments.push(out);
         }
     }
+    // The hold is one code on every screen and its wait is real time: it is
+    // run once, on the wide screen, where ArrowUp has a keyboard.
+    const hold = matchMedia(WIDE).matches ? await holding() : null;
     await window.preview("claude");
-    return { results, attachments, ambiguous: duplicates.every((r) => !r.messageId), old: !before[0].messageId,
+    return { results, attachments, hold, ambiguous: duplicates.every((r) => !r.messageId), old: !before[0].messageId,
         file: file[0].messageId === "one", repeated: repeated[0].messageId === "one" && repeated[0].state === "queued" };
 })();
 </script>

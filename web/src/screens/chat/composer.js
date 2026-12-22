@@ -238,7 +238,11 @@ export function asksSend(e, wide) {
 // list, a command for the shell after a leading "!", a name on each message
 // it can be taken back from the queue by, and what the field says while a
 // busy session would only queue it. Without them the words go as they are.
-export function Composer({ name, id, exec, busy, stream, commands = false, shell = false, ids = false, agy = false, stopOptions = null, waits = "", hold, files, onFiles, onDropFile, onDropFiles, onLocal, onLocalDone, insert, focus, onAsk, onPicker, onScreen, onSide, strip, beforeSend, hint: askedHint = "" }) {
+// A message a busy session would queue, or one written behind another still
+// on its way, is handed to the screen to wait on the page first (see
+// hold.js); the field stays open meanwhile. onRecall takes the newest message
+// on its way back into an empty field and reports whether it did.
+export function Composer({ name, id, exec, busy, stream, commands = false, shell = false, ids = false, agy = false, stopOptions = null, waits = "", hold, behind = false, onRecall, files, onFiles, onDropFile, onDropFiles, onLocal, onLocalDone, insert, focus, onAsk, onPicker, onScreen, onSide, strip, beforeSend, hint: askedHint = "" }) {
     watchKeyboard();
     const run = useAction();
     const toast = useToast();
@@ -462,8 +466,8 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
         setText("");
         setPlace(null);
         if (pack.length && onDropFiles) onDropFiles();
-        if (hold) {
-            if (onLocal) onLocal({ ...row, state: "held", hold: { text: body, files: pack, messageId } });
+        if (hold || busy || behind) {
+            if (onLocal) onLocal({ ...row, state: hold ? "held" : "waiting", hold: { text: body, files: pack, messageId } });
             return;
         }
         setSending(true);
@@ -485,6 +489,13 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
         if (hints.length > 0 && e.key === "Tab" && !e.shiftKey) {
             e.preventDefault();
             pick(hints[Math.min(hot, hints.length - 1)]);
+            return;
+        }
+        // Up in an empty field brings back the last message still on its
+        // way, to be edited; with words in the field it moves the caret.
+        if (e.key === "ArrowUp" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+            && text === "" && !place && onRecall && onRecall()) {
+            e.preventDefault();
             return;
         }
         if (!asksSend(e, window.matchMedia(WIDE).matches)) return;
