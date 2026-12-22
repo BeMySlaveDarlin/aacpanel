@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -582,6 +583,16 @@ func TestPluginPageViewsAndActionsDesktop(t *testing.T) {
 	checkPluginViewsFlow(t, &got, true)
 }
 
+// boardDragView is what a board shows around a drag: the active column, its
+// ring and the column under a point (a phone reads all three, a desktop the
+// column under the pointer), and what it draws of its empty columns.
+type boardDragView struct {
+	Col   string   `json:"col"`
+	Ring  string   `json:"ring"`
+	Pane  string   `json:"pane"`
+	Empty []string `json:"empty"`
+}
+
 type pluginPartBShot struct {
 	Error      string `json:"error"`
 	FaultChips []struct {
@@ -589,32 +600,46 @@ type pluginPartBShot struct {
 		Fault string `json:"fault"`
 		Tone  string `json:"tone"`
 	} `json:"faultChips"`
-	BoardLayout      string `json:"boardLayout"`
-	InitialCols      int    `json:"initialCols"`
+	BoardLayout string   `json:"boardLayout"`
+	InitialCols int      `json:"initialCols"`
+	RestEmpty   []string `json:"restEmpty"`
+	EmptyBoard  struct {
+		Text      string `json:"text"`
+		Drawn     int    `json:"drawn"`
+		FilterBar bool   `json:"filterBar"`
+	} `json:"emptyBoard"`
 	PhoneSwitchedCol string `json:"phoneSwitchedCol"`
 	BoardStories     struct {
-		PhoneHasNav                bool    `json:"phoneHasNav"`
-		PhoneHasDots               bool    `json:"phoneHasDots"`
-		PhoneHasHandle             bool    `json:"phoneHasHandle"`
-		PhoneHasColHead            bool    `json:"phoneHasColHead"`
-		PhoneHasMoveHint           bool    `json:"phoneHasMoveHint"`
-		PhoneScrollCol             string  `json:"phoneScrollCol"`
-		PhoneScrollTabSelected     string  `json:"phoneScrollTabSelected"`
-		PhoneScrollOtherSelected   string  `json:"phoneScrollOtherSelected"`
-		IdleTouchPrevented         bool    `json:"idleTouchPrevented"`
-		DragTouchPrevented         bool    `json:"dragTouchPrevented"`
-		DragLocked                 bool    `json:"dragLocked"`
-		PhoneEmptyBottomInPager    bool    `json:"phoneEmptyBottomInPager"`
-		PhoneEmptyScrollCol        string  `json:"phoneEmptyScrollCol"`
-		PhoneEdgeHintVisible       bool    `json:"phoneEdgeHintVisible"`
-		PhoneEdgeHintCleared       bool    `json:"phoneEdgeHintCleared"`
-		PhoneEdgeFirstCol          string  `json:"phoneEdgeFirstCol"`
-		PhoneEdgeSecondCol         string  `json:"phoneEdgeSecondCol"`
-		PhoneEdgeAfterCol          string  `json:"phoneEdgeAfterCol"`
-		DesktopHasHandle           bool    `json:"desktopHasHandle"`
-		DesktopWheelScrollLeft     float64 `json:"desktopWheelScrollLeft"`
-		DesktopCardWheelScrollLeft float64 `json:"desktopCardWheelScrollLeft"`
-		DesktopDragEdgeScrollLeft  float64 `json:"desktopDragEdgeScrollLeft"`
+		PhoneHasNav                bool          `json:"phoneHasNav"`
+		PhoneHasDots               bool          `json:"phoneHasDots"`
+		PhoneHasHandle             bool          `json:"phoneHasHandle"`
+		PhoneHasColHead            bool          `json:"phoneHasColHead"`
+		PhoneHasMoveHint           bool          `json:"phoneHasMoveHint"`
+		PhoneScrollCol             string        `json:"phoneScrollCol"`
+		PhoneScrollTabSelected     string        `json:"phoneScrollTabSelected"`
+		PhoneScrollOtherSelected   string        `json:"phoneScrollOtherSelected"`
+		IdleTouchPrevented         bool          `json:"idleTouchPrevented"`
+		DragTouchPrevented         bool          `json:"dragTouchPrevented"`
+		DragLocked                 bool          `json:"dragLocked"`
+		PhoneShortBottomInPager    bool          `json:"phoneShortBottomInPager"`
+		PhoneShortScrollCol        string        `json:"phoneShortScrollCol"`
+		PhoneDragView              boardDragView `json:"phoneDragView"`
+		PhoneCancelView            boardDragView `json:"phoneCancelView"`
+		PhoneEmptiedView           boardDragView `json:"phoneEmptiedView"`
+		PhoneEmptiedDragView       boardDragView `json:"phoneEmptiedDragView"`
+		DeskNativeDragEmpty        []string      `json:"deskNativeDragEmpty"`
+		DeskNativeEndEmpty         []string      `json:"deskNativeEndEmpty"`
+		DeskDragView               boardDragView `json:"deskDragView"`
+		DeskCancelView             boardDragView `json:"deskCancelView"`
+		PhoneEdgeHintVisible       bool          `json:"phoneEdgeHintVisible"`
+		PhoneEdgeHintCleared       bool          `json:"phoneEdgeHintCleared"`
+		PhoneEdgeFirstCol          string        `json:"phoneEdgeFirstCol"`
+		PhoneEdgeSecondCol         string        `json:"phoneEdgeSecondCol"`
+		PhoneEdgeAfterCol          string        `json:"phoneEdgeAfterCol"`
+		DesktopHasHandle           bool          `json:"desktopHasHandle"`
+		DesktopWheelScrollLeft     float64       `json:"desktopWheelScrollLeft"`
+		DesktopCardWheelScrollLeft float64       `json:"desktopCardWheelScrollLeft"`
+		DesktopDragEdgeScrollLeft  float64       `json:"desktopDragEdgeScrollLeft"`
 	} `json:"boardStories"`
 	BoardFilters struct {
 		BoardNoFilterBar      bool `json:"boardNoFilterBar"`
@@ -624,12 +649,16 @@ type pluginPartBShot struct {
 	DirectMoveSheetOpen bool          `json:"directMoveSheetOpen"`
 	MoveBlockedCount    int           `json:"moveBlockedCount"`
 	NeedsFlow           struct {
-		BoardCancelExtraPosts     int `json:"boardCancelExtraPosts"`
-		BoardCancelExtraRefreshes int `json:"boardCancelExtraRefreshes"`
-		BoardNeedsEmptyBlocked    int `json:"boardNeedsEmptyBlocked"`
-		CardCancelExtraPosts      int `json:"cardCancelExtraPosts"`
-		CardCancelExtraRefreshes  int `json:"cardCancelExtraRefreshes"`
-		CardNeedsEmptyBlocked     int `json:"cardNeedsEmptyBlocked"`
+		BoardCancelExtraPosts     int      `json:"boardCancelExtraPosts"`
+		BoardCancelExtraRefreshes int      `json:"boardCancelExtraRefreshes"`
+		BoardNeedsEmptyBlocked    int      `json:"boardNeedsEmptyBlocked"`
+		DragEmpty                 []string `json:"dragEmpty"`
+		SheetEmpty                []string `json:"sheetEmpty"`
+		CancelEmpty               []string `json:"cancelEmpty"`
+		AnsweredEmpty             []string `json:"answeredEmpty"`
+		CardCancelExtraPosts      int      `json:"cardCancelExtraPosts"`
+		CardCancelExtraRefreshes  int      `json:"cardCancelExtraRefreshes"`
+		CardNeedsEmptyBlocked     int      `json:"cardNeedsEmptyBlocked"`
 	} `json:"needsFlow"`
 	TaskTitle string `json:"taskTitle"`
 	TileCount int    `json:"tileCount"`
@@ -732,17 +761,52 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		}
 	}
 	wantLayout := "phone"
-	wantCols := 5
+	wantCols := 4
 	if wide {
 		wantLayout = "desktop"
 	}
 	if got.BoardLayout != wantLayout || got.InitialCols != wantCols {
 		t.Errorf("board layout=%q cols=%d, want %q and %d", got.BoardLayout, got.InitialCols, wantLayout, wantCols)
 	}
+	// drawnOf is what a board draws of the given empty columns: a column, and
+	// on a phone a ring as well.
+	drawnOf := func(ids ...string) []string {
+		out := []string{}
+		for _, id := range ids {
+			out = append(out, id+" col")
+			if !wide {
+				out = append(out, id+" ring")
+			}
+		}
+		return out
+	}
+	if len(got.RestEmpty) != 0 {
+		t.Errorf("board at rest drew its empty columns: %q", got.RestEmpty)
+	}
+	eb := got.EmptyBoard
+	if eb.Text != "No cards" || eb.Drawn != 0 || !eb.FilterBar {
+		t.Errorf("board with every column empty = %+v, want the empty state, no columns and the filter bar", eb)
+	}
 	bs := got.BoardStories
 	if !wide {
 		if bs.PhoneHasNav || bs.PhoneHasDots || bs.PhoneHasHandle || bs.PhoneHasColHead || bs.PhoneHasMoveHint {
 			t.Errorf("phone board still renders removed controls: %+v", bs)
+		}
+		wantDrag := boardDragView{Col: "done", Ring: "done", Pane: "done", Empty: drawnOf("qa", "blocked")}
+		if !reflect.DeepEqual(bs.PhoneDragView, wantDrag) {
+			t.Errorf("phone board during a drag from Done = %+v, want %+v", bs.PhoneDragView, wantDrag)
+		}
+		wantCancel := boardDragView{Col: "done", Ring: "done", Pane: "done", Empty: []string{}}
+		if !reflect.DeepEqual(bs.PhoneCancelView, wantCancel) {
+			t.Errorf("phone board after the drag from Done was cancelled = %+v, want %+v", bs.PhoneCancelView, wantCancel)
+		}
+		wantEmptied := boardDragView{Col: "review", Ring: "review", Pane: "review", Empty: []string{}}
+		if !reflect.DeepEqual(bs.PhoneEmptiedView, wantEmptied) {
+			t.Errorf("phone board after its active Done was emptied = %+v, want %+v", bs.PhoneEmptiedView, wantEmptied)
+		}
+		wantEmptiedDrag := boardDragView{Col: "review", Ring: "review", Pane: "review", Empty: drawnOf("qa", "blocked")}
+		if !reflect.DeepEqual(bs.PhoneEmptiedDragView, wantEmptiedDrag) {
+			t.Errorf("phone board during a drag after Done was emptied = %+v, want %+v", bs.PhoneEmptiedDragView, wantEmptiedDrag)
 		}
 		if got.PhoneSwitchedCol != "in_progress" {
 			t.Errorf("phone board column tab did not switch to in_progress: %q", got.PhoneSwitchedCol)
@@ -753,8 +817,8 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		if bs.IdleTouchPrevented || !bs.DragTouchPrevented || !bs.DragLocked {
 			t.Errorf("phone drag touch guard unexpected: %+v", bs)
 		}
-		if !bs.PhoneEmptyBottomInPager || bs.PhoneEmptyScrollCol != "done" {
-			t.Errorf("phone empty column pager height/scroll unexpected: bottomInPager=%v scrollCol=%q", bs.PhoneEmptyBottomInPager, bs.PhoneEmptyScrollCol)
+		if !bs.PhoneShortBottomInPager || bs.PhoneShortScrollCol != "review" {
+			t.Errorf("phone short column pager height/scroll unexpected: bottomInPager=%v scrollCol=%q", bs.PhoneShortBottomInPager, bs.PhoneShortScrollCol)
 		}
 		if !bs.PhoneEdgeHintVisible || !bs.PhoneEdgeHintCleared || bs.PhoneEdgeFirstCol != "in_progress" || bs.PhoneEdgeSecondCol != "review" || bs.PhoneEdgeAfterCol != "review" {
 			t.Errorf("phone continuous edge drag unexpected: %+v", bs)
@@ -768,6 +832,17 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		}
 		if bs.DesktopDragEdgeScrollLeft <= 0 {
 			t.Errorf("desktop dragover edge auto-scroll did not scroll board: %v", bs.DesktopDragEdgeScrollLeft)
+		}
+		if !slices.Equal(bs.DeskNativeDragEmpty, drawnOf("qa", "blocked")) || len(bs.DeskNativeEndEmpty) != 0 {
+			t.Errorf("desktop native drag drew empty columns %q, after its end %q; want both, then none", bs.DeskNativeDragEmpty, bs.DeskNativeEndEmpty)
+		}
+		wantDrag := boardDragView{Col: "done", Empty: drawnOf("qa", "blocked")}
+		if !reflect.DeepEqual(bs.DeskDragView, wantDrag) {
+			t.Errorf("desktop board during a drag from Done = %+v, want %+v", bs.DeskDragView, wantDrag)
+		}
+		wantCancel := boardDragView{Col: "done", Empty: []string{}}
+		if !reflect.DeepEqual(bs.DeskCancelView, wantCancel) {
+			t.Errorf("desktop board after the drag from Done was cancelled = %+v, want %+v", bs.DeskCancelView, wantCancel)
 		}
 	}
 	if got.DirectMoveSheetOpen {
@@ -821,6 +896,11 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 	if nf.BoardCancelExtraPosts != 0 || nf.BoardCancelExtraRefreshes != 0 || nf.BoardNeedsEmptyBlocked != 0 ||
 		nf.CardCancelExtraPosts != 0 || nf.CardCancelExtraRefreshes != 0 || nf.CardNeedsEmptyBlocked != 0 {
 		t.Errorf("needs sheet cancel/empty-submit guards failed: %+v", nf)
+	}
+	if !slices.Equal(nf.DragEmpty, drawnOf("qa", "blocked")) || !slices.Equal(nf.SheetEmpty, drawnOf("blocked")) ||
+		len(nf.CancelEmpty) != 0 || len(nf.AnsweredEmpty) != 0 {
+		t.Errorf("empty columns around the move to Blocked: drag %q, sheet %q, cancelled %q, answered %q; want both, Blocked, none, none",
+			nf.DragEmpty, nf.SheetEmpty, nf.CancelEmpty, nf.AnsweredEmpty)
 	}
 	boardNeedsRetry := rest[3]
 	boardNeedsFields, _ := boardNeedsRetry.Params.Args["fields"].(map[string]any)

@@ -1,5 +1,6 @@
 // Generic renderer for plugin "board" views (desktop columns, phone swipe tabs,
 // long-press drag-and-drop, and move-transition Sheet only when required fields are missing).
+// Empty columns are drawn only while a card is dragged, as drop targets in their places.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
@@ -43,6 +44,21 @@ function prefersReducedMotion() {
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches
     );
+}
+
+// activeIndex finds the active column among the drawn ones. A column that is
+// not drawn gives way to the next drawn one in board order, or the last.
+function activeIndex(shown, columns, id) {
+    const at = shown.findIndex((c) => c.id === id);
+    if (at >= 0) return at;
+    const pos = columns.findIndex((c) => c.id === id);
+    if (pos < 0) return 0;
+    const next = shown.findIndex((c) => columns.indexOf(c) > pos);
+    return next >= 0 ? next : Math.max(0, shown.length - 1);
+}
+
+function colSection(cols, colId) {
+    return cols ? Array.from(cols.children).find((el) => el.getAttribute("data-board-drop-col") === colId) : null;
 }
 
 function findScrollParent(el) {
@@ -285,17 +301,31 @@ export function PluginBoardView({
     const moveDef = data && data.move && data.move.tool ? data.move : null;
     const openView = viewDef && viewDef.open ? viewDef.open : "";
 
-    const [activeColIdx, setActiveColIdx] = useState(0);
+    const [activeColId, setActiveColId] = useState("");
     const [dragState, setDragState] = useState(null);
+    const [htmlDragging, setHtmlDragging] = useState(false);
     const [dropColId, setDropColId] = useState("");
     const [dragEdgeDir, setDragEdgeDir] = useState(0);
+    const [moveColId, setMoveColId] = useState("");
     const [moveSheet, setMoveSheet] = useState(null);
     const [moveBusy, setMoveBusy] = useState(false);
     const [moveStatus, setMoveStatus] = useState({ error: "", done: "" });
     const [panning, setPanning] = useState(false);
 
+    // A drag draws every column in board order; at rest an empty column is
+    // drawn only while a move to it waits for the board's next answer.
+    const dragging = Boolean(dragState) || htmlDragging;
+    const shown = dragging ? columns : columns.filter((c) => c.cards.length > 0 || c.id === moveColId);
+    const shownKey = shown.map((c) => c.id).join("\n");
+    const hasShown = shown.length > 0;
+    const activeColIdx = activeIndex(shown, columns, activeColId);
+    const activeCol = shown[activeColIdx] || null;
+    const activeId = activeCol ? activeCol.id : "";
+
     const columnsRef = useRef(columns);
     columnsRef.current = columns;
+    const shownRef = useRef(shown);
+    shownRef.current = shown;
     const wideRef = useRef(wide);
     wideRef.current = wide;
     const activeIdxRef = useRef(activeColIdx);
@@ -309,17 +339,51 @@ export function PluginBoardView({
     const pagerRef = useRef(null);
     const colsRef = useRef(null);
     const deskAutoScrollRef = useRef({ raf: 0, dir: 0, speed: 0 });
+    const deskPinRef = useRef(null);
     const targetIdxRef = useRef(null);
     const scrollTimerRef = useRef(null);
-    const prevActiveIdxRef = useRef(0);
+    const prevActiveIdRef = useRef("");
+    const prevShownKeyRef = useRef("");
     const lastPagerWidthRef = useRef(0);
     const didMountRef = useRef(false);
 
+    // At rest the active column is the one in view, so a column that stopped
+    // being drawn hands over to its stand-in for good and does not come back
+    // with the next drag.
     useEffect(() => {
-        if (activeColIdx >= columns.length && columns.length > 0) {
-            setActiveColIdx(0);
-        }
-    }, [columns.length, activeColIdx]);
+        if (!dragging && activeId !== activeColId) setActiveColId(activeId);
+    }, [dragging, activeId, activeColId]);
+
+    useEffect(() => {
+        setMoveColId("");
+    }, [data]);
+
+    // pinDeskColumn keeps a desktop column where it sits on screen across the
+    // next render: a drag starting or ending adds or removes empty columns
+    // around the one the card was taken from.
+    const pinDeskColumn = useCallback((colId) => {
+        const el = wideRef.current ? colSection(colsRef.current, colId) : null;
+        deskPinRef.current = el ? { colId, left: el.getBoundingClientRect().left } : null;
+    }, []);
+
+    useLayoutEffect(() => {
+        const pin = deskPinRef.current;
+        if (!pin) return;
+        deskPinRef.current = null;
+        const cols = colsRef.current;
+        const el = colSection(cols, pin.colId);
+        if (el) cols.scrollLeft += el.getBoundingClientRect().left - pin.left;
+    });
+
+    // The panes under the pager shift when the drawn columns change; the
+    // active one is put back in view before the frame is painted.
+    useLayoutEffect(() => {
+        if (wide) return;
+        const pager = pagerRef.current;
+        if (!pager || pager.clientWidth <= 0) return;
+        targetIdxRef.current = null;
+        pager.scrollTo({ left: activeIdxRef.current * pager.clientWidth, behavior: "auto" });
+    }, [wide, shownKey]);
 
     const stopDeskAutoScroll = useCallback(() => {
         const st = deskAutoScrollRef.current;
@@ -398,7 +462,7 @@ export function PluginBoardView({
         };
         cols.addEventListener("wheel", onWheel, { passive: false });
         return () => cols.removeEventListener("wheel", onWheel);
-    }, [wide, columns.length]);
+    }, [wide, hasShown]);
 
     const onColsPointerDown = useCallback((e) => {
         if (!wideRef.current || (e.button !== undefined && e.button !== 0)) return;
@@ -487,11 +551,11 @@ export function PluginBoardView({
     }, []);
 
     const selectColumn = useCallback((idx, smooth = true) => {
-        const len = columnsRef.current.length;
-        if (len === 0) return;
-        const clamped = Math.min(len - 1, Math.max(0, idx));
+        const list = shownRef.current;
+        if (list.length === 0) return;
+        const clamped = Math.min(list.length - 1, Math.max(0, idx));
         activeIdxRef.current = clamped;
-        setActiveColIdx(clamped);
+        setActiveColId(list[clamped].id);
         scrollPagerTo(clamped, smooth);
     }, [scrollPagerTo]);
 
@@ -504,12 +568,12 @@ export function PluginBoardView({
         const pager = pagerRef.current;
         if (!pager || !pager.isConnected) return;
         const w = pager.clientWidth;
-        const len = columnsRef.current.length;
-        if (w <= 0 || len === 0) return;
-        const idx = Math.min(len - 1, Math.max(0, Math.round(pager.scrollLeft / w)));
+        const list = shownRef.current;
+        if (w <= 0 || list.length === 0) return;
+        const idx = Math.min(list.length - 1, Math.max(0, Math.round(pager.scrollLeft / w)));
         targetIdxRef.current = null;
         if (idx !== activeIdxRef.current) {
-            setActiveColIdx(idx);
+            setActiveColId(list[idx].id);
         }
     }, []);
 
@@ -544,7 +608,7 @@ export function PluginBoardView({
                 scrollTimerRef.current = null;
             }
         };
-    }, [wide, columns.length, syncActiveFromScroll]);
+    }, [wide, hasShown, syncActiveFromScroll]);
 
     // Pre-register a non-passive touchmove listener on the pager so Blink checks JS
     // before handing a touch sequence to compositor scrolling; pass through until long-press activates drag.
@@ -564,7 +628,7 @@ export function PluginBoardView({
             pager.removeEventListener("touchmove", onTouchMove);
             pager.removeEventListener("contextmenu", onContextMenu);
         };
-    }, [wide, moveDef, columns.length]);
+    }, [wide, moveDef, hasShown]);
 
     useLayoutEffect(() => {
         if (wide) return undefined;
@@ -628,11 +692,15 @@ export function PluginBoardView({
             if (vv) vv.removeEventListener("resize", onResize);
             if (ro) ro.disconnect();
         };
-    }, [wide, activeColIdx, columns, data, moveStatus]);
+    }, [wide, activeColIdx, shownKey, columns, data, moveStatus]);
 
-    useEffect(() => {
+    // The active ring is centred in its row. When the drawn columns change the
+    // row is put back at once, so the rings do not slide under a drag.
+    useLayoutEffect(() => {
+        const shownChanged = prevShownKeyRef.current !== shownKey;
+        prevShownKeyRef.current = shownKey;
         if (wide) {
-            prevActiveIdxRef.current = activeColIdx;
+            prevActiveIdRef.current = activeId;
             return;
         }
         const row = storiesRef.current;
@@ -647,11 +715,11 @@ export function PluginBoardView({
             if (Math.abs(nextLeft - row.scrollLeft) > 1) {
                 row.scrollTo({
                     left: nextLeft,
-                    behavior: !didMountRef.current || prefersReducedMotion() ? "auto" : "smooth",
+                    behavior: !didMountRef.current || shownChanged || prefersReducedMotion() ? "auto" : "smooth",
                 });
             }
         }
-        if (didMountRef.current && prevActiveIdxRef.current !== activeColIdx && !dragRef.current && row) {
+        if (didMountRef.current && prevActiveIdRef.current !== activeId && !dragRef.current && row) {
             const scroller = findScrollParent(row);
             const isDoc = scroller === document.documentElement || scroller === document.body;
             const scrollerTop = isDoc ? 0 : scroller.getBoundingClientRect().top;
@@ -664,9 +732,9 @@ export function PluginBoardView({
                 });
             }
         }
-        prevActiveIdxRef.current = activeColIdx;
+        prevActiveIdRef.current = activeId;
         didMountRef.current = true;
-    }, [wide, activeColIdx]);
+    }, [wide, activeColIdx, activeId, shownKey]);
 
     const executeMove = useCallback(async (tool, args, confirm = "", moveCtx = null) => {
         setMoveBusy(true);
@@ -676,6 +744,7 @@ export function PluginBoardView({
             if (!res || !res.ok) {
                 setMoveStatus({ error: (res && res.error) || "Move failed.", done: "" });
                 setMoveBusy(false);
+                setMoveColId("");
                 return false;
             }
             const needs = extractActionNeeds(res);
@@ -705,6 +774,7 @@ export function PluginBoardView({
         } catch (err) {
             setMoveStatus({ error: String((err && err.message) || err), done: "" });
             setMoveBusy(false);
+            setMoveColId("");
             return false;
         }
     }, [runAction, instance, onRefresh]);
@@ -715,6 +785,7 @@ export function PluginBoardView({
         const fromCol = cols.find((c) => c.id === fromColId);
         const toCol = cols.find((c) => c.id === toColId);
         if (!fromCol || !toCol) return;
+        setMoveColId(toCol.id);
         const cardArg = moveDef.cardArg || "cardId";
         const columnArg = moveDef.columnArg || "columnId";
         const baseArgs = {
@@ -769,7 +840,7 @@ export function PluginBoardView({
         const pager = pagerRef.current;
         const rect = pager && pager.getBoundingClientRect();
         if ((rect && clientY >= rect.top) || findTargetDropCol(clientX, clientY)) {
-            const active = columnsRef.current[activeIdxRef.current];
+            const active = shownRef.current[activeIdxRef.current];
             return (active && active.id) || "";
         }
         return "";
@@ -779,6 +850,7 @@ export function PluginBoardView({
         markDragged(true);
         const active = { card, fromColId, pointerId, x: clientX, y: clientY, dropColId: "" };
         dragRef.current = active;
+        pinDeskColumn(fromColId);
         setDragState({ card, fromColId, x: clientX, y: clientY });
         setDropColId("");
 
@@ -800,18 +872,18 @@ export function PluginBoardView({
         const canStep = (dir) => (
             dir < 0
                 ? activeIdxRef.current > 0
-                : (dir > 0 ? activeIdxRef.current < columnsRef.current.length - 1 : false)
+                : (dir > 0 ? activeIdxRef.current < shownRef.current.length - 1 : false)
         );
 
         const scheduleEdgeStep = (dir, delay) => {
             edgeTimerRef.current = setTimeout(() => {
                 edgeTimerRef.current = null;
                 if (!dragRef.current || edgeDirRef.current !== dir) return;
-                const max = columnsRef.current.length - 1;
+                const max = shownRef.current.length - 1;
                 const nextIdx = Math.min(max, Math.max(0, activeIdxRef.current + dir));
                 if (nextIdx !== activeIdxRef.current) {
                     selectColumn(nextIdx, true);
-                    const switchedId = columnsRef.current[nextIdx].id;
+                    const switchedId = shownRef.current[nextIdx].id;
                     const nextDrop = switchedId !== dragRef.current.fromColId ? switchedId : "";
                     dragRef.current.dropColId = nextDrop;
                     setDropColId(nextDrop);
@@ -850,7 +922,7 @@ export function PluginBoardView({
 
             if (wideRef.current) {
                 updateDeskAutoScroll(ev.clientX);
-            } else if (columnsRef.current.length > 1) {
+            } else if (shownRef.current.length > 1) {
                 const pager = pagerRef.current;
                 const rect = pager
                     ? pager.getBoundingClientRect()
@@ -889,6 +961,7 @@ export function PluginBoardView({
             setTimeout(() => markDragged(false), 0);
             const cur = dragRef.current;
             dragRef.current = null;
+            pinDeskColumn(active.fromColId);
             setDragState(null);
             setDropColId("");
             if (!wideRef.current && pagerRef.current) {
@@ -915,7 +988,7 @@ export function PluginBoardView({
         window.addEventListener("touchmove", onTouchMoveLock, { passive: false, capture: true });
         window.addEventListener("selectstart", onSuppress, true);
         window.addEventListener("contextmenu", onSuppress, true);
-    }, [clearTimers, requestMove, scrollPagerTo, selectColumn, stopDeskAutoScroll, updateDeskAutoScroll]);
+    }, [clearTimers, pinDeskColumn, requestMove, scrollPagerTo, selectColumn, stopDeskAutoScroll, updateDeskAutoScroll]);
 
     const onPointerDownCard = useCallback((e, card, fromColId, markDragged) => {
         if (!moveDef || (e.button !== undefined && e.button !== 0)) return;
@@ -964,29 +1037,41 @@ export function PluginBoardView({
     }, [moveDef, clearTimers, startPointerDrag]);
 
     const onHtmlDragStart = useCallback((e, card, fromColId) => {
-        htmlDragRef.current = { card, fromColId };
+        const drag = { card, fromColId, shown: false };
+        htmlDragRef.current = drag;
         if (e.dataTransfer) {
             e.dataTransfer.effectAllowed = "move";
             try { e.dataTransfer.setData("text/plain", card.id); } catch {}
         }
-    }, []);
+        // Chrome may drop a drag whose page changes inside dragstart, so the
+        // empty columns come a task later.
+        setTimeout(() => {
+            if (htmlDragRef.current !== drag) return;
+            drag.shown = true;
+            pinDeskColumn(fromColId);
+            setHtmlDragging(true);
+        }, 0);
+    }, [pinDeskColumn]);
 
-    const onHtmlDragEnd = useCallback(() => {
+    const endHtmlDrag = useCallback(() => {
+        const drag = htmlDragRef.current;
         htmlDragRef.current = null;
         stopDeskAutoScroll();
         setDropColId("");
-    }, [stopDeskAutoScroll]);
+        if (drag && drag.shown) {
+            pinDeskColumn(drag.fromColId);
+            setHtmlDragging(false);
+        }
+        return drag;
+    }, [pinDeskColumn, stopDeskAutoScroll]);
 
     const onDropCol = useCallback((e, toColId) => {
         e.preventDefault();
-        stopDeskAutoScroll();
-        setDropColId("");
-        const dragged = htmlDragRef.current;
-        htmlDragRef.current = null;
+        const dragged = endHtmlDrag();
         if (dragged && dragged.fromColId !== toColId) {
             requestMove(dragged.card, dragged.fromColId, toColId);
         }
-    }, [requestMove, stopDeskAutoScroll]);
+    }, [endHtmlDrag, requestMove]);
 
     const onOpenCard = useCallback((card) => {
         if (!openView || !onOpen) return;
@@ -998,7 +1083,6 @@ export function PluginBoardView({
         return html`<p class="empty">No board columns.</p>`;
     }
 
-    const activeCol = columns[activeColIdx] || columns[0];
     const filter = onApplyFilterArgs ? filterBlock(data) : null;
     const ghostStyle = dragState
         ? (dragState.x > (typeof window !== "undefined" ? window.innerWidth : 9999) - 130
@@ -1011,7 +1095,7 @@ export function PluginBoardView({
             class="plg2-board"
             data-plugin-view-kind="board"
             data-board-layout=${wide ? "desktop" : "phone"}
-            data-active-col=${wide ? "" : activeCol.id}
+            data-active-col=${wide ? "" : activeId}
             data-board-dragging=${!wide && dragState ? "true" : undefined}
         >
             ${/* Stable keys keep Preact from recreating scroll containers when status banners appear. */ ""}
@@ -1040,9 +1124,9 @@ export function PluginBoardView({
             ${moveStatus.done && html`<div key="move-done" class="plg2-filter-bar" role="status"><span class="plg-ok">${moveStatus.done}</span></div>`}
             ${moveStatus.error && !moveSheet && html`<div key="move-error" class="plg2-err-line" role="alert">${moveStatus.error}</div>`}
 
-            ${!wide && html`
+            ${!wide && hasShown && html`
                 <div key="stories" class="plg2-board-stories" role="tablist" aria-label="Board columns" ref=${storiesRef}>
-                    ${columns.map((col, idx) => html`
+                    ${shown.map((col, idx) => html`
                         <button
                             key=${col.id}
                             type="button"
@@ -1066,7 +1150,9 @@ export function PluginBoardView({
                 </div>
             `}
 
-            ${wide ? html`
+            ${!hasShown ? html`
+                <p key="empty" class="empty">No cards</p>
+            ` : wide ? html`
                 <div
                     key="cols"
                     class=${`plg2-board-cols${panning ? " panning" : ""}`}
@@ -1076,7 +1162,7 @@ export function PluginBoardView({
                     onDragLeave=${moveDef ? onColsDragLeave : undefined}
                     onDrop=${moveDef ? stopDeskAutoScroll : undefined}
                 >
-                    ${columns.map((col) => html`
+                    ${shown.map((col) => html`
                         <section
                             key=${col.id}
                             class=${`plg2-board-col${dropColId === col.id ? " drop-target" : ""}`}
@@ -1109,7 +1195,7 @@ export function PluginBoardView({
                                             onSession=${onSession}
                                             onPointerDownCard=${onPointerDownCard}
                                             onHtmlDragStart=${onHtmlDragStart}
-                                            onHtmlDragEnd=${onHtmlDragEnd}
+                                            onHtmlDragEnd=${endHtmlDrag}
                                         />
                                     `)}
                             </div>
@@ -1127,7 +1213,7 @@ export function PluginBoardView({
                         onTouchStart=${clearScrollTarget}
                         onWheel=${clearScrollTarget}
                     >
-                        ${columns.map((col, idx) => html`
+                        ${shown.map((col, idx) => html`
                             <section
                                 key=${col.id}
                                 class=${`plg2-board-col${dropColId === col.id ? " drop-target" : ""}`}
@@ -1154,7 +1240,7 @@ export function PluginBoardView({
                                                 onSession=${onSession}
                                                 onPointerDownCard=${onPointerDownCard}
                                                 onHtmlDragStart=${onHtmlDragStart}
-                                                onHtmlDragEnd=${onHtmlDragEnd}
+                                                onHtmlDragEnd=${endHtmlDrag}
                                             />
                                         `)}
                                 </div>
@@ -1187,7 +1273,7 @@ export function PluginBoardView({
                 state=${moveSheet}
                 busy=${moveBusy}
                 error=${moveStatus.error}
-                onClose=${() => { setMoveSheet(null); setMoveStatus((s) => ({ ...s, error: "" })); }}
+                onClose=${() => { setMoveSheet(null); setMoveColId(""); setMoveStatus((s) => ({ ...s, error: "" })); }}
                 onSubmit=${(merged, confirm) => {
                     if (!moveSheet) return;
                     executeMove(moveSheet.tool, merged, confirm, moveSheet);

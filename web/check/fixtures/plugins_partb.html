@@ -142,6 +142,10 @@ jiraInstance.actions = [
 // set in field order, saved filters with the built-in first, recent sets
 // newest first. Labels come from the field options and the suggestions.
 let boardFilterOn = false;
+// The board answers with every column empty once boardAllEmpty is set, and
+// with the column named by boardEmptied empty.
+let boardAllEmpty = false;
+let boardEmptied = "";
 const fbFields = boardFilter.filter.fields;
 const fbClone = (v) => JSON.parse(JSON.stringify(v));
 const fb = {
@@ -378,12 +382,16 @@ window.fetch = counted(async (url, init = {}) => {
             const resp = mockViewResponse(instId, viewId, viewArgs);
             if (resp && instId === "inst-jira-4" && viewId === "board") {
                 const baseCols = Array.isArray(resp.data && resp.data.columns) ? resp.data.columns : [];
+                const doneAt = baseCols.findIndex((c) => c.id === "done");
+                const allCols = [
+                    ...baseCols.slice(0, doneAt),
+                    { id: "qa", title: "QA", tone: "warn", cards: [] },
+                    ...baseCols.slice(doneAt),
+                    { id: "blocked", title: "Blocked", tone: "idle", cards: [] },
+                ];
                 const nextData = {
                     ...resp.data,
-                    columns: [
-                        ...baseCols,
-                        { id: "blocked", title: "Blocked", tone: "idle", cards: [] },
-                    ],
+                    columns: allCols.map((c) => (boardAllEmpty || c.id === boardEmptied ? { ...c, cards: [] } : c)),
                 };
                 if (boardFilterOn) {
                     if (viewArgs.filter) fbApply(viewArgs.filter);
@@ -479,30 +487,39 @@ const setInput = (el, val) => {
     el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
 };
 
-function syntheticDrag(source, target) {
-    const tr = target.getBoundingClientRect();
+// syntheticDrag presses the source (a long press on a phone card, at once on
+// a desktop handle) and drops it on the target. The target is looked up once
+// the drag is on: a drag draws the empty columns, which moves the others.
+async function syntheticDrag(source, targetSel, onActiveDrag) {
     const sr = source.getBoundingClientRect();
     const startX = sr.left + sr.width / 2;
     const startY = sr.top + sr.height / 2;
+    source.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: startX, clientY: startY, pointerId: 1 }));
+    await until(() => document.querySelector(".plg2-drag-ghost"), "drag ghost");
+    if (onActiveDrag) await onActiveDrag();
+    const target = await until(() => document.querySelector(targetSel), targetSel);
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const tr = target.getBoundingClientRect();
     const endX = tr.left + tr.width / 2;
     const endY = tr.top + tr.height / 2;
-    source.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: startX, clientY: startY, pointerId: 1 }));
     window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: endX, clientY: endY, pointerId: 1 }));
     window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: endX, clientY: endY, pointerId: 1 }));
 }
 
-async function syntheticLongPressDrag(source, target, onActiveDrag) {
-    const tr = target.getBoundingClientRect();
-    const sr = source.getBoundingClientRect();
-    const startX = sr.left + sr.width / 2;
-    const startY = sr.top + sr.height / 2;
-    const endX = tr.left + tr.width / 2;
-    const endY = tr.top + tr.height / 2;
-    source.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: startX, clientY: startY, pointerId: 1 }));
-    await until(() => document.querySelector(".plg2-drag-ghost"), "long-press drag ghost");
-    if (onActiveDrag) await onActiveDrag();
-    window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: endX, clientY: endY, pointerId: 1 }));
-    window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: endX, clientY: endY, pointerId: 1 }));
+// boardColAt names the board column drawn under a point of the screen.
+function boardColAt(x, y) {
+    const hit = document.elementFromPoint(x, y);
+    const col = hit && hit.closest("[data-board-drop-col]");
+    return col ? col.getAttribute("data-board-drop-col") : "";
+}
+
+// emptyColsDrawn lists what the board draws of its two empty columns, QA and
+// Blocked: a column (a pane on a phone) and a ring.
+function emptyColsDrawn() {
+    return ["qa", "blocked"].flatMap((id) => [
+        ...(document.querySelector(`#root [data-board-drop-col="${id}"]`) ? [`${id} col`] : []),
+        ...(document.querySelector(`#root [data-board-col-tab="${id}"]`) ? [`${id} ring`] : []),
+    ]);
 }
 
 localStorage.clear();
@@ -524,6 +541,7 @@ window.done = (async () => {
     const boardLayout = boardEl.getAttribute("data-board-layout");
     const boardNoFilterBar = !document.querySelector("[data-filter-bar]");
     const initialCols = document.querySelectorAll("[data-board-drop-col]").length;
+    const restEmpty = emptyColsDrawn();
 
     let phoneSwitchedCol = "";
     let phoneHasNav = false;
@@ -537,8 +555,16 @@ window.done = (async () => {
     let idleTouchPrevented = false;
     let dragTouchPrevented = false;
     let dragLocked = false;
-    let phoneEmptyBottomInPager = false;
-    let phoneEmptyScrollCol = "";
+    let phoneShortBottomInPager = false;
+    let phoneShortScrollCol = "";
+    let phoneDragView = null;
+    let phoneCancelView = null;
+    let phoneEmptiedView = null;
+    let phoneEmptiedDragView = null;
+    let deskNativeDragEmpty = null;
+    let deskNativeEndEmpty = null;
+    let deskDragView = null;
+    let deskCancelView = null;
     let phoneEdgeHintVisible = false;
     let phoneEdgeHintCleared = false;
     let phoneEdgeFirstCol = "";
@@ -570,16 +596,62 @@ window.done = (async () => {
         phoneScrollTabSelected = document.querySelector('[data-board-col-tab="review"]').getAttribute("aria-selected");
         phoneScrollOtherSelected = document.querySelector('[data-board-col-tab="todo"]').getAttribute("aria-selected");
 
-        // Empty column fills viewport height so bottom hit-testing and horizontal scrolling stay inside the pager.
-        (await until(() => document.querySelector('[data-board-col-tab="blocked"]'), '[data-board-col-tab="blocked"]')).click();
-        const blockedTarget = () => Math.min(Math.max(0, pager.scrollWidth - pager.clientWidth), 4 * pager.clientWidth);
-        await until(() => boardEl.getAttribute("data-active-col") === "blocked" && Math.abs(pager.scrollLeft - blockedTarget()) <= 2, "tap switched to empty blocked");
+        // A short column fills viewport height so bottom hit-testing and horizontal scrolling stay inside the pager.
+        (await until(() => document.querySelector('[data-board-col-tab="done"]'), '[data-board-col-tab="done"]')).click();
+        const doneLeft = () => Math.min(Math.max(0, pager.scrollWidth - pager.clientWidth), 3 * pager.clientWidth);
+        await until(() => boardEl.getAttribute("data-active-col") === "done" && Math.abs(pager.scrollLeft - doneLeft()) <= 2, "tap switched to short done");
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const bottomHit = document.elementFromPoint(Math.round(window.innerWidth / 2), window.innerHeight - 16);
-        phoneEmptyBottomInPager = Boolean(bottomHit && bottomHit.closest("[data-board-pager]"));
-        pager.scrollLeft = 3 * pager.clientWidth;
-        await until(() => boardEl.getAttribute("data-active-col") === "done", "scroll from empty col blocked to done");
-        phoneEmptyScrollCol = boardEl.getAttribute("data-active-col");
+        phoneShortBottomInPager = Boolean(bottomHit && bottomHit.closest("[data-board-pager]"));
+
+        // A drag draws the empty columns in their places, QA before Done, and
+        // the pager and its ring stay on Done while they come and go.
+        const activeView = () => {
+            const pr = pager.getBoundingClientRect();
+            const ring = document.querySelector("#root .plg2-board-story.on");
+            return {
+                col: boardEl.getAttribute("data-active-col"),
+                ring: ring ? ring.getAttribute("data-board-col-tab") : "",
+                pane: boardColAt(pr.left + 24, pr.top + 24),
+                empty: emptyColsDrawn(),
+            };
+        };
+        const holdCard = async (id, label) => {
+            const card = await until(() => document.querySelector(`[data-board-card="${id}"]`), `${id} card`);
+            const r = card.getBoundingClientRect();
+            card.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 3 }));
+            await until(() => document.querySelector(".plg2-drag-ghost"), `drag ghost on ${label}`);
+        };
+        const cancelHold = async (label) => {
+            window.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: 3 }));
+            await until(() => !document.querySelector(".plg2-drag-ghost"), `drag on ${label} cancelled`);
+            await quiet();
+        };
+        await holdCard("ACME-1219", "done");
+        phoneDragView = activeView();
+        await cancelHold("done");
+        phoneCancelView = activeView();
+
+        // A column emptied under the active ring gives way to the next drawn
+        // one for good: the next drag draws the emptied column again, and
+        // the pager stays where it is.
+        const refreshBoard = async (label, ready) => {
+            (await until(() => document.querySelector('[data-plugin-refresh="true"]'), `board refresh ${label}`)).click();
+            await until(ready, label);
+            await quiet();
+        };
+        boardEmptied = "done";
+        await refreshBoard("emptying done", () => !document.querySelector('[data-board-col-tab="done"]'));
+        phoneEmptiedView = activeView();
+        await holdCard("ACME-1229", "review");
+        phoneEmptiedDragView = activeView();
+        await cancelHold("review");
+        boardEmptied = "";
+        await refreshBoard("bringing done back", () => document.querySelector('[data-board-col-tab="done"]'));
+
+        pager.scrollLeft = 2 * pager.clientWidth;
+        await until(() => boardEl.getAttribute("data-active-col") === "review", "scroll from short done to review");
+        phoneShortScrollCol = boardEl.getAttribute("data-active-col");
 
         pager.scrollLeft = 0;
         await until(() => boardEl.getAttribute("data-active-col") === "todo", "scroll back to todo");
@@ -598,29 +670,50 @@ window.done = (async () => {
         card1248.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120, deltaMode: 0 }));
         desktopCardWheelScrollLeft = cols.scrollLeft;
 
+        // A native drag draws the empty columns too, and its end takes them away.
         cols.scrollLeft = 0;
         card1248.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }));
+        await until(() => emptyColsDrawn().length === 2, "empty columns drawn for a native drag");
+        deskNativeDragEmpty = emptyColsDrawn();
         const cr = cols.getBoundingClientRect();
         cols.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, clientX: cr.right - 12, clientY: cr.top + 80 }));
         await until(() => cols.scrollLeft > 0, "desktop dragover edge scroll");
         desktopDragEdgeScrollLeft = cols.scrollLeft;
         card1248.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+        await quiet();
+        deskNativeEndEmpty = emptyColsDrawn();
+        cols.scrollLeft = 0;
+
+        // A drag draws the empty columns in their places, QA before Done, and
+        // the column the card was taken from stays under the pointer while
+        // they come and go.
+        const doneCol = cols.querySelector('[data-board-drop-col="done"]');
+        cols.scrollLeft += doneCol.getBoundingClientRect().left - cols.getBoundingClientRect().left - 8;
+        await quiet();
+        const handle1219 = await until(() => document.querySelector('[data-board-drag-handle="ACME-1219"]'), "ACME-1219 handle");
+        const hr = handle1219.getBoundingClientRect();
+        const hx = hr.left + hr.width / 2;
+        const hy = hr.top + hr.height / 2;
+        handle1219.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: hx, clientY: hy, pointerId: 3 }));
+        await until(() => document.querySelector(".plg2-drag-ghost"), "drag ghost on done");
+        deskDragView = { col: boardColAt(hx, hy), empty: emptyColsDrawn() };
+        window.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: 3 }));
+        await until(() => !document.querySelector(".plg2-drag-ghost"), "drag on done cancelled");
+        await quiet();
+        deskCancelView = { col: boardColAt(hx, hy), empty: emptyColsDrawn() };
         cols.scrollLeft = 0;
     }
 
     // Direct move (todo -> review): no missing required fields, so no Sheet should open.
-    const reviewTarget = wide
-        ? document.querySelector('[data-board-drop-col="review"]')
-        : document.querySelector('[data-board-col-tab="review"]');
     if (wide) {
         const handle1248 = await until(() => document.querySelector('[data-board-drag-handle="ACME-1248"]'), "ACME-1248 handle");
-        syntheticDrag(handle1248, reviewTarget);
+        await syntheticDrag(handle1248, '[data-board-drop-col="review"]');
     } else {
         const card1248 = await until(() => document.querySelector('[data-board-card="ACME-1248"]'), "ACME-1248 card");
         const idleTouch = new Event("touchmove", { bubbles: true, cancelable: true });
         card1248.dispatchEvent(idleTouch);
         idleTouchPrevented = idleTouch.defaultPrevented;
-        await syntheticLongPressDrag(card1248, reviewTarget, () => {
+        await syntheticDrag(card1248, '[data-board-col-tab="review"]', () => {
             const dragTouch = new Event("touchmove", { bubbles: true, cancelable: true });
             card1248.dispatchEvent(dragTouch);
             dragTouchPrevented = dragTouch.defaultPrevented;
@@ -659,22 +752,19 @@ window.done = (async () => {
     }
 
     // Sheet-gated move (in_progress -> done): resolution + comment required by schema allOf/if/then.
-    const doneTarget = wide
-        ? document.querySelector('[data-board-drop-col="done"]')
-        : document.querySelector('[data-board-col-tab="done"]');
     if (wide) {
         const cols = document.querySelector(".plg2-board-cols");
         const inProgCol = document.querySelector('[data-board-drop-col="in_progress"]');
         cols.scrollLeft = Math.max(0, inProgCol.offsetLeft - 8);
         await quiet();
         const handle1234 = await until(() => document.querySelector('[data-board-drag-handle="ACME-1234"]'), "ACME-1234 handle");
-        syntheticDrag(handle1234, doneTarget);
+        await syntheticDrag(handle1234, '[data-board-drop-col="done"]');
     } else {
         const pager = document.querySelector("[data-board-pager]");
         (await until(() => document.querySelector('[data-board-col-tab="in_progress"]'), '[data-board-col-tab="in_progress"]')).click();
         await until(() => boardEl.getAttribute("data-active-col") === "in_progress" && Math.abs(pager.scrollLeft - pager.clientWidth) < 2, "in_progress pane settled");
         const card1234Drag = await until(() => document.querySelector('[data-board-card="ACME-1234"]'), "ACME-1234 card for drag");
-        await syntheticLongPressDrag(card1234Drag, doneTarget);
+        await syntheticDrag(card1234Drag, '[data-board-col-tab="done"]');
     }
     const moveSheet = await until(() => document.querySelector('[data-board-move-sheet="true"]'), "move sheet");
     const normalFormHidesPreset = !moveSheet.querySelector('[name="cardId"], [name="columnId"]');
@@ -690,10 +780,9 @@ window.done = (async () => {
     await until(() => !document.querySelector('[data-board-move-sheet="true"]'), "move sheet close");
 
     // Board dynamic needs move (todo -> blocked): initial POST returns needs -> Sheet -> cancel leaves state untouched -> retry sends args.fields.
+    // Blocked is empty: the drag draws it, the sheet keeps it while the move waits, and the cancel and the board's next answer take it away.
     const boardViewReqCount = () => pluginRequests.filter((r) => r.path === "/api/plugins/instances/inst-jira-4/views/board").length;
-    const blockedTarget = wide
-        ? document.querySelector('[data-board-drop-col="blocked"]')
-        : document.querySelector('[data-board-col-tab="blocked"]');
+    let needsDragEmpty = null;
     const triggerBoardBlockedMove = async () => {
         if (wide) {
             const cols = document.querySelector(".plg2-board-cols");
@@ -704,9 +793,11 @@ window.done = (async () => {
             const startX = sr.left + sr.width / 2;
             const startY = sr.top + sr.height / 2;
             handle1248.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: startX, clientY: startY, pointerId: 1 }));
+            await until(() => document.querySelector(".plg2-drag-ghost"), "drag ghost for blocked");
+            needsDragEmpty = needsDragEmpty || emptyColsDrawn();
             cols.scrollLeft = cols.scrollWidth;
             await quiet();
-            const tr = blockedTarget.getBoundingClientRect();
+            const tr = (await until(() => document.querySelector('[data-board-drop-col="blocked"]'), "blocked column")).getBoundingClientRect();
             const endX = tr.left + tr.width / 2;
             const endY = tr.top + tr.height / 2;
             window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: endX, clientY: endY, pointerId: 1 }));
@@ -716,18 +807,22 @@ window.done = (async () => {
             (await until(() => document.querySelector('[data-board-col-tab="todo"]'), "todo tab for blocked")).click();
             await until(() => boardEl.getAttribute("data-active-col") === "todo" && Math.abs(pager.scrollLeft) < 2, "todo pane settled");
             const card1248Drag = await until(() => document.querySelector('[data-board-card="ACME-1248"]'), "ACME-1248 card for blocked");
-            await syntheticLongPressDrag(card1248Drag, blockedTarget);
+            await syntheticDrag(card1248Drag, '[data-board-col-tab="blocked"]', () => {
+                needsDragEmpty = needsDragEmpty || emptyColsDrawn();
+            });
         }
     };
     const beforeBoardNeedsCount = actionPosts.length;
     await triggerBoardBlockedMove();
     await until(() => actionPosts.length === beforeBoardNeedsCount + 1, "board needs initial move_card post");
     const boardNeedsSheetCancel = await until(() => document.querySelector('[data-board-move-sheet="true"][data-action-needs-sheet="true"]'), "board needs sheet");
+    const needsSheetEmpty = emptyColsDrawn();
     const boardRefreshesBeforeCancel = boardViewReqCount();
     const boardPostsBeforeCancel = actionPosts.length;
     boardNeedsSheetCancel.querySelector('button.ghost').click();
     await until(() => !document.querySelector('[data-board-move-sheet="true"]'), "board needs sheet cancel close");
     await quiet();
+    const needsCancelEmpty = emptyColsDrawn();
     const boardCancelExtraPosts = actionPosts.length - boardPostsBeforeCancel;
     const boardCancelExtraRefreshes = boardViewReqCount() - boardRefreshesBeforeCancel;
 
@@ -744,6 +839,8 @@ window.done = (async () => {
     boardNeedsSheet.querySelector('button[type="submit"]').click();
     await until(() => actionPosts.length === beforeBoardNeedsBlocked + 1, "board needs retry move_card post");
     await until(() => !document.querySelector('[data-board-move-sheet="true"]'), "board needs sheet close");
+    await quiet();
+    const needsAnsweredEmpty = emptyColsDrawn();
 
     // Tap card to open task detail page, exercise card action needs flow, then return back to board.
     if (!wide) {
@@ -1068,6 +1165,18 @@ window.done = (async () => {
             const q = new URLSearchParams(r.path.split("?")[1]);
             return { field: q.get("field"), q: q.get("q"), hasQ: q.has("q"), afterTyping: Math.round(r.at - typedAt) };
         });
+
+    // A board with every column empty, as when a filter matches nothing,
+    // draws the board's empty state and keeps the filter bar.
+    boardAllEmpty = true;
+    (await until(() => document.querySelector('[data-plugin-refresh="true"]'), "board refresh for an empty board")).click();
+    const emptyBoardEl = await until(() => document.querySelector("#root .plg2-board > p.empty"), "empty board state");
+    const emptyBoard = {
+        text: text(emptyBoardEl),
+        drawn: document.querySelectorAll("#root [data-board-drop-col], #root [data-board-col-tab]").length,
+        filterBar: Boolean(document.querySelector("#root [data-filter-bar]")),
+    };
+    boardAllEmpty = false;
 
     // Close Jira page back to sessions.
     (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
@@ -1467,6 +1576,8 @@ window.done = (async () => {
         faultChips,
         boardLayout,
         initialCols,
+        restEmpty,
+        emptyBoard,
         phoneSwitchedCol,
         boardStories: {
             phoneHasNav,
@@ -1480,8 +1591,16 @@ window.done = (async () => {
             idleTouchPrevented,
             dragTouchPrevented,
             dragLocked,
-            phoneEmptyBottomInPager,
-            phoneEmptyScrollCol,
+            phoneShortBottomInPager,
+            phoneShortScrollCol,
+            phoneDragView,
+            phoneCancelView,
+            phoneEmptiedView,
+            phoneEmptiedDragView,
+            deskNativeDragEmpty,
+            deskNativeEndEmpty,
+            deskDragView,
+            deskCancelView,
             phoneEdgeHintVisible,
             phoneEdgeHintCleared,
             phoneEdgeFirstCol,
@@ -1503,6 +1622,10 @@ window.done = (async () => {
             boardCancelExtraPosts,
             boardCancelExtraRefreshes,
             boardNeedsEmptyBlocked,
+            dragEmpty: needsDragEmpty,
+            sheetEmpty: needsSheetEmpty,
+            cancelEmpty: needsCancelEmpty,
+            answeredEmpty: needsAnsweredEmpty,
             cardCancelExtraPosts,
             cardCancelExtraRefreshes,
             cardNeedsEmptyBlocked,
