@@ -32,6 +32,11 @@ const (
 	// DefaultPollTool is the MCP tool called to poll events when poll.tool is omitted.
 	DefaultPollTool = "poll_events"
 
+	// FilterSaveTool and FilterDeleteTool are the actions the panel calls to
+	// save and delete filters of a view's filter block.
+	FilterSaveTool   = "save_filter"
+	FilterDeleteTool = "delete_filter"
+
 	schemaBaseURL = "https://aacpanel.dev/schema/v1/"
 )
 
@@ -208,11 +213,6 @@ func ValidateView(kindName string, raw []byte) error {
 	if err := validateAgainst(kindName+" view", sch, raw); err != nil {
 		return err
 	}
-	if kindName == KindBoard {
-		if err := validateBoardSemantics(raw); err != nil {
-			return err
-		}
-	}
 	if kindName == KindList || kindName == KindBoard {
 		if errs := validateFilterSemantics(raw); len(errs) > 0 {
 			return &ValidationError{Target: kindName + " view", Fields: errs}
@@ -296,45 +296,6 @@ func validateFilterSemantics(raw []byte) []FieldError {
 		checkTokens(fmt.Sprintf("filter.recent[%d].tokens", i), r.Tokens)
 	}
 	return errs
-}
-
-func validateBoardSemantics(raw []byte) error {
-	var payload struct {
-		Filters *struct {
-			Items []struct {
-				ID     string `json:"id"`
-				Active bool   `json:"active"`
-			} `json:"items"`
-		} `json:"filters"`
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil || payload.Filters == nil {
-		return nil
-	}
-	var errs []FieldError
-	seen := make(map[string]bool, len(payload.Filters.Items))
-	activeSeen := false
-	for i, item := range payload.Filters.Items {
-		if seen[item.ID] {
-			errs = append(errs, FieldError{
-				Path:    fmt.Sprintf("filters.items[%d].id", i),
-				Message: fmt.Sprintf("duplicate filter id %q", item.ID),
-			})
-		}
-		seen[item.ID] = true
-		if item.Active {
-			if activeSeen {
-				errs = append(errs, FieldError{
-					Path:    fmt.Sprintf("filters.items[%d].active", i),
-					Message: "at most one filter may be active",
-				})
-			}
-			activeSeen = true
-		}
-	}
-	if len(errs) > 0 {
-		return &ValidationError{Target: "board view", Fields: errs}
-	}
-	return nil
 }
 
 // ValidateEvents checks a JSON event-poll response against events.schema.json.

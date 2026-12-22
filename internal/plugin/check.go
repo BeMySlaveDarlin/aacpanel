@@ -298,6 +298,18 @@ func checkViewCrossRefs(m *Manifest, kindName string, raw json.RawMessage) error
 			checkAction(fmt.Sprintf("%s[%d]", path, i), item)
 		}
 	}
+	// The panel saves and deletes filters of a filter block through these two
+	// actions by name, so a block without them offers buttons that fail.
+	checkFilterActions := func() {
+		if _, ok := body["filter"]; !ok {
+			return
+		}
+		for _, tool := range []string{FilterSaveTool, FilterDeleteTool} {
+			if !m.HasAction(tool) {
+				errs = append(errs, FieldError{Path: "filter", Message: fmt.Sprintf("a filter block needs action %q declared", tool)})
+			}
+		}
+	}
 	switch kindName {
 	case KindChip:
 		if segs, ok := body["segments"].([]any); ok {
@@ -319,6 +331,7 @@ func checkViewCrossRefs(m *Manifest, kindName string, raw json.RawMessage) error
 			}
 		}
 	case KindList:
+		checkFilterActions()
 		if items, ok := body["items"].([]any); ok {
 			for i, item := range items {
 				if row, ok := item.(map[string]any); ok {
@@ -338,17 +351,7 @@ func checkViewCrossRefs(m *Manifest, kindName string, raw json.RawMessage) error
 		}
 	case KindBoard:
 		checkAction("move", body["move"])
-		if filters, ok := body["filters"].(map[string]any); ok {
-			checkAction("filters.save", filters["save"])
-			if items, ok := filters["items"].([]any); ok {
-				for i, item := range items {
-					if f, ok := item.(map[string]any); ok {
-						checkAction(fmt.Sprintf("filters.items[%d].edit", i), f["edit"])
-						checkAction(fmt.Sprintf("filters.items[%d].delete", i), f["delete"])
-					}
-				}
-			}
-		}
+		checkFilterActions()
 		if cols, ok := body["columns"].([]any); ok {
 			for i, c := range cols {
 				col, ok := c.(map[string]any)
