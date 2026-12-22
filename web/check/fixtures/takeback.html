@@ -185,6 +185,7 @@ const holding = async () => {
 
     await say("recalled here");
     out.upRecalled = await up();
+    await reach(() => field().value === "recalled here");
     out.recalled = field().value;
     out.recalledGone = !bubble("recalled here");
     await type("");
