@@ -298,6 +298,19 @@ function running(tasks) {
     return tasks.filter((task) => !task.done);
 }
 
+// liveFirst lays the background work out as one list: whatever still runs —
+// a shell, an observer, an alarm — stands on top whatever its group, and what
+// is over follows, each part in the order it came. A press to stop moves
+// nothing under the thumb: the row goes down once the session says it is over.
+function liveFirst(tasks, observers, alarms) {
+    const rows = [
+        ...tasks.map((task) => ({ task, live: !task.done })),
+        ...observers.map((observer) => ({ observer, live: !observer.done })),
+        ...alarms.map((alarm) => ({ alarm, live: true })),
+    ];
+    return [...rows.filter((r) => r.live), ...rows.filter((r) => !r.live)];
+}
+
 function taskKind(task) {
     return TASK_KINDS[task && task.kind] || TASK_KINDS.bash;
 }
@@ -596,7 +609,19 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
         </div>
 
         <div class="worklist">
-            ${kind === "tasks" && tasks.map((task) => {
+            ${kind === "tasks" && liveFirst(tasks, observers, alarms).map((row) => {
+                if (row.observer) {
+                    const o = row.observer;
+                    return html`
+                        <${ObserverRow} key=${`observer-${o.id}`} observer=${o} stop=${observerStopper(o)}
+                                        onOpen=${() => setPick({ kind: "observer", id: o.id, text: o.name, command: o.command })} />
+                    `;
+                }
+                if (row.alarm) {
+                    const a = row.alarm;
+                    return html`<${AlarmRow} key=${`alarm-${a.id}`} alarm=${a} cancel=${alarmCanceller(a)} />`;
+                }
+                const task = row.task;
                 if (ALARMS.has(task.kind)) {
                     return html`
                         <div class=${`wrow task still workrow ${task.done ? "gone" : "live"}`} key=${task.id}>
@@ -646,13 +671,6 @@ export function WorkList({ session, id, kind, work, exec, onAgent, pages, briefs
                     </div>
                 `;
             })}
-            ${kind === "tasks" && observers.map((o) => html`
-                <${ObserverRow} key=${`observer-${o.id}`} observer=${o} stop=${observerStopper(o)}
-                                onOpen=${() => setPick({ kind: "observer", id: o.id, text: o.name, command: o.command })} />
-            `)}
-            ${kind === "tasks" && alarms.map((a) => html`
-                <${AlarmRow} key=${`alarm-${a.id}`} alarm=${a} cancel=${alarmCanceller(a)} />
-            `)}
             ${kind === "agents" && live.map((agent) => html`
                 <${AgentRow} key=${`live-${agentKey(agent)}`} agent=${agent} reported=${false}
                              stop=${agentStopper(agent)}

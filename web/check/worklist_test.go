@@ -88,14 +88,19 @@ func TestBackgroundWorkListHasUniformRowsAndLiveEmphasis(t *testing.T) {
 				t.Errorf("long command did not ellipsize on 390px phone: %+v", longCmd)
 			}
 
-			// Live vs finished row classes, icon accents, and opacity.
-			doneCmd := got.Rows[1]
-			if doneCmd.Live || !doneCmd.Gone {
-				t.Errorf("finished command missing gone state: %+v", doneCmd)
+			// Whatever still runs stands on top, whatever its group; what is
+			// over follows in the order it came: the finished command, then
+			// the finished observer.
+			for i, r := range got.Rows {
+				if wantLive := i < 6; r.Live != wantLive || r.Gone == wantLive {
+					t.Errorf("row %d %q: live=%v gone=%v, want the six live rows first, then the two finished",
+						i, r.Title, r.Live, r.Gone)
+				}
 			}
-			doneObs := got.Rows[5]
-			if doneObs.Live || !doneObs.Gone {
-				t.Errorf("finished observer missing gone state: %+v", doneObs)
+			doneCmd, doneObs := got.Rows[6], got.Rows[7]
+			if doneCmd.Title != "git status --short" || !strings.HasPrefix(doneObs.Title, "old-deploy") {
+				t.Errorf("the finished rows read %q and %q, want the finished command, then the finished observer",
+					doneCmd.Title, doneObs.Title)
 			}
 			if longCmd.IconColor == doneCmd.IconColor {
 				t.Errorf("live command icon color %q equals finished icon color %q", longCmd.IconColor, doneCmd.IconColor)
@@ -103,11 +108,6 @@ func TestBackgroundWorkListHasUniformRowsAndLiveEmphasis(t *testing.T) {
 			op, err := strconv.ParseFloat(doneCmd.Opacity, 64)
 			if err != nil || op >= 1 {
 				t.Errorf("finished command opacity = %q, want dimmed (< 1)", doneCmd.Opacity)
-			}
-			for _, liveIdx := range []int{0, 2, 3, 4, 6, 7} {
-				if !got.Rows[liveIdx].Live || got.Rows[liveIdx].Gone {
-					t.Errorf("live row %d missing .live emphasis: %+v", liveIdx, got.Rows[liveIdx])
-				}
 			}
 
 			// Tapping opens full unwrapped command details.

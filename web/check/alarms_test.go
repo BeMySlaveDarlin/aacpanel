@@ -30,6 +30,7 @@ type alarmsShot struct {
 	Chip       string     `json:"chip"`
 	ChipLabel  string     `json:"chipLabel"`
 	Sub        string     `json:"sub"`
+	Order      []string   `json:"order"`
 	Rows       []alarmRow `json:"rows"`
 	Held       []heldRow  `json:"held"`
 	StopAsks   string     `json:"stopAsks"`
@@ -127,6 +128,21 @@ func checkHeld(t *testing.T, got alarmsShot) {
 	}
 	if !strings.HasPrefix(got.ChipLabel, "background work: 10, 9 running") {
 		t.Errorf("the chip is read out as %q", got.ChipLabel)
+	}
+	// Whatever still runs stands on top, whatever its group: the observer
+	// whose command ended goes below the alarms still to ring.
+	if len(got.Order) != 10 {
+		t.Errorf("the list drew %d rows, want 10: %v", len(got.Order), got.Order)
+	}
+	for i, row := range got.Order {
+		if strings.HasPrefix(row, "gone ") {
+			for _, after := range got.Order[i+1:] {
+				if strings.HasPrefix(after, "live ") {
+					t.Errorf("%q stands below %q, which is over: %v", after, row, got.Order)
+				}
+			}
+			break
+		}
 	}
 	if len(got.Held) != 5 {
 		t.Fatalf("the list drew %d rows of the panel's over three observers and two alarms: %+v", len(got.Held), got.Held)

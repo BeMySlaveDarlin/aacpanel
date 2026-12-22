@@ -105,6 +105,8 @@ const press = async (row) => {
         chip: text(document, "#chips .wchip .wnum"),
         chipLabel: document.querySelector("#chips .wchip").getAttribute("aria-label"),
         sub: text(document, "#list .chatsub"),
+        order: Array.from(document.querySelectorAll("#list .worklist .workrow")).map((r) =>
+            `${r.classList.contains("live") ? "live" : "gone"} ${text(r, ".wtitle") || nameOf(r)}`),
         rows: rows.map((r) => ({
             text: text(r, ".wtext"),
             kind: text(r, ".wkind"),
