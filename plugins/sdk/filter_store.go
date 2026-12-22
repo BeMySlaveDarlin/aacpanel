@@ -388,8 +388,11 @@ func pushRecent(view FilterView, st *FilterViewState, set FilterSet) []FilterSet
 // suggest fields; special values and enum options are named here.
 func (a *AppliedFilter) Block(label FilterLabeler) FilterBlock {
 	fields := a.view.Fields
+	if fields == nil {
+		fields = []FilterField{}
+	}
 	block := FilterBlock{
-		Fields: blockFields(fields),
+		Fields: fields,
 		Tokens: labelTokens(fields, a.Set.Tokens, label),
 		Text:   a.Set.Text,
 		Saved:  []FilterBlockSaved{},

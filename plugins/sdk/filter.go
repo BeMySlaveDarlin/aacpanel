@@ -284,21 +284,35 @@ type FilterBlock struct {
 	Recent []FilterBlockRecent `json:"recent"`
 }
 
-func blockFields(fields []FilterField) []FilterField {
-	out := make([]FilterField, len(fields))
-	for i, f := range fields {
-		if f.Ops == nil {
-			f.Ops = []string{}
-		}
-		if f.Special == nil {
-			f.Special = []string{}
-		}
-		if f.Values == FilterValuesEnum && f.Options == nil {
-			f.Options = []Option{}
-		}
-		out[i] = f
+// MarshalJSON writes the lists the screen reads as lists even when empty: an
+// enum field always carries options, since an enum with none (a board without
+// columns, a sticker whose states were all deleted) still has to pass the view
+// schema, which requires them.
+func (f FilterField) MarshalJSON() ([]byte, error) {
+	out := struct {
+		ID      string    `json:"id"`
+		Title   string    `json:"title"`
+		Icon    string    `json:"icon,omitempty"`
+		Ops     []string  `json:"ops"`
+		Repeat  string    `json:"repeat"`
+		Values  string    `json:"values"`
+		Options *[]Option `json:"options,omitempty"`
+		Special []string  `json:"special"`
+	}{ID: f.ID, Title: f.Title, Icon: f.Icon, Ops: f.Ops, Repeat: f.Repeat, Values: f.Values, Special: f.Special}
+	if out.Ops == nil {
+		out.Ops = []string{}
 	}
-	return out
+	if out.Special == nil {
+		out.Special = []string{}
+	}
+	if f.Values == FilterValuesEnum {
+		opts := f.Options
+		if opts == nil {
+			opts = []Option{}
+		}
+		out.Options = &opts
+	}
+	return json.Marshal(out)
 }
 
 func labelTokens(fields []FilterField, tokens []FilterToken, label FilterLabeler) []LabeledToken {

@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"aacpanel/internal/plugin"
 )
 
 func tk(field, op, value string) FilterToken {
@@ -522,6 +524,33 @@ func TestFilterBlockShape(t *testing.T) {
 	}
 	if len(shape.Recent) != 1 || string(shape.Recent[0]["text"]) != `"login"` {
 		t.Fatalf("recent = %s", raw)
+	}
+}
+
+// The block a plugin builds passes the panel's view schema even where its
+// lists are empty: an enum field whose options are all gone (a board without
+// columns, a sticker without states) and a view that declares no fields.
+func TestFilterBlockPassesTheViewSchema(t *testing.T) {
+	for _, view := range []FilterView{
+		testFilterView,
+		{ID: "board", Fields: []FilterField{
+			{ID: "column", Title: "Column", Ops: []string{FilterOpIs}, Repeat: FilterRepeatOr, Values: FilterValuesEnum},
+			{ID: "sticker:s1", Title: "Priority", Ops: []string{FilterOpIs}, Repeat: FilterRepeatOr, Values: FilterValuesEnum, Options: []Option{}, Special: []string{FilterNone}},
+		}},
+		{ID: "bare"},
+	} {
+		s, _ := newTestFilterStore(t)
+		applied, err := s.Resolve(view, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(map[string]any{"items": []any{}, "filter": applied.Block(nil)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := plugin.ValidateView(plugin.KindList, raw); err != nil {
+			t.Fatalf("view %s: %v\n%s", view.ID, err, raw)
+		}
 	}
 }
 
