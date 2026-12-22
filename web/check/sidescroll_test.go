@@ -41,7 +41,18 @@ type sideScrollShot struct {
 		BoxMoves   float64  `json:"boxMoves"`
 		Wheel      float64  `json:"wheel"`
 		OwnInSight barSight `json:"ownInSight"`
-		Narrow     barSight `json:"narrow"`
+		Back       struct {
+			Shown bool     `json:"shown"`
+			Box   float64  `json:"box"`
+			Bar   *float64 `json:"bar"`
+		} `json:"back"`
+		Narrow barSight `json:"narrow"`
+		Grown  struct {
+			barSight
+			Same       bool    `json:"same"`
+			Scrollable float64 `json:"scrollable"`
+			Resized    float64 `json:"resized"`
+		} `json:"grown"`
 	} `json:"feed"`
 	File struct {
 		Scrollable float64 `json:"scrollable"`
@@ -125,6 +136,38 @@ func TestAWideTableInTheFeedCarriesItsBarInSight(t *testing.T) {
 	if !f.Narrow.Present || f.Narrow.Shown {
 		t.Errorf("a narrow table: bar on the page %v, shown %v; expected one, hidden", f.Narrow.Present, f.Narrow.Shown)
 	}
+}
+
+// A table read to its end is moved across by its own bar, and the reader goes
+// back up: the second bar comes up where the table already stands, not at its
+// start, and the table does not move to meet it.
+func TestTheBarComesUpWhereTheTableStands(t *testing.T) {
+	b := sideScroll(t).Feed.Back
+	if !b.Shown || b.Bar == nil {
+		t.Fatal("back up the feed, the table with its bar below shows no second bar")
+	}
+	if *b.Bar != 260 || b.Box != 260 {
+		t.Errorf("the table stood at 260; the bar came up at %v and the table is at %v", *b.Bar, b.Box)
+	}
+}
+
+// An answer streamed in, or a font come late, widens a table that was narrow:
+// its plate keeps its size and only the table grows past it. The table drawn
+// again gets the second bar it now needs, with the range it now has.
+func TestATableThatGrowsWideGetsItsBar(t *testing.T) {
+	f := sideScroll(t).Feed
+	if f.Narrow.Shown {
+		t.Fatal("the table was not narrow before it grew")
+	}
+	g := f.Grown
+	if !g.Same || g.Resized > 0.5 || g.Scrollable <= 0 {
+		t.Fatalf("the fixture no longer grows the same table inside a plate of the same size: same node %v, plate moved by %.1f px, overflow %v",
+			g.Same, g.Resized, g.Scrollable)
+	}
+	if !g.Shown {
+		t.Fatal("a table that grew wider than its plate shows no second bar")
+	}
+	barUnder(t, "after growing", g.barSight)
 }
 
 // The dock of a brief lies over the bottom of the document, and its height

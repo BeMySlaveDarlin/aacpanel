@@ -29,13 +29,19 @@ const line = (n, apart) => [`svc-${n}`, `/srv/stack-${n}/compose.yml`, `the queu
     "green, two warnings in the last hour"].map((cell) => (apart === "," ? cell.replace(/,/g, "") : cell)).join(apart);
 const wideTable = [`| ${columns.join(" | ")} |`, `|${columns.map(() => "---").join("|")}|`,
     ...Array.from({ length: 40 }, (_, n) => `| ${line(n, " | ")} |`)].join("\n");
-const narrowTable = ["| step | took |", "|---|---|", ...Array.from({ length: 40 }, (_, n) => `| step ${n} | ${n} s |`)].join("\n");
+// A table of short cells, and the same table written again by the stream with
+// longer ones, each still on one line: the plate keeps its size, and only the
+// table grows past it.
+const steps = (long) => ["| step | took | host | result | note |", "|---|---|---|---|---|",
+    ...Array.from({ length: 40 }, (_, n) => (long
+        ? `| step ${n} of the night build | ${n} s | builder-${n}.eu-north.local | passed with two warnings | see the log of run ${n} |`
+        : `| step ${n} | ${n} s | b${n} | ok | - |`))].join("\n");
 const csv = [columns.join(","), ...Array.from({ length: 200 }, (_, n) => line(n, ","))].join("\n");
 
 const started = Date.now() - 600000;
-const message = (n) => ({ role: n % 2 ? "ai" : "me", pos: n, at: new Date(started + n * 1000).toISOString(),
+const message = (n, long = false) => ({ role: n % 2 ? "ai" : "me", pos: n, at: new Date(started + n * 1000).toISOString(),
     text: n === 3 ? `The services:\n\n${wideTable}\n\nThat is all of them.`
-        : n === 7 ? `The steps:\n\n${narrowTable}`
+        : n === 7 ? `The steps:\n\n${steps(long)}`
         : `message ${n}: ${"read the build output and check the result. ".repeat(6)}` });
 const doc = {
     id: "wide", sessionId: "gone", cwd: "/srv/proj", title: "Where the services run",
@@ -62,10 +68,16 @@ window.fetch = counted(async (url) => {
     if (u.startsWith("/api/profiles")) return json({ profiles: [] });
     return json({});
 });
+let stream = null;
 window.EventSource = class {
-    constructor() { this.readyState = 1; }
-    addEventListener() {}
+    constructor(url) {
+        this.readyState = 1;
+        this.listeners = {};
+        if (String(url).startsWith("/api/chat/stream")) stream = this;
+    }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
     close() { this.readyState = 2; }
+    emit(items) { for (const fn of this.listeners.chat || []) fn({ data: JSON.stringify({ items }) }); }
 };
 
 const root = document.getElementById("root");
@@ -159,8 +171,24 @@ const feed = async () => {
     }
     await put(scroller, wide, "bottom", 2 / 3);
     out.ownInSight = await look(wide, gone);
+    // Read to its end, the table is moved across by its own bar; going back
+    // up, the second bar comes up where the table already stands.
+    wide.scrollLeft = 260;
+    await settled();
+    await put(scroller, wide, "top", 1 / 3);
+    const back = await look(wide, shown);
+    out.back = { shown: back.shown, box: wide.scrollLeft,
+        bar: back.shown ? wide.nextElementSibling.firstElementChild.scrollLeft : null };
     await put(scroller, narrow, "top", 1 / 3);
     out.narrow = await look(narrow, gone);
+    if (!stream) throw new Error("the conversation opened no stream");
+    const plate = narrow.getBoundingClientRect();
+    stream.emit([message(7, true)]);
+    const grown = await look(narrow, shown);
+    const after = narrow.getBoundingClientRect();
+    out.grown = { ...grown, same: narrow.isConnected && scroller.querySelectorAll(".mdtable")[1] === narrow,
+        scrollable: narrow.scrollWidth - narrow.clientWidth,
+        resized: Math.max(Math.abs(after.width - plate.width), Math.abs(after.height - plate.height)) };
     await settle();
     return out;
 };
