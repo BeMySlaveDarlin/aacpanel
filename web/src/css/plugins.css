@@ -2394,8 +2394,11 @@ button.plg-fb-tok-op:not(:disabled) {
     padding-bottom: .3rem;
 }
 
-.plg-fb-list {
+/* The sheet scrolls as a whole: a list scrolling inside it hides rows behind
+   a second scroll. */
+.plg-opt-list.plg-fb-list {
     max-height: none;
+    overflow: hidden;
 }
 
 .plg-fb-list .plg-opt-row {
