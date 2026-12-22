@@ -2,6 +2,17 @@
 
 Stdio MCP plugin for aacpanel built on `plugins/sdk`: contour chip (`pr` and `ci` segments), pull requests and CI/CD runs lists, PR card with review threads and diff snippets, workflow run pipeline with `needs` dependencies, six mutating actions (`review_pr`, `comment_pr`, `reply_thread`, `rerun_ci`, `merge_pr`, `close_pr`), keyed event polling (`poll_events`), and the sandboxed `ui://github/insights` summary page.
 
+## Filters
+
+The `prs` and `runs` lists carry a token filter (`field = value`, `field != value`), saved filters, and recent searches, kept per instance in `$AACP_PLUGIN_STATE_DIR/filters.json` by `plugins/sdk`; `save_filter` and `delete_filter` change the saved ones, and `filter_values` suggests values.
+
+- `prs` fields: Involves (author or requested reviewer), Author, Reviewer, Assignee, Label, Milestone, Repo, Branch (head), Target (base), Draft, CI. Built-ins: Mine (`Involves = @me`, the default), Authored (`Author = @me`), Review requested (`Reviewer = @me`). Without tokens the list is every open pull request of the configured repositories; with no repositories configured or discovered, the viewer's own pull requests and reviews across GitHub.
+- Tokens go into the GraphQL `search` as qualifiers: `author:`, `review-requested:`, `assignee:`, `label:`, `milestone:`, `head:`, `base:`, `draft:`, `status:`, `-` for `!=`, `no:` for `@none`, `@me` as is, text as quoted words with `in:title`. Involves is two searches per person, authored and review-requested, merged without duplicates. Every token is also checked on the returned pull requests, which covers what search cannot say: several values of one field, `@any`, `!=` of a branch (`head:` matches a prefix). A search is at most 256 characters; a qualifier or the text that does not fit is checked on the first 50 results, and the list title says so.
+- `runs` fields: Involves (started the run, or opened the pull request of its branch), Branch, Actor, Status, Event. Built-in: Mine (`Involves = @me`). One value each of Branch, Actor, Status, Event goes into the REST query (`branch`, `actor`, `status`, `event`); the view's `branch` argument comes before Branch tokens; everything is checked on the runs.
+- `filter_values`: people from `GET /repos/{owner}/{repo}/assignees`, labels, open milestones, and branches, each merged across the configured repositories; repositories from the instance; enum fields from their options. Lists are kept 10 minutes per instance, and `query` filters them in memory.
+
+Request budget: the view filter never reaches the chip or `poll_events`, which keep their own requests. Mine sends exactly the chip's GraphQL request and shares its snapshot, so the chip after Mine, or Mine after the chip, costs nothing; another filter costs one GraphQL request, kept 30 seconds by filter, so switching back and forth costs nothing. Runs cost one REST list per repository; Involves of someone other than the viewer adds one GraphQL request for their pull requests. `filter_values` costs one request per repository for each kind of list, once per 10 minutes.
+
 ## Build
 
 ```sh

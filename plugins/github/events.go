@@ -38,7 +38,7 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 		openByRepo[rk] = append(openByRepo[rk], converted)
 	}
 	repos, err := fetchRepos(ctx, repoList, func(ctx context.Context, full, owner, name string) repoData {
-		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, "", 10)
+		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, runQuery{}, 10)
 		if err != nil {
 			return repoData{err: err}
 		}

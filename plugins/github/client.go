@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -22,7 +23,7 @@ import (
 )
 
 const (
-	pluginVersion  = "0.3.3"
+	pluginVersion  = "0.4.0"
 	defaultAPIBase = "https://api.github.com"
 	envAPIBase     = "AACP_GITHUB_API_URL"
 	userAgent      = "aacpanel-plugin-github/" + pluginVersion
@@ -246,6 +247,7 @@ type ghWorkflowRun struct {
 	CreatedAt    string `json:"created_at"`
 	UpdatedAt    string `json:"updated_at"`
 	RunStartedAt string `json:"run_started_at"`
+	Event        string `json:"event"`
 	Actor        ghUser `json:"actor"`
 	PullRequests []struct {
 		Number int `json:"number"`
@@ -404,14 +406,25 @@ func (c *ghClient) ListReviewThreadStates(ctx context.Context, owner, repo strin
 	return out
 }
 
-func (c *ghClient) ListWorkflowRuns(ctx context.Context, owner, repo, branch string, perPage int) ([]ghWorkflowRun, error) {
+// runQuery is what the workflow runs list filters on at GitHub; an empty
+// field does not filter.
+type runQuery struct {
+	Branch string
+	Actor  string
+	Status string
+	Event  string
+}
+
+func (c *ghClient) ListWorkflowRuns(ctx context.Context, owner, repo string, rq runQuery, perPage int) ([]ghWorkflowRun, error) {
 	if perPage <= 0 {
 		perPage = 30
 	}
 	q := url.Values{}
 	q.Set("per_page", fmt.Sprintf("%d", perPage))
-	if branch != "" {
-		q.Set("branch", branch)
+	for key, value := range map[string]string{"branch": rq.Branch, "actor": rq.Actor, "status": rq.Status, "event": rq.Event} {
+		if value != "" {
+			q.Set(key, value)
+		}
 	}
 	var res struct {
 		WorkflowRuns []ghWorkflowRun `json:"workflow_runs"`
@@ -421,6 +434,31 @@ func (c *ghClient) ListWorkflowRuns(ctx context.Context, owner, repo, branch str
 		return nil, err
 	}
 	return res.WorkflowRuns, nil
+}
+
+// ListRepoNames returns the first page of one reference list of a repository
+// by name: "assignees" (logins), "labels", "branches" (names), or
+// "milestones" (titles of the open ones).
+func (c *ghClient) ListRepoNames(ctx context.Context, owner, repo, kind string) ([]string, error) {
+	path := fmt.Sprintf("/repos/%s/%s/%s?per_page=100", owner, repo, kind)
+	if kind == "milestones" {
+		path += "&state=open"
+	}
+	var items []struct {
+		Login string `json:"login"`
+		Name  string `json:"name"`
+		Title string `json:"title"`
+	}
+	if err := c.doGetTagged(ctx, path, owner+"/"+repo, &items); err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		if name := strings.TrimSpace(cmp.Or(it.Login, it.Name, it.Title)); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out, nil
 }
 
 func (c *ghClient) GetWorkflowRun(ctx context.Context, owner, repo string, runID int64) (*ghWorkflowRun, error) {

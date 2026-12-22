@@ -56,6 +56,9 @@ type ghSearchPR struct {
 	BaseRef     string
 	Author      string
 	Reviewers   []string
+	Assignees   []string
+	Labels      []string
+	Milestone   string
 	RollupState string
 	CheckNodes  []ghSearchCheckNode
 }
@@ -69,23 +72,46 @@ type ghSearchRepo struct {
 	CheckNodes    []ghSearchCheckNode
 }
 
-func buildPRSearchQuery(qualifier string, repoList []string) string {
-	base := "is:pr is:open " + qualifier
-	if len(repoList) == 0 {
-		return base
-	}
+// maxSearchLen is the longest query GitHub's issue search accepts.
+const maxSearchLen = 256
+
+// buildPRSearchQuery joins one search within maxSearchLen: the lead
+// qualifier, the token qualifiers, the repositories, and the text, in that
+// order. A qualifier or the text that does not fit is left out and reported,
+// for the plugin to check on the nodes. The repositories go in whole or not
+// at all, as part of them would hide the pull requests of the rest; the nodes
+// are kept to the repositories after the search either way.
+func buildPRSearchQuery(lead string, quals, repoList []string, text string) (query string, qualCut, textCut bool) {
 	var b strings.Builder
-	b.WriteString(base)
-	for _, r := range repoList {
-		part := " repo:" + r
-		if b.Len()+len(part) > 256 {
-			// GitHub legacy search rejects long queries; fall back to unfiltered
-			// search for this qualifier and filter returned nodes by repoSet client-side.
-			return base
-		}
+	b.WriteString("is:pr is:open")
+	put := func(part string) {
+		b.WriteString(" ")
 		b.WriteString(part)
 	}
-	return b.String()
+	fits := func(part string) bool { return b.Len()+1+len(part) <= maxSearchLen }
+	if lead != "" {
+		put(lead)
+	}
+	for _, q := range quals {
+		if fits(q) {
+			put(q)
+		} else {
+			qualCut = true
+		}
+	}
+	if len(repoList) > 0 {
+		if repos := "repo:" + strings.Join(repoList, " repo:"); fits(repos) {
+			put(repos)
+		}
+	}
+	if text != "" {
+		if fits(text) {
+			put(text)
+		} else {
+			textCut = true
+		}
+	}
+	return b.String(), qualCut, textCut
 }
 
 func rollupStatusToRunStatus(state string) string {
@@ -220,16 +246,47 @@ func rollupToCIRuns(branch, rollupState string, nodes []ghSearchCheckNode, commi
 	return out
 }
 
-// SearchPRsAndChip fetches viewer login, open PRs across repoList, and default
-// branch check rollups in a single GraphQL request.
+// prSearch is one aliased issue search of a snapshot request.
+type prSearch struct {
+	alias    string
+	variable string
+	query    string
+}
+
+// prFilterFields are the pull request fields only filter tokens read; the
+// snapshot of the chip and the default view goes without them.
+const prFilterFields = `
+		assignees(first: 10) { nodes { login } }
+		labels(first: 20) { nodes { name } }
+		milestone { title }`
+
+// SearchPRsAndChip fetches viewer login, the viewer's open PRs and those
+// awaiting their review across repoList, and default branch check rollups in
+// a single GraphQL request.
 func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*ghSearchSnapshot, error) {
+	return c.SearchPRs(ctx, repoList, planPRSearches(minePRSet, repoList).searches, false)
+}
+
+// SearchPRs fetches viewer login, the nodes of searches across repoList
+// merged without duplicates, and default branch check rollups in a single
+// GraphQL request. filterFields adds assignees, labels, and milestones to the
+// nodes.
+func (c *ghClient) SearchPRs(ctx context.Context, repoList []string, searches []prSearch, filterFields bool) (*ghSearchSnapshot, error) {
 	var varDefs []string
 	var repoSelections []string
-	vars := map[string]any{
-		"qMine":   buildPRSearchQuery("author:@me", repoList),
-		"qReview": buildPRSearchQuery("review-requested:@me", repoList),
+	searchSelections := make([]string, 0, len(searches))
+	vars := make(map[string]any, len(searches)+2*len(repoList))
+	for _, s := range searches {
+		vars[s.variable] = s.query
+		varDefs = append(varDefs, "$"+s.variable+": String!")
+		searchSelections = append(searchSelections, fmt.Sprintf(`%s: search(type: ISSUE, first: 50, query: $%s) {
+			nodes { ...prFields }
+		}`, s.alias, s.variable))
 	}
-	varDefs = append(varDefs, "$qMine: String!", "$qReview: String!")
+	extraFields := ""
+	if filterFields {
+		extraFields = prFilterFields
+	}
 	aliasToRepo := make(map[string]string, len(repoList))
 	repoSet := make(map[string]bool, len(repoList))
 	for i, full := range repoList {
@@ -274,12 +331,7 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 
 	query := fmt.Sprintf(`query(%s) {
 		viewer { login }
-		mine: search(type: ISSUE, first: 50, query: $qMine) {
-			nodes { ...prFields }
-		}
-		review: search(type: ISSUE, first: 50, query: $qReview) {
-			nodes { ...prFields }
-		}
+		%s
 		%s
 	}
 	fragment prFields on PullRequest {
@@ -288,7 +340,7 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 		repository { nameWithOwner }
 		reviewRequests(first: 20) {
 			nodes { requestedReviewer { ... on User { login } } }
-		}
+		}%s
 		commits(last: 1) {
 			nodes {
 				commit {
@@ -309,7 +361,7 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 				}
 			}
 		}
-	}`, strings.Join(varDefs, ", "), strings.Join(repoSelections, "\n"))
+	}`, strings.Join(varDefs, ", "), strings.Join(searchSelections, "\n\t\t"), strings.Join(repoSelections, "\n"), extraFields)
 
 	var raw struct {
 		Data   map[string]json.RawMessage `json:"data"`
@@ -364,7 +416,8 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 	}
 
 	seenPR := make(map[string]bool)
-	for _, alias := range []string{"mine", "review"} {
+	for _, search := range searches {
+		alias := search.alias
 		rawSearch, ok := raw.Data[alias]
 		if !ok || len(rawSearch) == 0 || string(rawSearch) == "null" {
 			continue
@@ -391,6 +444,19 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 						} `json:"requestedReviewer"`
 					} `json:"nodes"`
 				} `json:"reviewRequests"`
+				Assignees struct {
+					Nodes []struct {
+						Login string `json:"login"`
+					} `json:"nodes"`
+				} `json:"assignees"`
+				Labels struct {
+					Nodes []struct {
+						Name string `json:"name"`
+					} `json:"nodes"`
+				} `json:"labels"`
+				Milestone *struct {
+					Title string `json:"title"`
+				} `json:"milestone"`
 				Commits struct {
 					Nodes []struct {
 						Commit struct {
@@ -434,6 +500,19 @@ func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*gh
 				if rr.RequestedReviewer != nil && rr.RequestedReviewer.Login != "" {
 					pr.Reviewers = append(pr.Reviewers, rr.RequestedReviewer.Login)
 				}
+			}
+			for _, a := range n.Assignees.Nodes {
+				if a.Login != "" {
+					pr.Assignees = append(pr.Assignees, a.Login)
+				}
+			}
+			for _, l := range n.Labels.Nodes {
+				if l.Name != "" {
+					pr.Labels = append(pr.Labels, l.Name)
+				}
+			}
+			if n.Milestone != nil {
+				pr.Milestone = n.Milestone.Title
 			}
 			if len(n.Commits.Nodes) > 0 {
 				if roll := n.Commits.Nodes[0].Commit.StatusCheckRollup; roll != nil {

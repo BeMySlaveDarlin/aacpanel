@@ -580,8 +580,8 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if manifest.Version != "0.3.3" {
-		t.Fatalf("manifest.Version = %q, want 0.3.3", manifest.Version)
+	if manifest.Version != "0.4.0" {
+		t.Fatalf("manifest.Version = %q, want 0.4.0", manifest.Version)
 	}
 
 	stateDir := t.TempDir()
@@ -2048,11 +2048,11 @@ func TestGitHubClientETag304(t *testing.T) {
 
 	cli := newGHClient()
 	ctx := context.Background()
-	r1, err := cli.ListWorkflowRuns(ctx, "acme", "app", "", 10)
+	r1, err := cli.ListWorkflowRuns(ctx, "acme", "app", runQuery{}, 10)
 	if err != nil || len(r1) != 1 || r1[0].ID != 42 {
 		t.Fatalf("first fetch failed: %+v err=%v", r1, err)
 	}
-	r2, err := cli.ListWorkflowRuns(ctx, "acme", "app", "", 10)
+	r2, err := cli.ListWorkflowRuns(ctx, "acme", "app", runQuery{}, 10)
 	if err != nil || len(r2) != 1 || r2[0].ID != 42 {
 		t.Fatalf("304 fetch failed: %+v err=%v", r2, err)
 	}
@@ -2060,7 +2060,7 @@ func TestGitHubClientETag304(t *testing.T) {
 		t.Fatalf("expected 1 conditional 304 response, got %d", notModified.Load())
 	}
 	cli.InvalidateRepo("acme/app")
-	if _, err := cli.ListWorkflowRuns(ctx, "acme", "app", "", 10); err != nil {
+	if _, err := cli.ListWorkflowRuns(ctx, "acme", "app", runQuery{}, 10); err != nil {
 		t.Fatal(err)
 	}
 	if notModified.Load() != 1 || hits.Load() != 3 {
@@ -2665,8 +2665,8 @@ func TestGitHubPluginDualAliasPRSearch(t *testing.T) {
 	t.Run("256-char fallback applies independently to mine and review", func(t *testing.T) {
 		longRepo := "org/" + strings.Repeat("a", 218)
 		repos := []string{longRepo}
-		mine := buildPRSearchQuery("author:@me", repos)
-		review := buildPRSearchQuery("review-requested:@me", repos)
+		mine, _, _ := buildPRSearchQuery("author:@me", nil, repos, "")
+		review, _, _ := buildPRSearchQuery("review-requested:@me", nil, repos, "")
 		wantMine := "is:pr is:open author:@me repo:" + longRepo
 		wantReview := "is:pr is:open review-requested:@me"
 		if len(wantMine) > 256 || len(wantReview+" repo:"+longRepo) <= 256 {

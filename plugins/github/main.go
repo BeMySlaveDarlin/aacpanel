@@ -30,11 +30,12 @@ func newServer(app *githubPlugin) *sdk.Server {
 			{
 				Name:        "view_prs",
 				Title:       "Pull requests",
-				Description: "Lists open pull requests authored by you or awaiting your review.",
+				Description: "Lists open pull requests of the configured repositories that the active filter selects; Mine, the default, is yours and those awaiting your review.",
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"repo": map[string]any{"type": "string", "description": "Optional owner/repo filter"},
+						"repo":   map[string]any{"type": "string", "description": "Optional owner/repo filter"},
+						"filter": sdk.FilterArgSchema(),
 					},
 				},
 				ReadOnly: true,
@@ -43,16 +44,25 @@ func newServer(app *githubPlugin) *sdk.Server {
 			{
 				Name:        "view_runs",
 				Title:       "CI/CD runs",
-				Description: "Lists recent GitHub Actions workflow runs for your branches or a selected branch.",
+				Description: "Lists recent GitHub Actions workflow runs that the active filter selects; Mine, the default, is runs you started or on branches of your open pull requests.",
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"repo":   map[string]any{"type": "string", "description": "Optional owner/repo filter"},
 						"branch": map[string]any{"type": "string", "description": "Optional branch filter"},
+						"filter": sdk.FilterArgSchema(),
 					},
 				},
 				ReadOnly: true,
 				Call:     app.viewRuns,
+			},
+			{
+				Name:        "filter_values",
+				Title:       "Filter values",
+				Description: "Suggests values for a pull request or run filter field: people, labels, milestones, branches, and repositories.",
+				InputSchema: sdk.FilterValuesSchema(),
+				ReadOnly:    true,
+				Call:        app.filterValues,
 			},
 			{
 				Name:        "view_pr",
@@ -200,6 +210,8 @@ func newServer(app *githubPlugin) *sdk.Server {
 				Destructive: &destructive,
 				Call:        app.actionClosePR,
 			},
+			app.filters.SaveFilterTool(app.filterViewFor),
+			app.filters.DeleteFilterTool(app.filterViewFor),
 		},
 		Resources: []sdk.Resource{
 			{
@@ -219,11 +231,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "github plugin: %v\n", err)
 		os.Exit(1)
 	}
-	app := &githubPlugin{
-		ctx:   contourCtx,
-		gh:    newGHClient(),
-		cache: sdk.NewCache(sdk.DefaultCacheTTL),
-	}
+	app := newGitHubPlugin(contourCtx, newGHClient())
 	if err := newServer(app).ServeStdio(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "github plugin: %v\n", err)
 		os.Exit(1)
