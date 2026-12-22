@@ -309,6 +309,45 @@ func TestFilterStoreRecentSearches(t *testing.T) {
 	}
 }
 
+// Applying a set equal to a saved or built-in filter is not a search: it
+// stays out of the stored recent list, so it neither shows there nor costs
+// an older search its place under the cap.
+func TestFilterStoreRecentSkipsSavedSets(t *testing.T) {
+	s, path := newTestFilterStore(t)
+	saveFilter(t, s, map[string]any{"view": "prs", "name": "Docs", "tokens": []FilterToken{tk("label", "=", "docs")}})
+	for i := range MaxRecentFilters {
+		resolveTokens(t, s, nil, fmt.Sprintf("q%02d", i))
+	}
+	full := recentTexts(resolveStored(t, s).Block(nil))
+
+	resolveTokens(t, s, []FilterToken{tk("label", "=", "docs")}, "")      // the saved Docs
+	resolveTokens(t, s, []FilterToken{tk("assignee", "=", FilterMe)}, "") // the built-in Mine
+	if got := recentTexts(resolveStored(t, s).Block(nil)); !slices.Equal(got, full) {
+		t.Fatalf("recent after applying saved sets = %v, want it unchanged: %v", got, full)
+	}
+	var file FilterFile
+	raw, _ := os.ReadFile(path)
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	stored := file.Views["prs"].Recent
+	for _, saved := range []FilterSet{
+		{Tokens: []FilterToken{tk("label", "=", "docs")}, Text: ""},
+		{Tokens: []FilterToken{tk("assignee", "=", FilterMe)}, Text: ""},
+	} {
+		if slices.ContainsFunc(stored, func(r FilterSet) bool { return testFilterView.lenient(r).Equal(saved) }) {
+			t.Fatalf("stored recent holds the saved set %+v: %+v", saved, stored)
+		}
+	}
+
+	// A set no filter describes does enter, at the top, and pushes the oldest out.
+	resolveTokens(t, s, []FilterToken{tk("label", "=", "bug")}, "")
+	got := recentTexts(resolveStored(t, s).Block(nil))
+	if len(got) != MaxRecentFilters || got[0] != "label=bug|" || slices.Contains(got, "|q00") {
+		t.Fatalf("recent after a new search = %v", got)
+	}
+}
+
 func TestFilterStoreAppliesSavedByID(t *testing.T) {
 	s, path := newTestFilterStore(t)
 	id := saveFilter(t, s, map[string]any{"view": "prs", "name": "Drafts", "tokens": []FilterToken{tk("draft", "=", "yes")}})
