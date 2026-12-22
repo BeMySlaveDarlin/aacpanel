@@ -387,7 +387,7 @@ func mrArgsHold(mr fakeGLMRFixture, args map[string]any) (bool, error) {
 			if _, scoped := args["in"]; !scoped {
 				return false, errors.New("search without in: [TITLE] reads descriptions too")
 			}
-			ok = titleHasWords(mr.Title, s)
+			ok = sdk.TextInTitle(mr.Title, s)
 		case "not":
 			not, _ := v.(map[string]any)
 			ok = true
@@ -801,6 +801,34 @@ func TestGitLabPipelineFilters(t *testing.T) {
 	_, rest = fake.calls()
 	if !slices.Equal(rest, []string{"/api/v4/projects/group%2Falpha/pipelines?order_by=id&per_page=10&ref=feat%2Fx&sort=desc&status=failed"}) || !slices.Equal(res.ids(), []string{"group/alpha#11"}) {
 		t.Fatalf("branch argument: REST %v rows %v", rest, res.ids())
+	}
+}
+
+// A merge request card links the pipelines of its branch, whoever's merge
+// request it is: with Mine active, the branch still lists its pipelines,
+// Involves does not narrow them, and the other tokens do.
+func TestGitLabPipelinesBranchArgumentListsEveryone(t *testing.T) {
+	fake := newFilterFakeGitLab(t)
+	app := newGLFilterTestApp(t, fake.srv.URL, "group/alpha", "group/beta")
+	m := loadGLManifest(t)
+
+	res := callGLList(t, app.viewPipelines, map[string]any{"project": "group/alpha", "branch": "docs/typo"}, m)
+	gql, rest := fake.calls()
+	if !slices.Equal(res.ids(), []string{"group/alpha#13"}) {
+		t.Fatalf("pipelines of bob's branch under Mine = %v, want his pipeline", res.ids())
+	}
+	if len(gql) != 0 || !slices.Equal(rest, []string{"/api/v4/projects/group%2Falpha/pipelines?order_by=id&per_page=10&ref=docs%2Ftypo&sort=desc"}) {
+		t.Fatalf("a branch argument needs no merge requests: %d GraphQL, REST %v", len(gql), rest)
+	}
+	if !slices.Equal(res.active(), []string{builtinMine}) || len(res.Filter.Tokens) != 1 || res.Filter.Tokens[0].Field != fieldInvolves {
+		t.Fatalf("the block must show the stored filter: active %v tokens %+v", res.active(), res.Filter.Tokens)
+	}
+
+	res = callGLList(t, app.viewPipelines, map[string]any{"project": "group/alpha", "branch": "docs/typo", "filter": sdk.FilterArg{Tokens: []sdk.FilterToken{
+		glTok(fieldInvolves, "=", sdk.FilterMe), glTok(fieldStatus, "=", "failed"),
+	}}}, m)
+	if len(res.Items) != 0 {
+		t.Fatalf("Status still applies with a branch argument: rows %v", res.ids())
 	}
 }
 

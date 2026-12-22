@@ -123,34 +123,6 @@ func (p *gitlabPlugin) filterViewFor(_ context.Context, viewID string) (sdk.Filt
 	return sdk.FilterView{}, fmt.Errorf("%w: view %q has no filter", sdk.ErrBadFilter, viewID)
 }
 
-// filterKey names a normalized filter in cache keys.
-func filterKey(set sdk.FilterSet) string {
-	raw, _ := json.Marshal(set)
-	return string(raw)
-}
-
-func isSpecial(v string) bool {
-	return v == sdk.FilterMe || v == sdk.FilterNone || v == sdk.FilterAny
-}
-
-func usesMe(set sdk.FilterSet) bool {
-	return slices.ContainsFunc(set.Tokens, func(t sdk.FilterToken) bool { return t.Value == sdk.FilterMe })
-}
-
-// soleValue returns the value of field's only "=" token, for arguments that
-// take one value.
-func soleValue(set sdk.FilterSet, field string) (string, bool) {
-	vals := set.Values(field, sdk.FilterOpIs)
-	if len(vals) != 1 {
-		return "", false
-	}
-	return vals[0], true
-}
-
-func onlyField(set sdk.FilterSet, field string) sdk.FilterSet {
-	return sdk.FilterSet{Tokens: slices.DeleteFunc(slices.Clone(set.Tokens), func(t sdk.FilterToken) bool { return t.Field != field })}
-}
-
 // mrArgs turns tokens into mergeRequests arguments where GitLab filters the
 // same way; set has @me resolved. A single-value argument (author, reviewer,
 // assignee, milestone) takes one "=" value, @none and @any going as the
@@ -164,7 +136,7 @@ func mrArgs(set sdk.FilterSet) []mrArg {
 	add := func(name, varType string, value any) {
 		args = append(args, mrArg{name: name, varType: varType, value: value})
 	}
-	plain := func(vals []string) []string { return slices.DeleteFunc(slices.Clone(vals), isSpecial) }
+	plain := func(vals []string) []string { return slices.DeleteFunc(slices.Clone(vals), sdk.IsSpecialFilterValue) }
 
 	for _, s := range []struct{ field, arg, wildcard, wildcardType, notArg string }{
 		{fieldAuthor, "authorUsername", "", "", "authorUsername"},
@@ -172,13 +144,13 @@ func mrArgs(set sdk.FilterSet) []mrArg {
 		{fieldAssignee, "assigneeUsername", "assigneeWildcardId", "AssigneeWildcardId", ""},
 		{fieldMilestone, "milestoneTitle", "milestoneWildcardId", "MilestoneWildcardId", "milestoneTitle"},
 	} {
-		if v, ok := soleValue(set, s.field); ok {
+		if v, ok := set.SoleValue(s.field); ok {
 			switch {
 			case v == sdk.FilterNone && s.wildcard != "":
 				add(s.wildcard, s.wildcardType, "NONE")
 			case v == sdk.FilterAny && s.wildcard != "":
 				add(s.wildcard, s.wildcardType, "ANY")
-			case !isSpecial(v):
+			case !sdk.IsSpecialFilterValue(v):
 				add(s.arg, "String", v)
 			}
 		}
@@ -195,14 +167,14 @@ func mrArgs(set sdk.FilterSet) []mrArg {
 		{fieldSourceBranch, "sourceBranches", "[String!]"},
 		{fieldTargetBranch, "targetBranches", "[String!]"},
 	} {
-		if is := set.Values(l.field, sdk.FilterOpIs); len(is) > 0 && !slices.ContainsFunc(is, isSpecial) {
+		if is := set.Values(l.field, sdk.FilterOpIs); len(is) > 0 && !slices.ContainsFunc(is, sdk.IsSpecialFilterValue) {
 			add(l.arg, l.varType, is)
 		}
 		if vals := plain(set.Values(l.field, sdk.FilterOpIsNot)); len(vals) > 0 {
 			not[l.arg] = vals
 		}
 	}
-	if v, ok := soleValue(set, fieldDraft); ok {
+	if v, ok := set.SoleValue(fieldDraft); ok {
 		add("draft", "Boolean", v == "yes")
 	}
 	if text := strings.Join(strings.Fields(set.Text), " "); text != "" {
@@ -213,29 +185,6 @@ func mrArgs(set sdk.FilterSet) []mrArg {
 		add("not", "MergeRequestsResolverNegatedParams", not)
 	}
 	return args
-}
-
-// listHolds tells whether a list field holds v, with @none and @any meaning
-// an empty and a filled list.
-func listHolds(list []string, v string) bool {
-	switch v {
-	case sdk.FilterNone:
-		return len(list) == 0
-	case sdk.FilterAny:
-		return len(list) > 0
-	}
-	return slices.ContainsFunc(list, func(item string) bool { return strings.EqualFold(item, v) })
-}
-
-// titleHasWords is the text check on rows: every word somewhere in the title.
-func titleHasWords(title, text string) bool {
-	title = strings.ToLower(title)
-	for _, w := range strings.Fields(strings.ToLower(text)) {
-		if !strings.Contains(title, w) {
-			return false
-		}
-	}
-	return true
 }
 
 func usernames(users []glUser) []string {
@@ -249,27 +198,27 @@ func usernames(users []glUser) []string {
 func mrHolds(mr glMR, project, field, v string) bool {
 	switch field {
 	case fieldInvolves:
-		return strings.EqualFold(mr.Author.Username, v) || listHolds(usernames(mr.Reviewers), v)
+		return strings.EqualFold(mr.Author.Username, v) || sdk.FilterListHolds(usernames(mr.Reviewers), v)
 	case fieldAuthor:
 		return strings.EqualFold(mr.Author.Username, v)
 	case fieldReviewer:
-		return listHolds(usernames(mr.Reviewers), v)
+		return sdk.FilterListHolds(usernames(mr.Reviewers), v)
 	case fieldAssignee:
-		return listHolds(usernames(mr.Assignees), v)
+		return sdk.FilterListHolds(usernames(mr.Assignees), v)
 	case fieldApprovedBy:
 		approvers := make([]string, 0, len(mr.ApprovedBy))
 		for _, a := range mr.ApprovedBy {
 			approvers = append(approvers, a.User.Username)
 		}
-		return listHolds(approvers, v)
+		return sdk.FilterListHolds(approvers, v)
 	case fieldLabel:
-		return listHolds(mr.Labels, v)
+		return sdk.FilterListHolds(mr.Labels, v)
 	case fieldMilestone:
-		var titles []string
-		if mr.Milestone != nil && mr.Milestone.Title != "" {
-			titles = []string{mr.Milestone.Title}
+		title := ""
+		if mr.Milestone != nil {
+			title = mr.Milestone.Title
 		}
-		return listHolds(titles, v)
+		return sdk.FilterValueHolds(title, v)
 	case fieldProject:
 		return strings.EqualFold(project, v)
 	case fieldSourceBranch:
@@ -291,7 +240,7 @@ func mrMatches(mr glMR, project string, set sdk.FilterSet) bool {
 			return false
 		}
 	}
-	return titleHasWords(mr.Title, set.Text)
+	return sdk.TextInTitle(mr.Title, set.Text)
 }
 
 // narrowProjects keeps the projects the Project tokens leave.
@@ -308,10 +257,10 @@ func narrowProjects(projects []string, set sdk.FilterSet) []string {
 func pipelineQueryFor(set sdk.FilterSet, branch string) pipelineQuery {
 	q := pipelineQuery{Ref: strings.TrimSpace(branch)}
 	if q.Ref == "" {
-		q.Ref, _ = soleValue(set, fieldBranch)
+		q.Ref, _ = set.SoleValue(fieldBranch)
 	}
-	q.Status, _ = soleValue(set, fieldStatus)
-	q.Source, _ = soleValue(set, fieldSource)
+	q.Status, _ = set.SoleValue(fieldStatus)
+	q.Source, _ = set.SoleValue(fieldSource)
 	return q
 }
 

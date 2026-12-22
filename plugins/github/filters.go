@@ -124,30 +124,6 @@ func filterField(view sdk.FilterView, id string) sdk.FilterField {
 	return f
 }
 
-// filterKey names a normalized filter in cache keys.
-func filterKey(set sdk.FilterSet) string {
-	raw, _ := json.Marshal(set)
-	return string(raw)
-}
-
-func usesMe(set sdk.FilterSet) bool {
-	return slices.ContainsFunc(set.Tokens, func(t sdk.FilterToken) bool { return t.Value == sdk.FilterMe })
-}
-
-// soleValue returns the value of field's only "=" token: GitHub filters on one
-// value of a field, and several are checked on the results.
-func soleValue(set sdk.FilterSet, field string) (string, bool) {
-	vals := set.Values(field, sdk.FilterOpIs)
-	if len(vals) != 1 {
-		return "", false
-	}
-	return vals[0], true
-}
-
-func isSpecial(v string) bool {
-	return v == sdk.FilterMe || v == sdk.FilterNone || v == sdk.FilterAny
-}
-
 // qualifierValue writes a value into a search qualifier: quotes cannot be
 // escaped there and go, and a value with spaces is quoted whole.
 func qualifierValue(v string) string {
@@ -206,12 +182,12 @@ func searchQualifiers(set sdk.FilterSet) []string {
 			continue
 		}
 		for _, v := range set.Values(q.field, sdk.FilterOpIsNot) {
-			if v == sdk.FilterMe || !isSpecial(v) {
+			if v == sdk.FilterMe || !sdk.IsSpecialFilterValue(v) {
 				out = append(out, "-"+q.name+":"+qualifierValue(v))
 			}
 		}
 	}
-	if v, ok := soleValue(set, fieldDraft); ok {
+	if v, ok := set.SoleValue(fieldDraft); ok {
 		out = append(out, "draft:"+strconv.FormatBool(v == "yes"))
 	}
 	return out
@@ -299,33 +275,6 @@ func narrowRepos(repoList []string, set sdk.FilterSet) []string {
 	})
 }
 
-// listHolds tells whether a list field holds v, with @none and @any meaning
-// an empty and a filled list.
-func listHolds(list []string, v string) bool {
-	switch v {
-	case sdk.FilterNone:
-		return len(list) == 0
-	case sdk.FilterAny:
-		return len(list) > 0
-	}
-	return slices.ContainsFunc(list, func(item string) bool { return strings.EqualFold(item, v) })
-}
-
-func valueHolds(value, v string) bool {
-	return listHolds(slices.DeleteFunc([]string{value}, func(s string) bool { return s == "" }), v)
-}
-
-// titleHasWords is the text check on rows: every word somewhere in the title.
-func titleHasWords(title, text string) bool {
-	title = strings.ToLower(title)
-	for _, w := range strings.Fields(strings.ToLower(text)) {
-		if !strings.Contains(title, w) {
-			return false
-		}
-	}
-	return true
-}
-
 func prCIState(rollup string) string {
 	switch strings.ToUpper(rollup) {
 	case "SUCCESS":
@@ -341,17 +290,17 @@ func prCIState(rollup string) string {
 func prHolds(pr ghSearchPR, field, v string) bool {
 	switch field {
 	case fieldInvolves:
-		return strings.EqualFold(pr.Author, v) || listHolds(pr.Reviewers, v)
+		return strings.EqualFold(pr.Author, v) || sdk.FilterListHolds(pr.Reviewers, v)
 	case fieldAuthor:
 		return strings.EqualFold(pr.Author, v)
 	case fieldReviewer:
-		return listHolds(pr.Reviewers, v)
+		return sdk.FilterListHolds(pr.Reviewers, v)
 	case fieldAssignee:
-		return listHolds(pr.Assignees, v)
+		return sdk.FilterListHolds(pr.Assignees, v)
 	case fieldLabel:
-		return listHolds(pr.Labels, v)
+		return sdk.FilterListHolds(pr.Labels, v)
 	case fieldMilestone:
-		return valueHolds(pr.Milestone, v)
+		return sdk.FilterValueHolds(pr.Milestone, v)
 	case fieldRepo:
 		return strings.EqualFold(pr.Repo, v)
 	case fieldBranch:
@@ -375,7 +324,7 @@ func prMatches(pr ghSearchPR, set sdk.FilterSet, textInMemory bool) bool {
 			return false
 		}
 	}
-	return !textInMemory || titleHasWords(pr.Title, set.Text)
+	return !textInMemory || sdk.TextInTitle(pr.Title, set.Text)
 }
 
 // runQueryFor puts into the runs request one value of each field GitHub
@@ -384,11 +333,11 @@ func prMatches(pr ghSearchPR, set sdk.FilterSet, textInMemory bool) bool {
 func runQueryFor(set sdk.FilterSet, branch string) runQuery {
 	q := runQuery{Branch: strings.TrimSpace(branch)}
 	if q.Branch == "" {
-		q.Branch, _ = soleValue(set, fieldBranch)
+		q.Branch, _ = set.SoleValue(fieldBranch)
 	}
-	q.Actor, _ = soleValue(set, fieldActor)
-	q.Status, _ = soleValue(set, fieldStatus)
-	q.Event, _ = soleValue(set, fieldEvent)
+	q.Actor, _ = set.SoleValue(fieldActor)
+	q.Status, _ = set.SoleValue(fieldStatus)
+	q.Event, _ = set.SoleValue(fieldEvent)
 	return q
 }
 

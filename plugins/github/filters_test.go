@@ -804,6 +804,34 @@ func TestGitHubRunFilters(t *testing.T) {
 	}
 }
 
+// A pull request card links the runs of its branch, whoever's pull request it
+// is: with Mine active, the branch still lists its runs, Involves does not
+// narrow them, and the other tokens do.
+func TestGitHubRunsBranchArgumentListsEveryone(t *testing.T) {
+	fake := newFilterFakeGitHub(t, basePRFixtures())
+	app := newFilterTestApp(t, fake.srv.URL, twoRepos())
+	m := loadTestManifest(t)
+
+	res := callList(t, app.viewRuns, map[string]any{"repo": "acme/beta", "branch": "feat/x-2"}, m)
+	gql, rest := fake.calls()
+	if !slices.Equal(res.ids(), []string{"acme/beta#201"}) {
+		t.Fatalf("runs of alice's branch under Mine = %v, want her run", res.ids())
+	}
+	if len(gql) != 0 || !slices.Equal(rest, []string{"/repos/acme/beta/actions/runs?branch=feat%2Fx-2&per_page=10"}) {
+		t.Fatalf("a branch argument needs no pull requests: %d GraphQL, REST %v", len(gql), rest)
+	}
+	if !slices.Equal(res.active(), []string{builtinMine}) || len(res.Filter.Tokens) != 1 || res.Filter.Tokens[0].Field != fieldInvolves {
+		t.Fatalf("the block must show the stored filter: active %v tokens %+v", res.active(), res.Filter.Tokens)
+	}
+
+	res = callList(t, app.viewRuns, map[string]any{"repo": "acme/beta", "branch": "feat/x-2", "filter": sdk.FilterArg{Tokens: []sdk.FilterToken{
+		tok(fieldInvolves, "=", sdk.FilterMe), tok(fieldStatus, "=", "failure"),
+	}}}, m)
+	if len(res.Items) != 0 {
+		t.Fatalf("Status still applies with a branch argument: rows %v", res.ids())
+	}
+}
+
 func TestGitHubFilterValues(t *testing.T) {
 	fake := newFilterFakeGitHub(t, basePRFixtures())
 	app := newFilterTestApp(t, fake.srv.URL, twoRepos())

@@ -108,7 +108,7 @@ func (p *gitlabPlugin) loadMRs(ctx context.Context, baseURL string, projectList 
 		}
 		return &globalMRSnapshot{viewer: viewer, mrs: mrs}, nil
 	}
-	key := "mrs:" + baseURL + ":" + strings.Join(projectList, ",") + ":" + filterKey(set)
+	key := "mrs:" + baseURL + ":" + strings.Join(projectList, ",") + ":" + set.Key()
 	if cached, ok := p.cache.Get(key); ok {
 		return cached.(*globalMRSnapshot), nil
 	}
@@ -459,49 +459,12 @@ func (p *gitlabPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 	return res, nil
 }
 
-// listing is the rows of a list view kept between calls. The filter block is
-// built on every call: saved filters and recent searches change without the
-// rows changing.
-type listing struct {
-	title   string
-	summary string
-	items   []sdk.ListItem
-}
-
-func decodeViewArgs(raw json.RawMessage, out any) error {
-	if len(raw) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
-	}
-	return nil
-}
-
-func listResult(list *listing, emptyText string, applied *sdk.AppliedFilter) *sdk.CallResult {
-	data := sdk.BuildListView(list.title, emptyText, list.items)
-	data["filter"] = applied.Block(nil)
-	return sdk.StructuredResult(list.summary, data)
-}
-
-// otherLast keeps the rows of the Other group after the rest, as the screen
-// orders groups by their first row.
-func otherLast(items []sdk.ListItem) {
-	rank := func(it sdk.ListItem) int {
-		if it.Group == groupOther {
-			return 1
-		}
-		return 0
-	}
-	slices.SortStableFunc(items, func(a, b sdk.ListItem) int { return cmp.Compare(rank(a), rank(b)) })
-}
-
 func (p *gitlabPlugin) viewMRs(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
 	var args struct {
 		Project string         `json:"project"`
 		Filter  *sdk.FilterArg `json:"filter"`
 	}
-	if err := decodeViewArgs(rawArgs, &args); err != nil {
+	if err := sdk.ParseViewArgs(rawArgs, &args); err != nil {
 		return nil, err
 	}
 	applied, err := p.filters.Resolve(mrFilterView, args.Filter)
@@ -512,15 +475,15 @@ func (p *gitlabPlugin) viewMRs(ctx context.Context, rawArgs json.RawMessage) (*s
 	if err != nil {
 		return nil, err
 	}
-	return listResult(list, "No open merge requests for this contour.", applied), nil
+	return list.Result("No open merge requests for this contour.", applied), nil
 }
 
 // mrListing reads the merge requests of a filter: the query narrows what
 // GitLab can, and every token is checked on the merge requests it returns.
-func (p *gitlabPlugin) mrListing(ctx context.Context, projectArg string, set sdk.FilterSet) (*listing, error) {
-	key := "view_mrs:" + projectArg + ":" + filterKey(set)
+func (p *gitlabPlugin) mrListing(ctx context.Context, projectArg string, set sdk.FilterSet) (*sdk.FilteredList, error) {
+	key := "view_mrs:" + projectArg + ":" + set.Key()
 	if cached, ok := p.cache.Get(key); ok {
-		return cached.(*listing), nil
+		return cached.(*sdk.FilteredList), nil
 	}
 	baseURL, projectList, err := p.resolveTarget(projectArg)
 	if err != nil && !errors.Is(err, errNoProjects) {
@@ -528,7 +491,7 @@ func (p *gitlabPlugin) mrListing(ctx context.Context, projectArg string, set sdk
 	}
 	tag := cmp.Or(projectArg, "*")
 	narrowed := narrowProjects(projectList, set)
-	list := &listing{title: "Merge Requests", summary: "0 merge requests"}
+	list := &sdk.FilteredList{Title: "Merge Requests", Summary: "0 merge requests"}
 	if len(projectList) > 0 && len(narrowed) == 0 {
 		p.cache.Set(key, list, tag)
 		return list, nil
@@ -551,12 +514,12 @@ func (p *gitlabPlugin) mrListing(ctx context.Context, projectArg string, set sdk
 			}
 		}
 		if mrMatches(mr, proj, resolved) {
-			list.items = append(list.items, mrRow(mr, proj, snap.viewer))
+			list.Items = append(list.Items, mrRow(mr, proj, snap.viewer))
 		}
 	}
-	sdk.SortListItemsDesc(list.items)
-	otherLast(list.items)
-	list.summary = fmt.Sprintf("%d merge requests", len(list.items))
+	sdk.SortListItemsDesc(list.Items)
+	sdk.SortGroupLast(list.Items, groupOther)
+	list.Summary = fmt.Sprintf("%d merge requests", len(list.Items))
 	p.cache.Set(key, list, tag)
 	return list, nil
 }
@@ -630,7 +593,7 @@ func (p *gitlabPlugin) viewPipelines(ctx context.Context, rawArgs json.RawMessag
 		Branch  string         `json:"branch"`
 		Filter  *sdk.FilterArg `json:"filter"`
 	}
-	if err := decodeViewArgs(rawArgs, &args); err != nil {
+	if err := sdk.ParseViewArgs(rawArgs, &args); err != nil {
 		return nil, err
 	}
 	applied, err := p.filters.Resolve(pipelineFilterView, args.Filter)
@@ -641,17 +604,22 @@ func (p *gitlabPlugin) viewPipelines(ctx context.Context, rawArgs json.RawMessag
 	if err != nil {
 		return nil, err
 	}
-	return listResult(list, "No pipelines found.", applied), nil
+	return list.Result("No pipelines found.", applied), nil
 }
 
 // pipelineListing reads the latest pipelines of each project with what
 // GitLab filters pipelines on, and checks every token on them. Involves
 // reads the merge requests of the people it names, for the branches they
-// come from: the viewer's are the chip's snapshot.
-func (p *gitlabPlugin) pipelineListing(ctx context.Context, projectArg, branch string, set sdk.FilterSet) (*listing, error) {
-	key := "view_pipelines:" + projectArg + ":" + branch + ":" + filterKey(set)
+// come from: the viewer's are the chip's snapshot. A branch the view names is
+// the branch of a merge request card, whoever's it is, so Involves does not
+// narrow it; the other tokens do.
+func (p *gitlabPlugin) pipelineListing(ctx context.Context, projectArg, branch string, set sdk.FilterSet) (*sdk.FilteredList, error) {
+	if branch != "" {
+		set = set.Without(fieldInvolves)
+	}
+	key := "view_pipelines:" + projectArg + ":" + branch + ":" + set.Key()
 	if cached, ok := p.cache.Get(key); ok {
-		return cached.(*listing), nil
+		return cached.(*sdk.FilteredList), nil
 	}
 	baseURL, projectList, err := p.resolveTarget(projectArg)
 	if err != nil {
@@ -659,7 +627,7 @@ func (p *gitlabPlugin) pipelineListing(ctx context.Context, projectArg, branch s
 	}
 	viewer := ""
 	var authors map[string]map[string][]string
-	switch involves := onlyField(set, fieldInvolves); {
+	switch involves := set.Only(fieldInvolves); {
 	case len(involves.Tokens) > 0:
 		snap, err := p.loadMRs(ctx, baseURL, projectList, involves)
 		if err != nil {
@@ -667,7 +635,7 @@ func (p *gitlabPlugin) pipelineListing(ctx context.Context, projectArg, branch s
 		}
 		viewer = snap.viewer
 		authors = branchAuthors(snap.mrs)
-	case usesMe(set):
+	case set.UsesMe():
 		u, err := p.gl.Viewer(ctx, baseURL)
 		if err != nil {
 			return nil, err
@@ -680,9 +648,9 @@ func (p *gitlabPlugin) pipelineListing(ctx context.Context, projectArg, branch s
 		return nil, err
 	}
 
-	list := &listing{title: "CI/CD Pipelines"}
+	list := &sdk.FilteredList{Title: "CI/CD Pipelines"}
 	if branch != "" {
-		list.title = "CI/CD · " + branch
+		list.Title = "CI/CD · " + branch
 	}
 	for _, pd := range results {
 		if pd.err != nil {
@@ -704,7 +672,7 @@ func (p *gitlabPlugin) pipelineListing(ctx context.Context, projectArg, branch s
 					},
 				}
 			}
-			list.items = append(list.items, sdk.ListItem{
+			list.Items = append(list.Items, sdk.ListItem{
 				ID:        fmt.Sprintf("%s#%d", pd.project, pl.ID),
 				Title:     pipelineTitle(pl),
 				Subtitle:  pipelineSubtitle(pl.Ref, sdk.ShortSHA(pl.SHA)),
@@ -717,8 +685,8 @@ func (p *gitlabPlugin) pipelineListing(ctx context.Context, projectArg, branch s
 			})
 		}
 	}
-	sdk.SortListItemsDesc(list.items)
-	list.summary = fmt.Sprintf("%d pipelines", len(list.items))
+	sdk.SortListItemsDesc(list.Items)
+	list.Summary = fmt.Sprintf("%d pipelines", len(list.Items))
 	p.cache.Set(key, list, cmp.Or(projectArg, "*"))
 	return list, nil
 }
