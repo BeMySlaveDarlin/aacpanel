@@ -93,9 +93,12 @@ function usePrefs() {
     return { state, change };
 }
 
+// whole leaves the plugin choice out: this screen does not show it, and a copy
+// taken when the screen opened would overwrite a newer one on save. The service
+// keeps the device's plugin choice when a save names none.
 function whole(prefs) {
     const p = prefs || {};
-    const out = {
+    return {
         off: p.off || [],
         checkQuestions: p.checkQuestions !== false,
         rules: p.rules || [],
@@ -103,8 +106,6 @@ function whole(prefs) {
         stacks: p.stacks || [],
         limits: p.limits || [],
     };
-    if (p.plugins && typeof p.plugins === "object") out.plugins = p.plugins;
-    return out;
 }
 
 function flip(list, key) {

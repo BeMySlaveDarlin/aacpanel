@@ -116,7 +116,8 @@ window.fetch = counted(async (input, init) => {
             refuse = false;
             return new Response("the database is away", { status: 503 });
         }
-        prefs = clean(body);
+        // The service keeps the device's plugin choice when a save names none.
+        prefs = clean({ ...body, plugins: body.plugins ?? prefs.plugins });
         return json({ prefs });
     }
     return new Response("", { status: 404 });
@@ -188,6 +189,8 @@ window.done = (async () => {
     out.chips = { sessions: chips("sessions"), stacks: chips("stacks"), limits: chips("limits") };
     out.idle = all(".nffrom").map((f) => f.getAttribute("data-idle"));
     out.gets = asked.filter((a) => a.startsWith("GET /api/push/prefs")).length;
+    // Another window of this device mutes a plugin event after the screen opened.
+    prefs = { ...prefs, plugins: { gh_acme: { ci_failed: false, pr_merged: false } } };
 
     out.checkDefault = row("Check turn endings with Sonnet").getAttribute("aria-checked") === "true";
     out.checkOff = (await press(row("Check turn endings with Sonnet"))).checkQuestions === false;
@@ -281,6 +284,7 @@ window.done = (async () => {
     root.querySelector(".phead .pclose").click();
     out.back = Boolean(await until(() => root.querySelector(".nfdoor")));
     out.final = prefs;
+    out.pluginsSent = puts.filter((p) => "plugins" in p).length;
 
     function AlertHistory() {
         const state = useAlerts();

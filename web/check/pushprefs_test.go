@@ -95,6 +95,7 @@ type prefsShot struct {
 	Final       struct {
 		Plugins map[string]map[string]bool `json:"plugins"`
 	} `json:"final"`
+	PluginsSent int `json:"pluginsSent"`
 }
 
 // sameSet says whether two lists hold the same words, in any order: the
@@ -311,6 +312,14 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 	}
 	if off, ok := got.Final.Plugins["gh_acme"]["ci_failed"]; !ok || off {
 		t.Errorf("saving Notifications dropped or altered plugin prefs: %+v", got.Final.Plugins)
+	}
+	// Another window muted pr_merged after the screen opened; the screen's
+	// saves must not bring back the plugin choice it loaded.
+	if off, ok := got.Final.Plugins["gh_acme"]["pr_merged"]; !ok || off {
+		t.Errorf("saving Notifications overwrote a newer plugin choice: %+v", got.Final.Plugins)
+	}
+	if got.PluginsSent != 0 {
+		t.Errorf("Notifications sent the plugin choice in %d saves; it does not show it and must leave it to the service", got.PluginsSent)
 	}
 }
 
