@@ -1,0 +1,37 @@
+{
+  "note": "",
+  "options": [
+    {
+      "group": "",
+      "hint": "",
+      "label": "me",
+      "suggested": false,
+      "unavailable": false,
+      "value": "@me"
+    },
+    {
+      "group": "",
+      "hint": "alice@acme.test",
+      "label": "Alice Example",
+      "suggested": false,
+      "unavailable": false,
+      "value": "user-alice"
+    },
+    {
+      "group": "",
+      "hint": "bob@acme.test",
+      "label": "Bob Reviewer",
+      "suggested": false,
+      "unavailable": false,
+      "value": "user-bob"
+    },
+    {
+      "group": "",
+      "hint": "carol@acme.test",
+      "label": "Carol Dev",
+      "suggested": false,
+      "unavailable": false,
+      "value": "user-carol"
+    }
+  ]
+}

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,31 +20,11 @@ import (
 
 const testCarolID = "user-carol"
 
+var updateTestdata = flag.Bool("update", false, "rewrite the board filter examples in testdata")
+
 type boardRespView struct {
-	Title   string `json:"title"`
-	Filters *struct {
-		Items []struct {
-			ID     string         `json:"id"`
-			Title  string         `json:"title"`
-			Active bool           `json:"active"`
-			Args   map[string]any `json:"args"`
-			Edit   *struct {
-				Tool  string         `json:"tool"`
-				Group string         `json:"group"`
-				Args  map[string]any `json:"args"`
-			} `json:"edit"`
-			Delete *struct {
-				Tool  string         `json:"tool"`
-				Group string         `json:"group"`
-				Args  map[string]any `json:"args"`
-			} `json:"delete"`
-		} `json:"items"`
-		Save *struct {
-			Tool  string         `json:"tool"`
-			Group string         `json:"group"`
-			Args  map[string]any `json:"args"`
-		} `json:"save"`
-	} `json:"filters"`
+	Title   string           `json:"title"`
+	Filter  *sdk.FilterBlock `json:"filter"`
 	Columns []struct {
 		ID    string `json:"id"`
 		Title string `json:"title"`
@@ -52,6 +35,10 @@ type boardRespView struct {
 			Assignee string `json:"assignee"`
 		} `json:"cards"`
 	} `json:"columns"`
+}
+
+func tok(field, op, value string) sdk.FilterToken {
+	return sdk.FilterToken{Field: field, Op: op, Value: value}
 }
 
 func decodeBoardResult(t *testing.T, res *sdk.CallResult) boardRespView {
@@ -86,6 +73,16 @@ func collectColumnIDs(b boardRespView) []string {
 	return ids
 }
 
+func activePills(b boardRespView) []string {
+	var out []string
+	for _, s := range b.Filter.Saved {
+		if s.Active {
+			out = append(out, s.ID)
+		}
+	}
+	return out
+}
+
 func newInProcessTestApp(t *testing.T, fake *fakeYGServer, taskTTL time.Duration) (*yougilePlugin, string, func(*time.Time)) {
 	t.Helper()
 	stateDir := t.TempDir()
@@ -96,7 +93,10 @@ func newInProcessTestApp(t *testing.T, fake *fakeYGServer, taskTTL time.Duration
 	t.Setenv(sdk.EnvStateDir, stateDir)
 	t.Setenv(sdk.EnvSecretsDir, secretsDir)
 	t.Setenv(envAPIBase, fake.apiURL())
-	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	// The fake server dates its tasks from the real clock, so the plugin's
+	// clock starts there too: a fixed date would turn "overdue" into "due"
+	// as the calendar moves on.
+	now := time.Now().UTC()
 	cli := newYGClient()
 	cli.now = func() time.Time { return now }
 	app := newYouGilePlugin(&sdk.ContourContext{Settings: map[string]any{"board": testBoardID}}, cli, taskTTL)
@@ -105,42 +105,54 @@ func newInProcessTestApp(t *testing.T, fake *fakeYGServer, taskTTL time.Duration
 	}
 }
 
-func callSaveFilter(t *testing.T, app *yougilePlugin, args map[string]any) string {
-	t.Helper()
-	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := app.actionSaveFilter(context.Background(), raw)
-	if err != nil {
-		t.Fatalf("actionSaveFilter(%v) failed: %v", args, err)
-	}
-	m, ok := res.Structured.(map[string]any)
-	if !ok || m["ok"] != true {
-		t.Fatalf("unexpected save_filter structured result: %+v", res.Structured)
-	}
-	id, _ := m["filterId"].(string)
-	if id == "" {
-		t.Fatalf("empty filterId from save_filter: %+v", m)
-	}
-	return id
-}
-
-func callViewBoard(t *testing.T, app *yougilePlugin, filterID string) boardRespView {
+func callViewBoard(t *testing.T, app *yougilePlugin, filter *sdk.FilterArg) boardRespView {
 	t.Helper()
 	var raw json.RawMessage
-	if filterID != "" {
+	if filter != nil {
 		var err error
-		raw, err = json.Marshal(map[string]any{"filter": filterID})
-		if err != nil {
+		if raw, err = json.Marshal(map[string]any{"filter": filter}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	res, err := app.viewBoard(context.Background(), raw)
 	if err != nil {
-		t.Fatalf("viewBoard(%q) failed: %v", filterID, err)
+		t.Fatalf("viewBoard(%+v) failed: %v", filter, err)
 	}
 	return decodeBoardResult(t, res)
+}
+
+func applyTokens(t *testing.T, app *yougilePlugin, text string, tokens ...sdk.FilterToken) boardRespView {
+	t.Helper()
+	return callViewBoard(t, app, &sdk.FilterArg{Tokens: tokens, Text: text})
+}
+
+func callFilterAction(app *yougilePlugin, tool string, args map[string]any) (*sdk.CallResult, error) {
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	t := app.filters.SaveFilterTool(app.filterViewFor)
+	if tool == sdk.DeleteFilterToolName {
+		t = app.filters.DeleteFilterTool(app.filterViewFor)
+	}
+	return t.Call(context.Background(), raw)
+}
+
+func callSaveFilter(t *testing.T, app *yougilePlugin, args map[string]any) string {
+	t.Helper()
+	res, err := callFilterAction(app, sdk.SaveFilterToolName, args)
+	if err != nil {
+		t.Fatalf("save_filter(%v) failed: %v", args, err)
+	}
+	raw, _ := json.Marshal(res.Structured)
+	var out struct {
+		OK       bool   `json:"ok"`
+		FilterID string `json:"filterId"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || !out.OK || out.FilterID == "" {
+		t.Fatalf("unexpected save_filter result: %s (%v)", raw, err)
+	}
+	return out.FilterID
 }
 
 func TestYouGileFilterSourcesAndRequestCounts(t *testing.T) {
@@ -155,117 +167,103 @@ func TestYouGileFilterSourcesAndRequestCounts(t *testing.T) {
 
 	app, _, _ := newInProcessTestApp(t, fake, 60*time.Second)
 
-	// Warm metadata + me source (all).
-	bAll := callViewBoard(t, app, filterIDAll)
+	// An empty store opens with Mine: one task list of the viewer, as before.
+	bMine := callViewBoard(t, app, nil)
 	if got := fake.count("/api-v2/task-list"); got != 1 {
-		t.Fatalf("me filter expected 1 task-list request, got %d", got)
+		t.Fatalf("Mine expected 1 task-list request, got %d", got)
 	}
-	t.Logf("request_count me_cold=%d total_cold=%d", fake.count("/api-v2/task-list"), fake.totalRequests())
+	if !slices.Equal(collectCardIDs(bMine), []string{"task-1", "task-2", "task-3"}) || !slices.Equal(activePills(bMine), []string{builtinMine}) {
+		t.Fatalf("Mine cards = %v, active %v", collectCardIDs(bMine), activePills(bMine))
+	}
+	t.Logf("request_count mine_cold=%d total_cold=%d", fake.count("/api-v2/task-list"), fake.totalRequests())
 
-	// Repeat within TTL: 0 requests.
 	fake.resetCounts()
-	_ = callViewBoard(t, app, "")
+	_ = callViewBoard(t, app, nil)
 	if got := fake.totalRequests(); got != 0 {
 		t.Fatalf("repeat within TTL expected 0 requests, got %d", got)
 	}
-	t.Logf("request_count repeat_ttl=%d", fake.totalRequests())
 
-	// Switch between two filters sharing the "me" source: 0 requests.
-	meHideDone := callSaveFilter(t, app, map[string]any{
-		"name":          "My open",
-		"assignees":     []string{"me"},
-		"hideCompleted": true,
-	})
+	// Another filter reading the viewer's list: 0 requests.
 	fake.resetCounts()
-	bMeOpen := callViewBoard(t, app, meHideDone)
+	bMeOpen := applyTokens(t, app, "", tok(fieldAssignee, "=", sdk.FilterMe), tok(fieldCompleted, "=", "no"))
 	if got := fake.totalRequests(); got != 0 {
-		t.Fatalf("switch same-source (me) expected 0 requests, got %d", got)
+		t.Fatalf("same source (me) expected 0 requests, got %d", got)
 	}
-	if !slices.Equal(collectCardIDs(bMeOpen), []string{"task-1", "task-2"}) {
-		t.Fatalf("My open cards = %v, want [task-1 task-2]", collectCardIDs(bMeOpen))
+	if !slices.Equal(collectCardIDs(bMeOpen), []string{"task-1", "task-2"}) || len(activePills(bMeOpen)) != 0 {
+		t.Fatalf("me + open cards = %v, active %v", collectCardIDs(bMeOpen), activePills(bMeOpen))
 	}
-	t.Logf("request_count switch_same_source_me=%d", fake.totalRequests())
-	_ = bAll
 
-	// Two specific assignees: 2 task-list requests, deduplicated merge.
-	twoPeopleA := callSaveFilter(t, app, map[string]any{
-		"name":      "Bob and Carol A",
-		"assignees": []string{testOtherID, testCarolID},
-	})
-	twoPeopleB := callSaveFilter(t, app, map[string]any{
-		"name":      "Bob and Carol B",
-		"assignees": []string{testCarolID, testOtherID},
-		"text":      "bob",
-	})
+	// Two people: two task lists, merged without duplicates.
 	fake.resetCounts()
-	bTwoA := callViewBoard(t, app, twoPeopleA)
+	bTwo := applyTokens(t, app, "", tok(fieldAssignee, "=", testOtherID), tok(fieldAssignee, "=", testCarolID))
 	if got := fake.count("/api-v2/task-list"); got != 2 {
 		t.Fatalf("two assignees expected 2 task-list requests, got %d", got)
 	}
-	if !slices.Equal(collectCardIDs(bTwoA), []string{"task-1", "task-b1", "task-bc", "task-c1"}) {
-		t.Fatalf("two assignees cards = %v (must be deduplicated)", collectCardIDs(bTwoA))
+	if !slices.Equal(collectCardIDs(bTwo), []string{"task-1", "task-b1", "task-bc", "task-c1"}) {
+		t.Fatalf("two assignees cards = %v (must be deduplicated)", collectCardIDs(bTwo))
 	}
-	t.Logf("request_count two_assignees=%d", fake.count("/api-v2/task-list"))
-
-	// Switch to second filter with the same two assignees: 0 requests.
 	fake.resetCounts()
-	bTwoB := callViewBoard(t, app, twoPeopleB)
+	bTwoText := applyTokens(t, app, "bob", tok(fieldAssignee, "=", testCarolID), tok(fieldAssignee, "=", testOtherID))
 	if got := fake.totalRequests(); got != 0 {
-		t.Fatalf("switch same-source (two assignees) expected 0 requests, got %d", got)
+		t.Fatalf("same two assignees expected 0 requests, got %d", got)
 	}
-	if !slices.Equal(collectCardIDs(bTwoB), []string{"task-b1", "task-bc"}) {
-		t.Fatalf("Bob and Carol B cards = %v, want [task-b1 task-bc]", collectCardIDs(bTwoB))
+	if !slices.Equal(collectCardIDs(bTwoText), []string{"task-b1", "task-bc"}) {
+		t.Fatalf("two assignees + text cards = %v", collectCardIDs(bTwoText))
 	}
-	t.Logf("request_count switch_same_source_two=%d", fake.totalRequests())
 
-	// Any assignee with 3 visible columns (out of 4): 3 task-list requests.
-	anyThreeA := callSaveFilter(t, app, map[string]any{
-		"name":      "Any 3 cols A",
-		"assignees": []string{},
-		"columns":   []string{testColBack, testColTodo, testColProg},
-	})
-	anyThreeB := callSaveFilter(t, app, map[string]any{
-		"name":      "Any 3 cols B",
-		"assignees": []string{},
-		"columns":   []string{testColBack, testColTodo, testColProg},
-		"text":      "nobody",
-	})
+	// Any assignee in three columns: one list per visible column.
+	cols := []sdk.FilterToken{tok(fieldColumn, "=", testColBack), tok(fieldColumn, "=", testColTodo), tok(fieldColumn, "=", testColProg)}
 	fake.resetCounts()
-	bAnyA := callViewBoard(t, app, anyThreeA)
+	bCols := applyTokens(t, app, "", cols...)
 	if got := fake.count("/api-v2/task-list"); got != 3 {
-		t.Fatalf("any assignee with 3 visible columns expected 3 task-list requests, got %d", got)
+		t.Fatalf("three columns expected 3 task-list requests, got %d", got)
 	}
-	if !slices.Equal(collectColumnIDs(bAnyA), []string{testColBack, testColTodo, testColProg}) {
-		t.Fatalf("visible columns = %v, hidden col-done must be omitted", collectColumnIDs(bAnyA))
+	if !slices.Equal(collectColumnIDs(bCols), []string{testColBack, testColTodo, testColProg}) || !slices.Contains(collectCardIDs(bCols), "task-unassigned") {
+		t.Fatalf("three columns: columns %v, cards %v", collectColumnIDs(bCols), collectCardIDs(bCols))
 	}
-	if !slices.Contains(collectCardIDs(bAnyA), "task-unassigned") {
-		t.Fatalf("expected unassigned task in any-assignee filter, got %v", collectCardIDs(bAnyA))
-	}
-	t.Logf("request_count any_3_visible_cols=%d", fake.count("/api-v2/task-list"))
-
-	// Switch to second filter with the same 3 columns source: 0 requests.
 	fake.resetCounts()
-	bAnyB := callViewBoard(t, app, anyThreeB)
-	if got := fake.totalRequests(); got != 0 {
-		t.Fatalf("switch same-source (3 columns) expected 0 requests, got %d", got)
+	bNobody := applyTokens(t, app, "nobody", cols...)
+	if got := fake.totalRequests(); got != 0 || !slices.Equal(collectCardIDs(bNobody), []string{"task-unassigned"}) {
+		t.Fatalf("same columns + text: %d requests, cards %v", got, collectCardIDs(bNobody))
 	}
-	if !slices.Equal(collectCardIDs(bAnyB), []string{"task-unassigned"}) {
-		t.Fatalf("Any 3 cols B cards = %v, want [task-unassigned]", collectCardIDs(bAnyB))
+	fake.resetCounts()
+	bUnassigned := applyTokens(t, app, "", append(slices.Clone(cols), tok(fieldAssignee, "=", sdk.FilterNone))...)
+	if got := fake.totalRequests(); got != 0 || !slices.Equal(collectCardIDs(bUnassigned), []string{"task-unassigned"}) {
+		t.Fatalf("nobody assigned reads the columns: %d requests, cards %v", got, collectCardIDs(bUnassigned))
 	}
-	t.Logf("request_count switch_same_source_cols=%d", fake.totalRequests())
 
-	// Paginated me query: 6 tasks assigned to viewer (including archived, deleted, and other board) with maxPageSize=2 -> 3 task-list requests.
+	// Back to Mine and to the same columns: everything is cached.
+	fake.resetCounts()
+	if b := callViewBoard(t, app, &sdk.FilterArg{Saved: builtinMine}); !slices.Equal(activePills(b), []string{builtinMine}) {
+		t.Fatalf("saved mine active = %v", activePills(b))
+	}
+	_ = applyTokens(t, app, "", cols...)
+	if got := fake.totalRequests(); got != 0 {
+		t.Fatalf("switching back and forth within the TTL expected 0 requests, got %d", got)
+	}
+
+	// The board's base, no tokens: every task of every column.
+	fakeBase := newFakeYGServer(t)
+	appBase, _, _ := newInProcessTestApp(t, fakeBase, 60*time.Second)
+	bBase := applyTokens(t, appBase, "")
+	if got := fakeBase.count("/api-v2/task-list"); got != 4 {
+		t.Fatalf("no tokens expected one task list per column (4), got %d", got)
+	}
+	if !slices.Equal(collectCardIDs(bBase), []string{"task-1", "task-2", "task-3"}) || len(activePills(bBase)) != 0 {
+		t.Fatalf("no tokens: cards %v, active %v", collectCardIDs(bBase), activePills(bBase))
+	}
+
+	// Paginated viewer list: maxPageSize=2 over 6 tasks takes 3 requests.
 	fakePaged := newFakeYGServer(t)
 	fakePaged.setMaxPageSize(2)
 	appPaged, _, _ := newInProcessTestApp(t, fakePaged, 60*time.Second)
-	bPaged := callViewBoard(t, appPaged, filterIDAll)
+	bPaged := callViewBoard(t, appPaged, nil)
 	if got := fakePaged.count("/api-v2/task-list"); got != 3 {
 		t.Fatalf("paginated me query expected 3 task-list requests, got %d", got)
 	}
 	if !slices.Equal(collectCardIDs(bPaged), []string{"task-1", "task-2", "task-3"}) {
 		t.Fatalf("paginated cards = %v, want [task-1 task-2 task-3]", collectCardIDs(bPaged))
 	}
-	t.Logf("request_count me_paginated_max2=%d", fakePaged.count("/api-v2/task-list"))
 }
 
 func TestYouGileFilterCriteria(t *testing.T) {
@@ -277,199 +275,78 @@ func TestYouGileFilterCriteria(t *testing.T) {
 		{ID: testColDone, Title: "Done"},
 	}
 	catalog := map[string]stickerMeta{
-		"s-prio": {
-			Name: "Priority",
-			States: map[string]stickerStateMeta{
-				"p-high": {Name: "High"},
-				"p-med":  {Name: "Medium"},
-				"p-low":  {Name: "Low"},
-			},
-		},
-		"s-type": {
-			Name: "Type",
-			States: map[string]stickerStateMeta{
-				"t-bug":  {Name: "Bug"},
-				"t-feat": {Name: "Feature"},
-			},
-		},
+		"s-prio": {Name: "Priority", States: map[string]stickerStateMeta{"p-high": {Name: "High"}, "p-med": {Name: "Medium"}, "p-low": {Name: "Low"}}},
+		"s-type": {Name: "Type", States: map[string]stickerStateMeta{"t-bug": {Name: "Bug"}, "t-feat": {Name: "Feature"}}},
 	}
 	tasks := []ygTask{
-		{
-			ID:            "t-overdue",
-			Title:         "Fix checkout \u0410lert",
-			ColumnID:      testColProg,
-			IDTaskProject: "SER-1088",
-			Assigned:      []string{testViewerID},
-			Deadline:      &ygDeadline{Deadline: now.Add(-1 * time.Hour).UnixMilli()},
-			Stickers:      map[string]string{"s-prio": "p-high", "s-type": "t-bug"},
-		},
-		{
-			ID:            "t-done-overdue",
-			Title:         "Old done task",
-			ColumnID:      testColDone,
-			IDTaskProject: "SER-1089",
-			Assigned:      []string{testViewerID},
-			Completed:     true,
-			Deadline:      &ygDeadline{Deadline: now.Add(-24 * time.Hour).UnixMilli()},
-			Stickers:      map[string]string{"s-prio": "p-high", "s-type": "t-feat"},
-		},
-		{
-			ID:           "t-exact-7d",
-			Title:        "Seven day boundary",
-			ColumnID:     testColTodo,
-			IDTaskCommon: "CMN-77",
-			Assigned:     []string{testOtherID},
-			Deadline:     &ygDeadline{Deadline: now.Add(7 * 24 * time.Hour).UnixMilli()},
-			Stickers:     map[string]string{"s-prio": "p-med", "s-type": "t-bug"},
-		},
-		{
-			ID:            "t-over-7d",
-			Title:         "Past seven days",
-			ColumnID:      testColTodo,
-			IDTaskProject: "SER-1091",
-			Assigned:      []string{testOtherID},
-			Deadline:      &ygDeadline{Deadline: now.Add(7*24*time.Hour + time.Second).UnixMilli()},
-			Stickers:      map[string]string{"s-prio": "p-low", "s-type": "t-bug"},
-		},
-		{
-			ID:            "t-no-deadline",
-			Title:         "Unassigned empty sticker",
-			ColumnID:      testColBack,
-			IDTaskProject: "SER-1092",
-			Stickers:      map[string]string{"s-prio": "empty", "s-type": "-"},
-		},
-		{
-			ID:            "t-archived",
-			Title:         "SER-1088 archived",
-			ColumnID:      testColProg,
-			IDTaskProject: "SER-1093",
-			Assigned:      []string{testViewerID},
-			Archived:      true,
-			Stickers:      map[string]string{"s-prio": "p-high", "s-type": "t-bug"},
-		},
-		{
-			ID:            "t-deleted",
-			Title:         "SER-1088 deleted",
-			ColumnID:      testColProg,
-			IDTaskProject: "SER-1094",
-			Assigned:      []string{testViewerID},
-			Deleted:       true,
-			Stickers:      map[string]string{"s-prio": "p-high", "s-type": "t-bug"},
-		},
+		{ID: "t-overdue", Title: "Fix checkout \u0410lert", ColumnID: testColProg, IDTaskProject: "SER-1088", Assigned: []string{testViewerID},
+			Deadline: &ygDeadline{Deadline: now.Add(-1 * time.Hour).UnixMilli()}, Stickers: map[string]string{"s-prio": "p-high", "s-type": "t-bug"}},
+		{ID: "t-done-overdue", Title: "Old done task", ColumnID: testColDone, IDTaskProject: "SER-1089", Assigned: []string{testViewerID}, Completed: true,
+			Deadline: &ygDeadline{Deadline: now.Add(-24 * time.Hour).UnixMilli()}, Stickers: map[string]string{"s-prio": "p-high", "s-type": "t-feat"}},
+		{ID: "t-exact-7d", Title: "Seven day boundary", ColumnID: testColTodo, IDTaskCommon: "CMN-77", Assigned: []string{testOtherID},
+			Deadline: &ygDeadline{Deadline: now.Add(7 * 24 * time.Hour).UnixMilli()}, Stickers: map[string]string{"s-prio": "p-med", "s-type": "t-bug"}},
+		{ID: "t-over-7d", Title: "Past seven days", ColumnID: testColTodo, IDTaskProject: "SER-1091", Assigned: []string{testOtherID},
+			Deadline: &ygDeadline{Deadline: now.Add(7*24*time.Hour + time.Second).UnixMilli()}, Stickers: map[string]string{"s-prio": "p-low", "s-type": "t-bug"}},
+		{ID: "t-no-deadline", Title: "Unassigned empty sticker", ColumnID: testColBack, IDTaskProject: "SER-1092", Stickers: map[string]string{"s-prio": "empty", "s-type": "-"}},
+		{ID: "t-archived", Title: "SER-1088 archived", ColumnID: testColProg, IDTaskProject: "SER-1093", Assigned: []string{testViewerID}, Archived: true,
+			Stickers: map[string]string{"s-prio": "p-high", "s-type": "t-bug"}},
+		{ID: "t-deleted", Title: "SER-1088 deleted", ColumnID: testColProg, IDTaskProject: "SER-1094", Assigned: []string{testViewerID}, Deleted: true,
+			Stickers: map[string]string{"s-prio": "p-high", "s-type": "t-bug"}},
 	}
+	allCols := []string{testColBack, testColTodo, testColProg, testColDone}
+	everyone := []string{"t-done-overdue", "t-exact-7d", "t-no-deadline", "t-over-7d", "t-overdue"}
+	prio, typ := stickerFieldID("s-prio"), stickerFieldID("s-type")
 
 	cases := []struct {
 		name     string
-		filter   boardFilter
+		tokens   []sdk.FilterToken
+		text     string
 		wantCols []string
 		wantIDs  []string
 	}{
-		{
-			name:     "default all behavior excludes archived and deleted",
-			filter:   allBoardFilter(),
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-done-overdue", "t-overdue"},
-		},
-		{
-			name:     "columns subset skips disappeared id",
-			filter:   boardFilter{Columns: []string{testColProg, "gone-col"}, Assignees: []string{}},
-			wantCols: []string{testColProg},
-			wantIDs:  []string{"t-overdue"},
-		},
-		{
-			name:     "all disappeared columns fall back to all columns",
-			filter:   boardFilter{Columns: []string{"gone-1", "gone-2"}, Assignees: []string{}},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-done-overdue", "t-exact-7d", "t-no-deadline", "t-over-7d", "t-overdue"},
-		},
-		{
-			name:     "assignees empty includes unassigned",
-			filter:   boardFilter{Assignees: []string{}},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-done-overdue", "t-exact-7d", "t-no-deadline", "t-over-7d", "t-overdue"},
-		},
-		{
-			name:     "assignees specific user",
-			filter:   boardFilter{Assignees: []string{testOtherID}},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-exact-7d", "t-over-7d"},
-		},
-		{
-			name:     "stickers OR within sticker and AND across stickers",
-			filter:   boardFilter{Assignees: []string{}, Stickers: []string{"p-high", "p-med", "t-bug"}},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-exact-7d", "t-overdue"},
-		},
-		{
-			name:     "stickers empty and dash do not match",
-			filter:   boardFilter{Assignees: []string{}, Stickers: []string{"empty"}},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  nil,
-		},
-		{
-			name:     "hideCompleted excludes completed",
-			filter:   boardFilter{Assignees: []string{"me"}, HideCompleted: true},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-overdue"},
-		},
-		{
-			name:     "deadline overdue excludes completed",
-			filter:   boardFilter{Assignees: []string{}, Deadline: deadlineOverdue},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-overdue"},
-		},
-		{
-			name:     "deadline week includes overdue and exact 7 days",
-			filter:   boardFilter{Assignees: []string{}, Deadline: deadlineWeek},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-done-overdue", "t-exact-7d", "t-overdue"},
-		},
-		{
-			name:     "deadline none matches only tasks without deadline",
-			filter:   boardFilter{Assignees: []string{}, Deadline: deadlineNone},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-no-deadline"},
-		},
-		{
-			name:     "text matches project key case-insensitively",
-			filter:   boardFilter{Assignees: []string{}, Text: "ser-1088"},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-overdue"},
-		},
-		{
-			name:     "text matches common key case-insensitively",
-			filter:   boardFilter{Assignees: []string{}, Text: "cmn-77"},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-exact-7d"},
-		},
-		{
-			name:     "text matches unicode title case-insensitively",
-			filter:   boardFilter{Assignees: []string{}, Text: "\u0430lert"},
-			wantCols: []string{testColBack, testColTodo, testColProg, testColDone},
-			wantIDs:  []string{"t-overdue"},
-		},
+		{"no tokens: all but archived and deleted", nil, "", allCols, everyone},
+		{"mine", []sdk.FilterToken{tok(fieldAssignee, "=", sdk.FilterMe)}, "", allCols, []string{"t-done-overdue", "t-overdue"}},
+		{"columns skip a vanished one", []sdk.FilterToken{tok(fieldColumn, "=", testColProg), tok(fieldColumn, "=", "gone-col")}, "", []string{testColProg}, []string{"t-overdue"}},
+		{"only vanished columns show all", []sdk.FilterToken{tok(fieldColumn, "=", "gone-1"), tok(fieldColumn, "=", "gone-2")}, "", allCols, everyone},
+		{"column is not", []sdk.FilterToken{tok(fieldColumn, "!=", testColDone)}, "", []string{testColBack, testColTodo, testColProg}, []string{"t-exact-7d", "t-no-deadline", "t-over-7d", "t-overdue"}},
+		{"assignee", []sdk.FilterToken{tok(fieldAssignee, "=", testOtherID)}, "", allCols, []string{"t-exact-7d", "t-over-7d"}},
+		{"assignee is not me", []sdk.FilterToken{tok(fieldAssignee, "!=", sdk.FilterMe)}, "", allCols, []string{"t-exact-7d", "t-no-deadline", "t-over-7d"}},
+		{"nobody assigned", []sdk.FilterToken{tok(fieldAssignee, "=", sdk.FilterNone)}, "", allCols, []string{"t-no-deadline"}},
+		{"anybody assigned", []sdk.FilterToken{tok(fieldAssignee, "=", sdk.FilterAny)}, "", allCols, []string{"t-done-overdue", "t-exact-7d", "t-over-7d", "t-overdue"}},
+		{"stickers: or within, and across", []sdk.FilterToken{tok(prio, "=", "p-high"), tok(prio, "=", "p-med"), tok(typ, "=", "t-bug")}, "", allCols, []string{"t-exact-7d", "t-overdue"}},
+		{"sticker is not", []sdk.FilterToken{tok(prio, "!=", "p-high")}, "", allCols, []string{"t-exact-7d", "t-no-deadline", "t-over-7d"}},
+		{"sticker empty", []sdk.FilterToken{tok(prio, "=", sdk.FilterNone)}, "", allCols, []string{"t-no-deadline"}},
+		{"sticker set", []sdk.FilterToken{tok(typ, "=", sdk.FilterAny)}, "", allCols, []string{"t-done-overdue", "t-exact-7d", "t-over-7d", "t-overdue"}},
+		{"not completed", []sdk.FilterToken{tok(fieldAssignee, "=", sdk.FilterMe), tok(fieldCompleted, "=", "no")}, "", allCols, []string{"t-overdue"}},
+		{"completed", []sdk.FilterToken{tok(fieldCompleted, "=", "yes")}, "", allCols, []string{"t-done-overdue"}},
+		{"overdue leaves completed out", []sdk.FilterToken{tok(fieldDue, "=", dueOverdue)}, "", allCols, []string{"t-overdue"}},
+		{"next 7 days holds overdue and the boundary", []sdk.FilterToken{tok(fieldDue, "=", dueWeek)}, "", allCols, []string{"t-done-overdue", "t-exact-7d", "t-overdue"}},
+		{"no due date", []sdk.FilterToken{tok(fieldDue, "=", sdk.FilterNone)}, "", allCols, []string{"t-no-deadline"}},
+		{"any due date", []sdk.FilterToken{tok(fieldDue, "=", sdk.FilterAny)}, "", allCols, []string{"t-done-overdue", "t-exact-7d", "t-over-7d", "t-overdue"}},
+		{"text in the project key", nil, "ser-1088", allCols, []string{"t-overdue"}},
+		{"text in the common key", nil, "cmn-77", allCols, []string{"t-exact-7d"}},
+		{"text in a unicode title", nil, "\u0430lert", allCols, []string{"t-overdue"}},
 	}
 
+	view := boardFilterView(cols, catalog)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			vis := resolveVisibleColumns(cols, tc.filter.Columns)
+			set, err := sdk.NormalizeFilter(view.Fields, sdk.FilterSet{Tokens: tc.tokens, Text: tc.text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			set = set.ResolveMe(testViewerID)
+			vis := visibleColumns(cols, set)
 			gotCols := make([]string, len(vis))
-			colSet := make(map[string]bool, len(vis))
 			for i, c := range vis {
 				gotCols[i] = c.ID
-				colSet[c.ID] = true
 			}
 			if !slices.Equal(gotCols, tc.wantCols) {
 				t.Fatalf("visible columns = %v, want %v", gotCols, tc.wantCols)
 			}
-			assignees := resolveAssignees(tc.filter.Assignees, testViewerID)
-			groups := compileStickerGroups(tc.filter.Stickers, catalog, tasks)
 			var gotIDs []string
 			for _, task := range tasks {
-				if !colSet[task.ColumnID] {
-					continue
-				}
-				if matchesBoardFilter(task, tc.filter, assignees, groups, now) {
+				if slices.Contains(gotCols, task.ColumnID) && taskMatches(task, set, view.Fields, now) {
 					gotIDs = append(gotIDs, task.ID)
 				}
 			}
@@ -492,33 +369,31 @@ func TestYouGileFilterStorageAndLifecycle(t *testing.T) {
 	fake := newFakeYGServer(t)
 	app, stateDir, _ := newInProcessTestApp(t, fake, 60*time.Second)
 	ctx := context.Background()
-	filtersPath := filepath.Join(stateDir, filtersFileName)
+	filtersPath := filepath.Join(stateDir, sdk.FilterFileName)
 
-	// Corrupt filters.json degrades to all without failing.
+	// A broken filters.json opens Mine without failing.
 	if err := os.WriteFile(filtersPath, []byte("{broken json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bCorrupt := callViewBoard(t, app, "")
-	if bCorrupt.Filters == nil || len(bCorrupt.Filters.Items) != 1 || bCorrupt.Filters.Items[0].ID != filterIDAll || !bCorrupt.Filters.Items[0].Active {
-		t.Fatalf("corrupt filters.json should fall back to active all, got %+v", bCorrupt.Filters)
+	bBroken := callViewBoard(t, app, nil)
+	if len(bBroken.Filter.Saved) != 1 || bBroken.Filter.Saved[0].ID != builtinMine || !bBroken.Filter.Saved[0].Builtin || !bBroken.Filter.Saved[0].Active {
+		t.Fatalf("broken filters.json should open Mine, got %+v", bBroken.Filter.Saved)
 	}
 
-	// Wrong version also degrades to all.
-	if err := os.WriteFile(filtersPath, []byte(`{"version":99,"active":"f_old","filters":[{"id":"f_old","name":"Old"}]}`), 0o600); err != nil {
-		t.Fatal(err)
+	// The board's fields: people, columns, a field per sticker, due, completed.
+	var fieldIDs []string
+	for _, f := range bBroken.Filter.Fields {
+		fieldIDs = append(fieldIDs, f.ID)
 	}
-	bWrongVer := callViewBoard(t, app, "")
-	if bWrongVer.Filters == nil || len(bWrongVer.Filters.Items) != 1 || !bWrongVer.Filters.Items[0].Active {
-		t.Fatalf("wrong version filters.json should fall back to all, got %+v", bWrongVer.Filters)
+	if want := []string{fieldAssignee, fieldColumn, stickerFieldID("sticker-prio"), stickerFieldID("sticker-sprint"), fieldDue, fieldCompleted}; !slices.Equal(fieldIDs, want) {
+		t.Fatalf("filter fields = %v, want %v", fieldIDs, want)
 	}
 
-	// Save a filter omitting assignees -> defaults to ["me"], becomes active, written atomically.
 	firstID := callSaveFilter(t, app, map[string]any{
-		"name":          strings.Repeat("\u0410", 40),
-		"columns":       []string{testColProg},
-		"hideCompleted": true,
-		"deadline":      deadlineWeek,
-		"text":          "board",
+		"view":   boardViewID,
+		"name":   strings.Repeat("\u0410", 40),
+		"tokens": []sdk.FilterToken{tok(fieldColumn, "=", testColProg), tok(fieldCompleted, "=", "no"), tok(fieldDue, "=", dueWeek)},
+		"text":   "board",
 	})
 	info1, err := os.Stat(filtersPath)
 	if err != nil {
@@ -526,47 +401,31 @@ func TestYouGileFilterStorageAndLifecycle(t *testing.T) {
 	}
 	ino1 := info1.Sys().(*syscall.Stat_t).Ino
 
-	entries, err := os.ReadDir(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".filters-") {
-			t.Fatalf("leftover temp file in state dir: %s", e.Name())
-		}
-	}
-
-	// Validate board payload with filters against board schema and manifest cross-refs.
 	resBoard, err := app.viewBoard(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rawBoard, _ := json.Marshal(resBoard.Structured)
 	if err := plugin.ValidateViewForManifest(m, plugin.KindBoard, rawBoard); err != nil {
-		t.Fatalf("board.filters failed schema/manifest validation: %v\n%s", err, rawBoard)
+		t.Fatalf("board.filter failed schema/manifest validation: %v\n%s", err, rawBoard)
 	}
 	b1 := decodeBoardResult(t, resBoard)
-	if b1.Filters.Items[0].ID != filterIDAll || b1.Filters.Items[0].Edit != nil || b1.Filters.Items[0].Delete != nil {
-		t.Fatalf("built-in all pill must be first without edit/delete: %+v", b1.Filters.Items[0])
+	if !slices.Equal(activePills(b1), []string{firstID}) || b1.Filter.Saved[1].ID != firstID || b1.Filter.Saved[1].Builtin {
+		t.Fatalf("saved filter not active after save: %+v", b1.Filter.Saved)
 	}
-	if b1.Filters.Items[1].ID != firstID || !b1.Filters.Items[1].Active || b1.Filters.Items[1].Edit == nil || b1.Filters.Items[1].Delete == nil {
-		t.Fatalf("saved filter pill missing active/edit/delete: %+v", b1.Filters.Items[1])
+	var labels []string
+	for _, tk := range b1.Filter.Tokens {
+		labels = append(labels, tk.Label)
 	}
-	if b1.Filters.Items[1].Edit.Group != "lifecycle" || b1.Filters.Items[1].Delete.Group != "lifecycle" || b1.Filters.Save.Group != "lifecycle" {
-		t.Fatalf("filter actions must use group lifecycle: %+v", b1.Filters)
+	if want := []string{"In progress", "Next 7 days", "No"}; !slices.Equal(labels, want) || b1.Filter.Text != "board" {
+		t.Fatalf("applied chips = %v text %q, want %v", labels, b1.Filter.Text, want)
 	}
-	savedAssignees := b1.Filters.Items[1].Edit.Args["assignees"].([]any)
-	if len(savedAssignees) != 1 || savedAssignees[0] != "me" {
-		t.Fatalf("omitted assignees should default to [me], got %v", savedAssignees)
+	if !slices.Equal(collectColumnIDs(b1), []string{testColProg}) {
+		t.Fatalf("saved filter columns = %v", collectColumnIDs(b1))
 	}
 
-	// Updating rewrites atomically via a new temp file + rename (new inode) and explicit [] persists.
-	callSaveFilter(t, app, map[string]any{
-		"id":        firstID,
-		"name":      "Renamed",
-		"assignees": []string{},
-		"columns":   []string{testColTodo},
-	})
+	// Renaming rewrites the file through a temp file and a rename.
+	callSaveFilter(t, app, map[string]any{"view": boardViewID, "id": firstID, "name": "Renamed", "tokens": []sdk.FilterToken{tok(fieldColumn, "=", testColTodo)}})
 	info2, err := os.Stat(filtersPath)
 	if err != nil {
 		t.Fatal(err)
@@ -575,35 +434,26 @@ func TestYouGileFilterStorageAndLifecycle(t *testing.T) {
 		t.Fatalf("expected atomic rename to replace filters.json inode (old=%d)", ino1)
 	}
 
-	// Switch active via view_board and confirm persistence across restarts (both to all and back to firstID).
-	_ = callViewBoard(t, app, filterIDAll)
-	appAfterAll := newYouGilePlugin(&sdk.ContourContext{Settings: map[string]any{"board": testBoardID}}, newYGClient(), 60*time.Second)
-	bAll := callViewBoard(t, appAfterAll, "")
-	if bAll.Filters.Items[0].ID != filterIDAll || !bAll.Filters.Items[0].Active {
-		t.Fatalf("switching active to all via view_board did not persist across restart: %+v", bAll.Filters.Items)
+	// The active filter survives a restart, both Mine and the saved one.
+	_ = callViewBoard(t, app, &sdk.FilterArg{Saved: builtinMine})
+	appAfterMine := newYouGilePlugin(&sdk.ContourContext{Settings: map[string]any{"board": testBoardID}}, newYGClient(), 60*time.Second)
+	if b := callViewBoard(t, appAfterMine, nil); !slices.Equal(activePills(b), []string{builtinMine}) {
+		t.Fatalf("Mine did not stay active across a restart: %+v", b.Filter.Saved)
 	}
-	_ = callViewBoard(t, appAfterAll, firstID)
+	_ = callViewBoard(t, appAfterMine, &sdk.FilterArg{Saved: firstID})
 	appRestart := newYouGilePlugin(&sdk.ContourContext{Settings: map[string]any{"board": testBoardID}}, newYGClient(), 60*time.Second)
-	bRestart := callViewBoard(t, appRestart, "")
-	if bRestart.Filters.Items[1].ID != firstID || !bRestart.Filters.Items[1].Active || bRestart.Filters.Items[1].Title != "Renamed" {
-		t.Fatalf("active filter did not persist across restart: %+v", bRestart.Filters.Items)
-	}
-	if got := len(bRestart.Filters.Items[1].Edit.Args["assignees"].([]any)); got != 0 {
-		t.Fatalf("explicit empty assignees should persist as [], got %v", bRestart.Filters.Items[1].Edit.Args["assignees"])
+	bRestart := callViewBoard(t, appRestart, nil)
+	if !slices.Equal(activePills(bRestart), []string{firstID}) || bRestart.Filter.Saved[1].Title != "Renamed" || !slices.Equal(collectColumnIDs(bRestart), []string{testColTodo}) {
+		t.Fatalf("saved filter did not stay active across a restart: %+v", bRestart.Filter.Saved)
 	}
 
-	// Unknown filter ID falls back to all and persists active=all.
-	bUnknown := callViewBoard(t, appRestart, "f_doesnotexist")
-	if !bUnknown.Filters.Items[0].Active {
-		t.Fatalf("unknown filter id must fall back to all, got %+v", bUnknown.Filters.Items)
-	}
-	bUnknownPersist := callViewBoard(t, appRestart, "")
-	if !bUnknownPersist.Filters.Items[0].Active {
-		t.Fatalf("unknown filter fallback to all did not persist: %+v", bUnknownPersist.Filters.Items)
+	// A saved id that is gone opens Mine.
+	if b := callViewBoard(t, appRestart, &sdk.FilterArg{Saved: "f_doesnotexist"}); !slices.Equal(activePills(b), []string{builtinMine}) {
+		t.Fatalf("unknown saved filter must open Mine, got %v", activePills(b))
 	}
 
-	// Chip is unaffected even when a restrictive custom filter is active.
-	_ = callViewBoard(t, appRestart, firstID)
+	// The chip ignores the board filter.
+	_ = callViewBoard(t, appRestart, &sdk.FilterArg{Saved: firstID})
 	chipRes, err := appRestart.viewChip(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -613,170 +463,224 @@ func TestYouGileFilterStorageAndLifecycle(t *testing.T) {
 		t.Fatalf("view_chip must ignore active board filter, got %s", chipRaw)
 	}
 
-	// 41-rune name fails; empty name fails; updating "all" fails.
-	for _, bad := range []map[string]any{
-		{"name": strings.Repeat("\u0410", 41)},
-		{"name": "   "},
-		{"id": filterIDAll, "name": "Nope"},
-		{"id": "f_missing", "name": "Nope"},
+	// A filter the board cannot apply fails the view instead of emptying it.
+	for _, bad := range []*sdk.FilterArg{
+		{Tokens: []sdk.FilterToken{tok("reviewer", "=", sdk.FilterMe)}},
+		{Tokens: []sdk.FilterToken{tok(fieldDue, "!=", dueWeek)}},
+		{Tokens: []sdk.FilterToken{tok(fieldColumn, "=", sdk.FilterMe)}},
 	} {
-		raw, _ := json.Marshal(bad)
-		if _, err := appRestart.actionSaveFilter(ctx, raw); err == nil {
-			t.Fatalf("expected save_filter(%v) to fail", bad)
+		raw, _ := json.Marshal(map[string]any{"filter": bad})
+		if _, err := appRestart.viewBoard(ctx, raw); !errors.Is(err, sdk.ErrBadFilter) {
+			t.Fatalf("view_board(%+v) = %v, want bad_filter", bad, err)
 		}
 	}
+	if _, err := appRestart.viewBoard(ctx, json.RawMessage(`{"filter":"all"}`)); err == nil {
+		t.Fatal("the version 1 string argument must be refused")
+	}
 
-	// Fill up to 20 filters; 21st fails; updating an existing filter at cap succeeds.
-	for i := 2; i <= maxSavedFilters; i++ {
-		callSaveFilter(t, appRestart, map[string]any{"name": strings.Repeat("F", 1) + string(rune('A'+(i%26)))})
+	// Built-ins stay; deleting the active filter opens Mine.
+	if _, err := callFilterAction(appRestart, sdk.SaveFilterToolName, map[string]any{"view": boardViewID, "id": builtinMine, "name": "Nope"}); err == nil {
+		t.Fatal("changing the built-in Mine succeeded")
 	}
-	rawOver, _ := json.Marshal(map[string]any{"name": "Filter 21"})
-	if _, err := appRestart.actionSaveFilter(ctx, rawOver); err == nil {
-		t.Fatal("expected 21st saved filter to fail")
+	if _, err := callFilterAction(appRestart, sdk.DeleteFilterToolName, map[string]any{"view": boardViewID, "id": builtinMine}); err == nil {
+		t.Fatal("deleting the built-in Mine succeeded")
 	}
-	callSaveFilter(t, appRestart, map[string]any{"id": firstID, "name": "Still editable"})
-
-	// Delete "all" fails; delete active switches back to all.
-	rawDelAll, _ := json.Marshal(map[string]any{"id": filterIDAll})
-	if _, err := appRestart.actionDeleteFilter(ctx, rawDelAll); err == nil {
-		t.Fatal("deleting built-in all filter must fail")
+	if _, err := callFilterAction(appRestart, sdk.SaveFilterToolName, map[string]any{"view": "task", "name": "Nope"}); !errors.Is(err, sdk.ErrBadFilter) {
+		t.Fatalf("saving a filter of the task view = %v, want bad_filter", err)
 	}
-	rawDelActive, _ := json.Marshal(map[string]any{"id": firstID})
-	if _, err := appRestart.actionDeleteFilter(ctx, rawDelActive); err != nil {
+	if _, err := callFilterAction(appRestart, sdk.DeleteFilterToolName, map[string]any{"view": boardViewID, "id": firstID}); err != nil {
 		t.Fatalf("delete active filter failed: %v", err)
 	}
-	bAfterDel := callViewBoard(t, appRestart, "")
-	if bAfterDel.Filters.Items[0].ID != filterIDAll || !bAfterDel.Filters.Items[0].Active {
-		t.Fatalf("deleting active filter must activate all, got %+v", bAfterDel.Filters.Items[0])
-	}
-	if len(bAfterDel.Filters.Items)-1 != maxSavedFilters-1 {
-		t.Fatalf("expected %d saved filters after delete, got %d", maxSavedFilters-1, len(bAfterDel.Filters.Items)-1)
+	bAfterDel := callViewBoard(t, appRestart, nil)
+	if len(bAfterDel.Filter.Saved) != 1 || !slices.Equal(activePills(bAfterDel), []string{builtinMine}) {
+		t.Fatalf("deleting the active filter must open Mine, got %+v", bAfterDel.Filter.Saved)
 	}
 }
 
-func TestYouGileToolsListNoNetwork(t *testing.T) {
-	bin := sharedServerBin(t)
-	pluginDir := copyPluginDir(t, bin)
+// The production filters.json of version 1 holds one filter; it must come
+// through as a saved board filter of tokens. The copy in testdata keeps the
+// file as it was except for the ids of its two columns.
+func TestYouGileFilterMigratesProductionV1(t *testing.T) {
+	v1, err := os.ReadFile(filepath.Join("testdata", "filters-v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	fake := newFakeYGServer(t)
+	app, stateDir, _ := newInProcessTestApp(t, fake, 60*time.Second)
+	filtersPath := filepath.Join(stateDir, sdk.FilterFileName)
+	if err := os.WriteFile(filtersPath, v1, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var prod struct {
+		Filters []struct {
+			Columns []string `json:"columns"`
+		} `json:"filters"`
+	}
+	if err := json.Unmarshal(v1, &prod); err != nil || len(prod.Filters) != 1 || len(prod.Filters[0].Columns) != 2 {
+		t.Fatalf("testdata v1 file: %v", err)
+	}
+	columns := slices.Sorted(slices.Values(prod.Filters[0].Columns))
+
+	b := callViewBoard(t, app, nil)
+	if !slices.Equal(activePills(b), []string{builtinMine}) {
+		t.Fatalf("v1 active \"all\" must open Mine, got %v", activePills(b))
+	}
+	if len(b.Filter.Saved) != 2 {
+		t.Fatalf("migrated saved filters = %+v", b.Filter.Saved)
+	}
+	inWork := b.Filter.Saved[1]
+	if inWork.ID != "f_2e47495d" || inWork.Title != "\u0412 \u0440\u0430\u0431\u043e\u0442\u0435" || inWork.Builtin || inWork.Text != "" {
+		t.Fatalf("migrated filter = %+v", inWork)
+	}
+	var got []sdk.FilterToken
+	for _, tk := range inWork.Tokens {
+		got = append(got, tk.FilterToken)
+	}
+	want := []sdk.FilterToken{
+		tok(fieldAssignee, "=", sdk.FilterMe),
+		tok(fieldColumn, "=", columns[0]),
+		tok(fieldColumn, "=", columns[1]),
+		tok(fieldCompleted, "=", "no"),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("migrated tokens = %+v\nwant %+v", got, want)
+	}
+
+	raw, _ := os.ReadFile(filtersPath)
+	var file sdk.FilterFile
+	if err := json.Unmarshal(raw, &file); err != nil || file.Version != sdk.FilterFileVersion {
+		t.Fatalf("filters.json after the first read = %s (%v)", raw, err)
+	}
+
+	// Applying it: the viewer's open tasks; its columns are not on the test
+	// board, so all columns show.
+	bInWork := callViewBoard(t, app, &sdk.FilterArg{Saved: "f_2e47495d"})
+	if !slices.Equal(activePills(bInWork), []string{"f_2e47495d"}) || !slices.Equal(collectCardIDs(bInWork), []string{"task-1", "task-2"}) || len(bInWork.Columns) != 4 {
+		t.Fatalf("migrated filter applied: active %v, cards %v, %d columns", activePills(bInWork), collectCardIDs(bInWork), len(bInWork.Columns))
+	}
+}
+
+func TestYouGileFilterMigratesEveryV1Criterion(t *testing.T) {
+	fake := newFakeYGServer(t)
+	app, stateDir, _ := newInProcessTestApp(t, fake, 60*time.Second)
+	// The sticker catalog is cached before the first read of the filters.
+	_ = callViewBoard(t, app, &sdk.FilterArg{Saved: builtinMine})
+	v1 := `{"version":1,"active":"f_b","filters":[
+		{"id":"f_a","name":"Any","columns":[],"assignees":[],"stickers":[],"hideCompleted":false,"deadline":"none","text":""},
+		{"id":"f_b","name":"Hot","columns":["` + testColProg + `"],"assignees":["me","` + testOtherID + `"],"stickers":["state-high","sprint-12","state-unknown"],"hideCompleted":false,"deadline":"overdue","text":" kanban "}
+	]}`
+	if err := os.WriteFile(filepath.Join(stateDir, sdk.FilterFileName), []byte(v1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := callViewBoard(t, app, nil)
+	if !slices.Equal(activePills(b), []string{"f_b"}) || len(b.Filter.Saved) != 3 {
+		t.Fatalf("migrated active/saved = %v %+v", activePills(b), b.Filter.Saved)
+	}
+	tokensOf := func(s sdk.FilterBlockSaved) []sdk.FilterToken {
+		var out []sdk.FilterToken
+		for _, tk := range s.Tokens {
+			out = append(out, tk.FilterToken)
+		}
+		return out
+	}
+	if got := tokensOf(b.Filter.Saved[1]); !slices.Equal(got, []sdk.FilterToken{tok(fieldDue, "=", sdk.FilterNone)}) {
+		t.Fatalf("f_a tokens = %+v", got)
+	}
+	want := []sdk.FilterToken{
+		tok(fieldAssignee, "=", sdk.FilterMe),
+		tok(fieldAssignee, "=", testOtherID),
+		tok(fieldColumn, "=", testColProg),
+		tok(stickerFieldID("sticker-prio"), "=", "state-high"),
+		tok(stickerFieldID("sticker-sprint"), "=", "sprint-12"),
+		tok(fieldDue, "=", dueOverdue),
+	}
+	if got := tokensOf(b.Filter.Saved[2]); !slices.Equal(got, want) || b.Filter.Saved[2].Text != "kanban" {
+		t.Fatalf("f_b tokens = %+v text %q\nwant %+v", got, b.Filter.Saved[2].Text, want)
+	}
+	if !slices.Equal(collectCardIDs(b), []string{"task-1"}) {
+		t.Fatalf("f_b applied cards = %v", collectCardIDs(b))
+	}
+}
+
+func TestYouGileFilterValues(t *testing.T) {
+	fake := newFakeYGServer(t)
+	fake.users = append(fake.users, ygUser{ID: testCarolID, Email: "carol@acme.test", RealName: "Carol Dev"})
+	app, _, _ := newInProcessTestApp(t, fake, 60*time.Second)
 	ctx := context.Background()
 
-	// Cold start with a saved filter and zero cache: tools/list must not touch the network.
-	stateDir := t.TempDir()
-	secretsDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(secretsDir, secretAPIKey), []byte(testAPIKey+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	savedJSON := `{"version":1,"active":"f_1","filters":[{"id":"f_1","name":"Cached","columns":["col-x"],"assignees":["usr-x","` + testViewerID + `"],"stickers":["stk-x"],"hideCompleted":false,"deadline":"any","text":""}]}`
-	if err := os.WriteFile(filepath.Join(stateDir, filtersFileName), []byte(savedJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(sdk.EnvStateDir, stateDir)
-	t.Setenv(sdk.EnvSecretsDir, secretsDir)
-	t.Setenv(envAPIBase, fake.apiURL())
-
-	fake.setForbidRequests(t)
-	appCold := newYouGilePlugin(&sdk.ContourContext{Settings: map[string]any{"board": testBoardID}}, newYGClient(), 60*time.Second)
-	coldSchema := appCold.saveFilterSchema(ctx)
-	props := coldSchema["properties"].(map[string]any)
-	colOneOf := props["columns"].(map[string]any)["items"].(map[string]any)["oneOf"].([]map[string]any)
-	if len(colOneOf) != 1 || colOneOf[0]["const"] != "col-x" || colOneOf[0]["title"] != "col-x" {
-		t.Fatalf("expected uncached column title to equal id, got %+v", colOneOf)
-	}
-	assigneeOneOf := props["assignees"].(map[string]any)["items"].(map[string]any)["oneOf"].([]map[string]any)
-	if len(assigneeOneOf) != 3 || assigneeOneOf[0]["const"] != "me" || assigneeOneOf[0]["title"] != "Me" || assigneeOneOf[1]["title"] != "usr-x" {
-		t.Fatalf("expected me/Me plus uncached assignee fallback, got %+v", assigneeOneOf)
-	}
-	stickerOneOf := props["stickers"].(map[string]any)["items"].(map[string]any)["oneOf"].([]map[string]any)
-	if len(stickerOneOf) != 1 || stickerOneOf[0]["title"] != "stk-x" {
-		t.Fatalf("expected uncached sticker fallback to id, got %+v", stickerOneOf)
+	values := func(field, query string) []string {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"view": boardViewID, "field": field, "query": query})
+		res, err := app.filterValues(ctx, raw)
+		if err != nil {
+			t.Fatalf("filter_values(%s, %q): %v", field, query, err)
+		}
+		payload, _ := json.Marshal(res.Structured)
+		if err := plugin.ValidateOptions(payload); err != nil {
+			t.Fatalf("filter_values(%s) answer: %v\n%s", field, err, payload)
+		}
+		var out struct {
+			Options []struct {
+				Value string `json:"value"`
+			} `json:"options"`
+		}
+		if err := json.Unmarshal(payload, &out); err != nil {
+			t.Fatal(err)
+		}
+		var vals []string
+		for _, o := range out.Options {
+			vals = append(vals, o.Value)
+		}
+		return vals
 	}
 
-	// Warm metadata via view_board, then restart a new process sharing stateDir and call ListTools with network forbidden.
-	fake.setForbidRequests(nil)
-	_ = callViewBoard(t, appCold, filterIDAll)
-
-	ctxFile := filepath.Join(t.TempDir(), "context.json")
-	if err := os.WriteFile(ctxFile, []byte(`{"contourId":1,"contourName":"acme","settings":{"board":"`+testBoardID+`"}}`), 0o600); err != nil {
-		t.Fatal(err)
+	// Cold: viewer, columns, both sticker lists, and people; warm: nothing.
+	if got := values(fieldAssignee, ""); !slices.Equal(got, []string{sdk.FilterMe, testViewerID, testOtherID, testCarolID}) {
+		t.Fatalf("people = %v", got)
 	}
-	c, err := plugin.Start(ctx, plugin.ClientOptions{
-		Dir:            pluginDir,
-		Command:        []string{"bin/server"},
-		RequestTimeout: 10 * time.Second,
-		ExtraEnv: []string{
-			"AACP_PLUGIN_ID=yougile",
-			"AACP_PLUGIN_INSTANCE=yougile_acme",
-			"AACP_PLUGIN_CONTOUR=acme",
-			"AACP_PLUGIN_STATE_DIR=" + stateDir,
-			"AACP_PLUGIN_SECRETS_DIR=" + secretsDir,
-			"AACP_PLUGIN_CONTEXT_FILE=" + ctxFile,
-			envAPIBase + "=" + fake.apiURL(),
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Close() })
-	if _, err := c.Initialize(ctx); err != nil {
-		t.Fatal(err)
+	if got := fake.totalRequests(); got != 5 {
+		t.Fatalf("cold filter_values expected 5 requests, got %d", got)
 	}
 	fake.resetCounts()
-	fake.setForbidRequests(t)
-	tools, err := c.ListTools(ctx)
-	fake.setForbidRequests(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range tools {
-		if tool.Name == "save_filter" {
-			tp := tool.InputSchema["properties"].(map[string]any)
-			ao := tp["assignees"].(map[string]any)["items"].(map[string]any)["oneOf"].([]any)
-			firstAssignee := ao[0].(map[string]any)
-			if firstAssignee["const"] != "me" || firstAssignee["title"] != "Me" {
-				t.Fatalf("expected first assignee option to be me/Me, got %+v", firstAssignee)
-			}
-			foundOther := false
-			for _, item := range ao {
-				m := item.(map[string]any)
-				if m["const"] == testViewerID || m["title"] == "Alice Example" {
-					t.Fatalf("current viewer must not appear in persisted save_filter assignees options: %+v", ao)
-				}
-				if m["const"] == testOtherID && m["title"] == "Bob Reviewer" {
-					foundOther = true
-				}
-			}
-			if !foundOther {
-				t.Fatalf("expected Bob Reviewer in persisted assignees options, got %+v", ao)
-			}
-			so := tp["stickers"].(map[string]any)["items"].(map[string]any)["oneOf"].([]any)
-			foundLabel := false
-			for _, item := range so {
-				m := item.(map[string]any)
-				if m["const"] == "state-high" && m["title"] == "Priority: High" {
-					foundLabel = true
-				}
-			}
-			if !foundLabel {
-				t.Fatalf("expected persisted sticker label 'Priority: High' without network, got %+v", so)
-			}
+	for _, tc := range []struct {
+		field, query string
+		want         []string
+	}{
+		{fieldAssignee, "rev", []string{testOtherID}},
+		{fieldAssignee, "carol@", []string{testCarolID}},
+		{fieldColumn, "", []string{testColBack, testColTodo, testColProg, testColDone}},
+		{fieldColumn, "PROG", []string{testColProg}},
+		{stickerFieldID("sticker-prio"), "", []string{"state-high", "state-med"}},
+		{stickerFieldID("sticker-sprint"), "", []string{"sprint-12"}},
+		{fieldDue, "", []string{dueOverdue, dueWeek}},
+		{fieldCompleted, "", []string{"yes", "no"}},
+	} {
+		if got := values(tc.field, tc.query); !slices.Equal(got, tc.want) {
+			t.Fatalf("filter_values(%s, %q) = %v, want %v", tc.field, tc.query, got, tc.want)
 		}
 	}
 	if got := fake.totalRequests(); got != 0 {
-		t.Fatalf("expected 0 HTTP requests during tools/list, got %d", got)
+		t.Fatalf("warm filter_values expected 0 requests, got %d", got)
+	}
+
+	for _, bad := range []map[string]any{
+		{"view": boardViewID, "field": "reviewer"},
+		{"view": "task", "field": fieldAssignee},
+	} {
+		raw, _ := json.Marshal(bad)
+		if _, err := app.filterValues(ctx, raw); !errors.Is(err, sdk.ErrBadFilter) {
+			t.Fatalf("filter_values(%v) = %v, want bad_filter", bad, err)
+		}
 	}
 }
 
 func TestYouGileFilter429Stale(t *testing.T) {
 	fake := newFakeYGServer(t)
 	app, _, advance := newInProcessTestApp(t, fake, 40*time.Millisecond)
-	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 
-	anyColID := callSaveFilter(t, app, map[string]any{
-		"name":      "Any todo",
-		"assignees": []string{},
-		"columns":   []string{testColTodo},
-	})
-	b1 := callViewBoard(t, app, anyColID)
+	todo := []sdk.FilterToken{tok(fieldColumn, "=", testColTodo)}
+	b1 := applyTokens(t, app, "", todo...)
 	if len(b1.Columns) != 1 || len(b1.Columns[0].Cards) != 1 {
 		t.Fatalf("unexpected initial filtered board: %+v", b1)
 	}
@@ -784,20 +688,105 @@ func TestYouGileFilter429Stale(t *testing.T) {
 	fake.resetCounts()
 	fake.set429(true, "60")
 
-	bStale := callViewBoard(t, app, anyColID)
+	bStale := callViewBoard(t, app, nil)
 	if !strings.Contains(strings.ToLower(bStale.Title), "stale") {
 		t.Fatalf("expected stale marker on 429 for column source, got %q", bStale.Title)
 	}
-	if len(bStale.Columns) != 1 || len(bStale.Columns[0].Cards) != 1 {
-		t.Fatalf("expected cached card in stale response, got %+v", bStale.Columns)
+	if len(bStale.Columns) != 1 || len(bStale.Columns[0].Cards) != 1 || bStale.Filter == nil || len(bStale.Filter.Tokens) != 1 {
+		t.Fatalf("expected cached card and the filter in stale response, got %+v", bStale)
 	}
 
 	// During Retry-After cooldown, zero requests.
 	fake.resetCounts()
 	next := now.Add(10 * time.Second)
 	advance(&next)
-	_ = callViewBoard(t, app, anyColID)
+	_ = callViewBoard(t, app, nil)
 	if got := fake.totalRequests(); got != 0 {
 		t.Fatalf("expected 0 requests during Retry-After cooldown, got %d", got)
+	}
+}
+
+// TestYouGileFilterTestdata keeps the examples in testdata equal to what the
+// plugin answers: a board with token filters, saved filters, and recent
+// searches, and the suggestions for its Assignee field. The panel's filter bar
+// is built against these files. go test ./plugins/yougile -run
+// TestYouGileFilterTestdata -update rewrites them.
+func TestYouGileFilterTestdata(t *testing.T) {
+	bin := sharedServerBin(t)
+	m, err := plugin.LoadManifest(copyPluginDir(t, bin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := newFakeYGServer(t)
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	ms := func(d time.Duration) *ygDeadline { return &ygDeadline{Deadline: now.Add(d).UnixMilli()} }
+	fake.users = append(fake.users, ygUser{ID: testCarolID, Email: "carol@acme.test", RealName: "Carol Dev"})
+	fake.tasks = []ygTask{
+		{ID: "task-1", Title: "Build kanban board view", ColumnID: testColProg, IDTaskProject: "APP-101", Assigned: []string{testViewerID, testOtherID},
+			Deadline: ms(-48 * time.Hour), Stickers: map[string]string{"sticker-prio": "state-high", "sticker-sprint": "sprint-12"}},
+		{ID: "task-2", Title: "Document API contract", ColumnID: testColTodo, IDTaskProject: "APP-102", Assigned: []string{testViewerID},
+			Deadline: ms(96 * time.Hour), Stickers: map[string]string{"sticker-prio": "state-high"}},
+		{ID: "task-4", Title: "Fix login redirect", ColumnID: testColTodo, IDTaskProject: "APP-106", Assigned: []string{testOtherID},
+			Stickers: map[string]string{"sticker-prio": "state-high"}},
+		{ID: "task-5", Title: "Ship release notes", ColumnID: testColDone, IDTaskProject: "APP-107", Assigned: []string{testViewerID}, Completed: true,
+			Stickers: map[string]string{"sticker-prio": "state-high"}},
+		{ID: "task-6", Title: "Tidy fixtures", ColumnID: testColBack, IDTaskProject: "APP-108", Assigned: []string{testViewerID},
+			Stickers: map[string]string{"sticker-prio": "state-med"}},
+	}
+	app, stateDir, setClock := newInProcessTestApp(t, fake, 60*time.Second)
+	setClock(&now)
+	prio := stickerFieldID("sticker-prio")
+	store := sdk.FilterFile{Version: sdk.FilterFileVersion, Views: map[string]*sdk.FilterViewState{boardViewID: {
+		Active: &sdk.ActiveFilter{Saved: "f_7c1d9e20"},
+		Saved: []sdk.SavedFilter{
+			{ID: "f_2e47495d", Name: "In work", Tokens: []sdk.FilterToken{tok(fieldAssignee, "=", sdk.FilterMe), tok(fieldColumn, "=", testColTodo), tok(fieldColumn, "=", testColProg), tok(fieldCompleted, "=", "no")}, Text: ""},
+			{ID: "f_7c1d9e20", Name: "Team high priority", Tokens: []sdk.FilterToken{tok(fieldAssignee, "=", sdk.FilterMe), tok(fieldAssignee, "=", testOtherID), tok(prio, "=", "state-high"), tok(fieldCompleted, "=", "no")}, Text: ""},
+		},
+		Recent: []sdk.FilterSet{
+			{Tokens: []sdk.FilterToken{tok(fieldAssignee, "=", testCarolID), tok(fieldDue, "=", dueOverdue)}, Text: ""},
+			{Tokens: []sdk.FilterToken{tok(fieldColumn, "!=", testColDone)}, Text: "kanban"},
+		},
+	}}}
+	raw, err := json.Marshal(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, sdk.FilterFileName), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	board, err := app.viewBoard(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boardJSON, _ := json.MarshalIndent(board.Structured, "", "  ")
+	if err := plugin.ValidateViewForManifest(m, plugin.KindBoard, boardJSON); err != nil {
+		t.Fatalf("example board fails the schema: %v", err)
+	}
+	values, err := app.filterValues(context.Background(), json.RawMessage(`{"view":"board","field":"assignee","query":""}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	valuesJSON, _ := json.MarshalIndent(values.Structured, "", "  ")
+	if err := plugin.ValidateOptions(valuesJSON); err != nil {
+		t.Fatalf("example filter values fail the schema: %v", err)
+	}
+
+	for name, got := range map[string][]byte{"board-filter.json": boardJSON, "filter-values.json": valuesJSON} {
+		path := filepath.Join("testdata", name)
+		got = append(got, '\n')
+		if *updateTestdata {
+			if err := os.WriteFile(path, got, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%v — run go test ./plugins/yougile -run TestYouGileFilterTestdata -update to write it", err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s no longer matches the plugin's answer — run go test ./plugins/yougile -run TestYouGileFilterTestdata -update and review the diff\n%s", path, got)
+		}
 	}
 }

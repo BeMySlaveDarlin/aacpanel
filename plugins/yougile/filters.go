@@ -2,331 +2,240 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"aacpanel/plugins/sdk"
 )
 
 const (
-	filtersFileName    = "filters.json"
-	filtersFileVersion = 1
-	filterIDAll        = "all"
-	maxSavedFilters    = 20
-	maxFilterNameRunes = 40
-	deadlineAny        = "any"
-	deadlineOverdue    = "overdue"
-	deadlineWeek       = "week"
-	deadlineNone       = "none"
-	weekDuration       = 7 * 24 * time.Hour
+	boardViewID = "board"
+
+	fieldAssignee      = "assignee"
+	fieldColumn        = "column"
+	fieldDue           = "due"
+	fieldCompleted     = "completed"
+	stickerFieldPrefix = "sticker:"
+
+	dueOverdue   = "overdue"
+	dueWeek      = "week"
+	weekDuration = 7 * 24 * time.Hour
+
+	builtinMine = "mine"
 )
 
-type boardFilter struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Columns       []string `json:"columns"`
-	Assignees     []string `json:"assignees"`
-	Stickers      []string `json:"stickers"`
-	HideCompleted bool     `json:"hideCompleted"`
-	Deadline      string   `json:"deadline"`
-	Text          string   `json:"text"`
+// boardBuiltins are the built-in filters of the board; the first is what an
+// empty store opens with.
+var boardBuiltins = []sdk.SavedFilter{
+	{ID: builtinMine, Name: "Mine", Tokens: []sdk.FilterToken{{Field: fieldAssignee, Op: sdk.FilterOpIs, Value: sdk.FilterMe}}},
 }
 
-type filterStore struct {
-	Version int           `json:"version"`
-	Active  string        `json:"active"`
-	Filters []boardFilter `json:"filters"`
-}
-
-func defaultFilterStore() filterStore {
-	return filterStore{
-		Version: filtersFileVersion,
-		Active:  filterIDAll,
-		Filters: []boardFilter{},
-	}
-}
-
-func allBoardFilter() boardFilter {
-	return boardFilter{
-		ID:            filterIDAll,
-		Name:          "All",
-		Columns:       []string{},
-		Assignees:     []string{"me"},
-		Stickers:      []string{},
-		HideCompleted: false,
-		Deadline:      deadlineAny,
-		Text:          "",
-	}
+func stickerFieldID(stickerID string) string {
+	return stickerFieldPrefix + stickerID
 }
 
 func normalizeStringList(in []string) []string {
 	out := make([]string, 0, len(in))
-	seen := make(map[string]bool, len(in))
 	for _, raw := range in {
-		s := strings.TrimSpace(raw)
-		if s == "" || seen[s] {
-			continue
+		if s := strings.TrimSpace(raw); s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
 		}
-		seen[s] = true
-		out = append(out, s)
 	}
 	return out
 }
 
-func isValidDeadline(v string) bool {
-	switch v {
-	case deadlineAny, deadlineOverdue, deadlineWeek, deadlineNone:
-		return true
-	default:
+// boardFilterFields declares the board's filter fields: people, columns, a
+// field per sticker of the board, the due date, and completion. Columns and
+// sticker states are few and already loaded with the board, so they travel as
+// enum options; people come from the filter_values tool.
+func boardFilterFields(cols []ygColumn, stickers map[string]stickerMeta) []sdk.FilterField {
+	both := []string{sdk.FilterOpIs, sdk.FilterOpIsNot}
+	fields := []sdk.FilterField{
+		{ID: fieldAssignee, Title: "Assignee", Icon: "person", Ops: both, Repeat: sdk.FilterRepeatOr, Values: sdk.FilterValuesSuggest, Special: []string{sdk.FilterMe, sdk.FilterNone, sdk.FilterAny}},
+		{ID: fieldColumn, Title: "Column", Icon: "list", Ops: both, Repeat: sdk.FilterRepeatOr, Values: sdk.FilterValuesEnum, Options: columnOptions(cols)},
+	}
+	ids := make([]string, 0, len(stickers))
+	for id := range stickers {
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b string) int {
+		if c := strings.Compare(strings.ToLower(stickerTitle(a, stickers[a])), strings.ToLower(stickerTitle(b, stickers[b]))); c != 0 {
+			return c
+		}
+		return strings.Compare(a, b)
+	})
+	for _, id := range ids {
+		fields = append(fields, sdk.FilterField{
+			ID: stickerFieldID(id), Title: stickerTitle(id, stickers[id]), Icon: "tag",
+			Ops: both, Repeat: sdk.FilterRepeatOr, Values: sdk.FilterValuesEnum,
+			Options: stickerStateOptions(stickers[id]), Special: []string{sdk.FilterNone, sdk.FilterAny},
+		})
+	}
+	return append(fields,
+		sdk.FilterField{
+			ID: fieldDue, Title: "Due", Icon: "clock", Ops: []string{sdk.FilterOpIs}, Repeat: sdk.FilterRepeatNo, Values: sdk.FilterValuesEnum,
+			Options: []sdk.Option{{Value: dueOverdue, Label: "Overdue"}, {Value: dueWeek, Label: "Next 7 days"}},
+			Special: []string{sdk.FilterNone, sdk.FilterAny},
+		},
+		sdk.FilterField{
+			ID: fieldCompleted, Title: "Completed", Icon: "check", Ops: []string{sdk.FilterOpIs}, Repeat: sdk.FilterRepeatNo, Values: sdk.FilterValuesEnum,
+			Options: []sdk.Option{{Value: "yes", Label: "Yes"}, {Value: "no", Label: "No"}},
+		},
+	)
+}
+
+func stickerTitle(id string, meta stickerMeta) string {
+	if name := strings.TrimSpace(meta.Name); name != "" {
+		return name
+	}
+	return id
+}
+
+// columnOptions names columns by title; two columns with one title get their
+// id beside it, or the value step would offer two indistinguishable rows.
+func columnOptions(cols []ygColumn) []sdk.Option {
+	titles := make(map[string]int, len(cols))
+	for _, col := range cols {
+		titles[columnTitle(col)]++
+	}
+	out := make([]sdk.Option, 0, len(cols))
+	for _, col := range cols {
+		label := columnTitle(col)
+		if titles[label] > 1 {
+			label = fmt.Sprintf("%s [%s]", label, col.ID)
+		}
+		out = append(out, sdk.Option{Value: col.ID, Label: label})
+	}
+	return out
+}
+
+func stickerStateOptions(meta stickerMeta) []sdk.Option {
+	out := make([]sdk.Option, 0, len(meta.States))
+	for id, state := range meta.States {
+		label := strings.TrimSpace(state.Name)
+		if label == "" {
+			label = id
+		}
+		out = append(out, sdk.Option{Value: id, Label: label})
+	}
+	slices.SortFunc(out, func(a, b sdk.Option) int {
+		if c := strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Value, b.Value)
+	})
+	return out
+}
+
+func boardFilterView(cols []ygColumn, stickers map[string]stickerMeta) sdk.FilterView {
+	return sdk.FilterView{ID: boardViewID, Fields: boardFilterFields(cols, stickers), Builtins: boardBuiltins}
+}
+
+// filterViewFor answers save_filter and delete_filter from cached columns and
+// stickers only: an action does not spend the company's request budget, and the
+// fields it checks tokens against are the ones the last board showed.
+func (p *yougilePlugin) filterViewFor(_ context.Context, viewID string) (sdk.FilterView, error) {
+	if viewID != boardViewID {
+		return sdk.FilterView{}, fmt.Errorf("%w: view %q has no filter", sdk.ErrBadFilter, viewID)
+	}
+	boardID := sdk.StringSetting(p.ctx.Settings, "board")
+	return boardFilterView(p.cachedColumnsOnly(boardID), p.cachedStickersOnly(boardID)), nil
+}
+
+// visibleColumns keeps the columns the column tokens ask for. When every
+// asked column has left the board, all columns show: a saved filter outliving
+// its columns should not turn into an empty board.
+func visibleColumns(cols []ygColumn, set sdk.FilterSet) []ygColumn {
+	out := cols
+	if want := set.Values(fieldColumn, sdk.FilterOpIs); len(want) > 0 {
+		picked := slices.DeleteFunc(slices.Clone(cols), func(c ygColumn) bool { return !slices.Contains(want, c.ID) })
+		if len(picked) > 0 {
+			out = picked
+		}
+	}
+	if hide := set.Values(fieldColumn, sdk.FilterOpIsNot); len(hide) > 0 {
+		out = slices.DeleteFunc(slices.Clone(out), func(c ygColumn) bool { return slices.Contains(hide, c.ID) })
+	}
+	return out
+}
+
+// assigneeSource returns the people whose task lists answer the filter, or
+// nil when only the columns' lists can: YouGile filters a task list by one
+// assignee or one column, so "nobody" and "anybody" read the columns.
+func assigneeSource(set sdk.FilterSet) []string {
+	people := set.Values(fieldAssignee, sdk.FilterOpIs)
+	if slices.Contains(people, sdk.FilterNone) || slices.Contains(people, sdk.FilterAny) {
+		return nil
+	}
+	return normalizeStringList(people)
+}
+
+// taskMatches applies in memory every token YouGile's query cannot express.
+// set has @me resolved. Columns are not checked here: the board shows only
+// visible columns, and a task of a hidden one has nowhere to go.
+func taskMatches(t ygTask, set sdk.FilterSet, fields []sdk.FilterField, now time.Time) bool {
+	if t.Deleted || t.Archived {
 		return false
 	}
-}
-
-func normalizedDeadline(v string) string {
-	v = strings.TrimSpace(v)
-	if isValidDeadline(v) {
-		return v
-	}
-	return deadlineAny
-}
-
-func cloneFilter(f boardFilter) boardFilter {
-	return boardFilter{
-		ID:            f.ID,
-		Name:          f.Name,
-		Columns:       normalizeStringList(f.Columns),
-		Assignees:     normalizeStringList(f.Assignees),
-		Stickers:      normalizeStringList(f.Stickers),
-		HideCompleted: f.HideCompleted,
-		Deadline:      normalizedDeadline(f.Deadline),
-		Text:          f.Text,
-	}
-}
-
-func cloneFilterStore(st filterStore) filterStore {
-	filters := make([]boardFilter, len(st.Filters))
-	for i, f := range st.Filters {
-		filters[i] = cloneFilter(f)
-	}
-	active := st.Active
-	if active == "" {
-		active = filterIDAll
-	}
-	return filterStore{
-		Version: filtersFileVersion,
-		Active:  active,
-		Filters: filters,
-	}
-}
-
-func filtersFilePath() string {
-	dir := strings.TrimSpace(os.Getenv(sdk.EnvStateDir))
-	if dir == "" {
-		return ""
-	}
-	return filepath.Join(dir, filtersFileName)
-}
-
-func sanitizeLoadedFilterStore(raw filterStore) filterStore {
-	if raw.Version != filtersFileVersion {
-		return defaultFilterStore()
-	}
-	out := defaultFilterStore()
-	seen := make(map[string]bool, len(raw.Filters))
-	for _, f := range raw.Filters {
-		if len(out.Filters) >= maxSavedFilters {
-			break
-		}
-		id := strings.TrimSpace(f.ID)
-		name := strings.TrimSpace(f.Name)
-		if id == "" || id == filterIDAll || seen[id] || name == "" {
+	for _, f := range fields {
+		if f.ID == fieldColumn {
 			continue
 		}
-		if utf8.RuneCountInString(name) > maxFilterNameRunes {
-			runes := []rune(name)
-			name = strings.TrimSpace(string(runes[:maxFilterNameRunes]))
-			if name == "" {
-				continue
-			}
+		if !set.Matches(f, func(value string) bool { return taskHolds(t, f.ID, value, now) }) {
+			return false
 		}
-		seen[id] = true
-		clean := cloneFilter(f)
-		clean.ID = id
-		clean.Name = name
-		out.Filters = append(out.Filters, clean)
 	}
-	active := strings.TrimSpace(raw.Active)
-	if active != "" && active != filterIDAll && seen[active] {
-		out.Active = active
-	} else {
-		out.Active = filterIDAll
-	}
-	return out
+	return matchesText(t, strings.ToLower(set.Text))
 }
 
-func (p *yougilePlugin) loadFilterStoreLocked() filterStore {
-	path := filtersFilePath()
-	if path == "" {
-		if p.memFilters != nil {
-			return cloneFilterStore(*p.memFilters)
+func taskHolds(t ygTask, field, value string, now time.Time) bool {
+	switch {
+	case field == fieldAssignee:
+		switch value {
+		case sdk.FilterNone:
+			return len(normalizeStringList(t.Assigned)) == 0
+		case sdk.FilterAny:
+			return len(normalizeStringList(t.Assigned)) > 0
 		}
-		return defaultFilterStore()
+		return slices.Contains(t.Assigned, value)
+	case field == fieldDue:
+		return dueHolds(t, value, now)
+	case field == fieldCompleted:
+		return t.Completed == (value == "yes")
+	case strings.HasPrefix(field, stickerFieldPrefix):
+		state := strings.TrimSpace(t.Stickers[strings.TrimPrefix(field, stickerFieldPrefix)])
+		empty := isEmptyStickerValue(state)
+		switch value {
+		case sdk.FilterNone:
+			return empty
+		case sdk.FilterAny:
+			return !empty
+		}
+		return !empty && state == value
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return defaultFilterStore()
-	}
-	var parsed filterStore
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return defaultFilterStore()
-	}
-	return sanitizeLoadedFilterStore(parsed)
+	return false
 }
 
-func (p *yougilePlugin) saveFilterStoreLocked(st filterStore) error {
-	clean := cloneFilterStore(st)
-	path := filtersFilePath()
-	if path == "" {
-		cp := cloneFilterStore(clean)
-		p.memFilters = &cp
-		return nil
+func dueHolds(t ygTask, value string, now time.Time) bool {
+	var due time.Time
+	if t.Deadline != nil && t.Deadline.Deadline > 0 {
+		due = ygTimestamp(t.Deadline.Deadline)
 	}
-	raw, err := json.MarshalIndent(clean, "", "  ")
-	if err != nil {
-		return err
+	switch value {
+	case sdk.FilterNone:
+		return due.IsZero()
+	case sdk.FilterAny:
+		return !due.IsZero()
+	case dueOverdue:
+		return isTaskOverdue(t, now)
+	case dueWeek:
+		// Overdue tasks count, and so does one due exactly seven days ahead.
+		return !due.IsZero() && !due.After(now.Add(weekDuration))
 	}
-	if err := writeFileAtomic(path, ".filters-*.tmp", raw); err != nil {
-		return err
-	}
-	cp := cloneFilterStore(clean)
-	p.memFilters = &cp
-	return nil
-}
-
-func (p *yougilePlugin) loadFilterStore() filterStore {
-	p.filterMu.Lock()
-	defer p.filterMu.Unlock()
-	return p.loadFilterStoreLocked()
-}
-
-func findFilterByID(store filterStore, id string) (boardFilter, bool) {
-	if id == filterIDAll {
-		return allBoardFilter(), true
-	}
-	for _, f := range store.Filters {
-		if f.ID == id {
-			return cloneFilter(f), true
-		}
-	}
-	return boardFilter{}, false
-}
-
-func (p *yougilePlugin) resolveActiveFilter(requestedID string) (boardFilter, filterStore) {
-	p.filterMu.Lock()
-	defer p.filterMu.Unlock()
-	store := p.loadFilterStoreLocked()
-
-	req := strings.TrimSpace(requestedID)
-	if req != "" {
-		resolved, ok := findFilterByID(store, req)
-		if !ok {
-			resolved = allBoardFilter()
-		}
-		store.Active = resolved.ID
-		_ = p.saveFilterStoreLocked(store)
-		return resolved, store
-	}
-	resolved, ok := findFilterByID(store, store.Active)
-	if !ok {
-		resolved = allBoardFilter()
-		store.Active = filterIDAll
-	}
-	return resolved, store
-}
-
-func generateFilterID(existing []boardFilter) (string, error) {
-	used := make(map[string]bool, len(existing)+1)
-	used[filterIDAll] = true
-	for _, f := range existing {
-		used[f.ID] = true
-	}
-	var buf [4]byte
-	for range 32 {
-		if _, err := rand.Read(buf[:]); err != nil {
-			return "", fmt.Errorf("generate filter id: %w", err)
-		}
-		candidate := "f_" + hex.EncodeToString(buf[:])
-		if !used[candidate] {
-			return candidate, nil
-		}
-	}
-	return "", fmt.Errorf("could not generate a unique filter id")
-}
-
-func resolveVisibleColumns(allCols []ygColumn, selected []string) []ygColumn {
-	if len(selected) == 0 {
-		return allCols
-	}
-	want := make(map[string]bool, len(selected))
-	for _, id := range selected {
-		if id = strings.TrimSpace(id); id != "" {
-			want[id] = true
-		}
-	}
-	if len(want) == 0 {
-		return allCols
-	}
-	out := make([]ygColumn, 0, len(allCols))
-	for _, col := range allCols {
-		if want[col.ID] {
-			out = append(out, col)
-		}
-	}
-	// If every selected column disappeared from the board, show all columns.
-	if len(out) == 0 {
-		return allCols
-	}
-	return out
-}
-
-func resolveAssignees(raw []string, viewerID string) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	seen := make(map[string]bool, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, entry := range raw {
-		id := strings.TrimSpace(entry)
-		if id == "" {
-			continue
-		}
-		if id == "me" {
-			id = strings.TrimSpace(viewerID)
-			if id == "" {
-				continue
-			}
-		}
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, id)
-	}
-	slices.Sort(out)
-	return out
-}
-
-type stickerMatchGroup struct {
-	stickerID string
-	states    map[string]bool
+	return false
 }
 
 func isEmptyStickerValue(val string) bool {
@@ -334,589 +243,147 @@ func isEmptyStickerValue(val string) bool {
 	return val == "" || val == "-" || val == "empty"
 }
 
-func compileStickerGroups(selectedStates []string, catalog map[string]stickerMeta, tasks []ygTask) []stickerMatchGroup {
-	if len(selectedStates) == 0 {
-		return nil
-	}
-	stateToSticker := make(map[string]string)
-	stickerKeys := make([]string, 0, len(catalog))
-	for id := range catalog {
-		stickerKeys = append(stickerKeys, id)
-	}
-	slices.Sort(stickerKeys)
-	for _, stickerID := range stickerKeys {
-		meta := catalog[stickerID]
-		for stateID := range meta.States {
-			if _, exists := stateToSticker[stateID]; !exists {
-				stateToSticker[stateID] = stickerID
-			}
-		}
-	}
-	for _, t := range tasks {
-		for stickerID, val := range t.Stickers {
-			val = strings.TrimSpace(val)
-			if isEmptyStickerValue(val) {
-				continue
-			}
-			if _, exists := stateToSticker[val]; !exists {
-				stateToSticker[val] = stickerID
-			}
-		}
-	}
-
-	bySticker := make(map[string]int)
-	var groups []stickerMatchGroup
-	for _, raw := range selectedStates {
-		stateID := strings.TrimSpace(raw)
-		if stateID == "" {
-			continue
-		}
-		stickerID := stateToSticker[stateID]
-		if stickerID == "" {
-			groups = append(groups, stickerMatchGroup{
-				states: map[string]bool{stateID: true},
-			})
-			continue
-		}
-		if idx, ok := bySticker[stickerID]; ok {
-			groups[idx].states[stateID] = true
-			continue
-		}
-		bySticker[stickerID] = len(groups)
-		groups = append(groups, stickerMatchGroup{
-			stickerID: stickerID,
-			states:    map[string]bool{stateID: true},
-		})
-	}
-	return groups
-}
-
-func matchesStickers(t ygTask, groups []stickerMatchGroup) bool {
-	if len(groups) == 0 {
-		return true
-	}
-	// OR within a single sticker group, AND across different stickers.
-	for _, g := range groups {
-		if g.stickerID != "" {
-			val := strings.TrimSpace(t.Stickers[g.stickerID])
-			if isEmptyStickerValue(val) || !g.states[val] {
-				return false
-			}
-			continue
-		}
-		matched := false
-		for _, raw := range t.Stickers {
-			val := strings.TrimSpace(raw)
-			if !isEmptyStickerValue(val) && g.states[val] {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return false
-		}
-	}
-	return true
-}
-
-func matchesDeadline(t ygTask, mode string, now time.Time) bool {
-	switch normalizedDeadline(mode) {
-	case deadlineAny:
-		return true
-	case deadlineNone:
-		if t.Deadline == nil || t.Deadline.Deadline <= 0 {
-			return true
-		}
-		return ygTimestamp(t.Deadline.Deadline).IsZero()
-	case deadlineOverdue:
-		return isTaskOverdue(t, now)
-	case deadlineWeek:
-		if t.Deadline == nil || t.Deadline.Deadline <= 0 {
-			return false
-		}
-		due := ygTimestamp(t.Deadline.Deadline)
-		if due.IsZero() {
-			return false
-		}
-		// Includes overdue tasks and tasks due exactly 7 days from now.
-		return !due.After(now.Add(weekDuration))
-	default:
-		return true
-	}
-}
-
 func matchesText(t ygTask, needleLower string) bool {
 	if needleLower == "" {
 		return true
 	}
-	if strings.Contains(strings.ToLower(t.Title), needleLower) {
-		return true
-	}
-	if strings.Contains(strings.ToLower(t.IDTaskProject), needleLower) {
-		return true
-	}
-	if strings.Contains(strings.ToLower(t.IDTaskCommon), needleLower) {
-		return true
-	}
-	return false
+	return strings.Contains(strings.ToLower(t.Title), needleLower) ||
+		strings.Contains(strings.ToLower(t.IDTaskProject), needleLower) ||
+		strings.Contains(strings.ToLower(t.IDTaskCommon), needleLower)
 }
 
-func matchesAssignees(t ygTask, resolvedAssignees []string) bool {
-	if len(resolvedAssignees) == 0 {
-		return true
-	}
-	for _, want := range resolvedAssignees {
-		if slices.Contains(t.Assigned, want) {
-			return true
+// assigneeLabel names people on chips; the other fields are enums and name
+// their values themselves.
+func assigneeLabel(users map[string]ygUser) sdk.FilterLabeler {
+	return func(field, value string) string {
+		if field != fieldAssignee {
+			return ""
 		}
-	}
-	return false
-}
-
-func matchesBoardFilter(t ygTask, f boardFilter, resolvedAssignees []string, stickerGroups []stickerMatchGroup, now time.Time) bool {
-	if t.Deleted || t.Archived {
-		return false
-	}
-	if f.HideCompleted && t.Completed {
-		return false
-	}
-	if !matchesAssignees(t, resolvedAssignees) {
-		return false
-	}
-	if !matchesStickers(t, stickerGroups) {
-		return false
-	}
-	if !matchesDeadline(t, f.Deadline, now) {
-		return false
-	}
-	if !matchesText(t, strings.ToLower(strings.TrimSpace(f.Text))) {
-		return false
-	}
-	return true
-}
-
-func filterArgsMap(f boardFilter, includeIdentity bool) map[string]any {
-	args := map[string]any{
-		"columns":       normalizeStringList(f.Columns),
-		"assignees":     normalizeStringList(f.Assignees),
-		"stickers":      normalizeStringList(f.Stickers),
-		"hideCompleted": f.HideCompleted,
-		"deadline":      normalizedDeadline(f.Deadline),
-		"text":          f.Text,
-	}
-	if includeIdentity {
-		args["id"] = f.ID
-		args["name"] = f.Name
-	}
-	return args
-}
-
-func buildBoardFiltersPayload(active boardFilter, store filterStore) map[string]any {
-	items := make([]map[string]any, 0, len(store.Filters)+1)
-	items = append(items, map[string]any{
-		"id":     filterIDAll,
-		"title":  "All",
-		"active": active.ID == filterIDAll,
-		"args":   map[string]any{"filter": filterIDAll},
-	})
-	for _, f := range store.Filters {
-		items = append(items, map[string]any{
-			"id":     f.ID,
-			"title":  f.Name,
-			"active": active.ID == f.ID,
-			"args":   map[string]any{"filter": f.ID},
-			"edit": map[string]any{
-				"tool":  "save_filter",
-				"group": "lifecycle",
-				"args":  filterArgsMap(f, true),
-			},
-			"delete": map[string]any{
-				"tool":  "delete_filter",
-				"group": "lifecycle",
-				"args":  map[string]any{"id": f.ID},
-			},
-		})
-	}
-	return map[string]any{
-		"items": items,
-		"save": map[string]any{
-			"tool":  "save_filter",
-			"group": "lifecycle",
-			"args":  filterArgsMap(active, false),
-		},
-	}
-}
-
-func oneOfOption(val, title string) map[string]any {
-	if strings.TrimSpace(title) == "" {
-		title = val
-	}
-	return map[string]any{"const": val, "title": title}
-}
-
-func arrayOfOneOfProp(title, desc string, opts []map[string]any) map[string]any {
-	items := map[string]any{"type": "string"}
-	if len(opts) > 0 {
-		items["oneOf"] = opts
-	}
-	return map[string]any{
-		"type":        "array",
-		"title":       title,
-		"description": desc,
-		"items":       items,
-	}
-}
-
-func saveFilterSchemaWithOptions(colOpts, assigneeOpts, stickerOpts []map[string]any) map[string]any {
-	return map[string]any{
-		"type":     "object",
-		"required": []string{"name"},
-		"properties": map[string]any{
-			"id": map[string]any{
-				"type":        "string",
-				"title":       "Filter ID",
-				"description": "Existing filter ID to update; omit to create a new filter",
-				"readOnly":    true,
-			},
-			"name": map[string]any{
-				"type":        "string",
-				"title":       "Name",
-				"description": "Filter name shown in the board pill bar (up to 40 characters)",
-				"minLength":   1,
-				"maxLength":   maxFilterNameRunes,
-			},
-			"columns":       arrayOfOneOfProp("Columns", "Board columns to show; leave empty for all columns", colOpts),
-			"assignees":     arrayOfOneOfProp("Assignees", "Task assignees; leave empty for any assignee", assigneeOpts),
-			"stickers":      arrayOfOneOfProp("Stickers", "Sticker states (OR within one sticker, AND across different stickers)", stickerOpts),
-			"hideCompleted": map[string]any{"type": "boolean", "title": "Hide completed", "description": "Hide tasks marked completed"},
-			"deadline": map[string]any{
-				"type":        "string",
-				"title":       "Deadline",
-				"description": "Filter tasks by deadline",
-				"oneOf": []map[string]any{
-					{"const": deadlineAny, "title": "Any"},
-					{"const": deadlineOverdue, "title": "Overdue"},
-					{"const": deadlineWeek, "title": "Next 7 days"},
-					{"const": deadlineNone, "title": "No deadline"},
-				},
-			},
-			"text": map[string]any{
-				"type":        "string",
-				"title":       "Text",
-				"description": "Case-insensitive substring in task title or key",
-			},
-		},
-	}
-}
-
-func saveFilterBaseSchema() map[string]any {
-	return saveFilterSchemaWithOptions(
-		nil,
-		[]map[string]any{oneOfOption("me", "Me")},
-		nil,
-	)
-}
-
-func (p *yougilePlugin) saveFilterSchema(_ context.Context) map[string]any {
-	boardID := sdk.StringSetting(p.ctx.Settings, "board")
-	cols := p.cachedColumnsOnly(boardID)
-	users := p.cachedUsersOnly()
-	viewer := p.cachedViewerOnly()
-	stickers := p.cachedStickersOnly(boardID)
-	store := p.loadFilterStore()
-
-	colOpts := make([]map[string]any, 0, len(cols))
-	colSeen := make(map[string]bool, len(cols))
-	colTitleCounts := make(map[string]int, len(cols))
-	for _, col := range cols {
-		colTitleCounts[columnTitle(col)]++
-	}
-	for _, col := range cols {
-		title := columnTitle(col)
-		if colTitleCounts[title] > 1 {
-			title = fmt.Sprintf("%s [%s]", title, col.ID)
+		if u, ok := users[value]; ok {
+			return userDisplayName(u)
 		}
-		colOpts = append(colOpts, oneOfOption(col.ID, title))
-		colSeen[col.ID] = true
+		return ""
 	}
-	for _, f := range store.Filters {
-		for _, id := range f.Columns {
-			if id != "" && !colSeen[id] {
-				colOpts = append(colOpts, oneOfOption(id, id))
-				colSeen[id] = true
-			}
-		}
-	}
+}
 
-	assigneeOpts := []map[string]any{oneOfOption("me", "Me")}
-	assigneeSeen := map[string]bool{"me": true}
-	viewerID := ""
-	if viewer != nil {
-		viewerID = strings.TrimSpace(viewer.ID)
-	}
-	type userEntry struct {
-		id    string
-		title string
-	}
-	userEntries := make([]userEntry, 0, len(users))
+func peopleOptions(users map[string]ygUser) []sdk.Option {
+	out := make([]sdk.Option, 0, len(users))
 	for id, u := range users {
-		if id == "" || (viewerID != "" && id == viewerID) {
+		if id == "" {
 			continue
 		}
-		title := strings.TrimSpace(u.RealName)
-		if title == "" {
-			if email := strings.TrimSpace(u.Email); email != "" {
-				if local, _, ok := strings.Cut(email, "@"); ok && local != "" {
-					title = local
-				} else {
-					title = email
-				}
-			} else {
-				title = id
-			}
-		}
-		userEntries = append(userEntries, userEntry{id: id, title: title})
+		out = append(out, sdk.Option{Value: id, Label: userDisplayName(u), Hint: strings.TrimSpace(u.Email)})
 	}
-	slices.SortFunc(userEntries, func(a, b userEntry) int {
-		if c := strings.Compare(strings.ToLower(a.title), strings.ToLower(b.title)); c != 0 {
+	slices.SortFunc(out, func(a, b sdk.Option) int {
+		if c := strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label)); c != 0 {
 			return c
 		}
-		return strings.Compare(a.id, b.id)
+		return strings.Compare(a.Value, b.Value)
 	})
-	for _, ue := range userEntries {
-		assigneeOpts = append(assigneeOpts, oneOfOption(ue.id, ue.title))
-		assigneeSeen[ue.id] = true
-	}
-	for _, f := range store.Filters {
-		for _, id := range f.Assignees {
-			if id == "" || assigneeSeen[id] || (viewerID != "" && id == viewerID) {
-				continue
-			}
-			title := id
-			if u, ok := users[id]; ok {
-				if name := strings.TrimSpace(u.RealName); name != "" {
-					title = name
-				} else if email := strings.TrimSpace(u.Email); email != "" {
-					if local, _, ok := strings.Cut(email, "@"); ok && local != "" {
-						title = local
-					} else {
-						title = email
-					}
-				}
-			}
-			assigneeOpts = append(assigneeOpts, oneOfOption(id, title))
-			assigneeSeen[id] = true
-		}
-	}
-
-	type stickerEntry struct {
-		id     string
-		name   string
-		states []struct {
-			id   string
-			name string
-		}
-	}
-	stickerEntries := make([]stickerEntry, 0, len(stickers))
-	for sid, meta := range stickers {
-		entry := stickerEntry{id: sid, name: strings.TrimSpace(meta.Name)}
-		for stateID, sm := range meta.States {
-			if stateID == "" {
-				continue
-			}
-			entry.states = append(entry.states, struct {
-				id   string
-				name string
-			}{id: stateID, name: strings.TrimSpace(sm.Name)})
-		}
-		slices.SortFunc(entry.states, func(a, b struct {
-			id   string
-			name string
-		}) int {
-			if c := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)); c != 0 {
-				return c
-			}
-			return strings.Compare(a.id, b.id)
-		})
-		stickerEntries = append(stickerEntries, entry)
-	}
-	slices.SortFunc(stickerEntries, func(a, b stickerEntry) int {
-		if c := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)); c != 0 {
-			return c
-		}
-		return strings.Compare(a.id, b.id)
-	})
-	var stickerOpts []map[string]any
-	stickerSeen := make(map[string]bool)
-	for _, se := range stickerEntries {
-		for _, st := range se.states {
-			if stickerSeen[st.id] {
-				continue
-			}
-			title := st.name
-			if title == "" {
-				title = st.id
-			}
-			if se.name != "" {
-				title = se.name + ": " + title
-			}
-			stickerOpts = append(stickerOpts, oneOfOption(st.id, title))
-			stickerSeen[st.id] = true
-		}
-	}
-	for _, f := range store.Filters {
-		for _, id := range f.Stickers {
-			if id != "" && !stickerSeen[id] {
-				stickerOpts = append(stickerOpts, oneOfOption(id, id))
-				stickerSeen[id] = true
-			}
-		}
-	}
-
-	return saveFilterSchemaWithOptions(colOpts, assigneeOpts, stickerOpts)
+	return out
 }
 
-func (p *yougilePlugin) actionSaveFilter(_ context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
-	var args struct {
-		ID            string    `json:"id"`
-		Name          string    `json:"name"`
-		Columns       []string  `json:"columns"`
-		Assignees     *[]string `json:"assignees"`
-		Stickers      []string  `json:"stickers"`
-		HideCompleted bool      `json:"hideCompleted"`
-		Deadline      string    `json:"deadline"`
-		Text          string    `json:"text"`
-	}
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, fmt.Errorf("invalid arguments: %w", err)
-	}
-	name := strings.TrimSpace(args.Name)
-	if name == "" {
-		return nil, fmt.Errorf("name is required")
-	}
-	if utf8.RuneCountInString(name) > maxFilterNameRunes {
-		return nil, fmt.Errorf("name must be at most %d characters", maxFilterNameRunes)
-	}
-	deadline := strings.TrimSpace(args.Deadline)
-	if deadline == "" {
-		deadline = deadlineAny
-	}
-	if !isValidDeadline(deadline) {
-		return nil, fmt.Errorf("invalid deadline %q (expected any, overdue, week, or none)", deadline)
-	}
-	assignees := []string{"me"}
-	if args.Assignees != nil {
-		assignees = normalizeStringList(*args.Assignees)
-	}
-
-	idRaw := strings.TrimSpace(args.ID)
-	if idRaw == filterIDAll {
-		return nil, fmt.Errorf("built-in filter %q cannot be modified", filterIDAll)
-	}
-
-	p.filterMu.Lock()
-	defer p.filterMu.Unlock()
-	store := p.loadFilterStoreLocked()
-
-	var saved boardFilter
-	created := false
-	if idRaw != "" {
-		id, err := validateID("id", idRaw)
-		if err != nil {
-			return nil, err
-		}
-		idx := slices.IndexFunc(store.Filters, func(f boardFilter) bool { return f.ID == id })
-		if idx < 0 {
-			return nil, fmt.Errorf("filter %q not found", id)
-		}
-		saved = boardFilter{
-			ID:            id,
-			Name:          name,
-			Columns:       normalizeStringList(args.Columns),
-			Assignees:     assignees,
-			Stickers:      normalizeStringList(args.Stickers),
-			HideCompleted: args.HideCompleted,
-			Deadline:      deadline,
-			Text:          args.Text,
-		}
-		store.Filters[idx] = saved
-	} else {
-		if len(store.Filters) >= maxSavedFilters {
-			return nil, fmt.Errorf("maximum of %d saved filters reached", maxSavedFilters)
-		}
-		id, err := generateFilterID(store.Filters)
-		if err != nil {
-			return nil, err
-		}
-		saved = boardFilter{
-			ID:            id,
-			Name:          name,
-			Columns:       normalizeStringList(args.Columns),
-			Assignees:     assignees,
-			Stickers:      normalizeStringList(args.Stickers),
-			HideCompleted: args.HideCompleted,
-			Deadline:      deadline,
-			Text:          args.Text,
-		}
-		store.Filters = append(store.Filters, saved)
-		created = true
-	}
-	store.Active = saved.ID
-	if err := p.saveFilterStoreLocked(store); err != nil {
-		return nil, fmt.Errorf("save filters: %w", err)
-	}
-
-	msg := fmt.Sprintf("updated filter %q", saved.Name)
-	if created {
-		msg = fmt.Sprintf("saved filter %q", saved.Name)
-	}
-	return sdk.StructuredResult(msg, map[string]any{
-		"ok":       true,
-		"message":  msg,
-		"filterId": saved.ID,
-	}), nil
-}
-
-func (p *yougilePlugin) actionDeleteFilter(_ context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
-	var args struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(rawArgs, &args); err != nil {
-		return nil, fmt.Errorf("invalid arguments: %w", err)
-	}
-	idRaw := strings.TrimSpace(args.ID)
-	if idRaw == "" {
-		return nil, fmt.Errorf("id is required")
-	}
-	if idRaw == filterIDAll {
-		return nil, fmt.Errorf("built-in filter %q cannot be deleted", filterIDAll)
-	}
-	id, err := validateID("id", idRaw)
+// filterValues suggests values for a board filter field: people of the
+// company, columns of the board, states of a sticker. Each list comes from the
+// plugin's own 10-minute caches of users, columns, and stickers, so typing
+// costs no request once they are warm.
+func (p *yougilePlugin) filterValues(ctx context.Context, raw json.RawMessage) (*sdk.CallResult, error) {
+	args, err := sdk.ParseFilterValuesArgs(raw)
 	if err != nil {
 		return nil, err
 	}
-
-	p.filterMu.Lock()
-	defer p.filterMu.Unlock()
-	store := p.loadFilterStoreLocked()
-
-	idx := slices.IndexFunc(store.Filters, func(f boardFilter) bool { return f.ID == id })
-	if idx < 0 {
-		return nil, fmt.Errorf("filter %q not found", id)
+	if args.View != boardViewID {
+		return nil, fmt.Errorf("%w: view %q has no filter", sdk.ErrBadFilter, args.View)
 	}
-	deletedName := store.Filters[idx].Name
-	store.Filters = slices.Delete(store.Filters, idx, idx+1)
-	if store.Active == id {
-		store.Active = filterIDAll
+	boardID, err := p.requireBoardID()
+	if err != nil {
+		return nil, err
 	}
-	if err := p.saveFilterStoreLocked(store); err != nil {
-		return nil, fmt.Errorf("save filters: %w", err)
+	cols, _, err := p.loadColumns(ctx, boardID, false)
+	if err != nil {
+		return nil, err
 	}
+	field, err := sdk.FindFilterField(boardFilterFields(cols, p.ensureBoardStickers(ctx, boardID)), args.Field)
+	if err != nil {
+		return nil, err
+	}
+	options := field.Options
+	if field.ID == fieldAssignee {
+		viewer, err := p.loadViewer(ctx)
+		if err != nil {
+			return nil, err
+		}
+		options = peopleOptions(p.ensureCompanyUsers(ctx, viewer))
+	}
+	return sdk.FilterValuesResult(field, options, args.Query), nil
+}
 
-	msg := fmt.Sprintf("deleted filter %q", deletedName)
-	return sdk.StructuredResult(msg, map[string]any{
-		"ok":       true,
-		"message":  msg,
-		"filterId": id,
-	}), nil
+// filtersV1 is the layout of filters.json before filters were shared between
+// plugins: one list of board filters with fixed criteria.
+type filtersV1 struct {
+	Active  string `json:"active"`
+	Filters []struct {
+		ID            string   `json:"id"`
+		Name          string   `json:"name"`
+		Columns       []string `json:"columns"`
+		Assignees     []string `json:"assignees"`
+		Stickers      []string `json:"stickers"`
+		HideCompleted bool     `json:"hideCompleted"`
+		Deadline      string   `json:"deadline"`
+		Text          string   `json:"text"`
+	} `json:"filters"`
+}
+
+// migrateFiltersV1 turns each version 1 filter into a saved board filter of
+// tokens: columns, assignees ("me" becomes @me), sticker states, hidden
+// completed tasks as Completed = no, the deadline as Due, the text as is. The
+// built-in "all" showed the viewer's tasks, which is what Mine shows. A sticker
+// state is placed under its sticker by the cached catalog; one the catalog does
+// not know has no field to go to and is left out.
+func (p *yougilePlugin) migrateFiltersV1(raw []byte) (*sdk.FilterFile, error) {
+	var v1 filtersV1
+	if err := json.Unmarshal(raw, &v1); err != nil {
+		return nil, err
+	}
+	stickerOf := make(map[string]string)
+	for stickerID, meta := range p.cachedStickersOnly(sdk.StringSetting(p.ctx.Settings, "board")) {
+		for stateID := range meta.States {
+			stickerOf[stateID] = stickerID
+		}
+	}
+	is := func(field, value string) sdk.FilterToken {
+		return sdk.FilterToken{Field: field, Op: sdk.FilterOpIs, Value: value}
+	}
+	st := &sdk.FilterViewState{Saved: []sdk.SavedFilter{}, Recent: []sdk.FilterSet{}}
+	for _, f := range v1.Filters {
+		tokens := []sdk.FilterToken{}
+		for _, a := range normalizeStringList(f.Assignees) {
+			if a == "me" {
+				a = sdk.FilterMe
+			}
+			tokens = append(tokens, is(fieldAssignee, a))
+		}
+		for _, c := range normalizeStringList(f.Columns) {
+			tokens = append(tokens, is(fieldColumn, c))
+		}
+		for _, s := range normalizeStringList(f.Stickers) {
+			if stickerID, ok := stickerOf[s]; ok {
+				tokens = append(tokens, is(stickerFieldID(stickerID), s))
+			}
+		}
+		switch strings.TrimSpace(f.Deadline) {
+		case dueOverdue, dueWeek:
+			tokens = append(tokens, is(fieldDue, strings.TrimSpace(f.Deadline)))
+		case "none":
+			tokens = append(tokens, is(fieldDue, sdk.FilterNone))
+		}
+		if f.HideCompleted {
+			tokens = append(tokens, is(fieldCompleted, "no"))
+		}
+		st.Saved = append(st.Saved, sdk.SavedFilter{ID: f.ID, Name: f.Name, Tokens: tokens, Text: strings.TrimSpace(f.Text)})
+	}
+	if active := strings.TrimSpace(v1.Active); active != "" && active != "all" {
+		st.Active = &sdk.ActiveFilter{Saved: active}
+	}
+	return &sdk.FilterFile{Views: map[string]*sdk.FilterViewState{boardViewID: st}}, nil
 }

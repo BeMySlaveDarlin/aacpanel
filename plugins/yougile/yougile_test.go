@@ -685,7 +685,7 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if m.ID != "yougile" || m.APIVersion != 1 || m.Version != "0.2.2" {
+	if m.ID != "yougile" || m.APIVersion != 1 || m.Version != "0.3.0" {
 		t.Fatalf("unexpected manifest identity: %+v", m)
 	}
 
@@ -721,8 +721,8 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Initialize (configured): %v", err)
 	}
-	if initRes.ServerInfo.Version != "0.2.2" {
-		t.Fatalf("server version = %q, want 0.2.2", initRes.ServerInfo.Version)
+	if initRes.ServerInfo.Version != "0.3.0" {
+		t.Fatalf("server version = %q, want 0.3.0", initRes.ServerInfo.Version)
 	}
 	toolsCold, err := cCfg.ListTools(ctx)
 	if err != nil {
@@ -770,52 +770,23 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 			}
 			foundEnum = true
 		case "save_filter":
+			// The schema is the shared one: tokens are checked against the
+			// board's filter fields, so the form carries no options of its own.
 			props := tool.InputSchema["properties"].(map[string]any)
-			idProp := props["id"].(map[string]any)
-			if idProp["readOnly"] != true {
-				t.Fatalf("save_filter.id must have readOnly: true, got %+v", idProp)
-			}
 			reqList, _ := tool.InputSchema["required"].([]any)
-			if len(reqList) != 1 || reqList[0] != "name" {
-				t.Fatalf("save_filter required = %v, want [name]", reqList)
+			if len(reqList) != 2 || reqList[0] != "view" || reqList[1] != "name" {
+				t.Fatalf("save_filter required = %v, want [view name]", reqList)
 			}
-			colsProp := props["columns"].(map[string]any)
-			colItems := colsProp["items"].(map[string]any)
-			if colOneOf, ok := colItems["oneOf"].([]any); !ok || len(colOneOf) != 4 {
-				t.Fatalf("expected 4 column oneOf options on save_filter, got %+v", colItems)
-			}
-			assigneesProp := props["assignees"].(map[string]any)
-			assigneeOneOf := assigneesProp["items"].(map[string]any)["oneOf"].([]any)
-			if len(assigneeOneOf) != 2 {
-				t.Fatalf("expected Me + Bob Reviewer assignee options, got %+v", assigneeOneOf)
-			}
-			firstAssignee := assigneeOneOf[0].(map[string]any)
-			if firstAssignee["const"] != "me" || firstAssignee["title"] != "Me" {
-				t.Fatalf("expected first assignee option to be me/Me, got %+v", firstAssignee)
-			}
-			foundOther := false
-			for _, raw := range assigneeOneOf {
-				opt := raw.(map[string]any)
-				if opt["const"] == testViewerID || opt["title"] == "Alice Example" {
-					t.Fatalf("current viewer must not appear in save_filter assignees options: %+v", assigneeOneOf)
+			for _, key := range []string{"view", "id", "name", "tokens", "text"} {
+				if _, ok := props[key]; !ok {
+					t.Fatalf("save_filter lacks %q: %+v", key, props)
 				}
-				if opt["const"] == testOtherID && opt["title"] == "Bob Reviewer" {
-					foundOther = true
-				}
-			}
-			if !foundOther {
-				t.Fatalf("expected Bob Reviewer in assignee options, got %+v", assigneeOneOf)
-			}
-			stickersProp := props["stickers"].(map[string]any)
-			stickerOneOf := stickersProp["items"].(map[string]any)["oneOf"].([]any)
-			if len(stickerOneOf) != 3 {
-				t.Fatalf("expected 3 sticker state options, got %+v", stickerOneOf)
-			}
-			deadlineProp := props["deadline"].(map[string]any)
-			if dlOneOf, ok := deadlineProp["oneOf"].([]any); !ok || len(dlOneOf) != 4 {
-				t.Fatalf("expected 4 deadline oneOf options, got %+v", deadlineProp)
 			}
 			foundSave = true
+		case "filter_values":
+			if tool.Annotations == nil || tool.Annotations.ReadOnlyHint == nil || !*tool.Annotations.ReadOnlyHint {
+				t.Fatalf("filter_values must be read-only, got %+v", tool.Annotations)
+			}
 		case "delete_filter":
 			if tool.Annotations == nil || tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
 				t.Fatalf("delete_filter must declare destructiveHint: true, got %+v", tool.Annotations)

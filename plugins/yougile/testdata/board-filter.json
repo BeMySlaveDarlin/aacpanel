@@ -1,0 +1,427 @@
+{
+  "columns": [
+    {
+      "cards": [],
+      "id": "col-backlog",
+      "title": "Backlog",
+      "tone": "idle"
+    },
+    {
+      "cards": [
+        {
+          "assignee": "Alice Example",
+          "badges": [
+            {
+              "label": "Due 2026-12-24",
+              "tone": "idle"
+            },
+            {
+              "label": "High",
+              "tone": "bad"
+            }
+          ],
+          "id": "task-2",
+          "key": "APP-102",
+          "openArgs": {
+            "taskId": "task-2"
+          },
+          "relations": {
+            "externalKey": "APP-102",
+            "sessionPrompt": "Work on YouGile task APP-102: Document API contract"
+          },
+          "title": "Document API contract"
+        },
+        {
+          "assignee": "Bob Reviewer",
+          "badges": [
+            {
+              "label": "High",
+              "tone": "bad"
+            }
+          ],
+          "id": "task-4",
+          "key": "APP-106",
+          "openArgs": {
+            "taskId": "task-4"
+          },
+          "relations": {
+            "externalKey": "APP-106",
+            "sessionPrompt": "Work on YouGile task APP-106: Fix login redirect"
+          },
+          "title": "Fix login redirect"
+        }
+      ],
+      "id": "col-todo",
+      "title": "To do",
+      "tone": "idle"
+    },
+    {
+      "cards": [
+        {
+          "assignee": "Alice Example +1",
+          "badges": [
+            {
+              "label": "Overdue 2026-12-18",
+              "tone": "bad"
+            },
+            {
+              "label": "High",
+              "tone": "bad"
+            },
+            {
+              "label": "Sprint 12",
+              "tone": "idle"
+            }
+          ],
+          "id": "task-1",
+          "key": "APP-101",
+          "openArgs": {
+            "taskId": "task-1"
+          },
+          "relations": {
+            "externalKey": "APP-101",
+            "sessionPrompt": "Work on YouGile task APP-101: Build kanban board view"
+          },
+          "title": "Build kanban board view"
+        }
+      ],
+      "id": "col-progress",
+      "title": "In progress",
+      "tone": "warn"
+    },
+    {
+      "cards": [],
+      "id": "col-done",
+      "title": "Done",
+      "tone": "ok"
+    }
+  ],
+  "filter": {
+    "fields": [
+      {
+        "id": "assignee",
+        "title": "Assignee",
+        "icon": "person",
+        "ops": [
+          "=",
+          "!="
+        ],
+        "repeat": "or",
+        "values": "suggest",
+        "special": [
+          "@me",
+          "@none",
+          "@any"
+        ]
+      },
+      {
+        "id": "column",
+        "title": "Column",
+        "icon": "list",
+        "ops": [
+          "=",
+          "!="
+        ],
+        "repeat": "or",
+        "values": "enum",
+        "options": [
+          {
+            "group": "",
+            "hint": "",
+            "label": "Backlog",
+            "suggested": false,
+            "unavailable": false,
+            "value": "col-backlog"
+          },
+          {
+            "group": "",
+            "hint": "",
+            "label": "To do",
+            "suggested": false,
+            "unavailable": false,
+            "value": "col-todo"
+          },
+          {
+            "group": "",
+            "hint": "",
+            "label": "In progress",
+            "suggested": false,
+            "unavailable": false,
+            "value": "col-progress"
+          },
+          {
+            "group": "",
+            "hint": "",
+            "label": "Done",
+            "suggested": false,
+            "unavailable": false,
+            "value": "col-done"
+          }
+        ],
+        "special": []
+      },
+      {
+        "id": "sticker:sticker-prio",
+        "title": "Priority",
+        "icon": "tag",
+        "ops": [
+          "=",
+          "!="
+        ],
+        "repeat": "or",
+        "values": "enum",
+        "options": [
+          {
+            "group": "",
+            "hint": "",
+            "label": "High",
+            "suggested": false,
+            "unavailable": false,
+            "value": "state-high"
+          },
+          {
+            "group": "",
+            "hint": "",
+            "label": "Medium",
+            "suggested": false,
+            "unavailable": false,
+            "value": "state-med"
+          }
+        ],
+        "special": [
+          "@none",
+          "@any"
+        ]
+      },
+      {
+        "id": "sticker:sticker-sprint",
+        "title": "Sprint",
+        "icon": "tag",
+        "ops": [
+          "=",
+          "!="
+        ],
+        "repeat": "or",
+        "values": "enum",
+        "options": [
+          {
+            "group": "",
+            "hint": "",
+            "label": "Sprint 12",
+            "suggested": false,
+            "unavailable": false,
+            "value": "sprint-12"
+          }
+        ],
+        "special": [
+          "@none",
+          "@any"
+        ]
+      },
+      {
+        "id": "due",
+        "title": "Due",
+        "icon": "clock",
+        "ops": [
+          "="
+        ],
+        "repeat": "no",
+        "values": "enum",
+        "options": [
+          {
+            "group": "",
+            "hint": "",
+            "label": "Overdue",
+            "suggested": false,
+            "unavailable": false,
+            "value": "overdue"
+          },
+          {
+            "group": "",
+            "hint": "",
+            "label": "Next 7 days",
+            "suggested": false,
+            "unavailable": false,
+            "value": "week"
+          }
+        ],
+        "special": [
+          "@none",
+          "@any"
+        ]
+      },
+      {
+        "id": "completed",
+        "title": "Completed",
+        "icon": "check",
+        "ops": [
+          "="
+        ],
+        "repeat": "no",
+        "values": "enum",
+        "options": [
+          {
+            "group": "",
+            "hint": "",
+            "label": "Yes",
+            "suggested": false,
+            "unavailable": false,
+            "value": "yes"
+          },
+          {
+            "group": "",
+            "hint": "",
+            "label": "No",
+            "suggested": false,
+            "unavailable": false,
+            "value": "no"
+          }
+        ],
+        "special": []
+      }
+    ],
+    "tokens": [
+      {
+        "field": "assignee",
+        "op": "=",
+        "value": "@me",
+        "label": "me"
+      },
+      {
+        "field": "assignee",
+        "op": "=",
+        "value": "user-bob",
+        "label": "Bob Reviewer"
+      },
+      {
+        "field": "sticker:sticker-prio",
+        "op": "=",
+        "value": "state-high",
+        "label": "High"
+      },
+      {
+        "field": "completed",
+        "op": "=",
+        "value": "no",
+        "label": "No"
+      }
+    ],
+    "text": "",
+    "saved": [
+      {
+        "id": "mine",
+        "title": "Mine",
+        "builtin": true,
+        "tokens": [
+          {
+            "field": "assignee",
+            "op": "=",
+            "value": "@me",
+            "label": "me"
+          }
+        ],
+        "text": ""
+      },
+      {
+        "id": "f_2e47495d",
+        "title": "In work",
+        "tokens": [
+          {
+            "field": "assignee",
+            "op": "=",
+            "value": "@me",
+            "label": "me"
+          },
+          {
+            "field": "column",
+            "op": "=",
+            "value": "col-progress",
+            "label": "In progress"
+          },
+          {
+            "field": "column",
+            "op": "=",
+            "value": "col-todo",
+            "label": "To do"
+          },
+          {
+            "field": "completed",
+            "op": "=",
+            "value": "no",
+            "label": "No"
+          }
+        ],
+        "text": ""
+      },
+      {
+        "id": "f_7c1d9e20",
+        "title": "Team high priority",
+        "active": true,
+        "tokens": [
+          {
+            "field": "assignee",
+            "op": "=",
+            "value": "@me",
+            "label": "me"
+          },
+          {
+            "field": "assignee",
+            "op": "=",
+            "value": "user-bob",
+            "label": "Bob Reviewer"
+          },
+          {
+            "field": "sticker:sticker-prio",
+            "op": "=",
+            "value": "state-high",
+            "label": "High"
+          },
+          {
+            "field": "completed",
+            "op": "=",
+            "value": "no",
+            "label": "No"
+          }
+        ],
+        "text": ""
+      }
+    ],
+    "recent": [
+      {
+        "tokens": [
+          {
+            "field": "assignee",
+            "op": "=",
+            "value": "user-carol",
+            "label": "Carol Dev"
+          },
+          {
+            "field": "due",
+            "op": "=",
+            "value": "overdue",
+            "label": "Overdue"
+          }
+        ],
+        "text": ""
+      },
+      {
+        "tokens": [
+          {
+            "field": "column",
+            "op": "!=",
+            "value": "col-done",
+            "label": "Done"
+          }
+        ],
+        "text": "kanban"
+      }
+    ]
+  },
+  "move": {
+    "cardArg": "taskId",
+    "columnArg": "columnId",
+    "tool": "move_task"
+  },
+  "title": "YouGile Board",
+  "updatedAt": "2026-12-20T12:00:00Z"
+}

@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	pluginVersion     = "0.2.2"
+	pluginVersion     = "0.3.0"
 	userAgent         = "aacpanel-plugin-yougile/" + pluginVersion
 	defaultAPIBase    = "https://ru.yougile.com/api-v2"
 	envAPIBase        = "AACP_YOUGILE_API_URL"
@@ -552,10 +552,6 @@ func loadPersistedState() persistedState {
 	var st persistedState
 	sdk.LoadStateJSON(stateFileName, &st)
 	return st
-}
-
-func writeFileAtomic(path, tmpPattern string, raw []byte) error {
-	return sdk.WriteFileAtomic(path, tmpPattern, raw)
 }
 
 func savePersistedState(st persistedState) {

@@ -30,9 +30,8 @@ type yougilePlugin struct {
 	metaCache   *sdk.Cache
 	taskCache   *sdk.Cache
 
+	filters          *sdk.FilterStore
 	mu               sync.Mutex
-	filterMu         sync.Mutex
-	memFilters       *filterStore
 	stateLoaded      bool
 	state            persistedState
 	lastSourceTasks  map[string]*taskSnapshot
@@ -47,7 +46,7 @@ func newYouGilePlugin(contourCtx *sdk.ContourContext, client *ygClient, taskTTL 
 	if taskTTL <= 0 {
 		taskTTL = taskListCacheTTL
 	}
-	return &yougilePlugin{
+	p := &yougilePlugin{
 		ctx:             contourCtx,
 		yg:              client,
 		viewerCache:     sdk.NewCache(viewerCacheTTL),
@@ -56,6 +55,8 @@ func newYouGilePlugin(contourCtx *sdk.ContourContext, client *ygClient, taskTTL 
 		lastSourceTasks: make(map[string]*taskSnapshot),
 		lastTaskCards:   make(map[string]*cachedTaskCard),
 	}
+	p.filters = sdk.NewFilterStore(p.migrateFiltersV1)
+	return p
 }
 
 func (p *yougilePlugin) now() time.Time {
@@ -325,7 +326,11 @@ func (p *yougilePlugin) loadMyTasks(ctx context.Context, userID string, forceFre
 	return p.loadAssignedTasks(ctx, userID, forceFresh)
 }
 
-func (p *yougilePlugin) loadTasksForFilter(ctx context.Context, resolvedAssignees []string, visibleCols []ygColumn) ([]ygTask, time.Time, bool, error) {
+// loadTasksForFilter reads the task lists that answer set (with @me resolved):
+// one paginated list per assignee asked for, or one per visible column when
+// the filter does not narrow the assignees. Lists stay cached per source, so
+// switching between filters that read the same source costs no request.
+func (p *yougilePlugin) loadTasksForFilter(ctx context.Context, set sdk.FilterSet, visibleCols []ygColumn) ([]ygTask, time.Time, bool, error) {
 	mergeUnique := func(dst []ygTask, seen map[string]bool, batch []ygTask) []ygTask {
 		for _, t := range batch {
 			if t.ID != "" {
@@ -353,8 +358,8 @@ func (p *yougilePlugin) loadTasksForFilter(ctx context.Context, resolvedAssignee
 	var fetchedAt time.Time
 	stale := false
 
-	if len(resolvedAssignees) > 0 {
-		for _, uid := range resolvedAssignees {
+	if people := assigneeSource(set); len(people) > 0 {
+		for _, uid := range people {
 			batch, at, st, err := p.loadAssignedTasks(ctx, uid, false)
 			if err != nil {
 				return nil, time.Time{}, false, err
@@ -920,7 +925,7 @@ func taskAssigneeSummary(t ygTask, viewer *ygUser, users map[string]ygUser) stri
 
 func (p *yougilePlugin) viewBoard(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
 	var args struct {
-		Filter string `json:"filter"`
+		Filter *sdk.FilterArg `json:"filter"`
 	}
 	if len(rawArgs) > 0 {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
@@ -939,20 +944,29 @@ func (p *yougilePlugin) viewBoard(ctx context.Context, rawArgs json.RawMessage) 
 	if err != nil {
 		return nil, err
 	}
-	active, store := p.resolveActiveFilter(args.Filter)
-	visibleCols := resolveVisibleColumns(cols, active.Columns)
-	resolvedAssignees := resolveAssignees(active.Assignees, viewer.ID)
+	// Sticker fields are part of the filter, so the catalog is read before it.
+	var stickers map[string]stickerMeta
+	if colStale {
+		stickers = p.cachedStickersOnly(boardID)
+	} else {
+		stickers = p.ensureBoardStickers(ctx, boardID)
+	}
+	view := boardFilterView(cols, stickers)
+	applied, err := p.filters.Resolve(view, args.Filter)
+	if err != nil {
+		return nil, err
+	}
+	set := applied.Set.ResolveMe(viewer.ID)
+	visibleCols := visibleColumns(cols, set)
 
-	tasks, fetchedAt, taskStale, err := p.loadTasksForFilter(ctx, resolvedAssignees, visibleCols)
+	tasks, fetchedAt, taskStale, err := p.loadTasksForFilter(ctx, set, visibleCols)
 	if err != nil {
 		return nil, err
 	}
 	stale := colStale || taskStale
 
-	var stickers map[string]stickerMeta
 	var users map[string]ygUser
 	if stale {
-		stickers = p.cachedStickersOnly(boardID)
 		users = p.cachedUsersOnly()
 		if users == nil {
 			users = make(map[string]ygUser)
@@ -961,13 +975,11 @@ func (p *yougilePlugin) viewBoard(ctx context.Context, rawArgs json.RawMessage) 
 			users[viewer.ID] = *viewer
 		}
 	} else {
-		stickers = p.ensureBoardStickers(ctx, boardID)
 		users = p.ensureCompanyUsers(ctx, viewer)
 	}
 
 	now := p.now()
 	team := sdk.StringSetting(p.ctx.Settings, "team")
-	stickerGroups := compileStickerGroups(active.Stickers, stickers, tasks)
 
 	colIdx := make(map[string]int, len(visibleCols))
 	boardCols := make([]map[string]any, len(visibleCols))
@@ -979,7 +991,7 @@ func (p *yougilePlugin) viewBoard(ctx context.Context, rawArgs json.RawMessage) 
 
 	taskCount := 0
 	for _, t := range tasks {
-		if !matchesBoardFilter(t, active, resolvedAssignees, stickerGroups, now) {
+		if !taskMatches(t, set, view.Fields, now) {
 			continue
 		}
 		idx, ok := colIdx[t.ColumnID]
@@ -1038,7 +1050,7 @@ func (p *yougilePlugin) viewBoard(ctx context.Context, rawArgs json.RawMessage) 
 			"cardArg":   "taskId",
 			"columnArg": "columnId",
 		},
-		"filters": buildBoardFiltersPayload(active, store),
+		"filter":  applied.Block(assigneeLabel(users)),
 		"columns": boardCols,
 	}
 	if !fetchedAt.IsZero() {
