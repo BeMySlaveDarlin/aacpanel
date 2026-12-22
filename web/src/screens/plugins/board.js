@@ -2,15 +2,12 @@
 // long-press drag-and-drop, and move-transition Sheet only when required fields are missing).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
-import { loadPluginTools } from "../../data/plugins.js";
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { Sheet } from "../../ui/sheet.js";
 import { useWide } from "../../ui/wide.js";
 import {
-    ActionConfirmBox,
     SchemaInput,
-    allEditableFields,
     coerceFieldValue,
     editableFields,
     effectiveSchemaForArgs,
@@ -23,6 +20,7 @@ import {
     missingRequiredFields,
     needsEditableFields,
 } from "./actionform.js";
+import { FilterBar, filterBlock } from "./filterbar.js";
 import { PluginTime } from "./time.js";
 
 const LONG_PRESS_MS = 280;
@@ -269,167 +267,6 @@ function BoardCard({
     `;
 }
 
-export function BoardFilterForm({
-    mode = "new",
-    instance,
-    saveRef,
-    deleteRef = null,
-    manifestActions = [],
-    actionSchemas = {},
-    runAction,
-    onClose,
-    onSaved,
-}) {
-    const tool = (saveRef && saveRef.tool) || "";
-    const initialArgs = (saveRef && saveRef.args && typeof saveRef.args === "object") ? saveRef.args : {};
-    const providedSchema = (tool && actionSchemas && actionSchemas[tool]) || null;
-    const [loadedSchemas, setLoadedSchemas] = useState({});
-    const [schemaLoading, setSchemaLoading] = useState(false);
-    const [schemaError, setSchemaError] = useState("");
-    const [values, setValues] = useState({});
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState("");
-    const [confirmDelete, setConfirmDelete] = useState(false);
-
-    useEffect(() => {
-        if (!instance || !tool || providedSchema) return undefined;
-        let alive = true;
-        setSchemaLoading(true);
-        setSchemaError("");
-        loadPluginTools(instance).then((res) => {
-            if (!alive) return;
-            setSchemaLoading(false);
-            if (!res || !res.ok || !Array.isArray(res.tools)) {
-                setSchemaError((res && res.error) || "Could not load filter form schema.");
-                return;
-            }
-            const map = {};
-            for (const item of res.tools) {
-                if (item && item.name && item.inputSchema && typeof item.inputSchema === "object") {
-                    map[item.name] = item.inputSchema;
-                }
-            }
-            setLoadedSchemas(map);
-        });
-        return () => { alive = false; };
-    }, [instance, tool, providedSchema]);
-
-    const schema = providedSchema || loadedSchemas[tool] || null;
-    const fields = allEditableFields(schema);
-    const initKey = `${mode}:${tool}:${JSON.stringify(initialArgs)}:${fields.map((f) => f.key).join(",")}`;
-
-    useEffect(() => {
-        setValues(initialFieldValues(fields, initialArgs));
-        setError("");
-        setConfirmDelete(false);
-    }, [initKey]);
-
-    const handleSubmit = async (e) => {
-        if (e && typeof e.preventDefault === "function") e.preventDefault();
-        if (busy || !tool) return;
-        const merged = { ...initialArgs };
-        for (const f of fields) {
-            const val = values[f.key];
-            if (f.required && isMissingValue(val)) {
-                setError(`Fill required field "${fieldLabel(f.key, f.prop)}".`);
-                return;
-            }
-            if (f.prop && f.prop.type === "array") {
-                merged[f.key] = coerceFieldValue(f.prop, val);
-            } else if (f.prop && f.prop.type === "boolean") {
-                merged[f.key] = Boolean(val);
-            } else if (f.prop && (f.prop.type === "integer" || f.prop.type === "number")) {
-                if (isMissingValue(val)) delete merged[f.key];
-                else merged[f.key] = coerceFieldValue(f.prop, val);
-            } else {
-                merged[f.key] = coerceFieldValue(f.prop, val);
-            }
-        }
-        setBusy(true);
-        setError("");
-        try {
-            const res = await runAction(instance, tool, merged, {});
-            if (!res || !res.ok) {
-                setError((res && res.error) || "Could not save filter.");
-                setBusy(false);
-                return;
-            }
-            setBusy(false);
-            if (onSaved) onSaved(res);
-        } catch (err) {
-            setError(String((err && err.message) || err));
-            setBusy(false);
-        }
-    };
-
-    const deleteSpec = deleteRef && deleteRef.tool
-        ? (findActionSpec(manifestActions, deleteRef.tool) || { tool: deleteRef.tool, title: "Delete filter", danger: true })
-        : null;
-
-    if (schemaLoading && !schema) {
-        return html`<p class="empty">Loading filter form…</p>`;
-    }
-
-    return html`
-        <form
-            class="plg2-page plg2-filter-form"
-            data-board-filter-form=${mode}
-            data-tool=${tool}
-            onSubmit=${handleSubmit}
-        >
-            ${schemaError && !schema && html`<div class="plg2-err-line" role="alert">${schemaError}</div>`}
-            ${fields.map((f) => html`
-                <${SchemaInput}
-                    key=${f.key}
-                    name=${f.key}
-                    prop=${f.prop}
-                    value=${values[f.key]}
-                    required=${f.required}
-                    onChange=${(k, v) => {
-                        setValues((prev) => ({
-                            ...prev,
-                            [k]: typeof v === "function" ? v(prev[k]) : v,
-                        }));
-                        if (error) setError("");
-                    }}
-                />
-            `)}
-            ${error && html`<div class="plg2-err-line" role="alert">${error}</div>`}
-            <div class="plg2-btnrow end">
-                <button type="button" class="plg-btn-sm ghost" onClick=${onClose}>Cancel</button>
-                <button type="submit" class="plg-btn-sm primary" data-filter-save="true" disabled=${busy || !schema}>
-                    ${busy ? "Saving…" : (mode === "edit" ? "Save filter" : "Create filter")}
-                </button>
-            </div>
-            ${mode === "edit" && deleteRef && deleteRef.tool && html`
-                <div class="plg2-filter-danger">
-                    ${confirmDelete ? html`
-                        <${ActionConfirmBox}
-                            instance=${instance}
-                            actionRef=${{ ...deleteRef, title: deleteRef.title || "Delete filter" }}
-                            actionSpec=${deleteSpec}
-                            toolSchema=${actionSchemas[deleteRef.tool] || loadedSchemas[deleteRef.tool] || null}
-                            runAction=${runAction}
-                            onClose=${() => setConfirmDelete(false)}
-                            onDone=${(res) => {
-                                setConfirmDelete(false);
-                                if (onSaved) onSaved(res);
-                            }}
-                        />
-                    ` : html`
-                        <button
-                            type="button"
-                            class="plg-btn-sm danger"
-                            data-filter-delete="true"
-                            onClick=${() => setConfirmDelete(true)}
-                        >${Icon.trash()}<span>Delete filter</span></button>
-                    `}
-                </div>
-            `}
-        </form>
-    `;
-}
-
 export function PluginBoardView({
     data,
     viewDef,
@@ -442,7 +279,6 @@ export function PluginBoardView({
     onSession,
     onRefresh,
     onApplyFilterArgs = null,
-    onOpenFilterForm = null,
 }) {
     const wide = useWide();
     const columns = Array.isArray(data && data.columns) ? data.columns : [];
@@ -457,12 +293,9 @@ export function PluginBoardView({
     const [moveBusy, setMoveBusy] = useState(false);
     const [moveStatus, setMoveStatus] = useState({ error: "", done: "" });
     const [panning, setPanning] = useState(false);
-    const [busyFilterId, setBusyFilterId] = useState("");
-    const [filterError, setFilterError] = useState("");
 
     const columnsRef = useRef(columns);
     columnsRef.current = columns;
-    const filterReqSeqRef = useRef(0);
     const wideRef = useRef(wide);
     wideRef.current = wide;
     const activeIdxRef = useRef(activeColIdx);
@@ -795,7 +628,7 @@ export function PluginBoardView({
             if (vv) vv.removeEventListener("resize", onResize);
             if (ro) ro.disconnect();
         };
-    }, [wide, activeColIdx, columns, data, moveStatus, filterError]);
+    }, [wide, activeColIdx, columns, data, moveStatus]);
 
     useEffect(() => {
         if (wide) {
@@ -1161,37 +994,12 @@ export function PluginBoardView({
         onOpen(openView, args, card.key || card.title, card);
     }, [openView, onOpen]);
 
-    const onSelectFilter = useCallback(async (item) => {
-        if (!onApplyFilterArgs || !item) return;
-        const seq = filterReqSeqRef.current + 1;
-        filterReqSeqRef.current = seq;
-        setBusyFilterId(item.id);
-        setFilterError("");
-        try {
-            const res = await onApplyFilterArgs(item.args || {});
-            if (seq !== filterReqSeqRef.current) return;
-            setBusyFilterId("");
-            if (!res || !res.ok) {
-                setFilterError((res && res.error) || "Could not switch filter.");
-            }
-        } catch (err) {
-            if (seq !== filterReqSeqRef.current) return;
-            setBusyFilterId("");
-            setFilterError(String((err && err.message) || err));
-        }
-    }, [onApplyFilterArgs]);
-
     if (columns.length === 0) {
         return html`<p class="empty">No board columns.</p>`;
     }
 
     const activeCol = columns[activeColIdx] || columns[0];
-    const filters = data && data.filters && typeof data.filters === "object" ? data.filters : null;
-    const filterItems = filters && Array.isArray(filters.items)
-        ? filters.items.filter((it) => it && it.id && it.title)
-        : [];
-    const saveFilterRef = filters && filters.save && filters.save.tool ? filters.save : null;
-    const showFilters = filterItems.length > 0 || Boolean(saveFilterRef);
+    const filter = onApplyFilterArgs ? filterBlock(data) : null;
     const ghostStyle = dragState
         ? (dragState.x > (typeof window !== "undefined" ? window.innerWidth : 9999) - 130
             ? `right:${Math.max(12, window.innerWidth - dragState.x + 14)}px;top:${dragState.y - 18}px`
@@ -1207,6 +1015,21 @@ export function PluginBoardView({
             data-board-dragging=${!wide && dragState ? "true" : undefined}
         >
             ${/* Stable keys keep Preact from recreating scroll containers when status banners appear. */ ""}
+            ${filter && html`
+                <${FilterBar}
+                    key="filter"
+                    filter=${filter}
+                    viewId=${viewDef ? viewDef.id : ""}
+                    viewTitle=${(viewDef && viewDef.title) || ""}
+                    instance=${instance}
+                    suggest=${Boolean(viewDef && viewDef.filterValues)}
+                    manifestActions=${manifestActions}
+                    actionSchemas=${actionSchemas}
+                    runAction=${runAction}
+                    onApply=${onApplyFilterArgs}
+                    onRefresh=${onRefresh}
+                />
+            `}
             ${(data.title || data.updatedAt) && html`
                 <div key="meta" class="plg-prmeta">
                     ${data.title && html`<strong>${data.title}</strong>`}
@@ -1216,64 +1039,6 @@ export function PluginBoardView({
             `}
             ${moveStatus.done && html`<div key="move-done" class="plg2-filter-bar" role="status"><span class="plg-ok">${moveStatus.done}</span></div>`}
             ${moveStatus.error && !moveSheet && html`<div key="move-error" class="plg2-err-line" role="alert">${moveStatus.error}</div>`}
-
-            ${showFilters && html`
-                <div key="filters" class="plg2-board-filters" data-board-filters="true" role="group" aria-label="Saved filters">
-                    ${filterItems.map((item) => {
-                        const isBusy = busyFilterId === item.id;
-                        const hasEdit = Boolean(item.active && item.edit && item.edit.tool);
-                        const pill = html`
-                            <button
-                                key=${hasEdit ? undefined : item.id}
-                                type="button"
-                                class=${`plg2-filter-pill${item.active ? " on" : ""}${isBusy ? " busy" : ""}`}
-                                data-board-filter=${item.id}
-                                data-filter-busy=${isBusy ? "true" : "false"}
-                                aria-pressed=${item.active ? "true" : "false"}
-                                aria-busy=${isBusy ? "true" : "false"}
-                                disabled=${Boolean(busyFilterId)}
-                                onClick=${() => onSelectFilter(item)}
-                            >${item.title}</button>
-                        `;
-                        if (!hasEdit) return pill;
-                        return html`
-                            <span key=${item.id} class="plg2-filter-group on">
-                                ${pill}
-                                <button
-                                    type="button"
-                                    class="plg2-filter-edit"
-                                    data-board-filter-edit=${item.id}
-                                    aria-label=${`Edit filter ${item.title}`}
-                                    disabled=${Boolean(busyFilterId)}
-                                    onClick=${() => onOpenFilterForm && onOpenFilterForm({
-                                        mode: "edit",
-                                        item,
-                                        saveRef: item.edit,
-                                        deleteRef: item.delete || null,
-                                    })}
-                                >${Icon.pencil()}</button>
-                            </span>
-                        `;
-                    })}
-                    ${saveFilterRef && onOpenFilterForm && html`
-                        <button
-                            key="__add"
-                            type="button"
-                            class="plg2-filter-pill plg2-filter-add"
-                            data-board-filter-add="true"
-                            aria-label="New filter"
-                            disabled=${Boolean(busyFilterId)}
-                            onClick=${() => onOpenFilterForm({
-                                mode: "new",
-                                item: null,
-                                saveRef: saveFilterRef,
-                                deleteRef: null,
-                            })}
-                        >${Icon.plus()}</button>
-                    `}
-                </div>
-            `}
-            ${filterError && html`<div key="filter-error" class="plg2-err-line" data-board-filter-error="true" role="alert">${filterError}</div>`}
 
             ${!wide && html`
                 <div key="stories" class="plg2-board-stories" role="tablist" aria-label="Board columns" ref=${storiesRef}>

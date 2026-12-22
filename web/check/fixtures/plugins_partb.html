@@ -20,6 +20,8 @@ import {
     mockViewResponse,
 } from "/src/data/plugins_mock.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
+import boardFilter from "../../../plugins/yougile/testdata/board-filter.json";
+import filterValues from "../../../plugins/yougile/testdata/filter-values.json";
 
 const wide = window.innerWidth >= 1100;
 const now = Math.floor(Date.now() / 1000);
@@ -124,123 +126,68 @@ let stagingAttachMode = "conflict";
 let releaseSentryAttach = null;
 const sentryAttachGate = new Promise((resolve) => { releaseSentryAttach = resolve; });
 
-let jiraFiltersEnabled = false;
-let jiraActiveFilter = "all";
-let jiraCustomFilters = [
-    {
-        id: "f_work",
-        name: "In Work",
-        columns: ["in_progress", "review"],
-        assignees: ["me"],
-        stickers: [],
-        hideCompleted: true,
-        deadline: "any",
-        text: "",
-    },
+// The Jira board stands in for a plugin with a filter block once
+// boardFilterOn is set: its answer carries the filter of YouGile's board
+// answer in testdata, and the instance declares what such a plugin declares —
+// the suggestions tool on the view and the two filter actions.
+const jiraInstance = instanceStore.get("inst-jira-4");
+jiraInstance.views = jiraInstance.views.map((v) => (v.id === "board" ? { ...v, filterValues: "filter_values" } : v));
+jiraInstance.actions = [
+    ...jiraInstance.actions,
+    { tool: "save_filter", title: "Save board filter", changes: true, danger: false },
+    { tool: "delete_filter", title: "Delete board filter", changes: true, danger: true },
 ];
 
-const JIRA_FILTER_SCHEMAS = {
-    save_filter: {
-        type: "object",
-        required: ["name"],
-        properties: {
-            id: { type: "string", readOnly: true },
-            name: { type: "string", title: "Filter name" },
-            columns: {
-                type: "array",
-                title: "Columns",
-                items: {
-                    oneOf: [
-                        { const: "todo", title: "To Do" },
-                        { const: "in_progress", title: "In Progress" },
-                        { const: "review", title: "Review" },
-                        { const: "done", title: "Done" },
-                    ],
-                },
-            },
-            assignees: {
-                type: "array",
-                title: "Assignees",
-                items: {
-                    oneOf: [
-                        { const: "me", title: "Me" },
-                        { const: "alex", title: "@alex" },
-                        { const: "sam", title: "@sam" },
-                    ],
-                },
-            },
-            hideCompleted: { type: "boolean", title: "Hide completed" },
-            deadline: {
-                type: "string",
-                title: "Deadline",
-                oneOf: [
-                    { const: "any", title: "Any deadline" },
-                    { const: "overdue", title: "Overdue" },
-                    { const: "week", title: "Next 7 days" },
-                    { const: "none", title: "No deadline" },
-                ],
-            },
-            text: { type: "string", title: "Contains text" },
-        },
-    },
-    delete_filter: {
-        type: "object",
-        required: ["id"],
-        properties: {
-            id: { type: "string", readOnly: true },
-        },
-    },
+// The plugin's side of the filter, kept as plugins/sdk keeps it: the applied
+// set in field order, saved filters with the built-in first, recent sets
+// newest first. Labels come from the field options and the suggestions.
+let boardFilterOn = false;
+const fbFields = boardFilter.filter.fields;
+const fbClone = (v) => JSON.parse(JSON.stringify(v));
+const fb = {
+    tokens: fbClone(boardFilter.filter.tokens),
+    text: boardFilter.filter.text,
+    saved: fbClone(boardFilter.filter.saved).map(({ active, ...rest }) => rest),
+    recent: fbClone(boardFilter.filter.recent),
 };
-
-function buildJiraFiltersPayload() {
-    const activeObj = jiraCustomFilters.find((f) => f.id === jiraActiveFilter) || null;
-    const currentCriteria = activeObj
-        ? {
-            columns: activeObj.columns.slice(),
-            assignees: activeObj.assignees.slice(),
-            hideCompleted: Boolean(activeObj.hideCompleted),
-            deadline: activeObj.deadline,
-            text: activeObj.text,
-        }
-        : {
-            columns: ["in_progress", "review"],
-            assignees: ["me"],
-            hideCompleted: true,
-            deadline: "any",
-            text: "",
-        };
-    const items = [
-        { id: "all", title: "All", active: jiraActiveFilter === "all", args: { filter: "all" } },
-        ...jiraCustomFilters.map((f) => ({
-            id: f.id,
-            title: f.name,
-            active: jiraActiveFilter === f.id,
-            args: { filter: f.id },
-            edit: {
-                tool: "save_filter",
-                args: {
-                    id: f.id,
-                    name: f.name,
-                    columns: f.columns.slice(),
-                    assignees: f.assignees.slice(),
-                    hideCompleted: Boolean(f.hideCompleted),
-                    deadline: f.deadline,
-                    text: f.text,
-                },
-            },
-            delete: {
-                tool: "delete_filter",
-                args: { id: f.id },
-            },
-        })),
-    ];
+const fbSpecial = { "@me": "me", "@none": "None", "@any": "Any" };
+function fbLabel(t) {
+    if (fbSpecial[t.value]) return fbSpecial[t.value];
+    const field = fbFields.find((f) => f.id === t.field);
+    const opt = field && (field.options || []).find((o) => o.value === t.value);
+    if (opt) return opt.label;
+    const person = filterValues.options.find((o) => o.value === t.value);
+    return person ? person.label : t.value;
+}
+function fbNormalize(tokens) {
+    const at = (t) => fbFields.findIndex((f) => f.id === t.field);
+    return tokens
+        .map((t) => ({ field: t.field, op: t.op, value: t.value, label: fbLabel(t) }))
+        .sort((a, b) => at(a) - at(b) || a.op.localeCompare(b.op) || a.value.localeCompare(b.value));
+}
+const fbKey = (set) => JSON.stringify([(set.tokens || []).map((t) => [t.field, t.op, t.value]), set.text || ""]);
+function fbBlock() {
+    const active = fb.saved.findIndex((it) => fbKey(it) === fbKey(fb));
     return {
-        items,
-        save: {
-            tool: "save_filter",
-            args: currentCriteria,
-        },
+        fields: fbFields,
+        tokens: fb.tokens,
+        text: fb.text,
+        saved: fb.saved.map((it, idx) => (idx === active ? { ...it, active: true } : it)),
+        recent: fb.recent,
     };
+}
+function fbApply(arg) {
+    if (arg.saved) {
+        const it = fb.saved.find((x) => x.id === arg.saved) || fb.saved[0];
+        fb.tokens = it.tokens;
+        fb.text = it.text;
+        return;
+    }
+    fb.tokens = fbNormalize(arg.tokens || []);
+    fb.text = arg.text || "";
+    const key = fbKey(fb);
+    if (fb.saved.some((it) => fbKey(it) === key)) return;
+    fb.recent = [{ tokens: fb.tokens, text: fb.text }, ...fb.recent.filter((r) => fbKey(r) !== key)].slice(0, 10);
 }
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -256,7 +203,7 @@ window.fetch = counted(async (url, init = {}) => {
         try { reqBody = JSON.parse(init.body); } catch { reqBody = init.body; }
     }
     if (u.pathname.startsWith("/api/plugins") || u.pathname === "/api/actions") {
-        pluginRequests.push({ method, path: u.pathname + u.search, body: reqBody });
+        pluginRequests.push({ method, path: u.pathname + u.search, body: reqBody, at: performance.now() });
     }
     if (u.pathname === "/api/host") return json(snapshot);
     if (u.pathname === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
@@ -413,6 +360,11 @@ window.fetch = counted(async (url, init = {}) => {
             const opt = mockSettingOptions(instId, fieldName);
             return opt ? json(opt) : json({ error: "options not found", code: "not_found" }, 404);
         }
+        if (parts.length === 7 && parts[4] === "views" && parts[6] === "filter-values" && method === "GET") {
+            const q = (u.searchParams.get("q") || "").toLowerCase();
+            const options = filterValues.options.filter((o) => !q || o.label.toLowerCase().includes(q) || o.hint.toLowerCase().includes(q));
+            return json({ note: filterValues.note, options });
+        }
         if (parts.length === 6 && parts[4] === "views") {
             const viewId = decodeURIComponent(parts[5] || "");
             if (forceViewError && forceViewError.instanceId === instId) {
@@ -431,19 +383,9 @@ window.fetch = counted(async (url, init = {}) => {
                         { id: "blocked", title: "Blocked", tone: "idle", cards: [] },
                     ],
                 };
-                if (jiraFiltersEnabled) {
-                    if (typeof viewArgs.filter === "string" && viewArgs.filter) {
-                        jiraActiveFilter = viewArgs.filter;
-                    }
-                    nextData.filters = buildJiraFiltersPayload();
-                    return json({
-                        ...resp,
-                        data: nextData,
-                        actionSchemas: {
-                            ...(resp.actionSchemas || {}),
-                            ...JIRA_FILTER_SCHEMAS,
-                        },
-                    });
+                if (boardFilterOn) {
+                    if (viewArgs.filter) fbApply(viewArgs.filter);
+                    nextData.filter = fbBlock();
                 }
                 return json({ ...resp, data: nextData });
             }
@@ -465,24 +407,16 @@ window.fetch = counted(async (url, init = {}) => {
         const tool = reqBody && reqBody.params && reqBody.params.tool;
         const args = (reqBody && reqBody.params && reqBody.params.args) || {};
         if (tool === "save_filter") {
-            const id = args.id || "f_new";
-            const saved = {
-                id,
-                name: args.name || "Untitled",
-                columns: Array.isArray(args.columns) ? args.columns.slice() : [],
-                assignees: Array.isArray(args.assignees) ? args.assignees.slice() : [],
-                stickers: Array.isArray(args.stickers) ? args.stickers.slice() : [],
-                hideCompleted: Boolean(args.hideCompleted),
-                deadline: args.deadline || "any",
-                text: args.text || "",
-            };
-            const existingIdx = jiraCustomFilters.findIndex((f) => f.id === id);
-            if (existingIdx >= 0) jiraCustomFilters[existingIdx] = saved;
-            else jiraCustomFilters.push(saved);
-            jiraActiveFilter = id;
+            const it = { id: args.id || "f_new", title: args.name, tokens: fbNormalize(args.tokens || []), text: args.text || "" };
+            const at = fb.saved.findIndex((x) => x.id === it.id);
+            if (at >= 0) fb.saved[at] = it;
+            else fb.saved.push(it);
+            fb.tokens = it.tokens;
+            fb.text = it.text;
         } else if (tool === "delete_filter") {
-            jiraCustomFilters = jiraCustomFilters.filter((f) => f.id !== args.id);
-            if (jiraActiveFilter === args.id) jiraActiveFilter = "all";
+            const gone = fb.saved.find((x) => x.id === args.id);
+            fb.saved = fb.saved.filter((x) => x.id !== args.id);
+            if (gone && fbKey(gone) === fbKey(fb)) fbApply({ saved: "mine" });
         } else if (tool === "move_card" && args.columnId === "blocked") {
             const fields = args.fields && typeof args.fields === "object" ? args.fields : null;
             if (!fields || !fields.resolution || typeof fields.delayDays !== "number") {
@@ -586,7 +520,7 @@ window.done = (async () => {
     (await until(() => document.querySelector('.plg-strip button[data-plugin="inst-jira-4"]'), '.plg-strip button[data-plugin="inst-jira-4"]')).click();
     const boardEl = await until(() => document.querySelector('[data-plugin-view-kind="board"]'), "jira board");
     const boardLayout = boardEl.getAttribute("data-board-layout");
-    const boardNoFiltersPresent = !document.querySelector('[data-board-filters="true"]');
+    const boardNoFilterBar = !document.querySelector("[data-filter-bar]");
     const initialCols = document.querySelectorAll("[data-board-drop-col]").length;
 
     let phoneSwitchedCol = "";
@@ -855,57 +789,250 @@ window.done = (async () => {
     (await until(() => document.querySelector('[data-plugin-back="true"]'), '[data-plugin-back="true"]')).click();
     await until(() => document.querySelector('[data-plugin-view-kind="board"]'), "return to board");
 
-    // Saved board filters: pill switch, new filter form (multi-select consts), edit + danger delete.
-    jiraFiltersEnabled = true;
-    (await until(() => document.querySelector('[data-plugin-refresh="true"]'), "board refresh for filters")).click();
-    const workPill = await until(() => document.querySelector('[data-board-filter="f_work"]'), "f_work filter pill");
-    workPill.click();
-    await until(() => document.querySelector('[data-board-filter="f_work"][aria-pressed="true"]'), "f_work active pill");
-    const filterTapPostedArgs = pluginRequests.some(
-        (r) => r.method === "POST"
-            && r.path === "/api/plugins/instances/inst-jira-4/views/board"
-            && r.body && r.body.args && r.body.args.filter === "f_work",
-    );
-    const workEditVisible = Boolean(document.querySelector('[data-board-filter-edit="f_work"]'));
-    const allEditAbsent = !document.querySelector('[data-board-filter-edit="all"]');
+    // Filter bar: the board answer carries a filter block. Tokens of one field
+    // and operator are one chip, a field's values are picked in a cascade (a
+    // sheet on the phone, a dropdown on the desktop), saved filters are pills.
+    boardFilterOn = true;
+    const boardPath = "/api/plugins/instances/inst-jira-4/views/board";
+    const fbFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const fbBar = () => document.querySelector("[data-filter-bar] .plg-fb-anchor > .plg-fb-bar");
+    const fbChips = () => Array.from((fbBar() || document.createElement("div")).querySelectorAll("[data-filter-chip]"))
+        .map((c) => (c.getAttribute("data-filter-chip") === "text"
+            ? text(c)
+            : `${text(c.querySelector(".plg-fb-tok-f"))} ${text(c.querySelector(".plg-fb-tok-op"))} ${text(c.querySelector(".plg-fb-tok-v"))}`));
+    const fbPills = () => Array.from(document.querySelectorAll("[data-filter-saved]"))
+        .map((el) => `${text(el)}${el.getAttribute("aria-pressed") === "true" ? " *" : ""}`);
+    const fbPostCount = () => pluginRequests.filter((r) => r.method === "POST" && r.path === boardPath).length;
+    // The next post of the board answered and drawn.
+    const fbApplied = async (label, before) => {
+        await until(() => fbPostCount() > before, `${label} post`);
+        await until(() => document.querySelector('[data-filter-bar][data-busy="false"]'), `${label} answered`);
+        await quiet();
+    };
+    const fbFrom = pluginRequests.length;
+    (await until(() => document.querySelector('[data-plugin-refresh="true"]'), "board refresh for the filter")).click();
+    await until(() => fbChips().length === 3, "filter chips");
+    await quiet();
+    const filterBar = {
+        layout: document.querySelector("[data-filter-bar]").getAttribute("data-filter-bar"),
+        chips: fbChips(),
+        pills: fbPills(),
+        hasSave: Boolean(document.querySelector("[data-filter-save]")),
+    };
+    let fbBefore = 0;
+    let typedAt = 0;
+    if (!wide) {
+        // Column, an enum field: two values picked in the sheet are one chip.
+        fbBefore = fbPostCount();
+        fbBar().click();
+        const fieldsSheet = await until(() => document.querySelector('[data-filter-sheet="fields"]'), "fields sheet");
+        await quiet();
+        filterBar.fields = Array.from(fieldsSheet.querySelectorAll("[data-filter-field]")).map((el) => el.getAttribute("data-filter-field"));
+        filterBar.recentRows = fieldsSheet.querySelectorAll("[data-filter-recent]").length;
+        fieldsSheet.querySelector('[data-filter-field="column"]').click();
+        const colStep = await until(() => document.querySelector('[data-filter-sheet="values"][data-filter-field="column"]'), "column step");
+        await quiet();
+        filterBar.columnOps = Array.from(colStep.querySelectorAll("[data-filter-op]")).map((el) => el.getAttribute("data-filter-op"));
+        filterBar.columnValues = Array.from(colStep.querySelectorAll("[data-filter-value]")).map((el) => el.getAttribute("data-filter-value"));
+        colStep.querySelector('[data-filter-value="col-todo"]').click();
+        colStep.querySelector('[data-filter-value="col-progress"]').click();
+        await until(() => text(colStep.querySelector("[data-filter-apply]")) === "Apply · 2", "apply two columns");
+        filterBar.applyLabel = text(colStep.querySelector("[data-filter-apply]"));
+        colStep.querySelector("[data-filter-apply]").click();
+        await fbApplied("column", fbBefore);
+        filterBar.sheetClosed = !document.querySelector("[data-filter-sheet]");
+        filterBar.columnChips = fbChips();
 
-    // New filter form ("+"): readOnly id hidden, initial values from save.args, multi-select const array.
-    (await until(() => document.querySelector('[data-board-filter-add="true"]'), "new filter button")).click();
-    const newForm = await until(() => document.querySelector('[data-board-filter-form="new"]'), "new filter form");
-    // Wait for the mount effect in board.js to seed initial values before typing.
-    await quiet();
-    const newFormHasReadOnlyId = Boolean(newForm.querySelector('[name="id"]'));
-    const newInitCols = Array.from(newForm.querySelectorAll('[data-schema-multi="columns"] [aria-pressed="true"]'))
-        .map((el) => el.getAttribute("data-multi-opt"));
-    const newInitDeadline = newForm.querySelector('select[name="deadline"]').value;
-    setInput(newForm.querySelector('input[name="name"]'), "Urgent");
-    newForm.querySelector('[data-schema-multi="columns"] [data-multi-opt="todo"]').click();
-    newForm.querySelector('[data-schema-multi="columns"] [data-multi-opt="review"]').click();
-    setInput(newForm.querySelector('select[name="deadline"]'), "overdue");
-    await quiet();
-    newForm.querySelector('[data-filter-save="true"]').click();
-    await until(() => actionPosts.some((p) => p.params && p.params.tool === "save_filter"), "save_filter post");
-    await until(() => document.querySelector('[data-board-filter="f_new"][aria-pressed="true"]'), "f_new active after save");
+        // Assignee, a suggested field: the plugin is asked a pause after the typing.
+        fbBefore = fbPostCount();
+        fbBar().click();
+        (await until(() => document.querySelector('[data-filter-sheet="fields"] [data-filter-field="assignee"]'), "assignee row")).click();
+        const asgStep = await until(() => document.querySelector('[data-filter-sheet="values"][data-filter-field="assignee"]'), "assignee step");
+        await until(() => asgStep.querySelector('[data-filter-value="user-carol"]'), "assignee suggestions");
+        await quiet();
+        filterBar.assigneeRows = Array.from(asgStep.querySelectorAll("[data-filter-value]")).map((el) => el.getAttribute("data-filter-value"));
+        const asgSearch = asgStep.querySelector("[data-filter-search]");
+        setInput(asgSearch, "c");
+        await fbFrame();
+        setInput(asgSearch, "car");
+        typedAt = performance.now();
+        await until(() => asgStep.querySelectorAll("[data-filter-value]").length === 1, "carol only");
+        asgStep.querySelector('[data-filter-value="user-carol"]').click();
+        await until(() => text(asgStep.querySelector("[data-filter-apply]")) === "Apply · 3", "apply three people");
+        asgStep.querySelector("[data-filter-apply]").click();
+        await fbApplied("assignee", fbBefore);
+        filterBar.assigneeChips = fbChips();
 
-    // Edit filter form -> delete with inline danger confirmation.
-    (await until(() => document.querySelector('[data-board-filter-edit="f_new"]'), "edit f_new button")).click();
-    const editForm = await until(() => document.querySelector('[data-board-filter-form="edit"]'), "edit filter form");
-    // Wait for the mount effect in board.js to seed initial values before reading or deleting.
+        // The cross of a chip on the page takes its tokens off.
+        fbBefore = fbPostCount();
+        fbBar().querySelector('[data-filter-remove="sticker:sticker-prio:="]').click();
+        await fbApplied("remove priority", fbBefore);
+        filterBar.removedChips = fbChips();
+
+        // A recent set applies as it was.
+        fbBefore = fbPostCount();
+        fbBar().click();
+        const recentRow = await until(
+            () => Array.from(document.querySelectorAll('[data-filter-sheet="fields"] [data-filter-recent]')).find((el) => text(el).includes("Overdue")),
+            "recent set with Overdue",
+        );
+        await quiet();
+        recentRow.click();
+        await fbApplied("recent", fbBefore);
+        filterBar.recentChips = fbChips();
+        filterBar.sheetGone = !document.querySelector(".sheet.on");
+    } else {
+        const fbInput = () => document.querySelector("[data-filter-bar] [data-filter-input]");
+        const press = (key) => fbInput().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+        fbInput().focus();
+        const pop = await until(() => document.querySelector('[data-filter-pop="fields"]'), "fields dropdown");
+        await quiet();
+        filterBar.fields = Array.from(pop.querySelectorAll("[data-filter-field]")).map((el) => el.getAttribute("data-filter-field"));
+        filterBar.recentRows = pop.querySelectorAll("[data-filter-recent]").length;
+
+        // Column by the keyboard: typing narrows the fields, Enter picks one,
+        // the typing then searches its values.
+        fbBefore = fbPostCount();
+        setInput(fbInput(), "col");
+        await until(() => document.querySelector('[data-filter-pop="fields"] [data-filter-text]'), "search text row");
+        await fbFrame();
+        press("ArrowDown");
+        await until(() => document.querySelector('[data-filter-pop="fields"] [data-filter-field="column"][data-hot="true"]'), "column highlighted");
+        press("Enter");
+        await until(() => document.querySelector('[data-filter-draft="column"]') && document.querySelector('[data-filter-pop="values"]'), "column waits for a value");
+        await quiet();
+        filterBar.draftChip = text(document.querySelector('[data-filter-draft="column"]'));
+        filterBar.columnValues = Array.from(document.querySelectorAll('[data-filter-pop="values"] [data-filter-value]')).map((el) => el.getAttribute("data-filter-value"));
+        setInput(fbInput(), "do");
+        await until(() => document.querySelectorAll('[data-filter-pop="values"] [data-filter-value]').length === 2, "values matching do");
+        await fbFrame();
+        press("ArrowDown");
+        await until(() => document.querySelector('[data-filter-pop="values"] [data-filter-value="col-done"][data-hot="true"]'), "Done highlighted");
+        press("Enter");
+        await fbApplied("column", fbBefore);
+        filterBar.columnChips = fbChips();
+
+        // Assignee by the mouse: one more person joins the chip of two.
+        fbBefore = fbPostCount();
+        (await until(() => document.querySelector('[data-filter-pop="fields"] [data-filter-field="assignee"]'), "assignee field")).click();
+        await until(() => document.querySelector('[data-filter-pop="values"] [data-filter-value="user-carol"]'), "assignee suggestions");
+        await quiet();
+        filterBar.assigneeRows = Array.from(document.querySelectorAll('[data-filter-pop="values"] [data-filter-value]')).map((el) => el.getAttribute("data-filter-value"));
+        setInput(fbInput(), "c");
+        await fbFrame();
+        setInput(fbInput(), "car");
+        typedAt = performance.now();
+        await until(() => document.querySelectorAll('[data-filter-pop="values"] [data-filter-value]').length === 1, "carol only");
+        document.querySelector('[data-filter-pop="values"] [data-filter-value="user-carol"]').click();
+        await fbApplied("assignee", fbBefore);
+        filterBar.assigneeChips = fbChips();
+
+        // Backspace on the empty input takes the last chip off.
+        fbBefore = fbPostCount();
+        press("Backspace");
+        await fbApplied("backspace", fbBefore);
+        filterBar.backspaceChips = fbChips();
+
+        // Escape closes the dropdown.
+        press("Escape");
+        await until(() => !document.querySelector("[data-filter-pop]"), "dropdown closed by Escape");
+        filterBar.escClosed = true;
+
+        // Free text goes with Enter on the search row.
+        fbBefore = fbPostCount();
+        setInput(fbInput(), "kanban");
+        await until(() => document.querySelector('[data-filter-pop="fields"] [data-filter-text][data-hot="true"]'), "search text highlighted");
+        await fbFrame();
+        press("Enter");
+        await fbApplied("text", fbBefore);
+        filterBar.textChips = fbChips();
+
+        // The cross of a chip takes its tokens off.
+        fbBefore = fbPostCount();
+        fbBar().querySelector('[data-filter-remove="sticker:sticker-prio:="]').click();
+        await fbApplied("remove priority", fbBefore);
+        filterBar.removedChips = fbChips();
+
+        // A recent set applies as it was and closes the dropdown.
+        fbBefore = fbPostCount();
+        fbInput().blur();
+        fbInput().focus();
+        const recentRow = await until(
+            () => Array.from(document.querySelectorAll('[data-filter-pop="fields"] [data-filter-recent]')).find((el) => text(el).includes("Overdue")),
+            "recent set with Overdue",
+        );
+        recentRow.click();
+        await fbApplied("recent", fbBefore);
+        filterBar.recentChips = fbChips();
+        filterBar.recentClosed = !document.querySelector("[data-filter-pop]");
+    }
+
+    // A pill applies its saved filter by id.
+    fbBefore = fbPostCount();
+    document.querySelector('[data-filter-saved="f_2e47495d"]').click();
+    await fbApplied("pill", fbBefore);
+    filterBar.pillPills = fbPills();
+    filterBar.pillChips = fbChips();
+
+    // A changed set is no saved filter; "+ Save" names it on the spot.
+    fbBefore = fbPostCount();
+    fbBar().querySelector('[data-filter-remove="completed:="]').click();
+    await fbApplied("remove completed", fbBefore);
+    filterBar.changedPills = fbPills();
+    document.querySelector("[data-filter-save]").click();
+    const nameInput = await until(() => document.querySelector("[data-filter-name]"), "filter name input");
+    await fbFrame();
+    filterBar.nameFocused = document.activeElement === nameInput;
+    setInput(nameInput, "Urgent");
     await quiet();
-    const editFormHasReadOnlyId = Boolean(editForm.querySelector('[name="id"]'));
-    const editLoadedName = editForm.querySelector('input[name="name"]').value;
-    editForm.querySelector('[data-filter-delete="true"]').click();
-    const delBox = await until(() => editForm.querySelector('[data-tool="delete_filter"]'), "delete confirm box");
-    const delConfirmInput = delBox.querySelector('[data-danger-confirm="true"]');
-    const beforeDelBlocked = actionPosts.length;
-    delBox.querySelector('button[type="submit"], button.danger').click();
+    const savesBefore = actionPosts.length;
+    document.querySelector("[data-filter-save-name]").click();
+    await until(() => actionPosts.length > savesBefore, "save_filter post");
+    await until(() => document.querySelector('[data-filter-saved="f_new"][aria-pressed="true"]'), "saved filter active");
     await quiet();
-    const delBlockedCount = actionPosts.length - beforeDelBlocked;
-    setInput(delConfirmInput, "delete_filter");
+    filterBar.savedPills = fbPills();
+
+    // The pencil of the active filter renames and deletes it; built-ins have none.
+    filterBar.builtinEdit = Boolean(document.querySelector('[data-filter-edit="mine"]'));
+    document.querySelector('[data-filter-edit="f_new"]').click();
+    const renameInput = await until(() => document.querySelector("[data-filter-rename-input]"), "rename input");
+    await fbFrame();
+    filterBar.renameStart = renameInput.value;
+    setInput(renameInput, "Urgent bugs");
     await quiet();
-    delBox.querySelector('button[type="submit"], button.danger').click();
-    await until(() => actionPosts.some((p) => p.params && p.params.tool === "delete_filter"), "delete_filter post");
-    await until(() => document.querySelector('[data-board-filter="all"][aria-pressed="true"]'), "all active after delete");
+    document.querySelector("[data-filter-rename]").click();
+    await until(() => text(document.querySelector('[data-filter-saved="f_new"]')) === "Urgent bugs", "renamed pill");
+    await quiet();
+    document.querySelector('[data-filter-edit="f_new"]').click();
+    (await until(() => document.querySelector("[data-filter-delete]"), "delete filter button")).click();
+    const fbDelBox = await until(() => document.querySelector('[data-filter-editor] [data-tool="delete_filter"]'), "delete confirm");
+    await fbFrame();
+    const delBefore = actionPosts.length;
+    fbDelBox.querySelector("button.danger").click();
+    await quiet();
+    filterBar.deleteBlocked = actionPosts.length - delBefore;
+    setInput(fbDelBox.querySelector('[data-danger-confirm="true"]'), "delete_filter");
+    await quiet();
+    fbDelBox.querySelector("button.danger").click();
+    await until(() => !document.querySelector('[data-filter-saved="f_new"]'), "deleted pill gone");
+    await until(() => document.querySelector('[data-filter-saved="mine"][aria-pressed="true"]'), "Mine active after delete");
+    await quiet();
+    filterBar.deletedPills = fbPills();
+
+    // The cross at the end of the bar clears the set.
+    fbBefore = fbPostCount();
+    fbBar().querySelector("[data-filter-clear]").click();
+    await fbApplied("clear", fbBefore);
+    filterBar.clearedChips = fbChips();
+
+    const fbAsked = pluginRequests.slice(fbFrom);
+    filterBar.posts = fbAsked.filter((r) => r.method === "POST" && r.path === boardPath).map((r) => r.body.args);
+    filterBar.valueAsks = fbAsked
+        .filter((r) => r.path.startsWith(`${boardPath}/filter-values?`))
+        .map((r) => {
+            const q = new URLSearchParams(r.path.split("?")[1]);
+            return { field: q.get("field"), q: q.get("q"), hasQ: q.has("q"), afterTyping: Math.round(r.at - typedAt) };
+        });
 
     // Close Jira page back to sessions.
     (await until(() => document.querySelector('.phead .pclose'), '.phead .pclose')).click();
@@ -1331,18 +1458,10 @@ window.done = (async () => {
             desktopDragEdgeScrollLeft,
         },
         boardFilters: {
-            boardNoFiltersPresent,
+            boardNoFilterBar,
             normalFormHidesPreset,
-            filterTapPostedArgs,
-            workEditVisible,
-            allEditAbsent,
-            newFormHasReadOnlyId,
-            newInitCols,
-            newInitDeadline,
-            editFormHasReadOnlyId,
-            editLoadedName,
-            delBlockedCount,
         },
+        filterBar,
         directMoveSheetOpen,
         moveBlockedCount: afterBlocked - beforeBlocked,
         needsFlow: {

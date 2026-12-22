@@ -21,7 +21,7 @@ import { PluginDetailHead } from "./plugins/detailhead.js";
 import { PluginListView } from "./plugins/list.js";
 import { PluginCardView } from "./plugins/card.js";
 import { PluginPipelineView } from "./plugins/pipeline.js";
-import { BoardFilterForm, PluginBoardView } from "./plugins/board.js";
+import { PluginBoardView } from "./plugins/board.js";
 import { PluginTilesView } from "./plugins/tiles.js";
 import { PluginToggleView } from "./plugins/toggle.js";
 import { PluginSandboxPage } from "./plugins/sandbox.js";
@@ -505,10 +505,9 @@ export function PluginPage({
     const { activeTab, tabArgs, stack } = effectiveRoute;
 
     const top = stack.length > 0 ? stack[stack.length - 1] : null;
-    const topIsFilterForm = Boolean(top && top.kind === "filter-form");
     const activeTabDef = !top ? (tabs.find((t) => t.id === activeTab) || null) : null;
     const activePage = activeTabDef && activeTabDef.kind === "page" ? activeTabDef.page : null;
-    const currentView = activePage || topIsFilterForm ? "" : (top ? top.view : activeTab);
+    const currentView = activePage ? "" : (top ? top.view : activeTab);
     const currentArgs = top ? (top.args || {}) : (tabArgs[activeTab] || {});
     const currentViewDef = useMemo(
         () => (currentView ? (manifestViews.find((v) => v.id === currentView) || null) : null),
@@ -629,60 +628,27 @@ export function PluginPage({
         });
     }, [targetSig, derivedRoute]);
 
+    // A filter goes with the view's own arguments: the plugin takes them together.
     const applyFilterArgs = useCallback(
-        (nextArgs) => applyPluginViewArgs(instanceId, currentView, currentArgs, nextArgs),
+        (nextArgs) => applyPluginViewArgs(instanceId, currentView, currentArgs, { ...currentArgs, ...nextArgs }),
         [instanceId, currentView, currentArgs],
     );
-
-    const openFilterForm = useCallback(({ mode, item, saveRef, deleteRef }) => {
-        if (!saveRef || !saveRef.tool) return;
-        setRouteState((prev) => {
-            const base = prev.sig === targetSig ? prev : { sig: targetSig, ...derivedRoute };
-            const curTop = base.stack.length > 0 ? base.stack[base.stack.length - 1] : null;
-            const fromTitle = curTop
-                ? curTop.title
-                : (tabs.find((t) => t.id === base.activeTab)?.title || pluginName);
-            return {
-                ...base,
-                stack: [
-                    ...base.stack,
-                    {
-                        kind: "filter-form",
-                        mode: mode === "edit" ? "edit" : "new",
-                        title: mode === "edit" ? "Edit filter" : "New filter",
-                        fromTitle,
-                        item: item || null,
-                        saveRef,
-                        deleteRef: deleteRef || null,
-                        actionSchemas: viewState.actionSchemas || {},
-                    },
-                ],
-            };
-        });
-    }, [targetSig, derivedRoute, tabs, pluginName, viewState.actionSchemas]);
-
-    const onFilterSaved = useCallback(() => {
-        popDetail();
-        viewState.refresh();
-    }, [popDetail, viewState.refresh]);
 
     const brandKey = (inst && inst.pluginId) || (plugin && (plugin.icon || plugin.pluginId)) || "";
     const brandUrl = (inst && inst.iconUrl) || (plugin && plugin.iconUrl) || "";
     const externalUrl = (viewState.data && typeof viewState.data.url === "string" && viewState.data.url)
         || (viewState.data && Array.isArray(viewState.data.links) && (viewState.data.links.find((l) => l && l.url) || {}).url)
         || "";
-    const detailRef = top && !topIsFilterForm ? formatDetailRef(viewState.data, currentView, effectiveKind, brandKey, currentArgs) : "";
-    const repoName = top && !topIsFilterForm ? detailRepo(viewState.data, currentArgs) : "";
-    const headTitle = topIsFilterForm
-        ? top.title
-        : (top
-            ? (detailRef || viewTitle(manifestViews, currentView))
-            : pluginName);
+    const detailRef = top ? formatDetailRef(viewState.data, currentView, effectiveKind, brandKey, currentArgs) : "";
+    const repoName = top ? detailRepo(viewState.data, currentArgs) : "";
+    const headTitle = top
+        ? (detailRef || viewTitle(manifestViews, currentView))
+        : pluginName;
     const headSub = top
         ? (repoName ? `${pluginName} · ${repoName}` : (effectiveName ? `${pluginName} · ${effectiveName}` : pluginName))
         : effectiveName;
 
-    const detailHeadTools = topIsFilterForm ? null : html`
+    const detailHeadTools = html`
         ${externalUrl && html`
             <a
                 class="plg-btn-sm ghost"
@@ -800,21 +766,7 @@ export function PluginPage({
                     </div>
                 </div>
             `}
-            ${readyForView && topIsFilterForm && html`
-                <${BoardFilterForm}
-                    key=${`${top.mode}:${(top.item && top.item.id) || "new"}`}
-                    mode=${top.mode}
-                    instance=${instanceId}
-                    saveRef=${top.saveRef}
-                    deleteRef=${top.deleteRef}
-                    manifestActions=${manifestActions}
-                    actionSchemas=${top.actionSchemas}
-                    runAction=${runAction}
-                    onClose=${popDetail}
-                    onSaved=${onFilterSaved}
-                />
-            `}
-            ${readyForView && !topIsFilterForm && activePage && html`
+            ${readyForView && activePage && html`
                 <${PluginSandboxPage}
                     instance=${instanceId}
                     inst=${inst}
@@ -826,12 +778,12 @@ export function PluginPage({
                     onOpenSettings=${openSettingsHere}
                 />
             `}
-            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "ready" && viewState.refreshing && html`
+            ${readyForView && !activePage && viewState.status === "ready" && viewState.refreshing && html`
                 <div class="plg2-refresh-bar" data-plugin-refreshing="true" role="status" aria-label="Refreshing view">
                     <span class="plg2-refresh-track"></span>
                 </div>
             `}
-            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "ready" && viewState.refreshError && html`
+            ${readyForView && !activePage && viewState.status === "ready" && viewState.refreshError && html`
                 <div class="plg2-refresh-err" data-plugin-refresh-error="true" role="status">
                     <span>Couldn't refresh · ${viewState.refreshError}</span>
                     <button
@@ -842,9 +794,9 @@ export function PluginPage({
                     >Retry</button>
                 </div>
             `}
-            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "loading" && html`<p class="empty">Loading ${viewTitle(manifestViews, currentView)}…</p>`}
-            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "empty" && html`<p class="empty">${pluginName}</p>`}
-            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "error" && html`
+            ${readyForView && !activePage && viewState.status === "loading" && html`<p class="empty">Loading ${viewTitle(manifestViews, currentView)}…</p>`}
+            ${readyForView && !activePage && viewState.status === "empty" && html`<p class="empty">${pluginName}</p>`}
+            ${readyForView && !activePage && viewState.status === "error" && html`
                 <${PluginStateBox}
                     state=${viewState}
                     inst=${inst}
@@ -854,7 +806,7 @@ export function PluginPage({
                     onOpenInstall=${openInstallHere}
                 />
             `}
-            ${readyForView && !topIsFilterForm && !activePage && viewState.status === "ready" && viewState.data && (
+            ${readyForView && !activePage && viewState.status === "ready" && viewState.data && (
                 effectiveKind === "list"
                     ? html`<${PluginListView}
                         key=${`${instanceId}:${currentView}`}
@@ -870,6 +822,7 @@ export function PluginPage({
                         onOpen=${navigate}
                         onSession=${onSession}
                         onRefresh=${viewState.refresh}
+                        onApplyFilterArgs=${applyFilterArgs}
                     />`
                     : effectiveKind === "card"
                     ? html`<${PluginCardView}
@@ -915,7 +868,6 @@ export function PluginPage({
                         onSession=${onSession}
                         onRefresh=${viewState.refresh}
                         onApplyFilterArgs=${applyFilterArgs}
-                        onOpenFilterForm=${openFilterForm}
                     />`
                     : effectiveKind === "tiles"
                     ? html`<${PluginTilesView}

@@ -4,6 +4,7 @@ import { useMemo, useState } from "preact/hooks";
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { ActionConfirmBox, actionGroup, findActionSpec, matchSessionByBranch, pickListRowAction } from "./actionform.js";
+import { FilterBar, filterBlock } from "./filterbar.js";
 import { PluginTime } from "./time.js";
 
 function itemTone(item) {
@@ -166,11 +167,15 @@ export function PluginListView({
     onOpen,
     onSession,
     onRefresh,
+    onApplyFilterArgs = null,
 }) {
     const [query, setQuery] = useState("");
     const [pickedGroup, setPickedGroup] = useState("__all");
     const items = Array.isArray(data && data.items) ? data.items : [];
     const openView = viewDef && viewDef.open ? viewDef.open : "";
+    // A plugin that filters on its side searches the text itself; the field
+    // filtering rows on the screen is for views without a filter block.
+    const filter = onApplyFilterArgs ? filterBlock(data) : null;
 
     const groups = useMemo(() => {
         const seen = [];
@@ -225,7 +230,21 @@ export function PluginListView({
                     `}
                 </div>
             `}
-            ${items.length > 1 && html`
+            ${filter && html`
+                <${FilterBar}
+                    filter=${filter}
+                    viewId=${viewDef ? viewDef.id : ""}
+                    viewTitle=${(viewDef && viewDef.title) || ""}
+                    instance=${instance}
+                    suggest=${Boolean(viewDef && viewDef.filterValues)}
+                    manifestActions=${manifestActions}
+                    actionSchemas=${actionSchemas}
+                    runAction=${runAction}
+                    onApply=${onApplyFilterArgs}
+                    onRefresh=${onRefresh}
+                />
+            `}
+            ${!filter && items.length > 1 && html`
                 <label class="tqsearch">
                     ${Icon.search()}
                     <input

@@ -964,6 +964,55 @@ export async function deletePluginSecret(instanceId, secretId) {
     }
 }
 
+// readOptions takes the options of an answer in options.schema.json, dropping
+// entries without a value.
+function readOptions(body) {
+    const raw = body && Array.isArray(body.options) ? body.options : [];
+    const options = [];
+    for (let i = 0; i < raw.length && options.length < 1000; i += 1) {
+        const o = raw[i];
+        if (!o || typeof o !== "object" || typeof o.value !== "string" || o.value === "") continue;
+        options.push({
+            value: o.value,
+            label: typeof o.label === "string" && o.label ? o.label : o.value,
+            group: typeof o.group === "string" ? o.group : "",
+            hint: typeof o.hint === "string" ? o.hint : "",
+            suggested: Boolean(o.suggested),
+            unavailable: Boolean(o.unavailable),
+        });
+    }
+    return options;
+}
+
+// Suggested values for one filter field of a view, from the tool the view
+// declares as filterValues. The signal drops a search the typing has moved past.
+export async function loadPluginFilterValues(instanceId, viewId, field, query = "", { signal } = {}) {
+    if (!instanceId || !viewId || !field) {
+        return { ok: false, aborted: false, options: [], note: "", error: "Plugin instance, view or field is missing." };
+    }
+    const qs = `field=${encodeURIComponent(field)}&q=${encodeURIComponent(query)}`;
+    const url = `${API_INSTANCES}/${encodeURIComponent(instanceId)}/views/${encodeURIComponent(viewId)}/filter-values?${qs}`;
+    try {
+        const res = await apiFetch(url, { credentials: "same-origin", signal });
+        if (!res.ok) {
+            const err = await parseErrorPayload(res);
+            if (err.instanceStatus) updateCachedStatus(instanceId, err.instanceStatus);
+            return { ok: false, aborted: false, options: [], note: "", error: err.error };
+        }
+        const body = await res.json();
+        return {
+            ok: true,
+            aborted: false,
+            options: readOptions(body),
+            note: body && typeof body.note === "string" ? body.note : "",
+            error: "",
+        };
+    } catch (err) {
+        if (err && err.name === "AbortError") return { ok: false, aborted: true, options: [], note: "", error: "" };
+        return { ok: false, aborted: false, options: [], note: "", error: "The network is unavailable" };
+    }
+}
+
 export async function loadPluginSettingOptions(instanceId, fieldName) {
     if (!instanceId || !fieldName) {
         return {
@@ -996,24 +1045,10 @@ export async function loadPluginSettingOptions(instanceId, fieldName) {
             };
         }
         const body = await res.json();
-        const raw = body && Array.isArray(body.options) ? body.options : [];
-        const options = [];
-        for (let i = 0; i < raw.length && options.length < 1000; i += 1) {
-            const o = raw[i];
-            if (!o || typeof o !== "object" || typeof o.value !== "string" || o.value === "") continue;
-            options.push({
-                value: o.value,
-                label: typeof o.label === "string" && o.label ? o.label : o.value,
-                group: typeof o.group === "string" ? o.group : "",
-                hint: typeof o.hint === "string" ? o.hint : "",
-                suggested: Boolean(o.suggested),
-                unavailable: Boolean(o.unavailable),
-            });
-        }
         return {
             ok: true,
             status: res.status,
-            options,
+            options: readOptions(body),
             note: body && typeof body.note === "string" ? body.note : "",
             error: "",
             errorCode: "",

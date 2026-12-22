@@ -1933,7 +1933,7 @@
     min-width: 0;
 }
 
-.plg2-board-filters {
+.plg-fb-pills {
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
@@ -1946,12 +1946,12 @@
     padding: 1px 0;
 }
 
-.plg2-board-filters::-webkit-scrollbar {
+.plg-fb-pills::-webkit-scrollbar {
     display: none;
 }
 
 @media (max-width: 1099.98px) {
-    .plg2-board-filters {
+    .plg-fb-pills {
         margin-inline: calc(-1 * var(--body-inline, var(--phone-gutter)));
         padding-inline: var(--body-inline, var(--phone-gutter));
     }
@@ -2062,19 +2062,407 @@
     font-weight: 600;
 }
 
-.plg2-filter-form {
-    gap: .75rem;
-    padding-bottom: 1.5rem;
-}
+/* Filter bar of list and board views: chips "Field = values", free text,
+   saved filters under it; a dropdown on the desktop, a sheet on the phone. */
 
-.plg2-filter-danger {
-    margin-top: .4rem;
-    padding-top: .75rem;
-    border-top: var(--hair) solid var(--line);
+.plg-fb {
     display: flex;
     flex-direction: column;
     gap: .5rem;
+    min-width: 0;
+}
+
+.plg-fb-anchor {
+    position: relative;
+}
+
+.plg-fb-bar {
+    display: flex;
     align-items: flex-start;
+    gap: .4rem;
+    min-height: 44px;
+    box-sizing: border-box;
+    padding: .3rem .3rem .3rem .4rem;
+    border-radius: var(--r-card);
+    box-shadow: inset 0 0 0 var(--hair) var(--edge);
+    color: var(--ink-faint);
+    cursor: text;
+}
+
+.plg-fb-bar.focus {
+    box-shadow: inset 0 0 0 var(--hair) color-mix(in srgb, var(--accent) 45%, transparent), var(--glow);
+}
+
+.plg-fb-bar.busy {
+    opacity: .7;
+    cursor: progress;
+}
+
+.plg-fb-lead {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 34px;
+    color: var(--ink-faint);
+}
+
+.plg-fb-lead svg {
+    width: var(--i-sm);
+    height: var(--i-sm);
+}
+
+.plg-fb-field {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .3rem;
+    min-height: 34px;
+}
+
+.plg-fb-input {
+    flex: 1 0 7rem;
+    min-width: 0;
+    min-height: 28px;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    font-size: var(--t-md);
+}
+
+.plg-fb-input::placeholder,
+.plg-fb-ph {
+    color: var(--ink-faint);
+}
+
+.plg-fb-ph {
+    flex: 1 0 7rem;
+    font-size: var(--t-md);
+    line-height: 28px;
+}
+
+.plg-fb-clear {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--ink-faint);
+    cursor: pointer;
+}
+
+.plg-fb-clear svg {
+    width: var(--i-sm);
+    height: var(--i-sm);
+}
+
+/* Token chip: field | operator | values × */
+.plg-fb-tok {
+    display: inline-flex;
+    align-items: stretch;
+    max-width: 100%;
+    height: 26px;
+    box-sizing: border-box;
+    border-radius: var(--r-pill);
+    border: var(--hair) solid var(--edge);
+    overflow: hidden;
+    font: 600 var(--t-xs)/1 var(--mono);
+    white-space: nowrap;
+}
+
+.plg-fb-tok > span,
+.plg-fb-tok > button {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    min-width: 0;
+    padding: 0 .42rem;
+}
+
+.plg-fb-tok-f {
+    background: rgba(var(--tint), .09);
+    color: var(--ink-dim);
+}
+
+.plg-fb-tok .plg-fb-tok-op {
+    padding: 0 .32rem;
+    border: 0;
+    border-left: var(--hair) solid var(--line);
+    background: rgba(var(--tint), .04);
+    color: var(--ink-faint);
+    font: inherit;
+}
+
+button.plg-fb-tok-op:not(:disabled) {
+    color: var(--accent);
+    cursor: pointer;
+}
+
+.plg-fb-tok .plg-fb-tok-op.first {
+    border-left: 0;
+}
+
+.plg-fb-tok .plg-fb-tok-v {
+    padding-right: .1rem;
+    border-left: var(--hair) solid var(--line);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--ink);
+}
+
+.plg-fb-tok-v > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.plg-fb-text .plg-fb-tok-v {
+    border-left: 0;
+    padding-left: .5rem;
+    background: rgba(var(--tint), .05);
+    font-family: var(--sans);
+    font-weight: 500;
+}
+
+.plg-fb-tok.pending {
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.plg-fb-tok-x {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-faint);
+    cursor: pointer;
+}
+
+.plg-fb-tok-x svg {
+    width: var(--i-xs);
+    height: var(--i-xs);
+}
+
+.plg-fb-tok.mini {
+    height: 20px;
+}
+
+.plg-fb-tok.mini > span {
+    padding: 0 .32rem;
+    gap: .25rem;
+}
+
+.plg-fb-tok.mini .plg-fb-tok-v {
+    padding-right: .32rem;
+}
+
+/* Saved filters under the bar */
+.plg-fb-save {
+    gap: .25rem;
+    padding: 0 .62rem 0 .5rem;
+}
+
+.plg-fb-naming {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+}
+
+.plg-fb-name {
+    width: 11rem;
+    min-height: 30px;
+    box-sizing: border-box;
+    padding: .22rem .66rem;
+    border-radius: 999px;
+    border: var(--hair) solid color-mix(in srgb, var(--accent) 55%, transparent);
+    background: var(--code-bg);
+    color: var(--ink);
+    font: 500 var(--t-xs)/1.1 var(--sans);
+}
+
+.plg-fb-editor {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: .5rem;
+    padding: .55rem;
+    border-radius: var(--r-small);
+    border: var(--hair) solid var(--edge);
+    background: rgba(var(--tint), .03);
+}
+
+.plg-fb-rename {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+    width: 100%;
+}
+
+.plg-fb-rename .plg2-input {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Desktop dropdown, on the plugin screens' own menu */
+.plg-fb-pop {
+    right: auto;
+    left: 0;
+    width: 27rem;
+    max-height: 26rem;
+    overflow-y: auto;
+    gap: .05rem;
+}
+
+.plg-fb-pop.values {
+    width: 19rem;
+}
+
+.plg-fb-pop .plg-more-item {
+    gap: .55rem;
+}
+
+.plg-fb-pop .plg-more-item.hot {
+    background: var(--glass-2);
+}
+
+.plg-fb-pop-h {
+    display: flex;
+    align-items: baseline;
+    gap: .5rem;
+    padding: .42rem .55rem .22rem;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+}
+
+.plg-fb-h-note {
+    letter-spacing: 0;
+    text-transform: none;
+    font-weight: 500;
+}
+
+.plg-fb-sep {
+    margin: .25rem .15rem;
+    border-top: var(--hair) solid var(--line);
+}
+
+.plg-fb-sub {
+    margin-left: auto;
+    padding-left: .5rem;
+    color: var(--ink-faint);
+    font-size: var(--t-xs);
+    white-space: nowrap;
+}
+
+.plg-fb-ico {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    color: var(--ink-dim);
+}
+
+.plg-fb-ico svg {
+    width: var(--i-sm);
+    height: var(--i-sm);
+}
+
+.plg-fb-row-tokens {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem;
+    min-width: 0;
+}
+
+/* Phone sheet steps, on the settings picker's own list */
+.plg-fb-sheet {
+    gap: .6rem;
+    padding-bottom: .3rem;
+}
+
+.plg-fb-list {
+    max-height: none;
+}
+
+.plg-fb-list .plg-opt-row {
+    align-items: center;
+    min-height: 44px;
+}
+
+.plg-fb-recent {
+    gap: .5rem;
+}
+
+.plg-fb-chev {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    color: var(--ink-faint);
+}
+
+.plg-fb-chev svg {
+    width: var(--i-xs);
+    height: var(--i-xs);
+}
+
+.plg-fb-crumbs {
+    display: flex;
+    align-items: center;
+    margin-right: 2.4rem;
+}
+
+.plg-fb-back {
+    display: inline-flex;
+    align-items: center;
+    gap: .15rem;
+}
+
+.plg-fb-backchev {
+    display: inline-grid;
+    place-items: center;
+}
+
+.plg-fb-backchev svg {
+    width: var(--i-xs);
+    height: var(--i-xs);
+    transform: rotate(180deg);
+}
+
+.plg-fb-seg {
+    display: flex;
+    gap: .4rem;
+}
+
+.plg-fb-seg .plg2-btn {
+    flex: 1;
+}
+
+.plg-fb-opsign {
+    font-family: var(--mono);
+    color: var(--ink-dim);
+}
+
+.plg-fb-apply {
+    display: flex;
+}
+
+.plg-fb-apply .plg2-btn {
+    flex: 1;
+    min-height: 42px;
 }
 
 .plg2-board-stories {

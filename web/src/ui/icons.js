@@ -131,6 +131,8 @@ export const Icon = {
 
     pencil: () => html`<svg ...${stroke}><path d="M4 20h4l10-10a2.1 2.1 0 0 0-3-3L5 17v3Z" /><path d="M13.5 6.5l3 3" /></svg>`,
     plus: () => html`<svg ...${stroke}><path d="M12 5v14M5 12h14" /></svg>`,
+    person: () => html`<svg ...${stroke}><circle cx="12" cy="8" r="3.6" /><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0" /></svg>`,
+    tag: () => html`<svg ...${stroke}><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1.4 1.4 0 0 1 0 2l-6.7 6.7a1.4 1.4 0 0 1-2 0Z" /><circle cx="8" cy="8" r="1.4" /></svg>`,
 
     play: () => html`<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M8 5.5v13l11-6.5z" /></svg>`,
 

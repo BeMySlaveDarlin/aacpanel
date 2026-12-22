@@ -2,6 +2,7 @@ package check
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -616,20 +617,12 @@ type pluginPartBShot struct {
 		DesktopDragEdgeScrollLeft  float64 `json:"desktopDragEdgeScrollLeft"`
 	} `json:"boardStories"`
 	BoardFilters struct {
-		BoardNoFiltersPresent bool     `json:"boardNoFiltersPresent"`
-		NormalFormHidesPreset bool     `json:"normalFormHidesPreset"`
-		FilterTapPostedArgs   bool     `json:"filterTapPostedArgs"`
-		WorkEditVisible       bool     `json:"workEditVisible"`
-		AllEditAbsent         bool     `json:"allEditAbsent"`
-		NewFormHasReadOnlyId  bool     `json:"newFormHasReadOnlyId"`
-		NewInitCols           []string `json:"newInitCols"`
-		NewInitDeadline       string   `json:"newInitDeadline"`
-		EditFormHasReadOnlyId bool     `json:"editFormHasReadOnlyId"`
-		EditLoadedName        string   `json:"editLoadedName"`
-		DelBlockedCount       int      `json:"delBlockedCount"`
+		BoardNoFilterBar      bool `json:"boardNoFilterBar"`
+		NormalFormHidesPreset bool `json:"normalFormHidesPreset"`
 	} `json:"boardFilters"`
-	DirectMoveSheetOpen bool `json:"directMoveSheetOpen"`
-	MoveBlockedCount    int  `json:"moveBlockedCount"`
+	FilterBar           filterBarShot `json:"filterBar"`
+	DirectMoveSheetOpen bool          `json:"directMoveSheetOpen"`
+	MoveBlockedCount    int           `json:"moveBlockedCount"`
 	NeedsFlow           struct {
 		BoardCancelExtraPosts     int `json:"boardCancelExtraPosts"`
 		BoardCancelExtraRefreshes int `json:"boardCancelExtraRefreshes"`
@@ -790,27 +783,16 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		t.Errorf("expected 4 server tiles, got %d", got.TileCount)
 	}
 	bf := got.BoardFilters
-	if !bf.BoardNoFiltersPresent {
-		t.Error("board rendered filter pills even though response had no filters")
+	if !bf.BoardNoFilterBar {
+		t.Error("board drew a filter bar although its answer had no filter block")
 	}
 	if !bf.NormalFormHidesPreset {
 		t.Error("normal action form unexpectedly exposed preset cardId/columnId inputs")
 	}
-	if !bf.FilterTapPostedArgs || !bf.WorkEditVisible || !bf.AllEditAbsent {
-		t.Errorf("board filter pill tap/edit state unexpected: %+v", bf)
-	}
-	if bf.NewFormHasReadOnlyId || bf.EditFormHasReadOnlyId {
-		t.Errorf("filter form exposed readOnly id field: %+v", bf)
-	}
-	if !slices.Equal(bf.NewInitCols, []string{"in_progress", "review"}) || bf.NewInitDeadline != "any" {
-		t.Errorf("new filter form initial values mismatch: %+v", bf)
-	}
-	if bf.EditLoadedName != "Urgent" || bf.DelBlockedCount != 0 {
-		t.Errorf("edit/delete filter flow unexpected: %+v", bf)
-	}
-	wantActionPosts := 14
+	checkFilterBar(t, &got.FilterBar, wide)
+	wantActionPosts := 15
 	if wide {
-		wantActionPosts = 13
+		wantActionPosts = 14
 	}
 	if len(got.ActionPosts) != wantActionPosts {
 		t.Fatalf("expected %d POST /api/actions calls, got %d: %+v", wantActionPosts, len(got.ActionPosts), got.ActionPosts)
@@ -857,30 +839,37 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 		t.Errorf("card needs retry payload = %+v", cardNeedsRetry)
 	}
 	rest = rest[6:]
+	inWorkLeft := []string{"assignee = @me", "column = col-progress", "column = col-todo"}
 	saveFilter := rest[1]
-	savedCols, _ := saveFilter.Params.Args["columns"].([]any)
 	_, savedHasID := saveFilter.Params.Args["id"]
-	if saveFilter.Target != "inst-jira-4" || saveFilter.Params.Tool != "save_filter" ||
-		savedHasID || saveFilter.Params.Args["name"] != "Urgent" ||
-		saveFilter.Params.Args["deadline"] != "overdue" || saveFilter.Params.Args["hideCompleted"] != true ||
-		len(savedCols) != 2 || savedCols[0] != "in_progress" || savedCols[1] != "todo" {
-		t.Errorf("save_filter payload = %+v", saveFilter)
+	if saveFilter.Target != "inst-jira-4" || saveFilter.Params.Tool != "save_filter" || savedHasID ||
+		saveFilter.Params.Args["view"] != "board" || saveFilter.Params.Args["name"] != "Urgent" || saveFilter.Params.Args["text"] != "" ||
+		!slices.Equal(sentTokens(t, saveFilter.Params.Args["tokens"]), inWorkLeft) {
+		t.Errorf("save_filter of the current set = %+v", saveFilter)
 	}
-	delFilter := rest[2]
+	renameFilter := rest[2]
+	if renameFilter.Target != "inst-jira-4" || renameFilter.Params.Tool != "save_filter" ||
+		renameFilter.Params.Args["view"] != "board" || renameFilter.Params.Args["id"] != "f_new" ||
+		renameFilter.Params.Args["name"] != "Urgent bugs" ||
+		!slices.Equal(sentTokens(t, renameFilter.Params.Args["tokens"]), inWorkLeft) {
+		t.Errorf("save_filter renaming a saved filter = %+v", renameFilter)
+	}
+	delFilter := rest[3]
 	if delFilter.Target != "inst-jira-4" || delFilter.Params.Tool != "delete_filter" ||
-		delFilter.Params.Args["id"] != "f_new" {
+		delFilter.Params.Args["view"] != "board" || delFilter.Params.Args["id"] != "f_new" ||
+		delFilter.Params.Confirm != "delete_filter" {
 		t.Errorf("delete_filter payload = %+v", delFilter)
 	}
-	restart := rest[3]
+	restart := rest[4]
 	if restart.Target != "inst-servers-4" || restart.Params.Tool != "restart_unit" ||
 		restart.Params.Args["node"] != "worker-01" || restart.Params.Args["unit"] != "acme-worker.service" {
 		t.Errorf("tiles restart_unit payload = %+v", restart)
 	}
-	vpnOff := rest[4]
+	vpnOff := rest[5]
 	if vpnOff.Target != "inst-network-4" || vpnOff.Params.Tool != "vpn_disconnect" || vpnOff.Params.Args["iface"] != "wg0" {
 		t.Errorf("toggle off payload = %+v", vpnOff)
 	}
-	tpOn := rest[5]
+	tpOn := rest[6]
 	if tpOn.Target != "inst-network-4" || tpOn.Params.Tool != "teleport_connect" || tpOn.Params.Args["cluster"] != "prod-k8s" {
 		t.Errorf("toggle on payload = %+v", tpOn)
 	}
@@ -1038,6 +1027,218 @@ func checkPluginPartBFlow(t *testing.T, got *pluginPartBShot, wide bool) {
 	}
 	if dl.NoContourSearch != "" || !dl.NoContourClosedToMain {
 		t.Errorf("deep link without contour failed: %+v", dl)
+	}
+}
+
+// filterBarShot is what the filter bar showed and sent on the board whose
+// answer carries the filter block of YouGile's testdata.
+type filterBarShot struct {
+	Layout         string           `json:"layout"`
+	Chips          []string         `json:"chips"`
+	Pills          []string         `json:"pills"`
+	HasSave        bool             `json:"hasSave"`
+	Fields         []string         `json:"fields"`
+	RecentRows     int              `json:"recentRows"`
+	ColumnOps      []string         `json:"columnOps"`
+	ColumnValues   []string         `json:"columnValues"`
+	ApplyLabel     string           `json:"applyLabel"`
+	SheetClosed    bool             `json:"sheetClosed"`
+	SheetGone      bool             `json:"sheetGone"`
+	DraftChip      string           `json:"draftChip"`
+	ColumnChips    []string         `json:"columnChips"`
+	AssigneeRows   []string         `json:"assigneeRows"`
+	AssigneeChips  []string         `json:"assigneeChips"`
+	BackspaceChips []string         `json:"backspaceChips"`
+	EscClosed      bool             `json:"escClosed"`
+	TextChips      []string         `json:"textChips"`
+	RemovedChips   []string         `json:"removedChips"`
+	RecentChips    []string         `json:"recentChips"`
+	RecentClosed   bool             `json:"recentClosed"`
+	PillPills      []string         `json:"pillPills"`
+	PillChips      []string         `json:"pillChips"`
+	ChangedPills   []string         `json:"changedPills"`
+	NameFocused    bool             `json:"nameFocused"`
+	SavedPills     []string         `json:"savedPills"`
+	BuiltinEdit    bool             `json:"builtinEdit"`
+	RenameStart    string           `json:"renameStart"`
+	DeleteBlocked  int              `json:"deleteBlocked"`
+	DeletedPills   []string         `json:"deletedPills"`
+	ClearedChips   []string         `json:"clearedChips"`
+	Posts          []map[string]any `json:"posts"`
+	ValueAsks      []struct {
+		Field       string  `json:"field"`
+		Q           string  `json:"q"`
+		HasQ        bool    `json:"hasQ"`
+		AfterTyping float64 `json:"afterTyping"`
+	} `json:"valueAsks"`
+}
+
+// sentTokens reads the tokens of a filter argument as sorted "field op value"
+// lines. The panel shows a token's label and sends its value: a label in the
+// call, or values joined into one token, is a failure of its own.
+func sentTokens(t *testing.T, raw any) []string {
+	t.Helper()
+	list, ok := raw.([]any)
+	if !ok {
+		t.Errorf("tokens sent as %T %v, not a list", raw, raw)
+		return nil
+	}
+	out := []string{}
+	for _, item := range list {
+		tok, _ := item.(map[string]any)
+		if len(tok) != 3 {
+			t.Errorf("token sent as %v: a token is field, op and value, nothing else", item)
+		}
+		out = append(out, fmt.Sprintf("%v %v %v", tok["field"], tok["op"], tok["value"]))
+	}
+	slices.Sort(out)
+	return out
+}
+
+func checkFilterBar(t *testing.T, fb *filterBarShot, wide bool) {
+	t.Helper()
+	wantLayout := "phone"
+	if wide {
+		wantLayout = "desktop"
+	}
+	start := []string{"Assignee = me, Bob Reviewer", "Priority = High", "Completed = No"}
+	if fb.Layout != wantLayout || !slices.Equal(fb.Chips, start) || !fb.HasSave ||
+		!slices.Equal(fb.Pills, []string{"Mine", "In work", "Team high priority *"}) {
+		t.Errorf("bar on opening: layout=%q chips=%q pills=%q save=%v, want two assignees in one chip and the active saved filter marked",
+			fb.Layout, fb.Chips, fb.Pills, fb.HasSave)
+	}
+	if !slices.Equal(fb.Fields, []string{"assignee", "column", "sticker:sticker-prio", "sticker:sticker-sprint", "due", "completed"}) || fb.RecentRows != 2 {
+		t.Errorf("field list: fields=%q recent=%d", fb.Fields, fb.RecentRows)
+	}
+	columns := []string{"col-backlog", "col-todo", "col-progress", "col-done"}
+	people := []string{"@none", "@any", "@me", "user-alice", "user-bob", "user-carol"}
+	if !slices.Equal(fb.ColumnValues, columns) || !slices.Equal(fb.AssigneeRows, people) {
+		t.Errorf("value lists: column=%q assignee=%q, want the field's options and None/Any before the suggestions", fb.ColumnValues, fb.AssigneeRows)
+	}
+	if n := len(fb.ValueAsks); n < 2 || fb.ValueAsks[0].Field != "assignee" || fb.ValueAsks[0].Q != "" || !fb.ValueAsks[0].HasQ ||
+		fb.ValueAsks[n-1].Field != "assignee" || fb.ValueAsks[n-1].Q != "car" || fb.ValueAsks[n-1].AfterTyping < 240 {
+		t.Errorf("suggestions asked %+v, want field=assignee with q, first empty, last \"car\" 250 ms after the typing", fb.ValueAsks)
+	}
+	for _, ask := range fb.ValueAsks {
+		if ask.Field != "assignee" {
+			t.Errorf("suggestions asked for %q: only the suggested field asks the plugin", ask.Field)
+		}
+	}
+
+	opening := []string{"assignee = @me", "assignee = user-bob", "completed = no", "sticker:sticker-prio = state-high"}
+	with := func(base []string, more ...string) []string {
+		out := append(slices.Clone(base), more...)
+		slices.Sort(out)
+		return out
+	}
+	without := func(base []string, gone string) []string {
+		return slices.DeleteFunc(slices.Clone(base), func(s string) bool { return strings.HasPrefix(s, gone) })
+	}
+	type sent struct {
+		saved  string
+		tokens []string
+		text   string
+	}
+	var want []sent
+	var chips map[string][]string
+	recent := []string{"assignee = user-carol", "due = overdue"}
+	inWork := []string{"assignee = @me", "column = col-progress", "column = col-todo", "completed = no"}
+	if !wide {
+		cols := with(opening, "column = col-todo", "column = col-progress")
+		three := with(cols, "assignee = user-carol")
+		want = []sent{
+			{tokens: cols},
+			{tokens: three},
+			{tokens: without(three, "sticker:")},
+			{tokens: recent},
+		}
+		chips = map[string][]string{
+			"column":   {"Assignee = me, Bob Reviewer", "Column = In progress, To do", "Priority = High", "Completed = No"},
+			"assignee": {"Assignee = me, Bob Reviewer, Carol Dev", "Column = In progress, To do", "Priority = High", "Completed = No"},
+			"removed":  {"Assignee = me, Bob Reviewer, Carol Dev", "Column = In progress, To do", "Completed = No"},
+		}
+		if !slices.Equal(fb.ColumnOps, []string{"=", "!="}) || fb.ApplyLabel != "Apply · 2" || !fb.SheetClosed || !fb.SheetGone {
+			t.Errorf("sheet steps: ops=%q apply=%q closedAfterApply=%v closedAfterRecent=%v", fb.ColumnOps, fb.ApplyLabel, fb.SheetClosed, fb.SheetGone)
+		}
+	} else {
+		done := with(opening, "column = col-done")
+		three := with(done, "assignee = user-carol")
+		noCompleted := without(three, "completed")
+		want = []sent{
+			{tokens: done},
+			{tokens: three},
+			{tokens: noCompleted},
+			{tokens: noCompleted, text: "kanban"},
+			{tokens: without(noCompleted, "sticker:"), text: "kanban"},
+			{tokens: recent},
+		}
+		chips = map[string][]string{
+			"column":    {"Assignee = me, Bob Reviewer", "Column = Done", "Priority = High", "Completed = No"},
+			"assignee":  {"Assignee = me, Bob Reviewer, Carol Dev", "Column = Done", "Priority = High", "Completed = No"},
+			"backspace": {"Assignee = me, Bob Reviewer, Carol Dev", "Column = Done", "Priority = High"},
+			"text":      {"Assignee = me, Bob Reviewer, Carol Dev", "Column = Done", "Priority = High", "“kanban”"},
+			"removed":   {"Assignee = me, Bob Reviewer, Carol Dev", "Column = Done", "“kanban”"},
+		}
+		if fb.DraftChip != "Column=" || !fb.EscClosed || !fb.RecentClosed {
+			t.Errorf("dropdown: draft chip %q, closed by Escape %v, closed after a recent set %v", fb.DraftChip, fb.EscClosed, fb.RecentClosed)
+		}
+		if !slices.Equal(fb.BackspaceChips, chips["backspace"]) || !slices.Equal(fb.TextChips, chips["text"]) {
+			t.Errorf("Backspace left %q, text left %q", fb.BackspaceChips, fb.TextChips)
+		}
+	}
+	want = append(want,
+		sent{saved: "f_2e47495d"},
+		sent{tokens: without(inWork, "completed")},
+		sent{tokens: []string{}},
+	)
+	if !slices.Equal(fb.ColumnChips, chips["column"]) || !slices.Equal(fb.AssigneeChips, chips["assignee"]) || !slices.Equal(fb.RemovedChips, chips["removed"]) {
+		t.Errorf("chips after column %q, after assignee %q, after removing priority %q", fb.ColumnChips, fb.AssigneeChips, fb.RemovedChips)
+	}
+	if !slices.Equal(fb.RecentChips, []string{"Assignee = Carol Dev", "Due = Overdue"}) {
+		t.Errorf("chips after the recent set: %q", fb.RecentChips)
+	}
+
+	if len(fb.Posts) != len(want) {
+		t.Fatalf("the board was posted %d times with a filter, want %d: %v", len(fb.Posts), len(want), fb.Posts)
+	}
+	for i, w := range want {
+		post := fb.Posts[i]
+		filter, _ := post["filter"].(map[string]any)
+		if len(post) != 1 || filter == nil {
+			t.Errorf("post %d carried %v, want only the filter argument", i, post)
+			continue
+		}
+		if w.saved != "" {
+			if len(filter) != 1 || filter["saved"] != w.saved {
+				t.Errorf("post %d sent %v, want the saved filter by its id %q", i, filter, w.saved)
+			}
+			continue
+		}
+		if _, hasSaved := filter["saved"]; hasSaved || filter["text"] != w.text {
+			t.Errorf("post %d sent %v, want tokens and text %q", i, filter, w.text)
+		}
+		if got := sentTokens(t, filter["tokens"]); !slices.Equal(got, w.tokens) {
+			t.Errorf("post %d sent tokens %q, want %q", i, got, w.tokens)
+		}
+	}
+
+	if !slices.Equal(fb.PillPills, []string{"Mine", "In work *", "Team high priority"}) ||
+		!slices.Equal(fb.PillChips, []string{"Assignee = me", "Column = In progress, To do", "Completed = No"}) {
+		t.Errorf("after the pill: pills %q, chips %q", fb.PillPills, fb.PillChips)
+	}
+	if !slices.Equal(fb.ChangedPills, []string{"Mine", "In work", "Team high priority"}) {
+		t.Errorf("a changed set still marks a pill: %q", fb.ChangedPills)
+	}
+	if !fb.NameFocused || !slices.Equal(fb.SavedPills, []string{"Mine", "In work", "Team high priority", "Urgent *"}) {
+		t.Errorf("+ Save: name focused %v, pills after saving %q", fb.NameFocused, fb.SavedPills)
+	}
+	if fb.BuiltinEdit || fb.RenameStart != "Urgent" || fb.DeleteBlocked != 0 ||
+		!slices.Equal(fb.DeletedPills, []string{"Mine *", "In work", "Team high priority"}) {
+		t.Errorf("saved filter edit: built-in pencil %v, rename from %q, delete without confirm posted %d, pills after delete %q",
+			fb.BuiltinEdit, fb.RenameStart, fb.DeleteBlocked, fb.DeletedPills)
+	}
+	if len(fb.ClearedChips) != 0 {
+		t.Errorf("clear left chips %q", fb.ClearedChips)
 	}
 }
 
