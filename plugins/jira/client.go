@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	pluginVersion  = "0.2.0"
+	pluginVersion  = "0.3.0"
 	userAgent      = "aacpanel-plugin-jira/" + pluginVersion
 	envAPIBase     = "AACP_JIRA_API_URL"
 	envIssueTTL    = "AACP_JIRA_ISSUE_TTL"
@@ -30,6 +30,8 @@ const (
 	maxSearchTotal = 500
 	issueCacheTTL  = 60 * time.Second
 	metaCacheTTL   = 10 * time.Minute
+	boardPageSize  = 50
+	boardMaxPages  = 4
 	selfMoveMaxAge = 24 * time.Hour
 	stateFileName  = "state.json"
 
@@ -362,6 +364,30 @@ type jiraTransitionsResp struct {
 	Transitions []jiraTransition `json:"transitions"`
 }
 
+// jiraBoard is a Jira Software (agile) board; location names the project the
+// board lives in.
+type jiraBoard struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Type     string `json:"type,omitempty"`
+	Location struct {
+		ProjectKey string `json:"projectKey,omitempty"`
+	} `json:"location"`
+}
+
+// jiraBoardColumn is one column of an agile board with the statuses mapped to
+// it; a status reference carries only its id.
+type jiraBoardColumn struct {
+	Name     string       `json:"name"`
+	Statuses []jiraStatus `json:"statuses"`
+}
+
+type jiraBoardConfig struct {
+	ColumnConfig struct {
+		Columns []jiraBoardColumn `json:"columns"`
+	} `json:"columnConfig"`
+}
+
 // SearchJQL runs paginated POST /rest/api/3/search/jql queries using nextPageToken.
 // The legacy /rest/api/3/search endpoint is intentionally never called.
 func (c *jiraClient) SearchJQL(ctx context.Context, baseURL, email, jql string, fields []string, maxTotal int) ([]jiraIssue, error) {
@@ -479,16 +505,21 @@ type jiraPage[T any] struct {
 }
 
 // listPaged reads a startAt-paginated list, at most maxPages pages of pageSize.
+// path may carry a query of its own.
 func listPaged[T any](ctx context.Context, c *jiraClient, baseURL, email, path string, pageSize, maxPages int) ([]T, error) {
 	var out []T
 	startAt := 0
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
 	for range maxPages {
 		q := url.Values{
 			"maxResults": {strconv.Itoa(pageSize)},
 			"startAt":    {strconv.Itoa(startAt)},
 		}
 		var page jiraPage[T]
-		if err := c.doGetTagged(ctx, baseURL, email, path+"?"+q.Encode(), "meta", &page); err != nil {
+		if err := c.doGetTagged(ctx, baseURL, email, path+sep+q.Encode(), "meta", &page); err != nil {
 			return nil, err
 		}
 		out = append(out, page.Values...)
@@ -532,6 +563,36 @@ func (c *jiraClient) ListIssueTypes(ctx context.Context, baseURL, email string) 
 	var out []jiraIssueType
 	if err := c.doGetTagged(ctx, baseURL, email, "/rest/api/3/issuetype", "meta", &out); err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// ListBoards reads the agile boards relevant to a project, the ones whose
+// filter names it, in the order the agile API returns them; an empty
+// projectKey reads every board the account can see.
+func (c *jiraClient) ListBoards(ctx context.Context, baseURL, email, projectKey string, pageSize, maxPages int) ([]jiraBoard, error) {
+	path := "/rest/agile/1.0/board"
+	if projectKey != "" {
+		path += "?" + url.Values{"projectKeyOrId": {projectKey}}.Encode()
+	}
+	return listPaged[jiraBoard](ctx, c, baseURL, email, path, pageSize, maxPages)
+}
+
+// BoardColumnStatuses reads the status ids an agile board maps to its
+// columns: column by column, each column in the order its configuration lists
+// them.
+func (c *jiraClient) BoardColumnStatuses(ctx context.Context, baseURL, email, boardID string) ([]string, error) {
+	var cfg jiraBoardConfig
+	if err := c.doGetTagged(ctx, baseURL, email, "/rest/agile/1.0/board/"+url.PathEscape(boardID)+"/configuration", "meta", &cfg); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, col := range cfg.ColumnConfig.Columns {
+		for _, st := range col.Statuses {
+			if id := strings.TrimSpace(st.ID); id != "" {
+				out = append(out, id)
+			}
+		}
 	}
 	return out, nil
 }
@@ -587,6 +648,9 @@ type persistedState struct {
 	StatusesScope string                   `json:"statusesScope,omitempty"`
 	Statuses      []jiraStatus             `json:"statuses,omitempty"`
 	StatusesAt    time.Time                `json:"statusesAt,omitempty"`
+	BoardScope    string                   `json:"boardScope,omitempty"`
+	BoardStatuses []string                 `json:"boardStatuses,omitempty"`
+	BoardAt       time.Time                `json:"boardAt,omitempty"`
 	PollInit      bool                     `json:"pollInit,omitempty"`
 	PollIssues    map[string]pollIssueSnap `json:"pollIssues,omitempty"`
 	SelfMoves     map[string]selfMoveSnap  `json:"selfMoves,omitempty"`

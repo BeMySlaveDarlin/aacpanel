@@ -143,6 +143,13 @@ type fakeJiraServer struct {
 	labels             []string
 	priorities         []jiraPriority
 	issueTypes         []jiraIssueType
+	// boards are the agile boards by projectKeyOrId, "" for every board;
+	// boardConfigs the board configurations by board id; a non-zero
+	// agileStatus answers every agile request with that status.
+	boards       map[string][]jiraBoard
+	boardConfigs map[string]jiraBoardConfig
+	agileStatus  int
+	boardQueries []url.Values
 }
 
 func (f *fakeJiraServer) calls(path string) int {
@@ -491,6 +498,9 @@ func (f *fakeJiraServer) handle(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(all)
 
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/rest/agile/1.0/board"):
+		f.handleAgile(w, r)
+
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/rest/api/3/issue/") && strings.HasSuffix(r.URL.Path, "/transitions"):
 		key := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/rest/api/3/issue/"), "/transitions")
 		expand := r.URL.Query().Get("expand")
@@ -557,6 +567,43 @@ func (f *fakeJiraServer) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, `{"errorMessages":["unhandled path"]}`, http.StatusNotFound)
 	}
+}
+
+// handleAgile answers the board list one page at a time and a board's
+// configuration, or every agile request with agileStatus when it is set.
+func (f *fakeJiraServer) handleAgile(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	boardID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/rest/agile/1.0/board/"), "/configuration")
+	f.mu.Lock()
+	status := f.agileStatus
+	boards := slices.Clone(f.boards[q.Get("projectKeyOrId")])
+	cfg, hasCfg := f.boardConfigs[boardID]
+	if r.URL.Path == "/rest/agile/1.0/board" {
+		f.boardQueries = append(f.boardQueries, q)
+	}
+	f.mu.Unlock()
+
+	if status != 0 {
+		if status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "60")
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"errorMessages":["agile API refused the request"]}`))
+		return
+	}
+	if r.URL.Path == "/rest/agile/1.0/board" {
+		start, _ := strconv.Atoi(q.Get("startAt"))
+		size, _ := strconv.Atoi(q.Get("maxResults"))
+		start = min(start, len(boards))
+		end := min(len(boards), start+size)
+		_ = json.NewEncoder(w).Encode(jiraPage[jiraBoard]{StartAt: start, MaxResults: size, Total: len(boards), IsLast: end >= len(boards), Values: boards[start:end]})
+		return
+	}
+	if !hasCfg || !strings.HasSuffix(r.URL.Path, "/configuration") {
+		http.Error(w, `{"errorMessages":["board not found"]}`, http.StatusNotFound)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(cfg)
 }
 
 func startJira(t *testing.T, pluginDir, apiURL, token string, settings map[string]any, stateDir string, sessions []action.PluginSessionInfo) (*plugin.Client, string) {

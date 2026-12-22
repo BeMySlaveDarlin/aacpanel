@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "id": "jira",
   "name": "Jira",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Jira Cloud task board by workflow statuses with token filters and saved filters, issue detail card with ADF rendering and comments, dynamic transition field forms, and event notifications",
   "icon": "icon.svg",
   "icons": {
@@ -46,6 +46,12 @@
         "title": "Projects",
         "description": "Jira projects to display and monitor; leave empty to include all visible projects",
         "x-options": { "tool": "list_projects" }
+      },
+      "board": {
+        "type": "string",
+        "title": "Board",
+        "description": "Jira Software board whose columns order the board's status columns; leave empty to use the first board of the first project",
+        "x-options": { "tool": "list_boards" }
       },
       "chipStatuses": {
         "type": "array",

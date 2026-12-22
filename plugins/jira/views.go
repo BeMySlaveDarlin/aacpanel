@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -169,6 +170,9 @@ func (p *jiraPlugin) loadMyself(ctx context.Context, baseURL, email string) (*ji
 		p.state.Statuses = nil
 		p.state.StatusesAt = time.Time{}
 		p.state.StatusesScope = ""
+		p.state.BoardScope = ""
+		p.state.BoardStatuses = nil
+		p.state.BoardAt = time.Time{}
 	}
 	if p.state.Myself != nil && p.state.Myself.AccountID != "" && p.state.Myself.AccountID != user.AccountID {
 		p.state.PollInit = false
@@ -223,6 +227,9 @@ func (p *jiraPlugin) loadProjects(ctx context.Context, baseURL, email string, fo
 		p.state.Statuses = nil
 		p.state.StatusesAt = time.Time{}
 		p.state.StatusesScope = ""
+		p.state.BoardScope = ""
+		p.state.BoardStatuses = nil
+		p.state.BoardAt = time.Time{}
 	}
 	p.state.CredHash = credHash
 	p.state.Projects = slices.Clone(projects)
@@ -346,6 +353,119 @@ func (p *jiraPlugin) loadWorkflowStatuses(ctx context.Context, baseURL, email st
 	p.mu.Unlock()
 	savePersistedState(st)
 	return statuses, false, nil
+}
+
+// boardSource names the agile board whose columns order the board view: the
+// board setting, or else the first board the agile API returns for the first
+// configured project. Both are empty when there is neither.
+func (p *jiraPlugin) boardSource() (boardID, projectKey string) {
+	if id := sdk.StringSetting(p.ctx.Settings, "board"); id != "" {
+		return id, ""
+	}
+	if projects := p.configuredProjects(); len(projects) > 0 {
+		return "", strings.ToUpper(projects[0])
+	}
+	return "", ""
+}
+
+// loadBoardOrder reads the status ids of the agile board's columns in board
+// order. It is metadata like the statuses: held for metaCacheTTL in memory
+// and in state.json, and every outcome is held, so a board view asks the
+// agile API at most once for the board list and once for the configuration
+// in that time. A failed lookup (no Jira Software, no board, no permission)
+// holds an empty order and the board keeps the workflow order; a 429 serves
+// the last order known for the board.
+func (p *jiraPlugin) loadBoardOrder(ctx context.Context, baseURL, email string) []string {
+	boardID, projectKey := p.boardSource()
+	if boardID == "" && projectKey == "" {
+		return nil
+	}
+	scope := "first:" + projectKey
+	if boardID != "" {
+		scope = "id:" + boardID
+	}
+	cacheKey := "board:" + scope
+	if cached, ok := p.metaCache.Get(cacheKey); ok {
+		return slices.Clone(cached.([]string))
+	}
+	p.mu.Lock()
+	p.ensureStateLocked()
+	sameScope := p.state.BoardScope == scope
+	persisted := slices.Clone(p.state.BoardStatuses)
+	persistedAt := p.state.BoardAt
+	p.mu.Unlock()
+	if sameScope && p.now().Sub(persistedAt) < metaCacheTTL {
+		p.metaCache.Set(cacheKey, slices.Clone(persisted), "meta")
+		return persisted
+	}
+
+	order, err := p.fetchBoardOrder(ctx, baseURL, email, boardID, projectKey)
+	if _, rl := sdk.IsRateLimited(err); rl {
+		if !sameScope {
+			persisted = nil
+		}
+		p.metaCache.Set(cacheKey, slices.Clone(persisted), "meta")
+		return persisted
+	}
+	if err != nil {
+		order = nil
+	}
+	p.metaCache.Set(cacheKey, slices.Clone(order), "meta")
+	p.mu.Lock()
+	p.ensureStateLocked()
+	p.state.BoardScope = scope
+	p.state.BoardStatuses = slices.Clone(order)
+	p.state.BoardAt = p.now()
+	st := p.state
+	p.mu.Unlock()
+	savePersistedState(st)
+	return order
+}
+
+func (p *jiraPlugin) fetchBoardOrder(ctx context.Context, baseURL, email, boardID, projectKey string) ([]string, error) {
+	if boardID == "" {
+		boards, err := p.jira.ListBoards(ctx, baseURL, email, projectKey, 1, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(boards) == 0 {
+			return nil, nil
+		}
+		boardID = strconv.FormatInt(boards[0].ID, 10)
+	}
+	return p.jira.BoardColumnStatuses(ctx, baseURL, email, boardID)
+}
+
+// orderStatusesByBoard lays the board view's columns out as the agile board
+// does. statuses come in workflow order with Done-category statuses last.
+// Open statuses the agile board maps to a column come first, column by column
+// and, within one column, in the order its configuration lists them; open
+// statuses the agile board does not show follow in workflow order; Done
+// statuses stay last in workflow order wherever the agile board puts them.
+func orderStatusesByBoard(statuses []jiraStatus, boardOrder []string) []jiraStatus {
+	if len(boardOrder) == 0 {
+		return statuses
+	}
+	rank := make(map[string]int, len(boardOrder))
+	for i, id := range boardOrder {
+		if _, ok := rank[id]; !ok {
+			rank[id] = i
+		}
+	}
+	var onBoard, offBoard, done []jiraStatus
+	for _, st := range statuses {
+		_, ranked := rank[st.ID]
+		switch {
+		case isDoneStatus(&st):
+			done = append(done, st)
+		case ranked:
+			onBoard = append(onBoard, st)
+		default:
+			offBoard = append(offBoard, st)
+		}
+	}
+	slices.SortStableFunc(onBoard, func(a, b jiraStatus) int { return rank[a.ID] - rank[b.ID] })
+	return slices.Concat(onBoard, offBoard, done)
 }
 
 func (p *jiraPlugin) loadMyIssues(ctx context.Context, baseURL, email string, forceFresh bool) ([]jiraIssue, time.Time, bool, error) {
@@ -572,7 +692,7 @@ func (p *jiraPlugin) viewBoard(ctx context.Context, rawArgs json.RawMessage) (*s
 		seenID[issue.Fields.Status.ID] = true
 		statuses = append(statuses, *issue.Fields.Status)
 	}
-	statuses = dedupeStatusesWorkflowOrder(statuses)
+	statuses = orderStatusesByBoard(dedupeStatusesWorkflowOrder(statuses), p.loadBoardOrder(ctx, baseURL, email))
 
 	colIdx := make(map[string]int, len(statuses))
 	cardsByCol := make([][]map[string]any, len(statuses))

@@ -88,6 +88,14 @@ func newServer(app *jiraPlugin) *sdk.Server {
 				Call:        app.listProjects,
 			},
 			{
+				Name:        "list_boards",
+				Title:       "List Jira boards",
+				Description: "Lists Jira Software boards of the selected projects (or all visible boards when empty).",
+				InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+				ReadOnly:    true,
+				Call:        app.listBoards,
+			},
+			{
 				Name:        "list_statuses",
 				Title:       "List workflow statuses",
 				Description: "Lists deduplicated statuses for the selected projects (or all statuses when empty).",
