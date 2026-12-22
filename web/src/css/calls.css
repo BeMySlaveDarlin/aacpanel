@@ -308,6 +308,13 @@ button.filepic {
     font-weight: 600;
 }
 
+/* A mouse scrolls a sheet by its bars, so at a desk they are drawn, the way a
+   table of an answer draws its own; when the bottom one is below what is in
+   sight, a second one rides in sight for it (ui/sidescroll.js). */
+@media (hover: hover) and (pointer: fine) {
+    .filesheet { scrollbar-width: thin; scrollbar-color: var(--ink-faint) transparent; }
+}
+
 .mdcopy.filecopy {
     margin-left: auto;
     width: 34px;

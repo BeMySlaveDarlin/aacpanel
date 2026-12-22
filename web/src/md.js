@@ -10,6 +10,7 @@ import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "./html.js";
 import { Icon } from "./ui/icons.js";
+import { SideScroll } from "./ui/sidescroll.js";
 import { highlight, kept, langOf } from "./hl.js";
 import { MermaidBlock } from "./mermaid.js";
 
@@ -289,6 +290,7 @@ export function render(text, opts) {
                             </tbody>
                         </table>
                     </div>
+                    <${SideScroll} />
                     <button type="button" class="mdcopy" data-md=${raw.join("\n")}
                         title="Copy the table" aria-label="Copy the table">${Icon.copy()}</button>
                 </div>

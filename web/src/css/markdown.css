@@ -157,8 +157,15 @@ code.copyable.copied { background: color-mix(in srgb, var(--ok) 26%, transparent
    can want more than the screen. A column has a ceiling, so one long sentence
    cannot set the width of the table; a cell wraps at that ceiling; and a word
    is broken only when the word itself — a path, a URL — is wider than its
-   column. What is still wider than the plate scrolls inside it, never taking
-   the page along. A table of two or three columns fits the width instead. */
+   column. What is still wider than the plate scrolls sideways inside it,
+   never taking the page along, and never up and down: a table is read with
+   the text around it, and a window of its own would catch the wheel. A table
+   of two or three columns fits the width instead.
+
+   A finger swipes a wide table across. A mouse takes it by the bar along the
+   bottom of the plate, and the plate of a long table keeps that bar below the
+   screen, so at a desk a second bar rides the bottom of what is in sight while
+   the plate's own is out of it (ui/sidescroll.js). */
 .mdtable { overflow-x: auto; overscroll-behavior-x: contain; max-width: 100%; }
 .mdtable table {
     border-collapse: collapse;
@@ -204,25 +211,36 @@ code.copyable.copied { background: color-mix(in srgb, var(--ok) 26%, transparent
     color: var(--ink);
 }
 
-@media (min-width: 1100px) {
-    /* At a desk a table is scrolled sideways by the bar at the bottom of its
-       plate, and a plate taller than the screen keeps that bar out of sight
-       until the table is read to its end. The plate stops short of the
-       screen and scrolls both ways inside, so the bar is in sight wherever
-       the table is read, and the head of the table stays over its rows. */
-    .deskshell .mdtable {
-        max-height: min(70vh, 44rem);
-        overflow: auto;
-        scrollbar-width: thin;
-        scrollbar-color: var(--ink-faint) transparent;
-    }
-    .deskshell .mdtable thead th {
-        position: sticky;
-        top: 0;
-        z-index: 1;
-        background: linear-gradient(rgba(var(--tint), .06), rgba(var(--tint), .06)), var(--void);
-    }
+/* At a desk the plate draws its bar, thin. The second bar is held in sight by
+   position: sticky, and a plate that hid its overflow would hold it inside
+   itself, where it never moves; the plate clips its corners instead. */
+@media (hover: hover) and (pointer: fine) {
+    .mdtab { overflow: clip; }
+    .mdtable { scrollbar-width: thin; scrollbar-color: var(--ink-faint) transparent; }
 }
+
+/* The second bar of a wide box (ui/sidescroll.js): a line with no height of
+   its own after the box, so it takes no room in the text, held at the bottom
+   of what is in sight by its offset, and the bar hanging from it. Its face is
+   the plate's own bar; it lies over rows, so the rows under it are blurred
+   rather than struck through, as under a copy button. */
+.sidescroll {
+    position: sticky;
+    z-index: 1;
+    height: 0;
+}
+.sidescroll > div {
+    position: absolute;
+    bottom: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ink-faint) transparent;
+    background: color-mix(in srgb, var(--void) 62%, transparent);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+}
+.sidescroll > div > div { height: 1px; }
 
 .msg a { color: var(--accent); }
 

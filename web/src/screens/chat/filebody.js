@@ -7,6 +7,7 @@ import { render } from "../../md.js";
 import { highlight } from "../../code.js";
 import { bytes } from "../../format.js";
 import { useWide } from "../../ui/wide.js";
+import { SideScroll } from "../../ui/sidescroll.js";
 import { Photo, PhotoView } from "./photo.js";
 import { filePageURL, PAGE_WHOLE, pickView, sheet } from "./kinds.js";
 
@@ -191,5 +192,6 @@ function Sheet({ text, name }) {
                 </tbody>
             </table>
         </div>
+        <${SideScroll} />
     `;
 }

@@ -1,0 +1,217 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<div id="root"></div>
+<script type="module">
+// Wide tables read with a mouse: an answer in the feed of a conversation, a
+// brief opened over it with its dock, and a CSV file in the viewer. Each is
+// taller than what is in sight and wider than its plate, and the fixture
+// scrolls it through the places the second bar is and is not wanted.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { DesktopShell } from "/src/desktop/shell.js";
+import { Brief } from "/src/screens/brief.js";
+import { Look } from "/src/screens/chat/look.js";
+import { GateHost } from "/src/actions/gate.js";
+import { Sheet } from "/src/ui/sheet.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const fine = matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+const columns = ["service", "where it runs", "what it reads", "what it writes", "owner", "since", "load", "notes",
+    "region", "image", "replicas", "last deploy", "health"];
+const line = (n, apart) => [`svc-${n}`, `/srv/stack-${n}/compose.yml`, `the queue of orders ${n}`, `/var/lib/svc-${n}/state`,
+    `team ${n % 4}`, `2026-0${1 + (n % 9)}-1${n % 9}`, `${n * 7}`, "restarted after the night window, keep an eye on it",
+    `eu-north-${n % 3}`, `registry.local/svc-${n}:1.${n}`, `${1 + (n % 3)}`, `2026-12-1${n % 9} 04:1${n % 9}`,
+    "green, two warnings in the last hour"].map((cell) => (apart === "," ? cell.replace(/,/g, "") : cell)).join(apart);
+const wideTable = [`| ${columns.join(" | ")} |`, `|${columns.map(() => "---").join("|")}|`,
+    ...Array.from({ length: 40 }, (_, n) => `| ${line(n, " | ")} |`)].join("\n");
+const narrowTable = ["| step | took |", "|---|---|", ...Array.from({ length: 40 }, (_, n) => `| step ${n} | ${n} s |`)].join("\n");
+const csv = [columns.join(","), ...Array.from({ length: 200 }, (_, n) => line(n, ","))].join("\n");
+
+const started = Date.now() - 600000;
+const message = (n) => ({ role: n % 2 ? "ai" : "me", pos: n, at: new Date(started + n * 1000).toISOString(),
+    text: n === 3 ? `The services:\n\n${wideTable}\n\nThat is all of them.`
+        : n === 7 ? `The steps:\n\n${narrowTable}`
+        : `message ${n}: ${"read the build output and check the result. ".repeat(6)}` });
+const doc = {
+    id: "wide", sessionId: "gone", cwd: "/srv/proj", title: "Where the services run",
+    lede: "Every service of the stack, and what it touches.",
+    sections: [{ title: "the services", body: ["Read the table before the question.", wideTable, "That is all of them."] }],
+    questions: [{ id: "q1", n: "01", title: "Which one moves first", kind: "pick", ask: "Pick one.",
+        options: [{ key: "A", label: "svc-1" }, { key: "B", label: "svc-2" }] }],
+    closing: ["The rest follows the first."],
+};
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+window.fetch = counted(async (url) => {
+    const u = String(url);
+    if (u.startsWith("/api/chat?")) {
+        const items = Array.from({ length: 9 }, (_, n) => message(n + 1));
+        return json({ items, first: 1, last: 9, total: 9, moreBefore: false, state: null });
+    }
+    if (u.startsWith("/api/chat/file?")) return json({ name: "services.csv", size: csv.length, text: csv, next: 0 });
+    if (u.startsWith("/api/briefs/wide")) return json({ brief: doc, draft: { answers: {} }, reply: "" });
+    if (u.startsWith("/api/acts?")) return json({ acts: [] });
+    if (u.startsWith("/api/term")) return json({ available: false });
+    if (u.startsWith("/api/sessions/archive")) return json({ rows: [], total: 0, limit: 20, offset: 0 });
+    if (u.startsWith("/api/session/")) return json({ to: "" });
+    if (u.startsWith("/api/profiles")) return json({ profiles: [] });
+    return json({});
+});
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+const root = document.getElementById("root");
+const exec = { available: true, kinds: ["session.send"] };
+const until = async (ok, what) => {
+    const end = performance.now() + 4000;
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
+    if (!ok()) throw new Error(`${what} did not come`);
+};
+const name = (el) => (el ? `${el.tagName.toLowerCase()}${[...el.classList].map((c) => `.${c}`).join("")}` : "");
+// port is the bottom of what a scroller shows.
+const port = (el) => el.getBoundingClientRect().top + el.clientTop + el.clientHeight;
+// put scrolls a scroller so a point of the box stands at a share of its height.
+const put = async (scroller, box, edge, share) => {
+    const b = box.getBoundingClientRect();
+    const s = scroller.getBoundingClientRect();
+    scroller.scrollTop += (edge === "top" ? b.top : b.bottom) - s.top - scroller.clientHeight * share;
+};
+// sight is what the second bar of a box is: whether the page has one, whether
+// it shows, where it stands and what a pointer at its middle would take.
+const sight = (box) => {
+    const anchor = box.nextElementSibling && box.nextElementSibling.matches(".sidescroll") ? box.nextElementSibling : null;
+    if (!anchor) return { present: false, shown: false };
+    if (anchor.hidden) return { present: true, shown: false };
+    const bar = anchor.firstElementChild;
+    const r = bar.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return {
+        present: true, shown: true, bottom: r.bottom,
+        left: r.left - (b.left + box.clientLeft), width: r.width - box.clientWidth,
+        range: (bar.scrollWidth - bar.clientWidth) - (box.scrollWidth - box.clientWidth),
+        onTop: Boolean(hit) && bar.contains(hit), over: name(hit),
+    };
+};
+// settled waits for the page to stand still and then for the frames a change
+// of sight takes to reach the bar: the observers report in the task after a
+// frame, and the bar is placed in the frame after that.
+const frame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+const settled = async () => {
+    await quiet();
+    for (let i = 0; i < 3; i++) await frame();
+};
+// look is the bar of a box once it is what the fixture expects, or as it
+// stands when it does not get there.
+const look = async (box, ok) => {
+    await settled();
+    const end = performance.now() + 4000;
+    while (!ok(sight(box)) && performance.now() < end) await frame();
+    return sight(box);
+};
+const shown = (s) => s.shown;
+const gone = (s) => !s.shown;
+const settle = async () => {
+    render(null, root);
+    await quiet();
+    await until(() => !history.state, "the history to settle");
+};
+
+const feed = async () => {
+    const run = { session: "aacpanel", sessionId: "a1", status: "idle", transport: "stream", pct: 20,
+        tokens: 200000, limit: 1000000, cwd: "/srv/proj", model: "claude-opus-5-5", profile: "personal" };
+    render(h(ToastHost, null, h(GateHost, null, html`<${DesktopShell} snapshot=${{ at: 1, sessions: [run] }}
+        tree=${[]} treeError=${null} hostError=${null} ageSec=${1} history=${[]} faults=${[]}
+        alerts=${{ kind: "ready", list: [], reload: () => {} }} openAlerts=${0} exec=${exec} onRefresh=${() => {}}
+        wait=${{ opening: () => [], of: () => null }}
+        theme="space" onTheme=${() => {}} updateReady=${false} updating=${false} onApplyUpdate=${() => {}}
+        route=${{ here: "", via: "", why: "", onRecheck: () => {}, onOpen: () => {} }}
+        jump=${{ name: "aacpanel", id: "a1" }} onJumped=${() => {}} />`)), root);
+    await until(() => document.querySelectorAll(".chatfeed .mdtable").length === 2, "the tables of the feed");
+    await quiet();
+    const scroller = document.querySelector(".chatfeed");
+    const [wide, narrow] = scroller.querySelectorAll(".mdtable");
+    const out = { scrollable: wide.scrollWidth - wide.clientWidth };
+    await put(scroller, wide, "bottom", -1);
+    out.above = await look(wide, gone);
+    await put(scroller, wide, "top", 1 / 3);
+    out.middle = { ...await look(wide, shown), edge: port(scroller),
+        floor: document.querySelector(".composerbox").getBoundingClientRect().top };
+    if (out.middle.shown) {
+        const bar = wide.nextElementSibling.firstElementChild;
+        bar.scrollLeft = 200;
+        await settled();
+        out.barMoves = wide.scrollLeft;
+        wide.scrollLeft = 350;
+        await settled();
+        out.boxMoves = bar.scrollLeft;
+        bar.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+        await settled();
+        out.wheel = wide.scrollLeft;
+    }
+    await put(scroller, wide, "bottom", 2 / 3);
+    out.ownInSight = await look(wide, gone);
+    await put(scroller, narrow, "top", 1 / 3);
+    out.narrow = await look(narrow, gone);
+    await settle();
+    return out;
+};
+
+const brief = async () => {
+    render(h(ToastHost, null, h(GateHost, null, h("div", { class: "shell no-nav" },
+        h(Sheet, { open: true, inner: true, doc: true, label: "brief", onClose: () => {} },
+            h(Brief, { id: "wide", snapshot: { sessions: [] }, exec, onBack: () => {} }))))), root);
+    await until(() => document.querySelector(".brief .mdtable") && document.querySelector(".bdock"), "the brief");
+    await quiet();
+    const scroller = document.querySelector(".sheetbody");
+    const box = document.querySelector(".brief .mdtable");
+    const dock = document.querySelector(".bdock");
+    const out = {};
+    const onDock = (s) => s.shown && Math.abs(s.bottom - dock.getBoundingClientRect().top) <= 1;
+    await put(scroller, box, "top", 1 / 3);
+    out.wide = { ...await look(box, onDock), dock: dock.getBoundingClientRect().top, dockHeight: dock.offsetHeight };
+    // A narrower window wraps the words of the dock onto more lines.
+    document.querySelector(".sheet").style.width = "34rem";
+    await settled();
+    await put(scroller, box, "top", 1 / 3);
+    out.narrow = { ...await look(box, onDock), dock: dock.getBoundingClientRect().top, dockHeight: dock.offsetHeight };
+    await settle();
+    return out;
+};
+
+const file = async () => {
+    // A short window: the sheet is taller than what the viewer shows of it.
+    const short = document.createElement("style");
+    short.textContent = ".pvpanel { height: 26rem; }";
+    document.head.append(short);
+    render(h(ToastHost, null, h(GateHost, null, h(Look, { session: "aacpanel", id: "a1",
+        look: { kind: "file", path: "/srv/services.csv" }, onClose: () => {} }))), root);
+    await until(() => document.querySelector(".filesheet"), "the sheet");
+    await quiet();
+    const scroller = document.querySelector(".callbody");
+    const box = document.querySelector(".filesheet");
+    const out = { scrollable: box.scrollWidth - box.clientWidth };
+    out.top = { ...await look(box, shown), edge: port(scroller) };
+    scroller.scrollTop = scroller.scrollHeight;
+    out.end = await look(box, gone);
+    await settle();
+    short.remove();
+    return out;
+};
+
+window.done = (async () => {
+    const out = { fine };
+    out.feed = await feed();
+    out.file = await file();
+    out.brief = await brief();
+    return out;
+})();
+</script>

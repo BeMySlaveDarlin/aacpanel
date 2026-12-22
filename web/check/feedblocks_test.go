@@ -13,7 +13,8 @@ type blocksShot struct {
 		Buttons int
 		Wrapped bool
 	}
-	Bars int
+	Bars     int
+	SideBars int
 }
 
 // A block of code and a table carry a copy button each, with no bar over them
@@ -35,5 +36,16 @@ func TestTheBlocksOfAnAnswerCarryTheirCopyButtons(t *testing.T) {
 	}
 	if got.List.Buttons != 0 || !got.List.Wrapped {
 		t.Errorf("a list carries %d copy buttons and stands in a wrapper %v: a list is prose", got.List.Buttons, !got.List.Wrapped)
+	}
+}
+
+// A finger swipes a wide table across, so the second bar a desk draws for a
+// table whose own bar is below the screen (sidescroll_test.go) is not on a
+// phone's page at all.
+func TestATableOnAPhoneHasNoSecondBar(t *testing.T) {
+	var got blocksShot
+	runFixture(t, "feedblocks.html", &got)
+	if got.SideBars != 0 {
+		t.Errorf("the table of an answer on a phone carries %d second bars", got.SideBars)
 	}
 }
