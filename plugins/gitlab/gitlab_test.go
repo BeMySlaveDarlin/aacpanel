@@ -269,6 +269,9 @@ type fakeGLMRFixture struct {
 	Reviewers    []string
 	ApprovedBy   []string
 	PipelineStat string
+	Assignees    []string
+	Labels       []string
+	Milestone    string
 }
 
 type fakeGLPipelineJobFixture struct {
@@ -282,9 +285,18 @@ type gqlToken struct {
 }
 
 type gqlField struct {
-	name string
-	args map[string]string
-	sub  []gqlField
+	name  string
+	alias string
+	args  map[string]string
+	sub   []gqlField
+}
+
+// key is the name the field answers under: its alias, or its name.
+func (f gqlField) key() string {
+	if f.alias != "" {
+		return f.alias
+	}
+	return f.name
 }
 
 func lexGraphQL(src string) []gqlToken {
@@ -404,6 +416,7 @@ func (p *gqlParser) parseSelectionSet() ([]gqlField, error) {
 			if !ok || realName.kind != "name" {
 				return nil, fmt.Errorf("expected field name after alias")
 			}
+			f.alias = tok.val
 			f.name = realName.val
 		}
 		if nextTok, ok := p.peek(); ok && nextTok.kind == "punct" && nextTok.val == "(" {
@@ -646,6 +659,24 @@ func projectMRNode(mr fakeGLMRFixture, fields []gqlField, frags map[string][]gql
 				}
 			}
 			out["approvedBy"] = map[string]any{"nodes": nodes}
+		case "assignees":
+			var nodes []map[string]any
+			for _, u := range mr.Assignees {
+				nodes = append(nodes, map[string]any{"username": u})
+			}
+			out["assignees"] = map[string]any{"nodes": nodes}
+		case "labels":
+			var nodes []map[string]any
+			for _, l := range mr.Labels {
+				nodes = append(nodes, map[string]any{"title": l})
+			}
+			out["labels"] = map[string]any{"nodes": nodes}
+		case "milestone":
+			if mr.Milestone == "" {
+				out["milestone"] = nil
+			} else {
+				out["milestone"] = map[string]any{"title": mr.Milestone}
+			}
 		case "headPipeline":
 			if mr.PipelineStat == "" {
 				out["headPipeline"] = nil
@@ -1144,8 +1175,8 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rawManifest, &mDoc); err != nil {
 		t.Fatal(err)
 	}
-	if mDoc["version"] != "0.1.2" {
-		t.Fatalf("version = %v, want 0.1.2", mDoc["version"])
+	if mDoc["version"] != "0.2.0" {
+		t.Fatalf("version = %v, want 0.2.0", mDoc["version"])
 	}
 	if netList, ok := mDoc["network"].([]any); !ok || len(netList) != 0 {
 		t.Fatalf("GitLab manifest.network must be empty, got %v", mDoc["network"])
@@ -2251,11 +2282,11 @@ func TestGitLabClientETag304(t *testing.T) {
 
 	cli := newGLClient()
 	ctx := context.Background()
-	p1, err := cli.ListPipelines(ctx, testURLA, "team/sub/app", "", 10)
+	p1, err := cli.ListPipelines(ctx, testURLA, "team/sub/app", pipelineQuery{}, 10)
 	if err != nil || len(p1) != 1 || p1[0].ID != 7 {
 		t.Fatalf("first fetch failed: %+v err=%v", p1, err)
 	}
-	p2, err := cli.ListPipelines(ctx, testURLA, "team/sub/app", "", 10)
+	p2, err := cli.ListPipelines(ctx, testURLA, "team/sub/app", pipelineQuery{}, 10)
 	if err != nil || len(p2) != 1 || p2[0].ID != 7 {
 		t.Fatalf("304 fetch failed: %+v err=%v", p2, err)
 	}
@@ -2263,7 +2294,7 @@ func TestGitLabClientETag304(t *testing.T) {
 		t.Fatalf("expected 1 conditional 304 response, got %d", notModified.Load())
 	}
 	cli.InvalidateProject("team/sub/app")
-	if _, err := cli.ListPipelines(ctx, testURLA, "team/sub/app", "", 10); err != nil {
+	if _, err := cli.ListPipelines(ctx, testURLA, "team/sub/app", pipelineQuery{}, 10); err != nil {
 		t.Fatal(err)
 	}
 	if notModified.Load() != 1 || hits.Load() != 3 {

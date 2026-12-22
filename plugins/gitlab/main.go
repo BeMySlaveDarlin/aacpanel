@@ -26,11 +26,12 @@ func newServer(app *gitlabPlugin) *sdk.Server {
 			{
 				Name:        "view_mrs",
 				Title:       "Merge requests",
-				Description: "Lists open merge requests authored by you or awaiting your review.",
+				Description: "Lists open merge requests of the configured projects that the active filter selects; Mine, the default, is yours and those awaiting your review.",
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"project": map[string]any{"type": "string", "description": "Optional group/[sub/]project filter"},
+						"filter":  sdk.FilterArgSchema(),
 					},
 				},
 				ReadOnly: true,
@@ -39,16 +40,25 @@ func newServer(app *gitlabPlugin) *sdk.Server {
 			{
 				Name:        "view_pipelines",
 				Title:       "CI/CD pipelines",
-				Description: "Lists recent GitLab CI/CD pipelines for your branches or a selected branch.",
+				Description: "Lists recent GitLab CI/CD pipelines that the active filter selects; Mine, the default, is pipelines you ran or on branches of your open merge requests.",
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"project": map[string]any{"type": "string", "description": "Optional group/[sub/]project filter"},
 						"branch":  map[string]any{"type": "string", "description": "Optional branch/ref filter"},
+						"filter":  sdk.FilterArgSchema(),
 					},
 				},
 				ReadOnly: true,
 				Call:     app.viewPipelines,
+			},
+			{
+				Name:        "filter_values",
+				Title:       "Filter values",
+				Description: "Suggests values for a merge request or pipeline filter field: members, labels, milestones, branches, and projects.",
+				InputSchema: sdk.FilterValuesSchema(),
+				ReadOnly:    true,
+				Call:        app.filterValues,
 			},
 			{
 				Name:        "view_mr",
@@ -217,6 +227,8 @@ func newServer(app *gitlabPlugin) *sdk.Server {
 				Destructive: &destructive,
 				Call:        app.actionCloseMR,
 			},
+			app.filters.SaveFilterTool(app.filterViewFor),
+			app.filters.DeleteFilterTool(app.filterViewFor),
 		},
 	}
 }
@@ -227,11 +239,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "gitlab plugin: %v\n", err)
 		os.Exit(1)
 	}
-	app := &gitlabPlugin{
-		ctx:   contourCtx,
-		gl:    newGLClient(),
-		cache: sdk.NewCache(sdk.DefaultCacheTTL),
-	}
+	app := newGitLabPlugin(contourCtx, newGLClient())
 	if err := newServer(app).ServeStdio(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "gitlab plugin: %v\n", err)
 		os.Exit(1)

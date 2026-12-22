@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,7 @@ import (
 )
 
 const (
-	pluginVersion = "0.1.2"
+	pluginVersion = "0.2.0"
 	userAgent     = "aacpanel-plugin-gitlab/" + pluginVersion
 	envAPIBase    = "AACP_GITLAB_API_URL"
 	maxAPIBytes   = 8 << 20
@@ -317,6 +318,11 @@ type glPipeline struct {
 	User      *glUser `json:"user"`
 }
 
+// glTitled is a referenced object known by its title, such as a milestone.
+type glTitled struct {
+	Title string `json:"title"`
+}
+
 type glMR struct {
 	ID           int64       `json:"id"`
 	IID          int         `json:"iid"`
@@ -333,6 +339,9 @@ type glMR struct {
 	MergedAt     *string     `json:"merged_at"`
 	Author       glUser      `json:"author"`
 	Reviewers    []glUser    `json:"reviewers"`
+	Assignees    []glUser    `json:"assignees"`
+	Labels       []string    `json:"labels"`
+	Milestone    *glTitled   `json:"milestone"`
 	HeadPipeline *glPipeline `json:"head_pipeline"`
 	Approved     *bool       `json:"approved"`
 	ApprovedBy   []struct {
@@ -479,6 +488,22 @@ func (c *glClient) GetProject(ctx context.Context, baseURL, projectPath string) 
 	return &out, nil
 }
 
+type glGQLUsers struct {
+	Nodes []struct {
+		Username string `json:"username"`
+	} `json:"nodes"`
+}
+
+func (u glGQLUsers) users() []glUser {
+	var out []glUser
+	for _, n := range u.Nodes {
+		if n.Username != "" {
+			out = append(out, glUser{Username: n.Username})
+		}
+	}
+	return out
+}
+
 type glGQLMRNode struct {
 	IID          string `json:"iid"`
 	Title        string `json:"title"`
@@ -495,19 +520,48 @@ type glGQLMRNode struct {
 	Author *struct {
 		Username string `json:"username"`
 	} `json:"author"`
-	Reviewers struct {
-		Nodes []struct {
-			Username string `json:"username"`
-		} `json:"nodes"`
-	} `json:"reviewers"`
-	ApprovedBy struct {
-		Nodes []struct {
-			Username string `json:"username"`
-		} `json:"nodes"`
-	} `json:"approvedBy"`
+	Reviewers  glGQLUsers `json:"reviewers"`
+	ApprovedBy glGQLUsers `json:"approvedBy"`
+	Assignees  glGQLUsers `json:"assignees"`
+	Labels     struct {
+		Nodes []glTitled `json:"nodes"`
+	} `json:"labels"`
+	Milestone    *glTitled `json:"milestone"`
 	HeadPipeline *struct {
 		Status string `json:"status"`
 	} `json:"headPipeline"`
+}
+
+// mrCardFields are the merge request fields a list row and the chip read.
+const mrCardFields = `
+		iid
+		title
+		state
+		draft
+		sourceBranch
+		targetBranch
+		webUrl
+		updatedAt
+		approved
+		project { fullPath }
+		author { username }
+		reviewers { nodes { username } }
+		approvedBy { nodes { username } }
+		headPipeline { status }`
+
+// mrFilterFields are the fields only filter tokens read; the snapshot of the
+// chip and the default view goes without them.
+const mrFilterFields = `
+		assignees { nodes { username } }
+		labels { nodes { title } }
+		milestone { title }`
+
+func mrFragment(filterFields bool) string {
+	fields := mrCardFields
+	if filterFields {
+		fields += mrFilterFields
+	}
+	return "\n\tfragment mrFields on MergeRequest {" + fields + "\n\t}"
 }
 
 // FetchGlobalMRs loads the authenticated user and their authored and
@@ -524,23 +578,7 @@ func (c *glClient) FetchGlobalMRs(ctx context.Context, baseURL string) (string, 
 				nodes { ...mrFields }
 			}
 		}
-	}
-	fragment mrFields on MergeRequest {
-		iid
-		title
-		state
-		draft
-		sourceBranch
-		targetBranch
-		webUrl
-		updatedAt
-		approved
-		project { fullPath }
-		author { username }
-		reviewers { nodes { username } }
-		approvedBy { nodes { username } }
-		headPipeline { status }
-	}`
+	}` + mrFragment(false)
 	var res struct {
 		Data struct {
 			CurrentUser *struct {
@@ -572,75 +610,26 @@ func (c *glClient) FetchGlobalMRs(ctx context.Context, baseURL string) (string, 
 	c.viewer = &glUser{Username: cu.Username, Name: cu.Name}
 	c.mu.Unlock()
 
-	convert := func(n glGQLMRNode, fromReview bool) (glMR, string, bool) {
-		iid, err := strconv.Atoi(strings.TrimSpace(n.IID))
-		if err != nil || iid <= 0 {
-			return glMR{}, "", false
-		}
-		proj := ""
-		if n.Project != nil {
-			proj = strings.Trim(strings.TrimSpace(n.Project.FullPath), "/")
-		}
-		mr := glMR{
-			IID:          iid,
-			Title:        n.Title,
-			State:        strings.ToLower(n.State),
-			Draft:        n.Draft,
-			SourceBranch: n.SourceBranch,
-			TargetBranch: n.TargetBranch,
-			WebURL:       n.WebURL,
-			UpdatedAt:    n.UpdatedAt,
-			Approved:     n.Approved,
-		}
-		if proj != "" {
-			mr.References.Full = fmt.Sprintf("%s!%d", proj, iid)
-		} else {
-			proj = mrProjectPath(mr)
-		}
-		if proj == "" {
-			return glMR{}, "", false
-		}
-		if n.Author != nil {
-			mr.Author = glUser{Username: n.Author.Username}
-		}
-		hasViewerReviewer := false
-		for _, r := range n.Reviewers.Nodes {
-			if r.Username == "" {
-				continue
-			}
-			if strings.EqualFold(r.Username, cu.Username) {
-				hasViewerReviewer = true
-			}
-			mr.Reviewers = append(mr.Reviewers, glUser{Username: r.Username})
-		}
-		if fromReview && !hasViewerReviewer {
-			mr.Reviewers = append(mr.Reviewers, glUser{Username: cu.Username})
-		}
-		for _, a := range n.ApprovedBy.Nodes {
-			if a.Username == "" {
-				continue
-			}
-			mr.ApprovedBy = append(mr.ApprovedBy, struct {
-				User glUser `json:"user"`
-			}{User: glUser{Username: a.Username}})
-		}
-		if n.HeadPipeline != nil && n.HeadPipeline.Status != "" {
-			mr.HeadPipeline = &glPipeline{Status: strings.ToLower(n.HeadPipeline.Status)}
-		}
-		return mr, proj, true
-	}
+	return cu.Username, mergeMRNodes(
+		mrNodes{nodes: cu.AuthoredMergeRequests.Nodes},
+		mrNodes{nodes: cu.ReviewRequestedMergeRequests.Nodes, reviewer: cu.Username},
+	), nil
+}
 
-	seen := make(map[string]bool, len(cu.AuthoredMergeRequests.Nodes)+len(cu.ReviewRequestedMergeRequests.Nodes))
-	combined := make([]glMR, 0, len(cu.AuthoredMergeRequests.Nodes)+len(cu.ReviewRequestedMergeRequests.Nodes))
-	for _, src := range []struct {
-		nodes      []glGQLMRNode
-		fromReview bool
-	}{
-		{cu.AuthoredMergeRequests.Nodes, false},
-		{cu.ReviewRequestedMergeRequests.Nodes, true},
-	} {
-		for _, node := range src.nodes {
-			mr, proj, ok := convert(node, src.fromReview)
+// mrNodes is one merge request connection. reviewer, when set, is the user
+// the connection lists review requests of: they stay among the reviewers.
+type mrNodes struct {
+	nodes    []glGQLMRNode
+	reviewer string
+}
+
+// mergeMRNodes converts connections into merge requests without duplicates.
+func mergeMRNodes(conns ...mrNodes) []glMR {
+	seen := make(map[string]bool)
+	combined := make([]glMR, 0)
+	for _, conn := range conns {
+		for _, node := range conn.nodes {
+			mr, proj, ok := node.toMR(conn.reviewer)
 			if !ok {
 				continue
 			}
@@ -652,7 +641,221 @@ func (c *glClient) FetchGlobalMRs(ctx context.Context, baseURL string) (string, 
 			combined = append(combined, mr)
 		}
 	}
-	return cu.Username, combined, nil
+	return combined
+}
+
+func (n glGQLMRNode) toMR(reviewer string) (glMR, string, bool) {
+	iid, err := strconv.Atoi(strings.TrimSpace(n.IID))
+	if err != nil || iid <= 0 {
+		return glMR{}, "", false
+	}
+	proj := ""
+	if n.Project != nil {
+		proj = strings.Trim(strings.TrimSpace(n.Project.FullPath), "/")
+	}
+	mr := glMR{
+		IID:          iid,
+		Title:        n.Title,
+		State:        strings.ToLower(n.State),
+		Draft:        n.Draft,
+		SourceBranch: n.SourceBranch,
+		TargetBranch: n.TargetBranch,
+		WebURL:       n.WebURL,
+		UpdatedAt:    n.UpdatedAt,
+		Approved:     n.Approved,
+	}
+	if proj != "" {
+		mr.References.Full = fmt.Sprintf("%s!%d", proj, iid)
+	} else {
+		proj = mrProjectPath(mr)
+	}
+	if proj == "" {
+		return glMR{}, "", false
+	}
+	if n.Author != nil {
+		mr.Author = glUser{Username: n.Author.Username}
+	}
+	mr.Reviewers = n.Reviewers.users()
+	if reviewer != "" && !slices.ContainsFunc(mr.Reviewers, func(u glUser) bool { return strings.EqualFold(u.Username, reviewer) }) {
+		mr.Reviewers = append(mr.Reviewers, glUser{Username: reviewer})
+	}
+	for _, a := range n.ApprovedBy.users() {
+		mr.ApprovedBy = append(mr.ApprovedBy, struct {
+			User glUser `json:"user"`
+		}{User: a})
+	}
+	mr.Assignees = n.Assignees.users()
+	for _, l := range n.Labels.Nodes {
+		if l.Title != "" {
+			mr.Labels = append(mr.Labels, l.Title)
+		}
+	}
+	if n.Milestone != nil && n.Milestone.Title != "" {
+		mr.Milestone = &glTitled{Title: n.Milestone.Title}
+	}
+	if n.HeadPipeline != nil && n.HeadPipeline.Status != "" {
+		mr.HeadPipeline = &glPipeline{Status: strings.ToLower(n.HeadPipeline.Status)}
+	}
+	return mr, proj, true
+}
+
+// mrArg is one mergeRequests filter argument and the variable that carries it.
+type mrArg struct {
+	name    string
+	varType string
+	value   any
+}
+
+// mrConnection writes one merge requests connection with args, except those
+// named in skip: a user's connection fixes its author or its reviewer itself
+// and does not take that argument.
+func mrConnection(field string, args []mrArg, skip ...string) string {
+	var b strings.Builder
+	b.WriteString(field)
+	b.WriteString("(state: opened, sort: UPDATED_DESC, first: 50")
+	for _, a := range args {
+		if !slices.Contains(skip, a.name) {
+			fmt.Fprintf(&b, ", %s: $%s", a.name, a.name)
+		}
+	}
+	b.WriteString(") { nodes { ...mrFields } }")
+	return b.String()
+}
+
+func mrArgDefs(args []mrArg, vars map[string]any) []string {
+	defs := make([]string, 0, len(args))
+	for _, a := range args {
+		defs = append(defs, "$"+a.name+": "+a.varType)
+		vars[a.name] = a.value
+	}
+	return defs
+}
+
+func mrOperation(defs []string, body string) string {
+	head := "query"
+	if len(defs) > 0 {
+		head += "(" + strings.Join(defs, ", ") + ")"
+	}
+	return head + " {\n" + body + "\n\t}" + mrFragment(true)
+}
+
+type glGQLError struct {
+	Message string `json:"message"`
+	Path    []any  `json:"path"`
+}
+
+// FetchUserMRs loads the open merge requests a user wrote and those awaiting
+// their review, narrowed by args, in one GraphQL call. An empty username is
+// the token's own user.
+func (c *glClient) FetchUserMRs(ctx context.Context, baseURL, username string, args []mrArg) ([]glMR, error) {
+	vars := map[string]any{}
+	defs := mrArgDefs(args, vars)
+	root := "currentUser"
+	if username != "" {
+		root = "user(username: $who)"
+		defs = append([]string{"$who: String!"}, defs...)
+		vars["who"] = username
+	}
+	body := fmt.Sprintf("\t\tu: %s {\n\t\t\tusername\n\t\t\t%s\n\t\t\t%s\n\t\t}", root,
+		mrConnection("authoredMergeRequests", args, "authorUsername"),
+		mrConnection("reviewRequestedMergeRequests", args, "reviewerUsername", "reviewerWildcardId"))
+	type conn struct {
+		Nodes []glGQLMRNode `json:"nodes"`
+	}
+	var res struct {
+		Data struct {
+			U *struct {
+				Username                     string `json:"username"`
+				AuthoredMergeRequests        conn   `json:"authoredMergeRequests"`
+				ReviewRequestedMergeRequests conn   `json:"reviewRequestedMergeRequests"`
+			} `json:"u"`
+		} `json:"data"`
+		Errors []glGQLError `json:"errors"`
+	}
+	if err := c.do(ctx, baseURL, http.MethodPost, "/api/graphql", map[string]any{"query": mrOperation(defs, body), "variables": vars}, &res); err != nil {
+		return nil, err
+	}
+	if len(res.Errors) > 0 {
+		return nil, fmt.Errorf("GitLab GraphQL error: %s", res.Errors[0].Message)
+	}
+	u := res.Data.U
+	if u == nil {
+		// No such user: nothing involves them.
+		return []glMR{}, nil
+	}
+	return mergeMRNodes(
+		mrNodes{nodes: u.AuthoredMergeRequests.Nodes},
+		mrNodes{nodes: u.ReviewRequestedMergeRequests.Nodes, reviewer: u.Username},
+	), nil
+}
+
+// mrProjectsPerRequest caps the projects of one merge request query. GitLab
+// limits a query's complexity to 250; by its rules (a field adds 1, a
+// connection of 50 adds half of what it holds) one project's open merge
+// requests with the fields of a filtered row score about 75.
+const mrProjectsPerRequest = 3
+
+// FetchProjectMRs loads the open merge requests of projects narrowed by args,
+// mrProjectsPerRequest projects per GraphQL call. A project that fails is
+// left out; every project failing is an error.
+func (c *glClient) FetchProjectMRs(ctx context.Context, baseURL string, projects []string, args []mrArg) ([]glMR, error) {
+	batches := slices.Collect(slices.Chunk(projects, mrProjectsPerRequest))
+	outcomes, err := sdk.FetchIsolated(batches, maxProjectConcurrency, func(batch []string) ([]glMR, error) {
+		return c.fetchProjectBatch(ctx, baseURL, batch, args)
+	}, func(batch []string) string { return strings.Join(batch, ", ") })
+	if err != nil {
+		return nil, err
+	}
+	out := make([]glMR, 0)
+	for _, o := range outcomes {
+		out = append(out, o.Value...)
+	}
+	return out, nil
+}
+
+func (c *glClient) fetchProjectBatch(ctx context.Context, baseURL string, batch []string, args []mrArg) ([]glMR, error) {
+	vars := map[string]any{}
+	defs := make([]string, 0, len(batch)+len(args))
+	aliases := make(map[string]bool, len(batch))
+	lines := make([]string, 0, len(batch))
+	conn := mrConnection("mergeRequests", args)
+	for i, proj := range batch {
+		alias := fmt.Sprintf("p%d", i)
+		aliases[alias] = true
+		defs = append(defs, "$"+alias+": ID!")
+		vars[alias] = proj
+		lines = append(lines, fmt.Sprintf("\t\t%s: project(fullPath: $%s) { %s }", alias, alias, conn))
+	}
+	defs = append(defs, mrArgDefs(args, vars)...)
+	var res struct {
+		Data map[string]*struct {
+			MergeRequests struct {
+				Nodes []glGQLMRNode `json:"nodes"`
+			} `json:"mergeRequests"`
+		} `json:"data"`
+		Errors []glGQLError `json:"errors"`
+	}
+	if err := c.do(ctx, baseURL, http.MethodPost, "/api/graphql", map[string]any{"query": mrOperation(defs, strings.Join(lines, "\n")), "variables": vars}, &res); err != nil {
+		return nil, err
+	}
+	for _, e := range res.Errors {
+		if len(e.Path) > 0 {
+			if alias, ok := e.Path[0].(string); ok && aliases[alias] {
+				continue
+			}
+		}
+		return nil, fmt.Errorf("GitLab GraphQL error: %s", e.Message)
+	}
+	conns := make([]mrNodes, 0, len(batch))
+	for i := range batch {
+		if p := res.Data[fmt.Sprintf("p%d", i)]; p != nil {
+			conns = append(conns, mrNodes{nodes: p.MergeRequests.Nodes})
+		}
+	}
+	if len(conns) == 0 {
+		return nil, fmt.Errorf("projects unavailable: %s", strings.Join(batch, ", "))
+	}
+	return mergeMRNodes(conns...), nil
 }
 
 func (c *glClient) ListMergeRequests(ctx context.Context, baseURL, projectPath, state string, perPage int) ([]glMR, error) {
@@ -668,6 +871,39 @@ func (c *glClient) ListMergeRequests(ctx context.Context, baseURL, projectPath, 
 	path := fmt.Sprintf("/api/v4/projects/%s/merge_requests?%s", encodeProjectID(projectPath), q.Encode())
 	if err := c.doGetTagged(ctx, baseURL, path, projectPath, &out); err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// projectRefPaths are the reference lists behind filter suggestions, first
+// page each: members who can be named, labels, active milestones, branches.
+var projectRefPaths = map[string]string{
+	"members":    "members/all?per_page=100",
+	"labels":     "labels?per_page=100",
+	"milestones": "milestones?state=active&per_page=100",
+	"branches":   "repository/branches?per_page=100",
+}
+
+// ListProjectRefs returns one reference list of a project as options: a
+// member by username with their name, the rest by name or title.
+func (c *glClient) ListProjectRefs(ctx context.Context, baseURL, projectPath, kind string) ([]sdk.Option, error) {
+	path := fmt.Sprintf("/api/v4/projects/%s/%s", encodeProjectID(projectPath), projectRefPaths[kind])
+	var items []struct {
+		Username string `json:"username"`
+		Name     string `json:"name"`
+		Title    string `json:"title"`
+	}
+	if err := c.doGetTagged(ctx, baseURL, path, projectPath, &items); err != nil {
+		return nil, err
+	}
+	out := make([]sdk.Option, 0, len(items))
+	for _, it := range items {
+		switch name := strings.TrimSpace(cmp.Or(it.Name, it.Title)); {
+		case it.Username != "":
+			out = append(out, sdk.Option{Value: it.Username, Label: cmp.Or(name, it.Username), Hint: "@" + it.Username})
+		case name != "":
+			out = append(out, sdk.Option{Value: name, Label: name})
+		}
 	}
 	return out, nil
 }
@@ -708,7 +944,20 @@ func (c *glClient) ListMRDiffs(ctx context.Context, baseURL, projectPath string,
 	return out, nil
 }
 
-func (c *glClient) ListPipelines(ctx context.Context, baseURL, projectPath, ref string, perPage int) ([]glPipeline, error) {
+// pipelineQuery is what the pipelines list filters on at GitLab; an empty
+// field does not filter.
+type pipelineQuery struct {
+	Ref      string
+	Status   string
+	Source   string
+	Username string
+}
+
+func (pq pipelineQuery) key() string {
+	return strings.Join([]string{pq.Ref, pq.Status, pq.Source, pq.Username}, "|")
+}
+
+func (c *glClient) ListPipelines(ctx context.Context, baseURL, projectPath string, pq pipelineQuery, perPage int) ([]glPipeline, error) {
 	if perPage <= 0 {
 		perPage = 30
 	}
@@ -716,8 +965,10 @@ func (c *glClient) ListPipelines(ctx context.Context, baseURL, projectPath, ref 
 	q.Set("per_page", fmt.Sprintf("%d", perPage))
 	q.Set("order_by", "id")
 	q.Set("sort", "desc")
-	if ref != "" {
-		q.Set("ref", ref)
+	for key, value := range map[string]string{"ref": pq.Ref, "status": pq.Status, "source": pq.Source, "username": pq.Username} {
+		if value != "" {
+			q.Set(key, value)
+		}
 	}
 	var out []glPipeline
 	path := fmt.Sprintf("/api/v4/projects/%s/pipelines?%s", encodeProjectID(projectPath), q.Encode())

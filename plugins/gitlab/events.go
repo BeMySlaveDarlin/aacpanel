@@ -25,7 +25,7 @@ func (p *gitlabPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 		if err != nil {
 			return projectData{}, err
 		}
-		pipelines, err := p.gl.ListPipelines(ctx, baseURL, proj, "", 10)
+		pipelines, err := p.gl.ListPipelines(ctx, baseURL, proj, pipelineQuery{}, 10)
 		if err != nil {
 			return projectData{}, err
 		}
