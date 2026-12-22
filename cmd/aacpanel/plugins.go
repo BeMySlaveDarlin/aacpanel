@@ -1896,37 +1896,92 @@ func (s *Server) apiPluginSettingOptions(w http.ResponseWriter, r *http.Request)
 		writePluginError(w, http.StatusNotFound, pluginErrNotFound, fmt.Sprintf("setting %q has no x-options in plugin %q", field, m.ID), nil, nil, nil)
 		return
 	}
+	s.writePluginOptions(ctx, w, row, optSpec.Tool, map[string]any{}, !optSpec.Secrets)
+}
+
+// apiPluginFilterValues suggests values for one filter field of a view. It
+// calls only the tool the manifest declares on that view as filterValues,
+// passing {view, field, query}, and answers in the settings options shape.
+func (s *Server) apiPluginFilterValues(w http.ResponseWriter, r *http.Request) {
+	if !s.pluginReady(w, true) {
+		return
+	}
+	instID := r.PathValue("id")
+	viewID := r.PathValue("viewId")
+	if !action.PluginInstanceIDValid(instID) || !action.PluginIDValid(viewID) {
+		writePluginError(w, http.StatusBadRequest, pluginErrBadRequest, "invalid instance or view id", nil, nil, nil)
+		return
+	}
+	field := r.URL.Query().Get("field")
+	query := r.URL.Query().Get("q")
+	if field == "" || len(field) > 128 || len(query) > 200 {
+		writePluginError(w, http.StatusBadRequest, pluginErrBadRequest, "filter values take a field of up to 128 bytes and a query of up to 200", nil, nil, nil)
+		return
+	}
+	ctx := r.Context()
+	row, _, err := s.resolvePluginInstance(ctx, instID)
+	if err != nil {
+		writeMappedPluginErr(w, err, nil)
+		return
+	}
+	m, err := parseStoredManifest(row.Manifest)
+	if err != nil {
+		writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
+		return
+	}
+	if !plugin.SupportsAPIVersion(row.APIVersion, plugin.CurrentAPIVersion) {
+		st := effectiveInstanceStatus(row.APIVersion, nil, PluginInstanceStatus{})
+		s.pluginRT().setStatus(instID, st)
+		writePluginError(w, http.StatusUnprocessableEntity, pluginErrNeedsUpdate, st.Message, nil, nil, &st)
+		return
+	}
+	viewSpec, ok := m.ViewByID(viewID)
+	if !ok {
+		writePluginError(w, http.StatusNotFound, pluginErrNotFound, fmt.Sprintf("view %q not found in plugin %q", viewID, m.ID), nil, nil, nil)
+		return
+	}
+	if viewSpec.FilterValues == "" {
+		writePluginError(w, http.StatusNotFound, pluginErrNotFound, fmt.Sprintf("view %q of plugin %q declares no filterValues tool", viewID, m.ID), nil, nil, nil)
+		return
+	}
+	s.writePluginOptions(ctx, w, row, viewSpec.FilterValues, map[string]any{"view": viewID, "field": field, "query": query}, false)
+}
+
+// writePluginOptions calls a read-only tool of the instance that answers in
+// options.schema.json and writes its {options, note}, recording the instance
+// status as a view call does.
+func (s *Server) writePluginOptions(ctx context.Context, w http.ResponseWriter, row store.PluginInstance, tool string, args map[string]any, allowMissingSecrets bool) {
 	pctx := s.buildPluginContext(ctx, row.ProfileID, row.ContourName)
 	resp, err := s.exec.PluginOp(ctx, action.PluginOpRequest{
 		Op:                  action.PluginOpView,
 		InstanceID:          row.ID,
 		PluginID:            row.PluginID,
 		Hash:                row.Hash,
-		Tool:                optSpec.Tool,
-		Args:                map[string]any{},
+		Tool:                tool,
+		Args:                args,
 		Settings:            row.Settings,
 		Context:             pctx,
-		AllowMissingSecrets: !optSpec.Secrets,
+		AllowMissingSecrets: allowMissingSecrets,
 	})
 	if err != nil {
-		st := s.recordPluginErrorStatus(instID, err)
+		st := s.recordPluginErrorStatus(row.ID, err)
 		writeMappedPluginErr(w, err, &st)
 		return
 	}
 	var tr plugin.ToolCallResult
 	if err := json.Unmarshal(resp.ToolResult, &tr); err != nil {
-		st := s.recordPluginErrorStatus(instID, err)
+		st := s.recordPluginErrorStatus(row.ID, err)
 		writeMappedPluginErr(w, err, &st)
 		return
 	}
 	if err := plugin.ValidateOptions(tr.StructuredContent); err != nil {
-		st := s.recordPluginErrorStatus(instID, err)
+		st := s.recordPluginErrorStatus(row.ID, err)
 		writeMappedPluginErr(w, err, &st)
 		return
 	}
 	var out PluginSettingOptionsResponse
 	if err := json.Unmarshal(tr.StructuredContent, &out); err != nil {
-		st := s.recordPluginErrorStatus(instID, err)
+		st := s.recordPluginErrorStatus(row.ID, err)
 		writeMappedPluginErr(w, err, &st)
 		return
 	}
@@ -1935,7 +1990,7 @@ func (s *Server) apiPluginSettingOptions(w http.ResponseWriter, r *http.Request)
 	}
 	now := formatTimeRFC3339(time.Now())
 	st := PluginInstanceStatus{State: pluginStateOK, MissingSecrets: []string{}, CheckedAt: now}
-	s.pluginRT().setStatus(instID, st)
+	s.pluginRT().setStatus(row.ID, st)
 	writeJSON(w, out)
 }
 

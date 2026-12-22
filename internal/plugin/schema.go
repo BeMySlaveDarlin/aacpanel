@@ -209,9 +209,93 @@ func ValidateView(kindName string, raw []byte) error {
 		return err
 	}
 	if kindName == KindBoard {
-		return validateBoardSemantics(raw)
+		if err := validateBoardSemantics(raw); err != nil {
+			return err
+		}
+	}
+	if kindName == KindList || kindName == KindBoard {
+		if errs := validateFilterSemantics(raw); len(errs) > 0 {
+			return &ValidationError{Target: kindName + " view", Fields: errs}
+		}
 	}
 	return nil
+}
+
+type filterTokenRef struct {
+	Field string `json:"field"`
+	Op    string `json:"op"`
+}
+
+// validateFilterSemantics holds what the screen relies on when it draws the
+// filter block: every token names a declared field with one of its operators,
+// field and saved ids are unique, at most one saved filter is active, and the
+// built-in ones lead the row.
+func validateFilterSemantics(raw []byte) []FieldError {
+	var payload struct {
+		Filter *struct {
+			Fields []struct {
+				ID  string   `json:"id"`
+				Ops []string `json:"ops"`
+			} `json:"fields"`
+			Tokens []filterTokenRef `json:"tokens"`
+			Saved  []struct {
+				ID      string           `json:"id"`
+				Builtin bool             `json:"builtin"`
+				Active  bool             `json:"active"`
+				Tokens  []filterTokenRef `json:"tokens"`
+			} `json:"saved"`
+			Recent []struct {
+				Tokens []filterTokenRef `json:"tokens"`
+			} `json:"recent"`
+		} `json:"filter"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil || payload.Filter == nil {
+		return nil
+	}
+	f := payload.Filter
+	var errs []FieldError
+	ops := make(map[string][]string, len(f.Fields))
+	for i, field := range f.Fields {
+		if _, dup := ops[field.ID]; dup {
+			errs = append(errs, FieldError{Path: fmt.Sprintf("filter.fields[%d].id", i), Message: fmt.Sprintf("duplicate filter field %q", field.ID)})
+		}
+		ops[field.ID] = field.Ops
+	}
+	checkTokens := func(path string, tokens []filterTokenRef) {
+		for i, t := range tokens {
+			fieldOps, declared := ops[t.Field]
+			switch {
+			case !declared:
+				errs = append(errs, FieldError{Path: fmt.Sprintf("%s[%d].field", path, i), Message: fmt.Sprintf("field %q is not declared in filter.fields", t.Field)})
+			case !slices.Contains(fieldOps, t.Op):
+				errs = append(errs, FieldError{Path: fmt.Sprintf("%s[%d].op", path, i), Message: fmt.Sprintf("field %q does not take operator %q", t.Field, t.Op)})
+			}
+		}
+	}
+	checkTokens("filter.tokens", f.Tokens)
+	seen := make(map[string]bool, len(f.Saved))
+	activeSeen, userSeen := false, false
+	for i, s := range f.Saved {
+		if seen[s.ID] {
+			errs = append(errs, FieldError{Path: fmt.Sprintf("filter.saved[%d].id", i), Message: fmt.Sprintf("duplicate saved filter id %q", s.ID)})
+		}
+		seen[s.ID] = true
+		if s.Active {
+			if activeSeen {
+				errs = append(errs, FieldError{Path: fmt.Sprintf("filter.saved[%d].active", i), Message: "at most one saved filter may be active"})
+			}
+			activeSeen = true
+		}
+		if s.Builtin && userSeen {
+			errs = append(errs, FieldError{Path: fmt.Sprintf("filter.saved[%d].builtin", i), Message: "built-in filters come before saved ones"})
+		}
+		userSeen = userSeen || !s.Builtin
+		checkTokens(fmt.Sprintf("filter.saved[%d].tokens", i), s.Tokens)
+	}
+	for i, r := range f.Recent {
+		checkTokens(fmt.Sprintf("filter.recent[%d].tokens", i), r.Tokens)
+	}
+	return errs
 }
 
 func validateBoardSemantics(raw []byte) error {

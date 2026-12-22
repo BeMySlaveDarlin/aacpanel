@@ -95,7 +95,8 @@
           "tool": { "$ref": "common.schema.json#/$defs/toolName" },
           "tab": { "type": "boolean" },
           "open": { "$ref": "common.schema.json#/$defs/id" },
-          "refresh": { "$ref": "#/$defs/refresh" }
+          "refresh": { "$ref": "#/$defs/refresh" },
+          "filterValues": { "$ref": "common.schema.json#/$defs/toolName" }
         },
         "if": {
           "properties": { "tab": { "const": true } },

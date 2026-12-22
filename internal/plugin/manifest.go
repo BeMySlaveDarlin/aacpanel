@@ -129,14 +129,17 @@ type SecretSpec struct {
 }
 
 // ViewSpec declares a panel-rendered view backed by a read-only MCP tool.
+// FilterValues names the read-only tool that suggests values for the view's
+// filter fields; only list and board views take it.
 type ViewSpec struct {
-	ID      string       `json:"id"`
-	Title   string       `json:"title,omitempty"`
-	Kind    string       `json:"kind"`
-	Tool    string       `json:"tool"`
-	Tab     bool         `json:"tab,omitempty"`
-	Open    string       `json:"open,omitempty"`
-	Refresh *RefreshSpec `json:"refresh,omitempty"`
+	ID           string       `json:"id"`
+	Title        string       `json:"title,omitempty"`
+	Kind         string       `json:"kind"`
+	Tool         string       `json:"tool"`
+	Tab          bool         `json:"tab,omitempty"`
+	Open         string       `json:"open,omitempty"`
+	Refresh      *RefreshSpec `json:"refresh,omitempty"`
+	FilterValues string       `json:"filterValues,omitempty"`
 }
 
 // PageSpec declares a sandboxed MCP Apps HTML page served over ui://.
@@ -187,6 +190,19 @@ func (m *Manifest) ViewByID(id string) (ViewSpec, bool) {
 		}
 	}
 	return ViewSpec{}, false
+}
+
+// FilterValuesTools returns the sorted, deduplicated filter values tools
+// declared on views; several views may share one.
+func (m *Manifest) FilterValuesTools() []string {
+	var out []string
+	for _, v := range m.Views {
+		if v.FilterValues != "" && !slices.Contains(out, v.FilterValues) {
+			out = append(out, v.FilterValues)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // HasAction reports whether tool is declared in actions.
@@ -498,6 +514,22 @@ func validateManifestSemantics(m *Manifest) []FieldError {
 		actionTools[a.Tool] = true
 		if prev, clash := readOnlyTools[a.Tool]; clash {
 			add(fmt.Sprintf("actions[%d].tool", i), fmt.Sprintf("tool %q collides with read-only declaration %s", a.Tool, prev))
+		}
+	}
+
+	for i, v := range m.Views {
+		if v.FilterValues == "" {
+			continue
+		}
+		path := fmt.Sprintf("views[%d].filterValues", i)
+		if v.Kind != KindList && v.Kind != KindBoard {
+			add(path, "filterValues is only allowed on list and board views")
+		}
+		if prev, clash := readOnlyTools[v.FilterValues]; clash {
+			add(path, fmt.Sprintf("tool %q collides with read-only declaration %s", v.FilterValues, prev))
+		}
+		if actionTools[v.FilterValues] {
+			add(path, fmt.Sprintf("tool %q collides with action declaration", v.FilterValues))
 		}
 	}
 

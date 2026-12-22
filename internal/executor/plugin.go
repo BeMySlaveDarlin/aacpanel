@@ -554,7 +554,7 @@ func (e *Executor) pluginCallView(ctx context.Context, req action.PluginOpReques
 		mgr.finishCall(req.InstanceID, p, false)
 		return nil, &action.PluginError{
 			Code:    action.PluginCodeToolError,
-			Message: fmt.Sprintf("tool %q is not a declared read-only view, chip, poll or settings option tool", req.Tool),
+			Message: fmt.Sprintf("tool %q is not a declared read-only view, filter values, chip, poll or settings option tool", req.Tool),
 		}
 	}
 	if !toolExists {
@@ -727,7 +727,7 @@ func isReadOnlyManifestTool(m *plugin.Manifest, tool string) bool {
 		return true
 	}
 	for _, v := range m.Views {
-		if v.Tool == tool {
+		if v.Tool == tool || v.FilterValues == tool {
 			return true
 		}
 	}

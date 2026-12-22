@@ -9,6 +9,7 @@
     "title": { "type": "string" },
     "updatedAt": { "type": "string" },
     "emptyText": { "type": "string" },
+    "filter": { "$ref": "common.schema.json#/$defs/filter" },
     "items": {
       "type": "array",
       "items": {

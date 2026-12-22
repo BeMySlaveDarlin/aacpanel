@@ -17,9 +17,10 @@ func (e *ReconcileError) Error() string {
 }
 
 // ReconcileTools verifies a strict match between manifest declarations (views,
-// chip, actions, and poll) and the tools advertised by tools/list. View, chip,
-// and poll tools must declare annotations.readOnlyHint: true; actions marked
-// changes must not declare readOnlyHint: true.
+// their filter values tools, chip, actions, and poll) and the tools advertised
+// by tools/list. View, filter values, chip, and poll tools must declare
+// annotations.readOnlyHint: true; actions marked changes must not declare
+// readOnlyHint: true.
 func ReconcileTools(m *Manifest, tools []MCPTool) error {
 	var problems []string
 	byName := make(map[string]MCPTool, len(tools))
@@ -52,6 +53,9 @@ func ReconcileTools(m *Manifest, tools []MCPTool) error {
 	}
 	if m.Poll != nil {
 		requireReadOnly("poll", m.PollTool())
+	}
+	for _, fvTool := range m.FilterValuesTools() {
+		requireReadOnly("filter values", fvTool)
 	}
 	// Settings option tools are checked at call time when absent so a missing
 	// tool reports a clear error on demand instead of blocking plugin startup.

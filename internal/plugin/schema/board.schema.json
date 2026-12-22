@@ -8,6 +8,7 @@
   "properties": {
     "title": { "type": "string" },
     "updatedAt": { "type": "string" },
+    "filter": { "$ref": "common.schema.json#/$defs/filter" },
     "move": {
       "type": "object",
       "additionalProperties": false,

@@ -137,6 +137,7 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("POST /api/plugins/instances/{id}/chip", g.page(s.apiPluginChipRefresh))
 	mux.Handle("GET /api/plugins/instances/{id}/views/{viewId}", g.page(s.apiPluginView))
 	mux.Handle("POST /api/plugins/instances/{id}/views/{viewId}", g.page(s.apiPluginView))
+	mux.Handle("GET /api/plugins/instances/{id}/views/{viewId}/filter-values", g.page(s.apiPluginFilterValues))
 	mux.Handle("GET /api/plugins/instances/{id}/settings/{field}/options", g.page(s.apiPluginSettingOptions))
 	mux.Handle("GET /api/plugins/instances/{id}/tools", g.page(s.apiPluginTools))
 	mux.Handle("GET /api/plugins/instances/{id}/pages/{pageId}", g.page(s.apiPluginPage))
