@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	pluginVersion  = "0.1.0"
+	pluginVersion  = "0.2.0"
 	userAgent      = "aacpanel-plugin-jira/" + pluginVersion
 	envAPIBase     = "AACP_JIRA_API_URL"
 	envIssueTTL    = "AACP_JIRA_ISSUE_TTL"
@@ -107,24 +107,6 @@ func buildIssueURL(baseURL, issueKey string) string {
 		return ""
 	}
 	return base + "/browse/" + url.PathEscape(issueKey)
-}
-
-func buildAssignedJQL(projects []string) string {
-	var b strings.Builder
-	b.WriteString("assignee = currentUser() AND statusCategory != Done")
-	var quoted []string
-	for _, p := range projects {
-		if pk, err := validateProjectKey(p); err == nil {
-			quoted = append(quoted, `"`+pk+`"`)
-		}
-	}
-	if len(quoted) > 0 {
-		b.WriteString(" AND project in (")
-		b.WriteString(strings.Join(quoted, ", "))
-		b.WriteByte(')')
-	}
-	b.WriteString(" ORDER BY updated DESC")
-	return b.String()
 }
 
 type jiraClient struct {
@@ -487,6 +469,73 @@ func (c *jiraClient) ListAllStatuses(ctx context.Context, baseURL, email string)
 	return out, nil
 }
 
+// jiraPage is one page of a startAt-paginated list.
+type jiraPage[T any] struct {
+	StartAt    int  `json:"startAt"`
+	MaxResults int  `json:"maxResults"`
+	Total      int  `json:"total"`
+	IsLast     bool `json:"isLast"`
+	Values     []T  `json:"values"`
+}
+
+// listPaged reads a startAt-paginated list, at most maxPages pages of pageSize.
+func listPaged[T any](ctx context.Context, c *jiraClient, baseURL, email, path string, pageSize, maxPages int) ([]T, error) {
+	var out []T
+	startAt := 0
+	for range maxPages {
+		q := url.Values{
+			"maxResults": {strconv.Itoa(pageSize)},
+			"startAt":    {strconv.Itoa(startAt)},
+		}
+		var page jiraPage[T]
+		if err := c.doGetTagged(ctx, baseURL, email, path+"?"+q.Encode(), "meta", &page); err != nil {
+			return nil, err
+		}
+		out = append(out, page.Values...)
+		if page.IsLast || len(page.Values) == 0 {
+			return out, nil
+		}
+		startAt += len(page.Values)
+		if page.Total > 0 && startAt >= page.Total {
+			return out, nil
+		}
+	}
+	return out, nil
+}
+
+// SearchAssignableUsers asks Jira for people who can be assigned issues in
+// the projects; Jira matches query against names and email addresses itself.
+func (c *jiraClient) SearchAssignableUsers(ctx context.Context, baseURL, email string, projectKeys []string, query string) ([]jiraUser, error) {
+	q := url.Values{
+		"projectKeys": {strings.Join(projectKeys, ",")},
+		"maxResults":  {strconv.Itoa(sdk.MaxFilterValues)},
+	}
+	if query != "" {
+		q.Set("query", query)
+	}
+	var out []jiraUser
+	if err := c.doGetTagged(ctx, baseURL, email, "/rest/api/3/user/assignable/multiProjectSearch?"+q.Encode(), "meta", &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *jiraClient) ListLabels(ctx context.Context, baseURL, email string) ([]string, error) {
+	return listPaged[string](ctx, c, baseURL, email, "/rest/api/3/label", 1000, 5)
+}
+
+func (c *jiraClient) ListPriorities(ctx context.Context, baseURL, email string) ([]jiraPriority, error) {
+	return listPaged[jiraPriority](ctx, c, baseURL, email, "/rest/api/3/priority/search", 100, 5)
+}
+
+func (c *jiraClient) ListIssueTypes(ctx context.Context, baseURL, email string) ([]jiraIssueType, error) {
+	var out []jiraIssueType
+	if err := c.doGetTagged(ctx, baseURL, email, "/rest/api/3/issuetype", "meta", &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *jiraClient) GetIssue(ctx context.Context, baseURL, email, issueKey string) (*jiraIssue, error) {
 	q := url.Values{"fields": {issueDetailFields}}
 	var issue jiraIssue
@@ -541,6 +590,9 @@ type persistedState struct {
 	PollInit      bool                     `json:"pollInit,omitempty"`
 	PollIssues    map[string]pollIssueSnap `json:"pollIssues,omitempty"`
 	SelfMoves     map[string]selfMoveSnap  `json:"selfMoves,omitempty"`
+	// People names account ids the filter values tool found, so a filter
+	// chip shows a name for someone who has no issue on the board.
+	People map[string]string `json:"people,omitempty"`
 }
 
 func loadPersistedState() persistedState {

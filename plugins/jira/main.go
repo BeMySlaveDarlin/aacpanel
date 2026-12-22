@@ -39,10 +39,23 @@ func newServer(app *jiraPlugin) *sdk.Server {
 			{
 				Name:        "view_board",
 				Title:       "Issue board",
-				Description: "Displays workflow status columns with your open assigned issues and Done columns as drop targets.",
-				InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+				Description: "Displays workflow status columns with the open issues the active filter selects and Done columns as drop targets.",
+				InputSchema: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"filter": sdk.FilterArgSchema(),
+					},
+				},
+				ReadOnly: true,
+				Call:     app.viewBoard,
+			},
+			{
+				Name:        "filter_values",
+				Title:       "Board filter values",
+				Description: "Suggests values for a board filter field: assignable people, statuses, issue types, priorities, labels, projects.",
+				InputSchema: sdk.FilterValuesSchema(),
 				ReadOnly:    true,
-				Call:        app.viewBoard,
+				Call:        app.filterValues,
 			},
 			{
 				Name:        "view_issue",
@@ -114,6 +127,8 @@ func newServer(app *jiraPlugin) *sdk.Server {
 				ReadOnly: false,
 				Call:     app.actionCommentIssue,
 			},
+			app.saveFilterTool(),
+			app.filters.DeleteFilterTool(app.filterViewFor),
 		},
 	}
 }

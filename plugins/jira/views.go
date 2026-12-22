@@ -29,11 +29,16 @@ type jiraPlugin struct {
 	jira       *jiraClient
 	metaCache  *sdk.Cache
 	issueCache *sdk.Cache
+	filters    *sdk.FilterStore
+	values     *sdk.FilterValueCache
 
-	mu              sync.Mutex
-	stateLoaded     bool
-	state           persistedState
-	lastIssues      *issueSnapshot
+	mu          sync.Mutex
+	stateLoaded bool
+	state       persistedState
+	// lastIssues holds the last search of the viewer's issues and of the
+	// board's latest filter, by JQL: under a 429 each view falls back only to
+	// its own query, so a board never shows another filter's issues as its own.
+	lastIssues      map[string]*issueSnapshot
 	lastStatuses    []jiraStatus
 	lastStatusScope string
 	lastIssueCards  map[string]*cachedIssueCard
@@ -48,6 +53,9 @@ func newJiraPlugin(contourCtx *sdk.ContourContext, client *jiraClient, issueTTL 
 		jira:           client,
 		metaCache:      sdk.NewCache(metaCacheTTL),
 		issueCache:     sdk.NewCache(issueTTL),
+		filters:        sdk.NewFilterStore(nil),
+		values:         sdk.NewFilterValueCache(),
+		lastIssues:     make(map[string]*issueSnapshot),
 		lastIssueCards: make(map[string]*cachedIssueCard),
 	}
 }
@@ -341,8 +349,13 @@ func (p *jiraPlugin) loadWorkflowStatuses(ctx context.Context, baseURL, email st
 }
 
 func (p *jiraPlugin) loadMyIssues(ctx context.Context, baseURL, email string, forceFresh bool) ([]jiraIssue, time.Time, bool, error) {
-	projects := p.configuredProjects()
-	jql := buildAssignedJQL(projects)
+	return p.loadIssues(ctx, baseURL, email, buildAssignedJQL(p.configuredProjects()), forceFresh)
+}
+
+// loadIssues runs a search, cached by its JQL: the board on Mine and the chip
+// ask the same query and share one answer, and switching filters back and
+// forth within the TTL asks nothing.
+func (p *jiraPlugin) loadIssues(ctx context.Context, baseURL, email, jql string, forceFresh bool) ([]jiraIssue, time.Time, bool, error) {
 	cacheKey := "issues:" + jql
 	if !forceFresh {
 		if cached, ok := p.issueCache.Get(cacheKey); ok {
@@ -355,7 +368,7 @@ func (p *jiraPlugin) loadMyIssues(ctx context.Context, baseURL, email string, fo
 	if err != nil {
 		if _, rl := sdk.IsRateLimited(err); rl {
 			p.mu.Lock()
-			prev := p.lastIssues
+			prev := p.lastIssues[jql]
 			p.mu.Unlock()
 			if prev != nil {
 				return slices.Clone(prev.issues), prev.fetchedAt, true, nil
@@ -366,8 +379,14 @@ func (p *jiraPlugin) loadMyIssues(ctx context.Context, baseURL, email string, fo
 	fetchedAt := p.now()
 	snap := &issueSnapshot{issues: slices.Clone(issues), fetchedAt: fetchedAt}
 	p.issueCache.Set(cacheKey, snap, "issues")
+	assigned := buildAssignedJQL(p.configuredProjects())
 	p.mu.Lock()
-	p.lastIssues = snap
+	for k := range p.lastIssues {
+		if k != jql && k != assigned {
+			delete(p.lastIssues, k)
+		}
+	}
+	p.lastIssues[jql] = snap
 	p.mu.Unlock()
 	return slices.Clone(issues), fetchedAt, false, nil
 }
@@ -502,17 +521,35 @@ func deriveProjectKeysFromIssues(issues []jiraIssue, limit int) []string {
 	return out
 }
 
-func (p *jiraPlugin) viewBoard(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
+func (p *jiraPlugin) viewBoard(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {
+	var args struct {
+		Filter *sdk.FilterArg `json:"filter"`
+	}
+	if len(rawArgs) > 0 {
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return nil, fmt.Errorf("invalid arguments: %w", err)
+		}
+	}
 	baseURL, email, err := p.requireConfig()
 	if err != nil {
 		return nil, err
 	}
-	issues, fetchedAt, issueStale, err := p.loadMyIssues(ctx, baseURL, email, false)
+	view := boardFilterView()
+	if args.Filter != nil {
+		if err := checkEnumValues(view.Fields, args.Filter.Tokens); err != nil {
+			return nil, err
+		}
+	}
+	applied, err := p.filters.Resolve(view, args.Filter)
+	if err != nil {
+		return nil, err
+	}
+	projects := p.configuredProjects()
+	issues, fetchedAt, issueStale, err := p.loadIssues(ctx, baseURL, email, buildIssueJQL(projects, applied.Set, p.now()), false)
 	if err != nil {
 		return nil, err
 	}
 
-	projects := p.configuredProjects()
 	statusProjects := projects
 	if len(statusProjects) == 0 && len(issues) > 0 {
 		statusProjects = deriveProjectKeysFromIssues(issues, 10)
@@ -608,6 +645,12 @@ func (p *jiraPlugin) viewBoard(ctx context.Context, _ json.RawMessage) (*sdk.Cal
 	} else if len(projects) > 1 {
 		title = strings.Join(projects, ", ") + " Board"
 	}
+	// The search stops at maxSearchTotal issues, newest updates first; the
+	// title says so, as the board has no other place for a note.
+	capped := len(issues) >= maxSearchTotal
+	if capped {
+		title += fmt.Sprintf(" (first %d shown)", maxSearchTotal)
+	}
 	if stale {
 		title += " (stale)"
 	}
@@ -619,12 +662,16 @@ func (p *jiraPlugin) viewBoard(ctx context.Context, _ json.RawMessage) (*sdk.Cal
 			"cardArg":   "issueKey",
 			"columnArg": "statusId",
 		},
+		"filter":  applied.Block(p.peopleLabel(issues)),
 		"columns": columns,
 	}
 	if !fetchedAt.IsZero() {
 		payload["updatedAt"] = fetchedAt.UTC().Format(time.RFC3339)
 	}
 	summary := fmt.Sprintf("%d issues across %d columns", cardCount, len(columns))
+	if capped {
+		summary += fmt.Sprintf(" (first %d shown)", maxSearchTotal)
+	}
 	if stale {
 		summary += " (stale; rate limited)"
 	}
@@ -675,15 +722,20 @@ func (p *jiraPlugin) fallbackIssueCard(issueKey string) (*cachedIssueCard, bool)
 	if cc, ok := p.lastIssueCards[issueKey]; ok && cc.issue != nil {
 		return cc, true
 	}
-	if p.lastIssues != nil {
-		for i := range p.lastIssues.issues {
-			if strings.EqualFold(p.lastIssues.issues[i].Key, issueKey) {
-				cp := p.lastIssues.issues[i]
-				return &cachedIssueCard{issue: &cp, at: p.lastIssues.fetchedAt}, true
+	var found *cachedIssueCard
+	for _, snap := range p.lastIssues {
+		if found != nil && !snap.fetchedAt.After(found.at) {
+			continue
+		}
+		for i := range snap.issues {
+			if strings.EqualFold(snap.issues[i].Key, issueKey) {
+				cp := snap.issues[i]
+				found = &cachedIssueCard{issue: &cp, at: snap.fetchedAt}
+				break
 			}
 		}
 	}
-	return nil, false
+	return found, found != nil
 }
 
 func (p *jiraPlugin) viewIssue(ctx context.Context, rawArgs json.RawMessage) (*sdk.CallResult, error) {

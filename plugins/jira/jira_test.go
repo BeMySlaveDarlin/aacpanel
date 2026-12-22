@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,6 +137,30 @@ type fakeJiraServer struct {
 	forbid             bool
 	failNonAdvancing   bool
 	searchPageSize     int
+	pathCalls          map[string]int
+	users              []jiraUser
+	userQueries        []url.Values
+	labels             []string
+	priorities         []jiraPriority
+	issueTypes         []jiraIssueType
+}
+
+func (f *fakeJiraServer) calls(path string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pathCalls[path]
+}
+
+func (f *fakeJiraServer) total() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.totalCalls
+}
+
+func (f *fakeJiraServer) jql() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastJQL
 }
 
 func statusTodo() jiraStatus {
@@ -317,6 +342,15 @@ func newFakeJiraServer(t *testing.T) *fakeJiraServer {
 			},
 		},
 		searchPageSize: 1,
+		pathCalls:      make(map[string]int),
+		users: []jiraUser{
+			{AccountID: "acc-1", DisplayName: "Alice Dev", Email: testEmail},
+			{AccountID: "acc-2", DisplayName: "Bob Lead"},
+			{AccountID: "acc-3", DisplayName: "Carol Ops", Email: "carol@acme.example"},
+		},
+		labels:     []string{"backend", "api", "frontend"},
+		priorities: []jiraPriority{{ID: "1", Name: "Highest"}, {ID: "2", Name: "High"}, {ID: "3", Name: "Medium"}},
+		issueTypes: []jiraIssueType{{ID: "1", Name: "Task"}, {ID: "2", Name: "Bug"}, {ID: "3", Name: "Task"}, {ID: "4", Name: "Story"}},
 	}
 
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
@@ -328,6 +362,7 @@ func (f *fakeJiraServer) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	f.mu.Lock()
 	f.totalCalls++
+	f.pathCalls[r.URL.Path]++
 	forbid := f.forbid
 	return429 := f.return429
 	retryAfter := f.retryAfter
@@ -418,6 +453,37 @@ func (f *fakeJiraServer) handle(w http.ResponseWriter, r *http.Request) {
 		groups := f.projStatuses[pk]
 		f.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(groups)
+
+	case r.Method == http.MethodGet && r.URL.Path == "/rest/api/3/user/assignable/multiProjectSearch":
+		q := strings.ToLower(r.URL.Query().Get("query"))
+		f.mu.Lock()
+		f.userQueries = append(f.userQueries, r.URL.Query())
+		var found []jiraUser
+		for _, u := range f.users {
+			if strings.Contains(strings.ToLower(u.DisplayName), q) {
+				found = append(found, u)
+			}
+		}
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(found)
+
+	case r.Method == http.MethodGet && r.URL.Path == "/rest/api/3/label":
+		f.mu.Lock()
+		labels := slices.Clone(f.labels)
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(jiraPage[string]{MaxResults: 1000, Total: len(labels), IsLast: true, Values: labels})
+
+	case r.Method == http.MethodGet && r.URL.Path == "/rest/api/3/priority/search":
+		f.mu.Lock()
+		prios := slices.Clone(f.priorities)
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(jiraPage[jiraPriority]{MaxResults: 100, Total: len(prios), IsLast: true, Values: prios})
+
+	case r.Method == http.MethodGet && r.URL.Path == "/rest/api/3/issuetype":
+		f.mu.Lock()
+		types := slices.Clone(f.issueTypes)
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(types)
 
 	case r.Method == http.MethodGet && r.URL.Path == "/rest/api/3/status":
 		f.mu.Lock()
