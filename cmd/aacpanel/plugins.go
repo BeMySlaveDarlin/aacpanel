@@ -1756,14 +1756,43 @@ func (s *Server) apiPluginChipRefresh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, PluginChipResponse{Chip: chip, Status: st})
 }
 
-func (s *Server) apiPluginView(w http.ResponseWriter, r *http.Request) {
-	if !s.pluginReady(w, true) {
-		return
-	}
+// resolvePluginView finds the view a request names in its path: it checks
+// both ids, loads the instance and its stored manifest, refuses an instance
+// whose apiVersion this panel does not speak, and looks the view up. When ok
+// is false it has already answered the request.
+func (s *Server) resolvePluginView(w http.ResponseWriter, r *http.Request) (store.PluginInstance, *plugin.Manifest, plugin.ViewSpec, bool) {
 	instID := r.PathValue("id")
 	viewID := r.PathValue("viewId")
 	if !action.PluginInstanceIDValid(instID) || !action.PluginIDValid(viewID) {
 		writePluginError(w, http.StatusBadRequest, pluginErrBadRequest, "invalid instance or view id", nil, nil, nil)
+		return store.PluginInstance{}, nil, plugin.ViewSpec{}, false
+	}
+	row, _, err := s.resolvePluginInstance(r.Context(), instID)
+	if err != nil {
+		writeMappedPluginErr(w, err, nil)
+		return store.PluginInstance{}, nil, plugin.ViewSpec{}, false
+	}
+	m, err := parseStoredManifest(row.Manifest)
+	if err != nil {
+		writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
+		return store.PluginInstance{}, nil, plugin.ViewSpec{}, false
+	}
+	if !plugin.SupportsAPIVersion(row.APIVersion, plugin.CurrentAPIVersion) {
+		st := effectiveInstanceStatus(row.APIVersion, nil, PluginInstanceStatus{})
+		s.pluginRT().setStatus(instID, st)
+		writePluginError(w, http.StatusUnprocessableEntity, pluginErrNeedsUpdate, st.Message, nil, nil, &st)
+		return store.PluginInstance{}, nil, plugin.ViewSpec{}, false
+	}
+	viewSpec, ok := m.ViewByID(viewID)
+	if !ok {
+		writePluginError(w, http.StatusNotFound, pluginErrNotFound, fmt.Sprintf("view %q not found in plugin %q", viewID, m.ID), nil, nil, nil)
+		return store.PluginInstance{}, nil, plugin.ViewSpec{}, false
+	}
+	return row, m, viewSpec, true
+}
+
+func (s *Server) apiPluginView(w http.ResponseWriter, r *http.Request) {
+	if !s.pluginReady(w, true) {
 		return
 	}
 	args := map[string]any{}
@@ -1782,28 +1811,12 @@ func (s *Server) apiPluginView(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	ctx := r.Context()
-	row, _, err := s.resolvePluginInstance(ctx, instID)
-	if err != nil {
-		writeMappedPluginErr(w, err, nil)
-		return
-	}
-	m, err := parseStoredManifest(row.Manifest)
-	if err != nil {
-		writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
-		return
-	}
-	if !plugin.SupportsAPIVersion(row.APIVersion, plugin.CurrentAPIVersion) {
-		st := effectiveInstanceStatus(row.APIVersion, nil, PluginInstanceStatus{})
-		s.pluginRT().setStatus(instID, st)
-		writePluginError(w, http.StatusUnprocessableEntity, pluginErrNeedsUpdate, st.Message, nil, nil, &st)
-		return
-	}
-	viewSpec, ok := m.ViewByID(viewID)
+	row, m, viewSpec, ok := s.resolvePluginView(w, r)
 	if !ok {
-		writePluginError(w, http.StatusNotFound, pluginErrNotFound, fmt.Sprintf("view %q not found in plugin %q", viewID, m.ID), nil, nil, nil)
 		return
 	}
+	instID := row.ID
+	ctx := r.Context()
 	pctx := s.buildPluginContext(ctx, row.ProfileID, row.ContourName)
 	resp, err := s.exec.PluginOp(ctx, action.PluginOpRequest{
 		Op:         action.PluginOpView,
@@ -1906,45 +1919,21 @@ func (s *Server) apiPluginFilterValues(w http.ResponseWriter, r *http.Request) {
 	if !s.pluginReady(w, true) {
 		return
 	}
-	instID := r.PathValue("id")
-	viewID := r.PathValue("viewId")
-	if !action.PluginInstanceIDValid(instID) || !action.PluginIDValid(viewID) {
-		writePluginError(w, http.StatusBadRequest, pluginErrBadRequest, "invalid instance or view id", nil, nil, nil)
-		return
-	}
 	field := r.URL.Query().Get("field")
 	query := r.URL.Query().Get("q")
 	if field == "" || len(field) > 128 || len(query) > 200 {
 		writePluginError(w, http.StatusBadRequest, pluginErrBadRequest, "filter values take a field of up to 128 bytes and a query of up to 200", nil, nil, nil)
 		return
 	}
-	ctx := r.Context()
-	row, _, err := s.resolvePluginInstance(ctx, instID)
-	if err != nil {
-		writeMappedPluginErr(w, err, nil)
-		return
-	}
-	m, err := parseStoredManifest(row.Manifest)
-	if err != nil {
-		writePluginError(w, http.StatusInternalServerError, pluginErrInvalidManifest, err.Error(), nil, nil, nil)
-		return
-	}
-	if !plugin.SupportsAPIVersion(row.APIVersion, plugin.CurrentAPIVersion) {
-		st := effectiveInstanceStatus(row.APIVersion, nil, PluginInstanceStatus{})
-		s.pluginRT().setStatus(instID, st)
-		writePluginError(w, http.StatusUnprocessableEntity, pluginErrNeedsUpdate, st.Message, nil, nil, &st)
-		return
-	}
-	viewSpec, ok := m.ViewByID(viewID)
+	row, m, viewSpec, ok := s.resolvePluginView(w, r)
 	if !ok {
-		writePluginError(w, http.StatusNotFound, pluginErrNotFound, fmt.Sprintf("view %q not found in plugin %q", viewID, m.ID), nil, nil, nil)
 		return
 	}
 	if viewSpec.FilterValues == "" {
-		writePluginError(w, http.StatusNotFound, pluginErrNotFound, fmt.Sprintf("view %q of plugin %q declares no filterValues tool", viewID, m.ID), nil, nil, nil)
+		writePluginError(w, http.StatusNotFound, pluginErrNotFound, fmt.Sprintf("view %q of plugin %q declares no filterValues tool", viewSpec.ID, m.ID), nil, nil, nil)
 		return
 	}
-	s.writePluginOptions(ctx, w, row, viewSpec.FilterValues, map[string]any{"view": viewID, "field": field, "query": query}, false)
+	s.writePluginOptions(r.Context(), w, row, viewSpec.FilterValues, map[string]any{"view": viewSpec.ID, "field": field, "query": query}, false)
 }
 
 // writePluginOptions calls a read-only tool of the instance that answers in
