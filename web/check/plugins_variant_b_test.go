@@ -30,8 +30,18 @@ type variantBHeadShot struct {
 }
 
 type variantBShot struct {
-	Error              string           `json:"error"`
-	MrGroups           []string         `json:"mrGroups"`
+	Error    string   `json:"error"`
+	MrGroups []string `json:"mrGroups"`
+	MrFilter struct {
+		Bar        bool     `json:"bar"`
+		Chips      int      `json:"chips"`
+		OldField   bool     `json:"oldField"`
+		GroupPills []string `json:"groupPills"`
+	} `json:"mrFilter"`
+	PlFilter struct {
+		Bar      bool `json:"bar"`
+		OldField bool `json:"oldField"`
+	} `json:"plFilter"`
 	MrRowApproved      variantBRowShot  `json:"mrRowApproved"`
 	MrRowReview        variantBRowShot  `json:"mrRowReview"`
 	MrHead             variantBHeadShot `json:"mrHead"`
@@ -114,6 +124,14 @@ func checkVariantBFlow(t *testing.T, got *variantBShot, wide bool) {
 	}
 	if !slices.ContainsFunc(got.MrGroups, func(g string) bool { return strings.Contains(g, "Approved by you") }) {
 		t.Errorf("MR groups missing Approved by you: %v", got.MrGroups)
+	}
+	if f := got.MrFilter; !f.Bar || f.Chips != 3 || f.OldField ||
+		!slices.Equal(f.GroupPills, []string{"All 2", "Approved by you 1", "Review requested 1"}) {
+		t.Errorf("list with a filter block: bar=%v chips=%d oldField=%v groupPills=%q, want the bar in place of the field and the group pills kept",
+			f.Bar, f.Chips, f.OldField, f.GroupPills)
+	}
+	if f := got.PlFilter; f.Bar || !f.OldField {
+		t.Errorf("list without a filter block: bar=%v oldField=%v, want the field filtering rows on screen", f.Bar, f.OldField)
 	}
 	checkVariantBRow(t, "mr approved", got.MrRowApproved, "!12232", nil)
 	checkVariantBRow(t, "mr review", got.MrRowReview, "!12050", nil)

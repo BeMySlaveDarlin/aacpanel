@@ -11,6 +11,7 @@ import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { resetPluginCache } from "/src/data/plugins.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
+import boardFilter from "../../../plugins/yougile/testdata/board-filter.json";
 
 const wide = window.innerWidth >= 1100;
 const nowMs = Date.now();
@@ -455,7 +456,12 @@ window.fetch = counted(async (url) => {
             const viewId = decodeURIComponent(parts[5] || "");
             const payload = viewPayloads[`${instId}:${viewId}`];
             if (!payload) return json({ error: "view not found" }, 404);
-            return json({ viewId, kind: payload.kind, data: payload.data, actionSchemas: {}, status: okStatus(), fetchedAt: isoFresh });
+            // The MR list filters on the plugin's side: its answer carries a
+            // filter block, the one of YouGile's board answer in testdata —
+            // the block reads the same in a list and a board. The pipelines
+            // list carries none and keeps the field filtering rows on screen.
+            const data = viewId === "mrs" ? { ...payload.data, filter: boardFilter.filter } : payload.data;
+            return json({ viewId, kind: payload.kind, data, actionSchemas: {}, status: okStatus(), fetchedAt: isoFresh });
         }
     }
     if (u.pathname.startsWith("/api/session/")) return json({ to: "" });
@@ -557,6 +563,13 @@ window.done = (async () => {
         await until(() => document.querySelector('[data-item-id="algoritmika_org/development/lms!12232"]'), "mr list");
         await quiet();
         const mrGroups = all(".plg2-sec-title").map((el) => text(el));
+        const mrList = document.querySelector('[data-view-kind="list"]');
+        const mrFilter = {
+            bar: Boolean(mrList.querySelector("[data-filter-bar]")),
+            chips: all("[data-filter-bar] .plg-fb-anchor > .plg-fb-bar [data-filter-chip]", mrList).length,
+            oldField: Boolean(mrList.querySelector(".tqsearch")),
+            groupPills: all(".plg2-pill-row button", mrList).map((b) => text(b)),
+        };
         const mrRowApproved = inspectRow(document.querySelector('[data-item-id="algoritmika_org/development/lms!12232"]'));
         const mrRowReview = inspectRow(document.querySelector('[data-item-id="algoritmika_org/development/lms!12050"]'));
 
@@ -606,6 +619,11 @@ window.done = (async () => {
         document.querySelector('.plg-tabs [data-view="pipelines"]').click();
         await until(() => document.querySelector('[data-item-id="north/lms-core#48219"]'), "pipelines list");
         await quiet();
+        const plList = document.querySelector('[data-view-kind="list"]');
+        const plFilter = {
+            bar: Boolean(plList.querySelector("[data-filter-bar]")),
+            oldField: Boolean(plList.querySelector('.tqsearch input[aria-label="Filter items"]')),
+        };
         const plRow = inspectRow(document.querySelector('[data-item-id="north/lms-core#48219"]'));
 
         document.querySelector('[data-item-id="north/lms-core#48219"] .plg2-item-main').click();
@@ -642,6 +660,8 @@ window.done = (async () => {
 
         return {
             mrGroups,
+            mrFilter,
+            plFilter,
             mrRowApproved,
             mrRowReview,
             mrHead,
