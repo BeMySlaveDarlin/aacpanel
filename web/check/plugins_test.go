@@ -1045,6 +1045,10 @@ type filterBarShot struct {
 	SheetClosed    bool             `json:"sheetClosed"`
 	SheetGone      bool             `json:"sheetGone"`
 	DraftChip      string           `json:"draftChip"`
+	DraftChipNot   string           `json:"draftChipNot"`
+	OpChips        []string         `json:"opChips"`
+	NoneChips      []string         `json:"noneChips"`
+	AliceChips     []string         `json:"aliceChips"`
 	ColumnChips    []string         `json:"columnChips"`
 	AssigneeRows   []string         `json:"assigneeRows"`
 	AssigneeChips  []string         `json:"assigneeChips"`
@@ -1115,9 +1119,16 @@ func checkFilterBar(t *testing.T, fb *filterBarShot, wide bool) {
 	if !slices.Equal(fb.ColumnValues, columns) || !slices.Equal(fb.AssigneeRows, people) {
 		t.Errorf("value lists: column=%q assignee=%q, want the field's options and None/Any before the suggestions", fb.ColumnValues, fb.AssigneeRows)
 	}
-	if n := len(fb.ValueAsks); n < 2 || fb.ValueAsks[0].Field != "assignee" || fb.ValueAsks[0].Q != "" || !fb.ValueAsks[0].HasQ ||
-		fb.ValueAsks[n-1].Field != "assignee" || fb.ValueAsks[n-1].Q != "car" || fb.ValueAsks[n-1].AfterTyping < 240 {
-		t.Errorf("suggestions asked %+v, want field=assignee with q, first empty, last \"car\" 250 ms after the typing", fb.ValueAsks)
+	car := slices.IndexFunc(fb.ValueAsks, func(a struct {
+		Field       string  `json:"field"`
+		Q           string  `json:"q"`
+		HasQ        bool    `json:"hasQ"`
+		AfterTyping float64 `json:"afterTyping"`
+	}) bool {
+		return a.Q == "car"
+	})
+	if len(fb.ValueAsks) < 2 || fb.ValueAsks[0].Q != "" || !fb.ValueAsks[0].HasQ || car < 0 || fb.ValueAsks[car].AfterTyping < 240 {
+		t.Errorf("suggestions asked %+v, want field=assignee with q, the first empty, one \"car\" 250 ms after the typing", fb.ValueAsks)
 	}
 	for _, ask := range fb.ValueAsks {
 		if ask.Field != "assignee" {
@@ -1141,60 +1152,79 @@ func checkFilterBar(t *testing.T, fb *filterBarShot, wide bool) {
 	}
 	var want []sent
 	var chips map[string][]string
-	recent := []string{"assignee = user-carol", "due = overdue"}
+	// The recent set with text, applied before the clear: the clear has to
+	// drop the text as well as the tokens.
+	recent := sent{tokens: []string{"column != col-done"}, text: "kanban"}
 	inWork := []string{"assignee = @me", "column = col-progress", "column = col-todo", "completed = no"}
 	if !wide {
 		cols := with(opening, "column = col-todo", "column = col-progress")
 		three := with(cols, "assignee = user-carol")
+		noPriority := without(three, "sticker:")
+		// None over the people, Alice over None, Bob under "is not".
+		ops := with(without(noPriority, "assignee"), "assignee = user-alice", "assignee != user-bob")
 		want = []sent{
 			{tokens: cols},
 			{tokens: three},
-			{tokens: without(three, "sticker:")},
-			{tokens: recent},
+			{tokens: noPriority},
+			{tokens: ops},
+			recent,
 		}
 		chips = map[string][]string{
 			"column":   {"Assignee = me, Bob Reviewer", "Column = In progress, To do", "Priority = High", "Completed = No"},
 			"assignee": {"Assignee = me, Bob Reviewer, Carol Dev", "Column = In progress, To do", "Priority = High", "Completed = No"},
 			"removed":  {"Assignee = me, Bob Reviewer, Carol Dev", "Column = In progress, To do", "Completed = No"},
+			"ops":      {"Assignee != Bob Reviewer", "Assignee = Alice Example", "Column = In progress, To do", "Completed = No"},
 		}
 		if !slices.Equal(fb.ColumnOps, []string{"=", "!="}) || fb.ApplyLabel != "Apply · 2" || !fb.SheetClosed || !fb.SheetGone {
 			t.Errorf("sheet steps: ops=%q apply=%q closedAfterApply=%v closedAfterRecent=%v", fb.ColumnOps, fb.ApplyLabel, fb.SheetClosed, fb.SheetGone)
 		}
+		if !slices.Equal(fb.OpChips, chips["ops"]) {
+			t.Errorf("after None, Alice and Bob under is not: chips %q, want %q", fb.OpChips, chips["ops"])
+		}
 	} else {
-		done := with(opening, "column = col-done")
+		done := with(opening, "column != col-done")
 		three := with(done, "assignee = user-carol")
 		noCompleted := without(three, "completed")
+		alice := with(without(noCompleted, "assignee"), "assignee = user-alice")
 		want = []sent{
 			{tokens: done},
 			{tokens: three},
 			{tokens: noCompleted},
-			{tokens: noCompleted, text: "kanban"},
-			{tokens: without(noCompleted, "sticker:"), text: "kanban"},
-			{tokens: recent},
+			{tokens: with(without(noCompleted, "assignee"), "assignee = @none")},
+			{tokens: alice},
+			{tokens: alice, text: "kanban"},
+			{tokens: without(alice, "sticker:"), text: "kanban"},
+			recent,
 		}
 		chips = map[string][]string{
-			"column":    {"Assignee = me, Bob Reviewer", "Column = Done", "Priority = High", "Completed = No"},
-			"assignee":  {"Assignee = me, Bob Reviewer, Carol Dev", "Column = Done", "Priority = High", "Completed = No"},
-			"backspace": {"Assignee = me, Bob Reviewer, Carol Dev", "Column = Done", "Priority = High"},
-			"text":      {"Assignee = me, Bob Reviewer, Carol Dev", "Column = Done", "Priority = High", "“kanban”"},
-			"removed":   {"Assignee = me, Bob Reviewer, Carol Dev", "Column = Done", "“kanban”"},
+			"column":    {"Assignee = me, Bob Reviewer", "Column != Done", "Priority = High", "Completed = No"},
+			"assignee":  {"Assignee = me, Bob Reviewer, Carol Dev", "Column != Done", "Priority = High", "Completed = No"},
+			"backspace": {"Assignee = me, Bob Reviewer, Carol Dev", "Column != Done", "Priority = High"},
+			"none":      {"Assignee = None", "Column != Done", "Priority = High"},
+			"alice":     {"Assignee = Alice Example", "Column != Done", "Priority = High"},
+			"text":      {"Assignee = Alice Example", "Column != Done", "Priority = High", "“kanban”"},
+			"removed":   {"Assignee = Alice Example", "Column != Done", "“kanban”"},
 		}
-		if fb.DraftChip != "Column=" || !fb.EscClosed || !fb.RecentClosed {
-			t.Errorf("dropdown: draft chip %q, closed by Escape %v, closed after a recent set %v", fb.DraftChip, fb.EscClosed, fb.RecentClosed)
+		if fb.DraftChip != "Column=" || fb.DraftChipNot != "Column!=" || !fb.EscClosed || !fb.RecentClosed {
+			t.Errorf("dropdown: draft chip %q then %q, closed by Escape %v, closed after a recent set %v",
+				fb.DraftChip, fb.DraftChipNot, fb.EscClosed, fb.RecentClosed)
 		}
 		if !slices.Equal(fb.BackspaceChips, chips["backspace"]) || !slices.Equal(fb.TextChips, chips["text"]) {
 			t.Errorf("Backspace left %q, text left %q", fb.BackspaceChips, fb.TextChips)
 		}
+		if !slices.Equal(fb.NoneChips, chips["none"]) || !slices.Equal(fb.AliceChips, chips["alice"]) {
+			t.Errorf("None after people left %q, a person after None left %q", fb.NoneChips, fb.AliceChips)
+		}
 	}
 	want = append(want,
+		sent{tokens: []string{}},
 		sent{saved: "f_2e47495d"},
 		sent{tokens: without(inWork, "completed")},
-		sent{tokens: []string{}},
 	)
 	if !slices.Equal(fb.ColumnChips, chips["column"]) || !slices.Equal(fb.AssigneeChips, chips["assignee"]) || !slices.Equal(fb.RemovedChips, chips["removed"]) {
 		t.Errorf("chips after column %q, after assignee %q, after removing priority %q", fb.ColumnChips, fb.AssigneeChips, fb.RemovedChips)
 	}
-	if !slices.Equal(fb.RecentChips, []string{"Assignee = Carol Dev", "Due = Overdue"}) {
+	if !slices.Equal(fb.RecentChips, []string{"Column != Done", "“kanban”"}) {
 		t.Errorf("chips after the recent set: %q", fb.RecentChips)
 	}
 

@@ -161,9 +161,11 @@ function fbLabel(t) {
 }
 function fbNormalize(tokens) {
     const at = (t) => fbFields.findIndex((f) => f.id === t.field);
+    // Code-point order, as the plugin sorts: the session's locale has no say.
+    const cmp = (a, b) => (a < b ? -1 : (a > b ? 1 : 0));
     return tokens
         .map((t) => ({ field: t.field, op: t.op, value: t.value, label: fbLabel(t) }))
-        .sort((a, b) => at(a) - at(b) || a.op.localeCompare(b.op) || a.value.localeCompare(b.value));
+        .sort((a, b) => at(a) - at(b) || cmp(a.op, b.op) || cmp(a.value, b.value));
 }
 const fbKey = (set) => JSON.stringify([(set.tokens || []).map((t) => [t.field, t.op, t.value]), set.text || ""]);
 function fbBlock() {
@@ -803,6 +805,10 @@ window.done = (async () => {
     const fbPills = () => Array.from(document.querySelectorAll("[data-filter-saved]"))
         .map((el) => `${text(el)}${el.getAttribute("aria-pressed") === "true" ? " *" : ""}`);
     const fbPostCount = () => pluginRequests.filter((r) => r.method === "POST" && r.path === boardPath).length;
+    // The recent set of testdata with text: "Column != Done" and "kanban".
+    const fbKanban = (scope) => Array.from(document.querySelectorAll(`${scope} [data-filter-recent]`))
+        .find((el) => el.querySelectorAll("[data-filter-chip]").length === 2
+            && el.querySelector('[data-filter-chip="column:!="]') && el.querySelector('[data-filter-chip="text"]'));
     // The next post of the board answered and drawn.
     const fbApplied = async (label, before) => {
         await until(() => fbPostCount() > before, `${label} post`);
@@ -869,13 +875,31 @@ window.done = (async () => {
         await fbApplied("remove priority", fbBefore);
         filterBar.removedChips = fbChips();
 
-        // A recent set applies as it was.
+        // None takes the place of the people picked under its operator and a
+        // person takes the place of None; the values picked under "is not" go
+        // out with that operator.
         fbBefore = fbPostCount();
         fbBar().click();
-        const recentRow = await until(
-            () => Array.from(document.querySelectorAll('[data-filter-sheet="fields"] [data-filter-recent]')).find((el) => text(el).includes("Overdue")),
-            "recent set with Overdue",
-        );
+        (await until(() => document.querySelector('[data-filter-sheet="fields"] [data-filter-field="assignee"]'), "assignee row for operators")).click();
+        const opStep = await until(() => document.querySelector('[data-filter-sheet="values"][data-filter-field="assignee"]'), "assignee step for operators");
+        await until(() => opStep.querySelector('[data-filter-value="user-alice"]'), "assignee suggestions for operators");
+        await quiet();
+        opStep.querySelector('[data-filter-value="@none"]').click();
+        await until(() => opStep.querySelector('[data-filter-value="@none"][aria-pressed="true"]'), "None picked");
+        opStep.querySelector('[data-filter-value="user-alice"]').click();
+        await until(() => opStep.querySelector('[data-filter-value="user-alice"][aria-pressed="true"]'), "Alice picked");
+        opStep.querySelector('[data-filter-op="!="]').click();
+        await until(() => opStep.querySelector('[data-filter-op="!="][aria-checked="true"]'), "is not chosen");
+        opStep.querySelector('[data-filter-value="user-bob"]').click();
+        await until(() => opStep.querySelector('[data-filter-value="user-bob"][aria-pressed="true"]'), "Bob picked under is not");
+        opStep.querySelector("[data-filter-apply]").click();
+        await fbApplied("is not", fbBefore);
+        filterBar.opChips = fbChips();
+
+        // A recent set applies as it was, its text with it.
+        fbBefore = fbPostCount();
+        fbBar().click();
+        const recentRow = await until(() => fbKanban('[data-filter-sheet="fields"]'), "recent set with text");
         await quiet();
         recentRow.click();
         await fbApplied("recent", fbBefore);
@@ -902,6 +926,10 @@ window.done = (async () => {
         await until(() => document.querySelector('[data-filter-draft="column"]') && document.querySelector('[data-filter-pop="values"]'), "column waits for a value");
         await quiet();
         filterBar.draftChip = text(document.querySelector('[data-filter-draft="column"]'));
+        // The operator of the waiting chip switches to "is not" and goes out with the value.
+        document.querySelector('[data-filter-draft="column"] [data-filter-op]').click();
+        await until(() => document.querySelector('[data-filter-draft="column"] [data-filter-op="!="]'), "draft switched to is not");
+        filterBar.draftChipNot = text(document.querySelector('[data-filter-draft="column"]'));
         filterBar.columnValues = Array.from(document.querySelectorAll('[data-filter-pop="values"] [data-filter-value]')).map((el) => el.getAttribute("data-filter-value"));
         setInput(fbInput(), "do");
         await until(() => document.querySelectorAll('[data-filter-pop="values"] [data-filter-value]').length === 2, "values matching do");
@@ -933,6 +961,16 @@ window.done = (async () => {
         await fbApplied("backspace", fbBefore);
         filterBar.backspaceChips = fbChips();
 
+        // None takes the place of the people of its operator, and a person
+        // then takes the place of None.
+        for (const [value, key] of [["@none", "noneChips"], ["user-alice", "aliceChips"]]) {
+            fbBefore = fbPostCount();
+            (await until(() => document.querySelector('[data-filter-pop="fields"] [data-filter-field="assignee"]'), `assignee field for ${value}`)).click();
+            (await until(() => document.querySelector(`[data-filter-pop="values"] [data-filter-value="${value}"]`), `${value} offered`)).click();
+            await fbApplied(value, fbBefore);
+            filterBar[key] = fbChips();
+        }
+
         // Escape closes the dropdown.
         press("Escape");
         await until(() => !document.querySelector("[data-filter-pop]"), "dropdown closed by Escape");
@@ -953,19 +991,22 @@ window.done = (async () => {
         await fbApplied("remove priority", fbBefore);
         filterBar.removedChips = fbChips();
 
-        // A recent set applies as it was and closes the dropdown.
+        // A recent set applies as it was, its text with it, and closes the dropdown.
         fbBefore = fbPostCount();
         fbInput().blur();
         fbInput().focus();
-        const recentRow = await until(
-            () => Array.from(document.querySelectorAll('[data-filter-pop="fields"] [data-filter-recent]')).find((el) => text(el).includes("Overdue")),
-            "recent set with Overdue",
-        );
+        const recentRow = await until(() => fbKanban('[data-filter-pop="fields"]'), "recent set with text");
         recentRow.click();
         await fbApplied("recent", fbBefore);
         filterBar.recentChips = fbChips();
         filterBar.recentClosed = !document.querySelector("[data-filter-pop]");
     }
+
+    // The cross at the end of the bar clears the tokens and the text.
+    fbBefore = fbPostCount();
+    fbBar().querySelector("[data-filter-clear]").click();
+    await fbApplied("clear", fbBefore);
+    filterBar.clearedChips = fbChips();
 
     // A pill applies its saved filter by id.
     fbBefore = fbPostCount();
@@ -1018,12 +1059,6 @@ window.done = (async () => {
     await until(() => document.querySelector('[data-filter-saved="mine"][aria-pressed="true"]'), "Mine active after delete");
     await quiet();
     filterBar.deletedPills = fbPills();
-
-    // The cross at the end of the bar clears the set.
-    fbBefore = fbPostCount();
-    fbBar().querySelector("[data-filter-clear]").click();
-    await fbApplied("clear", fbBefore);
-    filterBar.clearedChips = fbChips();
 
     const fbAsked = pluginRequests.slice(fbFrom);
     filterBar.posts = fbAsked.filter((r) => r.method === "POST" && r.path === boardPath).map((r) => r.body.args);
