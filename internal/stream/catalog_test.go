@@ -1,6 +1,8 @@
 package stream
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -88,6 +90,29 @@ func TestTheHandshakeKeepsTheMenuOfItsAccount(t *testing.T) {
 	}
 	if got := values(readCatalog(t, work)); got != "sonnet>claude-sonnet-5" {
 		t.Errorf("another account's handshake changed the menu of this one to %q", got)
+	}
+}
+
+// A session started on a link to the home of its account keeps the menu
+// under the home itself, where the collector looks for it: the registry of
+// the contours names the home, and the link is another way to it.
+func TestTheMenuOfAHomeReachedThroughALinkIsKeptUnderTheHome(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "evirma")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := keepCatalog(link, json.RawMessage(`{"models":[{"value":"opus","resolvedModel":"claude-opus-5-5"}]}`), time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(home))
+	want := filepath.Join(keptDir(), "catalogs", hex.EncodeToString(sum[:16])+".json")
+	if _, err := os.Stat(want); err != nil {
+		t.Errorf("the menu of a session started on a link is not under its home, where the collector reads it: %v", err)
 	}
 }
 
