@@ -17,15 +17,13 @@ func (p *yougilePlugin) recordSelfMove(taskID, columnID string) {
 	if p.state.SelfMoves == nil {
 		p.state.SelfMoves = make(map[string]selfMoveSnap)
 	}
+	// PollTasks keeps the column poll_events last saw. Moving it here would
+	// leave the recorded move unconsumed, so it would later swallow someone
+	// else's move into the same column, and a task list that still shows the
+	// old column would be announced as a move back.
 	p.state.SelfMoves[taskID] = selfMoveSnap{
 		ColumnID: columnID,
 		At:       p.now(),
-	}
-	if p.state.PollTasks != nil {
-		if snap, ok := p.state.PollTasks[taskID]; ok {
-			snap.ColumnID = columnID
-			p.state.PollTasks[taskID] = snap
-		}
 	}
 	st := p.state
 	p.mu.Unlock()

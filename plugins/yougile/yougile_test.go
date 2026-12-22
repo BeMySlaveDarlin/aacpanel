@@ -685,7 +685,7 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if m.ID != "yougile" || m.APIVersion != 1 || m.Version != "0.2.1" {
+	if m.ID != "yougile" || m.APIVersion != 1 || m.Version != "0.2.2" {
 		t.Fatalf("unexpected manifest identity: %+v", m)
 	}
 
@@ -721,8 +721,8 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Initialize (configured): %v", err)
 	}
-	if initRes.ServerInfo.Version != "0.2.1" {
-		t.Fatalf("server version = %q, want 0.2.1", initRes.ServerInfo.Version)
+	if initRes.ServerInfo.Version != "0.2.2" {
+		t.Fatalf("server version = %q, want 0.2.2", initRes.ServerInfo.Version)
 	}
 	toolsCold, err := cCfg.ListTools(ctx)
 	if err != nil {
@@ -1396,6 +1396,80 @@ func TestYouGilePollEventsAssignedAndMoved(t *testing.T) {
 	}
 	if seen["task_moved:task-2:col-todo->col-progress"] != "task_moved:To do -> In progress" {
 		t.Fatalf("missing expected external task_moved event: %+v", ev2.Events)
+	}
+}
+
+// The task list may still show the old column right after our own move. The
+// snapshot follows the list alone, and the recorded move absorbs the change
+// once, whenever the list catches up; later moves by others are announced.
+func TestYouGileSelfMoveSurvivesLaggingListAndIsAbsorbedOnce(t *testing.T) {
+	fake := newFakeYGServer(t)
+	app, _, _ := newInProcessTestApp(t, fake, 60*time.Second)
+	ctx := context.Background()
+	setColumn := func(col string) {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		for i := range fake.tasks {
+			if fake.tasks[i].ID == "task-1" {
+				fake.tasks[i].ColumnID = col
+			}
+		}
+	}
+	moved := func(step string) []string {
+		t.Helper()
+		res, err := app.pollEvents(ctx, nil)
+		if err != nil {
+			t.Fatalf("%s: poll_events: %v", step, err)
+		}
+		raw, err := json.Marshal(res.Structured)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := plugin.ValidateEvents(raw); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		var out struct {
+			Events []struct {
+				Event string `json:"event"`
+				Key   string `json:"key"`
+			} `json:"events"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, ev := range out.Events {
+			if ev.Event == "task_moved" {
+				keys = append(keys, ev.Key)
+			}
+		}
+		return keys
+	}
+
+	if got := moved("baseline"); len(got) != 0 {
+		t.Fatalf("baseline poll must be silent, got %v", got)
+	}
+	res, err := app.actionMoveTask(ctx, json.RawMessage(`{"taskId":"task-1","columnId":"`+testColDone+`"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("move_task: %+v err=%v", res, err)
+	}
+
+	setColumn(testColProg)
+	if got := moved("lagging list"); len(got) != 0 {
+		t.Fatalf("a list still showing the old column after our own move must stay silent, got %v", got)
+	}
+	setColumn(testColDone)
+	if got := moved("list caught up"); len(got) != 0 {
+		t.Fatalf("our own move must not be announced, got %v", got)
+	}
+
+	setColumn(testColProg)
+	if got := moved("colleague moves away"); !slices.Equal(got, []string{"task_moved:task-1:col-done->col-progress"}) {
+		t.Fatalf("colleague's move away: got %v", got)
+	}
+	setColumn(testColDone)
+	if got := moved("colleague moves back"); !slices.Equal(got, []string{"task_moved:task-1:col-progress->col-done"}) {
+		t.Fatalf("colleague's move back into our former target: got %v", got)
 	}
 }
 

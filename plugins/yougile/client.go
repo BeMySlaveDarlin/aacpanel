@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	pluginVersion     = "0.2.1"
+	pluginVersion     = "0.2.2"
 	userAgent         = "aacpanel-plugin-yougile/" + pluginVersion
 	defaultAPIBase    = "https://ru.yougile.com/api-v2"
 	envAPIBase        = "AACP_YOUGILE_API_URL"
