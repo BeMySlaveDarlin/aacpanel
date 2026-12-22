@@ -735,6 +735,30 @@ func TestGitLabFilterBatchesAndFallback(t *testing.T) {
 	}
 }
 
+// With no projects configured or discovered, the viewer's merge requests come
+// from every project of the host, and only the Project tokens themselves keep
+// a project in or out.
+func TestGitLabFilterProjectWithoutConfiguredProjects(t *testing.T) {
+	fake := newFilterFakeGitLab(t)
+	app := newGLFilterTestApp(t, fake.srv.URL)
+	m := loadGLManifest(t)
+	sorted := func(r glListResp) []string {
+		ids := r.ids()
+		slices.Sort(ids)
+		return ids
+	}
+
+	if got := sorted(callGLList(t, app.viewMRs, glFilterArg(""), m)); !slices.Equal(got, []string{"group/alpha!1", "group/beta!2", "other/x!6"}) {
+		t.Fatalf("the base must hold merge requests of three projects, got %v", got)
+	}
+	if got := sorted(callGLList(t, app.viewMRs, glFilterArg("", glTok(fieldProject, "=", "group/alpha")), m)); !slices.Equal(got, []string{"group/alpha!1"}) {
+		t.Fatalf("Project = group/alpha kept %v", got)
+	}
+	if got := sorted(callGLList(t, app.viewMRs, glFilterArg("", glTok(fieldProject, "!=", "group/alpha")), m)); !slices.Equal(got, []string{"group/beta!2", "other/x!6"}) {
+		t.Fatalf("Project != group/alpha kept %v", got)
+	}
+}
+
 func TestGitLabPipelineFilters(t *testing.T) {
 	fake := newFilterFakeGitLab(t)
 	app := newGLFilterTestApp(t, fake.srv.URL, "group/alpha", "group/beta")
