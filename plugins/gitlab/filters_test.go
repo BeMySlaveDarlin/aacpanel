@@ -760,7 +760,7 @@ func TestGitLabPipelineFilters(t *testing.T) {
 		t.Fatalf("Mine after the chip sent %d GraphQL and %v REST requests, want 0", len(gql), rest)
 	}
 	// Beta has no merge request of the viewer, and its list does not say who
-	// ran a pipeline, so all of beta's count as the viewer's, as before.
+	// ran a pipeline, so all of beta's count as the viewer's, as the chip counts them.
 	if !slices.Equal(mine.ids(), []string{"group/beta#23", "group/beta#22", "group/beta#21", "group/alpha#11"}) || !slices.Equal(mine.active(), []string{builtinMine}) {
 		t.Fatalf("Mine rows %v active %v", mine.ids(), mine.active())
 	}

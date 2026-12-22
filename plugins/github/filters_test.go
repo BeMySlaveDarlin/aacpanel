@@ -744,7 +744,7 @@ func TestGitHubRunFilters(t *testing.T) {
 		return out
 	}
 
-	// Mine reads the chip's snapshot and the plain latest runs, as before.
+	// Mine reads the chip's snapshot and the plain latest runs.
 	if _, err := app.viewChip(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
