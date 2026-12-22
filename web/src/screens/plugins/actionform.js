@@ -134,17 +134,6 @@ function arrayItemOptions(items) {
     return [];
 }
 
-export function allEditableFields(schema) {
-    if (!schema || !schema.properties || typeof schema.properties !== "object") return [];
-    const requiredSet = new Set(Array.isArray(schema.required) ? schema.required : []);
-    const out = [];
-    for (const [key, prop] of Object.entries(schema.properties)) {
-        if (prop && prop.readOnly === true) continue;
-        out.push({ key, prop, required: requiredSet.has(key) });
-    }
-    return out;
-}
-
 export function initialFieldValues(fields, initialArgs) {
     const args = initialArgs && typeof initialArgs === "object" ? initialArgs : {};
     const init = {};
