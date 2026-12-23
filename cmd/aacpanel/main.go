@@ -29,7 +29,6 @@ import (
 	"aacpanel/internal/repo"
 	"aacpanel/internal/rules"
 	"aacpanel/internal/store"
-	"aacpanel/internal/termlink"
 	"aacpanel/internal/usage"
 	"aacpanel/internal/watchcfg"
 	"aacpanel/web"
@@ -265,46 +264,11 @@ func run() error {
 		log.Print("the executor is not configured (AACP_EXEC_SOCKET is empty): actions are unavailable")
 	}
 
-	termSocket := env("AACP_TERM_SOCKET", "/run/aacpanel-exec/term.sock")
-	if _, err := os.Stat(termSocket); err != nil {
-		log.Printf("the session terminal is unavailable (%s): %v", termSocket, err)
-		termSocket = ""
-	}
-
-	chatSocket := env("AACP_CHAT_SOCKET", "/host-state/chat/chat.sock")
-	if _, err := os.Stat(chatSocket); err != nil {
-		log.Printf("the session chat is unavailable (%s): %v", chatSocket, err)
-		chatSocket = ""
-	} else {
-		log.Printf("session chat: %s", chatSocket)
-	}
-
-	// The shelf of readings answers on a socket of its own: a reading is up to
-	// two hundred notes, 8 MB, and the chat socket takes a request up to 1 MiB.
-	reviewSocket := env("AACP_REVIEW_SOCKET", "/host-state/reviews/review.sock")
-	if _, err := os.Stat(reviewSocket); err != nil {
-		log.Printf("the shelf of readings is unavailable (%s): %v", reviewSocket, err)
-		reviewSocket = ""
-	} else {
-		log.Printf("shelf of readings: %s", reviewSocket)
-	}
-
-	usageSocket := env("AACP_USAGE_SOCKET", "/host-state/usage/usage.sock")
-	if _, err := os.Stat(usageSocket); err != nil {
-		log.Printf("usage collection is unavailable (%s): %v", usageSocket, err)
-		usageSocket = ""
-	} else {
-		log.Printf("usage collection: %s", usageSocket)
-	}
+	links := linkHost()
 
 	termPublic := env("AACP_TERM_PUBLIC", "0") == "1"
 	if termPublic {
-		if termSocket == "" {
-			log.Print("the terminal is on for the public listener, but there is no terminal socket — " +
-				"its endpoints will answer that the terminal is not configured")
-		} else {
-			log.Print("the session terminal is reachable from outside too: AACP_TERM_PUBLIC=1")
-		}
+		log.Print("the session terminal is reachable from outside too: AACP_TERM_PUBLIC=1")
 	}
 
 	srv := &Server{
@@ -317,11 +281,11 @@ func run() error {
 		passkey:    passkey,
 		tokens:     tokens,
 		exec:       execClient,
-		terms:      newTerminals(termlink.NewClient(termSocket)),
-		chat:       chat.New(chatSocket),
-		shelf:      &chat.ReviewShelf{Socket: reviewSocket},
+		terms:      links.terms,
+		chat:       links.chat,
+		shelf:      links.shelf,
 		paint:      repo.NewCache(repo.CacheEntries),
-		usage:      usage.NewScanner(usage.New(usageSocket), db),
+		usage:      usage.NewScanner(links.usage, db),
 		push:       push,
 		writer:     writer,
 		tmpl:       tmpl,

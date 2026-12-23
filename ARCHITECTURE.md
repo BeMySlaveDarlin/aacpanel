@@ -191,6 +191,15 @@ compose). What is mounted is the **directory**, not the socket itself: a
 bind-mount of a file is tied to the inode, and a restart of the executor would
 silently break the link until the container was recreated.
 
+**Every socket of the host is dialled at the request.** The container may come
+up before the executor and the collector — the system docker starts it on a
+reboot ahead of the owner's units, and a restart of either makes its socket
+anew. So the service keeps each path it is given and never decides at its
+start whether a part is there: the terminal, the chat, the shelf of readings
+and usage collection dial their socket on every request, answer that the part
+is unavailable for now while it is missing, and come alive with the first
+request after it appears.
+
 **Questions go down the same socket.** Besides actions, the service asks the
 executor what it can do here, which permission a session is standing on,
 whether it has a window open, its models, its MCP servers, what it says about

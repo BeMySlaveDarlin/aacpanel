@@ -150,6 +150,13 @@ func (o *screenOpener) asked() (string, uint16, uint16) {
 func termStand(t *testing.T, opener termlink.Opener) *Server {
 	t.Helper()
 	path := socketPath(t, "t.sock")
+	serveTerm(t, path, opener)
+	return &Server{terms: newTerminals(termlink.NewClient(path))}
+}
+
+// serveTerm stands the executor's end of the terminal socket at path.
+func serveTerm(t *testing.T, path string, opener termlink.Opener) {
+	t.Helper()
 	srv := termlink.NewServer(path, opener)
 	ln, err := srv.Listen()
 	if err != nil {
@@ -165,7 +172,6 @@ func termStand(t *testing.T, opener termlink.Opener) *Server {
 		cancel()
 		<-done
 	})
-	return &Server{terms: newTerminals(termlink.NewClient(path))}
 }
 
 func TestTerminalStreamReachesBrowser(t *testing.T) {
