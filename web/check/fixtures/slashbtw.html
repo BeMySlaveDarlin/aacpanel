@@ -18,8 +18,24 @@ import { setLiveSessions, setProfileMap } from "/src/actions/registry.js";
 import { COMPLETION_DELAY } from "/src/screens/chat/autocomplete.js";
 import { until } from "/check/fixtures/pie.js";
 
+// The search for tasks waits 40 ms here for the typing to stop. While the
+// fixture types a word key by key, it holds the search each key sets off
+// rather than timing it: on a loaded machine the next frame can come later
+// than 40 ms, and the next key would read as typed after a pause. A held
+// search the next key did not cancel goes once the word is typed.
 const setTimer = window.setTimeout;
-window.setTimeout = (fn, ms, ...args) => setTimer(fn, ms === COMPLETION_DELAY ? 40 : ms, ...args);
+const clearTimer = window.clearTimeout;
+const held = new Map();
+let holding = false;
+let heldIds = 0;
+window.setTimeout = (fn, ms, ...args) => {
+    if (ms !== COMPLETION_DELAY) return setTimer(fn, ms, ...args);
+    if (!holding) return setTimer(fn, 40, ...args);
+    heldIds -= 1;
+    held.set(heldIds, () => fn(...args));
+    return heldIds;
+};
+window.clearTimeout = (id) => { if (!held.delete(id)) clearTimer(id); };
 
 const profiles = [{ id: 1, profile: "shared contour", groups: [{ name: "shared group", projects: [
     { id: 7, name: "shared project", session: "proj", path: "/srv/proj" },
@@ -240,10 +256,18 @@ window.done = (async () => {
     await type("#10", 3, () => rows().some((r) => r.label.startsWith("#101")));
     out.numberRows = rows();
     out.taskPicked = await tab();
+    holding = true;
     input("#l");
-    await new Promise((r) => requestAnimationFrame(r));
+    await until(() => held.size === 1, "the search of the first key");
+    holding = false;
     input("#la");
-    await type("#land", 5, () => rows().some((r) => r.label.startsWith("#101")));
+    // Rows of a search before the word is whole are the same rows: what is
+    // waited for is the answer to the whole word.
+    await type("#land", 5, () => log.tasks.some((q) => q.q === "land") && rows().some((r) => r.label.startsWith("#101")));
+    for (const [id, search] of held) {
+        held.delete(id);
+        search();
+    }
     out.wordRows = rows();
     out.wordPicked = await tab();
     out.taskQueries = log.tasks.slice();
