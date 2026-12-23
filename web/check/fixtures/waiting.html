@@ -188,27 +188,29 @@ window.done = (async () => {
     const closed = rowCard("request", req.id);
     out.fullReply = label(closed) === "request · can't" && closed.querySelector(".requeststeps")?.textContent.includes("printf ready")
         && closed.querySelector(".requestreply")?.textContent === "No power." && !closed.querySelector(".actfoot, .requeststate");
-    // A round goes a question at a time under strips of its steps; Back
-    // returns to an answered step, and a review comes before the answer goes.
+    // A round goes a question at a time under strips of its steps; the arrow
+    // back returns to an answered step, and a review comes before the answer
+    // goes.
     draw({ ...session, status: "waiting", waitingFor: "input needed", statusUpdatedAt: Date.now() - 1000 });
     state = { ask: { toolUseId: "round", at, questions: [
         { header: "Plan", text: "Choose the plan", options: [{ label: "A" }, { label: "B" }] },
         { header: "Region", text: "Choose the region", options: [{ label: "West" }, { label: "East" }] },
     ] } };
     await publish();
-    const stepsOf = () => [...form().querySelectorAll(".asksteps i")].map((i) => i.className);
-    out.oneStep = form().querySelectorAll(".askone").length === 1 && form().textContent.includes("Choose the plan")
+    const stepsOf = () => [...form().querySelectorAll(".bdecision-segment")]
+        .map((s) => (s.classList.contains("current") ? "now" : s.classList.contains("answered") ? "done" : ""));
+    out.oneStep = form().querySelectorAll(".bdecision").length === 1 && form().textContent.includes("Choose the plan")
         && !form().textContent.includes("Choose the region") && JSON.stringify(stepsOf()) === '["now",""]';
-    form().querySelectorAll(".askpick")[0].click(); await until(() => form()?.textContent.includes("Choose the region"));
+    form().querySelectorAll(".bchoice-pick")[0].click(); await until(() => form()?.textContent.includes("Choose the region"));
     out.steps = form().textContent.includes("Choose the region") && !form().textContent.includes("Choose the plan")
-        && JSON.stringify(stepsOf()) === '["done","now"]' && form().querySelector(".askcount")?.textContent === "1/2";
-    button("Back").click(); await until(() => form()?.textContent.includes("Choose the plan"));
-    out.back = form().textContent.includes("Choose the plan") && form().querySelectorAll(".askopt.on").length === 1;
-    form().querySelectorAll(".askpick")[1].click(); await until(() => form()?.textContent.includes("Choose the region"));
-    form().querySelectorAll(".askpick")[0].click(); await until(() => form()?.querySelector(".askreview"));
-    const rows = [...form().querySelectorAll(".askreview .askrow")].map((row) => row.querySelector(".askrowa").textContent.trim());
-    out.review = JSON.stringify(rows) === '["B","West"]' && !form().querySelector(".askone");
-    button("Send").click(); await until(() => count() === 0 && document.querySelector(".actsent"));
+        && JSON.stringify(stepsOf()) === '["done","now"]' && form().querySelector(".askcount")?.textContent === "1 of 2 answered";
+    button("‹").click(); await until(() => form()?.textContent.includes("Choose the plan"));
+    out.back = form().textContent.includes("Choose the plan") && form().querySelectorAll(".bchoice.picked").length === 1;
+    form().querySelectorAll(".bchoice-pick")[1].click(); await until(() => form()?.textContent.includes("Choose the region"));
+    form().querySelectorAll(".bchoice-pick")[0].click(); await until(() => form()?.querySelector(".bdecision-summary"));
+    const rows = [...form().querySelectorAll(".bsummary-row")].map((row) => row.querySelector(".bsummary-answer, .bsummary-open").textContent.trim());
+    out.review = JSON.stringify(rows) === '["B","West"]' && !form().querySelector(".bdecision");
+    button("Send answers").click(); await until(() => count() === 0 && document.querySelector(".actsent"));
     out.round = sent.at(-1).kind === "session.answer" && JSON.stringify(sent.at(-1).params.picks) === "[[2],[1]]" && count() === 0;
     // The answer stays on screen, quiet, until the transcript brings its card.
     out.sentStays = document.querySelector(".chatfeed .actsent")?.textContent.includes("B") === true
@@ -219,7 +221,7 @@ window.done = (async () => {
     await publish();
     // The field under the form dismisses the question with words, and the form
     // keeps a way of its own for a person with nothing to type.
-    out.twoWays = Boolean(form()?.querySelector(".askpick")) && Boolean(form()?.querySelector(".askdrop:enabled"));
+    out.twoWays = Boolean(form()?.querySelector(".bchoice-pick")) && Boolean(form()?.querySelector(".askdrop:enabled"));
     const start = sent.length;
     await type(document.querySelector(".composer > textarea"), "Let's discuss.");
     out.dismissHint = document.querySelector(".composer > textarea").placeholder === "your words dismiss the question";
@@ -383,8 +385,8 @@ window.done = (async () => {
     const answerAsk = async (live, id) => {
         state = { ask: { toolUseId: id, at, questions: [{ text: "Ship it?", options: [{ label: "Ship" }, { label: "Hold" }] }] } };
         draw({ ...live, status: "waiting", waitingFor: "input needed" });
-        await until(() => form()?.querySelector(".askpick"));
-        form().querySelector(".askpick").click();
+        await until(() => form()?.querySelector(".bchoice-pick"));
+        form().querySelector(".bchoice-pick").click();
         await until(sentCard);
         state = {};
     };

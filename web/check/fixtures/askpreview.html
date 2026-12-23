@@ -93,28 +93,29 @@ render(h(ToastHost, null, h(GateHost, null, h(Page))), document.getElementById("
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// show opens the drawing of one option and says whether it came up.
+// show opens the drawing of one option by the line under it and says whether
+// it came up.
 async function show(n) {
-    document.querySelectorAll(".askinfo")[n].click();
+    document.querySelectorAll(".bchoice-details > summary")[n].click();
     await quiet();
-    return { open: document.querySelectorAll(".askdrawing")[n]?.classList.contains("expanded") && document.querySelectorAll(".askdrawing")[n]?.textContent.includes(n ? "51820" : "HEADER") || false, inline: !document.querySelector(".askover, .sheet.on") };
+    return { open: document.querySelectorAll(".bchoice-details")[n]?.open && document.querySelectorAll(".bchoice-details")[n]?.textContent.includes(n ? "51820" : "HEADER") || false, inline: !document.querySelector(".askover, .sheet.on") };
 }
 
 window.done = (async () => {
-    for (let i = 0; i < 1000 && !document.querySelector(".askinfo"); i += 1) await sleep(4);
+    for (let i = 0; i < 1000 && !document.querySelector(".bchoice-details"); i += 1) await sleep(4);
     await quiet();
 
     const wide = await show(0);
     const narrow = await show(1);
 
-    document.querySelectorAll(".askpick")[1].click();
+    document.querySelectorAll(".bchoice-pick")[1].click();
     await quiet();
-    const button = document.querySelector(".askfoot .btn.primary");
+    const button = document.querySelector(".bdecision-foot .btn.primary");
     const label = button ? button.textContent.trim() : "";
     const off = !button || button.disabled;
     if (button) button.click();
     await quiet();
 
-    return { wide, narrow, label, off, sent, waiting: !document.querySelector(".askopt") };
+    return { wide, narrow, label, off, sent, waiting: !document.querySelector(".bchoice") };
 })();
 </script>

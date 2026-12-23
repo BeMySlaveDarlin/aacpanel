@@ -100,7 +100,7 @@ const until = async (ok) => {
 const settled = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const sheet = () => root.querySelector(".askround, .askserverform:not([hidden])");
-const primary = () => sheet().querySelector(".askfoot .btn.primary");
+const primary = () => sheet().querySelector(".bdecision-foot .btn.primary");
 const type = (el, value) => {
     const proto = el.tagName === "INPUT" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
     Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
@@ -120,45 +120,45 @@ async function round() {
     ask = plan;
     render(wrap(html`<${Chat} name=${thread.session} id=${thread.sessionId} live=${thread} exec=${exec}
                               onBack=${() => {}} onUsage=${() => {}} />`), root);
-    if (!await until(() => sheet() && sheet().querySelector(".askopt .askpick"))) throw new Error("the round did not show");
+    if (!await until(() => sheet() && sheet().querySelector(".bchoice .bchoice-pick"))) throw new Error("the round did not show");
     await settled();
     const out = { label: sheet().querySelector(".askhead").getAttribute("aria-label"), prose: readQuestion(sheet()) };
-    const own = sheet().querySelector(".askown .askpick");
-    out.own = Boolean(own && !own.disabled);
+    const own = sheet().querySelector(".askown .bchoice-pick");
+    out.own = Boolean(own && !own.querySelector("input").disabled);
     // Dismissing is open two ways: the field under the form with words, and
     // the form's own button with none.
     const dismiss = sheet().querySelector(".askdrop");
     out.drop = Boolean(dismiss && !dismiss.disabled)
         && root.querySelector(".composer > textarea")?.placeholder === "your words dismiss the question";
 
-    sheet().querySelectorAll(".askopts .askopt:not(.askown) .askpick")[1].click();
+    sheet().querySelectorAll(".bchoice:not(.askown) .bchoice-pick")[1].click();
     if (!await until(() => /Paste the token/.test(text(sheet().querySelector(".asktext"))))) throw new Error("no second step");
     await settled();
-    const field = sheet().querySelector(".askone .askinput");
+    const field = sheet().querySelector(".bdecision .askinput");
     out.second = {
         tag: field ? field.tagName.toLowerCase() : "", type: field ? field.type : "",
-        options: sheet().querySelectorAll(".askone .askopt").length,
-        label: text(sheet().querySelector(".askone .asklabel")),
+        options: sheet().querySelectorAll(".bdecision .bchoice").length,
+        label: text(sheet().querySelector(".bdecision-position")),
     };
     type(field, "s3cret-token");
     await settled();
     out.secondButton = text(primary());
     primary().click();
-    if (!await until(() => sheet().querySelector(".askreview"))) throw new Error("no review");
+    if (!await until(() => sheet().querySelector(".bdecision-summary"))) throw new Error("no review");
     await settled();
-    out.review = text(sheet().querySelector(".askreview"));
+    out.review = text(sheet().querySelector(".bdecision-summary"));
 
     // Back to the first question for a note beside the pick.
-    sheet().querySelectorAll(".askedit")[0].click();
+    sheet().querySelectorAll(".bsummary-row")[0].click();
     if (!await until(() => sheet().querySelector(".asknote"))) throw new Error("no field for a note beside the pick");
     await settled();
     type(sheet().querySelector(".asknote"), "and keep the old helper");
     await settled();
-    primary().click();
+    sheet().querySelector(".bdecision-next").click();
     if (!await until(() => /Paste the token/.test(text(sheet().querySelector(".asktext"))))) throw new Error("no way forward");
     await settled();
     primary().click();
-    if (!await until(() => sheet().querySelector(".askreview"))) throw new Error("no review the second time");
+    if (!await until(() => sheet().querySelector(".bdecision-summary"))) throw new Error("no review the second time");
     await settled();
     out.sendLabel = text(primary());
     primary().click();
@@ -174,10 +174,10 @@ async function closedRound() {
     sent.length = 0;
     const mount = (q) => render(wrap(html`<${Ask} ask=${q} name=${thread.session} exec=${exec} stream=${false} codex />`), root);
     mount(closedQ);
-    if (!await until(() => sheet() && sheet().querySelector(".askopt .askpick"))) throw new Error("the question did not show");
+    if (!await until(() => sheet() && sheet().querySelector(".bchoice .bchoice-pick"))) throw new Error("the question did not show");
     await settled();
-    const out = { own: Boolean(sheet().querySelector(".askown")), foot: Boolean(sheet().querySelector(".askfoot")) };
-    sheet().querySelectorAll(".askopt .askpick")[0].click();
+    const out = { own: Boolean(sheet().querySelector(".askown")), foot: Boolean(primary()) };
+    sheet().querySelectorAll(".bchoice .bchoice-pick")[0].click();
     await until(() => taken("session.answer").length);
     out.answer = taken("session.answer");
     render(null, root);
@@ -195,12 +195,12 @@ async function closedRound() {
     // be by a screen that reads only the transport: a note still goes beside
     // the pick.
     mount(plan);
-    if (!await until(() => sheet() && sheet().querySelector(".askopt .askpick"))) throw new Error("the round did not show again");
+    if (!await until(() => sheet() && sheet().querySelector(".bchoice .bchoice-pick"))) throw new Error("the round did not show again");
     await settled();
-    sheet().querySelectorAll(".askopts .askopt:not(.askown) .askpick")[0].click();
+    sheet().querySelectorAll(".bchoice:not(.askown) .bchoice-pick")[0].click();
     if (!await until(() => /Paste the token/.test(text(sheet().querySelector(".asktext"))))) throw new Error("no second step again");
     await settled();
-    sheet().querySelector(".askfoot .askback").click();
+    sheet().querySelector(".bdecision-foot .bdecision-prev").click();
     out.noteInTmux = Boolean(await until(() => sheet().querySelector(".asknote")));
     render(null, root);
     return out;
@@ -221,14 +221,14 @@ async function filled() {
         own: Boolean(s.querySelector(".askown")),
         fields: Array.from(s.querySelectorAll(".askfield .askfieldname, .askswitch .nftitle")).map(text),
         required: Array.from(s.querySelectorAll(".askfield")).filter((f) => f.querySelector(".askreq")).map((f) => f.querySelector(".askfieldname").firstChild.textContent.trim()),
-        inputs: Array.from(s.querySelectorAll(".askfield input")).map((i) => i.type),
+        inputs: Array.from(s.querySelectorAll(".askfield input.askinput")).map((i) => i.type),
         select: s.querySelectorAll(".askfield select option").length,
         segments: s.querySelectorAll(".askseg .pkseg").length,
         switches: s.querySelectorAll(".askswitch").length,
         heldBack: primary().disabled,
         held: text(s.querySelector(".askformnote")),
     };
-    const [title, key] = s.querySelectorAll(".askfield input");
+    const [title, key] = s.querySelectorAll(".askfield input.askinput");
     type(title, "TestCartTotal flakes on a second boundary");
     type(key, "lin_api_123");
     const select = s.querySelector(".askfield select");
@@ -238,7 +238,7 @@ async function filled() {
     s.querySelectorAll(".askseg .pkseg")[1].click();
     s.querySelector(".askswitch").click();
     await settled();
-    const many = s.querySelectorAll(".askfield .askopt .askpick");
+    const many = s.querySelectorAll(".askfield .bchoice-pick");
     many[0].click();
     await settled();
     many[2].click();
@@ -251,9 +251,9 @@ async function filled() {
     render(null, root);
 
     render(wrap(html`<${Ask} ask=${{ ...form, toolUseId: "elicit-8" }} name=${thread.session} exec=${exec} stream codex />`), root);
-    if (!await until(() => sheet() && sheet().querySelector(".askfoot .btn:not(.primary)"))) throw new Error("no decline");
+    if (!await until(() => sheet() && sheet().querySelector(".bdecision-foot .btn:not(.primary)"))) throw new Error("no decline");
     await settled();
-    sheet().querySelector(".askfoot .btn:not(.primary)").click();
+    sheet().querySelector(".bdecision-foot .btn:not(.primary)").click();
     await confirm();
     await until(() => taken("session.dismiss").length);
     out.decline = taken("session.dismiss");

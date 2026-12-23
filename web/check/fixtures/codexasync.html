@@ -169,6 +169,10 @@ const lastCard = () => {
 };
 // skeleton is what a part is built of: every element in order, by its tag
 // and its classes, leaving out the parts that match skip.
+// The two sheets are compared without their foot, which the instant answer of
+// claude's question leaves without Send, and without the line of the header,
+// which claude's question has and codex's has not.
+const BUILT_APART = ".bdecision-foot, .bdecision-position";
 const skeleton = (el, skip = "") => {
     if (!el) return [];
     return [el, ...el.querySelectorAll("*")]
@@ -227,14 +231,14 @@ window.done = (async () => {
     await show(claude);
     if (!await until(() => sheet() && one(".chatfeed .msg"))) throw new Error("claude's question did not come");
     await settled();
-    out.claude = { label: sheet().querySelector(".askhead").getAttribute("aria-label"), skeleton: skeleton(sheet()),
-                   foot: Boolean(sheet().querySelector(".askfoot")) };
+    out.claude = { label: sheet().querySelector(".askhead").getAttribute("aria-label"), skeleton: skeleton(sheet(), BUILT_APART),
+                   foot: Boolean(sheet().querySelector(".bdecision-foot .btn.primary")) };
     if (mode === "claude") return {};
 
     // Claude's question answered: a single one goes at the tap. The snapshot
     // the screen holds still says the session waits on it.
     out.claudeAsks = stands("site");
-    Array.from(sheet().querySelectorAll(".askopts .askopt:not(.askown) .askpick"))
+    Array.from(sheet().querySelectorAll(".bchoice:not(.askown) .bchoice-pick"))
         .find((b) => text(b) === "Dark").click();
     if (!await until(() => sentTo("site").length > 0 && !sheet())) throw new Error("claude's answer did not go");
     await settled();
@@ -244,21 +248,21 @@ window.done = (async () => {
     await show(codex);
     if (!await until(() => sheet() && one(".chatfeed .msg"))) throw new Error("codex's question did not come");
     await settled();
-    const go = () => sheet().querySelector(".askfoot .btn.primary");
+    const go = () => sheet().querySelector(".bdecision-foot .btn.primary");
     // Both sheets draw the way to put the question away; what it says is
     // codex's own, and it is read on its own.
-    out.codex = { label: sheet().querySelector(".askhead").getAttribute("aria-label"), skeleton: skeleton(sheet(), ".askfoot"),
+    out.codex = { label: sheet().querySelector(".askhead").getAttribute("aria-label"), skeleton: skeleton(sheet(), BUILT_APART),
                   send: text(go()), sendOff: Boolean(go() && go().disabled),
                   drop: text(sheet().querySelector(".askdropwhy")), ...screen() };
     out.codexAsks = stands("codex-0000abcd");
     if (mode === "codex") return {};
 
-    sheet().querySelectorAll(".askopts .askopt:not(.askown) .askpick")[1].click();
+    sheet().querySelectorAll(".bchoice:not(.askown) .bchoice-pick")[1].click();
     if (!await until(() => sheet() && sheet().querySelector(".asknote"))) throw new Error("no note beside the pick");
     await settled();
     out.picked = {
         posted: sentTo("codex-0000abcd").length,
-        on: Array.from(sheet().querySelectorAll(".askopts .askopt:not(.askown)")).map((o) => o.classList.contains("on")),
+        on: Array.from(sheet().querySelectorAll(".bchoice:not(.askown)")).map((o) => o.classList.contains("picked")),
         send: text(go()), sendOff: go().disabled,
     };
     const note = sheet().querySelector(".asknote");
@@ -298,7 +302,7 @@ window.done = (async () => {
     await show(two);
     if (!await until(() => sheet() && sheet().querySelector(".askdrop"))) throw new Error("the two questions did not come");
     await settled();
-    out.two = { steps: sheet().querySelectorAll(".asksteps i").length, label: sheet().querySelector(".askhead").getAttribute("aria-label") };
+    out.two = { steps: sheet().querySelectorAll(".bdecision-segment").length, label: sheet().querySelector(".askhead").getAttribute("aria-label") };
     sheet().querySelector(".askdrop").click();
     if (!await until(() => sentTo("codex-0000ef01").length > 0 && lastCard())) {
         throw new Error("putting the questions away sent nothing");

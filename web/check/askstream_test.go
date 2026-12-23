@@ -176,3 +176,108 @@ func TestInputsFasterThanTheCardAllReachTheAnswer(t *testing.T) {
 		"texts": []any{"", "it fails one run in ten", ""},
 	})
 }
+
+// What the card draws of a question beside the answer. A single question
+// stands under its header; the option the session recommends in words carries
+// the brief's mark over a label without the words, and a pick of it is the
+// answer, with no Send to press; an arrow only goes from option to option. The strip over a round goes to the step
+// tapped, forward and back, and sends nothing. An answer on its way puts the
+// card down to a bar that says so and is not a card of the feed; the host
+// refusing it brings the card back with the reason, and nothing is marked
+// answered.
+func TestTheCardOfAQuestionIsTheCardOfABrief(t *testing.T) {
+	var got struct {
+		Single struct {
+			Where  string   `json:"where"`
+			Marks  []bool   `json:"marks"`
+			Labels []string `json:"labels"`
+			Send   bool     `json:"send"`
+		} `json:"single"`
+		Arrow struct {
+			Taken  bool `json:"taken"`
+			Moved  bool `json:"moved"`
+			Picked int  `json:"picked"`
+			Sent   int  `json:"sent"`
+		} `json:"arrow"`
+		Tap    fastCard `json:"tap"`
+		Secret struct {
+			Type string `json:"type"`
+			Seen bool   `json:"seen"`
+		} `json:"secret"`
+		Deaf struct {
+			Off bool   `json:"off"`
+			Dim bool   `json:"dim"`
+			Why string `json:"why"`
+		} `json:"deaf"`
+		Strip []struct {
+			Where    string `json:"where"`
+			Question string `json:"question"`
+			Current  int    `json:"current"`
+		} `json:"strip"`
+		StripSent int `json:"stripSent"`
+		Going     struct {
+			Text  string `json:"text"`
+			Going bool   `json:"going"`
+			Card  bool   `json:"card"`
+			Form  bool   `json:"form"`
+		} `json:"going"`
+		Refused struct {
+			Error    string `json:"error"`
+			Options  int    `json:"options"`
+			Answered int    `json:"answered"`
+			Sent     int    `json:"sent"`
+			Bar      bool   `json:"bar"`
+		} `json:"refused"`
+	}
+	runFixture(t, "askfast.html", &got)
+
+	s := got.Single
+	if s.Where != "Menu" {
+		t.Errorf("a single question stands under %q, not under its header", s.Where)
+	}
+	if !reflect.DeepEqual(s.Marks, []bool{false, true}) || !reflect.DeepEqual(s.Labels, []string{"Keep the side menu", "Move it to the top bar"}) {
+		t.Errorf("the recommendation in words reads as marks %v over labels %q: the mark goes over the recommended option, and the words leave its label",
+			s.Marks, s.Labels)
+	}
+	if s.Send {
+		t.Error("a single question stands with Send under it: a tap on an option is the answer")
+	}
+	if a := got.Arrow; !a.Taken || !a.Moved || a.Picked != 0 || a.Sent != 0 {
+		t.Errorf("an arrow among the options leaves %+v: it moves the focus and picks nothing, since a pick is the answer", a)
+	}
+	got.Tap.answer(t, "Enter on an option", map[string]any{"ask": "toolu_ask_menu", "picks": []any{[]any{2.0}}})
+
+	if got.Secret.Type != "password" || !got.Secret.Seen {
+		t.Errorf("the field for secret words of one's own reads %+v: it hides what is typed, not itself", got.Secret)
+	}
+
+	if d := got.Deaf; !d.Off || !d.Dim || d.Why == "" {
+		t.Errorf("a host that takes no answers leaves the options %+v: they are off, look it, and the card says why", d)
+	}
+
+	want := []struct{ where, question string }{
+		{"Question 3 of 3 · When", "When does it ship?"},
+		{"Question 2 of 3 · Region", "Choose the region"},
+	}
+	if len(got.Strip) != len(want) {
+		t.Fatalf("the strip went %d steps: %+v", len(got.Strip), got.Strip)
+	}
+	for i, w := range want {
+		g := got.Strip[i]
+		if g.Where != w.where || g.Question != w.question || g.Current != 2-i {
+			t.Errorf("a tap on step %d of the strip shows %+v, want %q under %q", 3-i, g, w.question, w.where)
+		}
+	}
+	if got.StripSent != 0 {
+		t.Errorf("going along the strip sent %d requests", got.StripSent)
+	}
+
+	g := got.Going
+	if g.Text != "Sending the answer…" || !g.Going || g.Card || g.Form {
+		t.Errorf("an answer on its way reads %+v: a bar of its own in place of the card, not a card of the feed (.sent)", g)
+	}
+	r := got.Refused
+	if r.Error != "tmux: no session acme on the host" || r.Options != 2 || r.Bar || r.Sent != 1 || r.Answered != 0 {
+		t.Errorf("a refused answer leaves %+v: the card comes back with the host's reason and is not marked answered", r)
+	}
+}

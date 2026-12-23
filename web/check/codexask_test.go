@@ -57,16 +57,16 @@ func TestACodexRoundIsAnsweredByItsProtocolInTmux(t *testing.T) {
 	if r.Second.Options != 0 {
 		t.Errorf("a question with no options shows %d rows to pick", r.Second.Options)
 	}
-	if r.Second.Label != "Token" {
+	if r.Second.Label != "Question 2 of 2 · Token" {
 		t.Errorf("the second question is headed %q", r.Second.Label)
 	}
-	if r.SecondButton != "Review" {
+	if r.SecondButton != "Review answers" {
 		t.Errorf("the last step, answered, goes on with %q", r.SecondButton)
 	}
 	if strings.Contains(r.Review, "s3cret-token") || !strings.Contains(r.Review, "hidden") {
 		t.Errorf("the review shows the secret words: %q", r.Review)
 	}
-	if r.SendLabel != "Send" {
+	if r.SendLabel != "Send answers" {
 		t.Errorf("the button of the review reads %q", r.SendLabel)
 	}
 	if len(r.Sent) != 1 || r.Sent[0].Kind != "session.answer" || r.Sent[0].Target != "shop-checkout" {

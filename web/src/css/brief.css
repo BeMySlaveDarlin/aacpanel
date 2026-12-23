@@ -815,7 +815,7 @@
 .bchoice.picked { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .bchoice-pick { position: relative; display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; align-items: baseline; column-gap: .6rem; row-gap: .15rem; font-size: var(--t-sm); cursor: pointer; }
 .bchoice-pick:has(input:focus-visible) { outline: 1px solid var(--accent); outline-offset: 3px; }
-.bchoice input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.bchoice-pick > input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* The recommendation has its own row; the ring follows the title's first line. */
 .bchoice-tick { grid-column: 1; align-self: start; box-sizing: border-box; width: 1rem; height: 1rem; margin-top: calc((1lh - 1rem) / 2); display: grid; place-items: center; color: var(--on-accent); border: 1px solid color-mix(in srgb, var(--ink-faint) 70%, transparent); border-radius: 50%; }
 .bchoice input[type="checkbox"] ~ .bchoice-tick { border-radius: var(--r-small); }
@@ -834,8 +834,12 @@
 .bdecision-addnote { margin-top: .75rem; font-size: var(--t-sm); }
 .bdecision-addnote > summary { color: var(--accent); cursor: pointer; }
 .bdecision-notefield { display: grid; gap: .3rem; margin-top: .75rem; color: var(--ink-dim); font-size: var(--t-sm); }
-.bdecision-notefield textarea { box-sizing: border-box; width: 100%; min-height: 3.5rem; padding: .6rem; resize: vertical; border: var(--hair) solid var(--edge); border-radius: var(--r-small); background: var(--deep); color: var(--ink); font: inherit; }
-.bdecision-notefield textarea:focus { outline: 1px solid var(--accent); }
+/* The card's field is a note's, and the line or the list a question or a
+   form asks for is drawn the same way. */
+.bdecision-notefield :is(textarea, input, select) { box-sizing: border-box; width: 100%; padding: .6rem; border: var(--hair) solid var(--edge); border-radius: var(--r-small); background: var(--deep); color: var(--ink); font: inherit; }
+.bdecision-notefield textarea { min-height: 3.5rem; resize: vertical; }
+.bdecision-notefield :is(textarea, input, select):focus { outline: 1px solid var(--accent); }
+.bdecision-notefield :is(textarea, input, select):disabled { opacity: .55; }
 .bdecision-note { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-dim); }
 .bsummary-list { display: grid; }
 .bsummary-row { display: grid; gap: .2rem; width: 100%; padding: .75rem 0; border: 0; border-bottom: var(--hair) solid var(--line); background: none; color: inherit; font: inherit; font-size: var(--t-sm); text-align: left; cursor: pointer; overflow-wrap: anywhere; }

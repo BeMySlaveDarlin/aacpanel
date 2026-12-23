@@ -94,7 +94,7 @@ window.done = (async () => {
         await quiet();
         const field = document.querySelector(".composer > textarea");
         idle = {
-            hasForm: Boolean(document.querySelector(".actform, .askround, .askpick, .askdrop")),
+            hasForm: Boolean(document.querySelector(".actform, .askround, .bchoice-pick, .askdrop")),
             hasStale: Boolean(document.querySelector(".askstale")),
             controls: document.querySelectorAll(".askstale button, .askstale input, .askstale textarea, .askstale select").length,
             text: document.querySelector(".askstale")?.textContent?.replace(/\s+/g, " ").trim() || "",
@@ -112,33 +112,33 @@ window.done = (async () => {
             idle.sent = sent.splice(0, sent.length);
         }
         draw(laggingLive);
-        for (let i = 0; i < 1000 && !document.querySelector(".askpick"); i += 1) await sleep(4);
+        for (let i = 0; i < 1000 && !document.querySelector(".bchoice-pick"); i += 1) await sleep(4);
         await quiet();
-        idle.lagForm = Boolean(document.querySelector(".askpick"));
+        idle.lagForm = Boolean(document.querySelector(".bchoice-pick"));
         idle.lagStale = Boolean(document.querySelector(".askstale"));
         draw(waitingLive);
     }
-    for (let i = 0; i < 1000 && !document.querySelector(".askpick"); i += 1) await sleep(4);
+    for (let i = 0; i < 1000 && !document.querySelector(".bchoice-pick"); i += 1) await sleep(4);
     await quiet();
-    const own = document.querySelector(".askown .askpick");
+    const own = document.querySelector(".askown .bchoice-pick");
     // Dismissing is open two ways: the field under the form with words, and
     // the form's own button with none.
     const field = document.querySelector(".composer > textarea");
     const dismiss = document.querySelector(".actform .askdrop");
     const drop = Boolean(dismiss && !dismiss.disabled) && field?.placeholder === "your words dismiss the question";
-    const result = { own: Boolean(own && !own.disabled), drop, prose: readQuestion(document), idle, waitingStale: Boolean(document.querySelector(".askstale")) };
+    const result = { own: Boolean(own && !own.querySelector("input").disabled), drop, prose: readQuestion(document), idle, waitingStale: Boolean(document.querySelector(".askstale")) };
     if (preview === "short" || preview === "long") return result;
     // A single choice takes a pick or words of one's own: each takes the
     // other's place.
-    const opts = () => document.querySelectorAll(".askopts .askopt:not(.askown)");
-    opts()[0].querySelector(".askpick").click();
+    const opts = () => document.querySelectorAll(".askround .bchoice:not(.askown)");
+    opts()[0].querySelector(".bchoice-pick").click();
     await quiet();
     own.click();
     await quiet();
-    const pickKept = opts()[0].classList.contains("on");
-    opts()[1].querySelector(".askpick").click();
+    const pickKept = opts()[0].classList.contains("picked");
+    opts()[1].querySelector(".bchoice-pick").click();
     await quiet();
-    result.swap = [pickKept, Boolean(document.querySelector(".askown.on"))];
+    result.swap = [pickKept, Boolean(document.querySelector(".askown.picked"))];
     const note = document.querySelector(".asknote");
     result.note = Boolean(note);
     if (note) {
@@ -146,7 +146,7 @@ window.done = (async () => {
         note.dispatchEvent(new Event("input", { bubbles: true }));
         await quiet();
     }
-    const go = document.querySelector(".askfoot .btn.primary");
+    const go = document.querySelector(".bdecision-foot .btn.primary");
     if (go) go.click();
     for (let i = 0; i < 375 && !sent.length; i += 1) await sleep(4);
     result.sent = sent;

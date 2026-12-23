@@ -381,11 +381,11 @@ window.done = (async () => {
         },
     };
     await showAgy({ ...agyBase, status: "waiting", ask: { header: "Layout", text: "Which layout?", count: 1, at, toolUseId: "ask-agy-1" } });
-    if (!await until(() => root.querySelector(".askround .askpick"))) {
+    if (!await until(() => root.querySelector(".askround .bchoice-pick"))) {
         throw new Error("Agy ask card did not appear");
     }
     n = sent.length;
-    root.querySelector(".askround .askpick").click();
+    root.querySelector(".askround .bchoice-pick").click();
     await until(() => sent.slice(n).some((s) => s.kind === "session.answer"));
     agy.askSent = sent.slice(n).find((s) => s.kind === "session.answer");
 

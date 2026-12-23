@@ -7,8 +7,8 @@ type askShown struct {
 	Inline bool `json:"inline"`
 }
 
-// A question whose options carry a drawing, read on a phone: the button
-// beside an option opens its drawing, and the card still answers.
+// A question whose options carry a drawing, read on a phone: the line under
+// an option opens its drawing in place, and the card still answers.
 func TestADrawingOfAnOptionOpensBesideItAndTheCardStillAnswers(t *testing.T) {
 	var got struct {
 		Wide    askShown `json:"wide"`
@@ -25,7 +25,7 @@ func TestADrawingOfAnOptionOpensBesideItAndTheCardStillAnswers(t *testing.T) {
 	runFixture(t, "askpreview.html", &got)
 
 	if !got.Wide.Open || !got.Narrow.Open || !got.Wide.Inline || !got.Narrow.Inline {
-		t.Fatalf("the drawings of the options did not open (first %v, second %v): the button beside them leads nowhere",
+		t.Fatalf("the drawings of the options did not open (first %v, second %v): the line under them leads nowhere",
 			got.Wide.Open, got.Narrow.Open)
 	}
 

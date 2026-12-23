@@ -8,11 +8,20 @@ import { Icon } from "../ui/icons.js";
 import { asyncAnswer, asyncPutAway } from "./chat/panelsaid.js";
 import { stampText } from "./chat/labels.js";
 import { AskText } from "./asktext.js";
+import { DecisionNote, DecisionOption, DecisionSteps, DecisionSummary, OptionMore, SummaryRow } from "./decisioncard.js";
 
 const OWN_MAX = 4000;
 
-// Ask renders the open question in the form at the end of the feed.
-// On the stream an answer is structure rather than keys, so the limits a
+// A session marks the option it recommends the way a brief marks one, only in
+// words: "(Recommended)" at the end of the label. The card draws the brief's
+// mark over the label, and the label without the words.
+const RECOMMENDED = /\s*\(recommended\)\s*$/i;
+const recommends = (label) => RECOMMENDED.test(label || "");
+const bare = (label) => String(label || "").replace(RECOMMENDED, "");
+
+// Ask renders the open question in the form at the end of the feed, on the
+// card a brief's decisions are answered on (decisioncard.js, brief.css). On
+// the stream an answer is structure rather than keys, so the limits a
 // terminal dialog puts on a layout do not hold there, and a note can go beside
 // a pick. A codex thread is answered by its protocol wherever it lives, and
 // what an MCP server asks through it is a form rather than a round of
@@ -73,14 +82,19 @@ function askLabel(q, name, codex, goesOn) {
     return q.header || `${name} asks`;
 }
 
-function AskHead({ ask, label, why = "" }) {
-    const count = (ask.questions || []).length;
-    return html`<div class="askhead senthead" aria-label=${label}>
-        <span class="sentico">${Icon.ask()}</span><span class="sentlabel">ask · ${count} ${count === 1 ? "question" : "questions"}</span>
-        ${why && html`<span class="askwhy">${why}</span>`}
+// AskHead is the head of the card: who asks and how much, in the colour of a
+// wait, and the time at the right. Why the host cannot take the answer stands
+// on a line of its own under it.
+function AskHead({ ask, label, what, why = "" }) {
+    return html`<header class="bdecision-head askhead" aria-label=${label}>
+        <span>${Icon.ask()} ${what}</span>
         ${ask.at && html`<span class="sentat">${stampText(ask.at)}</span>`}
-    </div>`;
+    </header>
+    ${why && html`<p class="askwhy">${why}</p>`}`;
 }
+
+// counted is a count with the word for what is counted.
+const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // useAnswer keeps an answer as the inputs leave it. Two inputs can come before
 // the card is drawn again — two options of a multiple choice, a pick and a tap
@@ -122,6 +136,24 @@ function useSending() {
     return { sending, begin, end };
 }
 
+// walkOptions takes the keys of the options from the browser. An arrow on a
+// radio picks the next one, and a pick here can be the whole answer, gone to
+// the session: so an arrow only moves the focus, and Space or Enter picks.
+function walkOptions(event) {
+    const { key, target, currentTarget } = event;
+    if (!target.matches(".bchoice-pick > input")) return;
+    if (key === "Enter") {
+        event.preventDefault();
+        target.click();
+        return;
+    }
+    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[key];
+    if (!by) return;
+    event.preventDefault();
+    const inputs = [...currentTarget.querySelectorAll(".bchoice-pick > input:enabled")];
+    inputs[(inputs.indexOf(target) + by + inputs.length) % inputs.length].focus();
+}
+
 // blankAnswer is a round answered in nothing: no picks, no words, no notes and
 // no field of one's own words open.
 function blankAnswer(questions) {
@@ -134,8 +166,8 @@ function blankAnswer(questions) {
 }
 
 // Round is a round of questions: one at a time when there are several, under
-// thin strips of the steps, with a review of every answer before it goes; an
-// option picked or words of the person's own.
+// the strip of the steps that goes to any of them, with a review of every
+// answer before it goes; an option picked or words of the person's own.
 //
 // A question of codex says itself whether it takes words beside its options
 // (other), and one without options takes nothing else; words it asks to keep
@@ -330,155 +362,134 @@ function Round({ ask, name, exec, stream, codex, onSend, onDrop, onAnswered }) {
     const incomplete = onSend && (stepped && !review ? !answered(step) : count < many);
     const shown = stepped && !review ? [step] : review ? [] : [0];
 
+    // Where the card stands: the step of a round and the header of the
+    // question on it, which a single question shows as well.
+    const where = review ? "Summary"
+        : [stepped ? `Question ${step + 1} of ${many}` : "", questions[shown[0]].header].filter(Boolean).join(" · ");
+    const jump = (n) => { setReview(false); setStep(n); };
+    // The options of a question are one group of the page, of rings or boxes.
+    const group = (n) => `ask-${id || "question"}-${n}`;
+    const dropping = !onSend || onDrop;
+    const dropSays = dropBlocked || (!dropReady ? dropWhy
+        : onDrop ? "Dismiss: the session hears that you will answer in the conversation"
+        : goesOn ? "Dismiss: codex hears that you will answer in the conversation"
+        : "Dismiss: the session will wait for an ordinary message");
+
     return html`
         ${!open ? html`<${WaitBar} sending=${sending} fail=${fail} onOpen=${() => setOpen(true)} />` : html`
-        <div class="askround">
-            <${AskHead} ask=${ask} label=${askLabel(questions[0], name, codex, goesOn)} why=${!ready ? why : ""} />
-            ${stepped && html`<div class="asksteps" aria-hidden="true">
-                ${questions.map((_, n) => html`<i key=${n} class=${!review && n === step ? "now" : answered(n) ? "done" : ""}></i>`)}
-            </div>`}
-            ${review && html`<${Review} questions=${questions} picks=${picks} texts=${texts}
-                onEdit=${(n) => { setReview(false); setStep(n); }} />`}
-            ${shown.map((n) => {
-                const q = questions[n];
-                return html`
-                <div class="askone" key=${n}>
-                    ${stepped && html`<span class="asklabel">${q.header || `Question ${n + 1}`}</span>`}
-                    <${AskText} text=${q.text} />
-                    ${q.multi && html`<p class="askhint">several can be picked</p>`}
-                    ${free(n) ? html`<${Words} text=${own(n)} secret=${Boolean(q.secret)}
-                        disabled=${Boolean(ownBlocked(n)) || sending} why=${ownBlocked(n)} onText=${(text) => words(n, text)} />`
-                    : html`<div class="askopts">
-                        ${(q.options || []).map((opt, k) => html`<${Option} key=${k} opt=${opt} on=${chosen(n).includes(k + 1)}
-                            disabled=${!ready || sending} onPick=${() => pick(n, k)} />`)}
-                        ${offersOwn(n) && html`<${OwnWords} open=${writing === n} text=${own(n)} stepped=${stepped}
-                            multi=${Boolean(q.multi)} secret=${Boolean(q.secret)} disabled=${Boolean(ownBlocked(n)) || sending}
-                            why=${ownBlocked(n)} onOpen=${() => openOwn(n)} onText=${(text) => words(n, text)} />`}
-                    </div>`}
-                    ${proto && !instant && chosen(n).length > 0 && html`<textarea class="askinput asknote" rows="2" maxLength=${OWN_MAX}
-                        placeholder="a note beside your pick — optional, the session reads it with the answer" value=${notes[n] || ""}
-                        disabled=${sending} onInput=${(e) => setNote(n, e.target.value)}></textarea>`}
-                </div>`;
-            })}
-            ${(!onSend || onDrop) && html`<button class="askdrop" type="button" disabled=${!dropReady || Boolean(dropBlocked) || sending} onClick=${drop}>
-                <span class="askdropname">Dismiss the question and discuss</span>
-                <span class="askdropwhy">${dropBlocked || (!dropReady ? dropWhy : onDrop ? "the session hears that you will answer in the conversation"
-                    : goesOn ? "codex hears that you will answer in the conversation" : "the session will wait for an ordinary message")}</span>
-            </button>`}
-            ${fail && html`<p class="askfail">${fail}</p>`}
-            ${(!instant || writing >= 0) && html`<div class="askfoot">
-                <span class="askcount" aria-label=${`${count} of ${many} answered`}>${count}/${many}</span>
-                ${stepped && (step > 0 || review) && html`<button class="btn askback" type="button" disabled=${sending} onClick=${backward}>Back</button>`}
-                <button class="btn primary" type="button"
-                    disabled=${!ready || sending || incomplete || ((!stepped || review) && nothing)}
-                    onClick=${stepped && !review ? forward : sendAll}>
-                    ${footLabel({ sending, stepped, review, step, many, answered, required: Boolean(onSend) })}</button>
-            </div>`}
+        <div class="askround brief-decisions embedded">
+            <div class="bdecision-body">
+                <${AskHead} ask=${ask} label=${askLabel(questions[0], name, codex, goesOn)} why=${!ready ? why : ""}
+                    what=${`${codex ? "codex" : name} asks · ${counted(many, "question", "questions")}`} />
+                ${stepped && html`<${DecisionSteps} label="Questions" current=${review ? -1 : step} onStep=${jump}
+                    steps=${questions.map((q, n) => ({ key: n, title: q.header || q.text, answered: answered(n) }))} />`}
+                ${where && html`<div class="bdecision-position" role="status">${where}</div>`}
+                ${review && html`<${Review} questions=${questions} picks=${picks} texts=${texts} notes=${notes} onEdit=${jump} />`}
+                ${shown.map((n) => {
+                    const q = questions[n];
+                    return html`
+                    <article class="bdecision" key=${n}>
+                        <div class="bdecision-q"><${AskText} text=${q.text} /></div>
+                        ${q.multi && html`<p class="bdecision-hint">Several may be picked.${stepped ? " Press Next when ready." : ""}</p>`}
+                        ${free(n) ? html`<${Words} text=${own(n)} secret=${Boolean(q.secret)}
+                            disabled=${Boolean(ownBlocked(n)) || sending} why=${ownBlocked(n)} onText=${(text) => words(n, text)} />`
+                        : html`<div class="bdecision-options" role=${q.multi ? "group" : "radiogroup"}
+                            aria-label=${q.header || q.text} onKeyDown=${walkOptions}>
+                            ${(q.options || []).map((opt, k) => html`<${Option} key=${k} opt=${opt} name=${group(n)} multi=${Boolean(q.multi)}
+                                picked=${chosen(n).includes(k + 1)} disabled=${!ready || sending} onPick=${() => pick(n, k)} />`)}
+                            ${offersOwn(n) && html`<${OwnWords} open=${writing === n} text=${own(n)} stepped=${stepped} name=${group(n)}
+                                multi=${Boolean(q.multi)} secret=${Boolean(q.secret)} disabled=${Boolean(ownBlocked(n)) || sending}
+                                why=${ownBlocked(n)} onOpen=${() => openOwn(n)} onText=${(text) => words(n, text)} />`}
+                        </div>`}
+                        ${proto && !instant && chosen(n).length > 0 && html`<${DecisionNote} note=${notes[n]} name="Note beside the pick"
+                            label="The session reads it with the answer" placeholder="A note beside the pick" max=${OWN_MAX} rows=${2}
+                            field="asknote" disabled=${sending} onNote=${(text) => setNote(n, text)} />`}
+                    </article>`;
+                })}
+            </div>
+            <footer class="bdecision-foot">
+                <span class="bdecision-progress">
+                    <span class="askcount" role="status">${instant && writing < 0 ? "A tap on an option is the answer" : `${count} of ${many} answered`}</span>
+                    ${dropping && html`<span class="askdropwhy">${dropSays}</span>`}
+                </span>
+                ${fail && html`<p class="bdecision-error" role="alert">${fail}</p>`}
+                ${dropping && html`<button class="btn askdrop" type="button" disabled=${!dropReady || Boolean(dropBlocked) || sending}
+                    onClick=${drop}>Dismiss</button>`}
+                ${stepped && html`
+                    <button class="btn bdecision-prev" type="button" aria-label="Previous question"
+                        disabled=${sending || (!review && step === 0)} onClick=${backward}>‹</button>
+                    <button class="btn bdecision-next" type="button" aria-label="Next question"
+                        disabled=${sending || review || incomplete} onClick=${forward}>${!review && questions[step].multi ? "Next ›" : "›"}</button>`}
+                ${(!instant || writing >= 0) && (stepped && !review
+                    ? html`<button class="btn primary bdecision-review" type="button" disabled=${sending}
+                        onClick=${() => setReview(true)}>Review answers</button>`
+                    : html`<button class="btn primary bdecision-send" type="button" disabled=${!ready || sending || incomplete || nothing}
+                        onClick=${sendAll}>${sending ? "Sending…" : stepped ? "Send answers" : "Send"}</button>`)}
+            </footer>
         </div>`}
     `;
 }
 
-// footLabel is what the main button of the round does next: a step goes on
-// or is skipped, and the round itself is sent.
-function footLabel({ sending, stepped, review, step, many, answered, required }) {
-    if (sending) return "Sending…";
-    if (!stepped || review) return "Send";
-    if (!required && !answered(step)) return "Skip";
-    return step === many - 1 ? "Review" : "Next";
-}
-
-// Review is the last step of a round: every answer, a line a question, and the
-// way back to each; a secret answer is never shown.
-function Review({ questions, picks, texts, onEdit }) {
-    return html`
-        <p class="asktext">Check and send</p>
-        <div class="askreview">
-            ${questions.map((q, n) => {
-                const labels = (picks[n] || []).map((pick) => (q.options[pick - 1] || {}).label).filter(Boolean);
-                const said = (texts[n] || "").trim();
-                const shown = said && q.secret ? "•••••• (hidden)" : said;
-                return html`
-                    <div class="askrow" key=${n}>
-                        <span class="askrowq">${q.header || q.text}</span>
-                        <span class=${`askrowa${labels.length || said ? "" : " skip"}`}>
-                            ${[...labels, shown].filter(Boolean).join(", ") || "skipped"}
-                        </span>
-                        <button class="askedit" type="button" onClick=${() => onEdit(n)}>change</button>
-                    </div>
-                `;
-            })}
-        </div>
-    `;
+// Review is the summary of the card: a row a question with its answer, and the
+// row is the way back to it; a secret answer is never shown, and a note goes
+// only beside a pick.
+function Review({ questions, picks, texts, notes, onEdit }) {
+    return html`<${DecisionSummary} title="Review answers">${questions.map((q, n) => {
+        const labels = (picks[n] || []).map((pick) => bare(((q.options || [])[pick - 1] || {}).label)).filter(Boolean);
+        const said = (texts[n] || "").trim();
+        const shown = said && q.secret ? "•••••• (hidden)" : said;
+        return html`<${SummaryRow} key=${n} index=${n} title=${q.header || q.text}
+            answer=${[...labels, shown].filter(Boolean).join(", ")} open="Skipped"
+            note=${labels.length ? (notes[n] || "").trim() : ""} onOpen=${() => onEdit(n)} />`;
+    })}<//>`;
 }
 
 // WaitBar stands where the card was while it is put down: what became of the
 // answer, and the way back to the card. Waits is what it says while nothing
-// has gone.
+// has gone. An answer on its way is "going": "sent" is a card of the feed,
+// and its rules would stack the bar into a column.
 function WaitBar({ sending, fail, onOpen, waits = "The session is waiting for an answer" }) {
     return html`
-        <button class=${`waitbar${fail ? " bad" : sending ? " sent" : ""}`} type="button" onClick=${onOpen}>
+        <button class=${`waitbar${fail ? " bad" : sending ? " going" : ""}`} type="button" onClick=${onOpen}>
             <span class="askdot"></span>
             <span class="waittext">
                 ${sending ? "Sending the answer…" : fail ? `Did not go out: ${fail}` : waits}
             </span>
-            <span class="waitgo">open</span>
+            <span class="waitgo">Open</span>
         </button>
     `;
 }
 
-// Previews wrap at the reading size and expand beside the option they explain.
-function Mockup({ text }) {
-    return html`<div class="askshow"><pre class="askpreview">${text}</pre></div>`;
+// Option is an option of a question on a row of the card. A mockup stands
+// behind a line under the row, where a decision keeps its cost.
+function Option({ opt, name, multi, picked, disabled, onPick }) {
+    return html`<${DecisionOption} name=${name} multi=${multi} picked=${picked} disabled=${disabled}
+        recommended=${recommends(opt.label)} label=${bare(opt.label)} reason=${opt.description} onPick=${onPick}>
+        ${opt.preview && html`<${OptionMore} title="Mockup" action="Show"><pre class="askpreview">${opt.preview}</pre><//>`}
+    <//>`;
 }
 
-function Option({ opt, on, disabled, onPick }) {
-    const [expanded, setExpanded] = useState(false);
-    return html`
-        <div class=${`askopt${on ? " on" : ""}${disabled ? " off" : ""}`}>
-            <button class="askpick" type="button" disabled=${disabled} onClick=${onPick}>
-                <span class="asktick"></span>
-                <span class="askbody">
-                    <span class="askname">${opt.label}</span>
-                    ${opt.description && html`<span class="askdesc">${opt.description}</span>`}
-                </span>
-            </button>
-            ${opt.preview && html`
-                <button class="askinfo" type="button" aria-label="show the mockup" aria-expanded=${expanded} onClick=${() => setExpanded(!expanded)}>
-                    ${Icon.info()}
-                </button>
-            `}
-            ${opt.preview && html`<div class=${`askdrawing${expanded ? " expanded" : ""}`}><${Mockup} text=${opt.preview} /></div>`}
-        </div>
-    `;
-}
-
-function OwnWords({ open, text, stepped, multi, secret, disabled, why, onOpen, onText }) {
-    return html`
-        <div class=${`askopt askown${open ? " on" : ""}${disabled ? " off" : ""}`}>
-            <button class="askpick" type="button" disabled=${disabled} onClick=${onOpen}>
-                <span class="asktick"></span>
-                <span class="askbody">
-                    <span class="askname">Answer in your own words</span>
-                    <span class="askdesc">
-                        ${why || (multi ? "your own text beside the options picked"
-                            : stepped ? "an answer to this question, not to the whole round"
-                            : "your own text instead of an option")}
-                    </span>
-                </span>
-            </button>
-        </div>
-        ${open && html`<${Field} text=${text} secret=${secret} disabled=${disabled} onText=${onText} focus />`}
-    `;
+// OwnWords is one more row of the options, its ring dashed; picked, its field
+// opens inside the row.
+function OwnWords({ open, text, stepped, name, multi, secret, disabled, why, onOpen, onText }) {
+    return html`<${DecisionOption} extra="askown" name=${name} multi=${multi} picked=${open} disabled=${disabled}
+        label="Answer in your own words" reason=${why || (multi ? "Your own text beside the options picked"
+            : stepped ? "An answer to this question, not to the whole round" : "Your own text instead of an option")}
+        onPick=${onOpen}>
+        ${open && html`<label class="bdecision-notefield askownfield">Your answer
+            <${Field} text=${text} secret=${secret} disabled=${disabled} onText=${onText} focus />
+        </label>`}
+    <//>`;
 }
 
 // Words are the answer to a question that has no options to pick: the field
 // stands open, and what stops it is said under it.
 function Words({ text, secret, disabled, why, onText }) {
     return html`
-        <div class="askopts">
+        <label class="bdecision-notefield">Your answer
             <${Field} text=${text} secret=${secret} disabled=${disabled} onText=${onText} />
-            ${why && html`<p class="askhint">${why}</p>`}
-        </div>
+        </label>
+        ${why && html`<p class="bdecision-hint">${why}</p>`}
     `;
 }
 
@@ -611,38 +622,40 @@ function Form({ ask, name, exec, onAnswered }) {
     return html`
         ${!open && html`<${WaitBar} sending=${sending} fail=${fail} onOpen=${() => setOpen(true)} />`}
 
-        <div class="askserverform" hidden=${!open}>
-            <${AskHead} ask=${ask} label=${ask.server ? `${ask.server} · MCP server asks` : "An MCP server asks"} why=${!ready ? why : ""} />
-            <${AskText} text=${ask.message || "Fill in the form"} />
+        <div class="askserverform brief-decisions embedded" hidden=${!open}>
+            <div class="bdecision-body">
+                <${AskHead} ask=${ask} label=${ask.server ? `${ask.server} · MCP server asks` : "An MCP server asks"} why=${!ready ? why : ""}
+                    what=${`${ask.server || "An MCP server"} asks · ${counted(fields.length, "field", "fields")}`} />
+                <div class="bdecision-q"><${AskText} text=${ask.message || "Fill in the form"} /></div>
 
-            ${fields.map((q, n) => html`
-                <${FormField}
-                    key=${n}
-                    q=${q}
-                    picks=${picks[n] || []}
-                    text=${texts[n] || ""}
-                    disabled=${off}
-                    onPick=${(pick) => setPick(n, pick)}
-                    onText=${(text) => setText(n, text)}
-                />
-            `)}
+                ${fields.map((q, n) => html`
+                    <${FormField}
+                        key=${n}
+                        q=${q}
+                        name=${`form-${id || "form"}-${n}`}
+                        picks=${picks[n] || []}
+                        text=${texts[n] || ""}
+                        disabled=${off}
+                        onPick=${(pick) => setPick(n, pick)}
+                        onText=${(text) => setText(n, text)}
+                    />
+                `)}
+            </div>
 
-            <p class="askformnote">
-                ${missing.length
-                    ? `Still to fill in: ${missing.join(", ")}.`
-                    : "The answer goes to the server, not into the conversation."}
-            </p>
-
-            ${fail && html`<p class="askfail">${fail}</p>`}
-
-            <div class="askfoot">
+            <footer class="bdecision-foot">
+                <span class="bdecision-progress askformnote" role="status">
+                    ${missing.length
+                        ? `Still to fill in: ${missing.join(", ")}.`
+                        : "The answer goes to the server, not into the conversation."}
+                </span>
+                ${fail && html`<p class="bdecision-error" role="alert">${fail}</p>`}
                 <button class="btn" type="button" disabled=${!declineReady || sending}
                         title=${declineReady ? "the server hears that the form was declined" : whyNot(exec, "session.dismiss")}
                         onClick=${decline}>Decline</button>
-                <button class="btn primary" type="button" disabled=${off || missing.length > 0} onClick=${send}>
+                <button class="btn primary bdecision-send" type="button" disabled=${off || missing.length > 0} onClick=${send}>
                     ${sending ? "Sending…" : "Send"}
                 </button>
-            </div>
+            </footer>
         </div>
     `;
 }
@@ -650,7 +663,8 @@ function Form({ ask, name, exec, onAnswered }) {
 // FormField is one field of a form: its name over it, marked when the server
 // requires it, and the control of its kind. A pick goes to onPick as a change
 // of the field's picks, to be made over what the field holds when it lands.
-function FormField({ q, picks, text, disabled, onPick, onText }) {
+// A field of words or of a list is the card's field of a note.
+function FormField({ q, name, picks, text, disabled, onPick, onText }) {
     const kind = fieldKind(q);
     const options = q.options || [];
     if (kind === "switch") {
@@ -664,13 +678,13 @@ function FormField({ q, picks, text, disabled, onPick, onText }) {
         `;
     }
     const head = html`
-        <span class="askfieldname">
+        <span class="bdecision-label askfieldname">
             ${q.text}${q.required && html`<span class="askreq">required</span>`}
         </span>
     `;
     if (kind === "words") {
         return html`
-            <label class="askfield">
+            <label class="askfield bdecision-notefield">
                 ${head}
                 <input class="askinput" type=${q.secret ? "password" : "text"} autocomplete="off"
                        maxLength=${OWN_MAX} value=${text} disabled=${disabled}
@@ -680,7 +694,7 @@ function FormField({ q, picks, text, disabled, onPick, onText }) {
     }
     if (kind === "list") {
         return html`
-            <label class="askfield">
+            <label class="askfield bdecision-notefield">
                 ${head}
                 <select class="askinput askselect" disabled=${disabled} value=${String(picks[0] || 0)}
                         onChange=${(e) => { const v = e.target.value; onPick(() => (v === "0" ? [] : [Number(v)])); }}>
@@ -707,12 +721,14 @@ function FormField({ q, picks, text, disabled, onPick, onText }) {
     return html`
         <div class="askfield">
             ${head}
-            <div class="askopts">
+            <div class="bdecision-options" role="group" aria-label=${q.text}>
                 ${options.map((o, k) => html`
                     <${Option}
                         key=${k}
                         opt=${o}
-                        on=${picks.includes(k + 1)}
+                        name=${name}
+                        multi
+                        picked=${picks.includes(k + 1)}
                         disabled=${disabled}
                         onPick=${() => onPick((was) => (was.includes(k + 1) ? was.filter((p) => p !== k + 1) : [...was, k + 1]))}
                     />

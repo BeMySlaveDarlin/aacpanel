@@ -162,7 +162,7 @@ func TestACodexQuestionItDidNotWaitForIsClaudesQuestion(t *testing.T) {
 	if c.Label != "codex asks" || c.Send != "Send" || !c.SendOff {
 		t.Errorf("codex's sheet is headed %q with %q under it (off %v)", c.Label, c.Send, c.SendOff)
 	}
-	if c.Drop != "codex hears that you will answer in the conversation" {
+	if c.Drop != "Dismiss: codex hears that you will answer in the conversation" {
 		t.Errorf("putting codex's question away says %q", c.Drop)
 	}
 	if !c.Sheet || !c.Composer || c.Cards != 0 || c.Word != "your move" {

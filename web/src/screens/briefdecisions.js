@@ -4,6 +4,7 @@ import { html } from "../html.js";
 import { render } from "../md.js";
 import { saveDraft, sendDecisions } from "../data/briefs.js";
 import { Icon } from "../ui/icons.js";
+import { DecisionNote, DecisionOption, DecisionSteps, DecisionSummary, OptionMore, SummaryRow } from "./decisioncard.js";
 
 const SAVE_MS = 900;
 const decisionID = (decision, index) => decision.id || String(index + 1);
@@ -13,8 +14,10 @@ const labels = (options) => options.map((option) => option.label).join(", ");
 
 function Decision({ decision, index, answer, locked, onAnswer }) {
     const label = `${index + 1} · ${decision.title}`;
+    const picks = answer?.picks || [];
+    // The pick of a single choice tapped again is the answer it already is.
     const pick = (key) => {
-        if (locked) return;
+        if (locked || (!decision.multi && picks.includes(key))) return;
         onAnswer((value) => {
             const was = value?.picks || [];
             const next = decision.multi ? was.includes(key) ? was.filter((k) => k !== key) : [...was, key] : [key];
@@ -26,51 +29,37 @@ function Decision({ decision, index, answer, locked, onAnswer }) {
         ${decision.ask && html`<div class="bdecision-ask">${render(decision.ask)}</div>`}
         ${decision.multi && html`<p class="bdecision-hint">Several may be picked. Press Next when ready.</p>`}
         <div class="bdecision-options" role=${decision.multi ? "group" : "radiogroup"} aria-label=${label}>
-            ${decision.options.map((option) => html`<div key=${option.key} class=${`bchoice${answer?.picks?.includes(option.key) ? " picked" : ""}`}>
-                <label class="bchoice-pick">
-                    <input type=${decision.multi ? "checkbox" : "radio"} name=${`decision-${decisionID(decision, index)}`}
-                        value=${option.key} checked=${Boolean(answer?.picks?.includes(option.key))} disabled=${locked}
-                        onChange=${() => pick(option.key)} />
-                    ${option.recommended && html`<span class="brecommended">recommended</span>`}
-                    <span class="bchoice-tick" aria-hidden="true"></span>
-                    <span class="bchoice-body"><span class="bchoice-label">${option.label}</span>
-                        <span class="bchoice-reason">${option.reason}</span>
-                    </span>
-                    <span class="bchoice-hours">≈ ${Math.round(option.hours * 10) / 10} h</span>
-                </label>
-                <details class="bchoice-details"><summary><span class="bchoice-cost">Cost: ${option.cost}</span><span>Details</span></summary>
+            ${decision.options.map((option) => html`<${DecisionOption} key=${option.key}
+                name=${`decision-${decisionID(decision, index)}`} value=${option.key} multi=${decision.multi}
+                picked=${picks.includes(option.key)} disabled=${locked} recommended=${option.recommended}
+                label=${option.label} reason=${option.reason}
+                aside=${html`<span class="bchoice-hours">≈ ${Math.round(option.hours * 10) / 10} h</span>`}
+                onPick=${() => pick(option.key)}>
+                <${OptionMore} title=${`Cost: ${option.cost}`} action="Details">
                     <p>${option.reason}</p><p class="bchoice-cost">Cost: ${option.cost}</p>
-                </details>
-            </div>`)}
+                <//>
+            <//>`)}
         </div>
-        ${locked ? answer?.note && html`<p class="bdecision-note">${answer.note}</p>` : html`
-            <details class="bdecision-addnote" open=${Boolean(answer?.note)}><summary>${answer?.note ? "Decision note" : "Add a note"}</summary>
-                <label class="bdecision-notefield">Decision note
-                    <textarea value=${answer?.note || ""} maxlength="2000" placeholder="A note about this decision"
-                        onInput=${(event) => { const note = event.target.value; onAnswer((value) => ({ ...value, note })); }}></textarea>
-                </label>
-            </details>`}
+        ${locked ? answer?.note && html`<p class="bdecision-note">${answer.note}</p>` : html`<${DecisionNote} note=${answer?.note}
+            name="Decision note" label="Decision note" placeholder="A note about this decision" max=${2000}
+            onNote=${(note) => onAnswer((value) => ({ ...value, note }))} />`}
     </article>`;
 }
 
 function Summary({ doc, answers, onDecision }) {
-    return html`<section class="bdecision-summary"><h3>Review decisions</h3>
-        <div class="bsummary-list">${doc.decisions.map((decision, index) => {
-            const answer = answers.decisions?.[decisionID(decision, index)];
-            const picks = selected(decision, answer);
-            const proposal = recommended(decision);
-            const changed = picks.length > 0 && proposal.length > 0 &&
-                (picks.length !== proposal.length || picks.some((option) => !option.recommended));
-            return html`<button type="button" key=${decisionID(decision, index)} class="bsummary-row" onClick=${() => onDecision(index)}>
-                <span class="bsummary-question">${index + 1} · ${decision.title}</span>
-                <span class=${picks.length ? "bsummary-answer" : "bsummary-open"}>${picks.length ? labels(picks) : "Open"}</span>
-                ${changed && html`<span class="bsummary-changed">changed · recommended ${labels(proposal)}</span>`}
-                ${!picks.length && html`<span class="bsummary-proposal">${proposal.length
-                    ? `Take recommended: ${labels(proposal)}` : "No recommended option; choose an answer"}</span>`}
-                ${answer?.note && html`<span class="bdecision-note">${answer.note}</span>`}
-            </button>`;
-        })}</div>
-    </section>`;
+    return html`<${DecisionSummary} title="Review decisions">${doc.decisions.map((decision, index) => {
+        const answer = answers.decisions?.[decisionID(decision, index)];
+        const picks = selected(decision, answer);
+        const proposal = recommended(decision);
+        const changed = picks.length > 0 && proposal.length > 0 &&
+            (picks.length !== proposal.length || picks.some((option) => !option.recommended));
+        return html`<${SummaryRow} key=${decisionID(decision, index)} index=${index} title=${decision.title}
+            answer=${labels(picks)} open="Open" note=${answer?.note} onOpen=${() => onDecision(index)}>
+            ${changed && html`<span class="bsummary-changed">changed · recommended ${labels(proposal)}</span>`}
+            ${!picks.length && html`<span class="bsummary-proposal">${proposal.length
+                ? `Take recommended: ${labels(proposal)}` : "No recommended option; choose an answer"}</span>`}
+        <//>`;
+    })}<//>`;
 }
 
 export function BriefDecisions({ doc, draft, embedded, header, onSent, onRemove, dropping }) {
@@ -191,13 +180,10 @@ export function BriefDecisions({ doc, draft, embedded, header, onSent, onRemove,
                     <div class="bdecision-label">Why</div><p>${doc.why}</p></div>
                 ${doc.context?.map((block, index) => html`<section key=${index}><h3>${block.title}</h3>${render(block.text)}</section>`)}
             </details>
-            <nav class="bdecision-steps" aria-label="Decisions">${doc.decisions.map((decision, index) => {
-                const decided = selected(decision, answers.decisions?.[decisionID(decision, index)]).length > 0;
-                return html`<button type="button" key=${decisionID(decision, index)} data-step=${index}
-                    class=${`bdecision-segment ${decided ? "answered" : "open"}${current === index ? " current" : ""}`}
-                    aria-label=${`${index + 1} · ${decision.title} · ${decided ? "answered" : "open"}`}
-                    aria-current=${current === index ? "step" : null} onClick=${() => move(index)}><span aria-hidden="true"></span></button>`;
-            })}</nav>
+            <${DecisionSteps} label="Decisions" current=${current} onStep=${move} steps=${doc.decisions.map((decision, index) => ({
+                key: decisionID(decision, index), title: decision.title,
+                answered: selected(decision, answers.decisions?.[decisionID(decision, index)]).length > 0,
+            }))} />
             <div class="bdecision-position" role="status">${review ? "Summary" : `Decision ${current + 1} of ${total}`}</div>
             ${review ? html`<${Summary} doc=${doc} answers=${answers} onDecision=${move} />` : html`<${Decision}
                 key=${decisionID(doc.decisions[current], current)} decision=${doc.decisions[current]} index=${current}

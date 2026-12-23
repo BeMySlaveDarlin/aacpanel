@@ -12,6 +12,11 @@
 // one's own beside the picks. And a form an MCP server asks through
 // codex: two picks of one field, a switch flipped twice, words and Send twice,
 // all in one go. Every input has to reach the answer, and one card sends one.
+// Then what the card draws of a question beside the answer: a single question
+// with an option the session recommends in words, gone to by an arrow and
+// taken by Enter; words of one's own a codex question keeps out of sight; a
+// round gone through by the strip of its steps; and an answer held on its way,
+// and one the host refuses.
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { Ask } from "/src/screens/ask.js";
@@ -45,11 +50,41 @@ const form = {
         { id: "assign", header: "assign", text: "Assign to me", multi: false, options: [{ label: "Yes" }, { label: "No" }] },
     ],
 };
+// A single question whose second option the session recommends.
+const menu = (id) => ({
+    sessionId: "s1",
+    toolUseId: id,
+    cwd: "/srv/proj",
+    questions: [{
+        text: "Where does the menu go on a phone?",
+        header: "Menu",
+        multi: false,
+        options: [
+            { label: "Keep the side menu", description: "It folds into a drawer." },
+            { label: "Move it to the top bar (Recommended)", description: "The drawer goes away." },
+        ],
+    }],
+});
+const round = {
+    sessionId: "s1",
+    toolUseId: "toolu_ask_strip",
+    cwd: "/srv/proj",
+    questions: [
+        { header: "Plan", text: "Choose the plan", multi: false, options: [{ label: "A" }, { label: "B" }] },
+        { header: "Region", text: "Choose the region", multi: false, options: [{ label: "West" }, { label: "East" }] },
+        { header: "When", text: "When does it ship?", multi: false, options: [{ label: "Today" }, { label: "Tomorrow" }] },
+    ],
+};
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 let sent = [];
+let release = null;
 window.fetch = async (url, init) => {
     if (String(url) === "/api/actions") {
-        sent.push(JSON.parse((init && init.body) || "{}"));
+        const body = JSON.parse((init && init.body) || "{}");
+        sent.push(body);
+        // An answer held on its way, and one the host refuses.
+        if (body.params && body.params.ask === "toolu_ask_held") await new Promise((r) => { release = r; });
+        if (body.params && body.params.ask === "toolu_ask_refused") return new Response("tmux: no session acme on the host", { status: 500 });
         return json({ logged: true, ok: true });
     }
     return new Response("", { status: 404 });
@@ -75,9 +110,11 @@ const until = async (ok) => {
 // settled, asked once the screen is drawn, resolves a frame and a tick after
 // that, behind them, before anything is pressed.
 const settled = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-const options = () => [...root.querySelectorAll(".askopts .askopt:not(.askown)")];
-const on = () => options().map((el, k) => (el.classList.contains("on") ? k + 1 : 0)).filter(Boolean);
-const send = () => root.querySelector(".askfoot .btn.primary");
+const options = () => [...root.querySelectorAll(".bchoice:not(.askown)")];
+const on = () => options().map((el, k) => (el.classList.contains("picked") ? k + 1 : 0)).filter(Boolean);
+const send = () => root.querySelector(".bdecision-foot .btn.primary");
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const where = () => text(root.querySelector(".bdecision-position"));
 const type = (el, value) => {
     const proto = el.tagName === "INPUT" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
     Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
@@ -100,14 +137,14 @@ window.done = (async () => {
     if (!await until(() => options().length === 3)) throw new Error("the question did not show");
     await settled();
     // Two taps in one go: nothing is drawn between them.
-    options()[0].querySelector(".askpick").click();
-    options()[2].querySelector(".askpick").click();
+    options()[0].querySelector(".bchoice-pick").click();
+    options()[2].querySelector(".bchoice-pick").click();
     await settled();
     result.first = on();
     const field = root.querySelector(".asknote");
     if (!field || !send()) throw new Error("no note and no Send after a pick");
     // A third tap, a note and Send in one go.
-    options()[1].querySelector(".askpick").click();
+    options()[1].querySelector(".bchoice-pick").click();
     type(field, "and the shell scripts");
     send().click();
     result.round = await done();
@@ -115,7 +152,7 @@ window.done = (async () => {
     mount({ ask: checks("toolu_ask_twice"), stream: true });
     if (!await until(() => options().length === 3)) throw new Error("the second question did not show");
     await settled();
-    options()[0].querySelector(".askpick").click();
+    options()[0].querySelector(".bchoice-pick").click();
     await settled();
     send().click();
     send().click();
@@ -126,14 +163,14 @@ window.done = (async () => {
     mount({ ask: checks("toolu_ask_own"), stream: true });
     if (!await until(() => options().length === 3)) throw new Error("the third question did not show");
     await settled();
-    options()[0].querySelector(".askpick").click();
+    options()[0].querySelector(".bchoice-pick").click();
     await settled();
-    root.querySelector(".askown .askpick").click();
+    root.querySelector(".askown .bchoice-pick").click();
     await settled();
-    options()[2].querySelector(".askpick").click();
+    options()[2].querySelector(".bchoice-pick").click();
     await settled();
-    const words = root.querySelector(".askopts textarea.askinput");
-    result.beside = { picked: on(), open: Boolean(root.querySelector(".askown.on") && words) };
+    const words = root.querySelector(".askown textarea.askinput");
+    result.beside = { picked: on(), open: Boolean(root.querySelector(".askown.picked") && words) };
     if (!words) throw new Error("the field of one's own words closed at a pick");
     type(words, "a smoke run");
     send().click();
@@ -144,14 +181,89 @@ window.done = (async () => {
     await settled();
     // Two picks of one field, the switch flipped twice, words and Send twice,
     // all in one go.
-    options()[0].querySelector(".askpick").click();
-    options()[2].querySelector(".askpick").click();
+    options()[0].querySelector(".bchoice-pick").click();
+    options()[2].querySelector(".bchoice-pick").click();
     root.querySelector(".askswitch").click();
     root.querySelector(".askswitch").click();
     type(root.querySelector(".askfield input.askinput"), "it fails one run in ten");
     send().click();
     send().click();
     result.form = await done();
+
+    // A single question: its header stands over it, the option the session
+    // recommends carries the mark and not the words, and a pick answers.
+    mount({ ask: menu("toolu_ask_menu"), stream: true });
+    if (!await until(() => options().length === 2)) throw new Error("the single question did not show");
+    await settled();
+    result.single = {
+        where: where(),
+        marks: options().map((el) => Boolean(el.querySelector(".brecommended"))),
+        labels: options().map((el) => text(el.querySelector(".bchoice-label"))),
+        send: Boolean(send()),
+    };
+    // An arrow goes to the next option and picks nothing; Enter picks it.
+    const press = (el, key) => el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const inputs = options().map((el) => el.querySelector("input"));
+    inputs[0].focus();
+    const taken = !press(inputs[0], "ArrowDown");
+    await settled();
+    result.arrow = { taken, moved: document.activeElement === inputs[1], picked: on().length, sent: sent.length };
+    press(inputs[1], "Enter");
+    result.tap = await done();
+
+    // Words of one's own beside the options, kept out of sight: the field is
+    // an input inside the row of an option, and it is there to type into.
+    const token = menu("toolu_ask_secret");
+    Object.assign(token.questions[0], { other: true, secret: true });
+    mount({ ask: token, codex: true });
+    if (!await until(() => options().length === 2)) throw new Error("the secret question did not show");
+    await settled();
+    root.querySelector(".askown .bchoice-pick").click();
+    if (!await until(() => root.querySelector(".askown .askinput"))) throw new Error("no field for the secret words");
+    const secret = root.querySelector(".askown .askinput");
+    result.secret = { type: secret.type, seen: getComputedStyle(secret).clipPath === "none" };
+
+    // A host that takes no answers: the options cannot be picked, and look it.
+    mount({ ask: menu("toolu_ask_deaf"), stream: true, exec: { available: true, kinds: ["session.send"] } });
+    if (!await until(() => options().length === 2)) throw new Error("the question to a deaf host did not show");
+    await settled();
+    result.deaf = { off: options().every((el) => el.querySelector("input").disabled),
+                    dim: options().every((el) => Number(getComputedStyle(el).opacity) < 1), why: text(root.querySelector(".askwhy")) };
+
+    // The strip of a round goes to the step tapped, forward and back.
+    mount({ ask: round, stream: true });
+    if (!await until(() => root.querySelectorAll(".bdecision-segment").length === 3)) throw new Error("the round did not show");
+    await settled();
+    const current = () => [...root.querySelectorAll(".bdecision-segment")].findIndex((el) => el.getAttribute("aria-current") === "step");
+    root.querySelector('.bdecision-segment[data-step="2"]').click();
+    await until(() => /When does it ship/.test(text(root.querySelector(".bdecision-q"))));
+    result.strip = [{ where: where(), question: text(root.querySelector(".bdecision-q")), current: current() }];
+    root.querySelector('.bdecision-segment[data-step="1"]').click();
+    await until(() => /Choose the region/.test(text(root.querySelector(".bdecision-q"))));
+    result.strip.push({ where: where(), question: text(root.querySelector(".bdecision-q")), current: current() });
+    result.stripSent = sent.length;
+
+    // An answer on its way puts the card down to a bar that says so, and the
+    // host refusing it brings the card back with the reason.
+    mount({ ask: menu("toolu_ask_held"), stream: true });
+    if (!await until(() => options().length === 2)) throw new Error("the held question did not show");
+    await settled();
+    options()[0].querySelector(".bchoice-pick").click();
+    if (!await until(() => root.querySelector(".waitbar") && release)) throw new Error("the answer did not go");
+    const bar = root.querySelector(".waitbar");
+    result.going = { text: text(bar.querySelector(".waittext")), going: bar.classList.contains("going"),
+                     card: bar.matches(".sent"), form: Boolean(root.querySelector(".askround")) };
+    release();
+    await done();
+
+    mount({ ask: menu("toolu_ask_refused"), stream: true });
+    if (!await until(() => options().length === 2)) throw new Error("the refused question did not show");
+    await settled();
+    options()[0].querySelector(".bchoice-pick").click();
+    if (!await until(() => root.querySelector(".askround .bdecision-error"))) throw new Error("the refusal did not come back");
+    await settled();
+    result.refused = { error: text(root.querySelector(".bdecision-error")), options: options().length, answered, sent: sent.length,
+                       bar: Boolean(root.querySelector(".waitbar")) };
     return result;
 })();
 </script>
