@@ -2,7 +2,6 @@ package launcher
 
 import (
 	"fmt"
-	"strings"
 
 	"aacpanel/internal/action"
 	registry "aacpanel/internal/contours"
@@ -38,9 +37,6 @@ func sessionMessage(spec Spec, name string, env []string, inherited string) (str
 // Only delivery carries the envelope: the launch report and saved parameters
 // keep the words themselves. An empty message must still leave the session idle.
 func openingMessage(key, text string) string {
-	if strings.TrimSpace(text) == "" || action.IsPanelMessage(text) {
-		return text
-	}
 	from := action.PanelSessionStart
 	switch key {
 	case sessionintent.Restart:
@@ -48,5 +44,5 @@ func openingMessage(key, text string) string {
 	case "":
 		from = action.PanelSessionNote
 	}
-	return action.PanelMessage(from, text)
+	return action.PanelOpening(from, text)
 }

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"aacpanel/internal/action"
 	"aacpanel/internal/agy"
 	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/launcher"
@@ -248,7 +249,7 @@ func shortenLines(s string) string {
 }
 
 func shortIntent(text string) string {
-	flat := strings.Join(strings.Fields(text), " ")
+	flat := strings.Join(strings.Fields(action.PanelWords(text)), " ")
 	const max = 120
 	if runes := []rune(flat); len(runes) > max {
 		return string(runes[:max]) + "…"

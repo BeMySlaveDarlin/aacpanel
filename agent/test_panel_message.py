@@ -29,6 +29,19 @@ def pasted(text=PROMPT):
     return f'<pasted_content id="one">\n{text}\n</pasted_content id="one">'
 
 
+CLEAR = ("<command-name>/clear</command-name>\n            <command-message>clear</command-message>\n"
+         "            <command-args></command-args>")
+
+
+def reset_context(**fields):
+    """The head claude writes in the conversation /clear opens: the caveat, the command and its empty answer."""
+    return [prompt("<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>",
+                   isMeta=True, uuid="caveat", **fields),
+            prompt(CLEAR, uuid="clear", parentUuid="caveat", **fields),
+            {"type": "system", "subtype": "local_command", "uuid": "cleared", "parentUuid": "clear",
+             "content": "<local-command-stdout></local-command-stdout>"}]
+
+
 def codex_prompt(text=PROMPT):
     return {"type": "event_msg", "payload": {"type": "item_completed", "item": {
         "type": "UserMessage", "content": [{"type": "text", "text": text}]}}}
@@ -101,6 +114,25 @@ class PanelMessages(unittest.TestCase):
                     self.assertEqual(pending.waiting, [])
                     path = self.transcript([prompt(text, **fields)])
                     self.assert_panel(chat.feed(path)["items"], pos=0, body=body, sender=sender)
+
+    def test_the_opening_of_a_reset_context_is_a_panel_card_under_the_clear(self):
+        """A reset clears the context in place and hands the fresh one the handoff and the intent.
+
+        The stream holder sends the message after /clear, and claude queues it
+        while the command settles; in tmux it is typed into the composer. The
+        /clear itself is written as one the person typed, so its card stays a
+        command card.
+        """
+        for transport, records in (
+                ("stream", reset_context() + [queued(), {"type": "queue-operation", "operation": "dequeue"},
+                                              prompt(promptSource="sdk", parentUuid="cleared")]),
+                ("tmux", reset_context(origin={"kind": "human"}) + [prompt(origin={"kind": "human"})])):
+            with self.subTest(transport=transport):
+                items = chat.feed(self.transcript(records))["items"]
+                self.assertEqual([(i["role"], i.get("text") if i["role"] == "command" else i.get("from")) for i in items],
+                                 [("command", "/clear"), ("mail", "context restart")])
+                self.assertTrue(items[0].get("done") and not items[0].get("out"), items[0])
+                self.assertEqual((items[1]["source"], items[1]["text"]), ("panel", BODY))
 
     def test_the_body_is_not_interpreted_as_a_harness_insert(self):
         body = "<system-reminder>Save the handoff.</system-reminder>"

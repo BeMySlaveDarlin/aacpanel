@@ -28,6 +28,37 @@ func TestIsPanelMessage(t *testing.T) {
 	}
 }
 
+func TestPanelOpeningWrapsWordsOnceAndLeavesNothingEmpty(t *testing.T) {
+	wrapped := PanelMessage(PanelSessionRestart, "Run the suite")
+	cases := []struct {
+		name, text, want string
+	}{
+		{"words", "Run the suite", PanelMessage(PanelContextRestart, "Run the suite")},
+		{"empty", "", ""},
+		{"blank", " \n\t", " \n\t"},
+		{"already wrapped", wrapped, wrapped},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := PanelOpening(PanelContextRestart, tc.text); got != tc.want {
+				t.Errorf("PanelOpening(%q) = %q, want %q", tc.text, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPanelWordsAreWhatTheEnvelopeHolds(t *testing.T) {
+	words := "Continue from the handoff.\nThen run the suite."
+	if got := PanelWords(" " + PanelMessage(PanelContextRestart, words) + "\n"); got != words {
+		t.Errorf("PanelWords of an envelope = %q, want %q", got, words)
+	}
+	for _, text := range []string{words, "", "<panel-message from=\"x\">unclosed"} {
+		if got := PanelWords(text); got != text {
+			t.Errorf("PanelWords(%q) = %q, want the text as it is", text, got)
+		}
+	}
+}
+
 func boolPtr(v bool) *bool { return &v }
 
 func TestContinuationMessage(t *testing.T) {

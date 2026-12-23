@@ -1050,7 +1050,8 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			return
 		}
 		req.Target, body.Target, req.Conversation = plan.Name, plan.Name, plan.Conversation
-		req.Text, req.Clean, req.Agent = composed, plan.Clean, plan.Agent
+		// A reset without preparation is signed as a reset cycle would sign it.
+		req.Text, req.Clean, req.Agent = resetOpening(store.RestartCycle{Finish: store.PrepareReset}, composed), plan.Clean, plan.Agent
 		if plan.Project != nil {
 			req.Project = plan.Project
 			params = map[string]any{"project": plan.ProjectID, "path": plan.Project.Path}

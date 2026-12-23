@@ -286,7 +286,8 @@ so a restart or close goes ahead at once, without the reminder and the five
 minutes; a wrap-up keeps waiting. A failed action is logged and
 journaled and is retried no sooner than five minutes later, with at most three
 restart or recovery attempts. If the old conversation disappeared during an
-attempt, the cycle opens its project again and sends the saved readiness intent.
+attempt, the cycle opens its project again and sends the saved readiness intent
+in a `<panel-message from="context restart">` tag, as the panel's words rather than the person's.
 The recovered session keeps the opener of the old conversation.
 The opened session's name is persisted before delivery so a failed send retries
 there instead of opening another session. A live replacement, an explicit close
@@ -1258,7 +1259,13 @@ starts a fresh context in place via `session.reset`: on the stream the holder
 runs `OpReset`, in tmux it sends `/clear`, on Codex it opens a new thread on the
 same daemon and unloads the old one, and on Gemini ACP it switches to a new ACP
 session inside the same holder. A Gemini session in tmux refuses `session.reset`
-until moved to the stream or restarted.
+until moved to the stream or restarted. The first message of the fresh
+context — the handoff pointer and the intent the reset puts together — travels
+in a `panel-message` tag signed as the reset's cycle signs its command
+(`context restart`), so the feed draws it as the panel's on every agent; a reset
+with nothing to say sends nothing. The `/clear` of a reset is written into the
+conversation as one the person typed is, so the feed draws it as a command card
+either way.
 
 **A command typed after "!" is claude's to run, not the model's**
 (`session.shell`). At a terminal the composer runs it in a shell of the

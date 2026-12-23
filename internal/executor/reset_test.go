@@ -59,13 +59,17 @@ func TestClaudeStreamResetKeepsIdentityLinksAndTransfersOwnership(t *testing.T) 
 	e, _ := newTest(t, "")
 	r := req(action.SessionReset, "demo")
 	r.Conversation = streamSID
-	r.Text = "Continue from the saved handoff."
+	r.Text = action.PanelMessage(action.PanelContextRestart, "Continue from the saved handoff.")
 	detail, ownership, err := e.Restart(context.Background(), r)
 	if err != nil {
 		t.Fatalf("stream reset failed: %v", err)
 	}
 	if !strings.Contains(detail, nextSID) {
 		t.Errorf("detail = %q, want %s", detail, nextSID)
+	}
+	// The report names what the panel said, not the envelope it said it in.
+	if !strings.Contains(detail, "opening message: Continue from the saved handoff.") || strings.Contains(detail, "panel-message") {
+		t.Errorf("detail = %q, want the words of the opening message without the envelope", detail)
 	}
 	if ownership == nil || ownership.From != streamSID || ownership.Conversation != nextSID || ownership.Name != "demo" {
 		t.Fatalf("ownership = %+v", ownership)

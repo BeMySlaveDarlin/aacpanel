@@ -150,7 +150,7 @@ func (s *Server) reopenRestart(ctx context.Context, c *store.RestartCycle) error
 		return nil
 	}
 	_, err := s.restartDelivery(ctx, action.Request{Kind: action.SessionSend, Target: c.RecoveredSession,
-		Text: c.Intent, Device: action.PanelContextRestart}, params, nil)
+		Text: preparationMessage(*c, c.Intent), Device: action.PanelContextRestart}, params, nil)
 	return err
 }
 

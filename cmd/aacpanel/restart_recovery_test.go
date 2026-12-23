@@ -86,8 +86,10 @@ func TestRestartRecoveryOpensTheProjectAndDeliversTheSavedIntentPG(t *testing.T)
 		open.Conversation != c.Conversation || open.Resume != "" {
 		t.Fatalf("the closed conversation did not open with its project and name: %+v", open)
 	}
-	if send.Kind != action.SessionSend || send.Target != c.Session || send.Text != c.Intent {
-		t.Fatalf("the saved intent did not follow the open: %+v", send)
+	// The panel delivers the saved words, so the feed draws them as the panel's.
+	if send.Kind != action.SessionSend || send.Target != c.Session ||
+		send.Text != action.PanelMessage(action.PanelContextRestart, c.Intent) {
+		t.Fatalf("the saved intent did not follow the open in the panel's envelope: %+v", send)
 	}
 	c = recoveryCycle(t, srv)
 	if !c.Done || c.Attempts != 2 || c.RecoveredSession != c.Session || c.AttemptedAt != nil {
@@ -256,7 +258,8 @@ func TestRestartRecoveryRetriesIntentOnTheSessionItOpenedPG(t *testing.T) {
 	if err := srv.restartOnce(t.Context(), now); err != nil {
 		t.Fatal(err)
 	}
-	if send := restartRequest(t, fake); send.Kind != action.SessionSend || send.Target != "aacpanel-9" || send.Text != c.Intent {
+	if send := restartRequest(t, fake); send.Kind != action.SessionSend || send.Target != "aacpanel-9" ||
+		send.Text != action.PanelMessage(action.PanelContextRestart, c.Intent) {
 		t.Fatalf("the retry opened another session or lost the intent: %+v", send)
 	}
 	noRestartRequest(t, fake)

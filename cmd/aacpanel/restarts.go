@@ -122,6 +122,13 @@ func preparationMessage(c store.RestartCycle, text string) string {
 	return action.PanelMessage(preparationOrigin(c), text)
 }
 
+// resetOpening is the first message of the context a reset clears, signed as
+// the cycle's other messages are: the panel composed it from the handoff and
+// the intents, and the person did not type it.
+func resetOpening(c store.RestartCycle, text string) string {
+	return action.PanelOpening(preparationOrigin(c), text)
+}
+
 type restartSession struct {
 	host.LiveSession
 	TurnOver      bool            `json:"turnOver"`
@@ -702,7 +709,7 @@ func (s *Server) restartAction(ctx context.Context, c store.RestartCycle, step r
 			}
 			composed, err = s.composeResetContext(ctx, live, plan.ProjectID, plan.Project.Launch, step.Text)
 		}
-		req.Project, req.Conversation, req.Agent, req.AutoRestart, req.Anyway, req.Text = plan.Project, c.Conversation, plan.Agent, true, step.Anyway, composed
+		req.Project, req.Conversation, req.Agent, req.AutoRestart, req.Anyway, req.Text = plan.Project, c.Conversation, plan.Agent, true, step.Anyway, resetOpening(c, composed)
 		params["chars"] = len([]rune(composed))
 	}
 	_, err = s.restartDelivery(ctx, req, params, err)

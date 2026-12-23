@@ -58,6 +58,55 @@ func TestComposeResetMessageUsesHookForClaudeAndInlineHandoffForOthers(t *testin
 	}
 }
 
+// A reset is only ever asked for by the person, but its first message is
+// signed by the kind of the cycle, as the command and the reminders before it
+// are, and not by who began the cycle.
+func TestResetOpeningIsSignedLikeItsCycleAndNothingStaysNothing(t *testing.T) {
+	now := time.Now()
+	idle := restartSession{Status: "idle"}
+	for _, c := range []store.RestartCycle{
+		{Finish: store.PrepareReset, Manual: true, CommandAt: now},
+		{Finish: store.PrepareReset, CommandAt: now},
+	} {
+		const words = "Continue from the handoff, then run the suite."
+		want := action.PanelMessage(action.PanelContextRestart, words)
+		if got := resetOpening(c, words); got != want {
+			t.Errorf("manual=%v: opening = %q, want %q", c.Manual, got, want)
+		}
+		command := nextRestart(c, idle, now, now)
+		if !strings.HasPrefix(command.Text, `<panel-message from="context restart">`) {
+			t.Errorf("manual=%v: the command of the cycle is signed otherwise: %q", c.Manual, command.Text)
+		}
+		for _, empty := range []string{"", " \n"} {
+			if got := resetOpening(c, empty); got != empty {
+				t.Errorf("manual=%v: an opening with nothing to say became %q", c.Manual, got)
+			}
+		}
+	}
+}
+
+func TestImmediateResetSendsItsOpeningAsThePanelsPG(t *testing.T) {
+	for _, tc := range []struct{ name, params, want string }{
+		{"intent", `{"prepare":false,"intent":"Carry on with the migration"}`,
+			action.PanelMessage(action.PanelContextRestart, "Carry on with the migration")},
+		{"clean", `{"prepare":false,"clean":true}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, fake, dir := restartServer(t)
+			restartSnapshot(t, srv, restartSession{LiveSession: host.LiveSession{
+				Name: "aacpanel-2", SessionID: switchSID, CWD: dir, Agent: schema.AgentClaude,
+				Transport: "stream", HolderProtocol: stream.ResetSince,
+			}, Status: "idle"}, time.Now())
+			if w := post(t, srv, `{"kind":"session.reset","target":"aacpanel-2","params":`+tc.params+`}`); w.Code != http.StatusOK {
+				t.Fatalf("reset: %d %s", w.Code, w.Body.String())
+			}
+			if req := preparationRequest(t, fake); req.Kind != action.SessionReset || req.Text != tc.want {
+				t.Fatalf("reset sent %+v, want the text %q", req, tc.want)
+			}
+		})
+	}
+}
+
 func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -242,13 +291,17 @@ func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 			if resetReq.Kind != action.SessionReset || resetReq.Conversation != oldSID || resetReq.Target != sessName {
 				t.Fatalf("dispatched reset = %+v", resetReq)
 			}
+			// The panel composed the first message of the fresh context, so it
+			// goes in the envelope of the cycle's other messages and the feed
+			// draws it as the panel's, not as a bubble of the person.
 			if tc.wantHook {
-				if resetReq.Text != "Run the verification suite" {
-					t.Errorf("claude reset intent = %q, want clean ready intent (hook delivers handoff)", resetReq.Text)
+				if want := action.PanelMessage(action.PanelContextRestart, "Run the verification suite"); resetReq.Text != want {
+					t.Errorf("claude reset intent = %q, want the ready intent alone (the hook delivers the handoff) as %q", resetReq.Text, want)
 				}
 			} else {
-				if !strings.Contains(resetReq.Text, "handoff_read key="+h.Key) || !strings.Contains(resetReq.Text, "Run the verification suite") {
-					t.Errorf("non-hook agent reset intent = %q, want handoff key %s + ready intent", resetReq.Text, h.Key)
+				if !strings.HasPrefix(resetReq.Text, `<panel-message from="context restart">`) || !action.IsPanelMessage(resetReq.Text) ||
+					!strings.Contains(resetReq.Text, "handoff_read key="+h.Key) || !strings.Contains(resetReq.Text, "Run the verification suite") {
+					t.Errorf("non-hook agent reset intent = %q, want handoff key %s + ready intent in the panel's envelope", resetReq.Text, h.Key)
 				}
 			}
 
