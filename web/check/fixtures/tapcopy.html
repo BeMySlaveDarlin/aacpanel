@@ -11,6 +11,7 @@ import { render } from "preact";
 import { html } from "/src/html.js";
 import { Row } from "/src/screens/chat/rows.js";
 import { fromInline, INLINE_TIP_MS } from "/src/screens/chat/copy.js";
+import { until } from "/check/fixtures/pie.js";
 
 const scale = 10;
 const rawSetTimeout = window.setTimeout.bind(window);
@@ -44,8 +45,9 @@ const tap = (el) => {
     const path = document.querySelector("code.path");
     const block = document.querySelector(".mdcode code");
     tap(chip);
-    await frame();
-    await frame();
+    // The word stands for INLINE_TIP_MS and is gone after it: frames on a loaded
+    // runner may come later than that, so the word is waited for, not a frame.
+    await until(() => document.querySelector(".copiedtip"), "the word over the tapped code");
     const tip = document.querySelector(".copiedtip");
     const first = {
         copied: copied.slice(),
@@ -60,8 +62,7 @@ const tap = (el) => {
     const after = { copied: copied.slice(), opened: opened.slice(), tips: document.querySelectorAll(".copiedtip").length };
     refuse = true;
     tap(chip);
-    await frame();
-    await frame();
+    await until(() => document.querySelector(".copiedtip"), "the word over a refused copy");
     const bad = document.querySelector(".copiedtip");
     window.done = { first, gone, after, refused: bad ? { text: bad.textContent, bad: bad.classList.contains("bad") } : null };
 })();
