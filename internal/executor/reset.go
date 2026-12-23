@@ -299,6 +299,9 @@ func (e *Executor) codexReset(ctx context.Context, th codex.Thread, req action.R
 		}
 		begin.Message = values.Pick(sessionintent.Restart, mapIntent)
 	}
+	// The service signs what it composed; what the executor picks here is
+	// signed the same way, as the reset's.
+	begin.Message = action.PanelOpening(action.PanelSessionReset, begin.Message)
 	if begin.Name == "" {
 		begin.Name = th.Name
 	}

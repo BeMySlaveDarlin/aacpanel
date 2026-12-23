@@ -40,7 +40,9 @@ func (e *Executor) codexRestart(ctx context.Context, th codex.Thread, req action
 		if err != nil {
 			return "", nil, err
 		}
-		text := req.Text
+		// The session's words for the conversation it goes on with come in the
+		// panel's envelope, as claude's do.
+		text := launcher.OpeningMessage(restartIntentKey(req.Text), req.Text)
 		if text == "" && wasBusy {
 			text = restartContinuation(activeThreadChecklistStep(th.ID), nil)
 		}
@@ -111,6 +113,9 @@ func (e *Executor) codexRestart(ctx context.Context, th codex.Thread, req action
 	if req.Clean {
 		begin.Message = ""
 	}
+	// Signed as the launcher signs claude's and Gemini's first message after a
+	// restart: the session's own words, or the saved restart message.
+	begin.Message = launcher.OpeningMessage(restartIntentKey(req.Text), begin.Message)
 	// Naming materializes a thread with no first message, so it can be
 	// resumed and receive follow-ups immediately after this action returns.
 	// The replacement goes by the name the panel gave the old thread; one

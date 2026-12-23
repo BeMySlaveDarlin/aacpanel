@@ -189,12 +189,12 @@ func (e *Executor) Convert(ctx context.Context, req action.Request) (string, str
 	switch targetAgent {
 	case schema.AgentCodex:
 		var link *codex.Link
-		openDetail, newName, newConv, newCfgDir, link, openErr = e.openCodex(ctx, p, codexParams, codexWarns, src.owner, true)
+		openDetail, newName, newConv, newCfgDir, link, openErr = e.openCodex(ctx, p, codexParams, codexWarns, src.owner, "", true)
 		if openErr == nil {
 			live = true
 		} else if newConv != "" && link != nil {
 			if errors.Is(openErr, codex.ErrFirstMessage) && link.Held(newConv) && codexParams.Intent != "" {
-				if retryErr := deliverCodexIntent(ctx, link, newConv, codexParams.Intent); retryErr == nil {
+				if retryErr := deliverCodexIntent(ctx, link, newConv, launcher.OpeningMessage("", codexParams.Intent)); retryErr == nil {
 					live = true
 					openErr = nil
 					openDetail = fmt.Sprintf("session %s started in the codex daemon; opening message: %s", newName, shortIntent(codexParams.Intent))

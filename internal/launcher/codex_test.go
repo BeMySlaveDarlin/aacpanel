@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"aacpanel/internal/schema"
+	"aacpanel/internal/sessionintent"
 )
 
 // The codex launch reads its part of the schema whole: every key of codex and
@@ -133,7 +134,7 @@ func TestCodexStartsInTmuxOnTheThread(t *testing.T) {
 	launch := json.RawMessage(`{"agent":"codex","codexTransport":"tmux","codexModel":"gpt-5.5","codexEffort":"high",` +
 		`"codexPermissionMode":"acceptEdits","intent":"go on"}`)
 
-	rep, err := Run(context.Background(), Spec{Dir: dir, Session: "shop", Launch: launch, IntentKey: "intent",
+	rep, err := Run(context.Background(), Spec{Dir: dir, Session: "shop", Launch: launch, IntentKey: sessionintent.First,
 		Codex: &CodexSpec{Thread: codexThread, Home: "/home/u/.codex-profiles/acme", Bin: "/opt/codex/bin/codex"}})
 	if err != nil {
 		t.Fatal(err)
@@ -149,8 +150,9 @@ func TestCodexStartsInTmuxOnTheThread(t *testing.T) {
 	if command := strings.Join(start[at-2:], " "); !LaunchedCodex(command, codexThread) {
 		t.Errorf("the pane of the start is not known as the launcher's codex on the thread: %s", command)
 	}
+	// The first message is the panel's, signed as claude's is; the report keeps the words.
 	if got, want := strings.Join(start[at+2:], " "), "/opt/codex/bin/codex resume "+codexThread+" -C "+dir+
-		" -- go on"; got != want {
+		` -- <panel-message from="session start"> go on </panel-message>`; got != want {
 		t.Errorf("codex runs as\n%s\nexpected\n%s", got, want)
 	}
 	var named []string

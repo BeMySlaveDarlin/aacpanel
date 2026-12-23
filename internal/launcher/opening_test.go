@@ -117,7 +117,7 @@ func TestTmuxKeepsThePanelOpeningMessageInOneArgument(t *testing.T) {
 	text := "Read \"handoff.md\".\nContinue with "
 	text += strings.Repeat("\U0001f680", action.IntentMax-len([]rune(text)))
 	want := "<panel-message from=\"the session's note\">\n" + text + "\n</panel-message>"
-	args := claudeArgs("demo", "", Params{Intent: openingMessage("", text)})
+	args := claudeArgs("demo", "", Params{Intent: OpeningMessage("", text)})
 	if err := startSession(dir, "demo", claude, args, drop.path, false); err != nil {
 		t.Fatal(err)
 	}
@@ -132,8 +132,8 @@ func TestOpeningPanelMessageIsNotDoubleWrappedAndStrippedFromLaunched(t *testing
 		Cause: action.InterruptRestart,
 		Busy:  true,
 	})
-	if got := openingMessage(sessionintent.Restart, panelMsg); got != panelMsg {
-		t.Fatalf("openingMessage wrapped panel message a second time:\ngot:  %q\nwant: %q", got, panelMsg)
+	if got := OpeningMessage(sessionintent.Restart, panelMsg); got != panelMsg {
+		t.Fatalf("OpeningMessage wrapped panel message a second time:\ngot:  %q\nwant: %q", got, panelMsg)
 	}
 	if strings.Count(panelMsg, "<panel-message") != 1 {
 		t.Fatalf("unexpected envelope count in %q", panelMsg)

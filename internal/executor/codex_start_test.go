@@ -16,6 +16,7 @@ import (
 	"aacpanel/internal/codex/codextest"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/launcher"
+	"aacpanel/internal/sessionintent"
 	"aacpanel/internal/stream"
 )
 
@@ -167,7 +168,9 @@ func TestNewOfACodexProjectStartsAThreadInTheDaemonOfItsContour(t *testing.T) {
 	if len(turns) != 1 {
 		t.Fatalf("turn/start went %d times", len(turns))
 	}
-	if turn := paramsOf(t, turns[0]); turn["effort"] != "high" || !strings.Contains(string(turns[0]), `"run the tests"`) {
+	// The map's first message is the panel's, signed as claude's and Gemini's are.
+	if turn := paramsOf(t, turns[0]); turn["effort"] != "high" ||
+		turnText(t, turns[0]) != action.PanelMessage(action.PanelSessionStart, "run the tests") {
 		t.Errorf("the first turn went as %s", turns[0])
 	}
 	found := e.codex.Find(name)
@@ -639,8 +642,10 @@ func TestNewInTmuxStartsTheThreadAndHandsItToTheLauncher(t *testing.T) {
 		t.Fatalf("the launcher got %q", raw)
 	}
 	home := registry.CodexHomes()[0].Dir
+	// The launcher signs the first message by the key, as it signs claude's.
 	if spec.Codex == nil || *spec.Codex != (launcher.CodexSpec{Thread: id, Home: home, Bin: bin}) ||
-		spec.Dir != p.Path || spec.Session != "shop" || !strings.Contains(string(spec.Launch), `"intent":"go"`) {
+		spec.Dir != p.Path || spec.Session != "shop" || !strings.Contains(string(spec.Launch), `"intent":"go"`) ||
+		spec.IntentKey != sessionintent.First {
 		t.Errorf("the launcher got %+v (codex %+v)", spec, spec.Codex)
 	}
 }

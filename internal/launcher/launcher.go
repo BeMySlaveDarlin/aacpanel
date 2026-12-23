@@ -196,7 +196,7 @@ func Run(ctx context.Context, spec Spec) (Report, error) {
 	}
 
 	delivery := params
-	delivery.Intent = openingMessage(spec.IntentKey, params.Intent)
+	delivery.Intent = OpeningMessage(spec.IntentKey, params.Intent)
 	windowPID, startWarns, err := start(spec.Dir, name, choice.Path, claudeArgs(name, spec.Resume, delivery), drop, true)
 	if err != nil {
 		return Report{}, err
@@ -253,7 +253,7 @@ func runStream(ctx context.Context, spec Spec, params Params, name, bin string, 
 		SessionID: conversation,
 		Argv:      append([]string{bin}, streamArgs(name, conversation, spec.Resume, params)...),
 		Env:       env.vars,
-		Intent:    openingMessage(spec.IntentKey, params.Intent),
+		Intent:    OpeningMessage(spec.IntentKey, params.Intent),
 		// Remote control is on only when the map says so, the same as in a terminal.
 		RemoteControl: params.RemoteControl != nil && *params.RemoteControl,
 		Resumed:       spec.Resume != "",

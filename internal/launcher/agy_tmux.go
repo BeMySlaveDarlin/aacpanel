@@ -150,7 +150,7 @@ func runAgyTmux(ctx context.Context, spec Spec, bin string) (Report, error) {
 	defer drop.remove()
 	warns = append(warns, dropWarns...)
 
-	opening := openingMessage(spec.IntentKey, intent)
+	opening := OpeningMessage(spec.IntentKey, intent)
 	rc := a.RemoteControl != nil && *a.RemoteControl
 	args := AgyTmuxArgs(a.Home, spec.Resume, a.Model, a.Effort, a.Mode, opening, rc)
 

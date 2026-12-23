@@ -38,7 +38,7 @@ func TestEveryUnitRunsOnTheCoresOfTheDescription(t *testing.T) {
 		},
 		"codex in tmux": func(e *Executor) error {
 			t.Setenv(codexEnv, "/bin/true")
-			_, err := e.runCodexTerminal(ctx, project{Path: "/srv/proj", Session: "proj"}, "/home/u/.codex", "thread")
+			_, err := e.runCodexTerminal(ctx, project{Path: "/srv/proj", Session: "proj"}, "/home/u/.codex", "thread", "")
 			return err
 		},
 		"a codex daemon": func(e *Executor) error {

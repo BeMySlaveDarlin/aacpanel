@@ -36,7 +36,7 @@ func sessionMessage(spec Spec, name string, env []string, inherited string) (str
 
 // Only delivery carries the envelope: the launch report and saved parameters
 // keep the words themselves. An empty message must still leave the session idle.
-func openingMessage(key, text string) string {
+func OpeningMessage(key, text string) string {
 	from := action.PanelSessionStart
 	switch key {
 	case sessionintent.Restart:

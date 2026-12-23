@@ -344,13 +344,15 @@ func TestACodexRestartFallsBackToTheMapForUnknownSettings(t *testing.T) {
 
 func TestACodexRestartMovesItsRoleAndMessagesAndSelectsTheFirstWords(t *testing.T) {
 	for _, tc := range []struct {
-		name, text, saved, want string
-		clean                   bool
+		name, text, saved, want, from string
+		clean                         bool
 	}{
-		{"saved before map", "", "Read the saved handoff", "Read the saved handoff", false},
-		{"caller before saved", "The next step", "Read the saved handoff", "The next step", false},
-		{"map without override", "", "", "Read the map handoff", false},
-		{"clean", "The next step", "Read the saved handoff", "", true},
+		// Signed as the launcher signs the first words of claude and Gemini
+		// after a restart.
+		{"saved before map", "", "Read the saved handoff", "Read the saved handoff", "session restart", false},
+		{"caller before saved", "The next step", "Read the saved handoff", "The next step", "the session's note", false},
+		{"map without override", "", "", "Read the map handoff", "session restart", false},
+		{"clean", "The next step", "Read the saved handoff", "", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, e, p := onCodexContour(t)
@@ -397,8 +399,8 @@ func TestACodexRestartMovesItsRoleAndMessagesAndSelectsTheFirstWords(t *testing.
 				if len(turns) != 0 {
 					t.Fatalf("a clean restart sent a message: %s", turns)
 				}
-			} else if len(turns) != 1 || !strings.Contains(string(turns[0]), tc.want) {
-				t.Fatalf("the restart did not send %q: %s", tc.want, turns)
+			} else if len(turns) != 1 || turnText(t, turns[0]) != action.PanelMessage(tc.from, tc.want) {
+				t.Fatalf("the restart did not send %q from %q: %s", tc.want, tc.from, turns)
 			}
 		})
 	}
@@ -511,6 +513,29 @@ func TestACodexRestartContinuesInterruptedTurnAndSkipsWaiting(t *testing.T) {
 		}
 		if turns := srv.Calls("turn/start"); len(turns) != 1 {
 			t.Fatalf("waiting reload started unexpected continuation turn: %s", turns)
+		}
+	})
+
+	// The session's words for the thread it goes on with are the panel's to
+	// deliver, signed as claude's are on a restart that continues.
+	t.Run("the session's words", func(t *testing.T) {
+		srv, e, p := onCodexContour(t)
+		newTmuxStub(t, nil, "")
+		_, name, err := open(t, e, p, `{"agent":"codex","intent":"work"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := e.codex.Find(name)[0]
+		srv.Set(old.ID, "idle")
+		if _, _, err := e.Restart(t.Context(), action.Request{
+			Kind: action.SessionRestart, Target: name, Text: "Carry on with step two",
+			Agent: action.ResumeCodex, Project: p, Conversation: old.ID, Resume: old.ID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		turns := srv.Calls("turn/start")
+		if want := action.PanelMessage(action.PanelSessionNote, "Carry on with step two"); len(turns) != 2 || turnText(t, turns[1]) != want {
+			t.Fatalf("the continued thread got %s, want %q", turns, want)
 		}
 	})
 }

@@ -181,7 +181,7 @@ func runCodex(ctx context.Context, spec Spec) (Report, error) {
 	defer drop.remove()
 	warns = append(warns, dropWarns...)
 
-	args := CodexArgs(spec.Dir, c.Thread, p.Intent)
+	args := CodexArgs(spec.Dir, c.Thread, OpeningMessage(spec.IntentKey, p.Intent))
 	windowPID, startWarns, err := start(spec.Dir, name, c.Bin, args, drop, false)
 	if err != nil {
 		return Report{}, err

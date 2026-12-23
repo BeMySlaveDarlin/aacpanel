@@ -1579,7 +1579,8 @@ supplied with the launch and the panel's own, and the action reports that
 roots given only to the replaced thread's start are not carried over. Its
 first message is the restart's `intent`, otherwise the saved session message
 after a restart, then the map's `restartIntent`; `clean` suppresses them all.
-Without a message it waits. A thread running in tmux must be restarted from
+It goes in a `panel-message` tag signed as claude's first message after a
+restart is. Without a message it waits. A thread running in tmux must be restarted from
 the Codex terminal.
 
 The restart dialog offers a clean replacement with no first message, a reload
@@ -4328,7 +4329,12 @@ in place and adds a warning to the launch report, so it cannot block a start.
 Opening or resuming uses the first message; a restart
 uses the restart message. Words written by the session for a continued
 conversation or in readiness for an automatic fresh restart take precedence.
-Claude receives the opening message in a `panel-message` tag, and the feed draws a panel card.
+Claude, Codex and Gemini receive the opening message in a `panel-message` tag
+signed the same way — `session start` on opening, `session restart` for the
+saved restart message, `the session's note` for the session's own words — and
+the feed draws a panel card. Codex takes it as the first turn in the daemon and
+as its prompt in a terminal; a conversion to Codex signs it as one to the other
+agents does.
 Switching transport sends no opening message.
 These overrides are edited only in the session sheet, not in `session_open`
 or the project settings.

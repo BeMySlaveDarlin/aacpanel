@@ -18,6 +18,7 @@ import (
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/role"
 	"aacpanel/internal/schema"
+	"aacpanel/internal/sessionintent"
 	"aacpanel/internal/stream"
 	"aacpanel/internal/toolset"
 )
@@ -56,7 +57,7 @@ func (e *Executor) codexOpen(ctx context.Context, p project, c launcher.CodexPar
 	if err != nil {
 		return "", "", "", "", err
 	}
-	detail, name, conv, _, _, err := e.openCodex(ctx, p, c, warns, owner, false)
+	detail, name, conv, _, _, err := e.openCodex(ctx, p, c, warns, owner, sessionintent.First, false)
 	return detail, name, conv, recoverFrom, err
 }
 
@@ -73,7 +74,9 @@ func resolveCodexHome(p project) (registry.CodexHome, error) {
 	return home, nil
 }
 
-func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexParams, warns []string, owner stream.SessionOwner, keepIntent bool) (string, string, string, string, *codex.Link, error) {
+// The first message goes in the panel's envelope signed by intentKey, as the
+// launcher signs claude's and Gemini's.
+func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexParams, warns []string, owner stream.SessionOwner, intentKey string, keepIntent bool) (string, string, string, string, *codex.Link, error) {
 	if err := served(schema.AgentCodex); err != nil {
 		return "", "", "", "", nil, err
 	}
@@ -140,7 +143,7 @@ func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexPar
 		}
 	}
 	if !tmux {
-		begin.Message, begin.Hold = c.Intent, true
+		begin.Message, begin.Hold = launcher.OpeningMessage(intentKey, c.Intent), true
 	}
 	id, err := link.Start(ctx, begin)
 	if id == "" {
@@ -160,7 +163,7 @@ func (e *Executor) openCodex(ctx context.Context, p project, c launcher.CodexPar
 
 	detail := fmt.Sprintf("session %s started in the codex daemon of %s", name, homeSaid(home))
 	if tmux {
-		rep, err := e.runCodexTerminal(ctx, p, home.Dir, id)
+		rep, err := e.runCodexTerminal(ctx, p, home.Dir, id, intentKey)
 		if err != nil {
 			return "", name, id, home.Dir, link, fmt.Errorf("thread %s started, and codex did not come up in tmux: %w — the daemon "+
 				"unloads the thread once nobody joins it", name, err)
@@ -300,7 +303,7 @@ func (e *Executor) codexResume(ctx context.Context, req action.Request) (string,
 // runCodexTerminal starts codex in tmux on a thread, through the launcher in
 // a transient unit as claude is: a tmux server started from the executor
 // would live in its unit and go down with it.
-func (e *Executor) runCodexTerminal(ctx context.Context, p project, home, thread string) (launcher.Report, error) {
+func (e *Executor) runCodexTerminal(ctx context.Context, p project, home, thread, intentKey string) (launcher.Report, error) {
 	bin, err := launcherPath()
 	if err != nil {
 		return launcher.Report{}, err
@@ -311,7 +314,7 @@ func (e *Executor) runCodexTerminal(ctx context.Context, p project, home, thread
 	}
 	// codex in tmux is a session in tmux: the slice alone.
 	return e.runInUnit(ctx, bin, launchFlag, "starting codex", hostcfg.Ceilings{}, launcher.Spec{
-		Dir: p.Path, Session: p.Session, Launch: p.Launch,
+		Dir: p.Path, Session: p.Session, Launch: p.Launch, IntentKey: intentKey,
 		Codex: &launcher.CodexSpec{Thread: thread, Home: home, Bin: program},
 	})
 }

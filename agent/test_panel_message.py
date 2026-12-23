@@ -84,7 +84,7 @@ class PanelMessages(unittest.TestCase):
         self.assert_panel(chat.parse(prompt(text), 10), body="Save the handoff.", sender="maintenance")
 
     def test_codex_uses_the_shared_service_parser_for_panel_input(self):
-        for sender in ("session start", "session restart", "context restart", "the session's note"):
+        for sender in ("session start", "session restart", "session reset", "context restart", "the session's note"):
             text = f'<panel-message from="{sender}">\n{BODY}\n</panel-message>'
             with self.subTest(sender=sender):
                 self.assert_panel(chat.parse(codex_prompt(text), 10), sender=sender)

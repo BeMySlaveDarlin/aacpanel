@@ -147,8 +147,9 @@ func TestConvertClaudeToCodex(t *testing.T) {
 		t.Errorf("new Codex opener = %+v, want lead/%s", got, leadConv)
 	}
 	turns := srv.Calls("turn/start")
-	if len(turns) == 0 || !strings.Contains(string(turns[len(turns)-1]), "handoff_read key=sprint-1") {
-		t.Errorf("new Codex first turn did not receive handoff intent: %s", turns)
+	// Signed as the launcher signs the first message of a claude or Gemini target.
+	if len(turns) == 0 || turnText(t, turns[len(turns)-1]) != action.PanelMessage(action.PanelSessionNote, handoffText) {
+		t.Errorf("new Codex first turn did not receive the handoff intent in the panel's envelope: %s", turns)
 	}
 	// Role carried to Codex home and removed from old Claude configDir.
 	newPlace := codexPlace(newThread)
@@ -1027,6 +1028,8 @@ func TestConvertCodexFirstMessageRetryAndRollback(t *testing.T) {
 		}
 		if calls := srv.Calls("turn/start"); len(calls) != 3 {
 			t.Errorf("turn/start calls = %d, want 3 (initial + 2 retries)", len(calls))
+		} else if got := turnText(t, calls[2]); got != action.PanelMessage(action.PanelSessionNote, handoffText) {
+			t.Errorf("the retried first message went as %q, not in the panel's envelope", got)
 		}
 		if len(srv.Calls("thread/unsubscribe")) != 0 {
 			t.Errorf("recovered codex thread should not have been closed")

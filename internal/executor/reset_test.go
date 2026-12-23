@@ -275,6 +275,36 @@ exit 0
 	}
 }
 
+// A reset the service gave no first message takes the session's saved restart
+// message, signed as the reset's, and one the service signed goes as it is.
+func TestCodexResetSignsWhatItPicksAndKeepsWhatTheServiceSigned(t *testing.T) {
+	signed := action.PanelMessage(action.PanelSessionReset, "Read the handoff")
+	for _, tc := range []struct{ name, text, want string }{
+		{"picked", "", action.PanelMessage(action.PanelSessionReset, "fallback")},
+		{"signed", signed, signed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, e, p := onCodexContour(t)
+			newTmuxStub(t, nil, "")
+			_, name, err := open(t, e, p, `{"agent":"codex"}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := e.codex.Find(name)[0]
+			if err := sessionintent.Keep(sessionintent.Dir(), codexPlace(old), name, sessionintent.Values{sessionintent.Restart: "fallback"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := e.Restart(t.Context(), action.Request{Kind: action.SessionReset, Target: name, Project: p,
+				Conversation: old.ID, Agent: action.ResumeCodex, Text: tc.text}); err != nil {
+				t.Fatal(err)
+			}
+			if turns := srv.Calls("turn/start"); len(turns) != 1 || turnText(t, turns[0]) != tc.want {
+				t.Fatalf("the fresh thread got %s, want %q", turns, tc.want)
+			}
+		})
+	}
+}
+
 func TestCodexResetStartsFreshThreadMovesLinksAndChecklistAndUnloadsOld(t *testing.T) {
 	srv, e, p := onCodexContour(t)
 	newTmuxStub(t, nil, "")

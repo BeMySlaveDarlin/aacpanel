@@ -452,7 +452,7 @@ func runAgy(ctx context.Context, spec Spec) (Report, error) {
 		Model:        a.Model,
 		Effort:       a.Effort,
 		Mode:         a.Mode,
-		Intent:       openingMessage(spec.IntentKey, intent),
+		Intent:       OpeningMessage(spec.IntentKey, intent),
 		Parent:       spec.Parent,
 		Owner:        a.Owner,
 		PanelTools:   a.PanelTools,
