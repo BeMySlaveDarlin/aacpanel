@@ -1261,8 +1261,9 @@ same daemon and unloads the old one, and on Gemini ACP it switches to a new ACP
 session inside the same holder. A Gemini session in tmux refuses `session.reset`
 until moved to the stream or restarted. The first message of the fresh
 context — the handoff pointer and the intent the reset puts together — travels
-in a `panel-message` tag signed as the reset's cycle signs its command
-(`context restart`), so the feed draws it as the panel's on every agent; a reset
+in a `panel-message` tag signed `session reset`, as the reset's cycle signs its
+command, reminders and journal entries apart from a context restart, so the
+feed draws it as the panel's on every agent; a reset
 with nothing to say sends nothing. The `/clear` of a reset is written into the
 conversation as one the person typed is, so the feed draws it as a command card
 either way.

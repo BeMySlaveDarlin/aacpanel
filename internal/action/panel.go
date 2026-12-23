@@ -9,6 +9,7 @@ const (
 	PanelSessionStart   = "session start"
 	PanelSessionRestart = "session restart"
 	PanelSessionConvert = "session convert"
+	PanelSessionReset   = "session reset"
 	PanelSessionNote    = "the session's note"
 	PanelModelRetry     = "model error retry"
 )

@@ -123,14 +123,15 @@ class PanelMessages(unittest.TestCase):
         /clear itself is written as one the person typed, so its card stays a
         command card.
         """
+        opening = f'<panel-message from="session reset">\n{BODY}\n</panel-message>'
         for transport, records in (
-                ("stream", reset_context() + [queued(), {"type": "queue-operation", "operation": "dequeue"},
-                                              prompt(promptSource="sdk", parentUuid="cleared")]),
-                ("tmux", reset_context(origin={"kind": "human"}) + [prompt(origin={"kind": "human"})])):
+                ("stream", reset_context() + [queued(opening), {"type": "queue-operation", "operation": "dequeue"},
+                                              prompt(opening, promptSource="sdk", parentUuid="cleared")]),
+                ("tmux", reset_context(origin={"kind": "human"}) + [prompt(opening, origin={"kind": "human"})])):
             with self.subTest(transport=transport):
                 items = chat.feed(self.transcript(records))["items"]
                 self.assertEqual([(i["role"], i.get("text") if i["role"] == "command" else i.get("from")) for i in items],
-                                 [("command", "/clear"), ("mail", "context restart")])
+                                 [("command", "/clear"), ("mail", "session reset")])
                 self.assertTrue(items[0].get("done") and not items[0].get("out"), items[0])
                 self.assertEqual((items[1]["source"], items[1]["text"]), ("panel", BODY))
 

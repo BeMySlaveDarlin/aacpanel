@@ -113,6 +113,8 @@ func preparationOrigin(c store.RestartCycle) string {
 		return "session wrap up"
 	case store.PrepareConvert:
 		return action.PanelSessionConvert
+	case store.PrepareReset:
+		return action.PanelSessionReset
 	default:
 		return action.PanelContextRestart
 	}

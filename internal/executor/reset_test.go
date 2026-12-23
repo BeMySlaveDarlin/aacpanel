@@ -59,7 +59,7 @@ func TestClaudeStreamResetKeepsIdentityLinksAndTransfersOwnership(t *testing.T) 
 	e, _ := newTest(t, "")
 	r := req(action.SessionReset, "demo")
 	r.Conversation = streamSID
-	r.Text = action.PanelMessage(action.PanelContextRestart, "Continue from the saved handoff.")
+	r.Text = action.PanelMessage(action.PanelSessionReset, "Continue from the saved handoff.")
 	detail, ownership, err := e.Restart(context.Background(), r)
 	if err != nil {
 		t.Fatalf("stream reset failed: %v", err)

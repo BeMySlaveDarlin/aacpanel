@@ -58,9 +58,9 @@ func TestComposeResetMessageUsesHookForClaudeAndInlineHandoffForOthers(t *testin
 	}
 }
 
-// A reset is only ever asked for by the person, but its first message is
-// signed by the kind of the cycle, as the command and the reminders before it
-// are, and not by who began the cycle.
+// A reset cycle signs its command, its reminders and the first message of the
+// fresh context as a reset, by the kind of the cycle rather than by who began
+// it; a restart cycle, by the cap or by hand, stays a context restart.
 func TestResetOpeningIsSignedLikeItsCycleAndNothingStaysNothing(t *testing.T) {
 	now := time.Now()
 	idle := restartSession{Status: "idle"}
@@ -69,12 +69,12 @@ func TestResetOpeningIsSignedLikeItsCycleAndNothingStaysNothing(t *testing.T) {
 		{Finish: store.PrepareReset, CommandAt: now},
 	} {
 		const words = "Continue from the handoff, then run the suite."
-		want := action.PanelMessage(action.PanelContextRestart, words)
+		want := action.PanelMessage("session reset", words)
 		if got := resetOpening(c, words); got != want {
 			t.Errorf("manual=%v: opening = %q, want %q", c.Manual, got, want)
 		}
 		command := nextRestart(c, idle, now, now)
-		if !strings.HasPrefix(command.Text, `<panel-message from="context restart">`) {
+		if !strings.HasPrefix(command.Text, `<panel-message from="session reset">`) {
 			t.Errorf("manual=%v: the command of the cycle is signed otherwise: %q", c.Manual, command.Text)
 		}
 		for _, empty := range []string{"", " \n"} {
@@ -83,12 +83,23 @@ func TestResetOpeningIsSignedLikeItsCycleAndNothingStaysNothing(t *testing.T) {
 			}
 		}
 	}
+	for _, c := range []store.RestartCycle{
+		{Finish: store.PrepareRestart, Manual: true, CommandAt: now},
+		{CommandAt: now},
+	} {
+		if got := preparationOrigin(c); got != "context restart" {
+			t.Errorf("restart cycle %+v is signed %q, want context restart", c, got)
+		}
+		if command := nextRestart(c, idle, now, now); !strings.HasPrefix(command.Text, `<panel-message from="context restart">`) {
+			t.Errorf("the command of restart cycle %+v is signed otherwise: %q", c, command.Text)
+		}
+	}
 }
 
 func TestImmediateResetSendsItsOpeningAsThePanelsPG(t *testing.T) {
 	for _, tc := range []struct{ name, params, want string }{
 		{"intent", `{"prepare":false,"intent":"Carry on with the migration"}`,
-			action.PanelMessage(action.PanelContextRestart, "Carry on with the migration")},
+			action.PanelMessage("session reset", "Carry on with the migration")},
 		{"clean", `{"prepare":false,"clean":true}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -241,7 +252,8 @@ func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 				t.Fatal(err)
 			}
 			saveReq := restartRequest(t, fake)
-			if saveReq.Kind != action.SessionSend || !strings.Contains(saveReq.Text, "reset this session's context") {
+			if saveReq.Kind != action.SessionSend || !strings.Contains(saveReq.Text, "reset this session's context") ||
+				!strings.HasPrefix(saveReq.Text, `<panel-message from="session reset">`) {
 				t.Fatalf("save prompt = %+v", saveReq)
 			}
 
@@ -295,14 +307,19 @@ func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 			// goes in the envelope of the cycle's other messages and the feed
 			// draws it as the panel's, not as a bubble of the person.
 			if tc.wantHook {
-				if want := action.PanelMessage(action.PanelContextRestart, "Run the verification suite"); resetReq.Text != want {
+				if want := action.PanelMessage("session reset", "Run the verification suite"); resetReq.Text != want {
 					t.Errorf("claude reset intent = %q, want the ready intent alone (the hook delivers the handoff) as %q", resetReq.Text, want)
 				}
 			} else {
-				if !strings.HasPrefix(resetReq.Text, `<panel-message from="context restart">`) || !action.IsPanelMessage(resetReq.Text) ||
+				if !strings.HasPrefix(resetReq.Text, `<panel-message from="session reset">`) || !action.IsPanelMessage(resetReq.Text) ||
 					!strings.Contains(resetReq.Text, "handoff_read key="+h.Key) || !strings.Contains(resetReq.Text, "Run the verification suite") {
 					t.Errorf("non-hook agent reset intent = %q, want handoff key %s + ready intent in the panel's envelope", resetReq.Text, h.Key)
 				}
+			}
+			var device string
+			if err := pool.QueryRow(t.Context(), `SELECT device_name FROM actions WHERE kind='session.reset'
+				AND params->>'conversation'=$1 ORDER BY id DESC LIMIT 1`, oldSID).Scan(&device); err != nil || device != "session reset" {
+				t.Errorf("the journal signs the reset %q (%v), want session reset", device, err)
 			}
 
 			// 5. Verify DB state moved from oldSID to newSID via OwnerTransfer:
