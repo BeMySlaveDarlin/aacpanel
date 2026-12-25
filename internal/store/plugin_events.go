@@ -8,26 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// RecordPluginEvent records a plugin event key for one instance and reports
-// whether it was unseen before. Existing keys are ignored so repeated polls
-// never push the same event twice.
-func (s *Store) RecordPluginEvent(ctx context.Context, instanceID, eventID, eventKey, title string, pushed bool) (inserted bool, err error) {
-	defer func() { err = Unavailable(err) }()
-	pool, err := s.Pool()
-	if err != nil {
-		return false, err
-	}
-	tag, err := pool.Exec(ctx, `
-		INSERT INTO plugin_events_seen (instance_id, event_id, event_key, title, pushed)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (instance_id, event_key) DO NOTHING`,
-		instanceID, eventID, eventKey, title, pushed)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() == 1, nil
-}
-
 // PluginPollCursor returns the saved event poll cursor and last poll time for
 // an instance. ok is false when the instance has not been polled yet.
 func (s *Store) PluginPollCursor(ctx context.Context, instanceID string) (cursor string, polledAt time.Time, ok bool, err error) {
@@ -48,19 +28,53 @@ func (s *Store) PluginPollCursor(ctx context.Context, instanceID string) (cursor
 	return cursor, polledAt.UTC(), true, nil
 }
 
-// SavePluginPollCursor stores the latest poll cursor and timestamp for an instance.
-func (s *Store) SavePluginPollCursor(ctx context.Context, instanceID, cursor string, polledAt time.Time) (err error) {
+// PluginEventRecord is one plugin event persisted together with a poll cursor.
+type PluginEventRecord struct {
+	EventID  string
+	EventKey string
+	Title    string
+	Pushed   bool
+}
+
+// CommitPluginPoll inserts a batch of plugin events and advances the poll
+// cursor in one transaction so a write failure never skips unseen events.
+// Duplicate keys (already stored or repeated within events) return false in
+// the corresponding slot of inserted.
+func (s *Store) CommitPluginPoll(ctx context.Context, instanceID, cursor string, polledAt time.Time, events []PluginEventRecord) (inserted []bool, err error) {
 	defer func() { err = Unavailable(err) }()
 	pool, err := s.Pool()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = pool.Exec(ctx, `
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	inserted = make([]bool, len(events))
+	for i, ev := range events {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO plugin_events_seen (instance_id, event_id, event_key, title, pushed)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (instance_id, event_key) DO NOTHING`,
+			instanceID, ev.EventID, ev.EventKey, ev.Title, ev.Pushed)
+		if err != nil {
+			return nil, err
+		}
+		inserted[i] = tag.RowsAffected() == 1
+	}
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO plugin_poll_state (instance_id, cursor, polled_at)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (instance_id) DO UPDATE SET cursor = excluded.cursor, polled_at = excluded.polled_at`,
-		instanceID, cursor, polledAt.UTC())
-	return err
+		instanceID, cursor, polledAt.UTC()); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return inserted, nil
 }
 
 // PluginEventsSeenCount returns how many distinct event keys are recorded for an instance.

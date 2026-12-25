@@ -172,54 +172,78 @@ func (s *Server) pollPluginEventsInstance(ctx context.Context, row store.PluginI
 	if payload.Cursor != "" {
 		nextCursor = payload.Cursor
 	}
-	if err := s.db.SavePluginPollCursor(ctx, row.ID, nextCursor, now); err != nil {
+
+	records := make([]store.PluginEventRecord, len(payload.Events))
+	if len(payload.Events) > 0 {
+		savedPush := map[string]bool{}
+		if len(row.PushPrefs) > 0 {
+			_ = json.Unmarshal(row.PushPrefs, &savedPush)
+		}
+		pushMap := effectivePushPrefs(m, savedPush)
+
+		subPrefsRaw, subErr := s.db.SubscribedPushPrefs(ctx)
+		var subPrefs []notify.Prefs
+		if subErr != nil {
+			log.Printf("plugin poll %s: reading subscribed device push prefs: %v", row.ID, subErr)
+		} else {
+			subPrefs = make([]notify.Prefs, 0, len(subPrefsRaw))
+			for id, raw := range subPrefsRaw {
+				subPrefs = append(subPrefs, parsePushPrefs(raw, fmt.Sprintf(" for device %d", id)))
+			}
+		}
+
+		for i, ev := range payload.Events {
+			defaultOff := !pushMap[ev.Event]
+			wantPush := false
+			if subErr != nil {
+				wantPush = !defaultOff
+			} else {
+				probe := notify.Message{
+					Kind:             notify.KindPlugin,
+					Plugin:           &notify.PluginPush{Instance: row.ID, Event: ev.Event},
+					PluginDefaultOff: defaultOff,
+				}
+				for _, p := range subPrefs {
+					if p.Allows(probe) {
+						wantPush = true
+						break
+					}
+				}
+			}
+			records[i] = store.PluginEventRecord{
+				EventID:  ev.Event,
+				EventKey: ev.Key,
+				Title:    ev.Title,
+				Pushed:   wantPush,
+			}
+		}
+	}
+
+	// Commit events and cursor together before publishing pushes: a failed write
+	// rolls back both so the next poll retries instead of skipping unseen events.
+	inserted, err := s.db.CommitPluginPoll(ctx, row.ID, nextCursor, now, records)
+	if err != nil {
 		return 0, err
 	}
 	s.pluginRT().setPollAt(row.ID, now)
 
-	savedPush := map[string]bool{}
-	if len(row.PushPrefs) > 0 {
-		_ = json.Unmarshal(row.PushPrefs, &savedPush)
+	if s.push == nil {
+		return 0, nil
 	}
-	pushMap := effectivePushPrefs(m, savedPush)
+	hasPush := false
+	for i, ok := range inserted {
+		if ok && records[i].Pushed {
+			hasPush = true
+			break
+		}
+	}
+	if !hasPush {
+		return 0, nil
+	}
 	contourKey := s.contourQuietKey(ctx, row.ProfileID)
-
-	subPrefsRaw, subErr := s.db.SubscribedPushPrefs(ctx)
-	var subPrefs []notify.Prefs
-	if subErr != nil {
-		log.Printf("plugin poll %s: reading subscribed device push prefs: %v", row.ID, subErr)
-	} else {
-		subPrefs = make([]notify.Prefs, 0, len(subPrefsRaw))
-		for id, raw := range subPrefsRaw {
-			subPrefs = append(subPrefs, parsePushPrefs(raw, fmt.Sprintf(" for device %d", id)))
-		}
-	}
-
 	pushed := 0
-	for _, ev := range payload.Events {
-		defaultOff := !pushMap[ev.Event]
-		wantPush := false
-		if subErr != nil {
-			wantPush = !defaultOff
-		} else {
-			probe := notify.Message{
-				Kind:             notify.KindPlugin,
-				Plugin:           &notify.PluginPush{Instance: row.ID, Event: ev.Event},
-				PluginDefaultOff: defaultOff,
-			}
-			for _, p := range subPrefs {
-				if p.Allows(probe) {
-					wantPush = true
-					break
-				}
-			}
-		}
-		inserted, err := s.db.RecordPluginEvent(ctx, row.ID, ev.Event, ev.Key, ev.Title, wantPush)
-		if err != nil {
-			log.Printf("plugin event record %s/%s: %v", row.ID, ev.Key, err)
-			continue
-		}
-		if !inserted || !wantPush || s.push == nil {
+	for i, ev := range payload.Events {
+		if !inserted[i] || !records[i].Pushed {
 			continue
 		}
 		msg := s.buildPluginEventMessage(ctx, row, m, contourKey, ev)

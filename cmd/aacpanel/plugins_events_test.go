@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -284,5 +285,145 @@ func TestPluginPushScreen(t *testing.T) {
 		if mq.Has(forbidden) {
 			t.Fatalf("minimal screen unexpectedly has %s: %q", forbidden, minimal)
 		}
+	}
+}
+
+func TestPluginPollWriteFailKeepsCursorPG(t *testing.T) {
+	srv, mux, root, _ := setupPluginTestEnv(t)
+	projDir := filepath.Join(root, "evtx-proj")
+	acme, _ := createContour(t, srv, "acme", filepath.Join(root, ".claude-acme"), projDir)
+
+	pool, err := srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS fail_e3_event ON plugin_events_seen; DROP FUNCTION IF EXISTS fail_e3_event();`)
+	})
+
+	eventsFile := filepath.Join(t.TempDir(), "events.json")
+	writeEvents := func(raw string) {
+		t.Helper()
+		if err := os.WriteFile(eventsFile, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeEvents(`{"cursor":"c1","events":[{"event":"ci_failed","key":"e1","title":"Event 1","body":"b1"}]}`)
+
+	src := filepath.Join(root, "plugins", "evtx")
+	manifest := map[string]any{
+		"apiVersion": 1,
+		"id":         "evtx",
+		"name":       "EvTx",
+		"version":    "0.1.0",
+		"server":     map[string]any{"command": []string{"bin/server"}},
+		"events":     []map[string]any{{"id": "ci_failed", "title": "CI failed", "push": true}},
+		"poll":       map[string]any{"everyMin": 1},
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"evtx","version":"0.1.0"}}}\n' "$id" ;;
+    *'"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"tools":[{"name":"poll_events","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}}\n' "$id" ;;
+    *'"poll_events"'*)
+      ev=$(cat %q | tr '\n' ' ')
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"content":[{"type":"text","text":"ok"}],"structuredContent":%%s}}\n' "$id" "$ev" ;;
+  esac
+done
+`, eventsFile)
+	writeShellPlugin(t, src, manifest, script)
+
+	rec := doPluginJSON(t, mux, http.MethodPost, "/api/plugins/install", PluginInstallRequest{Path: src})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("install = %d: %s", rec.Code, rec.Body.String())
+	}
+	var rev PluginReviewResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &rev)
+	rec = doPluginJSON(t, mux, http.MethodPost, fmt.Sprintf("/api/plugins/versions/%d/approve", rev.Version.ID), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doPluginJSON(t, mux, http.MethodPost, "/api/plugins/instances", PluginCreateInstanceRequest{
+		PluginID: "evtx", ProfileID: acme.ID,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var instResp PluginInstanceResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &instResp)
+	instID := instResp.Instance.ID
+
+	st := newDevicePushStand(t, srv)
+	phone := st.addDevice(t, "plugin-events-tx-phone", true)
+
+	row, err := srv.db.PluginInstanceByID(t.Context(), instID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := plugin.ParseManifest(row.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pushed, err := srv.pollPluginEventsInstance(t.Context(), row, m)
+	if err != nil || pushed != 1 {
+		t.Fatalf("initial poll = (%d, %v), want (1, nil)", pushed, err)
+	}
+	st.expectPush(t, phone, time.Second, "initial e1 push")
+	pollAtBefore := srv.pluginRT().getPollAt(instID)
+
+	if _, err := pool.Exec(t.Context(), `
+		CREATE OR REPLACE FUNCTION fail_e3_event() RETURNS trigger AS $$
+		BEGIN
+			IF NEW.event_key = 'e3' THEN
+				RAISE EXCEPTION 'simulated event write failure';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql;
+		CREATE TRIGGER fail_e3_event BEFORE INSERT ON plugin_events_seen
+		FOR EACH ROW EXECUTE FUNCTION fail_e3_event();
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	writeEvents(`{"cursor":"c2","events":[{"event":"ci_failed","key":"e2","title":"Event 2","body":"b2"},{"event":"ci_failed","key":"e3","title":"Event 3","body":"b3"}]}`)
+	pushed, err = srv.pollPluginEventsInstance(t.Context(), row, m)
+	if err == nil || pushed != 0 {
+		t.Fatalf("failing poll = (%d, %v), want (0, error)", pushed, err)
+	}
+	if cur, _, ok, err := srv.db.PluginPollCursor(t.Context(), instID); err != nil || !ok || cur != "c1" {
+		t.Fatalf("cursor after failed poll = (%q, %v, %v), want c1", cur, ok, err)
+	}
+	if cnt, err := srv.db.PluginEventsSeenCount(t.Context(), instID); err != nil || cnt != 1 {
+		t.Fatalf("seen count after rollback = (%d, %v), want (1, nil)", cnt, err)
+	}
+	if gotAt := srv.pluginRT().getPollAt(instID); !gotAt.Equal(pollAtBefore) {
+		t.Fatalf("in-memory pollAt advanced on failed commit: got %v, want %v", gotAt, pollAtBefore)
+	}
+	st.expectNoPush(t, phone, 80*time.Millisecond, "rolled-back batch must not send push")
+
+	if _, err := pool.Exec(t.Context(), `DROP TRIGGER fail_e3_event ON plugin_events_seen; DROP FUNCTION fail_e3_event();`); err != nil {
+		t.Fatal(err)
+	}
+	pushed, err = srv.pollPluginEventsInstance(t.Context(), row, m)
+	if err != nil || pushed != 2 {
+		t.Fatalf("retry poll = (%d, %v), want (2, nil)", pushed, err)
+	}
+	st.expectPush(t, phone, time.Second, "retried e2 push")
+	st.expectPush(t, phone, time.Second, "retried e3 push")
+	if cur, _, ok, err := srv.db.PluginPollCursor(t.Context(), instID); err != nil || !ok || cur != "c2" {
+		t.Fatalf("cursor after retry = (%q, %v, %v), want c2", cur, ok, err)
+	}
+	if cnt, err := srv.db.PluginEventsSeenCount(t.Context(), instID); err != nil || cnt != 3 {
+		t.Fatalf("seen count after retry = (%d, %v), want (3, nil)", cnt, err)
+	}
+
+	pushed, err = srv.pollPluginEventsInstance(t.Context(), row, m)
+	if err != nil || pushed != 0 {
+		t.Fatalf("replayed poll = (%d, %v), want (0, nil)", pushed, err)
 	}
 }
