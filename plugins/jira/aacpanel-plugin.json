@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "id": "jira",
   "name": "Jira",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Jira Cloud task board by workflow statuses with token filters and saved filters, issue detail card with ADF rendering and comments, dynamic transition field forms, and event notifications",
   "icon": "icon.svg",
   "icons": {

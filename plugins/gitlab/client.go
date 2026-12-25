@@ -1,13 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,7 +20,6 @@ const (
 	pluginVersion = "0.3.0"
 	userAgent     = "aacpanel-plugin-gitlab/" + pluginVersion
 	envAPIBase    = "AACP_GITLAB_API_URL"
-	maxAPIBytes   = 8 << 20
 )
 
 type discoveredHost struct {
@@ -144,25 +139,6 @@ func encodeProjectID(projectPath string) string {
 	return url.PathEscape(projectPath)
 }
 
-type glHTTPError struct {
-	Method     string
-	Path       string
-	StatusCode int
-	Message    string
-}
-
-func (e *glHTTPError) Error() string {
-	return fmt.Sprintf("GitLab API %s %s returned %d: %s", e.Method, e.Path, e.StatusCode, e.Message)
-}
-
-func httpStatusOf(err error) (int, bool) {
-	var he *glHTTPError
-	if !errors.As(err, &he) {
-		return 0, false
-	}
-	return he.StatusCode, true
-}
-
 type glClient struct {
 	http  *http.Client
 	etags *sdk.ETagStore
@@ -178,16 +154,10 @@ func (c *glClient) InvalidateProject(project string) {
 }
 
 func newGLClient() *glClient {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	// Keep warm connections for the 4-worker project pool instead of Go's default 2 idle per host.
-	transport.MaxIdleConnsPerHost = 8
-	transport.MaxConnsPerHost = 8
 	return &glClient{
 		etags: sdk.NewETagStore(),
-		http: &http.Client{
-			Timeout:   20 * time.Second,
-			Transport: transport,
-		},
+		// Keep warm connections for the 4-worker project pool instead of Go's default 2 idle per host.
+		http: sdk.NewHTTPClient(20*time.Second, 8),
 	}
 }
 
@@ -217,73 +187,20 @@ func (c *glClient) doTagged(ctx context.Context, resolvedBaseURL, method, path s
 	if err != nil {
 		return nil, err
 	}
-	var reader io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		reader = bytes.NewReader(raw)
-	}
-	reqURL := c.requestBase(resolvedBaseURL) + path
-	req, err := http.NewRequestWithContext(ctx, method, reqURL, reader)
+	req, err := sdk.NewJSONRequest(ctx, method, c.requestBase(resolvedBaseURL)+path, body)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	var prev sdk.ETagEntry
-	hasPrev := false
-	if method == http.MethodGet && c.etags != nil {
-		prev, hasPrev = c.etags.Get(reqURL)
-		if hasPrev && prev.ETag != "" {
-			req.Header.Set("If-None-Match", prev.ETag)
-		}
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("GitLab API %s %s: %w", method, path, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotModified && hasPrev {
-		if out == nil || len(bytes.TrimSpace(prev.Body)) == 0 {
-			return prev.Headers, nil
-		}
-		if err := json.Unmarshal(prev.Body, out); err != nil {
-			return prev.Headers, fmt.Errorf("decode cached GitLab API %s %s: %w", method, path, err)
-		}
-		return prev.Headers, nil
-	}
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
-	if err != nil {
-		return nil, fmt.Errorf("read GitLab API response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.Header, &glHTTPError{
-			Method:     method,
-			Path:       path,
-			StatusCode: resp.StatusCode,
-			Message:    sdk.APIErrorMessage(resp.StatusCode, resp.Header.Get("Content-Type"), respBody),
-		}
-	}
-	if method == http.MethodGet && c.etags != nil {
-		if etag := resp.Header.Get("ETag"); etag != "" {
-			c.etags.Put(reqURL, etag, respBody, resp.Header, tag)
-		}
-	}
-	if out == nil || len(bytes.TrimSpace(respBody)) == 0 {
-		return resp.Header, nil
-	}
-	if err := json.Unmarshal(respBody, out); err != nil {
-		return resp.Header, fmt.Errorf("decode GitLab API %s %s: %w", method, path, err)
-	}
-	return resp.Header, nil
+	return sdk.DoJSON(req, sdk.JSONCall{
+		Client:  c.http,
+		ETags:   c.etags,
+		Service: "GitLab API",
+		Path:    path,
+		Tag:     tag,
+		Out:     out,
+	})
 }
 
 type glUser struct {

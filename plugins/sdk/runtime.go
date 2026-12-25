@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -546,6 +547,75 @@ func SaveStateJSON(filename string, v any) error {
 		return err
 	}
 	return WriteFileAtomic(path, "."+filename+"-*.tmp", raw)
+}
+
+// StateFile reads and atomically writes one JSON file in AACP_PLUGIN_STATE_DIR,
+// skipping writes when the encoded bytes match what was last loaded from or
+// written to the same path.
+type StateFile struct {
+	filename string
+	mu       sync.Mutex
+	lastPath string
+	lastRaw  []byte
+	hasLast  bool
+}
+
+// NewStateFile creates a StateFile bound to filename inside AACP_PLUGIN_STATE_DIR.
+func NewStateFile(filename string) *StateFile {
+	return &StateFile{filename: filename}
+}
+
+// Load decodes filename into dst and remembers the raw bytes on success.
+func (s *StateFile) Load(dst any) bool {
+	if s == nil || dst == nil {
+		return false
+	}
+	path := StateFilePath(s.filename)
+	if path == "" {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, dst) != nil {
+		s.mu.Lock()
+		s.lastPath = ""
+		s.lastRaw = nil
+		s.hasLast = false
+		s.mu.Unlock()
+		return false
+	}
+	s.mu.Lock()
+	s.lastPath = path
+	s.lastRaw = bytes.Clone(raw)
+	s.hasLast = true
+	s.mu.Unlock()
+	return true
+}
+
+// Save atomically writes v as JSON unless the bytes match the last loaded or saved snapshot.
+func (s *StateFile) Save(v any) error {
+	if s == nil {
+		return nil
+	}
+	path := StateFilePath(s.filename)
+	if path == "" {
+		return nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hasLast && s.lastPath == path && bytes.Equal(s.lastRaw, raw) {
+		return nil
+	}
+	if err := WriteFileAtomic(path, "."+s.filename+"-*.tmp", raw); err != nil {
+		return err
+	}
+	s.lastPath = path
+	s.lastRaw = raw
+	s.hasLast = true
+	return nil
 }
 
 // HashSecret returns a short non-reversible hex digest over NUL-joined secret parts

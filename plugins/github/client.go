@@ -1,14 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/base64"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,7 +23,6 @@ const (
 	defaultAPIBase = "https://api.github.com"
 	envAPIBase     = "AACP_GITHUB_API_URL"
 	userAgent      = "aacpanel-plugin-github/" + pluginVersion
-	maxAPIBytes    = 8 << 20
 )
 
 var repoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
@@ -47,41 +42,16 @@ func (c *ghClient) InvalidateRepo(repo string) {
 	}
 }
 
-type ghHTTPError struct {
-	Method     string
-	Path       string
-	StatusCode int
-	Message    string
-}
-
-func (e *ghHTTPError) Error() string {
-	return fmt.Sprintf("GitHub API %s %s returned %d: %s", e.Method, e.Path, e.StatusCode, e.Message)
-}
-
-func httpStatusOf(err error) (int, bool) {
-	var he *ghHTTPError
-	if !errors.As(err, &he) {
-		return 0, false
-	}
-	return he.StatusCode, true
-}
-
 func newGHClient() *ghClient {
 	base := strings.TrimRight(strings.TrimSpace(os.Getenv(envAPIBase)), "/")
 	if base == "" {
 		base = defaultAPIBase
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	// Keep warm connections for the 4-worker repo pool instead of Go's default 2 idle per host.
-	transport.MaxIdleConnsPerHost = 8
-	transport.MaxConnsPerHost = 8
 	return &ghClient{
 		baseURL: base,
 		etags:   sdk.NewETagStore(),
-		http: &http.Client{
-			Timeout:   20 * time.Second,
-			Transport: transport,
-		},
+		// Keep warm connections for the 4-worker repo pool instead of Go's default 2 idle per host.
+		http: sdk.NewHTTPClient(20*time.Second, 8),
 	}
 }
 
@@ -116,16 +86,7 @@ func (c *ghClient) doTagged(ctx context.Context, method, path string, body any, 
 	if err != nil {
 		return nil, err
 	}
-	var reader io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		reader = bytes.NewReader(raw)
-	}
-	reqURL := c.baseURL + path
-	req, err := http.NewRequestWithContext(ctx, method, reqURL, reader)
+	req, err := sdk.NewJSONRequest(ctx, method, c.baseURL+path, body)
 	if err != nil {
 		return nil, err
 	}
@@ -133,57 +94,14 @@ func (c *ghClient) doTagged(ctx context.Context, method, path string, body any, 
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", userAgent)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	var prev sdk.ETagEntry
-	hasPrev := false
-	if method == http.MethodGet && c.etags != nil {
-		prev, hasPrev = c.etags.Get(reqURL)
-		if hasPrev && prev.ETag != "" {
-			req.Header.Set("If-None-Match", prev.ETag)
-		}
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("GitHub API %s %s: %w", method, path, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotModified && hasPrev {
-		if out == nil || len(bytes.TrimSpace(prev.Body)) == 0 {
-			return prev.Headers, nil
-		}
-		if err := json.Unmarshal(prev.Body, out); err != nil {
-			return prev.Headers, fmt.Errorf("decode cached GitHub API %s %s: %w", method, path, err)
-		}
-		return prev.Headers, nil
-	}
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
-	if err != nil {
-		return nil, fmt.Errorf("read GitHub API response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.Header, &ghHTTPError{
-			Method:     method,
-			Path:       path,
-			StatusCode: resp.StatusCode,
-			Message:    sdk.APIErrorMessage(resp.StatusCode, resp.Header.Get("Content-Type"), respBody),
-		}
-	}
-	if method == http.MethodGet && c.etags != nil {
-		if etag := resp.Header.Get("ETag"); etag != "" {
-			c.etags.Put(reqURL, etag, respBody, resp.Header, tag)
-		}
-	}
-	if out == nil || len(bytes.TrimSpace(respBody)) == 0 {
-		return resp.Header, nil
-	}
-	if err := json.Unmarshal(respBody, out); err != nil {
-		return resp.Header, fmt.Errorf("decode GitHub API %s %s: %w", method, path, err)
-	}
-	return resp.Header, nil
+	return sdk.DoJSON(req, sdk.JSONCall{
+		Client:  c.http,
+		ETags:   c.etags,
+		Service: "GitHub API",
+		Path:    path,
+		Tag:     tag,
+		Out:     out,
+	})
 }
 
 type ghUser struct {

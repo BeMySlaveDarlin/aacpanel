@@ -136,6 +136,29 @@ func BuildListView(title, emptyText string, items []ListItem) map[string]any {
 	}
 }
 
+// EventRow holds one event entry before sorting into a poll_events payload.
+type EventRow struct {
+	At   string
+	Key  string
+	Item map[string]any
+}
+
+// BuildEventsResult sorts events newest-first by At (breaking ties by Key) and
+// wraps them in the events.schema.json CallResult payload.
+func BuildEventsResult(rows []EventRow) *CallResult {
+	slices.SortFunc(rows, func(a, b EventRow) int {
+		if c := strings.Compare(b.At, a.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Key, b.Key)
+	})
+	events := make([]map[string]any, len(rows))
+	for i, r := range rows {
+		events[i] = r.Item
+	}
+	return StructuredResult(fmt.Sprintf("%d events", len(events)), map[string]any{"events": events})
+}
+
 // ParseDiffHunk parses a unified diff hunk into structured card snippet lines.
 func ParseDiffHunk(hunk string) []map[string]any {
 	if strings.TrimSpace(hunk) == "" {

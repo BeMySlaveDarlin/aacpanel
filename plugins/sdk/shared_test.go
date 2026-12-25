@@ -273,3 +273,24 @@ func TestListRelationsDiffAndOptionsHelpers(t *testing.T) {
 		t.Fatalf("unexpected NeedsResult payload: %+v", needsRes.Structured)
 	}
 }
+
+func TestBuildEventsResultOrder(t *testing.T) {
+	res := BuildEventsResult([]EventRow{
+		{At: "2026-12-20T10:00:00Z", Key: "b", Item: map[string]any{"key": "b"}},
+		{At: "2026-12-20T11:00:00Z", Key: "z", Item: map[string]any{"key": "z"}},
+		{At: "2026-12-20T11:00:00Z", Key: "a", Item: map[string]any{"key": "a"}},
+	})
+	if res.Summary != "3 events" {
+		t.Fatalf("Summary = %q, want %q", res.Summary, "3 events")
+	}
+	events := res.Structured.(map[string]any)["events"].([]map[string]any)
+	want := []string{"a", "z", "b"}
+	if len(events) != len(want) {
+		t.Fatalf("got %d events, want %d", len(events), len(want))
+	}
+	for i, w := range want {
+		if events[i]["key"] != w {
+			t.Fatalf("event[%d] key = %v, want %q", i, events[i]["key"], w)
+		}
+	}
+}

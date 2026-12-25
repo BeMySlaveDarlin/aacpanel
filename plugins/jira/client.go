@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,12 +18,11 @@ import (
 )
 
 const (
-	pluginVersion  = "0.3.0"
+	pluginVersion  = "0.4.0"
 	userAgent      = "aacpanel-plugin-jira/" + pluginVersion
 	envAPIBase     = "AACP_JIRA_API_URL"
 	envIssueTTL    = "AACP_JIRA_ISSUE_TTL"
 	secretToken    = "token"
-	maxAPIBytes    = 8 << 20
 	searchPageSize = 100
 	maxSearchTotal = 500
 	issueCacheTTL  = 60 * time.Second
@@ -43,25 +40,6 @@ var (
 	issueKeyPattern   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*-[0-9]+$`)
 	projectKeyPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,31}$`)
 )
-
-type jiraHTTPError struct {
-	Method     string
-	Path       string
-	StatusCode int
-	Message    string
-}
-
-func (e *jiraHTTPError) Error() string {
-	return fmt.Sprintf("Jira API %s %s returned %d: %s", e.Method, e.Path, e.StatusCode, e.Message)
-}
-
-func httpStatusOf(err error) (int, bool) {
-	var he *jiraHTTPError
-	if !errors.As(err, &he) {
-		return 0, false
-	}
-	return he.StatusCode, true
-}
 
 func readToken() (string, error) {
 	tok, err := sdk.ReadSecret(secretToken)
@@ -156,83 +134,24 @@ func (c *jiraClient) doTagged(ctx context.Context, baseURL, email, method, path 
 	if err := c.cooldown.Check(c.clockNow(), "Jira API", path); err != nil {
 		return err
 	}
-
-	var reader io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		reader = bytes.NewReader(raw)
-	}
-	reqURL := c.requestBase(baseURL) + path
-	req, err := http.NewRequestWithContext(ctx, method, reqURL, reader)
+	req, err := sdk.NewJSONRequest(ctx, method, c.requestBase(baseURL)+path, body)
 	if err != nil {
 		return err
 	}
 	req.SetBasicAuth(email, tok)
-	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	headers, err := sdk.DoJSON(req, sdk.JSONCall{
+		Client:  c.http,
+		ETags:   c.etags,
+		Service: "Jira API",
+		Path:    path,
+		Tag:     tag,
+		Out:     out,
+	})
+	if code, ok := sdk.HTTPStatusOf(err); ok && code == http.StatusTooManyRequests {
+		return c.cooldown.Record(c.clockNow(), headers.Get("Retry-After"), "Jira API", path)
 	}
-
-	var prev sdk.ETagEntry
-	hasPrev := false
-	if method == http.MethodGet && c.etags != nil {
-		prev, hasPrev = c.etags.Get(reqURL)
-		if hasPrev && prev.ETag != "" {
-			req.Header.Set("If-None-Match", prev.ETag)
-		}
-	}
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("Jira API %s %s: %w", method, path, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotModified && hasPrev {
-		if out == nil || len(bytes.TrimSpace(prev.Body)) == 0 {
-			return nil
-		}
-		if err := json.Unmarshal(prev.Body, out); err != nil {
-			return fmt.Errorf("decode cached Jira API %s %s: %w", method, path, err)
-		}
-		return nil
-	}
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
-	if err != nil {
-		return fmt.Errorf("read Jira API response: %w", err)
-	}
-
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return c.cooldown.Record(c.clockNow(), resp.Header.Get("Retry-After"), "Jira API", path)
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := sdk.APIErrorMessage(resp.StatusCode, resp.Header.Get("Content-Type"), respBody)
-		return &jiraHTTPError{
-			Method:     method,
-			Path:       path,
-			StatusCode: resp.StatusCode,
-			Message:    msg,
-		}
-	}
-
-	if method == http.MethodGet && c.etags != nil {
-		if etag := resp.Header.Get("ETag"); etag != "" {
-			c.etags.Put(reqURL, etag, respBody, resp.Header, tag)
-		}
-	}
-	if out == nil || len(bytes.TrimSpace(respBody)) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("decode Jira API %s %s: %w", method, path, err)
-	}
-	return nil
+	return err
 }
 
 type jiraUser struct {
@@ -657,16 +576,6 @@ type persistedState struct {
 	// People names account ids the filter values tool found, so a filter
 	// chip shows a name for someone who has no issue on the board.
 	People map[string]string `json:"people,omitempty"`
-}
-
-func loadPersistedState() persistedState {
-	var st persistedState
-	sdk.LoadStateJSON(stateFileName, &st)
-	return st
-}
-
-func savePersistedState(st persistedState) {
-	_ = sdk.SaveStateJSON(stateFileName, st)
 }
 
 func formatUnixMillisDate(ms int64) string {

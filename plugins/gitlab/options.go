@@ -139,7 +139,7 @@ func (p *gitlabPlugin) listProjects(ctx context.Context, _ json.RawMessage) (*sd
 
 	needViewer := false
 	for _, pr := range probes {
-		if code, ok := httpStatusOf(pr.err); ok && code == http.StatusNotFound {
+		if code, ok := sdk.HTTPStatusOf(pr.err); ok && code == http.StatusNotFound {
 			needViewer = true
 			break
 		}
@@ -177,7 +177,7 @@ func (p *gitlabPlugin) listProjects(ctx context.Context, _ json.RawMessage) (*sd
 			continue
 		}
 		hint := foreignNotFoundProjectHint
-		if code, ok := httpStatusOf(pr.err); ok {
+		if code, ok := sdk.HTTPStatusOf(pr.err); ok {
 			switch code {
 			case http.StatusNotFound:
 				if viewer != "" && strings.EqualFold(topGroup, viewer) {

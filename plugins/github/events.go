@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"aacpanel/plugins/sdk"
@@ -51,12 +50,7 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 	if err != nil {
 		return nil, err
 	}
-	type eventRow struct {
-		at   string
-		key  string
-		item map[string]any
-	}
-	var rows []eventRow
+	var rows []sdk.EventRow
 
 	for _, rd := range repos {
 		if rd.err != nil {
@@ -82,7 +76,7 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 			ev := map[string]any{
 				"event":     "ci_failed",
 				"key":       key,
-				"title":     truncateEvent("CI failed: "+runTitle, 200),
+				"title":     sdk.TruncateRunes("CI failed: "+runTitle, 200),
 				"body":      fmt.Sprintf("%s · %s", rd.repo, run.HeadBranch),
 				"view":      "run",
 				"viewArgs":  map[string]any{"repo": rd.repo, "run_id": run.ID},
@@ -94,7 +88,7 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 			if run.UpdatedAt != "" {
 				ev["at"] = run.UpdatedAt
 			}
-			rows = append(rows, eventRow{at: run.UpdatedAt, key: key, item: ev})
+			rows = append(rows, sdk.EventRow{At: run.UpdatedAt, Key: key, Item: ev})
 		}
 
 		for _, pr := range rd.pulls {
@@ -105,7 +99,7 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 			ev := map[string]any{
 				"event":     "review_requested",
 				"key":       key,
-				"title":     truncateEvent(fmt.Sprintf("Review requested: #%d %s", pr.Number, pr.Title), 200),
+				"title":     sdk.TruncateRunes(fmt.Sprintf("Review requested: #%d %s", pr.Number, pr.Title), 200),
 				"body":      fmt.Sprintf("%s · @%s", rd.repo, pr.User.Login),
 				"view":      "pr",
 				"viewArgs":  map[string]any{"repo": rd.repo, "number": pr.Number},
@@ -117,7 +111,7 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 			if pr.UpdatedAt != "" {
 				ev["at"] = pr.UpdatedAt
 			}
-			rows = append(rows, eventRow{at: pr.UpdatedAt, key: key, item: ev})
+			rows = append(rows, sdk.EventRow{At: pr.UpdatedAt, Key: key, Item: ev})
 		}
 
 		for _, pr := range rd.closed {
@@ -128,7 +122,7 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 			ev := map[string]any{
 				"event":     "pr_merged",
 				"key":       key,
-				"title":     truncateEvent(fmt.Sprintf("PR merged: #%d %s", pr.Number, pr.Title), 200),
+				"title":     sdk.TruncateRunes(fmt.Sprintf("PR merged: #%d %s", pr.Number, pr.Title), 200),
 				"body":      fmt.Sprintf("%s · %s -> %s", rd.repo, pr.Head.Ref, pr.Base.Ref),
 				"view":      "pr",
 				"viewArgs":  map[string]any{"repo": rd.repo, "number": pr.Number},
@@ -138,23 +132,9 @@ func (p *githubPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 				ev["url"] = pr.HTMLURL
 			}
 			ev["at"] = *pr.MergedAt
-			rows = append(rows, eventRow{at: *pr.MergedAt, key: key, item: ev})
+			rows = append(rows, sdk.EventRow{At: *pr.MergedAt, Key: key, Item: ev})
 		}
 	}
 
-	slices.SortFunc(rows, func(a, b eventRow) int {
-		if c := strings.Compare(b.at, a.at); c != 0 {
-			return c
-		}
-		return strings.Compare(a.key, b.key)
-	})
-	events := make([]map[string]any, len(rows))
-	for i, r := range rows {
-		events[i] = r.item
-	}
-	return sdk.StructuredResult(fmt.Sprintf("%d events", len(events)), map[string]any{"events": events}), nil
-}
-
-func truncateEvent(s string, max int) string {
-	return sdk.TruncateRunes(s, max)
+	return sdk.BuildEventsResult(rows), nil
 }

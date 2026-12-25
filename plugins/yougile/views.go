@@ -32,6 +32,7 @@ type yougilePlugin struct {
 
 	filters          *sdk.FilterStore
 	mu               sync.Mutex
+	stateFile        *sdk.StateFile
 	stateLoaded      bool
 	state            persistedState
 	lastSourceTasks  map[string]*taskSnapshot
@@ -52,6 +53,7 @@ func newYouGilePlugin(contourCtx *sdk.ContourContext, client *ygClient, taskTTL 
 		viewerCache:     sdk.NewCache(viewerCacheTTL),
 		metaCache:       sdk.NewCache(metaCacheTTL),
 		taskCache:       sdk.NewCache(taskTTL),
+		stateFile:       sdk.NewStateFile(stateFileName),
 		lastSourceTasks: make(map[string]*taskSnapshot),
 		lastTaskCards:   make(map[string]*cachedTaskCard),
 	}
@@ -70,8 +72,12 @@ func (p *yougilePlugin) ensureStateLocked() {
 	if p.stateLoaded {
 		return
 	}
-	p.state = loadPersistedState()
+	p.stateFile.Load(&p.state)
 	p.stateLoaded = true
+}
+
+func (p *yougilePlugin) saveStateLocked() {
+	_ = p.stateFile.Save(p.state)
 }
 
 func (p *yougilePlugin) saveBoardTitle(boardID, title string) {
@@ -82,9 +88,8 @@ func (p *yougilePlugin) saveBoardTitle(boardID, title string) {
 	p.ensureStateLocked()
 	p.state.BoardID = boardID
 	p.state.BoardTitle = title
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 }
 
 func (p *yougilePlugin) boardTitle(boardID string) string {
@@ -122,7 +127,7 @@ func (p *yougilePlugin) currentKeyHash() string {
 	if err != nil {
 		return ""
 	}
-	return hashAPIKey(key)
+	return sdk.HashSecret(key)
 }
 
 func (p *yougilePlugin) loadViewer(ctx context.Context) (*ygUser, error) {
@@ -150,7 +155,7 @@ func (p *yougilePlugin) loadViewer(ctx context.Context) (*ygUser, error) {
 
 	user, err := p.yg.Viewer(ctx)
 	if err != nil {
-		if _, rl := isRateLimited(err); rl && sameKey && persisted != nil && persisted.ID != "" {
+		if _, rl := sdk.IsRateLimited(err); rl && sameKey && persisted != nil && persisted.ID != "" {
 			return persisted, nil
 		}
 		return nil, err
@@ -172,9 +177,8 @@ func (p *yougilePlugin) loadViewer(ctx context.Context) (*ygUser, error) {
 	p.state.KeyHash = keyHash
 	p.state.Viewer = user
 	p.state.ViewerAt = p.now()
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 	return user, nil
 }
 
@@ -224,7 +228,7 @@ func (p *yougilePlugin) loadColumns(ctx context.Context, boardID string, forceFr
 
 	cols, err := p.yg.ListColumns(ctx, boardID)
 	if err != nil {
-		if _, rl := isRateLimited(err); rl {
+		if _, rl := sdk.IsRateLimited(err); rl {
 			if fallback := p.cachedColumnsOnly(boardID); len(fallback) > 0 {
 				return fallback, true, nil
 			}
@@ -247,9 +251,8 @@ func (p *yougilePlugin) loadColumns(ctx context.Context, boardID string, forceFr
 	p.lastColumnsBoard = boardID
 	p.lastColumnsAt = fetchedAt
 	p.hasLastColumns = true
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 	return cols, false, nil
 }
 
@@ -284,7 +287,7 @@ func (p *yougilePlugin) loadTaskSource(ctx context.Context, cacheKey, fallbackKe
 
 	tasks, err := fetch()
 	if err != nil {
-		if _, rl := isRateLimited(err); rl {
+		if _, rl := sdk.IsRateLimited(err); rl {
 			p.mu.Lock()
 			prev, hasPrev := p.lastSourceTasks[fallbackKey]
 			var prevTasks []ygTask
@@ -434,7 +437,7 @@ func (p *yougilePlugin) ensureBoardStickers(ctx context.Context, boardID string)
 			}
 			catalog[st.ID] = stickerMeta{Name: st.Name, States: states}
 		}
-	} else if _, rl := isRateLimited(err); rl {
+	} else if _, rl := sdk.IsRateLimited(err); rl {
 		rateLimited = true
 	}
 
@@ -451,9 +454,9 @@ func (p *yougilePlugin) ensureBoardStickers(ctx context.Context, boardID string)
 				}
 				catalog[st.ID] = stickerMeta{Name: st.Name, States: states}
 			}
-		} else if code, ok := httpStatusOf(err); ok && code == http.StatusNotFound {
+		} else if code, ok := sdk.HTTPStatusOf(err); ok && code == http.StatusNotFound {
 			fetchedAny = true
-		} else if _, rl := isRateLimited(err); rl {
+		} else if _, rl := sdk.IsRateLimited(err); rl {
 			rateLimited = true
 		}
 	}
@@ -543,9 +546,8 @@ func (p *yougilePlugin) saveStickers(boardID string, catalog map[string]stickerM
 	p.state.BoardID = boardID
 	p.state.Stickers = catalog
 	p.state.StickersAt = p.now()
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 }
 
 func hasUnresolvedSticker(stickers map[string]string, catalog map[string]stickerMeta) bool {
@@ -594,9 +596,8 @@ func (p *yougilePlugin) saveUsers(fetched map[string]ygUser) {
 	p.ensureStateLocked()
 	p.state.Users = fetched
 	p.state.UsersAt = p.now()
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 }
 
 func (p *yougilePlugin) ensureCompanyUsers(ctx context.Context, viewer *ygUser) map[string]ygUser {
@@ -889,15 +890,11 @@ func taskRelations(ctx *sdk.ContourContext, t ygTask) map[string]any {
 	}
 	if key != "" {
 		rel["externalKey"] = key
-		if branch := matchSessionBranchForKey(ctx, key); branch != "" {
+		if branch := sdk.MatchSessionBranchForKey(ctx, key); branch != "" {
 			rel["branch"] = branch
 		}
 	}
 	return rel
-}
-
-func matchSessionBranchForKey(ctx *sdk.ContourContext, key string) string {
-	return sdk.MatchSessionBranchForKey(ctx, key)
 }
 
 func taskAssigneeSummary(t ygTask, viewer *ygUser, users map[string]ygUser) string {
@@ -1158,7 +1155,7 @@ func (p *yougilePlugin) viewTask(ctx context.Context, rawArgs json.RawMessage) (
 	stale := false
 	task, err := p.yg.GetTask(ctx, taskID)
 	if err != nil {
-		if _, rl := isRateLimited(err); rl {
+		if _, rl := sdk.IsRateLimited(err); rl {
 			if fb, ok := p.fallbackTaskCard(taskID); ok {
 				task = fb.task
 				stale = true
@@ -1172,9 +1169,9 @@ func (p *yougilePlugin) viewTask(ctx context.Context, rawArgs json.RawMessage) (
 
 	messages, msgErr := p.yg.ListChatMessages(ctx, taskID, 100)
 	if msgErr != nil {
-		if code, ok := httpStatusOf(msgErr); ok && code == http.StatusNotFound {
+		if code, ok := sdk.HTTPStatusOf(msgErr); ok && code == http.StatusNotFound {
 			messages = nil
-		} else if _, rl := isRateLimited(msgErr); rl {
+		} else if _, rl := sdk.IsRateLimited(msgErr); rl {
 			stale = true
 			if fb, ok := p.fallbackTaskCard(taskID); ok {
 				messages = fb.messages

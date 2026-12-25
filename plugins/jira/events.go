@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -24,9 +23,8 @@ func (p *jiraPlugin) recordSelfMove(issueKey, statusID string) {
 		StatusID: statusID,
 		At:       p.now(),
 	}
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 }
 
 func (p *jiraPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
@@ -73,12 +71,7 @@ func (p *jiraPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 		}
 	}
 
-	type eventRow struct {
-		at   string
-		key  string
-		item map[string]any
-	}
-	var rows []eventRow
+	var rows []sdk.EventRow
 
 	if initialized {
 		for issueKey, cur := range current {
@@ -105,7 +98,7 @@ func (p *jiraPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 				if u := buildIssueURL(baseURL, issueKey); u != "" {
 					ev["url"] = u
 				}
-				rows = append(rows, eventRow{at: atStr, key: evKey, item: ev})
+				rows = append(rows, sdk.EventRow{At: atStr, Key: evKey, Item: ev})
 				continue
 			}
 			if cur.StatusID == prev.StatusID {
@@ -137,26 +130,15 @@ func (p *jiraPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 			if u := buildIssueURL(baseURL, issueKey); u != "" {
 				ev["url"] = u
 			}
-			rows = append(rows, eventRow{at: atStr, key: evKey, item: ev})
+			rows = append(rows, sdk.EventRow{At: atStr, Key: evKey, Item: ev})
 		}
 	}
 
 	p.state.PollInit = true
 	p.state.PollIssues = current
 	p.state.SelfMoves = nextSelfMoves
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 
-	slices.SortFunc(rows, func(a, b eventRow) int {
-		if c := strings.Compare(b.at, a.at); c != 0 {
-			return c
-		}
-		return strings.Compare(a.key, b.key)
-	})
-	events := make([]map[string]any, len(rows))
-	for i, r := range rows {
-		events[i] = r.item
-	}
-	return sdk.StructuredResult(fmt.Sprintf("%d events", len(events)), map[string]any{"events": events}), nil
+	return sdk.BuildEventsResult(rows), nil
 }

@@ -34,6 +34,7 @@ type jiraPlugin struct {
 	values     *sdk.FilterValueCache
 
 	mu          sync.Mutex
+	stateFile   *sdk.StateFile
 	stateLoaded bool
 	state       persistedState
 	// lastIssues holds the last search of the viewer's issues and of the
@@ -56,6 +57,7 @@ func newJiraPlugin(contourCtx *sdk.ContourContext, client *jiraClient, issueTTL 
 		issueCache:     sdk.NewCache(issueTTL),
 		filters:        sdk.NewFilterStore(nil),
 		values:         sdk.NewFilterValueCache(),
+		stateFile:      sdk.NewStateFile(stateFileName),
 		lastIssues:     make(map[string]*issueSnapshot),
 		lastIssueCards: make(map[string]*cachedIssueCard),
 	}
@@ -72,8 +74,12 @@ func (p *jiraPlugin) ensureStateLocked() {
 	if p.stateLoaded {
 		return
 	}
-	p.state = loadPersistedState()
+	p.stateFile.Load(&p.state)
 	p.stateLoaded = true
+}
+
+func (p *jiraPlugin) saveStateLocked() {
+	_ = p.stateFile.Save(p.state)
 }
 
 func (p *jiraPlugin) requireConfig() (baseURL, email string, err error) {
@@ -182,9 +188,8 @@ func (p *jiraPlugin) loadMyself(ctx context.Context, baseURL, email string) (*ji
 	p.state.CredHash = credHash
 	p.state.Myself = user
 	p.state.MyselfAt = p.now()
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 	return user, nil
 }
 
@@ -234,9 +239,8 @@ func (p *jiraPlugin) loadProjects(ctx context.Context, baseURL, email string, fo
 	p.state.CredHash = credHash
 	p.state.Projects = slices.Clone(projects)
 	p.state.ProjectsAt = p.now()
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 	return projects, false, nil
 }
 
@@ -349,9 +353,8 @@ func (p *jiraPlugin) loadWorkflowStatuses(ctx context.Context, baseURL, email st
 	p.state.StatusesAt = p.now()
 	p.lastStatuses = slices.Clone(statuses)
 	p.lastStatusScope = scope
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 	return statuses, false, nil
 }
 
@@ -416,9 +419,8 @@ func (p *jiraPlugin) loadBoardOrder(ctx context.Context, baseURL, email string) 
 	p.state.BoardScope = scope
 	p.state.BoardStatuses = slices.Clone(order)
 	p.state.BoardAt = p.now()
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 	return order
 }
 

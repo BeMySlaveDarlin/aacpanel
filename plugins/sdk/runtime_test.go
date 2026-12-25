@@ -242,3 +242,82 @@ func TestRuntimeSharedHelpers(t *testing.T) {
 		t.Fatalf("expected no partial token match, got %q", got)
 	}
 }
+
+func TestStateFileSkipsUnchangedAndWritesChanges(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(EnvStateDir, dir)
+	path := filepath.Join(dir, "state.json")
+
+	type sample struct {
+		Count int    `json:"count"`
+		Note  string `json:"note,omitempty"`
+	}
+
+	sf := NewStateFile("state.json")
+	if err := sf.Save(sample{Count: 1}); err != nil {
+		t.Fatalf("initial Save: %v", err)
+	}
+	info1, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := sf.Save(sample{Count: 1}); err != nil {
+		t.Fatalf("unchanged Save: %v", err)
+	}
+	info2, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(info1, info2) {
+		t.Fatal("unchanged Save must not replace state.json")
+	}
+
+	if err := sf.Save(sample{Count: 2, Note: "changed"}); err != nil {
+		t.Fatalf("changed Save: %v", err)
+	}
+	info3, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(info2, info3) {
+		t.Fatal("changed Save must atomically replace state.json")
+	}
+
+	sf2 := NewStateFile("state.json")
+	var loaded sample
+	if !sf2.Load(&loaded) || loaded.Count != 2 || loaded.Note != "changed" {
+		t.Fatalf("Load got %+v", loaded)
+	}
+	if err := sf2.Save(loaded); err != nil {
+		t.Fatalf("unchanged Save after Load: %v", err)
+	}
+	info4, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(info3, info4) {
+		t.Fatal("unchanged Save after Load must not replace state.json")
+	}
+
+	// A failed rename must not record the unsaved payload as last written.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := sf2.Save(sample{Count: 3}); err == nil {
+		t.Fatal("expected Save to fail when target is a directory")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := sf2.Save(sample{Count: 3}); err != nil {
+		t.Fatalf("retry Save after failure: %v", err)
+	}
+	var retried sample
+	if !NewStateFile("state.json").Load(&retried) || retried.Count != 3 {
+		t.Fatalf("expected retried payload on disk, got %+v", retried)
+	}
+}

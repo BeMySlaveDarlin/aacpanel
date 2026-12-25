@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 
 	"aacpanel/plugins/sdk"
@@ -25,9 +23,8 @@ func (p *yougilePlugin) recordSelfMove(taskID, columnID string) {
 		ColumnID: columnID,
 		At:       p.now(),
 	}
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 }
 
 func (p *yougilePlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.CallResult, error) {
@@ -91,12 +88,7 @@ func (p *yougilePlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk
 		}
 	}
 
-	type eventRow struct {
-		at   string
-		key  string
-		item map[string]any
-	}
-	var rows []eventRow
+	var rows []sdk.EventRow
 
 	if initialized {
 		for id, cur := range current {
@@ -125,7 +117,7 @@ func (p *yougilePlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk
 				if u := buildTaskURL(team, key); u != "" {
 					ev["url"] = u
 				}
-				rows = append(rows, eventRow{at: atStr, key: evKey, item: ev})
+				rows = append(rows, sdk.EventRow{At: atStr, Key: evKey, Item: ev})
 				continue
 			}
 			if cur.ColumnID == prev.ColumnID {
@@ -157,26 +149,15 @@ func (p *yougilePlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk
 			if u := buildTaskURL(team, key); u != "" {
 				ev["url"] = u
 			}
-			rows = append(rows, eventRow{at: atStr, key: evKey, item: ev})
+			rows = append(rows, sdk.EventRow{At: atStr, Key: evKey, Item: ev})
 		}
 	}
 
 	p.state.PollInit = true
 	p.state.PollTasks = current
 	p.state.SelfMoves = nextSelfMoves
-	st := p.state
+	p.saveStateLocked()
 	p.mu.Unlock()
-	savePersistedState(st)
 
-	slices.SortFunc(rows, func(a, b eventRow) int {
-		if c := strings.Compare(b.at, a.at); c != 0 {
-			return c
-		}
-		return strings.Compare(a.key, b.key)
-	})
-	events := make([]map[string]any, len(rows))
-	for i, r := range rows {
-		events[i] = r.item
-	}
-	return sdk.StructuredResult(fmt.Sprintf("%d events", len(events)), map[string]any{"events": events}), nil
+	return sdk.BuildEventsResult(rows), nil
 }

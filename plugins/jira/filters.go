@@ -329,11 +329,10 @@ func (p *jiraPlugin) rememberPeople(users []jiraUser) {
 		p.state.People[u.AccountID] = name
 		changed = true
 	}
-	st := p.state
-	p.mu.Unlock()
 	if changed {
-		savePersistedState(st)
+		p.saveStateLocked()
 	}
+	p.mu.Unlock()
 }
 
 // filterValues suggests values for a board filter field. People are searched

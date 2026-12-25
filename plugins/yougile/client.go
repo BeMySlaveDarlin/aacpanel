@@ -1,13 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,47 +17,21 @@ import (
 )
 
 const (
-	pluginVersion     = "0.3.0"
-	userAgent         = "aacpanel-plugin-yougile/" + pluginVersion
-	defaultAPIBase    = "https://ru.yougile.com/api-v2"
-	envAPIBase        = "AACP_YOUGILE_API_URL"
-	envTaskTTL        = "AACP_YOUGILE_TASK_TTL"
-	secretAPIKey      = "api_key"
-	maxAPIBytes       = 8 << 20
-	pageLimit         = 1000
-	maxPages          = 20
-	taskListCacheTTL  = 60 * time.Second
-	columnsCacheTTL   = 10 * time.Minute
-	viewerCacheTTL    = 24 * time.Hour
-	metaCacheTTL      = 10 * time.Minute
-	defaultRetryAfter = sdk.DefaultRetryAfter
-	maxRetryAfter     = sdk.MaxRetryAfter
-	selfMoveMaxAge    = 24 * time.Hour
-	stateFileName     = "state.json"
+	pluginVersion    = "0.4.0"
+	userAgent        = "aacpanel-plugin-yougile/" + pluginVersion
+	defaultAPIBase   = "https://ru.yougile.com/api-v2"
+	envAPIBase       = "AACP_YOUGILE_API_URL"
+	envTaskTTL       = "AACP_YOUGILE_TASK_TTL"
+	secretAPIKey     = "api_key"
+	pageLimit        = 1000
+	maxPages         = 20
+	taskListCacheTTL = 60 * time.Second
+	columnsCacheTTL  = 10 * time.Minute
+	viewerCacheTTL   = 24 * time.Hour
+	metaCacheTTL     = 10 * time.Minute
+	selfMoveMaxAge   = 24 * time.Hour
+	stateFileName    = "state.json"
 )
-
-type ygHTTPError struct {
-	Method     string
-	Path       string
-	StatusCode int
-	Message    string
-}
-
-func (e *ygHTTPError) Error() string {
-	return fmt.Sprintf("YouGile API %s %s returned %d: %s", e.Method, e.Path, e.StatusCode, e.Message)
-}
-
-func isRateLimited(err error) (*sdk.RateLimitError, bool) {
-	return sdk.IsRateLimited(err)
-}
-
-func httpStatusOf(err error) (int, bool) {
-	var he *ygHTTPError
-	if !errors.As(err, &he) {
-		return 0, false
-	}
-	return he.StatusCode, true
-}
 
 func readAPIKey() (string, error) {
 	key, err := sdk.ReadSecret(secretAPIKey)
@@ -71,10 +42,6 @@ func readAPIKey() (string, error) {
 		return "", errors.New("YouGile API key contains invalid control characters")
 	}
 	return key, nil
-}
-
-func hashAPIKey(key string) string {
-	return sdk.HashSecret(key)
 }
 
 type ygClient struct {
@@ -123,83 +90,24 @@ func (c *ygClient) doTagged(ctx context.Context, method, path string, body any, 
 	if err := c.cooldown.Check(c.clockNow(), "YouGile API", path); err != nil {
 		return err
 	}
-
-	var reader io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		reader = bytes.NewReader(raw)
-	}
-	reqURL := c.apiBase() + path
-	req, err := http.NewRequestWithContext(ctx, method, reqURL, reader)
+	req, err := sdk.NewJSONRequest(ctx, method, c.apiBase()+path, body)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	headers, err := sdk.DoJSON(req, sdk.JSONCall{
+		Client:  c.http,
+		ETags:   c.etags,
+		Service: "YouGile API",
+		Path:    path,
+		Tag:     tag,
+		Out:     out,
+	})
+	if code, ok := sdk.HTTPStatusOf(err); ok && code == http.StatusTooManyRequests {
+		return c.cooldown.Record(c.clockNow(), headers.Get("Retry-After"), "YouGile API", path)
 	}
-
-	var prev sdk.ETagEntry
-	hasPrev := false
-	if method == http.MethodGet && c.etags != nil {
-		prev, hasPrev = c.etags.Get(reqURL)
-		if hasPrev && prev.ETag != "" {
-			req.Header.Set("If-None-Match", prev.ETag)
-		}
-	}
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("YouGile API %s %s: %w", method, path, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotModified && hasPrev {
-		if out == nil || len(bytes.TrimSpace(prev.Body)) == 0 {
-			return nil
-		}
-		if err := json.Unmarshal(prev.Body, out); err != nil {
-			return fmt.Errorf("decode cached YouGile API %s %s: %w", method, path, err)
-		}
-		return nil
-	}
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
-	if err != nil {
-		return fmt.Errorf("read YouGile API response: %w", err)
-	}
-
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return c.cooldown.Record(c.clockNow(), resp.Header.Get("Retry-After"), "YouGile API", path)
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := sdk.APIErrorMessage(resp.StatusCode, resp.Header.Get("Content-Type"), respBody)
-		return &ygHTTPError{
-			Method:     method,
-			Path:       path,
-			StatusCode: resp.StatusCode,
-			Message:    msg,
-		}
-	}
-
-	if method == http.MethodGet && c.etags != nil {
-		if etag := resp.Header.Get("ETag"); etag != "" {
-			c.etags.Put(reqURL, etag, respBody, resp.Header, tag)
-		}
-	}
-	if out == nil || len(bytes.TrimSpace(respBody)) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("decode YouGile API %s %s: %w", method, path, err)
-	}
-	return nil
+	return err
 }
 
 type ygPaging struct {
@@ -546,16 +454,6 @@ type persistedState struct {
 	PollInit   bool                    `json:"pollInit,omitempty"`
 	PollTasks  map[string]pollTaskSnap `json:"pollTasks,omitempty"`
 	SelfMoves  map[string]selfMoveSnap `json:"selfMoves,omitempty"`
-}
-
-func loadPersistedState() persistedState {
-	var st persistedState
-	sdk.LoadStateJSON(stateFileName, &st)
-	return st
-}
-
-func savePersistedState(st persistedState) {
-	_ = sdk.SaveStateJSON(stateFileName, st)
 }
 
 func ygTimestamp(raw int64) time.Time {

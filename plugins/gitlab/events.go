@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
-	"strings"
 
 	"aacpanel/plugins/sdk"
 )
@@ -35,12 +33,7 @@ func (p *gitlabPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 		return nil, err
 	}
 
-	type eventRow struct {
-		at   string
-		key  string
-		item map[string]any
-	}
-	var rows []eventRow
+	var rows []sdk.EventRow
 	for _, pd := range results {
 		if pd.err != nil {
 			continue
@@ -77,7 +70,7 @@ func (p *gitlabPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 			if at != "" {
 				ev["at"] = at
 			}
-			rows = append(rows, eventRow{at: at, key: key, item: ev})
+			rows = append(rows, sdk.EventRow{At: at, Key: key, Item: ev})
 		}
 
 		for _, mr := range pd.allMRs {
@@ -98,7 +91,7 @@ func (p *gitlabPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 				if mr.UpdatedAt != "" {
 					ev["at"] = mr.UpdatedAt
 				}
-				rows = append(rows, eventRow{at: mr.UpdatedAt, key: key, item: ev})
+				rows = append(rows, sdk.EventRow{At: mr.UpdatedAt, Key: key, Item: ev})
 			}
 
 			if mr.State == "merged" && isMineMR(mr, u.Username) {
@@ -124,20 +117,10 @@ func (p *gitlabPlugin) pollEvents(ctx context.Context, _ json.RawMessage) (*sdk.
 				if at != "" {
 					ev["at"] = at
 				}
-				rows = append(rows, eventRow{at: at, key: key, item: ev})
+				rows = append(rows, sdk.EventRow{At: at, Key: key, Item: ev})
 			}
 		}
 	}
 
-	slices.SortFunc(rows, func(a, b eventRow) int {
-		if c := strings.Compare(b.at, a.at); c != 0 {
-			return c
-		}
-		return strings.Compare(a.key, b.key)
-	})
-	events := make([]map[string]any, len(rows))
-	for i, r := range rows {
-		events[i] = r.item
-	}
-	return sdk.StructuredResult(fmt.Sprintf("%d events", len(events)), map[string]any{"events": events}), nil
+	return sdk.BuildEventsResult(rows), nil
 }

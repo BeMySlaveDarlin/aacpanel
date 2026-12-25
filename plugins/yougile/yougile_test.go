@@ -685,7 +685,7 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if m.ID != "yougile" || m.APIVersion != 1 || m.Version != "0.3.0" {
+	if m.ID != "yougile" || m.APIVersion != 1 || m.Version != "0.4.0" {
 		t.Fatalf("unexpected manifest identity: %+v", m)
 	}
 
@@ -721,8 +721,8 @@ func TestYouGileManifestAndToolsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Initialize (configured): %v", err)
 	}
-	if initRes.ServerInfo.Version != "0.3.0" {
-		t.Fatalf("server version = %q, want 0.3.0", initRes.ServerInfo.Version)
+	if initRes.ServerInfo.Version != "0.4.0" {
+		t.Fatalf("server version = %q, want 0.4.0", initRes.ServerInfo.Version)
 	}
 	toolsCold, err := cCfg.ListTools(ctx)
 	if err != nil {
@@ -1642,4 +1642,143 @@ func TestYouGileClientFormatsHTMLErrorsAndJSONErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "returned 404: task not found") {
 		t.Fatalf("unexpected 404 JSON error message: %v", err)
 	}
+}
+
+func TestYouGileLegacyStateFileAndWriteOnChange(t *testing.T) {
+	ctx := context.Background()
+	eventCount := func(t *testing.T, res *sdk.CallResult) int {
+		t.Helper()
+		return len(res.Structured.(map[string]any)["events"].([]map[string]any))
+	}
+
+	t.Run("legacy file skips unchanged writes and flushes expiry and snapshot changes", func(t *testing.T) {
+		fake := newFakeYGServer(t)
+		app, stateDir, setNow := newInProcessTestApp(t, fake, 60*time.Second)
+		baseNow := time.Now().UTC().Truncate(time.Second)
+		setNow(&baseNow)
+
+		cols := make([]ygColumn, 0, len(fake.columns))
+		colIDs := make(map[string]bool)
+		for _, col := range fake.columns {
+			if !col.Deleted && col.ID != "" {
+				cols = append(cols, col)
+				colIDs[col.ID] = true
+			}
+		}
+		pollTasks := make(map[string]pollTaskSnap)
+		for _, task := range fake.tasks {
+			if task.Deleted || task.Archived || task.ColumnID == "" || !colIDs[task.ColumnID] {
+				continue
+			}
+			pollTasks[task.ID] = pollTaskSnap{
+				ColumnID: task.ColumnID,
+				Key:      taskKey(task),
+				Title:    taskTitle(task),
+			}
+		}
+		viewer := fake.viewer
+		legacyRaw, err := json.Marshal(persistedState{
+			KeyHash:   sdk.HashSecret(testAPIKey),
+			Viewer:    &viewer,
+			ViewerAt:  baseNow,
+			BoardID:   testBoardID,
+			Columns:   cols,
+			ColumnsAt: baseNow,
+			PollInit:  true,
+			PollTasks: pollTasks,
+			SelfMoves: map[string]selfMoveSnap{
+				"task-1": {ColumnID: testColTodo, At: baseNow.Add(-23 * time.Hour)},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		statePath := filepath.Join(stateDir, stateFileName)
+		if err := os.WriteFile(statePath, legacyRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		infoLegacy, err := os.Stat(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		fake.resetCounts()
+		p1, err := app.pollEvents(ctx, nil)
+		if err != nil || eventCount(t, p1) != 0 {
+			t.Fatalf("poll 1: res=%+v err=%v", p1, err)
+		}
+		if got := fake.totalRequests(); got != 1 || fake.count("/api-v2/task-list") != 1 {
+			t.Fatalf("poll 1 expected 1 task-list request, got %d", got)
+		}
+		info1, err := os.Stat(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(infoLegacy, info1) {
+			t.Fatal("unchanged poll against legacy state.json must not rewrite disk file")
+		}
+
+		later := baseNow.Add(2 * time.Hour)
+		setNow(&later)
+		p2, err := app.pollEvents(ctx, nil)
+		if err != nil || eventCount(t, p2) != 0 {
+			t.Fatalf("poll 2 (expired selfMove): res=%+v err=%v", p2, err)
+		}
+		info2, err := os.Stat(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.SameFile(info1, info2) {
+			t.Fatal("expired selfMoves must trigger state.json rewrite")
+		}
+		var afterExpiry persistedState
+		if !sdk.LoadStateJSON(stateFileName, &afterExpiry) || len(afterExpiry.SelfMoves) != 0 {
+			t.Fatalf("expected expired selfMoves removed from disk, got %+v", afterExpiry.SelfMoves)
+		}
+
+		p3, err := app.pollEvents(ctx, nil)
+		if err != nil || eventCount(t, p3) != 0 {
+			t.Fatalf("poll 3 (steady after expiry): res=%+v err=%v", p3, err)
+		}
+		info3, err := os.Stat(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(info2, info3) {
+			t.Fatal("unchanged poll after expiry must not rewrite state.json")
+		}
+
+		fake.mu.Lock()
+		fake.tasks[0].Archived = true
+		fake.mu.Unlock()
+		p4, err := app.pollEvents(ctx, nil)
+		if err != nil || eventCount(t, p4) != 0 {
+			t.Fatalf("poll 4 (archived task): res=%+v err=%v", p4, err)
+		}
+		info4, err := os.Stat(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.SameFile(info3, info4) {
+			t.Fatal("snapshot change must rewrite state.json even with 0 events")
+		}
+	})
+
+	t.Run("initial empty poll writes pollInit", func(t *testing.T) {
+		fake := newFakeYGServer(t)
+		fake.tasks = nil
+		app, stateDir, _ := newInProcessTestApp(t, fake, 60*time.Second)
+
+		p0, err := app.pollEvents(ctx, nil)
+		if err != nil || eventCount(t, p0) != 0 {
+			t.Fatalf("initial empty poll: res=%+v err=%v", p0, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(stateDir, stateFileName))
+		if err != nil {
+			t.Fatalf("expected state.json written on initial empty poll: %v", err)
+		}
+		if !strings.Contains(string(raw), `"pollInit":true`) {
+			t.Fatalf("expected pollInit:true in state.json, got %s", raw)
+		}
+	})
 }

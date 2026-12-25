@@ -1,10 +1,13 @@
 package sdk
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"mime"
 	"net/http"
 	"regexp"
@@ -24,7 +27,137 @@ const (
 	DefaultRetryAfter = 30 * time.Second
 	// MaxRetryAfter caps how long a plugin suppresses requests after HTTP 429.
 	MaxRetryAfter = 5 * time.Minute
+	// DefaultMaxAPIBytes caps upstream API response bodies read into memory.
+	DefaultMaxAPIBytes = 8 << 20
 )
+
+// HTTPError describes a non-2xx upstream API response.
+type HTTPError struct {
+	Service    string
+	Method     string
+	Path       string
+	StatusCode int
+	Message    string
+}
+
+func (e *HTTPError) Error() string {
+	label := e.Service
+	if label == "" {
+		label = "API"
+	}
+	return fmt.Sprintf("%s %s %s returned %d: %s", label, e.Method, e.Path, e.StatusCode, e.Message)
+}
+
+// HTTPStatusOf reports the status code of an HTTPError wrapped in err.
+func HTTPStatusOf(err error) (int, bool) {
+	var he *HTTPError
+	if !errors.As(err, &he) {
+		return 0, false
+	}
+	return he.StatusCode, true
+}
+
+// NewJSONRequest builds an HTTP request carrying Accept: application/json and,
+// when body is non-nil, its marshaled JSON payload with Content-Type set.
+func NewJSONRequest(ctx context.Context, method, rawURL string, body any) (*http.Request, error) {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, reader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
+// JSONCall configures conditional ETag caching and response decoding for DoJSON.
+type JSONCall struct {
+	Client  *http.Client
+	ETags   *ETagStore
+	Service string
+	Path    string
+	Tag     string
+	Out     any
+}
+
+// DoJSON sends req with conditional ETag handling for GET requests, returns
+// response headers alongside any HTTPError, and decodes JSON into call.Out.
+// Cache keys use req.URL.Redacted() so embedded credentials never enter ETags.
+func DoJSON(req *http.Request, call JSONCall) (http.Header, error) {
+	client := call.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	service := call.Service
+	if service == "" {
+		service = "API"
+	}
+	path := call.Path
+	if path == "" {
+		path = req.URL.RequestURI()
+	}
+	cacheKey := req.URL.Redacted()
+
+	var prev ETagEntry
+	hasPrev := false
+	if req.Method == http.MethodGet && call.ETags != nil {
+		prev, hasPrev = call.ETags.Get(cacheKey)
+		if hasPrev && prev.ETag != "" {
+			req.Header.Set("If-None-Match", prev.ETag)
+		}
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s %s: %w", service, req.Method, path, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotModified && hasPrev {
+		if call.Out == nil || len(bytes.TrimSpace(prev.Body)) == 0 {
+			return prev.Headers, nil
+		}
+		if err := json.Unmarshal(prev.Body, call.Out); err != nil {
+			return prev.Headers, fmt.Errorf("decode cached %s %s %s: %w", service, req.Method, path, err)
+		}
+		return prev.Headers, nil
+	}
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, DefaultMaxAPIBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read %s response: %w", service, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return resp.Header, &HTTPError{
+			Service:    service,
+			Method:     req.Method,
+			Path:       path,
+			StatusCode: resp.StatusCode,
+			Message:    APIErrorMessage(resp.StatusCode, resp.Header.Get("Content-Type"), respBody),
+		}
+	}
+	if req.Method == http.MethodGet && call.ETags != nil {
+		if etag := resp.Header.Get("ETag"); etag != "" {
+			call.ETags.Put(cacheKey, etag, respBody, resp.Header, call.Tag)
+		}
+	}
+	if call.Out == nil || len(bytes.TrimSpace(respBody)) == 0 {
+		return resp.Header, nil
+	}
+	if err := json.Unmarshal(respBody, call.Out); err != nil {
+		return resp.Header, fmt.Errorf("decode %s %s %s: %w", service, req.Method, path, err)
+	}
+	return resp.Header, nil
+}
 
 // RateLimitError marks an upstream HTTP 429 or an active Retry-After cooldown.
 type RateLimitError struct {

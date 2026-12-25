@@ -103,7 +103,7 @@ func (p *githubPlugin) listRepos(ctx context.Context, _ json.RawMessage) (*sdk.C
 
 	needViewer := false
 	for _, pr := range probes {
-		if code, ok := httpStatusOf(pr.err); ok && code == http.StatusNotFound {
+		if code, ok := sdk.HTTPStatusOf(pr.err); ok && code == http.StatusNotFound {
 			needViewer = true
 			break
 		}
@@ -141,7 +141,7 @@ func (p *githubPlugin) listRepos(ctx context.Context, _ json.RawMessage) (*sdk.C
 			continue
 		}
 		hint := unavailableRepoHint
-		if code, ok := httpStatusOf(pr.err); ok {
+		if code, ok := sdk.HTTPStatusOf(pr.err); ok {
 			switch code {
 			case http.StatusNotFound:
 				if viewer != "" && strings.EqualFold(owner, viewer) {
@@ -152,10 +152,10 @@ func (p *githubPlugin) listRepos(ctx context.Context, _ json.RawMessage) (*sdk.C
 			case http.StatusUnauthorized, http.StatusForbidden:
 				hint = unavailableRepoHint
 			default:
-				hint = "unavailable — " + shortRepoErr(pr.err)
+				hint = "unavailable — " + sdk.ShortErr(pr.err)
 			}
 		} else if pr.err != nil {
-			hint = "unavailable — " + shortRepoErr(pr.err)
+			hint = "unavailable — " + sdk.ShortErr(pr.err)
 		}
 		unavailableOpts = append(unavailableOpts, sdk.Option{
 			Value:       cr.Path,

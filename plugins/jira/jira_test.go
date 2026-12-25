@@ -1223,3 +1223,131 @@ func TestJiraMoveIssueSelfSuppressionAndExternalMove(t *testing.T) {
 		}
 	})
 }
+
+func TestJiraLegacyStateFileAndWriteOnChange(t *testing.T) {
+	ctx := context.Background()
+	eventCount := func(t *testing.T, res *sdk.CallResult) int {
+		t.Helper()
+		return len(res.Structured.(map[string]any)["events"].([]map[string]any))
+	}
+
+	t.Run("legacy file skips unchanged writes and flushes expiry and snapshot changes", func(t *testing.T) {
+		fake := newFakeJiraServer(t)
+		stateDir := t.TempDir()
+		baseNow := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+
+		pollIssues := make(map[string]pollIssueSnap, len(fake.issues))
+		for _, issue := range fake.issues {
+			pollIssues[issue.Key] = pollIssueSnap{
+				StatusID:   issue.Fields.Status.ID,
+				StatusName: strings.TrimSpace(issue.Fields.Status.Name),
+				Summary:    strings.TrimSpace(issue.Fields.Summary),
+			}
+		}
+		legacyRaw, err := json.Marshal(persistedState{
+			CredHash:   sdk.HashSecret(testBaseURL, testEmail, testToken),
+			PollInit:   true,
+			PollIssues: pollIssues,
+			SelfMoves: map[string]selfMoveSnap{
+				"LMS-101": {StatusID: "10002", At: baseNow.Add(-23 * time.Hour)},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		statePath := filepath.Join(stateDir, stateFileName)
+		if err := os.WriteFile(statePath, legacyRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		infoLegacy, err := os.Stat(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		app, setNow := newInProcessApp(t, fake, map[string]any{
+			"baseUrl":  testBaseURL,
+			"email":    testEmail,
+			"projects": []string{"LMS"},
+		}, stateDir)
+
+		p1, err := app.pollEvents(ctx, nil)
+		if err != nil || eventCount(t, p1) != 0 {
+			t.Fatalf("poll 1: res=%+v err=%v", p1, err)
+		}
+		info1, err := os.Stat(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(infoLegacy, info1) {
+			t.Fatal("unchanged poll against legacy state.json must not rewrite disk file")
+		}
+
+		later := baseNow.Add(2 * time.Hour)
+		setNow(&later)
+		p2, err := app.pollEvents(ctx, nil)
+		if err != nil || eventCount(t, p2) != 0 {
+			t.Fatalf("poll 2 (expired selfMove): res=%+v err=%v", p2, err)
+		}
+		info2, err := os.Stat(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.SameFile(info1, info2) {
+			t.Fatal("expired selfMoves must trigger state.json rewrite")
+		}
+		var afterExpiry persistedState
+		if !sdk.LoadStateJSON(stateFileName, &afterExpiry) || len(afterExpiry.SelfMoves) != 0 {
+			t.Fatalf("expected expired selfMoves removed from disk, got %+v", afterExpiry.SelfMoves)
+		}
+
+		p3, err := app.pollEvents(ctx, nil)
+		if err != nil || eventCount(t, p3) != 0 {
+			t.Fatalf("poll 3 (steady after expiry): res=%+v err=%v", p3, err)
+		}
+		info3, err := os.Stat(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(info2, info3) {
+			t.Fatal("unchanged poll after expiry must not rewrite state.json")
+		}
+
+		fake.mu.Lock()
+		fake.issues = fake.issues[:len(fake.issues)-1]
+		fake.mu.Unlock()
+		p4, err := app.pollEvents(ctx, nil)
+		if err != nil || eventCount(t, p4) != 0 {
+			t.Fatalf("poll 4 (removed issue): res=%+v err=%v", p4, err)
+		}
+		info4, err := os.Stat(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.SameFile(info3, info4) {
+			t.Fatal("snapshot change must rewrite state.json even with 0 events")
+		}
+	})
+
+	t.Run("initial empty poll writes pollInit", func(t *testing.T) {
+		fake := newFakeJiraServer(t)
+		fake.issues = nil
+		stateDir := t.TempDir()
+		app, _ := newInProcessApp(t, fake, map[string]any{
+			"baseUrl":  testBaseURL,
+			"email":    testEmail,
+			"projects": []string{"LMS"},
+		}, stateDir)
+
+		p0, err := app.pollEvents(ctx, nil)
+		if err != nil || eventCount(t, p0) != 0 {
+			t.Fatalf("initial empty poll: res=%+v err=%v", p0, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(stateDir, stateFileName))
+		if err != nil {
+			t.Fatalf("expected state.json written on initial empty poll: %v", err)
+		}
+		if !strings.Contains(string(raw), `"pollInit":true`) {
+			t.Fatalf("expected pollInit:true in state.json, got %s", raw)
+		}
+	})
+}
